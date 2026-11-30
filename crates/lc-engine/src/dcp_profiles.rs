@@ -42,7 +42,11 @@ pub fn configure(folder: &str) {
     }
 }
 /// Platform locations documented by Adobe/RawPedia. Linux can choose a copied installation folder.
+/// `LOCAL_IMAGE_CAMERA_PROFILE_ROOTS`, a path list, replaces them; empty means none.
 pub fn standard_roots() -> Vec<PathBuf> {
+    if let Some(list) = std::env::var_os("LOCAL_IMAGE_CAMERA_PROFILE_ROOTS") {
+        return std::env::split_paths(&list).filter(|p| !p.as_os_str().is_empty()).collect();
+    }
     let mut roots = Vec::new();
     if cfg!(target_os = "macos") {
         roots.push(PathBuf::from("/Library/Application Support/Adobe/CameraRaw"));
