@@ -38,6 +38,13 @@ All notable changes to Local Image are recorded here. The format follows
   exactly at 16 and 32 bits (within one level at 8 bits). It asks for a radius of 0.1 to 1000 px
   (default 4) and is refused on an empty layer, a non-pixel layer, a targeted alpha channel, Quick
   Mask or shown layer mask, and in CMYK and Lab, where the split does not add back up.
+- Develop: a new Look, Profile Curve, is the default for raw photos. When you pick a camera
+  profile that carries its own tone curve (Adobe Standard and most other DCPs), that curve is the
+  base curve, read through the profile's own samples. With no picked profile, or one whose curve
+  is missing or the identity, it renders as Soft Film. Soft Film, the old default, was never
+  written to a photo's edit, so photos on it move to Profile Curve and change only where a DCP with
+  a curve is picked; photos set to Sigmoid or Camera keep them. Soft Film chosen from now on is
+  kept. The Settings > Import default look keeps the value it is set to.
 
 ### Security
 

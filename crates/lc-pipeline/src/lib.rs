@@ -201,7 +201,8 @@ pub struct SourceInfo {
     /// maker's base curve). Set by raw decodes.
     pub look_curve: Option<tone::CameraTone>,
     /// A DNG profile's tone curve (`ProfileToneCurve`), available as a Camera fallback.
-    /// Soft Film always keeps its own curve. Set by raw decodes.
+    /// Soft Film always keeps its own curve; Profile Curve reads `camera_profile`'s at its own
+    /// samples. Set by raw decodes.
     pub profile_curve: Option<tone::CameraTone>,
 }
 
