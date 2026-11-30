@@ -1,12 +1,19 @@
-//! Local offsets from the system TZif database (RFC 9636), without libc or a new dependency.
+//! The host's UTC offset from the system TZif database (RFC 9636) or a POSIX `TZ` rule, without
+//! libc or a new dependency. Native only; a host whose zone cannot be read gets UTC.
 use std::path::Path;
 
-pub(super) fn local_offset(seconds: i64) -> i32 {
-    let zone = std::env::var("TZ").ok();
-    if zone.as_deref() == Some("") {
+/// The host's offset from UTC in seconds at the instant `seconds` (Unix time): the one in force
+/// *then*, so a July instant keeps summer time when it is read in January. Honours `TZ`.
+pub fn local_offset(seconds: i64) -> i32 {
+    offset_in(std::env::var("TZ").ok().as_deref(), seconds)
+}
+
+/// [`local_offset`] for a `TZ` value (`None`: `/etc/localtime`).
+fn offset_in(zone: Option<&str>, seconds: i64) -> i32 {
+    if zone == Some("") {
         return 0;
     }
-    let name = zone.as_deref().unwrap_or("/etc/localtime").trim_start_matches(':');
+    let name = zone.unwrap_or("/etc/localtime").trim_start_matches(':');
     let path = if Path::new(name).is_absolute() { name.into() } else { Path::new("/usr/share/zoneinfo").join(name) };
     std::fs::read(path).ok().and_then(|data| tzif_offset(&data, seconds)).or_else(|| posix_offset(name, seconds)).unwrap_or(0)
 }
@@ -182,17 +189,6 @@ fn days(year: i64, month: i64, day: i64) -> i64 {
     let doy = (153 * m + 2) / 5 + day - 1;
     era * 146097 + y * 365 + y / 4 - y / 100 + doy - 719468
 }
-pub(super) fn civil(days: i64) -> (i64, i64, i64) {
-    let z = days + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let y = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * y + y / 4 - y / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = mp + if mp < 10 { 3 } else { -9 };
-    (y + era * 400 + i64::from(month <= 2), month, day)
-}
 impl Rule {
     fn utc(&self, year: i64, standard: i64, before: i64) -> i64 {
         let day = match self.day {
@@ -236,7 +232,7 @@ fn posix_offset(text: &str, seconds: i64) -> Option<i32> {
     if p.peek().is_some() {
         return None;
     }
-    let year = civil(seconds.div_euclid(86400)).0;
+    let year = crate::calendar::civil_from_days(seconds.div_euclid(86400)).0;
     let start = start.utc(year, standard, standard);
     let end = end.utc(year, standard, daylight);
     let summer = if start < end { seconds >= start && seconds < end } else { seconds >= start || seconds < end };
@@ -266,6 +262,20 @@ mod tests {
         assert_eq!(tzif_offset(&data, days(2045, 7, 1) * 86400), Some(-14400));
         assert_eq!(tzif_offset(&data, days(2045, 1, 1) * 86400), Some(-18000));
     }
+    /// Upstream lightcraft #2284: an instant reads as the civil time of the zone, with the offset
+    /// in force then. The report: a file modified 2026-10-18 20:15 in UTC-5 was dated 01:15 the
+    /// next day. A zone-explicit rule, so a host on UTC checks it too.
+    #[test]
+    fn an_evening_in_eastern_time_stays_that_evening() {
+        let eastern = Some("EST5EDT,M3.2.0,M11.1.0");
+        let local = |iso: &str| {
+            let secs = crate::calendar::iso_seconds(iso).unwrap();
+            crate::calendar::civil(secs + i64::from(offset_in(eastern, secs)))
+        };
+        assert_eq!(local("2026-10-19T01:15:11"), "2026-10-18T21:15:11");
+        assert_eq!(local("2026-01-15T23:30:00"), "2026-01-15T18:30:00");
+        assert_eq!(offset_in(Some(""), 0), 0, "an empty TZ is UTC");
+    }
     #[test]
     fn ds_finding_tzif_truncation_and_invalid_rules_are_rejected() {
         for n in 0..44 {
@@ -273,6 +283,6 @@ mod tests {
         }
         assert!(posix_offset("EST5EDT,M13.1.0,M11.1.0", 0).is_none());
         assert_eq!(posix_offset("UTC0", 0), Some(0));
-        assert_eq!(civil(days(2000, 2, 29)), (2000, 2, 29));
+        assert_eq!(crate::calendar::civil_from_days(days(2000, 2, 29)), (2000, 2, 29));
     }
 }

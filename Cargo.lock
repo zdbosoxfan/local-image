@@ -3797,6 +3797,7 @@ dependencies = [
  "hex",
  "image",
  "li-fs",
+ "li-i18n",
  "li-raster",
  "li-seg",
  "lightcraft-sysmem",

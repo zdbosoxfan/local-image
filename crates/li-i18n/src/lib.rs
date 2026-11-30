@@ -38,6 +38,8 @@
 pub mod calendar;
 pub mod catalog;
 mod system;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod zone;
 
 use std::cell::Cell;
 use std::sync::OnceLock;
