@@ -207,21 +207,24 @@ pub fn render_working(rgb: Vec<[f32; 3]>, w: usize, h: usize, s: &DevelopSetting
     render_working_scaled(rgb, w, h, s, 1.0)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CPU_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Develops on this thread skip the GPU until dropped, whatever the process-wide GPU state, so
 /// renders that tests compare exactly take the same backend while other tests change that state.
-#[doc(hidden)]
+#[cfg(any(test, feature = "test-support"))]
 pub struct CpuOnlyScope(bool);
 
+#[cfg(any(test, feature = "test-support"))]
 impl CpuOnlyScope {
     pub fn enter() -> Self {
         Self(CPU_ONLY.with(|on| on.replace(true)))
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for CpuOnlyScope {
     fn drop(&mut self) {
         CPU_ONLY.with(|on| on.set(self.0));
@@ -236,7 +239,11 @@ fn render_working_scaled(rgb: Vec<[f32; 3]>, w: usize, h: usize, s: &DevelopSett
     let src = Arc::new(li_raster::RgbFrame { width: w, height: h, data: rgb });
     let req = RenderRequest { space: OutputSpace::Rec2020, depth: OutputDepth::F32Linear, ..RenderRequest::fit(w, h) };
     let info = SourceInfo { sensor_scale: pixel_scale.recip(), ..Default::default() };
-    let out = lightcraft_engine::media::develop(&src, &info, s, &req, None, !CPU_ONLY.with(std::cell::Cell::get));
+    #[cfg(any(test, feature = "test-support"))]
+    let gpu = !CPU_ONLY.with(std::cell::Cell::get);
+    #[cfg(not(any(test, feature = "test-support")))]
+    let gpu = true;
+    let out = lightcraft_engine::media::develop(&src, &info, s, &req, None, gpu);
     match out.deep {
         Some(d) if d.width == w && d.height == h => match d.samples {
             DeepSamples::F32(v) => Ok(v.as_chunks::<3>().0.to_vec()),

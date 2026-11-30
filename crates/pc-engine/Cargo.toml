@@ -63,6 +63,8 @@ flate2 = { workspace = true }
 log = { workspace = true }
 
 [dev-dependencies]
+# develop_filter::CpuOnlyScope keeps a test's compared renders on one backend.
+photocraft-io = { workspace = true, features = ["test-support"] }
 # Cross-surface LUT domain interpretation must match Develop.
 lightcraft-pipeline = { workspace = true }
 # Synthetic camera raw files for the open tests.
