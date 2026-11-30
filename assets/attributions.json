@@ -11545,6 +11545,19 @@
           "url": "https://github.com/storytold/craft-libs/commit/eadfaf85ed44e892cd6da77546d36f5dbe0da49b"
         },
         {
+          "name": "craft-libs",
+          "used_for": "cms: preserve every numeric token when reading Cube domains",
+          "commit": "17db8defc24dc0ae1811f8700a58bb474dd270a9",
+          "ours": "crates/li-color/src/lutfile.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/craft-libs-LICENSE-APACHE",
+            "licenses/craft-libs-LICENSE-MIT",
+            "licenses/craft-libs-NOTICE"
+          ],
+          "url": "https://github.com/storytold/craft-libs/commit/17db8defc24dc0ae1811f8700a58bb474dd270a9"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
