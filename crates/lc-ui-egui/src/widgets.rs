@@ -337,8 +337,9 @@ fn slider_inner(ui: &mut Ui, spec: &ControlSpec, value: f64, enabled: bool, labe
     out
 }
 
-/// `value` moved by `steps` keyboard nudges: one nudge is about 1/200 of the range, a whole
-/// number of the control's steps (exposure 0.05, most sliders 1, temperature 50 K).
+/// `value` moved by `steps` nudges, the slider's hook for both hover arrow keys and wheel
+/// notches: one nudge is about 1/200 of the range, a whole number of the control's steps
+/// (exposure 0.05, most sliders 1, temperature 50 K).
 pub fn nudged(spec: &ControlSpec, value: f64, steps: f64) -> f64 {
     li_ui_kit::slider::Scale { min: spec.min, max: spec.max, step: Some(spec.step) }.nudged(value, steps, (spec.id == "wb.temp").then_some(50.0))
 }
