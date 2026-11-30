@@ -685,6 +685,28 @@ fn batch_recursive_naming_stop_and_log() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
+/// An `--error-log` that names the actions file or an input is refused before anything is
+/// written, so a failed file cannot replace them with the failure list (upstream eb790f5).
+#[test]
+fn batch_error_log_must_not_replace_actions_or_inputs() {
+    let d = tmp("batch-log-guard");
+    let input = d.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    write_png(&input.join("a.png"), 8, 6, 3);
+    std::fs::write(input.join("b.png"), b"not a png").unwrap();
+    let rotate = r#"[["image.imageRotation.90cw", {}]]"#;
+    let png = std::fs::read(input.join("a.png")).unwrap();
+    for (log, refusal) in [(d.join("out.json"), "--actions file"), (input.join("a.png"), "an input image")] {
+        let o = batch_with(&d, &input, "out", rotate, &["--error-log", &log.to_string_lossy()]);
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success() && stderr.contains(refusal), "{stderr}");
+        assert_eq!(std::fs::read_to_string(d.join("out.json")).unwrap(), rotate);
+        assert_eq!(std::fs::read(input.join("a.png")).unwrap(), png);
+        assert!(!d.join("out").exists(), "a refused log writes no folder");
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 #[test]
 fn droplet_runs_an_action_on_files() {
     let d = tmp("droplet");

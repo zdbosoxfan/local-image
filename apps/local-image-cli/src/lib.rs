@@ -489,6 +489,16 @@ fn batch(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
     if inputs.is_empty() {
         return Err(format!("{}: no supported input images", in_dir.display()));
     }
+    // The failure list would replace whatever file `--error-log` names, so it must not be the
+    // actions file or an original image.
+    if let Some(log) = a.get("--error-log").map(Path::new) {
+        if li_fs::same_file(log, Path::new(actions_path)) {
+            return Err("--error-log must not replace the --actions file".into());
+        }
+        if inputs.iter().any(|(input, _)| li_fs::same_file(log, input)) {
+            return Err("--error-log must not replace an input image".into());
+        }
+    }
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
     let (mut ok, mut failed) = (0, 0);
     let mut failures = Vec::new();
