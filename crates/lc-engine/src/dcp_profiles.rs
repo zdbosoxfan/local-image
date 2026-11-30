@@ -201,10 +201,12 @@ fn profile_paths(roots: &[PathBuf]) -> Vec<PathBuf> {
     paths
 }
 fn read_paths(paths: &[PathBuf]) -> Registry {
+    use rayon::prelude::*;
     let mut reg = Registry::default();
     // (files, bytes) read per kind, camera then lens: Adobe installs hundreds of MB of lens
     // profiles, which must not use up the camera profiles' share.
     let mut budgets = [(0usize, 0u64); 2];
+    let mut chosen = Vec::new();
     for path in paths {
         let lens = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lcp"));
         let size = match path.metadata() {
@@ -221,42 +223,64 @@ fn read_paths(paths: &[PathBuf]) -> Registry {
         }
         *files += 1;
         *total += size;
-        let Ok(bytes) = std::fs::read(path) else {
-            continue;
-        };
-        if lens {
-            match lightcraft_raw::lcp::LcpProfile::parse(&bytes) {
-                Ok(p) => {
-                    let id = format!("lcp:{:016x}", hash_bytes(&bytes));
-                    let name = if p.name.is_empty() { p.lens_name.clone() } else { p.name.clone() };
-                    let info = ProfileInfo { id: id.clone(), name, group: "Lens Profiles".into(), model: p.lens_name.clone(), path: path.clone() };
-                    reg.lenses.insert(id, (info, Arc::new(p)));
-                }
-                Err(_) => reg.skipped += 1,
+        chosen.push((path, lens));
+    }
+    // Parsed in parallel, inserted in walk order: a later file with the same content replaces an
+    // earlier one exactly as a sequential read would.
+    let parsed: Vec<_> = chosen.into_par_iter().map(|(path, lens)| read_profile(path, lens)).collect();
+    for profile in parsed {
+        match profile {
+            Parsed::Camera(info, p) => {
+                reg.profiles.insert(info.id.clone(), (info, p));
             }
-            continue;
+            Parsed::Lens(info, p) => {
+                reg.lenses.insert(info.id.clone(), (info, p));
+            }
+            Parsed::Malformed => reg.skipped += 1,
+            Parsed::Unused => {}
         }
-        let Ok(p) = Dcp::parse(&bytes) else {
-            reg.skipped += 1;
-            continue;
-        };
-        if p.model.is_empty() {
-            continue;
-        }
-        let name = if p.name.is_empty() { path.file_stem().unwrap_or_default().to_string_lossy().into_owned() } else { p.name.clone() };
-        let group = if name.starts_with("Adobe ") {
-            "Adobe"
-        } else if name.starts_with("Camera ") {
-            "Camera Matching"
-        } else {
-            "Custom Camera Profiles"
-        };
-        // Content identity survives moving folders and sharing settings across machines.
-        let id = format!("dcp:{:016x}", hash_bytes(&bytes));
-        let info = ProfileInfo { id: id.clone(), name, group: group.into(), model: p.model.clone(), path: path.clone() };
-        reg.profiles.insert(id, (info, Arc::new(p)));
     }
     reg
+}
+enum Parsed {
+    Camera(ProfileInfo, Arc<Dcp>),
+    Lens(ProfileInfo, Arc<lightcraft_raw::lcp::LcpProfile>),
+    Malformed,
+    /// Unreadable, or a camera profile naming no camera.
+    Unused,
+}
+fn read_profile(path: &Path, lens: bool) -> Parsed {
+    let Ok(bytes) = std::fs::read(path) else {
+        return Parsed::Unused;
+    };
+    if lens {
+        let Ok(p) = lightcraft_raw::lcp::LcpProfile::parse(&bytes) else {
+            return Parsed::Malformed;
+        };
+        let id = format!("lcp:{:016x}", hash_bytes(&bytes));
+        let name = if p.name.is_empty() { p.lens_name.clone() } else { p.name.clone() };
+        return Parsed::Lens(
+            ProfileInfo { id, name, group: "Lens Profiles".into(), model: p.lens_name.clone(), path: path.to_path_buf() },
+            Arc::new(p),
+        );
+    }
+    let Ok(p) = Dcp::parse(&bytes) else {
+        return Parsed::Malformed;
+    };
+    if p.model.is_empty() {
+        return Parsed::Unused;
+    }
+    let name = if p.name.is_empty() { path.file_stem().unwrap_or_default().to_string_lossy().into_owned() } else { p.name.clone() };
+    let group = if name.starts_with("Adobe ") {
+        "Adobe"
+    } else if name.starts_with("Camera ") {
+        "Camera Matching"
+    } else {
+        "Custom Camera Profiles"
+    };
+    // Content identity survives moving folders and sharing settings across machines.
+    let id = format!("dcp:{:016x}", hash_bytes(&bytes));
+    Parsed::Camera(ProfileInfo { id, name, group: group.into(), model: p.model.clone(), path: path.to_path_buf() }, Arc::new(p))
 }
 pub fn apply(raw: &mut RawImage) {
     apply_selected(raw, 0);
