@@ -195,6 +195,17 @@ pub(crate) fn content_op(id: lightcraft_catalog::PhotoId, ph: &lightcraft_catalo
     })
 }
 
+/// The ops that bring photo `id` (and its virtual copies, which share the file) up to date with
+/// what its file is now (`info`, a fresh probe): content, and camera fields the catalog lacks.
+pub(crate) fn reload_ops(cat: &lightcraft_catalog::Catalog, id: lightcraft_catalog::PhotoId, info: &crate::media::ProbeInfo, ops: &mut Vec<Op>) {
+    let Some(ph) = cat.photo(id) else { return };
+    ops.extend(content_op(id, ph, info.clone()));
+    ops.extend(fill_missing_meta(id, ph, info));
+    for c in cat.photos().filter(|c| c.copy_of == Some(id)) {
+        ops.extend(content_op(c.id, c, info.clone()));
+    }
+}
+
 /// Ops that fill a photo's empty camera fields (camera, lens, exposure, GPS, capture time) from a fresh probe.
 fn fill_missing_meta(id: lightcraft_catalog::PhotoId, ph: &lightcraft_catalog::Photo, info: &crate::media::ProbeInfo) -> Vec<Op> {
     let (mut m, src) = (ph.meta.clone(), &info.meta);
