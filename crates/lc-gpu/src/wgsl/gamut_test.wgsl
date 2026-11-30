@@ -1,13 +1,23 @@
-// Compiled only in unit-test devices: `gamut_output` (sRGB-sized parameters in P) and
+// Compiled only in unit-test devices: `gamut_op` (a `GamutOp` in P after the count: the output
+// matrix, its inverse, OkLab's LMS to the output, then `Op::shader`'s twelve numbers) and
 // `gamut_scene` on a list of linear Rec. 2020 colours.
+fn probe_m3(at: u32) -> array<vec3<f32>, 3> {
+    return array<vec3<f32>, 3>(
+        vec3<f32>(pf(at), pf(at + 1u), pf(at + 2u)),
+        vec3<f32>(pf(at + 3u), pf(at + 4u), pf(at + 5u)),
+        vec3<f32>(pf(at + 6u), pf(at + 7u), pf(at + 8u)),
+    );
+}
+fn probe_v4(at: u32) -> vec4<f32> {
+    return vec4<f32>(pf(at), pf(at + 1u), pf(at + 2u), pf(at + 3u));
+}
 @compute @workgroup_size(256)
 fn gamut_probe(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) ng: vec3<u32>) {
     let i = lin_index(g, ng);
     if (i >= pu(0u)) { return; }
     let d = vec3<f32>(a[3u * i], a[3u * i + 1u], a[3u * i + 2u]);
-    let om = array<vec3<f32>, 3>(vec3<f32>(pf(1u), pf(2u), pf(3u)), vec3<f32>(pf(4u), pf(5u), pf(6u)), vec3<f32>(pf(7u), pf(8u), pf(9u)));
-    let gm = array<vec3<f32>, 3>(vec3<f32>(pf(10u), pf(11u), pf(12u)), vec3<f32>(pf(13u), pf(14u), pf(15u)), vec3<f32>(pf(16u), pf(17u), pf(18u)));
-    let o = gamut_output(d, mul3(om, d), gm, pu(19u), vec3<f32>(pf(20u), pf(21u), pf(22u)));
+    let op = GamutOp(probe_m3(1u), probe_m3(10u), probe_m3(19u), probe_v4(28u), probe_v4(32u), probe_v4(36u));
+    let o = gamut_op(op, d);
     let s = gamut_scene(d, SCENE_GAMUT_KNEE, SCENE_GAMUT_LIMIT);
     dst[6u * i] = o.x;
     dst[6u * i + 1u] = o.y;

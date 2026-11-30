@@ -1,5 +1,5 @@
-//! Device tests for the hue-preserving gamut knees (`gamut_*` in `gamut.wgsl`) against
-//! `lightcraft_pipeline::gamut` on the CPU.
+//! Device tests for the hue-preserving gamut knees (`gamut_op` and `gamut_scene` in `gamut.wgsl`)
+//! against `lightcraft_pipeline::gamut` on the CPU.
 use super::*;
 use lightcraft_pipeline::OutputSpace;
 use lightcraft_pipeline::gamut;
@@ -24,8 +24,11 @@ fn colours() -> Vec<[f32; 3]> {
             }
         }
     }
-    for [lo, hi] in [gamut::BLUE_SRGB, gamut::BLUE_REC2020] {
-        for edge in [lo, hi] {
+    // around the sRGB and Rec. 2020 blue corners, where hue lines pinch
+    for space in [OutputSpace::Srgb, OutputSpace::Rec2020] {
+        let lab = li_color::perceptual::oklab_from_2020(mul3(&space.rgb_space().to_space(&li_color::REC2020).to_f32(), [0.0, 0.0, 1.0]));
+        let corner = lab[2].atan2(lab[1]);
+        for edge in [corner - 0.002, corner + 0.002] {
             for offset in [-0.1001, -0.1, -0.0999, -0.0101, -0.01, -0.0099, 0.0, 0.0099, 0.01, 0.0101, 0.0999, 0.1, 0.1001] {
                 let h = edge + offset;
                 for l in [0.02, 0.2, 0.45, 0.9] {
@@ -71,15 +74,10 @@ fn gamut_knees_match_the_cpu() {
     let colours = colours();
     for space in OutputSpace::ALL {
         let to_out = space.from_working();
-        let lms = gamut::lms_to(&to_out);
+        let op = gamut::Op::of(space);
+        let (params, [back, lms]) = op.shader();
         let mut p = vec![colours.len() as u32];
-        p.extend(to_out.as_flattened().iter().chain(lms.as_flattened()).map(|v| v.to_bits()));
-        p.push(match space {
-            OutputSpace::Srgb => 1,
-            OutputSpace::Rec2020 => 2,
-            _ => 0,
-        });
-        p.extend(space.luma().map(f32::to_bits));
+        p.extend(to_out.iter().chain(&back).chain(&lms).flatten().chain(params.as_flattened()).map(|v| v.to_bits()));
         let mut cx = Cx::new(g);
         let input = g.upload(colours.as_flattened());
         let out = g.buffer(colours.len() * 6);
@@ -87,7 +85,7 @@ fn gamut_knees_match_the_cpu() {
         let gpu: Vec<f32> = cx.read(&out, colours.len() * 6);
         let (mut worst_out, mut worst_scene) = ((0f32, [0f32; 3]), (0f32, [0f32; 3]));
         for (d, q) in colours.iter().zip(gpu.as_chunks::<6>().0) {
-            let cpu_out = gamut::output(*d, mul3(&to_out, *d), &lms, space);
+            let cpu_out = op.unclamped(*d);
             let cpu_scene = gamut::scene(*d, SCENE_GAMUT_KNEE, SCENE_GAMUT_LIMIT);
             assert!(q.iter().chain(&cpu_out).chain(&cpu_scene).all(|v| v.is_finite()), "{} at {d:?}: {q:?}", space.label());
             let scale = |c: [f32; 3]| c.iter().fold(1f32, |m, v| m.max(v.abs()));

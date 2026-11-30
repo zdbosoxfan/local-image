@@ -95,6 +95,42 @@
           "url": "https://github.com/agriggio/make_arq"
         },
         {
+          "name": "Greycard",
+          "used_for": "Output gamut roll: the rail under sRGB's top, the bound and the OkLab chroma roll along Ottosson's line, with the spring-held edge found by fixed bisection (ADR 0006).",
+          "upstream": "crates/greycard-render/src/gamut.rs",
+          "commit": "6f94c3e31abee990831ba40de2bc52461f562a38",
+          "ours": "crates/lc-pipeline/src/gamut.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/6f94c3e31abee990831ba40de2bc52461f562a38/crates/greycard-render/src/gamut.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The output gamut roll's property tests: the edge against its f64 definition, bit-exact colours under the knees, no steeper than the clamp, rail and roll bounds.",
+          "upstream": "crates/greycard-render/src/gamut/tests.rs",
+          "commit": "a7092dd47e41ef69c24967d9297ecba963260da9",
+          "ours": "crates/lc-pipeline/src/gamut/output_tests.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/a7092dd47e41ef69c24967d9297ecba963260da9/crates/greycard-render/src/gamut/tests.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The output gamut roll in WGSL, the CPU's arithmetic for the GPU finish.",
+          "upstream": "crates/greycard-viewport/src/viewport.wgsl",
+          "commit": "c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73",
+          "ours": "crates/lc-gpu/src/wgsl/gamut.wgsl",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73/crates/greycard-viewport/src/viewport.wgsl"
+        },
+        {
           "name": "darktable-ai",
           "used_for": "AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai, run on the CPU with tract, using the tiler shared with WGSL GPU execution.",
           "upstream": "models/rawdenoise-nind/demo.py",

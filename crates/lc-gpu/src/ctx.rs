@@ -475,6 +475,7 @@ fn constants() -> String {
         ("OK_FROM_LMS", from_lms),
         ("OK_TO_LAB", to_lab),
         ("OK_FROM_LAB", from_lab),
+        ("GAMUT_TO_SRGB", lightcraft_pipeline::OutputSpace::Srgb.from_working()),
         ("GAMUT_FROM_SRGB", li_color::SRGB.to_space(&li_color::REC2020).to_f32()),
     ] {
         let rows: Vec<String> = m.iter().map(|r| format!("vec3<f32>({:?}, {:?}, {:?})", r[0], r[1], r[2])).collect();
@@ -514,14 +515,10 @@ fn constants() -> String {
     s += &format!("const AUTO_TOL_EV: f32 = {AUTO_TOL_EV:?};\nconst AUTO_TOL_CHROMA: f32 = {AUTO_TOL_CHROMA:?};\n");
     s += &format!("const SHADOW_TINT_K: f32 = {:?};\n", lightcraft_pipeline::colorops::SHADOW_TINT);
     s += &format!("const DEHAZE_FLOOR_EV: f32 = {:?};\n", lightcraft_pipeline::detail::haze::SHADOW_FLOOR_EV);
-    use lightcraft_pipeline::gamut::{ENDPOINT_EPS, MAX_CHROMA, OUTPUT_EPS, OUTPUT_STEPS, STEPS};
+    use lightcraft_pipeline::gamut::{BISECT, MAX_CHROMA, POWER, SPRING, STEPS};
     s += &format!(
-        "const GAMUT_OUTPUT_EPS: f32 = {OUTPUT_EPS:?};\nconst GAMUT_ENDPOINT_EPS: f32 = {ENDPOINT_EPS:?};\nconst GAMUT_OUTPUT_STEPS: u32 = {OUTPUT_STEPS}u;\nconst GAMUT_MAX_CHROMA: f32 = {MAX_CHROMA:?};\nconst GAMUT_STEPS: u32 = {STEPS}u;\n"
+        "const GAMUT_MAX_CHROMA: f32 = {MAX_CHROMA:?};\nconst GAMUT_STEPS: u32 = {STEPS}u;\nconst GAMUT_POWER: f32 = {POWER:?};\nconst GAMUT_SPRING: f32 = {SPRING:?};\nconst GAMUT_BISECT: u32 = {BISECT}u;\n"
     );
-    use lightcraft_pipeline::gamut::{BLUE_REC2020, BLUE_SRGB};
-    for (name, [lo, hi]) in [("GAMUT_BLUE_SRGB", BLUE_SRGB), ("GAMUT_BLUE_REC2020", BLUE_REC2020)] {
-        s += &format!("const {name} = vec2<f32>({lo:?}, {hi:?});\n");
-    }
     use lightcraft_pipeline::tone2::{SCENE_GAMUT_KNEE, SCENE_GAMUT_LIMIT};
     s += &format!("const SCENE_GAMUT_KNEE: f32 = {SCENE_GAMUT_KNEE:?};\nconst SCENE_GAMUT_LIMIT: f32 = {SCENE_GAMUT_LIMIT:?};\n");
     for (i, h) in GRAIN_HASH.iter().enumerate() {

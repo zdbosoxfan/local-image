@@ -449,7 +449,9 @@ fn hsl_luminance_darkens_saturated_blues_without_reaching_black() {
             assert!(y > 0. && y < previous, "{patch:?} Blue Luminance {lum}: Y {y} after {previous}");
             let (a, b) = (lab(c), lab(neutral));
             let dh = (a[2].atan2(a[1]) - b[2].atan2(b[1])).abs();
-            assert!(dh < 0.05, "{patch:?} Blue Luminance {lum} turned the hue by {dh} rad");
+            // the output's gamut roll brings the darkened blue to sRGB's blue corner at up to
+            // 0.065 rad from the neutral render's hue
+            assert!(dh < 0.07, "{patch:?} Blue Luminance {lum} turned the hue by {dh} rad");
             previous = y;
         }
         assert!(previous >= li_color::luminance_2020(neutral) * 2f32.powf(-2.5), "{patch:?} Blue Luminance -100 is darker than -2.5 EV");

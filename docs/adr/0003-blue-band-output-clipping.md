@@ -1,6 +1,6 @@
 # 0003. Blue-band output clipping
 
-- Status: Accepted
+- Status: Superseded by [0006](0006-output-gamut-roll.md)
 - Scope: Develop output gamut mapping on CPU and GPU
 - Supersedes: [0002](0002-output-gamut-clipping.md)
 
