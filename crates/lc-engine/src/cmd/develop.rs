@@ -631,23 +631,36 @@ pub fn specs() -> Vec<CommandSpec> {
             "Upright",
             [],
             None,
-            "{mode: off|auto|guided|level|vertical|full} — analyses the photo (line segments → vanishing points) and stores the correction; run again to update after lens changes",
+            "{mode: off|auto|guided|level|vertical|full} — analyses the photo (line segments → vanishing points) and stores the correction; run again to update after lens changes → {mode, transform, note (why the mode found nothing to correct, when it didn't)}",
             has_active,
             |s, p| {
                 let mode: Upright =
                     serde_json::from_value(p.get("mode").cloned().unwrap_or(json!("auto"))).map_err(|e| bad("geometry.upright", e.to_string()))?;
                 let id = active(s, "geometry.upright")?;
                 let d = s.develop_of(id).unwrap_or_default();
-                let transform = match mode {
-                    Upright::Off | Upright::Guided => None,
-                    m => Some(s.upright_transform(id, &d, m).map_err(|e| bad("geometry.upright", e))?),
+                let (transform, note) = match mode {
+                    Upright::Off | Upright::Guided => (None, None),
+                    m => {
+                        let (transform, note) = s.upright_transform(id, &d, m).map_err(|e| bad("geometry.upright", e))?;
+                        (Some(transform), note)
+                    }
                 };
                 edit(s, "geometry.upright", "Upright", |d| {
                     d.geometry.upright = mode;
                     d.geometry.upright_transform = transform;
                     Ok(())
                 })?;
-                Ok(json!({"mode": mode, "transform": transform}))
+                // say why when the mode can't do what it says, instead of nothing happening
+                let note = note.map(|why| {
+                    let what = match mode {
+                        Upright::Level => "No level correction",
+                        Upright::Vertical => "No vertical correction",
+                        Upright::Full => "No full correction",
+                        _ => "No Upright correction",
+                    };
+                    format!("{what}: {why}. Try Guided: draw lines along what should be vertical.")
+                });
+                Ok(json!({"mode": mode, "transform": transform, "note": note}))
             }
         ),
         cmd!(

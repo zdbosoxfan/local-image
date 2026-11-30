@@ -11606,6 +11606,19 @@
         },
         {
           "name": "LightCraft",
+          "used_for": "LR-EDIT-GEOM-UPRIGHT: posts among people are corrected; Upright says why it found nothing",
+          "commit": "b7994e8f60623529e1962837ce38b51e4eeabb0e",
+          "ours": "crates/lc-engine/src/cmd/develop.rs, crates/lc-engine/src/tests.rs, crates/lc-pipeline/src/tests_geometry.rs, crates/lc-pipeline/src/upright.rs, crates/lc-ui-egui/src/panels/right.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/b7994e8f60623529e1962837ce38b51e4eeabb0e"
+        },
+        {
+          "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
           "ours": "crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/cmd/query.rs, crates/lc-engine/src/tests_xmp.rs",
