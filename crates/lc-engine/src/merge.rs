@@ -405,7 +405,7 @@ impl MergeJob {
         if self.finish.auto_settings {
             // The owned byte buffer is released immediately after sensor decode, before
             // development/Auto scratch is allocated. No raw decode runs on the UI thread.
-            let (source, info) = crate::files::load_vec(out.dng, PREVIEW_EDGE)?;
+            let (source, info) = crate::files::load_vec_with(out.dng, PREVIEW_EDGE, &merged_raw_options())?;
             let mut settings = DevelopSettings::for_raw(info.as_shot_temp, info.as_shot_tint);
             apply_auto(&mut settings, &source, &info);
             prepared.auto = Some(settings);
@@ -707,7 +707,7 @@ fn render_preview(
     crop: Option<[f64; 4]>,
     ghost: Option<&li_raster::GrayFrame>,
 ) -> std::result::Result<Rgba8, String> {
-    let (src, info) = crate::files::load_bytes(dng, edge)?;
+    let (src, info) = crate::files::load_bytes_with(dng, edge, &merged_raw_options())?;
     let mut s = DevelopSettings::for_raw(info.as_shot_temp, info.as_shot_tint);
     if auto {
         apply_auto(&mut s, &src, &info);
@@ -746,6 +746,12 @@ fn render_preview(
         }
     }
     Ok(img)
+}
+
+/// How the Library decodes a merged DNG at its default settings ([`DevelopSettings::for_raw`]'s
+/// Raw Processing; the white balance, read from the decode, doesn't change decoding).
+fn merged_raw_options() -> crate::files::RawOptions {
+    crate::files::RawOptions::of(&DevelopSettings::for_raw(0.0, 0.0))
 }
 
 fn apply_auto(s: &mut DevelopSettings, src: &RgbFrame, info: &SourceInfo) {
@@ -1086,6 +1092,54 @@ mod tests {
             let p = source.get(x, y);
             assert!((p[0] - p[1]).abs() < 0.02 * p[1] && (p[2] - p[1]).abs() < 0.02 * p[1], "window at {x},{y} develops tinted: {p:?}");
         }
+    }
+
+    #[test]
+    fn previews_and_auto_settings_decode_merged_dngs_with_the_raw_processing_they_render_with() {
+        // green clipped on the sensor in a window, so the highlight modes rebuild it differently
+        let window = |x: usize, y: usize| (16..32).contains(&x) && (8..24).contains(&y);
+        let image = RgbFrame::from_fn(48, 32, |x, y| if window(x, y) { [0.8, 1.0, 0.9] } else { [0.15 + 0.004 * x as f32, 0.3, 0.2] });
+        let color = lightcraft_merge::FrameColor::Camera(Box::new(lightcraft_raw::ColorData {
+            illuminant: [21, 0],
+            color_matrix: [Some(li_color::Mat3::IDENTITY), None],
+            as_shot_neutral: Some([0.5, 1.0, 2.0 / 3.0]),
+            ..Default::default()
+        }));
+        let dng = lightcraft_merge::write_linear_dng(
+            &image,
+            &color,
+            lightcraft_geom::Orientation::Normal,
+            &lightcraft_meta::Metadata::default(),
+            0.0,
+            lightcraft_merge::DngSamples::Float,
+            Some(1.0),
+        )
+        .unwrap();
+        assert_eq!(merged_raw_options().highlights, DevelopSettings::for_raw(0.0, 0.0).raw.highlights);
+        let library = |opts: &crate::files::RawOptions, auto: bool| {
+            let (src, info) = crate::files::load_bytes_with(&dng, 48, opts).unwrap();
+            let mut s = DevelopSettings::for_raw(info.as_shot_temp, info.as_shot_tint);
+            if auto {
+                apply_auto(&mut s, &src, &info);
+            }
+            let req = RenderRequest { quality: Quality::Full, apply_crop: false, ..RenderRequest::fit(48, 48) };
+            (lightcraft_pipeline::render(&src, &info, &s, &req).image.data, s)
+        };
+        for auto in [false, true] {
+            let preview = render_preview(&dng, 48, auto, None, None).unwrap();
+            assert!(preview.data == library(&merged_raw_options(), auto).0, "preview (Auto {auto}) differs from the Library's render");
+            assert!(preview.data != library(&Default::default(), auto).0, "the decoder's base mode renders the window alike");
+        }
+
+        let dir = std::env::current_dir().unwrap().join("target").join(format!("merge-auto-decode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut job = batch_fixture().source;
+        job.sources[0].1 = dir.join("source.dng").to_string_lossy().into_owned();
+        job.finish.auto_settings = true;
+        let prepared = job.prepare_output(MergeOutput { dng: dng.clone(), preview: None, crop: None, info: json!({}) }).unwrap();
+        assert!(prepared.auto.as_ref() == Some(&library(&merged_raw_options(), true).1), "Auto Settings measured on another decode");
+        drop(prepared);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
