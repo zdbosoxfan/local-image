@@ -69,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [pc-codecs, pc-psd, pc-format, lc-raw, lc-meta, pc-svg]
+        crate: [pc-codecs, pc-format, lc-raw, lc-meta, pc-svg]
     runs-on: [self-hosted, Linux, X64, local-image-nightly]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

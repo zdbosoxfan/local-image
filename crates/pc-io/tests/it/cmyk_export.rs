@@ -23,7 +23,8 @@ fn cmyk_composites_export_inks_and_profile_for_tiff_and_jpeg() {
     for depth in [SampleType::U8, SampleType::U16, SampleType::F32] {
         let mut doc = composite(depth);
         let profile =
-            cmyk_profile(&CmykParams { description: "Test CMYK".into(), tvi: [0.26, 0.26, 0.26, 0.3], grid_a2b: 5, grid_b2a: 9, ..Default::default() });
+            cmyk_profile(&CmykParams { description: "Test CMYK".into(), tvi: [0.26, 0.26, 0.26, 0.3], grid_a2b: 5, grid_b2a: 9, ..Default::default() })
+                .unwrap();
         doc.icc_profile = Some(profile.to_bytes());
         for ext in ["tiff", "jpeg"] {
             let encoded = export(&doc, ext, &ExportOptions::default()).unwrap();
@@ -63,6 +64,7 @@ fn tagged_cmyk_merged_image_reads_through_its_embedded_profile() {
     let mut doc = composite(SampleType::U8);
     doc.icc_profile = Some(
         cmyk_profile(&CmykParams { description: "Merged CMYK".into(), tvi: [0.26, 0.26, 0.26, 0.3], grid_a2b: 5, grid_b2a: 9, ..Default::default() })
+            .unwrap()
             .to_bytes(),
     );
     doc.layers.truncate(1);
@@ -87,7 +89,9 @@ fn psd_fill_pixels_use_the_embedded_cmyk_profile() {
     use photocraft_doc::{Fill, LayerContent};
     let mut doc = Document::new("tagged fill", Size::new(4, 4), ColorMode::Cmyk, SampleType::U16);
     doc.icc_profile = Some(
-        cmyk_profile(&CmykParams { description: "Fill CMYK".into(), tvi: [0.26, 0.26, 0.26, 0.3], grid_a2b: 5, grid_b2a: 9, ..Default::default() }).to_bytes(),
+        cmyk_profile(&CmykParams { description: "Fill CMYK".into(), tvi: [0.26, 0.26, 0.26, 0.3], grid_a2b: 5, grid_b2a: 9, ..Default::default() })
+            .unwrap()
+            .to_bytes(),
     );
     let color = photocraft_color::Color::rgb(0.2, 0.4, 0.6);
     doc.layers.push(Layer::new("fill", LayerContent::Fill(Fill::Solid(color))));

@@ -151,13 +151,10 @@ impl CameraRawDialog {
     pub(crate) fn readout(&self, p: [f32; 2], lab: bool) -> Option<Value> {
         let q = self.pixel(p)?;
         let rgb = [q[0], q[1], q[2]];
-        let values = if lab {
-            let mut l = [0.0; 3];
-            self.lab_transform.eval(&rgb, &mut l);
-            [l[0] * 100.0, l[1] * 255.0 - 128.0, l[2] * 255.0 - 128.0]
-        } else {
-            rgb.map(|v| v * 255.0)
-        };
+        let mut l = [0.0; 3];
+        // A refused Lab conversion reads out the RGB values instead.
+        let lab = lab && self.lab_transform.eval(&rgb, &mut l).is_ok();
+        let values = if lab { [l[0] * 100.0, l[1] * 255.0 - 128.0, l[2] * 255.0 - 128.0] } else { rgb.map(|v| v * 255.0) };
         Some(json!({"position":p,"space":if lab {"lab"}else{"rgb"},"values":values,"alpha":q[3]}))
     }
     pub(crate) fn hover_sample(&self, vectorscope: bool) -> Option<HoverSample> {
@@ -166,8 +163,7 @@ impl CameraRawDialog {
         let rgb = [q[0], q[1], q[2]];
         let hue_saturation = if vectorscope {
             let mut scope_rgb = [0.0; 3];
-            self.scope_transform.eval(&rgb, &mut scope_rgb);
-            if scope_rgb.iter().all(|x| x.is_finite()) {
+            if self.scope_transform.eval(&rgb, &mut scope_rgb).is_ok() && scope_rgb.iter().all(|x| x.is_finite()) {
                 let (h, s) = photocraft_algo::vectorscope::hue_saturation(scope_rgb.map(|x| x.clamp(0.0, 1.0)));
                 Some([h, s])
             } else {
@@ -199,10 +195,10 @@ impl CameraRawDialog {
             .filter(|(i, p)| {
                 p[3] > 0.0 && p.iter().all(|v| v.is_finite()) && (!selected || self.selection.as_ref().and_then(|m| m.get(*i)).is_some_and(|v| *v > 0.0))
             })
-            .map(|(_, p)| {
+            .filter_map(|(_, p)| {
                 let mut rgb = [0.0; 3];
-                self.scope_transform.eval(&p[..3], &mut rgb);
-                [rgb[0], rgb[1], rgb[2], p[3]]
+                self.scope_transform.eval(&p[..3], &mut rgb).ok()?;
+                Some([rgb[0], rgb[1], rgb[2], p[3]])
             })
             .collect();
         let scope = Vectorscope::from_rgba(&pixels);

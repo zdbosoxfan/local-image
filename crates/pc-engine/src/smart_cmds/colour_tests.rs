@@ -20,7 +20,7 @@ fn close(actual: &[f32], expected: &[f32], epsilon: f32) {
 fn convert(pixels: &[f32], source: &Profile, target: &Profile, channels: usize) -> Vec<f32> {
     let transform = Transform::new(source, target, Intent::RelativeColorimetric, true).unwrap();
     let mut out = vec![0.0; pixels.len() / 4 * channels];
-    transform.convert_f32(pixels, 4, &mut out, channels, true);
+    transform.convert_f32(pixels, 4, &mut out, channels, true).unwrap();
     out
 }
 fn custom_cmyk() -> Profile {
@@ -31,6 +31,7 @@ fn custom_cmyk() -> Profile {
         grid_b2a: 9,
         ..Default::default()
     })
+    .unwrap()
 }
 
 #[test]
@@ -135,7 +136,7 @@ fn smart_colour_stack_retains_custom_cmyk_document_context() {
         let input = layer.surface().unwrap().read_region(doc.bounds());
         let mut rgb = [0.0f32; 3];
         // The compositor deliberately uses the same cached accelerated device transform.
-        to_rgb.eval_fast(&input[..4], &mut rgb);
+        to_rgb.eval_fast(&input[..4], &mut rgb).unwrap();
         for i in 0..3 {
             mean[i] += rgb[i] * 0.5;
         }
@@ -181,7 +182,7 @@ fn smart_colour_plain_lab_keeps_colours_outside_srgb_when_placing_in_p3() {
     let p3 = Builtin::DisplayP3.profile();
     let lab = Builtin::LabD50.profile();
     let mut lab_pixel = [0.0f32; 4];
-    Transform::new(p3, lab, Intent::RelativeColorimetric, true).unwrap().convert_f32(&[1.0, 0.0, 0.0, 0.55], 4, &mut lab_pixel, 4, true);
+    Transform::new(p3, lab, Intent::RelativeColorimetric, true).unwrap().convert_f32(&[1.0, 0.0, 0.0, 0.55], 4, &mut lab_pixel, 4, true).unwrap();
     let doc = document(ColorMode::Lab, SampleType::F32, lab, &lab_pixel);
     let image = source_image_in_profile("wide-lab.pcraft", &encode_source(&doc).unwrap(), PixelFormat::RGBA32F, p3).unwrap();
     let actual = image.surface.read_region(doc.bounds());

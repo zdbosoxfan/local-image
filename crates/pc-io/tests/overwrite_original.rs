@@ -38,7 +38,7 @@ fn overwrite_original_retains_profile_depth_metadata_and_converts_composite() {
             let t = photocraft_cms::Transform::new(profile.profile(), Builtin::Srgb.profile(), photocraft_cms::Intent::RelativeColorimetric, true).unwrap();
             let vals = new.to_normalized();
             let mut got = vec![0.0; vals.len()];
-            t.convert_f32(&vals, 3, &mut got, 3, false);
+            t.convert_f32(&vals, 3, &mut got, 3, false).unwrap();
             for pixel in got.as_chunks::<3>().0 {
                 for (value, wanted) in pixel.iter().zip([180.0 / 255.0, 50.0 / 255.0, 70.0 / 255.0]) {
                     assert!((value - wanted).abs() < 0.05, "{format:?}: {pixel:?}");

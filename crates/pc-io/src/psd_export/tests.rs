@@ -81,7 +81,7 @@ fn export_sized(doc: &Document, limit: u64) -> (PsdFile, Vec<String>) {
 fn a_file_that_fits_after_compression_stays_psd() {
     let doc = sized_document(false, SampleType::U8);
     let (file, warnings) = export_sized(&doc, SIZED_LIMIT);
-    assert_eq!(file.header.version, Version::Psd);
+    assert_eq!(file.written_version(), Version::Psd);
     assert!(warnings.iter().all(|w| !w.contains("PSB")), "{warnings:?}");
     let bytes = file.to_bytes().unwrap();
     assert!(bytes.len() as u64 + PSD_SAVE_HEADROOM <= SIZED_LIMIT, "{} bytes", bytes.len());
@@ -97,7 +97,7 @@ fn a_file_over_the_limit_after_compression_is_psb() {
     for depth in [SampleType::U8, SampleType::U16] {
         let doc = sized_document(true, depth);
         let (file, warnings) = export_sized(&doc, SIZED_LIMIT);
-        assert_eq!(file.header.version, Version::Psb, "{depth:?}");
+        assert_eq!(file.written_version(), Version::Psb, "{depth:?}");
         assert!(warnings.iter().any(|w| w == "encoded size exceeds 2 GB; written as PSB"), "{warnings:?}");
         let bytes = file.to_bytes().unwrap();
         assert!(bytes.len() as u64 > SIZED_LIMIT);
@@ -115,12 +115,12 @@ fn a_file_over_the_limit_after_compression_is_psb() {
 fn the_size_limit_is_the_exact_encoded_length() {
     let doc = sized_document(false, SampleType::U8);
     let len = export_sized(&doc, u64::MAX).0.to_bytes().unwrap().len() as u64;
-    assert_eq!(export_sized(&doc, len + PSD_SAVE_HEADROOM).0.header.version, Version::Psd);
-    assert_eq!(export_sized(&doc, len + PSD_SAVE_HEADROOM - 1).0.header.version, Version::Psb);
+    assert_eq!(export_sized(&doc, len + PSD_SAVE_HEADROOM).0.written_version(), Version::Psd);
+    assert_eq!(export_sized(&doc, len + PSD_SAVE_HEADROOM - 1).0.written_version(), Version::Psb);
     // The real limit: a small document stays PSD, a forced one is PSB.
     let small = document(1, 1);
-    assert_eq!(document_to_psd(&small).header.version, Version::Psd);
-    assert_eq!(document_to_psd_with(&small, &PsdExportOptions { force_psb: true, ..Default::default() }).0.header.version, Version::Psb);
+    assert_eq!(document_to_psd(&small).written_version(), Version::Psd);
+    assert_eq!(document_to_psd_with(&small, &PsdExportOptions { force_psb: true, ..Default::default() }).0.written_version(), Version::Psb);
     assert_eq!(psd_version(&document(30_001, 1), false), Version::Psb);
 }
 
@@ -131,10 +131,10 @@ fn a_multichannel_file_over_the_limit_is_psb() {
     doc.mode = ColorMode::Multichannel;
     doc.channels.push(photocraft_doc::AlphaChannel::new("Cyan", Surface::new(PixelFormat::GRAY8)));
     let (file, _) = export_sized(&doc, u64::MAX);
-    assert_eq!(file.header.version, Version::Psd);
+    assert_eq!(file.written_version(), Version::Psd);
     let len = file.to_bytes().unwrap().len() as u64;
     let (file, warnings) = export_sized(&doc, len + PSD_SAVE_HEADROOM - 1);
-    assert_eq!(file.header.version, Version::Psb);
+    assert_eq!(file.written_version(), Version::Psb);
     assert!(warnings.iter().any(|w| w.contains("written as PSB")), "{warnings:?}");
     let back = PsdFile::from_bytes(&file.to_bytes().unwrap()).unwrap();
     assert_eq!(back.header.version, Version::Psb);

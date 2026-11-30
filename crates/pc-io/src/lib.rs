@@ -43,6 +43,7 @@ mod psd_editable;
 mod psd_export;
 mod psd_generation;
 mod psd_import;
+mod psd_limits;
 pub mod raw;
 pub mod slices_map;
 pub mod smart_map;
@@ -185,7 +186,8 @@ fn import_stages(name: &str, bytes: &[u8], ctl: &lightcraft_sysmem::jobs::Interr
         return Ok(ImportResult { document: photocraft_format::load_from_bytes(bytes)?, warnings: Vec::new() });
     }
     if is_psd(bytes) {
-        let (file, merged_error) = PsdFile::from_bytes_recovering(bytes, psd_import::can_recover_layers)?;
+        let (file, merged) = PsdFile::from_bytes_and_merged_recovering(bytes, |_| false, psd_import::can_recover_layers)?;
+        let merged_error = merged.and_then(Result::err);
         // Nesting past the document model's cap could never be saved (.pcraft refuses it) and
         // would overflow the importer's recursion; reject the file with the actionable limit.
         psd_import::check_group_depth(&file)?;
@@ -278,11 +280,12 @@ pub fn merged_composite(file: &PsdFile) -> Result<Vec<[f32; 4]>, IoError> {
     let h = &file.header;
     // The preview loses signed/HDR precision; float references use the full-depth model path.
     // Missing integer previews also fall through to that decoder.
-    let img = if h.depth == 32 { None } else { file.composite_rgba8().ok() };
+    let img = if h.depth == 32 { None } else { psd_limits::composite_rgba8(file).ok() };
     // CMYK goes through the colour-managed model conversion (the PSD crate's RGBA preview is a
     // naive, profile-free conversion).
     if let (Some(img), false) = (img, matches!(h.color_mode, photocraft_psd::ColorMode::Lab | photocraft_psd::ColorMode::Cmyk)) {
-        let unmatte = file.merged_has_alpha();
+        // craft-psd already removes the matte from RGB composites.
+        let unmatte = file.merged_has_alpha() && h.color_mode != photocraft_psd::ColorMode::Rgb;
         return Ok(img
             .data
             .as_chunks::<4>()

@@ -1858,7 +1858,7 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/cmyk-proof");
         std::fs::create_dir_all(&dir).unwrap();
         let profile_path = dir.join("test-printer.icc");
-        std::fs::write(&profile_path, include_bytes!("../../../pc-cms/profiles/photocraft-coated-cmyk.icc")).unwrap();
+        std::fs::write(&profile_path, photocraft_cms::builtin::COATED_CMYK_ICC).unwrap();
         for dark in [true, false] {
             for width in [250.0, 400.0] {
                 for scale in [1.0, 1.5] {
@@ -1942,10 +1942,7 @@ mod tests {
         session.accept(&ordinary);
         let proof = lightcraft_pipeline::Proof {
             profile: Some(
-                lightcraft_pipeline::ProofProfile::try_from(std::sync::Arc::new(
-                    include_bytes!("../../../pc-cms/profiles/photocraft-coated-cmyk.icc").to_vec(),
-                ))
-                .unwrap(),
+                lightcraft_pipeline::ProofProfile::try_from(std::sync::Arc::new(photocraft_cms::builtin::COATED_CMYK_ICC.to_vec())).unwrap(),
             ),
             ..Default::default()
         };

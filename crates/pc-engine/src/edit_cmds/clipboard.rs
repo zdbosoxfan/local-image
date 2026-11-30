@@ -53,7 +53,7 @@ impl Clip {
         photocraft_compose::render_bands(doc, doc.bounds(), 128, |band| -> Result<()> {
             check()?;
             data.resize(band.px.len() * target.channels(), 0.0);
-            transform.convert_f32(band.px.as_flattened(), 4, &mut data, target.channels(), true);
+            transform.convert_f32(band.px.as_flattened(), 4, &mut data, target.channels(), true).map_err(cms_error)?;
             surface.write_region(band.rect, &data);
             check()
         })?;
@@ -90,14 +90,14 @@ impl Clip {
         let alpha_format = PixelFormat::new(source.mode, source.sample, true);
         let source_surface = if source.alpha { self.surface.clone() } else { self.surface.convert(alpha_format) };
         let mut pixel = vec![0.0; target.channels()];
-        transform.convert_f32(&source_surface.default_pixel(), alpha_format.channels(), &mut pixel, target.channels(), true);
+        transform.convert_f32(&source_surface.default_pixel(), alpha_format.channels(), &mut pixel, target.channels(), true).map_err(cms_error)?;
         let mut output = Surface::with_default(target, &pixel);
         let mut converted = Vec::new();
         for (coord, _) in source_surface.tiles() {
             let rect = coord.rect();
             let input = source_surface.read_region(rect);
             converted.resize(input.len() / alpha_format.channels() * target.channels(), 0.0);
-            transform.convert_f32(&input, alpha_format.channels(), &mut converted, target.channels(), true);
+            transform.convert_f32(&input, alpha_format.channels(), &mut converted, target.channels(), true).map_err(cms_error)?;
             output.write_region(rect, &converted);
         }
         output.prune();
@@ -166,7 +166,10 @@ mod tests {
         let surface = clip.for_document(&target, false, Intent::RelativeColorimetric, true).unwrap();
         let input = clip.surface.pixel(0, 0);
         let mut expected = [0.; 3];
-        Transform::new(Builtin::LinearSrgb.profile(), Builtin::Srgb.profile(), Intent::RelativeColorimetric, true).unwrap().eval(&input[..3], &mut expected);
+        Transform::new(Builtin::LinearSrgb.profile(), Builtin::Srgb.profile(), Intent::RelativeColorimetric, true)
+            .unwrap()
+            .eval(&input[..3], &mut expected)
+            .unwrap();
         let actual = surface.pixel(0, 0);
         for i in 0..3 {
             assert!((actual[i] - expected[i]).abs() <= 1.1 / 65535., "{actual:?} vs {expected:?}");
@@ -211,7 +214,7 @@ mod tests {
     #[test]
     fn clipboard_colour_merged_custom_cmyk_uses_real_document_profile() {
         use photocraft_cms::synth::{CmykParams, cmyk_profile};
-        let profile = cmyk_profile(&CmykParams { tvi: [0.45; 4], grid_a2b: 3, grid_b2a: 3, ..Default::default() });
+        let profile = cmyk_profile(&CmykParams { tvi: [0.45; 4], grid_a2b: 3, grid_b2a: 3, ..Default::default() }).unwrap();
         let mut doc = Document::new("CMYK", Size::new(2, 2), ColorMode::Cmyk, SampleType::F32);
         doc.icc_profile = Some(profile.to_bytes());
         let format = PixelFormat::new(ColorMode::Cmyk, SampleType::F32, true);
@@ -223,7 +226,7 @@ mod tests {
         let clip = Clip::from_document(&doc).unwrap();
         let transform = Transform::new(Builtin::Srgb.profile(), &profile, Intent::RelativeColorimetric, true).unwrap();
         let mut expected = [0.; 4];
-        transform.eval(&rendered.px[0][..3], &mut expected);
+        transform.eval(&rendered.px[0][..3], &mut expected).unwrap();
         let actual = clip.surface.pixel(0, 0);
         for i in 0..4 {
             assert!((actual[i] - expected[i]).abs() < 0.0001, "{actual:?} != {expected:?}");

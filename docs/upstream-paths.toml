@@ -41,12 +41,12 @@ skip = ["docs/", "book/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/",
 
 [photocraft.moved]
 "crates/affinity/" = { ours = "crates/pc-affinity/", to = "craft-libs craft-affinity", at = "8c7544ed2a16b33dae8e56fcbe7aa36605fdc23c" }   # 2026-11-14
-"crates/cms/" = { ours = "crates/pc-cms/", to = "craft-libs craft-cms", at = "2b75a0092d9cdefe274082a39fcf389c3b5b53f4" }                  # 2026-11-11
 "crates/codecs/" = { ours = "crates/pc-codecs/", to = "craft-libs craft-image-codecs", at = "b0e0bcc6c470d39a21fac74fcdf966604a000af7" }   # 2026-11-13, PR 14236 (squash commit; removes crates/codecs)
-"crates/heif/" = { ours = "crates/pc-heif/", to = "craft-libs craft-heif", at = "5d4b68f04cfefada1404fb709eb9ca2d3575f303" }               # 2026-11-11
-"crates/psd/" = { ours = "crates/pc-psd/", to = "craft-libs craft-psd", at = "74330157cb601573ae4523a95bb9132822fc3918" }                  # 2026-11-12
 
 [photocraft.unmapped]
+"crates/cms/" = "moved to craft-libs craft-cms in 2b75a0092; Local Image uses craft-cms as a git dependency (2026-11-30)"
+"crates/psd/" = "moved to craft-libs craft-psd in 74330157c; Local Image uses craft-psd as a git dependency (2026-11-30)"
+"crates/heif/" = "moved to craft-libs craft-heif in 5d4b68f04; Local Image uses craft-heif as a git dependency (2026-11-30)"
 "crates/raw/" = "Local Image reads RAW with lc-raw (LightCraft)"
 "crates/ipp/" = "printing (CUPS/IPP) is not ported"
 "apps/photocraft-cli/" = "merged into apps/local-image-cli; port by hand"
@@ -75,10 +75,8 @@ skip = ["docs/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/", "nix/", 
 "crates/sysmem/" = "crates/lc-sysmem/"
 "crates/ui-egui/" = "crates/lc-ui-egui/"
 
-[lightcraft.moved]
-"crates/tiff/" = { ours = "crates/lc-tiff/", to = "craft-libs craft-tiff", at = "c5d60d2fa7afa4e0d29bfba25dd30a64e71b62a4" }   # 2026-11-11, PR 4088
-
 [lightcraft.unmapped]
+"crates/tiff/" = "moved to craft-libs craft-tiff in c5d60d2fa; Local Image uses craft-tiff as a git dependency (2026-11-30)"
 "crates/color/" = "merged into li-color; port by hand"
 "crates/raster/" = "merged into li-raster; port by hand"
 "crates/testkit/" = "merged into li-testkit; port by hand"

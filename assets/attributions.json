@@ -4021,21 +4021,6 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "Path records: saved paths (image resources 2000–2997), the work path (resource 1025) and vector masks (vmsk / vsms layer blocks).",
-          "upstream": "crates/psd/src/path.rs",
-          "commit": "7c77143b97d2e4530dda666dbdd8677483f858e3",
-          "ours": "crates/pc-psd/src/path.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/7c77143b97d2e4530dda666dbdd8677483f858e3/crates/psd/src/path.rs"
-        },
-        {
-          "name": "PhotoCraft",
           "used_for": "PNG via the png crate directly: 8/16-bit, Adam7 read (and write), iCCP, eXIf, tEXt/zTXt/iTXt (XMP in XML:com.adobe.xmp), pHYs.",
           "upstream": "crates/codecs/src/codecs/png.rs",
           "commit": "21f1012ce2ef3d90c2f6e867dd84c0edc13d6401",
@@ -4214,81 +4199,6 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "Channel image data codecs: Raw, RLE (PackBits), ZIP, and ZIP with prediction.",
-          "upstream": "crates/psd/src/compression.rs",
-          "commit": "0fb4bbf1dbf25a56bd1e11e412747bc2a07559fe",
-          "ours": "crates/pc-psd/src/compression.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/0fb4bbf1dbf25a56bd1e11e412747bc2a07559fe/crates/psd/src/compression.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "used_for": "Malformed input handling: every error path must return Err, never panic.",
-          "upstream": "crates/psd/tests/malformed.rs",
-          "commit": "0fb4bbf1dbf25a56bd1e11e412747bc2a07559fe",
-          "ours": "crates/pc-psd/tests/it/malformed.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/0fb4bbf1dbf25a56bd1e11e412747bc2a07559fe/crates/psd/tests/malformed.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "used_for": "Photoshop ActionDescriptor structures (OSType-tagged key/value trees).",
-          "upstream": "crates/psd/src/descriptor.rs",
-          "commit": "64a02107bad9281e0cebfad3afab66481d79cbb8",
-          "ours": "crates/pc-psd/src/descriptor.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/64a02107bad9281e0cebfad3afab66481d79cbb8/crates/psd/src/descriptor.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "used_for": "Patterns: the global Patt / Pat2 / Pat3 tagged blocks (8 / 16 / 32-bit documents) and standalone .pat files.",
-          "upstream": "crates/psd/src/patterns.rs",
-          "commit": "16341720c0166050b43b64c13f1d106577853b9c",
-          "ours": "crates/pc-psd/src/patterns.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/16341720c0166050b43b64c13f1d106577853b9c/crates/psd/src/patterns.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "used_for": "Sample helpers and RGBA8 convenience extraction.",
-          "upstream": "crates/psd/src/pixels.rs",
-          "commit": "04396dd85f7e234702cd09ef48b0e8b2f58b7aed",
-          "ours": "crates/pc-psd/src/pixels.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/04396dd85f7e234702cd09ef48b0e8b2f58b7aed/crates/psd/src/pixels.rs"
-        },
-        {
-          "name": "PhotoCraft",
           "used_for": "# photocraft-io",
           "upstream": "crates/io/src/lib.rs",
           "commit": "fd351918e52f31df3f692a063c5db959bc5c9365",
@@ -4346,36 +4256,6 @@
             "licenses/photocraft-NOTICE"
           ],
           "url": "https://github.com/storytold/photocraft/blob/fd351918e52f31df3f692a063c5db959bc5c9365/crates/io/tests/tiff_layers.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "used_for": "Nested layer tree reconstruction from section dividers.",
-          "upstream": "crates/psd/src/tree.rs",
-          "commit": "fd351918e52f31df3f692a063c5db959bc5c9365",
-          "ours": "crates/pc-psd/src/tree.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/fd351918e52f31df3f692a063c5db959bc5c9365/crates/psd/src/tree.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "used_for": "Layer tree reconstruction.",
-          "upstream": "crates/psd/tests/tree.rs",
-          "commit": "fd351918e52f31df3f692a063c5db959bc5c9365",
-          "ours": "crates/pc-psd/tests/it/tree.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/fd351918e52f31df3f692a063c5db959bc5c9365/crates/psd/tests/tree.rs"
         },
         {
           "name": "PhotoCraft",
@@ -4844,21 +4724,6 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "Photoshop ActionDescriptor structures (OSType-tagged key/value trees).",
-          "upstream": "crates/psd/src/descriptor.rs",
-          "commit": "f86517a029d96f887cd82ff8062a5e7759372c5e",
-          "ours": "crates/pc-psd/src/descriptor.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/f86517a029d96f887cd82ff8062a5e7759372c5e/crates/psd/src/descriptor.rs"
-        },
-        {
-          "name": "PhotoCraft",
           "used_for": "[Document] → PSD/PSB.",
           "upstream": "crates/io/src/psd_export.rs",
           "commit": "e2aa19341f73a254f901c7c8c8c2e3a7e919ea44",
@@ -4945,21 +4810,6 @@
             "licenses/photocraft-NOTICE"
           ],
           "url": "https://github.com/storytold/photocraft/blob/0d058f4c29dee846bc48635014366922ba81011e/crates/io/src/psd_export.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "used_for": "Image resources section (8BIM resource blocks).",
-          "upstream": "crates/psd/src/resources.rs",
-          "commit": "6f1c4481bfe158eccd5ed9b0bae344145f74e165",
-          "ours": "crates/pc-psd/src/resources.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/6f1c4481bfe158eccd5ed9b0bae344145f74e165/crates/psd/src/resources.rs"
         },
         {
           "name": "PhotoCraft",
@@ -8075,7 +7925,7 @@
           "name": "PhotoCraft",
           "used_for": "fix(psd): prioritize 16-bit and 32-bit global layer blocks over compatibility section (#4928) (#4950)",
           "commit": "3260f6abb974660bf93af8c14f1c731d29d73cde",
-          "ours": "crates/pc-io/src/psd_export.rs, crates/pc-io/src/psd_import.rs, crates/pc-psd/src/file.rs",
+          "ours": "crates/pc-io/src/psd_export.rs, crates/pc-io/src/psd_import.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",
@@ -8089,7 +7939,7 @@
           "name": "PhotoCraft",
           "used_for": "PSD: Mt16/Mt32 blocks mark the merged image's transparency (#5178)",
           "commit": "ff57499774f65a733413b45a645516476741c43b",
-          "ours": "crates/pc-io/tests/it/psd32_export.rs, crates/pc-psd/src/file.rs",
+          "ours": "crates/pc-io/tests/it/psd32_export.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",
@@ -8145,7 +7995,7 @@
           "name": "PhotoCraft",
           "used_for": "PSD: cap pattern memory across a parse, reject mixed-depth pattern channels (#5198) (#5207)",
           "commit": "a7301f1db89b2f24b0fb6d1334b424da898faf0b",
-          "ours": "crates/pc-io/src/pattern_map.rs, crates/pc-psd/src/abr.rs, crates/pc-psd/src/patterns.rs, crates/pc-psd/src/slices.rs",
+          "ours": "crates/pc-io/src/pattern_map.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",
@@ -8187,7 +8037,7 @@
           "name": "PhotoCraft",
           "used_for": "PSD import: ResolutionInfo stays pixels per inch when the display unit is cm (#5280)",
           "commit": "a954194277121a1673cfd579d0182929bb21a705",
-          "ours": "crates/pc-io/src/psd_import.rs, crates/pc-io/tests/it/psd_structure.rs, crates/pc-psd/src/resources.rs",
+          "ours": "crates/pc-io/src/psd_import.rs, crates/pc-io/tests/it/psd_structure.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",
@@ -8817,7 +8667,7 @@
           "name": "PhotoCraft",
           "used_for": "fix(psd): recover layered imports with damaged merged data (#6170)",
           "commit": "3cb3580a46ba080d7ce4a037efc0a921724bd939",
-          "ours": "crates/pc-io/src/lib.rs, crates/pc-io/src/psd_import.rs, crates/pc-io/tests/it/corpus.rs, crates/pc-io/tests/it/main.rs, crates/pc-io/tests/it/psd_damaged_merged.rs, crates/pc-io/tests/it/psd_structure.rs, crates/pc-psd/src/file.rs, crates/pc-psd/tests/it/corpus.rs, +2 more",
+          "ours": "crates/pc-io/src/lib.rs, crates/pc-io/src/psd_import.rs, crates/pc-io/tests/it/corpus.rs, crates/pc-io/tests/it/main.rs, crates/pc-io/tests/it/psd_damaged_merged.rs, crates/pc-io/tests/it/psd_structure.rs, +2 more",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",
@@ -9069,7 +8919,7 @@
           "name": "PhotoCraft",
           "used_for": "Color: Dot Gain 20%-compatible default working gray, as in Photoshop (#4610)",
           "commit": "4062d40070d248c957a7aea7927c510481c98879",
-          "ours": "crates/pc-cms/src/builtin.rs, crates/pc-cms/tests/coverage/builtin_coverage.rs, crates/pc-engine/src/color_cmds.rs, crates/pc-engine/src/display_color_tests.rs, crates/pc-engine/src/layer_command_tests.rs, crates/pc-ui-egui/src/chrome_ui.rs",
+          "ours": "crates/pc-engine/src/color_cmds.rs, crates/pc-engine/src/display_color_tests.rs, crates/pc-engine/src/layer_command_tests.rs, crates/pc-ui-egui/src/chrome_ui.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",
@@ -9458,20 +9308,6 @@
           "url": "https://github.com/storytold/photocraft/commit/b97a72ac794b0ac6849b7b33f07eadd8e298615f"
         },
         {
-          "name": "PhotoCraft",
-          "used_for": "fix(psd): make packbits::decode_into crate-private and overflow-safe (#6950)",
-          "commit": "e3224000cac1a30a19e239d67dcad110ccb7c8b2",
-          "ours": "crates/pc-psd/src/compression.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/commit/e3224000cac1a30a19e239d67dcad110ccb7c8b2"
-        },
-        {
           "name": "LightCraft",
           "used_for": "Refuse catalog snapshots with an out-of-range seq",
           "commit": "035d572ac81ae8bfa87817bb189fb014e7a6018c",
@@ -9561,19 +9397,6 @@
             "licenses/lightcraft-NOTICE"
           ],
           "url": "https://github.com/storytold/lightcraft/commit/3bb13afdead2ceb4f97850726e1532e1f03353fb"
-        },
-        {
-          "name": "LightCraft",
-          "used_for": "tiff: bound total entries across a parse (#2136)",
-          "commit": "555eb4c9fd28b433b10a8fb162b532a66109079d",
-          "ours": "crates/lc-tiff/src/reader.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/commit/555eb4c9fd28b433b10a8fb162b532a66109079d"
         },
         {
           "name": "LightCraft",
@@ -9971,20 +9794,6 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "PSD: layer_tree_max_depth hoists layers under unclosed dividers past the cap (#5758) (#5759)",
-          "commit": "0f0f58c2ab369a07241e0dcfb3d1cf6792829488",
-          "ours": "crates/pc-psd/src/tree.rs, crates/pc-psd/tests/it/tree.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/commit/0f0f58c2ab369a07241e0dcfb3d1cf6792829488"
-        },
-        {
-          "name": "PhotoCraft",
           "used_for": "History Brush: bound the stroke before its dense buffers (#4961)",
           "commit": "205c9c173721fadceeeb3695794387eceabe8950",
           "ours": "crates/pc-engine/src/retouch_cmds.rs, crates/pc-engine/src/retouch_cmds/tests.rs",
@@ -10015,7 +9824,7 @@
           "name": "PhotoCraft",
           "used_for": "Fix mixed-order TIFF type transforms and reject unsafe geometry",
           "commit": "ec56c286ddf21fe0b4b62ad491f31eeeed869213",
-          "ours": "crates/pc-io/src/psd_import.rs, crates/pc-psd/src/tiff.rs, crates/pc-text/src/psd.rs, crates/pc-io/src/blocks.rs",
+          "ours": "crates/pc-io/src/psd_import.rs, crates/pc-text/src/psd.rs, crates/pc-io/src/blocks.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",
@@ -10425,7 +10234,7 @@
           "name": "LightCraft",
           "used_for": "sec: bound heic-rs 0.1.4 work around hostile HEIF containers",
           "commit": "b88f72b9df68f07a080772d7fb16a92d6f7db837",
-          "ours": "crates/pc-heif/src/census.rs, crates/pc-heif/src/lib.rs, crates/pc-heif/src/tests_hardening.rs",
+          "ours": "crates/pc-codecs/tests/it/heif_hardening.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -10438,7 +10247,7 @@
           "name": "LightCraft",
           "used_for": "heif: bound iloc item-extent visits before reconstructing in probe",
           "commit": "178eef790bd8872a6f60f7b1a0fb7b67499acc59",
-          "ours": "crates/pc-heif/src/lib.rs, crates/pc-heif/src/tests_hardening.rs",
+          "ours": "crates/pc-codecs/tests/it/heif_hardening.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -10451,7 +10260,7 @@
           "name": "LightCraft",
           "used_for": "security(heif): budget every reconstruction before it runs",
           "commit": "269495cd3867e9feee1876ac641627ba23c7dabb",
-          "ours": "crates/pc-heif/src/lib.rs, crates/pc-heif/src/tests_hardening.rs",
+          "ours": "crates/pc-codecs/tests/it/heif_hardening.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -10464,7 +10273,7 @@
           "name": "LightCraft",
           "used_for": "security(heif): scan the primary item before heic_rs::probe, the alpha plane, and each thumbnail candidate",
           "commit": "0c71f75325b5f707bbe8e7ef6324e6e14a8f51e6",
-          "ours": "crates/pc-heif/src/lib.rs, crates/pc-heif/src/tests_hardening.rs",
+          "ours": "crates/pc-codecs/tests/it/heif_hardening.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -10516,7 +10325,7 @@
           "name": "LightCraft",
           "used_for": "security/raw: bound hostile-memory paths in raw decoders",
           "commit": "d00df6319cd382b67c25f2d4bd540b87261318eb",
-          "ours": "crates/lc-raw/src/dngwrite.rs, crates/lc-raw/src/opcodes.rs, crates/lc-raw/src/preview.rs, crates/lc-raw/src/tiffraw.rs, crates/lc-raw/tests/it/dng.rs, crates/lc-tiff/src/image.rs",
+          "ours": "crates/lc-raw/src/dngwrite.rs, crates/lc-raw/src/opcodes.rs, crates/lc-raw/src/preview.rs, crates/lc-raw/src/tiffraw.rs, crates/lc-raw/tests/it/dng.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -10529,7 +10338,7 @@
           "name": "LightCraft",
           "used_for": "security/meta,merge,raw,tiff,denoise: bound memory sized by attacker-shaped inputs",
           "commit": "d8ceb3a6af2b5bd86fdcb947eb8a4f5b1c372125",
-          "ours": "crates/lc-meta/src/xmp.rs, crates/lc-tiff/src/makernote.rs, crates/lc-merge/src/lib.rs, crates/lc-merge/src/pano/camera.rs, crates/lc-merge/src/pano/mod.rs, crates/lc-merge/tests/it/pano_coverage.rs, crates/lc-engine/src/merge.rs, crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/preset_import.rs, crates/lc-engine/src/crs.rs, crates/lc-meta/src/xmp_merge.rs, crates/lc-meta/src/file_info.rs, crates/lc-meta/src/exif.rs, crates/lc-meta/src/lib.rs, crates/lc-tiff/src/reader.rs, crates/pc-engine/src/vector_packages/pdf_export.rs",
+          "ours": "crates/lc-meta/src/xmp.rs, crates/lc-merge/src/lib.rs, crates/lc-merge/src/pano/camera.rs, crates/lc-merge/src/pano/mod.rs, crates/lc-merge/tests/it/pano_coverage.rs, crates/lc-engine/src/merge.rs, crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/preset_import.rs, crates/lc-engine/src/crs.rs, crates/lc-meta/src/xmp_merge.rs, crates/lc-meta/src/file_info.rs, crates/lc-meta/src/exif.rs, crates/lc-meta/src/lib.rs, crates/pc-engine/src/vector_packages/pdf_export.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -11632,19 +11441,6 @@
         },
         {
           "name": "craft-libs",
-          "used_for": "craft-cms: per-profile budgets for decoded curve samples and CLUT values (#815)",
-          "commit": "b59aeeb10a2b8a6d6e427f18d10c87df52dffae0",
-          "ours": "crates/pc-cms/src/profile.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/craft-libs-LICENSE-APACHE",
-            "licenses/craft-libs-LICENSE-MIT",
-            "licenses/craft-libs-NOTICE"
-          ],
-          "url": "https://github.com/storytold/craft-libs/commit/b59aeeb10a2b8a6d6e427f18d10c87df52dffae0"
-        },
-        {
-          "name": "craft-libs",
           "used_for": "EXR: read only the channels and rows a frame needs, and a crafted DWA file no longer crashes (#1953)",
           "commit": "5fd8db24b1c952a480f90dbda4544660cbee1af8",
           "ours": "crates/pc-codecs/src/codecs/dwa_guard.rs, crates/pc-codecs/src/codecs/exr.rs, crates/pc-codecs/tests/it/limits.rs",
@@ -12573,20 +12369,6 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "fix(cms): charge decoded CLUT values against a per-profile budget (#11055)",
-          "commit": "c6a71929efd1163418a287d21749aa9444b6e916",
-          "ours": "crates/pc-cms/src/profile.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/commit/c6a71929efd1163418a287d21749aa9444b6e916"
-        },
-        {
-          "name": "PhotoCraft",
           "used_for": "fix(algo): Filter Gallery reach no longer overflows on out-of-range stored effect values",
           "commit": "7f5e103ff1e9fd02fe700f3c04a6df4a90152129",
           "ours": "crates/pc-algo/src/artistic.rs, crates/pc-algo/src/artistic_fx.rs",
@@ -13046,20 +12828,6 @@
             "licenses/photocraft-NOTICE"
           ],
           "url": "https://github.com/storytold/photocraft/commit/37a01ca8746c121170644a07968d11263ef64407"
-        },
-        {
-          "name": "PhotoCraft",
-          "used_for": "PSD: flat files keep their spot and alpha channels (#10260)",
-          "commit": "9a390661b5e265d756233a59c5c20c9f7e9dfbcd",
-          "ours": "crates/pc-psd/src/file.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/commit/9a390661b5e265d756233a59c5c20c9f7e9dfbcd"
         },
         {
           "name": "PhotoCraft",
@@ -14078,19 +13846,6 @@
         },
         {
           "name": "LightCraft",
-          "used_for": "security(heif): count alpha-grid tiles and bound hvcC parameter sets before heic-rs (#3645)",
-          "commit": "a42ee7042fee0f18e929b0f54e3c9d7a6369cf43",
-          "ours": "crates/pc-heif/src/lib.rs, crates/pc-heif/src/pps.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/commit/a42ee7042fee0f18e929b0f54e3c9d7a6369cf43"
-        },
-        {
-          "name": "LightCraft",
           "used_for": "security(meta): linear entity decoding, indexed keyword de-duplication, bounded XMP path building (#3672)",
           "commit": "f786b87533e58c6d31c7f9f2897814904448f39a",
           "ours": "crates/lc-meta/src/xmp.rs, crates/lc-meta/src/iptc.rs, crates/lc-engine/src/preset_luminar.rs",
@@ -14335,7 +14090,7 @@
           "name": "PhotoCraft",
           "used_for": "PSD save: choose PSB by the encoded size, not the raw estimate (#5285)",
           "commit": "1e076433dce771aad46d10f4530745acfb5547a7",
-          "ours": "crates/pc-psd/src/compression.rs, crates/pc-psd/src/file.rs, crates/pc-psd/src/resources.rs, crates/pc-io/src/psd_export.rs, crates/pc-io/src/psd_export/tests.rs, crates/pc-io/src/multichannel_map.rs",
+          "ours": "crates/pc-io/src/psd_export.rs, crates/pc-io/src/psd_export/tests.rs, crates/pc-io/src/multichannel_map.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",
@@ -15657,6 +15412,13 @@
           ]
         },
         {
+          "name": "Coated FOGRA39 (fitted, craft-cms) ICC profile",
+          "author": "craft-cms contributors, fitted to the FOGRA39 characterisation data (source: Fogra, www.fogra.org)",
+          "used_for": "The built-in Coated FOGRA39 CMYK profile, shipped inside craft-cms.",
+          "licence": "CC0-1.0",
+          "url": "https://github.com/storytold/craft-libs"
+        },
+        {
           "name": "BIZ UDPGothic, BIZ UDMincho, Shippori Mincho, Noto Sans CJK SC, Noto Sans Arabic and Noto Sans Thai (craft-fonts)",
           "author": "The BIZ UDGothic and BIZ UDMincho Project Authors (Morisawa); The Shippori Mincho Project Authors; The Noto Project Authors (Adobe, Google and contributors)",
           "used_for": "Japanese, Simplified Chinese, Arabic and Thai UI/type fallback in desktop builds using the pinned craft-fonts input; all official desktop releases.",
@@ -16505,6 +16267,13 @@
           "url": "https://github.com/servo/core-foundation-rs"
         },
         {
+          "name": "core_detect",
+          "version": "1.0.0",
+          "used_for": "A `no_std` version of the `std::is_x86_feature_detected!` macro.",
+          "licence": "MIT/Apache-2.0",
+          "url": "https://github.com/thomcc/core_detect"
+        },
+        {
           "name": "cpufeatures",
           "version": "0.2.17",
           "used_for": "Lightweight runtime CPU feature detection for aarch64, loongarch64, and x86/x86_64 targets, with no_std support and support for mobile targets including Android and iOS",
@@ -16517,6 +16286,34 @@
           "used_for": "Lightweight runtime CPU feature detection for aarch64, loongarch64, and x86/x86_64 targets, with no_std support and support for mobile targets including Android and iOS",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/RustCrypto/utils"
+        },
+        {
+          "name": "craft-cms",
+          "version": "0.1.0",
+          "used_for": "Pure-Rust ICC v2/v4 colour management: profile parsing and writing, transforms, rendering intents, black point compensation",
+          "licence": "MIT OR Apache-2.0",
+          "url": "https://github.com/storytold/craft-libs"
+        },
+        {
+          "name": "craft-heif",
+          "version": "0.1.0",
+          "used_for": "Optional HEIF/HEIC still-image decoder: heic-rs for the container and HEVC, libheif-matching colour conversion, panic-guarded.",
+          "licence": "MIT OR Apache-2.0",
+          "url": "https://github.com/storytold/craft-libs"
+        },
+        {
+          "name": "craft-psd",
+          "version": "0.1.0",
+          "used_for": "Faithful, lossless reader and writer for Adobe Photoshop PSD and PSB files, and for the Photoshop resource files that share their primitives (ABR, ASL, ACO, ACT, ASE, GRD, PAT, ATN, CSH, SHC)",
+          "licence": "MIT OR Apache-2.0",
+          "url": "https://github.com/storytold/craft-libs"
+        },
+        {
+          "name": "craft-tiff",
+          "version": "0.1.0",
+          "used_for": "TIFF and BigTIFF IFD reader and writer: every field type, the Exif/GPS/Interop pointer IFDs, maker-note IFDs, strip and tile layout.",
+          "licence": "MIT OR Apache-2.0",
+          "url": "https://github.com/storytold/craft-libs"
         },
         {
           "name": "crc32fast",
@@ -16797,6 +16594,13 @@
           "used_for": "Minimal 2D math library for GUI work",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/emilk/egui/tree/main/crates/emath"
+        },
+        {
+          "name": "encoding_rs",
+          "version": "0.8.44",
+          "used_for": "A Gecko-oriented implementation of the Encoding Standard",
+          "licence": "(Apache-2.0 OR MIT) AND BSD-3-Clause",
+          "url": "https://github.com/hsivonen/encoding_rs"
         },
         {
           "name": "endi",
@@ -18024,6 +17828,13 @@
           "url": "https://github.com/shssoichiro/maybe-rayon"
         },
         {
+          "name": "md-5",
+          "version": "0.10.6",
+          "used_for": "MD5 hash function",
+          "licence": "MIT OR Apache-2.0",
+          "url": "https://github.com/RustCrypto/hashes"
+        },
+        {
           "name": "md5",
           "version": "0.8.1",
           "used_for": "The package provides the MD5 hash function.",
@@ -18113,6 +17924,13 @@
           "used_for": "Implementation crate for multiversion",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/calebzulawski/multiversion"
+        },
+        {
+          "name": "multiversion_no_op",
+          "version": "1.0.0",
+          "used_for": "Provides a pass-through function attribute called multiversion for optimizing build times",
+          "licence": "Apache-2.0 OR MIT",
+          "url": "https://github.com/hsivonen/multiversion_no_op"
         },
         {
           "name": "naga",

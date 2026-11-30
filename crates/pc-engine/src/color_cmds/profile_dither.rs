@@ -92,7 +92,7 @@ fn surface(s: &Surface, to: PixelFormat, t: &Transform, bounds: Rect) -> Result<
     let (ss, ds) = (s.channels(), to.channels());
     let (ni, no) = (t.inputs(), t.outputs());
     let mut converted_default = [0.0; 16];
-    t.convert_f32(&s.default_pixel(), ss, &mut converted_default[..ds], ds, true);
+    t.convert_f32(&s.default_pixel(), ss, &mut converted_default[..ds], ds, true).map_err(cms_err)?;
     let mut out = Surface::with_default(to, &converted_default[..ds]);
     let default = s.default_bytes();
     let outside = s.tiles().map(|(c, _)| *c).filter(|c| !in_canvas_tiles(*c, bounds));
@@ -116,7 +116,7 @@ fn surface(s: &Surface, to: PixelFormat, t: &Transform, bounds: Rect) -> Result<
             for (d, s) in input.iter_mut().zip(sp).take(ni) {
                 *d = f32::from(*s) / 255.0;
             }
-            t.eval_fast(&input[..ni], &mut output[..no]);
+            t.eval_fast(&input[..ni], &mut output[..no]).map_err(cms_err)?;
             // The hash can return 1.0; recenter its 65536 bins strictly inside (0, 1).
             let threshold = (f64::from(photocraft_color::dither_noise(x, y)) * 65535.0 + 0.5) / 65536.0;
             for (d, value) in dp.iter_mut().zip(output).take(no) {

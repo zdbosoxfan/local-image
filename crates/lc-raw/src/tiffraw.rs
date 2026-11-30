@@ -759,7 +759,9 @@ mod hostile_tile_tests {
         let (small, largest) = (grid(1 << 16), grid(1 << 28));
         assert!(refused(read_image(&stream, &small, ByteOrder::Little, Packing::Msb).err()));
         assert!(refused(read_image_in(crate::Mode::Header, &stream, &small, ByteOrder::Little, Packing::Msb).err()));
-        assert!(refused(check_image(&stream, &largest).err()));
+        // At most one chunk is built per file byte, so the largest grid's 65,536 tiles need a file that long.
+        let file = [stream.as_slice(), &[0; 1 << 16]].concat();
+        assert!(refused(check_image(&file, &largest).err()));
     }
 
     /// Enough packed bytes for `check_image` (128 for these 262,144 samples) but too few for Deflate, even at its best
@@ -941,7 +943,8 @@ mod batch_tests {
             for float in [false, true] {
                 let mut info = tiled_info(5, 3, 2, planar, float);
                 let mut file = Vec::new();
-                for chunk in info.chunks(0) {
+                // Only the chunk geometry is used here; any length past the chunk count lists them all.
+                for chunk in info.chunks(u64::MAX) {
                     let channels = if planar { 1 } else { 3 };
                     let mut encoded = Vec::new();
                     for y in 0..2 {

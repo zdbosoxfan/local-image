@@ -95,12 +95,13 @@ mod tests {
             let mut builder = PsdBuilder::new(2, 1).depth(16);
             builder.composite(PixelData::Rgba16(vec![1, 13000, 65534, 32768, 23000, 2, 65535, 65535]));
             let mut file = PsdFile::from_bytes(&builder.to_bytes().unwrap()).unwrap();
-            let planar = if float {
+            // Planar big-endian RGBA, authored here: the builder stores a transparent RGB composite
+            // against white, as Photoshop does (PhotoCraft cf83e0582).
+            let planar: Vec<u8> = if float {
                 file.header.depth = 32;
-                // Planar big-endian RGBA, independently authored float reference.
                 [-0.25f32, 0.0, 0.5, 1.0, 2.0, 0.25, 0.5, 1.0].into_iter().flat_map(f32::to_be_bytes).collect()
             } else {
-                file.decode_merged().unwrap()
+                [1u16, 23000, 13000, 2, 65534, 65535, 32768, 65535].into_iter().flat_map(u16::to_be_bytes).collect()
             };
             file.image_data = photocraft_psd::ImageData::encode(Compression::ZipPrediction, &planar, &file.header).unwrap();
             let image = decode(&file.to_bytes().unwrap(), &Limits::default()).unwrap();

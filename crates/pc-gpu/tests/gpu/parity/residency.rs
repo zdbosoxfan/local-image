@@ -472,6 +472,7 @@ fn pattern_context_tracks_document_cmyk_profile() {
         grid_b2a: 9,
         ..Default::default()
     })
+    .unwrap()
     .to_bytes();
     let initial = photocraft_compose::flatten(&d).px;
     check(&mut g, &d, "default CMYK pattern");

@@ -45,6 +45,7 @@ fn cmyk_doc(profile: Option<&Profile>, ink: [f32; 4]) -> Document {
 /// Synthetic CMYK profile unlike the built-in coated one (heavier dot gain, small tables).
 fn test_cmyk() -> Profile {
     cmyk_profile(&CmykParams { description: "Test Uncoated CMYK".into(), tvi: [0.26, 0.26, 0.26, 0.3], grid_a2b: 7, grid_b2a: 11, ..Default::default() })
+        .unwrap()
 }
 
 /// What the CPU canvas shows at the centre pixel (RGBA8).
@@ -59,7 +60,7 @@ fn shown(s: &Session, d: &Document) -> [f32; 3] {
 fn reference(src: &Profile, v: &[f32]) -> [f32; 3] {
     let t = Transform::new(src, Builtin::Srgb.profile(), Intent::RelativeColorimetric, true).unwrap();
     let mut o = [0.0f32; 16];
-    t.eval(v, &mut o);
+    t.eval(v, &mut o).unwrap();
     let n = t.outputs();
     [0, 1, 2].map(|k| o[if n == 1 { 0 } else { k }].clamp(0.0, 1.0) * 255.0)
 }
@@ -205,7 +206,10 @@ fn monitor_profile_setting() {
     assert!(!s.color.canvas_display(&srgb).unwrap().is_identity());
     let got = shown(&s, &srgb);
     let mut want = [0.0f32; 3];
-    Transform::new(Builtin::Srgb.profile(), Builtin::DisplayP3.profile(), Intent::RelativeColorimetric, true).unwrap().eval(&[0.8, 0.5, 0.3], &mut want);
+    Transform::new(Builtin::Srgb.profile(), Builtin::DisplayP3.profile(), Intent::RelativeColorimetric, true)
+        .unwrap()
+        .eval(&[0.8, 0.5, 0.3], &mut want)
+        .unwrap();
     assert!(close(got, want.map(|v| v * 255.0), TOL), "{got:?} vs {want:?}");
     // `auto` uses the platform's profile when supplied, else sRGB.
     s.execute("edit.colorSettings", json!({"monitorProfile": "auto"})).unwrap();
@@ -447,9 +451,9 @@ fn preview_display_matches_editor_and_float_lut_keeps_sub_byte_values() {
     let lut16 = c.gpu_canvas_lut16f_for(&doc, 9, None).unwrap().unwrap();
     assert_eq!(lut16.len(), lut8.len() * 2);
     let t = preview.transform.as_ref().unwrap();
-    let expected = photocraft_cms::Lut3d::from_transform(t, 9);
+    let expected = photocraft_cms::Lut3d::from_transform(t, 9).unwrap();
     assert_eq!(lut16, expected.to_rgba16f_bytes());
-    assert!(expected.data.iter().any(|p| p[..3].iter().any(|v| (v * 255.0 - (v * 255.0).round()).abs() > 0.1)));
+    assert!(expected.data().iter().any(|p| p[..3].iter().any(|v| (v * 255.0 - (v * 255.0).round()).abs() > 0.1)));
     c.settings.monitor_profile = "srgb".into();
     assert_eq!(c.srgb_preview_display().unwrap().rgb8_to_display(8, &bytes), bytes);
 }
@@ -463,7 +467,7 @@ fn monitor_profile(primaries: [[f64; 2]; 3]) -> Profile {
     let mut p = Builtin::Srgb.profile().clone();
     p.description = "Test monitor".into();
     p.matrix = Some(li_color::space::rgb_to_xyz_d50(&space).0);
-    p.trc = Some([li_color::curve::Curve::Gamma(2.4), li_color::curve::Curve::Gamma(2.4), li_color::curve::Curve::Gamma(2.4)]);
+    p.trc = Some([photocraft_cms::Curve::Gamma(2.4), photocraft_cms::Curve::Gamma(2.4), photocraft_cms::Curve::Gamma(2.4)]);
     p.with_encoded_bytes()
 }
 
@@ -482,8 +486,9 @@ fn lut_monitor_profile(primaries: [[f64; 2]; 3]) -> Profile {
         for (o, row) in out.iter_mut().zip(m) {
             *o = ((0..3).map(|c| row[c] * linear[c]).sum::<f64>() * 32768.0 / 65535.0) as f32;
         }
-    });
-    let pass = || Stage::Curves(vec![li_color::curve::Curve::Table(vec![0.0, 1.0]); 3]);
+    })
+    .unwrap();
+    let pass = || Stage::Curves(vec![photocraft_cms::Curve::Table(vec![0.0, 1.0]); 3]);
     let lut = Lut { kind: LutKind::Lut16, inputs: 3, outputs: 3, stages: vec![pass(), Stage::Clut(clut), pass()] };
     p.a2b = [Some(lut.clone()), Some(lut.clone()), Some(lut)];
     p.b2a = Default::default();
@@ -538,7 +543,7 @@ fn views_in_the_monitor_space_reach_it_unchanged_and_others_through_the_monitor_
     let reference = Transform::new(Builtin::AdobeRgbCompat.profile(), &monitor, Intent::RelativeColorimetric, true).unwrap();
     for (src, shown) in bytes.as_chunks::<4>().0.iter().zip(d.rgb8_to_display(8, &bytes).as_chunks::<4>().0) {
         let mut want = [0.0f32; 3];
-        reference.eval(&[0, 1, 2].map(|c| f32::from(src[c]) / 255.0), &mut want);
+        reference.eval(&[0, 1, 2].map(|c| f32::from(src[c]) / 255.0), &mut want).unwrap();
         for c in 0..3 {
             assert!((f32::from(shown[c]) - want[c].clamp(0.0, 1.0) * 255.0).abs() <= 1.0, "{src:?} -> {shown:?}, want {want:?}");
         }

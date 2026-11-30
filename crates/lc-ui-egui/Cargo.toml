@@ -42,6 +42,8 @@ serde_json = { workspace = true }
 log = { workspace = true }
 rayon = { workspace = true }
 
+[dev-dependencies]
+photocraft-cms = { workspace = true }
 
 [build-dependencies]
 serde_json = { workspace = true }

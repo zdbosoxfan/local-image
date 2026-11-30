@@ -12,7 +12,7 @@ build = "build.rs"
 # has no candle, no lightcraft-segment (audit D16, job J8). Opt-in Apple Silicon
 # builds can use Candle Metal.
 sam = ["lightcraft-engine/sam"]
-# Open HEIC/HEIF photos (the optional photocraft-heif crate). Not default so distributors choose
+# Open HEIC/HEIF photos (the optional craft-heif crate). Not default so distributors choose
 # it; official builds (CI, packaging/, release) build with `--features heif`.
 heif = ["photocraft-codecs/heif", "local-image-cli/heif"]
 

@@ -45,9 +45,6 @@ fn relocated(path: &str, lightcraft: bool) -> String {
     if let Some(rest) = path.strip_prefix("docs/images/") {
         return format!("docs/upstream/{origin}/images/{rest}");
     }
-    if let Some(rest) = path.strip_prefix("crates/cms/") {
-        return format!("crates/pc-cms/{rest}");
-    }
     if let Some(rest) = path.strip_prefix("crates/ui-egui/") {
         return format!("crates/{}-ui-egui/{rest}", if lightcraft { "lc" } else { "pc" });
     }

@@ -73,8 +73,8 @@ fn cr_gpu_camera_raw_controls_parity_and_recovery() {
             let conv = Conv::new(photocraft_cms::Builtin::Srgb.profile()).unwrap();
             let mut cpu_display = cpu.as_chunks::<3>().0.to_vec();
             let mut gpu_display = gpu.as_chunks::<3>().0.to_vec();
-            conv.from_working(&mut cpu_display);
-            conv.from_working(&mut gpu_display);
+            conv.from_working(&mut cpu_display).unwrap();
+            conv.from_working(&mut gpu_display).unwrap();
             let quant = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
             let display_diff: Vec<_> = cpu_display.as_flattened().iter().zip(gpu_display.as_flattened()).map(|(a, b)| quant(*a).abs_diff(quant(*b))).collect();
             let display_mean = display_diff.iter().map(|v| f64::from(*v)).sum::<f64>() / display_diff.len() as f64;

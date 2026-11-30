@@ -574,6 +574,10 @@ fn cms_tetra(base: i32, s: vec3<i32>, f: vec3<f32>, outputs: i32) -> vec4<f32> {
 }
 
 fn cms_grid(c: vec4<f32>, four: bool) -> vec4<f32> {
+    // eval_fast maps device white exactly (sRGB white to no ink and back), which the tables
+    // alone miss when the output shapers move white off its node.
+    if (four && all(c == vec4(0.0))) { return vec4(1.0, 1.0, 1.0, 0.0); }
+    if (!four && all(clamp(c.xyz, vec3(0.0), vec3(1.0)) == vec3(1.0))) { return vec4(0.0); }
     let n = i32(select(op.p0.x, op.p0.y, four));
     let outputs = select(4, 3, four);
     let start = i32(select(op.p0.z, op.p0.w, four));

@@ -140,7 +140,7 @@ All paths are relative to the repository root.
   `Harness::builder().with_size(vec2(1280,800)).build_eframe(..)`, and `h.state_mut().ui.tool = …`.
 
 ### 2.5 Formats
-- **PSD** vector data is complete: `crates/pc-psd/src/path.rs` and `crates/pc-io/src/vector_map.rs` cover saved paths, the work path,
+- **PSD** vector data is complete: craft-psd's `path` module and `crates/pc-io/src/vector_map.rs` cover saved paths, the work path,
   the clipping path, `vmsk`/`vsms`, `vscg`, `vstk` and `vogk`, and they keep stored blocks byte-identical while unchanged.
 - **SVG**: none. usvg/resvg 0.45.1 are only transitive (egui_extras icons).
 - **PDF**: only the raster print writer (`crates/pc-engine/src/print_cmds.rs:133`, a hand-written one-page PDF).

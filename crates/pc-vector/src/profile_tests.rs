@@ -15,6 +15,7 @@ fn profile() -> Profile {
         grid_b2a: 11,
         ..Default::default()
     })
+    .unwrap()
 }
 fn transforms(profile: &Profile) -> (Transform, Transform) {
     (
@@ -24,7 +25,7 @@ fn transforms(profile: &Profile) -> (Transform, Transform) {
 }
 fn eval<const N: usize>(transform: &Transform, input: &[f32]) -> [f32; N] {
     let mut out = [0.; N];
-    transform.eval(input, &mut out);
+    transform.eval(input, &mut out).unwrap();
     out
 }
 fn display_rgb(rgb: [f32; 3]) -> [f32; 3] {
@@ -174,7 +175,7 @@ fn both_rayon_workers_receive_the_captured_profile() {
     let parsed = Profile::parse(&bytes).unwrap();
     let (_, b2a) = transforms(&parsed);
     let mut expected = [0.; 4];
-    b2a.eval_fast(&[0.25, 0.6, 0.3], &mut expected);
+    b2a.eval_fast(&[0.25, 0.6, 0.3], &mut expected).unwrap();
     let format = PixelFormat::new(ColorMode::Cmyk, SampleType::F32, true);
     let rect = Rect::new(0, 0, 2, TILE_SIZE * 4);
     let mut surface = Surface::new(format);

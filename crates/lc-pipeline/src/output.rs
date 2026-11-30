@@ -136,15 +136,18 @@ pub struct ProofParams {
 impl ProofParams {
     /// Linear Rec.2020 → destination device values, with optional warning replacement.
     pub fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
-        let dest = self.dest.as_ref().is_some_and(|g| g.out_of_gamut(&rgb));
-        let display = self.display.as_ref().is_some_and(|g| g.out_of_gamut(&rgb));
+        let dest = self.dest.as_ref().is_some_and(|g| g.out_of_gamut(&rgb).unwrap_or(false));
+        let display = self.display.as_ref().is_some_and(|g| g.out_of_gamut(&rgb).unwrap_or(false));
         match (dest, display) {
             (true, true) => PROOF_BOTH_WARNING,
             (true, false) => PROOF_DEST_WARNING,
             (false, true) => PROOF_DISPLAY_WARNING,
             (false, false) => {
                 let mut out = [0.0; 3];
-                self.transform.eval(&rgb, &mut out);
+                // Linear Rec.2020 into an RGB monitor (checked in `try_params`): never refused; were it, the colour is kept.
+                if self.transform.eval(&rgb, &mut out).is_err() {
+                    return rgb;
+                }
                 out
             }
         }
@@ -171,7 +174,7 @@ impl Proof {
     }
     /// Build the selected proof or return its linking error; never substitute another device.
     pub fn try_params(&self, out: OutputSpace) -> Result<std::sync::Arc<ProofParams>, photocraft_cms::CmsError> {
-        use photocraft_cms::Builtin;
+        use photocraft_cms::builtin::from_named;
         use std::sync::{Arc, Mutex, OnceLock};
         type Cache = Vec<((Proof, OutputSpace), Arc<ProofParams>)>;
         static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
@@ -187,8 +190,8 @@ impl Proof {
             return Ok(params);
         }
         let src = photocraft_cms::builtin::linear_rec2020();
-        let profile = self.profile.as_ref().map_or(Builtin::from_named(self.space.named()).profile(), |p| p.0.as_ref());
-        let dst = self.monitor.as_ref().map_or(Builtin::from_named(out.named()).profile(), |p| p.0.as_ref());
+        let profile = self.profile.as_ref().map_or(from_named(self.space.named()).profile(), |p| p.0.as_ref());
+        let dst = self.monitor.as_ref().map_or(from_named(out.named()).profile(), |p| p.0.as_ref());
         if dst.color_space != photocraft_cms::ColorSpace::Rgb {
             return Err(photocraft_cms::CmsError::Unsupported("proof monitor must be RGB".into()));
         }
@@ -306,7 +309,7 @@ mod tests {
                         let reference = Transform::proof(
                             photocraft_cms::builtin::linear_rec2020(),
                             custom_profile.0.as_ref(),
-                            Builtin::from_named(out.named()).profile(),
+                            photocraft_cms::builtin::from_named(out.named()).profile(),
                             intent.cms(),
                             bpc,
                             simulate_paper,
@@ -314,7 +317,7 @@ mod tests {
                         .unwrap();
                         for sample in samples {
                             let mut expected = [0.0; 3];
-                            reference.eval(&sample, &mut expected);
+                            reference.eval(&sample, &mut expected).unwrap();
                             let actual = params.apply(sample);
                             for c in 0..3 {
                                 max_error = max_error.max((actual[c] - expected[c]).abs());
@@ -354,8 +357,8 @@ mod tests {
                     let new = params.apply(rgb);
                     cms_time += cms_start.elapsed();
                     let (mut a, mut z) = ([0.0; 3], [0.0; 3]);
-                    lab.eval(&old, &mut a);
-                    lab.eval(&new, &mut z);
+                    lab.eval(&old, &mut a).unwrap();
+                    lab.eval(&new, &mut z).unwrap();
                     let de = ((a[0] - z[0]) * 100.0).hypot((a[1] - z[1]) * 255.0).hypot((a[2] - z[2]) * 255.0);
                     max_delta_e = max_delta_e.max(de);
                     sum_delta_e += de;
@@ -406,10 +409,9 @@ mod tests {
 
     #[test]
     fn proof_incomplete_monitor_returns_error_without_substitution() {
-        use li_color::curve::Curve;
-        use photocraft_cms::Builtin;
         use photocraft_cms::pipeline::Stage;
         use photocraft_cms::profile::{Lut, LutKind};
+        use photocraft_cms::{Builtin, Curve};
         let mut monitor = Builtin::Srgb.profile().clone();
         monitor.matrix = None;
         monitor.trc = None;
@@ -449,8 +451,8 @@ mod tests {
             for g in [0.0, 0.1, 0.5, 1.0] {
                 for b in [0.0, 0.1, 0.5, 1.0] {
                     let c = [r, g, b];
-                    let d = dest.out_of_gamut(&c);
-                    let m = monitor.out_of_gamut(&c);
+                    let d = dest.out_of_gamut(&c).unwrap();
+                    let m = monitor.out_of_gamut(&c).unwrap();
                     states[usize::from(d) * 2 + usize::from(m)] = true;
                     if d || m {
                         assert_eq!(

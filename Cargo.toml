@@ -79,14 +79,18 @@ lightcraft-raw = { path = "crates/lc-raw" }
 lightcraft-scenes = { path = "crates/lc-scenes" }
 lightcraft-segment = { path = "crates/lc-segment" }
 lightcraft-sysmem = { path = "crates/lc-sysmem" }
+# Wraps craft-tiff from the craft-libs fork (see photocraft-heif), pinned to the same rev.
 lightcraft-tiff = { path = "crates/lc-tiff" }
+craft-tiff = { git = "https://github.com/zdbosoxfan/craft-libs", rev = "229a3faa28898b6c3bb707c27d485c50e70ee004" }
 lightcraft-ui-egui = { path = "crates/lc-ui-egui" }
 log = { version = "0.4" }
 miniz_oxide = { version = "0.8" }
 muda = { version = "0.21", default-features = false }
 photocraft-algo = { path = "crates/pc-algo" }
 photocraft-automation = { path = "crates/pc-automation" }
+# Wraps craft-cms from the craft-libs fork (see photocraft-heif), pinned to the same rev.
 photocraft-cms = { path = "crates/pc-cms" }
+craft-cms = { git = "https://github.com/zdbosoxfan/craft-libs", rev = "229a3faa28898b6c3bb707c27d485c50e70ee004" }
 photocraft-codecs = { path = "crates/pc-codecs" }
 photocraft-color = { path = "crates/pc-color" }
 photocraft-compose = { path = "crates/pc-compose" }
@@ -96,11 +100,17 @@ photocraft-export-common = { path = "crates/pc-export-common" }
 photocraft-format = { path = "crates/pc-format" }
 photocraft-geom = { path = "crates/pc-geom" }
 photocraft-gpu = { path = "crates/pc-gpu" }
+# HEIC/HEIF: craft-heif from craft-libs, where upstream moved the decoder (PhotoCraft 5d4b68f04).
+# Fetched from Zach's fork (deny.toml allow-git): upstream craft-libs plus Local Image's patches, on
+# branch local-image, pinned by rev. Kept under our old crate name so call sites read `photocraft_heif::`.
+photocraft-heif = { package = "craft-heif", git = "https://github.com/zdbosoxfan/craft-libs", rev = "229a3faa28898b6c3bb707c27d485c50e70ee004" }
 photocraft-io = { path = "crates/pc-io" }
 photocraft-ops = { path = "crates/pc-ops" }
 photocraft-paint = { path = "crates/pc-paint" }
 photocraft-plugins = { path = "crates/pc-plugins" }
-photocraft-psd = { path = "crates/pc-psd" }
+# PSD/PSB: craft-psd from craft-libs (see photocraft-heif), kept under our old crate name. The fork
+# carries liGM/liOP pass-through in layered TIFF and slice alignment/colour; pc-io adds our memory caps.
+photocraft-psd = { package = "craft-psd", git = "https://github.com/zdbosoxfan/craft-libs", rev = "229a3faa28898b6c3bb707c27d485c50e70ee004" }
 photocraft-raster = { path = "crates/pc-raster" }
 photocraft-tablet = { path = "crates/pc-tablet" }
 photocraft-testkit = { path = "crates/pc-testkit" }

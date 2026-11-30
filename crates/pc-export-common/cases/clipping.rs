@@ -263,7 +263,7 @@ fn unsupported_independent_chain_is_cropped_without_flattening_unrelated_artwork
 fn tagged_cmyk_base_uses_document_profile_in_bounded_chain_fallback() {
     // A valid authored variant of the repository's CC0 coated CMYK profile:
     // scale only CLUT L* nodes, preserving the mft2 tables and tag directory.
-    let mut bytes = include_bytes!("../../pc-cms/profiles/photocraft-coated-cmyk.icc").to_vec();
+    let mut bytes = photocraft_cms::builtin::COATED_CMYK_ICC.to_vec();
     let u32_at = |data: &[u8], at: usize| u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
     let count = u32_at(&bytes, 128);
     let tag = (0..count).map(|i| 132 + i * 12).find(|at| &bytes[*at..*at + 4] == b"A2B1").unwrap();
@@ -306,10 +306,11 @@ fn propagation_profile() -> photocraft_cms::Profile {
         grid_b2a: 11,
         ..Default::default()
     })
+    .unwrap()
 }
 fn cms_eval<const N: usize>(transform: &photocraft_cms::Transform, input: &[f32]) -> [f32; N] {
     let mut out = [0.; N];
-    transform.eval(input, &mut out);
+    transform.eval(input, &mut out).unwrap();
     out
 }
 #[test]

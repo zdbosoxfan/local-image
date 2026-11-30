@@ -221,7 +221,9 @@ impl<'a, 'b> State<'a, 'b> {
                         cancelled(Some(self.cancel))?;
                     }
                     let mut rgb = [0.; 3];
-                    transform.eval(&[input[0], input[1], input[2], input[3]].map(|v| f32::from(v) / 255.), &mut rgb);
+                    transform
+                        .eval(&[input[0], input[1], input[2], input[3]].map(|v| f32::from(v) / 255.), &mut rgb)
+                        .map_err(|_| Error::Malformed("CMYK conversion"))?;
                     if rgb.iter().any(|v| !v.is_finite()) {
                         return Err(Error::Malformed("nonfinite CMYK conversion"));
                     }

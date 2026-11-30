@@ -1,6 +1,6 @@
 [package]
 name = "photocraft-cms"
-description = "Pure-Rust ICC v2/v4 colour management: profile parsing and writing, transforms, rendering intents, black point compensation"
+description = "craft-cms ICC colour management under its Local Image name, plus the built-ins tied to li-color's named spaces"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,11 +10,5 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+craft-cms = { workspace = true }
 li-color = { workspace = true }
-half = { workspace = true }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rayon = { workspace = true }
-
-[dev-dependencies]
-moxcms = "0.8"

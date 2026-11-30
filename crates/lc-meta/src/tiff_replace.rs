@@ -1,14 +1,14 @@
 //! Preserve a TIFF's metadata IFD tree when replacing its raster strips.
 //! Uses the existing TIFF reader/writer to rebase EXIF/GPS/Interop pointers and values.
 
-use lightcraft_tiff::{Ifd, IfdBuilder, ImageData, Tiff, TiffError, TiffWriter, Value, tags};
+use lightcraft_tiff::{Ifd, IfdBuilder, ImageData, ParseOptions, Tiff, TiffError, TiffWriter, Value, tags};
 
 /// Carry original metadata into an already encoded flat TIFF. Pixel storage tags come from
 /// `encoded`; EXIF/GPS, IPTC and private metadata stay with the photo. Old layers and image
 /// thumbnails are discarded, because they describe the previous pixels.
 pub fn preserve_tiff_metadata(original: &[u8], encoded: &[u8]) -> lightcraft_tiff::Result<Vec<u8>> {
-    let source = Tiff::parse(original)?;
-    let target = Tiff::parse(encoded)?;
+    let source = parse_exact(original)?;
+    let target = parse_exact(encoded)?;
     let old = source.ifds.first().ok_or_else(|| TiffError::Invalid("original has no IFD".into()))?;
     let new = target.ifds.first().ok_or_else(|| TiffError::Invalid("replacement has no IFD".into()))?;
     // Unknown camera notes may point anywhere in the original allocation. Relocating them
@@ -71,6 +71,11 @@ pub fn preserve_tiff_metadata(original: &[u8], encoded: &[u8]) -> lightcraft_tif
     }
     // Compressed pixel byte order belongs to the encoder, not to the previous TIFF header.
     TiffWriter::new(target.order, target.bigtiff).write(&[root])
+}
+
+/// Parse keeping every ASCII field's bytes, so copied text is written back unchanged.
+fn parse_exact(bytes: &[u8]) -> lightcraft_tiff::Result<Tiff> {
+    Tiff::parse_with(bytes, &ParseOptions { exact_ascii: true, ..Default::default() })
 }
 
 fn has_maker_note(ifd: &Ifd) -> bool {
@@ -218,7 +223,7 @@ mod tests {
                 new.set_image(ImageData::Strips { rows_per_strip: 1, strips: vec![vec![10, 20]] });
                 let encoded = TiffWriter::new(order, big).write(&[new]).unwrap();
                 let bytes = preserve_tiff_metadata(&original, &encoded).unwrap();
-                let back = Tiff::parse(&bytes).unwrap();
+                let back = parse_exact(&bytes).unwrap();
                 let root = &back.ifds[0];
                 assert_eq!(root.string(315).as_deref(), Some("original artist"));
                 assert_eq!(root.bytes(34377), Some(iptc.as_slice()));
@@ -246,12 +251,45 @@ mod tests {
                     .replace("<e:PixelXDimension>99", "<e:PixelXDimension>2");
                 assert_eq!(root.bytes(tags::XMP), Some(expected_xmp.as_bytes()));
                 let twice = preserve_tiff_metadata(&bytes, &encoded).unwrap();
-                let twice = Tiff::parse(&twice).unwrap();
+                let twice = parse_exact(&twice).unwrap();
                 assert_eq!(twice.ifds[0].bytes(tags::XMP), Some(expected_xmp.as_bytes()));
                 assert_eq!(twice.ifds[0].bytes(65002), Some(raw_ascii.as_slice()));
                 assert_eq!(root.gps.as_ref().unwrap().string(1).as_deref(), Some("N"));
                 let at = root.u64(tags::STRIP_OFFSETS).unwrap() as usize;
                 assert_eq!(&bytes[at..at + 2], &[10, 20]);
+            }
+        }
+    }
+
+    #[test]
+    fn overwrite_tiff_keeps_non_canonical_ascii_bytes_in_every_directory() {
+        use lightcraft_tiff::directory::File;
+        // Text a normalising read would change: padding NULs, two strings, Latin-1, no terminator.
+        let payloads: [&[u8]; 4] = [b"Artist  \0\0", b"one\0two\0", b"Caf\xe9\0", b"no terminator"];
+        let mut replacement = IfdBuilder::new().with(tags::IMAGE_WIDTH, Value::Long(vec![1])).with(tags::IMAGE_LENGTH, Value::Long(vec![1]));
+        replacement.set_image(ImageData::Strips { rows_per_strip: 1, strips: vec![vec![0]] });
+        let encoded = TiffWriter::default().write(&[replacement]).unwrap();
+        for order in [ByteOrder::Little, ByteOrder::Big] {
+            for big in [false, true] {
+                let mut old = IfdBuilder::new();
+                let mut exif = IfdBuilder::new();
+                for (tag, payload) in (65010..).zip(payloads) {
+                    old.set(tag, Value::AsciiBytes(payload.to_vec()));
+                    exif.set(tag, Value::AsciiBytes(payload.to_vec()));
+                }
+                old.set_child(tags::EXIF_IFD, exif);
+                let original = TiffWriter::new(order, big).write(&[old]).unwrap();
+                // Read the output's raw entries, independent of any decoded-value options.
+                let bytes = preserve_tiff_metadata(&original, &encoded).unwrap();
+                let file = File::parse(&bytes).unwrap();
+                let root = file.ifd(file.first_ifd).unwrap();
+                let exif = file.ifd(file.tag_uint(&root, tags::EXIF_IFD).unwrap()).unwrap();
+                for ifd in [&root, &exif] {
+                    for (tag, payload) in (65010..).zip(payloads) {
+                        assert_eq!(ifd.get(tag).unwrap().ty, 2);
+                        assert_eq!(file.tag_bytes(ifd, tag), Some(payload));
+                    }
+                }
             }
         }
     }

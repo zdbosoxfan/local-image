@@ -303,7 +303,7 @@ impl Ex {
         let compression = if w == 0 || h == 0 { Compression::Raw } else { self.compression() };
         ChannelData::encode(id, compression, plane, w, h, depth, self.version)
             .or_else(|_| ChannelData::encode(id, Compression::Raw, plane, w, h, depth, self.version))
-            .unwrap_or(ChannelData { id, compression: Some(Compression::Raw), data: plane.to_vec() })
+            .unwrap_or_else(|_| ChannelData::new(id, Some(Compression::Raw), plane.to_vec()))
     }
 
     fn empty_channels(&self) -> Vec<ChannelData> {
@@ -1093,7 +1093,7 @@ pub(crate) fn psd_version(doc: &Document, force_psb: bool) -> Version {
 /// nothing (only the RLE row-count tables widen, see [`PsdFile::promote_to_psb`]).
 /// Returns a warning when the version changed or could not be changed.
 pub(crate) fn fit_psd_size(file: &mut PsdFile, limit: u64) -> Option<String> {
-    if file.header.version.is_psb() {
+    if file.written_version().is_psb() {
         return None;
     }
     // A length that cannot be computed (it overflows) cannot fit either.
@@ -1103,9 +1103,7 @@ pub(crate) fn fit_psd_size(file: &mut PsdFile, limit: u64) -> Option<String> {
     match file.promote_to_psb() {
         Ok(()) => {
             // The layer info padding depends on the version.
-            if let Some(info) = &mut file.layer_info {
-                pad_layer_info(&mut file.layer_info_placement, info, Version::Psb);
-            }
+            pad_layer_info(file);
             Some("encoded size exceeds 2 GB; written as PSB".into())
         }
         Err(e) => Some(format!("encoded size exceeds 2 GB, but the file could not be written as PSB: {e}")),
@@ -1116,16 +1114,13 @@ pub(crate) fn fit_psd_size(file: &mut PsdFile, limit: u64) -> Option<String> {
 /// `Lr16`/`Lr32` block, #200). In a global block the length is the exact data length and the
 /// padding follows the block: readers that check that length exactly (Unity's PSD Importer)
 /// reject it otherwise. A length that cannot be computed keeps the even default.
-fn pad_layer_info(placement: &mut LayerInfoPlacement, info: &mut LayerInfo, version: Version) {
-    match (placement, info.unpadded_len(version)) {
-        (LayerInfoPlacement::GlobalBlock { padding, .. }, Ok(len)) => {
-            info.padding = Some(Vec::new());
-            *padding = Some(vec![0; ((4 - len % 4) % 4) as usize]);
-        }
-        _ => {
-            if info.pad_to(version, 4).is_err() {
-                info.padding = None;
-            }
+fn pad_layer_info(file: &mut PsdFile) {
+    let padded = file.pad_layer_info_to(4);
+    if let Some(info) = &mut file.layer_info {
+        match (&mut file.layer_info_placement, padded) {
+            (LayerInfoPlacement::GlobalBlock { padding, .. }, Ok(())) => *padding = info.padding.replace(Vec::new()),
+            (_, Ok(())) => {}
+            (_, Err(_)) => info.padding = None,
         }
     }
 }
@@ -1262,7 +1257,7 @@ fn document_to_psd_sized(doc: &Document, opts: &PsdExportOptions, depth: u32, me
     let mcomp = if sample == SampleType::F32 { Compression::Raw } else { opts.merged_compression };
     let image_data = ImageData::encode(mcomp, &planes, &header)
         .or_else(|_| ImageData::encode(Compression::Raw, &planes, &header))
-        .unwrap_or(ImageData { compression: Compression::Raw, data: planes });
+        .unwrap_or_else(|_| ImageData::new(Compression::Raw, planes));
 
     // Resources.
     let mut resources = vec![
@@ -1352,16 +1347,13 @@ fn document_to_psd_sized(doc: &Document, opts: &PsdExportOptions, depth: u32, me
     // block and won't open a file whose `Lr16`/`Lr32` comes first: the layer block goes right
     // after the last kept marker, else first.
     let index = global_blocks.iter().rposition(|b| matches!(&b.key, b"MTrn" | b"Mtrn" | b"Mt16" | b"Mt32")).map_or(0, |i| i + 1);
-    let mut placement = match (has_layers, sample) {
+    let placement = match (has_layers, sample) {
         (true, SampleType::U16) => LayerInfoPlacement::GlobalBlock { index, signature: *b"8BIM", key: *b"Lr16", padding: None },
         (true, SampleType::F32) => LayerInfoPlacement::GlobalBlock { index, signature: *b"8BIM", key: *b"Lr32", padding: None },
         _ => LayerInfoPlacement::Section,
     };
     let records = std::mem::take(&mut ex.records);
-    let mut layer_info = has_layers.then_some(LayerInfo { merged_alpha: has_alpha, layers: records, padding: None });
-    if let Some(info) = &mut layer_info {
-        pad_layer_info(&mut placement, info, version);
-    }
+    let layer_info = has_layers.then_some(LayerInfo { merged_alpha: has_alpha, layers: records, padding: None });
     // 32-bit files carry Photoshop's HDR toning records as Color Mode Data; Photoshop will not
     // open a 32-bit file without them (#291).
     let color_mode_data = photocraft_psd::hdr::color_mode_data_for_depth(header.depth);
@@ -1375,9 +1367,11 @@ fn document_to_psd_sized(doc: &Document, opts: &PsdExportOptions, depth: u32, me
         global_blocks,
         layer_mask_trailing: Vec::new(),
         image_data,
+        write_as_psb: false,
     };
+    pad_layer_info(&mut file);
     ex.warnings.extend(fit_psd_size(&mut file, size_limit));
-    let version = file.header.version;
+    let version = file.written_version();
     for block in &mut file.global_blocks {
         block.signature = block_signature(block.signature, version);
     }

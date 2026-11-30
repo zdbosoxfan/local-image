@@ -215,7 +215,9 @@ fn surface_from(doc: &Document, rect: Rect, rgb: &RgbFrame, alpha: impl Fn(u32, 
             row[x as usize * 4..x as usize * 4 + 4].copy_from_slice(&[p[0], p[1], p[2], alpha(x, y)]);
         }
         let start = y as usize * w as usize * fmt.channels();
-        transform.convert_f32(&row, 4, &mut data[start..start + w as usize * fmt.channels()], fmt.channels(), true);
+        transform
+            .convert_f32(&row, 4, &mut data[start..start + w as usize * fmt.channels()], fmt.channels(), true)
+            .map_err(|e| EngineError::Other(format!("colour management: {e}")))?;
     }
     let mut s = Surface::new(fmt);
     s.write_region(rect, &data);
@@ -694,7 +696,7 @@ mod tests {
             let pixels = layer.surface().unwrap().read_region(doc.bounds());
             let mut expected = [0f32; 4];
             let transform = Transform::new(Builtin::Srgb.profile(), profile.profile(), Intent::RelativeColorimetric, true).unwrap();
-            transform.eval(&[140.0 / 255.0, 90.0 / 255.0, 60.0 / 255.0], &mut expected);
+            transform.eval(&[140.0 / 255.0, 90.0 / 255.0, 60.0 / 255.0], &mut expected).unwrap();
             for (actual, expected) in pixels[..mode.color_channels()].iter().zip(expected) {
                 assert!((actual - expected).abs() < 0.002, "{mode:?}: {actual} vs {expected}");
             }
@@ -715,7 +717,7 @@ mod tests {
         assert_eq!(expected.get_pixel(0, 0).0, [188, 137, 0, 255]);
         assert_eq!(selected_layer_rgba(&doc, &doc.layers[0], doc.bounds()).unwrap(), expected);
 
-        let profile = cmyk_profile(&CmykParams { tvi: [0.45; 4], grid_a2b: 3, grid_b2a: 3, ..Default::default() });
+        let profile = cmyk_profile(&CmykParams { tvi: [0.45; 4], grid_a2b: 3, grid_b2a: 3, ..Default::default() }).unwrap();
         let mut doc = Document::new("Custom CMYK", Size::new(1, 1), ColorMode::Cmyk, SampleType::F32);
         doc.icc_profile = Some(profile.to_bytes());
         let mut layer = Layer::raster("Ink", PixelFormat::new(ColorMode::Cmyk, SampleType::F32, true));

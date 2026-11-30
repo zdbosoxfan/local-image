@@ -344,6 +344,13 @@
           ]
         },
         {
+          "name": "Coated FOGRA39 (fitted, craft-cms) ICC profile",
+          "author": "craft-cms contributors, fitted to the FOGRA39 characterisation data (source: Fogra, www.fogra.org)",
+          "used_for": "The built-in Coated FOGRA39 CMYK profile, shipped inside craft-cms.",
+          "licence": "CC0-1.0",
+          "url": "https://github.com/storytold/craft-libs"
+        },
+        {
           "name": "BIZ UDPGothic, BIZ UDMincho, Shippori Mincho, Noto Sans CJK SC, Noto Sans Arabic and Noto Sans Thai (craft-fonts)",
           "author": "The BIZ UDGothic and BIZ UDMincho Project Authors (Morisawa); The Shippori Mincho Project Authors; The Noto Project Authors (Adobe, Google and contributors)",
           "used_for": "Japanese, Simplified Chinese, Arabic and Thai UI/type fallback in desktop builds using the pinned craft-fonts input; all official desktop releases.",

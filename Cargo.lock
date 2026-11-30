@@ -1324,6 +1324,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-cms"
+version = "0.1.0"
+source = "git+https://github.com/zdbosoxfan/craft-libs?rev=229a3faa28898b6c3bb707c27d485c50e70ee004#229a3faa28898b6c3bb707c27d485c50e70ee004"
+dependencies = [
+ "md-5",
+ "rayon",
+]
+
+[[package]]
+name = "craft-heif"
+version = "0.1.0"
+source = "git+https://github.com/zdbosoxfan/craft-libs?rev=229a3faa28898b6c3bb707c27d485c50e70ee004#229a3faa28898b6c3bb707c27d485c50e70ee004"
+dependencies = [
+ "heic-rs",
+ "rayon",
+]
+
+[[package]]
+name = "craft-psd"
+version = "0.1.0"
+source = "git+https://github.com/zdbosoxfan/craft-libs?rev=229a3faa28898b6c3bb707c27d485c50e70ee004#229a3faa28898b6c3bb707c27d485c50e70ee004"
+dependencies = [
+ "encoding_rs",
+ "flate2",
+ "rayon",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "craft-tiff"
+version = "0.1.0"
+source = "git+https://github.com/zdbosoxfan/craft-libs?rev=229a3faa28898b6c3bb707c27d485c50e70ee004#229a3faa28898b6c3bb707c27d485c50e70ee004"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1897,6 +1935,20 @@ checksum = "52c8d4141cf0f60fb2f7aefaf352d3ffa5171ef0ab09731c64391801e95e48f1"
 dependencies = [
  "bytemuck",
  "serde",
+]
+
+[[package]]
+name = "encoding_rs"
+version = "0.8.44"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89253175e704ab869b04f9db224d38630e0211a53841a79181deae0889e169f5"
+dependencies = [
+ "cfg-if",
+ "core_detect",
+ "multiversion_no_op",
+ "rustversion",
+ "scopeguard",
+ "simdutf8",
 ]
 
 [[package]]
@@ -4048,6 +4100,7 @@ dependencies = [
  "log",
  "miniz_oxide 0.8.9",
  "photocraft-algo",
+ "photocraft-cms",
  "photocraft-doc",
  "photocraft-geom",
  "photocraft-raster",
@@ -4218,10 +4271,7 @@ dependencies = [
 name = "lightcraft-tiff"
 version = "0.8.0-alpha"
 dependencies = [
- "log",
- "proptest",
- "serde",
- "thiserror 2.0.21",
+ "craft-tiff",
 ]
 
 [[package]]
@@ -4249,6 +4299,7 @@ dependencies = [
  "lightcraft-preview",
  "lightcraft-sysmem",
  "log",
+ "photocraft-cms",
  "photocraft-engine",
  "rayon",
  "serde",
@@ -4444,6 +4495,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "md-5"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+dependencies = [
+ "cfg-if",
+ "digest 0.10.7",
+]
+
+[[package]]
 name = "md5"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4608,6 +4669,12 @@ dependencies = [
  "syn 2.0.119",
  "target-features",
 ]
+
+[[package]]
+name = "multiversion_no_op"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "naga"
@@ -5537,10 +5604,8 @@ dependencies = [
 name = "photocraft-cms"
 version = "0.8.0-alpha"
 dependencies = [
- "half",
+ "craft-cms",
  "li-color",
- "moxcms",
- "rayon",
 ]
 
 [[package]]
@@ -5548,6 +5613,8 @@ name = "photocraft-codecs"
 version = "0.8.0-alpha"
 dependencies = [
  "brotli-decompressor",
+ "craft-heif",
+ "craft-psd",
  "exr",
  "flate2",
  "half",
@@ -5559,8 +5626,6 @@ dependencies = [
  "li-color",
  "lightcraft-meta",
  "lightcraft-tiff",
- "photocraft-heif",
- "photocraft-psd",
  "png 0.18.1",
  "proptest",
  "ravif",
@@ -5614,6 +5679,7 @@ version = "0.8.0-alpha"
 dependencies = [
  "anyhow",
  "blake3",
+ "craft-psd",
  "flate2",
  "image",
  "li-ai",
@@ -5649,7 +5715,6 @@ dependencies = [
  "photocraft-pathops",
  "photocraft-pdf",
  "photocraft-plugins",
- "photocraft-psd",
  "photocraft-raster",
  "photocraft-svg",
  "photocraft-text",
@@ -5732,17 +5797,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "photocraft-heif"
-version = "0.8.0-alpha"
-dependencies = [
- "heic-rs",
-]
-
-[[package]]
 name = "photocraft-io"
 version = "0.8.0-alpha"
 dependencies = [
  "blake3",
+ "craft-psd",
  "li-color",
  "li-raster",
  "li-testkit",
@@ -5765,7 +5824,6 @@ dependencies = [
  "photocraft-format",
  "photocraft-geom",
  "photocraft-paint",
- "photocraft-psd",
  "photocraft-raster",
  "photocraft-text",
  "photocraft-vector",
@@ -5853,17 +5911,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "photocraft-psd"
-version = "0.8.0-alpha"
-dependencies = [
- "flate2",
- "photocraft-psd",
- "proptest",
- "serde",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "photocraft-raster"
 version = "0.8.0-alpha"
 dependencies = [
@@ -5937,12 +5984,12 @@ dependencies = [
 name = "photocraft-text"
 version = "0.8.0-alpha"
 dependencies = [
+ "craft-psd",
  "flate2",
  "parley",
  "photocraft-color",
  "photocraft-doc",
  "photocraft-geom",
- "photocraft-psd",
  "photocraft-raster",
  "skrifa 0.46.2",
 ]
@@ -5953,6 +6000,7 @@ version = "0.8.0-alpha"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "craft-psd",
  "eframe",
  "egui",
  "egui_extras",
@@ -5991,7 +6039,6 @@ dependencies = [
  "photocraft-pathops",
  "photocraft-pdf",
  "photocraft-plugins",
- "photocraft-psd",
  "photocraft-raster",
  "photocraft-svg",
  "photocraft-testkit",

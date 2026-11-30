@@ -224,8 +224,8 @@ fn enumerated(group: &str, tag: u16, v: i64) -> Option<&'static str> {
 fn value_text(group: &str, tag: u16, v: &Value) -> String {
     let single = |x: i64| enumerated(group, tag, x).map(str::to_string).unwrap_or_else(|| x.to_string());
     match v {
-        Value::Ascii(s) => s.trim().to_string(),
-        Value::AsciiBytes(_) => v.as_str().unwrap_or_default(),
+        // a multi-string value lists every string rather than showing its NUL separators
+        Value::Ascii(_) | Value::AsciiBytes(_) => v.as_strings().join(", ").trim().to_string(),
         Value::Short(a) if a.len() == 1 => single(a[0] as i64),
         Value::Long(a) if a.len() == 1 => single(a[0] as i64),
         Value::Short(a) => list(a),
@@ -320,6 +320,13 @@ mod tests {
         let signed: Vec<(i32, i32)> = (1..=1000).map(|i| (-i, 1)).collect();
         assert!(value_text("EXIF", 0x9999, &Value::SRational(signed)).ends_with("-16 … (1000 values)"));
         assert_eq!(value_text("EXIF", 0x9999, &Value::Rational(vec![(1, 2), (3, 4)])), "0.5, 0.75");
+    }
+
+    #[test]
+    fn multi_string_ascii_lists_each_string() {
+        assert_eq!(value_text("TIFF", 0x010f, &Value::Ascii("one\0two".into())), "one, two");
+        assert_eq!(value_text("TIFF", 0x010f, &Value::AsciiBytes(b"one\0two\0\0".to_vec())), "one, two");
+        assert_eq!(value_text("TIFF", 0x010f, &Value::Ascii(" Maker ".into())), "Maker");
     }
 
     #[test]
