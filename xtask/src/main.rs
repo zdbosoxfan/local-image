@@ -668,16 +668,8 @@ fn main() -> Result<()> {
 /// Prints what `port` did in the order it found it: followed renames, dropped paths, each placed
 /// file, then the outcome. git's own messages and the refusal go to stderr.
 fn print_port(key: &str, verdict: &upstream::Verdict) {
-    for followed in &verdict.followed {
-        println!("{followed}");
-    }
-    if let Some(plan) = &verdict.plan {
-        for path in &plan.dropped {
-            println!("dropped: {path}");
-        }
-        for change in &plan.changes {
-            println!("{change}");
-        }
+    for line in verdict.found() {
+        println!("{line}");
     }
     match &verdict.outcome {
         upstream::Outcome::Refused(why) => eprintln!("refused: {why}"),

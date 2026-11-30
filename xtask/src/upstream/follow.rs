@@ -45,7 +45,7 @@ fn parent(path: &str) -> &str {
 /// it before the move. Otherwise the file follows the move only if the upstream moved the whole
 /// directory in one step and we have no file at the followed path; else it is refused. Two
 /// candidates are refused, naming both, and so are two changes that land on one file of ours.
-/// Returns the files it placed.
+/// Adds each file it places to `followed` as it finds it.
 pub(super) fn follow_renames(
     root: &Path,
     clone: &Path,
@@ -54,8 +54,9 @@ pub(super) fn follow_renames(
     moved_since: &dyn Fn(&str) -> Result<bool>,
     changes: &mut [Change],
     refused: &mut Vec<String>,
-) -> Result<Vec<Followed>> {
-    let (mut moves, mut followed): (Vec<DirMove>, Vec<Followed>) = (Vec::new(), Vec::new());
+    followed: &mut Vec<Followed>,
+) -> Result<()> {
+    let mut moves: Vec<DirMove> = Vec::new();
     for c in changes.iter_mut().filter(|c| c.status != 'A') {
         if local_state(root, &c.ours, "")? != Local::Missing {
             continue;
@@ -123,7 +124,7 @@ pub(super) fn follow_renames(
             refused.push(format!("{} and {} both land on our {}", other.from, c.from, c.ours));
         }
     }
-    Ok(followed)
+    Ok(())
 }
 
 /// Whether the upstream had `now` just before each of `moves` into it.

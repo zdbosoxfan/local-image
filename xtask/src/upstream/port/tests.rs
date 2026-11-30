@@ -78,7 +78,11 @@ impl PortFixture {
     }
 
     fn port_with(&self, sha: &str, mode: PortMode, options: &PortOptions) -> PortStatus {
-        port(&self.ours, "photocraft", sha, &self.dir.join("upstream"), mode, options).unwrap().status()
+        self.verdict(sha, mode, options).unwrap().status()
+    }
+
+    fn verdict(&self, sha: &str, mode: PortMode, options: &PortOptions) -> Result<Verdict> {
+        port(&self.ours, "photocraft", sha, &self.dir.join("upstream"), mode, options)
     }
 
     fn refused(&self, sha: &str, mode: PortMode) -> String {
@@ -393,6 +397,76 @@ fn port_refuses_two_changes_that_land_on_one_file_of_ours() {
     let sha = f.commit_upstream("fix(blur): line 2, add a shim");
 
     assert_refused_clean(&f, &sha, "crates/algo/src/blur.rs and crates/algo/src/filters/blur.rs both land on our crates/pc-algo/src/blur.rs");
+}
+
+const FOLLOWED_BLUR: &str = "followed upstream rename crates/algo/src/blur.rs -> crates/algo/src/filters/blur.rs";
+
+#[test]
+fn port_keeps_the_renames_it_followed_when_it_refuses() {
+    let f = PortFixture::new("port-verdict-followed");
+    f.rename_upstream("crates/algo/src/blur.rs", "crates/algo/src/filters/blur.rs");
+    f.commit_upstream("refactor: move blur under filters");
+    f.write(&f.clone, "crates/algo/src/blur.rs", "pub use crate::filters::blur::*;\n");
+    f.write(&f.clone, "crates/algo/src/filters/blur.rs", &blur(&[(2, "upstream 2")]));
+    let sha = f.commit_upstream("fix(blur): line 2, add a shim");
+
+    let verdict = f.verdict(&sha, PortMode::Apply, &PortOptions::default()).unwrap();
+    assert!(matches!(&verdict.outcome, Outcome::Refused(why) if why.contains("both land on our crates/pc-algo/src/blur.rs")), "{verdict:?}");
+    assert!(verdict.plan.is_none(), "{verdict:?}");
+    assert_eq!(verdict.found(), [FOLLOWED_BLUR]);
+}
+
+/// A fixture whose last upstream commit fixes the moved blur.rs, deletes old.rs (still the
+/// upstream's file in ours) and changes the skipped docs/notes.md.
+fn fixture_with_followed_fix_and_delete(name: &str) -> (PortFixture, String) {
+    let f = PortFixture::new(name);
+    f.write(&f.clone, "crates/algo/src/old.rs", "old\n");
+    f.commit_upstream("add old");
+    f.write(&f.ours, "crates/pc-algo/src/old.rs", "old\n");
+    f.commit_ours("take old");
+    f.rename_upstream("crates/algo/src/blur.rs", "crates/algo/src/filters/blur.rs");
+    f.commit_upstream("refactor: move blur under filters");
+    f.write(&f.clone, "crates/algo/src/filters/blur.rs", &blur(&[(2, "upstream 2")]));
+    std::fs::remove_file(f.clone.join("crates/algo/src/old.rs")).unwrap();
+    f.write(&f.clone, "docs/notes.md", "more notes\n");
+    let sha = f.commit_upstream("fix(blur): line 2, drop old");
+    (f, sha)
+}
+
+#[test]
+fn port_sets_the_plan_only_once_every_path_is_placed() {
+    let (f, sha) = fixture_with_followed_fix_and_delete("port-verdict-plan");
+    f.write(&f.ours, "scratch.txt", "untracked");
+    let dirty = f.verdict(&sha, PortMode::Apply, &PortOptions::default()).unwrap();
+    assert!(matches!(&dirty.outcome, Outcome::Refused(why) if why.contains("the working tree has changes")), "{dirty:?}");
+    assert!(dirty.plan.is_none() && dirty.followed.is_empty(), "{dirty:?}");
+    std::fs::remove_file(f.ours.join("scratch.txt")).unwrap();
+
+    let found = [
+        FOLLOWED_BLUR,
+        "dropped: docs/notes.md",
+        "M crates/algo/src/filters/blur.rs -> crates/pc-algo/src/blur.rs (ours is still the upstream's file)",
+        "D crates/algo/src/old.rs -> crates/pc-algo/src/old.rs (deletes our file, which is still the upstream's)",
+    ];
+    let refused = f.verdict(&sha, PortMode::Apply, &PortOptions::default()).unwrap();
+    assert!(matches!(&refused.outcome, Outcome::Refused(why) if why.contains("--allow-delete")), "{refused:?}");
+    assert!(refused.plan.is_some(), "{refused:?}");
+    assert_eq!(refused.found(), found);
+    assert_eq!(git(&f.ours, &["status", "--porcelain", "--untracked-files=all"]), "");
+
+    let applied = f.verdict(&sha, PortMode::Apply, &PortOptions { allow_delete: true, ..Default::default() }).unwrap();
+    assert!(matches!(&applied.outcome, Outcome::Applied { .. }), "{applied:?}");
+    assert_eq!(applied.found(), found);
+}
+
+#[test]
+fn port_errors_say_what_it_had_found() {
+    let (f, sha) = fixture_with_followed_fix_and_delete("port-verdict-error");
+    f.write(&f.ours, "docs/PORTS.md", &format!("{PORTS_INTRO}\n{COMMIT_SECTION}\n\nNo table.\n"));
+    f.commit_ours("a commit section without its table");
+
+    let err = f.verdict(&sha, PortMode::Apply, &PortOptions::default()).unwrap_err();
+    assert_eq!(format!("{err:#}"), format!("{FOLLOWED_BLUR}\ndropped: docs/notes.md\nport failed: docs/PORTS.md has no table under {COMMIT_SECTION}"));
 }
 
 /// `blur` with lines 7 and on replaced by `word`: a different file that starts the same way.
