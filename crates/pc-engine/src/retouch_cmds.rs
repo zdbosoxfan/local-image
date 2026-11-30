@@ -12,7 +12,7 @@
 use photocraft_algo::inpaint::{self, CompleteParams};
 use photocraft_algo::poisson;
 use photocraft_algo::retouch::{PROTECT_DETAIL_SIGMA, ToneRange, dodge_burn, local_blur, local_sharpen, luma, sponge, tone_curve};
-use photocraft_color::{BlendMode, PixelFormat, SampleType};
+use photocraft_color::{BlendMode, ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{Document, LayerContent, LayerId};
 use photocraft_geom::Rect;
 use photocraft_paint::retouch::{Footprint, Region, Smudge, alpha_index, apply_coverage, apply_dab_stroke};
@@ -722,6 +722,27 @@ fn tone_stroke(fmt: PixelFormat, toned: impl Fn([f32; 3]) -> [f32; 3]) -> impl F
     }
 }
 
+/// Strength of [`linear_midtones`] per unit of Exposure.
+const LINEAR_MIDTONES_STRENGTH: f32 = 1.34;
+
+/// The Midtones Dodge curve for one linear value of a 32-bit document at exposure `e` (0..1):
+/// `v + 1.34·e·v²·(1 − v)^1.5`, each channel on its own. It is fitted to the reference's 32-bit
+/// results (#12687), which tone the stored linear values: much gentler on the mid tones than the
+/// 8-bit curve on gamma-encoded values, and the shadows are left alone. Black and white stay put,
+/// values outside 0..1 (light above white) are kept as they are, and tones stay in order at every
+/// exposure.
+#[inline]
+fn linear_midtones(v: f32, e: f32) -> f32 {
+    if !(v > 0.0 && v < 1.0) {
+        return v;
+    }
+    v + LINEAR_MIDTONES_STRENGTH * e.clamp(0.0, 1.0) * v * v * (1.0 - v).powf(1.5)
+}
+
+/// The 32-bit reference was measured at Exposure 50 % only (#12687); other exposures keep the
+/// gamma curve.
+const MEASURED_LINEAR_EXPOSURE: f32 = 0.5;
+
 fn tone_range(p: &Value, cmd: &str) -> Result<ToneRange> {
     match string(p, "range", "midtones") {
         "shadows" => Ok(ToneRange::Shadows),
@@ -740,9 +761,21 @@ fn dodge_burn_cmd(s: &mut Session, p: &Value, burn: bool) -> Result<Value> {
     let label = if burn { "Burn Tool" } else { "Dodge Tool" };
     let dmg = run_stroke(s, label, id, p, |_, surf, sel, lock| {
         let fmt = surf.format();
-        // A 32-bit document keeps the gamma curve without clipping light above white.
         let float = fmt.sample == SampleType::F32;
-        let toned = move |c: [f32; 3]| if float { dodge_burn_float(c, exposure, range, burn, protect) } else { dodge_burn(c, exposure, range, burn, protect) };
+        // A 32-bit RGB document holds linear values, which the reference's default Dodge tones with
+        // its own curve. Grayscale, the other ranges, Protect Tones off and the other exposures
+        // weren't measured there and keep the gamma curve, without clipping light above white.
+        let linear =
+            !burn && float && fmt.mode == ColorMode::Rgb && range == ToneRange::Midtones && protect && (exposure - MEASURED_LINEAR_EXPOSURE).abs() < 1e-4;
+        let toned = move |c: [f32; 3]| {
+            if linear {
+                c.map(|v| linear_midtones(v, exposure))
+            } else if float {
+                dodge_burn_float(c, exposure, range, burn, protect)
+            } else {
+                dodge_burn(c, exposure, range, burn, protect)
+            }
+        };
         apply_dab_stroke(surf, &stroke, sel, lock, 0, tone_stroke(fmt, toned)).map_err(|e| bad(cmd, e.to_string()))
     })?;
     Ok(json!({ "damage": damage_json(dmg) }))
