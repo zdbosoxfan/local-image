@@ -585,3 +585,16 @@ mod layer_click_type_commit_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod local_image_controls_tests {
+    //! Local Image's own tools and options in the shared toolbar, options bar and Layers panel.
+    use super::*;
+
+    #[test]
+    fn the_default_toolbar_shows_the_ai_tools_in_their_own_section() {
+        let app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        let sections: Vec<Vec<Vec<Tool>>> = visible_sections(&app).into_iter().map(|s| s.into_iter().map(|(_, tools)| tools).collect()).collect();
+        assert!(sections.contains(&vec![vec![Tool::AiRemove], vec![Tool::AiCutout]]), "{sections:?}");
+    }
+}
