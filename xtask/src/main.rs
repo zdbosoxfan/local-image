@@ -966,6 +966,7 @@ fn upstream_repo(project: &str) -> Option<&'static str> {
         "hayro" => Some("https://github.com/LaurenzV/hayro"),
         "rawler" => Some("https://github.com/dnglab/dnglab"),
         "rawspeed" => Some("https://github.com/darktable-org/rawspeed"),
+        "greycard" => Some("https://github.com/jessolmstead/greycard"),
         "local image / lightcraft" | "local image / photocraft import" => Some("https://github.com/zdbosoxfan/local-image"),
         _ => None,
     }
