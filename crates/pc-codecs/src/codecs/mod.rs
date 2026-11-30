@@ -1,4 +1,5 @@
 pub(crate) mod deep_exr;
+pub(crate) mod dwa_guard;
 pub(crate) mod exr;
 pub(crate) mod heif;
 pub(crate) mod jpeg;
