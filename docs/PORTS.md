@@ -1152,21 +1152,20 @@ Moved to craft-libs (2026-11-30). `crates/pc-heif` is gone: HEIC/HEIF decoding u
 `storytold/craft-libs` at `f0f9bb38ff21` (the rev PhotoCraft pins), a git dependency in the root
 Cargo.toml, as PhotoCraft did in `5d4b68f0`. It is now fetched from the fork `zdbosoxfan/craft-libs`
 (branch `local-image`, rev `52c7f98cd`): upstream plus Local Image's patches, none of which touch
-craft-heif. craft-heif already carries the LightCraft hardening ported
-here (`b88f72b9`, `178eef79`, `269495cd`, `0c71f753`, and `a42ee704` from 2026-11-15), so their rows are
-removed. Two local variants were dropped: the `iloc` record census (craft-heif caps the `iloc` payload at
-64 KiB and zero-width extents at 4096 instead) and the 2^30 output-sample cap, which moved into the
-pc-codecs adapter. The hardening tests craft-heif does not cover end to end moved to
-`crates/pc-codecs/tests/it/heif_hardening.rs`.
+craft-heif. craft-heif already carries the LightCraft hardening ported here (`b88f72b9`, `178eef79`,
+`269495cd`, `0c71f753`, and `a42ee704` from 2026-11-15), so no decoder code of ours remains for them.
+Two local variants were dropped: the `iloc` record census (craft-heif caps the `iloc` payload at 64 KiB
+and zero-width extents at 4096 instead) and the 2^30 output-sample cap, which moved into the pc-codecs
+adapter. The rows below now cover only the hardening tests from these commits that craft-heif does not
+cover end to end, which moved to `crates/pc-codecs/tests/it/heif_hardening.rs` and run against
+craft-heif's public API; drop a row when craft-libs takes its tests.
 
-Local extension: alpha-grid tile extent chains share the 4096-read budget with primary reconstruction.
-Local extension: `iloc` record counts replace upstream's 64 KiB `iloc` payload cap, which is not
-ported: zero-width extents cost no bytes, so payload size did not price the allocation. The census
-walks every `iloc` box as `heic-rs` 0.1.4 parses it and totals the records across all of them, so a
-list cut short or using unknown field widths still pays for every record `heic-rs` builds from it.
-`Context::open` therefore builds at most 65,536 item records and 65,536 extent records; a file
-holding more is refused first. Re-check the census against `heic-rs`'s `iloc` parser when the pin
-moves.
+| Upstream commit | Subject | Our files | Licence |
+|---|---|---|---|
+| [`b88f72b9df68`](https://github.com/storytold/lightcraft/commit/b88f72b9df68f07a080772d7fb16a92d6f7db837) | sec: bound heic-rs 0.1.4 work around hostile HEIF containers | `crates/pc-codecs/tests/it/heif_hardening.rs` | MIT OR Apache-2.0 |
+| [`178eef790bd8`](https://github.com/storytold/lightcraft/commit/178eef790bd8872a6f60f7b1a0fb7b67499acc59) | heif: bound iloc item-extent visits before reconstructing in probe | `crates/pc-codecs/tests/it/heif_hardening.rs` | MIT OR Apache-2.0 |
+| [`269495cd3867`](https://github.com/storytold/lightcraft/commit/269495cd3867e9feee1876ac641627ba23c7dabb) | security(heif): budget every reconstruction before it runs | `crates/pc-codecs/tests/it/heif_hardening.rs` | MIT OR Apache-2.0 |
+| [`0c71f75325b5`](https://github.com/storytold/lightcraft/commit/0c71f75325b5f707bbe8e7ef6324e6e14a8f51e6) | security(heif): scan the primary item before heic_rs::probe, the alpha plane, and each thumbnail candidate | `crates/pc-codecs/tests/it/heif_hardening.rs` | MIT OR Apache-2.0 |
 
 ## Path operation budgets (2026-10-30)
 

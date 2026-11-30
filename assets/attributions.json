@@ -10231,6 +10231,58 @@
           "url": "https://github.com/storytold/photocraft/commit/68c0f034d507d104a3aff2ed46f01bd800a0af6a"
         },
         {
+          "name": "LightCraft",
+          "used_for": "sec: bound heic-rs 0.1.4 work around hostile HEIF containers",
+          "commit": "b88f72b9df68f07a080772d7fb16a92d6f7db837",
+          "ours": "crates/pc-codecs/tests/it/heif_hardening.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/b88f72b9df68f07a080772d7fb16a92d6f7db837"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "heif: bound iloc item-extent visits before reconstructing in probe",
+          "commit": "178eef790bd8872a6f60f7b1a0fb7b67499acc59",
+          "ours": "crates/pc-codecs/tests/it/heif_hardening.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/178eef790bd8872a6f60f7b1a0fb7b67499acc59"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "security(heif): budget every reconstruction before it runs",
+          "commit": "269495cd3867e9feee1876ac641627ba23c7dabb",
+          "ours": "crates/pc-codecs/tests/it/heif_hardening.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/269495cd3867e9feee1876ac641627ba23c7dabb"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "security(heif): scan the primary item before heic_rs::probe, the alpha plane, and each thumbnail candidate",
+          "commit": "0c71f75325b5f707bbe8e7ef6324e6e14a8f51e6",
+          "ours": "crates/pc-codecs/tests/it/heif_hardening.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/0c71f75325b5f707bbe8e7ef6324e6e14a8f51e6"
+        },
+        {
           "name": "VectorCraft",
           "used_for": "Security: planar map budgets for booleans, Live Paint, Offset Path and 3D effects",
           "commit": "cd80d1d859cdefb4f095c362c52c9cae63f41f62",
