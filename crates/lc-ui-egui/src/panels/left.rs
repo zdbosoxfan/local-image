@@ -21,6 +21,10 @@ fn row(
     indent: f32,
 ) -> egui::Response {
     let label = if matches!(id, "all" | "recentlyAdded" | "picks" | "missing" | "recentlyDeleted") { li_i18n::library::t(label) } else { label };
+    // a name is drawn on one line: one holding line breaks (a whole keyword list read as one
+    // keyword) would spill over the rows around it
+    let one_line = lightcraft_catalog::keywords::one_line(label);
+    let label: &str = &one_line;
     let t = Tokens::get(ui.ctx());
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 29.0), Sense::click());
     register(ui.ctx(), format!("source:{id}"), r);
