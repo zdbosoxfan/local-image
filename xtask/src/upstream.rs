@@ -526,20 +526,42 @@ fn partial_dir_move(clone: &Path, sha: &str, moves: &[&DirMove], before: &str, n
 
 /// Whether `at` renamed every file under `before` to the same name under `now`.
 fn moved_whole(clone: &Path, at: &str, before: &str, now: &str) -> Result<bool> {
-    let diff = git_out(clone, &["diff-tree", "-r", "-z", "-M", "--no-commit-id", "--name-status", at])?;
-    let mut renames = Vec::new();
+    let renames: Vec<(char, String, String)> = paired(clone, at, "-M")?.into_iter().filter(|(status, ..)| *status == 'R').collect();
+    let files = files_under(clone, &format!("{at}^"), before)?;
+    Ok(files.iter().all(|f| renames.iter().any(|(_, old, new)| old == f && new.strip_prefix(now) == f.strip_prefix(before))))
+}
+
+/// The renames (`R`) and copies (`C`) git finds in `commit` with `find` (`-M` or `-C`), as
+/// (status, old path, new path).
+fn paired(clone: &Path, commit: &str, find: &str) -> Result<Vec<(char, String, String)>> {
+    let diff = git_out(clone, &["diff-tree", "-r", "-z", find, "--no-commit-id", "--name-status", commit])?;
+    let mut pairs = Vec::new();
     let mut fields = diff.split('\0').filter(|f| !f.is_empty());
     while let (Some(status), Some(old)) = (fields.next(), fields.next()) {
         // Renames and copies name two paths, everything else one.
         if status.starts_with(['R', 'C']) {
             let new = fields.next().unwrap_or_default();
-            if status.starts_with('R') {
-                renames.push((old, new));
-            }
+            pairs.push((status.chars().next().unwrap_or('?'), old.to_string(), new.to_string()));
         }
     }
-    let files = files_under(clone, &format!("{at}^"), before)?;
-    Ok(files.iter().all(|f| renames.iter().any(|&(old, new)| old == f && new.strip_prefix(now) == f.strip_prefix(before))))
+    Ok(pairs)
+}
+
+/// Why the walk's rename of `old` to `new` in `commit` cannot be trusted. `--follow` pairs each
+/// name on its own, so it calls a copy a rename when the source was renamed elsewhere in the same
+/// commit. The rename holds only when git, pairing the whole commit with copies found, renames
+/// `old` to `new` and to nothing else.
+fn rename_doubt(clone: &Path, commit: &str, old: &str, new: &str) -> Result<Option<String>> {
+    let from_old: Vec<(char, String, String)> = paired(clone, commit, "-C")?.into_iter().filter(|(_, o, _)| o == old).collect();
+    if let [(status, _, to)] = from_old.as_slice()
+        && *status == 'R'
+        && to == new
+    {
+        return Ok(None);
+    }
+    let to: Vec<String> = from_old.iter().map(|(status, _, to)| format!("{to} ({})", if *status == 'R' { "rename" } else { "copy" })).collect();
+    let to = if to.is_empty() { "no file".to_string() } else { to.join(", ") };
+    Ok(Some(format!("in {commit} upstream's {old} became {to}, not {new} alone; {new} may be a copy; port by hand")))
 }
 
 /// The files under `dir` (`""` is the root) at `rev`.
@@ -551,25 +573,32 @@ fn files_under(repo: &Path, rev: &str, dir: &str) -> Result<Vec<String>> {
     Ok(git_out(repo, &ls)?.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect())
 }
 
-/// The file `commit` deleted whose content `path` took in it, when git pairs `path`'s new content
-/// with that file over `path`'s own old content. `git mv -f` onto an existing file shows as a
-/// modification, so `--follow` walks on into the history of the file it replaced.
-fn overwritten_by(clone: &Path, commit: &str, path: &str) -> Result<Option<String>> {
+/// How `commit` replaced the file at `path`, when it did: git pairs `path`'s new content with
+/// another file the commit modified or deleted over `path`'s own old content (`git mv -f`, or two
+/// files swapping contents), or with nothing (a rewrite). Either shows as a modification, so
+/// `--follow` walks on into the history of a file `path` no longer holds.
+fn replaced(clone: &Path, commit: &str, path: &str) -> Result<Option<String>> {
     let raw = git_out(clone, &["diff-tree", "-r", "-z", "--no-commit-id", "--no-renames", "--raw", "--no-abbrev", commit])?;
-    let (mut own, mut deleted) = (None, Vec::new());
+    let (mut own, mut others) = (None, Vec::new());
     let mut fields = raw.split('\0').filter(|f| !f.is_empty());
     while let (Some(meta), Some(name)) = (fields.next(), fields.next()) {
         // `:<mode> <mode> <blob before> <blob after> <status>`
-        let [_, _, pre, post, status] = meta.split(' ').collect::<Vec<_>>()[..] else { bail!("unexpected git diff-tree entry {meta}") };
+        let [mode, _, pre, post, status] = meta.split(' ').collect::<Vec<_>>()[..] else { bail!("unexpected git diff-tree entry {meta}") };
+        // A submodule's entry names a commit, not file content.
+        if mode == ":160000" {
+            continue;
+        }
         match status {
             "M" if name == path => own = Some((pre, post)),
-            "D" => deleted.push((name, pre)),
+            "M" | "D" => others.push((name, pre)),
             _ => {}
         }
     }
-    let Some((pre, post)) = own.filter(|_| !deleted.is_empty()) else { return Ok(None) };
+    let Some((pre, post)) = own else { return Ok(None) };
+    // A file with the same old content is no rival: nothing tells the two apart.
+    others.retain(|&(_, blob)| blob != pre);
     // Neutral names, so that git pairs by content alone.
-    let gone: String = deleted.iter().enumerate().map(|(i, (_, blob))| format!("100644 blob {blob}\tgone{i}\n")).collect();
+    let rivals: String = others.iter().enumerate().map(|(i, (_, blob))| format!("100644 blob {blob}\tother{i}\n")).collect();
     let tree = |entries: String| -> Result<String> {
         let out = output_with_stdin(git(clone).arg("mktree"), entries.into_bytes())?;
         if !out.status.success() {
@@ -577,12 +606,19 @@ fn overwritten_by(clone: &Path, commit: &str, path: &str) -> Result<Option<Strin
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     };
-    let (old, new) = (tree(format!("100644 blob {pre}\told\n{gone}"))?, tree(format!("100644 blob {post}\tnew\n"))?);
-    let paired = git_out(clone, &["diff-tree", "-z", "-M", "--name-status", &old, &new])?;
-    let fields: Vec<&str> = paired.split('\0').collect();
+    let (old, new) = (tree(format!("100644 blob {pre}\told\n{rivals}"))?, tree(format!("100644 blob {post}\tnew\n"))?);
+    let pairing = git_out(clone, &["diff-tree", "-z", "-M", "--name-status", &old, &new])?;
+    let fields: Vec<&str> = pairing.split('\0').collect();
     let source = fields.windows(3).find(|w| w[0].starts_with('R') && w[2] == "new").map(|w| w[1]);
-    let index = source.and_then(|s| s.strip_prefix("gone")).and_then(|i| i.parse::<usize>().ok());
-    Ok(index.and_then(|i| deleted.get(i)).map(|(name, _)| name.to_string()))
+    Ok(match source {
+        Some("old") => None,
+        Some(other) => {
+            let index = other.strip_prefix("other").and_then(|i| i.parse::<usize>().ok());
+            let name = index.and_then(|i| others.get(i)).map(|&(name, _)| name).with_context(|| format!("unexpected git pairing {other}"))?;
+            Some(format!("overwrote {path} with {name}"))
+        }
+        None => Some(format!("rewrote {path}")),
+    })
 }
 
 /// An earlier upstream name of a file, with our file under it.
@@ -601,8 +637,9 @@ struct Earlier {
 /// another file's history. A name the upstream still has at `sha^` is skipped: our file under it
 /// is that file's copy. A name that held another file before this one took it, or that the
 /// upstream touched again after renaming it away, is refused: our file under it may be a copy of
-/// that other file, not of this one's past. So is the history of a name the upstream overwrote
-/// with another file, in `sha` or before it.
+/// that other file, not of this one's past. So is a name reached only past a doubtful step: the
+/// upstream overwrote the file with another one or rewrote it, in `sha` or before it, or renamed
+/// it in a commit that git, pairing the whole commit, does not see as that rename.
 fn earlier_names(
     root: &Path,
     clone: &Path,
@@ -611,19 +648,18 @@ fn earlier_names(
     moved_since: &dyn Fn(&str) -> Result<bool>,
     path: &str,
 ) -> Result<Result<Vec<Earlier>, String>> {
-    let overwrote = |commit: &str, name: &str| -> Result<Option<String>> {
-        Ok(overwritten_by(clone, commit, name)?
-            .map(|other| format!("upstream overwrote {name} with {other} in {commit}; what came before is another file's history; port by hand")))
+    let replacement = |commit: &str, name: &str| -> Result<Option<String>> {
+        Ok(replaced(clone, commit, name)?.map(|how| format!("upstream {how} in {commit}; what came before is another file's history; port by hand")))
     };
-    if let Some(why) = overwrote(sha, path)? {
-        return Ok(Err(why));
-    }
+    let replaced_in_sha = replacement(sha, path)?;
     let pre = format!("{sha}^");
     for renames in ["-M100%", "-M"] {
         let log = git_out(clone, &["log", "--follow", renames, "--name-status", "--format=%H", &pre, "--", path])?;
         // A commit id on its own line, then `<status>\t<path>` lines; `R<score>\t<old>\t<new>` at a rename.
         // (earlier name, the commit that renamed it away, the commit where the file took it)
         let mut names: Vec<(&str, &str, Option<&str>)> = Vec::new();
+        // The first doubtful step, as the number of names found before it, and why.
+        let mut doubt = replaced_in_sha.clone().map(|why| (0, why));
         let (mut commit, mut at, mut moved_in) = ("", path, None);
         for line in log.lines().filter(|l| !l.is_empty()) {
             let (status, old) = match line.split('\t').collect::<Vec<_>>()[..] {
@@ -636,8 +672,10 @@ fn earlier_names(
                 _ => continue,
             };
             if status == "M" {
-                if let Some(why) = overwrote(commit, at)? {
-                    return Ok(Err(why));
+                if doubt.is_none()
+                    && let Some(why) = replacement(commit, at)?
+                {
+                    doubt = Some((names.len(), why));
                 }
                 continue;
             }
@@ -650,6 +688,11 @@ fn earlier_names(
                 name.2 = Some(commit);
             }
             let Some(old) = old.filter(|_| !ends) else { break };
+            if doubt.is_none()
+                && let Some(why) = rename_doubt(clone, commit, old, at)?
+            {
+                doubt = Some((names.len(), why));
+            }
             if moved_in.is_none() && parent(old) != parent(path) {
                 moved_in = Some((commit, parent(old)));
             }
@@ -659,10 +702,15 @@ fn earlier_names(
             at = old;
         }
         let mut found: Vec<Earlier> = Vec::new();
-        for (name, renamed_at, took) in names {
+        for (i, (name, renamed_at, took)) in names.into_iter().enumerate() {
             let Route::To(ours) = map.route(name, moved_since)? else { continue };
             if local_state(root, &ours, "")? == Local::Missing || found.iter().any(|e| e.ours == ours) || has_path(clone, &pre, name)? {
                 continue;
+            }
+            if let Some((from, why)) = &doubt
+                && i >= *from
+            {
+                return Ok(Err(why.clone()));
             }
             let Some(took) = took else {
                 return Ok(Err(format!("could not find where upstream's {name} began; our {ours} may be another file; port by hand")));
@@ -1683,6 +1731,58 @@ skip = ["docs/"]
             other => panic!("expected a refusal, got {other:?}"),
         }
         assert_eq!(git(&f.ours, &["status", "--porcelain", "--untracked-files=all"]), "");
+    }
+
+    #[test]
+    fn port_refuses_to_follow_past_a_swap_of_two_files() {
+        let f = PortFixture::new("port-rename-swapped");
+        let (z, a) = (blur(&[(20, "zee 20")]), blur(&[(19, "ay 19")]));
+        f.write(&f.clone, "crates/algo/src/z.rs", &z);
+        f.write(&f.clone, "crates/algo/src/a.rs", &a);
+        f.commit_upstream("add z and a");
+        f.write(&f.ours, "crates/pc-algo/src/z.rs", &z);
+        f.write(&f.ours, "crates/pc-algo/src/a.rs", &a);
+        f.commit_ours("take z and a");
+        f.rename_upstream("crates/algo/src/z.rs", "crates/algo/src/b.rs");
+        f.commit_upstream("rename z to b");
+        f.write(&f.clone, "crates/algo/src/a.rs", &z);
+        f.write(&f.clone, "crates/algo/src/b.rs", &a);
+        let swap = f.commit_upstream("swap a and b");
+        f.write(&f.clone, "crates/algo/src/b.rs", &a.replace("line 2\n", "fix 2\n"));
+        let sha = f.commit_upstream("fix(b): line 2");
+
+        assert_refused_clean(&f, &sha, &format!("upstream overwrote crates/algo/src/b.rs with crates/algo/src/a.rs in {swap}"));
+    }
+
+    #[test]
+    fn port_refuses_to_follow_past_a_rewrite_in_place() {
+        let f = PortFixture::new("port-rename-rewritten");
+        f.rename_upstream("crates/algo/src/blur.rs", "crates/algo/src/b.rs");
+        f.commit_upstream("rename blur to b");
+        f.write(&f.clone, "crates/algo/src/b.rs", &lookalike("new"));
+        let rewrite = f.commit_upstream("b is now another file");
+        assert_refused_clean(&f, &rewrite, &format!("upstream rewrote crates/algo/src/b.rs in {rewrite}"));
+
+        f.write(&f.clone, "crates/algo/src/b.rs", &lookalike("new").replace("line 2\n", "fix 2\n"));
+        let sha = f.commit_upstream("fix(b): line 2");
+        assert_refused_clean(&f, &sha, &format!("upstream rewrote crates/algo/src/b.rs in {rewrite}"));
+    }
+
+    #[test]
+    fn port_refuses_to_follow_a_copy_made_while_its_source_was_renamed() {
+        let f = PortFixture::new("port-rename-and-copy");
+        f.rename_upstream("crates/algo/src/blur.rs", "crates/algo/src/a2.rs");
+        f.write(&f.clone, "crates/algo/src/b.rs", &blur(&[]));
+        let split = f.commit_upstream("rename blur to a2, copy it to b");
+        f.write(&f.clone, "crates/algo/src/b.rs", &blur(&[(2, "fix 2")]));
+        let sha = f.commit_upstream("fix(b): line 2");
+        assert_refused_clean(&f, &sha, &format!("in {split} upstream's crates/algo/src/blur.rs became"));
+
+        // Which of the two continues blur.rs is a guess, so a fix to a2.rs is refused too.
+        git(&f.clone, &["reset", "--quiet", "--hard", &split]);
+        f.write(&f.clone, "crates/algo/src/a2.rs", &blur(&[(2, "fix 2")]));
+        let sha = f.commit_upstream("fix(a2): line 2");
+        assert_refused_clean(&f, &sha, &format!("in {split} upstream's crates/algo/src/blur.rs became"));
     }
 
     /// Upstream adds `a/x.rs` (a copy of blur) and `a/y.rs`, and we take both.
