@@ -115,7 +115,9 @@ to a local desktop app. These do:
   (a feature flag or graceful fallback where reasonable). `xtask deps-native` fails on any
   unlisted crate that builds native code. See
   [Native dependencies](docs/DEVELOPMENT.md#native-dependencies).
-  No git dependencies (`deny.toml` sources). Pin GitHub Actions to commit SHAs.
+  No git dependencies (`deny.toml` sources), with one exception: `storytold/craft-libs`, where
+  upstream moved its shared crates (approved 2026-11-30), each pinned by `rev` in the root
+  Cargo.toml. Pin GitHub Actions to commit SHAs.
   Let Dependabot propose upgrades; review them like any other change.
 
 **Reliability and UX**

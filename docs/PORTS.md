@@ -1135,19 +1135,14 @@ keeps `flate2::read::DeflateDecoder`; upstream's `bufread` decoder comes from 51
 
 ## LightCraft HEIF hardening (2026-10-30)
 
-| Upstream commit | Subject | Our files | Licence |
-|---|---|---|---|
-| [`b88f72b9df68`](https://github.com/storytold/lightcraft/commit/b88f72b9df68f07a080772d7fb16a92d6f7db837) | sec: bound heic-rs 0.1.4 work around hostile HEIF containers | `crates/pc-heif/src/census.rs`, `crates/pc-heif/src/lib.rs`, `crates/pc-heif/src/tests_hardening.rs` | MIT OR Apache-2.0 |
-| [`178eef790bd8`](https://github.com/storytold/lightcraft/commit/178eef790bd8872a6f60f7b1a0fb7b67499acc59) | heif: bound iloc item-extent visits before reconstructing in probe | `crates/pc-heif/src/lib.rs`, `crates/pc-heif/src/tests_hardening.rs` | MIT OR Apache-2.0 |
-| [`269495cd3867`](https://github.com/storytold/lightcraft/commit/269495cd3867e9feee1876ac641627ba23c7dabb) | security(heif): budget every reconstruction before it runs | `crates/pc-heif/src/lib.rs`, `crates/pc-heif/src/tests_hardening.rs` | MIT OR Apache-2.0 |
-| [`0c71f75325b5`](https://github.com/storytold/lightcraft/commit/0c71f75325b5f707bbe8e7ef6324e6e14a8f51e6) | security(heif): scan the primary item before heic_rs::probe, the alpha plane, and each thumbnail candidate | `crates/pc-heif/src/lib.rs`, `crates/pc-heif/src/tests_hardening.rs` | MIT OR Apache-2.0 |
-
-Partial port into the pinned `heic-rs = 0.1.4` wrapper: `ipma` payloads are capped at 64 KiB in
-aggregate, `iloc` item and extent records at 65,536 each, item extent visits at 4096, coded-item
-reconstruction at the file size, transform properties at 12, and output samples at 2³⁰ even when a
-caller raises `max_pixels`.
-The wrapper has no thumbnail API, so thumbnail-candidate changes do not apply. `heic-rs` already
-checks a grid's actual canvas against the decode limit before allocating the output image.
+Moved to craft-libs (2026-11-30). `crates/pc-heif` is gone: HEIC/HEIF decoding uses `craft-heif` from
+`storytold/craft-libs` at `f0f9bb38ff21` (the rev PhotoCraft pins), a git dependency in the root
+Cargo.toml, as PhotoCraft did in `5d4b68f0`. craft-heif already carries the LightCraft hardening ported
+here (`b88f72b9`, `178eef79`, `269495cd`, `0c71f753`, and `a42ee704` from 2026-11-15), so their rows are
+removed. Two local variants were dropped: the `iloc` record census (craft-heif caps the `iloc` payload at
+64 KiB and zero-width extents at 4096 instead) and the 2^30 output-sample cap, which moved into the
+pc-codecs adapter. The hardening tests craft-heif does not cover end to end moved to
+`crates/pc-codecs/tests/it/heif_hardening.rs`.
 
 Local extension: alpha-grid tile extent chains share the 4096-read budget with primary reconstruction.
 Local extension: `iloc` record counts replace upstream's 64 KiB `iloc` payload cap, which is not
@@ -1636,9 +1631,9 @@ header and its Deflate padding bound by `check_image`'s tile-grid bound; `a42ee7
 shared extent-read budget; `f786b875`'s XMP path building by `property_key`'s key budget. Not applicable:
 `1c906ea3`'s PEF and SRW halves (PEF never sums strip counts here, no SRW decoder) and `cb86952c`'s CR3 half
 (CR3 goes through rawler) and `f786b875`'s lensdb XML half (lens profiles come from the `lensfun` crate's
-bundled database; we have no lens XML reader). `5d4b68f0`'s craft-heif git dependency is not taken, nor its HEIC colour changes (VUI range and matrix, Apple
-chroma upsampling, VUI-based CICP tagging) or its HDR conversion peak: decoding goes through the heic-rs 0.1.4
-wrapper, and there is no HDR conversion path here. `a4a797e2`'s second budget in `bound_candidates`, on the total
+bundled database; we have no lens XML reader). `5d4b68f0`'s craft-heif git dependency was taken on 2026-11-30 (see LightCraft HEIF hardening), with its
+HEIC colour changes (VUI range and matrix, Apple chroma upsampling); its CICP tagging and HDR conversion are
+not, as there is no CICP or HDR conversion path here. `a4a797e2`'s second budget in `bound_candidates`, on the total
 length of validated ranges, is not ported: candidates stay borrowed slices and only the largest is copied. Not ported
 here: `0352b420`'s decode side (the lone or incoherent ICC chunk refusal in `crates/pc-codecs/src/codecs/jpeg.rs`
 and the IccUnsupported origin for an invalid profile), left to the package that owns pc-codecs. `0133e139` opens the preview only when
@@ -1653,13 +1648,12 @@ the Remove Location Info refusal of HEIC, HEIF and HIF originals stands. The rea
 in `iloc` instead of listing every item, and refuses an item longer than its source. It takes the first `Exif` item
 and the first XMP item in `iinf`; upstream takes the first of each it can locate and read, so a file whose first
 Exif item is unreadable yields no Exif here. Not ported: the `lightcraft-heif` test-data dependency and the engine
-import test built on it (no synthetic HEIC writer here; `crates/pc-heif` only decodes), so the reader is tested on
+import test built on it (no synthetic HEIC writer here; the HEIF decoder only decodes), so the reader is tested on
 its own container builder.
 
 | Upstream commit | Subject | Our files | Licence |
 |---|---|---|---|
 | [`b0c4aa8cc8ac`](https://github.com/storytold/lightcraft/commit/b0c4aa8cc8acac043af6d767b3bfec30d0ab0c0a) | security(raw): linear sparse planning, distinct-byte allocation bound, opcode list budget, ORF strip length (#3679) | `crates/lc-raw/src/opcodes.rs`<br>`crates/lc-raw/src/vendor/orf.rs` | MIT OR Apache-2.0 |
-| [`a42ee7042fee`](https://github.com/storytold/lightcraft/commit/a42ee7042fee0f18e929b0f54e3c9d7a6369cf43) | security(heif): count alpha-grid tiles and bound hvcC parameter sets before heic-rs (#3645) | `crates/pc-heif/src/lib.rs`<br>`crates/pc-heif/src/pps.rs` | MIT OR Apache-2.0 |
 | [`f786b87533e5`](https://github.com/storytold/lightcraft/commit/f786b87533e58c6d31c7f9f2897814904448f39a) | security(meta): linear entity decoding, indexed keyword de-duplication, bounded XMP path building (#3672) | `crates/lc-meta/src/xmp.rs`<br>`crates/lc-meta/src/iptc.rs`<br>`crates/lc-engine/src/preset_luminar.rs` | MIT OR Apache-2.0 |
 | [`a4a797e2f2e3`](https://github.com/storytold/lightcraft/commit/a4a797e2f2e381fcb425d78394c0c4dd4f1ab6a8) | security(raw): shared header-scan budget for tagged previews, tile-sized lossy JPEG budget, bound deflate tile padding (#3695) | `crates/lc-raw/src/preview.rs` | MIT OR Apache-2.0 |
 | [`8b3ce31b665c`](https://github.com/storytold/lightcraft/commit/8b3ce31b665c16983129649ebcab298e8b893ba7) | Never crash: a UTC offset of i16::MIN formats and validates without overflow (#2579) | `crates/lc-meta/src/datetime.rs` | MIT OR Apache-2.0 |

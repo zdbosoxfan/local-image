@@ -10422,58 +10422,6 @@
           "url": "https://github.com/storytold/photocraft/commit/68c0f034d507d104a3aff2ed46f01bd800a0af6a"
         },
         {
-          "name": "LightCraft",
-          "used_for": "sec: bound heic-rs 0.1.4 work around hostile HEIF containers",
-          "commit": "b88f72b9df68f07a080772d7fb16a92d6f7db837",
-          "ours": "crates/pc-heif/src/census.rs, crates/pc-heif/src/lib.rs, crates/pc-heif/src/tests_hardening.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/commit/b88f72b9df68f07a080772d7fb16a92d6f7db837"
-        },
-        {
-          "name": "LightCraft",
-          "used_for": "heif: bound iloc item-extent visits before reconstructing in probe",
-          "commit": "178eef790bd8872a6f60f7b1a0fb7b67499acc59",
-          "ours": "crates/pc-heif/src/lib.rs, crates/pc-heif/src/tests_hardening.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/commit/178eef790bd8872a6f60f7b1a0fb7b67499acc59"
-        },
-        {
-          "name": "LightCraft",
-          "used_for": "security(heif): budget every reconstruction before it runs",
-          "commit": "269495cd3867e9feee1876ac641627ba23c7dabb",
-          "ours": "crates/pc-heif/src/lib.rs, crates/pc-heif/src/tests_hardening.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/commit/269495cd3867e9feee1876ac641627ba23c7dabb"
-        },
-        {
-          "name": "LightCraft",
-          "used_for": "security(heif): scan the primary item before heic_rs::probe, the alpha plane, and each thumbnail candidate",
-          "commit": "0c71f75325b5f707bbe8e7ef6324e6e14a8f51e6",
-          "ours": "crates/pc-heif/src/lib.rs, crates/pc-heif/src/tests_hardening.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/commit/0c71f75325b5f707bbe8e7ef6324e6e14a8f51e6"
-        },
-        {
           "name": "VectorCraft",
           "used_for": "Security: planar map budgets for booleans, Live Paint, Offset Path and 3D effects",
           "commit": "cd80d1d859cdefb4f095c362c52c9cae63f41f62",
@@ -14078,19 +14026,6 @@
         },
         {
           "name": "LightCraft",
-          "used_for": "security(heif): count alpha-grid tiles and bound hvcC parameter sets before heic-rs (#3645)",
-          "commit": "a42ee7042fee0f18e929b0f54e3c9d7a6369cf43",
-          "ours": "crates/pc-heif/src/lib.rs, crates/pc-heif/src/pps.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/commit/a42ee7042fee0f18e929b0f54e3c9d7a6369cf43"
-        },
-        {
-          "name": "LightCraft",
           "used_for": "security(meta): linear entity decoding, indexed keyword de-duplication, bounded XMP path building (#3672)",
           "commit": "f786b87533e58c6d31c7f9f2897814904448f39a",
           "ours": "crates/lc-meta/src/xmp.rs, crates/lc-meta/src/iptc.rs, crates/lc-engine/src/preset_luminar.rs",
@@ -16519,6 +16454,13 @@
           "url": "https://github.com/RustCrypto/utils"
         },
         {
+          "name": "craft-heif",
+          "version": "0.1.0",
+          "used_for": "Optional HEIF/HEIC still-image decoder: heic-rs for the container and HEVC, libheif-matching colour conversion, panic-guarded.",
+          "licence": "MIT OR Apache-2.0",
+          "url": "https://github.com/storytold/craft-libs"
+        },
+        {
           "name": "crc32fast",
           "version": "1.5.6",
           "used_for": "Fast, SIMD-accelerated CRC32 (IEEE) checksum computation",
@@ -17367,7 +17309,7 @@
         },
         {
           "name": "heic-rs",
-          "version": "0.1.5",
+          "version": "0.1.4",
           "used_for": "Pure-Rust HEIC/HEIF image decoder: no C, no unsafe, no_std-friendly, wasm-ready",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/tbraun96/heic-rs"

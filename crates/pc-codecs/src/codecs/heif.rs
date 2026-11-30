@@ -1,7 +1,8 @@
 //! HEIF / HEIC (the iPhone and Mac photo format), read-only: see [`crate::ASYMMETRIC_EXCEPTIONS`].
 //!
-//! Decoding lives in the optional `photocraft-heif` crate (heic-rs, a pure-Rust HEVC
-//! still-picture decoder), enabled by this crate's `heif` feature. Without it, HEIF files are
+//! Decoding lives in the optional `craft-heif` crate from craft-libs (heic-rs, a pure-Rust HEVC
+//! still-picture decoder, with libheif's colour conversion), enabled by this crate's `heif`
+//! feature and imported as `photocraft_heif`. Without it, HEIF files are
 //! still detected and opening one is an [`CodecError::Unsupported`] error, never a panic.
 //!
 //! HEIF records orientation in the container (`irot`/`imir`, plus a `clap` crop), not in EXIF,
@@ -25,6 +26,10 @@ pub(crate) fn decode(_bytes: &[u8], _limits: &Limits, _keep_orientation: bool) -
     Err(CodecError::unsupported(F, NOT_IN_BUILD))
 }
 
+/// The most samples one decode may write, even when a caller raises `max_pixels`.
+#[cfg(feature = "heif")]
+const MAX_OUTPUT_SAMPLES: u64 = 1 << 30;
+
 #[cfg(feature = "heif")]
 fn err(e: photocraft_heif::Error) -> CodecError {
     match e {
@@ -41,26 +46,44 @@ pub(crate) fn decode(bytes: &[u8], limits: &Limits, keep_orientation: bool) -> R
     // The container alone: the declared size is checked before any pixel is decoded.
     let info = photocraft_heif::probe(bytes).map_err(err)?;
     let layout = if info.has_alpha { ChannelLayout::Rgba } else { ChannelLayout::Rgb };
-    let sample = if info.sixteen_bit { SampleType::U16 } else { SampleType::U8 };
+    let sample = if info.bit_depth > 8 { SampleType::U16 } else { SampleType::U8 };
     let (w, h) = if keep_orientation { (info.coded_width, info.coded_height) } else { (info.width, info.height) };
-    // heic-rs keeps its decoded 16-bit planes (at most two bytes a channel) while it writes the
-    // output image, so the peak is both of them, not the output alone.
-    let peak = (layout.channels() * (2 + sample.bytes())) as u64;
+    // craft-heif writes 16-bit RGB(A) whatever the coded depth. It holds that next to the coded
+    // planes, and this adapter holds it next to the output image. At the declared size (4:2:0
+    // planes are three bytes a pixel there, two more for an alpha plane) the peak is the 16-bit
+    // image plus the larger of the two.
+    let channels = layout.channels() as u64;
+    let planes = if info.has_alpha { 5 } else { 3 };
+    let peak = 2 * channels + (channels * sample.bytes() as u64).max(planes);
     limits.check_bytes(w, h, peak)?;
     // The coded image is decoded in full before any clean-aperture crop or rotation, so a small
     // visible image must not hide a large coded allocation.
     if !keep_orientation && (info.coded_width, info.coded_height) != (w, h) {
         limits.check_bytes(info.coded_width, info.coded_height, peak)?;
     }
-    // A grid's payload can declare a larger canvas than the `ispe` probed above; heic-rs holds the
-    // canvas it really decodes to `max_pixels`, so `max_alloc` is passed down as pixels too.
-    let max_pixels = limits.max_pixels.min(limits.max_alloc / peak);
-    let options = photocraft_heif::Options { max_pixels, apply_transforms: !keep_orientation };
+    // The coded pictures can be larger than the declared size: each is held at its SPS's
+    // uncropped size, and a grid's tiles may cover up to twice its canvas. craft-heif checks
+    // those against `max_pixels` before decoding, so it gets the pixel limit as craft's own
+    // adapter passes it; `max_alloc` as pixels would refuse files whose coded size is padded
+    // past what they declare. The output-sample cap holds even when a caller raises the limits.
+    let max_pixels = limits.max_pixels.min(MAX_OUTPUT_SAMPLES / channels);
+    // The corpus references are Apple's decodes, so match Apple's chroma upsampling.
+    let options = photocraft_heif::Options { max_pixels, apply_transforms: !keep_orientation, chroma: photocraft_heif::Chroma::Apple };
     let decoded = photocraft_heif::decode(bytes, &options).map_err(err)?;
     // The decoder re-reads the container; trust its output's shape, not the probe's.
     let layout = if decoded.has_alpha { ChannelLayout::Rgba } else { ChannelLayout::Rgb };
-    let sample = if decoded.sixteen_bit { SampleType::U16 } else { SampleType::U8 };
-    let mut img = Image::from_raw(decoded.width, decoded.height, layout, sample, decoded.data)?;
+    let sample = if decoded.bit_depth > 8 { SampleType::U16 } else { SampleType::U8 };
+    // A grid's payload can declare a larger canvas than the `ispe` checked above: hold the
+    // 16-bit image and the output copy of the real one to `max_alloc` before making the copy.
+    let channels = layout.channels() as u64;
+    limits.check_bytes(decoded.width, decoded.height, 2 * channels + channels * sample.bytes() as u64)?;
+    // Written straight from the 16-bit samples, rounded to the nearest code as `Image::convert`
+    // does, so no second 16-bit copy adds to the peak.
+    let data = match sample {
+        SampleType::U8 => decoded.data.iter().map(|&v| ((u32::from(v) + 128) / 257) as u8).collect(),
+        _ => decoded.data.iter().flat_map(|v| v.to_ne_bytes()).collect(),
+    };
+    let mut img = Image::from_raw(decoded.width, decoded.height, layout, sample, data)?;
     img.icc = decoded.icc;
     img.meta = Metadata {
         exif: decoded.exif.map(|e| if keep_orientation { e } else { lightcraft_tiff::exif::upright(&e).into_owned() }),
@@ -102,8 +125,10 @@ mod tests {
         0x00, 0x10, 0x75, 0x75, 0x69, 0x64, 0x00, 0x00, 0x00, 0x00, 0x03, 0x08, 0x08, 0x08, 0x00, 0x03, 0x01, 0x03, 0x70, 0x00, 0xa8, 0x00,
     ];
 
-    /// heic-rs keeps its decoded 16-bit planes while it writes the output image, so an 8-bit RGB
-    /// HEIC peaks at nine bytes a pixel, not the output's three.
+    /// The decoder's 16-bit RGB is held next to the coded planes, then next to the output image,
+    /// so an 8-bit RGB HEIC is budgeted at nine bytes a declared pixel, not the output's three.
+    /// This fixture's SPS codes more pixels than its `ispe` declares; that padding must not
+    /// count against `max_alloc`.
     #[cfg(feature = "heif")]
     #[test]
     fn a_heic_is_checked_against_its_decode_peak() {

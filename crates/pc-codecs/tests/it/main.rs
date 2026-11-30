@@ -9,6 +9,8 @@ mod detect_caps;
 mod fidelity;
 #[cfg(all(feature = "corpus", feature = "heif"))]
 mod heif;
+#[cfg(feature = "heif")]
+mod heif_hardening;
 mod limits;
 mod malformed;
 mod metadata;

@@ -1,4 +1,10 @@
-use super::*;
+//! HEIF hardening on hand-built hostile containers (feature `heif`): the pc-heif tests from
+//! LightCraft's hardening ports that craft-heif's own suite does not cover end to end, run against
+//! its public API, plus this crate's output-sample cap. Offered upstream; drop each one craft-libs
+//! takes.
+
+use photocraft_codecs::{CodecError, DecodeOptions, Limits, decode_with};
+use photocraft_heif::{Error, Info, Options, decode, probe, read_metadata};
 
 #[derive(Clone)]
 struct Extent {
@@ -108,20 +114,12 @@ fn push_uint(out: &mut Vec<u8>, value: u32, width: u8) {
 }
 
 fn iref(kind: &[u8; 4], from: u16, to: &[u16]) -> Vec<u8> {
-    iref_relations(&[(kind, from, to)])
-}
-
-fn iref_relations(references: &[(&[u8; 4], u16, &[u16])]) -> Vec<u8> {
-    let mut children = Vec::new();
-    for (kind, from, to) in references {
-        let mut reference = from.to_be_bytes().to_vec();
-        reference.extend_from_slice(&(to.len() as u16).to_be_bytes());
-        for id in *to {
-            reference.extend_from_slice(&id.to_be_bytes());
-        }
-        children.extend(boxed(kind, &reference));
+    let mut reference = from.to_be_bytes().to_vec();
+    reference.extend_from_slice(&(to.len() as u16).to_be_bytes());
+    for id in to {
+        reference.extend_from_slice(&id.to_be_bytes());
     }
-    full_box(b"iref", 0, 0, &children)
+    full_box(b"iref", 0, 0, &boxed(kind, &reference))
 }
 
 fn idat(bytes: &[u8]) -> Vec<u8> {
@@ -247,31 +245,6 @@ fn alpha_with_many_extents(extent_count: usize) -> Vec<u8> {
     ])
 }
 
-fn alpha_grid_with_tile_extents(extent_count: usize) -> Vec<u8> {
-    let alpha = full_box(b"auxC", 0, 0, b"urn:mpeg:hevc:2015:auxid:1\0");
-    let mut descriptor = grid(1, 1, 1, 1);
-    descriptor.push(0);
-    let tile_extents = vec![Extent { index: 0, offset: 0, length: 0 }; extent_count];
-    heif(&[
-        hdlr(),
-        pitm(1),
-        iinf(&[infe(1, b"hvc1", None), infe(2, b"grid", None), infe(3, b"hvc1", None)]),
-        iref_relations(&[(b"auxl", 2, &[1]), (b"dimg", 2, &[3])]),
-        iloc(
-            &[
-                Location { id: 1, method: 1, extents: vec![Extent { index: 0, offset: 0, length: 0 }] },
-                Location { id: 2, method: 1, extents: vec![Extent { index: 0, offset: 0, length: 0 }] },
-                Location { id: 3, method: 1, extents: tile_extents },
-            ],
-            0,
-            0,
-            0,
-        ),
-        iprp(&[hvc_c(), ispe(1, 1), alpha], &[(1, vec![1, 2]), (2, vec![2, 3]), (3, vec![1, 2])]),
-        idat(&descriptor),
-    ])
-}
-
 fn overlapping_tile_grid(tile_bytes: usize) -> Vec<u8> {
     let mut idat_bytes = grid(1, 2, 2, 1);
     idat_bytes.extend(vec![0x5a; tile_bytes]);
@@ -317,52 +290,6 @@ fn primary_with_dimensions_and_alpha(width: u32, height: u32, has_alpha: bool) -
     children.extend(references);
     children.extend([iloc(&locations, 4, 4, 0), iprp(&properties, &associations), idat(b"xy")]);
     heif(&children)
-}
-
-fn primary_with_wide_extents(extent_count: usize) -> Vec<u8> {
-    heif(&[
-        hdlr(),
-        pitm(1),
-        iinf(&[infe(1, b"hvc1", None)]),
-        iloc(&[Location { id: 1, method: 1, extents: vec![Extent { index: 0, offset: 0, length: 1 }; extent_count] }], 8, 8, 0),
-        iprp(&[hvc_c(), ispe(1, 1)], &[(1, vec![1, 2])]),
-        idat(b"x"),
-    ])
-}
-
-fn primary_with_over_budget_zero_width_extents() -> Vec<u8> {
-    let empty_extent = Extent { index: 0, offset: 0, length: 0 };
-    let locations = [
-        Location { id: 1, method: 1, extents: vec![empty_extent.clone()] },
-        Location { id: 2, method: 1, extents: vec![empty_extent.clone(); 32_768] },
-        Location { id: 3, method: 1, extents: vec![empty_extent; 32_768] },
-    ];
-    heif(&[
-        hdlr(),
-        pitm(1),
-        iinf(&[infe(1, b"hvc1", None), infe(2, b"hvc1", None), infe(3, b"hvc1", None)]),
-        iloc(&locations, 0, 0, 0),
-        iprp(&[hvc_c(), ispe(1, 1)], &[(1, vec![1, 2])]),
-        idat(b"x"),
-    ])
-}
-
-// Entries carry no extent bytes, so a nonzero extent count needs zero-width fields to parse.
-fn primary_with_iloc_entries(version: u8, field_sizes: u8, field_sizes2: u8, declared_items: u32, extent_counts: &[u16]) -> Vec<u8> {
-    let id_width = if version < 2 { 2 } else { 4 };
-    let mut payload = vec![field_sizes, field_sizes2];
-    push_uint(&mut payload, declared_items, id_width);
-    for (id, extent_count) in (1..).zip(extent_counts) {
-        push_uint(&mut payload, id, id_width);
-        if version >= 1 {
-            payload.extend_from_slice(&[0, 1]);
-        }
-        payload.extend_from_slice(&[0, 0]);
-        push_uint(&mut payload, 0, field_sizes2 >> 4);
-        payload.extend_from_slice(&extent_count.to_be_bytes());
-    }
-    let locations = full_box(b"iloc", version, 0, &payload);
-    heif(&[hdlr(), pitm(1), iinf(&[infe(1, b"hvc1", None)]), locations, iprp(&[hvc_c(), ispe(1, 1)], &[(1, vec![1, 2])]), idat(b"x")])
 }
 
 #[test]
@@ -424,118 +351,24 @@ fn decode_bounds_the_alpha_item_before_heic_rs_reconstructs_it() {
 }
 
 #[test]
-fn probe_counts_alpha_grid_tile_extents_with_the_primary_work_budget() {
-    let bytes = alpha_grid_with_tile_extents(4095);
-    let result = probe(&bytes);
-    assert!(matches!(&result, Err(Error::Limit(message)) if message.contains("extent reads")), "{result:?}");
-}
-
-#[test]
-fn probe_reports_alpha_for_regular_and_grid_auxiliary_items() {
-    for bytes in [alpha_with_many_extents(1), alpha_grid_with_tile_extents(1)] {
-        let result = probe(&bytes);
-        assert!(matches!(&result, Ok(Info { has_alpha: true, .. })), "{result:?}");
-    }
-}
-
-#[test]
-fn iloc_extent_budget_bounds_allocations_without_rejecting_large_payloads() {
-    let many_extents = probe(&primary_with_wide_extents(4096));
-    let zero_width_extents = probe(&primary_with_over_budget_zero_width_extents());
-    let item_entries = probe(&primary_with_iloc_entries(2, 0, 0, 65_537, &vec![0; 65_537]));
-    assert!(
-        matches!(&many_extents, Ok(Info { width: 1, height: 1, .. }))
-            && matches!(&zero_width_extents, Err(Error::Limit(message)) if message.contains("extent"))
-            && matches!(&item_entries, Err(Error::Limit(message)) if message.contains("item locations")),
-        "many extents: {many_extents:?}; zero-width extents: {zero_width_extents:?}; item entries: {item_entries:?}"
-    );
-}
-
-#[test]
-fn iloc_census_counts_every_record_heic_rs_builds() {
-    // Each list declares one entry more than it holds, and heic-rs parses until the bytes run out.
-    let cut_short_extents = probe(&primary_with_iloc_entries(0, 0, 0, 3, &[40_000, 40_000]));
-    let cut_short_items = probe(&primary_with_iloc_entries(2, 0, 0, 65_538, &vec![0; 65_537]));
-    // heic-rs checks a field width only when it reads one, so entries without extents still parse.
-    let unknown_width_items = probe(&primary_with_iloc_entries(2, 0x10, 0, 65_537, &vec![0; 65_537]));
-    // A walk that lost its place in the extent bytes would read the second entry's count as zero.
-    let indexed_extent = Extent { index: 0, offset: 0, length: 0 };
-    let locations =
-        [Location { id: 1, method: 1, extents: vec![indexed_extent.clone(); 40_000] }, Location { id: 2, method: 1, extents: vec![indexed_extent; 25_537] }];
-    let extents_with_bytes = probe(&heif(&[hdlr(), pitm(1), iinf(&[infe(1, b"hvc1", None)]), iloc(&locations, 4, 0, 4)]));
-    assert!(
-        matches!(&cut_short_extents, Err(Error::Limit(message)) if message.contains("item extents"))
-            && matches!(&cut_short_items, Err(Error::Limit(message)) if message.contains("item locations"))
-            && matches!(&unknown_width_items, Err(Error::Limit(message)) if message.contains("item locations"))
-            && matches!(&extents_with_bytes, Err(Error::Limit(message)) if message.contains("item extents")),
-        "cut-short extents: {cut_short_extents:?}; cut-short items: {cut_short_items:?}; unknown-width items: {unknown_width_items:?}; extents with bytes: {extents_with_bytes:?}"
-    );
-
-    // Each row holds one extent over the cap, so a walk that misreads a field or forgets a box passes it.
-    let lone_box = |id, extent_count| iloc(&[Location { id, method: 1, extents: vec![Extent { index: 0, offset: 0, length: 0 }; extent_count] }], 0, 0, 0);
-    let rows = [
-        ("base offset width", primary_with_iloc_entries(1, 0, 0x40, 2, &[40_000, 25_537])),
-        ("version 0 index nibble", primary_with_iloc_entries(0, 0, 0x04, 2, &[40_000, 25_537])),
-        ("two boxes", heif(&[hdlr(), pitm(1), iinf(&[infe(1, b"hvc1", None)]), lone_box(1, 40_000), lone_box(2, 25_537)])),
-    ];
-    for (row, bytes) in rows {
-        let result = probe(&bytes);
-        assert!(matches!(&result, Err(Error::Limit(message)) if message.contains("item extents")), "{row}: {result:?}");
-    }
-}
-
-#[test]
-fn iloc_caps_accept_files_exactly_at_their_record_limits() {
-    let at_extent_cap = probe(&primary_with_iloc_entries(1, 0, 0, 2, &[1, 65_535]));
-    let mut extent_counts = vec![0; 65_536];
-    extent_counts[0] = 1;
-    let at_item_cap = probe(&primary_with_iloc_entries(2, 0, 0, 65_536, &extent_counts));
-    assert!(
-        matches!(&at_extent_cap, Ok(Info { width: 1, height: 1, .. })) && matches!(&at_item_cap, Ok(Info { width: 1, height: 1, .. })),
-        "at the extent cap: {at_extent_cap:?}; at the item cap: {at_item_cap:?}"
-    );
-}
-
-#[test]
 fn metadata_skips_xmp_when_reconstruction_exceeds_the_shared_extent_budget() {
-    let over_budget = metadata(&xmp_with_source_extents(4096)).2;
+    let over_budget = read_metadata(&xmp_with_source_extents(4096)).unwrap().1;
     assert!(over_budget.is_none(), "metadata returned {} bytes", over_budget.as_ref().map_or(0, String::len));
 
-    let at_budget = metadata(&xmp_with_source_extents(4095)).2;
+    let at_budget = read_metadata(&xmp_with_source_extents(4095)).unwrap().1;
     assert_eq!(at_budget.as_deref().map(str::len), Some(4095));
 }
 
 #[test]
-fn decode_refuses_more_than_twelve_transform_properties() {
-    let with_transforms = |count: usize| {
-        let mut properties: Vec<_> = (0..count).map(|_| property(b"irot", &[0])).collect();
-        properties.extend([hvc_c(), ispe(1, 1)]);
-        let mut associations = (1..=count).map(|index| (1, vec![index as u8])).collect::<Vec<_>>();
-        associations.push((1, vec![(count + 1) as u8, (count + 2) as u8]));
-        heif(&[
-            hdlr(),
-            pitm(1),
-            iinf(&[infe(1, b"hvc1", None)]),
-            iprp(&properties, &associations),
-            iloc(&[Location { id: 1, method: 1, extents: vec![Extent { index: 0, offset: 0, length: 1 }] }], 4, 4, 0),
-            idat(b"x"),
-        ])
-    };
-    let over_limit = decode(&with_transforms(13), &Options::default());
-    assert!(matches!(&over_limit, Err(Error::Limit(message)) if message.contains("transform")), "{over_limit:?}");
-
-    let at_limit = decode(&with_transforms(12), &Options::default());
-    assert!(!matches!(&at_limit, Err(Error::Limit(_))), "{at_limit:?}");
-}
-
-#[test]
 fn decode_caps_output_samples_even_when_the_caller_raises_the_pixel_limit() {
-    let options = Options { max_pixels: u64::MAX, ..Options::default() };
-    let rgb = decode(&primary_with_dimensions(20_000, 20_000), &options);
-    assert!(matches!(&rgb, Err(Error::Limit(_))), "{rgb:?}");
+    // The 2^30-sample cap lives in this crate's adapter; craft-heif takes `max_pixels` as given.
+    let limits = Limits { max_width: u32::MAX, max_height: u32::MAX, max_pixels: u64::MAX, max_alloc: u64::MAX };
+    let options = DecodeOptions { limits, ..Default::default() };
+    let rgb = decode_with(&primary_with_dimensions(20_000, 20_000), &options);
+    assert!(matches!(&rgb, Err(CodecError::LimitExceeded(_))), "{rgb:?}");
 
-    let rgba = decode(&primary_with_dimensions_and_alpha(17_000, 17_000, true), &options);
-    assert!(matches!(&rgba, Err(Error::Limit(_))), "{rgba:?}");
+    let rgba = decode_with(&primary_with_dimensions_and_alpha(17_000, 17_000, true), &options);
+    assert!(matches!(&rgba, Err(CodecError::LimitExceeded(_))), "{rgba:?}");
 }
 
 #[test]
@@ -601,13 +434,12 @@ fn primary_with_parameter_sets(nals: &[Vec<u8>]) -> Vec<u8> {
 /// 1024 x 1024 tiles; anything past what H.265 allows is refused before it parses them.
 #[test]
 fn parameter_sets_past_what_h265_allows_are_refused_before_heic_rs() {
-    assert!(check_parameter_sets(&[&pps_nal(63, Some((20, 22))), &pps_nal(5, None)]).is_ok());
-    let refused = |sets: &[&[u8]]| check_parameter_sets(sets).is_err();
-    assert!(refused(&[&pps_nal(64, None)]));
-    let one = pps_nal(1, None);
-    assert!(refused(&vec![one.as_slice(); 5000]));
+    let refused = |sets: &[Vec<u8>]| probe(&primary_with_parameter_sets(sets)).is_err();
+    assert!(!refused(&[pps_nal(63, Some((20, 22))), pps_nal(5, None)]));
+    assert!(refused(&[pps_nal(64, None)]));
+    assert!(refused(&vec![pps_nal(1, None); 5000]));
     for (columns, rows) in [(21, 1), (1, 23), (1024, 1024)] {
-        assert!(refused(&[&pps_nal(0, Some((columns, rows)))]), "{columns} x {rows}");
+        assert!(refused(&[pps_nal(0, Some((columns, rows)))]), "{columns} x {rows}");
     }
     let bytes = primary_with_parameter_sets(&[pps_nal(64, None)]);
     for r in [probe(&bytes).map(|_| ()), decode(&bytes, &Options::default()).map(|_| ())] {
