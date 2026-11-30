@@ -4166,6 +4166,7 @@ dependencies = [
  "lightcraft-tiff",
  "log",
  "miniz_oxide 0.8.9",
+ "photocraft-codecs",
  "proptest",
  "quick-xml",
  "rawler",
@@ -5546,6 +5547,7 @@ dependencies = [
 name = "photocraft-codecs"
 version = "0.8.0-alpha"
 dependencies = [
+ "brotli-decompressor",
  "exr",
  "flate2",
  "half",

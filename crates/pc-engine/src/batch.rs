@@ -283,6 +283,9 @@ pub struct Options {
     pub stop_on_error: bool,
     /// Write the errors of the run to this text file (Photoshop's "Log Errors to File").
     pub error_log: Option<String>,
+    /// Never replace a file already in the output folder: take the first free `<name>_<n>.<ext>`
+    /// instead (Image Processor). Off, a result replaces an older file of the same name (Batch).
+    pub unique_names: bool,
 }
 
 impl Options {
@@ -296,12 +299,12 @@ impl Options {
         let naming = Naming::parse(template, start).map_err(|m| bad(cmd, format!("\"naming\": {m}")))?;
         let stop_on_error = p.get("stopOnError").and_then(Value::as_bool).unwrap_or(false);
         let error_log = p.get("errorLog").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-        Ok(Self { naming, stop_on_error, error_log })
+        Ok(Self { naming, stop_on_error, error_log, unique_names: false })
     }
 
     /// The options of the commands without them: `<name><suffix>.<ext>`, every file, no log.
     pub fn plain(suffix: &str) -> Self {
-        Self { naming: Naming::plain(suffix), stop_on_error: false, error_log: None }
+        Self { naming: Naming::plain(suffix), stop_on_error: false, error_log: None, unique_names: false }
     }
 }
 

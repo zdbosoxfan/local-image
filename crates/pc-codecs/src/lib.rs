@@ -28,6 +28,9 @@ pub mod orientation;
 pub mod web;
 
 pub use crate::codecs::jpeg::{JpegPreview, JpegPreviewSource, decode_jpeg_scaled, jpeg_embedded_preview};
+/// Bounds the Brotli-compressed metadata boxes of a JPEG XL container before jxl-oxide reads it.
+#[cfg(feature = "jxl")]
+pub use crate::codecs::jxl_brob::sanitize as sanitize_jxl_brob;
 pub use crate::codecs::png::{PngExtras, PngHeader, PngRowSink, encode_indexed as encode_png_indexed};
 pub use crate::codecs::tiff::{
     PhotoshopTags as TiffPhotoshopTags, TiffBands, photoshop_tags as tiff_photoshop_tags, writes_little_endian as tiff_writes_little_endian,

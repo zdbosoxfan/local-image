@@ -238,7 +238,9 @@ fn stored(s: &Session, p: &Value, cmd: &str) -> Result<u32> {
 }
 
 pub fn resolved_json(doc: &Document, r: &ResolvedSlice) -> Value {
-    let s = r.id.and_then(|id| doc.slices.get(id));
+    // By list index, not id: a lookup by id scans the whole list once per slice, and a crafted
+    // file's ids need not be unique.
+    let s = r.index.and_then(|i| doc.slices.list.get(i));
     json!({
         "number": r.number,
         "id": r.id,
@@ -436,7 +438,8 @@ fn divide(s: &mut Session, p: &Value) -> Result<Value> {
 fn list(s: &mut Session) -> Result<Value> {
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let all: Vec<Value> = slices::resolve(&d.doc).iter().map(|r| resolved_json(&d.doc, r)).collect();
-    Ok(json!({"slices": all, "locked": s.file_menu.slices_locked}))
+    let warnings: Vec<String> = slices::overflow_warning(&d.doc).into_iter().collect();
+    Ok(json!({"slices": all, "locked": s.file_menu.slices_locked, "warnings": warnings}))
 }
 
 fn layer_based(s: &mut Session, p: &Value) -> Result<Value> {

@@ -89,7 +89,8 @@ pub(crate) fn check_previews(b: &[u8]) -> Result<(), CodecError> {
 pub(crate) fn decode(bytes: &[u8], limits: &Limits) -> Result<Image, CodecError> {
     check_previews(bytes)?;
     // Check declared sizes before any pixel allocation.
-    let meta = exr::meta::MetaData::read_from_buffered(Cursor::new(bytes), false).map_err(err)?;
+    let mut cur = Cursor::new(bytes);
+    let meta = exr::meta::MetaData::read_from_buffered(&mut cur, false).map_err(err)?;
     let mut total: u64 = 0;
     // DWAA/DWAB parts are counted apart: they go past 2^16:1 (a flat 8192x4320 frame with 12
     // alpha-scheme mattes is about 30 KB, over 75000:1).
@@ -119,6 +120,10 @@ pub(crate) fn decode(bytes: &[u8], limits: &Limits) -> Result<Image, CodecError>
         let deep = super::deep_exr::decode_deep(&meta, bytes, limits)?;
         return super::deep_exr::flatten(&deep);
     }
+    // The crate inflates a DWA chunk into whatever size its counters declare, and a failed
+    // allocation aborts: check them against their blocks first (craft-libs 5fd8db24b1).
+    let tables = usize::try_from(cur.position()).map_err(err)?;
+    super::dwa_guard::check_file(bytes, &meta, tables).map_err(err)?;
 
     let image = read()
         .no_deep_data()

@@ -47,10 +47,11 @@ struct Write {
 
 /// Rendered-thumbnail cache: memory LRU over an optional disk cache.
 pub struct PreviewCache {
-    /// Current generation; `None` once [`Self::retire`]d (nothing is read or written any more).
-    generation: RwLock<Option<u64>>,
+    /// Current generation; `None` once [`Self::retire`]d or dropped (nothing is read or written
+    /// any more). Shared with the writer thread, which never keeps the cache itself alive.
+    generation: Arc<RwLock<Option<u64>>>,
     mem: Mutex<Lru<Hash128, Arc<Rgba8>>>,
-    disk: Option<DiskCache>,
+    disk: Option<Arc<DiskCache>>,
     /// The writer thread's queue (started with the first deferred write), and the bytes waiting in it.
     #[cfg(not(target_arch = "wasm32"))]
     writer: Mutex<Option<std::sync::mpsc::Sender<Write>>>,
@@ -65,9 +66,9 @@ impl PreviewCache {
 
     fn new(mem_bytes: usize, disk: Option<DiskCache>) -> PreviewCache {
         PreviewCache {
-            generation: RwLock::new(Some(0)),
+            generation: Arc::new(RwLock::new(Some(0))),
             mem: Mutex::new(Lru::new(mem_bytes)),
-            disk,
+            disk: disk.map(Arc::new),
             #[cfg(not(target_arch = "wasm32"))]
             writer: Mutex::new(None),
             queued: Arc::new(AtomicUsize::new(0)),
@@ -85,7 +86,7 @@ impl PreviewCache {
     }
 
     pub fn disk(&self) -> Option<&DiskCache> {
-        self.disk.as_ref()
+        self.disk.as_deref()
     }
 
     pub fn get(&self, key: Hash128) -> Option<Arc<Rgba8>> {
@@ -162,11 +163,11 @@ impl PreviewCache {
 
     /// Like [`Self::put`], but the disk write (a JPEG encode) happens on a background thread, so
     /// the caller (a render about to hand its result to the screen) isn't held up.
-    pub fn put_deferred(self: &Arc<Self>, key: Hash128, img: Arc<Rgba8>) {
+    pub fn put_deferred(&self, key: Hash128, img: Arc<Rgba8>) {
         self.put_deferred_at(self.generation(), key, img);
     }
 
-    pub fn put_deferred_at(self: &Arc<Self>, generation: u64, key: Hash128, img: Arc<Rgba8>) {
+    pub fn put_deferred_at(&self, generation: u64, key: Hash128, img: Arc<Rgba8>) {
         let current = self.generation.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         if *current != Some(generation) {
             return;
@@ -182,7 +183,6 @@ impl PreviewCache {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let _ = d;
             if self.queued.load(Ordering::Relaxed).saturating_add(c) > MAX_QUEUED_BYTES {
                 if in_memory {
                     log::debug!("preview cache: disk writes are behind; this one is skipped (the image stays in memory)");
@@ -193,7 +193,7 @@ impl PreviewCache {
             }
             let mut writer = self.writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if writer.is_none() {
-                *writer = self.start_writer();
+                *writer = self.start_writer(d.clone());
             }
             let Some(tx) = writer.as_ref() else { return };
             self.queued.fetch_add(c, Ordering::Relaxed);
@@ -204,23 +204,21 @@ impl PreviewCache {
         }
     }
 
-    /// The thread that makes the deferred disk writes, one after another. It holds the cache weakly, so it ends
-    /// once the cache is dropped (its queue's sender with it).
+    /// The thread that makes the deferred disk writes, one after another. It holds only the
+    /// generation and the disk, so it ends once the cache is dropped (its queue's sender with it),
+    /// and the drop waits for a write in progress and skips the queued ones.
     #[cfg(not(target_arch = "wasm32"))]
-    fn start_writer(self: &Arc<Self>) -> Option<std::sync::mpsc::Sender<Write>> {
+    fn start_writer(&self, disk: Arc<DiskCache>) -> Option<std::sync::mpsc::Sender<Write>> {
         let (tx, rx) = std::sync::mpsc::channel::<Write>();
-        let cache = Arc::downgrade(self);
+        let generation = self.generation.clone();
         let queued = self.queued.clone();
         let spawned = std::thread::Builder::new().name("lc-preview-write".into()).spawn(move || {
             for job in rx {
-                if let Some(me) = cache.upgrade() {
-                    let current = me.generation.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if *current == Some(job.generation)
-                        && let Some(d) = &me.disk
-                    {
-                        d.put(job.key, &job.img);
-                    }
+                let current = generation.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if *current == Some(job.generation) {
+                    disk.put(job.key, &job.img);
                 }
+                drop(current);
                 queued.fetch_sub(job.cost, Ordering::Relaxed);
             }
         });
@@ -278,6 +276,13 @@ impl PreviewCache {
     pub fn mem_usage(&self) -> (usize, usize) {
         let m = self.mem.lock().unwrap_or_else(|e| e.into_inner());
         (m.len(), m.cost())
+    }
+}
+
+impl Drop for PreviewCache {
+    /// Like [`Self::retire`]: once the owner lets go, no deferred write may land in the folder.
+    fn drop(&mut self) {
+        *self.generation.write().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 }
 

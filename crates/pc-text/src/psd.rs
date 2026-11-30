@@ -239,6 +239,10 @@ pub fn text_layer_from_tysh(data: &[u8], dpi: f32) -> Option<TextLayer> {
     Some(layer)
 }
 
+/// The longest `FontSet` name kept. PostScript names are at most 63 characters; family names in
+/// the files seen are shorter than this.
+pub(crate) const MAX_FONT_NAME: usize = 1024;
+
 pub(crate) fn arr_f(v: Option<&E>) -> Vec<f64> {
     v.and_then(E::as_array).map(|a| a.iter().filter_map(E::as_f64).collect()).unwrap_or_default()
 }
@@ -273,7 +277,9 @@ fn apply_engine_data(layer: &mut TextLayer, e: &E, txt: Option<&str>, k: f32) {
     let fonts: Vec<String> = res
         .and_then(|r| r.get("FontSet"))
         .and_then(E::as_array)
-        .map(|a| a.iter().map(|f| f.get("Name").and_then(E::as_str).unwrap_or("").to_string()).collect())
+        // Every character run naming a font copies its name (family and PostScript name): a name
+        // past any real one's length is dropped, so one huge entry can't be multiplied by the runs.
+        .map(|a| a.iter().map(|f| f.get("Name").and_then(E::as_str).filter(|n| n.len() <= MAX_FONT_NAME).unwrap_or("").to_string()).collect())
         .unwrap_or_default();
     let default_sheet = res.and_then(|r| r.get("TheNormalStyleSheet")).and_then(E::as_i64).unwrap_or(0) as usize;
     let base_style =
@@ -338,7 +344,7 @@ pub(crate) fn char_style(base: Option<&E>, d: &E, fonts: &[String], k: f32) -> C
     let numk = |key: &str, k: f32| num(key).map(|v| v as f32 * k).filter(|v| v.is_finite());
     let flag = |key: &str| g(key).and_then(E::as_bool);
     let mut s = CharStyle::default();
-    if let Some(ps) = g("Font").and_then(E::as_i64).and_then(|i| usize::try_from(i).ok()).and_then(|i| fonts.get(i)) {
+    if let Some(ps) = g("Font").and_then(E::as_i64).and_then(|i| usize::try_from(i).ok()).and_then(|i| fonts.get(i)).filter(|ps| !ps.is_empty()) {
         let r = guess_from_postscript(ps);
         s.font_family = r.family;
         s.weight = r.weight;
@@ -997,5 +1003,39 @@ mod transform_safety_tests {
         }
         t.transform = Affine { m: [0.0, -2.01242653341062, 2.286521576443544, 0.0, 586.63, 2452.60] };
         assert_eq!(parse_tysh(&write_tysh(&t)).unwrap().transform, t.transform);
+    }
+}
+
+#[cfg(test)]
+mod font_name_tests {
+    use super::*;
+
+    fn dict(items: Vec<(&str, E)>) -> E {
+        E::Dict(items.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+
+    /// A `FontSet` name past any real one's length is not copied into the runs naming it.
+    #[test]
+    fn oversized_font_name_is_not_copied_per_run() {
+        let font = |name: String| dict(vec![("Name", E::String(name))]);
+        let run = |i: i64| dict(vec![("StyleSheet", dict(vec![("StyleSheetData", dict(vec![("Font", E::Int(i))]))]))]);
+        let e = dict(vec![
+            ("ResourceDict", dict(vec![("FontSet", E::Array(vec![font("A".repeat(MAX_FONT_NAME + 1)), font("Arial-BoldMT".into())]))])),
+            (
+                "EngineDict",
+                dict(vec![
+                    ("Editor", dict(vec![("Text", E::String("abc\r".into()))])),
+                    (
+                        "StyleRun",
+                        dict(vec![("RunArray", E::Array(vec![run(0), run(1), run(0)])), ("RunLengthArray", E::Array(vec![E::Int(1), E::Int(1), E::Int(2)]))]),
+                    ),
+                ]),
+            ),
+        ]);
+        let mut layer = TextLayer::default();
+        apply_engine_data(&mut layer, &e, None, 1.0);
+        let names: Vec<Option<&str>> = layer.runs.iter().map(|r| r.style.postscript_name.as_deref()).collect();
+        assert_eq!(names, [None, Some("Arial-BoldMT"), None]);
+        assert!(layer.runs.iter().all(|r| r.style.font_family.len() <= MAX_FONT_NAME));
     }
 }

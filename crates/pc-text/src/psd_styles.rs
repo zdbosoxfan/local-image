@@ -15,7 +15,7 @@ use photocraft_doc::text::{CharStyle, ParagraphStyle};
 use photocraft_doc::{TextLayer, TextStyles};
 
 use crate::engine_data::Value as E;
-use crate::psd::{char_style, engine_data, para_style, paragraph_properties, parse_tysh, postscript_for, style_sheet_data, write_tysh};
+use crate::psd::{MAX_FONT_NAME, char_style, engine_data, para_style, paragraph_properties, parse_tysh, postscript_for, style_sheet_data, write_tysh};
 
 /// Style sheets read from one type layer.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -66,7 +66,8 @@ pub fn read_style_sheets(tysh: &[u8], dpi: f32) -> Option<PsdStyleSheets> {
     let e = engine_data(&t.text)?;
     let k = k_of(dpi);
     let res = e.get("ResourceDict").or_else(|| e.get("DocumentResources"))?;
-    let fonts: Vec<String> = names(res.get("FontSet"));
+    // Each sheet copies its font's name, so an oversized one is dropped as on import.
+    let fonts: Vec<String> = names(res.get("FontSet")).into_iter().map(|n| if n.len() <= MAX_FONT_NAME { n } else { String::new() }).collect();
     let sset = res.get("StyleSheetSet").and_then(E::as_array).unwrap_or(&[]);
     let pset = res.get("ParagraphSheetSet").and_then(E::as_array).unwrap_or(&[]);
     let normal_c = res.get("TheNormalStyleSheet").and_then(E::as_i64).and_then(sheet_index).unwrap_or(0);

@@ -1,6 +1,7 @@
 //! JPEG XL samples via the pure Rust `jxl-oxide` decoder. Enum-encoded files are rendered to
 //! linear Rec.2020; ICC-encoded files retain their source encoding for the caller's CMS.
 
+use super::jxl_brob;
 use crate::Format;
 use crate::error::CodecError;
 use crate::image::{ChannelLayout, ColorHint, DecodeWarning, Image, Metadata, SampleType};
@@ -24,6 +25,10 @@ pub(crate) fn decode_for_color(bytes: &[u8], limits: &Limits) -> Result<Image, C
 }
 
 fn decode_inner(bytes: &[u8], limits: &Limits, keep_associated: bool) -> Result<Image, CodecError> {
+    // jxl-oxide inflates `brob` (Brotli-compressed Exif/XMP) boxes outside its allocation tracker,
+    // so a few hundred bytes could expand to gigabytes. Inflate them here, bounded, as plain boxes.
+    let sanitized = jxl_brob::sanitize(bytes, jxl_brob::BROB_CAP);
+    let bytes = sanitized.as_deref().unwrap_or(bytes);
     let mut image = JxlImage::builder().alloc_tracker(AllocTracker::with_limit(limits.alloc_usize())).read(std::io::Cursor::new(bytes)).map_err(err)?;
     // jxl-oxide reports oriented dimensions and renders in that orientation.
     let (w, h) = (image.width(), image.height());
@@ -149,6 +154,38 @@ mod tests {
         let mut samples = vec![0.5, 0.25, 1.5, 0.5, 0.3, 0.2, 0.1, 0.0];
         unassociate(&mut samples, ChannelLayout::Rgba);
         assert_eq!(samples, [1.0, 0.5, 3.0, 0.5, 0.0, 0.0, 0.0, 0.0]);
+    }
+
+    /// A 54-byte `brob` box that jxl-oxide would inflate to 64 MiB of XMP outside its allocation
+    /// tracker is dropped; a small one still comes through.
+    #[test]
+    fn jxl_brotli_bomb_drops_metadata_not_decode() {
+        // 64 MiB of `a`, Brotli-compressed.
+        const BOMB: [u8; 54] = [
+            0xcf, 0xff, 0xff, 0x7f, 0xf8, 0x25, 0xc2, 0xe2, 0xb1, 0x40, 0x20, 0xf7, 0xfe, 0x9f, 0xff, 0xff, 0xff, 0xf0, 0x4b, 0x00, 0xc4, 0x61, 0x01, 0x80,
+            0xee, 0xfd, 0x3f, 0xff, 0xff, 0xff, 0xe1, 0x97, 0x00, 0x88, 0xc3, 0x22, 0x00, 0xdd, 0xfb, 0x7f, 0xfe, 0xff, 0xff, 0xc3, 0x2f, 0x01, 0x10, 0x87,
+            0x05, 0x00, 0xba, 0xf7, 0xff, 0x03,
+        ];
+        // `<x:xmpmeta/>`, Brotli-compressed.
+        const XMP: [u8; 16] = [0x8b, 0x05, 0x80, 0x3c, 0x78, 0x3a, 0x78, 0x6d, 0x70, 0x6d, 0x65, 0x74, 0x61, 0x2f, 0x3e, 0x03];
+        let fixture = include_bytes!("../../tests/fixtures/jxl-conformance/alpha_premultiplied.jxl");
+        // Signature, ftyp and jxll boxes, then jxlc: the brob box goes before the codestream.
+        let jxlc = 0x29;
+        assert_eq!(&fixture[jxlc + 4..jxlc + 8], b"jxlc");
+        let with_brob = |compressed: &[u8]| {
+            let mut file = fixture[..jxlc].to_vec();
+            file.extend_from_slice(&(12 + compressed.len() as u32).to_be_bytes());
+            file.extend_from_slice(b"brobxml ");
+            file.extend_from_slice(compressed);
+            file.extend_from_slice(&fixture[jxlc..]);
+            file
+        };
+        let plain = decode(fixture, &Limits::default()).unwrap();
+        let bombed = decode(&with_brob(&BOMB), &Limits::default()).unwrap();
+        assert_eq!(bombed.dimensions(), plain.dimensions());
+        assert_eq!(bombed.meta.xmp, None, "the over-cap metadata is dropped");
+        let small = decode(&with_brob(&XMP), &Limits::default()).unwrap();
+        assert_eq!(small.meta.xmp.as_deref(), Some("<x:xmpmeta/>"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! The storytold upstreams (PhotoCraft, LightCraft, VectorCraft) and the tools that bring their
+//! The storytold upstreams (PhotoCraft, LightCraft, VectorCraft, craft-libs) and the tools that bring their
 //! commits into Local Image.
 //!
 //! The commands read the clones under `--upstream-dir` (default `target/upstream/<key>`) and never
@@ -23,10 +23,11 @@ pub struct Upstream {
     pub licence: &'static str,
 }
 
-pub const UPSTREAMS: [Upstream; 3] = [
+pub const UPSTREAMS: [Upstream; 4] = [
     Upstream { key: "photocraft", name: "PhotoCraft", url: "https://github.com/storytold/photocraft", licence: "MIT OR Apache-2.0" },
     Upstream { key: "lightcraft", name: "LightCraft", url: "https://github.com/storytold/lightcraft", licence: "MIT OR Apache-2.0" },
     Upstream { key: "vectorcraft", name: "VectorCraft", url: "https://github.com/storytold/vectorcraft", licence: "MIT OR Apache-2.0" },
+    Upstream { key: "craft-libs", name: "craft-libs", url: "https://github.com/storytold/craft-libs", licence: "MIT OR Apache-2.0" },
 ];
 
 pub fn by_key(key: &str) -> Option<&'static Upstream> {

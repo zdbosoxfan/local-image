@@ -536,3 +536,35 @@ fn exr_header_declaring_hundreds_of_megabytes_needs_a_plausible_file_size() {
     size(&mut b, 4096);
     assert!(implausible(&b), "{} bytes", b.len());
 }
+
+/// The `exr` crate inflates a DWA section into whatever size the chunk's counters declare, and
+/// a failed allocation aborts past `catch_unwind` (craft-libs 5fd8db24b1).
+#[test]
+fn a_dwa_chunk_declaring_2_to_the_61_dc_values_is_refused_not_an_abort() {
+    use exr::prelude::{AnyChannel, AnyChannels, Blocks, Compression, Encoding, FlatSamples, Layer, LayerAttributes, LineOrder, WritableImage, f16};
+    let (w, h) = (64usize, 32usize);
+    for compression in [Compression::DWAA(None), Compression::DWAB(None)] {
+        let ramp = (0..w * h).map(|i| f16::from_f32(i as f32 / 100.0)).collect();
+        let channels = AnyChannels::sort([AnyChannel::new("R", FlatSamples::F16(ramp))].into_iter().collect());
+        let encoding = Encoding { compression, blocks: Blocks::ScanLines, line_order: LineOrder::Increasing };
+        let image = exr::image::Image::from_layer(Layer::new((w, h), LayerAttributes::default(), encoding, channels));
+        let mut out = std::io::Cursor::new(Vec::new());
+        image.write().to_buffered(&mut out).unwrap();
+        let mut b = out.into_inner();
+        assert!(decode(&b).is_ok(), "{compression:?}");
+
+        // One chunk: its offset is the first table entry, after the headers; then y, size, payload.
+        let mut cur = std::io::Cursor::new(&b[..]);
+        exr::meta::MetaData::read_from_buffered(&mut cur, false).unwrap();
+        let table = cur.position() as usize;
+        let chunk = u64::from_le_bytes(b[table..table + 8].try_into().unwrap()) as usize;
+        let len = i32::from_le_bytes(b[chunk + 4..chunk + 8].try_into().unwrap()) as usize;
+        assert_ne!(len, w * h * 2, "{compression:?}: the chunk is stored raw");
+        let dc_count = chunk + 8 + 8 * 9;
+        b[dc_count..dc_count + 8].copy_from_slice(&(1u64 << 61).to_le_bytes());
+        match decode(&b) {
+            Err(CodecError::Malformed { message, .. }) => assert!(message.contains("DC count"), "{compression:?}: {message}"),
+            other => panic!("{compression:?}: expected a malformed DWA chunk, got {:?}", other.map(|i| (i.width(), i.height()))),
+        }
+    }
+}

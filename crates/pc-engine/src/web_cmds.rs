@@ -820,23 +820,30 @@ fn save_for_web(s: &mut Session, p: &Value) -> Result<Value> {
         }
         name
     };
-    // Stacking order: later stored slices are on top (auto slices never overlap anything).
-    let z = |r: &ResolvedSlice| r.id.and_then(|id| doc.slices.list.iter().position(|sl| sl.id == id));
-    for r in &chosen {
-        let rect = scale_rect(r.rect, sx, sy).intersect(&wdoc.bounds());
+    let rects: Vec<Rect> = chosen.iter().map(|r| scale_rect(r.rect, sx, sy).intersect(&wdoc.bounds())).collect();
+    // In the HTML table a slice shows only where no slice above covers it; that visible part is
+    // cut into rectangles, each its own cell (and image), as Photoshop's subslices. Later stored
+    // slices are on top; auto slices never overlap one, so they stack under all. One sweep cuts
+    // every slice: a crafted file holds thousands, and cutting each against the slices above it
+    // separately is quadratic in their count or worse.
+    let mut visible: Vec<Vec<Rect>> = Vec::new();
+    if html {
+        let mut order: Vec<usize> = (0..chosen.len()).collect();
+        order.sort_by_key(|&k| chosen[k].index);
+        let stacked: Vec<Rect> = order.iter().map(|&k| rects[k]).collect();
+        visible = vec![Vec::new(); chosen.len()];
+        for (k, parts) in order.into_iter().zip(slices::visible_parts(wdoc.bounds(), &stacked)) {
+            visible[k] = parts;
+        }
+    }
+    for (k, r) in chosen.iter().enumerate() {
+        let rect = rects[k];
         if rect.is_empty() {
             continue;
         }
-        // In the HTML table a slice shows only where no slice above covers it; that visible part
-        // is cut into rectangles, each its own cell (and image), as Photoshop's subslices.
-        let pieces = if html {
-            let above: Vec<Rect> = chosen.iter().filter(|o| z(o) > z(r)).map(|o| scale_rect(o.rect, sx, sy).intersect(&wdoc.bounds())).collect();
-            slices::auto_slices(rect, &above)
-        } else {
-            vec![rect]
-        };
+        let pieces = if html { std::mem::take(&mut visible[k]) } else { vec![rect] };
         let split = pieces.len() > 1;
-        let stored = r.id.and_then(|id| doc.slices.get(id));
+        let stored = r.index.and_then(|i| doc.slices.list.get(i));
         for (k, piece) in pieces.into_iter().enumerate() {
             if r.kind == SliceKind::NoImage {
                 let text = if k > 0 {

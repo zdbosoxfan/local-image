@@ -518,6 +518,9 @@ fn web_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, f: &mut Map<String, Valu
             if !doc.slices.is_empty() {
                 ui.add_space(6.0);
                 ui.label(egui::RichText::new(format!("{nslices} slices")).color(t.text_dim));
+                if let Some(w) = photocraft_doc::slices::overflow_warning(&doc) {
+                    ui.label(egui::RichText::new(w).color(t.warning));
+                }
                 check(ui, f, "html", tl!("Save HTML and Images"), true);
                 dropdown_str(ui, "web-slices", f, "slices", &[("all", tl!("All Slices")), ("user", tl!("All User Slices"))], 150.0);
             }
