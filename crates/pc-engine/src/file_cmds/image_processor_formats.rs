@@ -74,7 +74,7 @@ pub(super) fn run(p: &Value, inputs: &[crate::batch::Input], output: &str) -> Re
         return Err(bad("You must save to at least one file type."));
     }
     // One error list across the formats: the naming and error options apply with `format` only.
-    let options = crate::batch::Options::plain("");
+    let options = crate::batch::Options { unique_names: true, ..crate::batch::Options::plain("") };
     let mut files = Vec::new();
     let mut errors = Vec::new();
     for format in formats {

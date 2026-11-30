@@ -180,7 +180,7 @@ fn a_cancelled_run_stops_and_still_logs() {
     let log = join(&dir, "errors.txt");
     let ctx = JobCtl::new();
     ctx.cancel();
-    let options = Options { naming: Naming::plain(""), stop_on_error: false, error_log: Some(log.clone()) };
+    let options = Options { naming: Naming::plain(""), stop_on_error: false, error_log: Some(log.clone()), unique_names: false };
     let r = crate::file_cmds::process_files(&[Input::file(&a)], &join(&dir, "out"), "png", Default::default(), &options, Some(&ctx), &|_, _| Ok(false));
     assert!(matches!(r, Err(crate::EngineError::Cancelled)), "{r:?}");
     assert!(!std::path::Path::new(&join(&dir, "out/a.png")).exists(), "nothing was written after the cancel");

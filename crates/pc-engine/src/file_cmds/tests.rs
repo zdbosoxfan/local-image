@@ -984,7 +984,7 @@ fn image_processor_writes_each_format_with_its_own_settings() {
     let psd = join(&out, "a.psd");
     let before = std::fs::read(&psd).unwrap();
     let r = s.execute(cmd, json!({"input": [psd], "output": out, "jpeg": {}, "psd": {}})).unwrap();
-    assert_eq!(r["files"], json!([join(&out, "a.jpg")]), "{r}");
+    assert_eq!(r["files"], json!([join(&out, "a_1.jpg")]), "{r}");
     assert_eq!(r["errors"][0]["format"], "psd", "{r}");
     assert_eq!(std::fs::read(&psd).unwrap(), before);
 
@@ -993,6 +993,54 @@ fn image_processor_writes_each_format_with_its_own_settings() {
     assert!(s.execute(cmd, json!({"input": [a], "output": none, "jpeg": false, "psd": {"enabled": false}})).is_err());
     assert!(s.execute(cmd, json!({"input": [a], "output": none, "jpeg": {}, "tiff": {"lzw": "true"}})).is_err());
     assert!(!std::path::Path::new(&none).exists());
+}
+
+/// Upstream 2fc63aee: Image Processor never replaces a file already in its output folder; it
+/// takes the first free `_<n>` name. Batch keeps its plain name.
+#[test]
+fn image_processor_keeps_existing_files_in_the_output_folder() {
+    let cmd = "file.scripts.imageProcessor";
+    let dir = tmp("processor-unique");
+    let a = png(&join(&dir, "in"), "a.png", 2, 1, "#ff0000");
+    let out = join(&dir, "out");
+    std::fs::create_dir_all(&out).unwrap();
+    let old = ["a.jpg", "a_1.jpg", "a.tif"];
+    for name in old {
+        std::fs::write(join(&out, name), name).unwrap();
+    }
+    let mut s = Session::new();
+    let r = s.execute(cmd, json!({"input": [a], "output": out, "jpeg": {}, "tiff": {}})).unwrap();
+    assert_eq!(r, json!({"files": [join(&out, "a_2.jpg"), join(&out, "a_1.tif")], "errors": []}));
+    let r = s.execute(cmd, json!({"input": [a], "output": out, "format": "jpg"})).unwrap();
+    assert_eq!(r, json!({"files": [join(&out, "a_3.jpg")], "errors": []}));
+    for name in old {
+        assert_eq!(std::fs::read(join(&out, name)).unwrap(), name.as_bytes());
+    }
+    for name in ["a_2.jpg", "a_1.tif", "a_3.jpg"] {
+        let d = photocraft_io::import(name, &std::fs::read(join(&out, name)).unwrap()).unwrap().document;
+        assert_eq!((d.size.width, d.size.height), (2, 1));
+    }
+    let r = s.execute("file.automate.batch", json!({"input": [a], "output": out, "format": "jpg", "steps": []})).unwrap();
+    assert_eq!(r["files"], json!([join(&out, "a.jpg")]), "{r}");
+}
+
+/// A folder or a dangling symlink at a free-name candidate is skipped and left alone, and two
+/// inputs with one output name are still reported when the folder already held that name.
+#[cfg(unix)]
+#[test]
+fn image_processor_skips_folders_and_dangling_links_at_candidate_names() {
+    let dir = tmp("processor-unique-links");
+    let input = join(&dir, "in");
+    png(&input, "a.png", 2, 1, "#ff0000");
+    png(&input, "a.tif", 2, 1, "#00ff00");
+    let out = join(&dir, "out");
+    std::fs::create_dir_all(join(&out, "a.jpg")).unwrap();
+    std::os::unix::fs::symlink("missing", join(&out, "a_1.jpg")).unwrap();
+    let r = Session::new().execute("file.scripts.imageProcessor", json!({"input": input, "output": out, "format": "jpg"})).unwrap();
+    assert_eq!(r["files"], json!([join(&out, "a_2.jpg")]), "{r}");
+    assert!(r["errors"][0]["error"].as_str().unwrap().contains("not written"), "{r}");
+    assert!(std::path::Path::new(&join(&out, "a.jpg")).is_dir());
+    assert!(std::fs::symlink_metadata(join(&out, "a_1.jpg")).unwrap().file_type().is_symlink());
 }
 
 /// Upstream 11c77d26: every non-empty choice of formats writes each input once per format.

@@ -98,6 +98,23 @@ pub(crate) fn write_file(path: &str, _bytes: &[u8]) -> Result<()> {
     Err(EngineError::Other(format!("cannot write {path}: no file system on the web")))
 }
 
+/// Writes `bytes` to `path`, or when that name is taken to the first free `<stem>_<n>.<ext>` beside
+/// it, never replacing a file (upstream PhotoCraft 2fc63aee). Returns the path written.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_new_unique(path: &str, bytes: &[u8]) -> Result<String> {
+    let first = std::path::Path::new(path);
+    let name = file_name(path);
+    let (stem, ext) = name.rsplit_once('.').map_or((name.as_str(), String::new()), |(stem, ext)| (stem, format!(".{ext}")));
+    let mut names = std::iter::once(first.to_path_buf()).chain((1..).map(|n| first.with_file_name(format!("{stem}_{n}{ext}"))));
+    let fail = |e: std::io::Error| EngineError::Other(format!("{path}: {e}"));
+    std::fs::create_dir_all(first.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."))).map_err(fail)?;
+    li_fs::write_new_unique(&mut names, bytes).map(|p| p.to_string_lossy().into_owned()).map_err(fail)
+}
+#[cfg(target_arch = "wasm32")]
+fn write_new_unique(path: &str, _bytes: &[u8]) -> Result<String> {
+    Err(EngineError::Other(format!("cannot write {path}: no file system on the web")))
+}
+
 /// Whether `path` is named like an image we can open: a native `.pcraft` document or a format
 /// this build reads.
 pub(crate) fn image_name(path: &std::path::Path) -> bool {
@@ -713,11 +730,11 @@ pub(crate) fn batch_inputs(p: &Value, cmd: &str) -> Result<Vec<crate::batch::Inp
 
 /// Opens each input in a scratch session, runs `f` on it and saves it to `output` (in the
 /// input's subfolder, mirrored) as `format` (`"same"` keeps the input's extension), named by
-/// `options.naming`. `f` gets the output path and returns `true` when it saved the result
-/// itself. Errors per file are collected, not fatal, unless `options.stop_on_error`; they also
-/// go to `options.error_log` when set. With a job handle, progress is reported per file and a
-/// cancel stops after the current file (`Err(Cancelled)`; the files written so far stay, the
-/// log is still written).
+/// `options.naming` (with `options.unique_names`, the first free variant of that name). `f` gets
+/// the output path and returns `true` when it saved the result itself. Errors per file are
+/// collected, not fatal, unless `options.stop_on_error`; they also go to `options.error_log` when
+/// set. With a job handle, progress is reported per file and a cancel stops after the current
+/// file (`Err(Cancelled)`; the files written so far stay, the log is still written).
 pub(crate) fn process_files(
     inputs: &[crate::batch::Input],
     output: &str,
@@ -749,7 +766,7 @@ pub(crate) fn process_files(
             if format == "same" { path.rsplit('.').next().unwrap_or("png").to_ascii_lowercase() } else { format.trim_start_matches('.').to_ascii_lowercase() };
         let dir = if input.subdir.is_empty() { output.to_string() } else { join(output, &input.subdir) };
         let out = join(&dir, &options.naming.file_name(&stem(path), &ext, i as u64, date));
-        let r = (|| -> Result<()> {
+        let r = (|| -> Result<String> {
             written.check(&out).map_err(EngineError::Other)?;
             if let Some(source) = source_at(&sources, &dir, &out).filter(|source| *source != path.as_str()) {
                 return Err(EngineError::Other(format!("not written: {out} would replace the source file {source} of this run")));
@@ -762,15 +779,21 @@ pub(crate) fn process_files(
             scratch.add_document(doc, Some(path.clone()));
             if !f(&mut scratch, &out)? {
                 let d = scratch.active().ok_or(EngineError::NoDocument)?;
+                if options.unique_names {
+                    let (bytes, _warnings) = encode(&d.doc, &out, save)?;
+                    return write_new_unique(&out, &bytes);
+                }
                 save_doc(&d.doc, &out, save)?;
             }
-            Ok(())
+            Ok(out.clone())
         })();
         done = i + 1;
         match r {
-            Ok(()) => {
+            Ok(file) => {
+                // Claim the planned name, not the free variant taken, so a second input with the
+                // same output name is still reported (#420, #422) even when the folder held it.
                 written.record(&out, path);
-                files.push(out);
+                files.push(file);
             }
             Err(e) => {
                 errors.push(json!({"file": path, "error": e.to_string()}));
@@ -872,7 +895,7 @@ fn image_processor(_s: &mut Session, p: &Value) -> Result<Value> {
         (w, h) => Some(json!({"width": w.unwrap_or(1e9), "height": h.unwrap_or(1e9), "dontEnlarge": true})),
     };
     let to_srgb = p.get("convertToSrgb").and_then(Value::as_bool).unwrap_or(false);
-    let options = crate::batch::Options::from_params(p, cmd)?;
+    let options = crate::batch::Options { unique_names: true, ..crate::batch::Options::from_params(p, cmd)? };
     process_files(&inputs, &output, &format, SaveOpts::from_params(p, cmd)?.or_quality(8.0), &options, None, &|scratch, _| {
         process_image(scratch, to_srgb, fit.as_ref())?;
         Ok(false)
