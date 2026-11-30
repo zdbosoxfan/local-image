@@ -48,10 +48,13 @@ pub(crate) fn decode(bytes: &[u8], limits: &Limits, keep_orientation: bool) -> R
     let layout = if info.has_alpha { ChannelLayout::Rgba } else { ChannelLayout::Rgb };
     let sample = if info.bit_depth > 8 { SampleType::U16 } else { SampleType::U8 };
     let (w, h) = if keep_orientation { (info.coded_width, info.coded_height) } else { (info.width, info.height) };
-    // craft-heif writes 16-bit RGB(A) whatever the coded depth. It holds that next to the coded
-    // planes, and this adapter holds it next to the output image. At the declared size (4:2:0
-    // planes are three bytes a pixel there, two more for an alpha plane) the peak is the 16-bit
-    // image plus the larger of the two.
+    // craft-heif writes 16-bit RGB(A) whatever the coded depth, next to the 16-bit coded planes
+    // (4:2:0 is three bytes a declared pixel, an alpha plane two more), and this adapter holds it
+    // next to the output image. The planes stay alive until craft-heif returns, so a transform
+    // (rotation, mirror, crop) copies the 16-bit image beside both: a rotated 8-bit RGB image
+    // peaks near 3 + 6 + 6 = 15 bytes a pixel inside the decoder. This check charges the 16-bit
+    // image plus the larger of the planes and the output (nine bytes a pixel for 8-bit RGB); the
+    // transform's copy is not charged.
     let channels = layout.channels() as u64;
     let planes = if info.has_alpha { 5 } else { 3 };
     let peak = 2 * channels + (channels * sample.bytes() as u64).max(planes);
