@@ -15810,7 +15810,7 @@
         },
         {
           "name": "anyhow",
-          "version": "1.0.104",
+          "version": "1.0.105",
           "used_for": "Flexible concrete Error type built on std::error::Error",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/dtolnay/anyhow"
@@ -16412,7 +16412,7 @@
         },
         {
           "name": "crc32fast",
-          "version": "1.5.5",
+          "version": "1.5.6",
           "used_for": "Fast, SIMD-accelerated CRC32 (IEEE) checksum computation",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/srijs/rust-crc32fast"
@@ -17259,7 +17259,7 @@
         },
         {
           "name": "heic-rs",
-          "version": "0.1.4",
+          "version": "0.1.5",
           "used_for": "Pure-Rust HEIC/HEIF image decoder: no C, no unsafe, no_std-friendly, wasm-ready",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/tbraun96/heic-rs"
@@ -17536,6 +17536,27 @@
           "used_for": "Fast integer primitive to string conversion",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/dtolnay/itoa"
+        },
+        {
+          "name": "jiff",
+          "version": "1.0.3",
+          "used_for": "A date-time library that encourages you to jump into the pit of success. This library is heavily inspired by the Temporal project.",
+          "licence": "Unlicense OR MIT",
+          "url": "https://github.com/BurntSushi/jiff"
+        },
+        {
+          "name": "jiff-core",
+          "version": "1.0.2",
+          "used_for": "Low level datetime primitives for the Jiff library.",
+          "licence": "Unlicense OR MIT",
+          "url": "https://github.com/BurntSushi/jiff"
+        },
+        {
+          "name": "jiff-static",
+          "version": "1.0.3",
+          "used_for": "Create static TimeZone values for Jiff (useful in core-only environments).",
+          "licence": "Unlicense OR MIT",
+          "url": "https://github.com/BurntSushi/jiff"
         },
         {
           "name": "jni",
@@ -18589,9 +18610,9 @@
         },
         {
           "name": "pollster",
-          "version": "1.0.1",
+          "version": "1.0.3",
           "used_for": "Synchronously block the thread until a future completes",
-          "licence": "Apache-2.0/MIT",
+          "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/zesterer/pollster"
         },
         {
@@ -18680,7 +18701,7 @@
         },
         {
           "name": "prost",
-          "version": "0.14.5",
+          "version": "0.14.6",
           "used_for": "A Protocol Buffers implementation for the Rust Language.",
           "licence": "Apache-2.0",
           "url": "https://github.com/tokio-rs/prost"
@@ -19009,14 +19030,14 @@
         },
         {
           "name": "rmcp",
-          "version": "3.9.0",
+          "version": "3.12.0",
           "used_for": "Rust SDK for Model Context Protocol",
           "licence": "Apache-2.0",
           "url": "https://github.com/modelcontextprotocol/rust-sdk/"
         },
         {
           "name": "rmcp-macros",
-          "version": "3.10.0",
+          "version": "3.12.0",
           "used_for": "Rust SDK for Model Context Protocol macros library",
           "licence": "Apache-2.0",
           "url": "https://github.com/modelcontextprotocol/rust-sdk/"
@@ -19631,6 +19652,13 @@
           "url": "https://github.com/unicode-org/icu4x"
         },
         {
+          "name": "tinyvec",
+          "version": "1.13.3",
+          "used_for": "`tinyvec` provides 100% safe vec-like data structures.",
+          "licence": "Zlib OR Apache-2.0 OR MIT",
+          "url": "https://github.com/Lokathor/tinyvec"
+        },
+        {
           "name": "tokio",
           "version": "1.54.1",
           "used_for": "An event-driven, non-blocking I/O platform for writing asynchronous I/O backed applications.",
@@ -19883,6 +19911,13 @@
           "url": "https://github.com/dtolnay/unicode-ident"
         },
         {
+          "name": "unicode-normalization",
+          "version": "0.1.26",
+          "used_for": "This crate provides functions for normalization of Unicode strings, including Canonical and Compatible Decomposition and Recomposition, as described in Unicode Standard Annex #15.",
+          "licence": "(MIT OR Apache-2.0) AND Unicode-3.0",
+          "url": "https://github.com/unicode-rs/unicode-normalization"
+        },
+        {
           "name": "unicode-segmentation",
           "version": "1.13.3",
           "used_for": "This crate provides Grapheme Cluster, Word and Sentence boundaries according to Unicode Standard Annex #29 rules.",
@@ -19947,7 +19982,7 @@
         },
         {
           "name": "uuid",
-          "version": "1.29.2",
+          "version": "1.29.3",
           "used_for": "A library to generate and parse UUIDs.",
           "licence": "Apache-2.0 OR MIT",
           "url": "https://github.com/uuid-rs/uuid"
@@ -20178,7 +20213,7 @@
         },
         {
           "name": "wgpu",
-          "version": "30.0.1",
+          "version": "30.0.2",
           "used_for": "Cross-platform, safe, pure-rust graphics API",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/gfx-rs/wgpu"
