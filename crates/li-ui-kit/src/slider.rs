@@ -66,46 +66,119 @@ pub struct InteractionOut {
     pub drag_stopped: bool,
 }
 
-/// Shared drag engine. Fine drags retain an unrounded accumulator across frames; release
-/// records the final pointer position before retiring it. Call only when editing is admissible.
+/// A press within this distance of the thumb centre grabs it instead of jumping the value.
+const GRAB_RADIUS: f32 = 8.0;
+/// Pointer travel before a press on the thumb becomes a drag. The drag starts at the zone's
+/// edge, so a drag from the thumb moves the value by its travel less this distance.
+pub const DRAG_DEAD_ZONE: f32 = 4.0;
+/// Wheel travel in points that makes one step; a line-unit event counts this much per line.
+const WHEEL_NOTCH: f32 = 40.0;
+
+/// One primary-button press on a slider, carried in egui temp memory until release.
+#[derive(Clone, Copy)]
+struct Gesture {
+    press_x: f32,
+    /// The value follows the pointer: the press left the dead zone or landed off the thumb.
+    live: bool,
+    /// Unclamped, so a drag past an end and back returns to where it left.
+    anchor_value: f64,
+    anchor_x: f32,
+    last_x: f32,
+    fine: bool,
+}
+
+impl Gesture {
+    fn at(&self, x: f32, per_point: f64) -> f64 {
+        self.anchor_value + f64::from(x - self.anchor_x) * per_point
+    }
+}
+
+fn propose(out: &mut InteractionOut, config: &Interaction, value: f64, continuous: f64) {
+    let next = config.scale.quantize(continuous);
+    if (next - value).abs() > config.epsilon {
+        out.value = Some(next);
+    }
+}
+
+/// Shared pointer, wheel and hover-key engine. Call only when editing is admissible.
+///
+/// A press on the thumb never changes the value: after a dead zone the value moves by the
+/// pointer's travel from the press. A press elsewhere on the track jumps there and drags on
+/// from it. Shift (with `fine_factor`) scales travel; toggling it mid-drag re-anchors at the
+/// current pointer and value, so nothing jumps. The wheel edits only a hovered slider that has
+/// keyboard focus, so scrolling the panel never edits values.
 pub fn interact(ui: &Ui, response: &Response, track: Rect, value: f64, config: Interaction) -> InteractionOut {
     let mut out = InteractionOut::default();
     if !ui.is_enabled() || !ui.memory(|m| m.is_above_modal_layer(ui.layer_id())) {
         return out;
     }
-    let drag_id = response.id.with("continuous-value");
-    if response.drag_started() {
-        out.drag_started = true;
-        let x = ui.input(|i| i.pointer.press_origin()).map_or(track.center().x, |p| p.x);
-        ui.data_mut(|d| d.insert_temp(drag_id, (value, x)));
+    let scale = config.scale;
+    let id = response.id.with("continuous-value");
+    let per_point = scale.span() / f64::from(track.width().max(f32::EPSILON));
+    let gain = |fine: bool| if fine { config.fine_factor.unwrap_or(1.0) } else { 1.0 };
+    let fine = config.fine_factor.is_some() && ui.input(|i| i.modifiers.shift);
+    let pressed = response.is_pointer_button_down_on();
+    let pointer = response.interact_pointer_pos();
+    let thumb_x = scale.position(track, value);
+    let mut gesture = ui.data(|d| d.get_temp::<Gesture>(id));
+    if pressed && ui.input(|i| i.pointer.primary_pressed()) {
+        let x = ui.input(|i| i.pointer.press_origin()).or(pointer).map_or(thumb_x, |p| p.x);
+        let mut press = Gesture { press_x: x, live: false, anchor_value: value, anchor_x: x, last_x: x, fine };
+        if (x - thumb_x).abs() > GRAB_RADIUS {
+            press.live = true;
+            press.anchor_value = scale.value_at(track, x);
+            out.drag_started = true;
+        }
+        gesture = Some(press);
     }
-    let released = response.drag_stopped() && ui.input(|i| !i.pointer.primary_down());
-    if (response.dragged() || response.drag_started() || released)
-        && let Some(pointer) = response.interact_pointer_pos()
-    {
-        let fine = config.fine_factor.filter(|_| ui.input(|i| i.modifiers.shift));
-        let (continuous, last_x) = ui.data(|d| d.get_temp::<(f64, f32)>(drag_id)).unwrap_or((value, pointer.x));
-        let next = if let Some(factor) = fine {
-            continuous + f64::from(pointer.x - last_x) * config.scale.span() / f64::from(track.width().max(f32::EPSILON)) * factor
+    if let Some(mut g) = gesture {
+        // egui ends a drag it was told to stop (undo, selection) while the button is still held.
+        let cancelled = pressed && response.drag_stopped();
+        if let Some(x) = pointer.map(|p| p.x).filter(|_| !cancelled) {
+            if !g.live && (x - g.press_x).abs() > DRAG_DEAD_ZONE {
+                // From the zone's edge, so the value leaves its press value smoothly.
+                g.live = true;
+                g.anchor_value = value;
+                g.anchor_x = g.press_x + DRAG_DEAD_ZONE.copysign(x - g.press_x);
+                g.last_x = g.anchor_x;
+                g.fine = fine;
+                out.drag_started = true;
+            }
+            if g.live {
+                if fine != g.fine {
+                    g.anchor_value = g.at(g.last_x, per_point * gain(g.fine)).clamp(scale.min, scale.max);
+                    g.anchor_x = g.last_x;
+                    g.fine = fine;
+                }
+                g.last_x = x;
+                propose(&mut out, &config, value, g.at(x, per_point * gain(g.fine)));
+            }
+        }
+        if !pressed || cancelled {
+            out.drag_stopped = g.live;
+            ui.data_mut(|d| d.remove::<Gesture>(id));
         } else {
-            config.scale.value_at(track, pointer.x)
-        };
-        let next = next.clamp(config.scale.min, config.scale.max);
-        ui.data_mut(|d| d.insert_temp(drag_id, (next, pointer.x)));
-        let next = config.scale.quantize(next);
-        if (next - value).abs() > config.epsilon {
-            out.value = Some(next);
+            ui.data_mut(|d| d.insert_temp(id, g));
         }
     } else if response.clicked()
-        && let Some(pointer) = response.interact_pointer_pos()
+        && let Some(pointer) = pointer
+        && (pointer.x - thumb_x).abs() > GRAB_RADIUS
     {
-        out.value = Some(config.scale.quantize(config.scale.value_at(track, pointer.x)));
+        // Pressed and released within one frame.
+        propose(&mut out, &config, value, scale.value_at(track, pointer.x));
         out.drag_started = true;
         out.drag_stopped = true;
     }
-    if response.drag_stopped() {
-        out.drag_stopped = true;
-        ui.data_mut(|d| d.remove_temp::<(f64, f32)>(drag_id));
+    if gesture.is_none() && response.has_focus() && response.hovered() {
+        let notches = wheel_notches(ui, response.id.with("wheel"));
+        if notches != 0.0 {
+            let next = scale.nudged(value, notches, config.nudge_unit);
+            if (next - value).abs() > config.epsilon {
+                out.value = Some(next);
+                out.drag_started = true;
+                out.drag_stopped = true;
+            }
+        }
     }
     if out.value.is_none() && !ui.ctx().egui_wants_keyboard_input() && config.hover_nudge.is_some_and(|row| ui.rect_contains_pointer(row)) {
         let (up, down, shift) = ui.input_mut(|i| {
@@ -123,6 +196,37 @@ pub fn interact(ui: &Ui, response: &Response, track: Rect, value: f64, config: I
         }
     }
     out
+}
+
+/// Whole wheel steps this frame, swallowing the scroll so the panel under the slider stays put.
+/// An event of a notch or more is one step, so a wheel click never counts twice or not at all;
+/// smaller touchpad deltas add up across frames.
+fn wheel_notches(ui: &Ui, id: egui::Id) -> f64 {
+    let mut carry = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    let mut notches = 0.0;
+    ui.input_mut(|i| {
+        for event in &i.events {
+            let egui::Event::MouseWheel { unit, delta, modifiers, .. } = event else { continue };
+            if modifiers.command || modifiers.ctrl {
+                continue;
+            }
+            let delta = if delta.y != 0.0 { delta.y } else { delta.x };
+            let delta = if *unit == egui::MouseWheelUnit::Point { delta } else { delta * WHEEL_NOTCH };
+            if delta.abs() >= WHEEL_NOTCH {
+                carry = 0.0;
+                notches += f64::from(delta.signum());
+            } else {
+                carry += delta;
+                if carry.abs() >= WHEEL_NOTCH {
+                    notches += f64::from(carry.signum());
+                    carry = 0.0;
+                }
+            }
+        }
+        i.smooth_scroll_delta = egui::Vec2::ZERO;
+    });
+    ui.data_mut(|d| d.insert_temp(id, carry));
+    notches
 }
 
 /// One mesh for every stop interval, preserving exact colors at each stop. Compared with
@@ -248,6 +352,10 @@ mod tests {
     use egui::Pos2;
 
     fn frame(ctx: &egui::Context, events: Vec<egui::Event>, value: &mut f64, fine: bool, enabled: bool) -> (Rect, InteractionOut) {
+        frame_focused(ctx, events, value, fine, enabled, false)
+    }
+
+    fn frame_focused(ctx: &egui::Context, events: Vec<egui::Event>, value: &mut f64, fine: bool, enabled: bool, focus: bool) -> (Rect, InteractionOut) {
         let mut events = events;
         events.insert(0, egui::Event::ModifiersChanged(if fine { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE }));
         let mut track = Rect::NOTHING;
@@ -256,6 +364,9 @@ mod tests {
             ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(250.0, 100.0))), events, ..Default::default() }, |ui| {
                 ui.add_enabled_ui(enabled, |ui| {
                     let (rect, response) = ui.allocate_exact_size(vec2(200.0, 18.0), Sense::click_and_drag());
+                    if focus {
+                        response.request_focus();
+                    }
                     track = rect;
                     result = interact(
                         ui,
@@ -320,6 +431,92 @@ mod tests {
         let (_, disabled) = frame(&ctx, vec![egui::Event::PointerMoved(track.right_center())], &mut value, false, false);
         assert!(disabled.value.is_none());
         assert_eq!(value, 51.0);
+    }
+
+    fn wheel(lines: f32) -> egui::Event {
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, lines), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE }
+    }
+
+    #[test]
+    fn slider_press_on_thumb_keeps_value_and_drags_relative() {
+        let ctx = egui::Context::default();
+        let mut value = 50.0;
+        let (track, _) = frame(&ctx, vec![], &mut value, false, true);
+        let grab = track.center() + vec2(5.0, 0.0);
+        let (_, press) = frame(&ctx, vec![egui::Event::PointerMoved(grab), button(grab, true, false)], &mut value, false, true);
+        let (_, release) = frame(&ctx, vec![button(grab, false, false)], &mut value, false, true);
+        assert!(press.value.is_none() && release.value.is_none() && !press.drag_started && !release.drag_stopped);
+        assert_eq!(value, 50.0, "a press on the thumb must not jump the value");
+
+        let nudge = grab + vec2(3.0, 0.0);
+        frame(&ctx, vec![egui::Event::PointerMoved(grab), button(grab, true, false)], &mut value, false, true);
+        let (_, moved) = frame(&ctx, vec![egui::Event::PointerMoved(nudge)], &mut value, false, true);
+        frame(&ctx, vec![button(nudge, false, false)], &mut value, false, true);
+        assert!(!moved.drag_started);
+        assert_eq!(value, 50.0, "3 px stays inside the dead zone");
+
+        frame(&ctx, vec![egui::Event::PointerMoved(grab), button(grab, true, false)], &mut value, false, true);
+        let (_, dragged) = frame(&ctx, vec![egui::Event::PointerMoved(grab + vec2(10.0, 0.0))], &mut value, false, true);
+        assert!(dragged.drag_started);
+        assert_eq!(value, 53.0, "6 px past the dead zone on a 200 px track over 0..100");
+        let (_, released) = frame(&ctx, vec![button(grab + vec2(10.0, 0.0), false, false)], &mut value, false, true);
+        assert!(released.drag_stopped);
+    }
+
+    #[test]
+    fn slider_press_on_bare_track_jumps_there() {
+        let ctx = egui::Context::default();
+        let mut value = 50.0;
+        let (track, _) = frame(&ctx, vec![], &mut value, false, true);
+        let at = track.left_center() + vec2(20.0, 0.0);
+        let (_, press) = frame(&ctx, vec![egui::Event::PointerMoved(at), button(at, true, false)], &mut value, false, true);
+        assert!(press.drag_started);
+        assert_eq!(value, 10.0);
+        frame(&ctx, vec![egui::Event::PointerMoved(at + vec2(4.0, 0.0))], &mut value, false, true);
+        assert_eq!(value, 12.0, "a track press drags on from where it jumped");
+        let (_, release) = frame(&ctx, vec![button(at + vec2(4.0, 0.0), false, false)], &mut value, false, true);
+        assert!(release.drag_stopped);
+    }
+
+    #[test]
+    fn slider_shift_toggle_mid_drag_rebases_without_jump() {
+        let ctx = egui::Context::default();
+        let mut value = 50.0;
+        let (track, _) = frame(&ctx, vec![], &mut value, false, true);
+        let origin = track.center();
+        frame(&ctx, vec![egui::Event::PointerMoved(origin), button(origin, true, false)], &mut value, false, true);
+        let x = origin + vec2(30.0, 0.0);
+        frame(&ctx, vec![egui::Event::PointerMoved(x)], &mut value, false, true);
+        assert_eq!(value, 63.0);
+        let (_, shift_down) = frame(&ctx, vec![], &mut value, true, true);
+        assert!(shift_down.value.is_none(), "pressing Shift must not move the value");
+        let x = x + vec2(20.0, 0.0);
+        frame(&ctx, vec![egui::Event::PointerMoved(x)], &mut value, true, true);
+        assert_eq!(value, 64.0, "20 px at a tenth of the gain");
+        let (_, shift_up) = frame(&ctx, vec![], &mut value, false, true);
+        assert!(shift_up.value.is_none(), "releasing Shift must not move the value");
+        frame(&ctx, vec![egui::Event::PointerMoved(x + vec2(2.0, 0.0))], &mut value, false, true);
+        assert_eq!(value, 65.0);
+        frame(&ctx, vec![button(x + vec2(2.0, 0.0), false, false)], &mut value, false, true);
+    }
+
+    #[test]
+    fn slider_wheel_edits_only_a_focused_hovered_slider() {
+        let ctx = egui::Context::default();
+        let mut value = 50.0;
+        let (track, _) = frame(&ctx, vec![], &mut value, false, true);
+        let (_, unfocused) = frame(&ctx, vec![egui::Event::PointerMoved(track.center()), wheel(1.0)], &mut value, false, true);
+        assert!(unfocused.value.is_none());
+        assert_eq!(value, 50.0, "scrolling over an unfocused slider must not edit it");
+        frame_focused(&ctx, vec![egui::Event::PointerMoved(track.center() + vec2(0.0, 60.0))], &mut value, false, true, true);
+        frame_focused(&ctx, vec![wheel(1.0)], &mut value, false, true, true);
+        assert_eq!(value, 50.0, "a focused slider ignores the wheel when the pointer is elsewhere");
+        frame_focused(&ctx, vec![egui::Event::PointerMoved(track.center())], &mut value, false, true, true);
+        let (_, stepped) = frame_focused(&ctx, vec![wheel(1.0)], &mut value, false, true, true);
+        assert!(stepped.drag_started && stepped.drag_stopped);
+        assert_eq!(value, 51.0, "one wheel notch is one step");
+        frame_focused(&ctx, vec![wheel(-3.0)], &mut value, false, true, true);
+        assert_eq!(value, 50.0, "one event of several lines is still one step");
     }
 
     #[test]

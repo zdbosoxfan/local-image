@@ -68,7 +68,8 @@ fn develop_a_filled_background_and_global_only_links() {
     assert!(matches!(crate::panels::detail::view_overlay(&h.app, &d(&h)), lightcraft_pipeline::Overlay::Mask { id: 1, .. }));
     click(&mut h, "section:layer-light");
     let slider = rect(&h, "slider:light.exposure");
-    drag(&mut h, "slider:light.exposure", slider.width() * 0.1);
+    // The drag starts from the thumb, so its travel past the dead zone sets the value.
+    drag(&mut h, "slider:light.exposure", slider.width() * 0.1 + li_ui_kit::slider::DRAG_DEAD_ZONE);
     let edited = d(&h);
     assert_eq!(edited.masks[0].tools.light.as_ref().unwrap().exposure, 1.0);
     assert_eq!(edited.light.exposure, 0.0);
@@ -83,7 +84,7 @@ fn develop_a_filled_background_and_global_only_links() {
     assert!(h.app.widgets.iter().any(|(id, _)| id == "slider:light.exposure"));
     click(&mut h, "icon:maskVisible:1");
     let slider = rect(&h, "slider:light.exposure");
-    drag(&mut h, "slider:light.exposure", slider.width() * 0.1);
+    drag(&mut h, "slider:light.exposure", slider.width() * 0.1 + li_ui_kit::slider::DRAG_DEAD_ZONE);
     assert_eq!(d(&h).light.exposure, 1.0);
     let global_pixels = h.app.session.render_now(photo, 160, 160).unwrap().image;
     // A RAW Background exposure precedes its camera tone map; a layer
