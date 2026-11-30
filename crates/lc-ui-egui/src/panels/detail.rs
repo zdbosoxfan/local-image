@@ -587,7 +587,8 @@ fn info_overlay(app: &LightcraftApp, p: &egui::Painter, canvas: Rect, photo: &li
         }
     };
     let t = Tokens::get(p.ctx());
-    let mut y = canvas.top() + 12.0;
+    let top = canvas.top() + info_overlay_top(app);
+    let mut y = top;
     for (i, l) in lines.iter().enumerate() {
         let font = if i == 0 { t.semibold(15.0) } else { t.font(12.5) };
         let g = p.layout_no_wrap(l.clone(), font, Color32::WHITE);
@@ -597,7 +598,24 @@ fn info_overlay(app: &LightcraftApp, p: &egui::Painter, canvas: Rect, photo: &li
         p.galley(at, g.clone(), Color32::WHITE);
         y += g.size().y + 3.0;
     }
-    register(p.ctx(), "canvas:infoOverlay", Rect::from_min_max(canvas.min, pos2(canvas.left() + 320.0, y)));
+    register(p.ctx(), "canvas:infoOverlay", Rect::from_min_max(pos2(canvas.left(), top), pos2(canvas.left() + 320.0, y)));
+}
+
+/// The filter pill's distance from the canvas' top, and its height.
+const FILTER_PILL_INSET: f32 = 3.0;
+const FILTER_PILL_HEIGHT: f32 = 20.0;
+/// Where the info overlay's text starts below the canvas' top, and its gap below the filter pill.
+const INFO_OVERLAY_TOP: f32 = 12.0;
+const INFO_OVERLAY_BELOW_PILL: f32 = 6.0;
+
+/// Where the info overlay starts below the canvas' top: below the filter pill when a filter is
+/// active in the loupe (upstream #3837: the pill covered the file name), else [`INFO_OVERLAY_TOP`].
+fn info_overlay_top(app: &LightcraftApp) -> f32 {
+    if !app.ui.fullscreen && !super::people_workspace::filter_chips(app).is_empty() {
+        FILTER_PILL_INSET + FILTER_PILL_HEIGHT + INFO_OVERLAY_BELOW_PILL
+    } else {
+        INFO_OVERLAY_TOP
+    }
 }
 
 /// What the user did to a face box this frame.
@@ -742,7 +760,7 @@ fn filter_pill(app: &mut LightcraftApp, ui: &mut egui::Ui, canvas: Rect) {
     let label = chips.iter().map(|c| c.label.as_str()).collect::<Vec<_>>().join("  ·  ");
     let g = p.layout_no_wrap(li_i18n::tr_format!("Filtered: {label}", label = label), t.font(12.0), Color32::from_gray(225));
     let w = (g.size().x + 40.0).min((canvas.width() - 24.0).max(60.0));
-    let r = Rect::from_min_size(canvas.min + vec2(12.0, 3.0), vec2(w, 20.0));
+    let r = Rect::from_min_size(canvas.min + vec2(12.0, FILTER_PILL_INSET), vec2(w, FILTER_PILL_HEIGHT));
     let resp = ui.interact(r, egui::Id::new("loupe-filter-pill"), Sense::click());
     register(ui.ctx(), "loupe:filters", r);
     p.rect_filled(r, 10.0, Color32::from_black_alpha(if resp.hovered() { 225 } else { 185 }));
