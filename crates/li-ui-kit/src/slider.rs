@@ -90,6 +90,8 @@ struct Gesture {
     anchor_x: f32,
     last_x: f32,
     fine: bool,
+    /// The pass that last carried it. One that missed a pass lost its widget mid-press.
+    pass: u64,
 }
 
 impl Gesture {
@@ -126,10 +128,12 @@ pub fn interact(ui: &Ui, response: &Response, track: Rect, value: f64, config: I
     let pressed = response.is_pointer_button_down_on();
     let pointer = response.interact_pointer_pos();
     let thumb_x = scale.position(track, value);
-    let mut gesture = ui.data(|d| d.get_temp::<Gesture>(id));
+    let pass = ui.ctx().cumulative_pass_nr();
+    // An orphan's start went to a layout that is gone, so it ends without reporting a stop.
+    let mut gesture = ui.data(|d| d.get_temp::<Gesture>(id)).filter(|g| g.pass + 1 >= pass);
     if pressed && ui.input(|i| i.pointer.primary_pressed()) {
         let x = ui.input(|i| i.pointer.press_origin()).or(pointer).map_or(thumb_x, |p| p.x);
-        let mut press = Gesture { press_x: x, live: false, anchor_value: value, anchor_x: x, last_x: x, fine };
+        let mut press = Gesture { press_x: x, live: false, anchor_value: value, anchor_x: x, last_x: x, fine, pass };
         if (x - thumb_x).abs() > GRAB_RADIUS {
             press.live = true;
             press.anchor_value = scale.value_at(track, x);
@@ -165,6 +169,7 @@ pub fn interact(ui: &Ui, response: &Response, track: Rect, value: f64, config: I
             ui.data_mut(|d| d.remove::<Gesture>(id));
         } else {
             out.dragging = g.live;
+            g.pass = pass;
             ui.data_mut(|d| d.insert_temp(id, g));
         }
     } else if response.clicked()
@@ -487,6 +492,22 @@ mod tests {
         assert_eq!(value, 12.0, "a track press drags on from where it jumped");
         let (_, release) = frame(&ctx, vec![button(at + vec2(4.0, 0.0), false, false)], &mut value, false, true);
         assert!(release.drag_stopped);
+    }
+
+    #[test]
+    fn slider_hidden_mid_press_does_not_stop_on_return() {
+        // pc-ui-egui ORs `drag_stopped` into the editor's DRAG_STOPPED and commits on it, so a
+        // stop without a start on screen is a spurious history step.
+        let ctx = egui::Context::default();
+        let mut value = 50.0;
+        let (track, _) = frame(&ctx, vec![], &mut value, false, true);
+        let at = track.left_center() + vec2(20.0, 0.0);
+        let (_, press) = frame(&ctx, vec![egui::Event::PointerMoved(at), button(at, true, false)], &mut value, false, true);
+        assert!(press.drag_started);
+        let mut hidden = ctx.run_ui(egui::RawInput { events: vec![button(at, false, false)], ..Default::default() }, |_| {});
+        hidden.textures_delta.clear();
+        let (_, back) = frame(&ctx, vec![], &mut value, false, true);
+        assert!(!back.drag_stopped && back.value.is_none() && !back.dragging, "a gesture orphaned while hidden must not report a stop");
     }
 
     #[test]
