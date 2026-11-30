@@ -59,7 +59,9 @@ pub fn parse_settings(params: &Value) -> Result<DevelopSettings, String> {
 }
 
 /// Turns off what a filter can't do: tools that change the frame (crop, Geometry/Upright,
-/// orientation, Super Resolution) or need raw data (camera calibration, AI Denoise / Raw Details).
+/// orientation, Super Resolution) or need raw data (camera calibration, AI Denoise / Raw Details,
+/// Raw Processing). Params without `raw` (every filter stored before Inpaint Opposed became the
+/// default) read as the legacy Raw Processing, so resetting it keeps them [`identity`].
 ///
 /// The lens profile is off too: a layer carries no lens identity here. The editor's lens
 /// profile is Filter › Lens Correction's Auto Correction, which resolves the same lens database
@@ -73,6 +75,7 @@ pub fn sanitize(s: &mut DevelopSettings) {
     s.enhance = d.enhance;
     s.calibration = d.calibration;
     s.optics.lens_profile = false;
+    s.raw = d.raw;
 }
 
 /// [`parse_settings`] then [`sanitize`].
