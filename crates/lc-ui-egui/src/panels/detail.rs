@@ -21,6 +21,8 @@ mod pan;
 #[cfg(test)]
 mod tests_canvas_pan;
 #[cfg(test)]
+mod tests_crop_clip;
+#[cfg(test)]
 mod tests_guided_guides;
 
 /// An in-progress on-canvas gesture.
@@ -1106,6 +1108,13 @@ pub(crate) fn click_zoom_and_pan(app: &mut LightcraftApp, resp: &egui::Response,
 
 // crop
 
+/// A painter clipped to the loupe: zoomed in, the crop box reaches past it, and the filmstrip below
+/// shares this `ui` (upstream #3966: the box and its handles were painted over the filmstrip).
+fn loupe_painter(app: &LightcraftApp, ui: &egui::Ui) -> egui::Painter {
+    let clip = app.canvas_rect.map_or(ui.clip_rect(), |c| c.intersect(ui.clip_rect()));
+    ui.painter().with_clip_rect(clip)
+}
+
 fn crop_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, frame: &Frame, d: &DevelopSettings, id: PhotoId) {
     if app.ui.tool == "guidedUpright" {
         guided::guided_overlay(app, ui, resp, map, frame, d, id);
@@ -1126,7 +1135,7 @@ fn crop_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respons
     }
     let quad = frame_crop_quad(d, frame);
     let pts: Vec<Pos2> = quad.iter().map(|q| map.screen(*q)).collect();
-    let p = ui.painter();
+    let p = loupe_painter(app, ui);
     // darken outside the crop
     let img = map.rect;
     let shade = Color32::from_black_alpha(150);
@@ -2304,7 +2313,7 @@ fn straighten_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::R
     }
     let Some(Gesture::StraightenLine { a }) = app.gesture.clone() else { return };
     let Some(b) = resp.interact_pointer_pos().or(resp.hover_pos()) else { return };
-    let p = ui.painter();
+    let p = loupe_painter(app, ui);
     p.line_segment([a, b], Stroke::new(3.0, Color32::from_black_alpha(140)));
     p.line_segment([a, b], Stroke::new(1.5, Color32::WHITE));
     if resp.drag_stopped() {

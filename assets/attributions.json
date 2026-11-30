@@ -11559,6 +11559,19 @@
         },
         {
           "name": "LightCraft",
+          "used_for": "Crop tool: clip the crop box to the loupe, not over the filmstrip (#3966)",
+          "commit": "88f6e67f58a1b70ea527ec92bc7a60d61487823f",
+          "ours": "crates/lc-ui-egui/src/panels/detail.rs, crates/lc-ui-egui/src/panels/detail/tests_crop_clip.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/88f6e67f58a1b70ea527ec92bc7a60d61487823f"
+        },
+        {
+          "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
           "ours": "crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/cmd/query.rs, crates/lc-engine/src/tests_xmp.rs",
