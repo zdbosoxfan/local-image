@@ -400,7 +400,7 @@ reference-search work/cancel checks. No panic-based cancellation.
 ## PhotoCraft and LightCraft upstream fixes (2026-10-13)
 
 PSD moved to craft-libs (2026-11-30): `crates/pc-psd` is gone and `photocraft-psd` is an alias for `craft-psd`
-from the fork `zdbosoxfan/craft-libs` (rev `52c7f98cd`), which already has every upstream PSD commit listed in this
+from the fork `zdbosoxfan/craft-libs` (rev `229a3faa2`), which already has every upstream PSD commit listed in this
 file, so no row lists pc-psd files any more.
 
 Fixes ported by hand from PhotoCraft (after `e5e3e397`) and LightCraft (after `b8df5f4`) in the
@@ -820,7 +820,7 @@ longer list pc-psd files.
 Ported by OpenAI Codex (gpt-6-astra) and reviewed, corrected and verified by Claude before merge. Same range as the section above.
 
 Colour management moved to craft-libs (2026-11-30): `crates/pc-cms` now re-exports `craft-cms` from the fork
-`zdbosoxfan/craft-libs` (rev `52c7f98cd`), which already has `4062d400` (`Builtin::DotGain20Compat`), so that row no
+`zdbosoxfan/craft-libs` (rev `229a3faa2`), which already has `4062d400` (`Builtin::DotGain20Compat`), so that row no
 longer lists pc-cms files.
 
 | Upstream commit | Subject | Our files | Licence |
@@ -920,7 +920,7 @@ longer list pc-psd files.
 ## LightCraft RAW and TIFF hardening (2026-10-23)
 
 The TIFF reader moved to craft-libs (2026-11-30): `crates/lc-tiff` now re-exports `craft-tiff` from the fork
-`zdbosoxfan/craft-libs` (rev `52c7f98cd`), which already has `555eb4c9`, so its row is removed, and the
+`zdbosoxfan/craft-libs` (rev `229a3faa2`), which already has `555eb4c9`, so its row is removed, and the
 `d00df631` and `d8ceb3a6` rows no longer list lc-tiff files. `crates/lc-tiff` keeps Local Image's `directory`
 and `exif` modules; byte-exact ASCII became the fork patch `ParseOptions::exact_ascii`. The warning for
 maker-note entries dropped past the value budget is gone.
@@ -1151,9 +1151,10 @@ keeps `flate2::read::DeflateDecoder`; upstream's `bufread` decoder comes from 51
 Moved to craft-libs (2026-11-30). `crates/pc-heif` is gone: HEIC/HEIF decoding uses `craft-heif` from
 `storytold/craft-libs` at `f0f9bb38ff21` (the rev PhotoCraft pins), a git dependency in the root
 Cargo.toml, as PhotoCraft did in `5d4b68f0`. It is now fetched from the fork `zdbosoxfan/craft-libs`
-(branch `local-image`, rev `52c7f98cd`): upstream plus Local Image's patches, none of which touch
-craft-heif. craft-heif already carries the LightCraft hardening ported here (`b88f72b9`, `178eef79`,
-`269495cd`, `0c71f753`, and `a42ee704` from 2026-11-15), so no decoder code of ours remains for them.
+(branch `local-image`, rev `229a3faa2`): upstream plus Local Image's patches, of which only
+`229a3faa2` touches craft-heif, moving its heic-rs pin to 0.1.5. craft-heif already carries the
+LightCraft hardening ported here (`b88f72b9`, `178eef79`, `269495cd`, `0c71f753`, and `a42ee704` from
+2026-11-15), so no decoder code of ours remains for them.
 Two local variants were dropped: the `iloc` record census (craft-heif caps the `iloc` payload at 64 KiB
 and zero-width extents at 4096 instead) and the 2^30 output-sample cap, which moved into the pc-codecs
 adapter. The rows below now cover only the hardening tests from these commits that craft-heif does not
@@ -1367,7 +1368,7 @@ Partial `856c6e93`: the typing half only. Its Batch failed-files notice (`crates
 Adapted: `e4efca36` builds the WebP settings from the Export Preferences metadata choice as upstream does; `web_exif` does not exist here (`optimize` takes no EXIF), so the WebP arm of `quick_export` drops the EXIF block itself unless the choice is "all". `b49c6c97`: `ExportSettings` has no `io_options` here, so the new `jpeg_chroma_subsampling` field is passed to the codec by the two places `apps/local-image/src/services.rs` builds `ExportOptions`; upstream's encode-and-decode tests are not ported, the cutoff is tested on `settings`. `d49ebf4a`: `box_average` sits beside `open_pixels` in `camera_raw_ui.rs` (there is no `convert.rs` here), and its two upstream tests are one test against an f64 clamped reference. `2e10342c`: `process_files` has no session argument, so its scratch sessions take the gate installed on the thread (`jobs::installed_authorization`), which covers Image Processor and the Lens Correction batch as well as Batch; the CSV guard already covered `=`, `+`, `-`, `@`, tab and CR and gains leading spaces, LF and the full-width signs. `479f8e64`: actions here have no disabled steps, no nested `actions.play` and no playback counter of their own, so the steps a call skips (those before `from`) are charged to the script and batch budget (`ActionState::script_steps`) when the call runs inside one, and a call whose skipped steps no longer fit is refused before the action is copied, while the steps that run are charged as they run; a top-level call is not charged. `a2420f1e`: the board names are read from the board layers, so one board's document is built at a time as before, and the file-name tests make their own folders instead of using `tempfile`. `ac7c119f`: there is no skipped-layer report here, so its two tests are one test in `file_cmds/tests.rs` that checks the written names through `file.export.layersToFiles`. `d71e9fd1`: only the import half (the `FontSet` name cap and `char_style` skipping an empty name); the Txt2 copy budget has no counterpart (there is no Txt2 builder here). The cap also covers the `FontSet` that `read_style_sheets` copies into each style sheet. `2163bd45`: `resolve` here never cut stored slices against later ones, so it keeps its own auto-slice partition and gains the `MAX_RESOLVED_SLICES` cap and `overflow_warning`; it now finds a stored slice by its list index instead of searching by id, and `ResolvedSlice` carries that index. Save for Web's HTML export did cut each chosen slice against the slices above it, one at a time with a linear stacking-order search per pair, so it takes the one-sweep partition: `slices::visible_parts` is upstream's `partition` without the free runs, run over the capped resolved slices. The warning shows in `slices.list` and under the Save for Web slice count; Save for Web's JSON carries no warnings here. `eb790f5b`: upstream adds the actions-file check beside an older input and output check that was never ported here, so `batch` in the CLI now refuses an `--error-log` that is the `--actions` file or an input image, compared with `li_fs::same_file` (both always exist) instead of upstream's `same_destination`; planned outputs are not checked, as targets are named inside the loop here. `5fd8db24b1` (storytold/craft-libs): only the DWA counter guard (`dwa_guard.rs`, without `check_payload`), run by `exr::decode` before the `exr` crate's whole-image reader; the seek and streaming readers are not ported. `f57bbca24f` and `401bf426a6` (storytold/craft-libs): ported together, as their final `brob.rs`, into `jxl_brob.rs`, which `jxl::decode_inner` runs before jxl-oxide's `read`. The ten unit tests of the final `brob.rs` are ported with it. f57's two decode tests in `crates/jxl/tests/roundtrip.rs` build their codestream with upstream's JPEG XL encoder, which does not exist here, so they are one test in `jxl.rs` that inserts a `brob` box into the libjxl conformance fixture. The DNG 1.7 JPEG XL tile reader runs the same `sanitize` (re-exported as `photocraft_codecs::sanitize_jxl_brob`) in `lc-raw`'s `tiffraw::read_jxl`, with a zero budget: a tile's own metadata is never read, so every `brob` box is dropped. Upstream's tile reader (`crates/raw/src/jxl.rs`) is not guarded at `401bf426a6`. 401's `keep_orientation` doc comment in image-codecs is not ported. `2fc63aee`: `li_fs::write_new_unique` stands in for upstream's `write_noreplace`; it is handed the planned name and then `<stem>_1.<ext>`, `<stem>_2.<ext>` and so on, and a file, folder or symlink (dangling included) at a name makes it take the next one. Only Image Processor takes free names (`batch::Options::unique_names`); Batch and Lens Correction still replace. Unlike upstream, two inputs of one run with the same output name are still reported as errors, not given `_1` names, which keeps #420/#422 (`batch_reports_inputs_that_share_an_output_name`); the run claims the planned name, so this holds even when the folder already had it.
 
 The `b59aeeb1` row (storytold/craft-libs, the curve-sample budget in `crates/pc-cms/src/profile.rs`) is removed: colour
-management moved to `craft-cms` from the craft-libs fork (2026-11-30), whose rev `52c7f98cd` already has `b59aeeb1`
+management moved to `craft-cms` from the craft-libs fork (2026-11-30), whose rev `229a3faa2` already has `b59aeeb1`
 (`reset_budgets` and `charge_curve_samples` in `crates/cms/src/profile/parse.rs`).
 
 Already covered: `2e10342c`'s Export Contents hunk, which stops reading linked files for a gated session (`crates/pc-engine/src/smart_cmds.rs`, `export_contents`). `479f8e64`'s batch nesting bound by `run_bounded` (`crates/pc-engine/src/automate_cmds.rs`), which stops scripts, batches and droplets nested more than 16 deep and keeps one step count across their scratch sessions, with each batch charged for its inputs and steps before it reads a file (`crates/pc-engine/src/file_cmds/batch_actions.rs`); and its rule that a limit reached in a nested batch or played action fails the enclosing step, by `nested_failure`. `dbde10cf`: Camera Raw here is always drawn over the main window (the `camera-raw-dialog` area in `show`, `crates/pc-ui-egui/src/camera_raw_ui.rs`) and never in a window of its own, so a full-screen or Wayland-maximized main window cannot starve it of frames.

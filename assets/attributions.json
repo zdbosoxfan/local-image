@@ -17171,7 +17171,7 @@
         },
         {
           "name": "heic-rs",
-          "version": "0.1.4",
+          "version": "0.1.5",
           "used_for": "Pure-Rust HEIC/HEIF image decoder: no C, no unsafe, no_std-friendly, wasm-ready",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/tbraun96/heic-rs"
