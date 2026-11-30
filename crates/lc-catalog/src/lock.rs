@@ -212,3 +212,25 @@ impl Drop for LibraryLock {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A duplicated descriptor shares the open file description, as a child forked while the lock
+    /// is held does: dropping the lock releases it even while that copy stays open.
+    #[test]
+    fn dropping_the_lock_releases_it_while_an_inherited_descriptor_stays_open() {
+        let dir = std::env::temp_dir().join(format!("lc-lock-inherited-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = LibraryLock::acquire(&dir, "LightCraft").unwrap();
+        assert!(lock.held());
+        let inherited = lock._file.as_ref().unwrap().try_clone().unwrap();
+        drop(lock);
+        let again = LibraryLock::acquire(&dir, "LightCraft");
+        assert!(again.as_ref().is_ok_and(LibraryLock::held), "{again:?}");
+        drop((again, inherited));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
