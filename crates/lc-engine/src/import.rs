@@ -183,8 +183,12 @@ pub struct ImportCandidate {
     /// `"path"` (already in the library), `"content"` (same bytes in the library or earlier in this
     /// list): skipped by the import.
     pub duplicate: Option<String>,
-    /// The photo that already has it.
+    /// The photo that already has it. On a browsed candidate (`local`): its record.
     pub existing: Option<u64>,
+    /// The file was only browsed in Local: the library has a record of it (`existing`) that is not in
+    /// the library, so it is not a duplicate and importing it promotes that record.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
     /// Not readable.
     pub error: Option<String>,
     /// A raw variant that can't be decoded yet (why): it imports as preview only.
@@ -473,9 +477,9 @@ fn copy_into(root: &Path, src: &str, folders: &[String], name: Option<&str>, pro
 pub struct ScanInput {
     probe: Option<crate::media::FileProbe>,
     skip: Option<PathBuf>,
-    /// path → (photo, its summary) for files already in the library.
-    by_path: HashMap<PathBuf, (PhotoId, ImportCandidate)>,
-    /// content hash → photo
+    /// path → (photo, its summary, its content hash) for files the catalog has (browsed ones too).
+    by_path: HashMap<PathBuf, (PhotoId, ImportCandidate, Option<String>)>,
+    /// content hash → photo of the library (a copy that was only browsed in Local isn't in it)
     by_hash: HashMap<String, PhotoId>,
     cache: HashMap<String, ProbeInfo>,
 }
@@ -510,13 +514,18 @@ impl ScanInput {
                     height: p.height,
                     file_size: p.file_size,
                     captured: p.captured.clone(),
-                    duplicate: Some("path".into()),
+                    // a file that was only browsed (Local) is not in the library: importing it promotes it
+                    // (a trashed browse record still counts as the path's)
+                    duplicate: (!p.local || p.deleted).then(|| "path".into()),
                     existing: Some(p.id.0),
+                    local: p.local && !p.deleted,
                     ..Default::default()
                 };
-                by_path.insert(PathBuf::from(path), (p.id, c));
+                by_path.insert(PathBuf::from(path), (p.id, c, p.content_hash.clone()));
             }
-            if let Some(h) = &p.content_hash {
+            if !p.local
+                && let Some(h) = &p.content_hash
+            {
                 by_hash.insert(h.clone(), p.id);
             }
         }
@@ -595,9 +604,23 @@ fn scan_listed(mut input: ScanInput, files: Vec<String>, progress: &ScanProgress
     let mut out = Vec::with_capacity(files.len());
     let mut kept = HashMap::new();
     for f in files {
-        if let Some((_, c)) = input.by_path.get(Path::new(&f)) {
+        if let Some((id, c, hash)) = input.by_path.get(Path::new(&f)) {
             let mut c = c.clone();
             c.name = Path::new(&f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| f.clone());
+            // a browsed file the library has the content of (or an earlier file here promotes) is a duplicate
+            if c.local
+                && let Some(h) = hash
+            {
+                match seen_hash.get(h) {
+                    Some(existing) => {
+                        c.duplicate = Some("content".into());
+                        c.existing = *existing;
+                    }
+                    None => {
+                        seen_hash.insert(h.clone(), Some(id.0));
+                    }
+                }
+            }
             out.push(c);
             continue;
         }
@@ -657,8 +680,8 @@ pub struct ImportJob {
     mode: ImportMode,
     lib_dir: Option<PathBuf>,
     copy_root: Option<PathBuf>,
-    /// path → (photo, a Local browse record?)
-    by_path: HashMap<String, (PhotoId, bool)>,
+    /// path → (photo, a Local browse record?, its content hash)
+    by_path: HashMap<String, (PhotoId, bool, Option<String>)>,
     /// content hash → the photo that has it (`None`: a file earlier in this import)
     by_hash: HashMap<String, Option<PhotoId>>,
     probe: Option<crate::media::FileProbe>,
@@ -801,9 +824,12 @@ impl ImportJob {
         let mut by_hash = HashMap::new();
         for p in s.catalog.photos() {
             if let Source::File { path } = &p.source {
-                by_path.insert(path.clone(), (p.id, p.local));
+                by_path.insert(path.clone(), (p.id, p.local, p.content_hash.clone()));
             }
-            if let Some(h) = &p.content_hash {
+            // (a copy that was only browsed in Local isn't in the library)
+            if !p.local
+                && let Some(h) = &p.content_hash
+            {
                 by_hash.insert(h.clone(), Some(p.id));
             }
         }
@@ -862,8 +888,18 @@ impl ImportJob {
         let mut out = Prepared { scanned: files.len(), items: Vec::new() };
         let mut todo = Vec::new();
         for f in files {
-            match self.by_path.get(f.as_str()).copied() {
-                Some((id, true)) if !opts.local => {
+            match self.by_path.get(f.as_str()).cloned() {
+                Some((id, true, hash)) if !opts.local => {
+                    // a library photo with the same content comes first, and a file promoted earlier
+                    // (here or in a previous batch) counts as the library's from then on
+                    if let Some(h) = &hash {
+                        if let Some(existing) = self.by_hash.get(h) {
+                            out.items.push(PreparedItem::Duplicate { path: f, existing: *existing, reason: "content", hash });
+                            self.done.fetch_add(1, Relaxed);
+                            continue;
+                        }
+                        self.by_hash.insert(h.clone(), Some(id));
+                    }
                     // a file that was only browsed (Local) joins the library when it is imported for real
                     if let Some(folder) = &opts.second_copy
                         && let Err(error) = copy_second_original(&f, folder, None)
@@ -872,11 +908,11 @@ impl ImportJob {
                         self.done.fetch_add(1, Relaxed);
                         continue;
                     }
-                    self.by_path.insert(f, (id, false));
+                    self.by_path.insert(f, (id, false, hash));
                     out.items.push(PreparedItem::Promote(id));
                     self.done.fetch_add(1, Relaxed);
                 }
-                Some((id, _)) => {
+                Some((id, _, _)) => {
                     out.items.push(PreparedItem::Duplicate { path: f, existing: Some(id), reason: "path", hash: None });
                     self.done.fetch_add(1, Relaxed);
                 }
@@ -1555,7 +1591,10 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
             PreparedItem::Duplicate { path, existing, reason, hash } => {
                 let existing = existing.or_else(|| {
                     let h = hash?;
-                    new_hash.get(&h).copied().or_else(|| s.catalog.photos().find(|p| p.content_hash.as_deref() == Some(h.as_str())).map(|p| p.id))
+                    new_hash
+                        .get(&h)
+                        .copied()
+                        .or_else(|| s.catalog.photos().find(|p| !p.local && p.content_hash.as_deref() == Some(h.as_str())).map(|p| p.id))
                 });
                 let trashed = existing.filter(|id| s.catalog.photo(*id).is_some_and(|p| p.deleted));
                 match trashed {
@@ -1564,8 +1603,12 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                         if !report.restored.contains(&id.0) {
                             ops.push(Op::SetDeleted { id, deleted: false, deleted_at: None });
                             // matched by content from another path, and the file the record points
-                            // at is gone (moved, renamed): the photo follows the file
-                            if reason == "content" && trashed_file_is_gone(&s.catalog, id) {
+                            // at is gone (moved, renamed): the photo follows the file (not onto a
+                            // path another record holds, a file only browsed in Local)
+                            if reason == "content"
+                                && trashed_file_is_gone(&s.catalog, id)
+                                && !s.catalog.photos().any(|p| matches!(&p.source, Source::File { path: held } if *held == path))
+                            {
                                 ops.push(crate::cmd::missing::relink_op(id, &path));
                             }
                             report.restored.push(id.0);

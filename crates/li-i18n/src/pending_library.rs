@@ -178,6 +178,7 @@ pub const PENDING_LRC_UX_TRANSLATIONS: &[&str] = &[
 ];
 
 pub const PENDING_LIBRARY_UX_TRANSLATIONS: &[&str] = &[
+    "Keywords and presets apply to new files only, not to photos already in Local",
     "Check for Updates…",
     "Paused on battery",
     "CPU estimate: about {min}–{max} s (first run may take longer)",

@@ -139,8 +139,18 @@ impl ImportDialog {
     pub fn is_trashed(&self, i: usize) -> bool {
         self.trashed.get(i).copied().unwrap_or(false) && self.candidates.get(i).is_some_and(|c| c.duplicate.is_some())
     }
+    /// Candidate `i` is a file whose photo is only browsed (Local): the scan offers it (it isn't in the
+    /// library). Importing it brings that record into the library where the file is, whatever the
+    /// transfer mode.
+    pub fn is_browsed(&self, i: usize) -> bool {
+        self.candidates.get(i).is_some_and(|c| c.error.is_none() && c.duplicate.is_none() && c.local)
+    }
+    /// Candidate `i` can be checked: a readable file the library doesn't have, or one whose photo
+    /// is in Recently Deleted. A browsed photo can't be copied or moved: the engine would add it in
+    /// place, so copying leaves it out.
     pub fn importable(&self, i: usize) -> bool {
         self.candidates.get(i).is_some_and(|c| c.error.is_none() && (c.duplicate.is_none() || self.is_trashed(i)))
+            && !(self.copy && self.candidates.get(i).is_some_and(|c| c.local))
     }
     pub fn selected_paths(&self) -> Vec<String> {
         (0..self.candidates.len())
@@ -163,6 +173,12 @@ impl ImportDialog {
             }
             o => Ok(Some(o.to_string())),
         }
+    }
+    /// Keywords or a preset are set while a checked browsed photo would join the library as it is:
+    /// the engine applies them to new files only, so the review says so.
+    fn options_skip_browsed(&self) -> bool {
+        let has_options = !self.keywords().is_empty() || !self.preset.is_empty() || !self.metadata_preset.is_empty();
+        has_options && !self.copy && (0..self.candidates.len()).any(|i| self.checked.get(i).copied().unwrap_or(false) && self.is_browsed(i))
     }
     fn keywords(&self) -> Vec<String> {
         self.keywords.split(',').map(str::trim).filter(|k| !k.is_empty()).map(str::to_string).collect()
@@ -595,7 +611,7 @@ pub fn poll_scan(app: &mut LightcraftApp, ctx: &egui::Context) {
         let photos = out
             .candidates
             .into_iter()
-            .filter(|candidate| candidate.error.is_none() && candidate.duplicate.as_deref() != Some("path"))
+            .filter(|candidate| candidate.error.is_none() && candidate.duplicate.as_deref() != Some("path") && !candidate.local)
             .filter_map(|candidate| probes.remove(&candidate.path).map(|probe| (candidate.path, probe)))
             .collect();
         let existing = app
@@ -621,7 +637,7 @@ pub fn poll_scan(app: &mut LightcraftApp, ctx: &egui::Context) {
     if task.browse {
         // what the library doesn't know yet joins the Local view
         let queue: Vec<String> =
-            out.candidates.iter().filter(|c| c.duplicate != Some("path".into()) && c.error.is_none()).map(|c| c.path.clone()).collect();
+            out.candidates.iter().filter(|c| c.duplicate != Some("path".into()) && !c.local && c.error.is_none()).map(|c| c.path.clone()).collect();
         if !queue.is_empty() {
             let total = queue.len();
             let _ = total;
@@ -1058,7 +1074,9 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &mut ImportDialog) {
     let n = d.candidates.len();
     let trashed = (0..n).filter(|&i| d.is_trashed(i)).count();
     // files of photos in Recently Deleted are not "already in the library": they are counted apart
-    let dups = d.candidates.iter().filter(|c| c.duplicate.is_some()).count().saturating_sub(trashed);
+    // (a browsed photo isn't offered while copying: it counts as already there)
+    let browsed = if d.copy { (0..n).filter(|&i| d.is_browsed(i)).count() } else { 0 };
+    let dups = (d.candidates.iter().filter(|c| c.duplicate.is_some()).count() + browsed).saturating_sub(trashed);
     let sel = d.selected_paths().len();
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(li_i18n::tr_format!("{n} found · {sel} selected", n = n, sel = sel)).color(t.text));
@@ -1079,6 +1097,13 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &mut ImportDialog) {
             }
         });
     });
+    if d.options_skip_browsed() {
+        ui.label(
+            egui::RichText::new(li_i18n::library::t("Keywords and presets apply to new files only, not to photos already in Local"))
+                .color(t.text_dim)
+                .small(),
+        );
+    }
     // candidate grid
     let cell = 116.0;
     let avail = ui.available_width();
@@ -1368,6 +1393,7 @@ fn candidate_cell(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &mut ImportDial
         (Some(_), _) if in_trash => Some("In Recently Deleted"),
         (Some(r), _) if r == "path" => Some("In library"),
         (Some(_), _) => Some("Duplicate"),
+        (None, None) if d.copy && d.is_browsed(i) => Some("In library"),
         (None, Some(_)) => Some("Unreadable"),
         _ => None,
     };
@@ -1801,6 +1827,7 @@ mod bugfix_develop_tests {
                 captured: None,
                 duplicate: None,
                 existing: None,
+                local: false,
                 error: None,
                 preview_only: None,
             }],
@@ -1974,6 +2001,45 @@ mod trashed_review_tests {
         assert_eq!(d.selected_paths(), vec!["/a/new.jpg".to_string()], "unchecked: left in Recently Deleted");
         d.checked[2] = true;
         assert_eq!(d.selected_paths().len(), 1, "a live duplicate never imports");
+    }
+
+    /// A file whose photo is only browsed (Local) comes from the scan as an ordinary candidate that
+    /// still names its record: offered when adding in place; copying or moving would not copy it
+    /// (the engine adds it where it is), so there it is left out.
+    #[test]
+    fn a_browsed_photo_is_importable_only_when_adding_in_place() {
+        let mut d = ImportDialog::new(vec![
+            candidate("/a/new.jpg", None, None),
+            ImportCandidate { local: true, ..candidate("/a/browsed.jpg", None, Some(9)) },
+        ]);
+        assert!(d.is_browsed(1) && d.importable(1));
+        assert_eq!(d.selected_paths().len(), 2, "adding in place: not skipped");
+        d.copy = true;
+        assert!(!d.importable(1), "copying leaves it where it is");
+        assert_eq!(d.selected_paths(), vec!["/a/new.jpg".to_string()]);
+        assert!(!d.is_browsed(0), "a new file isn't browsed");
+        // its library twin is in Recently Deleted: still offered in place, never copied
+        d.copy = false;
+        d.candidates[1].duplicate = Some("content".into());
+        d.set_trashed(vec![false, true]);
+        assert!(d.importable(1));
+        d.copy = true;
+        assert!(!d.importable(1), "copying would add it where it is");
+    }
+
+    /// The review warns that keywords and presets skip a browsed photo only when it matters.
+    #[test]
+    fn keywords_and_presets_are_flagged_only_when_a_browsed_photo_would_skip_them() {
+        let c = ImportCandidate { path: "a.png".into(), local: true, ..Default::default() };
+        let mut d = ImportDialog::new(vec![c]);
+        assert!(!d.options_skip_browsed(), "nothing set, nothing to skip");
+        d.keywords = "beach".into();
+        assert!(d.options_skip_browsed());
+        d.checked[0] = false;
+        assert!(!d.options_skip_browsed(), "unchecked: not imported anyway");
+        d.checked[0] = true;
+        d.copy = true;
+        assert!(!d.options_skip_browsed(), "copying doesn't offer it");
     }
 
     /// Auto Import never restores: a photo deleted from the library stays deleted although its file
