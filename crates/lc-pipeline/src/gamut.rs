@@ -287,6 +287,8 @@ impl Line {
             } else {
                 face[0] += OUTPUT_EPS;
             }
+            // gray passed the cube test, so a face negative at gray is rounding, not an exit (mirrors the GPU)
+            face[0] = face[0].max(0.0);
             let (cuts, count) = pieces(face, input);
             for k in 0..count {
                 let (mut lo, mut up) = (cuts[k], cuts[k + 1]);

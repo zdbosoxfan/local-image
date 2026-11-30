@@ -219,6 +219,8 @@ fn gamut_output_chroma(m: array<vec3<f32>, 3>, l: f32, d: vec3<f32>, input: f32,
             var face = gamut_face(m, l, d, i, f);
             if (f == 0u) { face += GAMUT_OUTPUT_EPS * luminance; }
             else { face.x += GAMUT_OUTPUT_EPS; }
+            // gray passed the cube test, so a face negative at gray is rounding (fused multiply-adds), not an exit
+            face.x = max(face.x, 0.0);
             let p = gamut_pieces(face, input);
             let np = gamut_piece_count(p, input);
             for (var k = 0u; k < np; k++) {
