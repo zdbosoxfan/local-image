@@ -429,7 +429,7 @@ fn parse_look_inner(text: &str) -> Result<LutFile, LutError> {
 pub fn write_cube(l: &LutFile) -> String {
     let mut s = String::new();
     if !l.title.is_empty() {
-        s.push_str(&format!("TITLE \"{}\"\n", l.title.replace('"', "'")));
+        s.push_str(&format!("TITLE \"{}\"\n", l.title.replace('"', "'").replace(['\n', '\r'], " ")));
     }
     s.push_str(&format!("LUT_3D_SIZE {}\n", l.size));
     for c in l.data.as_chunks::<3>().0 {
@@ -517,6 +517,14 @@ mod tests {
         let lut = LutFile::from_fn("Look #3", 2, |c| c);
         assert_eq!(parse_cube(&write_cube(&lut)).unwrap().title, "Look #3");
         assert!(parse_cube(&format!("TITLE \"unterminated # title\n{rows}")).is_err());
+    }
+
+    #[test]
+    fn write_cube_title_with_newline_round_trips() {
+        let lut = LutFile::from_fn("Look\nTwo\r\nThree", 2, |c| c);
+        let back = parse_cube(&write_cube(&lut)).expect("a written cube parses");
+        assert_eq!(back.title, "Look Two  Three");
+        assert_eq!(back.data, lut.data);
     }
 
     #[test]
