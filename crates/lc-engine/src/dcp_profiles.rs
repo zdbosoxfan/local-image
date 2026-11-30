@@ -240,11 +240,29 @@ fn budgeted(roots: &[PathBuf]) -> (Vec<PathBuf>, usize, u64) {
     (files, left_out, key)
 }
 fn read_paths(files: &[PathBuf], left_out: usize) -> Registry {
-    use rayon::prelude::*;
     let mut reg = Registry { skipped: left_out, ..Default::default() };
     // Parsed in parallel, inserted in walk order: a later file with the same content replaces an
-    // earlier one exactly as a sequential read would.
-    let parsed: Vec<_> = files.par_iter().map(|path| read_profile(path)).collect();
+    // earlier one exactly as a sequential read would. Plain threads, not rayon: renders on rayon
+    // workers wait for this parse in `Scan::registry`, so a parse that needed a rayon worker could
+    // be left with none, or be waited on by the worker running it.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let chunk = files.len().div_ceil(threads).max(1);
+    let parsed: Vec<_> = std::thread::scope(|s| {
+        let readers: Vec<_> = files
+            .chunks(chunk)
+            .map(|part| {
+                let parse = move || part.iter().map(|path| read_profile(path)).collect::<Vec<_>>();
+                (parse, std::thread::Builder::new().name("lc-camera-profiles".into()).spawn_scoped(s, parse).ok())
+            })
+            .collect();
+        readers
+            .into_iter()
+            .flat_map(|(parse, reader)| match reader {
+                Some(reader) => reader.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
+                None => parse(),
+            })
+            .collect()
+    });
     for profile in parsed {
         match profile {
             Parsed::Camera(info, p) => {
@@ -673,5 +691,44 @@ mod tests {
         assert_eq!(chosen.profile, bundled.color.profile);
         assert_eq!(lost.forward_matrix, bundled.color.forward_matrix);
         assert!(lost.profile.tone_curve.is_none());
+    }
+
+    /// Renders on rayon workers (files::load_vec_with -> rayon::scope -> prepare_sensor -> apply_selected)
+    /// that look up the profiles while the background reader parses them must not leave that parse
+    /// without a worker.
+    #[test]
+    fn colorprofiles_lookups_on_every_rayon_worker_do_not_stall_the_background_parse() {
+        let dir = std::env::temp_dir().join(format!("lc-profile-starve-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Two files: rayon runs a one-item par_iter inline, without handing any of it to the pool.
+        for name in ["Nikon D7500 Adobe Standard.dcp", "Nikon D7500 Camera Standard.dcp"] {
+            std::fs::write(dir.join(name), include_bytes!("../../lc-raw/data/dcp/NIKON_D7500.dcp")).unwrap();
+        }
+        let scan = Arc::new(Scan::new(vec![dir.clone()]));
+        let workers = rayon::current_num_threads();
+        let gate = Arc::new(std::sync::Barrier::new(workers + 1));
+        let (done, finished) = std::sync::mpsc::channel();
+        // Every global worker is busy with a decode...
+        for _ in 0..workers {
+            let (scan, gate, done) = (scan.clone(), gate.clone(), done.clone());
+            rayon::spawn(move || {
+                gate.wait();
+                scan.registry();
+                done.send(()).unwrap();
+            });
+        }
+        // ...when the lc-camera-profiles reader starts its parse, which is queued behind them.
+        let reader = scan.clone();
+        std::thread::spawn(move || {
+            reader.registry();
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        gate.wait();
+        for _ in 0..workers {
+            finished
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .expect("every rayon worker waits on the registry while its parse waits for a rayon worker");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
