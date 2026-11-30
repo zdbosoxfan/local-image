@@ -112,7 +112,8 @@ fn raw_processing_defaults_and_is_default() {
 
 #[test]
 fn raw_processing_changes_decoding_only_for_demosaic_and_highlights() {
-    assert!(!RawProcessing::legacy().changes_decoding());
+    let base: RawProcessing = serde_json::from_value(json!({"highlights": "reconstruct"})).unwrap();
+    assert!(!base.changes_decoding());
     assert!(RawProcessing::default().changes_decoding(), "Inpaint Opposed is not the decoder's base");
 
     let demosaic_changed: RawProcessing = serde_json::from_value(json!({
@@ -294,10 +295,9 @@ fn malformed_json_does_not_panic() {
 }
 
 // Not a bug: serde's derived Deserialize also accepts a struct written as a sequence, and with `#[serde(default)]`
-// an empty sequence yields what missing fields read as (the legacy Reconstruct mode). Settings are only ever written
-// as objects, so this is harmless; a hand-written Deserialize to reject it would add risk to loading older edits for
-// no benefit.
+// an empty sequence yields the defaults. Settings are only ever written as objects, so this is harmless; a hand-written
+// Deserialize to reject it would add risk to loading older edits for no benefit.
 #[test]
-fn raw_processing_from_empty_sequence_is_legacy() {
-    assert_eq!(serde_json::from_str::<RawProcessing>("[]").unwrap(), RawProcessing::legacy());
+fn raw_processing_from_empty_sequence_is_default() {
+    assert_eq!(serde_json::from_str::<RawProcessing>("[]").unwrap(), RawProcessing::default());
 }

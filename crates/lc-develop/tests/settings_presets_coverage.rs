@@ -15,11 +15,9 @@ fn default_settings_are_neutral_identity_and_omit_default_sections() {
     assert!(d.geometry.is_identity());
 
     let v = d.to_json();
-    for key in ["negative", "lens_db", "tone_eq", "color_cal", "skin_tone"] {
+    for key in ["negative", "raw", "lens_db", "tone_eq", "color_cal", "skin_tone"] {
         assert!(v.get(key).is_none(), "{key} should be left out at defaults");
     }
-    // a missing `raw` reads as the legacy Reconstruct mode, so new settings write theirs
-    assert_eq!(v["raw"]["highlights"], "opposed");
 
     let full = d.to_json_full();
     for key in ["negative", "raw", "lens_db", "tone_eq", "color_cal", "skin_tone"] {
@@ -75,7 +73,7 @@ fn missing_fields_use_defaults_and_unknown_fields_are_ignored() {
     assert_eq!(s.light.contrast, 0.0);
     assert_eq!(s.grading.blending, 50.0);
     assert_eq!(s.effects.clarity, 10.0);
-    assert_eq!(DevelopSettings::from_json(&json!({})).unwrap(), DevelopSettings { raw: RawProcessing::legacy(), ..DevelopSettings::default() });
+    assert_eq!(DevelopSettings::from_json(&json!({})).unwrap(), DevelopSettings::default());
 }
 
 #[test]
@@ -89,7 +87,7 @@ fn old_partial_data_loads_with_toolset_sections_disabled_and_omitted() {
 
     let s = DevelopSettings::from_json(&old).unwrap();
     assert_eq!(s.negative, Negative::default());
-    assert_eq!(s.raw, RawProcessing::legacy());
+    assert_eq!(s.raw, RawProcessing::default());
     assert_eq!(s.tone_eq, ToneEq::default());
     assert_eq!(s.color_cal, ColorCal::default());
     assert_eq!(s.lens_db, LensDb::default());
@@ -108,7 +106,7 @@ fn hash_is_deterministic_and_edit_sensitive() {
     let b = DevelopSettings::default();
     assert_eq!(a.hash64(), b.hash64());
 
-    let from_json = DevelopSettings::default().merged(&json!({"light": {"exposure": 0.25}})).unwrap();
+    let from_json = DevelopSettings::from_json(&json!({"light": {"exposure": 0.25}})).unwrap();
     let mut edited = DevelopSettings::default();
     controls::set(&mut edited, "light.exposure", 0.25);
     assert_eq!(from_json.hash64(), edited.hash64());

@@ -76,11 +76,10 @@ impl Demosaic {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HighlightMode {
-    /// Our chromaticity fill: the raw decoder's base mode and that of edits made before Inpaint
-    /// Opposed became the default ([`RawProcessing::legacy`]).
+    /// Our chromaticity fill: the raw decoder's base mode (the Raw section switched off).
     #[default]
     Reconstruct,
-    /// Inpaint opposed (darktable): the default of new edits.
+    /// Inpaint opposed (darktable): the default of Raw Processing.
     Opposed,
     /// CFA segmentation before demosaic (darktable).
     Segmentation,
@@ -128,8 +127,6 @@ pub struct RawProcessing {
     pub demosaic: Demosaic,
     /// Dual demosaic's contrast threshold 0..100.
     pub dual_threshold: f64,
-    /// Missing from a `raw` section: [`HighlightMode::Reconstruct`], what those edits rendered with.
-    #[serde(default)]
     pub highlights: HighlightMode,
     pub capture: CaptureSharpening,
 }
@@ -141,15 +138,6 @@ impl Default for RawProcessing {
 }
 
 impl RawProcessing {
-    /// Raw Processing of every edit made before Inpaint Opposed became the default: Reconstruct.
-    /// Settings without a `raw` section read as this, and settings at it leave `raw` out, so those
-    /// edits render, serialize and hash as they did.
-    pub fn legacy() -> Self {
-        RawProcessing { highlights: HighlightMode::Reconstruct, ..RawProcessing::default() }
-    }
-    pub fn is_legacy(&self) -> bool {
-        *self == RawProcessing::legacy()
-    }
     pub fn is_default(&self) -> bool {
         *self == RawProcessing::default()
     }

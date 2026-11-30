@@ -457,8 +457,7 @@ impl MediaCache {
 
     pub fn source_ref(&mut self, p: &Photo, level: SourceLevel) -> SourceRef {
         // a raw decoded with the photo's Raw Processing options (the default decoding: key 0)
-        let opts = crate::files::RawOptions::of(&p.develop);
-        let opts = if p.develops_raw() { opts } else { Default::default() };
+        let opts = crate::files::RawOptions::of_source(p.develops_raw(), &p.develop);
         if let Some(a) = self.get_source_keyed(p.id, level, opts.key()) {
             return SourceRef::Loaded(Box::new(a));
         }
@@ -530,6 +529,9 @@ pub struct RenderJob {
     /// worker).
     pub origin: Source,
     pub info: SourceInfo,
+    /// The photo develops from raw data ([`Photo::develops_raw`]): its Raw Processing decodes the
+    /// source, so its AI Denoise result is matched against it ([`crate::enhance::for_render`]).
+    pub develops_raw: bool,
     pub settings: Arc<DevelopSettings>,
     pub request: RenderRequest,
     /// Identifies the result for caching: hash of settings + request.
@@ -701,7 +703,7 @@ impl RenderJob {
                 let info = source.info_or(self.info.clone());
                 // local-image: exclude AI patches of other
                 // photos left out (see `enhance::for_render`)
-                let (src, settings) = crate::enhance::for_render(&source.image, &self.settings, self.source_key);
+                let (src, settings) = crate::enhance::for_render(&source.image, &self.settings, self.source_key, self.develops_raw);
                 let settings = match &self.upright_source {
                     Some(preview) if settings.upright_unsolved() => match upright_from(preview, &self.info, &settings, settings.geometry.upright) {
                         Ok(h) => {
@@ -792,10 +794,10 @@ pub fn develop(src: &Arc<RgbFrame>, info: &SourceInfo, s: &DevelopSettings, req:
 /// local-image: [`develop`] of a photo's original outside the Library (a Compositing Develop
 /// layer) as a Library render shows it: its AI Denoise result mixed in and AI patches made from
 /// other photos left out ([`crate::enhance::for_render`]). `content_key` is the photo's
-/// [`content_key`].
+/// [`content_key`]; `info.raw` says whether `src` was decoded from raw data.
 pub fn develop_original(src: &Arc<RgbFrame>, info: &SourceInfo, s: &DevelopSettings, content_key: &str, req: &RenderRequest) -> Rendered {
     let source = Hasher128::new().str(content_key).finish();
-    let (src, settings) = crate::enhance::for_render(src, &Arc::new(s.clone()), Some(source));
+    let (src, settings) = crate::enhance::for_render(src, &Arc::new(s.clone()), Some(source), info.raw);
     develop(&src, info, &settings, req, None, true)
 }
 
@@ -1093,6 +1095,7 @@ impl crate::Session {
             source,
             origin: p.source.clone(),
             info: job_info(&p, &settings),
+            develops_raw: p.develops_raw(),
             settings,
             request,
             key,
@@ -1151,6 +1154,7 @@ impl crate::Session {
             source,
             origin: p.source.clone(),
             info: job_info(&p, settings),
+            develops_raw: p.develops_raw(),
             settings: Arc::new(settings.clone()),
             request: RenderRequest { apply_crop: true, ..RenderRequest::fit(edge, edge) },
             key: (ck.0 as u64) ^ ((ck.0 >> 64) as u64),
@@ -1197,6 +1201,7 @@ impl crate::Session {
             source,
             origin: p.source.clone(),
             info: job_info(&p, &settings),
+            develops_raw: p.develops_raw(),
             settings: Arc::new(settings),
             request: RenderRequest { apply_crop: true, ..RenderRequest::fit(edge, edge) },
             key: (ck.0 as u64) ^ ((ck.0 >> 64) as u64),

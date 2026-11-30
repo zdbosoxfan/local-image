@@ -391,6 +391,37 @@ fn reset_returns_a_raw_to_its_camera_defaults() {
     assert_eq!(s.develop_of(id).unwrap().light.exposure, 1.0, "Reset is one undo step");
 }
 
+/// Reset, Before/After and "edited" share one default: Inpaint Opposed, whether the settings
+/// store a `raw` section or not; a deliberate Reconstruct is an edit all three see.
+#[test]
+fn reset_and_before_after_agree_with_is_edited_on_the_highlight_mode() {
+    use lightcraft_develop::{DevelopSettings, HighlightMode};
+    let (mut s, id) = imported_raw();
+    let p = s.catalog.photo(id).unwrap().clone();
+    let mut stored = p.develop.to_json();
+    stored.as_object_mut().unwrap().remove("raw");
+    s.set_develop(id, DevelopSettings::from_json(&stored).unwrap(), "Stored").unwrap();
+    let p = s.catalog.photo(id).unwrap().clone();
+    assert_eq!(p.develop.raw.highlights, HighlightMode::Opposed);
+    assert!(!p.is_edited() && crate::import::has_import_look(&p));
+    assert_eq!(s.before_settings(&p), *p.develop, "Before shows the photo as it is");
+    s.execute("develop.reset", &json!({})).unwrap();
+    assert_eq!(*s.develop_of(id).unwrap(), *p.develop, "Reset changes nothing");
+
+    s.execute("develop.merge", &json!({"settings": {"raw": {"highlights": "reconstruct"}}})).unwrap();
+    let p = s.catalog.photo(id).unwrap().clone();
+    assert_eq!(p.develop.raw.highlights, HighlightMode::Reconstruct);
+    assert!(p.is_edited() && !crate::import::has_import_look(&p));
+    assert_eq!(s.before_settings(&p).raw.highlights, HighlightMode::Opposed);
+    s.execute("beforeAfter.copyBeforeToAfter", &json!({})).unwrap();
+    assert_eq!(s.develop_of(id).unwrap().raw.highlights, HighlightMode::Opposed);
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.execute("develop.reset", &json!({})).unwrap();
+    let p = s.catalog.photo(id).unwrap();
+    assert_eq!(p.develop.raw.highlights, HighlightMode::Opposed);
+    assert!(!p.is_edited());
+}
+
 #[test]
 fn resetting_a_control_uses_the_photos_own_default() {
     let (mut s, id) = imported_raw();

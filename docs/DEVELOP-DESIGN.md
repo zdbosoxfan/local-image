@@ -236,11 +236,11 @@ Ports are listed in `docs/PORTS.md`, with notices in `licenses/darktable-NOTICE.
     Standalone VNG4 runs all 64 gradient terms. New duals use upstream's four-colour
     VNG-linear pass and two median colour-smoothing passes; their mask includes the
     exact upstream 9x9 disc Gaussian and exponential approximation.
-  * Highlights: Reconstruct / **Inpaint Opposed** / **Segmentation** / Clip. New edits
-    default to Inpaint Opposed; settings without a `raw` section (every edit made before
-    that default) read as Reconstruct (`RawProcessing::legacy`), and settings at it leave
-    `raw` out, so they render, serialize and hash as before. The decoder's base options
-    (`RawOptions::default`, also used with the Raw section off) stay Reconstruct.
+  * Highlights: Reconstruct / **Inpaint Opposed** / **Segmentation** / Clip. Inpaint
+    Opposed is the default (`RawProcessing::default`), and a missing `raw` section reads as
+    it; only a stored `"highlights": "reconstruct"` keeps Reconstruct. The decoder's base
+    options (`RawOptions::default`, used with the Raw section off and for every photo that
+    isn't a raw) stay Reconstruct.
     Every mode reads clipping from the sensor and runs before opcode list 3
     (`lightcraft_raw::highlight::Highlights`). Clip, Inpaint Opposed (darktable's CFA
     variant) and `segmentation` run on normalized CFA after opcode lists 1/2, before

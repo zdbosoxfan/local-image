@@ -416,7 +416,7 @@ impl Photo {
     /// white balance the source reports, so the numbers stored with it (they label the sliders)
     /// don't count.
     pub fn is_edited(&self) -> bool {
-        let base = self.develop.defaults_when_made(self.import_defaults());
+        let base = self.import_defaults();
         if *self.develop == base || self.develop.is_unedited() {
             return false;
         }
@@ -486,18 +486,20 @@ mod edited_tests {
     }
 
     #[test]
-    fn import_settings_from_before_inpaint_opposed_are_not_an_edit() {
+    fn reconstruct_on_a_photo_that_defaults_to_inpaint_opposed_is_an_edit() {
         let mut p = Photo::new(PhotoId(1), Source::Demo { scene: 0 }, "a.arw", "ARW", 10, 10, "2026-10-01T00:00:00");
+        p.kind = MediaKind::Raw;
         p.as_shot_wb = Some((5200.0, 4.0));
+        assert_eq!(p.import_defaults().raw.highlights, lightcraft_develop::HighlightMode::Opposed);
+        // settings stored without a `raw` section read as the default: not an edit
         let mut stored = p.import_defaults().to_json();
         stored.as_object_mut().unwrap().remove("raw");
         p.develop = Arc::new(DevelopSettings::from_json(&stored).unwrap());
-        assert_eq!(p.develop.raw.highlights, lightcraft_develop::HighlightMode::Reconstruct);
-        assert!(!p.is_edited(), "the highlight mode import gave it then");
+        assert!(!p.is_edited());
         let mut d = (*p.develop).clone();
-        d.raw.highlights = lightcraft_develop::HighlightMode::Clip;
+        d.raw.highlights = lightcraft_develop::HighlightMode::Reconstruct;
         p.develop = Arc::new(d);
-        assert!(p.is_edited());
+        assert!(p.is_edited(), "a deliberate Reconstruct is an edit");
     }
 
     #[test]

@@ -415,6 +415,12 @@ impl RawOptions {
         }
     }
 
+    /// The options a photo's source is decoded with: [`Self::of`] its settings when it develops
+    /// from raw data, else the defaults (a rendered file's Raw section is unused).
+    pub fn of_source(develops_raw: bool, s: &lightcraft_develop::DevelopSettings) -> RawOptions {
+        if develops_raw { RawOptions::of(s) } else { RawOptions::default() }
+    }
+
     pub fn is_default(&self) -> bool {
         *self == RawOptions::default()
     }

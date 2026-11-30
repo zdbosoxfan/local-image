@@ -125,8 +125,7 @@ pub fn raw_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettin
         return;
     }
     let open = app.ui.section_open(id);
-    // settings from before Inpaint Opposed became the default sit at the legacy Raw Processing
-    let changed = !d.raw.is_default() && !d.raw.is_legacy();
+    let changed = !d.raw.is_default();
     let (resp, toggled) = section_header(ui, id, "Raw Processing", open, changed.then_some(d.section_enabled(id)));
     if let Some(on) = toggled {
         let _ = app.run("develop.sectionEnabled", json!({"section": id, "enabled": on}));

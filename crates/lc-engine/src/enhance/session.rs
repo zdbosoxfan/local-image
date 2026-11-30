@@ -184,9 +184,15 @@ pub fn patch_state(s: &Session, id: PhotoId, spot: &Spot) -> PatchState {
     if patch.geometry != remove::geometry_tag(&p.develop) { PatchState::Stale } else { PatchState::Ok }
 }
 
-/// A render uses settings without AI patches made from other photos.
+/// A render uses settings without AI patches made from other photos, and the photo's AI Denoise
+/// result when it was made under its raw decoding (`develops_raw`: [`crate::files::RawOptions::of_source`]).
 /// Unchanged inputs come back as they are (same buffers).
-pub fn for_render(src: &Arc<RgbFrame>, s: &Arc<DevelopSettings>, source: Option<Hash128>) -> (Arc<RgbFrame>, Arc<DevelopSettings>) {
+pub fn for_render(
+    src: &Arc<RgbFrame>,
+    s: &Arc<DevelopSettings>,
+    source: Option<Hash128>,
+    develops_raw: bool,
+) -> (Arc<RgbFrame>, Arc<DevelopSettings>) {
     let hex = source.map(|h| h.to_string());
     let foreign = |p: &AiPatch| hex.as_deref() != Some(p.source.as_str());
     let settings = if s.spots.iter().any(|sp| sp.patch.as_ref().is_some_and(foreign)) {
@@ -206,7 +212,7 @@ pub fn for_render(src: &Arc<RgbFrame>, s: &Arc<DevelopSettings>, source: Option<
         .filter(|a| {
             hex.as_deref() == Some(&a.source.to_string())
                 && (settings.enhance.denoise_model == lightcraft_develop::DenoiseModel::Auto || settings.enhance.denoise_model == a.model)
-                && super::denoise::matches_decoding(a, &settings)
+                && super::denoise::matches_decoding(a, &settings, develops_raw)
                 && !settings.disabled_sections.iter().any(|s| s == "detail")
         })
         .and_then(|a| super::denoise::denoised_source(src, &a.key.to_string(), settings.enhance.denoise, a.region));

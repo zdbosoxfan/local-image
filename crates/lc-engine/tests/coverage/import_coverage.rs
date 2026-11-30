@@ -202,21 +202,6 @@ fn no_import_preset_keeps_photo_with_import_look() {
 }
 
 #[test]
-fn settings_from_before_inpaint_opposed_keep_the_import_look() {
-    let mut p = make_photo();
-    p.as_shot_wb = Some((5200.0, 4.0));
-    let mut stored = p.camera_defaults().to_json();
-    stored.as_object_mut().unwrap().remove("raw");
-    p.develop = std::sync::Arc::new(lightcraft_engine::develop::DevelopSettings::from_json(&stored).unwrap());
-    assert_eq!(p.develop.raw, lightcraft_engine::develop::RawProcessing::legacy());
-    assert!(has_import_look(&p), "untouched before the default changed");
-    let mut d = (*p.develop).clone();
-    d.raw.highlights = lightcraft_engine::develop::HighlightMode::Clip;
-    p.develop = std::sync::Arc::new(d);
-    assert!(!has_import_look(&p));
-}
-
-#[test]
 fn import_add_round_trip_undo_redo_and_scan_duplicate_path() {
     let dir = unique_dir("import_add");
     let _g = guard(dir.clone());

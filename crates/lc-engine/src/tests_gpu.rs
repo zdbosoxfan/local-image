@@ -106,7 +106,7 @@ fn views(s: &mut Session, id: PhotoId, size: usize, stages: &Arc<StageCache>) ->
     let decoded = job.source.load_source().expect("source");
     let info: SourceInfo = decoded.info_or(job.info.clone());
     job.source = SourceRef::Loaded(Box::new(decoded.clone()));
-    let (src, settings) = crate::enhance::for_render(&decoded.image, &job.settings, job.source_key);
+    let (src, settings) = crate::enhance::for_render(&decoded.image, &job.settings, job.source_key, job.develops_raw);
     let req: RenderRequest = job.request.clone();
     let gpu = lightcraft_gpu::render(&src, &info, &settings, &req, None)
         .unwrap_or_else(|| panic!("gpu render ({:?})", lightcraft_gpu::last_fallback()))

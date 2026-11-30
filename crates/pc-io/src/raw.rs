@@ -293,9 +293,10 @@ mod tests {
         let (_, info) = lightcraft_engine::files::load_bytes(&bytes, usize::MAX).unwrap();
         let settings = camera_defaults(&info);
         assert_eq!(settings.raw.highlights, lightcraft_develop::HighlightMode::Opposed);
-        let legacy = lightcraft_develop::DevelopSettings { raw: lightcraft_develop::RawProcessing::legacy(), ..settings.clone() };
+        let mut base = settings.clone();
+        base.raw.highlights = lightcraft_develop::HighlightMode::Reconstruct;
         let explicit = develop_with_settings("bright.dng", &bytes, &settings.to_json()).unwrap();
-        let reconstruct = develop_with_settings("bright.dng", &bytes, &legacy.to_json()).unwrap();
+        let reconstruct = develop_with_settings("bright.dng", &bytes, &base.to_json()).unwrap();
         assert_ne!(pixels(&explicit), pixels(&reconstruct), "the input exercises the highlight mode");
         let actual = import_raw("bright.dng", &bytes).unwrap();
         assert_eq!(pixels(&actual), pixels(&explicit), "opening a raw renders the camera defaults it reports");

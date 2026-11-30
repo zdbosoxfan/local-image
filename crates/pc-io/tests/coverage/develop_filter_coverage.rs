@@ -1,4 +1,4 @@
-use lightcraft_develop::{DevelopSettings, RawProcessing, Treatment};
+use lightcraft_develop::{DevelopSettings, Treatment};
 use photocraft_algo::camera_raw::CameraRaw;
 use photocraft_cms::{Builtin, Profile};
 use photocraft_color::{ColorMode, PixelFormat, SampleType};
@@ -48,8 +48,7 @@ fn default_camera_raw() -> CameraRaw {
 fn parse_settings_defaults_and_meta_ignore() {
     let empty = json!({});
     let s = parse_settings(&empty).expect("empty object should parse");
-    // a missing `raw` reads as the legacy Raw Processing (filters stored before Inpaint Opposed)
-    assert_eq!(s, DevelopSettings { raw: RawProcessing::legacy(), ..DevelopSettings::default() });
+    assert_eq!(s, DevelopSettings::default());
 
     let with_meta = json!({
         "layer": 3,
@@ -66,7 +65,6 @@ fn parse_settings_defaults_and_meta_ignore() {
     assert_eq!(s.geometry, DevelopSettings::default().geometry);
     assert_eq!(s.calibration, DevelopSettings::default().calibration);
     assert_eq!(s.enhance, DevelopSettings::default().enhance);
-    assert_eq!(s.raw, DevelopSettings::default().raw);
 }
 
 #[test]
