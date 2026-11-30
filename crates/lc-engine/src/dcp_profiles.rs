@@ -22,9 +22,9 @@ struct Registry {
     skipped: usize,
     key: u64,
 }
+static REGISTRY: OnceLock<RwLock<Registry>> = OnceLock::new();
 fn registry() -> &'static RwLock<Registry> {
-    static R: OnceLock<RwLock<Registry>> = OnceLock::new();
-    R.get_or_init(|| RwLock::new(read_roots(&standard_roots())))
+    REGISTRY.get_or_init(|| RwLock::new(read_roots(&standard_roots())))
 }
 pub fn cache_key() -> u64 {
     registry().read().unwrap_or_else(PoisonError::into_inner).key
@@ -34,7 +34,12 @@ pub fn configure(folder: &str) {
     if !folder.trim().is_empty() {
         roots.push(PathBuf::from(folder));
     }
-    *registry().write().unwrap_or_else(PoisonError::into_inner) = read_roots(&roots);
+    // One scan: a first call installs its registry instead of reading the system roots twice.
+    let mut fresh = Some(read_roots(&roots));
+    let lock = REGISTRY.get_or_init(|| RwLock::new(fresh.take().unwrap_or_default()));
+    if let Some(reg) = fresh {
+        *lock.write().unwrap_or_else(PoisonError::into_inner) = reg;
+    }
 }
 /// Platform locations documented by Adobe/RawPedia. Linux can choose a copied installation folder.
 pub fn standard_roots() -> Vec<PathBuf> {
