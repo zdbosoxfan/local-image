@@ -45,8 +45,10 @@ allowed when it is clearly the better option, and only with an entry in
 of every platform: a crate that is native itself (ring, openssl-sys, openssl-src, aws-lc-sys,
 aws-lc-rs) or that build-depends on `cc`, `cmake` or `bindgen` must have an entry, and every
 entry must have all five fields. An entry's `only-under` limits which dependents may pull the crate
-in. The check cannot see system libraries linked through `pkg-config` or `links`, or libraries
-opened at run time; record those in the same file by hand.
+in, and its `build-tools` (default `["cc"]`) lists the build tools it may build-depend on: an
+approved crate that moves to `cmake` or `bindgen` fails until its entry is reviewed. The check
+cannot see system libraries linked through `pkg-config` or `links`, or libraries opened at run
+time; record those in the same file by hand.
 
 ## Crypto provider exception
 

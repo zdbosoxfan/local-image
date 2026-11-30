@@ -20,7 +20,8 @@
 //!     platforms) without an entry in docs/native-deps.toml, or if an entry lacks reason, licence,
 //!     platforms, shipping or fallback. Native means a native crate itself (ring, openssl-sys,
 //!     openssl-src, aws-lc-sys, aws-lc-rs) or a crate that build-depends on cc, cmake or bindgen;
-//!     an entry's `only-under` limits which dependents may pull it in.
+//!     an entry's `only-under` limits which dependents may pull it in, and its `build-tools`
+//!     (default `["cc"]`) which of cc, cmake and bindgen it may use.
 //! cargo xtask upstream-check [--offline]
 //!     for every algorithm ported from another project (docs/PORTS.md), the upstream commits that
 //!     touched its source file since the commit it was ported from — what to review and re-port.
@@ -670,11 +671,18 @@ struct NativeDep {
     name: String,
     #[serde(default)]
     only_under: Vec<String>,
+    /// The build tools the crate may build-depend on; tools not listed fail the check.
+    #[serde(default = "default_build_tools")]
+    build_tools: Vec<String>,
     reason: Option<String>,
     licence: Option<String>,
     platforms: Option<String>,
     shipping: Option<String>,
     fallback: Option<String>,
+}
+
+fn default_build_tools() -> Vec<String> {
+    vec!["cc".to_owned()]
 }
 
 fn parse_native_deps(text: &str) -> Result<Vec<NativeDep>> {
@@ -715,8 +723,14 @@ fn unapproved_native(edges: &str, approved: &[NativeDep]) -> Vec<String> {
             }
             _ => {}
         }
-        if NATIVE_BUILD_TOOLS.contains(&child) && entry(parent).is_none() {
-            found.push(format!("{parent} (builds native code with {child})"));
+        if NATIVE_BUILD_TOOLS.contains(&child) {
+            match entry(parent) {
+                None => found.push(format!("{parent} (builds native code with {child})")),
+                Some(d) if !d.build_tools.iter().any(|t| t == child) => {
+                    found.push(format!("{parent} (builds native code with {child}; approved build-tools: {})", d.build_tools.join(", ")));
+                }
+                Some(_) => {}
+            }
         }
     }
     found.sort();
@@ -833,6 +847,30 @@ fallback = "f"
     fn only_under_limits_every_entry() {
         let approved = parse_native_deps(APPROVED).unwrap();
         assert_eq!(unapproved_native("li-core blake3\nx blake3\n", &approved), ["blake3 (needed by x; approved only under li-core)"]);
+    }
+
+    #[test]
+    fn only_the_listed_build_tools_are_exempt() {
+        let text = APPROVED.to_owned()
+            + r#"
+[[native]]
+crate = "z"
+build-tools = ["cmake"]
+reason = "r"
+licence = "l"
+platforms = "p"
+shipping = "s"
+fallback = "f"
+"#;
+        let approved = parse_native_deps(&text).unwrap();
+        assert_eq!(
+            unapproved_native("blake3 cc\nblake3 cmake\nring bindgen\nz cmake\nz cc\n", &approved),
+            [
+                "blake3 (builds native code with cmake; approved build-tools: cc)",
+                "ring (builds native code with bindgen; approved build-tools: cc)",
+                "z (builds native code with cc; approved build-tools: cmake)",
+            ]
+        );
     }
 
     #[test]
