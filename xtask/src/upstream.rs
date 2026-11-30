@@ -658,9 +658,10 @@ fn paired(clone: &Path, commit: &str, find: &str) -> Result<Vec<(char, String, S
     Ok(pairs)
 }
 
-/// The files `commit` changed, without rename pairing: (status, path, blob before, blob after).
-fn raw_changes(clone: &Path, commit: &str) -> Result<Vec<(String, String, String, String)>> {
-    let raw = diff_tree_stdin(clone, &RAW, format!("{commit}\n"))?;
+/// The files `commit` changed against `parent` (its first parent when `None`), without rename
+/// pairing: (status, path, blob before, blob after).
+fn raw_changes(clone: &Path, commit: &str, parent: Option<&str>) -> Result<Vec<(String, String, String, String)>> {
+    let raw = diff_tree_stdin(clone, &RAW, diff_line(commit, parent))?;
     let changes = raw_by_commit(&raw)?.into_iter().flat_map(|(_, changes)| changes);
     Ok(changes.map(|(status, name, pre, post)| (status.to_string(), name.to_string(), pre.to_string(), post.to_string())).collect())
 }
@@ -726,18 +727,28 @@ fn prefetch<'a>(clone: &Path, ids: impl IntoIterator<Item = &'a str>) -> Result<
     Ok(())
 }
 
-/// Downloads in one batch the blobs `replaced` compares for each (commit, path) of `steps`.
-fn prefetch_replaced(clone: &Path, steps: &[(&str, &str)]) -> Result<()> {
+/// A line of `diff_tree_stdin` input: `commit` against `parent`, or against its first parent.
+fn diff_line(commit: &str, parent: Option<&str>) -> String {
+    parent.map_or_else(|| format!("{commit}\n"), |parent| format!("{commit} {parent}\n"))
+}
+
+/// Downloads in one batch the blobs `replaced` compares for each (commit, parent, path) of `steps`.
+fn prefetch_replaced(clone: &Path, steps: &[(&str, Option<&str>, &str)]) -> Result<()> {
     if steps.is_empty() {
         return Ok(());
     }
-    let commits: String = steps.iter().map(|(commit, _)| format!("{commit}\n")).collect();
-    let raw = diff_tree_stdin(clone, &RAW, commits)?;
+    let lines: String = steps.iter().map(|&(commit, parent, _)| diff_line(commit, parent)).collect();
+    let raw = diff_tree_stdin(clone, &RAW, lines)?;
     let mut ids = Vec::new();
     for (commit, changes) in raw_by_commit(&raw)? {
-        for (status, name, pre, post) in changes.into_iter().filter(|(status, ..)| *status == "M" || *status == "D") {
-            ids.push(pre);
-            if status == "M" && steps.contains(&(commit, name)) {
+        let merge = steps.iter().any(|&(c, parent, _)| c == commit && parent.is_some());
+        for (status, name, pre, post) in changes {
+            let checked = status == "M" && steps.iter().any(|&(c, _, path)| c == commit && path == name);
+            // The rivals `replaced` pairs: as there, only deleted files for a merge.
+            if checked || status == "D" || (status == "M" && !merge) {
+                ids.push(pre);
+            }
+            if checked {
                 ids.push(post);
             }
         }
@@ -751,7 +762,7 @@ fn prefetch_replaced(clone: &Path, steps: &[(&str, &str)]) -> Result<()> {
 /// `old` to `new` and to nothing else, and no other file the commit moved or deleted had `old`'s
 /// content: git pairs identical files by name order, so either could be `new`.
 fn rename_doubt(clone: &Path, commit: &str, old: &str, new: &str) -> Result<Option<String>> {
-    let changes = raw_changes(clone, commit)?;
+    let changes = raw_changes(clone, commit, None)?;
     let gone = |name: &str| changes.iter().find(|(status, n, ..)| status == "D" && n == name).map(|(_, _, pre, _)| pre.as_str());
     if let Some(blob) = gone(old)
         && let Some((_, twin, ..)) = changes.iter().find(|(status, n, pre, _)| status == "D" && n != old && pre == blob)
@@ -779,17 +790,25 @@ fn files_under(repo: &Path, rev: &str, dir: &str) -> Result<Vec<String>> {
     Ok(git_out(repo, &ls)?.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect())
 }
 
-/// How `commit` replaced the file at `path`, when it did: `path`'s new content is exactly that of
-/// another file before the commit (`cp`, `git mv -f`, or two files swapping contents), or git
-/// pairs it with another file the commit modified or deleted over `path`'s own old content, or
-/// with nothing (a rewrite). Each shows as a modification, so `--follow` walks on into the history
-/// of a file `path` no longer holds. Only exact copies are sought among the files the commit left
-/// alone: in a blob-less clone, pairing by similarity would download all of them.
-fn replaced(clone: &Path, commit: &str, path: &str) -> Result<Option<String>> {
-    let changes = raw_changes(clone, commit)?;
-    let Some((_, _, pre, post)) = changes.iter().find(|(status, name, ..)| status == "M" && name == path) else { return Ok(None) };
+/// How `commit` replaced the file at `path` against `parent` (its first parent when `None`), when
+/// it did: `path`'s new content is exactly that of another file before the commit (`cp`, `git mv
+/// -f`, or two files swapping contents), or git pairs it with another file the commit modified or
+/// deleted over `path`'s own old content, or with nothing (a rewrite), or `path` changed between a
+/// file and a symlink. Each shows as a modification, so `--follow` walks on into the history of a
+/// file `path` no longer holds. Only exact copies are sought among the files the commit left
+/// alone: in a blob-less clone, pairing by similarity would download all of them. Against a
+/// parent named for a merge, only the files the merge deleted are rivals, not those it modified:
+/// those hold all the work of the other side, too many blobs to download.
+fn replaced(clone: &Path, commit: &str, parent: Option<&str>, path: &str) -> Result<Option<String>> {
+    let changes = raw_changes(clone, commit, parent)?;
+    let Some((status, _, pre, post)) = changes.iter().find(|(status, name, ..)| (status == "M" || status == "T") && name == path) else { return Ok(None) };
+    // A symlink's blob is its target, so nothing ties the file on either side of the change.
+    if status == "T" {
+        return Ok(Some(format!("changed the type of {path}")));
+    }
     if pre != post {
-        let tree = git_out(clone, &["ls-tree", "-r", "-z", "--full-tree", &format!("{commit}^")])?;
+        let before = parent.map_or_else(|| format!("{commit}^"), str::to_string);
+        let tree = git_out(clone, &["ls-tree", "-r", "-z", "--full-tree", &before])?;
         // `<mode> <type> <object>\t<path>`
         let copied = tree.split('\0').filter_map(|entry| entry.split_once('\t')).find(|(meta, name)| {
             let [_, kind, object] = meta.split(' ').collect::<Vec<_>>()[..] else { return false };
@@ -802,7 +821,7 @@ fn replaced(clone: &Path, commit: &str, path: &str) -> Result<Option<String>> {
     // A file with the same old content is no rival: nothing tells the two apart.
     let others: Vec<(&str, &str)> = changes
         .iter()
-        .filter(|(status, name, blob, _)| (status == "M" || status == "D") && name != path && blob != pre)
+        .filter(|(status, name, blob, _)| (status == "D" || (status == "M" && parent.is_none())) && name != path && blob != pre)
         .map(|(_, name, blob, _)| (name.as_str(), blob.as_str()))
         .collect();
     // Neutral names, so that git pairs by content alone.
@@ -829,6 +848,82 @@ fn replaced(clone: &Path, commit: &str, path: &str) -> Result<Option<String>> {
     })
 }
 
+/// Why a merge since `took` (where the file took the name `at`, `None` when unknown), up to `pre`,
+/// may have put another file at `at`. `git log --follow` shows no changes for a merge, so the
+/// walk's own checks never see one. Only merges that descend from `took` and changed `at` against
+/// a parent count. A parent that holds `at` but does not descend from `took` brings in a file with
+/// a history of its own: a branch that added it, or renamed another file to it. A merge whose `at`
+/// is that of none of its parents changed it itself, so it must pass `replaced` against one of
+/// the parents that hold `at`: against a parent far behind the other, a sound merge can look like
+/// a rewrite. A busy file meets hundreds of merges, so trees are read in batches and
+/// blobs fetched once, and only for the merges that changed the file themselves.
+fn merge_doubt(clone: &Path, pre: &str, took: Option<&str>, at: &str) -> Result<Option<String>> {
+    let range = took.map_or_else(|| pre.to_string(), |took| format!("{took}..{pre}"));
+    let mut log = vec!["log", "--merges", "--full-history", "--format=%H %P"];
+    if took.is_some() {
+        log.push("--ancestry-path");
+    }
+    log.extend([range.as_str(), "--", at]);
+    let merges = git_out(clone, &log)?;
+    let merges: Vec<Vec<&str>> = merges.lines().map(|line| line.split(' ').collect()).collect();
+    if merges.is_empty() {
+        return Ok(None);
+    }
+    let descendants = match took {
+        Some(took) => git_out(clone, &["rev-list", "--ancestry-path", &range])? + "\n" + took,
+        None => String::new(),
+    };
+    let descendants: HashSet<&str> = descendants.lines().collect();
+    // Each merge against each of its parents, at `at` only; `--always` keeps an empty diff.
+    let lines: String = merges.iter().flat_map(|ids| ids[1..].iter().map(|parent| diff_line(ids[0], Some(parent)))).collect();
+    let mut args = vec!["--always"];
+    args.extend(RAW);
+    args.extend(["--", at]);
+    let raw = diff_tree_stdin(clone, &args, lines)?;
+    let mut diffs = raw_by_commit(&raw)?.into_iter();
+    // (merge, the parents that hold `at`), for the merges that changed it themselves.
+    let mut changed = Vec::new();
+    for ids in &merges {
+        let (merge, parents) = (ids[0], &ids[1..]);
+        let mut against = Vec::new();
+        for parent in parents {
+            let (_, changes) = diffs.next().with_context(|| format!("git diff-tree skipped {merge} against {parent}"))?;
+            // `None` when the parent has the merge's `at`, or neither has one.
+            against.push((*parent, changes.first().map(|&(status, ..)| status)));
+        }
+        if !against.iter().any(|(_, status)| matches!(status, Some("A" | "M" | "T"))) {
+            continue;
+        }
+        let holders: Vec<(&str, Option<&str>)> = against.into_iter().filter(|(_, status)| matches!(status, None | Some("M" | "T"))).collect();
+        if let Some(took) = took
+            && let Some((parent, _)) = holders.iter().find(|(parent, _)| !descendants.contains(parent))
+        {
+            return Ok(Some(format!(
+                "upstream merge {merge} takes a {at} from {parent}, which does not descend from {took}, where the followed file took that name; port by hand"
+            )));
+        }
+        if holders.iter().all(|(_, status)| status.is_some()) {
+            changed.push((merge, holders.into_iter().map(|(parent, _)| parent).collect::<Vec<_>>()));
+        }
+    }
+    let steps: Vec<(&str, Option<&str>, &str)> =
+        changed.iter().flat_map(|(merge, holders)| holders.iter().map(move |parent| (*merge, Some(*parent), at))).collect();
+    prefetch_replaced(clone, &steps)?;
+    for (merge, holders) in changed {
+        let mut how = None;
+        for parent in holders {
+            how = replaced(clone, merge, Some(parent), at)?;
+            if how.is_none() {
+                break;
+            }
+        }
+        if let Some(how) = how {
+            return Ok(Some(format!("upstream {how} in merge {merge}; what came before is another file's history; port by hand")));
+        }
+    }
+    Ok(None)
+}
+
 /// An earlier upstream name of a file, with our file under it.
 struct Earlier {
     name: String,
@@ -851,7 +946,8 @@ impl Step<'_> {
     fn doubt(&self, clone: &Path) -> Result<Option<String>> {
         match *self {
             Step::Modified { commit, at } => {
-                Ok(replaced(clone, commit, at)?.map(|how| format!("upstream {how} in {commit}; what came before is another file's history; port by hand")))
+                Ok(replaced(clone, commit, None, at)?
+                    .map(|how| format!("upstream {how} in {commit}; what came before is another file's history; port by hand")))
             }
             Step::Renamed { commit, old, new } => rename_doubt(clone, commit, old, new),
         }
@@ -866,8 +962,9 @@ impl Step<'_> {
 /// is that file's copy. A name that held another file before this one took it, or that the
 /// upstream touched again after renaming it away, is refused: our file under it may be a copy of
 /// that other file, not of this one's past. So is a name reached only past a doubtful step: the
-/// upstream overwrote the file with another one or rewrote it, in `sha` or before it, or renamed
-/// it in a commit that git, pairing the whole commit, does not see as that rename.
+/// upstream overwrote the file with another one, rewrote it or changed its type, in `sha` or
+/// before it, or renamed it in a commit that git, pairing the whole commit, does not see as that
+/// rename, or a merge put another file at one of its names (see `merge_doubt`).
 fn earlier_names(
     root: &Path,
     clone: &Path,
@@ -885,6 +982,9 @@ fn earlier_names(
         // The steps that may be doubtful, in walk order, each with the number of names found
         // before it; checked only up to the last name used, as most need blob content.
         let mut steps = vec![(0, Step::Modified { commit: sha, at: path })];
+        // Each name the file had, in walk order, with the commit where it took that name and the
+        // name's index in `names` (`None` for `path`); `merge_doubt` checks each one used.
+        let mut lives: Vec<(&str, Option<&str>, Option<usize>)> = vec![(path, None, None)];
         let (mut commit, mut at, mut moved_in) = ("", path, None);
         for line in log.lines().filter(|l| !l.is_empty()) {
             let (status, old) = match line.split('\t').collect::<Vec<_>>()[..] {
@@ -896,7 +996,8 @@ fn earlier_names(
                 [status, old, _] => (status, Some(old)),
                 _ => continue,
             };
-            if status == "M" {
+            // A type change (`T`) may put another file at the name, as a modification may.
+            if status == "M" || status == "T" {
                 steps.push((names.len(), Step::Modified { commit, at }));
                 continue;
             }
@@ -908,6 +1009,9 @@ fn earlier_names(
             if let Some(name) = names.iter_mut().find(|(n, _, took)| *n == at && took.is_none()) {
                 name.2 = Some(commit);
             }
+            if let Some(life) = lives.last_mut() {
+                life.1 = Some(commit);
+            }
             let Some(old) = old.filter(|_| !ends) else { break };
             steps.push((names.len(), Step::Renamed { commit, old, new: at }));
             if moved_in.is_none() && parent(old) != parent(path) {
@@ -916,11 +1020,13 @@ fn earlier_names(
             if old != path && !names.iter().any(|(n, ..)| *n == old) {
                 names.push((old, commit, None));
             }
+            lives.push((old, None, names.iter().position(|(n, ..)| *n == old)));
             at = old;
         }
         let mut found: Vec<Earlier> = Vec::new();
-        // How many steps were found sound, in walk order.
+        // How many steps were found sound, in walk order, and which lives' merges.
         let mut checked = 0;
+        let mut merges_checked = vec![false; lives.len()];
         for (i, (name, renamed_at, took)) in names.into_iter().enumerate() {
             let Route::To(ours) = map.route(name, moved_since)? else { continue };
             if local_state(root, &ours, "")? == Local::Missing || found.iter().any(|e| e.ours == ours) || has_path(clone, &pre, name)? {
@@ -928,8 +1034,8 @@ fn earlier_names(
             }
             // A doubtful step before the walk reached this name casts doubt on it.
             let due = steps[checked..].iter().take_while(|(before, _)| *before <= i);
-            let modified: Vec<(&str, &str)> =
-                due.filter_map(|(_, step)| if let Step::Modified { commit, at } = *step { Some((commit, at)) } else { None }).collect();
+            let modified: Vec<(&str, Option<&str>, &str)> =
+                due.filter_map(|(_, step)| if let Step::Modified { commit, at } = *step { Some((commit, None, at)) } else { None }).collect();
             prefetch_replaced(clone, &modified)?;
             while let Some((before, step)) = steps.get(checked)
                 && *before <= i
@@ -965,6 +1071,16 @@ fn earlier_names(
                 return Ok(Err(format!(
                     "upstream renamed {name} away in {renamed_at}, then used that name again ({commits}); our {ours} may be that later file; port by hand"
                 )));
+            }
+            // The merges while the file had this name or a later one.
+            for (life, (at, took, index)) in lives.iter().enumerate() {
+                if merges_checked[life] || index.is_some_and(|index| index > i) {
+                    continue;
+                }
+                if let Some(why) = merge_doubt(clone, &pre, *took, at)? {
+                    return Ok(Err(why));
+                }
+                merges_checked[life] = true;
             }
             let moved_in = moved_in.filter(|_| parent(name) != parent(path)).map(|(at, from)| (at.to_string(), from.to_string()));
             found.push(Earlier { name: name.to_string(), ours, moved_in });
@@ -2302,6 +2418,152 @@ skip = ["docs/"]
         let sha = f.commit_upstream("fix(y): mod.rs");
 
         assert_refused_clean(&f, &sha, &format!("in {moved} upstream moved or deleted both crates/algo/src/a/mod.rs and crates/algo/src/b/mod.rs"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn port_refuses_to_follow_past_a_type_change() {
+        let f = fixture_with_s_renamed_to_p("port-rename-type-change");
+        let p = f.clone.join("crates/algo/src/p.rs");
+        std::fs::remove_file(&p).unwrap();
+        std::os::unix::fs::symlink("q.rs", &p).unwrap();
+        f.commit_upstream("p.rs becomes a symlink to q.rs");
+        std::fs::remove_file(&p).unwrap();
+        f.write(&f.clone, "crates/algo/src/p.rs", &half("q"));
+        let back = f.commit_upstream("p.rs is a file again, holding q's content");
+        f.write(&f.clone, "crates/algo/src/p.rs", &half("q").replace("line 2\n", "upstream 2\n"));
+        let sha = f.commit_upstream("fix(p): line 2");
+
+        assert_refused_clean(&f, &sha, &format!("upstream changed the type of crates/algo/src/p.rs in {back}"));
+    }
+
+    /// Starts a merge of `branches` into the upstream's main branch and leaves it for the test to
+    /// resolve, conflicts and all.
+    fn start_merge(f: &PortFixture, branches: &[&str]) {
+        git(&f.clone, &["checkout", "--quiet", "main"]);
+        // A conflicted merge fails; the test writes the resolution.
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&f.clone)
+            .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "merge", "--quiet", "--no-ff", "--no-commit"])
+            .args(branches)
+            .output()
+            .unwrap();
+    }
+
+    #[test]
+    fn port_refuses_to_follow_past_a_merge_that_overwrites_the_name() {
+        let f = fixture_with_s_renamed_to_p("port-rename-evil-merge");
+        git(&f.clone, &["checkout", "--quiet", "-b", "side"]);
+        f.write(&f.clone, "crates/algo/src/side.rs", "side\n");
+        f.commit_upstream("side work");
+        git(&f.clone, &["checkout", "--quiet", "main"]);
+        f.write(&f.clone, "docs/notes.md", "main work\n");
+        f.commit_upstream("main work");
+        start_merge(&f, &["side"]);
+        f.write(&f.clone, "crates/algo/src/p.rs", &half("q"));
+        let merge = f.commit_upstream("Merge side, and p is now q");
+        f.write(&f.clone, "crates/algo/src/p.rs", &half("q").replace("line 2\n", "upstream 2\n"));
+        let sha = f.commit_upstream("fix(p): line 2");
+
+        assert_refused_clean(&f, &sha, &format!("upstream overwrote crates/algo/src/p.rs with crates/algo/src/q.rs in merge {merge}"));
+    }
+
+    #[test]
+    fn port_refuses_to_follow_past_a_merge_that_moves_another_file_over_the_renamed_one() {
+        let f = PortFixture::new("port-rename-evil-merge-move");
+        f.write(&f.clone, "crates/algo/src/sharpen.rs", &half("sharpen"));
+        f.commit_upstream_at("add sharpen", 1_900_000_000);
+        f.write(&f.ours, "crates/pc-algo/src/sharpen.rs", &half("sharpen"));
+        f.commit_ours("take sharpen");
+        git(&f.clone, &["checkout", "--quiet", "-b", "side"]);
+        f.rename_upstream("crates/algo/src/blur.rs", "crates/algo/src/filters/blur.rs");
+        f.commit_upstream_at("move blur under filters", 1_900_000_100);
+        git(&f.clone, &["checkout", "--quiet", "main"]);
+        f.write(&f.clone, "docs/notes.md", "main work\n");
+        f.commit_upstream_at("main work", 1_900_000_200);
+        start_merge(&f, &["side"]);
+        f.rename_upstream("crates/algo/src/sharpen.rs", "crates/algo/src/filters/blur.rs");
+        let merge = f.commit_upstream_at("Merge side, and move sharpen over filters/blur.rs", 1_900_000_300);
+        f.write(&f.clone, "crates/algo/src/filters/blur.rs", &half("sharpen").replace("line 2\n", "upstream 2\n"));
+        let sha = f.commit_upstream_at("fix(filters/blur): line 2", 1_900_000_400);
+
+        assert_refused_clean(&f, &sha, &format!("with crates/algo/src/sharpen.rs in merge {merge}"));
+    }
+
+    /// Branch x renames blur.rs to f.rs at `blur_ts`, branch y renames sharpen.rs (which we have)
+    /// to f.rs at `sharpen_ts`, and the merge keeps sharpen's file with an edit: in one octopus
+    /// merge, or merging x and then y. Then a fix to f.rs. Returns the fix.
+    fn fixture_with_two_files_renamed_to_one_name(name: &str, blur_ts: u64, sharpen_ts: u64, octopus: bool) -> (PortFixture, String) {
+        let f = PortFixture::new(name);
+        f.write(&f.clone, "crates/algo/src/sharpen.rs", &half("sharpen"));
+        f.commit_upstream_at("add sharpen", 1_900_000_000);
+        f.write(&f.ours, "crates/pc-algo/src/sharpen.rs", &half("sharpen"));
+        f.commit_ours("take sharpen");
+        for (branch, from, ts) in [("x", "blur", blur_ts), ("y", "sharpen", sharpen_ts)] {
+            git(&f.clone, &["checkout", "--quiet", "-b", branch, "main"]);
+            f.rename_upstream(&format!("crates/algo/src/{from}.rs"), "crates/algo/src/f.rs");
+            f.commit_upstream_at(&format!("{from} -> f"), ts);
+        }
+        let resolved = half("sharpen").replace("line 9\n", "merged 9\n");
+        if octopus {
+            start_merge(&f, &["x", "y"]);
+        } else {
+            git(&f.clone, &["checkout", "--quiet", "main"]);
+            git(&f.clone, &["merge", "--quiet", "--no-ff", "-m", "Merge x", "x"]);
+            start_merge(&f, &["y"]);
+        }
+        for leftover in ["blur.rs", "sharpen.rs", "f.rs~HEAD", "f.rs~x", "f.rs~y"] {
+            let _ = std::fs::remove_file(f.clone.join("crates/algo/src").join(leftover));
+        }
+        f.write(&f.clone, "crates/algo/src/f.rs", &resolved);
+        git(&f.clone, &["add", "-A"]);
+        // Commit the resolution by hand: git leaves an octopus merge with conflicts unrecorded.
+        let tree = git(&f.clone, &["write-tree"]);
+        let parents: &[&str] = if octopus { &["-p", "main", "-p", "x", "-p", "y"] } else { &["-p", "main", "-p", "y"] };
+        let merge = git(&f.clone, &[&["commit-tree", tree.as_str()][..], parents, &["-m", "Merge"]].concat());
+        git(&f.clone, &["reset", "--quiet", "--hard", &merge]);
+        f.write(&f.clone, "crates/algo/src/f.rs", &resolved.replace("line 2\n", "upstream 2\n"));
+        let sha = f.commit_upstream_at("fix(f): line 2", 1_900_010_000);
+        (f, sha)
+    }
+
+    #[test]
+    fn port_refuses_a_name_two_branches_renamed_two_files_to() {
+        for (blur_ts, sharpen_ts) in [(1_900_000_200, 1_900_000_100), (1_900_000_100, 1_900_000_200)] {
+            for octopus in [true, false] {
+                let (f, sha) = fixture_with_two_files_renamed_to_one_name("port-rename-two-to-one", blur_ts, sharpen_ts, octopus);
+                assert_refused_clean(&f, &sha, "which does not descend from");
+            }
+        }
+    }
+
+    #[test]
+    fn port_refuses_a_name_a_merged_branch_added_a_file_of_its_own_at() {
+        // `git log --follow` meets the rename first when it is newer, the branch's p.rs otherwise.
+        for (rename_ts, side_ts, want) in
+            [(1_700_000_200, 1_700_000_100, "which does not descend from"), (1_700_000_100, 1_700_000_200, "we have no crates/pc-algo/src/p.rs")]
+        {
+            let f = PortFixture::new("port-rename-add-add");
+            f.write(&f.clone, "crates/algo/src/s.rs", &half("s"));
+            f.commit_upstream_at("add s", 1_700_000_000);
+            f.write(&f.ours, "crates/pc-algo/src/s.rs", &half("s"));
+            f.commit_ours("take s");
+            git(&f.clone, &["branch", "side"]);
+            f.rename_upstream("crates/algo/src/s.rs", "crates/algo/src/p.rs");
+            f.commit_upstream_at("rename s to p", rename_ts);
+            git(&f.clone, &["checkout", "--quiet", "side"]);
+            f.write(&f.clone, "crates/algo/src/p.rs", &lookalike("side"));
+            f.commit_upstream_at("side: a p.rs of its own", side_ts);
+            start_merge(&f, &["side"]);
+            // The merge keeps the branch's p.rs.
+            f.write(&f.clone, "crates/algo/src/p.rs", &lookalike("side"));
+            f.commit_upstream_at("Merge side", 1_700_000_500);
+            f.write(&f.clone, "crates/algo/src/p.rs", &lookalike("side").replace("line 2\n", "upstream 2\n"));
+            let sha = f.commit_upstream_at("fix(p): line 2", 1_700_000_600);
+
+            assert_refused_clean(&f, &sha, want);
+        }
     }
 
     #[test]
