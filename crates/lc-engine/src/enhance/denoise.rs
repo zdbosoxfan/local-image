@@ -972,14 +972,16 @@ mod tests {
 
     #[test]
     fn ai_denoise_results_survive_installing_camera_profiles() {
-        let d = lightcraft_develop::DevelopSettings::default();
+        // (results stored before decoding keys existed belong to edits from before Inpaint Opposed
+        // became the default: those keep the base decoding)
+        let d = lightcraft_develop::DevelopSettings { raw: lightcraft_develop::RawProcessing::legacy(), ..Default::default() };
         let installed = |generation: u64| crate::files::RawOptions { profile_generation: generation, ..crate::files::RawOptions::of(&d) };
         // a result stored before decoding keys existed (0), and one made before a DCP for another
         // camera was installed, both match the default decoding with profiles on this computer
         assert_eq!(decoding_key(installed(0x5eed_0001)), 0);
         assert_eq!(decoding_key(installed(0x5eed_0001)), decoding_key(installed(0x5eed_0002)));
         // choosing a profile still asks for AI Denoise again
-        let chosen = lightcraft_develop::DevelopSettings { camera_profile: "dcp:0123456789abcdef".into(), ..Default::default() };
+        let chosen = lightcraft_develop::DevelopSettings { camera_profile: "dcp:0123456789abcdef".into(), ..d.clone() };
         let chosen = crate::files::RawOptions { profile_generation: 0x5eed_0001, ..crate::files::RawOptions::of(&chosen) };
         assert_ne!(decoding_key(chosen), 0);
     }
@@ -1014,7 +1016,10 @@ mod tests {
         };
         let p = s.catalog.photo(id).unwrap().clone();
         assert_eq!(done.source, source_hash(&p));
-        assert_eq!(done.key, result_key(&done.source, "custom"));
+        // made under the photo's decoding (a fresh photo's settings ask for Inpaint Opposed)
+        assert_eq!(done.raw, source_options(&p.develop));
+        assert_ne!(done.raw, 0);
+        assert_eq!(done.key, result_key(&done.source, &format!("custom:{:016x}", done.raw)));
         assert!(result_exists(&done.key));
         // a preview-level source gets the result scaled to its size, mixed by the amount
         let src = s.source_now(id, SourceLevel::Thumb).unwrap();

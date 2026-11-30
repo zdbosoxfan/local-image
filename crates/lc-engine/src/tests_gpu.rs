@@ -188,7 +188,12 @@ fn raw_options_decode_again_and_render_on_the_gpu() {
     let r = s.execute("library.import", &json!({"paths": [path.to_string_lossy()]})).unwrap();
     let id = PhotoId(r["imported"][0].as_u64().unwrap());
     s.execute("library.select", &json!({"ids": [id.0]})).unwrap();
-    s.execute("develop.merge", &json!({"settings": {"light": {"exposure": 0.3}, "effects": {"clarity": 15.0}}})).unwrap();
+    // from the decoder's base (Reconstruct; a fresh raw asks for Inpaint Opposed)
+    s.execute(
+        "develop.merge",
+        &json!({"settings": {"light": {"exposure": 0.3}, "effects": {"clarity": 15.0}, "raw": {"highlights": "reconstruct"}}}),
+    )
+    .unwrap();
     let stages = Arc::new(StageCache::default());
     let first = views(&mut s, id, 640, &stages);
     assert_close("raw default", &first.cpu, &first.view);

@@ -134,6 +134,9 @@ fn sources_are_cached_per_raw_options() {
     let r = s.execute("library.import", &json!({"paths": [path.to_string_lossy()]})).unwrap();
     let id = lightcraft_catalog::PhotoId(r["imported"][0].as_u64().unwrap());
     s.execute("library.select", &json!({"ids": [id.0]})).unwrap();
+    // a fresh raw asks for Inpaint Opposed; Reconstruct is the decoder's base (key 0)
+    assert_eq!(s.catalog.photo(id).unwrap().develop.raw.highlights, lightcraft_develop::HighlightMode::Opposed);
+    s.execute("develop.merge", &json!({"settings": {"raw": {"highlights": "reconstruct"}}})).unwrap();
     let a = s.render_now(id, 640, 480).unwrap().image;
     // a default-decoded source is cached
     let p = s.catalog.photo(id).unwrap().clone();
