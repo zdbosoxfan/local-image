@@ -14060,6 +14060,19 @@
         },
         {
           "name": "LightCraft",
+          "used_for": "Import: support embedded XMP in PNG/WebP and refine XMP rating detection",
+          "commit": "7aeb1561ed574db776c9aae10166282307082ba7",
+          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/7aeb1561ed574db776c9aae10166282307082ba7"
+        },
+        {
+          "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
           "ours": "crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/cmd/query.rs, crates/lc-engine/src/tests_xmp.rs",

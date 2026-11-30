@@ -179,12 +179,19 @@ pub(crate) fn is_lens_opcode(op: &lightcraft_raw::Opcode) -> bool {
     )
 }
 
+fn xmp_has_rating(x: &str) -> bool {
+    if x.contains("xmp:Rating") || x.contains("xap:Rating") || x.contains(":Rating=") || x.contains(":Rating>") || x.contains(":Rating ") {
+        return true;
+    }
+    lightcraft_meta::parse_xmp(x).ok().and_then(|d| d.metadata.rating).is_some()
+}
+
 /// The XMP a still image or raw carries for the import: its embedded packet, with the EXIF
 /// Rating (Windows, some cameras) added when the packet has none; a packet of its own when
 /// there is no XMP but a rating.
 fn embedded_or_exif_xmp(xmp: Option<String>, m: &lightcraft_meta::Metadata) -> Option<String> {
     match xmp {
-        Some(x) if !x.contains("Rating") && m.rating.is_some() => {
+        Some(x) if !xmp_has_rating(&x) && m.rating.is_some() => {
             let fresh = lightcraft_meta::write_xmp(m, None);
             lightcraft_meta::merge_xmp(&x, &fresh, lightcraft_meta::MergeRules { owned_if_present: &["xmp:Rating"], ..Default::default() })
                 .ok()

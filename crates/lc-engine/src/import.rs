@@ -12,7 +12,7 @@
 //!    `Originals/YYYY/YYYY-MM-DD/` folder (names made unique) and point at the copy, or *move*
 //!    there: placed like a copy (with its XMP sidecars), and the original removed only once its
 //!    catalog record is committed and saved (see [`crate::import_move`] for the safety rules).
-//! 6. Apply each photo's XMP sidecar (or a raw/DNG, JPEG or TIFF file's embedded XMP): the sidecar wins for
+//! 6. Apply each photo's XMP sidecar (or a raw/DNG, JPEG, TIFF, PNG or WebP file's embedded XMP): the sidecar wins for
 //!    metadata and develop settings are restored (see [`crate::sidecar`]). Its capture time fills
 //!    in when the file has none (read before step 5, so it also files and names the copy).
 //! 7. Optionally apply a preset and add keywords (the import dialog's options).
@@ -976,7 +976,7 @@ impl ImportJob {
                 // the XMP sidecar (or a file's embedded XMP), read before copying: its capture time files
                 // and names the copy when the file itself has none
                 let raw = info.kind == MediaKind::Raw;
-                let has_embedded_xmp = raw || matches!(info.format.as_str(), "JPEG" | "JPG" | "TIFF" | "TIF");
+                let has_embedded_xmp = raw || matches!(info.format.to_ascii_uppercase().as_str(), "JPEG" | "JPG" | "TIFF" | "TIF" | "PNG" | "WEBP");
                 let packet = crate::sidecar::find_sidecar_for_import(&stems, self.naming, &path)
                     .and_then(|f| crate::sidecar::read_sidecar_text(&f))
                     .or_else(|| info.xmp.clone().filter(|_| has_embedded_xmp));
