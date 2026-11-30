@@ -372,7 +372,8 @@ impl MediaCache {
         self.get_source_keyed(id, level, 0)
     }
 
-    /// A cached source decoded with raw options `key` ([`crate::files::RawOptions::key`]).
+    /// A cached source decoded with raw options `key` ([`crate::files::RawOptions::key`]), or a
+    /// smart preview (decoded once, the same under any options).
     fn get_source_keyed(&mut self, id: PhotoId, level: SourceLevel, key: u64) -> Option<DecodedSource> {
         let s = match level {
             SourceLevel::Thumb => self.thumbs.get(&id).cloned(),
@@ -385,7 +386,7 @@ impl MediaCache {
                 e.1.clone()
             }),
         };
-        s.filter(|s| s.raw_key == key)
+        s.filter(|s| s.proxy || s.raw_key == key)
     }
 
     /// The facts of photo `id`'s cached sources: the decoder's when one has them, else `header`

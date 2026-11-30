@@ -154,7 +154,7 @@ fn skin_reference_pick_controls_history_and_layers() {
 fn two_lights(presets: Vec<lightcraft_pipeline::CameraWbPreset>) -> (Session, lightcraft_catalog::PhotoId, lightcraft_catalog::PhotoId) {
     use lightcraft_catalog::{MediaKind, Op, Photo, Source};
     let mut s = demo();
-    s.media.file_loader = Some(std::sync::Arc::new(move |path: &str, _| {
+    let synth = std::sync::Arc::new(move |path: &str| {
         let card = if path.contains("warm") { [0.24, 0.18, 0.11] } else { [0.13, 0.18, 0.26] };
         let info = lightcraft_pipeline::SourceInfo {
             raw: true,
@@ -164,7 +164,12 @@ fn two_lights(presets: Vec<lightcraft_pipeline::CameraWbPreset>) -> (Session, li
             ..Default::default()
         };
         Ok((li_raster::RgbFrame::filled(48, 32, card), info))
-    }));
+    });
+    // both loaders, as `Session::with_fs` installs them: installed camera profiles (Adobe's on
+    // macOS and Windows) give every raw photo non-default options, decoded by `file_loader_with`
+    let with = synth.clone();
+    s.media.file_loader = Some(std::sync::Arc::new(move |path: &str, _| synth(path)));
+    s.media.file_loader_with = Some(std::sync::Arc::new(move |path: &str, _, _: &_| with(path)));
     let ids = ["warm.dng", "cool.dng"].map(|name| {
         let id = s.catalog.alloc_photo_id();
         let mut p = Photo::new(id, Source::File { path: format!("/synthetic/{name}") }, name, "DNG", 48, 32, "");
@@ -255,6 +260,11 @@ fn deferred_auto_wb_is_measured_off_the_command() {
     s.media.file_loader = Some(Arc::new(move |path: &str, edge| {
         counter.fetch_add(1, Ordering::SeqCst);
         load(path, edge)
+    }));
+    let (counter, load) = (decodes.clone(), s.media.file_loader_with.clone().unwrap());
+    s.media.file_loader_with = Some(Arc::new(move |path: &str, edge, opts: &_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        load(path, edge, opts)
     }));
     s.execute("library.select", &json!({"ids": [warm.0], "active": warm.0})).unwrap();
     s.execute("develop.wb", &json!({"mode": "auto"})).unwrap();
