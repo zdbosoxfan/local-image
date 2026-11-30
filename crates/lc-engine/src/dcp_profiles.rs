@@ -4,7 +4,10 @@ use lightcraft_raw::{RawImage, camera_matrices::normalized, dcp::Dcp};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock, PoisonError, RwLock},
+    sync::{
+        Arc, OnceLock, PoisonError, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[derive(Clone, Debug)]
@@ -30,19 +33,19 @@ struct Scan {
     /// Changes when a profile file is added, removed or rewritten.
     key: u64,
     registry: OnceLock<Registry>,
+    /// Set when [`reload`] puts another scan in its place.
+    replaced: AtomicBool,
 }
 impl Scan {
     fn new(roots: Vec<PathBuf>) -> Self {
         let paths = profile_paths(&roots);
         let key = paths.iter().fold(0u64, |key, path| key.wrapping_add(file_key(path)));
-        Scan { roots, paths, key, registry: OnceLock::new() }
+        Scan { roots, paths, key, registry: OnceLock::new(), replaced: AtomicBool::new(false) }
     }
     fn start(roots: Vec<PathBuf>) -> Arc<Self> {
         let scan = Arc::new(Scan::new(roots));
         let ahead = scan.clone();
-        let started = std::thread::Builder::new().name("lc-camera-profiles".into()).spawn(move || {
-            ahead.registry();
-        });
+        let started = std::thread::Builder::new().name("lc-camera-profiles".into()).spawn(move || read_ahead(&ahead));
         if let Err(e) = started {
             log::warn!("camera profiles: no background reader ({e}); the first lookup reads them");
         }
@@ -51,6 +54,13 @@ impl Scan {
     /// Waits while another thread parses the files.
     fn registry(&self) -> &Registry {
         self.registry.get_or_init(|| read_paths(&self.paths))
+    }
+}
+/// A scan replaced before its reader got to it is not parsed: back-to-back reloads would otherwise
+/// each parse every profile. A lookup still holding it parses it on its own thread.
+fn read_ahead(scan: &Scan) {
+    if !scan.replaced.load(Ordering::Relaxed) {
+        scan.registry();
     }
 }
 static SCAN: RwLock<Option<Arc<Scan>>> = RwLock::new(None);
@@ -81,7 +91,10 @@ pub fn configure(folder: &str) {
 }
 /// Read the profiles under the platform locations and `folder` again, picking up changed files.
 pub fn reload(folder: &str) {
-    *SCAN.write().unwrap_or_else(PoisonError::into_inner) = Some(Scan::start(roots_with(folder)));
+    let scan = Scan::start(roots_with(folder));
+    if let Some(old) = SCAN.write().unwrap_or_else(PoisonError::into_inner).replace(scan) {
+        old.replaced.store(true, Ordering::Relaxed);
+    }
 }
 /// Platform locations documented by Adobe/RawPedia. Linux can choose a copied installation folder.
 /// `LOCAL_IMAGE_CAMERA_PROFILE_ROOTS`, a path list, replaces them; empty means none.
@@ -517,6 +530,16 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &scan()), "opening another library must not read the same folders again");
         reload("");
         assert!(!Arc::ptr_eq(&first, &scan()), "Reload Profiles reads them again");
+    }
+
+    #[test]
+    fn colorprofiles_a_replaced_scan_is_not_read_in_the_background() {
+        let _turn = SCAN_TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        let old = Arc::new(Scan::new(Vec::new()));
+        *SCAN.write().unwrap_or_else(PoisonError::into_inner) = Some(old.clone());
+        reload("");
+        read_ahead(&old);
+        assert!(old.registry.get().is_none(), "repeated reloads must not each parse every profile");
     }
 
     /// cache_key() or a lookup before configure() must not leave the parse to the first lookup.
