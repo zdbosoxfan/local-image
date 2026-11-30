@@ -293,6 +293,19 @@ fn smudge_moves_colour_along_the_stroke() {
     }
 }
 
+/// Smudge dabs in fine steps (about 1 px apart), so the colour it picks up and lays down blends
+/// into one smooth smear instead of ribs across the stroke at every dab, and it smears as far.
+#[test]
+fn smudge_smears_smoothly_without_ribs() {
+    let mut s = session(200, 60, 32, "rgb");
+    paint_layer(&mut s, |x, _| if x < 40 { [1.0, 0.0, 0.0, 1.0] } else { [1.0, 1.0, 1.0, 1.0] });
+    s.execute("paint.smudge", json!({"points": [[20, 30], [180, 30]], "size": 40, "hardness": 100, "strength": 80})).unwrap();
+    let g: Vec<f32> = (0..200).map(|x| rgba(&s, x, 30)[1]).collect();
+    let rib = (45..120).map(|x| (g[x - 1] - 2.0 * g[x] + g[x + 1]).abs()).fold(0.0f32, f32::max);
+    assert!(rib < 0.01, "ribs along the smear: {rib}; {:?}", &g[40..120]);
+    assert!(g[60] < 0.5 && g[60] < g[110], "red smeared past the edge, fading: {} {}", g[60], g[110]);
+}
+
 #[test]
 fn history_brush_restores_earlier_pixels() {
     for depth in [8u64, 32] {
