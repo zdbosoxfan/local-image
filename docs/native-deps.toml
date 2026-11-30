@@ -1,0 +1,88 @@
+# Approved native (non-Rust) dependencies. Rust is the base and the default; a C, C++, assembly,
+# system or dynamically loaded library is added only when it is clearly the better option, and
+# only with an entry here. See docs/DEVELOPMENT.md#native-dependencies.
+#
+# `cargo xtask deps-native` reads the `cargo tree` of every platform and fails when a crate that
+# builds native code has no entry: a crate that is native itself (ring, openssl-sys, openssl-src,
+# aws-lc-sys, aws-lc-rs), or a crate that build-depends on cc, cmake or bindgen. It also fails
+# when an entry lacks a field, when a dependent outside an entry's only-under pulls the crate in,
+# or when the crate build-depends on a tool its build-tools does not list. Native code the check
+# cannot see (system libraries linked through pkg-config or `links`, libraries opened at run time)
+# is recorded here by hand the same way.
+#
+# Fields, all required and non-empty:
+#   crate      the crate that builds, links or loads the native code
+#   reason     why it beats a Rust option, and who decided (with date)
+#   licence    SPDX expression of the native code
+#   platforms  where it is compiled or loaded
+#   shipping   static, vendored, system or dynamic library, and how it is built
+#   fallback   how the app behaves without it (feature flag or graceful fallback, or why none)
+# Optional:
+#   only-under   dependents allowed to pull the crate in; any other dependent fails the check
+#   build-tools  the build tools (cc, cmake, bindgen) the crate may build-depend on; default
+#                ["cc"]; any other fails the check, so moving to cmake or bindgen needs a review.
+#                Each entry below lists what its build-dependencies use (checked 2026-11-30).
+
+[[native]]
+crate = "ring"
+only-under = ["rustls", "rustls-webpki"]
+build-tools = ["cc"]
+reason = "TLS crypto provider for rustls: the Rust rustls-rustcrypto provider carried unfixed RustSec advisories (2026-10-25 TLS security decision, docs/DEVELOPMENT.md#crypto-provider-exception)."
+licence = "Apache-2.0 AND ISC"
+platforms = "all"
+shipping = "static: ring's C and assembly compiled by its cc build dependency into the binary"
+fallback = "none: every HTTPS client (crates/li-ai/src/tls.rs, xtask) uses it; there is no TLS without it"
+
+[[native]]
+crate = "blake3"
+build-tools = ["cc"]
+reason = "Content hashing for the catalog and previews; carried over from the CC_KNOWN list."
+licence = "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"
+platforms = "all"
+shipping = "none: cc is an unused build dependency, the `pure` feature compiles no C"
+fallback = "not needed: no native code is built"
+
+[[native]]
+crate = "tract-linalg"
+build-tools = ["cc"]
+reason = "Matrix kernels of tract, the ONNX runtime li-seg uses for local segmentation and depth; carried over from the CC_KNOWN list (a known leftover to remove)."
+licence = "MIT OR Apache-2.0"
+platforms = "x86_64 and aarch64 assembly kernels"
+shipping = "static: assembly compiled by its cc build dependency into the binary"
+fallback = "none: tract always uses its kernels"
+
+[[native]]
+crate = "wayland-backend"
+build-tools = ["cc"]
+reason = "Wayland client used by winit, rfd and smithay-client-toolkit; carried over from the CC_KNOWN list (a known leftover to remove)."
+licence = "MIT"
+platforms = "Linux (Wayland)"
+shipping = "static: a small C log shim compiled by cc when its `log` feature is on"
+fallback = "the app enables both winit backends; without a Wayland session it runs on X11"
+
+[[native]]
+crate = "android-activity"
+build-tools = ["cc"]
+reason = "winit's Android glue; carried over from the CC_KNOWN list (platform-only)."
+licence = "MIT OR Apache-2.0"
+platforms = "Android only (not a shipped platform)"
+shipping = "static, Android builds only"
+fallback = "not built on shipped platforms"
+
+[[native]]
+crate = "iana-time-zone-haiku"
+build-tools = ["cc"]
+reason = "chrono's time zone lookup on Haiku; carried over from the CC_KNOWN list (platform-only)."
+licence = "MIT OR Apache-2.0"
+platforms = "Haiku only (not a shipped platform)"
+shipping = "static, Haiku builds only"
+fallback = "not built on shipped platforms"
+
+[[native]]
+crate = "libfuzzer-sys"
+build-tools = ["cc"]
+reason = "rav1e's fuzzing harness, a cfg(fuzzing) dependency; carried over from the CC_KNOWN list (platform-only)."
+licence = "(MIT OR Apache-2.0) AND NCSA"
+platforms = "fuzzing builds only"
+shipping = "static, cfg(fuzzing) builds only"
+fallback = "not built in normal builds"

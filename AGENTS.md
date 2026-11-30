@@ -44,7 +44,7 @@ only the `-p` checks from section 1.
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo deny --manifest-path ./Cargo.toml --locked check   # advisories, licences, bans, sources
-cargo xtask deps-pure                                     # pure Rust except ring and xtask's CC_KNOWN
+cargo xtask deps-native                                   # native code only from docs/native-deps.toml
 cargo xtask assets                                        # every bundled asset is attributed
 cargo xtask test-fast                                     # the Fast CI lane
 ```
@@ -108,9 +108,13 @@ to a local desktop app. These do:
 - Before adding or swapping any dependency, confirm it exists and is the crate you meant: check the
   owner, age, downloads and repository on crates.io. Prefer established maintainers. A young
   single-owner fork replacing security-critical code (TLS, crypto, parsers) is a no.
-- Pure Rust only (`xtask deps-pure`), except ring's C/assembly TLS crypto under the
-  [2026-10-25 TLS security decision](docs/DEVELOPMENT.md#crypto-provider-exception) and the
-  older `cc` users listed in xtask's `CC_KNOWN`.
+- Rust is the base and the default. A non-Rust dependency (C/C++, assembly, a system library or
+  one loaded at run time) is allowed only when it is clearly the better option, with an entry in
+  [docs/native-deps.toml](docs/native-deps.toml): reason, licence, platforms, how it is built or
+  shipped (static, vendored, system or dynamic library) and how the app behaves without it
+  (a feature flag or graceful fallback where reasonable). `xtask deps-native` fails on any
+  unlisted crate that builds native code. See
+  [Native dependencies](docs/DEVELOPMENT.md#native-dependencies).
   No git dependencies (`deny.toml` sources). Pin GitHub Actions to commit SHAs.
   Let Dependabot propose upgrades; review them like any other change.
 
@@ -191,5 +195,5 @@ PhotoCraft (`storytold/photocraft`) and LightCraft are upstreams under MIT OR Ap
 by hand: rate each commit MUST (crash, data loss, security), SHOULD (correctness or parity in a
 shipped feature), NICE or SKIP (Windows-only, web/wasm, printing, shared-UI migration, branding).
 Record every ported upstream SHA in [docs/PORTS.md](docs/PORTS.md) with its licence. New upstream
-dependencies must pass the pure-Rust and `deny.toml` gates. Skip `craft-print`, which pulls C
+dependencies must pass the native-dependency (`xtask deps-native`) and `deny.toml` gates. Skip `craft-print`, which pulls C
 crypto through a git dependency.

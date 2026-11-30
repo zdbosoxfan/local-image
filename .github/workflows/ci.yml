@@ -130,7 +130,7 @@ jobs:
       - name: Asset and dependency gates
         run: |
           cargo +1.98.1 xtask assets
-          cargo +1.98.1 xtask deps-pure
+          cargo +1.98.1 xtask deps-native
       - name: Fast portable lane
         run: cargo +1.98.1 xtask test-fast
   result:
