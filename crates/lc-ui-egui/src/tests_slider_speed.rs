@@ -300,7 +300,8 @@ fn slider_drag_caps_hidpi_zoom_jobs_and_release_restores_full_quality() {
     }
     drop(jobs);
     // A different release position is also applied; it is part of the same history step.
-    button(&mut h, p(0.8), false, Default::default());
+    // The drag began on the thumb, so the value follows travel past the dead zone.
+    button(&mut h, p(0.8) + egui::vec2(li_ui_kit::slider::DRAG_DEAD_ZONE, 0.0), false, Default::default());
     assert!((value(&h, "light.exposure") - 3.0).abs() < 0.01);
     assert!(h.app.session.interaction.is_none());
     assert_eq!(h.app.session.undo.len(), undo + 1);
@@ -326,14 +327,16 @@ fn slider_fine_drag_accumulates_substep_motion_and_missing_widget_releases() {
     let from = rect.center();
     let undo = h.app.session.undo.len();
     button(&mut h, from, true, egui::Modifiers::SHIFT);
-    for i in 1..=40 {
+    // 20 px of fine travel past the thumb's dead zone, in half-pixel moves.
+    let zone = li_ui_kit::slider::DRAG_DEAD_ZONE;
+    for i in 1..=(40 + (zone * 2.0) as usize) {
         pointer(&mut h, from + egui::vec2(i as f32 * 0.5, 0.0));
     }
     let expected = (20.0 * 200.0 / rect.width() as f64 * 0.1).round();
     assert_eq!(value(&h, "light.contrast"), expected);
     assert!(expected >= 1.0, "motion crosses a step after accumulation");
     h.app.ui.right = crate::state::RightPanel::None;
-    button(&mut h, from + egui::vec2(20.0, 0.0), false, egui::Modifiers::SHIFT);
+    button(&mut h, from + egui::vec2(20.0 + zone, 0.0), false, egui::Modifiers::SHIFT);
     assert!(h.app.session.interaction.is_none(), "a hidden slider must leave draft mode on release");
     assert!(h.app.ui.dragging_control.is_none());
     assert_eq!(h.app.session.undo.len(), undo + 1);
@@ -381,6 +384,9 @@ fn slider_step_timings(gpu: bool) {
         wait_main(&mut h);
         let rect = slider_rect(&h, control);
         let p = |f| egui::pos2(rect.left() + rect.width() * f, rect.center().y);
+        // Each control rests at its centre, so a drag from the thumb sets the value under the
+        // pointer once its travel past the dead zone is added back.
+        let past_zone = |f| p(f) + egui::vec2(li_ui_kit::slider::DRAG_DEAD_ZONE, 0.0);
         let undo = h.app.session.undo.len();
         let old_pixels = h.app.renderer.textures[&Slot::Main].pixels.clone().unwrap();
         button(&mut h, p(0.5), true, Default::default());
@@ -388,7 +394,7 @@ fn slider_step_timings(gpu: bool) {
         for i in 0..6 {
             let f = 0.54 + i as f32 * 0.035;
             let t0 = Instant::now();
-            pointer(&mut h, p(f));
+            pointer(&mut h, past_zone(f));
             let ui_ms = t0.elapsed().as_secs_f64() * 1e3;
             assert!(h.app.session.interaction.is_some());
             let spec = lightcraft_develop::controls::find(control).unwrap();
@@ -411,7 +417,7 @@ fn slider_step_timings(gpu: bool) {
             );
         }
         let t0 = Instant::now();
-        button(&mut h, p(0.72), false, Default::default());
+        button(&mut h, past_zone(0.72), false, Default::default());
         wait_main(&mut h);
         assert!(h.app.session.interaction.is_none());
         assert_eq!(h.app.session.undo.len(), undo + 1, "one history entry for all live steps and release");

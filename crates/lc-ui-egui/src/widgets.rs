@@ -121,7 +121,7 @@ pub const BAND_COLORS: [&str; 8] = ["#aa0000", "#bb6600", "#aaaa00", "#009900", 
 fn track_stops(track: &Track) -> Option<Vec<Color32>> {
     let mut stops: Vec<Color32> = match track {
         Track::Plain | Track::Centered => return None,
-        Track::Temp => ["#193961", "#47566a", "#60666d", "#70705b", "#737339", "#75742a"].iter().map(|h| hex(h)).collect(),
+        Track::Temp | Track::Kelvin => ["#193961", "#47566a", "#60666d", "#70705b", "#737339", "#75742a"].iter().map(|h| hex(h)).collect(),
         Track::Tint => ["#246123", "#2c552c", "#394739", "#4a3d4c", "#6b336b", "#872c87"].iter().map(|h| hex(h)).collect(),
         Track::Gradient { from, to } => vec![hex(from), hex(to)],
         Track::Hue { band } => {
@@ -218,30 +218,36 @@ fn slider_inner(ui: &mut Ui, spec: &ControlSpec, value: f64, enabled: bool, labe
     let label_resp = ui.interact(label_hit, id.with("label"), if enabled { Sense::click() } else { Sense::hover() });
     register(ui.ctx(), format!("slider:{}", spec.id), track_rect);
     let mut out = SliderOut::default();
-    let scale = li_ui_kit::slider::Scale { min: spec.min, max: spec.max, step: Some(spec.step) };
+    // A Kelvin track is linear in mired: the shared engine works in track position (0..1)
+    // and values convert at the edges, so the stored value stays in kelvin.
+    let kelvin = spec.track == Track::Kelvin;
+    let scale = if kelvin {
+        li_ui_kit::slider::Scale { min: 0.0, max: 1.0, step: None }
+    } else {
+        li_ui_kit::slider::Scale { min: spec.min, max: spec.max, step: Some(spec.step) }
+    };
+    let on_track = |v: f64| if kelvin { spec.position(v) } else { v };
     let mut v = value;
     if enabled && !editing && (resp.double_clicked() || label_resp.double_clicked()) {
         out.reset = true;
         out.value = Some(spec.default);
         v = spec.default;
     } else if admissible && !editing {
+        // Wheel and arrow nudges step in kelvin (50 K for wb.temp), also on a mired track.
+        let nudge = |x: f64, steps: f64| if kelvin { spec.position(nudged(spec, spec.value_at(x), steps)) } else { nudged(spec, x, steps) };
         let result = li_ui_kit::slider::interact(
             ui,
             &resp,
             track_rect,
-            value,
-            li_ui_kit::slider::Interaction {
-                scale,
-                fine_factor: Some(0.1),
-                epsilon: 1e-12,
-                hover_nudge: Some(row),
-                nudge_unit: (spec.id == "wb.temp").then_some(50.0),
-            },
+            on_track(value),
+            li_ui_kit::slider::Interaction { scale, fine_factor: Some(0.1), epsilon: 1e-12, hover_nudge: Some(row), nudge: Some(&nudge) },
         );
-        out.value = result.value;
+        let snap = |k: f64| spec.clamp((k / spec.step).round() * spec.step);
+        let moved = if kelvin { result.value.map(|p| snap(spec.value_at(p))).filter(|k| *k != value) } else { result.value };
+        out.value = moved;
         out.drag_started = result.drag_started;
         out.drag_stopped = result.drag_stopped;
-        v = result.value.unwrap_or(value);
+        v = moved.unwrap_or(value);
     }
     // paint
     let hovered = resp.hovered() || resp.dragged();
@@ -308,7 +314,7 @@ fn slider_inner(ui: &mut Ui, spec: &ControlSpec, value: f64, enabled: bool, labe
         ui,
         track_rect,
         track_stops(&spec.track).as_deref(),
-        scale.position(track_rect, v),
+        scale.position(track_rect, on_track(v)),
         enabled,
         hovered,
         li_ui_kit::slider::HollowStyle {
@@ -325,8 +331,9 @@ fn slider_inner(ui: &mut Ui, spec: &ControlSpec, value: f64, enabled: bool, labe
     out
 }
 
-/// `value` moved by `steps` keyboard nudges: one nudge is about 1/200 of the range, a whole
-/// number of the control's steps (exposure 0.05, most sliders 1, temperature 50 K).
+/// `value` moved by `steps` nudges, the slider's hook for both hover arrow keys and wheel
+/// notches: one nudge is about 1/200 of the range, a whole number of the control's steps
+/// (exposure 0.05, most sliders 1, temperature 50 K).
 pub fn nudged(spec: &ControlSpec, value: f64, steps: f64) -> f64 {
     li_ui_kit::slider::Scale { min: spec.min, max: spec.max, step: Some(spec.step) }.nudged(value, steps, (spec.id == "wb.temp").then_some(50.0))
 }
@@ -767,6 +774,61 @@ mod access_tests {
         run(vec![]);
         run(vec![egui::Event::Text("1.25".into())]);
         assert!(seen, "focused numeric TextInput must expose its control name and current draft to accessibility");
+    }
+
+    #[test]
+    fn temperature_slider_is_mired_linear_and_nudges_in_50_k() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let spec = lightcraft_develop::controls::find("wb.temp").unwrap();
+        let mut frame = 0;
+        let mut run = |events: Vec<egui::Event>| {
+            frame += 1;
+            let raw = crate::headless::HeadlessView::raw_input(vec2(640., 480.), 1., frame as f64 / 60., events);
+            let mut got = (None, Rect::NOTHING);
+            let mut out = ctx.run_ui(raw, |ui| {
+                let value = slider(ui, spec, 2000.0, true, None).value;
+                got = (value, take_registry(ui.ctx()).into_iter().find(|(name, _)| name == "slider:wb.temp").unwrap().1);
+            });
+            out.textures_delta.clear();
+            got
+        };
+        let pos = run(vec![]).1.center();
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        run(vec![egui::Event::PointerMoved(pos), button(true)]);
+        assert_eq!(run(vec![button(false)]).0, Some(3850.0), "mid-track is mid-mired: 1e6 / 260 K, on the 50 K grid");
+        let up = egui::Event::Key { key: egui::Key::ArrowUp, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        assert_eq!(run(vec![up]).0, Some(2050.0), "a nudge at the warm end is still 50 K");
+    }
+
+    #[test]
+    fn temperature_wheel_steps_50_k_at_the_warm_end() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let spec = lightcraft_develop::controls::find("wb.temp").unwrap();
+        let mut frame = 0;
+        let mut run = |events: Vec<egui::Event>| {
+            frame += 1;
+            let raw = crate::headless::HeadlessView::raw_input(vec2(640., 480.), 1., frame as f64 / 60., events);
+            let mut got = (None, Rect::NOTHING);
+            let mut out = ctx.run_ui(raw, |ui| {
+                let id = ui.id().with(spec.id);
+                ui.memory_mut(|m| m.request_focus(id));
+                let value = slider(ui, spec, 2000.0, true, None).value;
+                got = (value, take_registry(ui.ctx()).into_iter().find(|(name, _)| name == "slider:wb.temp").unwrap().1);
+            });
+            out.textures_delta.clear();
+            got
+        };
+        let pos = run(vec![]).1.center();
+        run(vec![egui::Event::PointerMoved(pos)]);
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, 1.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert_eq!(run(vec![wheel]).0, Some(2050.0), "one wheel notch is 50 K, like an arrow key, even at the warm end");
     }
 }
 

@@ -74,8 +74,11 @@ pub enum Track {
     Plain,
     /// Grey track, zero in the middle.
     Centered,
-    /// Blue → yellow (white balance temperature).
+    /// Blue → yellow (relative white balance temperature).
     Temp,
+    /// Blue → yellow for an absolute temperature in kelvin, laid out linear in mired (1e6 / K):
+    /// equal travel is an equal colour shift, so the daylight range is not squeezed to one end.
+    Kelvin,
     /// Green → magenta (tint).
     Tint,
     /// A two-colour gradient (sRGB hex strings).
@@ -107,6 +110,21 @@ pub struct ControlSpec {
 impl ControlSpec {
     pub fn clamp(&self, v: f64) -> f64 {
         if v.is_finite() { v.clamp(self.min, self.max) } else { self.default }
+    }
+    /// Where `v` sits on the track, 0 at the left end to 1 at the right.
+    pub fn position(&self, v: f64) -> f64 {
+        let (lo, hi) = (self.track_space(self.min), self.track_space(self.max));
+        ((self.track_space(v) - lo) / (hi - lo)).clamp(0.0, 1.0)
+    }
+    /// The value at track position `p` (inverse of [`Self::position`]).
+    pub fn value_at(&self, p: f64) -> f64 {
+        let (lo, hi) = (self.track_space(self.min), self.track_space(self.max));
+        let u = lo + p.clamp(0.0, 1.0) * (hi - lo);
+        if self.track == Track::Kelvin { -1e6 / u } else { u }
+    }
+    /// The axis the track is linear in; negated mired keeps low kelvin on the left, as before.
+    fn track_space(&self, v: f64) -> f64 {
+        if self.track == Track::Kelvin { -1e6 / v } else { v }
     }
     pub fn format(&self, v: f64) -> String {
         let s = format!("{:.*}", self.decimals as usize, v);
@@ -150,7 +168,7 @@ use Track::*;
 
 controls! {
     "profile.amount" => profile.amount, "Amount", Profile, 0, 200, 100, 1, 0, Plain;
-    "wb.temp" => wb.temp, "Temp", Color, 2000, 50000, 6500, 50, 0, Temp;
+    "wb.temp" => wb.temp, "Temp", Color, 2000, 50000, 6500, 50, 0, Kelvin;
     "wb.tint" => wb.tint, "Tint", Color, -150, 150, 0, 1, 0, Tint;
     "light.exposure" => light.exposure, "Exposure", Light, -5, 5, 0, 0.01, 2, Centered;
     "light.contrast" => light.contrast, "Contrast", Light, -100, 100, 0, 1, 0, Centered;
@@ -564,5 +582,22 @@ mod tests {
         assert_eq!(e.format(0.5), "+0.50");
         assert_eq!(e.format(-1.0), "-1.00");
         assert_eq!(find("wb.temp").unwrap().format(5500.0), "5500");
+    }
+
+    #[test]
+    fn temperature_track_is_linear_in_mired() {
+        let t = find("wb.temp").unwrap();
+        let mired = |p: f64| 1e6 / t.value_at(p);
+        assert!((0.40..=0.75).contains(&t.position(6500.0)), "6500 K at {}", t.position(6500.0));
+        assert_eq!((t.position(t.min), t.position(t.max)), (0.0, 1.0), "same range, warm end left");
+        let step = mired(0.0) - mired(0.1);
+        for p in [0.1, 0.35, 0.6, 0.9] {
+            assert!((mired(p) - mired(p + 0.1) - step).abs() < 1e-9, "equal travel, equal mired change at {p}");
+        }
+        for k in (2000..=50000).step_by(50).map(f64::from) {
+            assert!((t.value_at(t.position(k)) - k).abs() < 1.0, "{k} K round trip");
+        }
+        let linear = find("light.exposure").unwrap();
+        assert_eq!((linear.position(0.0), linear.value_at(0.75)), (0.5, 2.5), "other tracks stay linear");
     }
 }
