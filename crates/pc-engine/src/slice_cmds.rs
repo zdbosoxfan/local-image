@@ -238,7 +238,9 @@ fn stored(s: &Session, p: &Value, cmd: &str) -> Result<u32> {
 }
 
 pub fn resolved_json(doc: &Document, r: &ResolvedSlice) -> Value {
-    let s = r.id.and_then(|id| doc.slices.get(id));
+    // By list index, not id: a lookup by id scans the whole list once per slice, and a crafted
+    // file's ids need not be unique.
+    let s = r.index.and_then(|i| doc.slices.list.get(i));
     json!({
         "number": r.number,
         "id": r.id,

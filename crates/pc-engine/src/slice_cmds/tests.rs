@@ -258,3 +258,25 @@ fn out_of_range_slice_ids_are_rejected_not_wrapped() {
     assert_eq!(doc(&s).slices.list.len(), 1);
     assert_eq!(doc(&s).slices.list[0].name, "");
 }
+
+#[test]
+fn thousands_of_stacked_slices_list() {
+    // A crafted file's slices, all on one spot: slices.list looked each resolved slice up by id,
+    // scanning the list once per slice. Ids from a file need not be unique, so the lookup by id
+    // also showed the first slice's options for a later one with the same id.
+    let mut s = session(8);
+    let n = slices::MAX_RESOLVED_SLICES + 2;
+    s.edit("slices", |doc, _| {
+        doc.slices.list = (0..n).map(|i| Slice { id: i as u32 + 1, rect: Rect::new(0, 0, 8, 8), url: format!("u{i}"), ..Default::default() }).collect();
+        doc.slices.list[1].id = 1;
+        Ok(())
+    })
+    .unwrap();
+    let l = s.execute("slice.list", json!({})).unwrap();
+    let user: Vec<&Value> = l["slices"].as_array().unwrap().iter().filter(|v| v["origin"] == "user").collect();
+    assert_eq!(user.len(), slices::MAX_RESOLVED_SLICES);
+    let urls: std::collections::HashSet<&str> = user.iter().map(|v| v["url"].as_str().unwrap()).collect();
+    assert_eq!(urls.len(), user.len(), "each slice shows its own options");
+    assert!(urls.contains("u1") && !urls.contains("u10000"));
+    assert_eq!(l["warnings"].as_array().unwrap().len(), 1);
+}
