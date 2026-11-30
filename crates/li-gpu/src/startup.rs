@@ -79,6 +79,7 @@ mod tests {
 
     #[test]
     fn startup_sentinel_retains_crash_text_and_clears_success() {
+        let _spawns = crate::CHILD_SPAWN_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let path = marker_path("cycle");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         let (previous, mut sentinel) = StartupSentinel::begin(&path).unwrap().unwrap();

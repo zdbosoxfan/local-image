@@ -636,6 +636,8 @@ mod smart_filter_tests {
 
     #[test]
     fn smart_filter_profile_and_depth_match_shared_commit() {
+        // Both renders on one backend: tests elsewhere in this process make the GPU recover.
+        let _cpu_only = photocraft_io::develop_filter::CpuOnlyScope::enter();
         let area = Rect::new(-3, 4, 21, 20);
         let cr = CameraRaw { exposure: 0.4, dehaze: 20.0, texture: 15.0, noise_color: 20.0, grain_amount: 30.0, seed: 27, ..Default::default() };
         let params = serde_json::to_value(&cr).unwrap();

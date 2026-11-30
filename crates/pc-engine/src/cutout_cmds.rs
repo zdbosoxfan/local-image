@@ -172,12 +172,20 @@ fn enabled(s: &Session) -> std::result::Result<(), String> {
     check(&d.doc, crate::active_layer_of(s)?)
 }
 
+/// The on-canvas pixels of a layer that is transparent around them; `None` when the layer's
+/// default pixel is opaque (a Background fills the canvas).
+fn pixel_bounds(layer: &Layer, canvas: Rect) -> Option<Rect> {
+    let surface = layer.surface()?;
+    let empty_around = surface.format().alpha && surface.default_pixel().last().is_some_and(|a| *a <= 0.0);
+    empty_around.then(|| surface.content_bounds().intersect(&canvas))
+}
+
 /// A placed photo must be segmented against its own background, rather than the empty canvas.
 fn subject_area(layer: &Layer, canvas: Rect, sample_all: bool) -> Rect {
-    let Some(surface) = layer.surface().filter(|_| !sample_all) else { return canvas };
-    let empty_around = surface.format().alpha && surface.default_pixel().last().is_some_and(|a| *a <= 0.0);
-    let bounds = surface.content_bounds().intersect(&canvas);
-    if empty_around && !bounds.is_empty() { bounds } else { canvas }
+    if sample_all {
+        return canvas;
+    }
+    pixel_bounds(layer, canvas).filter(|b| !b.is_empty()).unwrap_or(canvas)
 }
 
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
@@ -188,6 +196,10 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let output = BackgroundOutput::from_params(p, CMD)?;
     let sample_all = p.get("sampleAllLayers").and_then(Value::as_bool).unwrap_or(false);
     let refine = p.get("refine").and_then(Value::as_bool).unwrap_or(true);
+    // A subject model "finds" something even in an empty layer, so refuse before asking it.
+    if !sample_all && pixel_bounds(layer, doc.bounds()).is_some_and(|b| b.is_empty()) {
+        return Err(EngineError::Other("no subject found: the layer is empty; set \"sampleAllLayers\": true to use the composite".into()));
+    }
     let area = subject_area(layer, doc.bounds(), sample_all);
     let require_learned = p.get("engine").and_then(Value::as_str) == Some("learned");
     // Resolved here, on the thread that started the job (a test's mock model is per thread).
@@ -467,6 +479,22 @@ mod tests {
         // Sampling all layers finds the subject in the composite.
         s.execute(CMD, json!({"sampleAllLayers": true})).unwrap();
         assert!(layer(&s, top).mask.is_some() && layer(&s, bottom).mask.is_none());
+    }
+
+    /// A subject model sees a subject even in an empty layer; the command must still refuse.
+    #[test]
+    fn remove_background_refuses_an_empty_layer_with_a_model_installed() {
+        use crate::seg::{MockModel, mock_subject_model_on_thread};
+        mock_subject_model_on_thread(Some(MockModel::new(None, |w, h| Some(vec![1.0; w * h]))));
+        let (mut s, _) = disc(8);
+        s.execute("layer.new.layer", json!({"name": "Empty"})).unwrap();
+        let before = s.active().unwrap().revision;
+        let auto = s.execute(CMD, json!({}));
+        let learned = s.execute(CMD, json!({"engine": "learned", "output": "white"}));
+        mock_subject_model_on_thread(None);
+        assert!(auto.is_err() && learned.is_err());
+        assert_eq!(s.active().unwrap().revision, before);
+        assert_eq!(s.active().unwrap().doc.layers.len(), 2);
     }
 
     #[test]

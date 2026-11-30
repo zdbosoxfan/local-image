@@ -1114,7 +1114,10 @@ mod tests {
             metadata: metadata.clone(),
         };
         let sensor = lightcraft_raw::write_dng(&mosaic, &lightcraft_raw::DngWriteOptions::default()).unwrap();
-        assert!(crate::files::load_bytes(&sensor, 48).unwrap().1.camera_noise.is_some(), "the camera has a noise table");
+        // Matrix Only: an installed Adobe DCP for this camera (macOS, Windows) would otherwise be
+        // picked automatically, and a DCP look keeps the image estimator.
+        let matrix = crate::files::RawOptions { camera_profile: crate::dcp_profiles::selection_key("matrix"), ..Default::default() };
+        assert!(crate::files::load_bytes_with(&sensor, 48, &matrix).unwrap().1.camera_noise.is_some(), "the camera has a noise table");
         let image = RgbFrame::from_fn(w, h, |x, _| [0.05 + 0.01 * x as f32; 3]);
         let merged = lightcraft_merge::write_linear_dng(
             &image,
@@ -1126,7 +1129,7 @@ mod tests {
             Some(4.0),
         )
         .unwrap();
-        assert!(crate::files::load_bytes(&merged, 48).unwrap().1.camera_noise.is_none());
+        assert!(crate::files::load_bytes_with(&merged, 48, &matrix).unwrap().1.camera_noise.is_none());
     }
 
     #[test]

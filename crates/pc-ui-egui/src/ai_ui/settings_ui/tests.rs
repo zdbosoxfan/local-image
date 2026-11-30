@@ -38,6 +38,9 @@ fn harness(section: &str, size: egui::Vec2, scale: f32, theme: crate::theme::The
 #[test]
 fn ai_preferences_function_labels_hide_model_details_until_manage() {
     let _lock = AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // An empty tools folder, not this machine's installed models.
+    let dir = super::super::tests::temp_dir("function-labels-tools");
+    TEST_TOOLS_ROOT.with(|root| *root.borrow_mut() = Some(dir.clone()));
     let mut h = harness("ai.tools", vec2(1100.0, 850.0), 1.0, crate::theme::ThemeKind::ProMedium);
     h.get_by_label("Download Subject Selection");
     h.get_by_label("Download Sky Selection");
@@ -53,6 +56,8 @@ fn ai_preferences_function_labels_hide_model_details_until_manage() {
     h.get_by_label("LaMa · On-device");
     reset();
     TEST_STATUS.with(|s| *s.borrow_mut() = None);
+    TEST_TOOLS_ROOT.with(|root| *root.borrow_mut() = None);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

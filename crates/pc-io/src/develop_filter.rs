@@ -207,6 +207,30 @@ pub fn render_working(rgb: Vec<[f32; 3]>, w: usize, h: usize, s: &DevelopSetting
     render_working_scaled(rgb, w, h, s, 1.0)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static CPU_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Develops on this thread skip the GPU until dropped, whatever the process-wide GPU state, so
+/// renders that tests compare exactly take the same backend while other tests change that state.
+#[cfg(any(test, feature = "test-support"))]
+pub struct CpuOnlyScope(bool);
+
+#[cfg(any(test, feature = "test-support"))]
+impl CpuOnlyScope {
+    pub fn enter() -> Self {
+        Self(CPU_ONLY.with(|on| on.replace(true)))
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for CpuOnlyScope {
+    fn drop(&mut self) {
+        CPU_ONLY.with(|on| on.set(self.0));
+    }
+}
+
 fn render_working_scaled(rgb: Vec<[f32; 3]>, w: usize, h: usize, s: &DevelopSettings, pixel_scale: f32) -> Result<Vec<[f32; 3]>, String> {
     use lightcraft_pipeline::{DeepSamples, OutputDepth, OutputSpace, RenderRequest, SourceInfo};
     if w.checked_mul(h) != Some(rgb.len()) || w == 0 || h == 0 {
@@ -215,7 +239,11 @@ fn render_working_scaled(rgb: Vec<[f32; 3]>, w: usize, h: usize, s: &DevelopSett
     let src = Arc::new(li_raster::RgbFrame { width: w, height: h, data: rgb });
     let req = RenderRequest { space: OutputSpace::Rec2020, depth: OutputDepth::F32Linear, ..RenderRequest::fit(w, h) };
     let info = SourceInfo { sensor_scale: pixel_scale.recip(), ..Default::default() };
-    let out = lightcraft_engine::media::develop(&src, &info, s, &req, None, true);
+    #[cfg(any(test, feature = "test-support"))]
+    let gpu = !CPU_ONLY.with(std::cell::Cell::get);
+    #[cfg(not(any(test, feature = "test-support")))]
+    let gpu = true;
+    let out = lightcraft_engine::media::develop(&src, &info, s, &req, None, gpu);
     match out.deep {
         Some(d) if d.width == w && d.height == h => match d.samples {
             DeepSamples::F32(v) => Ok(v.as_chunks::<3>().0.to_vec()),
@@ -1163,6 +1191,27 @@ mod tests {
         let ours = render_working(rgb, w, h, &s).unwrap();
         let worst = lib.iter().zip(ours.as_flattened()).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
         assert!(worst < 2e-3, "Library vs Camera Raw Filter differ by {worst}");
+    }
+
+    #[test]
+    fn cpu_only_scope_develops_with_the_cpu_pipeline() {
+        let (w, h) = (48usize, 32usize);
+        let rgb: Vec<[f32; 3]> = (0..w * h).map(|i| [(i % w) as f32 / w as f32, (i / w) as f32 / h as f32, 0.4]).collect();
+        let mut s = identity().clone();
+        s.light.exposure = 1.0;
+        s.light.contrast = 20.0;
+        s.color.vibrance = 30.0;
+        let req = lightcraft_pipeline::RenderRequest {
+            space: lightcraft_pipeline::OutputSpace::Rec2020,
+            depth: lightcraft_pipeline::OutputDepth::F32Linear,
+            ..lightcraft_pipeline::RenderRequest::fit(w, h)
+        };
+        let src = Arc::new(li_raster::RgbFrame { width: w, height: h, data: rgb.clone() });
+        let info = lightcraft_pipeline::SourceInfo { sensor_scale: 1.0, ..Default::default() };
+        let cpu = lightcraft_pipeline::render(&src, &info, &s, &req);
+        let Some(lightcraft_pipeline::DeepSamples::F32(cpu)) = cpu.deep.map(|d| d.samples) else { panic!("no float output") };
+        let _cpu_only = CpuOnlyScope::enter();
+        assert_eq!(render_working(rgb, w, h, &s).unwrap().as_flattened(), cpu.as_slice());
     }
 }
 

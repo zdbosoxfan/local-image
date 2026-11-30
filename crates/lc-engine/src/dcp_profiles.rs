@@ -3,8 +3,11 @@
 use lightcraft_raw::{RawImage, camera_matrices::normalized, dcp::Dcp};
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
-    sync::{Arc, OnceLock, PoisonError, RwLock},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, OnceLock, PoisonError, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[derive(Clone, Debug)]
@@ -20,24 +23,86 @@ struct Registry {
     profiles: BTreeMap<String, (ProfileInfo, Arc<Dcp>)>,
     lenses: BTreeMap<String, (ProfileInfo, Arc<lightcraft_raw::lcp::LcpProfile>)>,
     skipped: usize,
-    key: u64,
 }
-fn registry() -> &'static RwLock<Registry> {
-    static R: OnceLock<RwLock<Registry>> = OnceLock::new();
-    R.get_or_init(|| RwLock::new(read_roots(&standard_roots())))
+/// The profile files under one set of roots. Building it only walks the folders: with Adobe's
+/// ~1.3 GB of profiles installed, parsing them takes seconds, which opening a library must not wait
+/// for. The files are parsed once, by the first lookup or the thread [`Scan::start`] begins.
+struct Scan {
+    roots: Vec<PathBuf>,
+    /// The files to parse and how many the size limit and read budgets leave out, from [`budgeted`].
+    files: Vec<PathBuf>,
+    left_out: usize,
+    /// Changes when a file to parse is added, removed or rewritten.
+    key: u64,
+    registry: OnceLock<Registry>,
+    /// Set when [`reload`] puts another scan in its place.
+    replaced: AtomicBool,
+}
+impl Scan {
+    fn new(roots: Vec<PathBuf>) -> Self {
+        let (files, left_out, key) = budgeted(&roots);
+        Scan { roots, files, left_out, key, registry: OnceLock::new(), replaced: AtomicBool::new(false) }
+    }
+    fn start(roots: Vec<PathBuf>) -> Arc<Self> {
+        let scan = Arc::new(Scan::new(roots));
+        let ahead = scan.clone();
+        let started = std::thread::Builder::new().name("lc-camera-profiles".into()).spawn(move || read_ahead(&ahead));
+        if let Err(e) = started {
+            log::warn!("camera profiles: no background reader ({e}); the first lookup reads them");
+        }
+        scan
+    }
+    /// Waits while another thread parses the files.
+    fn registry(&self) -> &Registry {
+        self.registry.get_or_init(|| read_paths(&self.files, self.left_out))
+    }
+}
+/// A scan replaced before its reader got to it is not parsed: back-to-back reloads would otherwise
+/// each parse every profile. A lookup still holding it parses it on its own thread.
+fn read_ahead(scan: &Scan) {
+    if !scan.replaced.load(Ordering::Relaxed) {
+        scan.registry();
+    }
+}
+static SCAN: RwLock<Option<Arc<Scan>>> = RwLock::new(None);
+fn scan() -> Arc<Scan> {
+    if let Some(scan) = &*SCAN.read().unwrap_or_else(PoisonError::into_inner) {
+        return scan.clone();
+    }
+    SCAN.write().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(|| Scan::start(standard_roots())).clone()
 }
 pub fn cache_key() -> u64 {
-    registry().read().unwrap_or_else(PoisonError::into_inner).key
+    scan().key
 }
-pub fn configure(folder: &str) {
+fn roots_with(folder: &str) -> Vec<PathBuf> {
     let mut roots = standard_roots();
     if !folder.trim().is_empty() {
         roots.push(PathBuf::from(folder));
     }
-    *registry().write().unwrap_or_else(PoisonError::into_inner) = read_roots(&roots);
+    roots
+}
+/// Use the profiles under the platform locations and `folder`. Folders already in use are not
+/// read again; [`reload`] does that.
+pub fn configure(folder: &str) {
+    let roots = roots_with(folder);
+    if SCAN.read().unwrap_or_else(PoisonError::into_inner).as_ref().is_some_and(|scan| scan.roots == roots) {
+        return;
+    }
+    reload(folder);
+}
+/// Read the profiles under the platform locations and `folder` again, picking up changed files.
+pub fn reload(folder: &str) {
+    let scan = Scan::start(roots_with(folder));
+    if let Some(old) = SCAN.write().unwrap_or_else(PoisonError::into_inner).replace(scan) {
+        old.replaced.store(true, Ordering::Relaxed);
+    }
 }
 /// Platform locations documented by Adobe/RawPedia. Linux can choose a copied installation folder.
+/// `LOCAL_IMAGE_CAMERA_PROFILE_ROOTS`, a path list, replaces them; empty means none.
 pub fn standard_roots() -> Vec<PathBuf> {
+    if let Some(list) = std::env::var_os("LOCAL_IMAGE_CAMERA_PROFILE_ROOTS") {
+        return std::env::split_paths(&list).filter(|p| !p.as_os_str().is_empty()).collect();
+    }
     let mut roots = Vec::new();
     if cfg!(target_os = "macos") {
         roots.push(PathBuf::from("/Library/Application Support/Adobe/CameraRaw"));
@@ -79,7 +144,8 @@ fn matches(model: &str, make: &str, camera: &str) -> bool {
 }
 /// Every compatible input profile, preserving alternate Adobe Standard/Camera Matching looks.
 pub fn available(make: &str, model: &str) -> Vec<ProfileInfo> {
-    let reg = registry().read().unwrap_or_else(PoisonError::into_inner);
+    let scan = scan();
+    let reg = scan.registry();
     let mut out: Vec<_> = reg.profiles.values().filter(|(i, _)| matches(&i.model, make, model)).map(|(i, _)| i.clone()).collect();
     if let Some(p) = Dcp::bundled(make, model) {
         out.push(ProfileInfo {
@@ -98,104 +164,159 @@ pub fn name(id: &str) -> String {
         "" => "Automatic".into(),
         "matrix" => "Matrix Only".into(),
         "bundled" => "Bundled Camera Profile".into(),
-        _ => registry()
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .profiles
-            .get(id)
-            .map(|(i, _)| i.name.clone())
-            .unwrap_or_else(|| "Missing Camera Profile".into()),
+        _ => scan().registry().profiles.get(id).map(|(i, _)| i.name.clone()).unwrap_or_else(|| "Missing Camera Profile".into()),
     }
 }
 /// Bound traversal, do not follow symlinks (cycles or paths outside the chosen folder).
-fn profile_paths(roots: &[PathBuf]) -> Vec<PathBuf> {
-    let mut pending: Vec<_> = roots.iter().cloned().map(|p| (p, 0)).collect();
+/// The explicitly configured root (last) is read first so the budgets in [`budgeted`] cannot
+/// fill with Adobe's system profiles before reaching it. Each root is read breadth-first: Adobe's
+/// one Adobe Standard profile per camera (CameraProfiles/Adobe Standard) comes before the per-camera
+/// alternates nested one level deeper (CameraProfiles/Camera/<model>).
+fn profile_paths(roots: &[PathBuf]) -> Vec<(&Path, PathBuf)> {
     let mut paths = Vec::new();
     let mut visited = 0;
-    while let Some((dir, depth)) = pending.pop() {
-        if depth > 12 || visited >= 65536 {
-            continue;
-        }
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut entries: Vec<_> = entries.flatten().take(65536 - visited).collect();
-        entries.sort_by_key(|e| e.path());
-        for e in entries {
-            visited += 1;
-            if visited > 65536 {
-                break;
+    for root in roots.iter().rev() {
+        let mut pending = std::collections::VecDeque::from([(root.clone(), 0)]);
+        while let Some((dir, depth)) = pending.pop_front() {
+            if depth > 12 || visited >= 65536 {
+                continue;
             }
-            let Ok(kind) = e.file_type() else {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
             };
-            if kind.is_dir() {
-                pending.push((e.path(), depth + 1));
-            } else if kind.is_file() && e.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dcp") || ext.eq_ignore_ascii_case("lcp")) {
-                paths.push(e.path());
+            let mut entries: Vec<_> = entries.flatten().take(65536 - visited).collect();
+            entries.sort_by_key(|e| e.path());
+            for e in entries {
+                visited += 1;
+                if visited > 65536 {
+                    break;
+                }
+                let Ok(kind) = e.file_type() else {
+                    continue;
+                };
+                let path = e.path();
+                if kind.is_dir() {
+                    pending.push_back((path, depth + 1));
+                } else if kind.is_file() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dcp") || ext.eq_ignore_ascii_case("lcp")) {
+                    paths.push((root.as_path(), path));
+                }
             }
         }
     }
-    // The stack visits the explicitly configured root (last) first. Preserve
-    // that priority through the file/byte limits: global sorting can otherwise
-    // fill the budget with Adobe's system profiles before reaching that folder.
     let mut seen = std::collections::BTreeSet::new();
-    paths.retain(|path| seen.insert(path.clone()));
-    paths.truncate(4096);
+    paths.retain(|(_, path)| seen.insert(path.clone()));
     paths
 }
-fn read_roots(roots: &[PathBuf]) -> Registry {
-    let mut reg = Registry::default();
-    let mut loaded = 0u64;
-    for path in profile_paths(roots) {
-        if !path.metadata().is_ok_and(|m| m.len() <= 32 * 1024 * 1024) {
-            reg.skipped += 1;
-            continue;
-        }
-        let size = path.metadata().map(|m| m.len()).unwrap_or_default();
-        if loaded + size > 256 * 1024 * 1024 {
-            reg.skipped += 1;
-            continue;
-        }
-        loaded += size;
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
-        };
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lcp")) {
-            match lightcraft_raw::lcp::LcpProfile::parse(&bytes) {
-                Ok(p) => {
-                    let id = format!("lcp:{:016x}", hash_bytes(&bytes));
-                    let name = if p.name.is_empty() { p.lens_name.clone() } else { p.name.clone() };
-                    let info = ProfileInfo { id: id.clone(), name, group: "Lens Profiles".into(), model: p.lens_name.clone(), path };
-                    reg.key = reg.key.wrapping_add(hash_bytes(&bytes));
-                    reg.lenses.insert(id, (info, Arc::new(p)));
-                }
-                Err(_) => reg.skipped += 1,
+/// The profile files under `roots` that [`read_paths`] parses, in walk order; how many the size limit
+/// and read budgets leave out; and their [`cache_key`]. The key hashes each file's path below its
+/// root, size and modification time, so a folder keys the same wherever it is mounted, and is 0 with
+/// no files to parse.
+fn budgeted(roots: &[PathBuf]) -> (Vec<PathBuf>, usize, u64) {
+    // (files, bytes) read per kind, camera then lens: Adobe installs hundreds of MB of lens
+    // profiles, which must not use up the camera profiles' share.
+    let mut budgets = [(0usize, 0u64); 2];
+    let (mut files, mut left_out, mut key) = (Vec::new(), 0, 0u64);
+    for (root, path) in profile_paths(roots) {
+        let lens = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lcp"));
+        let meta = match path.metadata() {
+            Ok(m) if m.len() <= 32 * 1024 * 1024 => m,
+            _ => {
+                left_out += 1;
+                continue;
             }
+        };
+        let (count, total) = &mut budgets[usize::from(lens)];
+        if *count == 4096 || *total + meta.len() > 256 * 1024 * 1024 {
+            left_out += 1;
             continue;
         }
-        let Ok(p) = Dcp::parse(&bytes) else {
-            reg.skipped += 1;
-            continue;
-        };
-        if p.model.is_empty() {
-            continue;
+        *count += 1;
+        *total += meta.len();
+        let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
+        let below: Vec<_> = path.strip_prefix(root).unwrap_or(&path).iter().map(|part| part.to_string_lossy()).collect();
+        key = key.wrapping_add(hash_bytes(format!("{}\0{}\0{}", below.join("/"), meta.len(), modified.as_nanos()).as_bytes()));
+        files.push(path);
+    }
+    (files, left_out, key)
+}
+fn read_paths(files: &[PathBuf], left_out: usize) -> Registry {
+    let mut reg = Registry { skipped: left_out, ..Default::default() };
+    // Parsed in parallel, inserted in walk order: a later file with the same content replaces an
+    // earlier one exactly as a sequential read would. Plain threads, not rayon: renders on rayon
+    // workers wait for this parse in `Scan::registry`, so a parse that needed a rayon worker could
+    // be left with none, or be waited on by the worker running it.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let chunk = files.len().div_ceil(threads).max(1);
+    let parsed: Vec<_> = std::thread::scope(|s| {
+        let readers: Vec<_> = files
+            .chunks(chunk)
+            .map(|part| {
+                let parse = move || part.iter().map(|path| read_profile(path)).collect::<Vec<_>>();
+                (parse, std::thread::Builder::new().name("lc-camera-profiles".into()).spawn_scoped(s, parse).ok())
+            })
+            .collect();
+        readers
+            .into_iter()
+            .flat_map(|(parse, reader)| match reader {
+                Some(reader) => reader.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
+                None => parse(),
+            })
+            .collect()
+    });
+    for profile in parsed {
+        match profile {
+            Parsed::Camera(info, p) => {
+                reg.profiles.insert(info.id.clone(), (info, p));
+            }
+            Parsed::Lens(info, p) => {
+                reg.lenses.insert(info.id.clone(), (info, p));
+            }
+            Parsed::Malformed => reg.skipped += 1,
+            Parsed::Unused => {}
         }
-        let name = if p.name.is_empty() { path.file_stem().unwrap_or_default().to_string_lossy().into_owned() } else { p.name.clone() };
-        let group = if name.starts_with("Adobe ") {
-            "Adobe"
-        } else if name.starts_with("Camera ") {
-            "Camera Matching"
-        } else {
-            "Custom Camera Profiles"
-        };
-        // Content identity survives moving folders and sharing settings across machines.
-        let id = format!("dcp:{:016x}", hash_bytes(&bytes));
-        let info = ProfileInfo { id: id.clone(), name, group: group.into(), model: p.model.clone(), path };
-        reg.key = reg.key.wrapping_add(hash_bytes(&bytes));
-        reg.profiles.insert(id, (info, Arc::new(p)));
     }
     reg
+}
+enum Parsed {
+    Camera(ProfileInfo, Arc<Dcp>),
+    Lens(ProfileInfo, Arc<lightcraft_raw::lcp::LcpProfile>),
+    Malformed,
+    /// Unreadable, or a camera profile naming no camera.
+    Unused,
+}
+fn read_profile(path: &Path) -> Parsed {
+    let lens = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lcp"));
+    let Ok(bytes) = std::fs::read(path) else {
+        return Parsed::Unused;
+    };
+    if lens {
+        let Ok(p) = lightcraft_raw::lcp::LcpProfile::parse(&bytes) else {
+            return Parsed::Malformed;
+        };
+        let id = format!("lcp:{:016x}", hash_bytes(&bytes));
+        let name = if p.name.is_empty() { p.lens_name.clone() } else { p.name.clone() };
+        return Parsed::Lens(
+            ProfileInfo { id, name, group: "Lens Profiles".into(), model: p.lens_name.clone(), path: path.to_path_buf() },
+            Arc::new(p),
+        );
+    }
+    let Ok(p) = Dcp::parse(&bytes) else {
+        return Parsed::Malformed;
+    };
+    if p.model.is_empty() {
+        return Parsed::Unused;
+    }
+    let name = if p.name.is_empty() { path.file_stem().unwrap_or_default().to_string_lossy().into_owned() } else { p.name.clone() };
+    let group = if name.starts_with("Adobe ") {
+        "Adobe"
+    } else if name.starts_with("Camera ") {
+        "Camera Matching"
+    } else {
+        "Custom Camera Profiles"
+    };
+    // Content identity survives moving folders and sharing settings across machines.
+    let id = format!("dcp:{:016x}", hash_bytes(&bytes));
+    Parsed::Camera(ProfileInfo { id, name, group: group.into(), model: p.model.clone(), path: path.to_path_buf() }, Arc::new(p))
 }
 pub fn apply(raw: &mut RawImage) {
     apply_selected(raw, 0);
@@ -205,8 +326,7 @@ pub fn apply_selected(raw: &mut RawImage, key: u64) {
         raw.color.profile = Default::default();
         return;
     }
-    let reg = registry().read().unwrap_or_else(PoisonError::into_inner);
-    apply_from(raw, key, &reg);
+    apply_from(raw, key, scan().registry());
 }
 fn apply_from(raw: &mut RawImage, key: u64, reg: &Registry) {
     let (make, model) = (raw.metadata.make.as_deref().unwrap_or_default(), raw.metadata.model.as_deref().unwrap_or_default());
@@ -245,7 +365,8 @@ fn apply_from(raw: &mut RawImage, key: u64, reg: &Registry) {
 
 /// Counts for the import UI, including malformed/unsupported profiles.
 pub fn counts() -> (usize, usize, usize) {
-    let r = registry().read().unwrap_or_else(PoisonError::into_inner);
+    let scan = scan();
+    let r = scan.registry();
     (r.profiles.len(), r.lenses.len(), r.skipped)
 }
 fn lens_matches(profile: &lightcraft_raw::lcp::LcpProfile, camera: &str, lens: &str, raw: bool) -> bool {
@@ -257,21 +378,15 @@ fn lens_matches(profile: &lightcraft_raw::lcp::LcpProfile, camera: &str, lens: &
             || normalized(&format!("{}{}", profile.camera_make, profile.camera_model)) == normalized(camera))
 }
 pub fn available_lenses(camera: &str, lens: &str, raw: bool) -> Vec<ProfileInfo> {
-    registry()
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .lenses
-        .values()
-        .filter(|(_, p)| lens_matches(p, camera, lens, raw))
-        .map(|(i, _)| i.clone())
-        .collect()
+    scan().registry().lenses.values().filter(|(_, p)| lens_matches(p, camera, lens, raw)).map(|(i, _)| i.clone()).collect()
 }
 /// Resolve imported lens models using the shot's metadata. No LCP file is modified or copied.
 pub fn lens_for_photo(p: &lightcraft_catalog::Photo, s: &lightcraft_develop::DevelopSettings) -> Option<lightcraft_pipeline::lcp::LcpCorrection> {
     if !s.optics.lens_profile || s.lens_profile == "none" || !s.section_enabled("optics") {
         return None;
     }
-    let r = registry().read().unwrap_or_else(PoisonError::into_inner);
+    let scan = scan();
+    let r = scan.registry();
     let entry = if s.lens_profile.is_empty() {
         r.lenses.values().find(|(_, l)| lens_matches(l, &p.meta.camera, &p.meta.lens, p.develops_raw()))
     } else {
@@ -296,6 +411,10 @@ pub fn lens_for_photo(p: &lightcraft_catalog::Photo, s: &lightcraft_develop::Dev
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn read_roots(roots: &[PathBuf]) -> Registry {
+        let (files, left_out, _) = budgeted(roots);
+        read_paths(&files, left_out)
+    }
     #[test]
     fn colorprofiles_explicit_folder_survives_a_full_system_profile_scan() {
         let dir = std::env::temp_dir().join(format!("lc-profile-priority-{}", std::process::id()));
@@ -310,6 +429,29 @@ mod tests {
         let registry = read_roots(&[standard, chosen.clone()]);
         assert_eq!(registry.profiles.len(), 1, "the chosen folder must not be displaced by the bounded system scan");
         assert!(registry.profiles.values().all(|(info, _)| info.path.starts_with(&chosen)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Adobe's macOS install holds ~450 MB of lens profiles and ~870 MB of camera profiles, with
+    /// LensProfiles sorting after CameraProfiles and Camera/<model> alternates after Adobe Standard.
+    #[test]
+    fn colorprofiles_adobe_standard_survives_lens_profiles_and_camera_alternates() {
+        let dir = std::env::temp_dir().join(format!("lc-profile-budgets-{}", std::process::id()));
+        let standard = dir.join("CameraProfiles/Adobe Standard");
+        let alternates = dir.join("CameraProfiles/Camera/Nikon D7500");
+        let lenses = dir.join("LensProfiles");
+        for folder in [&standard, &alternates, &lenses] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        // Nine files at the 32 MB per-file limit overrun a 256 MB budget.
+        for i in 0..9 {
+            std::fs::File::create(alternates.join(format!("{i}.dcp"))).unwrap().set_len(32 * 1024 * 1024).unwrap();
+            std::fs::File::create(lenses.join(format!("{i}.lcp"))).unwrap().set_len(32 * 1024 * 1024).unwrap();
+        }
+        std::fs::write(standard.join("Nikon D7500 Adobe Standard.dcp"), include_bytes!("../../lc-raw/data/dcp/NIKON_D7500.dcp")).unwrap();
+        let registry = read_roots(std::slice::from_ref(&dir));
+        assert_eq!(registry.profiles.len(), 1, "Adobe Standard must load before the read budgets run out");
+        assert!(registry.profiles.values().all(|(info, _)| info.path.starts_with(&standard)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -336,8 +478,9 @@ mod tests {
         let names: std::collections::BTreeSet<_> = first.profiles.values().map(|(i, _)| &i.name).collect();
         assert_eq!(names.len(), 2);
         assert_eq!(first.profiles.values().next().unwrap().1.model, "NIKON D7500");
-        assert_ne!(first.key, 0);
-        assert_eq!(read_roots(std::slice::from_ref(&dir)).key, first.key);
+        let key = Scan::new(vec![dir.clone()]).key;
+        assert_ne!(key, 0);
+        assert_eq!(Scan::new(vec![dir.clone()]).key, key);
         assert_eq!(std::fs::read(&file).unwrap(), bytes);
         assert!(matches("NIKON D7500", "Nikon", "D7500"));
         assert!(!matches("NIKON D7500", "Nikon", "D500"));
@@ -346,6 +489,121 @@ mod tests {
         assert_ne!(selection_key("a"), selection_key("b"));
         std::fs::remove_dir_all(dir).unwrap();
     }
+    /// The key changes only with the files the budgets let through, and not with where the folder
+    /// is mounted, so a library on a shared drive keeps its cache across machines.
+    #[test]
+    fn colorprofiles_cache_key_follows_the_read_files_not_the_mount_point() {
+        let dir = std::env::temp_dir().join(format!("lc-profile-key-{}", std::process::id()));
+        let (mac, linux, unread) = (dir.join("Volumes/share/CameraRaw"), dir.join("mnt/share/CameraRaw"), dir.join("unread"));
+        let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        for root in [&mac, &linux] {
+            let file = root.join("CameraProfiles/Nikon D7500 Adobe Standard.dcp");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, include_bytes!("../../lc-raw/data/dcp/NIKON_D7500.dcp")).unwrap();
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(modified).unwrap();
+        }
+        std::fs::create_dir_all(&unread).unwrap();
+        std::fs::File::create(unread.join("oversized.dcp")).unwrap().set_len(32 * 1024 * 1024 + 1).unwrap();
+        let key = Scan::new(vec![mac]).key;
+        assert_ne!(key, 0);
+        assert_eq!(Scan::new(vec![linux.clone()]).key, key);
+        assert_eq!(Scan::new(vec![linux, unread.clone()]).key, key);
+        assert_eq!(Scan::new(vec![unread]).key, 0, "no profile is read, so no cached render depends on one");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Lookups racing the background read get what a synchronous read of the same folders gives:
+    /// same-model alternates, a file duplicated between the chosen folder and a system root, and
+    /// lens profiles for one lens.
+    #[test]
+    fn colorprofiles_background_read_matches_a_synchronous_read() {
+        let dir = std::env::temp_dir().join(format!("lc-profile-background-{}", std::process::id()));
+        let (system, chosen) = (dir.join("system"), dir.join("chosen"));
+        let alternates = system.join("CameraProfiles/Camera/Nikon D7500");
+        for folder in [&system.join("CameraProfiles/Adobe Standard"), &alternates, &system.join("LensProfiles"), &chosen] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let bytes = include_bytes!("../../lc-raw/data/dcp/NIKON_D7500.dcp");
+        let renamed = |first: u8| {
+            let name = Dcp::parse(bytes).unwrap().name;
+            let mut out = bytes.to_vec();
+            let at = out.windows(name.len()).rposition(|v| v == name.as_bytes()).unwrap();
+            out[at] = first;
+            out
+        };
+        let lens = |name: &str| {
+            format!(
+                "<rdf:RDF><rdf:Description stCamera:ProfileName='{name}' stCamera:Make='Nikon' stCamera:Model='D7500' stCamera:Lens='Test Lens'><stCamera:CameraProfiles><rdf:Seq><rdf:li><rdf:Description stCamera:FocalLength='35' stCamera:ApertureValue='4'><stCamera:PerspectiveModel stCamera:FocalLengthX='1' stCamera:FocalLengthY='0.8' stCamera:RadialDistortParam1='-0.1' /></rdf:Description></rdf:li></rdf:Seq></stCamera:CameraProfiles></rdf:Description></rdf:RDF>"
+            )
+        };
+        std::fs::write(system.join("CameraProfiles/Adobe Standard/Nikon D7500 Adobe Standard.dcp"), bytes).unwrap();
+        std::fs::write(alternates.join("portrait.dcp"), renamed(b'B')).unwrap();
+        std::fs::write(system.join("LensProfiles/test.lcp"), lens("Adobe")).unwrap();
+        std::fs::write(system.join("broken.dcp"), b"IIRC").unwrap();
+        std::fs::write(chosen.join("custom.dcp"), renamed(b'C')).unwrap();
+        std::fs::write(chosen.join("copy of standard.dcp"), bytes).unwrap();
+        std::fs::write(chosen.join("custom.lcp"), lens("Custom")).unwrap();
+        let roots = vec![system.clone(), chosen];
+        let eager = read_roots(&roots);
+        assert_eq!((eager.profiles.len(), eager.lenses.len(), eager.skipped), (3, 2, 1));
+        let summary = |reg: &Registry| format!("{:?}", (&reg.profiles, &reg.lenses, reg.skipped));
+        let scan = Scan::start(roots);
+        std::thread::scope(|s| {
+            let readers: Vec<_> = (0..4).map(|_| s.spawn(|| summary(scan.registry()))).collect();
+            for reader in readers {
+                assert_eq!(reader.join().unwrap(), summary(&eager));
+            }
+        });
+        let mut raw = lightcraft_raw::decode(&crate::tests_xmp::synthetic_dng_with(None, Default::default())).unwrap();
+        raw.metadata.make = Some("Nikon".into());
+        raw.metadata.model = Some("D7500".into());
+        for id in eager.profiles.keys().map(String::as_str).chain([""]) {
+            let (mut a, mut b) = (raw.clone(), raw.clone());
+            apply_from(&mut a, selection_key(id), &eager);
+            apply_from(&mut b, selection_key(id), scan.registry());
+            assert_eq!(a.color, b.color, "{id:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Serializes the tests that replace the process-wide scan.
+    static SCAN_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    #[test]
+    fn colorprofiles_configure_reads_unchanged_folders_once() {
+        let _turn = SCAN_TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        configure("");
+        let first = scan();
+        configure("");
+        assert!(Arc::ptr_eq(&first, &scan()), "opening another library must not read the same folders again");
+        reload("");
+        assert!(!Arc::ptr_eq(&first, &scan()), "Reload Profiles reads them again");
+    }
+
+    #[test]
+    fn colorprofiles_a_replaced_scan_is_not_read_in_the_background() {
+        let _turn = SCAN_TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        let old = Arc::new(Scan::new(Vec::new()));
+        *SCAN.write().unwrap_or_else(PoisonError::into_inner) = Some(old.clone());
+        reload("");
+        read_ahead(&old);
+        assert!(old.registry.get().is_none(), "repeated reloads must not each parse every profile");
+    }
+
+    /// cache_key() or a lookup before configure() must not leave the parse to the first lookup.
+    #[test]
+    fn colorprofiles_a_scan_made_before_configure_is_read_in_the_background() {
+        let _turn = SCAN_TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        *SCAN.write().unwrap_or_else(PoisonError::into_inner) = None;
+        cache_key();
+        configure("");
+        let scan = scan();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while scan.registry.get().is_none() {
+            assert!(std::time::Instant::now() < deadline, "nothing read the profiles in the background");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn colorprofiles_selection_reaches_color_model_and_cache_keys() {
         let d = Dcp::parse(include_bytes!("../../lc-raw/data/dcp/NIKON_D7500.dcp")).unwrap();
@@ -433,5 +691,44 @@ mod tests {
         assert_eq!(chosen.profile, bundled.color.profile);
         assert_eq!(lost.forward_matrix, bundled.color.forward_matrix);
         assert!(lost.profile.tone_curve.is_none());
+    }
+
+    /// Renders on rayon workers (files::load_vec_with -> rayon::scope -> prepare_sensor -> apply_selected)
+    /// that look up the profiles while the background reader parses them must not leave that parse
+    /// without a worker.
+    #[test]
+    fn colorprofiles_lookups_on_every_rayon_worker_do_not_stall_the_background_parse() {
+        let dir = std::env::temp_dir().join(format!("lc-profile-starve-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Two files: rayon runs a one-item par_iter inline, without handing any of it to the pool.
+        for name in ["Nikon D7500 Adobe Standard.dcp", "Nikon D7500 Camera Standard.dcp"] {
+            std::fs::write(dir.join(name), include_bytes!("../../lc-raw/data/dcp/NIKON_D7500.dcp")).unwrap();
+        }
+        let scan = Arc::new(Scan::new(vec![dir.clone()]));
+        let workers = rayon::current_num_threads();
+        let gate = Arc::new(std::sync::Barrier::new(workers + 1));
+        let (done, finished) = std::sync::mpsc::channel();
+        // Every global worker is busy with a decode...
+        for _ in 0..workers {
+            let (scan, gate, done) = (scan.clone(), gate.clone(), done.clone());
+            rayon::spawn(move || {
+                gate.wait();
+                scan.registry();
+                done.send(()).unwrap();
+            });
+        }
+        // ...when the lc-camera-profiles reader starts its parse, which is queued behind them.
+        let reader = scan.clone();
+        std::thread::spawn(move || {
+            reader.registry();
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        gate.wait();
+        for _ in 0..workers {
+            finished
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .expect("every rayon worker waits on the registry while its parse waits for a rayon worker");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

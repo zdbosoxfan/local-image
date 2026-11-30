@@ -64,6 +64,7 @@ pub fn run_timeout(test: &str, id: &str, p: &Value, timeout: Duration) -> Result
             .env("LOCAL_IMAGE_PANIC_HUNT_ID", id)
             .env("LOCAL_IMAGE_PANIC_HUNT_PARAMS", p.to_string())
             .env("LOCAL_IMAGE_SEG_MODELS", root.0.join("models"))
+            .env("LOCAL_IMAGE_CAMERA_PROFILE_ROOTS", "")
             .env("XDG_CACHE_HOME", root.0.join("cache"))
             .env("XDG_CONFIG_HOME", root.0.join("config"))
             .env("XDG_DATA_HOME", root.0.join("data"))
@@ -113,6 +114,7 @@ pub fn child(run: impl FnOnce(&str, &Value, &Path)) {
         assert_eq!(path.parent().unwrap().canonicalize().unwrap(), root);
         assert_eq!(path.file_name().unwrap(), sub);
     }
+    assert_eq!(std::env::var_os("LOCAL_IMAGE_CAMERA_PROFILE_ROOTS").as_deref(), Some(std::ffi::OsStr::new("")));
     // Detect panics even when Session::execute (Library) or a job catches them internally.
     // This hook is process-local: the parent and other tests' hooks are untouched.
     let panics = Arc::new(AtomicUsize::new(0));

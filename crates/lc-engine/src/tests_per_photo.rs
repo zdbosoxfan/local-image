@@ -310,6 +310,29 @@ fn a_smart_preview_never_stands_in_for_the_original_at_full_size() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An offline raw photo's smart preview, once loaded, is reused under any Raw Processing options
+/// (a chosen camera profile here; installed Adobe profiles do the same): it can't be decoded with
+/// other options, so reading it again would only repeat the same decode.
+#[test]
+fn a_loaded_smart_preview_is_reused_whatever_the_raw_options() {
+    let dir = std::env::temp_dir().join(format!("lc-proxy-key-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Session::new();
+    s.media.file_loader = Some(Arc::new(|_: &str, _| Err("the drive is unplugged".into())));
+    let mut p = Photo::new(A, Source::File { path: dir.join("a.dng").to_string_lossy().into() }, "a.dng", "DNG", 720, 480, "2026-01-01");
+    p.kind = lightcraft_catalog::MediaKind::Raw;
+    p.develop = Arc::new(lightcraft_develop::DevelopSettings { camera_profile: "matrix".into(), ..p.camera_defaults() });
+    let proxy = crate::smart::encode(&RgbFrame::filled(360, 240, [0.05; 3]), None).unwrap();
+    std::fs::write(dir.join(crate::smart::file_name(&p)), proxy).unwrap();
+    s.catalog.apply(Op::AddPhoto { photo: Box::new(p.clone()) }).unwrap();
+    s.media.smart_dir = Some(dir.clone());
+
+    s.source_now(A, SourceLevel::Thumb).unwrap();
+    assert!(matches!(s.media.source_ref(&p, SourceLevel::Thumb), crate::media::SourceRef::Loaded(_)), "the smart preview is read again");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The loupe's 1:1 render has the full-size export's pixels: a 1-pixel checkerboard with capture
 /// and output sharpening comes out the same both ways, its 1-pixel detail intact.
 #[test]

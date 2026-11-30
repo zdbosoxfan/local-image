@@ -128,60 +128,67 @@ fn every_state_shows_its_status_reason_and_next_step() {
 
 #[test]
 fn fix_buttons_dispatch_their_setup_calls() {
-    let mut h = harness(fixture(), MOSS, vec2(1100.0, 760.0));
-    select(&mut h, MOSS, Step::Check);
-    h.get_by_label("Use qwen3.5_9b_fp8.safetensors instead").click();
-    h.run_steps(2);
-    h.get_by_label("Download 19.3 GB").click();
-    h.run_steps(2);
-    h.get_by_label("Copy commands").click();
-    h.run_steps(2);
-    // Moving asks first.
-    h.get_by_label("Move to vae/").click();
-    h.run_steps(3);
-    h.get_by_label("Move flux2-vae.safetensors to vae/?");
-    h.get_by_label("Move").click();
-    h.run_steps(3);
-    let got = recorded();
-    assert_eq!(
-        got[..3],
-        [
-            Action::Choose(MOSS.into(), Choice::UseInstead { declared: "qwen3.5_9b_bf16.safetensors".into(), installed: "qwen3.5_9b_fp8.safetensors".into() }),
-            Action::PlanDownload(Fix::Download {
-                files: vec!["qwen3.5_9b_bf16.safetensors".into()],
+    // Local default AI settings: the machine's saved ones may name a remote server, which disables these fixes.
+    let backend = li_ai::settings::StoreBackend { load: Arc::new(|| Ok(None)), save: Arc::new(|_| panic!("the fixture must not save AI settings")) };
+    li_ai::settings::with_store_backend(backend, || {
+        let mut h = harness(fixture(), MOSS, vec2(1100.0, 760.0));
+        select(&mut h, MOSS, Step::Check);
+        h.get_by_label("Use qwen3.5_9b_fp8.safetensors instead").click();
+        h.run_steps(2);
+        h.get_by_label("Download 19.3 GB").click();
+        h.run_steps(2);
+        h.get_by_label("Copy commands").click();
+        h.run_steps(2);
+        // Moving asks first.
+        h.get_by_label("Move to vae/").click();
+        h.run_steps(3);
+        h.get_by_label("Move flux2-vae.safetensors to vae/?");
+        h.get_by_label("Move").click();
+        h.run_steps(3);
+        let got = recorded();
+        assert_eq!(
+            got[..3],
+            [
+                Action::Choose(
+                    MOSS.into(),
+                    Choice::UseInstead { declared: "qwen3.5_9b_bf16.safetensors".into(), installed: "qwen3.5_9b_fp8.safetensors".into() }
+                ),
+                Action::PlanDownload(Fix::Download {
+                    files: vec!["qwen3.5_9b_bf16.safetensors".into()],
+                    folder: "text_encoders".into(),
+                    bytes: 19_306_312_328,
+                    url: "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/text_encoders/qwen3.5_9b_bf16.safetensors".into(),
+                }),
+                Action::Copy("git pull".into()),
+            ]
+        );
+        assert_eq!(got[3], Action::Move { file: "flux2-vae.safetensors".into(), to_folder: "vae".into() });
+        // A model no template matched: choose one.
+        select(&mut h, MING, Step::Check);
+        h.get_by_label("Choose template…").click();
+        h.run_steps(3);
+        h.get_by_label("MOSS-Image: Text to Image").click();
+        h.run_steps(3);
+        assert_eq!(recorded().last(), Some(&Action::Choose(MING.into(), Choice::Template(Some("image_moss_image_t2i".into())))));
+        assert!(with(|s| s.choose_template.is_none()));
+        // A download plan waits for the go-ahead.
+        let plan = li_ai::browser::Plan {
+            files: vec![li_ai::browser::PlannedFile {
+                name: "qwen3.5_9b_bf16.safetensors".into(),
                 folder: "text_encoders".into(),
+                url: "https://huggingface.co/x".into(),
                 bytes: 19_306_312_328,
-                url: "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/text_encoders/qwen3.5_9b_bf16.safetensors".into(),
-            }),
-            Action::Copy("git pull".into()),
-        ]
-    );
-    assert_eq!(got[3], Action::Move { file: "flux2-vae.safetensors".into(), to_folder: "vae".into() });
-    // A model no template matched: choose one.
-    select(&mut h, MING, Step::Check);
-    h.get_by_label("Choose template…").click();
-    h.run_steps(3);
-    h.get_by_label("MOSS-Image: Text to Image").click();
-    h.run_steps(3);
-    assert_eq!(recorded().last(), Some(&Action::Choose(MING.into(), Choice::Template(Some("image_moss_image_t2i".into())))));
-    assert!(with(|s| s.choose_template.is_none()));
-    // A download plan waits for the go-ahead.
-    let plan = li_ai::browser::Plan {
-        files: vec![li_ai::browser::PlannedFile {
-            name: "qwen3.5_9b_bf16.safetensors".into(),
-            folder: "text_encoders".into(),
-            url: "https://huggingface.co/x".into(),
-            bytes: 19_306_312_328,
-            sha256: "0".repeat(64),
-        }],
-        ..Default::default()
-    };
-    with(|s| s.confirm_download = Some(plan.clone()));
-    h.run_steps(3);
-    h.get_by_label("Download 19.3 GB?");
-    h.get_by_label("Download").click();
-    h.run_steps(3);
-    assert_eq!(recorded().last(), Some(&Action::Download(plan)));
+                sha256: "0".repeat(64),
+            }],
+            ..Default::default()
+        };
+        with(|s| s.confirm_download = Some(plan.clone()));
+        h.run_steps(3);
+        h.get_by_label("Download 19.3 GB?");
+        h.get_by_label("Download").click();
+        h.run_steps(3);
+        assert_eq!(recorded().last(), Some(&Action::Download(plan)));
+    });
 }
 
 #[test]
