@@ -5,12 +5,21 @@
 //! clone or fetch a branch; in a blob-less clone git downloads the file contents it needs on
 //! demand, and `port` downloads the ones it is about to compare in one batch.
 
+pub mod adopt;
+pub mod autoport;
+mod cargo_gate;
+pub mod craftlibs;
 mod drift;
 mod follow;
 mod git;
+pub mod guards;
+pub mod ledger;
 mod markers;
 mod pathmap;
+pub mod pins;
 mod port;
+mod shim;
+mod split;
 
 pub use drift::upstream_drift;
 pub use markers::{commits_since_markers, upstream_reviewed};

@@ -646,6 +646,12 @@ fn main() -> Result<()> {
             }
             Err(e) => bail!("{e}\n{USAGE}"),
         },
+        Some("auto-port") => upstream::autoport::run(&root(), &args[1..]),
+        Some(task @ ("adopt-move" | "adopt-split")) => upstream::adopt::run(task, &root(), &args[1..]),
+        Some("upstream-status") => upstream::ledger::run(&root(), &args[1..]),
+        Some("upstream-guards") => upstream::guards::run(&root(), &args[1..]),
+        Some("pins-check") => upstream::pins::run(&root(), &args[1..]),
+        Some("craft-libs-sync") => upstream::craftlibs::run(&root(), &args[1..]),
         Some("test-fast") => test_lane::fast(),
         Some("assets") => assets::run(&root()),
         Some("icons") => icons::run(&root()),
