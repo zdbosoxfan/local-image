@@ -14008,6 +14008,19 @@
         },
         {
           "name": "LightCraft",
+          "used_for": "LRC-LIB-LIBFOLDERS: a folder path with '..' is refused before the library check",
+          "commit": "90b3e0489b3684fdda3636ef2a91e4ba8fdda0fb",
+          "ours": "crates/lc-engine/src/cmd/browse.rs, crates/lc-engine/src/tests_import.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/90b3e0489b3684fdda3636ef2a91e4ba8fdda0fb"
+        },
+        {
+          "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
           "ours": "crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/cmd/query.rs, crates/lc-engine/src/tests_xmp.rs",

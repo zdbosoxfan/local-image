@@ -565,6 +565,11 @@ fn folders_rename_and_move_with_their_photos() {
     let id = s.active().unwrap();
     assert!(s.execute("folder.rename", &json!({"path": a.to_string_lossy(), "name": "Taken"})).is_err(), "name taken");
     assert!(s.execute("folder.rename", &json!({"path": a.to_string_lossy(), "name": "a/b"})).is_err());
+    // named through '..', the folder would be renamed on disk with no photo relinked
+    let alias = root.join("Trip").join("..").join("Trip").to_string_lossy().to_string();
+    assert!(s.execute("folder.rename", &json!({"path": alias, "name": "Alias"})).is_err(), "even named through '..'");
+    assert!(s.execute("folder.move", &json!({"path": alias, "into": root.join("Archive").to_string_lossy()})).is_err());
+    assert!(a.join("one.png").exists() && !root.join("Alias").exists() && !root.join("Archive").exists());
     let r = s.execute("folder.rename", &json!({"path": a.to_string_lossy(), "name": "Italy 2026"})).unwrap();
     assert_eq!(r["relinked"], 1);
     let b = root.join("Italy 2026");
@@ -1313,6 +1318,9 @@ fn the_library_folder_is_protected_from_folder_move_however_its_path_is_spelled(
     let err = s.execute("folder.move", &params).unwrap_err().to_string();
     assert!(err.contains("library's own folders"), "{err}");
     assert!(lib.is_dir() && !root.join("elsewhere/alias").exists());
+    let dotted = json!({"path": lib.join("..").join("library").to_string_lossy(), "into": root.join("elsewhere").to_string_lossy()});
+    assert!(s.execute("folder.move", &dotted).is_err(), "even named through '..'");
+    assert!(lib.is_dir());
     drop(s);
     let _ = std::fs::remove_dir_all(&root);
 }
