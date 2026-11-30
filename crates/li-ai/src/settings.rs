@@ -102,6 +102,9 @@ impl AiSettings {
 
     /// Model folder for frame-time callers. Explicit settings loads and successful saves refresh it.
     pub fn cached_model_dir() -> PathBuf {
+        if session_bound() {
+            return Self::load().model_dir();
+        }
         let path = config_path();
         let cached = MODEL_DIR.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(cache) = cached.as_ref().filter(|cache| cache.config == path) {
@@ -120,8 +123,10 @@ impl AiSettings {
                 value.and_then(|root| root.get("ai").cloned()).map(Self::from_value).unwrap_or_default()
             }
         };
-        publish(&settings);
-        refresh_model_dir_cache(&path, &settings);
+        if !session_bound() {
+            publish(&settings);
+            refresh_model_dir_cache(&path, &settings);
+        }
         settings
     }
 
@@ -179,11 +184,11 @@ impl AiSettings {
             root.as_object_mut().context("Preferences must be an object; the original was not replaced")?.insert("ai".into(), value);
             li_fs::atomic_write_private(&path, serde_json::to_string_pretty(&root)?.as_bytes())?;
         }
-        publish(self);
-        refresh_model_dir_cache(&config_path(), self);
-        if SESSION_STORE.with(|store| store.borrow().is_some()) {
+        if session_bound() {
             SESSION_REV.with(|rev| rev.set(rev.get() + 1));
         } else {
+            publish(self);
+            refresh_model_dir_cache(&config_path(), self);
             SETTINGS_REV.fetch_add(1, std::sync::atomic::Ordering::Release);
         }
         Ok(())
@@ -338,6 +343,11 @@ pub fn install_store_backend(store: StoreBackend) {
     let _ = STORE.set(store);
 }
 thread_local! { static SESSION_STORE: std::cell::RefCell<Option<StoreBackend>> = const { std::cell::RefCell::new(None) }; }
+/// A [`with_store_backend`] session keeps its model folder to itself: only the process store sets
+/// the process-wide one ([`publish`] and the model folder cache).
+fn session_bound() -> bool {
+    SESSION_STORE.with(|store| store.borrow().is_some())
+}
 fn store_backend() -> Option<StoreBackend> {
     SESSION_STORE.with(|store| store.borrow().clone()).or_else(|| STORE.get().cloned())
 }
@@ -356,8 +366,7 @@ pub fn with_store_backend<R>(store: StoreBackend, run: impl FnOnce() -> R) -> R 
 static SETTINGS_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 thread_local! { static SESSION_REV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
 /// Changes with every save. A save through a [`with_store_backend`] store changes it only on that
-/// thread, since other threads' sessions read other stores. That save still sets the model folder
-/// for the whole process ([`publish`] and the model folder cache).
+/// thread, since other threads' sessions read other stores.
 pub fn revision() -> u64 {
     SETTINGS_REV.load(std::sync::atomic::Ordering::Acquire).wrapping_add(SESSION_REV.with(std::cell::Cell::get))
 }
