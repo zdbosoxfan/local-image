@@ -708,15 +708,14 @@ fn unapproved_native(edges: &str, approved: &[NativeDep]) -> Vec<String> {
     for line in edges.lines() {
         let mut it = line.split_whitespace();
         let (Some(parent), Some(child)) = (it.next(), it.next()) else { continue };
-        if NATIVE_CRATES.contains(&child) {
-            match entry(child) {
-                None => found.push(format!("{child} (needed by {parent})")),
-                Some(d) if !d.only_under.is_empty() && !d.only_under.iter().any(|p| p == parent) => {
-                    found.push(format!("{child} (needed by {parent}; approved only under {})", d.only_under.join(", ")));
-                }
-                Some(_) => {}
+        match entry(child) {
+            None if NATIVE_CRATES.contains(&child) => found.push(format!("{child} (needed by {parent})")),
+            Some(d) if !d.only_under.is_empty() && !d.only_under.iter().any(|p| p == parent) => {
+                found.push(format!("{child} (needed by {parent}; approved only under {})", d.only_under.join(", ")));
             }
-        } else if NATIVE_BUILD_TOOLS.contains(&child) && entry(parent).is_none() {
+            _ => {}
+        }
+        if NATIVE_BUILD_TOOLS.contains(&child) && entry(parent).is_none() {
             found.push(format!("{parent} (builds native code with {child})"));
         }
     }
@@ -790,6 +789,7 @@ fallback = "f"
 
 [[native]]
 crate = "blake3"
+only-under = ["li-core"]
 reason = "r"
 licence = "l"
 platforms = "p"
@@ -827,6 +827,12 @@ fallback = "f"
                 "z (builds native code with cmake)",
             ]
         );
+    }
+
+    #[test]
+    fn only_under_limits_every_entry() {
+        let approved = parse_native_deps(APPROVED).unwrap();
+        assert_eq!(unapproved_native("li-core blake3\nx blake3\n", &approved), ["blake3 (needed by x; approved only under li-core)"]);
     }
 
     #[test]
