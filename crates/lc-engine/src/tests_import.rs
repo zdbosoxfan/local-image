@@ -127,6 +127,19 @@ fn civil_dates() {
     assert_eq!(crate::import::civil(1_790_000_000), "2026-09-21T14:13:20");
 }
 
+/// Upstream lightcraft #2284: the session clock and the "in the last N days" rules read the host's
+/// zone, like capture dates, not UTC.
+#[test]
+fn the_system_clock_is_local_time() {
+    let secs = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let before = lightcraft_catalog::dates::local_civil(secs());
+    let (clock, rule) = (crate::import::system_clock(), lightcraft_catalog::rules::now());
+    let after = lightcraft_catalog::dates::local_civil(secs());
+    for t in [clock, rule] {
+        assert!(before <= t && t <= after, "{before} <= {t} <= {after}");
+    }
+}
+
 #[test]
 fn browsing_a_folder_lists_its_photos_without_adding_them() {
     use crate::LibrarySource;

@@ -1685,13 +1685,15 @@ fn finish_moves(s: &mut Session, placed: Vec<crate::import_move::Placed>, log0: 
     }
 }
 
-/// The current local time as ISO 8601 (`YYYY-MM-DDTHH:MM:SS`, UTC on targets without a clock
-/// offset); for [`Session::clock`] on native hosts.
+/// The current time as ISO 8601 (`YYYY-MM-DDTHH:MM:SS`) in the host's time zone, the local civil
+/// time every catalog date is in (UTC when the zone cannot be read); for [`Session::clock`] on
+/// native hosts. Before upstream lightcraft #2284 this was UTC, so an evening import in a zone west
+/// of UTC was dated, and filed, on the next day.
 pub fn system_clock() -> String {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-        civil(secs)
+        lightcraft_catalog::dates::local_civil(secs)
     }
     #[cfg(target_arch = "wasm32")]
     {

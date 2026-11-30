@@ -11,6 +11,14 @@ pub fn civil(secs: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
+/// Unix seconds → `YYYY-MM-DDTHH:MM:SS` in the host's time zone, with the offset in force at that
+/// instant ([`crate::zone::local_offset`]); UTC on the web, which has no zone to read.
+pub fn local_civil(secs: i64) -> String {
+    #[cfg(not(target_arch = "wasm32"))]
+    let secs = secs.saturating_add(i64::from(crate::zone::local_offset(secs)));
+    civil(secs)
+}
+
 /// Days since 1970-01-01 → (year, month 1..=12, day 1..=31).
 pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
