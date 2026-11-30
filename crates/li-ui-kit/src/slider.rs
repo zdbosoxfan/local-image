@@ -64,6 +64,9 @@ pub struct InteractionOut {
     pub value: Option<f64>,
     pub drag_started: bool,
     pub drag_stopped: bool,
+    /// A pointer gesture owns the value and goes on next frame. It can start before egui
+    /// counts a drag (a track press, or travel past the dead zone but under egui's threshold).
+    pub dragging: bool,
 }
 
 /// A press within this distance of the thumb centre grabs it instead of jumping the value.
@@ -158,6 +161,7 @@ pub fn interact(ui: &Ui, response: &Response, track: Rect, value: f64, config: I
             out.drag_stopped = g.live;
             ui.data_mut(|d| d.remove::<Gesture>(id));
         } else {
+            out.dragging = g.live;
             ui.data_mut(|d| d.insert_temp(id, g));
         }
     } else if response.clicked()
@@ -319,6 +323,10 @@ pub fn editor(ui: &mut Ui, value: &mut f32, scale: Scale, colors: Option<&[Color
         *value = next as f32;
         response.mark_changed();
     }
+    // Hosts commit on `drag_stopped() || (changed() && !dragged())`, so egui's drag must span
+    // every frame the gesture moves the value, or a gesture commits more than once.
+    response.flags.set(egui::response::Flags::DRAGGED, response.dragged() || result.dragging);
+    response.flags.set(egui::response::Flags::DRAG_STOPPED, response.drag_stopped() || result.drag_stopped);
     let thumb = pos2(scale.position(track, f64::from(*value)), rect.center().y);
     let painter = ui.painter();
     if !paint_gradient(ui, track, colors) {
@@ -517,6 +525,33 @@ mod tests {
         assert_eq!(value, 51.0, "one wheel notch is one step");
         frame_focused(&ctx, vec![wheel(-3.0)], &mut value, false, true, true);
         assert_eq!(value, 50.0, "one event of several lines is still one step");
+    }
+
+    #[test]
+    fn editor_slider_changes_value_only_inside_an_egui_drag_or_click() {
+        // pc-ui-egui commits on `drag_stopped() || (changed() && !dragged())` (adjust_editors.rs Edit::of,
+        // adjust_ui.rs); a change before egui decides on a drag (6 px) is an extra history step mid-gesture.
+        let ctx = egui::Context::default();
+        let run = |events: Vec<egui::Event>, value: &mut f32| {
+            let mut seen = (Rect::NOTHING, false, false);
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(250.0, 100.0))), events, ..Default::default() }, |ui| {
+                let r = editor(ui, value, Scale { min: 0.0, max: 100.0, step: None }, None);
+                seen = (r.rect, r.changed(), r.dragged());
+            });
+            output.textures_delta.clear();
+            seen
+        };
+        let mut value = 50.0_f32;
+        let (rect, _, _) = run(vec![], &mut value);
+        let thumb = rect.center();
+        run(vec![egui::Event::PointerMoved(thumb), button(thumb, true, false)], &mut value);
+        let (_, changed, dragged) = run(vec![egui::Event::PointerMoved(thumb + vec2(5.0, 0.0))], &mut value);
+        assert!(!changed || dragged, "5 px from the thumb: value changed while egui reports no drag");
+        run(vec![button(thumb + vec2(5.0, 0.0), false, false)], &mut value);
+
+        let at = rect.left_center() + vec2(30.0, 0.0);
+        let (_, changed, dragged) = run(vec![egui::Event::PointerMoved(at), button(at, true, false)], &mut value);
+        assert!(!changed || dragged, "track press: value jumped on the press frame while egui reports no drag");
     }
 
     #[test]
