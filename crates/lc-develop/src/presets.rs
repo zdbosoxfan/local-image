@@ -3,7 +3,10 @@
 //! A preset is a *partial* settings object (JSON) — only the settings it names. Applying it changes
 //! exactly those: every other setting keeps the photo's value. `amount` (0..200 %) moves each named
 //! number between the photo's *original* state (its import look, when one is recorded, else its
-//! current settings) and the preset's value ([`Preset::apply_on`]). Copy/paste/sync use the same
+//! current settings) and the preset's value ([`Preset::apply_on`]); a point curve (a tone curve)
+//! moves between the two curves as rendered. Switches and choices (a profile or LUT id, a style, a
+//! flag) take the original's value below half amount and the preset's from half amount up, and the
+//! strength of a choice the preset changes fades in from 0 there. Copy/paste/sync use the same
 //! group selection ([`SettingsGroup`]) and merge into the current settings.
 
 use serde::{Deserialize, Serialize};
@@ -190,15 +193,37 @@ pub fn deep_merge(base: &mut Value, patch: &Value) {
     }
 }
 
-/// Interpolate numbers in `patch` towards/away from `base` by `t` (1 = patch as-is). Other values,
-/// integers among them (the grain seed, ids), are taken from the patch when `t >= 0.5`.
+/// Interpolate `patch` towards/away from `base` by `t` (1 = patch as-is). Numbers move from `base`.
+/// Point curves (lists of `{x, y}` points, the tone curves; empty is the identity) move as curves
+/// ([`blend_curves`]). Other values, integers among them (the grain seed, ids), are taken from the
+/// patch when `t >= 0.5`. In an object where the patch changes a choice (a string such as the
+/// profile or LUT id, or its `enabled` switch), `amount` is that choice's strength: from half amount
+/// up, where the patch's choice applies, it fades in from 0; below, the base's choice keeps its own
+/// amount (upstream lightcraft #2669).
 fn scale_patch(base: &Value, patch: &Value, t: f64) -> Value {
+    if t > 0.0
+        && let (Some(bc), Some(pc)) = (point_curve(base), point_curve(patch))
+        && !(bc.is_empty() && pc.is_empty())
+    {
+        return blend_curves(&bc, &pc, t);
+    }
     match (base, patch) {
         (Value::Object(b), Value::Object(p)) => {
+            let choice_changed = p.iter().any(|(k, pv)| (pv.is_string() || (k == "enabled" && pv.is_boolean())) && b.get(k) != Some(pv));
             let mut out = Map::new();
             for (k, pv) in p {
                 let bv = b.get(k).unwrap_or(&Value::Null);
-                out.insert(k.clone(), scale_patch(bv, pv, t));
+                let v = match pv {
+                    Value::Number(_) if choice_changed && k == "amount" => {
+                        if t >= 0.5 {
+                            scale_patch(&Value::from(0.0), pv, t)
+                        } else {
+                            bv.clone()
+                        }
+                    }
+                    _ => scale_patch(bv, pv, t),
+                };
+                out.insert(k.clone(), v);
             }
             Value::Object(out)
         }
@@ -218,9 +243,41 @@ fn scale_patch(base: &Value, patch: &Value, t: f64) -> Value {
     }
 }
 
+/// `v` as a point curve: a list whose items all are `{x, y}` numbers (empty: the identity).
+fn point_curve(v: &Value) -> Option<Vec<(f64, f64)>> {
+    v.as_array()?
+        .iter()
+        .map(|q| {
+            let o = q.as_object().filter(|o| o.len() == 2)?;
+            Some((o.get("x")?.as_f64()?, o.get("y")?.as_f64()?))
+        })
+        .collect()
+}
+
+/// Two point curves blended by `t`: both are evaluated as the renderer does (monotone cubic) at
+/// every control point of either, and the points blend like numbers, `y` kept in `0..1`.
+fn blend_curves(base: &[(f64, f64)], patch: &[(f64, f64)], t: f64) -> Value {
+    use li_color::spline::MonotoneCurve;
+    let (bc, pc) = (MonotoneCurve::new(base), MonotoneCurve::new(patch));
+    let mut xs: Vec<f64> = bc.points().into_iter().chain(pc.points()).map(|(x, _)| x.clamp(0.0, 1.0)).collect();
+    xs.sort_by(f64::total_cmp);
+    xs.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    let points = xs
+        .into_iter()
+        .map(|x| {
+            let (yb, yp) = (bc.eval(x), pc.eval(x));
+            serde_json::json!({"x": x, "y": (yb + (yp - yb) * t).clamp(0.0, 1.0)})
+        })
+        .collect();
+    Value::Array(points)
+}
+
 /// Apply a partial settings object with an amount (1.0 = 100 %). Out-of-range values are clamped
-/// through the control specs.
+/// through the control specs. At 0 % (or less), or with a NaN amount, nothing changes.
 pub fn apply_partial(s: &DevelopSettings, partial: &Value, amount: f64) -> DevelopSettings {
+    if amount.is_nan() || amount <= 0.0 {
+        return s.clone();
+    }
     apply_partial_on(s, s, partial, amount)
 }
 
@@ -335,8 +392,14 @@ impl Preset {
     /// computed from `original` and the preset's value and replaces the photo's. Every setting the
     /// preset does not name keeps `current`'s value, and so do the photo's pixel repairs (masks,
     /// spots, red eye), which the preset patches. A preset at 50 % therefore looks the same however
-    /// the photo was edited before.
+    /// the photo was edited before. At 0 % (or less) the settings it names take `original`'s
+    /// values and its masks are not added (a mask at no strength would only block applying the
+    /// preset later); a NaN `amount` changes nothing.
     pub fn apply_on(&self, current: &DevelopSettings, original: &DevelopSettings, amount: f64) -> DevelopSettings {
+        if amount.is_nan() {
+            return current.clone();
+        }
+        let amount = amount.max(0.0);
         let mut settings = self.settings.clone();
         if let Some(o) = settings.as_object_mut() {
             strip_photo_bound(o);
@@ -349,6 +412,9 @@ impl Preset {
             o.remove("masks");
         }
         let mut out = apply_partial_on(current, original, &rest, amount);
+        if amount <= 0.0 {
+            return out;
+        }
         for m in masks {
             let Ok(mut m) = serde_json::from_value::<crate::Mask>(m.clone()) else { continue };
             if out.masks.iter().any(|q| q.name == m.name && mask_components_without_cache(q) == mask_components_without_cache(&m)) {
@@ -468,6 +534,209 @@ mod tests {
         assert_eq!(p.apply(&DevelopSettings::default(), 0.4).grain.seed, 0);
     }
 
+    fn pts(v: &[(f64, f64)]) -> Vec<lightcraft_geom::Point> {
+        v.iter().map(|&(x, y)| lightcraft_geom::Point::new(x, y)).collect()
+    }
+
+    fn eval(c: &[lightcraft_geom::Point], x: f64) -> f64 {
+        li_color::spline::MonotoneCurve::new(&c.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()).eval(x)
+    }
+
+    fn preset(settings: Value) -> Preset {
+        Preset { id: "p".into(), name: "P".into(), group: "G".into(), settings, favorite: false, builtin: false }
+    }
+
+    /// Issue #2669: a preset's tone curve did nothing below 50 % and all of it from 50 % up.
+    #[test]
+    fn amount_blends_point_curves() {
+        let curve = [(0.0, 0.0), (0.25, 0.15), (0.75, 0.85), (1.0, 1.0)];
+        let partial = json!({"curve": {"master": pts(&curve)}});
+        let base = DevelopSettings::default();
+        let mut last = 0.25;
+        for i in 1..=10 {
+            let t = f64::from(i) / 10.0;
+            let out = apply_partial(&base, &partial, t);
+            let y = eval(&out.curve.master, 0.25);
+            assert!((y - (0.25 - 0.10 * t)).abs() < 1e-9, "{t}: y(0.25) = {y}");
+            assert!(y < last + 1e-12, "{t}: the curve moves steadily towards the preset's");
+            last = y;
+        }
+        assert!(apply_partial(&base, &partial, 0.0).curve.master.is_empty(), "0 % keeps the photo's curve");
+        // 200 % goes twice as far, kept in 0..1
+        let more = apply_partial(&base, &partial, 2.0);
+        assert!((eval(&more.curve.master, 0.25) - 0.05).abs() < 1e-9);
+        assert!(more.curve.master.iter().all(|p| (0.0..=1.0).contains(&p.y)));
+
+        // a photo whose original has its own curves (other points): at every control point of either
+        // curve the result is the blend of the original's curve and the preset's as rendered, whatever
+        // the photo's current curve is
+        let mut original = DevelopSettings::default();
+        original.curve.master = pts(&[(0.0, 0.05), (0.5, 0.6), (1.0, 0.95)]);
+        original.curve.red = pts(&[(0.0, 0.0), (0.4, 0.5), (1.0, 1.0)]);
+        let mut current = DevelopSettings::default();
+        current.curve.master = pts(&[(0.0, 0.2), (1.0, 0.8)]);
+        let p = preset(json!({"curve": {"master": pts(&curve), "red": []}}));
+        let out = p.apply_on(&current, &original, 0.4);
+        for x in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let want = eval(&original.curve.master, x) * 0.6 + eval(&pts(&curve), x) * 0.4;
+            assert!((eval(&out.curve.master, x) - want).abs() < 1e-9, "x {x}");
+        }
+        // towards the identity (an empty curve) too
+        assert!((eval(&out.curve.red, 0.4) - (0.5 * 0.6 + 0.4 * 0.4)).abs() < 1e-9);
+    }
+
+    /// The profile (and LUT) choice steps to the preset's at half amount, as every choice does
+    /// (#2207); from there its strength fades in from 0 %, so the look shows in proportion to the
+    /// amount. The same profile blends its amount from the original's, not the photo's current one.
+    #[test]
+    fn amount_fades_in_a_new_profile() {
+        let p = preset(json!({"profile": {"id": "lc.vivid", "amount": 150.0}}));
+        let base = DevelopSettings::default();
+        for (t, id, amount) in [(0.3, "lc.color", 100.0), (0.5, "lc.vivid", 75.0), (0.8, "lc.vivid", 120.0), (1.0, "lc.vivid", 150.0)] {
+            let out = p.apply_on(&base, &base, t);
+            assert_eq!(out.profile.id, id, "{t}");
+            assert!((out.profile.amount - amount).abs() < 1e-9, "{t}: amount {}", out.profile.amount);
+        }
+        assert_eq!(p.apply_on(&base, &base, 0.0), base, "0 % changes nothing");
+        // the same profile: its amount blends from the original's (60 → 150 at 50 % is 105), not
+        // from the photo's current 20
+        let mut original = DevelopSettings::default();
+        original.profile.id = "lc.vivid".into();
+        original.profile.amount = 60.0;
+        let mut current = original.clone();
+        current.profile.amount = 20.0;
+        for t in [0.3, 0.5] {
+            let out = p.apply_on(&current, &original, t);
+            assert_eq!(out.profile.id, "lc.vivid");
+            assert!((out.profile.amount - (60.0 + 90.0 * t)).abs() < 1e-9, "{t}: {}", out.profile.amount);
+        }
+    }
+
+    /// Switches and choices keep the original's value below half amount and take the preset's from
+    /// half amount up; an `enabled` switch or a style the preset changes brings its amount in from 0
+    /// there, and below half amount leaves the original's amount as it is.
+    #[test]
+    fn amount_steps_switches_and_choices_at_half_and_fades_in_their_amount() {
+        let mut original = DevelopSettings::default();
+        original.lens_blur.amount = 50.0;
+        original.optics.lens_profile = true;
+        let style = serde_json::to_value(crate::VignetteStyle::ColorPriority).unwrap();
+        let p = preset(json!({
+            "lens_blur": {"enabled": true, "amount": 80.0},
+            "treatment": "bw",
+            "optics": {"lens_profile": false},
+            "vignette": {"style": style, "amount": -40.0},
+        }));
+        let mut current = original.clone();
+        current.light.exposure = 1.0;
+        let low = p.apply_on(&current, &original, 0.25);
+        assert!(!low.lens_blur.enabled);
+        assert_eq!(low.lens_blur.amount, 50.0, "below half the original's own amount");
+        assert_eq!(low.treatment, original.treatment);
+        assert!(low.optics.lens_profile);
+        assert_eq!((low.vignette.style, low.vignette.amount), (original.vignette.style, original.vignette.amount));
+        assert_eq!(low.light.exposure, 1.0, "a setting the preset doesn't name keeps the photo's value");
+        let half = p.apply_on(&current, &original, 0.5);
+        assert!(half.lens_blur.enabled);
+        assert!((half.lens_blur.amount - 40.0).abs() < 1e-9, "{}", half.lens_blur.amount);
+        assert_eq!(half.treatment, crate::Treatment::Bw);
+        assert!(!half.optics.lens_profile);
+        assert_eq!(half.vignette.style, crate::VignetteStyle::ColorPriority);
+        assert!((half.vignette.amount + 20.0).abs() < 1e-9, "{}", half.vignette.amount);
+        assert_eq!(p.apply_on(&current, &original, 0.0), current, "0 % changes nothing");
+    }
+
+    #[test]
+    fn zero_amount_mask_preset_leaves_settings_unchanged_and_can_be_applied_later() {
+        let photo = DevelopSettings { masks: vec![crate::Mask { id: 9, name: "Existing".into(), ..Default::default() }], ..Default::default() };
+        let p = preset(json!({"light": {"exposure": 1.0}, "masks": [{"name": "New", "adjust": {"amount": 80.0}}]}));
+        for amount in [0.0, -0.5, f64::NAN] {
+            let unchanged = p.apply_on(&photo, &photo, amount);
+            assert_eq!(unchanged, photo);
+            let out = p.apply(&unchanged, 1.0);
+            assert_eq!(out.light.exposure, 1.0);
+            assert_eq!(out.masks.len(), 2);
+            assert_eq!(out.masks[0], photo.masks[0]);
+            assert_eq!(out.masks[1].name, "New");
+            assert_eq!(out.masks[1].adjust.amount, 80.0);
+        }
+        // with an import state, 0 % is that state for the settings the preset names (#2207), and still
+        // adds no mask
+        let mut current = photo.clone();
+        current.light.exposure = 2.0;
+        current.curve.master = pts(&[(0.0, 0.1), (1.0, 0.9)]);
+        let original = DevelopSettings { light: crate::Light { exposure: -0.5, ..Default::default() }, ..Default::default() };
+        let q =
+            preset(json!({"light": {"exposure": 1.0}, "curve": {"master": pts(&[(0.0, 0.0), (0.5, 0.7), (1.0, 1.0)])}, "masks": [{"name": "New"}]}));
+        let out = q.apply_on(&current, &original, 0.0);
+        assert_eq!(out.light.exposure, -0.5);
+        assert!(out.curve.master.is_empty(), "the original's curve, point for point");
+        assert_eq!(out.masks, current.masks);
+    }
+
+    /// Every leaf of `v` that is not a number (and every list's length), by path.
+    fn non_numbers(v: &Value, path: &str, out: &mut Vec<(String, Value)>) {
+        match v {
+            Value::Object(o) => o.iter().for_each(|(k, v)| non_numbers(v, &format!("{path}/{k}"), out)),
+            Value::Array(a) => {
+                out.push((format!("{path}#len"), Value::from(a.len())));
+                a.iter().enumerate().for_each(|(i, v)| non_numbers(v, &format!("{path}/{i}"), out));
+            }
+            Value::Number(_) => {}
+            v => out.push((path.to_string(), v.clone())),
+        }
+    }
+
+    /// Across the whole Amount range a preset has one step, at half amount (#2207): below it the
+    /// switches, choices and lists stay as at 1 %, from it as at 50 %; the numbers and tone curves
+    /// move in proportion to the amount throughout, and the strength of a changed choice fades in
+    /// from 0 once the choice is the preset's.
+    #[test]
+    fn amount_has_one_step_at_half_and_blends_the_rest() {
+        let mut a = DevelopSettings::default();
+        a.profile.id = "lc.vivid".into();
+        a.profile.amount = 140.0;
+        a.treatment = crate::Treatment::Bw;
+        a.light.exposure = 0.8;
+        a.curve.master = pts(&[(0.0, 0.0), (0.3, 0.2), (0.7, 0.8), (1.0, 1.0)]);
+        a.curve.green = pts(&[(0.0, 0.05), (1.0, 0.9)]);
+        a.grain.amount = 30.0;
+        a.grain.seed = 777;
+        a.vignette.style = crate::VignetteStyle::ColorPriority;
+        a.vignette.amount = -25.0;
+        a.lens_blur = crate::LensBlur { enabled: true, amount: 60.0, focal_distance: 30.0, focal_range: 20.0 };
+        a.optics.remove_ca = true;
+        let p = Preset::from_settings("p", "P", "User", &a, &SettingsGroup::default_copy());
+        let mut original = DevelopSettings::default();
+        original.curve.master = pts(&[(0.0, 0.1), (0.5, 0.45), (1.0, 1.0)]);
+        original.light.exposure = -0.4;
+        let mut current = original.clone();
+        current.light.exposure = 2.0;
+        let leaves = |t: f64| {
+            let mut v = Vec::new();
+            non_numbers(&p.apply_on(&current, &original, t).to_json(), "", &mut v);
+            v
+        };
+        let (below, above) = (leaves(0.01), leaves(0.5));
+        assert_ne!(below, above, "the choices step at half amount");
+        let y0 = eval(&original.curve.master, 0.3);
+        for i in 2..=200 {
+            let t = f64::from(i) / 100.0;
+            let out = p.apply_on(&current, &original, t);
+            if i != 100 {
+                // (at exactly 100 % the preset is merged as it is: its own curve points)
+                assert_eq!(leaves(t), if t < 0.5 { below.clone() } else { above.clone() }, "{t}: a switch, choice or list moved off its side");
+            }
+            let want = (-0.4 + 1.2 * t).min(5.0);
+            assert!((out.light.exposure - want).abs() < 1e-9, "{t}: exposure {}", out.light.exposure);
+            let (profile, blur) = if t < 0.5 { (original.profile.amount, original.lens_blur.amount) } else { ((140.0 * t).min(200.0), 60.0 * t) };
+            assert!((out.profile.amount - profile).abs() < 1e-9, "{t}: profile amount {}", out.profile.amount);
+            assert!((out.lens_blur.amount - blur).abs() < 1e-9, "{t}: lens blur amount {}", out.lens_blur.amount);
+            let y = eval(&out.curve.master, 0.3);
+            let want = (y0 + (0.2 - y0) * t).clamp(0.0, 1.0);
+            assert!((y - want).abs() < 1e-9, "{t}: curve y(0.3) {y}, want {want}");
+        }
+    }
     #[test]
     fn deep_merge_objects() {
         let mut a = json!({"x": {"a": 1, "b": 2}, "y": [1]});
