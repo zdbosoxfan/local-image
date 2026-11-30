@@ -61,7 +61,7 @@ jobs:
       - name: Audit assets and dependencies
         run: |
           cargo +1.98.1 xtask assets
-          cargo +1.98.1 xtask deps-pure
+          cargo +1.98.1 xtask deps-native
       # Installers are never built from a tree whose portable lane has not passed.
       - name: Fast portable test lane
         env:

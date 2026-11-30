@@ -15,12 +15,12 @@
 //!     secrets are set (see `sign`).
 //! cargo xtask check-icons [path/to/local-image.wxs]
 //!     the MSI's advertised-shortcut icon references (ICE50), without building.
-//! cargo xtask deps-pure
-//!     fails if a C/C++-building crate (ring, openssl-sys, aws-lc-sys, cmake, bindgen, cc) is in
-//!     the dependency graph (`cargo tree`, all platforms). Allowed: ring under rustls or rustls-webpki
-//!     and `cc` under ring (docs/DEVELOPMENT.md#crypto-provider-exception), and `cc` under the known
-//!     leftovers in `CC_KNOWN` (blake3's unused build-dependency, tract-linalg, wayland-backend,
-//!     platform-only crates).
+//! cargo xtask deps-native   (alias: deps-pure)
+//!     fails if a crate that builds native code is in the dependency graph (`cargo tree`, all
+//!     platforms) without an entry in docs/native-deps.toml, or if an entry lacks reason, licence,
+//!     platforms, shipping or fallback. Native means a native crate itself (ring, openssl-sys,
+//!     openssl-src, aws-lc-sys, aws-lc-rs) or a crate that build-depends on cc, cmake or bindgen;
+//!     an entry's `only-under` limits which dependents may pull it in.
 //! cargo xtask upstream-check [--offline]
 //!     for every algorithm ported from another project (docs/PORTS.md), the upstream commits that
 //!     touched its source file since the commit it was ported from — what to review and re-port.
@@ -587,7 +587,7 @@ const USAGE: &str = "usage: cargo xtask <task>
   package linux [--skip-build]
   package windows [--arch x64|x86|arm64] [--skip-build]
   check-icons [file.wxs]
-  deps-pure
+  deps-native (alias: deps-pure)
   upstream-check [--offline]
   upstream-reviewed <repo> <sha> [--upstream-dir DIR]
   port <repo> <sha> [--upstream-dir DIR] [--dry-run | --allow-delete | --record [--files A,B]]
@@ -612,7 +612,7 @@ fn main() -> Result<()> {
             _ => bail!("{USAGE}"),
         },
         Some("check-icons") => check_icons(&args.get(1).map(PathBuf::from).unwrap_or_else(|| root().join("packaging").join("windows").join("local-image.wxs"))),
-        Some("deps-pure") => deps_pure(),
+        Some("deps-native" | "deps-pure") => deps_native(),
         Some("upstream-check") => upstream_check(&root(), flag("--offline")),
         Some("upstream-reviewed") => match (positional(1), positional(2)) {
             (Some(repo), Some(sha)) => upstream::upstream_reviewed(&root(), repo, sha, &upstream_dir()),
@@ -653,29 +653,71 @@ fn main() -> Result<()> {
     }
 }
 
-// deps-pure
+// deps-native
 
-/// Crates that compile C/C++/assembly (or drive a C toolchain). Allowed only as ring under rustls or
-/// rustls-webpki, `cc` under ring, and `cc` under the `CC_KNOWN` crates below.
-const IMPURE: &[&str] = &["ring", "openssl-sys", "openssl-src", "aws-lc-sys", "aws-lc-rs", "cmake", "bindgen", "cc"];
+/// Crates that are native code themselves (C/assembly crypto, OpenSSL).
+const NATIVE_CRATES: &[&str] = &["ring", "openssl-sys", "openssl-src", "aws-lc-sys", "aws-lc-rs"];
+/// Build tools that compile or generate native code for the crate that build-depends on them.
+const NATIVE_BUILD_TOOLS: &[&str] = &["cc", "cmake", "bindgen"];
+/// The approved list; see docs/DEVELOPMENT.md#native-dependencies.
+const NATIVE_DEPS_FILE: &str = "docs/native-deps.toml";
 
-/// Crates still allowed to build-depend on `cc`. blake3 never calls it (`pure`); the rest are
-/// known leftovers to remove: tract-linalg (x86_64/arm64 asm kernels), wayland-backend
-/// (log_shim.c), and platform-only android-activity, iana-time-zone-haiku, libfuzzer-sys.
-const CC_KNOWN: &[&str] = &["blake3", "tract-linalg", "wayland-backend", "android-activity", "iana-time-zone-haiku", "libfuzzer-sys"];
+/// One `[[native]]` entry of [`NATIVE_DEPS_FILE`].
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+struct NativeDep {
+    #[serde(rename = "crate")]
+    name: String,
+    #[serde(default)]
+    only_under: Vec<String>,
+    reason: Option<String>,
+    licence: Option<String>,
+    platforms: Option<String>,
+    shipping: Option<String>,
+    fallback: Option<String>,
+}
 
-/// Lists the deny-listed crates in the `cargo tree` edges (`parent child` per line, normal and
-/// build dependencies of every platform); `cc` only under `CC_KNOWN` crates. Cargo.lock itself
-/// is no use here: it also lists optional dependencies no enabled feature ever activates.
-fn impure_crates(edges: &str) -> Vec<String> {
+fn parse_native_deps(text: &str) -> Result<Vec<NativeDep>> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct File {
+        #[serde(default)]
+        native: Vec<NativeDep>,
+    }
+    let file: File = toml::from_str(text).with_context(|| format!("parse {NATIVE_DEPS_FILE}"))?;
+    let mut incomplete = Vec::new();
+    for d in &file.native {
+        let fields = [("reason", &d.reason), ("licence", &d.licence), ("platforms", &d.platforms), ("shipping", &d.shipping), ("fallback", &d.fallback)];
+        let missing: Vec<&str> = fields.iter().filter(|(_, v)| v.as_deref().is_none_or(|v| v.trim().is_empty())).map(|(k, _)| *k).collect();
+        if !missing.is_empty() {
+            incomplete.push(format!("{} lacks {}", d.name, missing.join(", ")));
+        }
+    }
+    if !incomplete.is_empty() {
+        bail!("{NATIVE_DEPS_FILE}: {}. Every entry needs reason, licence, platforms, shipping and fallback.", incomplete.join("; "));
+    }
+    Ok(file.native)
+}
+
+/// Native code in the `cargo tree` edges (`parent child` per line, normal and build dependencies
+/// of every platform) that `approved` does not cover. Cargo.lock itself is no use here: it also
+/// lists optional dependencies no enabled feature ever activates.
+fn unapproved_native(edges: &str, approved: &[NativeDep]) -> Vec<String> {
+    let entry = |name: &str| approved.iter().find(|d| d.name == name);
     let mut found = Vec::new();
     for line in edges.lines() {
         let mut it = line.split_whitespace();
         let (Some(parent), Some(child)) = (it.next(), it.next()) else { continue };
-        // Only these crypto build edges are permitted; see docs/DEVELOPMENT.md#crypto-provider-exception.
-        let tls_crypto = matches!((parent, child), ("rustls" | "rustls-webpki", "ring") | ("ring", "cc"));
-        if IMPURE.contains(&child) && !tls_crypto && (child != "cc" || !CC_KNOWN.contains(&parent)) {
-            found.push(format!("{child} (needed by {parent})"));
+        if NATIVE_CRATES.contains(&child) {
+            match entry(child) {
+                None => found.push(format!("{child} (needed by {parent})")),
+                Some(d) if !d.only_under.is_empty() && !d.only_under.iter().any(|p| p == parent) => {
+                    found.push(format!("{child} (needed by {parent}; approved only under {})", d.only_under.join(", ")));
+                }
+                Some(_) => {}
+            }
+        } else if NATIVE_BUILD_TOOLS.contains(&child) && entry(parent).is_none() {
+            found.push(format!("{parent} (builds native code with {child})"));
         }
     }
     found.sort();
@@ -713,22 +755,51 @@ fn dependency_edges() -> Result<String> {
     Ok(edges)
 }
 
-fn deps_pure() -> Result<()> {
-    let found = impure_crates(&dependency_edges()?);
+fn approved_native_deps() -> Result<Vec<NativeDep>> {
+    let path = root().join(NATIVE_DEPS_FILE);
+    parse_native_deps(&std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?)
+}
+
+fn deps_native() -> Result<()> {
+    let approved = approved_native_deps()?;
+    let found = unapproved_native(&dependency_edges()?, &approved);
     if !found.is_empty() {
-        bail!("Unapproved C-building crates: {}. Only rustls's ring crypto provider and the CC_KNOWN crates may build C or assembly.", found.join(", "));
+        bail!(
+            "Unapproved native dependencies: {}. Rust is the default; to add one, give it a [[native]] entry in {NATIVE_DEPS_FILE} \
+             with reason, licence, platforms, shipping and fallback (docs/DEVELOPMENT.md#native-dependencies).",
+            found.join(", ")
+        );
     }
-    println!("deps-pure: pure Rust except for the ring crypto provider used by rustls (known cc parents allowed)");
+    println!("deps-native: every native dependency is approved in {NATIVE_DEPS_FILE} ({} entries)", approved.len());
     Ok(())
 }
 
 #[cfg(test)]
-mod deps_pure_tests {
+mod deps_native_tests {
     use super::*;
 
+    const APPROVED: &str = r#"
+[[native]]
+crate = "ring"
+only-under = ["rustls", "rustls-webpki"]
+reason = "r"
+licence = "l"
+platforms = "p"
+shipping = "s"
+fallback = "f"
+
+[[native]]
+crate = "blake3"
+reason = "r"
+licence = "l"
+platforms = "p"
+shipping = "s"
+fallback = "f"
+"#;
+
     #[test]
-    fn the_workspace_graph_has_no_new_c_building_crates() {
-        assert_eq!(impure_crates(&dependency_edges().unwrap()), Vec::<String>::new());
+    fn the_workspace_graph_has_only_approved_native_dependencies() {
+        assert_eq!(unapproved_native(&dependency_edges().unwrap(), &approved_native_deps().unwrap()), Vec::<String>::new());
     }
 
     #[test]
@@ -739,9 +810,30 @@ mod deps_pure_tests {
     }
 
     #[test]
-    fn the_deny_list_catches_ring_and_stray_cc() {
-        let edges = "li-ai ureq\nrustls ring\nrustls-webpki ring\nring cc\nx ring\nx cc\nblake3 cc\n";
-        assert_eq!(impure_crates(edges), vec!["cc (needed by x)".to_string(), "ring (needed by x)".to_string()]);
+    fn listed_native_dependencies_pass() {
+        let approved = parse_native_deps(APPROVED).unwrap();
+        assert!(unapproved_native("li-ai ureq\nrustls ring\nrustls-webpki ring\nring cc\nblake3 cc\n", &approved).is_empty());
+    }
+
+    #[test]
+    fn unlisted_native_dependencies_fail() {
+        let approved = parse_native_deps(APPROVED).unwrap();
+        assert_eq!(
+            unapproved_native("x ring\nx cc\ny openssl-sys\nz cmake\n", &approved),
+            [
+                "openssl-sys (needed by y)",
+                "ring (needed by x; approved only under rustls, rustls-webpki)",
+                "x (builds native code with cc)",
+                "z (builds native code with cmake)",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_entry_missing_a_field_fails() {
+        let err =
+            parse_native_deps("[[native]]\ncrate = \"x\"\nreason = \"r\"\nlicence = \" \"\nplatforms = \"p\"\nshipping = \"s\"\n").err().expect("refused");
+        assert!(err.to_string().contains("x lacks licence, fallback"), "{err}");
     }
 }
 
