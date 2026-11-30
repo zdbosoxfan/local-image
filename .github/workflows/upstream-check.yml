@@ -1,0 +1,110 @@
+name: Weekly upstream check
+# Runs the upstream review on GitHub's runners, so it needs no workstation or app to be up, and
+# keeps one open issue titled "Upstream check" with the latest report (docs/DEVELOPMENT.md).
+on:
+  schedule:
+    - cron: '17 12 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: upstream-check
+  cancel-in-progress: false
+jobs:
+  report:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # With a SHA ref the action cannot infer the toolchain from the ref name: pass it.
+      - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
+        with:
+          toolchain: 1.98.1
+      # Online build of xtask alone; the `cargo xtask` alias is --offline and would need the
+      # whole workspace fetched first.
+      - name: Build xtask
+        run: cargo +1.98.1 build --locked --quiet -p xtask
+      - name: Run the upstream tasks
+        id: run
+        run: |
+          mkdir -p report
+          # upstream-check clones every upstream blob-less into target/upstream; the other two
+          # read those clones. Each keeps its output when it fails, so the issue shows why.
+          set +e
+          target/debug/xtask upstream-check > report/check.txt 2>&1
+          echo "check=$?" >> "$GITHUB_OUTPUT"
+          target/debug/xtask upstream-report > report/new.md 2>&1
+          echo "new=$?" >> "$GITHUB_OUTPUT"
+          # Thousands of commits can await a cutoff: the issue lists the oldest 30 per upstream.
+          target/debug/xtask upstream-report --rows 30 > report/new-issue.md 2>&1
+          target/debug/xtask upstream-drift > report/drift.md 2>&1
+          echo "drift=$?" >> "$GITHUB_OUTPUT"
+      - name: Write the issue body
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CHECK: ${{ steps.run.outputs.check }}
+          NEW: ${{ steps.run.outputs.new }}
+          DRIFT: ${{ steps.run.outputs.drift }}
+        run: |
+          # Issue bodies hold 65536 characters; the long, unbounded parts are cut to fit and
+          # the whole report stays in the run's artifact.
+          fit() { if [ "$(wc -c < "$1")" -gt "$2" ]; then head -c "$2" "$1"; printf '\n[cut: the full text is in the run artifact]\n'; else cat "$1"; fi; }
+          status() { [ "$1" = 0 ] && echo ok || echo "failed (exit $1)"; }
+          {
+            echo "Weekly report of $(date -u +%F), [run]($RUN_URL); full text in its \`upstream-report\` artifact."
+            echo "Commands: \`upstream-check\` $(status "$CHECK"), \`upstream-report\` $(status "$NEW"), \`upstream-drift\` $(status "$DRIFT")."
+            echo
+            echo "## Storytold upstreams: commits past the review cutoffs"
+            echo
+            fit report/new-issue.md 35000
+            echo
+            echo "## Borrowed sources (docs/PORTS.md file rows)"
+            echo
+            tail -n 1 report/check.txt
+            echo
+            echo "<details><summary>Rows that could not be checked, then rows with newer upstream commits</summary>"
+            echo
+            echo '```text'
+            # Row heads only; their commit lists are in the artifact's check.txt.
+            { grep -E '^[!?]' report/check.txt; grep '^•' report/check.txt; } > report/check-open.txt
+            fit report/check-open.txt 15000
+            echo '```'
+            echo
+            echo "</details>"
+            echo
+            echo "<details><summary>Drift of the mapped directories at the review cutoffs</summary>"
+            echo
+            fit report/drift.md 8000
+            echo
+            echo "</details>"
+          } > report/body.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upstream-report
+          path: report/
+      - name: Create or update the "Upstream check" issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          found="$(gh issue list --state all --limit 1000 --json number,state,title \
+            --jq '[.[] | select(.title == "Upstream check")] | sort_by(.number) | .[0] // empty | "\(.number) \(.state)"')"
+          if [ -z "$found" ]; then
+            gh issue create --title "Upstream check" --body-file report/body.md
+            exit 0
+          fi
+          number="${found% *}"
+          gh issue edit "$number" --body-file report/body.md
+          # A closed report issue reopens: each week's report is new work to triage.
+          if [ "${found#* }" = CLOSED ]; then gh issue reopen "$number"; fi
+      - name: Fail when upstream-check failed
+        if: steps.run.outputs.check != '0'
+        env:
+          CHECK: ${{ steps.run.outputs.check }}
+        run: |
+          echo "::error::cargo xtask upstream-check exited $CHECK; see the Upstream check issue."
+          exit 1

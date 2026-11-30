@@ -46,6 +46,10 @@
 //!     a markdown table of how each mapped directory of our committed tree differs from the
 //!     upstream at REV (default: its review cutoff): identical, changed and one-sided files, and
 //!     a line count of each side's lines the other lacks. Writes nothing.
+//! cargo xtask upstream-report [--upstream-dir DIR] [--rows N]
+//!     markdown: each storytold upstream's commits past its review cutoff, as `port` would take
+//!     them (mapped, unmapped, skipped paths only, already ported); --rows lists only the oldest N
+//!     to port. Run weekly by .github/workflows/upstream-check.yml. Writes nothing.
 //! cargo xtask assets
 //!     audit asset attribution rows and referenced licence files.
 //! cargo xtask tool-icons
@@ -78,6 +82,7 @@ mod icons;
 mod macos;
 mod test_lane;
 mod upstream;
+mod upstream_report;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask sits in the workspace").to_path_buf()
@@ -593,6 +598,7 @@ const USAGE: &str = "usage: cargo xtask <task>
   upstream-reviewed <repo> <sha> [--upstream-dir DIR]
   port <repo> <sha> [--upstream-dir DIR] [--dry-run | --allow-delete | --record [--files A,B]]
   upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV]
+  upstream-report [--upstream-dir DIR] [--rows N]
   assets
   icons
   tool-icons
@@ -623,6 +629,7 @@ fn main() -> Result<()> {
             print!("{}", upstream::upstream_drift(&root(), &upstream_dir(), value("--repo").as_deref(), value("--rev").as_deref())?);
             Ok(())
         }
+        Some("upstream-report") => upstream_report::run(&root(), &upstream_dir(), value("--rows").as_deref()),
         Some("port") => match upstream::PortArgs::parse(&args[1..]) {
             Ok(a) => {
                 let code = match upstream::port(&root(), &a.repo, &a.sha, &upstream_dir(), a.mode, &a.options) {
