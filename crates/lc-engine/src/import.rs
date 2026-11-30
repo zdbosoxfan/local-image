@@ -977,24 +977,38 @@ impl ImportJob {
                 // and names the copy when the file itself has none
                 let raw = info.kind == MediaKind::Raw;
                 let has_embedded_xmp = raw || matches!(info.format.to_ascii_uppercase().as_str(), "JPEG" | "JPG" | "TIFF" | "TIF" | "PNG" | "WEBP");
-                let sidecar_file = crate::sidecar::find_sidecar_for_import(&stems, self.naming, &path).and_then(|f| crate::sidecar::read_sidecar_text(&f));
-                let from_file = sidecar_file.is_none();
-                let packet = sidecar_file.or_else(|| info.xmp.clone().filter(|_| has_embedded_xmp));
-                let mut sidecar = packet.and_then(|x| match crate::sidecar::parse_sidecar(&x, raw) {
-                    Ok(sc) => Some(sc),
-                    Err(e) => {
-                        log::warn!("import {path}: XMP: {e}");
-                        None
-                    }
-                });
+                let mut embedded_sidecar =
+                    info.xmp.as_deref().filter(|_| has_embedded_xmp).and_then(|x| match crate::sidecar::parse_sidecar(x, raw) {
+                        Ok(sc) => Some(sc),
+                        Err(e) => {
+                            log::warn!("import {path}: embedded XMP: {e}");
+                            None
+                        }
+                    });
                 // Embedded XMP on a rendered file (JPEG, TIFF, PNG, WebP) has develop adjustments
                 // already baked into the pixels; only raws/DNGs keep foreign develop settings from embedded XMP.
-                if from_file
-                    && !raw
-                    && let Some(sc) = &mut sidecar
-                {
+                if !raw && let Some(sc) = &mut embedded_sidecar {
                     sc.develop = None;
                 }
+                let external_sidecar = crate::sidecar::find_sidecar_for_import(&stems, self.naming, &path)
+                    .and_then(|f| crate::sidecar::read_sidecar_text(&f))
+                    .and_then(|x| match crate::sidecar::parse_sidecar(&x, raw) {
+                        Ok(sc) => Some(sc),
+                        Err(e) => {
+                            log::warn!("import {path}: XMP: {e}");
+                            None
+                        }
+                    });
+                // the sidecar wins for what it states; the file's own XMP fills in the rest
+                let sidecar = match (embedded_sidecar, external_sidecar) {
+                    (Some(mut embedded), Some(external)) => {
+                        embedded.override_with(external);
+                        Some(embedded)
+                    }
+                    (Some(embedded), None) => Some(embedded),
+                    (None, Some(external)) => Some(external),
+                    (None, None) => None,
+                };
                 if info.captured.is_none() {
                     info.captured = sidecar.as_ref().and_then(|sc| sc.captured.clone());
                 }
