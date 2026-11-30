@@ -1,0 +1,104 @@
+//! Burn in a 32-bit document keeps light above white (#12674); other colours, and 8- and 16-bit
+//! documents, keep their results. Adapted from upstream's tests of the same name: the reference's
+//! linear Midtones curve (photocraft c64cab2e1) is not ported here, because it was fitted to
+//! upstream's once-per-stroke tone, which our Burn does not have yet.
+
+use crate::Session;
+use serde_json::{Value, json};
+
+/// The reference's test colours (8-bit RGB): grey 32, 128 and 224, red, skin and pastel.
+const PATCHES: [[u8; 3]; 6] = [[32, 32, 32], [128, 128, 128], [224, 224, 224], [200, 40, 40], [220, 170, 140], [180, 200, 230]];
+const SIDE: i32 = 60;
+
+/// An RGB document of `PATCHES` side by side at `depth` bits.
+fn patches(depth: u32) -> Session {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": SIDE * PATCHES.len() as i32, "height": SIDE, "depth": depth, "mode": "rgb"})).unwrap();
+    s.edit("patches", |doc, active| {
+        let b = doc.bounds();
+        let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
+        let fmt = surf.format();
+        let mut data = Vec::new();
+        for _ in b.y0..b.y1 {
+            for x in b.x0..b.x1 {
+                let c = PATCHES[(x / SIDE) as usize].map(|v| f32::from(v) / 255.0);
+                data.extend(photocraft_raster::from_rgba(&fmt, [c[0], c[1], c[2], 1.0]));
+            }
+        }
+        surf.write_region(b, &data);
+        Ok(())
+    })
+    .unwrap();
+    s
+}
+
+fn rgb(s: &Session, x: i32, y: i32) -> [f32; 3] {
+    let d = s.active().unwrap();
+    let p = d.doc.layer(d.active_layer.unwrap()).unwrap().surface().unwrap().rgba(x, y);
+    [p[0], p[1], p[2]]
+}
+
+/// One Burn click (default Midtones, Protect Tones, 50 %, plus `extra`) with a hard 40 px tip on
+/// each patch's centre; the stored values there.
+fn burn_each(s: &mut Session, extra: Value) -> Vec<[f32; 3]> {
+    (0..PATCHES.len() as i32)
+        .map(|i| {
+            let (x, y) = (i * SIDE + SIDE / 2, SIDE / 2);
+            let mut p = json!({"points": [[x, y]], "size": 40, "hardness": 100});
+            if let (Some(p), Some(e)) = (p.as_object_mut(), extra.as_object()) {
+                p.extend(e.clone());
+            }
+            s.execute("paint.burn", p).unwrap();
+            rgb(s, x, y)
+        })
+        .collect()
+}
+
+/// Fill the first patch with the linear colour `c`.
+fn fill_first(s: &mut Session, c: [f32; 3]) {
+    s.edit("bright", |doc, active| {
+        let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
+        let r = photocraft_geom::Rect::new(0, 0, SIDE, SIDE);
+        let px = photocraft_raster::from_rgba(&surf.format(), [c[0], c[1], c[2], 1.0]);
+        surf.write_region(r, &px.repeat((SIDE * SIDE) as usize));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn burn_keeps_8_and_16_bit_results() {
+    // Pinned from main f58703de: the 32-bit change leaves these depths alone.
+    let mut s = patches(8);
+    let got: Vec<_> = burn_each(&mut s, json!({})).into_iter().map(|c| c.map(|v| (v * 255.0).round() as u16)).collect();
+    assert_eq!(got, [[28, 28, 28], [115, 115, 115], [222, 222, 222], [172, 34, 34], [210, 163, 134], [175, 194, 224]]);
+    let mut s = patches(16);
+    let got: Vec<_> = burn_each(&mut s, json!({})).into_iter().map(|c| c.map(|v| (v * 65535.0).round() as u16)).collect();
+    assert_eq!(got, [[7209, 7209, 7209], [29479, 29479, 29479], [57066, 57066, 57066], [44159, 8832, 8832], [54098, 41803, 34426], [44970, 49967, 57462]]);
+}
+
+#[test]
+fn burn_keeps_light_above_white_in_32_bit() {
+    // Gamut compression pulled every channel of (4.0, 1.5, 0.2) to 1.0; Highlights darkens the
+    // light above white, but not down to 1.0.
+    for extra in [json!({}), json!({"exposure": 100}), json!({"range": "shadows"}), json!({"range": "highlights"}), json!({"protectTones": false})] {
+        let mut s = patches(32);
+        fill_first(&mut s, [4.0, 1.5, 0.2]);
+        let c = burn_each(&mut s, extra.clone())[0];
+        assert!(c[0] > 1.0, "Burn with {extra} clipped light above white: {c:?}");
+    }
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": SIDE, "height": SIDE, "depth": 32, "mode": "gray"})).unwrap();
+    s.edit("bright", |doc, active| {
+        let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
+        let px = photocraft_raster::from_rgba(&surf.format(), [2.0, 2.0, 2.0, 1.0]);
+        surf.write_region(photocraft_geom::Rect::new(0, 0, SIDE, SIDE), &px.repeat((SIDE * SIDE) as usize));
+        Ok(())
+    })
+    .unwrap();
+    let before = rgb(&s, SIDE / 2, SIDE / 2)[0];
+    assert!(before > 1.0, "{before}");
+    s.execute("paint.burn", json!({"points": [[SIDE / 2, SIDE / 2]], "size": 40, "hardness": 100})).unwrap();
+    let after = rgb(&s, SIDE / 2, SIDE / 2)[0];
+    assert!(after > 1.0, "32-bit Grayscale Burn clipped {before} to {after}");
+}

@@ -958,3 +958,6 @@ mod tests;
 
 #[cfg(test)]
 mod dodge_32bit_linear_tests;
+
+#[cfg(test)]
+mod burn_32bit_linear_tests;
