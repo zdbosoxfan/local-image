@@ -154,7 +154,7 @@ pub fn parse_cube_with_domain(text: &str) -> Result<ParsedLut, LutError> {
         let mut it = line.split_whitespace();
         let key = it.next().unwrap_or("");
         let nums = |it: std::str::SplitWhitespace<'_>| -> Result<[f32; 3], LutError> {
-            let v: Vec<f32> = it.filter_map(|s| s.parse().ok()).collect();
+            let v: Vec<f32> = it.map(|s| s.parse().ok()).collect::<Option<_>>().ok_or_else(|| LutError(format!("bad line `{line}`")))?;
             if v.len() == 3 { Ok([v[0], v[1], v[2]]) } else { err(format!("bad line `{line}`")) }
         };
         match key {
@@ -523,6 +523,15 @@ mod tests {
     fn cube_rejects_invalid_numeric_fields() {
         let text = "LUT_3D_SIZE 2\n0.25 nope 0.5 0.75\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n";
         assert!(parse_cube(text).is_err(), "invalid numeric field must not be ignored");
+    }
+
+    #[test]
+    fn cube_rejects_non_numeric_domain_tokens() {
+        let rows: String = (0..8).map(|i| format!("{} {} {}\n", i & 1, (i >> 1) & 1, i >> 2)).collect();
+        assert!(parse_cube_with_domain(&format!("LUT_3D_SIZE 2\nDOMAIN_MAX 1 1 1\n{rows}")).is_ok());
+        for domain in ["DOMAIN_MAX 1 x 2 3", "DOMAIN_MIN 0 x 0 0"] {
+            assert!(parse_cube_with_domain(&format!("LUT_3D_SIZE 2\n{domain}\n{rows}")).is_err(), "{domain}");
+        }
     }
 
     #[test]
