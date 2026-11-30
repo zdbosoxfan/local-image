@@ -1,0 +1,2 @@
+# Upstream ledgers only grow: branches that append different rows merge by keeping both.
+docs/upstream/ledger/*.tsv merge=union
