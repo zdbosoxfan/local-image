@@ -356,7 +356,8 @@ pub fn with_store_backend<R>(store: StoreBackend, run: impl FnOnce() -> R) -> R 
 static SETTINGS_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 thread_local! { static SESSION_REV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
 /// Changes with every save. A save through a [`with_store_backend`] store changes it only on that
-/// thread: other threads' sessions read other stores.
+/// thread, since other threads' sessions read other stores. That save still sets the model folder
+/// for the whole process ([`publish`] and the model folder cache).
 pub fn revision() -> u64 {
     SETTINGS_REV.load(std::sync::atomic::Ordering::Acquire).wrapping_add(SESSION_REV.with(std::cell::Cell::get))
 }
