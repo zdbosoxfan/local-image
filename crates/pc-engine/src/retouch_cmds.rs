@@ -651,6 +651,77 @@ fn dodge_burn_float(c: [f32; 3], e: f32, range: ToneRange, burn: bool, protect: 
     dodge_burn(c, e, range, burn, protect)
 }
 
+/// Dodge and Burn: a stroke tones each pixel once, from its original colour, mixed in by the
+/// stroke's coverage there (`toned` is the full-exposure colour). Dabs build up coverage as in a
+/// brush stroke, capped at full coverage, so Exposure caps a stroke the way Opacity caps a paint
+/// stroke: overlapping dabs and passes within one stroke don't compound the tone curve, and a
+/// new stroke builds on the last.
+fn tone_stroke(fmt: PixelFormat, toned: impl Fn([f32; 3]) -> [f32; 3]) -> impl FnMut(&mut Region, &Footprint) {
+    /// Side of the cells that remember, per touched pixel, the coverage applied so far and the
+    /// original pixel (copied from the working pixels the first time a dab reaches it). Dense
+    /// cells rather than a map per pixel: a map lookup per covered pixel made long strokes with
+    /// large brushes over ten times slower.
+    const CELL: i32 = 64;
+    struct Cell {
+        cov: Vec<f32>,
+        orig: Vec<f32>,
+    }
+    let mut cells: std::collections::HashMap<(i32, i32), Cell> = std::collections::HashMap::new();
+    let a = alpha_index(&fmt);
+    let n = fmt.channels();
+    move |work: &mut Region, fp: &Footprint| {
+        let r = fp.rect.intersect(&work.rect);
+        if r.is_empty() {
+            return;
+        }
+        let mut enc = [0.0f32; 8];
+        for cy in r.y0.div_euclid(CELL)..=(r.y1 - 1).div_euclid(CELL) {
+            for cx in r.x0.div_euclid(CELL)..=(r.x1 - 1).div_euclid(CELL) {
+                let cr = Rect::new(cx * CELL, cy * CELL, cx * CELL + CELL, cy * CELL + CELL);
+                let part = r.intersect(&cr);
+                if part.is_empty() {
+                    continue;
+                }
+                let len = (CELL * CELL) as usize;
+                // Coverage -1: not touched yet, so `orig` isn't filled in for that pixel.
+                let cell = cells.entry((cx, cy)).or_insert_with(|| Cell { cov: vec![-1.0; len], orig: vec![0.0; len * n] });
+                for y in part.y0..part.y1 {
+                    for x in part.x0..part.x1 {
+                        let k = fp.at(x, y).clamp(0.0, 1.0);
+                        if k <= 0.0 {
+                            continue;
+                        }
+                        let i = ((y - cr.y0) * CELL + (x - cr.x0)) as usize;
+                        let (Some(prev), Some(src)) = (cell.cov.get_mut(i), cell.orig.get_mut(i * n..i * n + n)) else { continue };
+                        if *prev < 0.0 {
+                            // First touch: the working pixel is still the original.
+                            src.copy_from_slice(work.px(x, y));
+                            *prev = 0.0;
+                        }
+                        // Dabs build up the stroke's coverage as a brush stroke's do (flow), up
+                        // to full coverage; the tone is applied once, from the original.
+                        let k = *prev + k * (1.0 - *prev);
+                        if k <= *prev {
+                            continue;
+                        }
+                        *prev = k;
+                        let o = to_rgba(&fmt, src);
+                        let t = toned([o[0], o[1], o[2]]);
+                        let m = [o[0] + (t[0] - o[0]) * k, o[1] + (t[1] - o[1]) * k, o[2] + (t[2] - o[2]) * k];
+                        from_rgba_into(&fmt, [m[0], m[1], m[2], o[3]], &mut enc);
+                        let px = work.px_mut(x, y);
+                        for c in 0..n {
+                            if Some(c) != a {
+                                px[c] = enc[c];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn tone_range(p: &Value, cmd: &str) -> Result<ToneRange> {
     match string(p, "range", "midtones") {
         "shadows" => Ok(ToneRange::Shadows),
@@ -669,11 +740,10 @@ fn dodge_burn_cmd(s: &mut Session, p: &Value, burn: bool) -> Result<Value> {
     let label = if burn { "Burn Tool" } else { "Dodge Tool" };
     let dmg = run_stroke(s, label, id, p, |_, surf, sel, lock| {
         let fmt = surf.format();
-        let sp = stroke.brush.spacing;
         // A 32-bit document keeps the gamma curve without clipping light above white.
         let float = fmt.sample == SampleType::F32;
-        let tone = |c: [f32; 3], k: f32| if float { dodge_burn_float(c, k, range, burn, protect) } else { dodge_burn(c, k, range, burn, protect) };
-        apply_dab_stroke(surf, &stroke, sel, lock, 0, |work, fp| color_dab(&fmt, work, fp, exposure, sp, tone)).map_err(|e| bad(cmd, e.to_string()))
+        let toned = move |c: [f32; 3]| if float { dodge_burn_float(c, exposure, range, burn, protect) } else { dodge_burn(c, exposure, range, burn, protect) };
+        apply_dab_stroke(surf, &stroke, sel, lock, 0, tone_stroke(fmt, toned)).map_err(|e| bad(cmd, e.to_string()))
     })?;
     Ok(json!({ "damage": damage_json(dmg) }))
 }
