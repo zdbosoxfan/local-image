@@ -2,7 +2,7 @@
 //! directory it moved, after we took it, at our file under the earlier name. Every doubt about
 //! which file an earlier name held is a refusal.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
 
@@ -583,9 +583,49 @@ impl Step<'_> {
     }
 }
 
+/// What `git log --follow <renames> --name-status --format=%H <pre> -- <path>` printed before git
+/// 2.56. Git 2.56 follows each parent of a merge under its own name, and walks a commit two lines
+/// share under the name of whichever line it reached it from last, so its walk depends on git's
+/// version. This one keeps the old walk: the commits in `git rev-list` order, one name for all
+/// lines, changed only where a commit adds the name as a rename or copy of another file, which
+/// `git log --follow` of that one commit pairs the same in every version.
+fn follow_log(clone: &Path, renames: &str, pre: &str, path: &str) -> Result<String> {
+    let walk = git_out(clone, &["rev-list", pre])?;
+    let (mut name, mut from, mut out) = (path.to_string(), 0, String::new());
+    'names: loop {
+        let log = git_out(clone, &["log", "--no-follow", "--no-renames", "--full-history", "--no-merges", "--name-status", "--format=%H", pre, "--", &name])?;
+        let mut changes: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut commit = "";
+        for line in log.lines().filter(|l| !l.is_empty()) {
+            if line.contains('\t') {
+                changes.entry(commit).or_default().push(line);
+            } else {
+                commit = line;
+            }
+        }
+        for (i, commit) in walk.lines().enumerate().skip(from) {
+            let Some(lines) = changes.get(commit) else { continue };
+            if lines.iter().any(|l| l.starts_with('A')) {
+                let pair = git_out(clone, &["log", "--follow", renames, "--name-status", "--format=", "-n1", commit, "--", &name])?;
+                if let Some((pair, old)) = pair.lines().find_map(|l| match l.split('\t').collect::<Vec<_>>()[..] {
+                    [status, old, _] if status.starts_with(['R', 'C']) => Some((l, old)),
+                    _ => None,
+                }) {
+                    out.extend([commit, "\n", pair, "\n"]);
+                    (name, from) = (old.to_string(), i + 1);
+                    continue 'names;
+                }
+            }
+            out.extend([commit, "\n", &lines.join("\n"), "\n"]);
+        }
+        return Ok(out);
+    }
+}
+
 /// The earlier upstream names of `path` before `sha` whose mapped file we have, with that file, or
 /// why those names cannot be trusted. Exact renames are followed first; similar ones only when
-/// exact renames find nothing. `--follow` follows a name, not a file, and also reports copies: the
+/// exact renames find nothing. The walk (`follow_log`) follows a name, not a file, and also
+/// reports copies: the
 /// walk stops at the file's creation (`A`) and at a copy (`C`), since what precedes either is
 /// another file's history. It also stops at a commit that does not come before the one that
 /// renamed the current name away: `--follow` keeps one name across all lines, so there it walks
@@ -608,7 +648,7 @@ fn earlier_names(
 ) -> Result<Result<Vec<Earlier>, String>> {
     let pre = format!("{sha}^");
     for renames in ["-M100%", "-M"] {
-        let log = git_out(clone, &["log", "--follow", renames, "--name-status", "--format=%H", &pre, "--", path])?;
+        let log = follow_log(clone, renames, &pre, path)?;
         // A commit id on its own line, then `<status>\t<path>` lines; `R<score>\t<old>\t<new>` at a rename.
         // (earlier name, the commit that renamed it away, the commit where the file took it)
         let mut names: Vec<(&str, &str, Option<&str>)> = Vec::new();
