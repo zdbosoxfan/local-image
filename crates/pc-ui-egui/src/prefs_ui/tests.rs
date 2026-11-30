@@ -246,42 +246,47 @@ fn saving_keeps_preferences_another_instance_changed() {
 #[test]
 fn failed_preference_saves_are_retried() {
     use std::sync::atomic::{AtomicBool, Ordering};
-    let store = Arc::new(Mutex::new(None));
-    let fail = Arc::new(AtomicBool::new(true));
-    let mut app = app_on(&store, fail.clone());
-    tick(&mut app, &egui::Context::default());
-    app.run("prefs.set", json!({"values": {"interface.theme": "studio"}})).unwrap();
-    // The write fails: reported, and retried after a backoff rather than marked saved.
-    assert_eq!(persist(&mut app, 100.0), Some(SAVE_RETRY_S));
-    assert!(app.ui.status.starts_with("Couldn't save preferences: storage is full") && app.ui.status_error);
-    assert!(store.lock().unwrap().is_none());
-    assert_eq!(persist(&mut app, 101.0), Some(1.0), "not due yet");
-    // Storage works again: the pending change is written without another edit.
-    fail.store(false, Ordering::Relaxed);
-    assert_eq!(persist(&mut app, 102.0), None);
-    assert_eq!(stored(&store)["interface"]["theme"], "studio");
-    assert_eq!(app.ui.status, "Preferences saved");
-    assert_eq!(persist(&mut app, 103.0), None, "nothing left to save");
+    // Default AI settings, as the session has: the real ones would be synced in as an unsaved
+    // edit once any earlier test bumped the AI settings revision.
+    let ai = li_ai::settings::StoreBackend { load: Arc::new(|| Ok(None)), save: Arc::new(|_| Err("Test AI settings are read-only.".into())) };
+    li_ai::settings::with_store_backend(ai, || {
+        let store = Arc::new(Mutex::new(None));
+        let fail = Arc::new(AtomicBool::new(true));
+        let mut app = app_on(&store, fail.clone());
+        tick(&mut app, &egui::Context::default());
+        app.run("prefs.set", json!({"values": {"interface.theme": "studio"}})).unwrap();
+        // The write fails: reported, and retried after a backoff rather than marked saved.
+        assert_eq!(persist(&mut app, 100.0), Some(SAVE_RETRY_S));
+        assert!(app.ui.status.starts_with("Couldn't save preferences: storage is full") && app.ui.status_error);
+        assert!(store.lock().unwrap().is_none());
+        assert_eq!(persist(&mut app, 101.0), Some(1.0), "not due yet");
+        // Storage works again: the pending change is written without another edit.
+        fail.store(false, Ordering::Relaxed);
+        assert_eq!(persist(&mut app, 102.0), None);
+        assert_eq!(stored(&store)["interface"]["theme"], "studio");
+        assert_eq!(app.ui.status, "Preferences saved");
+        assert_eq!(persist(&mut app, 103.0), None, "nothing left to save");
 
-    // A persistent failure backs off up to a cap and raises a notice once.
-    fail.store(true, Ordering::Relaxed);
-    app.run("prefs.set", json!({"values": {"interface.theme": "classic"}})).unwrap();
-    let mut now = 200.0;
-    let mut delays = Vec::new();
-    for _ in 0..6 {
-        let wait = persist(&mut app, now).unwrap();
-        delays.push(wait);
-        now += wait;
-    }
-    assert_eq!(delays, [2.0, 4.0, 8.0, 16.0, SAVE_RETRY_MAX_S, SAVE_RETRY_MAX_S]);
-    assert_eq!(app.ui.notices.iter().filter(|n| n.error && n.title == "Preferences can't be saved").count(), 1);
-    // A newer change retries sooner than the backoff, but not on every frame.
-    app.run("prefs.set", json!({"values": {"interface.theme": "pro"}})).unwrap();
-    assert_eq!(persist(&mut app, now - 29.0), Some(1.0));
-    fail.store(false, Ordering::Relaxed);
-    assert_eq!(persist(&mut app, now - 28.0), None);
-    assert_eq!(stored(&store)["interface"]["theme"], "pro");
-    assert!(app.ui.notices.is_empty(), "the notice goes once preferences are saved");
+        // A persistent failure backs off up to a cap and raises a notice once.
+        fail.store(true, Ordering::Relaxed);
+        app.run("prefs.set", json!({"values": {"interface.theme": "classic"}})).unwrap();
+        let mut now = 200.0;
+        let mut delays = Vec::new();
+        for _ in 0..6 {
+            let wait = persist(&mut app, now).unwrap();
+            delays.push(wait);
+            now += wait;
+        }
+        assert_eq!(delays, [2.0, 4.0, 8.0, 16.0, SAVE_RETRY_MAX_S, SAVE_RETRY_MAX_S]);
+        assert_eq!(app.ui.notices.iter().filter(|n| n.error && n.title == "Preferences can't be saved").count(), 1);
+        // A newer change retries sooner than the backoff, but not on every frame.
+        app.run("prefs.set", json!({"values": {"interface.theme": "pro"}})).unwrap();
+        assert_eq!(persist(&mut app, now - 29.0), Some(1.0));
+        fail.store(false, Ordering::Relaxed);
+        assert_eq!(persist(&mut app, now - 28.0), None);
+        assert_eq!(stored(&store)["interface"]["theme"], "pro");
+        assert!(app.ui.notices.is_empty(), "the notice goes once preferences are saved");
+    });
 }
 
 #[test]

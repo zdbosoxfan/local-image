@@ -788,47 +788,51 @@ fn restoration_checkpoint_popup_owns_escape_without_cancelling_vector_brush_prev
 
 #[test]
 fn restoration_install_confirmation_escape_closes_only_the_top_modal_at_compact_size() {
-    for ppp in [1., 1.25, 2.] {
-        let mut h = harness_at(vec2(760., 480.), ppp);
-        open(h.state_mut());
-        h.run_steps(3);
-        inject(&mut h);
-        let preview = h.state().restoration.result.clone();
-        h.get_by_label("Install restoration models…").click();
-        h.run_steps(4);
-        let browser: egui::Rect = h.ctx.data(|d| d.get_temp(egui::Id::new("restoration-model-browser-rect"))).unwrap();
-        assert!(h.ctx.content_rect().contains_rect(browser), "{ppp}: child {browser:?}");
-        let _plan = crate::model_browser::test_install_plan(li_ai::browser::Plan {
-            files: vec![],
-            present: vec!["fixture-local-model".into()],
-            license: "Fixture licence".into(),
-            license_url: None,
-            gated: false,
-        });
-        h.run_steps(1);
-        h.get_all_by_label("Install").next().expect("actual model card install control").scroll_to_me();
-        h.run_steps(3);
-        h.get_all_by_label("Install").next().unwrap().click();
-        h.run_steps(3);
-        assert_eq!(h.ctx.memory(|m| m.top_modal_layer()).unwrap().id, egui::Id::new("browser-confirm"));
-        let confirm: egui::Rect = h.ctx.data(|d| d.get_temp(egui::Id::new("browser-confirm-rect"))).unwrap();
-        assert!(h.ctx.content_rect().contains_rect(confirm), "{ppp}: confirmation {confirm:?}");
-        assert!(confirm.contains_rect(h.get_by_label("Cancel").rect()));
-        h.key_press(egui::Key::Escape);
-        h.run_steps(3);
-        assert!(crate::model_browser::is_open());
-        assert!(h.state().restoration.open);
-        assert_eq!(h.state().restoration.result, preview);
-        assert_eq!(h.ctx.memory(|m| m.top_modal_layer()).unwrap().id, egui::Id::new("restoration-model-browser"));
-        h.key_press(egui::Key::Escape);
-        h.run_steps(3);
-        assert!(!crate::model_browser::is_open());
-        assert!(h.state().restoration.open);
-        assert_eq!(h.state().restoration.result, preview);
-        h.key_press(egui::Key::Escape);
-        h.run_steps(3);
-        assert!(!h.state().restoration.open);
-    }
+    // Local default AI settings: with the machine's saved remote server the card offers "Install on server".
+    let backend = li_ai::settings::StoreBackend { load: Arc::new(|| Ok(None)), save: Arc::new(|_| panic!("the fixture must not save AI settings")) };
+    li_ai::settings::with_store_backend(backend, || {
+        for ppp in [1., 1.25, 2.] {
+            let mut h = harness_at(vec2(760., 480.), ppp);
+            open(h.state_mut());
+            h.run_steps(3);
+            inject(&mut h);
+            let preview = h.state().restoration.result.clone();
+            h.get_by_label("Install restoration models…").click();
+            h.run_steps(4);
+            let browser: egui::Rect = h.ctx.data(|d| d.get_temp(egui::Id::new("restoration-model-browser-rect"))).unwrap();
+            assert!(h.ctx.content_rect().contains_rect(browser), "{ppp}: child {browser:?}");
+            let _plan = crate::model_browser::test_install_plan(li_ai::browser::Plan {
+                files: vec![],
+                present: vec!["fixture-local-model".into()],
+                license: "Fixture licence".into(),
+                license_url: None,
+                gated: false,
+            });
+            h.run_steps(1);
+            h.get_all_by_label("Install").next().expect("actual model card install control").scroll_to_me();
+            h.run_steps(3);
+            h.get_all_by_label("Install").next().unwrap().click();
+            h.run_steps(3);
+            assert_eq!(h.ctx.memory(|m| m.top_modal_layer()).unwrap().id, egui::Id::new("browser-confirm"));
+            let confirm: egui::Rect = h.ctx.data(|d| d.get_temp(egui::Id::new("browser-confirm-rect"))).unwrap();
+            assert!(h.ctx.content_rect().contains_rect(confirm), "{ppp}: confirmation {confirm:?}");
+            assert!(confirm.contains_rect(h.get_by_label("Cancel").rect()));
+            h.key_press(egui::Key::Escape);
+            h.run_steps(3);
+            assert!(crate::model_browser::is_open());
+            assert!(h.state().restoration.open);
+            assert_eq!(h.state().restoration.result, preview);
+            assert_eq!(h.ctx.memory(|m| m.top_modal_layer()).unwrap().id, egui::Id::new("restoration-model-browser"));
+            h.key_press(egui::Key::Escape);
+            h.run_steps(3);
+            assert!(!crate::model_browser::is_open());
+            assert!(h.state().restoration.open);
+            assert_eq!(h.state().restoration.result, preview);
+            h.key_press(egui::Key::Escape);
+            h.run_steps(3);
+            assert!(!h.state().restoration.open);
+        }
+    });
 }
 
 #[test]
