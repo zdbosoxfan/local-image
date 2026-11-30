@@ -11638,7 +11638,8 @@
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/craft-libs-LICENSE-APACHE",
-            "licenses/craft-libs-LICENSE-MIT"
+            "licenses/craft-libs-LICENSE-MIT",
+            "licenses/craft-libs-NOTICE"
           ],
           "url": "https://github.com/storytold/craft-libs/commit/b59aeeb10a2b8a6d6e427f18d10c87df52dffae0"
         },
@@ -11650,7 +11651,8 @@
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/craft-libs-LICENSE-APACHE",
-            "licenses/craft-libs-LICENSE-MIT"
+            "licenses/craft-libs-LICENSE-MIT",
+            "licenses/craft-libs-NOTICE"
           ],
           "url": "https://github.com/storytold/craft-libs/commit/5fd8db24b1c952a480f90dbda4544660cbee1af8"
         },
@@ -11662,7 +11664,8 @@
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/craft-libs-LICENSE-APACHE",
-            "licenses/craft-libs-LICENSE-MIT"
+            "licenses/craft-libs-LICENSE-MIT",
+            "licenses/craft-libs-NOTICE"
           ],
           "url": "https://github.com/storytold/craft-libs/commit/f57bbca24f485b155a72dcb9b50e21bad63165cb"
         },
@@ -11674,7 +11677,8 @@
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/craft-libs-LICENSE-APACHE",
-            "licenses/craft-libs-LICENSE-MIT"
+            "licenses/craft-libs-LICENSE-MIT",
+            "licenses/craft-libs-NOTICE"
           ],
           "url": "https://github.com/storytold/craft-libs/commit/401bf426a61f59f0ecfa6835d38584a6eb4f5c21"
         },
