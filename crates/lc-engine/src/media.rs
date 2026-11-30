@@ -1425,6 +1425,10 @@ pub struct ProbeInfo {
     pub modified: Option<std::time::SystemTime>,
     pub captured: Option<String>,
     pub meta: lightcraft_catalog::Meta,
+    pub rating: u8,
+    pub flag: lightcraft_catalog::Flag,
+    pub label: Option<lightcraft_catalog::ColorLabel>,
+    pub label_text: Option<String>,
     pub as_shot_wb: Option<(f64, f64)>,
     pub measured_wb: bool,
     /// The file's content identity (hex), for duplicate detection: BLAKE3 as the native probe

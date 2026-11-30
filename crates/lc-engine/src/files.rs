@@ -193,6 +193,13 @@ pub fn probe_bytes(name: &str, bytes: &[u8]) -> Result<ProbeInfo, String> {
 fn describe_bytes(name: &str, bytes: &[u8], content_hash: Option<String>) -> Result<ProbeInfo, String> {
     let (m, xmp) = lightcraft_meta::extract_with_xmp(bytes);
     let (meta, captured) = meta_of(&m);
+    let (rating, flag) = match m.rating {
+        Some(r) if r < 0 => (0, lightcraft_catalog::Flag::Reject),
+        Some(r) => (r.clamp(0, 5) as u8, lightcraft_catalog::Flag::None),
+        None => (0, lightcraft_catalog::Flag::None),
+    };
+    let label = m.label.as_deref().and_then(|l| lightcraft_catalog::ColorLabel::parse(l.trim()));
+    let label_text = m.label.clone();
     if lightcraft_raw::probe(bytes).is_some() {
         let mut raw = match lightcraft_raw::probe_info(bytes) {
             Ok(r) => r,
@@ -207,6 +214,10 @@ fn describe_bytes(name: &str, bytes: &[u8], content_hash: Option<String>) -> Res
                     file_size: bytes.len() as u64,
                     captured,
                     meta,
+                    rating,
+                    flag,
+                    label,
+                    label_text,
                     as_shot_wb: None,
                     content_hash,
                     xmp,
@@ -244,6 +255,10 @@ fn describe_bytes(name: &str, bytes: &[u8], content_hash: Option<String>) -> Res
             file_size: bytes.len() as u64,
             captured,
             meta,
+            rating,
+            flag,
+            label,
+            label_text,
             as_shot_wb,
             content_hash,
             xmp,
@@ -287,6 +302,10 @@ fn describe_bytes(name: &str, bytes: &[u8], content_hash: Option<String>) -> Res
         file_size: bytes.len() as u64,
         captured,
         meta,
+        rating,
+        flag,
+        label,
+        label_text,
         as_shot_wb: None,
         measured_wb: false,
         content_hash,
