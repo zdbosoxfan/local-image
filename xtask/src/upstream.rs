@@ -522,7 +522,9 @@ struct DirMove {
 /// Why a new file in `now` cannot follow the traced files that moved there from `before`: the
 /// upstream did not move all of `before` straight into `now`, in one commit, into a directory it
 /// did not have, and add nothing to `before` since, nor move or copy anything else into `now`
-/// after that commit, up to and including `sha` (a directory moved in may be one of ours).
+/// after that commit, up to and including `sha` (a directory moved in may be one of ours). Nor
+/// may a line that does not descend from that commit have had `now`, or moved or deleted any of
+/// `before`: a merge may bring in its files, or keep `before`'s in two places.
 fn partial_dir_move(clone: &Path, sha: &str, moves: &[&DirMove], before: &str, now: &str) -> Result<Option<String>> {
     for m in moves {
         if let Some((commit, old)) = moved_into_since(clone, &m.at, sha, now)? {
@@ -534,6 +536,22 @@ fn partial_dir_move(clone: &Path, sha: &str, moves: &[&DirMove], before: &str, n
         // A file moved into a directory the upstream already had says nothing of the rest of it.
         if has_path(clone, &format!("{}^", m.at), now)? {
             return Ok(Some(format!("upstream moved files from {before} into {now}, which it already had before {}", m.at)));
+        }
+        let since = format!("{}..{sha}^", m.at);
+        let descendants = git_out(clone, &["rev-list", "--ancestry-path", &since])?;
+        let descendants: HashSet<&str> = descendants.lines().collect();
+        let touched = git_out(clone, &["rev-list", "--full-history", &since, "--", now])?;
+        let beside: Vec<&str> = touched.lines().filter(|commit| !descendants.contains(commit)).collect();
+        if !beside.is_empty() {
+            return Ok(Some(format!(
+                "upstream also had {now} in {}, on a line that does not descend from {}, where it moved {before} there",
+                beside.join(", "),
+                m.at
+            )));
+        }
+        let split = removers(clone, &since, before)?;
+        if !split.is_empty() {
+            return Ok(Some(format!("upstream also moved or deleted files of {before} in {}, besides moving it into {now} in {}", split.join(", "), m.at)));
         }
         if !moved_whole(clone, &m.at, before, now)? {
             return Ok(Some(format!("upstream moved files from {before} into {now} in {}, but not all of {before}", m.at)));
@@ -640,6 +658,42 @@ fn moved_whole(clone: &Path, at: &str, before: &str, now: &str) -> Result<bool> 
     let renames: Vec<(char, String, String)> = paired(clone, at, "-M")?.into_iter().filter(|(status, ..)| *status == 'R').collect();
     let files = files_under(clone, &format!("{at}^"), before)?;
     Ok(files.iter().all(|f| renames.iter().any(|(_, old, new)| old == f && new.strip_prefix(now) == f.strip_prefix(before))))
+}
+
+/// The commits in `range`, on every line, that removed a file at or under `path` against each of
+/// their parents: deleted it or moved it away themselves. A merge that only carries a removal in
+/// from one side still has the file in another parent, so it is not one.
+fn removers(clone: &Path, range: &str, path: &str) -> Result<Vec<String>> {
+    let log = git_out(clone, &["log", "--full-history", "--format=%H %P", range, "--", path])?;
+    // A root commit has no parent to remove a file from.
+    let commits: Vec<Vec<&str>> = log.lines().map(|line| line.split_whitespace().collect::<Vec<_>>()).filter(|ids| ids.len() > 1).collect();
+    if commits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lines: String = commits.iter().flat_map(|ids| ids[1..].iter().map(|parent| diff_line(ids[0], Some(parent)))).collect();
+    // `--always` keeps an empty diff, so that each commit and parent has an entry.
+    let mut args = vec!["--always"];
+    args.extend(RAW);
+    args.extend(["--", path]);
+    let raw = diff_tree_stdin(clone, &args, lines)?;
+    let mut diffs = raw_by_commit(&raw)?.into_iter();
+    let mut found = Vec::new();
+    for ids in &commits {
+        // The files every parent so far had and the commit lacks.
+        let mut gone: Option<HashSet<&str>> = None;
+        for parent in &ids[1..] {
+            let (_, changes) = diffs.next().with_context(|| format!("git diff-tree skipped {} against {parent}", ids[0]))?;
+            let deleted = changes.iter().filter(|(status, ..)| *status == "D").map(|&(_, name, ..)| name);
+            gone = Some(match gone {
+                None => deleted.collect(),
+                Some(gone) => deleted.filter(|name| gone.contains(name)).collect(),
+            });
+        }
+        if gone.is_some_and(|gone| !gone.is_empty()) {
+            found.push(ids[0].to_string());
+        }
+    }
+    Ok(found)
 }
 
 /// The renames (`R`) and copies (`C`) git finds in `commit` with `find` (`-M` or `-C`), as
@@ -961,7 +1015,8 @@ impl Step<'_> {
 /// another file's history. A name the upstream still has at `sha^` is skipped: our file under it
 /// is that file's copy. A name that held another file before this one took it, or that the
 /// upstream touched again after renaming it away, is refused: our file under it may be a copy of
-/// that other file, not of this one's past. So is a name reached only past a doubtful step: the
+/// that other file, not of this one's past. So is a name another line also renamed or deleted:
+/// a merge may keep two files of it. So is a name reached only past a doubtful step: the
 /// upstream overwrote the file with another one, rewrote it or changed its type, in `sha` or
 /// before it, or renamed it in a commit that git, pairing the whole commit, does not see as that
 /// rename, or a merge put another file at one of its names (see `merge_doubt`).
@@ -1058,12 +1113,16 @@ fn earlier_names(
             }
             // Any commit since the rename that adds the name back counts, on whatever line it sits.
             // A commit that only carries the name on from a parent (an edit on a branch cut before
-            // the rename, or a merge of one) still holds the renamed file, so it does not.
-            let touched = git_out(clone, &["log", "--full-history", "--format=%h", &format!("{renamed_at}..{pre}"), "--", name])?;
+            // the rename) still holds the renamed file, so it does not, unless it descends from the
+            // rename: the name was gone on that line, so a merge that keeps it brings in another file.
+            let since = format!("{renamed_at}..{pre}");
+            let touched = git_out(clone, &["log", "--full-history", "--format=%H %h", &since, "--", name])?;
+            let descendants = git_out(clone, &["rev-list", "--ancestry-path", &since])?;
+            let descendants: HashSet<&str> = descendants.lines().collect();
             let mut reused = Vec::new();
-            for commit in touched.lines() {
-                if has_path(clone, commit, name)? && !in_a_parent(clone, commit, name)? {
-                    reused.push(commit);
+            for (commit, short) in touched.lines().filter_map(|line| line.split_once(' ')) {
+                if has_path(clone, commit, name)? && (descendants.contains(commit) || !in_a_parent(clone, commit, name)?) {
+                    reused.push(short);
                 }
             }
             if !reused.is_empty() {
@@ -1081,6 +1140,15 @@ fn earlier_names(
                     return Ok(Err(why));
                 }
                 merges_checked[life] = true;
+            }
+            // Two lines that each renamed the name away may leave two files of it, which a merge
+            // can keep both of: which one continues it is a guess.
+            let others: Vec<String> = removers(clone, &format!("{took}..{pre}"), name)?.into_iter().filter(|c| c != renamed_at).collect();
+            if !others.is_empty() {
+                return Ok(Err(format!(
+                    "upstream also renamed or deleted {name} in {}, besides renaming it in {renamed_at}; which file continues it is a guess; port by hand",
+                    others.join(", ")
+                )));
             }
             let moved_in = moved_in.filter(|_| parent(name) != parent(path)).map(|(at, from)| (at.to_string(), from.to_string()));
             found.push(Earlier { name: name.to_string(), ours, moved_in });
@@ -2491,6 +2559,21 @@ skip = ["docs/"]
         assert_refused_clean(&f, &sha, &format!("with crates/algo/src/sharpen.rs in merge {merge}"));
     }
 
+    /// Commits all of the upstream's tree as a merge of `parents`, main being the first, and moves
+    /// main there. A test resolves the merge by hand: git leaves an octopus merge with conflicts
+    /// unrecorded.
+    fn commit_merge(f: &PortFixture, parents: &[&str], message: &str) -> String {
+        git(&f.clone, &["add", "-A"]);
+        let tree = git(&f.clone, &["write-tree"]);
+        let mut args = vec!["commit-tree", tree.as_str(), "-m", message];
+        for parent in parents {
+            args.extend(["-p", parent]);
+        }
+        let merge = git(&f.clone, &args);
+        git(&f.clone, &["reset", "--quiet", "--hard", &merge]);
+        merge
+    }
+
     /// Branch x renames blur.rs to f.rs at `blur_ts`, branch y renames sharpen.rs (which we have)
     /// to f.rs at `sharpen_ts`, and the merge keeps sharpen's file with an edit: in one octopus
     /// merge, or merging x and then y. Then a fix to f.rs. Returns the fix.
@@ -2517,12 +2600,7 @@ skip = ["docs/"]
             let _ = std::fs::remove_file(f.clone.join("crates/algo/src").join(leftover));
         }
         f.write(&f.clone, "crates/algo/src/f.rs", &resolved);
-        git(&f.clone, &["add", "-A"]);
-        // Commit the resolution by hand: git leaves an octopus merge with conflicts unrecorded.
-        let tree = git(&f.clone, &["write-tree"]);
-        let parents: &[&str] = if octopus { &["-p", "main", "-p", "x", "-p", "y"] } else { &["-p", "main", "-p", "y"] };
-        let merge = git(&f.clone, &[&["commit-tree", tree.as_str()][..], parents, &["-m", "Merge"]].concat());
-        git(&f.clone, &["reset", "--quiet", "--hard", &merge]);
+        commit_merge(&f, if octopus { &["main", "x", "y"] } else { &["main", "y"] }, "Merge");
         f.write(&f.clone, "crates/algo/src/f.rs", &resolved.replace("line 2\n", "upstream 2\n"));
         let sha = f.commit_upstream_at("fix(f): line 2", 1_900_010_000);
         (f, sha)
@@ -2564,6 +2642,129 @@ skip = ["docs/"]
 
             assert_refused_clean(&f, &sha, want);
         }
+    }
+
+    /// Branches x and y rename blur.rs to a.rs and to b.rs, x at `x_ts` and y at `y_ts`, and the
+    /// merge keeps both: one octopus merge, or merging x and then y. Returns the merge.
+    fn fixture_with_blur_split_by_a_merge(name: &str, x_ts: u64, y_ts: u64, octopus: bool) -> (PortFixture, String) {
+        let f = PortFixture::new(name);
+        for (branch, to, ts) in [("x", "a", x_ts), ("y", "b", y_ts)] {
+            git(&f.clone, &["checkout", "--quiet", "-b", branch, "main"]);
+            f.rename_upstream("crates/algo/src/blur.rs", &format!("crates/algo/src/{to}.rs"));
+            f.commit_upstream_at(&format!("blur -> {to}"), ts);
+        }
+        if octopus {
+            start_merge(&f, &["x", "y"]);
+        } else {
+            f.merge_upstream("x");
+            start_merge(&f, &["y"]);
+        }
+        let _ = std::fs::remove_dir_all(f.clone.join("crates/algo/src"));
+        for half in ["a", "b"] {
+            f.write(&f.clone, &format!("crates/algo/src/{half}.rs"), &blur(&[]));
+        }
+        let merge = commit_merge(&f, if octopus { &["main", "x", "y"] } else { &["main", "y"] }, "Merge: keep both a.rs and b.rs");
+        (f, merge)
+    }
+
+    #[test]
+    fn port_refuses_to_follow_a_file_a_merge_split_in_two() {
+        // The linear twin is port_refuses_to_follow_a_copy_made_while_its_source_was_renamed.
+        for (x_ts, y_ts) in [(1_900_000_100, 1_900_000_200), (1_900_000_200, 1_900_000_100)] {
+            for octopus in [false, true] {
+                let (f, merge) = fixture_with_blur_split_by_a_merge("port-rename-split-by-merge", x_ts, y_ts, octopus);
+                for half in ["b", "a"] {
+                    git(&f.clone, &["reset", "--quiet", "--hard", &merge]);
+                    f.write(&f.clone, &format!("crates/algo/src/{half}.rs"), &blur(&[(2, "fix 2")]));
+                    let sha = f.commit_upstream_at(&format!("fix({half}): line 2"), 1_900_010_000);
+                    assert_refused_clean(&f, &sha, "upstream also renamed or deleted crates/algo/src/blur.rs in");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn port_refuses_a_new_file_in_a_directory_another_line_had_before_the_merge() {
+        // The linear twin is port_refuses_a_new_file_when_the_upstream_moved_one_into_a_directory_it_had.
+        for move_on_main in [false, true] {
+            let f = fixture_with_dir_a("port-rename-dir-other-line");
+            git(&f.clone, &["branch", "side"]);
+            let (mover, adder) = if move_on_main { ("main", "side") } else { ("side", "main") };
+            git(&f.clone, &["checkout", "--quiet", mover]);
+            f.rename_upstream("crates/algo/src/a", "crates/algo/src/c");
+            f.commit_upstream_at("move a/ to c/", 1_900_000_100);
+            git(&f.clone, &["checkout", "--quiet", adder]);
+            f.write(&f.clone, "crates/algo/src/c/w.rs", &lookalike("w"));
+            let other = f.commit_upstream_at("a c/ of its own, which we never took", 1_900_000_200);
+            f.merge_upstream("side");
+            let sha = commit_fix_in_c(&f);
+
+            assert_refused_clean(&f, &sha, &format!("crates/algo/src/c/mod.rs: upstream also had crates/algo/src/c/ in {}", &other[..12]));
+        }
+    }
+
+    #[test]
+    fn port_refuses_a_new_file_in_a_directory_a_merge_split_in_two() {
+        // Branch y moves all of a/ to d/; branch x moves it to c/, or only a/y.rs. The octopus
+        // merge keeps both. Our a/ is as much upstream's c/ as its d/. Dates set the order `git
+        // log --follow` walks the branches in; in one second it may meet a/'s creation first.
+        for x_moves_whole in [true, false] {
+            let f = fixture_with_dir_a("port-rename-dir-split-by-merge");
+            git(&f.clone, &["checkout", "--quiet", "-b", "x", "main"]);
+            if x_moves_whole {
+                f.rename_upstream("crates/algo/src/a", "crates/algo/src/c");
+            } else {
+                f.rename_upstream("crates/algo/src/a/y.rs", "crates/algo/src/c/y.rs");
+            }
+            let x = f.commit_upstream_at("x: move a/ to c/", 1_900_000_100);
+            git(&f.clone, &["checkout", "--quiet", "-b", "y", "main"]);
+            f.rename_upstream("crates/algo/src/a", "crates/algo/src/d");
+            f.commit_upstream_at("y: move a/ to d/", 1_900_000_200);
+            start_merge(&f, &["x", "y"]);
+            for dir in ["a", "c", "d"] {
+                let _ = std::fs::remove_dir_all(f.clone.join("crates/algo/src").join(dir));
+            }
+            for file in ["d/x.rs", "d/y.rs", "c/y.rs"].into_iter().chain(x_moves_whole.then_some("c/x.rs")) {
+                f.write(&f.clone, &format!("crates/algo/src/{file}"), &if file.ends_with("x.rs") { blur(&[]) } else { "y\n".to_string() });
+            }
+            commit_merge(&f, &["main", "x", "y"], "Merge x and y: keep c/ and d/");
+            f.write(&f.clone, "crates/algo/src/d/x.rs", &blur(&[(2, "upstream 2")]));
+            f.write(&f.clone, "crates/algo/src/d/mod.rs", "pub mod x;\n");
+            let sha = f.commit_upstream_at("fix(d): x, and a mod.rs", 1_900_010_000);
+
+            let want = if x_moves_whole {
+                format!("crates/algo/src/d/x.rs: upstream also renamed or deleted crates/algo/src/a/x.rs in {}", &x[..12])
+            } else {
+                format!("crates/algo/src/d/mod.rs: upstream also moved or deleted files of crates/algo/src/a/ in {}", &x[..12])
+            };
+            assert_refused_clean(&f, &sha, &want);
+        }
+    }
+
+    #[test]
+    fn port_refuses_a_name_a_merge_kept_after_the_rename() {
+        // A branch cut before the rename makes blur.rs another file; the merge keeps both, and we
+        // take the branch's blur.rs. Its line 2 matches the renamed file's, so the fix would apply.
+        let f = PortFixture::new("port-rename-kept-by-merge");
+        git(&f.clone, &["checkout", "--quiet", "-b", "side"]);
+        f.write(&f.clone, "crates/algo/src/blur.rs", &lookalike("other"));
+        f.commit_upstream("side: blur.rs is now another file");
+        git(&f.clone, &["checkout", "--quiet", "main"]);
+        f.rename_upstream("crates/algo/src/blur.rs", "crates/algo/src/filters/blur.rs");
+        f.commit_upstream("move blur under filters");
+        start_merge(&f, &["side"]);
+        f.write(&f.clone, "crates/algo/src/filters/blur.rs", &blur(&[]));
+        f.write(&f.clone, "crates/algo/src/blur.rs", &lookalike("other"));
+        let merge = f.commit_upstream("Merge side, keeping both files");
+        f.write(&f.ours, "crates/pc-algo/src/blur.rs", &lookalike("other"));
+        f.commit_ours("take the new blur.rs");
+        std::fs::remove_file(f.clone.join("crates/algo/src/blur.rs")).unwrap();
+        f.commit_upstream("drop blur.rs");
+        f.write(&f.clone, "crates/algo/src/filters/blur.rs", &blur(&[(2, "upstream 2")]));
+        let sha = f.commit_upstream("fix(filters/blur): line 2");
+
+        assert_refused_clean(&f, &sha, &format!("then used that name again ({})", &merge[..7]));
+        assert_eq!(f.read("crates/pc-algo/src/blur.rs"), lookalike("other"));
     }
 
     #[test]
