@@ -823,6 +823,24 @@ fallback = "f"
         assert!(args.windows(2).any(|a| a == ["--color", "never"]));
     }
 
+    /// SAM 3 stays out of every default build (owner decision): neither the app nor the engine
+    /// pulls in lightcraft-segment or the candle runtime unless `--features sam` asks for it.
+    #[test]
+    fn the_default_build_has_no_sam_3() {
+        for package in ["local-image", "lightcraft-engine"] {
+            let out = Command::new("cargo")
+                .args(["tree", "--offline", "--locked", "--color", "never", "--target", "all", "-e", "normal"])
+                .args(["-p", package, "--prefix", "none", "--format", "{p}"])
+                .current_dir(root())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let tree = String::from_utf8_lossy(&out.stdout);
+            let sam: Vec<&str> = tree.lines().filter(|l| l.starts_with("lightcraft-segment ") || l.starts_with("candle")).collect();
+            assert!(sam.is_empty(), "{package} builds SAM 3 by default: {sam:?}");
+        }
+    }
+
     #[test]
     fn listed_native_dependencies_pass() {
         let approved = parse_native_deps(APPROVED).unwrap();
