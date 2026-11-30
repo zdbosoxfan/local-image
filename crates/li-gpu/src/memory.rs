@@ -149,6 +149,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_child_that_never_answers_gives_up_at_the_deadline() {
+        let _spawns = crate::CHILD_SPAWN_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut slow = std::process::Command::new("sleep");
         slow.arg("10");
         let start = std::time::Instant::now();
