@@ -20038,28 +20038,28 @@
         },
         {
           "name": "wasmi",
-          "version": "2.0.0",
+          "version": "2.0.4",
           "used_for": "WebAssembly interpreter",
           "licence": "MIT/Apache-2.0",
           "url": "https://github.com/wasmi-labs/wasmi"
         },
         {
           "name": "wasmi_collections",
-          "version": "2.0.0",
+          "version": "2.0.4",
           "used_for": "Specialized data structures for the Wasmi interpreter",
           "licence": "MIT/Apache-2.0",
           "url": "https://github.com/wasmi-labs/wasmi"
         },
         {
           "name": "wasmi_core",
-          "version": "2.0.0",
+          "version": "2.0.4",
           "used_for": "Core primitives for the wasmi WebAssembly interpreter",
           "licence": "MIT/Apache-2.0",
           "url": "https://github.com/wasmi-labs/wasmi"
         },
         {
           "name": "wasmi_ir",
-          "version": "2.0.0",
+          "version": "2.0.4",
           "used_for": "WebAssembly interpreter internal bytecode representation",
           "licence": "MIT/Apache-2.0",
           "url": "https://github.com/wasmi-labs/wasmi"
