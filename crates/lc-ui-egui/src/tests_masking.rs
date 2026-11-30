@@ -794,6 +794,28 @@ fn ai_masks_without_the_model_offer_the_download() {
     assert!(t.elapsed() < SETTLE, "{:?}", t.elapsed());
 }
 
+/// A build without SAM 3 offers no Object or Describe component under a mask's + and − menus
+/// either; the menus' other components stay.
+#[test]
+fn a_build_without_ai_masks_offers_no_object_or_describe_component() {
+    if lightcraft_engine::segment::Segmenter::AVAILABLE {
+        return;
+    }
+    let mut h = detail("panel.masking");
+    exec(&mut h, "mask.add", json!({"kind": "radial"}));
+    h.step();
+    for (button, op) in [("button:maskPlus:1", "add"), ("button:maskMinus:1", "subtract")] {
+        let r = h.request("ui.clickWidget", json!({"id": button}), T);
+        assert_eq!(r["ok"], true, "{r}");
+        h.step();
+        let ids: Vec<&str> = h.app.widgets.iter().map(|(id, _)| id.as_str()).filter(|id| id.starts_with("maskComp:")).collect();
+        assert!(ids.contains(&format!("maskComp:{op}:brush").as_str()), "{ids:?}");
+        assert!(!ids.iter().any(|id| id.ends_with(":object") || id.ends_with(":prompt")), "{ids:?}");
+        h.request("ui.key", json!({"key": "Escape"}), T);
+        h.step();
+    }
+}
+
 /// Develop layers: a selected mask shows its opacity, the "only tools this layer uses" filter and
 /// the full tool sections, which edit the layer (a dot marks sections it sets).
 #[test]

@@ -1152,4 +1152,27 @@ pub(crate) mod tests {
         apply_list3(&list[..8], &mut expected);
         assert_eq!(actual.data, expected.data);
     }
+
+    /// The cap is one check ahead of every kind of pass, not one per warp arm: vignettes, binned
+    /// gain maps and per-pixel opcodes past it are skipped too.
+    #[test]
+    fn every_kind_of_list3_pass_counts_against_the_cap() {
+        let sensor = Area { bottom: 48, right: 64, planes: 3, row_pitch: 1, col_pitch: 1, ..Default::default() };
+        let binned = Area { bottom: 24, right: 32, ..sensor };
+        let gains =
+            Opcode::GainMap { area: sensor, points_v: 2, points_h: 2, spacing: [1.0; 2], origin: [0.0; 2], map_planes: 1, gains: vec![1.1; 4] };
+        let b = Binning { k: 2, origin: [0, 0], sensor: [64, 48] };
+        for op in [
+            Opcode::FixVignetteRadial { k: [0.3, 0.0, 0.0, 0.0, 0.0], center: [0.5, 0.5] },
+            gains,
+            Opcode::DeltaPerRow { area: binned, deltas: vec![0.01; 24] },
+        ] {
+            let list = vec![op; MAX_LIST3_PASSES + 1];
+            let mut actual = RgbFrame::from_fn(32, 24, |x, y| [0.2 + x as f32 / 64.0, 0.3 + y as f32 / 48.0, 0.25]);
+            let mut expected = actual.clone();
+            apply_list3_binned(&list, &mut actual, b);
+            apply_list3_binned(&list[..MAX_LIST3_PASSES], &mut expected, b);
+            assert_eq!(actual.data, expected.data, "{:?}", list[0]);
+        }
+    }
 }

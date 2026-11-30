@@ -1118,6 +1118,36 @@ mod colour_tone_tests {
         }
     }
 
+    /// Camera Calibration runs once, in the primary stage before the colour tools. The finish
+    /// stage has none of its own, so a path that hands it settings with the calibration still in
+    /// them cannot calibrate the image a second time.
+    #[test]
+    fn the_finish_stage_never_calibrates() {
+        let src = li_raster::RgbFrame::from_fn(24, 16, |x, y| [0.02 + 0.01 * x as f32, 0.08, 0.1 + 0.02 * y as f32]);
+        let info = SourceInfo::default();
+        let plain = DevelopSettings::default();
+        let mut calibrated = plain.clone();
+        calibrated.calibration.red_hue = 40.0;
+        calibrated.calibration.blue_sat = 60.0;
+        calibrated.calibration.shadows_tint = 50.0;
+        let req = crate::RenderRequest::fit(24, 16);
+        let plan = crate::plan(&src, &info, &plain, &req);
+        let img = std::sync::Arc::new(plan.frame.sample(&src, plan.w, plan.h));
+        let prep = crate::local::prepare(
+            img,
+            None,
+            &plain,
+            &info,
+            &plan.frame,
+            plan.px_per_long,
+            plan.src_long,
+            req.quality,
+            &mut crate::local::Planes::default(),
+        );
+        let reference = finish(&prep, &plain, &plan.frame, &info, req.space, None);
+        assert_eq!(finish(&prep, &calibrated, &plan.frame, &info, req.space, None).data, reference.data);
+    }
+
     #[test]
     fn dither_is_deterministic_neutral_unbiased_and_keeps_endpoints() {
         let mut sum = 0u64;

@@ -818,9 +818,15 @@ shipping = "s"
 fallback = "f"
 "#;
 
+    /// The workspace dependency edges, read once from `cargo tree` and shared by the graph tests.
+    fn workspace_edges() -> &'static str {
+        static EDGES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        EDGES.get_or_init(|| dependency_edges().unwrap())
+    }
+
     #[test]
     fn the_workspace_graph_has_only_approved_native_dependencies() {
-        assert_eq!(unapproved_native(&dependency_edges().unwrap(), &approved_native_deps().unwrap()), Vec::<String>::new());
+        assert_eq!(unapproved_native(workspace_edges(), &approved_native_deps().unwrap()), Vec::<String>::new());
     }
 
     #[test]
@@ -828,6 +834,40 @@ fallback = "f"
         let command = dependency_tree_command();
         let args: Vec<_> = command.get_args().collect();
         assert!(args.windows(2).any(|a| a == ["--color", "never"]));
+    }
+
+    /// SAM 3 stays out of every default build (owner decision): neither the app nor the engine
+    /// pulls in lightcraft-segment or the candle runtime unless `--features sam` asks for it.
+    #[test]
+    fn the_default_build_has_no_sam_3() {
+        for package in ["local-image", "lightcraft-engine"] {
+            let out = Command::new("cargo")
+                .args(["tree", "--offline", "--color", "never", "--target", "all", "-e", "normal"])
+                .args(["-p", package, "--prefix", "none", "--format", "{p}"])
+                .current_dir(root())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let tree = String::from_utf8_lossy(&out.stdout);
+            let sam: Vec<&str> = tree.lines().filter(|l| l.starts_with("lightcraft-segment ") || l.starts_with("candle")).collect();
+            assert!(sam.is_empty(), "{package} builds SAM 3 by default: {sam:?}");
+        }
+    }
+
+    /// Every download goes through li-ai (host allow-list, mandatory size and SHA-256): no other
+    /// crate of the app reaches an HTTP, TLS or WebSocket client directly. xtask's own release
+    /// tooling is not part of the app.
+    #[test]
+    fn network_clients_are_reached_only_through_li_ai() {
+        const NETWORK: &[&str] =
+            &["ureq", "reqwest", "hyper", "rustls", "native-tls", "openssl", "curl", "isahc", "attohttpc", "minreq", "ehttp", "webpki-roots", "tungstenite"];
+        let direct: Vec<String> = workspace_edges()
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .filter(|(parent, child)| NETWORK.contains(child) && !NETWORK.contains(parent) && !matches!(*parent, "li-ai" | "xtask"))
+            .map(|(parent, child)| format!("{parent} -> {child}"))
+            .collect();
+        assert_eq!(direct, Vec::<String>::new());
     }
 
     #[test]
