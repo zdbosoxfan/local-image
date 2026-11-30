@@ -308,8 +308,8 @@ fn curve_eval(pts: &[(f32, f32)], x: f32) -> f32 {
 /// The tone of a sample whose f32 exposure, gamma and shadow/highlight arithmetic overflowed (a
 /// low Gamma or a strong local contrast): the same curve evaluated in f64. A cap beyond every
 /// control's polynomial crossover keeps cubing finite; those values saturate at the display
-/// clamp. Both HDR Toning paths use it, so they stay equal.
-pub(crate) fn wide_range_tone(new_log: f32, exposure: f32, gamma: f32, shadow: f32, highlight: f32) -> f32 {
+/// clamp.
+fn wide_range_tone(new_log: f32, exposure: f32, gamma: f32, shadow: f32, highlight: f32) -> f32 {
     let log_value = (f64::from(new_log) + f64::from(exposure) * std::f64::consts::LN_2) / f64::from(gamma);
     let value = log_value.exp().min(1e100);
     let shadow = f64::from(shadow) / 200.;
@@ -365,7 +365,7 @@ fn local_adaptation(px: &mut [[f32; 4]], w: usize, h: usize, p: &HdrToning, anch
         Anchor::White => (visible().fold(f32::NEG_INFINITY, f32::max), 1.0 / (1.0 + 3.0 * p.strength.max(0.0))),
         Anchor::Mean => {
             let n = visible().count().max(1) as f64;
-            // Match the checked path: narrow sums lose log-luminance samples on large scenes.
+            // Summed in f64 so large scenes don't lose log-luminance samples.
             ((visible().map(f64::from).sum::<f64>() / n) as f32, 1.0 / (1.0 + p.strength.max(0.0)))
         }
     };
