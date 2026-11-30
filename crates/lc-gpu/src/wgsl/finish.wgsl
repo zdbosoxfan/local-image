@@ -601,12 +601,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     );
     var r = mul3(om, d);
     if (fu(F_HARD_CLIP) != 0u) {
-        let gm = array<vec3<f32>, 3>(
-            vec3<f32>(ff(F_HARD_CLIP_M), ff(F_HARD_CLIP_M + 1u), ff(F_HARD_CLIP_M + 2u)),
-            vec3<f32>(ff(F_HARD_CLIP_M + 3u), ff(F_HARD_CLIP_M + 4u), ff(F_HARD_CLIP_M + 5u)),
-            vec3<f32>(ff(F_HARD_CLIP_M + 6u), ff(F_HARD_CLIP_M + 7u), ff(F_HARD_CLIP_M + 8u)),
+        let g = GamutOp(
+            om,
+            array<vec3<f32>, 3>(
+                vec3<f32>(ff(F_GAMUT_BACK), ff(F_GAMUT_BACK + 1u), ff(F_GAMUT_BACK + 2u)),
+                vec3<f32>(ff(F_GAMUT_BACK + 3u), ff(F_GAMUT_BACK + 4u), ff(F_GAMUT_BACK + 5u)),
+                vec3<f32>(ff(F_GAMUT_BACK + 6u), ff(F_GAMUT_BACK + 7u), ff(F_GAMUT_BACK + 8u)),
+            ),
+            array<vec3<f32>, 3>(
+                vec3<f32>(ff(F_GAMUT_LMS), ff(F_GAMUT_LMS + 1u), ff(F_GAMUT_LMS + 2u)),
+                vec3<f32>(ff(F_GAMUT_LMS + 3u), ff(F_GAMUT_LMS + 4u), ff(F_GAMUT_LMS + 5u)),
+                vec3<f32>(ff(F_GAMUT_LMS + 6u), ff(F_GAMUT_LMS + 7u), ff(F_GAMUT_LMS + 8u)),
+            ),
+            vec4<f32>(ff(F_GAMUT), ff(F_GAMUT + 1u), ff(F_GAMUT + 2u), ff(F_GAMUT + 3u)),
+            vec4<f32>(ff(F_GAMUT + 4u), ff(F_GAMUT + 5u), ff(F_GAMUT + 6u), ff(F_GAMUT + 7u)),
+            vec4<f32>(ff(F_GAMUT + 8u), ff(F_GAMUT + 9u), ff(F_GAMUT + 10u), ff(F_GAMUT + 11u)),
         );
-        r = clamp(gamut_output(d, r, gm, fu(F_GAMUT_BAND), vec3<f32>(ff(F_OUT_Y), ff(F_OUT_Y + 1u), ff(F_OUT_Y + 2u))), vec3<f32>(0.0), vec3<f32>(1.0));
+        r = clamp(gamut_op(g, d), vec3<f32>(0.0), vec3<f32>(1.0));
     } else {
         let yy = clamp(ff(F_OUT_Y) * r.x + ff(F_OUT_Y + 1u) * r.y + ff(F_OUT_Y + 2u) * r.z, 0.0, 1.0);
         var tg = 1.0;

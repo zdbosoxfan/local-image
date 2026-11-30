@@ -239,8 +239,9 @@ pub struct FinishParams {
     pub curves: Option<CurveTables>,
     /// Refine Saturation as 0..1 (1 = the curves' own saturation).
     pub refine_sat: f32,
-    /// Relative colorimetric RAW output mapping: the gamut's [`crate::gamut::lms_to`] matrix.
-    pub hard_clip: Option<[[f32; 3]; 3]>,
+    /// The RAW output gamut roll into `out_space` ([`crate::gamut::Op`]); other sources take
+    /// [`gamut_map`].
+    pub hard_clip: Option<&'static crate::gamut::Op>,
     pub vig: Option<Vig>,
     /// Linear Rec.2020 → linear output RGB, the output's luminance weights (gamut mapping) and its
     /// encoding curve (see [`crate::output`]).
@@ -308,7 +309,7 @@ impl FinishParams {
             lut: crate::lut::get(&s.profile.id).map(|l| (l, (s.profile.amount / 100.0).clamp(0.0, 2.0) as f32)).filter(|(_, amount)| *amount > 0.0),
             ops: ColorOps::new(s),
             curves: curve_luts(&s.curve),
-            hard_clip: info.raw.then(|| crate::gamut::lms_to(&space.from_working())),
+            hard_clip: info.raw.then(|| crate::gamut::Op::of(space)),
             refine_sat: (s.curve.refine_saturation / 100.0).clamp(0.0, 1.0) as f32,
             vig: if effects { vignette(s) } else { None },
             to_out: space.from_working(),
@@ -778,9 +779,8 @@ fn finish_with_mask<T: Copy + Default + Send>(
             let r = if fp.proof.is_some() {
                 d
             } else {
-                let r = mul3(to_out, d);
-                let hard_clip = fp.hard_clip.as_ref().filter(|_| fp.lut.is_none());
-                hard_clip.map_or_else(|| gamut_map(r, *out_luma).0, |m| crate::gamut::output(d, r, m, fp.out_space).map(|v| v.clamp(0.0, 1.0)))
+                let hard_clip = fp.hard_clip.filter(|_| fp.lut.is_none());
+                hard_clip.map_or_else(|| gamut_map(mul3(to_out, d), *out_luma).0, |op| op.apply(d))
             };
 
             // encode, curves, grain
@@ -819,25 +819,20 @@ use crate::layers::mix3;
 struct LutInput {
     to_srgb: [[f32; 3]; 3],
     from_srgb: [[f32; 3]; 3],
-    hard_clip: Option<[[f32; 3]; 3]>,
+    hard_clip: Option<&'static crate::gamut::Op>,
 }
 
 impl LutInput {
     fn new(hard_clip: bool) -> LutInput {
-        let to_srgb = OutputSpace::Srgb.from_working();
         LutInput {
-            to_srgb,
+            to_srgb: OutputSpace::Srgb.from_working(),
             from_srgb: li_color::SRGB.to_space(&li_color::REC2020).to_f32(),
-            hard_clip: hard_clip.then(|| crate::gamut::lms_to(&to_srgb)),
+            hard_clip: hard_clip.then(|| crate::gamut::Op::of(OutputSpace::Srgb)),
         }
     }
 
     fn apply(&self, d: [f32; 3], lut: &crate::lut::Lut3d, amount: f32) -> [f32; 3] {
-        let r = mul3(&self.to_srgb, d);
-        let r = self.hard_clip.as_ref().map_or_else(
-            || gamut_map(r, OutputSpace::Srgb.luma()).0,
-            |m| crate::gamut::output(d, r, m, OutputSpace::Srgb).map(|v| v.clamp(0.0, 1.0)),
-        );
+        let r = self.hard_clip.map_or_else(|| gamut_map(mul3(&self.to_srgb, d), OutputSpace::Srgb.luma()).0, |op| op.apply(d));
         let e = r.map(|v| linear_to_srgb(v.clamp(0.0, 1.0)));
         let m = lut.apply(e);
         let e: [f32; 3] = std::array::from_fn(|i| e[i] + (m[i] - e[i]) * amount);
@@ -1185,33 +1180,36 @@ mod colour_tone_tests {
     }
 
     #[test]
-    fn output_knee_is_identity_inside_and_lands_the_working_edge_on_the_output_edge() {
+    fn output_knee_is_identity_inside_and_brings_the_working_edge_to_the_output_edge() {
         use li_color::perceptual::{lab_to_lch, lch_to_lab, oklab_from_2020, oklab_to_2020};
         for space in [OutputSpace::Srgb, OutputSpace::DisplayP3, OutputSpace::AdobeRgb] {
             let to_out = space.from_working();
             let from_out = space.rgb_space().to_space(&li_color::REC2020).to_f32();
-            let m = crate::gamut::lms_to(&to_out);
-            let hard_clip = |r: [f32; 3]| crate::gamut::output(mul3(&from_out, r), r, &m, space);
-            assert_eq!(hard_clip([0.3; 3]), [0.3; 3]);
-            assert_eq!(hard_clip([0.5, 0.2, 0.3]), [0.5, 0.2, 0.3]);
-            let inside = |r: [f32; 3], n: f32, slack: f32| r.iter().all(|v| *v >= -slack * n && *v <= 1.0 + slack * (1.0 - n));
+            let op = crate::gamut::Op::of(space);
+            for r in [[0.3; 3], [0.5, 0.2, 0.3]] {
+                let d = mul3(&from_out, r);
+                assert_eq!(op.apply(d), mul3(&to_out, d));
+            }
+            let inside = |r: [f32; 3]| r.iter().all(|v| (0.0..=1.0).contains(v));
             for d in rec2020_edge() {
                 let r = mul3(&to_out, d);
-                let out = crate::gamut::output(d, r, &m, space);
-                if inside(r, 0.0, 0.0) {
+                let out = op.unclamped(d);
+                if inside(r) {
                     // Display P3's red reaches a sliver past Rec. 2020's
                     assert_eq!(out, r, "{}: {d:?}", space.label());
                     continue;
                 }
+                // Rec. 2020's edge lies past the bound's onset, which moves it toward the output's
+                // nearest colour: lightness by up to 0.1 and hue by up to 0.34 rad (Display P3's)
                 let [l0, c0, h0] = lab_to_lch(oklab_from_2020(d));
                 let [l, c, h] = lab_to_lch(oklab_from_2020(mul3(&from_out, out)));
-                let hue_limit = if crate::gamut::blue_weight(space, h0) > 0.0 { 0.045 } else { 1e-3 };
-                assert!((l - l0).abs() < 1e-3 && (h - h0).abs() < hue_limit && c < c0, "{}: {d:?} -> {out:?}", space.label());
-                // it reaches the output's edge: no less chroma than where the line first leaves
-                // the output gamut (lines that fold back out and in again reach further)
-                let at = |chroma: f32| inside(mul3(&to_out, oklab_to_2020(lch_to_lab([l, chroma, h]))), 0.0, 0.0);
+                let hue = ((h - h0 + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI).abs();
+                assert!((l - l0).abs() < 0.11 && hue < 0.35 && c < c0, "{}: {d:?} -> {out:?}", space.label());
+                // it comes to the output's edge: 0.93 or more of the chroma where the line at its
+                // lightness and hue first leaves the output gamut
+                let at = |chroma: f32| inside(mul3(&to_out, oklab_to_2020(lch_to_lab([l, chroma, h]))));
                 let first = (1..=4000).map(|i| i as f32 * c0 / 4000.0).find(|chroma| !at(*chroma)).unwrap_or(c0);
-                assert!(c >= first * 0.995, "{}: {d:?} -> {out:?} stops at chroma {c}, the edge is at {first}", space.label());
+                assert!(c >= first * 0.93, "{}: {d:?} -> {out:?} stops at chroma {c}, the edge is at {first}", space.label());
             }
         }
     }
@@ -1220,17 +1218,13 @@ mod colour_tone_tests {
     fn output_knee_keeps_in_gamut_colours_in_every_output_space() {
         use crate::metrics::{delta_e, lab};
         let from_srgb = li_color::SRGB.to_space(&li_color::REC2020).to_f32();
-        let hard_clip = |space: OutputSpace, d: [f32; 3]| {
-            let to_out = space.from_working();
-            crate::gamut::output(d, mul3(&to_out, d), &crate::gamut::lms_to(&to_out), space)
-        };
-        let out = |space: OutputSpace, d: [f32; 3]| {
-            let r = gamut_map(hard_clip(space, d), space.luma()).0;
-            mul3(&space.rgb_space().to_space(&li_color::REC2020).to_f32(), r)
-        };
+        let out =
+            |space: OutputSpace, d: [f32; 3]| mul3(&space.rgb_space().to_space(&li_color::REC2020).to_f32(), crate::gamut::Op::of(space).apply(d));
         let patch = |rgb: [u8; 3]| mul3(&from_srgb, rgb.map(|v| li_color::transfer::srgb_to_linear(v as f32 / 255.0)));
-        // ColorChecker yellow and orange, and the sRGB primaries
-        for (rgb, tolerance) in [([231, 199, 31], 0.5), ([214, 126, 44], 0.5), ([255, 0, 0], 2.0), ([0, 255, 0], 2.0), ([0, 0, 255], 2.0)] {
+        // ColorChecker yellow and orange, and the sRGB primaries. The roll starts at 0.85 of the
+        // output's edge and the rail at 0.9 of the way to white, so a saturated colour inside sRGB
+        // moves a little: ColorChecker yellow by dE00 1.10 in sRGB, sRGB red by 2.33.
+        for (rgb, tolerance) in [([231, 199, 31], 1.2), ([214, 126, 44], 0.5), ([255, 0, 0], 2.4), ([0, 255, 0], 2.4), ([0, 0, 255], 2.4)] {
             let d = patch(rgb);
             for space in OutputSpace::ALL {
                 let e = delta_e(lab(d), lab(out(space, d)));
@@ -1239,15 +1233,14 @@ mod colour_tone_tests {
             let e = delta_e(lab(out(OutputSpace::Srgb, d)), lab(out(OutputSpace::ProPhoto, d)));
             assert!(e < tolerance, "{rgb:?}: sRGB vs ProPhoto dE00 {e}");
         }
-        // wider spaces hold (nearly) the whole working gamut: its edge keeps its OkLab hue and
-        // loses at most 1.2 % of its chroma (ProPhoto's blue face cuts 0.28 % into Rec. 2020's red
-        // corner, at a grazing angle to the OkLab hue line, and the final containment clips that
-        // sliver)
+        // Wider spaces hold the whole working gamut, but the rail tops every output under sRGB's
+        // white so every export shows the same lights: Rec. 2020's bright edge keeps its OkLab hue
+        // within 0.074 rad and 0.78 of its chroma (ProPhoto; 0.84 in Rec. 2020).
         let lch = |c: [f32; 3]| li_color::perceptual::lab_to_lch(li_color::perceptual::oklab_from_2020(c));
         for space in [OutputSpace::ProPhoto, OutputSpace::Rec2020] {
             for d in rec2020_edge() {
                 let ([_, c0, h0], [_, c, h]) = (lch(d), lch(out(space, d)));
-                assert!(c >= c0 * 0.988 && (h - h0).abs() < 3e-3, "{}: {d:?} chroma x{}, hue {}", space.label(), c / c0, h - h0);
+                assert!(c >= c0 * 0.78 && (h - h0).abs() < 0.075, "{}: {d:?} chroma x{}, hue {}", space.label(), c / c0, h - h0);
             }
         }
     }

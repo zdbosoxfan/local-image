@@ -1,12 +1,26 @@
-//! Hue-preserving gamut mapping along constant-lightness OkLab hue lines.
+//! Hue-preserving gamut mapping in OkLab.
 //!
-//! Output uses relative colorimetric clipping: destination RGB inside the cube stays identical;
-//! outside colours use the first crossing from gray, blended with an RGB ray trace near blue.
-//! OkLab hue lines can leave and re-enter RGB gamuts, so their cubic face crossings partition the
-//! search before bisection. The scene stage instead uses the smooth ACES reference compression
-//! curve ([`knee_curve`]) against the exposure-normalized working gamut.
+//! The output stage is Greycard's gamut roll (`crates/greycard-render/src/gamut.rs`,
+//! GPL-3.0-or-later, see `docs/PORTS.md` and ADR 0006). Three parts, composed, each the identity
+//! under its own threshold:
 //!
-//! The GPU kernels in `lightcraft-gpu`'s `gamut.wgsl` mirror these operations.
+//! 1. The rail: each channel's rise over the colour's luminance, as a share of the headroom to
+//!    white, rolled from [`Params::SCENE`]'s knee toward white, in sRGB primaries for every output
+//!    so every export shows the same lights. sRGB's matrix into each output has no negative entry,
+//!    so under sRGB's top is under every output's.
+//! 2. The bound: a colour further out than `bound[0]` of the output's edge has its reach rolled
+//!    toward `bound[1]`, its negative channels moved toward a soft clamp by one ratio.
+//! 3. The roll: chroma at held OkLab hue and lightness, the identity to `roll[0]` of the edge and
+//!    on the edge from `roll[1]`, with the ACES reference gamut compression curve (power 1.2).
+//!
+//! The reach is measured along the OkLab line from gray at the colour's lightness through the
+//! colour (Ottosson's gamut clipping). Each output channel along it is a cubic in the share of the
+//! colour's chroma, and the edge is found by [`BISECT`] fixed halvings, so `gamut.wgsl` in
+//! `lightcraft-gpu` runs the same arithmetic with no data-dependent loop.
+//!
+//! The scene stage instead compresses chroma against the exposure-normalized Rec. 2020 working
+//! gamut ([`scene`], [`knee_curve`]). OkLab hue lines can leave and re-enter RGB gamuts, so their
+//! cubic face crossings partition that search before bisection.
 
 use std::sync::OnceLock;
 
@@ -16,46 +30,72 @@ use li_color::perceptual::{oklab_from_2020, oklab_matrices, oklab_to_2020};
 
 pub type M3 = [[f32; 3]; 3];
 
-/// Destination RGB tolerance: relative to luminance below zero, absolute above one.
-pub const OUTPUT_EPS: f32 = 1e-6;
-/// Upper-envelope round-off for choosing the highest-chroma lightness endpoint.
-pub const ENDPOINT_EPS: f32 = 4e-7;
-/// Output chroma and endpoint lightness bisection steps, shared with WGSL.
-pub const OUTPUT_STEPS: u32 = 24;
 /// Bisection steps that bracket each root of a channel's cubic before its secant.
 pub const STEPS: u32 = 12;
 /// OkLab chroma where the search along a line ends when none of its cube-rooted LMS falls.
 pub const MAX_CHROMA: f32 = 2.0;
 
-/// Padded hue windows containing the blue pinches, shared with WGSL.
-pub const BLUE_SRGB: [f32; 2] = [-1.674_503, -1.671_768];
-pub const BLUE_REC2020: [f32; 2] = [-2.005_771, -2.001_952];
+/// The roll's and the bound's power, ACES' own.
+pub const POWER: f32 = 1.2;
+/// How hard the output edge is held to where the straight line from gray through the colour leaves
+/// the lower faces, in depth past the faces (a share of the brightest channel) per share of the way
+/// out. It bounds the edge's slope in the colour where the OkLab line grazes a face, as at sRGB's
+/// blue corner; what it leaves past a face is taken in along the straight line to gray.
+pub const SPRING: f32 = 0.1;
+/// The halvings that find the output edge: to a millionth of the way out.
+pub const BISECT: u32 = 20;
+/// The share of its brightest channel a colour's smallest must keep for the output to return it
+/// unmapped when the rail leaves it: under the roll's knee in every output (a test holds it).
+pub const EARLY: f32 = 0.15;
 
-pub(crate) fn blue_weight(space: OutputSpace, h: f32) -> f32 {
-    let [lo, hi] = match space {
-        OutputSpace::Srgb => BLUE_SRGB,
-        OutputSpace::Rec2020 => BLUE_REC2020,
-        _ => return 0.0,
-    };
-    let center = 0.5 * (lo + hi);
-    let distance = ((h - center + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI).abs() - 0.5 * (hi - lo);
-    let t = ((distance - 0.01) / 0.09).clamp(0.0, 1.0);
-    1.0 - t * t * (3.0 - 2.0 * t)
+/// The output roll's thresholds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Params {
+    /// The rail's knee and limit on a channel's share of the headroom to white.
+    pub rail: [f32; 2],
+    /// The bound's onset and asymptote on the reach; `None` for no bound.
+    pub bound: Option<[f32; 2]>,
+    /// The roll's knee and limit on the reach; `[1, 1]` goes straight to the edge.
+    pub roll: [f32; 2],
+    /// The bound's soft clamp: its lower face rounded over this share of the brightest channel.
+    pub soft: f32,
+}
+
+impl Params {
+    /// A RAW scene into an output narrower than the working space.
+    pub const SCENE: Params = Params { rail: [0.9, 2.4], bound: Some([1.1, 1.2]), roll: [0.85, 1.6], soft: 0.01 };
+
+    /// The reach under which neither the bound nor the roll acts.
+    pub fn onset(&self) -> f32 {
+        self.bound.map_or(f32::INFINITY, |b| b[0]).min(self.roll[0]).min(1.0)
+    }
 }
 
 struct Mats {
+    /// Linear Rec. 2020 → LMS, and cube-rooted LMS → OkLab.
+    to_lms: M3,
+    to_lab: M3,
     /// OkLab → cube-rooted LMS.
     from_lab: M3,
-    from_srgb: M3,
     /// LMS → linear Rec. 2020, the working gamut's channels.
     working: M3,
+    /// Linear Rec. 2020 → linear sRGB and back: the rail's primaries.
+    to_srgb: M3,
+    from_srgb: M3,
 }
 
 fn mats() -> &'static Mats {
     static M: OnceLock<Mats> = OnceLock::new();
     M.get_or_init(|| {
-        let [_, from_lms, _, from_lab] = oklab_matrices();
-        Mats { from_lab, working: from_lms, from_srgb: li_color::SRGB.to_space(&li_color::REC2020).to_f32() }
+        let [to_lms, from_lms, to_lab, from_lab] = oklab_matrices();
+        Mats {
+            to_lms,
+            to_lab,
+            from_lab,
+            working: from_lms,
+            to_srgb: OutputSpace::Srgb.from_working(),
+            from_srgb: li_color::SRGB.to_space(&li_color::REC2020).to_f32(),
+        }
     })
 }
 
@@ -68,9 +108,8 @@ fn mul3(m: &M3, v: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-/// OkLab's LMS → linear RGB of the gamut that `to_rgb` (linear Rec. 2020 → its RGB) leads to: the
-/// matrix [`output`] evaluates that gamut's channels with.
-pub fn lms_to(to_rgb: &M3) -> M3 {
+/// OkLab's LMS → linear RGB of the gamut that `to_rgb` (linear Rec. 2020 → its RGB) leads to.
+fn lms_to(to_rgb: &M3) -> M3 {
     let w = &mats().working;
     std::array::from_fn(|r| std::array::from_fn(|c| to_rgb[r][0] * w[0][c] + to_rgb[r][1] * w[1][c] + to_rgb[r][2] * w[2][c]))
 }
@@ -83,10 +122,59 @@ pub fn knee_curve(s: f32, knee: f32, limit: f32) -> f32 {
     if s <= knee || limit <= 1.0 + 1e-6 {
         return s;
     }
-    const P: f32 = 1.2;
-    let scale = (limit - knee) / (((1.0 - knee) / (limit - knee)).powf(-P) - 1.0).powf(1.0 / P);
+    let scale = (limit - knee) / (((1.0 - knee) / (limit - knee)).powf(-POWER) - 1.0).powf(1.0 / POWER);
     let u = (s - knee) / scale;
-    knee + scale * u / (1.0 + u.powf(P)).powf(1.0 / P)
+    knee + scale * u / (1.0 + u.powf(POWER)).powf(1.0 / POWER)
+}
+
+/// The output roll's scale for its knee and limit (see [`roll_by`]): the same for every colour, so
+/// an [`Op`] works it out once. Zero where the roll has no power curve.
+fn roll_scale(knee: f32, limit: f32) -> f32 {
+    if knee >= 1.0 || limit <= 1.0 + 1e-6 {
+        return 0.0;
+    }
+    let xl = (limit - knee) / (1.0 - knee);
+    xl / (xl.powf(POWER) - 1.0).powf(1.0 / POWER)
+}
+
+/// ACES' roll on a share `r` with its [`roll_scale`] `s`: the identity to `knee`, then the power
+/// curve with a slope of one there through one at `limit`; one past it. A knee at one is
+/// `min(r, 1)`.
+#[inline]
+fn roll_by(r: f32, knee: f32, limit: f32, s: f32) -> f32 {
+    if r <= knee {
+        return r;
+    }
+    if knee >= 1.0 || limit <= 1.0 + 1e-6 {
+        return r.min(1.0);
+    }
+    if r >= limit {
+        return 1.0;
+    }
+    let x = (r - knee) / (1.0 - knee);
+    (knee + (1.0 - knee) * x / (1.0 + (x / s).powf(POWER)).powf(1.0 / POWER)).min(1.0)
+}
+
+/// The bound's curve: the identity to `a`, then toward `b` and never past it.
+#[inline]
+fn bound_at(r: f32, a: f32, b: f32) -> f32 {
+    if r <= a {
+        return r;
+    }
+    let x = (r - a) / (b - a);
+    a + (b - a) * x / (1.0 + x.powf(POWER)).powf(1.0 / POWER)
+}
+
+/// `max(v, 0)` rounded over `w` either side of zero, its slope continuous.
+#[inline]
+fn soft_max0(v: f32, w: f32) -> f32 {
+    if v <= -w {
+        0.0
+    } else if v >= w {
+        v
+    } else {
+        (v + w) * (v + w) / (4.0 * w)
+    }
 }
 
 #[inline]
@@ -118,9 +206,9 @@ fn pieces(c: [f32; 4], hi: f32) -> ([f32; 4], usize) {
     (cuts, n)
 }
 
-/// Where the cubic `c` changes sign in `0..hi`: bisection on each of its monotone pieces, then the
-/// bracket's secant.
-fn sign_changes(c: [f32; 4], hi: f32, steps: u32, out: &mut impl FnMut(f32)) {
+/// Where the cubic `c` changes sign in `0..hi`: [`STEPS`] halvings on each of its monotone pieces,
+/// then the bracket's secant.
+fn sign_changes(c: [f32; 4], hi: f32, out: &mut impl FnMut(f32)) {
     let (cuts, n) = pieces(c, hi);
     for k in 0..n {
         let (mut lo, mut up) = (cuts[k], cuts[k + 1]);
@@ -128,7 +216,7 @@ fn sign_changes(c: [f32; 4], hi: f32, steps: u32, out: &mut impl FnMut(f32)) {
         if below == (horner(c, up) < 0.0) {
             continue;
         }
-        for _ in 0..steps {
+        for _ in 0..STEPS {
             let mid = 0.5 * (lo + up);
             if (horner(c, mid) < 0.0) == below {
                 lo = mid;
@@ -143,7 +231,7 @@ fn sign_changes(c: [f32; 4], hi: f32, steps: u32, out: &mut impl FnMut(f32)) {
 }
 
 /// The constant-lightness, constant-hue OkLab line through a colour: cube-rooted LMS `l + t·d`, the
-/// colour's OkLab chroma `c`.
+/// colour's OkLab chroma `c`. At `t = 1` it is the colour itself.
 #[derive(Clone, Copy, Debug)]
 struct Line {
     l: f32,
@@ -163,7 +251,7 @@ impl Line {
         Some(Line { l, c, d: std::array::from_fn(|i| m[i][1] * a + m[i][2] * b) })
     }
 
-    /// Linear RGB at chroma scale `t`, through `m` (see [`lms_to`]).
+    /// Linear RGB at chroma scale `t`, through `m` (OkLab's LMS → that RGB).
     #[inline]
     fn at(&self, m: &M3, t: f32) -> [f32; 3] {
         mul3(
@@ -181,13 +269,10 @@ impl Line {
         self.d.iter().filter(|d| **d < 0.0).map(|d| self.l / -d).fold(MAX_CHROMA / self.c, f32::min)
     }
 
-    /// Cubics that are >= 0 inside the gamut `m`: each channel's face at 0 and, with
-    /// `upper`, at 1 (`[..n]`).
-    fn faces(&self, m: &M3, upper: bool) -> ([[f32; 4]; 6], usize) {
+    /// Each channel of the gamut `m` along the line as a cubic in `t`, >= 0 inside its lower face.
+    fn faces(&self, m: &M3) -> [[f32; 4]; 3] {
         let l = self.l;
-        let mut faces = [[0f32; 4]; 6];
-        let mut n = 0;
-        for row in m {
+        m.map(|row| {
             let mut c = [0f32; 4];
             for (w, d) in row.iter().zip(self.d) {
                 c[0] += w * l * l * l;
@@ -195,20 +280,13 @@ impl Line {
                 c[2] += w * 3.0 * l * d * d;
                 c[3] += w * d * d * d;
             }
-            faces[n] = c;
-            n += 1;
-            if upper {
-                faces[n] = [1.0 - c[0], -c[1], -c[2], -c[3]];
-                n += 1;
-            }
-        }
-        (faces, n)
+            c
+        })
     }
 
     /// Whether the line stays inside the lower faces of `m` all along `0..hi`.
     fn stays_inside(&self, m: &M3, hi: f32) -> bool {
-        let (faces, n) = self.faces(m, false);
-        faces[..n].iter().all(|c| {
+        self.faces(m).iter().all(|c| {
             let (cuts, k) = pieces(*c, hi);
             cuts[..=k].iter().all(|t| horner(*c, *t) >= 0.0)
         })
@@ -220,9 +298,8 @@ impl Line {
         let mut cuts = [0f32; 11];
         let mut n = 2;
         cuts[1] = hi;
-        let (faces, count) = self.faces(m, false);
-        for c in &faces[..count] {
-            sign_changes(*c, hi, STEPS, &mut |t| {
+        for c in self.faces(m) {
+            sign_changes(c, hi, &mut |t| {
                 cuts[n] = t;
                 n += 1;
             });
@@ -262,182 +339,225 @@ impl Line {
     }
 }
 
-/// Whether destination RGB satisfies the luminance-relative lower and absolute upper faces.
-#[inline]
-fn in_cube(rgb: [f32; 3], eps: f32, luma: [f32; 3]) -> bool {
-    let lower = -eps * (luma[0] * rgb[0] + luma[1] * rgb[1] + luma[2] * rgb[2]);
-    rgb.iter().all(|v| *v >= lower && *v <= 1.0 + eps)
+/// How far the line is out of the cube at `e`, counted from `t0`, in the output's units: past `t0`
+/// the deepest any channel has been under zero between them, short of it the least any one channel
+/// has been under zero all the way between. Rising with `e`. Each channel's least and most over a
+/// stretch are at its ends or where it turns (`turns`, from [`pieces`]).
+fn depth(faces: &[[f32; 4]; 3], turns: &[([f32; 4], usize); 3], t0: f32, e: f32) -> f32 {
+    let (a, b) = if e >= t0 { (t0, e) } else { (e, t0) };
+    let mut d = f32::NEG_INFINITY;
+    for (c, (cuts, n)) in faces.iter().zip(turns) {
+        let (va, vb) = (horner(*c, a), horner(*c, b));
+        let (mut low, mut high) = (va.min(vb), va.max(vb));
+        for u in &cuts[1..*n] {
+            if *u > a && *u < b {
+                let v = horner(*c, *u);
+                low = low.min(v);
+                high = high.max(v);
+            }
+        }
+        d = d.max(if e >= t0 { -low } else { -high });
+    }
+    d
 }
 
-impl Line {
-    /// First exit from the expanded cube walking out from gray.
-    fn output_chroma(&self, m: &M3, input: f32, luma: [f32; 3]) -> Option<f32> {
-        if !in_cube(self.at(m, 0.0), OUTPUT_EPS, luma) {
-            return None;
+/// The output gamut roll for one output space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Op {
+    /// Linear Rec. 2020 → the output's linear RGB and back.
+    to_out: M3,
+    from_out: M3,
+    /// OkLab's LMS → the output's linear RGB.
+    lms_to_out: M3,
+    params: Params,
+    /// The rail's and the roll's [`roll_scale`], worked out once.
+    rail_scale: f32,
+    roll_scale: f32,
+}
+
+impl Op {
+    /// The roll into `space`. Rec. 2020 holds the working space, so it takes the rail alone and
+    /// goes straight to its edge.
+    fn new(space: OutputSpace) -> Op {
+        let params = if space == OutputSpace::Rec2020 { Params { bound: None, roll: [1.0, 1.0], ..Params::SCENE } } else { Params::SCENE };
+        let to_out = space.from_working();
+        Op {
+            to_out,
+            from_out: space.rgb_space().to_space(&li_color::REC2020).to_f32(),
+            lms_to_out: lms_to(&to_out),
+            params,
+            rail_scale: roll_scale(params.rail[0], params.rail[1]),
+            roll_scale: roll_scale(params.roll[0], params.roll[1]),
         }
-        let mut chroma = input;
-        let (faces, count) = self.faces(m, true);
-        let luminance: [f32; 4] = std::array::from_fn(|k| luma[0] * faces[0][k] + luma[1] * faces[2][k] + luma[2] * faces[4][k]);
-        for (i, face) in faces[..count].iter().enumerate() {
-            let mut face = *face;
-            if i % 2 == 0 {
-                for k in 0..4 {
-                    face[k] += OUTPUT_EPS * luminance[k];
-                }
-            } else {
-                face[0] += OUTPUT_EPS;
-            }
-            // gray passed the cube test, so a face negative at gray is rounding, not an exit (mirrors the GPU)
-            face[0] = face[0].max(0.0);
-            let (cuts, count) = pieces(face, input);
-            for k in 0..count {
-                let (mut lo, mut up) = (cuts[k], cuts[k + 1]);
-                if horner(face, lo) < 0.0 || horner(face, up) >= 0.0 {
-                    continue;
-                }
-                for _ in 0..OUTPUT_STEPS {
-                    let mid = 0.5 * (lo + up);
-                    if horner(face, mid) >= 0.0 {
-                        lo = mid;
-                    } else {
-                        up = mid;
-                    }
-                }
-                chroma = chroma.min(lo);
-            }
-        }
-        Some(chroma)
     }
 
-    /// At C=qL, RGB=L³*v(q). The largest feasible L minimizes the upper envelope of v's
-    /// three cubics on their expanded-cube intervals: stationary points, channel crossings,
-    /// or interval endpoints. This avoids bisection on a vanishing-width chroma interval.
-    fn output_endpoint(&self, m: &M3, luma: [f32; 3]) -> (f32, [f32; 3]) {
-        let unit = Self { l: 1.0, ..*self };
-        let (faces, _) = unit.faces(m, false);
-        // Nine turns/endpoints, nine lower-face roots, nine channel crossings, neutral.
-        let mut qs = [0.0; 28];
-        let mut count = 1;
-        let mut add = |q| {
-            qs[count] = q;
-            count += 1;
+    /// The roll into `space`, built once per process.
+    pub fn of(space: OutputSpace) -> &'static Op {
+        static OPS: OnceLock<[Op; OutputSpace::ALL.len()]> = OnceLock::new();
+        // `ALL` lists the spaces in declaration order.
+        &OPS.get_or_init(|| OutputSpace::ALL.map(Op::new))[space as usize]
+    }
+
+    /// Working colour `c` (linear Rec. 2020) into the output, linear, inside its cube.
+    pub fn apply(&self, c: [f32; 3]) -> [f32; 3] {
+        self.unclamped(c).map(|v| v.clamp(0.0, 1.0))
+    }
+
+    /// [`Op::apply`] before the final clamp, which takes rounding under zero and at most a
+    /// hundredth over one (a colour past white's line bowing over it on its way in).
+    pub fn unclamped(&self, c: [f32; 3]) -> [f32; 3] {
+        self.solve(c, true)
+    }
+
+    /// [`Op::unclamped`] with the early out or without: the same to the bit either way.
+    fn solve(&self, c: [f32; 3], early: bool) -> [f32; 3] {
+        // A colour past every number is left to the final clamp.
+        if !c.iter().all(|v| v.is_finite()) {
+            return mul3(&self.to_out, c);
+        }
+        let (mut c, railed) = self.rail(c);
+        let o = mul3(&self.to_out, c);
+        let (lo, hi) = (o[0].min(o[1]).min(o[2]), o[0].max(o[1]).max(o[2]));
+        // Most pixels end here: well inside, and under the rail's knee.
+        if early && !railed && lo >= self.early() * hi && hi <= 1.0 {
+            return o;
+        }
+        let mut line = Line::new(self.lab(c));
+        let mut rho = line.map_or(0.0, |l| self.reach_along(&l));
+        if let Some([a, b]) = self.params.bound
+            && rho > a
+        {
+            let q = (bound_at(rho, a, b) - 1.0) / (rho - 1.0);
+            let w = self.params.soft * hi.max(1e-6);
+            let o = if self.params.soft > 0.0 { o.map(|v| q * v + (1.0 - q) * soft_max0(v, w)) } else { o.map(|v| if v < 0.0 { v * q } else { v }) };
+            c = mul3(&self.from_out, o);
+            line = Line::new(self.lab(c));
+            rho = line.map_or(0.0, |l| self.reach_along(&l));
+        }
+        let Some(line) = line else {
+            return mul3(&self.to_out, c);
         };
-        // The neutral endpoint is above L=0.5 in every supported output cube; C is below 2.
-        let hi = 2.0 * MAX_CHROMA;
-        let luminance: [f32; 4] = std::array::from_fn(|k| luma[0] * faces[0][k] + luma[1] * faces[1][k] + luma[2] * faces[2][k]);
-        for i in 0..3 {
-            let (turns, n) = pieces(faces[i], hi);
-            for q in &turns[1..=n] {
-                add(*q);
-            }
-            // The relative lower faces are homogeneous: v_i + eps*Y(v) >= 0.
-            let lower = std::array::from_fn(|k| faces[i][k] + OUTPUT_EPS * luminance[k]);
-            sign_changes(lower, hi, OUTPUT_STEPS, &mut add);
-            for j in 0..i {
-                sign_changes(std::array::from_fn(|k| faces[i][k] - faces[j][k]), hi, OUTPUT_STEPS, &mut add);
+        let [knee, limit] = self.params.roll;
+        let p = if rho > knee { line.at(&self.lms_to_out, roll_by(rho, knee, limit, self.roll_scale) / rho) } else { mul3(&self.to_out, c) };
+        // What is left past a lower face goes in to it along the straight line to gray, a move as
+        // smooth as the colour's, not the final clamp's turn of hue: what the spring leaves where
+        // the line grazes a face, and (unlike Greycard, whose outputs hold no colour past the
+        // spectral locus) a ProPhoto colour past the locus, whose OkLab line is taken at zero cone
+        // response.
+        let gray = line.at(&self.lms_to_out, 0.0)[0];
+        let back = p.iter().filter(|v| **v < 0.0).fold(1.0f32, |back, v| back.min(gray / (gray - v)));
+        if back < 1.0 { p.map(|v| gray + back * (v - gray)) } else { p }
+    }
+
+    /// The rail on a working colour: the colour, and whether a channel moved.
+    fn rail(&self, c: [f32; 3]) -> ([f32; 3], bool) {
+        let [knee, limit] = self.params.rail;
+        // The luminance is held a hair under white: a colour past the working cube can be that
+        // bright with a channel far under it, and the roll then takes every channel over the
+        // luminance to white as it nears one.
+        let y = li_color::luminance_2020(c).clamp(0.0, 1.0 - 1e-4);
+        let head = 1.0 - y;
+        let m = mats();
+        let r = mul3(&m.to_srgb, c);
+        let mut moved = false;
+        let mut q = 1.0f32;
+        let mut out = r;
+        for k in 0..3 {
+            let e = (r[k] - y) / head;
+            if e > knee {
+                out[k] = y + head * roll_by(e, knee, limit, self.rail_scale);
+                if r[k] > 0.0 {
+                    q = q.min(out[k] / r[k]);
+                }
+                moved = true;
             }
         }
-        let candidates = || {
-            qs[..count].iter().filter_map(|q| {
-                let rgb = unit.at(m, *q);
-                let max = rgb.into_iter().fold(0.0, f32::max);
-                let lower = -OUTPUT_EPS * (luma[0] * rgb[0] + luma[1] * rgb[1] + luma[2] * rgb[2]);
-                (rgb.iter().all(|v| *v >= lower) && max > 0.0).then_some((*q, rgb, max))
-            })
-        };
-        let minimum = candidates().map(|(_, _, max)| max).fold(f32::INFINITY, f32::min);
-        // An almost-flat upper face has indistinguishable minima in f32. Take its outer end
-        // rather than letting CPU/GPU rounding choose different ends of the face.
-        let (q, rgb, max) = candidates().filter(|(_, _, max)| *max <= minimum + ENDPOINT_EPS).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((
-            0.0,
-            unit.at(m, 0.0),
-            minimum,
-        ));
-        let scale = (1.0 + OUTPUT_EPS) / max;
-        let l = scale.cbrt();
-        (q * l, rgb.map(|v| v * scale))
-    }
-}
-
-/// Relative colorimetric output from working RGB `d` and its destination RGB `r`.
-/// Membership is tested directly in `r`, including imaginary ProPhoto colours. Only outside
-/// colours move to the first constant-lightness/hue boundary from gray. Near the sRGB and
-/// Rec.2020 blue pinches an RGB ray trace blend trades a small hue shift for continuity.
-/// If the lightness has no valid chroma, first find the highest feasible lightness at that hue.
-/// Identity and search share lower slack `OUTPUT_EPS * Y(r)` and upper slack `OUTPUT_EPS`.
-/// Callers clamp its numerical slack to [0,1] only after mapping, before encoding.
-pub fn output(d: [f32; 3], r: [f32; 3], to_out: &M3, space: OutputSpace) -> [f32; 3] {
-    if in_cube(r, OUTPUT_EPS, space.luma()) {
-        return r;
-    }
-    output_lab(oklab_from_2020(d), to_out, r, space)
-}
-
-fn output_lab([l, a, b]: [f32; 3], to_out: &M3, r: [f32; 3], space: OutputSpace) -> [f32; 3] {
-    if l <= 0.0 {
-        return [0.0; 3];
-    }
-    let c = a.hypot(b);
-    let luma = space.luma();
-    if c <= 1e-7 {
-        let rgb = mul3(to_out, [l.min((1.0 + OUTPUT_EPS).cbrt()).powi(3); 3]);
-        let lower = -OUTPUT_EPS * (luma[0] * rgb[0] + luma[1] * rgb[1] + luma[2] * rgb[2]);
-        return rgb.map(|v| v.clamp(lower, 1.0 + OUTPUT_EPS));
-    }
-    // Unit-chroma coefficients keep cubics and their discriminants finite even at 1e30 exposure.
-    // Both chroma and lightness of every supported destination cube are below 2.
-    let m = &mats().from_lab;
-    let mut line = Line { l: l.min(2.0), c: 1.0, d: std::array::from_fn(|i| m[i][1] * (a / c) + m[i][2] * (b / c)) };
-    let input = c.min(MAX_CHROMA);
-    let chroma = if let Some(chroma) = line.output_chroma(to_out, input, luma) {
-        chroma
-    } else {
-        let (c, rgb) = line.output_endpoint(to_out, luma);
-        if c <= input {
-            return rgb;
+        if !moved {
+            return (c, false);
         }
-        let (mut lo, mut up) = (0.0, line.l);
-        let mut chroma = 0.0;
-        // RGB cubes contain every scaled-down colour, so feasible lightness is an interval.
-        for _ in 0..OUTPUT_STEPS {
-            line.l = 0.5 * (lo + up);
-            if let Some(found) = line.output_chroma(to_out, input, luma) {
-                lo = line.l;
-                chroma = found;
+        // A channel under zero takes the least scale any channel got, so lightness does not turn back.
+        for v in &mut out {
+            if *v < 0.0 {
+                *v *= q;
+            }
+        }
+        (mul3(&m.from_srgb, out), true)
+    }
+
+    /// OkLab of a working colour with negative cone responses held at zero: such a colour is past
+    /// what any eye sees and every output, and the cube root's turn through zero would swing its
+    /// hue by tens of degrees for a change in the fifth place.
+    fn lab(&self, c: [f32; 3]) -> [f32; 3] {
+        let m = mats();
+        mul3(&m.to_lab, mul3(&m.to_lms, c).map(|v| v.max(0.0).cbrt()))
+    }
+
+    /// The reach of a working colour: its chroma over the output edge's along its OkLab line, the
+    /// lower faces alone. Zero nearer gray than [`Params::onset`], for neutrals and for black.
+    pub fn reach(&self, c: [f32; 3]) -> f32 {
+        Line::new(self.lab(c)).map_or(0.0, |l| self.reach_along(&l))
+    }
+
+    /// [`Op::reach`] along a colour's line.
+    ///
+    /// Along the line a channel can leave the cube and come back, or run along a face, and wherever
+    /// it grazes a face any single crossing slides by the graze's length for a tiny change of the
+    /// colour. So the edge is where the line's depth past the faces ([`depth`], held rising) meets
+    /// a [`SPRING`] to the chord: where the straight line from gray through the colour leaves the
+    /// lower faces, which has one exit and moves with the colour as smoothly as the colour does. An
+    /// exit behind an inside colour does not count.
+    fn reach_along(&self, line: &Line) -> f32 {
+        let m = &self.lms_to_out;
+        let span = 1.0 / self.params.onset();
+        let faces = line.faces(m);
+        let gray = faces[0][0];
+        if gray.is_nan() || gray <= 0.0 {
+            return 0.0;
+        }
+        // Where the straight line from gray through the colour leaves the lower faces, as a share
+        // of the way to the colour.
+        let chord = line.at(m, 1.0).iter().filter(|v| **v < gray).fold(f32::INFINITY, |t, v| t.min(gray / (gray - v))).min(span);
+        let t0 = chord.min(1.0);
+        let n = line.at(m, t0).into_iter().fold(gray, f32::max);
+        let turns = faces.map(|c| pieces(c, span));
+        let rise = |e: f32| depth(&faces, &turns, t0, e) / n + SPRING * (e - chord);
+        if rise(span) <= 0.0 {
+            return 0.0;
+        }
+        let (mut lo, mut hi) = (0.0f32, span);
+        for _ in 0..BISECT {
+            let mid = 0.5 * (lo + hi);
+            if rise(mid) > 0.0 {
+                hi = mid;
             } else {
-                up = line.l;
+                lo = mid;
             }
         }
-        line.l = lo;
-        chroma
-    };
-    let clipped = line.at(to_out, chroma);
-    let weight = blue_weight(space, b.atan2(a));
-    if weight == 0.0 {
-        return clipped;
+        let edge = 0.5 * (lo + hi);
+        if edge >= span { 0.0 } else { 1.0 / edge }
     }
-    let gray = line.l.clamp(1e-4, 1.0 - 1e-4).powi(3);
-    let mut target = r;
-    let mut boundary = [gray; 3];
-    for _ in 0..3 {
-        let delta = target.map(|v| v - gray);
-        let luminance_delta = luma[0] * delta[0] + luma[1] * delta[1] + luma[2] * delta[2];
-        let mut scale = f32::INFINITY;
-        for v in delta {
-            if v > 0.0 {
-                scale = scale.min((1.0 + OUTPUT_EPS - gray) / v);
-            }
-            let denominator = v + OUTPUT_EPS * luminance_delta;
-            if denominator < 0.0 {
-                scale = scale.min(-gray * (1.0 + OUTPUT_EPS * luma.iter().sum::<f32>()) / denominator);
-            }
-        }
-        boundary = if scale.is_finite() { delta.map(|v| gray + scale * v) } else { [gray; 3] };
-        let working = if space == OutputSpace::Srgb { mul3(&mats().from_srgb, boundary) } else { boundary };
-        let lab = oklab_from_2020(working);
-        target = line.at(to_out, lab[1].hypot(lab[2]));
+
+    /// The early out's share: [`EARLY`], or none where the op acts only outside the output.
+    fn early(&self) -> f32 {
+        if self.params.onset() >= 1.0 { 0.0 } else { EARLY }
     }
-    std::array::from_fn(|i| clipped[i] + weight * (boundary[i] - clipped[i]))
+
+    /// What the shader's `GamutOp` is handed: the rail's knee, limit, scale and the bound's soft
+    /// share; the bound's on (1 or 0), onset, asymptote and the early out's share; the roll's knee,
+    /// limit, scale and the onset. Then the output back to the working space and OkLab's LMS to the
+    /// output, rows.
+    pub fn shader(&self) -> ([[f32; 4]; 3], [M3; 2]) {
+        let p = &self.params;
+        let bound = p.bound.unwrap_or([0.0; 2]);
+        (
+            [
+                [p.rail[0], p.rail[1], self.rail_scale, p.soft],
+                [if p.bound.is_some() { 1.0 } else { 0.0 }, bound[0], bound[1], self.early()],
+                [p.roll[0], p.roll[1], self.roll_scale, p.onset()],
+            ],
+            [self.from_out, self.lms_to_out],
+        )
+    }
 }
 
 /// The scene knee on scene-linear Rec. 2020 `c` (no upper bound): chroma past `knee` of the
@@ -489,42 +609,53 @@ mod tests {
         lo
     }
 
-    /// The finished output colour of `d` in `space` (knee and final containment), in Rec. 2020.
+    /// The OkLab hue (radians) of an output's primary.
+    fn primary_hue(space: OutputSpace, primary: [f32; 3]) -> f32 {
+        let lab = oklab_from_2020(mul3(&space.rgb_space().to_space(&li_color::REC2020).to_f32(), primary));
+        lab[2].atan2(lab[1])
+    }
+
+    /// The finished output colour of `d` in `space`, in Rec. 2020.
     fn render(space: OutputSpace, d: [f32; 3]) -> [f32; 3] {
-        let to_out = space.from_working();
-        let r = mul3(&to_out, d);
-        let mapped = crate::finish::gamut_map(output(d, r, &lms_to(&to_out), space), space.luma()).0;
-        mul3(&space.rgb_space().to_space(&li_color::REC2020).to_f32(), mapped)
+        mul3(&space.rgb_space().to_space(&li_color::REC2020).to_f32(), Op::of(space).apply(d))
     }
 
     #[test]
-    fn colours_inside_the_knee_are_returned_bit_for_bit() {
+    fn colours_under_the_knees_are_returned_bit_for_bit() {
         for space in OutputSpace::ALL {
+            let op = Op::of(space);
             let to_out = space.from_working();
-            let m = lms_to(&to_out);
+            let mut kept = 0;
             for li in 1..20 {
                 let l = li as f32 / 20.0;
                 for hi in 0..72 {
                     let h = hi as f32 * std::f32::consts::TAU / 72.0;
-                    for f in [0.2, 0.6, 0.9, 0.96] {
+                    // the roll starts at 0.71 of the way to the first exit from gray at the
+                    // least (sRGB's blue corner, where the spring holds the edge in)
+                    for f in [0.2, 0.6, 0.7] {
                         let d = lch(l, f * exact_edge(space, l, h), h);
-                        let r = mul3(&to_out, d);
-                        assert_eq!(output(d, r, &m, space), r, "{} {d:?}", space.label());
+                        // the rail moves bright channels near white by design
+                        if op.rail(d).1 {
+                            continue;
+                        }
+                        kept += 1;
+                        assert_eq!(op.unclamped(d), mul3(&to_out, d), "{} {d:?}", space.label());
                     }
                 }
             }
+            assert!(kept > 3000, "{}: {kept}", space.label());
             // neutrals and black
-            for v in [0.0, 0.18, 1.0] {
-                let r = mul3(&to_out, [v; 3]);
-                assert_eq!(output([v; 3], r, &m, space), r);
+            for v in [0.0, 0.18, 0.5] {
+                assert_eq!(op.unclamped([v; 3]), mul3(&to_out, [v; 3]));
             }
         }
     }
 
     #[test]
     fn colours_pushed_out_of_each_output_gamut_keep_their_hue() {
-        // Saturated hues at many lightnesses, from the knee to three times past the output's edge,
-        // and Rec. 2020's primaries and secondaries at several levels.
+        // Saturated hues at many lightnesses, just inside and just past the output's edge, where
+        // the roll alone acts. Further out the bound moves a colour toward the output's nearest
+        // colour, its hue too, by design.
         let mut colours = Vec::new();
         for l in [0.02, 0.05].into_iter().chain((2..20).map(|i| i as f32 * 0.05)) {
             for hi in 0..48 {
@@ -533,45 +664,26 @@ mod tests {
             }
         }
         for space in OutputSpace::ALL {
-            let mut worst = [(0f32, [0f32; 3]); 2];
-            let mut lightness = [0f32; 2];
+            let op = Op::of(space);
+            let (mut worst, mut lightness) = ((0f32, [0f32; 3]), 0f32);
             for &(l, h) in &colours {
                 let edge = exact_edge(space, l, h);
-                for f in [0.99, 1.02, 1.1, 1.5, 3.0] {
+                for f in [0.99, 1.02] {
                     let d = lch(l, f * edge, h);
-                    if mul3(&li_color::perceptual::oklab_matrices()[0], d).iter().any(|v| *v <= 0.0) {
-                        continue; // past the spectral locus' cone: no physical colour has this hue
-                    }
-                    let r = mul3(&space.from_working(), d);
-                    if in_cube(r, OUTPUT_EPS, space.luma()) && !in_cube(r, 0.0, space.luma()) {
-                        assert_eq!(output(d, r, &lms_to(&space.from_working()), space), r);
-                        continue;
+                    if mul3(&li_color::perceptual::oklab_matrices()[0], d).iter().any(|v| *v <= 0.0) || op.rail(d).1 {
+                        continue; // past the spectral locus' cone, or taken toward white by the rail
                     }
                     let out = render(space, d);
                     let e = hue_error(out, d).abs();
-                    let band = usize::from(blue_weight(space, h) > 0.0);
-                    if e > worst[band].0 {
-                        worst[band] = (e, d);
+                    if e > worst.0 {
+                        worst = (e, d);
                     }
-                    lightness[band] = lightness[band].max((oklab_from_2020(out)[0] - l).abs());
+                    lightness = lightness.max((oklab_from_2020(out)[0] - l).abs());
                 }
             }
-            for level in [0.1f32, 0.4, 0.9] {
-                for c in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 0.0, 1.0]] {
-                    let d = c.map(|v| v * level);
-                    let out = render(space, d);
-                    let e = hue_error(out, d).abs();
-                    let lab = oklab_from_2020(d);
-                    let band = usize::from(blue_weight(space, lab[2].atan2(lab[1])) > 0.0);
-                    if e > worst[band].0 {
-                        worst[band] = (e, d);
-                    }
-                }
-            }
-            for (band, (hue, light)) in [(1e-3, 2e-4), (0.045, 1e-3)].into_iter().enumerate() {
-                assert!(worst[band].0 < hue, "{} band {band}: hue moved by {} rad at {:?}", space.label(), worst[band].0, worst[band].1);
-                assert!(lightness[band] < light, "{} band {band}: OkLab lightness moved by {}", space.label(), lightness[band]);
-            }
+            // Rec. 2020 goes straight to its edge, where the spring costs a hair of hue
+            assert!(worst.0 < 2e-3, "{}: hue moved by {} rad at {:?}", space.label(), worst.0, worst.1);
+            assert!(lightness < 2e-4, "{}: OkLab lightness moved by {lightness}", space.label());
         }
     }
 
@@ -590,10 +702,9 @@ mod tests {
         let nudged = |d: [f32; 3]| [d[0] * (1.0 + 2e-5), d[1] * (1.0 - 1e-5), d[2] * (1.0 + 1e-5)];
         let moved = |a: [f32; 3], b: [f32; 3]| (0..3).map(|k| (a[k] - b[k]).abs()).fold(0f32, f32::max);
         for space in [OutputSpace::Srgb, OutputSpace::DisplayP3, OutputSpace::AdobeRgb, OutputSpace::Rec2020] {
-            let to_out = space.from_working();
-            let m = lms_to(&to_out);
-            let knee = |d: [f32; 3]| output(d, mul3(&to_out, d), &m, space);
-            let worst = colours.iter().map(|d| moved(knee(*d), knee(nudged(*d)))).fold(0f32, f32::max);
+            let op = Op::of(space);
+            let worst = colours.iter().map(|d| moved(op.unclamped(*d), op.unclamped(nudged(*d)))).fold(0f32, f32::max);
+            eprintln!("{}: nudge {worst}", space.label());
             assert!(worst < 1e-3, "{}: a 2e-5 nudge moves the output knee by {worst}", space.label());
         }
         let knee = |d: [f32; 3]| scene(d.map(|v| v * 3.0), 0.99, 2.5);
@@ -604,14 +715,13 @@ mod tests {
     #[test]
     fn the_knee_is_continuous_monotone_and_lands_inside_the_gamut() {
         for space in [OutputSpace::Srgb, OutputSpace::DisplayP3, OutputSpace::AdobeRgb] {
-            let to_out = space.from_working();
-            let m = lms_to(&to_out);
+            let op = Op::of(space);
+            let from_out = space.rgb_space().to_space(&li_color::REC2020).to_f32();
             for (l, h) in [(0.45f32, -1.67f32), (0.63, 0.5), (0.85, 1.9), (0.3, 3.0), (0.7, -2.5)] {
                 let edge = exact_edge(space, l, h);
                 let chroma = |f: f32| {
-                    let d = lch(l, f * edge, h);
-                    let out = output(d, mul3(&to_out, d), &m, space);
-                    let lab = oklab_from_2020(mul3(&space.rgb_space().to_space(&li_color::REC2020).to_f32(), out));
+                    let out = op.unclamped(lch(l, f * edge, h));
+                    let lab = oklab_from_2020(mul3(&from_out, out));
                     (lab[1].hypot(lab[2]) / edge, out)
                 };
                 let mut previous = 0.0f32;
@@ -621,13 +731,16 @@ mod tests {
                     let f = 0.9 + i as f32 * 1e-3;
                     let (c, out) = chroma(f);
                     assert!(c.is_finite());
-                    let tolerance = if blue_weight(space, h) > 0.0 { 1e-3 / edge } else { 2e-5 };
+                    let corner = primary_hue(space, [0.0, 0.0, 1.0]);
+                    let near = ((h - corner + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI).abs() < 0.1;
+                    // past the edge the bound dips the chroma by up to 1.1e-4 of the edge's
+                    let tolerance = if near { 1e-3 / edge } else { 2e-4 };
                     assert!(c >= previous - tolerance, "{} at ({l}, {h}): chroma {c} after {previous} at {f}", space.label());
                     if i > 0 {
                         steepest = steepest.max(c - previous);
                     }
                     previous = c;
-                    let inside = out.iter().all(|v| (-OUTPUT_EPS..=1.0 + OUTPUT_EPS + 2.0 * f32::EPSILON).contains(v));
+                    let inside = out.iter().all(|v| (-1e-6..=1.0 + 1e-6).contains(v));
                     assert!(inside, "{} at ({l}, {h}): {out:?} outside the gamut at {f}", space.label());
                 }
                 // no jump anywhere along the sweep: steps stay near the input's 1e-3
@@ -674,10 +787,9 @@ mod tests {
 
     #[test]
     fn hostile_inputs_stay_finite() {
-        let m = lms_to(&OutputSpace::Srgb.from_working());
+        let op = Op::of(OutputSpace::Srgb);
         for d in [[0.0; 3], [-1.0, -2.0, -3.0], [1e-30, 0.0, 0.0], [1e6, -1e6, 3.0], [-0.2, 0.5, 0.1], [0.0, 0.0, 5.0], [2.0, 2.0, 2.0]] {
-            let r = mul3(&OutputSpace::Srgb.from_working(), d);
-            assert!(output(d, r, &m, OutputSpace::Srgb).iter().all(|v| v.is_finite()), "{d:?}");
+            assert!(op.unclamped(d).iter().all(|v| v.is_finite()), "{d:?}");
             assert!(scene(d, 0.99, 2.5).iter().all(|v| v.is_finite()), "{d:?}");
         }
     }

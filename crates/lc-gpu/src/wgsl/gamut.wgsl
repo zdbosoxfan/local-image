@@ -1,5 +1,6 @@
-// `lightcraft_pipeline::gamut`: hue-preserving gamut compression along the constant-lightness,
-// constant-hue OkLab line through a colour (cube-rooted LMS `l + t·d`, see `Line`).
+// `lightcraft_pipeline::gamut`: hue-preserving gamut mapping along the constant-lightness,
+// constant-hue OkLab line through a colour (cube-rooted LMS `l + t·d`, see `Line`): the scene knee,
+// and the output's gamut roll ported from Greycard (`GamutOp`).
 fn gamut_at(m: array<vec3<f32>, 3>, l: f32, d: vec3<f32>, t: f32) -> vec3<f32> {
     let q = vec3<f32>(l) + t * d;
     return mul3(m, q * q * q);
@@ -18,12 +19,12 @@ fn gamut_horner(c: vec4<f32>, t: f32) -> f32 {
     return ((c.w * t + c.z) * t + c.y) * t + c.x;
 }
 
-// A sign-changing monotone cubic bracket; the scene and output choose their own step counts.
-fn gamut_root(c: vec4<f32>, lower: f32, upper: f32, steps: u32) -> f32 {
+// A sign-changing monotone cubic bracket: `GAMUT_STEPS` halvings, then its secant.
+fn gamut_root(c: vec4<f32>, lower: f32, upper: f32) -> f32 {
     var lo = lower;
     var up = upper;
     let below = gamut_horner(c, lo) < 0.0;
-    for (var step = 0u; step < steps; step++) {
+    for (var step = 0u; step < GAMUT_STEPS; step++) {
         let mid = 0.5 * (lo + up);
         if ((gamut_horner(c, mid) < 0.0) == below) { lo = mid; } else { up = mid; }
     }
@@ -33,9 +34,8 @@ fn gamut_root(c: vec4<f32>, lower: f32, upper: f32, steps: u32) -> f32 {
     return 0.5 * (lo + up);
 }
 
-// `Line::faces`: face `f` of channel `i` (0: its face at 0, 1: at 1) as a cubic that is >= 0
-// inside the gamut.
-fn gamut_face(m: array<vec3<f32>, 3>, l: f32, d: vec3<f32>, i: u32, f: u32) -> vec4<f32> {
+// `Line::faces`: channel `i` of the gamut `m` along the line as a cubic, >= 0 inside its lower face.
+fn gamut_face(m: array<vec3<f32>, 3>, l: f32, d: vec3<f32>, i: u32) -> vec4<f32> {
     var rows = m;
     let row = rows[i];
     var c = vec4<f32>(0.0);
@@ -47,8 +47,7 @@ fn gamut_face(m: array<vec3<f32>, 3>, l: f32, d: vec3<f32>, i: u32, f: u32) -> v
         c.z += w * 3.0 * l * dj * dj;
         c.w += w * dj * dj * dj;
     }
-    if (f == 0u) { return c; }
-    return vec4<f32>(1.0 - c.x, -c.y, -c.z, -c.w);
+    return c;
 }
 
 // `pieces`: the bounds of the cubic's monotone pieces in 0..hi (0, the turning points, then hi).
@@ -93,7 +92,7 @@ fn gamut_piece_count(p: vec4<f32>, hi: f32) -> u32 {
 fn gamut_stays_inside(m: array<vec3<f32>, 3>, l: f32, d: vec3<f32>, hi: f32) -> bool {
     var inside = true;
     for (var i = 0u; i < 3u; i++) {
-        let c = gamut_face(m, l, d, i, 0u);
+        let c = gamut_face(m, l, d, i);
         let p = gamut_pieces(c, hi);
         let n = gamut_piece_count(p, hi);
         for (var k = 0u; k <= n; k++) {
@@ -111,7 +110,7 @@ fn gamut_extent(m: array<vec3<f32>, 3>, l: f32, d: vec3<f32>, hi: f32) -> f32 {
     cuts[1] = hi;
     var count = 2u;
     for (var i = 0u; i < 3u; i++) {
-        let c = gamut_face(m, l, d, i, 0u);
+        let c = gamut_face(m, l, d, i);
         let p = gamut_pieces(c, hi);
         let np = gamut_piece_count(p, hi);
         for (var k = 0u; k < np; k++) {
@@ -119,7 +118,7 @@ fn gamut_extent(m: array<vec3<f32>, 3>, l: f32, d: vec3<f32>, hi: f32) -> f32 {
             let up = p[k + 1u];
             let below = gamut_horner(c, lo) < 0.0;
             if (below == (gamut_horner(c, up) < 0.0)) { continue; }
-            let root = gamut_root(c, lo, up, GAMUT_STEPS);
+            let root = gamut_root(c, lo, up);
             cuts[count] = root;
             count += 1u;
         }
@@ -203,157 +202,168 @@ fn gamut_scene_lab(lab: vec3<f32>, knee: f32, limit: f32) -> vec3<f32> {
     return r.xyz;
 }
 
-fn gamut_in_cube(rgb: vec3<f32>, eps: f32, luma: vec3<f32>) -> bool {
-    return all(rgb >= vec3<f32>(-eps * dot(luma, rgb))) && all(rgb <= vec3<f32>(1.0 + eps));
+// `gamut::Op`, Greycard's output gamut roll (its `viewport.wgsl`, GPL-3.0-or-later, see
+// docs/PORTS.md), the same arithmetic as the CPU: the rail under sRGB's top, the bound and the roll
+// at held OkLab hue and lightness, each the identity under its threshold. Handed over as
+// `Op::shader` packs it.
+struct GamutOp {
+    // Working → output, output → working, and OkLab's LMS → output, rows.
+    to: array<vec3<f32>, 3>,
+    back: array<vec3<f32>, 3>,
+    lms: array<vec3<f32>, 3>,
+    // The rail's knee, limit and scale, and the bound's soft share.
+    rail: vec4<f32>,
+    // The bound's on (1 or 0), onset and asymptote, and the early out's share.
+    bound: vec4<f32>,
+    // The roll's knee, limit and scale, and the onset of the bound or the roll.
+    roll: vec4<f32>,
+};
+
+// `roll_by`
+fn gamut_roll_by(r: f32, knee: f32, limit: f32, s: f32) -> f32 {
+    if (r <= knee) { return r; }
+    if (knee >= 1.0 || limit <= 1.0 + 1e-6) { return min(r, 1.0); }
+    if (r >= limit) { return 1.0; }
+    let x = (r - knee) / (1.0 - knee);
+    return min(knee + (1.0 - knee) * x / pow(1.0 + pow(x / s, GAMUT_POWER), 1.0 / GAMUT_POWER), 1.0);
 }
 
-// `Line::output_chroma`: first exit walking out from gray; negative for invalid gray.
-fn gamut_output_chroma(m: array<vec3<f32>, 3>, l: f32, d: vec3<f32>, input: f32, luma: vec3<f32>) -> f32 {
-    if (!gamut_in_cube(gamut_at(m, l, d, 0.0), GAMUT_OUTPUT_EPS, luma)) { return -1.0; }
-    var chroma = input;
-    let luminance = luma.x * gamut_face(m, l, d, 0u, 0u)
-        + luma.y * gamut_face(m, l, d, 1u, 0u)
-        + luma.z * gamut_face(m, l, d, 2u, 0u);
-    for (var i = 0u; i < 3u; i++) {
-        for (var f = 0u; f < 2u; f++) {
-            var face = gamut_face(m, l, d, i, f);
-            if (f == 0u) { face += GAMUT_OUTPUT_EPS * luminance; }
-            else { face.x += GAMUT_OUTPUT_EPS; }
-            // gray passed the cube test, so a face negative at gray is rounding (fused multiply-adds), not an exit
-            face.x = max(face.x, 0.0);
-            let p = gamut_pieces(face, input);
-            let np = gamut_piece_count(p, input);
-            for (var k = 0u; k < np; k++) {
-                var lo = p[k];
-                var up = p[k + 1u];
-                if (gamut_horner(face, lo) < 0.0 || gamut_horner(face, up) >= 0.0) { continue; }
-                for (var step = 0u; step < GAMUT_OUTPUT_STEPS; step++) {
-                    let mid = 0.5 * (lo + up);
-                    if (gamut_horner(face, mid) >= 0.0) { lo = mid; } else { up = mid; }
-                }
-                chroma = min(chroma, lo);
-            }
-        }
-    }
-    return chroma;
+// `bound_at`
+fn gamut_bound_at(r: f32, a: f32, b: f32) -> f32 {
+    if (r <= a) { return r; }
+    let x = (r - a) / (b - a);
+    return a + (b - a) * x / pow(1.0 + pow(x, GAMUT_POWER), 1.0 / GAMUT_POWER);
 }
 
-// `Line::output_endpoint`; xyz destination RGB, w endpoint chroma.
-fn gamut_output_endpoint(m: array<vec3<f32>, 3>, d: vec3<f32>, luma: vec3<f32>) -> vec4<f32> {
-    var qs: array<f32, 28>;
-    qs[0] = 0.0;
-    var count = 1u;
-    let hi = 2.0 * GAMUT_MAX_CHROMA;
-    let luminance = luma.x * gamut_face(m, 1.0, d, 0u, 0u)
-        + luma.y * gamut_face(m, 1.0, d, 1u, 0u)
-        + luma.z * gamut_face(m, 1.0, d, 2u, 0u);
-    for (var i = 0u; i < 3u; i++) {
-        let face = gamut_face(m, 1.0, d, i, 0u);
-        let turns = gamut_pieces(face, hi);
-        let nt = gamut_piece_count(turns, hi);
-        for (var k = 1u; k <= nt; k++) { qs[count] = turns[k]; count += 1u; }
-        // Expanded lower faces, then pairwise upper-envelope channel crossings.
-        for (var j = 0u; j < 1u + i; j++) {
-            var c: vec4<f32>;
-            if (j == 0u) {
-                c = face + GAMUT_OUTPUT_EPS * luminance;
-            } else {
-                c = face - gamut_face(m, 1.0, d, j - 1u, 0u);
-            }
-            let p = gamut_pieces(c, hi);
-            let np = gamut_piece_count(p, hi);
-            for (var k = 0u; k < np; k++) {
-                let lo = p[k];
-                let up = p[k + 1u];
-                let below = gamut_horner(c, lo) < 0.0;
-                if (below == (gamut_horner(c, up) < 0.0)) { continue; }
-                qs[count] = gamut_root(c, lo, up, GAMUT_OUTPUT_STEPS);
-                count += 1u;
-            }
-        }
-    }
-    var minimum = 1e30;
-    for (var i = 0u; i < count; i++) {
-        let rgb = gamut_at(m, 1.0, d, qs[i]);
-        let mx = max(rgb.x, max(rgb.y, rgb.z));
-        let lower = -GAMUT_OUTPUT_EPS * dot(luma, rgb);
-        if (all(rgb >= vec3<f32>(lower)) && mx > 0.0) { minimum = min(minimum, mx); }
-    }
-    var q = 0.0;
-    for (var i = 0u; i < count; i++) {
-        let rgb = gamut_at(m, 1.0, d, qs[i]);
-        let mx = max(rgb.x, max(rgb.y, rgb.z));
-        let lower = -GAMUT_OUTPUT_EPS * dot(luma, rgb);
-        if (all(rgb >= vec3<f32>(lower)) && mx > 0.0 && mx <= minimum + GAMUT_ENDPOINT_EPS) { q = max(q, qs[i]); }
-    }
-    let rgb = gamut_at(m, 1.0, d, q);
-    let mx = max(rgb.x, max(rgb.y, rgb.z));
-    let scale = (1.0 + GAMUT_OUTPUT_EPS) / mx;
-    let l = pow(scale, 1.0 / 3.0);
-    return vec4<f32>(rgb * scale, q * l);
+// `soft_max0`
+fn gamut_soft_max0(v: f32, w: f32) -> f32 {
+    if (v <= -w) { return 0.0; }
+    if (v >= w) { return v; }
+    return (v + w) * (v + w) / (4.0 * w);
 }
 
-// `gamut::output`: first constant-L exit blended with three RGB casts near the blue pinches.
-fn gamut_output(dd: vec3<f32>, r: vec3<f32>, m: array<vec3<f32>, 3>, band: u32, luma: vec3<f32>) -> vec3<f32> {
-    if (gamut_in_cube(r, GAMUT_OUTPUT_EPS, luma)) { return r; }
-    let lab = oklab(dd);
-    if (lab.x <= 0.0) { return vec3<f32>(0.0); }
-    let c = length(lab.yz);
-    if (c <= 1e-7) {
-        let l = min(lab.x, pow(1.0 + GAMUT_OUTPUT_EPS, 1.0 / 3.0));
-        let rgb = mul3(m, vec3<f32>(l * l * l));
-        return clamp(rgb, vec3<f32>(-GAMUT_OUTPUT_EPS * dot(luma, rgb)), vec3<f32>(1.0 + GAMUT_OUTPUT_EPS));
-    }
-    let d = gamut_dir(vec3<f32>(0.0, lab.yz / c));
-    var l = min(lab.x, 2.0);
-    let input = min(c, GAMUT_MAX_CHROMA);
-    var chroma = gamut_output_chroma(m, l, d, input, luma);
-    if (chroma < 0.0) {
-        let endpoint = gamut_output_endpoint(m, d, luma);
-        if (endpoint.w <= input) { return endpoint.xyz; }
-        var lo = 0.0;
-        var up = l;
-        chroma = 0.0;
-        for (var step = 0u; step < GAMUT_OUTPUT_STEPS; step++) {
-            l = 0.5 * (lo + up);
-            let found = gamut_output_chroma(m, l, d, input, luma);
-            if (found >= 0.0) { lo = l; chroma = found; } else { up = l; }
-        }
-        l = lo;
-    }
-    let clipped = gamut_at(m, l, d, chroma);
-    if (band == 0u) { return clipped; }
-    var window = GAMUT_BLUE_SRGB;
-    if (band == 2u) { window = GAMUT_BLUE_REC2020; }
-    let center = 0.5 * (window.x + window.y);
-    let hue = atan2(lab.z, lab.y);
-    let angle = hue - center;
-    let wrapped = angle - 6.283185307179586 * floor((angle + 3.141592653589793) / 6.283185307179586);
-    let distance = abs(wrapped) - 0.5 * (window.y - window.x);
-    let t = clamp((distance - 0.01) / 0.09, 0.0, 1.0);
-    let weight = 1.0 - t * t * (3.0 - 2.0 * t);
-    if (weight == 0.0) { return clipped; }
-    let anchor = clamp(l, 1e-4, 1.0 - 1e-4);
-    let gray = anchor * anchor * anchor;
-    var ray_target = r;
-    var boundary = vec3<f32>(gray);
-    for (var ray_step = 0u; ray_step < 3u; ray_step++) {
-        let delta = ray_target - vec3<f32>(gray);
-        var scale = bitcast<f32>(0x7f800000u);
-        let luminance_delta = dot(luma, delta);
-        for (var k = 0u; k < 3u; k++) {
-            if (delta[k] > 0.0) { scale = min(scale, (1.0 + GAMUT_OUTPUT_EPS - gray) / delta[k]); }
-            let denominator = delta[k] + GAMUT_OUTPUT_EPS * luminance_delta;
-            if (denominator < 0.0) {
-                scale = min(scale, -gray * (1.0 + GAMUT_OUTPUT_EPS * (luma.x + luma.y + luma.z)) / denominator);
+// `Op::lab`: OkLab with negative cone responses held at zero.
+fn gamut_op_lab(c: vec3<f32>) -> vec3<f32> {
+    let lms = max(mul3(OK_TO_LMS, c), vec3<f32>(0.0));
+    return mul3(OK_TO_LAB, vec3<f32>(cbrt(lms.x), cbrt(lms.y), cbrt(lms.z)));
+}
+
+// `depth`: how far the line is out of the cube at `e`, counted from `t0`; `turns` from
+// `gamut_pieces` on 0..span.
+fn gamut_depth(faces: array<vec4<f32>, 3>, turns: array<vec4<f32>, 3>, span: f32, t0: f32, e: f32) -> f32 {
+    let a = min(t0, e);
+    let b = max(t0, e);
+    var d = -1e30;
+    for (var k = 0u; k < 3u; k++) {
+        let c = faces[k];
+        let cuts = turns[k];
+        let va = gamut_horner(c, a);
+        let vb = gamut_horner(c, b);
+        var low = min(va, vb);
+        var high = max(va, vb);
+        let n = gamut_piece_count(cuts, span);
+        for (var i = 1u; i < n; i++) {
+            let u = cuts[i];
+            if (u > a && u < b) {
+                let v = gamut_horner(c, u);
+                low = min(low, v);
+                high = max(high, v);
             }
         }
-        boundary = vec3<f32>(gray);
-        if (scale < bitcast<f32>(0x7f800000u)) { boundary += scale * delta; }
-        var working = boundary;
-        if (band == 1u) { working = mul3(GAMUT_FROM_SRGB, boundary); }
-        let cast_lab = oklab(working);
-        ray_target = gamut_at(m, l, d, length(cast_lab.yz));
+        d = max(d, select(-high, -low, e >= t0));
     }
-    return clipped + weight * (boundary - clipped);
+    return d;
+}
+
+// `Op::reach_along` on the line through `lab`: its chroma over the output edge's; 0 nearer gray
+// than the onset, for neutrals and for black.
+fn gamut_op_reach(g: GamutOp, lab: vec3<f32>) -> f32 {
+    if (gamut_line(lab).x <= 0.0) { return 0.0; }
+    let l = lab.x;
+    let d = gamut_dir(lab);
+    let span = 1.0 / g.roll.w;
+    var faces: array<vec4<f32>, 3>;
+    var turns: array<vec4<f32>, 3>;
+    for (var k = 0u; k < 3u; k++) {
+        faces[k] = gamut_face(g.lms, l, d, k);
+        turns[k] = gamut_pieces(faces[k], span);
+    }
+    let gray = faces[0].x;
+    if (!(gray > 0.0)) { return 0.0; }
+    let o = gamut_at(g.lms, l, d, 1.0);
+    var chord = span;
+    for (var k = 0u; k < 3u; k++) {
+        if (o[k] < gray) { chord = min(chord, gray / (gray - o[k])); }
+    }
+    let t0 = min(chord, 1.0);
+    let at = gamut_at(g.lms, l, d, t0);
+    let n = max(gray, max(at.x, max(at.y, at.z)));
+    if (gamut_depth(faces, turns, span, t0, span) / n + GAMUT_SPRING * (span - chord) <= 0.0) { return 0.0; }
+    var lo = 0.0;
+    var hi = span;
+    for (var i = 0u; i < GAMUT_BISECT; i++) {
+        let mid = 0.5 * (lo + hi);
+        if (gamut_depth(faces, turns, span, t0, mid) / n + GAMUT_SPRING * (mid - chord) > 0.0) { hi = mid; } else { lo = mid; }
+    }
+    let edge = 0.5 * (lo + hi);
+    if (edge >= span) { return 0.0; }
+    return 1.0 / edge;
+}
+
+// `Op::rail`: the colour, and in w whether a channel moved.
+fn gamut_rail(g: GamutOp, c: vec3<f32>) -> vec4<f32> {
+    let y = clamp(lum2020(c), 0.0, 1.0 - 1e-4);
+    let head = 1.0 - y;
+    let r = mul3(GAMUT_TO_SRGB, c);
+    var moved = false;
+    var q = 1.0;
+    var o = r;
+    for (var k = 0u; k < 3u; k++) {
+        let e = (r[k] - y) / head;
+        if (e > g.rail.x) {
+            o[k] = y + head * gamut_roll_by(e, g.rail.x, g.rail.y, g.rail.z);
+            if (r[k] > 0.0) { q = min(q, o[k] / r[k]); }
+            moved = true;
+        }
+    }
+    if (!moved) { return vec4<f32>(c, 0.0); }
+    o = select(o, o * q, o < vec3<f32>(0.0));
+    return vec4<f32>(mul3(GAMUT_FROM_SRGB, o), 1.0);
+}
+
+// `Op::unclamped`: a working colour into the output, linear, before the final clamp.
+fn gamut_op(g: GamutOp, c0: vec3<f32>) -> vec3<f32> {
+    let railed = gamut_rail(g, c0);
+    var c = railed.xyz;
+    let o = mul3(g.to, c);
+    let lo = min(o.x, min(o.y, o.z));
+    let hi = max(o.x, max(o.y, o.z));
+    if (railed.w == 0.0 && lo >= g.bound.w * hi && hi <= 1.0) { return o; }
+    var lab = gamut_op_lab(c);
+    var rho = gamut_op_reach(g, lab);
+    if (g.bound.x > 0.5 && rho > g.bound.y) {
+        let q = (gamut_bound_at(rho, g.bound.y, g.bound.z) - 1.0) / (rho - 1.0);
+        var b = o;
+        if (g.rail.w > 0.0) {
+            let w = g.rail.w * max(hi, 1e-6);
+            for (var k = 0u; k < 3u; k++) { b[k] = q * o[k] + (1.0 - q) * gamut_soft_max0(o[k], w); }
+        } else {
+            b = select(o, o * q, o < vec3<f32>(0.0));
+        }
+        c = mul3(g.back, b);
+        lab = gamut_op_lab(c);
+        rho = gamut_op_reach(g, lab);
+    }
+    if (gamut_line(lab).x <= 0.0) { return mul3(g.to, c); }
+    let d = gamut_dir(lab);
+    var p = mul3(g.to, c);
+    if (rho > g.roll.x) { p = gamut_at(g.lms, lab.x, d, gamut_roll_by(rho, g.roll.x, g.roll.y, g.roll.z) / rho); }
+    // in to a lower face along the straight line to gray
+    let gray = gamut_at(g.lms, lab.x, d, 0.0).x;
+    var back = 1.0;
+    for (var k = 0u; k < 3u; k++) {
+        if (p[k] < 0.0) { back = min(back, gray / (gray - p[k])); }
+    }
+    if (back < 1.0) { return vec3<f32>(gray) + back * (p - vec3<f32>(gray)); }
+    return p;
 }

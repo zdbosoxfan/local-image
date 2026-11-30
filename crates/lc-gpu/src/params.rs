@@ -35,8 +35,9 @@ const FIELDS: &[(&str, usize)] = &[
     ("CURVES", 1),
     ("CURVE_LUM", 1),
     ("HARD_CLIP", 1),
-    ("HARD_CLIP_M", 9),
-    ("GAMUT_BAND", 1),
+    ("GAMUT", 12),
+    ("GAMUT_BACK", 9),
+    ("GAMUT_LMS", 9),
     ("GAIN", 1),
     ("EV", 1),
     ("AIR_PLANE", 1),
@@ -210,16 +211,11 @@ pub fn finish_block(fp: &FinishParams, masks: &[[f32; MASK_TERMS]], present: &Pr
     p.u("CURVE_OFF", curve_off as u32);
     p.b("CURVES", fp.curves.is_some());
     p.b("CURVE_LUM", fp.curves.as_ref().is_some_and(|c| c.luminance));
-    p.u(
-        "GAMUT_BAND",
-        match fp.out_space {
-            lightcraft_pipeline::OutputSpace::Srgb => 1,
-            lightcraft_pipeline::OutputSpace::Rec2020 => 2,
-            _ => 0,
-        },
-    );
     p.b("HARD_CLIP", fp.hard_clip.is_some());
-    p.fs("HARD_CLIP_M", fp.hard_clip.unwrap_or_default().as_flattened());
+    let (gamut, [back, lms]) = fp.hard_clip.map(|op| op.shader()).unwrap_or_default();
+    p.fs("GAMUT", gamut.as_flattened());
+    p.fs("GAMUT_BACK", back.as_flattened());
+    p.fs("GAMUT_LMS", lms.as_flattened());
     p.f("REFINE_SAT", fp.refine_sat);
     p.f("GAIN", fp.gain);
     p.f("EV", fp.ev);
