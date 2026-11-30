@@ -60,3 +60,5 @@ sam = ["dep:lightcraft-segment"]
 libc = { workspace = true }
 li-testkit = { workspace = true }
 photocraft-cms = { workspace = true }
+# Synthetic DNG builder for the colour chart fixture (tests/colour_chart.rs).
+lightcraft-raw = { workspace = true, features = ["testgen"] }
