@@ -74,8 +74,8 @@ enum Class {
     Ported,
     /// `port` can apply it.
     Mapped,
-    /// A hand port: the first refused path and why, and how many paths were refused.
-    Unmapped(String, usize),
+    /// A hand port: the first refused path, why, and how many paths were refused.
+    Unmapped(String, String, usize),
     /// Only skipped paths (docs, CI, lock file).
     Skipped,
 }
@@ -110,20 +110,30 @@ fn classify(clone: &Path, routes: &Routes, sha: &str, ported: &[String]) -> Resu
         let path = String::from_utf8_lossy(raw);
         // `port` refuses paths its patch headers would have to quote.
         if raw.iter().any(|&b| !(0x21..0x7f).contains(&b) || b == b'"' || b == b'\\') {
-            refused.push(format!("{path}: a path the patch headers cannot carry"));
+            refused.push((path.into_owned(), "a path the patch headers cannot carry".to_owned()));
             continue;
         }
         match routes.fate(&path, &moved_since)? {
             Fate::Mapped => mapped = true,
             Fate::Skipped => {}
-            Fate::Unmapped(why) => refused.push(format!("{path}: {why}")),
+            Fate::Unmapped(why) => refused.push((path.into_owned(), why)),
         }
     }
-    Ok(match refused.first() {
-        Some(first) => Class::Unmapped(first.clone(), refused.len()),
+    let n = refused.len();
+    Ok(match refused.into_iter().next() {
+        Some((path, why)) => Class::Unmapped(path, why, n),
         None if mapped => Class::Mapped,
         None => Class::Skipped,
     })
+}
+
+/// `s` as a markdown code span: its fence is one backtick longer than the longest run inside it,
+/// padded with spaces when `s` starts or ends with a backtick.
+fn code_span(s: &str) -> String {
+    let longest = s.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest + 1);
+    let pad = if s.starts_with('`') || s.ends_with('`') { " " } else { "" };
+    format!("{fence}{pad}{s}{pad}{fence}")
 }
 
 /// One upstream's section of the report.
@@ -138,6 +148,8 @@ fn section(out: &mut String, up: &upstream::Upstream, cutoff: &str, clone: &Path
     for line in log.lines() {
         let mut fields = line.splitn(3, '\t');
         let (Some(sha), Some(date), Some(subject)) = (fields.next(), fields.next(), fields.next()) else { bail!("unexpected git log line {line}") };
+        // Code spans keep upstream `#123` and `@name` from linking or notifying in our issue.
+        let cell = |s: &str| s.replace('`', "'").replace('|', "\\|");
         let port = match classify(clone, routes, sha, ported)? {
             Class::Ported => {
                 done += 1;
@@ -151,15 +163,14 @@ fn section(out: &mut String, up: &upstream::Upstream, cutoff: &str, clone: &Path
                 mapped += 1;
                 "mapped".to_owned()
             }
-            Class::Unmapped(first, n) => {
+            Class::Unmapped(path, why, n) => {
                 unmapped += 1;
-                if n == 1 { format!("unmapped: {first}") } else { format!("unmapped: {first} (+{} more)", n - 1) }
+                let more = if n == 1 { String::new() } else { format!(" (+{} more)", n - 1) };
+                format!("unmapped: {}: {}{more}", code_span(&path).replace('|', "\\|"), cell(&why))
             }
         };
-        // Code spans keep upstream `#123` and `@name` from linking or notifying in our issue.
-        let cell = |s: &str| s.replace('`', "'").replace('|', "\\|");
         if mapped + unmapped <= max_rows {
-            writeln!(rows, "| {} | {date} | `{}` | {} |", link(sha), cell(subject), cell(&port))?;
+            writeln!(rows, "| {} | {date} | `{}` | {port} |", link(sha), cell(subject))?;
         }
     }
     let total = log.lines().count();
@@ -229,5 +240,12 @@ mod tests {
         assert_eq!(routes.fate("crates/cms/src/lib.rs", &before)?, Fate::Mapped);
         assert_eq!(routes.fate("crates/cms/src/lib.rs", &after)?, Fate::Unmapped("moved to craft-libs craft-cms".into()));
         Ok(())
+    }
+
+    #[test]
+    fn code_span_fences_past_inner_backticks() {
+        assert_eq!(code_span("src/@name#1.rs"), "`src/@name#1.rs`");
+        assert_eq!(code_span("a`b``c"), "```a`b``c```");
+        assert_eq!(code_span("`x"), "`` `x ``");
     }
 }
