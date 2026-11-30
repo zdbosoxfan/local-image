@@ -58,7 +58,7 @@ fn scan() -> Arc<Scan> {
     if let Some(scan) = &*SCAN.read().unwrap_or_else(PoisonError::into_inner) {
         return scan.clone();
     }
-    SCAN.write().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(|| Arc::new(Scan::new(standard_roots()))).clone()
+    SCAN.write().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(|| Scan::start(standard_roots())).clone()
 }
 pub fn cache_key() -> u64 {
     scan().key
@@ -506,14 +506,32 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Serializes the tests that replace the process-wide scan.
+    static SCAN_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
     #[test]
     fn colorprofiles_configure_reads_unchanged_folders_once() {
+        let _turn = SCAN_TURN.lock().unwrap_or_else(PoisonError::into_inner);
         configure("");
         let first = scan();
         configure("");
         assert!(Arc::ptr_eq(&first, &scan()), "opening another library must not read the same folders again");
         reload("");
         assert!(!Arc::ptr_eq(&first, &scan()), "Reload Profiles reads them again");
+    }
+
+    /// cache_key() or a lookup before configure() must not leave the parse to the first lookup.
+    #[test]
+    fn colorprofiles_a_scan_made_before_configure_is_read_in_the_background() {
+        let _turn = SCAN_TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        *SCAN.write().unwrap_or_else(PoisonError::into_inner) = None;
+        cache_key();
+        configure("");
+        let scan = scan();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while scan.registry.get().is_none() {
+            assert!(std::time::Instant::now() < deadline, "nothing read the profiles in the background");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[test]
