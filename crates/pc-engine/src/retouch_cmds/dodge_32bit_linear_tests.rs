@@ -6,6 +6,7 @@ use super::dodge_burn_float;
 use crate::Session;
 use li_color::transfer::{linear_to_srgb, srgb_to_linear};
 use photocraft_algo::retouch::{ToneRange, dodge_burn};
+use photocraft_cms::Builtin;
 use serde_json::{Value, json};
 
 /// The reference's test colours (8-bit RGB): grey 32, 128 and 224, red, skin and pastel.
@@ -13,11 +14,14 @@ const PATCHES: [[u8; 3]; 6] = [[32, 32, 32], [128, 128, 128], [224, 224, 224], [
 const SIDE: i32 = 60;
 
 /// An RGB document of `PATCHES` side by side at `depth` bits; a 32-bit one holds their linear
-/// values, as the reference's does.
+/// values in a Linear sRGB document, as the reference's does.
 fn patches(depth: u32) -> Session {
     let mut s = Session::new();
     s.execute("file.new", json!({"width": SIDE * PATCHES.len() as i32, "height": SIDE, "depth": depth, "mode": "rgb"})).unwrap();
     s.edit("patches", |doc, active| {
+        if depth == 32 {
+            doc.icc_profile = Some(Builtin::LinearSrgb.profile().to_bytes());
+        }
         let b = doc.bounds();
         let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
         let fmt = surf.format();
@@ -82,6 +86,21 @@ fn dodge_tones_linear_values_in_32_bit() {
     let got: Vec<_> = dodge_each(&mut s, json!({})).into_iter().map(as_8bit).collect();
     for ((g, e), p) in got.iter().zip(expected).zip(PATCHES) {
         assert!(g.iter().zip(e).all(|(g, e)| (g - e).abs() <= 2), "32-bit Dodge of {p:?}: got {g:?}, expected {e:?} (+-2); all: {got:?}");
+    }
+}
+
+#[test]
+fn dodge_in_a_32_bit_srgb_document_does_not_take_the_linear_curve() {
+    // image.mode.bits32 here keeps the sRGB-encoded values and the sRGB profile (it does not
+    // linearise as upstream's does), so the linear Midtones curve must not run on them.
+    let mut s8 = patches(8);
+    let want: Vec<_> = dodge_each(&mut s8, json!({})).into_iter().map(|c| c.map(|v| (v * 255.0).round() as i32)).collect();
+    let mut s = patches(8);
+    s.execute("image.mode.bits32", json!({})).unwrap();
+    let got: Vec<_> = dodge_each(&mut s, json!({})).into_iter().map(|c| c.map(|v| (v * 255.0).round() as i32)).collect();
+    // Today: grey 128 -> 143 (linear curve on gamma values); 8-bit gives 161.
+    for (g, w) in got.iter().zip(&want) {
+        assert!(g.iter().zip(w).all(|(g, w)| (g - w).abs() <= 1), "32-bit sRGB Dodge got {got:?}, the sRGB document's curve gives {want:?}");
     }
 }
 

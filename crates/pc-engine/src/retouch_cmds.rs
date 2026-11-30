@@ -20,7 +20,9 @@ use photocraft_paint::{BrushSettings, Stroke, StrokePoint};
 use photocraft_raster::{Surface, from_rgba_into, to_rgba};
 use serde_json::{Value, json};
 
+use crate::color_cmds::document_profile;
 use crate::commands::{CommandSpec, blend_from_str};
+use crate::display_color::is_linear_rgb;
 use crate::{EngineError, Result, Session};
 
 mod clone_sampling;
@@ -725,7 +727,7 @@ fn tone_stroke(fmt: PixelFormat, toned: impl Fn([f32; 3]) -> [f32; 3]) -> impl F
 /// Strength of [`linear_midtones`] per unit of Exposure.
 const LINEAR_MIDTONES_STRENGTH: f32 = 1.34;
 
-/// The Midtones Dodge (`burn = false`) or Burn curve for one linear value of a 32-bit document at
+/// The Midtones Dodge (`burn = false`) or Burn curve for one linear value of a linear 32-bit document at
 /// exposure `e` (0..1): `v ± 1.34·e·v²·(1 − v)^1.5`, each channel on its own. It is fitted to the
 /// reference's 32-bit results (#12687, #12674), which tone the stored linear values: much gentler
 /// on the mid tones than the 8-bit curve on gamma-encoded values, and the shadows are left alone.
@@ -760,14 +762,21 @@ fn dodge_burn_cmd(s: &mut Session, p: &Value, burn: bool) -> Result<Value> {
     let exposure = num(p, "exposure", 50.0).clamp(1.0, 100.0) / 100.0;
     let protect = flag(p, "protectTones", true);
     let label = if burn { "Burn Tool" } else { "Dodge Tool" };
-    let dmg = run_stroke(s, label, id, p, |_, surf, sel, lock| {
+    let dmg = run_stroke(s, label, id, p, |doc, surf, sel, lock| {
         let fmt = surf.format();
         let float = fmt.sample == SampleType::F32;
-        // A 32-bit RGB document holds linear values, which the reference's default Dodge and Burn
-        // tone with their own curve. Grayscale, the other ranges, Protect Tones off and the other
-        // exposures weren't measured there and keep the gamma curve, without clipping light above
-        // white.
-        let linear = float && fmt.mode == ColorMode::Rgb && range == ToneRange::Midtones && protect && (exposure - MEASURED_LINEAR_EXPOSURE).abs() < 1e-4;
+        // A 32-bit RGB document holds linear values only when its profile has linear curves:
+        // `image.mode.bits32` keeps the stored values and the profile, and a new 32-bit document
+        // takes the sRGB working profile, so those hold sRGB-encoded values. The reference's
+        // default Dodge and Burn tone linear values with their own curve. Encoded values,
+        // Grayscale, the other ranges, Protect Tones off and the other exposures weren't measured
+        // there and keep the gamma curve, without clipping light above white.
+        let linear = float
+            && fmt.mode == ColorMode::Rgb
+            && range == ToneRange::Midtones
+            && protect
+            && (exposure - MEASURED_LINEAR_EXPOSURE).abs() < 1e-4
+            && is_linear_rgb(&document_profile(doc));
         let toned = move |c: [f32; 3]| {
             if linear {
                 c.map(|v| linear_midtones(v, exposure, burn))
