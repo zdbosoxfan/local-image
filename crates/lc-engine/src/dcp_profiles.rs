@@ -108,60 +108,70 @@ pub fn name(id: &str) -> String {
     }
 }
 /// Bound traversal, do not follow symlinks (cycles or paths outside the chosen folder).
+/// The explicitly configured root (last) is read first so the budgets in [`read_roots`] cannot
+/// fill with Adobe's system profiles before reaching it. Each root is read breadth-first: Adobe's
+/// one Adobe Standard profile per camera (CameraProfiles/Adobe Standard) comes before the per-camera
+/// alternates nested one level deeper (CameraProfiles/Camera/<model>).
 fn profile_paths(roots: &[PathBuf]) -> Vec<PathBuf> {
-    let mut pending: Vec<_> = roots.iter().cloned().map(|p| (p, 0)).collect();
     let mut paths = Vec::new();
     let mut visited = 0;
-    while let Some((dir, depth)) = pending.pop() {
-        if depth > 12 || visited >= 65536 {
-            continue;
-        }
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut entries: Vec<_> = entries.flatten().take(65536 - visited).collect();
-        entries.sort_by_key(|e| e.path());
-        for e in entries {
-            visited += 1;
-            if visited > 65536 {
-                break;
+    for root in roots.iter().rev() {
+        let mut pending = std::collections::VecDeque::from([(root.clone(), 0)]);
+        while let Some((dir, depth)) = pending.pop_front() {
+            if depth > 12 || visited >= 65536 {
+                continue;
             }
-            let Ok(kind) = e.file_type() else {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
             };
-            if kind.is_dir() {
-                pending.push((e.path(), depth + 1));
-            } else if kind.is_file() && e.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dcp") || ext.eq_ignore_ascii_case("lcp")) {
-                paths.push(e.path());
+            let mut entries: Vec<_> = entries.flatten().take(65536 - visited).collect();
+            entries.sort_by_key(|e| e.path());
+            for e in entries {
+                visited += 1;
+                if visited > 65536 {
+                    break;
+                }
+                let Ok(kind) = e.file_type() else {
+                    continue;
+                };
+                let path = e.path();
+                if kind.is_dir() {
+                    pending.push_back((path, depth + 1));
+                } else if kind.is_file() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dcp") || ext.eq_ignore_ascii_case("lcp")) {
+                    paths.push(path);
+                }
             }
         }
     }
-    // The stack visits the explicitly configured root (last) first. Preserve
-    // that priority through the file/byte limits: global sorting can otherwise
-    // fill the budget with Adobe's system profiles before reaching that folder.
     let mut seen = std::collections::BTreeSet::new();
     paths.retain(|path| seen.insert(path.clone()));
-    paths.truncate(4096);
     paths
 }
 fn read_roots(roots: &[PathBuf]) -> Registry {
     let mut reg = Registry::default();
-    let mut loaded = 0u64;
+    // (files, bytes) read per kind, camera then lens: Adobe installs hundreds of MB of lens
+    // profiles, which must not use up the camera profiles' share.
+    let mut budgets = [(0usize, 0u64); 2];
     for path in profile_paths(roots) {
-        if !path.metadata().is_ok_and(|m| m.len() <= 32 * 1024 * 1024) {
+        let lens = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lcp"));
+        let size = match path.metadata() {
+            Ok(m) if m.len() <= 32 * 1024 * 1024 => m.len(),
+            _ => {
+                reg.skipped += 1;
+                continue;
+            }
+        };
+        let (files, total) = &mut budgets[usize::from(lens)];
+        if *files == 4096 || *total + size > 256 * 1024 * 1024 {
             reg.skipped += 1;
             continue;
         }
-        let size = path.metadata().map(|m| m.len()).unwrap_or_default();
-        if loaded + size > 256 * 1024 * 1024 {
-            reg.skipped += 1;
-            continue;
-        }
-        loaded += size;
+        *files += 1;
+        *total += size;
         let Ok(bytes) = std::fs::read(&path) else {
             continue;
         };
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lcp")) {
+        if lens {
             match lightcraft_raw::lcp::LcpProfile::parse(&bytes) {
                 Ok(p) => {
                     let id = format!("lcp:{:016x}", hash_bytes(&bytes));
@@ -310,6 +320,29 @@ mod tests {
         let registry = read_roots(&[standard, chosen.clone()]);
         assert_eq!(registry.profiles.len(), 1, "the chosen folder must not be displaced by the bounded system scan");
         assert!(registry.profiles.values().all(|(info, _)| info.path.starts_with(&chosen)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Adobe's macOS install holds ~450 MB of lens profiles and ~870 MB of camera profiles, with
+    /// LensProfiles sorting after CameraProfiles and Camera/<model> alternates after Adobe Standard.
+    #[test]
+    fn colorprofiles_adobe_standard_survives_lens_profiles_and_camera_alternates() {
+        let dir = std::env::temp_dir().join(format!("lc-profile-budgets-{}", std::process::id()));
+        let standard = dir.join("CameraProfiles/Adobe Standard");
+        let alternates = dir.join("CameraProfiles/Camera/Nikon D7500");
+        let lenses = dir.join("LensProfiles");
+        for folder in [&standard, &alternates, &lenses] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        // Nine files at the 32 MB per-file limit overrun a 256 MB budget.
+        for i in 0..9 {
+            std::fs::File::create(alternates.join(format!("{i}.dcp"))).unwrap().set_len(32 * 1024 * 1024).unwrap();
+            std::fs::File::create(lenses.join(format!("{i}.lcp"))).unwrap().set_len(32 * 1024 * 1024).unwrap();
+        }
+        std::fs::write(standard.join("Nikon D7500 Adobe Standard.dcp"), include_bytes!("../../lc-raw/data/dcp/NIKON_D7500.dcp")).unwrap();
+        let registry = read_roots(std::slice::from_ref(&dir));
+        assert_eq!(registry.profiles.len(), 1, "Adobe Standard must load before the read budgets run out");
+        assert!(registry.profiles.values().all(|(info, _)| info.path.starts_with(&standard)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
