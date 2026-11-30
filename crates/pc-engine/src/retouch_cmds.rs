@@ -11,7 +11,7 @@
 
 use photocraft_algo::inpaint::{self, CompleteParams};
 use photocraft_algo::poisson;
-use photocraft_algo::retouch::{PROTECT_DETAIL_SIGMA, ToneRange, dodge_burn, local_blur, local_sharpen, sponge};
+use photocraft_algo::retouch::{PROTECT_DETAIL_SIGMA, ToneRange, dodge_burn, local_blur, local_sharpen, luma, sponge, tone_curve};
 use photocraft_color::{BlendMode, PixelFormat, SampleType};
 use photocraft_doc::{Document, LayerContent, LayerId};
 use photocraft_geom::Rect;
@@ -632,6 +632,25 @@ fn color_dab(fmt: &PixelFormat, work: &mut Region, fp: &Footprint, strength: f32
     }
 }
 
+/// Dodge or Burn of a 32-bit colour with the curve the other bit depths use, except that light above
+/// white isn't clipped: Protect Tones scales such a colour to its new luma without gamut
+/// compression, which would pull it back to 1.0 (#12687, #12674). Such a colour whose luma isn't
+/// positive (a negative channel outweighs it) can't be scaled by luma, so it takes the per-channel
+/// curve, as with Protect Tones off, which keeps light above white too. Other colours get today's
+/// result.
+#[inline]
+fn dodge_burn_float(c: [f32; 3], e: f32, range: ToneRange, burn: bool, protect: bool) -> [f32; 3] {
+    if protect && c.iter().any(|&v| v > 1.0) {
+        let l = luma(c);
+        if l > 1e-6 {
+            let nl = tone_curve(l, e, range, burn);
+            return c.map(|v| v * nl / l);
+        }
+        return dodge_burn(c, e, range, burn, false);
+    }
+    dodge_burn(c, e, range, burn, protect)
+}
+
 fn tone_range(p: &Value, cmd: &str) -> Result<ToneRange> {
     match string(p, "range", "midtones") {
         "shadows" => Ok(ToneRange::Shadows),
@@ -651,8 +670,10 @@ fn dodge_burn_cmd(s: &mut Session, p: &Value, burn: bool) -> Result<Value> {
     let dmg = run_stroke(s, label, id, p, |_, surf, sel, lock| {
         let fmt = surf.format();
         let sp = stroke.brush.spacing;
-        apply_dab_stroke(surf, &stroke, sel, lock, 0, |work, fp| color_dab(&fmt, work, fp, exposure, sp, |c, k| dodge_burn(c, k, range, burn, protect)))
-            .map_err(|e| bad(cmd, e.to_string()))
+        // A 32-bit document keeps the gamma curve without clipping light above white.
+        let float = fmt.sample == SampleType::F32;
+        let tone = |c: [f32; 3], k: f32| if float { dodge_burn_float(c, k, range, burn, protect) } else { dodge_burn(c, k, range, burn, protect) };
+        apply_dab_stroke(surf, &stroke, sel, lock, 0, |work, fp| color_dab(&fmt, work, fp, exposure, sp, tone)).map_err(|e| bad(cmd, e.to_string()))
     })?;
     Ok(json!({ "damage": damage_json(dmg) }))
 }
@@ -940,3 +961,9 @@ pub fn specs() -> Vec<CommandSpec> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod dodge_32bit_linear_tests;
+
+#[cfg(test)]
+mod burn_32bit_linear_tests;

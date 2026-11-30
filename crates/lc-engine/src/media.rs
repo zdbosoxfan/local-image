@@ -816,9 +816,20 @@ pub(crate) fn cpu_only(s: &DevelopSettings, req: &RenderRequest) -> Option<&'sta
 /// mode without its transform (the loupe's, 1:1, exports) solve, so the keystone is the same at
 /// every size.
 pub(crate) fn upright_from(preview: &SourceRef, header: &SourceInfo, s: &DevelopSettings, mode: Upright) -> Result<Homography, String> {
+    upright_noted_from(preview, header, s, mode).map(|(h, _)| h)
+}
+
+/// [`upright_from`] and, when `mode` corrects less than it asks for, why
+/// ([`lightcraft_pipeline::upright::shortfall`]).
+pub(crate) fn upright_noted_from(
+    preview: &SourceRef,
+    header: &SourceInfo,
+    s: &DevelopSettings,
+    mode: Upright,
+) -> Result<(Homography, Option<&'static str>), String> {
     let source = preview.load_source()?;
     let info = source.info_or(header.clone());
-    Ok(lightcraft_pipeline::upright::auto_transform(&source.image, &info, s, mode))
+    Ok(lightcraft_pipeline::upright::auto_transform_noted(&source.image, &info, s, mode))
 }
 
 /// Working memory of rendering a photo `size` pixels large from its original at `out` pixels: its
@@ -1379,13 +1390,19 @@ impl crate::Session {
         Ok(image)
     }
 
-    /// The automatic Upright transform for `mode` of photo `id` under `settings` ([`upright_from`]),
-    /// keeping its preview-level source decoded for the renders that follow.
-    pub(crate) fn upright_transform(&mut self, id: PhotoId, settings: &DevelopSettings, mode: Upright) -> Result<Homography, String> {
+    /// The automatic Upright transform for `mode` of photo `id` under `settings` and why it corrects
+    /// less than `mode` asks for, if it does ([`upright_noted_from`]), keeping its preview-level
+    /// source decoded for the renders that follow.
+    pub(crate) fn upright_transform(
+        &mut self,
+        id: PhotoId,
+        settings: &DevelopSettings,
+        mode: Upright,
+    ) -> Result<(Homography, Option<&'static str>), String> {
         self.source_now(id, SourceLevel::Preview)?;
         let p = self.catalog.photo(id).ok_or("no such photo")?.clone();
         let source = self.media.source_ref(&p, SourceLevel::Preview);
-        upright_from(&source, &job_info(&p, settings), settings, mode)
+        upright_noted_from(&source, &job_info(&p, settings), settings, mode)
     }
 }
 

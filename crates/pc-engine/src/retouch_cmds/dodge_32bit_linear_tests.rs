@@ -1,0 +1,146 @@
+//! Dodge in a 32-bit document keeps light above white (#12687); other colours, and 8- and 16-bit
+//! documents, keep their results. Adapted from upstream's tests of the same name: the reference's
+//! linear Midtones curve (photocraft d35d05dac) is not ported here, because it was fitted to
+//! upstream's once-per-stroke tone, which our Dodge does not have yet.
+
+use super::dodge_burn_float;
+use crate::Session;
+use photocraft_algo::retouch::{ToneRange, dodge_burn};
+use serde_json::{Value, json};
+
+/// The reference's test colours (8-bit RGB): grey 32, 128 and 224, red, skin and pastel.
+const PATCHES: [[u8; 3]; 6] = [[32, 32, 32], [128, 128, 128], [224, 224, 224], [200, 40, 40], [220, 170, 140], [180, 200, 230]];
+const SIDE: i32 = 60;
+
+/// An RGB document of `PATCHES` side by side at `depth` bits.
+fn patches(depth: u32) -> Session {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": SIDE * PATCHES.len() as i32, "height": SIDE, "depth": depth, "mode": "rgb"})).unwrap();
+    s.edit("patches", |doc, active| {
+        let b = doc.bounds();
+        let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
+        let fmt = surf.format();
+        let mut data = Vec::new();
+        for _ in b.y0..b.y1 {
+            for x in b.x0..b.x1 {
+                let c = PATCHES[(x / SIDE) as usize].map(|v| f32::from(v) / 255.0);
+                data.extend(photocraft_raster::from_rgba(&fmt, [c[0], c[1], c[2], 1.0]));
+            }
+        }
+        surf.write_region(b, &data);
+        Ok(())
+    })
+    .unwrap();
+    s
+}
+
+fn rgb(s: &Session, x: i32, y: i32) -> [f32; 3] {
+    let d = s.active().unwrap();
+    let p = d.doc.layer(d.active_layer.unwrap()).unwrap().surface().unwrap().rgba(x, y);
+    [p[0], p[1], p[2]]
+}
+
+/// One Dodge click (default Midtones, Protect Tones, 50 %, plus `extra`) with a hard 40 px tip on
+/// each patch's centre; the stored values there.
+fn dodge_each(s: &mut Session, extra: Value) -> Vec<[f32; 3]> {
+    (0..PATCHES.len() as i32)
+        .map(|i| {
+            let (x, y) = (i * SIDE + SIDE / 2, SIDE / 2);
+            let mut p = json!({"points": [[x, y]], "size": 40, "hardness": 100});
+            if let (Some(p), Some(e)) = (p.as_object_mut(), extra.as_object()) {
+                p.extend(e.clone());
+            }
+            s.execute("paint.dodge", p).unwrap();
+            rgb(s, x, y)
+        })
+        .collect()
+}
+
+/// Fill the first patch with the linear colour `c`.
+fn fill_first(s: &mut Session, c: [f32; 3]) {
+    s.edit("bright", |doc, active| {
+        let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
+        let r = photocraft_geom::Rect::new(0, 0, SIDE, SIDE);
+        let px = photocraft_raster::from_rgba(&surf.format(), [c[0], c[1], c[2], 1.0]);
+        surf.write_region(r, &px.repeat((SIDE * SIDE) as usize));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn dodge_keeps_8_and_16_bit_results() {
+    // Pinned from main f58703de: this change only touches 32-bit documents.
+    let mut s = patches(8);
+    let got: Vec<_> = dodge_each(&mut s, json!({})).into_iter().map(|c| c.map(|v| (v * 255.0).round() as u16)).collect();
+    assert_eq!(got, [[37, 37, 37], [141, 141, 141], [226, 226, 226], [228, 46, 46], [229, 177, 145], [184, 205, 236]]);
+    let mut s = patches(16);
+    let got: Vec<_> = dodge_each(&mut s, json!({})).into_iter().map(|c| c.map(|v| (v * 65535.0).round() as u16)).collect();
+    assert_eq!(got, [[9414, 9414, 9414], [36160, 36160, 36160], [58009, 58009, 58009], [58714, 11743, 11743], [58755, 45402, 37390], [47416, 52684, 60587]]);
+}
+
+#[test]
+fn dodge_keeps_todays_curve_for_colours_in_range_in_32_bit() {
+    // Only light above white leaves the gamma curve; every other colour gets today's result.
+    let colours = [[0.0, 0.0, 0.0], [0.05, 0.4, 0.9], [0.5, 0.5, 0.5], [1.0, 1.0, 1.0], [0.8, 0.16, 0.16], [1.0, 0.0, 0.3]];
+    for c in colours {
+        for range in [ToneRange::Shadows, ToneRange::Midtones, ToneRange::Highlights] {
+            for (e, burn, protect) in [(0.25, false, true), (0.5, true, true), (1.0, false, false), (0.8, true, false)] {
+                assert_eq!(
+                    dodge_burn_float(c, e, range, burn, protect),
+                    dodge_burn(c, e, range, burn, protect),
+                    "{c:?} {range:?} {e} burn {burn} protect {protect}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn dodge_keeps_light_above_white_in_32_bit() {
+    // Gamut compression pulled every channel of (4.0, 1.5, 0.2) to 1.0.
+    for extra in [json!({}), json!({"exposure": 100}), json!({"range": "shadows"}), json!({"range": "highlights"}), json!({"protectTones": false})] {
+        let mut s = patches(32);
+        fill_first(&mut s, [4.0, 1.5, 0.2]);
+        let c = dodge_each(&mut s, extra.clone())[0];
+        assert!(c[0] >= 4.0 && c[1] >= 1.5, "Dodge with {extra} clipped light above white: {c:?}");
+    }
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": SIDE, "height": SIDE, "depth": 32, "mode": "gray"})).unwrap();
+    s.edit("bright", |doc, active| {
+        let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
+        let px = photocraft_raster::from_rgba(&surf.format(), [2.0, 2.0, 2.0, 1.0]);
+        surf.write_region(photocraft_geom::Rect::new(0, 0, SIDE, SIDE), &px.repeat((SIDE * SIDE) as usize));
+        Ok(())
+    })
+    .unwrap();
+    let before = rgb(&s, SIDE / 2, SIDE / 2)[0];
+    assert!(before > 1.0, "{before}");
+    s.execute("paint.dodge", json!({"points": [[SIDE / 2, SIDE / 2]], "size": 40, "hardness": 100})).unwrap();
+    let after = rgb(&s, SIDE / 2, SIDE / 2)[0];
+    assert!(after >= before, "32-bit Grayscale Dodge clipped {before} to {after}");
+}
+
+#[test]
+fn dodge_keeps_light_above_white_when_luma_is_not_positive_in_32_bit() {
+    // A channel above white next to a negative one: luma <= 0, so Protect Tones can't scale the
+    // colour by luma. It takes the per-channel curve instead and keeps the light above white.
+    for exposure in [25, 50, 100] {
+        for o in [[1.2f32, -0.7, 0.2], [1.01, -0.52, 0.02]] {
+            let click = |protect: bool| {
+                let mut s = patches(32);
+                fill_first(&mut s, o);
+                assert_eq!(rgb(&s, SIDE / 2, SIDE / 2), o);
+                dodge_each(&mut s, json!({"exposure": exposure, "protectTones": protect}))[0]
+            };
+            let c = click(true);
+            assert!(c[0] >= o[0], "{exposure} % Dodge of {o:?} clipped light above white: {c:?}");
+            let e = click(false);
+            assert!(c.iter().zip(e).all(|(c, e)| (c - e).abs() < 1e-5), "{exposure} % Dodge of {o:?}: got {c:?}, the per-channel curve gives {e:?}");
+            for range in [ToneRange::Shadows, ToneRange::Midtones, ToneRange::Highlights] {
+                let k = exposure as f32 / 100.0;
+                assert_eq!(dodge_burn_float(o, k, range, false, true), dodge_burn(o, k, range, false, false));
+            }
+        }
+    }
+}
