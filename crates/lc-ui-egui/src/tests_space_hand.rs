@@ -274,7 +274,11 @@ fn grid(view: crate::state::ViewMode) -> (Headless, Vec<lightcraft_catalog::Phot
     app.ui.view = view;
     let mut h = Headless::new(app, [1200.0, 800.0], 1.0);
     let ids: Vec<_> = h.app.session.visible_cloned().into_iter().take(3).collect();
-    let r = h.request("engine.execute", json!({"command": "library.select", "params": {"ids": ids.iter().map(|p| p.0).collect::<Vec<_>>(), "active": ids[1].0}}), T);
+    let r = h.request(
+        "engine.execute",
+        json!({"command": "library.select", "params": {"ids": ids.iter().map(|p| p.0).collect::<Vec<_>>(), "active": ids[1].0}}),
+        T,
+    );
     assert_eq!(r["ok"], true, "{r}");
     h.step();
     (h, ids)
