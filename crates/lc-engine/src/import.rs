@@ -12,7 +12,7 @@
 //!    `Originals/YYYY/YYYY-MM-DD/` folder (names made unique) and point at the copy, or *move*
 //!    there: placed like a copy (with its XMP sidecars), and the original removed only once its
 //!    catalog record is committed and saved (see [`crate::import_move`] for the safety rules).
-//! 6. Apply each photo's XMP sidecar (or a raw/DNG file's embedded XMP): the sidecar wins for
+//! 6. Apply each photo's XMP sidecar (or a raw/DNG, JPEG or TIFF file's embedded XMP): the sidecar wins for
 //!    metadata and develop settings are restored (see [`crate::sidecar`]). Its capture time fills
 //!    in when the file has none (read before step 5, so it also files and names the copy).
 //! 7. Optionally apply a preset and add keywords (the import dialog's options).
@@ -973,12 +973,13 @@ impl ImportJob {
                     entries.push(Entry::Done(PreparedItem::Duplicate { path, existing, reason: "content", hash: Some(h) }));
                     continue;
                 }
-                // the XMP sidecar (or a raw's embedded XMP), read before copying: its capture time files
+                // the XMP sidecar (or a file's embedded XMP), read before copying: its capture time files
                 // and names the copy when the file itself has none
                 let raw = info.kind == MediaKind::Raw;
+                let has_embedded_xmp = raw || matches!(info.format.as_str(), "JPEG" | "JPG" | "TIFF" | "TIF");
                 let packet = crate::sidecar::find_sidecar_for_import(&stems, self.naming, &path)
                     .and_then(|f| crate::sidecar::read_sidecar_text(&f))
-                    .or_else(|| info.xmp.clone().filter(|_| raw));
+                    .or_else(|| info.xmp.clone().filter(|_| has_embedded_xmp));
                 let sidecar = packet.and_then(|x| match crate::sidecar::parse_sidecar(&x, raw) {
                     Ok(sc) => Some(sc),
                     Err(e) => {
@@ -1008,9 +1009,6 @@ impl ImportJob {
                         let mut q = Photo::new(PhotoId(0), Source::File { path: path.clone() }, &own, &info.format, 0, 0, &self.now);
                         q.captured = info.captured.clone();
                         q.meta = info.meta.clone();
-                        q.rating = info.rating;
-                        q.flag = info.flag;
-                        q.label = info.label;
                         if let Some(sc) = &sidecar {
                             crate::sidecar::merge_into(&mut q, sc, &self.now);
                         }
@@ -1573,9 +1571,6 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                 p.file_size = info.file_size;
                 p.captured = info.captured;
                 p.meta = info.meta;
-                p.rating = info.rating;
-                p.flag = info.flag;
-                p.label = info.label_text.as_deref().and_then(|t| s.catalog.label_from_name(t)).or(info.label);
                 p.as_shot_wb = info.as_shot_wb;
                 p.measured_wb = info.measured_wb;
                 p.content_hash = info.content_hash;

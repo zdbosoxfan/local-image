@@ -70,7 +70,11 @@ pub fn from_tiff(tiff: &Tiff) -> Metadata {
         m.lens_spec = Some([s[0], s[1], s[2], s[3]]);
     }
     m.orientation = ifd0_orientation(tiff);
-    m.rating = ifd0.and_then(|i| i.i64(t::RATING)).map(|r| r.clamp(-1, 5) as i8);
+    // 0xFFFF is the unsigned Short a rejected photo's -1 is stored as
+    m.rating = ifd0.and_then(|i| i.i64(t::RATING)).map(|r| {
+        let r = if r == 65535 || r == -1 { -1 } else { r };
+        r.clamp(-1, 5) as i8
+    });
 
     m.exposure_time = pos(either(t::EXPOSURE_TIME).and_then(|v| v.get_f64(0)))
         .or_else(|| exif.and_then(|e| e.f64(t::SHUTTER_SPEED_VALUE)).filter(|v| v.abs() < 64.0).map(|tv| 2f64.powf(-tv)));
@@ -342,6 +346,9 @@ pub fn write_exif(meta: &Metadata) -> Vec<u8> {
             ifd0.set(tag, v);
         }
     }
+    if let Some(r) = meta.rating {
+        ifd0.set(t::RATING, if r < 0 { Value::Short(vec![0xffff]) } else { Value::Short(vec![r as u16]) });
+    }
     ifd0.set_child(t::EXIF_IFD, exif_ifd(meta));
     if let Some(g) = meta.gps {
         let dms = |v: f64| {
@@ -431,6 +438,7 @@ mod write_tests {
             focal_length: Some(35.0),
             lens_model: Some("35mm F2".into()),
             gps: Some(Gps { latitude: 43.7904, longitude: -110.6818, altitude: Some(2000.0) }),
+            rating: Some(4),
             ..Default::default()
         };
         let back = read_exif(&write_exif(&m));
@@ -443,8 +451,12 @@ mod write_tests {
         assert!((back.f_number.unwrap() - 2.8).abs() < 1e-6);
         assert!((back.exposure_time.unwrap() - 0.004).abs() < 1e-9);
         assert_eq!(back.lens_model, m.lens_model);
+        assert_eq!(back.rating, Some(4));
         let g = back.gps.unwrap();
         assert!((g.latitude - 43.7904).abs() < 1e-5 && (g.longitude + 110.6818).abs() < 1e-5, "{g:?}");
+
+        let rejected = read_exif(&write_exif(&Metadata { rating: Some(-1), ..Default::default() }));
+        assert_eq!(rejected.rating, Some(-1));
     }
 
     #[test]
