@@ -9,7 +9,7 @@ use std::sync::Arc;
 use photocraft_color::{ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{Document, Pattern};
 use photocraft_geom::Rect;
-use photocraft_psd::patterns::{PsdPattern, block_key, mode_channels, parse_pattern_block_with_budget, write_pattern_block};
+use photocraft_psd::patterns::{PatternBudget, PsdPattern, block_key, mode_channels, parse_pattern_block_with, write_pattern_block};
 use photocraft_raster::Surface;
 
 use crate::pixels::{deinterleave, interleave, max_sample, psd_depth, sample_for_depth, zero_sample};
@@ -123,21 +123,22 @@ pub fn to_psd(p: &Pattern) -> PsdPattern {
 /// Patterns decoded from the document's raw pattern blocks (malformed blocks are skipped). Every
 /// block decodes from one shared budget, so repeating a block can't multiply it.
 pub fn from_global_blocks(doc: &Document) -> Vec<Pattern> {
-    from_global_blocks_within(doc, photocraft_psd::patterns::MAX_PATTERN_DECODED_BYTES)
+    from_global_blocks_within(doc, crate::psd_limits::MAX_PATTERN_DECODE_BYTES)
 }
 
 /// [`from_global_blocks`] decoding at most `decode_left` bytes of pattern planes.
-fn from_global_blocks_within(doc: &Document, mut decode_left: u64) -> Vec<Pattern> {
+fn from_global_blocks_within(doc: &Document, decode_left: u64) -> Vec<Pattern> {
+    let mut budget = PatternBudget::with_decoded_limit(decode_left);
     let mut remaining = 128usize << 20;
     let mut out = Vec::new();
     for (_, key, data) in &doc.metadata.psd_global_blocks {
         if !PATTERN_KEYS.contains(key) {
             continue;
         }
-        let Ok(patterns) = parse_pattern_block_with_budget(data, &mut decode_left) else { continue };
+        let Ok(patterns) = parse_pattern_block_with(data, &mut budget) else { continue };
         for p in patterns {
             let cost = import_cost(&p);
-            if cost > remaining || out.len() >= 4096 {
+            if cost > remaining || out.len() >= crate::psd_limits::MAX_PATTERNS {
                 return out;
             }
             remaining -= cost;
@@ -178,7 +179,9 @@ pub fn export_global_blocks(doc: &Document) -> Vec<photocraft_doc::PsdGlobalBloc
 
 /// Reads a `.pat` pattern file.
 pub fn read_pat(bytes: &[u8]) -> Result<Vec<Pattern>, String> {
-    let ps = photocraft_psd::patterns::parse_pat_file(bytes).map_err(|e| format!("not a readable .pat file: {e}"))?;
+    let ps = crate::psd_limits::check_pat_count(bytes)
+        .and_then(|()| photocraft_psd::patterns::parse_pat_file(bytes))
+        .map_err(|e| format!("not a readable .pat file: {e}"))?;
     Ok(ps.iter().filter_map(from_psd).collect())
 }
 

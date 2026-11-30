@@ -379,6 +379,28 @@ fn private_layer_and_global_blocks_keep_bytes_and_source_order_over_two_tiff_sav
     }
 }
 
+/// Local Image's AI-generation provenance (`liGM`) survives layered-TIFF saves in little-endian
+/// order, whatever order the host writes: it is copied byte for byte, with no warning.
+#[test]
+fn generation_survives_little_endian_layered_tiff_saves() {
+    let mut doc = Document::new("generated", photocraft_geom::Size::new(2, 2), ColorMode::Rgb, SampleType::U8);
+    let mut layer = photocraft_doc::Layer::raster("generated", doc.pixel_format());
+    layer.generation = Some(serde_json::json!({"command": "ai.generativeFill", "prompt": "light over water", "seed": 7}));
+    doc.layers.push(layer);
+    let mut file = document_to_psd(&doc);
+    for _ in 0..2 {
+        let (bytes, warnings) = ImageSourceData::from_psd(&file).to_bytes(ByteOrder::Little).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(bytes.windows(4).any(|w| w == b"MGil"), "liGM written in little-endian form");
+        let (isd, warnings) = ImageSourceData::from_bytes(&bytes).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(isd.byte_order, ByteOrder::Little);
+        file = isd.into_psd(file.header.clone(), file.resources.clone(), file.image_data.clone());
+        let (back, _) = psd_to_document(&file).unwrap();
+        assert_eq!(back.layers[0].generation, doc.layers[0].generation);
+    }
+}
+
 #[test]
 fn independent_pdf_groups_export_with_their_whole_document_backdrop() {
     use photocraft_doc::{BlendMode, Color, Fill, GroupIsolation, Layer, Size};

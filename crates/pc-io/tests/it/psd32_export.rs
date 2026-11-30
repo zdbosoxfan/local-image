@@ -162,8 +162,10 @@ fn photoshop_32bit_corpus_round_trip() {
 }
 
 /// Photoshop saves a transparent 32-bit document with a positive layer count and an `Mt32`
-/// ("Saving Merged Transparency") global block: the merged image's first extra channel, named
-/// "Transparency", is its transparency, and opening the file doesn't turn it into an alpha channel.
+/// ("Saving Merged Transparency") global block: the merged image's first extra channel is its
+/// transparency, and opening the file doesn't turn it into an alpha channel. Photoshop names that
+/// channel "Transparency", which marks it on its own in a file whose layers sit in `Lr32`
+/// (PhotoCraft cd75fa78e, #4654), so the unmarked file names it otherwise.
 #[test]
 fn mt32_marks_the_merged_transparency() {
     let mut doc = Document::new("transparent", Size::new(2, 1), ColorMode::Rgb, SampleType::F32);
@@ -180,16 +182,23 @@ fn mt32_marks_the_merged_transparency() {
     file.image_data.compression = Compression::Raw;
     let plane = |v: [f32; 2]| v.into_iter().flat_map(f32::to_be_bytes).collect::<Vec<u8>>();
     file.image_data.data = [plane([0.0, 1.0]), plane([0.0, 1.0]), plane([0.0, 1.0]), plane([1.0, 0.0])].concat();
-    let name: Vec<u8> = [0u8, 0, 0, 13].into_iter().chain("Transparency\0".encode_utf16().flat_map(u16::to_be_bytes)).collect();
-    file.resources.retain(|r| r.id != 1045);
-    file.resources.push(photocraft_psd::ImageResource::new(1045, name));
+    let name = |file: &mut PsdFile, name: &str| {
+        let units: Vec<u16> = format!("{name}\0").encode_utf16().collect();
+        let data = (units.len() as u32).to_be_bytes().into_iter().chain(units.into_iter().flat_map(u16::to_be_bytes)).collect();
+        file.resources.retain(|r| r.id != 1045);
+        file.resources.push(photocraft_psd::ImageResource::new(1045, data));
+    };
+    let opened_channels = |file: &PsdFile| import("transparent.psd", &file.to_bytes().unwrap()).unwrap().document.channels.len();
+    name(&mut file, "Alpha 1");
     assert!(!file.merged_has_alpha(), "a positive layer count alone");
-    let unmarked = import("transparent.psd", &file.to_bytes().unwrap()).unwrap();
-    assert_eq!(unmarked.document.channels.len(), 1, "without a marker the extra channel is an alpha channel");
+    assert_eq!(opened_channels(&file), 1, "without a marker the extra channel is an alpha channel");
     file.global_blocks.push(photocraft_psd::TaggedBlock::new(*b"Mt32", Vec::new()));
     assert!(file.merged_has_alpha());
-    let opened = import("transparent.psd", &file.to_bytes().unwrap()).unwrap();
-    assert!(opened.document.channels.is_empty(), "{:?}", opened.document.channels.iter().map(|c| &c.name).collect::<Vec<_>>());
+    assert_eq!(opened_channels(&file), 0, "Mt32 marks the merged transparency");
+    file.global_blocks.retain(|b| b.key != *b"Mt32");
+    name(&mut file, "Transparency");
+    assert!(file.merged_has_alpha());
+    assert_eq!(opened_channels(&file), 0, "the Transparency name marks it in an Lr32 file");
 }
 
 // Supply independent float merged planes: using the RGBA8 preview as the oracle

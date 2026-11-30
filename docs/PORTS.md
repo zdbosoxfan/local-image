@@ -399,6 +399,10 @@ reference-search work/cancel checks. No panic-based cancellation.
 
 ## PhotoCraft and LightCraft upstream fixes (2026-10-13)
 
+PSD moved to craft-libs (2026-11-30): `crates/pc-psd` is gone and `photocraft-psd` is an alias for `craft-psd`
+from the fork `zdbosoxfan/craft-libs` (rev `52c7f98cd`), which already has every upstream PSD commit listed in this
+file, so no row lists pc-psd files any more.
+
 Fixes ported by hand from PhotoCraft (after `e5e3e397`) and LightCraft (after `b8df5f4`) in the
 up-raw, up-formats, up-engine, up-library and up-linux batches and their fu-core follow-ups
 (per-item notes were kept in wip reports that now live only in git history). Each row is
@@ -454,7 +458,6 @@ ports of that commit (our code had diverged), not claims that the files match. L
 | `crates/pc-format/src/store.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/format/src/store.rs` | `73a56d76032a9d94cda7c838d110f82c3914d8be` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-format/src/zip.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/format/src/zip.rs` | `73a56d76032a9d94cda7c838d110f82c3914d8be` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-format/tests/it/corruption.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/format/tests/corruption.rs` | `73a56d76032a9d94cda7c838d110f82c3914d8be` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-psd/src/path.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/psd/src/path.rs` | `7c77143b97d2e4530dda666dbdd8677483f858e3` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-codecs/src/codecs/png.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/codecs/src/codecs/png.rs` | `21f1012ce2ef3d90c2f6e867dd84c0edc13d6401` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-codecs/src/codecs/webp.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/codecs/src/codecs/webp.rs` | `21f1012ce2ef3d90c2f6e867dd84c0edc13d6401` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-codecs/src/options.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/codecs/src/options.rs` | `21f1012ce2ef3d90c2f6e867dd84c0edc13d6401` | MIT OR Apache-2.0 | 2026-10-13 |
@@ -467,17 +470,10 @@ ports of that commit (our code had diverged), not claims that the files match. L
 | `crates/pc-raw/tests/it/hostile.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/tests/hostile.rs` | `308ef6329471259e096e1ede1a92ab91f0f8d6e1` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/psd_export.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/psd_export.rs` | `3f72158f0af959674651bfb8086ee000bf8f5157` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/tests/it/roundtrip.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/tests/roundtrip.rs` | `3f72158f0af959674651bfb8086ee000bf8f5157` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-psd/src/compression.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/psd/src/compression.rs` | `0fb4bbf1dbf25a56bd1e11e412747bc2a07559fe` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-psd/tests/it/malformed.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/psd/tests/malformed.rs` | `0fb4bbf1dbf25a56bd1e11e412747bc2a07559fe` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-psd/src/descriptor.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/psd/src/descriptor.rs` | `64a02107bad9281e0cebfad3afab66481d79cbb8` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-psd/src/patterns.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/psd/src/patterns.rs` | `16341720c0166050b43b64c13f1d106577853b9c` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-psd/src/pixels.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/psd/src/pixels.rs` | `04396dd85f7e234702cd09ef48b0e8b2f58b7aed` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/lib.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/lib.rs` | `fd351918e52f31df3f692a063c5db959bc5c9365` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/psd_import.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/psd_import.rs` | `fd351918e52f31df3f692a063c5db959bc5c9365` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/tiff_layers.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/tiff_layers.rs` | `fd351918e52f31df3f692a063c5db959bc5c9365` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/tests/it/tiff_layers.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/tests/tiff_layers.rs` | `fd351918e52f31df3f692a063c5db959bc5c9365` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-psd/src/tree.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/psd/src/tree.rs` | `fd351918e52f31df3f692a063c5db959bc5c9365` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-psd/tests/it/tree.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/psd/tests/tree.rs` | `fd351918e52f31df3f692a063c5db959bc5c9365` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/psd_import.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/psd_import.rs` | `dc256b8b39ddba16241c0db2ba07a0371f2a762c` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/tests/it/psd_structure.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/tests/psd_structure.rs` | `dc256b8b39ddba16241c0db2ba07a0371f2a762c` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-codecs/src/codecs/pnm.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/codecs/src/codecs/pnm.rs` | `59820ecafbd74aac5d4d80258eb69b482bd1d8ce` | MIT OR Apache-2.0 | 2026-10-13 |
@@ -510,14 +506,12 @@ ports of that commit (our code had diverged), not claims that the files match. L
 | `crates/pc-io/tests/it/annotations.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/tests/annotations.rs` | `4f33c8152485cc940785a74db81fbd6b54ac9a08` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/comps_map.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/comps_map.rs` | `f86517a029d96f887cd82ff8062a5e7759372c5e` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/smart_map.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/smart_map.rs` | `f86517a029d96f887cd82ff8062a5e7759372c5e` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-psd/src/descriptor.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/psd/src/descriptor.rs` | `f86517a029d96f887cd82ff8062a5e7759372c5e` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/psd_export.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/psd_export.rs` | `e2aa19341f73a254f901c7c8c8c2e3a7e919ea44` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/tests/it/psd_block_alignment.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/tests/psd_block_alignment.rs` | `e2aa19341f73a254f901c7c8c8c2e3a7e919ea44` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/psd_export.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/psd_export.rs` | `c833294e34124eb8025de91627eb5a2d3a50f422` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/tests/it/psd_empty_channels.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/tests/psd_empty_channels.rs` | `c833294e34124eb8025de91627eb5a2d3a50f422` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/adjust_map.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/adjust_map.rs` | `0d058f4c29dee846bc48635014366922ba81011e` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/psd_export.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/psd_export.rs` | `0d058f4c29dee846bc48635014366922ba81011e` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-psd/src/resources.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/psd/src/resources.rs` | `6f1c4481bfe158eccd5ed9b0bae344145f74e165` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-text/src/psd.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/text/src/psd.rs` | `6f1c4481bfe158eccd5ed9b0bae344145f74e165` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/multichannel_map.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/multichannel_map.rs` | `6547ca0b8459ef37e1dfb373cc00a81740ed74a4` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/psd_export.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/psd_export.rs` | `6547ca0b8459ef37e1dfb373cc00a81740ed74a4` | MIT OR Apache-2.0 | 2026-10-13 |
@@ -731,6 +725,9 @@ CIE data update instructions are [with the whole pinned data](../crates/lc-raw/d
 
 ## PhotoCraft upstream port (2026-10-17)
 
+PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
+longer list pc-psd files.
+
 Hand ports from [PhotoCraft](https://github.com/storytold/photocraft) `72b499a2..efa1edd0`, triaged MUST/SHOULD. One row per upstream commit with the files it changed here.
 
 | Upstream commit | Subject | Our files | Licence |
@@ -789,15 +786,15 @@ Hand ports from [PhotoCraft](https://github.com/storytold/photocraft) `72b499a2.
 | [`42b399881a7e`](https://github.com/storytold/photocraft/commit/42b399881a7e428055da72e15a6b9f337e137afa) | Handle signed coordinate limits in the Offset filter (#4738) | `crates/pc-algo/src/other.rs` | MIT OR Apache-2.0 |
 | [`47cf5af9fd93`](https://github.com/storytold/photocraft/commit/47cf5af9fd935da2180d6afb383005d2432659b2) | perf: keep effect-cache pins and History snapshots inside the memory budgets (#5336) | `crates/pc-compose/src/lib.rs`<br>`crates/pc-compose/src/tests.rs`<br>`crates/pc-engine/src/analysis_cmds.rs`<br>`crates/pc-engine/src/edit_menu_cmds.rs`<br>`crates/pc-engine/src/history_cmds.rs`<br>`crates/pc-engine/src/lib.rs`<br>`crates/pc-engine/src/prefs.rs`<br>`crates/pc-engine/src/vector_cmds.rs`<br>+4 more | MIT OR Apache-2.0 |
 | [`2807deb20971`](https://github.com/storytold/photocraft/commit/2807deb20971cf84f52bf7397fbafafa89ac2d26) | fix(psd): write the layer block after a kept merged-transparency marker (#5673) | `crates/pc-io/src/psd_export.rs` | MIT OR Apache-2.0 |
-| [`3260f6abb974`](https://github.com/storytold/photocraft/commit/3260f6abb974660bf93af8c14f1c731d29d73cde) | fix(psd): prioritize 16-bit and 32-bit global layer blocks over compatibility section (#4928) (#4950) | `crates/pc-io/src/psd_export.rs`<br>`crates/pc-io/src/psd_import.rs`<br>`crates/pc-psd/src/file.rs` | MIT OR Apache-2.0 |
-| [`ff57499774f6`](https://github.com/storytold/photocraft/commit/ff57499774f65a733413b45a645516476741c43b) | PSD: Mt16/Mt32 blocks mark the merged image's transparency (#5178) | `crates/pc-io/tests/it/psd32_export.rs`<br>`crates/pc-psd/src/file.rs` | MIT OR Apache-2.0 |
+| [`3260f6abb974`](https://github.com/storytold/photocraft/commit/3260f6abb974660bf93af8c14f1c731d29d73cde) | fix(psd): prioritize 16-bit and 32-bit global layer blocks over compatibility section (#4928) (#4950) | `crates/pc-io/src/psd_export.rs`<br>`crates/pc-io/src/psd_import.rs` | MIT OR Apache-2.0 |
+| [`ff57499774f6`](https://github.com/storytold/photocraft/commit/ff57499774f65a733413b45a645516476741c43b) | PSD: Mt16/Mt32 blocks mark the merged image's transparency (#5178) | `crates/pc-io/tests/it/psd32_export.rs` | MIT OR Apache-2.0 |
 | [`78c611007be0`](https://github.com/storytold/photocraft/commit/78c611007be069535d76813b339461bc2d75114e) | PSD: alpha channel resources count the merged transparency, 13-byte DisplayInfo (#3577) | `crates/pc-compose/src/multichannel.rs`<br>`crates/pc-io/src/channel_map.rs`<br>`crates/pc-io/src/psd_export.rs`<br>`crates/pc-io/src/psd_import.rs` | MIT OR Apache-2.0 |
 | [`6547ca0b8459`](https://github.com/storytold/photocraft/commit/6547ca0b8459ef37e1dfb373cc00a81740ed74a4) | fix(psd): Multichannel alpha channels stay alpha; a save keeps resources and global blocks (#4031) | `crates/pc-compose/src/multichannel.rs`<br>`crates/pc-io/src/channel_map.rs`<br>`crates/pc-io/src/psd_export.rs`<br>`crates/pc-io/src/psd_import.rs` | MIT OR Apache-2.0 |
 | [`3b45e8baee71`](https://github.com/storytold/photocraft/commit/3b45e8baee7117e53847523b5bc3ae2b337966d4) | PSD import: flat fallback respects the decode budget; checked sizes (#5200, #5202) (#5206) | `crates/pc-io/src/psd_import.rs` | MIT OR Apache-2.0 |
-| [`a7301f1db89b`](https://github.com/storytold/photocraft/commit/a7301f1db89b2f24b0fb6d1334b424da898faf0b) | PSD: cap pattern memory across a parse, reject mixed-depth pattern channels (#5198) (#5207) | `crates/pc-io/src/pattern_map.rs`<br>`crates/pc-psd/src/abr.rs`<br>`crates/pc-psd/src/patterns.rs`<br>`crates/pc-psd/src/slices.rs` | MIT OR Apache-2.0 |
+| [`a7301f1db89b`](https://github.com/storytold/photocraft/commit/a7301f1db89b2f24b0fb6d1334b424da898faf0b) | PSD: cap pattern memory across a parse, reject mixed-depth pattern channels (#5198) (#5207) | `crates/pc-io/src/pattern_map.rs` | MIT OR Apache-2.0 |
 | [`481b939fdf68`](https://github.com/storytold/photocraft/commit/481b939fdf6841e349f71e941aa144e6e53b6dbf) | PSD save: keep the Lr16/Lr32 padding outside the block length (part of #4654) (#4663) | `crates/pc-io/src/psd_export.rs`<br>`crates/pc-io/tests/it/common/mod.rs`<br>`crates/pc-io/tests/it/psd_block_alignment.rs` | MIT OR Apache-2.0 |
 | [`ccb33741f9dc`](https://github.com/storytold/photocraft/commit/ccb33741f9dc51ac070aa9fe661f6f7cd4a66352) | fix(psd): reserve imported layer IDs when allocating section dividers (#4885) | `crates/pc-io/src/psd_export.rs` | MIT OR Apache-2.0 |
-| [`a95419427712`](https://github.com/storytold/photocraft/commit/a954194277121a1673cfd579d0182929bb21a705) | PSD import: ResolutionInfo stays pixels per inch when the display unit is cm (#5280) | `crates/pc-io/src/psd_import.rs`<br>`crates/pc-io/tests/it/psd_structure.rs`<br>`crates/pc-psd/src/resources.rs` | MIT OR Apache-2.0 |
+| [`a95419427712`](https://github.com/storytold/photocraft/commit/a954194277121a1673cfd579d0182929bb21a705) | PSD import: ResolutionInfo stays pixels per inch when the display unit is cm (#5280) | `crates/pc-io/src/psd_import.rs`<br>`crates/pc-io/tests/it/psd_structure.rs` | MIT OR Apache-2.0 |
 | [`41e578b4d341`](https://github.com/storytold/photocraft/commit/41e578b4d341496ea12b886b6dcb35b34e3d636c) | fix(io): a version 3 Photo Filter colour is XYZ relative to the D50 white (#4987) | `crates/pc-io/src/adjust_map.rs` | MIT OR Apache-2.0 |
 | [`87aed12d6243`](https://github.com/storytold/photocraft/commit/87aed12d6243818f2e05aff65c106b5a009d9b93) | Brush import: Dual Brush spacing comes from its tip (#4809) (#4889) | `crates/pc-io/src/abr_map.rs`<br>`crates/pc-io/src/abr_map/tests.rs` | MIT OR Apache-2.0 |
 | [`b8ae1cd92fcc`](https://github.com/storytold/photocraft/commit/b8ae1cd92fccacfc5b30566e64c22bdebe0a75eb) | fix(brush): preserve Dual Brush tip spacing and scale its size with the primary brush (#4856) | `crates/pc-io/src/abr_map.rs`<br>`crates/pc-io/src/abr_map/tests.rs` | MIT OR Apache-2.0 |
@@ -816,6 +813,9 @@ Hand ports from [PhotoCraft](https://github.com/storytold/photocraft) `72b499a2.
 | [`fbcb70b31733`](https://github.com/storytold/photocraft/commit/fbcb70b317337d17614c94db08250de280793a34) | Save: ask before overwriting a file another app changed (#6596) (#6652) | `apps/local-image/src/services.rs`<br>`crates/li-i18n/catalogs/editor/cs.tsv`<br>`crates/li-i18n/catalogs/editor/de.tsv`<br>`crates/li-i18n/catalogs/editor/es.tsv`<br>`crates/li-i18n/catalogs/editor/fr.tsv`<br>`crates/li-i18n/catalogs/editor/id.tsv`<br>`crates/li-i18n/catalogs/editor/it.tsv`<br>`crates/li-i18n/catalogs/editor/ja.tsv`<br>+12 more | MIT OR Apache-2.0 |
 
 ## PhotoCraft upstream port, Codex batch (2026-10-18)
+
+PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
+longer list pc-psd files.
 
 Ported by OpenAI Codex (gpt-6-astra) and reviewed, corrected and verified by Claude before merge. Same range as the section above.
 
@@ -853,7 +853,7 @@ longer lists pc-cms files.
 | [`4e1e325b1713`](https://github.com/storytold/photocraft/commit/4e1e325b171343235fce5860a5fea40749957895) | PSD: a smart object's filter mask shows when the file opens (#5005) | `crates/pc-compose/src/filter_mask.rs`<br>`crates/pc-compose/src/lib.rs`<br>`crates/pc-engine/src/smart_cmds.rs`<br>`crates/pc-engine/src/smart_cmds/colour_tests.rs`<br>`crates/pc-io/src/psd_export.rs`<br>`crates/pc-io/src/psd_import.rs`<br>`crates/pc-io/src/smart_map.rs` | MIT OR Apache-2.0 |
 | [`6547ca0b8459`](https://github.com/storytold/photocraft/commit/6547ca0b8459ef37e1dfb373cc00a81740ed74a4) | fix(psd): Multichannel alpha channels stay alpha; a save keeps resources and global blocks (#4031) | `crates/pc-io/src/channel_map.rs`<br>`crates/pc-io/src/multichannel_map.rs`<br>`crates/pc-io/src/psd_export.rs`<br>`crates/pc-io/src/psd_import.rs` | MIT OR Apache-2.0 |
 | [`57624bd02eae`](https://github.com/storytold/photocraft/commit/57624bd02eaed7e3a510b8cd7c7d0b5cc2909193) | PSD: Backgrounds survive a round trip through PhotoCraft (#3560) | `crates/pc-io/src/flat.rs`<br>`crates/pc-io/src/psd_export.rs`<br>`crates/pc-io/src/psd_export/tests.rs` | MIT OR Apache-2.0 |
-| [`3cb3580a46ba`](https://github.com/storytold/photocraft/commit/3cb3580a46ba080d7ce4a037efc0a921724bd939) | fix(psd): recover layered imports with damaged merged data (#6170) | `crates/pc-io/src/lib.rs`<br>`crates/pc-io/src/psd_import.rs`<br>`crates/pc-io/tests/it/corpus.rs`<br>`crates/pc-io/tests/it/main.rs`<br>`crates/pc-io/tests/it/psd_damaged_merged.rs`<br>`crates/pc-io/tests/it/psd_structure.rs`<br>`crates/pc-psd/src/file.rs`<br>`crates/pc-psd/tests/it/corpus.rs`<br>+2 more | MIT OR Apache-2.0 |
+| [`3cb3580a46ba`](https://github.com/storytold/photocraft/commit/3cb3580a46ba080d7ce4a037efc0a921724bd939) | fix(psd): recover layered imports with damaged merged data (#6170) | `crates/pc-io/src/lib.rs`<br>`crates/pc-io/src/psd_import.rs`<br>`crates/pc-io/tests/it/corpus.rs`<br>`crates/pc-io/tests/it/main.rs`<br>`crates/pc-io/tests/it/psd_damaged_merged.rs`<br>`crates/pc-io/tests/it/psd_structure.rs`<br>+2 more | MIT OR Apache-2.0 |
 | [`d8217b3476e7`](https://github.com/storytold/photocraft/commit/d8217b3476e75ec1fe78408b713773c8d6f738d0) | fix(image): keep smart-filter masks aligned through Image Size, Canvas Size and Crop (#3195) | `crates/pc-engine/src/image_cmds.rs`<br>`crates/pc-engine/src/layer_command_tests.rs` | MIT OR Apache-2.0 |
 | [`6cfed3a7dc00`](https://github.com/storytold/photocraft/commit/6cfed3a7dc00fa789cbcb974020457423b870fdb) | fix(masks): bake feathered coverage when applying pixel masks (#3044) (#3191) | `crates/pc-engine/src/layer_menu_cmds.rs`<br>`crates/pc-engine/src/layer_menu_cmds/tests.rs` | MIT OR Apache-2.0 |
 | [`06dcdc12674f`](https://github.com/storytold/photocraft/commit/06dcdc12674f4f9e63858ea25c77df0ce4a962da) | fix(mode): restore indexed pixels after clearing transparency (#3080) (#3153) | `crates/pc-engine/src/layer_command_tests.rs`<br>`crates/pc-engine/src/mode_cmds.rs` | MIT OR Apache-2.0 |
@@ -907,9 +907,11 @@ longer lists pc-cms files.
 
 ## PhotoCraft and LightCraft hardening fixes (2026-10-22)
 
+PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
+longer list pc-psd files.
+
 | Upstream commit | Subject | Our files | Licence |
 |---|---|---|---|
-| [`e3224000cac1`](https://github.com/storytold/photocraft/commit/e3224000cac1a30a19e239d67dcad110ccb7c8b2) | fix(psd): make packbits::decode_into crate-private and overflow-safe (#6950) | `crates/pc-psd/src/compression.rs` | MIT OR Apache-2.0 |
 | [`035d572ac81a`](https://github.com/storytold/lightcraft/commit/035d572ac81ae8bfa87817bb189fb014e7a6018c) | Refuse catalog snapshots with an out-of-range seq | `crates/lc-catalog/src/journal.rs`<br>`crates/lc-catalog/src/tests_journal.rs` | MIT OR Apache-2.0 |
 | [`14d321c107c6`](https://github.com/storytold/lightcraft/commit/14d321c107c690f1de7f2d97f880a9cd771adff2) | catalog: slice captured dates on char boundaries so non-ASCII dates don't panic | `crates/lc-catalog/src/query.rs`<br>`crates/lc-catalog/src/tests.rs` | MIT OR Apache-2.0 |
 | [`6e97193b00cb`](https://github.com/storytold/lightcraft/commit/6e97193b00cbe6af249336e6f4f93f8ff44d102a) | Reject impossible hour/minute/second in normalize_iso | `crates/lc-catalog/src/stacks.rs`<br>`crates/lc-catalog/src/dates.rs` | MIT OR Apache-2.0 |
@@ -967,16 +969,18 @@ ported.
 
 ## PhotoCraft editor file safety (2026-10-23)
 
+PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
+longer list pc-psd files.
+
 | Upstream commit | Subject | Our files | Licence |
 |---|---|---|---|
 | [`4615a8bc26c7`](https://github.com/storytold/photocraft/commit/4615a8bc26c78805debbdacb6e8b92c5c3a3585c) | Survive a lost window GPU device: draw nothing, save unsaved work for recovery, close (#3438, #1215) | `crates/pc-format/src/autosave.rs`<br>`crates/pc-ui-egui/src/control.rs`<br>`crates/pc-ui-egui/src/gpu_status.rs`<br>`crates/pc-ui-egui/src/lib.rs`<br>`crates/li-gpu/src/health.rs`<br>`crates/pc-format/tests/it/autosave.rs`<br>`apps/local-image/src/main.rs`<br>`apps/local-image/src/services.rs` | MIT OR Apache-2.0 |
 | [`7bb7819b0050`](https://github.com/storytold/photocraft/commit/7bb7819b0050f485370aa5d6d92f6e0d2eadd1de) | Lost window device: close only once every unsaved document is saved for recovery, retrying every 2 s; also check the device on the screen-picker frame (#6464 review) | `crates/pc-format/src/autosave.rs`<br>`crates/pc-ui-egui/src/gpu_status.rs`<br>`crates/pc-ui-egui/src/lib.rs`<br>`crates/pc-format/tests/it/autosave.rs` | MIT OR Apache-2.0 |
 | [`589941a536bf`](https://github.com/storytold/photocraft/commit/589941a536bff8bd7bdea6d4b9be765ab94644a3) | Save: refuse to replace a read-only file (#6600) (#6643) | `crates/li-fs/src/lib.rs`<br>`crates/li-fs/src/tests.rs`<br>`apps/local-image/src/services.rs`<br>`crates/pc-engine/src/file_cmds.rs` | MIT OR Apache-2.0 |
 | [`921637322cc6`](https://github.com/storytold/photocraft/commit/921637322cc623303d40dd902aaa6da11ebac3a0) | Native format: refuse a .pcraft with out-of-range numbers when it is opened (#6862) | `crates/pc-format/src/store.rs`<br>`crates/pc-format/tests/it/corruption.rs` | MIT OR Apache-2.0 |
-| [`0f0f58c2ab36`](https://github.com/storytold/photocraft/commit/0f0f58c2ab369a07241e0dcfb3d1cf6792829488) | PSD: layer_tree_max_depth hoists layers under unclosed dividers past the cap (#5758) (#5759) | `crates/pc-psd/src/tree.rs`<br>`crates/pc-psd/tests/it/tree.rs` | MIT OR Apache-2.0 |
 | [`205c9c173721`](https://github.com/storytold/photocraft/commit/205c9c173721fadceeeb3695794387eceabe8950) | History Brush: bound the stroke before its dense buffers (#4961) | `crates/pc-engine/src/retouch_cmds.rs`<br>`crates/pc-engine/src/retouch_cmds/tests.rs` | MIT OR Apache-2.0 |
 | [`3f216a0cd1b9`](https://github.com/storytold/photocraft/commit/3f216a0cd1b9549a3ec81db75f5d160badf14d89) | fix(engine): reject numeric overflow before document edits | `crates/pc-engine/src/adjust_cmds.rs`<br>`crates/pc-engine/src/analysis_cmds.rs`<br>`crates/pc-engine/src/artboard_cmds.rs`<br>`crates/pc-engine/src/channel_cmds.rs`<br>`crates/pc-engine/src/commands.rs`<br>`crates/pc-engine/src/extra_cmds.rs`<br>`crates/pc-engine/src/fill_cmds.rs`<br>`crates/pc-engine/src/layer_style.rs`<br>`crates/pc-engine/src/lens_cmds.rs`<br>`crates/pc-engine/src/notes_cmds.rs`<br>`crates/pc-engine/src/type_cmds.rs`<br>`crates/pc-engine/src/cutout_cmds.rs`<br>`crates/pc-engine/tests/it/finite_command_params.rs`<br>`crates/pc-engine/tests/it/main.rs` | MIT OR Apache-2.0 |
-| [`ec56c286ddf2`](https://github.com/storytold/photocraft/commit/ec56c286ddf21fe0b4b62ad491f31eeeed869213) | Fix mixed-order TIFF type transforms and reject unsafe geometry | `crates/pc-io/src/psd_import.rs`<br>`crates/pc-psd/src/tiff.rs`<br>`crates/pc-text/src/psd.rs`<br>`crates/pc-io/src/blocks.rs` | MIT OR Apache-2.0 |
+| [`ec56c286ddf2`](https://github.com/storytold/photocraft/commit/ec56c286ddf21fe0b4b62ad491f31eeeed869213) | Fix mixed-order TIFF type transforms and reject unsafe geometry | `crates/pc-io/src/psd_import.rs`<br>`crates/pc-text/src/psd.rs`<br>`crates/pc-io/src/blocks.rs` | MIT OR Apache-2.0 |
 
 Adapted ports: `589941a5` adds `li_fs::refuse_read_only` at the document save points (Save, Save
 As, background save, engine writes) instead of inside the shared atomic writer, so Library
@@ -1434,6 +1438,9 @@ Adapted ports: `fe632e05` adds no `PanoResult::native_megapixels`; its test chec
 
 ## Upstream commit ports (2026-11-15)
 
+PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
+longer list pc-psd files.
+
 The `c6a71929` row (CLUT budget in `crates/pc-cms`) is removed: colour management moved to `craft-cms` from the
 craft-libs fork (2026-11-30), which charges CLUT values and curve samples against per-profile budgets (`b59aeeb1`).
 
@@ -1503,7 +1510,6 @@ craft-libs fork (2026-11-30), which charges CLUT values and curve samples agains
 | [`a9744ed44dc7`](https://github.com/storytold/photocraft/commit/a9744ed44dc782613b19a97b8c159a091f73e669) | PSD contours: inputs a few ulps apart still span a segment | `crates/pc-io/src/effects_map.rs` | MIT OR Apache-2.0 |
 | [`3fd5304dfe5b`](https://github.com/storytold/photocraft/commit/3fd5304dfe5bc84c317fc50021d9cf30d34f1ae9) | text: find paragraphs and trailing blanks without rescanning (#11045) | `crates/pc-text/src/layout.rs`<br>`crates/pc-text/src/tests.rs` | MIT OR Apache-2.0 |
 | [`37a01ca8746c`](https://github.com/storytold/photocraft/commit/37a01ca8746c121170644a07968d11263ef64407) | format: bound blob inflation by the load's remaining budget; browser budgets (#10984) | `crates/pc-format/src/store.rs` | MIT OR Apache-2.0 |
-| [`9a390661b5e2`](https://github.com/storytold/photocraft/commit/9a390661b5e265d756233a59c5c20c9f7e9dfbcd) | PSD: flat files keep their spot and alpha channels (#10260) | `crates/pc-psd/src/file.rs` | MIT OR Apache-2.0 |
 | [`fc94ac59e263`](https://github.com/storytold/photocraft/commit/fc94ac59e2639130908ef6fc6e7839ae1b88750a) | Saving: the temporary file is no longer a dot file (#11624) | `crates/li-fs/src/lib.rs`<br>`crates/li-fs/src/tests.rs`<br>`crates/pc-format/src/autosave.rs`<br>`crates/lc-preview/src/disk.rs`<br>`crates/lc-engine/src/smart_sort/faces_store.rs` | MIT OR Apache-2.0 |
 | [`8ef148ace961`](https://github.com/storytold/photocraft/commit/8ef148ace961d2589dde13df55c8be4ded9917d2) | Recovery: replace a symlinked sidecar and do not sweep through symlinked bundle folders (#11230) | `crates/pc-format/src/autosave.rs` | MIT OR Apache-2.0 |
 | [`7348e060b4be`](https://github.com/storytold/photocraft/commit/7348e060b4be7204fb69b59079c3b9d808e9aad3) | fix(paint): scale blur sigma with brush size (#5892) | `crates/pc-engine/src/retouch_cmds.rs`<br>`crates/pc-engine/src/retouch_cmds/tests.rs` | MIT OR Apache-2.0 |
@@ -1686,6 +1692,9 @@ its own container builder.
 
 ## Adopted PhotoCraft behaviour changes (2026-11-16)
 
+PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
+longer list pc-psd files.
+
 Each of these changes an existing test exactly as upstream changed its counterpart (owner decision 2026-11-15).
 
 | Upstream commit | Subject | Our files | Licence |
@@ -1695,7 +1704,7 @@ Each of these changes an existing test exactly as upstream changed its counterpa
 | [`e25be5e77bfc`](https://github.com/storytold/photocraft/commit/e25be5e77bfc440cd21e7c8577a2a0a264d54b2a) | Magic Wand: Anti-alias keeps the region whole and softens only near-matching neighbours (#11776) | `crates/pc-algo/src/selection.rs` | MIT OR Apache-2.0 |
 | [`375d4894a119`](https://github.com/storytold/photocraft/commit/375d4894a119b6cd5933d53e8fe7f506d2783392) | Selecting subject now automatically applies to selected layer, and uses sampleAllLayers only when no layer is selected | `crates/pc-engine/src/smartselect_cmds.rs` | MIT OR Apache-2.0 |
 | [`bf80e2d2fa6a`](https://github.com/storytold/photocraft/commit/bf80e2d2fa6a565f9d5d4bc53271fb9597adaa39) | Select and Mask: Shift Edge is a curve on coverage, so hard edges stay put | `crates/li-matte/src/matting.rs`<br>`crates/pc-algo/src/matting.rs`<br>`crates/pc-algo/tests/coverage/matting_coverage.rs`<br>`crates/pc-engine/src/smartselect_cmds.rs` | MIT OR Apache-2.0 |
-| [`1e076433dce7`](https://github.com/storytold/photocraft/commit/1e076433dce771aad46d10f4530745acfb5547a7) | PSD save: choose PSB by the encoded size, not the raw estimate (#5285) | `crates/pc-psd/src/compression.rs`<br>`crates/pc-psd/src/file.rs`<br>`crates/pc-psd/src/resources.rs`<br>`crates/pc-io/src/psd_export.rs`<br>`crates/pc-io/src/psd_export/tests.rs`<br>`crates/pc-io/src/multichannel_map.rs` | MIT OR Apache-2.0 |
+| [`1e076433dce7`](https://github.com/storytold/photocraft/commit/1e076433dce771aad46d10f4530745acfb5547a7) | PSD save: choose PSB by the encoded size, not the raw estimate (#5285) | `crates/pc-io/src/psd_export.rs`<br>`crates/pc-io/src/psd_export/tests.rs`<br>`crates/pc-io/src/multichannel_map.rs` | MIT OR Apache-2.0 |
 
 `54515f94`: our `confirm()` keeps its local `persona::validate_rasterize_prompt` check before rasterizing; upstream's `confirm_filter` branch and scorecard rows have no counterpart here.
 
@@ -1705,7 +1714,7 @@ Each of these changes an existing test exactly as upstream changed its counterpa
 
 `bf80e2d2`: our Shift Edge was the pre-#5176 whole-pixel morphology in `li-matte`, so the curve replaces `shift_px` there and #5176 is not ported. `morph` stays for Closed-form matting's trimap. Not ported: upstream's `morphology/tests.rs` deletions (we have no shift-morphology tests) and `docs/octagonal-mask-performance.md`. Local: the module docs of both `matting.rs` files now name the coverage curve; `matting_coverage.rs` halo/spread drop by the old 2 px shift (50 to 48, 26 from 28); the third `editor_buffer_goldens` hash needs regenerating.
 
-`1e076433`: a too-large document is still saved as PSB automatically (`fit_psd_size` promotes it when the exact encoded length plus 1 MB headroom is over 2 GB, or cannot be computed); a failed promotion warns and the writer's 32-bit length check refuses the PSD. Local: our writer pads every tagged block, the layer block included, to even, so `encoded_len` uses the existing `TaggedBlock::encoded_len` and the `tagged.rs` hunk (`encoded_len_aligned`) is not ported. Our export stores the layer block's 4-byte padding explicitly, so that step moved into `pad_layer_info`, which `fit_psd_size` reruns for PSB on both placements (upstream re-pads only the section). `document_to_psd_sized` keeps our `memory_budget` argument (upstream has an `Interrupt`). The `pc-psd` tests sit in the existing `tests` module of `file.rs`. The estimator tests are replaced by upstream's four encoded-size tests (owner decision 2026-11-15).
+`1e076433`: a too-large document is still saved as PSB automatically (`fit_psd_size` promotes it when the exact encoded length plus 1 MB headroom is over 2 GB, or cannot be computed); a failed promotion warns and the writer's 32-bit length check refuses the PSD. Our export stores the layer block's 4-byte padding explicitly, so that step moved into `pad_layer_info`, which `fit_psd_size` reruns for PSB on both placements (upstream re-pads only the section). Since the move to craft-psd (2026-11-30) promotion sets `write_as_psb` and keeps `header.version`, and `pad_layer_info` pads through `PsdFile::pad_layer_info_to`. `document_to_psd_sized` keeps our `memory_budget` argument (upstream has an `Interrupt`). The estimator tests are replaced by upstream's four encoded-size tests (owner decision 2026-11-15).
 
 ## LightCraft Develop ports (2026-11-16)
 
@@ -2000,7 +2009,7 @@ Not ported: storytold/vectorcraft@`2e7b2b7f96` (SVG import: an embedded SVG imag
 
 Not ported: storytold/vectorcraft@`b814fcf689` (Pathfinder: holes that touch at a point stay holes of their region). Our `regions_of` in `crates/pc-pathops/src/pathfinder.rs` follows the sweep's parent chain and ignores the outer flag, so the bug, which came with upstream `39daf465f` (not ported), is not here. If `39daf465f` is ported, this commit comes with it.
 
-Not ported: storytold/photocraft@`ec6a4c1a50` (Save: stop doubling the encoded file in memory, #6607). Our saves still buffer the whole file, but the upstream hunks edit pc-psd code from six earlier upstream commits we lack (`cf83e0582`, `7893a6e04`, `fc0a579a4`, `4446ec6d6`, `cd75fa78e`, `c06eca9b6`). Port those first, then this one in two parts (pc-psd streaming; then the codecs, pc-io and app save paths on `li_fs::stage_stream` with a running size cap).
+Not ported: storytold/photocraft@`ec6a4c1a50` (Save: stop doubling the encoded file in memory, #6607). Our saves still buffer the whole file. Its PSD half (and the six earlier commits it needed) came with craft-psd on 2026-11-30; what is left is the codecs, pc-io and app save paths on `li_fs::stage_stream` with a running size cap.
 
 Not ported: storytold/photocraft@`df73ed78f0` (fix(affinity): charge shared text traversal and retained text against a document budget). Already covered: `crates/pc-affinity/src/text.rs` charges traversal slots and retained characters against document-wide budgets (`MAX_CHILD_SLOTS`, `MAX_DOCUMENT_CHARS` in `model.rs`).
 

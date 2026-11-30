@@ -151,7 +151,7 @@ impl Ctx<'_> {
             return None;
         }
         rec.channel(id)?;
-        match rec.decode_channel(id, self.file.header.depth, self.file.header.version) {
+        match crate::psd_limits::decode_channel(rec, id, self.file) {
             Ok(p) => Some(p),
             Err(e) => {
                 self.fatal = Some(format!("layer \"{name}\": channel {id} could not be decoded ({e}); no document was opened"));
@@ -594,7 +594,32 @@ pub(crate) fn group_depth(file: &PsdFile) -> usize {
 }
 
 fn preserved_blocks(rec: &LayerRecord) -> Vec<([u8; 4], Arc<Vec<u8>>)> {
-    rec.blocks.iter().filter(|b| !REGENERATED.contains(&&b.key)).map(|b| (b.key, Arc::new(b.data.clone()))).collect()
+    rec.blocks
+        .iter()
+        .filter(|b| !REGENERATED.contains(&&b.key))
+        .map(|b| {
+            let (_, key, data) = kept_block(b);
+            (key, Arc::new(data))
+        })
+        .collect()
+}
+
+/// The magic of a `liOP` envelope (craft-psd's `tiff` module reads and writes them).
+const OPAQUE: &[u8; 16] = b"LI-TIFF-OPAQUE\0\x01";
+
+/// A block's signature, key and data as the document keeps them. craft-psd marks a block of
+/// unknown layout from a little-endian TIFF `MIB8`/`46B8`; it goes into a `liOP` envelope that
+/// records its order, as Local Image has always stored it, since the document keeps no layer
+/// block signature and a PSD save would drop the marked block. A little-endian TIFF save writes
+/// the original block back. (A TIFF tag cannot hold 4 GiB, so the length always fits.)
+fn kept_block(b: &TaggedBlock) -> ([u8; 4], [u8; 4], Vec<u8>) {
+    match u32::try_from(b.data.len()) {
+        Ok(len) if b.is_foreign_order() => {
+            let signature = if &b.signature == b"46B8" { *b"8B64" } else { *b"8BIM" };
+            (*b"8BIM", *b"liOP", [OPAQUE.as_slice(), &[1, 0, 0, 0], &signature, &b.key, &len.to_be_bytes(), &b.data].concat())
+        }
+        _ => (b.signature, b.key, b.data.clone()),
+    }
 }
 
 fn be_to_ne_plane(plane: &[u8], s: SampleType, n: usize) -> Vec<u8> {
@@ -628,7 +653,7 @@ fn merged_plane(all: &[u8], i: usize, plane: usize) -> Option<&[u8]> {
 /// RGB. An output over `cap` bytes is refused, never allocated.
 fn flat_composite(file: &PsdFile, merged: Option<&[u8]>, cap: u64) -> Result<photocraft_psd::RgbaImage, photocraft_psd::PsdError> {
     use photocraft_psd::PsdError;
-    match file.composite_rgba8() {
+    match crate::psd_limits::composite_rgba8(file) {
         Ok(img) => return Ok(img),
         // Over the output budget: the fallback below would make the same allocation.
         Err(e @ PsdError::LimitExceeded(_)) => return Err(e),
@@ -818,7 +843,8 @@ fn psd_to_document_with_budget(file: &PsdFile, ctl: &lightcraft_sysmem::jobs::In
         if file.layers().is_empty() && matches!(&b.key, b"Layr" | b"Lr16" | b"Lr32") {
             warnings.push(format!("the layers ({} block) could not be read; only the merged image opens", b.key_str()));
         }
-        doc.metadata.psd_global_blocks.push((b.signature, b.key, Arc::new(b.data.clone())));
+        let (signature, key, data) = kept_block(b);
+        doc.metadata.psd_global_blocks.push((signature, key, Arc::new(data)));
     }
     doc.patterns = crate::pattern_map::from_global_blocks(&doc);
     // Notes (`Anno`) and the measurement scale (resource 1074); raw data stays for verbatim export.
@@ -880,7 +906,7 @@ fn psd_to_document_with_budget(file: &PsdFile, ctl: &lightcraft_sysmem::jobs::In
     let extra = usize::from(h.channels) > cc + usize::from(file.merged_has_alpha());
     let merged = if !layered || file.layers().is_empty() || extra {
         let m = if cx.charge(w, hh, usize::from(h.channels).max(cc + 1).max(8)) {
-            file.decode_merged()
+            crate::psd_limits::decode_merged(file)
         } else {
             Err(photocraft_psd::PsdError::LimitExceeded("PSD import memory budget"))
         };

@@ -657,7 +657,7 @@ pub(crate) fn unfiltered_from_item(item: &FilterEffectsItem, fmt: PixelFormat) -
     let n = w.checked_mul(h)?;
     let cc = fmt.mode.color_channels();
     let bytes = n.checked_mul(cc.checked_add(1)?)?.checked_mul(fmt.sample.bytes())?.checked_mul(3)?;
-    if bytes as u64 > photocraft_psd::compression::MAX_IMPORT_DECODED_BYTES {
+    if bytes as u64 > crate::psd_limits::MAX_DECODE_BYTES {
         return None;
     }
     if item.slots.len() < cc + 1 {
