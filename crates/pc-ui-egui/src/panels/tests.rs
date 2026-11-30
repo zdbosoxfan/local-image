@@ -675,7 +675,8 @@ mod local_image_controls_tests {
                 h.run_steps(1);
             }
         }
-        assert!(h.state().develop_request.as_ref().is_some_and(|origin| origin.photo == 7));
+        let returned = h.state().develop_request.as_ref().is_some_and(|origin| origin.photo == 7);
         std::fs::remove_dir_all(dir).unwrap();
+        assert!(returned, "double-click on the Develop layer thumbnail did not request Develop");
     }
 }

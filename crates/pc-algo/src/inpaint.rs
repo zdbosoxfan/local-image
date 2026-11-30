@@ -983,6 +983,16 @@ mod tests {
         }
         let step = step / n as f32;
         assert!(step.abs() < 0.028, "mean step into the fill at its border: {step}");
+        // The interior keeps the noise texture: its Laplacian energy, relative to the clean
+        // image's there, is about 0.38 with the sharp vote; a plain vote averages the noise down
+        // to about 0.28.
+        let interior = disc(w, h, 48.0, 48.0, 12.0);
+        let energy = |img: &[f32]| {
+            let lap: Vec<f32> = (0..w * h).filter(|i| interior[*i]).map(|i| 4.0 * img[i] - img[i - 1] - img[i + 1] - img[i - w] - img[i + w]).collect();
+            lap.iter().map(|v| v * v).sum::<f32>() / lap.len() as f32
+        };
+        let texture = energy(&out) / energy(&clean);
+        assert!(texture > 0.33, "fill interior texture relative to the clean noise: {texture}");
     }
 
     #[test]
