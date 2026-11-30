@@ -181,7 +181,11 @@ impl AiSettings {
         }
         publish(self);
         refresh_model_dir_cache(&config_path(), self);
-        SETTINGS_REV.fetch_add(1, std::sync::atomic::Ordering::Release);
+        if SESSION_STORE.with(|store| store.borrow().is_some()) {
+            SESSION_REV.with(|rev| rev.set(rev.get() + 1));
+        } else {
+            SETTINGS_REV.fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
         Ok(())
     }
 
@@ -350,13 +354,37 @@ pub fn with_store_backend<R>(store: StoreBackend, run: impl FnOnce() -> R) -> R 
     run()
 }
 static SETTINGS_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+thread_local! { static SESSION_REV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+/// Changes with every save. A save through a [`with_store_backend`] store changes it only on that
+/// thread: other threads' sessions read other stores.
 pub fn revision() -> u64 {
-    SETTINGS_REV.load(std::sync::atomic::Ordering::Acquire)
+    SETTINGS_REV.load(std::sync::atomic::Ordering::Acquire).wrapping_add(SESSION_REV.with(std::cell::Cell::get))
 }
 pub fn publish(settings: &AiSettings) {
     lightcraft_sysmem::app_dirs::set_models_root(settings.model_dir());
     *MODEL_DIR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
         Some(ModelDirCache { config: config_path(), fallback: default_model_dir(), directory: settings.model_dir() });
+}
+
+#[test]
+fn a_save_through_a_thread_bound_store_changes_only_that_threads_revision() {
+    let store = StoreBackend { load: std::sync::Arc::new(|| Ok(None)), save: std::sync::Arc::new(|_| Ok(())) };
+    let (saved_tx, saved_rx) = std::sync::mpsc::channel();
+    let (read_tx, read_rx) = std::sync::mpsc::channel();
+    let other = std::thread::spawn(move || {
+        let before = revision();
+        read_tx.send(()).unwrap();
+        saved_rx.recv().unwrap();
+        assert_eq!(revision(), before, "another thread's session save must not look like a change here");
+    });
+    read_rx.recv().unwrap();
+    with_store_backend(store, || {
+        let before = revision();
+        AiSettings::default().save().unwrap();
+        assert_ne!(revision(), before);
+    });
+    saved_tx.send(()).unwrap();
+    other.join().unwrap();
 }
 
 fn checked_port<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<u16, D::Error> {
