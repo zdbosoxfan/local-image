@@ -633,11 +633,9 @@ fn main() -> Result<()> {
         Some("port") => match upstream::PortArgs::parse(&args[1..]) {
             Ok(a) => {
                 let code = match upstream::port(&root(), &a.repo, &a.sha, &upstream_dir(), a.mode, &a.options) {
-                    Ok(status) => {
-                        if let upstream::PortStatus::Refused(why) = &status {
-                            eprintln!("refused: {why}");
-                        }
-                        status.code()
+                    Ok(verdict) => {
+                        print_port(&a.repo, &verdict);
+                        verdict.status().code()
                     }
                     Err(e) => {
                         eprintln!("error: {e:#}");
@@ -657,6 +655,42 @@ fn main() -> Result<()> {
         _ => {
             println!("{USAGE}");
             Ok(())
+        }
+    }
+}
+
+/// Prints what `port` did in the order it found it: followed renames, dropped paths, each placed
+/// file, then the outcome. git's own messages and the refusal go to stderr.
+fn print_port(key: &str, verdict: &upstream::Verdict) {
+    for followed in &verdict.followed {
+        println!("{followed}");
+    }
+    if let Some(plan) = &verdict.plan {
+        for path in &plan.dropped {
+            println!("dropped: {path}");
+        }
+        for change in &plan.changes {
+            println!("{change}");
+        }
+    }
+    match &verdict.outcome {
+        upstream::Outcome::Refused(why) => eprintln!("refused: {why}"),
+        upstream::Outcome::Recorded { row } => println!("recorded in docs/PORTS.md:\n{row}"),
+        upstream::Outcome::Checked { row, failed: None } => println!("{row}\ngit apply --check: applies cleanly"),
+        upstream::Outcome::Checked { row, failed: Some(said) } => {
+            println!("{row}\ngit apply --check: does not apply cleanly (a real run merges three-way):\n{said}")
+        }
+        upstream::Outcome::Applied { row, said } => {
+            if !said.is_empty() {
+                eprintln!("{said}");
+            }
+            println!("{row}\nthe change is staged and the docs/PORTS.md row is not; add the regression test, then `cargo xtask attributions`");
+        }
+        upstream::Outcome::Conflicts { sha, said, unmerged } => {
+            eprintln!("{said}");
+            println!(
+                "conflicts left in the tree:\n{unmerged}\nresolve them, add the regression test, commit, then run `cargo xtask port {key} {sha} --record`"
+            );
         }
     }
 }

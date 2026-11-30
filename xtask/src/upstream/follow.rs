@@ -3,6 +3,7 @@
 //! which file an earlier name held is a refusal.
 
 use std::collections::HashSet;
+use std::fmt;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -13,6 +14,25 @@ use super::git::{
 };
 use super::pathmap::{PATH_MAP, PathMap, Route};
 use super::port::{Change, Local, local_state};
+
+/// A file of the commit placed by following an upstream rename: `from`, its path in the commit,
+/// had the earlier name `before`; for a new file, `before` is the directory the upstream moved to
+/// `now`.
+#[derive(Debug)]
+pub struct Followed {
+    pub from: String,
+    pub before: String,
+    pub now: Option<String>,
+}
+
+impl fmt::Display for Followed {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match &self.now {
+            None => write!(f, "followed upstream rename {} -> {}", self.before, self.from),
+            Some(now) => write!(f, "followed upstream rename {} -> {now} for {}", self.before, self.from),
+        }
+    }
+}
 
 /// The directory of `path`, with its trailing slash; `""` at the root.
 fn parent(path: &str) -> &str {
@@ -25,6 +45,7 @@ fn parent(path: &str) -> &str {
 /// it before the move. Otherwise the file follows the move only if the upstream moved the whole
 /// directory in one step and we have no file at the followed path; else it is refused. Two
 /// candidates are refused, naming both, and so are two changes that land on one file of ours.
+/// Returns the files it placed.
 pub(super) fn follow_renames(
     root: &Path,
     clone: &Path,
@@ -33,8 +54,8 @@ pub(super) fn follow_renames(
     moved_since: &dyn Fn(&str) -> Result<bool>,
     changes: &mut [Change],
     refused: &mut Vec<String>,
-) -> Result<()> {
-    let mut moves: Vec<DirMove> = Vec::new();
+) -> Result<Vec<Followed>> {
+    let (mut moves, mut followed): (Vec<DirMove>, Vec<Followed>) = (Vec::new(), Vec::new());
     for c in changes.iter_mut().filter(|c| c.status != 'A') {
         if local_state(root, &c.ours, "")? != Local::Missing {
             continue;
@@ -49,7 +70,7 @@ pub(super) fn follow_renames(
         match names.as_slice() {
             [] => {}
             [Earlier { name: before, ours, moved_in }] => {
-                println!("followed upstream rename {before} -> {}", c.from);
+                followed.push(Followed { from: c.from.clone(), before: before.clone(), now: None });
                 if let Some((at, from)) = moved_in {
                     let (now, before) = (parent(&c.from).to_string(), parent(before).to_string());
                     moves.push(DirMove { now, before, at: at.clone(), from: from.clone() });
@@ -90,7 +111,7 @@ pub(super) fn follow_renames(
                 refused.push(format!("{}: following upstream rename {before} -> {now} lands on our {ours}, which we already have", c.from));
             }
             Route::To(ours) => {
-                println!("followed upstream rename {before} -> {now} for {}", c.from);
+                followed.push(Followed { from: c.from.clone(), before: before.to_string(), now: Some(now.clone()) });
                 c.ours = ours;
             }
             _ => refused.push(format!("{}: upstream renamed {before} to {now}, and {PATH_MAP} cannot place {renamed}", c.from)),
@@ -102,7 +123,7 @@ pub(super) fn follow_renames(
             refused.push(format!("{} and {} both land on our {}", other.from, c.from, c.ours));
         }
     }
-    Ok(())
+    Ok(followed)
 }
 
 /// Whether the upstream had `now` just before each of `moves` into it.

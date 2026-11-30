@@ -14,7 +14,7 @@ mod port;
 
 pub use drift::upstream_drift;
 pub use markers::{commits_since_markers, upstream_reviewed};
-pub use port::{PortArgs, PortStatus, port};
+pub use port::{Outcome, PortArgs, Verdict, port};
 
 /// A storytold upstream: `key` is its repository name and the folder of its clone.
 #[derive(Debug, PartialEq)]

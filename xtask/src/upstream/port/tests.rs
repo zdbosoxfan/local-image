@@ -78,7 +78,7 @@ impl PortFixture {
     }
 
     fn port_with(&self, sha: &str, mode: PortMode, options: &PortOptions) -> PortStatus {
-        port(&self.ours, "photocraft", sha, &self.dir.join("upstream"), mode, options).unwrap()
+        port(&self.ours, "photocraft", sha, &self.dir.join("upstream"), mode, options).unwrap().status()
     }
 
     fn refused(&self, sha: &str, mode: PortMode) -> String {
