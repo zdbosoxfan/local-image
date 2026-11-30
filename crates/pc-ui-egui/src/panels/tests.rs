@@ -589,6 +589,8 @@ mod layer_click_type_commit_tests {
 #[cfg(test)]
 mod local_image_controls_tests {
     //! Local Image's own tools and options in the shared toolbar, options bar and Layers panel.
+    use egui_kittest::Harness;
+
     use super::*;
 
     #[test]
@@ -596,5 +598,45 @@ mod local_image_controls_tests {
         let app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
         let sections: Vec<Vec<Vec<Tool>>> = visible_sections(&app).into_iter().map(|s| s.into_iter().map(|(_, tools)| tools).collect()).collect();
         assert!(sections.contains(&vec![vec![Tool::AiRemove], vec![Tool::AiCutout]]), "{sections:?}");
+    }
+
+    /// The text the options bar draws for `tool`.
+    fn options_text(mut app: PhotocraftApp, tool: Tool) -> Vec<String> {
+        app.ui.tool = tool;
+        let mut h = Harness::builder().with_size(vec2(1600.0, 90.0)).build_ui_state(
+            |ui, app: &mut PhotocraftApp| {
+                if ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
+                    options_bar(app, ui);
+                }
+            },
+            app,
+        );
+        PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::Studio);
+        h.run_steps(4);
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.job.text.clone()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let mut shown = Vec::new();
+        h.output().shapes.iter().for_each(|s| texts(&s.shape, &mut shown));
+        shown
+    }
+
+    #[test]
+    fn the_options_bar_keeps_behind_mode_red_eye_and_wand_sample_size() {
+        let app = || PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        let mut behind = app();
+        behind.session.tools.brush.paint_mode = photocraft_engine::paint::brush::PaintMode::Behind;
+        let shown = options_text(behind, Tool::Brush);
+        assert!(shown.iter().any(|t| t == "Behind"), "the Mode list holds Behind: {shown:?}");
+        let shown = options_text(app(), Tool::RedEye);
+        for label in ["Pupil Size", "Darken Amount", "Pet Eye"] {
+            assert!(shown.iter().any(|t| t.starts_with(label)), "Red Eye: {label} in {shown:?}");
+        }
+        let shown = options_text(app(), Tool::MagicWand);
+        assert!(shown.iter().any(|t| t.starts_with("Sample Size")), "Magic Wand: {shown:?}");
     }
 }
