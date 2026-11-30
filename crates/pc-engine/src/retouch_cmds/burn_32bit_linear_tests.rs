@@ -102,3 +102,23 @@ fn burn_keeps_light_above_white_in_32_bit() {
     let after = rgb(&s, SIDE / 2, SIDE / 2)[0];
     assert!(after > 1.0, "32-bit Grayscale Burn clipped {before} to {after}");
 }
+
+#[test]
+fn burn_keeps_light_above_white_when_luma_is_not_positive_in_32_bit() {
+    // A channel above white next to a negative one: luma <= 0, so Protect Tones can't scale the
+    // colour by luma. It takes the per-channel curve instead and keeps the light above white.
+    for exposure in [25, 50, 100] {
+        for o in [[1.2f32, -0.7, 0.2], [1.01, -0.52, 0.02]] {
+            let click = |protect: bool| {
+                let mut s = patches(32);
+                fill_first(&mut s, o);
+                assert_eq!(rgb(&s, SIDE / 2, SIDE / 2), o);
+                burn_each(&mut s, json!({"exposure": exposure, "protectTones": protect}))[0]
+            };
+            let c = click(true);
+            assert!(c[0] > 1.0, "{exposure} % Burn of {o:?} clipped light above white: {c:?}");
+            let e = click(false);
+            assert!(c.iter().zip(e).all(|(c, e)| (c - e).abs() < 1e-5), "{exposure} % Burn of {o:?}: got {c:?}, the per-channel curve gives {e:?}");
+        }
+    }
+}
