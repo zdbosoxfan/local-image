@@ -632,6 +632,10 @@ mod local_image_controls_tests {
         behind.session.tools.brush.paint_mode = photocraft_engine::paint::brush::PaintMode::Behind;
         let shown = options_text(behind, Tool::Brush);
         assert!(shown.iter().any(|t| t == "Behind"), "the Mode list holds Behind: {shown:?}");
+        let mut clear = app();
+        clear.session.tools.brush.paint_mode = photocraft_engine::paint::brush::PaintMode::Clear;
+        let shown = options_text(clear, Tool::Brush);
+        assert!(shown.iter().any(|t| t == "Clear"), "the Mode list holds Clear: {shown:?}");
         let shown = options_text(app(), Tool::RedEye);
         for label in ["Pupil Size", "Darken Amount", "Pet Eye"] {
             assert!(shown.iter().any(|t| t.starts_with(label)), "Red Eye: {label} in {shown:?}");
