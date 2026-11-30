@@ -11507,6 +11507,20 @@
           "url": "https://github.com/storytold/photocraft/commit/c3fa1c57de6b35824050d6ca16976dd2c040c0b3"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "fix(algo): HDR Toning stretches an ordinary image to the full range (#14723)",
+          "commit": "d1bf7129be3295cd7b12077f92e514fd10dfc37f",
+          "ours": "crates/pc-algo/src/tone.rs, crates/pc-algo/src/tone/hdr_toning_range_tests.rs, crates/pc-engine/tests/it/hdr_gamma_direction.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/d1bf7129be3295cd7b12077f92e514fd10dfc37f"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
