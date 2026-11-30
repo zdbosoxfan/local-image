@@ -169,6 +169,16 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
                 app.toast(ctx, if paused { "Slideshow resumed" } else { "Slideshow paused" });
                 continue;
             }
+            // in the library grid, Space opens the active photo in Detail, as in Lightroom Classic
+            // (upstream #4417); there it toggles the zoom again. Z, Toggle Zoom's own key, keeps toggling.
+            if space_zoom
+                && matches!(app.ui.view, crate::state::ViewMode::PhotoGrid | crate::state::ViewMode::SquareGrid)
+                && !app.ui.fullscreen
+                && app.session.active().is_some()
+            {
+                let _ = app.run("view.detail", json!({}));
+                continue;
+            }
             // over a tool on the photo, held Space is the view's hand; a tap toggles on its release
             if space_zoom && crate::space_hand::begin(app, ctx) {
                 continue;
