@@ -61,7 +61,7 @@ jobs:
           fi
   deny:
     # Advisories, licenses, bans and sources per deny.toml. The action's pinned image runs
-    # cargo-deny 0.20.2 (the version deny.toml was validated with); it needs Linux.
+    # cargo-deny 0.21.0 (the version deny.toml was validated with); it needs Linux.
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
