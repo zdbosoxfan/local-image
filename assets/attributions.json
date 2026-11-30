@@ -11549,6 +11549,20 @@
           "url": "https://github.com/storytold/photocraft/commit/79aaba8a6c1c2840a72e419201452a890870c318"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Dodge: keep today's curve at unmeasured 32-bit exposures",
+          "commit": "d355ed8310fe43b2875637d6f17e12b88bf8ce2f",
+          "ours": "crates/pc-engine/src/retouch_cmds.rs, crates/pc-engine/src/retouch_cmds/dodge_32bit_linear_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/d355ed8310fe43b2875637d6f17e12b88bf8ce2f"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
