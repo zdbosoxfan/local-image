@@ -75,6 +75,7 @@ skip = []
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# craft-libs only: upstream (PhotoCraft, LightCraft) moved shared crates there. Each is pinned by
-# `rev` in the root Cargo.toml; today only craft-heif (approved 2026-11-30).
-allow-git = ["https://github.com/storytold/craft-libs"]
+# craft-libs only, through Zach's fork: upstream storytold/craft-libs (where PhotoCraft and
+# LightCraft moved shared crates) plus Local Image's patches. Each crate is pinned by `rev` in the
+# root Cargo.toml (approved 2026-11-30).
+allow-git = ["https://github.com/zdbosoxfan/craft-libs"]

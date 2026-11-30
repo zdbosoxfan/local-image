@@ -97,9 +97,9 @@ photocraft-format = { path = "crates/pc-format" }
 photocraft-geom = { path = "crates/pc-geom" }
 photocraft-gpu = { path = "crates/pc-gpu" }
 # HEIC/HEIF: craft-heif from craft-libs, where upstream moved the decoder (PhotoCraft 5d4b68f04).
-# The one git dependency (deny.toml allow-git); pinned to the rev PhotoCraft pins. Kept under our
-# old crate name so call sites read `photocraft_heif::`.
-photocraft-heif = { package = "craft-heif", git = "https://github.com/storytold/craft-libs", rev = "f0f9bb38ff21cd1bf7fa68f08f9f0cc7f22983fa" }
+# Fetched from Zach's fork (deny.toml allow-git): upstream craft-libs plus Local Image's patches, on
+# branch local-image, pinned by rev. Kept under our old crate name so call sites read `photocraft_heif::`.
+photocraft-heif = { package = "craft-heif", git = "https://github.com/zdbosoxfan/craft-libs", rev = "52c7f98cd7557f5658612b0b6bf948af4f4187eb" }
 photocraft-io = { path = "crates/pc-io" }
 photocraft-ops = { path = "crates/pc-ops" }
 photocraft-paint = { path = "crates/pc-paint" }

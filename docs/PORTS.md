@@ -1137,7 +1137,9 @@ keeps `flate2::read::DeflateDecoder`; upstream's `bufread` decoder comes from 51
 
 Moved to craft-libs (2026-11-30). `crates/pc-heif` is gone: HEIC/HEIF decoding uses `craft-heif` from
 `storytold/craft-libs` at `f0f9bb38ff21` (the rev PhotoCraft pins), a git dependency in the root
-Cargo.toml, as PhotoCraft did in `5d4b68f0`. craft-heif already carries the LightCraft hardening ported
+Cargo.toml, as PhotoCraft did in `5d4b68f0`. It is now fetched from the fork `zdbosoxfan/craft-libs`
+(branch `local-image`, rev `52c7f98cd`): upstream plus Local Image's patches, none of which touch
+craft-heif. craft-heif already carries the LightCraft hardening ported
 here (`b88f72b9`, `178eef79`, `269495cd`, `0c71f753`, and `a42ee704` from 2026-11-15), so their rows are
 removed. Two local variants were dropped: the `iloc` record census (craft-heif caps the `iloc` payload at
 64 KiB and zero-width extents at 4096 instead) and the 2^30 output-sample cap, which moved into the
