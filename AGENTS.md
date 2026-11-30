@@ -22,6 +22,10 @@ the codebase from drifting back.
   proof screenshots or `docs/wip`-style folders. Keep that in your own scratch space.
 - **Parallel agents get their own git worktree and disjoint file sets.** Two writers never edit the
   same files at once. When splitting work, name each agent's files explicitly.
+- **Keep the disk lean.** Each worktree's `target/` grows to 90-150 GB under workspace builds. Never
+  copy or clone the repo to build or test it (reviewers read `git diff` and run nothing), don't set
+  `CARGO_TARGET_DIR` or `--target-dir`, don't build with under 150 GB free, and delete a branch's
+  `target/` once it merges or is parked.
 - **Test only what the change needs.** A fix gets one regression test, seen failing before the fix.
   New behaviour gets tests at the crate's public boundary, extending an existing test where one
   exists. Moves, renames, constants and plumbing get none. Run the tests that cover the change,
@@ -31,6 +35,10 @@ the codebase from drifting back.
   comment-only edits.
 
 ## 2. Quality gates (all must pass before a PR merges)
+
+CI runs these on every PR. Locally, one integrator runs them once, on the merged result of a batch:
+never per branch, never per PR in a stack, never twice on the same commit. Feature branches run
+only the `-p` checks from section 1.
 
 ```sh
 cargo fmt --all -- --check
