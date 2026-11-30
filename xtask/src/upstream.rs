@@ -400,7 +400,8 @@ fn local_state(root: &Path, ours: &str, pre: &str) -> Result<Local> {
 /// Places the files upstream moved after we took them. A modified or deleted file whose mapped path
 /// we lack goes to our file under one of its earlier upstream names. A new file goes where the
 /// commit's traced files show its directory went: under the deepest directory of a traced file
-/// that holds it, renamed as that directory was. Two candidates are refused, naming both.
+/// that holds it, renamed as that directory was. Two candidates are refused, naming both, and so
+/// are two changes that land on one file of ours.
 fn follow_renames(
     root: &Path,
     clone: &Path,
@@ -448,19 +449,31 @@ fn follow_renames(
             many => refused.push(format!("{}: upstream renamed {now} from more than one directory: {}", c.from, many.join(", "))),
         }
     }
+    // The map gives each file of ours one upstream source; a followed name could give it two.
+    for (i, c) in changes.iter().enumerate() {
+        if let Some(other) = changes[..i].iter().find(|o| o.ours == c.ours) {
+            refused.push(format!("{} and {} both land on our {}", other.from, c.from, c.ours));
+        }
+    }
     Ok(())
 }
 
 /// The earlier upstream names of `path` before `sha` whose mapped file we have, with that file.
-/// Exact renames are followed first; similar ones only when exact renames find nothing.
+/// Exact renames are followed first; similar ones only when exact renames find nothing. Only
+/// renames count: `--follow` also reports copies, and what precedes a copy is its source's
+/// history, so the walk stops there. A name the upstream still has at `sha^` is skipped: our file
+/// under it is that file's copy, not this one's.
 fn earlier_names(root: &Path, clone: &Path, sha: &str, map: &PathMap, moved_since: &dyn Fn(&str) -> Result<bool>, path: &str) -> Result<Vec<(String, String)>> {
+    let pre = format!("{sha}^");
     for renames in ["-M100%", "-M"] {
-        let log = git_out(clone, &["log", "--follow", renames, "--name-status", "--format=", &format!("{sha}^"), "--", path])?;
-        // Each line is `<status>\t<path>`, or `R<score>\t<old>\t<new>` at a rename.
+        let log = git_out(clone, &["log", "--follow", renames, "--name-status", "--format=", &pre, "--", path])?;
+        // Each line is `<status>\t<path>`, or `R<score>\t<old>\t<new>` at a rename (`C` at a copy).
         let mut names: Vec<&str> = Vec::new();
-        for name in log.lines().flat_map(|l| l.split('\t').skip(1)) {
-            if name != path && !names.contains(&name) {
-                names.push(name);
+        for line in log.lines().take_while(|l| !l.starts_with('C')).filter(|l| l.starts_with('R')) {
+            for name in line.split('\t').skip(1) {
+                if name != path && !names.contains(&name) {
+                    names.push(name);
+                }
             }
         }
         let mut found: Vec<(String, String)> = Vec::new();
@@ -468,6 +481,7 @@ fn earlier_names(root: &Path, clone: &Path, sha: &str, map: &PathMap, moved_sinc
             if let Route::To(ours) = map.route(name, moved_since)?
                 && local_state(root, &ours, "")? != Local::Missing
                 && !found.iter().any(|(_, o)| *o == ours)
+                && !git(clone).args(["cat-file", "-e", &format!("{pre}:{name}")]).stderr(Stdio::null()).status().context("could not run git")?.success()
             {
                 found.push((name.to_string(), ours));
             }
@@ -1237,6 +1251,56 @@ skip = ["docs/"]
         assert!(why.contains("crates/algo/src/blur.rs (our crates/pc-algo/src/blur.rs)"), "{why}");
         assert_eq!(git(&f.ours, &["status", "--porcelain", "--untracked-files=all"]), "");
         assert_eq!(f.read("docs/PORTS.md"), PORTS_INTRO);
+    }
+
+    /// Refuses `sha` with a reason holding `want`, writing nothing.
+    fn assert_refused_clean(f: &PortFixture, sha: &str, want: &str) {
+        let why = f.refused(sha, PortMode::Apply);
+        assert!(why.contains(want), "{why}");
+        assert_eq!(git(&f.ours, &["status", "--porcelain", "--untracked-files=all"]), "");
+        assert_eq!(f.read("docs/PORTS.md"), PORTS_INTRO);
+    }
+
+    #[test]
+    fn port_does_not_follow_an_upstream_copy_to_its_source() {
+        let f = PortFixture::new("port-copy");
+        f.write(&f.clone, "crates/algo/src/sharpen.rs", &blur(&[]));
+        f.commit_upstream("sharpen starts as a copy of blur");
+        f.write(&f.clone, "crates/algo/src/sharpen.rs", &blur(&[(2, "sharpen 2")]));
+        let sha = f.commit_upstream("fix(sharpen): line 2");
+        assert_refused_clean(&f, &sha, "we have no crates/pc-algo/src/sharpen.rs");
+
+        // Still a copy, not a rename, once its source is gone.
+        std::fs::remove_file(f.clone.join("crates/algo/src/blur.rs")).unwrap();
+        f.commit_upstream("drop blur");
+        f.write(&f.clone, "crates/algo/src/sharpen.rs", &blur(&[(2, "sharpen 2"), (3, "sharpen 3")]));
+        let sha = f.commit_upstream("fix(sharpen): line 3");
+        assert_refused_clean(&f, &sha, "we have no crates/pc-algo/src/sharpen.rs");
+    }
+
+    #[test]
+    fn port_does_not_follow_to_a_name_the_upstream_still_uses() {
+        let f = PortFixture::new("port-rename-reused");
+        f.rename_upstream("crates/algo/src/blur.rs", "crates/algo/src/filters/blur.rs");
+        f.write(&f.clone, "crates/algo/src/blur.rs", "pub use crate::filters::blur::*;\n");
+        f.commit_upstream("refactor: move blur under filters, keep a shim");
+        f.write(&f.clone, "crates/algo/src/blur.rs", "pub use crate::filters::blur::blur;\n");
+        f.write(&f.clone, "crates/algo/src/filters/blur.rs", &blur(&[(2, "upstream 2")]));
+        let sha = f.commit_upstream("fix(blur): line 2");
+
+        assert_refused_clean(&f, &sha, "we have no crates/pc-algo/src/filters/blur.rs");
+    }
+
+    #[test]
+    fn port_refuses_two_changes_that_land_on_one_file_of_ours() {
+        let f = PortFixture::new("port-rename-collide");
+        f.rename_upstream("crates/algo/src/blur.rs", "crates/algo/src/filters/blur.rs");
+        f.commit_upstream("refactor: move blur under filters");
+        f.write(&f.clone, "crates/algo/src/blur.rs", "pub use crate::filters::blur::*;\n");
+        f.write(&f.clone, "crates/algo/src/filters/blur.rs", &blur(&[(2, "upstream 2")]));
+        let sha = f.commit_upstream("fix(blur): line 2, add a shim");
+
+        assert_refused_clean(&f, &sha, "crates/algo/src/blur.rs and crates/algo/src/filters/blur.rs both land on our crates/pc-algo/src/blur.rs");
     }
 
     #[test]
