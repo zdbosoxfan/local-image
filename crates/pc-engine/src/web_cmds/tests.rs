@@ -316,6 +316,26 @@ fn overlapping_slices_keep_the_later_slice_in_html() {
 }
 
 #[test]
+fn thousands_of_stacked_slices_export_to_html() {
+    // A crafted file's slices, all on one spot: the HTML export cut each against every slice
+    // above it, finding each one's place by a linear search, and never finished. Only the
+    // topmost considered slice shows; the slices past the resolve limit are left out.
+    let dir = tmp("stacked");
+    let mut s = session(8);
+    s.edit("slices", |doc, _| {
+        let n = photocraft_doc::slices::MAX_RESOLVED_SLICES + 2;
+        doc.slices.list =
+            (0..n).map(|i| photocraft_doc::Slice { id: i as u32 + 1, rect: Rect::new(0, 0, 8, 8), name: format!("s{i}"), ..Default::default() }).collect();
+        Ok(())
+    })
+    .unwrap();
+    let r = s.execute("file.export.saveForWebLegacy", json!({"format": "png24", "dir": dir, "html": true, "slices": "user"})).unwrap();
+    let files: Vec<&str> = r["files"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(files[0].ends_with("images/s9999.png"), "{files:?}");
+}
+
+#[test]
 fn library_identity_save_scripts_cannot_retarget_generated_assets() {
     for close_saved in [true, false] {
         let dir = tmp(if close_saved { "saved-closed" } else { "saved-moved" });
