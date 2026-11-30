@@ -240,13 +240,7 @@ fn slider_inner(ui: &mut Ui, spec: &ControlSpec, value: f64, enabled: bool, labe
             &resp,
             track_rect,
             on_track(value),
-            li_ui_kit::slider::Interaction {
-                scale,
-                fine_factor: Some(0.1),
-                epsilon: 1e-12,
-                hover_nudge: Some(row),
-                nudge: Some(&nudge),
-            },
+            li_ui_kit::slider::Interaction { scale, fine_factor: Some(0.1), epsilon: 1e-12, hover_nudge: Some(row), nudge: Some(&nudge) },
         );
         let snap = |k: f64| spec.clamp((k / spec.step).round() * spec.step);
         let moved = if kelvin { result.value.map(|p| snap(spec.value_at(p))).filter(|k| *k != value) } else { result.value };
@@ -828,7 +822,12 @@ mod access_tests {
         };
         let pos = run(vec![]).1.center();
         run(vec![egui::Event::PointerMoved(pos)]);
-        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, 1.0), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE };
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, 1.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
         assert_eq!(run(vec![wheel]).0, Some(2050.0), "one wheel notch is 50 K, like an arrow key, even at the warm end");
     }
 }

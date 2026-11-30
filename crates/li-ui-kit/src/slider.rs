@@ -558,10 +558,11 @@ mod tests {
         let ctx = egui::Context::default();
         let run = |events: Vec<egui::Event>, value: &mut f32| {
             let mut seen = (Rect::NOTHING, false, false);
-            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(250.0, 100.0))), events, ..Default::default() }, |ui| {
-                let r = editor(ui, value, Scale { min: 0.0, max: 100.0, step: None }, None);
-                seen = (r.rect, r.changed(), r.dragged());
-            });
+            let mut output =
+                ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(250.0, 100.0))), events, ..Default::default() }, |ui| {
+                    let r = editor(ui, value, Scale { min: 0.0, max: 100.0, step: None }, None);
+                    seen = (r.rect, r.changed(), r.dragged());
+                });
             output.textures_delta.clear();
             seen
         };
