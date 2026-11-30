@@ -504,9 +504,13 @@ struct DirMove {
 
 /// Why a new file in `now` cannot follow the traced files that moved there from `before`: the
 /// upstream did not move all of `before` straight into `now`, in one commit, into a directory it
-/// did not have, and add nothing to `before` since.
+/// did not have, and add nothing to `before` since, nor move or copy anything else into `now`
+/// after that commit, up to and including `sha` (a directory moved in may be one of ours).
 fn partial_dir_move(clone: &Path, sha: &str, moves: &[&DirMove], before: &str, now: &str) -> Result<Option<String>> {
     for m in moves {
+        if let Some((commit, old)) = moved_into_since(clone, &m.at, sha, now)? {
+            return Ok(Some(format!("upstream moved {old} into {now} in {commit}, after it moved {before} there in {}", m.at)));
+        }
         if m.from != before {
             return Ok(Some(format!("upstream moved files from {before} into {now} by way of {}", m.from)));
         }
@@ -520,6 +524,28 @@ fn partial_dir_move(clone: &Path, sha: &str, moves: &[&DirMove], before: &str, n
     }
     if files_under(clone, &format!("{sha}^"), before)?.iter().any(|p| !p.starts_with(now)) {
         return Ok(Some(format!("upstream moved files from {before} into {now}, which we lack, but not all of {before}")));
+    }
+    Ok(None)
+}
+
+/// The first commit after `at`, up to `sha`, that renamed or copied a file from outside `now`
+/// into it, with that file's old path. A merge counts with its diff against its first parent.
+fn moved_into_since(clone: &Path, at: &str, sha: &str, now: &str) -> Result<Option<(String, String)>> {
+    let range = format!("{at}..{sha}");
+    let log = git_out(clone, &["log", "-z", "-M", "-C", "--diff-filter=RC", "--diff-merges=first-parent", "--name-status", "--format=%H", &range])?;
+    // `<commit>\0`, then `\n<status>\0<old>\0<new>\0` for each rename or copy; a commit id is hex,
+    // so it never starts with R or C.
+    let mut fields = log.split('\0').map(|f| f.trim_start_matches('\n')).filter(|f| !f.is_empty());
+    let mut commit = "";
+    while let Some(field) = fields.next() {
+        if !field.starts_with(['R', 'C']) {
+            commit = field;
+            continue;
+        }
+        let (Some(old), Some(new)) = (fields.next(), fields.next()) else { bail!("unexpected git log entry {field}") };
+        if new.starts_with(now) && !old.starts_with(now) {
+            return Ok(Some((commit.to_string(), old.to_string())));
+        }
     }
     Ok(None)
 }
@@ -547,11 +573,35 @@ fn paired(clone: &Path, commit: &str, find: &str) -> Result<Vec<(char, String, S
     Ok(pairs)
 }
 
+/// One file `commit` changed, without rename pairing: (status, path, blob before, blob after).
+/// Submodule entries name commits, not file content, and are left out.
+fn raw_changes(clone: &Path, commit: &str) -> Result<Vec<(String, String, String, String)>> {
+    let raw = git_out(clone, &["diff-tree", "-r", "-z", "--no-commit-id", "--no-renames", "--raw", "--no-abbrev", commit])?;
+    let mut changes = Vec::new();
+    let mut fields = raw.split('\0').filter(|f| !f.is_empty());
+    while let (Some(meta), Some(name)) = (fields.next(), fields.next()) {
+        // `:<mode> <mode> <blob before> <blob after> <status>`
+        let [mode, _, pre, post, status] = meta.split(' ').collect::<Vec<_>>()[..] else { bail!("unexpected git diff-tree entry {meta}") };
+        if mode != ":160000" {
+            changes.push((status.to_string(), name.to_string(), pre.to_string(), post.to_string()));
+        }
+    }
+    Ok(changes)
+}
+
 /// Why the walk's rename of `old` to `new` in `commit` cannot be trusted. `--follow` pairs each
 /// name on its own, so it calls a copy a rename when the source was renamed elsewhere in the same
 /// commit. The rename holds only when git, pairing the whole commit with copies found, renames
-/// `old` to `new` and to nothing else.
+/// `old` to `new` and to nothing else, and no other file the commit moved or deleted had `old`'s
+/// content: git pairs identical files by name order, so either could be `new`.
 fn rename_doubt(clone: &Path, commit: &str, old: &str, new: &str) -> Result<Option<String>> {
+    let changes = raw_changes(clone, commit)?;
+    let gone = |name: &str| changes.iter().find(|(status, n, ..)| status == "D" && n == name).map(|(_, _, pre, _)| pre.as_str());
+    if let Some(blob) = gone(old)
+        && let Some((_, twin, ..)) = changes.iter().find(|(status, n, pre, _)| status == "D" && n != old && pre == blob)
+    {
+        return Ok(Some(format!("in {commit} upstream moved or deleted both {old} and {twin}, which had the same content; either may be {new}; port by hand")));
+    }
     let from_old: Vec<(char, String, String)> = paired(clone, commit, "-C")?.into_iter().filter(|(_, o, _)| o == old).collect();
     if let [(status, _, to)] = from_old.as_slice()
         && *status == 'R'
@@ -573,30 +623,32 @@ fn files_under(repo: &Path, rev: &str, dir: &str) -> Result<Vec<String>> {
     Ok(git_out(repo, &ls)?.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect())
 }
 
-/// How `commit` replaced the file at `path`, when it did: git pairs `path`'s new content with
-/// another file the commit modified or deleted over `path`'s own old content (`git mv -f`, or two
-/// files swapping contents), or with nothing (a rewrite). Either shows as a modification, so
-/// `--follow` walks on into the history of a file `path` no longer holds.
+/// How `commit` replaced the file at `path`, when it did: `path`'s new content is exactly that of
+/// another file before the commit (`cp`, `git mv -f`, or two files swapping contents), or git
+/// pairs it with another file the commit modified or deleted over `path`'s own old content, or
+/// with nothing (a rewrite). Each shows as a modification, so `--follow` walks on into the history
+/// of a file `path` no longer holds. Only exact copies are sought among the files the commit left
+/// alone: in a blob-less clone, pairing by similarity would download all of them.
 fn replaced(clone: &Path, commit: &str, path: &str) -> Result<Option<String>> {
-    let raw = git_out(clone, &["diff-tree", "-r", "-z", "--no-commit-id", "--no-renames", "--raw", "--no-abbrev", commit])?;
-    let (mut own, mut others) = (None, Vec::new());
-    let mut fields = raw.split('\0').filter(|f| !f.is_empty());
-    while let (Some(meta), Some(name)) = (fields.next(), fields.next()) {
-        // `:<mode> <mode> <blob before> <blob after> <status>`
-        let [mode, _, pre, post, status] = meta.split(' ').collect::<Vec<_>>()[..] else { bail!("unexpected git diff-tree entry {meta}") };
-        // A submodule's entry names a commit, not file content.
-        if mode == ":160000" {
-            continue;
-        }
-        match status {
-            "M" if name == path => own = Some((pre, post)),
-            "M" | "D" => others.push((name, pre)),
-            _ => {}
+    let changes = raw_changes(clone, commit)?;
+    let Some((_, _, pre, post)) = changes.iter().find(|(status, name, ..)| status == "M" && name == path) else { return Ok(None) };
+    if pre != post {
+        let tree = git_out(clone, &["ls-tree", "-r", "-z", "--full-tree", &format!("{commit}^")])?;
+        // `<mode> <type> <object>\t<path>`
+        let copied = tree.split('\0').filter_map(|entry| entry.split_once('\t')).find(|(meta, name)| {
+            let [_, kind, object] = meta.split(' ').collect::<Vec<_>>()[..] else { return false };
+            kind == "blob" && object == post && *name != path
+        });
+        if let Some((_, name)) = copied {
+            return Ok(Some(format!("overwrote {path} with {name}")));
         }
     }
-    let Some((pre, post)) = own else { return Ok(None) };
     // A file with the same old content is no rival: nothing tells the two apart.
-    others.retain(|&(_, blob)| blob != pre);
+    let others: Vec<(&str, &str)> = changes
+        .iter()
+        .filter(|(status, name, blob, _)| (status == "M" || status == "D") && name != path && blob != pre)
+        .map(|(_, name, blob, _)| (name.as_str(), blob.as_str()))
+        .collect();
     // Neutral names, so that git pairs by content alone.
     let rivals: String = others.iter().enumerate().map(|(i, (_, blob))| format!("100644 blob {blob}\tother{i}\n")).collect();
     let tree = |entries: String| -> Result<String> {
@@ -1841,6 +1893,69 @@ skip = ["docs/"]
         let sha = commit_fix_in_c(&f);
         assert_eq!(f.port(&sha, PortMode::Apply), PortStatus::Applied);
         assert_eq!(git(&f.ours, &["diff", "--cached", "--name-status"]), "A\tcrates/pc-algo/src/a/mod.rs\nM\tcrates/pc-algo/src/a/x.rs");
+    }
+
+    #[test]
+    fn port_refuses_a_new_file_in_a_subdirectory_moved_into_the_renamed_directory_later() {
+        let f = fixture_with_dir_a("port-rename-dir-then-subdir");
+        f.write(&f.clone, "crates/algo/src/e/z.rs", "z\n");
+        f.commit_upstream("add e/");
+        f.write(&f.ours, "crates/pc-algo/src/e/z.rs", "z\n");
+        f.commit_ours("take e/");
+        f.rename_upstream("crates/algo/src/a", "crates/algo/src/c");
+        f.commit_upstream("move a/ to c/");
+        f.rename_upstream("crates/algo/src/e", "crates/algo/src/c/e");
+        let nested = f.commit_upstream("move e/ into c/e/");
+        // c/e/new.rs sits beside our e/z.rs, not in our a/.
+        f.write(&f.clone, "crates/algo/src/c/x.rs", &blur(&[(2, "upstream 2")]));
+        f.write(&f.clone, "crates/algo/src/c/e/new.rs", "new beside z\n");
+        let sha = f.commit_upstream("fix(c): x, and add e/new.rs");
+
+        assert_refused_clean(&f, &sha, &format!("crates/algo/src/c/e/new.rs: upstream moved crates/algo/src/e/z.rs into crates/algo/src/c/ in {nested}"));
+    }
+
+    #[test]
+    fn port_refuses_to_follow_past_a_copy_of_an_untouched_file_over_the_name() {
+        // s and q share 14 of 20 lines, so q's content still pairs with s's.
+        let shared = |w: &str| -> String { (1..=20).map(|i| if i <= 14 { format!("line {i}\n") } else { format!("{w} {i}\n") }).collect() };
+        let f = PortFixture::new("port-rename-copied-over");
+        f.write(&f.clone, "crates/algo/src/s.rs", &shared("s"));
+        f.write(&f.clone, "crates/algo/src/q.rs", &shared("q"));
+        f.commit_upstream("add s and q");
+        f.write(&f.ours, "crates/pc-algo/src/s.rs", &shared("s"));
+        f.write(&f.ours, "crates/pc-algo/src/q.rs", &shared("q"));
+        f.commit_ours("take s and q");
+        f.rename_upstream("crates/algo/src/s.rs", "crates/algo/src/p.rs");
+        f.commit_upstream("rename s to p");
+        f.write(&f.clone, "crates/algo/src/p.rs", &shared("q"));
+        let over = f.commit_upstream("cp q.rs p.rs: p is now a copy of q");
+        f.write(&f.clone, "crates/algo/src/p.rs", &shared("q").replace("line 2\n", "upstream 2\n"));
+        let sha = f.commit_upstream("fix(p): line 2");
+
+        assert_refused_clean(&f, &sha, &format!("upstream overwrote crates/algo/src/p.rs with crates/algo/src/q.rs in {over}"));
+    }
+
+    #[test]
+    fn port_refuses_to_follow_one_of_two_identical_files_moved_in_one_commit() {
+        let f = PortFixture::new("port-rename-identical");
+        let module = "pub mod other;\npub use other::*;\n// shared header\n";
+        let other = |w: &str| -> String { (1..=20).map(|i| format!("{w} line {i}\n")).collect() };
+        for d in ["a", "b"] {
+            f.write(&f.clone, &format!("crates/algo/src/{d}/mod.rs"), module);
+            f.write(&f.clone, &format!("crates/algo/src/{d}/other.rs"), &other(d));
+            f.write(&f.ours, &format!("crates/pc-algo/src/{d}/mod.rs"), module);
+            f.write(&f.ours, &format!("crates/pc-algo/src/{d}/other.rs"), &other(d));
+        }
+        f.commit_upstream("add a/ and b/");
+        f.commit_ours("take a/ and b/");
+        f.rename_upstream("crates/algo/src/a", "crates/algo/src/z");
+        f.rename_upstream("crates/algo/src/b", "crates/algo/src/y");
+        let moved = f.commit_upstream("move a/ to z/ and b/ to y/");
+        // git pairs the two mod.rs files by name order, not by directory: y/mod.rs comes from a/.
+        f.write(&f.clone, "crates/algo/src/y/mod.rs", &module.replace("// shared header", "// y fix"));
+        let sha = f.commit_upstream("fix(y): mod.rs");
+
+        assert_refused_clean(&f, &sha, &format!("in {moved} upstream moved or deleted both crates/algo/src/a/mod.rs and crates/algo/src/b/mod.rs"));
     }
 
     #[test]
