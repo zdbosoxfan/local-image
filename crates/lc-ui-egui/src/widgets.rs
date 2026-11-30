@@ -235,7 +235,7 @@ fn slider_inner(ui: &mut Ui, spec: &ControlSpec, value: f64, enabled: bool, labe
                 fine_factor: Some(0.1),
                 epsilon: 1e-12,
                 hover_nudge: Some(row),
-                nudge_unit: (spec.id == "wb.temp").then_some(50.0),
+                nudge: Some(&|v, steps| nudged(spec, v, steps)),
             },
         );
         out.value = result.value;

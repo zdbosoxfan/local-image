@@ -51,12 +51,14 @@ impl Scale {
 }
 
 #[derive(Clone, Copy)]
-pub struct Interaction {
+pub struct Interaction<'a> {
     pub scale: Scale,
     pub fine_factor: Option<f64>,
     pub epsilon: f64,
     pub hover_nudge: Option<Rect>,
-    pub nudge_unit: Option<f64>,
+    /// Next value for a wheel or arrow-key nudge of signed whole steps from the current value.
+    /// Without it a step is `scale.nudged` with the default unit.
+    pub nudge: Option<&'a dyn Fn(f64, f64) -> f64>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -110,7 +112,7 @@ fn propose(out: &mut InteractionOut, config: &Interaction, value: f64, continuou
 /// from it. Shift (with `fine_factor`) scales travel; toggling it mid-drag re-anchors at the
 /// current pointer and value, so nothing jumps. The wheel edits only a hovered slider that has
 /// keyboard focus, so scrolling the panel never edits values.
-pub fn interact(ui: &Ui, response: &Response, track: Rect, value: f64, config: Interaction) -> InteractionOut {
+pub fn interact(ui: &Ui, response: &Response, track: Rect, value: f64, config: Interaction<'_>) -> InteractionOut {
     let mut out = InteractionOut::default();
     if !ui.is_enabled() || !ui.memory(|m| m.is_above_modal_layer(ui.layer_id())) {
         return out;
@@ -119,6 +121,7 @@ pub fn interact(ui: &Ui, response: &Response, track: Rect, value: f64, config: I
     let id = response.id.with("continuous-value");
     let per_point = scale.span() / f64::from(track.width().max(f32::EPSILON));
     let gain = |fine: bool| if fine { config.fine_factor.unwrap_or(1.0) } else { 1.0 };
+    let nudged = |steps: f64| config.nudge.map_or_else(|| scale.nudged(value, steps, None), |nudge| nudge(value, steps));
     let fine = config.fine_factor.is_some() && ui.input(|i| i.modifiers.shift);
     let pressed = response.is_pointer_button_down_on();
     let pointer = response.interact_pointer_pos();
@@ -176,7 +179,7 @@ pub fn interact(ui: &Ui, response: &Response, track: Rect, value: f64, config: I
     if gesture.is_none() && response.has_focus() && response.hovered() {
         let notches = wheel_notches(ui, response.id.with("wheel"));
         if notches != 0.0 {
-            let next = scale.nudged(value, notches, config.nudge_unit);
+            let next = nudged(notches);
             if (next - value).abs() > config.epsilon {
                 out.value = Some(next);
                 out.drag_started = true;
@@ -191,7 +194,7 @@ pub fn interact(ui: &Ui, response: &Response, track: Rect, value: f64, config: I
             (i.consume_key(modifiers, egui::Key::ArrowUp), i.consume_key(modifiers, egui::Key::ArrowDown), shift)
         });
         if up || down {
-            let next = config.scale.nudged(value, if up { 1.0 } else { -1.0 } * if shift { 5.0 } else { 1.0 }, config.nudge_unit);
+            let next = nudged(if up { 1.0 } else { -1.0 } * if shift { 5.0 } else { 1.0 });
             if (next - value).abs() > config.epsilon {
                 out.value = Some(next);
                 out.drag_started = true;
@@ -315,7 +318,7 @@ pub fn editor(ui: &mut Ui, value: &mut f32, scale: Scale, colors: Option<&[Color
         &response,
         track,
         f64::from(*value),
-        Interaction { scale, fine_factor: None, epsilon: f64::from(f32::EPSILON), hover_nudge: None, nudge_unit: None },
+        Interaction { scale, fine_factor: None, epsilon: f64::from(f32::EPSILON), hover_nudge: None, nudge: None },
     );
     if let Some(next) = result.value
         && (next - f64::from(*value)).abs() > f64::from(f32::EPSILON)
@@ -386,7 +389,7 @@ mod tests {
                             fine_factor: Some(0.1),
                             epsilon: 1e-12,
                             hover_nudge: Some(track),
-                            nudge_unit: None,
+                            nudge: None,
                         },
                     );
                     if let Some(next) = result.value {
