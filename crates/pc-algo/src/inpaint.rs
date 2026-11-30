@@ -957,6 +957,44 @@ mod tests {
         assert_eq!(out, complete(w, h, ch, &dirty, &hole, &CompleteParams::default()).unwrap());
     }
 
+    /// A hole over a bright spot is filled from dimmer surroundings; the fill's level is corrected
+    /// to meet its border, so no seam shows where the light changes.
+    #[test]
+    fn completion_leaves_no_seam_where_the_light_changes() {
+        let (w, h) = (96, 96);
+        let mut rng = Rng::new(11);
+        let clean: Vec<f32> = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32 - 48.0, (i / w) as f32 - 48.0);
+                0.5 + 0.3 * (-(x * x + y * y) / 800.0).exp() + (rng.next() % 1000) as f32 / 1000.0 * 0.04 - 0.02
+            })
+            .collect();
+        let hole = disc(w, h, 48.0, 48.0, 16.0);
+        let dirty: Vec<f32> = clean.iter().zip(&hole).map(|(c, h)| if *h { 0.0 } else { *c }).collect();
+        let out = complete(w, h, 1, &dirty, &hole, &CompleteParams::default()).unwrap();
+        // Mean step from the known 4-neighbours into each hole pixel on the border.
+        let (mut step, mut n) = (0.0f32, 0);
+        for i in (0..w * h).filter(|i| hole[*i]) {
+            let known: Vec<f32> = [i - 1, i + 1, i - w, i + w].into_iter().filter(|j| !hole[*j]).map(|j| out[j]).collect();
+            if !known.is_empty() {
+                step += out[i] - known.iter().sum::<f32>() / known.len() as f32;
+                n += 1;
+            }
+        }
+        let step = step / n as f32;
+        assert!(step.abs() < 0.028, "mean step into the fill at its border: {step}");
+        // The interior keeps the noise texture: its Laplacian energy, relative to the clean
+        // image's there, is about 0.38 with the sharp vote; a plain vote averages the noise down
+        // to about 0.28.
+        let interior = disc(w, h, 48.0, 48.0, 12.0);
+        let energy = |img: &[f32]| {
+            let lap: Vec<f32> = (0..w * h).filter(|i| interior[*i]).map(|i| 4.0 * img[i] - img[i - 1] - img[i + 1] - img[i - w] - img[i + w]).collect();
+            lap.iter().map(|v| v * v).sum::<f32>() / lap.len() as f32
+        };
+        let texture = energy(&out) / energy(&clean);
+        assert!(texture > 0.33, "fill interior texture relative to the clean noise: {texture}");
+    }
+
     #[test]
     fn completion_continues_structure() {
         // Vertical stripes: the filled hole should keep the stripes (not a blur).

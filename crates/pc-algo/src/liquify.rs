@@ -1006,6 +1006,20 @@ mod tests {
         assert!(g.max_displacement() < m0);
     }
 
+    /// Density sets a full-strength core and the strength eases to 0 at the rim, so a warp leaves
+    /// no seam at the brush edge. Freeze writes the falloff itself, which makes it readable.
+    #[test]
+    fn the_brush_has_a_full_core_and_fades_to_nothing_at_the_rim() {
+        let mut fr = LiquifyStroke::new(LiquifyTool::Freeze, 60.0);
+        fr.points = vec![vec![48.0, 32.0]];
+        let mut g = LiquifyField::new(bounds(), 2.0);
+        g.apply_stroke(&fr);
+        let core = g.freeze_at(60.0, 32.0);
+        let rim = g.freeze_at(76.0, 32.0);
+        assert!(core > 0.99, "0.4 of the radius out, at the default density: {core}");
+        assert!(rim < 0.1, "0.93 of the radius out: {rim}");
+    }
+
     #[test]
     fn replay_is_deterministic_and_depths_agree() {
         let mut s = LiquifyStroke::new(LiquifyTool::TwirlCw, 50.0);

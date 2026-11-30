@@ -585,3 +585,98 @@ mod layer_click_type_commit_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod local_image_controls_tests {
+    //! Local Image's own tools and options in the shared toolbar, options bar and Layers panel.
+    use egui_kittest::Harness;
+
+    use super::*;
+
+    #[test]
+    fn the_default_toolbar_shows_the_ai_tools_in_their_own_section() {
+        let app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        let sections: Vec<Vec<Vec<Tool>>> = visible_sections(&app).into_iter().map(|s| s.into_iter().map(|(_, tools)| tools).collect()).collect();
+        assert!(sections.contains(&vec![vec![Tool::AiRemove], vec![Tool::AiCutout]]), "{sections:?}");
+    }
+
+    /// The text the options bar draws for `tool`.
+    fn options_text(mut app: PhotocraftApp, tool: Tool) -> Vec<String> {
+        app.ui.tool = tool;
+        let mut h = Harness::builder().with_size(vec2(1600.0, 90.0)).build_ui_state(
+            |ui, app: &mut PhotocraftApp| {
+                if ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
+                    options_bar(app, ui);
+                }
+            },
+            app,
+        );
+        PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::Studio);
+        h.run_steps(4);
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.job.text.clone()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let mut shown = Vec::new();
+        h.output().shapes.iter().for_each(|s| texts(&s.shape, &mut shown));
+        shown
+    }
+
+    #[test]
+    fn the_options_bar_keeps_behind_mode_red_eye_and_wand_sample_size() {
+        let app = || PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        let mut behind = app();
+        behind.session.tools.brush.paint_mode = photocraft_engine::paint::brush::PaintMode::Behind;
+        let shown = options_text(behind, Tool::Brush);
+        assert!(shown.iter().any(|t| t == "Behind"), "the Mode list holds Behind: {shown:?}");
+        let mut clear = app();
+        clear.session.tools.brush.paint_mode = photocraft_engine::paint::brush::PaintMode::Clear;
+        let shown = options_text(clear, Tool::Brush);
+        assert!(shown.iter().any(|t| t == "Clear"), "the Mode list holds Clear: {shown:?}");
+        let shown = options_text(app(), Tool::RedEye);
+        for label in ["Pupil Size", "Darken Amount", "Pet Eye"] {
+            assert!(shown.iter().any(|t| t.starts_with(label)), "Red Eye: {label} in {shown:?}");
+        }
+        let shown = options_text(app(), Tool::MagicWand);
+        assert!(shown.iter().any(|t| t.starts_with("Sample Size")), "Magic Wand: {shown:?}");
+    }
+
+    /// Double-clicking a Develop layer's thumbnail goes back to Develop, not into the Smart Object.
+    #[test]
+    fn double_clicking_a_develop_layer_thumbnail_returns_to_develop() {
+        let dir = std::env::temp_dir().join(format!("li-panels-develop-thumb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("photo.png");
+        image::RgbImage::from_fn(40, 30, |x, _| image::Rgb([(x * 6) as u8, 120, 60])).save(&path).unwrap();
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        app.host_modes = true;
+        crate::develop_layer::open_photo(&mut app, 7, &path.display().to_string(), &json!({}), "photo.png").unwrap();
+        let mut h = Harness::builder().with_size(vec2(360.0, 650.0)).with_step_dt(1.0 / 60.0).build_ui_state(
+            |ui, app: &mut PhotocraftApp| {
+                if ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
+                    layers(app, ui);
+                }
+            },
+            app,
+        );
+        PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::Studio);
+        h.run_steps(4);
+        let rows = crate::layer_row_ui::recorded(&h.ctx);
+        let row = rows.first().unwrap_or_else(|| panic!("no layer rows")).row;
+        let thumb = pos2(row.left() + 43.0, row.center().y);
+        for _ in 0..2 {
+            h.hover_at(thumb);
+            h.run_steps(1);
+            for pressed in [true, false] {
+                h.event(egui::Event::PointerButton { pos: thumb, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+                h.run_steps(1);
+            }
+        }
+        let returned = h.state().develop_request.as_ref().is_some_and(|origin| origin.photo == 7);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(returned, "double-click on the Develop layer thumbnail did not request Develop");
+    }
+}
