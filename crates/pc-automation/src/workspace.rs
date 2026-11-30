@@ -897,6 +897,16 @@ mod tests {
         assert!(authorize_engine_command("prefs.set", &serde_json::json!({"path": "interface.language", "value": "fr"})).is_ok());
     }
 
+    /// Placing a generated image and opening a photo as a Develop layer read a file at any path:
+    /// the app runs them itself, automation never can.
+    #[test]
+    fn automation_cannot_place_or_develop_a_file_by_path() {
+        for id in ["ai.placeLayer", "develop.openPhoto"] {
+            let error = authorize_engine_command(id, &serde_json::json!({"path": "/outside/photo.jpg"})).unwrap_err().to_string();
+            assert!(error.contains("ambient filesystem paths"), "{id}: {error}");
+        }
+    }
+
     #[test]
     fn registry_filesystem_path_params_are_classified() {
         let probe = serde_json::json!({
