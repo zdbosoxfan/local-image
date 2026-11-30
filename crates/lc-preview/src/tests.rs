@@ -370,6 +370,27 @@ fn deferred_writes_are_bounded_and_drain_to_disk() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Dropping the cache waits for a deferred write in progress and skips the queued ones, so the
+/// owner can remove the folder at once without the writer putting a file back.
+#[test]
+fn dropping_the_cache_stops_its_deferred_writes() {
+    let dir = temp_dir("deferred-drop");
+    let cache = Arc::new(PreviewCache::with_disk(1 << 30, &dir, 1 << 31));
+    let big = Arc::new(gradient(4096, 2048, 5)); // 32 MiB each
+    for i in 0..3u32 {
+        cache.put_deferred(hash_bytes(&i.to_le_bytes()), big.clone());
+    }
+    let queued = cache.queued.clone();
+    drop(cache);
+    let _ = std::fs::remove_dir_all(&dir);
+    let t = std::time::Instant::now();
+    while queued.load(Ordering::Relaxed) > 0 && t.elapsed() < std::time::Duration::from_secs(120) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(queued.load(Ordering::Relaxed), 0, "the writer finishes its queue");
+    assert!(!dir.exists(), "no deferred write lands after the cache is dropped");
+}
+
 /// A full-size render (an A1 frame is ~200 MB of RGBA) is bigger than the whole memory budget:
 /// it goes to disk only, so it can't push every thumbnail out of memory.
 #[test]
