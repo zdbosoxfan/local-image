@@ -41,8 +41,12 @@ All notable changes to Local Image are recorded here. The format follows
 - Raw photos rebuild clipped highlights with Inpaint Opposed by default instead of Reconstruct,
   including edits already in the library, sidecars and Develop layers that never picked a mode
   (their highlights may render differently). A Reconstruct saved on purpose, in a preset say,
-  stays; pick the mode under Raw Processing > Highlight Reconstruction. AI Denoise and AI mask
-  results of JPEGs and other rendered photos no longer depend on their unused Raw section.
+  stays; pick the mode under Raw Processing > Highlight Reconstruction. Develop presets, import
+  presets and copied settings saved before this change that include the Detail group (where Raw
+  Processing lives) store Reconstruct explicitly, so applying or pasting them still sets
+  Reconstruct. A raw's existing AI Denoise and AI mask results go stale once, because the source
+  they were made from now decodes differently; run them again. AI Denoise and AI mask results of
+  JPEGs and other rendered photos no longer depend on their unused Raw section.
 
 ### Security
 
