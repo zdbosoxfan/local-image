@@ -387,7 +387,8 @@ fn crop_image_in(surface: &Surface, area: PixelRect, transform: Option<&photocra
     for y in area.y0..area.y1 {
         surface.read_rgba_into(PixelRect::new(area.x0, y, area.x1, y + 1), &mut row);
         if let Some(transform) = transform {
-            transform.apply(row.as_flattened_mut(), 4);
+            // Refused only for a transform that is not RGB → RGB; the row then shows unconverted.
+            let _ = transform.apply(row.as_flattened_mut(), 4);
         }
         pixels.extend(row.iter().map(|q| Color32::from_rgba_unmultiplied(enc(q[0]), enc(q[1]), enc(q[2]), enc(q[3]))));
     }
@@ -518,7 +519,7 @@ mod detail_settings_tests {
         let transform = photocraft_cms::cached(&profile, photocraft_cms::Builtin::Srgb.profile(), Default::default()).unwrap();
         let image = crop_image_in(&result, area, Some(&transform));
         let mut pixel = result.rgba(8, 6);
-        transform.apply(&mut pixel, 4);
+        transform.apply(&mut pixel, 4).unwrap();
         let enc = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
         assert_eq!(image.pixels[6 * 16 + 8], Color32::from_rgba_unmultiplied(enc(pixel[0]), enc(pixel[1]), enc(pixel[2]), enc(pixel[3])));
     }

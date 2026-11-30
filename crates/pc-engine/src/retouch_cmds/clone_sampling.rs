@@ -116,7 +116,7 @@ fn convert_region(mut region: Region, from: PixelFormat, to: PixelFormat, transf
         }
         if let Some(transform) = transform {
             let mut converted = [0.0f32; 16];
-            transform.eval(&src[..from_colors], &mut converted);
+            transform.eval(&src[..from_colors], &mut converted).map_err(|e| bad(cmd, format!("clone source colour conversion failed: {e}")))?;
             dst[..colors].copy_from_slice(&converted[..colors]);
         } else if from.mode == to.mode {
             dst[..colors].copy_from_slice(&src[..colors]);

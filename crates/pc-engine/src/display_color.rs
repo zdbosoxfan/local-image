@@ -22,9 +22,8 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use li_color::curve::Curve;
 use li_color::space::OutputSpace;
-use photocraft_cms::{Builtin, ColorSpace, Intent, Pcs, Profile, Transform};
+use photocraft_cms::{Builtin, ColorSpace, Curve, Intent, Pcs, Profile, Transform};
 use photocraft_compose::Buffer;
 use photocraft_doc::Document;
 use photocraft_raster::Rgba8Image;
@@ -101,11 +100,10 @@ impl CanvasDisplay {
             let input: Vec<f32> =
                 src.iter().flat_map(|p| p[..3].iter().map(|v| if self.encode_srgb { li_color::convert::linear_to_srgb(*v) } else { *v })).collect();
             let mut output = vec![0.0; input.len()];
-            let output = if let Some(t) = &self.transform {
-                t.convert_f32(&input, 3, &mut output, 3, false);
-                &output
-            } else {
-                &input
+            let output = match &self.transform {
+                // Refused only for a transform that is not RGB → RGB; the pixels then stay unconverted.
+                Some(t) if t.convert_f32(&input, 3, &mut output, 3, false).is_ok() => &output,
+                _ => &input,
             };
             for (j, ((dst, src), color)) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src).zip(output.as_chunks::<3>().0).enumerate() {
                 let i = chunk * CHUNK + j;
@@ -128,7 +126,10 @@ impl CanvasDisplay {
         if let Some(t) = &self.transform {
             let mut out = [0.0f32; 3];
             for (i, (src, dst)) in bytes.as_chunks::<4>().0.iter().zip(dst.as_chunks_mut::<4>().0).enumerate() {
-                t.eval(&[f32::from(src[0]) / 255.0, f32::from(src[1]) / 255.0, f32::from(src[2]) / 255.0], &mut out);
+                // Refused only for a transform that is not RGB → RGB; the pixel then stays unconverted.
+                if t.eval(&[f32::from(src[0]) / 255.0, f32::from(src[1]) / 255.0, f32::from(src[2]) / 255.0], &mut out).is_err() {
+                    continue;
+                }
                 for c in 0..3 {
                     dst[c] = quantize_display(out[c], i % width, i / width);
                 }
@@ -179,7 +180,7 @@ fn is_linear_rgb(p: &Profile) -> bool {
 
 /// The same primaries with the sRGB curve (what an sRGB-encoded texture of a linear composite is in).
 fn srgb_curve_twin(p: &Profile) -> Profile {
-    let c = li_color::curve::srgb_trc();
+    let c = photocraft_cms::curve::srgb_trc();
     let mut q = p.clone();
     q.trc = Some([c.clone(), c.clone(), c]);
     q.description = format!("{} (sRGB-encoded)", p.description);
@@ -192,10 +193,7 @@ fn is_identity(t: &Transform, neutral_only: bool) -> bool {
     const N: usize = 9;
     let s = (N - 1) as f32;
     let mut out = [0.0f32; 16];
-    let mut check = |v: [f32; 3]| {
-        t.eval(&v, &mut out);
-        (0..3).all(|i| (out[i] - v[i]).abs() <= 0.5 / 1023.0)
-    };
+    let mut check = |v: [f32; 3]| t.eval(&v, &mut out).is_ok() && (0..3).all(|i| (out[i] - v[i]).abs() <= 0.5 / 1023.0);
     if neutral_only {
         return (0..=32).all(|i| check([i as f32 / 32.0; 3]));
     }
@@ -231,16 +229,21 @@ pub fn view_space(monitor: &Profile) -> OutputSpace {
     let Ok((stages, pcs)) = monitor.device_to_pcs(Intent::RelativeColorimetric) else {
         return OutputSpace::Srgb;
     };
-    let to_pcs = photocraft_cms::pipeline::Pipeline::new(3, stages);
-    let primaries = [[1.0f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|rgb| {
+    let Ok(to_pcs) = photocraft_cms::pipeline::Pipeline::new(3, stages) else {
+        return OutputSpace::Srgb;
+    };
+    let mut primaries = Vec::with_capacity(3);
+    for rgb in [[1.0f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
         let mut v = [0.0f32; 3];
-        to_pcs.eval(&rgb, &mut v);
+        if to_pcs.eval(&rgb, &mut v).is_err() {
+            return OutputSpace::Srgb;
+        }
         let v = v.map(f64::from);
-        match pcs {
+        primaries.push(match pcs {
             Pcs::Xyz => v,
             Pcs::Lab => li_color::cms_math::lab_to_xyz(v, li_color::cms_math::D50),
-        }
-    });
+        });
+    }
     VIEW_SPACES
         .into_iter()
         .find(|space| {
@@ -252,7 +255,7 @@ pub fn view_space(monitor: &Profile) -> OutputSpace {
 /// How Library/Develop pixels rendered in `space` reach `monitor` (relative colorimetric with
 /// black point compensation; nothing at all when `space` is the monitor's own).
 pub fn rendered_display(space: OutputSpace, monitor: Arc<Profile>) -> Result<Arc<CanvasDisplay>> {
-    let source = Arc::new(Builtin::from_named(space.named()).profile().clone());
+    let source = Arc::new(photocraft_cms::builtin::from_named(space.named()).profile().clone());
     let transform = if source.content_hash() == monitor.content_hash() {
         None
     } else {

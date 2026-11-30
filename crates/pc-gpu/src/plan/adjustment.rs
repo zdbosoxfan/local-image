@@ -71,12 +71,12 @@ pub fn adjustment_program(adj: &Adjustment, transfer: Transfer, depth: photocraf
             };
             if *space == ToneSpace::Cmyk {
                 photocraft_color::convert::with_cmyk_grids(|from, to| {
-                    if from.clut.inputs != 3
-                        || from.clut.outputs != 4
-                        || to.clut.inputs != 4
-                        || to.clut.outputs != 3
-                        || from.clut.grid.iter().any(|n| *n != from.clut.grid[0])
-                        || to.clut.grid.iter().any(|n| *n != to.clut.grid[0])
+                    if from.clut.inputs() != 3
+                        || from.clut.outputs() != 4
+                        || to.clut.inputs() != 4
+                        || to.clut.outputs() != 3
+                        || from.clut.grid().iter().any(|n| *n != from.clut.grid()[0])
+                        || to.clut.grid().iter().any(|n| *n != to.clut.grid()[0])
                     {
                         return;
                     }
@@ -85,7 +85,7 @@ pub fn adjustment_program(adj: &Adjustment, transfer: Transfer, depth: photocraf
                         rows.extend(data.chunks(4096).map(to_row));
                         base as f32
                     };
-                    p[0] = [from.clut.grid[0] as f32, to.clut.grid[0] as f32, append(&from.clut.data), append(&to.clut.data)];
+                    p[0] = [from.clut.grid()[0] as f32, to.clut.grid()[0] as f32, append(from.clut.data()), append(to.clut.data())];
                     for (i, grid) in [from, to].into_iter().enumerate() {
                         if let Some(post) = grid.post {
                             p[1][i] = (rows.len() * 4096) as f32;

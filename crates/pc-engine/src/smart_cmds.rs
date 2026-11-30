@@ -207,7 +207,7 @@ fn source_transform(fmt: PixelFormat, source: &Profile, target: &Profile) -> Res
 }
 
 /// Writes `buf` into `surface` through `transform`; `data` is scratch reused between calls.
-fn write_converted(surface: &mut Surface, buf: &photocraft_compose::Buffer, transform: Option<&Transform>, data: &mut Vec<f32>) {
+fn write_converted(surface: &mut Surface, buf: &photocraft_compose::Buffer, transform: Option<&Transform>, data: &mut Vec<f32>) -> Result<()> {
     let fmt = surface.format();
     let n = fmt.channels();
     data.clear();
@@ -223,17 +223,20 @@ fn write_converted(surface: &mut Surface, buf: &photocraft_compose::Buffer, tran
                 }
             }
         }
-        Some(transform) => transform.convert_f32(buf.px.as_flattened(), 4, data.as_mut_slice(), n, fmt.alpha),
+        Some(transform) => transform
+            .convert_f32(buf.px.as_flattened(), 4, data.as_mut_slice(), n, fmt.alpha)
+            .map_err(|error| other(format!("smart-object colour conversion failed: {error}")))?,
     }
     if !buf.rect.is_empty() {
         surface.write_region(buf.rect, data.as_slice());
     }
+    Ok(())
 }
 
 fn buffer_to_surface(buf: &photocraft_compose::Buffer, fmt: PixelFormat, source: &Profile, target: &Profile) -> Result<Surface> {
     let transform = source_transform(fmt, source, target)?;
     let mut surface = Surface::new(fmt);
-    write_converted(&mut surface, buf, transform.as_ref(), &mut Vec::new());
+    write_converted(&mut surface, buf, transform.as_ref(), &mut Vec::new())?;
     surface.prune();
     Ok(surface)
 }
@@ -274,7 +277,7 @@ fn flattened_surface(doc: &Document, fmt: PixelFormat, target: &Profile) -> Resu
             let x1 = x.saturating_add(bw);
             let block = Rect::new(x, y, x1, y1).intersect(&b);
             if !block.is_empty() {
-                write_converted(&mut surface, &photocraft_compose::render(doc, block), transform.as_ref(), &mut data);
+                write_converted(&mut surface, &photocraft_compose::render(doc, block), transform.as_ref(), &mut data)?;
             }
             x = x1;
         }

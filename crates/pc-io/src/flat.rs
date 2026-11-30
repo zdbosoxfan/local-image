@@ -245,10 +245,10 @@ fn container_profile(icc: Option<&[u8]>, hint: Option<&codecs::ColorHint>, gray:
     let hint = hint?;
     let mut profile = if gray { photocraft_cms::Builtin::SGray.profile().clone() } else { photocraft_cms::Builtin::Srgb.profile().clone() };
     if gray {
-        profile.gray_trc = Some(hint.trc[1].to_curve());
+        profile.gray_trc = Some(photocraft_cms::from_li_curve(&hint.trc[1].to_curve()));
     } else {
         profile.matrix = Some(hint.to_xyz_d50.0);
-        profile.trc = Some(hint.trc.each_ref().map(|t| t.to_curve()));
+        profile.trc = Some(hint.trc.each_ref().map(|t| photocraft_cms::from_li_curve(&t.to_curve())));
     }
     profile.chad = None;
     profile.description = "Image container colour encoding".into();
@@ -265,7 +265,7 @@ mod shared_decode_color_tests {
         let result = image_to_document("JXL", &img).unwrap();
         let bytes = result.document.icc_profile.as_ref().unwrap();
         let profile = photocraft_cms::Profile::parse(bytes).unwrap();
-        assert!(profile.trc.as_ref().unwrap().iter().all(|t| matches!(t, li_color::curve::Curve::Identity)));
+        assert!(profile.trc.as_ref().unwrap().iter().all(|t| matches!(t, photocraft_cms::Curve::Identity)));
         assert!(profile.matrix.unwrap()[0][0] > 0.6, "Rec.2020, not sRGB primaries");
         img.icc = Some(vec![1, 2, 3]);
         assert_eq!(decoded_profile(&img).unwrap().as_slice(), &[1, 2, 3]);
@@ -618,8 +618,8 @@ pub fn export_over_original(doc: &Document, original: &[u8], jpeg_quality: u8) -
         let ds = layout.channels();
         img = map_bands(&img, layout, sample, |vals| {
             let mut out = vec![1.0; vals.len() / ss * ds];
-            t.convert_f32(&vals, ss, &mut out, ds, true);
-            out
+            t.convert_f32(&vals, ss, &mut out, ds, true).map_err(|e| IoError::Unsupported(e.to_string()))?;
+            Ok(out)
         })?;
     } else {
         img = img.convert(layout, sample);
@@ -995,15 +995,15 @@ pub fn export_flat(doc: &Document, format: Format, opts: &ExportOptions) -> Resu
 
 /// `img` with every band of rows mapped by `f` (normalized samples in, normalized `layout`
 /// samples out) and stored as `sample`, so no full-size float copy is made. Profile and metadata
-/// are kept.
-fn map_bands(img: &Image, layout: ChannelLayout, sample: CSample, f: impl Fn(Vec<f32>) -> Vec<f32>) -> Result<Image, IoError> {
+/// are kept. The first band `f` refuses ends the mapping with its error.
+fn map_bands(img: &Image, layout: ChannelLayout, sample: CSample, f: impl Fn(Vec<f32>) -> Result<Vec<f32>, IoError>) -> Result<Image, IoError> {
     let (w, h) = img.dimensions();
     let row = img.data().len() / (h.max(1) as usize);
     let band = row.max(1) * (BAND_BYTES / row.max(1)).max(1);
     let mut data = try_buffer(img.pixel_count(), layout.channels() * sample.bytes())?;
     for rows in img.data().chunks(band) {
         let n = (rows.len() / row.max(1)) as u32;
-        let vals = f(Image::from_raw(w, n, img.layout(), img.sample_type(), rows.to_vec())?.to_normalized());
+        let vals = f(Image::from_raw(w, n, img.layout(), img.sample_type(), rows.to_vec())?.to_normalized())?;
         data.extend_from_slice(Image::from_normalized(w, n, layout, sample, &vals)?.data());
     }
     Ok(Image::from_raw(w, h, layout, sample, data)?.with_icc(img.icc.clone()).with_meta(img.meta.clone()))
@@ -1030,7 +1030,7 @@ fn matte_over_white(img: &Image) -> Result<Image, IoError> {
                 out.extend(color.iter().enumerate().map(|(i, &c)| c * a + white(i) * (1.0 - a)));
             }
         }
-        out
+        Ok(out)
     })
 }
 
@@ -1073,8 +1073,8 @@ fn convert_from(
     let t = photocraft_cms::Transform::new(src, dst, intent, bpc).map_err(|e| IoError::Unsupported(e.to_string()))?;
     let stride = img.layout().channels();
     let out = map_bands(img, img.layout(), sample, |mut vals| {
-        t.apply(&mut vals, stride);
-        vals
+        t.apply(&mut vals, stride).map_err(|e| IoError::Unsupported(e.to_string()))?;
+        Ok(vals)
     })?;
     Ok(Some(out.with_icc(None)))
 }
@@ -1095,7 +1095,7 @@ fn cmyk_image_to_srgb(img: &Image) -> Result<Image, IoError> {
     let (ss, ds) = (if alpha { 5 } else { 4 }, if alpha { 4 } else { 3 });
     let vals = img.to_normalized();
     let mut out = vec![0.0f32; img.pixel_count() * ds];
-    t.convert_f32(&vals, ss, &mut out, ds, true);
+    t.convert_f32(&vals, ss, &mut out, ds, true).map_err(|e| IoError::Unsupported(e.to_string()))?;
     let (w, h) = img.dimensions();
     let layout = if alpha { ChannelLayout::Rgba } else { ChannelLayout::Rgb };
     let sample = match img.sample_type() {
@@ -1191,7 +1191,7 @@ mod parity_tests {
         doc.layers.push(Layer::new("Pixels", LayerContent::Raster(surface)));
         doc.metadata.exif = Some(Arc::new(lightcraft_tiff::exif::minimal_exif(6)));
         doc.metadata.xmp = Some(r#"<rdf:Description tiff:Orientation="6"/>"#.into());
-        for (ext, size, expected) in [("psd", 570, 0xb48c029c61d4be65u64), ("tiff", 989, 0xbdff0aa1e0505270)] {
+        for (ext, size, expected) in [("psd", 570, 0xb48c029c61d4be65u64), ("tiff", 989, 0x62306fb339b4ad75)] {
             let bytes = crate::export(&doc, ext, &ExportOptions::default()).unwrap().bytes;
             let hash = bytes.iter().fold(0xcbf29ce484222325u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3));
             assert_eq!(bytes.len(), size, "{ext} length changed");

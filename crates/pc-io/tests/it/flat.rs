@@ -308,7 +308,7 @@ fn non_srgb_rgb_is_converted_to_srgb_for_formats_without_a_profile() {
             .iter()
             .map(|p| {
                 let mut v = p.clone();
-                t.apply(&mut v, 4);
+                t.apply(&mut v, 4).unwrap();
                 // The formats hold 8-bit sRGB: out-of-gamut colours clip.
                 v.iter().map(|c| c.clamp(0.0, 1.0)).collect()
             })
@@ -376,7 +376,7 @@ fn animation_imports_the_first_frame_with_a_warning() {
 fn gray_webp_uses_display_encoding_and_keeps_alpha() {
     use photocraft_cms::{Builtin, Intent, Transform};
     let mut linear = Builtin::SGray.profile().clone();
-    linear.gray_trc = Some(li_color::curve::Curve::Gamma(1.0));
+    linear.gray_trc = Some(photocraft_cms::Curve::Gamma(1.0));
     linear.description = "Linear test gray".into();
     let linear = linear.with_encoded_bytes();
     for depth in [SampleType::U8, SampleType::U16, SampleType::F32] {
@@ -396,7 +396,7 @@ fn gray_webp_uses_display_encoding_and_keeps_alpha() {
                 let transform = Transform::new(profile, Builtin::SGray.profile(), Intent::RelativeColorimetric, false).unwrap();
                 for (i, pixel) in stored.iter().enumerate() {
                     let mut expected = pixel.clone();
-                    transform.apply(&mut expected, 2);
+                    transform.apply(&mut expected, 2).unwrap();
                     let at = (8 * image.width() as usize + 16 * i + 8) * 4;
                     for value in &values[at..at + 3] {
                         assert!((value - expected[0]).abs() <= 3. / 255.);

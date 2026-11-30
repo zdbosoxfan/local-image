@@ -28,13 +28,12 @@
 use std::sync::{Arc, OnceLock};
 
 use li_color::cms_math;
-use li_color::curve::Curve;
 pub use lightcraft_develop::DevelopSettings;
 use lightcraft_develop::{Hsl, VignetteStyle, WbMode, Wheel as LcWheel};
 use lightcraft_geom::Point;
 use photocraft_algo::camera_raw::{CameraRaw, Wheel};
 use photocraft_algo::lens::LensCorrection;
-use photocraft_cms::{ColorSpace, Profile, Transform, TransformOptions};
+use photocraft_cms::{ColorSpace, Curve, Profile, Transform, TransformOptions};
 use photocraft_geom::Rect;
 use photocraft_raster::{Surface, from_rgba_into};
 use serde_json::Value;
@@ -161,7 +160,7 @@ impl Conv {
     }
 
     /// Document-encoded RGB → linear Rec.2020, in place.
-    pub fn to_working(&self, px: &mut [[f32; 3]]) {
+    pub fn to_working(&self, px: &mut [[f32; 3]]) -> Result<(), String> {
         match self {
             Conv::Matrix { trc, to, .. } => {
                 for p in px.iter_mut() {
@@ -174,12 +173,13 @@ impl Conv {
                     *p = [trc.eval(p[1]); 3];
                 }
             }
-            Conv::Cms { to, .. } => to.apply(px.as_flattened_mut(), 3),
+            Conv::Cms { to, .. } => to.apply(px.as_flattened_mut(), 3).map_err(|e| e.to_string())?,
         }
+        Ok(())
     }
 
     /// Linear Rec.2020 → document-encoded RGB, in place.
-    pub fn from_working(&self, px: &mut [[f32; 3]]) {
+    pub fn from_working(&self, px: &mut [[f32; 3]]) -> Result<(), String> {
         match self {
             Conv::Matrix { trc, from, .. } => {
                 for p in px.iter_mut() {
@@ -193,8 +193,9 @@ impl Conv {
                     *p = [trc.eval_inverse(y.max(0.0)); 3];
                 }
             }
-            Conv::Cms { from, .. } => from.apply(px.as_flattened_mut(), 3),
+            Conv::Cms { from, .. } => from.apply(px.as_flattened_mut(), 3).map_err(|e| e.to_string())?,
         }
+        Ok(())
     }
 }
 
@@ -275,7 +276,7 @@ pub fn develop_rgba_scaled(px: &mut [[f32; 4]], w: usize, h: usize, s: &DevelopS
     }
     let conv = Conv::new(profile)?;
     let mut rgb: Vec<[f32; 3]> = px.iter().map(|p| [p[0], p[1], p[2]]).collect();
-    conv.to_working(&mut rgb);
+    conv.to_working(&mut rgb)?;
     // Colours outside Rec.2020 (saturated ProPhoto) and above white (32-bit) develop at the gamut
     // edge; the part outside it is added back, so unchanged settings keep them.
     let clipped: Vec<[f32; 3]> = rgb.iter().map(|p| p.map(|v| v.clamp(0.0, 1.0))).collect();
@@ -286,7 +287,7 @@ pub fn develop_rgba_scaled(px: &mut [[f32; 4]], w: usize, h: usize, s: &DevelopS
             o[c] += r[c];
         }
     }
-    conv.from_working(&mut out);
+    conv.from_working(&mut out)?;
     for (p, q) in px.iter_mut().zip(out) {
         p[0] = q[0];
         p[1] = q[1];
@@ -301,7 +302,7 @@ pub fn surface_to_working(surf: &Surface, area: Rect, profile: &Profile) -> Resu
     let mut px = vec![[0.0f32; 4]; w * h];
     surf.read_rgba_into(area, &mut px);
     let mut rgb: Vec<[f32; 3]> = px.iter().map(|p| [p[0], p[1], p[2]]).collect();
-    Conv::new(profile)?.to_working(&mut rgb);
+    Conv::new(profile)?.to_working(&mut rgb)?;
     rgb.iter_mut().for_each(|p| *p = p.map(|v| v.max(0.0)));
     Ok((rgb, px.iter().map(|p| p[3]).collect()))
 }
@@ -537,18 +538,18 @@ pub fn lens_vignetting_surface(surf: &Surface, frame: Rect, map: &LensProfileMap
     let bands: Vec<Rect> = (area.y0..area.y1).step_by(BAND as usize).map(|y| Rect::new(area.x0, y, area.x1, (y + BAND).min(area.y1))).collect();
     let out: Vec<(Rect, Vec<f32>)> = bands
         .into_par_iter()
-        .map(|band| {
+        .map(|band| -> Result<_, String> {
             let mut px = vec![[0.0f32; 4]; w * band.height() as usize];
             surf.read_rgba_into(band, &mut px);
             let mut rgb: Vec<[f32; 3]> = px.iter().map(|p| [p[0], p[1], p[2]]).collect();
-            conv.to_working(&mut rgb);
+            conv.to_working(&mut rgb)?;
             for (i, p) in rgb.iter_mut().enumerate() {
                 let x = (area.x0 - frame.x0) as f64 + (i % w) as f64 + 0.5;
                 let y = (band.y0 - frame.y0) as f64 + (i / w) as f64 + 0.5;
                 let g = map.gain(x, y) as f32;
                 *p = p.map(|v| v * g);
             }
-            conv.from_working(&mut rgb);
+            conv.from_working(&mut rgb)?;
             let mut data = surf.read_region(band);
             for (o, (q, a)) in data.chunks_exact_mut(n).zip(rgb.iter().zip(&px)) {
                 let alpha = fmt.alpha.then(|| o[n - 1]);
@@ -557,9 +558,9 @@ pub fn lens_vignetting_surface(surf: &Surface, frame: Rect, map: &LensProfileMap
                     o[n - 1] = a;
                 }
             }
-            (band, data)
+            Ok((band, data))
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     let mut s = surf.clone();
     for (band, data) in out {
         s.write_region(band, &data);
@@ -655,7 +656,7 @@ pub fn red_eye_surface(surf: &Surface, bounds: Rect, eye: &EyeFix, profile: &Pro
     let conv = Conv::new(profile)?;
     {
         use rayon::prelude::*;
-        rgb.par_chunks_mut(8192).for_each(|c| conv.to_working(c));
+        rgb.par_chunks_mut(8192).try_for_each(|c| conv.to_working(c))?;
     }
     // Transparent pixels are no pupil.
     let seen = li_raster::RgbFrame {
@@ -710,7 +711,7 @@ pub fn red_eye_surface(surf: &Surface, bounds: Rect, eye: &EyeFix, profile: &Pro
     if changed.is_empty() {
         return Ok(None);
     }
-    conv.from_working(&mut fixed);
+    conv.from_working(&mut fixed)?;
     let fmt = surf.format();
     let n = fmt.channels();
     let mut data = surf.read_region(area);

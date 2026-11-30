@@ -9069,7 +9069,7 @@
           "name": "PhotoCraft",
           "used_for": "Color: Dot Gain 20%-compatible default working gray, as in Photoshop (#4610)",
           "commit": "4062d40070d248c957a7aea7927c510481c98879",
-          "ours": "crates/pc-cms/src/builtin.rs, crates/pc-cms/tests/coverage/builtin_coverage.rs, crates/pc-engine/src/color_cmds.rs, crates/pc-engine/src/display_color_tests.rs, crates/pc-engine/src/layer_command_tests.rs, crates/pc-ui-egui/src/chrome_ui.rs",
+          "ours": "crates/pc-engine/src/color_cmds.rs, crates/pc-engine/src/display_color_tests.rs, crates/pc-engine/src/layer_command_tests.rs, crates/pc-ui-egui/src/chrome_ui.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",
@@ -11567,19 +11567,6 @@
         },
         {
           "name": "craft-libs",
-          "used_for": "craft-cms: per-profile budgets for decoded curve samples and CLUT values (#815)",
-          "commit": "b59aeeb10a2b8a6d6e427f18d10c87df52dffae0",
-          "ours": "crates/pc-cms/src/profile.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/craft-libs-LICENSE-APACHE",
-            "licenses/craft-libs-LICENSE-MIT",
-            "licenses/craft-libs-NOTICE"
-          ],
-          "url": "https://github.com/storytold/craft-libs/commit/b59aeeb10a2b8a6d6e427f18d10c87df52dffae0"
-        },
-        {
-          "name": "craft-libs",
           "used_for": "EXR: read only the channels and rows a frame needs, and a crafted DWA file no longer crashes (#1953)",
           "commit": "5fd8db24b1c952a480f90dbda4544660cbee1af8",
           "ours": "crates/pc-codecs/src/codecs/dwa_guard.rs, crates/pc-codecs/src/codecs/exr.rs, crates/pc-codecs/tests/it/limits.rs",
@@ -12505,20 +12492,6 @@
             "licenses/photocraft-NOTICE"
           ],
           "url": "https://github.com/storytold/photocraft/commit/f4adb8fb9b9a0608dae983338467b3a0c66658e2"
-        },
-        {
-          "name": "PhotoCraft",
-          "used_for": "fix(cms): charge decoded CLUT values against a per-profile budget (#11055)",
-          "commit": "c6a71929efd1163418a287d21749aa9444b6e916",
-          "ours": "crates/pc-cms/src/profile.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/commit/c6a71929efd1163418a287d21749aa9444b6e916"
         },
         {
           "name": "PhotoCraft",
@@ -15579,6 +15552,13 @@
           ]
         },
         {
+          "name": "Coated FOGRA39 (fitted, craft-cms) ICC profile",
+          "author": "craft-cms contributors, fitted to the FOGRA39 characterisation data (source: Fogra, www.fogra.org)",
+          "used_for": "The built-in Coated FOGRA39 CMYK profile, shipped inside craft-cms.",
+          "licence": "CC0-1.0",
+          "url": "https://github.com/storytold/craft-libs"
+        },
+        {
           "name": "BIZ UDPGothic, BIZ UDMincho, Shippori Mincho, Noto Sans CJK SC, Noto Sans Arabic and Noto Sans Thai (craft-fonts)",
           "author": "The BIZ UDGothic and BIZ UDMincho Project Authors (Morisawa); The Shippori Mincho Project Authors; The Noto Project Authors (Adobe, Google and contributors)",
           "used_for": "Japanese, Simplified Chinese, Arabic and Thai UI/type fallback in desktop builds using the pinned craft-fonts input; all official desktop releases.",
@@ -16439,6 +16419,13 @@
           "used_for": "Lightweight runtime CPU feature detection for aarch64, loongarch64, and x86/x86_64 targets, with no_std support and support for mobile targets including Android and iOS",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/RustCrypto/utils"
+        },
+        {
+          "name": "craft-cms",
+          "version": "0.1.0",
+          "used_for": "Pure-Rust ICC v2/v4 colour management: profile parsing and writing, transforms, rendering intents, black point compensation",
+          "licence": "MIT OR Apache-2.0",
+          "url": "https://github.com/storytold/craft-libs"
         },
         {
           "name": "craft-heif",
@@ -17958,6 +17945,13 @@
           "used_for": "Either acts as rayon or creates a single-threaded facade",
           "licence": "MIT",
           "url": "https://github.com/shssoichiro/maybe-rayon"
+        },
+        {
+          "name": "md-5",
+          "version": "0.10.6",
+          "used_for": "MD5 hash function",
+          "licence": "MIT OR Apache-2.0",
+          "url": "https://github.com/RustCrypto/hashes"
         },
         {
           "name": "md5",

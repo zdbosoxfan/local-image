@@ -95,13 +95,10 @@ fn shared_export_named_profiles_and_cms() {
     let working = lightcraft_codecs::decode(&bytes, Default::default()).unwrap().to_working();
     let samples: Vec<f32> = px.iter().map(|v| *v as f32 / 255.0).collect();
     let mut expected = [0.0; 6];
-    Transform::new(profile, photocraft_cms::builtin::linear_rec2020(), Intent::RelativeColorimetric, true).unwrap().convert_f32(
-        &samples,
-        4,
-        &mut expected,
-        3,
-        false,
-    );
+    Transform::new(profile, photocraft_cms::builtin::linear_rec2020(), Intent::RelativeColorimetric, true)
+        .unwrap()
+        .convert_f32(&samples, 4, &mut expected, 3, false)
+        .unwrap();
     for (got, want) in working.data.iter().flatten().zip(expected) {
         assert!((got - want).abs() < 1e-6, "{got} vs {want}");
     }

@@ -261,7 +261,7 @@ fn display_color(s: &Session, c: Color, scope: Scope) -> Result<Color, String> {
     let transform = photocraft_cms::Transform::new(&source, photocraft_cms::Builtin::Srgb.profile(), s.color.settings.intent(), s.color.settings.bpc)
         .map_err(|e| e.to_string())?;
     let mut values = c.c;
-    transform.apply(&mut values, 4);
+    transform.apply(&mut values, 4).map_err(|e| e.to_string())?;
     Ok(Color::rgba(values[0].clamp(0., 1.), values[1].clamp(0., 1.), values[2].clamp(0., 1.), c.alpha))
 }
 fn native_color(s: &Session, c: Color, scope: Scope) -> Result<Color, String> {
@@ -277,7 +277,7 @@ fn native_color(s: &Session, c: Color, scope: Scope) -> Result<Color, String> {
     }
     let transform = photocraft_cms::Transform::new(&src, &dst, s.color.settings.intent(), s.color.settings.bpc).map_err(|e| e.to_string())?;
     let mut values = c.c;
-    transform.apply(&mut values, 4);
+    transform.apply(&mut values, 4).map_err(|e| e.to_string())?;
     for v in &mut values {
         *v = v.clamp(0., 1.);
     }
@@ -306,7 +306,9 @@ fn preview_color(app: &PhotocraftApp, ui: &egui::Ui, scope: Scope, c: Color) -> 
         transform
     };
     let mut values = c.c;
-    transform.apply(&mut values, 4);
+    if transform.apply(&mut values, 4).is_err() {
+        return c;
+    }
     Color::rgba(values[0].clamp(0., 1.), values[1].clamp(0., 1.), values[2].clamp(0., 1.), c.alpha)
 }
 fn set_current_paint(app: &mut PhotocraftApp, secondary: bool, color: Color) -> Result<(), String> {
@@ -521,7 +523,7 @@ fn import(app: &mut PhotocraftApp, scope: Scope, name: &str, bytes: &[u8]) -> Re
                 if transform.inputs() > 4 || transform.outputs() > 4 {
                     return Err("Unsupported KPL profile channel count".into());
                 }
-                transform.apply(&mut c.c, 4);
+                transform.apply(&mut c.c, 4).map_err(|e| e.to_string())?;
                 c.mode = ColorMode::Rgb;
                 c.c[3] = 0.;
                 Ok(Some(c))
@@ -550,7 +552,7 @@ fn import(app: &mut PhotocraftApp, scope: Scope, name: &str, bytes: &[u8]) -> Re
                     .map_err(|e| e.to_string())?,
             );
         }
-        transforms.get(&w.color.mode).ok_or("Missing palette transform")?.apply(&mut w.color.c, 4);
+        transforms.get(&w.color.mode).ok_or("Missing palette transform")?.apply(&mut w.color.c, 4).map_err(|e| e.to_string())?;
         w.color.mode = mode;
         for c in &mut w.color.c[mode.color_channels()..] {
             *c = 0.;

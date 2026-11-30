@@ -105,6 +105,8 @@ fn srgb_to_cmyk_transform() -> Option<&'static Transform> {
 /// Read the active CMYK profile's exact accelerated RGB → ink and ink → RGB tables.
 /// The callback keeps the profile alive while its borrowed tables are used. `None` means
 /// an unusual analytic profile has no accelerated grids, so a GPU caller can decline it.
+/// The tables do not hold device white: like the conversions here, a GPU caller maps sRGB
+/// white (after clamping) to no ink and no ink to sRGB white itself.
 pub fn with_cmyk_grids<R>(f: impl FnOnce(photocraft_cms::transform::FastGrid<'_>, photocraft_cms::transform::FastGrid<'_>) -> R) -> Option<R> {
     let active = active_cmyk_space();
     let (from, to) = match &active {
@@ -121,17 +123,16 @@ pub fn cmyk_to_rgb(c: [f32; 4]) -> [f32; 3] {
     let mut o = [0.0f32; 3];
     // The active document's embedded CMYK profile, if one is in scope.
     let active = ACTIVE_CMYK.with(|a| match &*a.borrow() {
-        Some(s) => {
-            s.to_srgb.eval_fast(&c, &mut o);
-            true
-        }
+        Some(s) => s.to_srgb.eval_fast(&c, &mut o).is_ok(),
         None => false,
     });
     if !active {
         let Some(t) = cmyk_to_srgb_transform() else {
             return cmyk_to_rgb_naive(c);
         };
-        t.eval_fast(&c, &mut o);
+        if t.eval_fast(&c, &mut o).is_err() {
+            return cmyk_to_rgb_naive(c);
+        }
     }
     o
 }
@@ -143,17 +144,16 @@ pub fn rgb_to_cmyk(rgb: [f32; 3]) -> [f32; 4] {
     let v = [rgb[0].clamp(0.0, 1.0), rgb[1].clamp(0.0, 1.0), rgb[2].clamp(0.0, 1.0)];
     let mut o = [0.0f32; 4];
     let active = ACTIVE_CMYK.with(|a| match &*a.borrow() {
-        Some(s) => {
-            s.from_srgb.eval_fast(&v, &mut o);
-            true
-        }
+        Some(s) => s.from_srgb.eval_fast(&v, &mut o).is_ok(),
         None => false,
     });
     if !active {
         let Some(t) = srgb_to_cmyk_transform() else {
             return rgb_to_cmyk_naive(rgb);
         };
-        t.eval_fast(&v, &mut o);
+        if t.eval_fast(&v, &mut o).is_err() {
+            return rgb_to_cmyk_naive(rgb);
+        }
     }
     o
 }
@@ -207,7 +207,7 @@ mod tests {
             grid_b2a: 9,
             ..Default::default()
         };
-        let p = photocraft_cms::synth::cmyk_profile(&params);
+        let p = photocraft_cms::synth::cmyk_profile(&params).unwrap();
         let bytes = p.to_bytes();
         let space = CmykSpace::for_profile(Some(&bytes)).expect("a CMYK profile other than the default");
         // Cached by allocation.
@@ -220,7 +220,7 @@ mod tests {
         let ink = [0.0, 0.5, 0.5, 0.0];
         let default = cmyk_to_rgb(ink);
         let mut expect = [0.0f32; 3];
-        Transform::new(&p, Builtin::Srgb.profile(), Intent::RelativeColorimetric, true).unwrap().eval(&ink, &mut expect);
+        Transform::new(&p, Builtin::Srgb.profile(), Intent::RelativeColorimetric, true).unwrap().eval(&ink, &mut expect).unwrap();
         let inside = with_cmyk_space(Some(&space), || {
             assert!(active_cmyk_space().is_some());
             cmyk_to_rgb(ink)
@@ -259,9 +259,15 @@ mod tests {
 mod gpu_table_tests {
     use super::*;
 
+    /// What the GPU computes from the grid (`cms_grid` in pc-gpu's compose.wgsl).
     fn eval(g: photocraft_cms::transform::FastGrid<'_>, input: &[f32]) -> Vec<f32> {
-        let mut out = vec![0.0; g.clut.outputs];
-        g.clut.eval(input, &mut out);
+        match g.clut.inputs() {
+            3 if input.iter().all(|v| v.clamp(0.0, 1.0) == 1.0) => return vec![0.0; 4],
+            4 if input.iter().all(|v| *v == 0.0) => return vec![1.0; 3],
+            _ => {}
+        }
+        let mut out = vec![0.0; g.clut.outputs()];
+        g.clut.eval(input, &mut out).unwrap();
         if let Some(post) = g.post {
             for (v, t) in out.iter_mut().zip(post) {
                 let u = v.clamp(0.0, 1.0).sqrt().sqrt() * (t.len() - 1) as f32;
@@ -281,6 +287,7 @@ mod gpu_table_tests {
             grid_b2a: 9,
             ..Default::default()
         })
+        .unwrap()
         .to_bytes();
         let space = CmykSpace::for_profile(Some(&custom)).unwrap();
         for profile in [None, Some(&space)] {

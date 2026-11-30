@@ -545,7 +545,8 @@ fn native_cmyk_adjustment_uses_embedded_profile_on_gpu_canvas() {
         grid_a2b: 5,
         grid_b2a: 9,
         ..Default::default()
-    });
+    })
+    .unwrap();
     doc.icc_profile = Some(profile.to_bytes());
     let mut raster = Layer::raster("ink", doc.pixel_format());
     for x in 0..40 {

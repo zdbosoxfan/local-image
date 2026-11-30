@@ -133,7 +133,8 @@ impl CameraRawDialog {
 
     fn display_image(&self, pixels: &[[f32; 4]]) -> egui::ColorImage {
         let mut display = pixels.to_vec();
-        self.scope_transform.apply(display.as_flattened_mut(), 4);
+        // Refused only for a transform that is not RGB → RGB; the pixels then show unconverted.
+        let _ = self.scope_transform.apply(display.as_flattened_mut(), 4);
         Self::image(&display, self.pw, self.ph)
     }
 
@@ -1121,7 +1122,7 @@ mod develop_tests {
         let layer = d.layer;
         assert_ne!(expected, d.proxy);
         let mut display = expected[0];
-        d.scope_transform.apply(&mut display, 4);
+        d.scope_transform.apply(&mut display, 4).unwrap();
         let enc = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
         assert_eq!(d.display_image(&expected).pixels[0], Color32::from_rgba_unmultiplied(enc(display[0]), enc(display[1]), enc(display[2]), enc(display[3])));
         h.get_by_label("OK").click();

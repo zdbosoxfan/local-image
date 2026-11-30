@@ -275,9 +275,7 @@ mod proof_tests {
         let plain = job.run();
         session.accept(&plain);
         let proof = Proof {
-            profile: Some(
-                ProofProfile::try_from(std::sync::Arc::new(include_bytes!("../../pc-cms/profiles/photocraft-coated-cmyk.icc").to_vec())).unwrap(),
-            ),
+            profile: Some(ProofProfile::try_from(std::sync::Arc::new(photocraft_cms::builtin::COATED_CMYK_ICC.to_vec())).unwrap()),
             simulate_paper: true,
             ..Default::default()
         };

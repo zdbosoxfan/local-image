@@ -1,8 +1,8 @@
 //! ICC profile summaries for the Library over the shared pure-Rust ICC parser, writer and CMS.
 //! Library keeps its serialized matrix/TRC summaries; both halves use photocraft-cms.
 use crate::space::{NamedSpace, Trc, rgb_to_xyz_d50};
-use li_color::{D50, Mat3, RgbSpace, bradford, curve::Curve};
-use photocraft_cms::{Builtin, ColorSpace, Intent, Pcs, Profile, Transform};
+use li_color::{D50, Mat3, RgbSpace, bradford};
+use photocraft_cms::{Builtin, ColorSpace, Curve, Intent, Pcs, Profile, Transform, builtin};
 use serde::{Deserialize, Serialize};
 
 /// Colour model of the profile's device space.
@@ -67,10 +67,10 @@ fn valid_trc(t: &Trc) -> bool {
     }
 }
 fn from_curve(t: &Curve) -> Trc {
-    Trc::from_curve(t)
+    Trc::from_curve(&photocraft_cms::to_li_curve(t))
 }
 fn to_curve(t: &Trc) -> Curve {
-    t.to_curve()
+    photocraft_cms::from_li_curve(&t.to_curve())
 }
 /// Build a deterministic ICC v4 matrix/TRC profile with the shared ICC writer.
 pub fn write_matrix_trc(space: &RgbSpace, trc: &Trc) -> Vec<u8> {
@@ -84,8 +84,7 @@ pub fn write_matrix_trc(space: &RgbSpace, trc: &Trc) -> Vec<u8> {
 }
 /// Standard named profiles are byte-identical in Library and Compositing.
 pub fn write_named(n: NamedSpace) -> Vec<u8> {
-    let builtin = Builtin::from_named(n);
-    builtin.profile().to_bytes().as_ref().clone()
+    builtin::from_named(n).profile().to_bytes().as_ref().clone()
 }
 /// LUT/CMYK fallback uses the same CMS, intent and working profile as the editor.
 pub(crate) fn cms_to_linear_rec2020(icc: &[u8], samples: &[f32], channels: usize) -> Option<Vec<[f32; 3]>> {
@@ -96,9 +95,9 @@ pub(crate) fn cms_to_linear_rec2020(icc: &[u8], samples: &[f32], channels: usize
     {
         return None;
     }
-    let t = Transform::new(&src, photocraft_cms::builtin::linear_rec2020(), Intent::RelativeColorimetric, true).ok()?;
+    let t = Transform::new(&src, builtin::linear_rec2020(), Intent::RelativeColorimetric, true).ok()?;
     let mut out = vec![0.0; samples.len() / channels * 3];
-    t.convert_f32(samples, channels, &mut out, 3, false);
+    t.convert_f32(samples, channels, &mut out, 3, false).ok()?;
     Some(out.as_chunks::<3>().0.to_vec())
 }
 

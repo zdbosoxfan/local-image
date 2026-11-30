@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
+use photocraft_cms::lut3d::f32_to_f16;
 use photocraft_cms::{Builtin, ColorSpace, GamutCheck, Intent, Lut3d, Profile, SampleKind, Transform};
 use photocraft_color::{Color, ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{DocId, Document, Effect, Fill, FxPaint, Layer, LayerContent};
@@ -391,7 +392,7 @@ impl ColorState {
             return Ok(lut);
         }
         let t = self.display_transform_for(doc, display)?;
-        Ok(Lut3d::from_transform(&t, size))
+        Lut3d::from_transform(&t, size).map_err(cms_err)
     }
 
     /// View › 32-bit Preview Options of `doc` when they change the display (a 32-bit document
@@ -422,29 +423,30 @@ impl ColorState {
     }
 
     fn canvas_lut_with(&self, doc: &Document, size: usize, hdr: bool, on: Option<u32>) -> Result<Option<Vec<u8>>> {
-        Ok(self.canvas_lut_float_with(doc, size, hdr, on)?.map(|l| l.to_rgba8()))
+        Ok(self.canvas_lut_texels(doc, size, hdr, on)?.map(|t| t.iter().flat_map(|p| p.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)).collect()))
     }
 
     /// Float-evaluated display/proof LUT, quantised only to half-float at upload for 10-bit.
     pub fn gpu_canvas_lut16f_for(&self, doc: &Document, size: usize, on: Option<u32>) -> Result<Option<Vec<u8>>> {
-        Ok(self.canvas_lut_float_with(doc, size, false, on)?.map(|l| l.to_rgba16f_bytes()))
+        Ok(self.canvas_lut_texels(doc, size, false, on)?.map(|t| t.iter().flatten().flat_map(|v| f32_to_f16(*v).to_le_bytes()).collect()))
     }
 
-    fn canvas_lut_float_with(&self, doc: &Document, size: usize, hdr: bool, on: Option<u32>) -> Result<Option<Lut3d>> {
+    /// The canvas LUT's RGBA texels (red fastest), alpha 1 where Gamut Warning marks the colour.
+    fn canvas_lut_texels(&self, doc: &Document, size: usize, hdr: bool, on: Option<u32>) -> Result<Option<Vec<[f32; 4]>>> {
         let size = size.max(2);
         let pv = self.proof(doc.id);
         let display = self.canvas_display_for(doc, on)?;
         if !pv.enabled && !pv.gamut_warning && !(hdr && crate::proof_sim::hdr_active(self, doc)) {
-            return Ok(display.transform.as_ref().map(|t| Lut3d::from_transform(t, size)));
+            return display.transform.as_ref().map(|t| Lut3d::from_transform(t, size).map(|l| l.data().to_vec()).map_err(cms_err)).transpose();
         }
-        let mut lut = self.display_lut_with(doc, size, hdr, on)?;
+        let mut texels = self.display_lut_with(doc, size, hdr, on)?.data().to_vec();
         let check = if pv.gamut_warning { Some(GamutCheck::new(&display.source, &pv.setup.profile, pv.gamut_threshold).map_err(cms_err)?) } else { None };
         let s = (size - 1) as f32;
-        for (i, px) in lut.data.iter_mut().enumerate() {
+        for (i, px) in texels.iter_mut().enumerate() {
             let rgb = [(i % size) as f32 / s, ((i / size) % size) as f32 / s, (i / (size * size)) as f32 / s];
-            px[3] = if check.as_ref().is_some_and(|c| c.out_of_gamut(&rgb)) { 1.0 } else { 0.0 };
+            px[3] = if check.as_ref().is_some_and(|c| c.out_of_gamut(&rgb).unwrap_or(false)) { 1.0 } else { 0.0 };
         }
-        Ok(Some(lut))
+        Ok(Some(texels))
     }
 }
 
@@ -533,7 +535,7 @@ pub fn composite_to_srgb(doc: &Document, mut buf: photocraft_compose::Buffer) ->
     let dst = Builtin::Srgb.profile();
     if !src.same_colors(dst) {
         let transform = Transform::new(&src, dst, Intent::RelativeColorimetric, true).map_err(cms_err)?;
-        transform.apply(buf.px.as_flattened_mut(), 4);
+        transform.apply(buf.px.as_flattened_mut(), 4).map_err(cms_err)?;
     }
     Ok(buf)
 }
@@ -605,7 +607,8 @@ pub fn convert_surface(s: &Surface, from: ColorMode, to: PixelFormat, t: &Transf
     // Default (untouched) pixel.
     let dp = s.default_pixel();
     let mut dpo = vec![0.0f32; ds];
-    t.convert_f32(&dp, ss, &mut dpo, ds, true);
+    // The channel counts were matched to the transform above, so neither conversion below is refused.
+    let _ = t.convert_f32(&dp, ss, &mut dpo, ds, true);
     let mut out = Surface::with_default(to, &dpo);
     // Convert all tiles in one parallel pass into a staging buffer, then store them.
     let tiles: Vec<_> = s.tiles().map(|(c, t)| (*c, t.clone())).collect();
@@ -618,7 +621,7 @@ pub fn convert_surface(s: &Surface, from: ColorMode, to: PixelFormat, t: &Transf
         SampleType::U16 => SampleKind::U16,
         SampleType::F32 => SampleKind::F32,
     };
-    t.convert_bytes_many(kind, jobs, ss, ds, true);
+    let _ = t.convert_bytes_many(kind, jobs, ss, ds, true);
     for ((c, _), bytes) in tiles.iter().zip(staging.chunks(dst_len.max(1))) {
         out.tile_mut(*c).bytes_mut().copy_from_slice(bytes);
     }
@@ -632,7 +635,10 @@ fn convert_color(c: &mut Color, from: ColorMode, to: ColorMode, t: &Transform) {
     }
     let n = from.color_channels();
     let mut o = [0.0f32; 16];
-    t.eval(&c.c[..n], &mut o);
+    // A transform that does not take this colour's channels leaves the colour as it is.
+    if t.eval(&c.c[..n], &mut o).is_err() {
+        return;
+    }
     let m = to.color_channels();
     let mut nc = [0.0f32; 4];
     for (d, v) in nc.iter_mut().zip(&o[..m.min(4)]) {
@@ -794,19 +800,8 @@ pub fn convert_mode(s: &mut Session, mode: ColorMode, p: &Value) -> Result<Value
 pub fn gamut_mask(doc: &Document, setup: &ProofSetup, threshold: f32) -> Result<(Vec<u8>, usize)> {
     let check = GamutCheck::new(&composite_profile(doc), &setup.profile, threshold).map_err(cms_err)?;
     let buf = photocraft_compose::flatten(doc);
-    let mut count = 0;
-    let mask = buf
-        .px
-        .iter()
-        .map(|p| {
-            if p[3] > 0.0 && check.out_of_gamut(&p[..3]) {
-                count += 1;
-                255
-            } else {
-                0
-            }
-        })
-        .collect();
+    let mut mask = vec![0u8; buf.px.len()];
+    let count = check.mask_rgba(&buf.px, &mut mask).map_err(cms_err)?;
     Ok((mask, count))
 }
 
@@ -1324,13 +1319,13 @@ mod tests {
         let d = doc(&s).clone();
         let t = s.color.display_transform(&d).unwrap();
         let mut o = [0.0f32; 3];
-        t.eval(&[1.0, 1.0, 1.0], &mut o);
+        t.eval(&[1.0, 1.0, 1.0], &mut o).unwrap();
         assert!(o[0] < 0.97, "paper simulation: {o:?}");
         let lut = s.color.display_lut(&d, 17).unwrap();
-        assert_eq!(lut.data.len(), 17 * 17 * 17);
+        assert_eq!(lut.data().len(), 17 * 17 * 17);
         s.execute("view.proofColors", json!({"on": false})).unwrap();
         let t2 = s.color.display_transform(&d).unwrap();
-        t2.eval(&[1.0, 1.0, 1.0], &mut o);
+        t2.eval(&[1.0, 1.0, 1.0], &mut o).unwrap();
         assert!(o.iter().all(|v| (v - 1.0).abs() < 1e-3), "no proof: identity-ish {o:?}");
         // Saturated sRGB blue is outside coated CMYK; mid gray and white are inside.
         let r = s.execute("view.gamutWarning", json!({"on": true})).unwrap();
@@ -1350,7 +1345,7 @@ mod tests {
         assert_eq!(p.color_space, ColorSpace::Rgb);
         let t = s.color.display_transform(doc(&s)).unwrap();
         let mut o = [0.0f32; 3];
-        t.eval(&[0.5, 0.5, 0.5], &mut o);
+        t.eval(&[0.5, 0.5, 0.5], &mut o).unwrap();
         let want = li_color::transfer::linear_to_srgb(0.5f32.powf(1.732));
         assert!(o.iter().all(|v| (v - want).abs() < 2e-3), "Dot Gain gray displays as {want}: {o:?}");
         let s = session("cmyk", 8);
@@ -1437,7 +1432,7 @@ mod settings_tests {
         s.execute("edit.colorSettings", json!({"policyRgb": "convert"})).unwrap();
         let mut v2 = Builtin::Srgb.profile().clone();
         let trc = v2.trc.clone().unwrap();
-        let table = |c: &li_color::curve::Curve| li_color::curve::Curve::Table((0..1024).map(|i| c.eval64(f64::from(i) / 1023.0) as f32).collect());
+        let table = |c: &photocraft_cms::Curve| photocraft_cms::Curve::Table((0..1024).map(|i| c.eval64(f64::from(i) / 1023.0) as f32).collect());
         v2.trc = Some([table(&trc[0]), table(&trc[1]), table(&trc[2])]);
         v2.version = (2, 0x10);
         let bytes = v2.with_encoded_bytes().to_bytes();

@@ -88,7 +88,9 @@ miniz_oxide = { version = "0.8" }
 muda = { version = "0.21", default-features = false }
 photocraft-algo = { path = "crates/pc-algo" }
 photocraft-automation = { path = "crates/pc-automation" }
+# Wraps craft-cms from the craft-libs fork (see photocraft-heif), pinned to the same rev.
 photocraft-cms = { path = "crates/pc-cms" }
+craft-cms = { git = "https://github.com/zdbosoxfan/craft-libs", rev = "52c7f98cd7557f5658612b0b6bf948af4f4187eb" }
 photocraft-codecs = { path = "crates/pc-codecs" }
 photocraft-color = { path = "crates/pc-color" }
 photocraft-compose = { path = "crates/pc-compose" }

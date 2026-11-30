@@ -198,8 +198,8 @@ fn conv_new_roundtrip_for_matrix_profiles() {
         let conv = Conv::new(&profile).unwrap_or_else(|_| panic!("Conv::new failed for {name}"));
         let input = [[0.25, 0.5, 0.75], [0.1, 0.2, 0.9], [0.0, 0.0, 1.0]];
         let mut working = input;
-        conv.to_working(&mut working);
-        conv.from_working(&mut working);
+        conv.to_working(&mut working).unwrap();
+        conv.from_working(&mut working).unwrap();
         for (orig, round) in input.iter().zip(working.iter()) {
             for c in 0..3 {
                 assert!((orig[c] - round[c]).abs() < 1e-4, "{name}: roundtrip error on channel {c}: {} -> {}", orig[c], round[c]);
