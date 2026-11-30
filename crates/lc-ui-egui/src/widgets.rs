@@ -805,6 +805,31 @@ mod access_tests {
         let up = egui::Event::Key { key: egui::Key::ArrowUp, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
         assert_eq!(run(vec![up]).0, Some(2050.0), "a nudge at the warm end is still 50 K");
     }
+
+    #[test]
+    fn temperature_wheel_steps_50_k_at_the_warm_end() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let spec = lightcraft_develop::controls::find("wb.temp").unwrap();
+        let mut frame = 0;
+        let mut run = |events: Vec<egui::Event>| {
+            frame += 1;
+            let raw = crate::headless::HeadlessView::raw_input(vec2(640., 480.), 1., frame as f64 / 60., events);
+            let mut got = (None, Rect::NOTHING);
+            let mut out = ctx.run_ui(raw, |ui| {
+                let id = ui.id().with(spec.id);
+                ui.memory_mut(|m| m.request_focus(id));
+                let value = slider(ui, spec, 2000.0, true, None).value;
+                got = (value, take_registry(ui.ctx()).into_iter().find(|(name, _)| name == "slider:wb.temp").unwrap().1);
+            });
+            out.textures_delta.clear();
+            got
+        };
+        let pos = run(vec![]).1.center();
+        run(vec![egui::Event::PointerMoved(pos)]);
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, 1.0), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE };
+        assert_eq!(run(vec![wheel]).0, Some(2050.0), "one wheel notch is 50 K, like an arrow key, even at the warm end");
+    }
 }
 
 /// Inset body for Develop sections and optional tool actions, using the shared panel metrics.
