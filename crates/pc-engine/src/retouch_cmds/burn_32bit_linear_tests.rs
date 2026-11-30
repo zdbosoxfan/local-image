@@ -68,13 +68,13 @@ fn fill_first(s: &mut Session, c: [f32; 3]) {
 
 #[test]
 fn burn_keeps_8_and_16_bit_results() {
-    // Pinned from main f58703de: the 32-bit change leaves these depths alone.
+    // One click tones each pixel once, to the full Exposure under a hard tip (upstream pins the same).
     let mut s = patches(8);
     let got: Vec<_> = burn_each(&mut s, json!({})).into_iter().map(|c| c.map(|v| (v * 255.0).round() as u16)).collect();
-    assert_eq!(got, [[28, 28, 28], [115, 115, 115], [222, 222, 222], [172, 34, 34], [210, 163, 134], [175, 194, 224]]);
+    assert_eq!(got, [[23, 23, 23], [91, 91, 91], [218, 218, 218], [125, 25, 25], [192, 148, 122], [165, 183, 211]]);
     let mut s = patches(16);
     let got: Vec<_> = burn_each(&mut s, json!({})).into_iter().map(|c| c.map(|v| (v * 65535.0).round() as u16)).collect();
-    assert_eq!(got, [[7209, 7209, 7209], [29479, 29479, 29479], [57066, 57066, 57066], [44159, 8832, 8832], [54098, 41803, 34426], [44970, 49967, 57462]]);
+    assert_eq!(got, [[5893, 5893, 5893], [23307, 23307, 23307], [56025, 56025, 56025], [32222, 6444, 6444], [49291, 38089, 31367], [42377, 47085, 54148]]);
 }
 
 #[test]

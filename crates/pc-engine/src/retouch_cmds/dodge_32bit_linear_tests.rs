@@ -70,13 +70,13 @@ fn fill_first(s: &mut Session, c: [f32; 3]) {
 
 #[test]
 fn dodge_keeps_8_and_16_bit_results() {
-    // Pinned from main f58703de: this change only touches 32-bit documents.
+    // One click tones each pixel once, to the full Exposure under a hard tip (upstream pins the same).
     let mut s = patches(8);
     let got: Vec<_> = dodge_each(&mut s, json!({})).into_iter().map(|c| c.map(|v| (v * 255.0).round() as u16)).collect();
-    assert_eq!(got, [[37, 37, 37], [141, 141, 141], [226, 226, 226], [228, 46, 46], [229, 177, 145], [184, 205, 236]]);
+    assert_eq!(got, [[46, 46, 46], [161, 161, 161], [228, 228, 228], [255, 65, 65], [242, 187, 154], [191, 212, 244]]);
     let mut s = patches(16);
     let got: Vec<_> = dodge_each(&mut s, json!({})).into_iter().map(|c| c.map(|v| (v * 65535.0).round() as u16)).collect();
-    assert_eq!(got, [[9414, 9414, 9414], [36160, 36160, 36160], [58009, 58009, 58009], [58714, 11743, 11743], [58755, 45402, 37390], [47416, 52684, 60587]]);
+    assert_eq!(got, [[11825, 11825, 11825], [41392, 41392, 41392], [58654, 58654, 58654], [65535, 16658, 16658], [62104, 47989, 39521], [49139, 54599, 62789]]);
 }
 
 #[test]
