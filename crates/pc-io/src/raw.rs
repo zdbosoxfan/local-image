@@ -12,7 +12,10 @@ pub fn is_raw(bytes: &[u8]) -> bool {
 /// Develop with Library's camera defaults; unsupported variants use its upright preview.
 pub fn import_raw(name: &str, bytes: &[u8]) -> Result<ImportResult, IoError> {
     let format = format!("{:?}", lightcraft_raw::probe(bytes).ok_or(lightcraft_raw::RawError::NotRaw)?).to_uppercase();
-    let (src, info) = match decoded_source(bytes, &Default::default()) {
+    // Decoded as the camera defaults ask (their highlight mode is applied at decode). The decode
+    // options come from the Raw section and camera profile only, so white balance can wait.
+    let opts = lightcraft_engine::files::RawOptions::of(&lightcraft_develop::DevelopSettings::for_raw(0.0, 0.0));
+    let (src, info) = match decoded_source(bytes, &opts) {
         Ok(decoded) => decoded,
         Err(e) => return undecodable(name, bytes, &format, e),
     };
@@ -264,15 +267,38 @@ mod tests {
         let (w, h) = (64, 40);
         let bytes = lightcraft_raw::testgen::tiff_ep("NIKON CORPORATION", w, h, &mosaic(&scene(w, h), w, [0, 1, 1, 2], 0, 65535), [0, 1, 1, 2], 16, vec![]);
         assert_eq!(lightcraft_raw::probe(&bytes), Some(lightcraft_raw::RawFormat::Nef));
-        let (src, info) = lightcraft_engine::files::load_bytes(&bytes, usize::MAX).unwrap();
+        let (_, info) = lightcraft_engine::files::load_bytes(&bytes, usize::MAX).unwrap();
         assert!(info.raw);
         let settings = camera_defaults(&info);
         let actual = import_raw("camera.nef", &bytes).unwrap();
         let explicit = develop_with_settings("camera.nef", &bytes, &settings.to_json()).unwrap();
         assert_eq!(pixels(&actual), pixels(&explicit));
+        // decoded as Library decodes a photo: with the options its settings ask for
+        let opts = lightcraft_engine::files::RawOptions::of(&settings);
+        let (src, info) = lightcraft_engine::files::load_bytes_with(&bytes, usize::MAX, &opts).unwrap();
         let expected = render_source("camera.nef", &bytes, &Arc::new(src), &info, &settings).unwrap();
         assert_eq!(pixels(&actual), pixels(&expected));
         assert_eq!(actual.document.icc_profile, explicit.document.icc_profile);
+    }
+
+    #[test]
+    fn raw_import_decodes_clipped_highlights_with_the_camera_defaults_mode() {
+        let _test = CACHE_TEST.lock().unwrap();
+        let (w, h) = (64, 40);
+        // brighter than white, so channels clip and the highlight modes differ
+        let bright: Vec<[f32; 3]> = scene(w, h).iter().map(|p| p.map(|c| c * 1.8)).collect();
+        let mut spec = DngSpec::cfa(w, h, mosaic(&bright, w, [0, 1, 1, 2], 0, 65535));
+        spec.as_shot_neutral = Some([0.6, 1.0, 0.8]);
+        let bytes = spec.build();
+        let (_, info) = lightcraft_engine::files::load_bytes(&bytes, usize::MAX).unwrap();
+        let settings = camera_defaults(&info);
+        assert_eq!(settings.raw.highlights, lightcraft_develop::HighlightMode::Opposed);
+        let legacy = lightcraft_develop::DevelopSettings { raw: lightcraft_develop::RawProcessing::legacy(), ..settings.clone() };
+        let explicit = develop_with_settings("bright.dng", &bytes, &settings.to_json()).unwrap();
+        let reconstruct = develop_with_settings("bright.dng", &bytes, &legacy.to_json()).unwrap();
+        assert_ne!(pixels(&explicit), pixels(&reconstruct), "the input exercises the highlight mode");
+        let actual = import_raw("bright.dng", &bytes).unwrap();
+        assert_eq!(pixels(&actual), pixels(&explicit), "opening a raw renders the camera defaults it reports");
     }
 
     /// A healthy raw whose editor decode failed for another reason (low memory headroom, say)
@@ -323,8 +349,10 @@ mod tests {
         assert!(!adapter.to_lowercase().contains("llvmpipe"), "software adapter is not a GPU validation");
         eprintln!("shared raw GPU parity: {adapter}");
         let bytes = dng(96, 64, [0.6, 1.0, 0.8]);
-        let (src, info) = lightcraft_engine::files::load_bytes(&bytes, usize::MAX).unwrap();
+        let (_, info) = lightcraft_engine::files::load_bytes(&bytes, usize::MAX).unwrap();
         let settings = camera_defaults(&info);
+        let opts = lightcraft_engine::files::RawOptions::of(&settings);
+        let (src, info) = lightcraft_engine::files::load_bytes_with(&bytes, usize::MAX, &opts).unwrap();
         let req = lightcraft_pipeline::RenderRequest {
             space: lightcraft_pipeline::OutputSpace::ProPhoto,
             depth: lightcraft_pipeline::OutputDepth::U16,
