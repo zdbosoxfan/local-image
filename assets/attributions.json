@@ -11521,6 +11521,20 @@
           "url": "https://github.com/storytold/photocraft/commit/d1bf7129be3295cd7b12077f92e514fd10dfc37f"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "fix(algo): HDR Toning stays finite when its tone overflows f32 (#14723)",
+          "commit": "79335e9df9fc4e31a788a058d297cd1917568162",
+          "ours": "crates/pc-algo/src/tone.rs, crates/pc-algo/src/tone/hdr_toning_range_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/79335e9df9fc4e31a788a058d297cd1917568162"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
