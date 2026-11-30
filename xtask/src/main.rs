@@ -841,6 +841,23 @@ fallback = "f"
         }
     }
 
+    /// Every download goes through li-ai (host allow-list, mandatory size and SHA-256): no other
+    /// crate of the app reaches an HTTP, TLS or WebSocket client directly. xtask's own release
+    /// tooling is not part of the app.
+    #[test]
+    fn network_clients_are_reached_only_through_li_ai() {
+        const NETWORK: &[&str] =
+            &["ureq", "reqwest", "hyper", "rustls", "native-tls", "openssl", "curl", "isahc", "attohttpc", "minreq", "ehttp", "webpki-roots", "tungstenite"];
+        let direct: Vec<String> = dependency_edges()
+            .unwrap()
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .filter(|(parent, child)| NETWORK.contains(child) && !NETWORK.contains(parent) && !matches!(*parent, "li-ai" | "xtask"))
+            .map(|(parent, child)| format!("{parent} -> {child}"))
+            .collect();
+        assert_eq!(direct, Vec::<String>::new());
+    }
+
     #[test]
     fn listed_native_dependencies_pass() {
         let approved = parse_native_deps(APPROVED).unwrap();
