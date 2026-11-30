@@ -639,4 +639,39 @@ mod local_image_controls_tests {
         let shown = options_text(app(), Tool::MagicWand);
         assert!(shown.iter().any(|t| t.starts_with("Sample Size")), "Magic Wand: {shown:?}");
     }
+
+    /// Double-clicking a Develop layer's thumbnail goes back to Develop, not into the Smart Object.
+    #[test]
+    fn double_clicking_a_develop_layer_thumbnail_returns_to_develop() {
+        let dir = std::env::temp_dir().join(format!("li-panels-develop-thumb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("photo.png");
+        image::RgbImage::from_fn(40, 30, |x, _| image::Rgb([(x * 6) as u8, 120, 60])).save(&path).unwrap();
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        app.host_modes = true;
+        crate::develop_layer::open_photo(&mut app, 7, &path.display().to_string(), &json!({}), "photo.png").unwrap();
+        let mut h = Harness::builder().with_size(vec2(360.0, 650.0)).with_step_dt(1.0 / 60.0).build_ui_state(
+            |ui, app: &mut PhotocraftApp| {
+                if ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
+                    layers(app, ui);
+                }
+            },
+            app,
+        );
+        PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::Studio);
+        h.run_steps(4);
+        let rows = crate::layer_row_ui::recorded(&h.ctx);
+        let row = rows.first().unwrap_or_else(|| panic!("no layer rows")).row;
+        let thumb = pos2(row.left() + 43.0, row.center().y);
+        for _ in 0..2 {
+            h.hover_at(thumb);
+            h.run_steps(1);
+            for pressed in [true, false] {
+                h.event(egui::Event::PointerButton { pos: thumb, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+                h.run_steps(1);
+            }
+        }
+        assert!(h.state().develop_request.as_ref().is_some_and(|origin| origin.photo == 7));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
