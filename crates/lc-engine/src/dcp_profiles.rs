@@ -29,8 +29,10 @@ struct Registry {
 /// for. The files are parsed once, by the first lookup or the thread [`Scan::start`] begins.
 struct Scan {
     roots: Vec<PathBuf>,
-    paths: Vec<PathBuf>,
-    /// Changes when a profile file is added, removed or rewritten.
+    /// The files to parse and how many the size limit and read budgets leave out, from [`budgeted`].
+    files: Vec<PathBuf>,
+    left_out: usize,
+    /// Changes when a file to parse is added, removed or rewritten.
     key: u64,
     registry: OnceLock<Registry>,
     /// Set when [`reload`] puts another scan in its place.
@@ -38,9 +40,8 @@ struct Scan {
 }
 impl Scan {
     fn new(roots: Vec<PathBuf>) -> Self {
-        let paths = profile_paths(&roots);
-        let key = paths.iter().fold(0u64, |key, path| key.wrapping_add(file_key(path)));
-        Scan { roots, paths, key, registry: OnceLock::new(), replaced: AtomicBool::new(false) }
+        let (files, left_out, key) = budgeted(&roots);
+        Scan { roots, files, left_out, key, registry: OnceLock::new(), replaced: AtomicBool::new(false) }
     }
     fn start(roots: Vec<PathBuf>) -> Arc<Self> {
         let scan = Arc::new(Scan::new(roots));
@@ -53,7 +54,7 @@ impl Scan {
     }
     /// Waits while another thread parses the files.
     fn registry(&self) -> &Registry {
-        self.registry.get_or_init(|| read_paths(&self.paths))
+        self.registry.get_or_init(|| read_paths(&self.files, self.left_out))
     }
 }
 /// A scan replaced before its reader got to it is not parsed: back-to-back reloads would otherwise
@@ -130,13 +131,6 @@ pub fn standard_roots() -> Vec<PathBuf> {
 fn hash_bytes(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3))
 }
-/// What [`cache_key`] can learn about a file without reading it: path, size and modification time.
-fn file_key(path: &Path) -> u64 {
-    let meta = path.metadata().ok();
-    let modified = meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
-    let len = meta.map_or(0, |m| m.len());
-    hash_bytes(format!("{}\0{len}\0{}", path.display(), modified.as_nanos()).as_bytes())
-}
 pub fn selection_key(id: &str) -> u64 {
     match id {
         "" => 0,
@@ -174,11 +168,11 @@ pub fn name(id: &str) -> String {
     }
 }
 /// Bound traversal, do not follow symlinks (cycles or paths outside the chosen folder).
-/// The explicitly configured root (last) is read first so the budgets in [`read_paths`] cannot
+/// The explicitly configured root (last) is read first so the budgets in [`budgeted`] cannot
 /// fill with Adobe's system profiles before reaching it. Each root is read breadth-first: Adobe's
 /// one Adobe Standard profile per camera (CameraProfiles/Adobe Standard) comes before the per-camera
 /// alternates nested one level deeper (CameraProfiles/Camera/<model>).
-fn profile_paths(roots: &[PathBuf]) -> Vec<PathBuf> {
+fn profile_paths(roots: &[PathBuf]) -> Vec<(&Path, PathBuf)> {
     let mut paths = Vec::new();
     let mut visited = 0;
     for root in roots.iter().rev() {
@@ -204,43 +198,53 @@ fn profile_paths(roots: &[PathBuf]) -> Vec<PathBuf> {
                 if kind.is_dir() {
                     pending.push_back((path, depth + 1));
                 } else if kind.is_file() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dcp") || ext.eq_ignore_ascii_case("lcp")) {
-                    paths.push(path);
+                    paths.push((root.as_path(), path));
                 }
             }
         }
     }
     let mut seen = std::collections::BTreeSet::new();
-    paths.retain(|path| seen.insert(path.clone()));
+    paths.retain(|(_, path)| seen.insert(path.clone()));
     paths
 }
-fn read_paths(paths: &[PathBuf]) -> Registry {
-    use rayon::prelude::*;
-    let mut reg = Registry::default();
+/// The profile files under `roots` that [`read_paths`] parses, in walk order; how many the size limit
+/// and read budgets leave out; and their [`cache_key`]. The key hashes each file's path below its
+/// root, size and modification time, so a folder keys the same wherever it is mounted, and is 0 with
+/// no files to parse.
+fn budgeted(roots: &[PathBuf]) -> (Vec<PathBuf>, usize, u64) {
     // (files, bytes) read per kind, camera then lens: Adobe installs hundreds of MB of lens
     // profiles, which must not use up the camera profiles' share.
     let mut budgets = [(0usize, 0u64); 2];
-    let mut chosen = Vec::new();
-    for path in paths {
+    let (mut files, mut left_out, mut key) = (Vec::new(), 0, 0u64);
+    for (root, path) in profile_paths(roots) {
         let lens = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lcp"));
-        let size = match path.metadata() {
-            Ok(m) if m.len() <= 32 * 1024 * 1024 => m.len(),
+        let meta = match path.metadata() {
+            Ok(m) if m.len() <= 32 * 1024 * 1024 => m,
             _ => {
-                reg.skipped += 1;
+                left_out += 1;
                 continue;
             }
         };
-        let (files, total) = &mut budgets[usize::from(lens)];
-        if *files == 4096 || *total + size > 256 * 1024 * 1024 {
-            reg.skipped += 1;
+        let (count, total) = &mut budgets[usize::from(lens)];
+        if *count == 4096 || *total + meta.len() > 256 * 1024 * 1024 {
+            left_out += 1;
             continue;
         }
-        *files += 1;
-        *total += size;
-        chosen.push((path, lens));
+        *count += 1;
+        *total += meta.len();
+        let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
+        let below: Vec<_> = path.strip_prefix(root).unwrap_or(&path).iter().map(|part| part.to_string_lossy()).collect();
+        key = key.wrapping_add(hash_bytes(format!("{}\0{}\0{}", below.join("/"), meta.len(), modified.as_nanos()).as_bytes()));
+        files.push(path);
     }
+    (files, left_out, key)
+}
+fn read_paths(files: &[PathBuf], left_out: usize) -> Registry {
+    use rayon::prelude::*;
+    let mut reg = Registry { skipped: left_out, ..Default::default() };
     // Parsed in parallel, inserted in walk order: a later file with the same content replaces an
     // earlier one exactly as a sequential read would.
-    let parsed: Vec<_> = chosen.into_par_iter().map(|(path, lens)| read_profile(path, lens)).collect();
+    let parsed: Vec<_> = files.par_iter().map(|path| read_profile(path)).collect();
     for profile in parsed {
         match profile {
             Parsed::Camera(info, p) => {
@@ -262,7 +266,8 @@ enum Parsed {
     /// Unreadable, or a camera profile naming no camera.
     Unused,
 }
-fn read_profile(path: &Path, lens: bool) -> Parsed {
+fn read_profile(path: &Path) -> Parsed {
+    let lens = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lcp"));
     let Ok(bytes) = std::fs::read(path) else {
         return Parsed::Unused;
     };
@@ -389,7 +394,8 @@ pub fn lens_for_photo(p: &lightcraft_catalog::Photo, s: &lightcraft_develop::Dev
 mod tests {
     use super::*;
     fn read_roots(roots: &[PathBuf]) -> Registry {
-        read_paths(&profile_paths(roots))
+        let (files, left_out, _) = budgeted(roots);
+        read_paths(&files, left_out)
     }
     #[test]
     fn colorprofiles_explicit_folder_survives_a_full_system_profile_scan() {
@@ -465,6 +471,29 @@ mod tests {
         assert_ne!(selection_key("a"), selection_key("b"));
         std::fs::remove_dir_all(dir).unwrap();
     }
+    /// The key changes only with the files the budgets let through, and not with where the folder
+    /// is mounted, so a library on a shared drive keeps its cache across machines.
+    #[test]
+    fn colorprofiles_cache_key_follows_the_read_files_not_the_mount_point() {
+        let dir = std::env::temp_dir().join(format!("lc-profile-key-{}", std::process::id()));
+        let (mac, linux, unread) = (dir.join("Volumes/share/CameraRaw"), dir.join("mnt/share/CameraRaw"), dir.join("unread"));
+        let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        for root in [&mac, &linux] {
+            let file = root.join("CameraProfiles/Nikon D7500 Adobe Standard.dcp");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, include_bytes!("../../lc-raw/data/dcp/NIKON_D7500.dcp")).unwrap();
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(modified).unwrap();
+        }
+        std::fs::create_dir_all(&unread).unwrap();
+        std::fs::File::create(unread.join("oversized.dcp")).unwrap().set_len(32 * 1024 * 1024 + 1).unwrap();
+        let key = Scan::new(vec![mac]).key;
+        assert_ne!(key, 0);
+        assert_eq!(Scan::new(vec![linux.clone()]).key, key);
+        assert_eq!(Scan::new(vec![linux, unread.clone()]).key, key);
+        assert_eq!(Scan::new(vec![unread]).key, 0, "no profile is read, so no cached render depends on one");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Lookups racing the background read get what a synchronous read of the same folders gives:
     /// same-model alternates, a file duplicated between the chosen folder and a system root, and
     /// lens profiles for one lens.
