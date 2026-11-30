@@ -433,6 +433,14 @@ fn jxl_working_bytes(samples: usize) -> Option<usize> {
     samples.checked_mul(4 * 4)?.checked_add(1 << 20)
 }
 
+/// jxl-oxide's reader for one tile. A tile may be a container, and jxl-oxide inflates its `brob`
+/// (Brotli-compressed Exif/XMP) boxes outside its allocation tracker, so a few bytes could ask for
+/// gigabytes: they are dropped first, as a tile's own metadata is never read.
+fn read_jxl(src: &[u8], limit: usize) -> jxl_oxide::Result<jxl_oxide::JxlImage> {
+    let sanitized = photocraft_codecs::sanitize_jxl_brob(src, 0);
+    jxl_oxide::JxlImage::builder().alloc_tracker(jxl_oxide::AllocTracker::with_limit(limit)).read(sanitized.as_deref().unwrap_or(src))
+}
+
 /// One DNG 1.7 JPEG XL tile or strip. Integer samples come back as the code values the stream
 /// stores, floating-point samples as stored. The stream must cover the chunk's pixels inside the
 /// image; it is never allowed to be larger than the chunk.
@@ -441,7 +449,7 @@ fn jpeg_xl(src: &[u8], (cw, ch): (usize, usize), (vw, vh): (usize, usize), cpp: 
     let corrupt = |e: &dyn std::fmt::Display| RawError::Corrupt(format!("JPEG XL tile: {e}"));
     let samples = cw.checked_mul(ch).and_then(|n| n.checked_mul(cpp)).ok_or(RawError::Limit("chunk too large"))?;
     let limit = jxl_working_bytes(samples).ok_or(RawError::Limit("chunk too large"))?;
-    let image = jxl_oxide::JxlImage::builder().alloc_tracker(jxl_oxide::AllocTracker::with_limit(limit)).read(src).map_err(|e| corrupt(&e))?;
+    let image = read_jxl(src, limit).map_err(|e| corrupt(&e))?;
     let (jw, jh) = (image.width() as usize, image.height() as usize);
     if jw > cw || jh > ch || jw < vw || jh < vh {
         return Err(RawError::Corrupt(format!("JPEG XL tile is {jw}×{jh}, the chunk {cw}×{ch}")));
@@ -1106,5 +1114,38 @@ mod batch_tests {
         // chunk_bytes already clips this malformed count to EOF; planning must agree.
         info.byte_counts[0] = u64::MAX;
         assert_eq!(with_memory_budget(allowance, || read(&info)).unwrap(), full);
+    }
+}
+
+#[cfg(test)]
+mod jxl_tests {
+    use super::*;
+
+    /// A 54-byte `brob` box in a tile, which jxl-oxide would inflate to 64 MiB of XMP outside its
+    /// allocation tracker, is dropped before it reads the tile; the pixels still decode.
+    #[test]
+    fn jxl_tile_brotli_bomb_is_dropped() {
+        // 64 MiB of `a`, Brotli-compressed.
+        const BOMB: [u8; 54] = [
+            0xcf, 0xff, 0xff, 0x7f, 0xf8, 0x25, 0xc2, 0xe2, 0xb1, 0x40, 0x20, 0xf7, 0xfe, 0x9f, 0xff, 0xff, 0xff, 0xf0, 0x4b, 0x00, 0xc4, 0x61, 0x01,
+            0x80, 0xee, 0xfd, 0x3f, 0xff, 0xff, 0xff, 0xe1, 0x97, 0x00, 0x88, 0xc3, 0x22, 0x00, 0xdd, 0xfb, 0x7f, 0xfe, 0xff, 0xff, 0xc3, 0x2f, 0x01,
+            0x10, 0x87, 0x05, 0x00, 0xba, 0xf7, 0xff, 0x03,
+        ];
+        let tile = include_bytes!("../tests/fixtures/jxl/cfa-16x16-16bit.jxl");
+        // Signature, ftyp and jxll boxes, then jxlc: the brob box goes before the codestream.
+        let jxlc = 0x29;
+        assert_eq!(&tile[jxlc + 4..jxlc + 8], b"jxlc");
+        let mut bombed = tile[..jxlc].to_vec();
+        bombed.extend_from_slice(&(12 + BOMB.len() as u32).to_be_bytes());
+        bombed.extend_from_slice(b"brobxml ");
+        bombed.extend_from_slice(&BOMB);
+        bombed.extend_from_slice(&tile[jxlc..]);
+        let image = read_jxl(&bombed, jxl_working_bytes(16 * 16).unwrap()).unwrap();
+        assert!(!matches!(image.aux_boxes().first_xml(), jxl_oxide::AuxBoxData::Data(_)), "the XMP is never inflated");
+        let pixels = |src: &[u8]| match jpeg_xl(src, (16, 16), (16, 16), 1, 16, false) {
+            Ok(ChunkPx::U16(px)) => px,
+            _ => panic!("16-bit samples"),
+        };
+        assert_eq!(pixels(&bombed), pixels(tile));
     }
 }

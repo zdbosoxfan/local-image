@@ -17,5 +17,5 @@ pub(crate) mod webp;
 #[cfg(feature = "jxl")]
 pub(crate) mod jxl;
 #[cfg(feature = "jxl")]
-mod jxl_brob;
+pub(crate) mod jxl_brob;
 pub(crate) mod psd;

@@ -4166,6 +4166,7 @@ dependencies = [
  "lightcraft-tiff",
  "log",
  "miniz_oxide 0.8.9",
+ "photocraft-codecs",
  "proptest",
  "quick-xml",
  "rawler",
