@@ -65,7 +65,9 @@ impl SettingsHashes {
 /// Bump when the pipeline's output changes, to invalidate cached thumbnails.
 // 26: Raw Processing defaults to Inpaint Opposed. `hash64` leaves `raw` out at its default, so a
 // raw that never picked a mode keeps its old settings hash while it now renders differently.
-pub const RENDER_CACHE_VERSION: u64 = 26;
+// 27: the default Look is Profile Curve, not Soft Film. `hash64` leaves `look` out at its default,
+// so a raw with a picked DCP that carries a curve keeps its hash while it now renders differently.
+pub const RENDER_CACHE_VERSION: u64 = 27;
 
 /// Thumbnails render at one of these long edges (so window/cell size changes reuse the cache).
 pub const THUMB_SIZES: [usize; 4] = [128, 256, 384, 512];

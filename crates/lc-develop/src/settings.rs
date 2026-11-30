@@ -121,8 +121,12 @@ impl Default for DevelopSettings {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Look {
-    /// A Lightroom-like rendition: bright midtones, a soft toe and a long, gentle shoulder.
+    /// The tone curve (`ProfileToneCurve`) of the camera profile the user picked, through its
+    /// samples; [`Look::Adobe`]'s curve when no profile is picked or the picked one has no curve
+    /// (or an identity one).
     #[default]
+    Profile,
+    /// A Lightroom-like rendition: bright midtones, a soft toe and a long, gentle shoulder.
     Adobe,
     /// darktable's sigmoid: a neutral scene-referred log-logistic curve, hue preserving.
     Sigmoid,
@@ -133,20 +137,22 @@ pub enum Look {
 }
 
 impl Look {
-    pub const ALL: [Look; 3] = [Look::Adobe, Look::Sigmoid, Look::Camera];
+    pub const ALL: [Look; 4] = [Look::Profile, Look::Adobe, Look::Sigmoid, Look::Camera];
     pub fn is_default(&self) -> bool {
         *self == Look::default()
     }
     pub fn label(self) -> &'static str {
         match self {
+            Look::Profile => "Profile Curve",
             Look::Adobe => "Soft Film",
             Look::Sigmoid => "Sigmoid",
             Look::Camera => "Camera",
         }
     }
-    /// The JSON / command name (`adobe`, `sigmoid`, `camera`).
+    /// The JSON / command name (`profile`, `adobe`, `sigmoid`, `camera`).
     pub fn id(self) -> &'static str {
         match self {
+            Look::Profile => "profile",
             Look::Adobe => "adobe",
             Look::Sigmoid => "sigmoid",
             Look::Camera => "camera",

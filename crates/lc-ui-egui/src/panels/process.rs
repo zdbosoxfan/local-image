@@ -7,7 +7,7 @@ use crate::LightcraftApp;
 use crate::theme::Tokens;
 use crate::widgets::register;
 
-/// The Look picker (Soft Film · Sigmoid · Camera) for a raw photo.
+/// The Look picker (Profile Curve · Soft Film · Sigmoid · Camera) for a raw photo.
 pub fn look_row(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
     let t = Tokens::get(ui.ctx());
     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -66,6 +66,7 @@ pub fn look_row(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings)
 /// What each look does (tooltips, the Settings hint).
 pub fn look_hint(l: Look) -> &'static str {
     match l {
+        Look::Profile => "The tone curve of the camera profile you picked; Soft Film when it has none",
         Look::Adobe => "Bright midtones, a soft toe and a long highlight shoulder",
         Look::Sigmoid => "darktable's neutral scene-referred sigmoid curve, hue preserving",
         Look::Camera => "Matches the camera's own JPEG (or a maker-style curve when the file has no preview)",

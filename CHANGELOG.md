@@ -47,6 +47,13 @@ All notable changes to Local Image are recorded here. The format follows
   Reconstruct. A raw's existing AI Denoise and AI mask results go stale once, because the source
   they were made from now decodes differently; run them again. AI Denoise and AI mask results of
   JPEGs and other rendered photos no longer depend on their unused Raw section.
+- Develop: a new Look, Profile Curve, is the default for raw photos. When you pick a camera
+  profile that carries its own tone curve (Adobe Standard and most other DCPs), that curve is the
+  base curve, read through the profile's own samples. With no picked profile, or one whose curve
+  is missing or the identity, it renders as Soft Film. Soft Film, the old default, was never
+  written to a photo's edit, so photos on it move to Profile Curve and change only where a DCP with
+  a curve is picked; photos set to Sigmoid or Camera keep them. Soft Film chosen from now on is
+  kept. The Settings > Import default look keeps the value it is set to.
 
 ### Security
 
