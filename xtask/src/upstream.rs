@@ -415,6 +415,16 @@ fn has_path(repo: &Path, rev: &str, path: &str) -> Result<bool> {
     Ok(out.status.success() && !out.stdout.is_empty())
 }
 
+/// Whether any parent of `commit` holds `path`.
+fn in_a_parent(repo: &Path, commit: &str, path: &str) -> Result<bool> {
+    for parent in git_out(repo, &["rev-parse", &format!("{commit}^@")])?.lines() {
+        if has_path(repo, parent, path)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Places the files upstream moved after we took them. A modified or deleted file whose mapped path
 /// we lack goes to our file under one of its earlier upstream names. A new file in a directory a
 /// traced file moved into is placed by the map when we have that directory. When we lack it, the
@@ -940,12 +950,13 @@ fn earlier_names(
                     earlier.join(", ")
                 )));
             }
-            // Only commits that descend from the rename and hold the name count: a merge of a
-            // branch cut before the rename differs from that branch at the name without using it.
-            let touched = git_out(clone, &["log", "--full-history", "--ancestry-path", "--format=%h", &format!("{renamed_at}..{pre}"), "--", name])?;
+            // Any commit since the rename that adds the name back counts, on whatever line it sits.
+            // A commit that only carries the name on from a parent (an edit on a branch cut before
+            // the rename, or a merge of one) still holds the renamed file, so it does not.
+            let touched = git_out(clone, &["log", "--full-history", "--format=%h", &format!("{renamed_at}..{pre}"), "--", name])?;
             let mut reused = Vec::new();
             for commit in touched.lines() {
-                if has_path(clone, commit, name)? {
+                if has_path(clone, commit, name)? && !in_a_parent(clone, commit, name)? {
                     reused.push(commit);
                 }
             }
@@ -1543,6 +1554,24 @@ skip = ["docs/"]
             Command::new("git").env("GIT_NO_LAZY_FETCH", "1").arg("-C").arg(&self.clone).args(["cat-file", "-e", blob]).status().unwrap().success()
         }
 
+        /// Commits all of the upstream's tree with author and committer date `ts` (unix seconds),
+        /// which sets the order `git log` walks commits on different lines.
+        fn commit_upstream_at(&self, message: &str, ts: u64) -> String {
+            git(&self.clone, &["add", "-A"]);
+            let date = format!("@{ts} +0000");
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&self.clone)
+                .env("GIT_AUTHOR_DATE", &date)
+                .env("GIT_COMMITTER_DATE", &date)
+                .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
+                .args(["commit", "--quiet", "-m", message])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            git(&self.clone, &["rev-parse", "HEAD"])
+        }
+
         /// Merges `branch` into the upstream's main branch, main being the merge's first parent.
         fn merge_upstream(&self, branch: &str) {
             git(&self.clone, &["checkout", "--quiet", "main"]);
@@ -1891,6 +1920,45 @@ skip = ["docs/"]
         let sha = f.commit_upstream("fix(blur): line 2");
 
         assert_refused_clean(&f, &sha, &format!("then used that name again ({})", &reuse[..7]));
+    }
+
+    /// A branch renames blur.rs under filters/ at `rename_ts`, while main, from `main_ts`, drops
+    /// blur.rs, adds a different file under that name (which we take) and drops it again; after
+    /// the merge, a fix to filters/blur.rs. Returns the fix and the commit that reused the name.
+    fn fixture_with_name_reused_on_main_beside_a_branch_rename(name: &str, rename_ts: u64, main_ts: u64) -> (PortFixture, String, String) {
+        let f = PortFixture::new(name);
+        git(&f.clone, &["checkout", "--quiet", "-b", "side"]);
+        f.rename_upstream("crates/algo/src/blur.rs", "crates/algo/src/filters/blur.rs");
+        f.commit_upstream_at("refactor: move blur under filters, on a branch", rename_ts);
+        git(&f.clone, &["checkout", "--quiet", "main"]);
+        std::fs::remove_file(f.clone.join("crates/algo/src/blur.rs")).unwrap();
+        f.commit_upstream_at("drop blur", main_ts);
+        f.write(&f.clone, "crates/algo/src/blur.rs", &lookalike("shim"));
+        let reuse = f.commit_upstream_at("a new, different blur.rs", main_ts + 10);
+        f.write(&f.ours, "crates/pc-algo/src/blur.rs", &lookalike("shim"));
+        f.commit_ours("take the new blur.rs");
+        std::fs::remove_file(f.clone.join("crates/algo/src/blur.rs")).unwrap();
+        f.commit_upstream_at("drop the new blur.rs", main_ts + 20);
+        // A hand resolution keeping the branch's tree.
+        let tree = git(&f.clone, &["rev-parse", "side^{tree}"]);
+        let merge = git(&f.clone, &["commit-tree", &tree, "-p", "main", "-p", "side", "-m", "Merge side"]);
+        git(&f.clone, &["reset", "--quiet", "--hard", &merge]);
+        f.write(&f.clone, "crates/algo/src/filters/blur.rs", &blur(&[(2, "upstream 2")]));
+        let sha = f.commit_upstream_at("fix(filters/blur): line 2", main_ts.max(rename_ts) + 100);
+        (f, sha, reuse)
+    }
+
+    #[test]
+    fn port_refuses_a_name_reused_on_main_after_a_rename_on_a_branch() {
+        let (f, sha, reuse) = fixture_with_name_reused_on_main_beside_a_branch_rename("port-reused-after-branch-rename", 1_800_000_000, 1_900_000_000);
+        assert_refused_clean(&f, &sha, &format!("then used that name again ({})", &reuse[..7]));
+    }
+
+    #[test]
+    fn port_refuses_a_name_reused_on_main_before_a_rename_on_a_branch() {
+        // `git log --follow` meets the main line's blur.rs first here, so either check may catch it.
+        let (f, sha, _) = fixture_with_name_reused_on_main_beside_a_branch_rename("port-reused-before-branch-rename", 1_950_000_000, 1_900_000_000);
+        assert_refused_clean(&f, &sha, "our crates/pc-algo/src/blur.rs may be");
     }
 
     #[test]
