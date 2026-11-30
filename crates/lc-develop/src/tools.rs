@@ -76,10 +76,10 @@ impl Demosaic {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HighlightMode {
-    /// Our chromaticity fill (what every photo used before).
+    /// Our chromaticity fill: the raw decoder's base mode (the Raw section switched off).
     #[default]
     Reconstruct,
-    /// Inpaint opposed (darktable).
+    /// Inpaint opposed (darktable): the default of Raw Processing.
     Opposed,
     /// CFA segmentation before demosaic (darktable).
     Segmentation,
@@ -133,12 +133,7 @@ pub struct RawProcessing {
 
 impl Default for RawProcessing {
     fn default() -> Self {
-        RawProcessing {
-            demosaic: Demosaic::Auto,
-            dual_threshold: 20.0,
-            highlights: HighlightMode::Reconstruct,
-            capture: CaptureSharpening::default(),
-        }
+        RawProcessing { demosaic: Demosaic::Auto, dual_threshold: 20.0, highlights: HighlightMode::Opposed, capture: CaptureSharpening::default() }
     }
 }
 
@@ -146,8 +141,8 @@ impl RawProcessing {
     pub fn is_default(&self) -> bool {
         *self == RawProcessing::default()
     }
-    /// Whether decoding the raw differs from the default (another demosaic or highlight mode,
-    /// or capture sharpening asking for the measured radius).
+    /// Whether decoding the raw differs from the decoder's base (Auto demosaic, Reconstruct): another
+    /// demosaic or highlight mode, the default Inpaint Opposed included.
     pub fn changes_decoding(&self) -> bool {
         self.demosaic != Demosaic::Auto || self.highlights != HighlightMode::Reconstruct
     }

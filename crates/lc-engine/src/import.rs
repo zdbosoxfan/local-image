@@ -1735,6 +1735,7 @@ impl Session {
             source,
             origin: p.source.clone(),
             info: crate::media::source_info(&p),
+            develops_raw: p.develops_raw(),
             settings: p.develop.clone(),
             request: lightcraft_pipeline::RenderRequest::fit(edge, edge),
             key,

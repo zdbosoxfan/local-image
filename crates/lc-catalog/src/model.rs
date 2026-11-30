@@ -486,6 +486,23 @@ mod edited_tests {
     }
 
     #[test]
+    fn reconstruct_on_a_photo_that_defaults_to_inpaint_opposed_is_an_edit() {
+        let mut p = Photo::new(PhotoId(1), Source::Demo { scene: 0 }, "a.arw", "ARW", 10, 10, "2026-10-01T00:00:00");
+        p.kind = MediaKind::Raw;
+        p.as_shot_wb = Some((5200.0, 4.0));
+        assert_eq!(p.import_defaults().raw.highlights, lightcraft_develop::HighlightMode::Opposed);
+        // settings stored without a `raw` section read as the default: not an edit
+        let mut stored = p.import_defaults().to_json();
+        stored.as_object_mut().unwrap().remove("raw");
+        p.develop = Arc::new(DevelopSettings::from_json(&stored).unwrap());
+        assert!(!p.is_edited());
+        let mut d = (*p.develop).clone();
+        d.raw.highlights = lightcraft_develop::HighlightMode::Reconstruct;
+        p.develop = Arc::new(d);
+        assert!(p.is_edited(), "a deliberate Reconstruct is an edit");
+    }
+
+    #[test]
     fn as_shot_slider_labels_are_not_an_edit() {
         let mut p = Photo::new(PhotoId(1), Source::Demo { scene: 0 }, "a.dng", "DNG", 10, 10, "2026-10-01T00:00:00");
         p.kind = MediaKind::Raw;

@@ -414,6 +414,27 @@ mod tests {
     }
 
     #[test]
+    fn inpaint_opposed_is_the_default_and_a_stored_reconstruct_stays() {
+        assert_eq!(DevelopSettings::default().raw.highlights, HighlightMode::Opposed);
+        assert_eq!(DevelopSettings::for_raw(5200.0, 4.0).raw.highlights, HighlightMode::Opposed);
+        // no `raw` section, or one without a mode, reads as the default
+        assert_eq!(DevelopSettings::from_json(&json!({"light": {"exposure": 0.3}})).unwrap().raw, RawProcessing::default());
+        let picked = DevelopSettings::from_json(&json!({"raw": {"demosaic": "rcd"}})).unwrap();
+        assert_eq!((picked.raw.demosaic, picked.raw.highlights), (Demosaic::Rcd, HighlightMode::Opposed));
+
+        // Reconstruct stored explicitly (a preset saved with `to_json_full`) stays, and is an edit
+        let mut reconstruct = DevelopSettings::default();
+        reconstruct.raw.highlights = HighlightMode::Reconstruct;
+        let full = reconstruct.to_json_full();
+        assert_eq!(full["raw"]["highlights"], "reconstruct");
+        assert_eq!(DevelopSettings::from_json(&full).unwrap(), reconstruct);
+        assert_eq!(DevelopSettings::from_json(&reconstruct.to_json()).unwrap(), reconstruct);
+        assert_eq!(DevelopSettings::default().merged(&json!({"raw": {"highlights": "reconstruct"}})).unwrap(), reconstruct);
+        assert!(DevelopSettings::default().is_unedited());
+        assert!(!reconstruct.is_unedited());
+    }
+
+    #[test]
     fn negative_merges_copies_and_resets() {
         let s = DevelopSettings::default().merged(&json!({"negative": {"enabled": true, "d_max": 1.6}})).unwrap();
         assert!(s.negative.enabled);

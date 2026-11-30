@@ -54,9 +54,10 @@ pub fn preview_key(key: &str) -> String {
     format!("{key}-{PREVIEW_EDGE}")
 }
 /// What a result depends on besides the photo's content and the model: the raw decoding of the
-/// source it was made from (camera profile, highlight recovery, demosaic; 0 for the defaults).
-pub fn source_options(d: &lightcraft_develop::DevelopSettings) -> u64 {
-    decoding_key(crate::files::RawOptions::of(d))
+/// source it was made from (camera profile, highlight recovery, demosaic; 0 for the defaults, and
+/// always for a photo that doesn't develop from raw data: [`crate::files::RawOptions::of_source`]).
+pub fn source_options(d: &lightcraft_develop::DevelopSettings, develops_raw: bool) -> u64 {
+    decoding_key(crate::files::RawOptions::of_source(develops_raw, d))
 }
 /// [`source_options`] of `o`. The profile registry's generation (every DCP installed on this
 /// computer) is left out: installing or updating a profile for another camera must not discard
@@ -66,8 +67,8 @@ fn decoding_key(o: crate::files::RawOptions) -> u64 {
 }
 /// Whether `a` was made under `d`'s raw decoding (a result made under other settings isn't
 /// applied: AI Denoise has to run again).
-pub fn matches_decoding(a: &lightcraft_develop::DenoiseRef, d: &lightcraft_develop::DevelopSettings) -> bool {
-    a.raw == source_options(d)
+pub fn matches_decoding(a: &lightcraft_develop::DenoiseRef, d: &lightcraft_develop::DevelopSettings, develops_raw: bool) -> bool {
+    a.raw == source_options(d, develops_raw)
 }
 pub fn can_denoise(s: &Session, id: PhotoId) -> Result<(), String> {
     let p = s.catalog.photo(id).ok_or("no such photo")?;
@@ -183,8 +184,8 @@ impl Session {
             return Err("AI Denoise is already running on this photo.".into());
         }
         let p = self.catalog.photo(id).ok_or("no such photo")?.clone();
-        let raw_key = source_options(&p.develop);
-        let raw_opts = if p.develops_raw() { crate::files::RawOptions::of(&p.develop) } else { Default::default() };
+        let raw_key = source_options(&p.develop, p.develops_raw());
+        let raw_opts = crate::files::RawOptions::of_source(p.develops_raw(), &p.develop);
         let family = match p.develop.enhance.denoise_model {
             DenoiseModel::Auto => {
                 if crate::media::source_info(&p).raw {
@@ -950,18 +951,18 @@ mod tests {
             source: lightcraft_develop::AiKey(source.0),
             model: DenoiseModel::Raw,
             preview: false,
-            raw: source_options(&d),
+            raw: source_options(&d, true),
             region: None,
         });
         let src = Arc::new(RgbFrame { width: 4, height: 4, data: vec![[0.1; 3]; 16] });
-        let mixed = |d: &lightcraft_develop::DevelopSettings| super::super::for_render(&src, &Arc::new(d.clone()), Some(source)).0.data[0][0];
+        let mixed = |d: &lightcraft_develop::DevelopSettings| super::super::for_render(&src, &Arc::new(d.clone()), Some(source), true).0.data[0][0];
         assert_eq!(mixed(&d), 0.5, "made under these settings: applied");
         let mut highlights = d.clone();
         highlights.raw.highlights = lightcraft_develop::HighlightMode::Clip;
         let mut profile = d.clone();
         profile.camera_profile = "matrix".into();
         for changed in [&highlights, &profile] {
-            assert!(!matches_decoding(&changed.enhance.ai.unwrap(), changed));
+            assert!(!matches_decoding(&changed.enhance.ai.unwrap(), changed, true));
             assert_eq!(mixed(changed), 0.1, "made under other raw settings: not applied");
         }
         let mut capture = d.clone();
@@ -971,15 +972,49 @@ mod tests {
     }
 
     #[test]
+    fn a_rendered_photos_ai_denoise_key_ignores_its_raw_section() {
+        let mut d = lightcraft_develop::DevelopSettings::default();
+        let key = result_key("0123", "rendered-decoding-test");
+        store::put_rgb(Kind::Denoise, &key, &RgbFrame { width: 4, height: 4, data: vec![[0.5; 3]; 16] }, None).unwrap();
+        let source = lightcraft_preview::Hash128(0x5eed);
+        // a JPEG is decoded with the default options, whatever its Raw section says
+        assert_eq!(source_options(&d, false), 0);
+        assert_ne!(source_options(&d, true), 0, "the default Inpaint Opposed decodes a raw differently");
+        d.enhance.denoise = 100.0;
+        d.enhance.ai = Some(lightcraft_develop::DenoiseRef {
+            key: lightcraft_develop::AiKey::parse(&key).unwrap(),
+            source: lightcraft_develop::AiKey(source.0),
+            model: DenoiseModel::Rgb,
+            preview: false,
+            raw: source_options(&d, false),
+            region: None,
+        });
+        let src = Arc::new(RgbFrame { width: 4, height: 4, data: vec![[0.1; 3]; 16] });
+        let mixed = |d: &lightcraft_develop::DevelopSettings| super::super::for_render(&src, &Arc::new(d.clone()), Some(source), false).0.data[0][0];
+        let mut reconstruct = d.clone();
+        reconstruct.raw.highlights = lightcraft_develop::HighlightMode::Reconstruct;
+        let mut profile = d.clone();
+        profile.camera_profile = "matrix".into();
+        for s in [&d, &reconstruct, &profile] {
+            assert!(matches_decoding(&s.enhance.ai.unwrap(), s, false));
+            assert_eq!(mixed(s), 0.5, "the unused Raw section doesn't throw the result away");
+        }
+        store::delete(Kind::Denoise, &key);
+    }
+
+    #[test]
     fn ai_denoise_results_survive_installing_camera_profiles() {
-        let d = lightcraft_develop::DevelopSettings::default();
+        // the decoder's base decoding (Reconstruct), which results stored before decoding keys
+        // existed were made under
+        let mut d = lightcraft_develop::DevelopSettings::default();
+        d.raw.highlights = lightcraft_develop::HighlightMode::Reconstruct;
         let installed = |generation: u64| crate::files::RawOptions { profile_generation: generation, ..crate::files::RawOptions::of(&d) };
         // a result stored before decoding keys existed (0), and one made before a DCP for another
         // camera was installed, both match the default decoding with profiles on this computer
         assert_eq!(decoding_key(installed(0x5eed_0001)), 0);
         assert_eq!(decoding_key(installed(0x5eed_0001)), decoding_key(installed(0x5eed_0002)));
         // choosing a profile still asks for AI Denoise again
-        let chosen = lightcraft_develop::DevelopSettings { camera_profile: "dcp:0123456789abcdef".into(), ..Default::default() };
+        let chosen = lightcraft_develop::DevelopSettings { camera_profile: "dcp:0123456789abcdef".into(), ..d.clone() };
         let chosen = crate::files::RawOptions { profile_generation: 0x5eed_0001, ..crate::files::RawOptions::of(&chosen) };
         assert_ne!(decoding_key(chosen), 0);
     }
@@ -1178,7 +1213,7 @@ mod integration_tests {
         assert!(d.enhance.ai.unwrap().preview);
         assert!(s.export_job(id, 0, 0, lightcraft_pipeline::OutputSpace::Srgb, lightcraft_pipeline::OutputDepth::U8).is_err());
         let src = Arc::new(RgbFrame::new(32, 24));
-        let (out, _) = super::super::session::for_render(&src, &d, Some(lightcraft_preview::Hash128(987)));
+        let (out, _) = super::super::session::for_render(&src, &d, Some(lightcraft_preview::Hash128(987)), false);
         assert!(Arc::ptr_eq(&out, &src));
         s.start_denoise(id, true).unwrap();
         s.enhance_poll();

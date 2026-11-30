@@ -266,7 +266,8 @@ pub fn denoise_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopS
             }
             return;
         }
-        if d.enhance.ai.is_some_and(|a| !lightcraft_engine::enhance::denoise::matches_decoding(&a, d)) {
+        let develops_raw = app.session.catalog.photo(id).is_some_and(|p| p.develops_raw());
+        if d.enhance.ai.is_some_and(|a| !lightcraft_engine::enhance::denoise::matches_decoding(&a, d, develops_raw)) {
             dim(ui, "The Raw Processing or camera profile changed after AI Denoise ran: run it again to apply it.");
         } else if d.enhance.ai.is_some_and(|a| a.preview) {
             dim(ui, "Preview: a 1024 px area at full resolution. Apply AI Denoise to the whole photo before exporting.");

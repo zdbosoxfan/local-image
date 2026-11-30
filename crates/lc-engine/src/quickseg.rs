@@ -281,10 +281,11 @@ impl Session {
         let mut settings = settings?.clone();
         settings.masks.clear();
         let render = self.preview_job(id, INPUT_EDGE, INPUT_EDGE, false, &settings)?;
+        let p = self.catalog.photo(id)?;
         Some(QuickRun {
             geometry: mask_geometry(&settings),
-            source: crate::enhance::source_hash(self.catalog.photo(id)?),
-            raw: crate::enhance::denoise::source_options(&settings),
+            source: crate::enhance::source_hash(p),
+            raw: crate::enhance::denoise::source_options(&settings, p.develops_raw()),
             shape: shape.clone(),
             kind,
             invert: matches!(shape, MaskShape::Background { .. }),
@@ -328,8 +329,9 @@ impl Session {
     /// now (a mask removed or changed meanwhile is left alone). The models' errors.
     pub(crate) fn apply_mask_fills(&mut self, id: PhotoId, fills: Vec<crate::enhance::MaskFill>) -> (bool, Vec<String>) {
         let Some(d) = self.develop_of(id) else { return (false, vec![]) };
-        let source = self.catalog.photo(id).map(|p| crate::enhance::source_hash(p));
-        let raw = crate::enhance::denoise::source_options(&d);
+        let photo = self.catalog.photo(id);
+        let source = photo.map(|p| crate::enhance::source_hash(p));
+        let raw = crate::enhance::denoise::source_options(&d, photo.is_some_and(|p| p.develops_raw()));
         let geometry = mask_geometry(&d);
         let mut d = (*d).clone();
         let (mut changed, mut errors) = (false, Vec::new());
@@ -558,7 +560,7 @@ mod tests {
         let pending = MaskFill {
             geometry: mask_geometry(&s.develop_of(id).unwrap()),
             source: crate::enhance::source_hash(s.catalog.photo(id).unwrap()),
-            raw: crate::enhance::denoise::source_options(&s.develop_of(id).unwrap()),
+            raw: crate::enhance::denoise::source_options(&s.develop_of(id).unwrap(), false),
             shape: MaskShape::Sky { seg: None },
             mask,
             comp: 0,
@@ -583,7 +585,7 @@ mod tests {
         let pending = MaskFill {
             geometry: mask_geometry(&s.develop_of(id).unwrap()),
             source: crate::enhance::source_hash(&photo),
-            raw: crate::enhance::denoise::source_options(&photo.develop),
+            raw: crate::enhance::denoise::source_options(&photo.develop, photo.develops_raw()),
             shape: MaskShape::Sky { seg: None },
             mask: photo.develop.masks.last().unwrap().id,
             comp: 0,
@@ -608,16 +610,26 @@ mod tests {
     #[test]
     fn background_mask_results_leave_changed_mapping_and_decoding_alone() {
         use crate::enhance::MaskFill;
+        use lightcraft_catalog::Op;
         use serde_json::json;
         for change in ["orientation", "geometry", "lens", "raw"] {
             let mut s = Session::with_demo();
             let id = s.active().unwrap();
+            if change == "raw" {
+                // a raw photo: its Raw Processing decodes the source
+                let mut p = (**s.catalog.photo(id).unwrap()).clone();
+                p.kind = lightcraft_catalog::MediaKind::Raw;
+                s.catalog.apply(Op::RemovePhoto { id }).unwrap();
+                s.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+            }
             s.execute("mask.add", &json!({"kind": "sky"})).unwrap();
             let original = s.develop_of(id).unwrap();
+            let develops_raw = s.catalog.photo(id).unwrap().develops_raw();
+            assert_eq!(develops_raw, change == "raw");
             let pending = MaskFill {
                 geometry: mask_geometry(&original),
                 source: crate::enhance::source_hash(s.catalog.photo(id).unwrap()),
-                raw: crate::enhance::denoise::source_options(&original),
+                raw: crate::enhance::denoise::source_options(&original, develops_raw),
                 shape: MaskShape::Sky { seg: None },
                 mask: original.masks[0].id,
                 comp: 0,
@@ -640,10 +652,10 @@ mod tests {
     }
 
     #[test]
-    fn background_mask_results_keep_crop_tone_depth_and_completed_upright_edits() {
+    fn background_mask_results_keep_crop_tone_depth_completed_upright_and_unused_raw_edits() {
         use crate::enhance::MaskFill;
         use serde_json::json;
-        for change in ["crop", "tone", "depth", "upright"] {
+        for change in ["crop", "tone", "depth", "upright", "raw"] {
             let mut s = Session::with_demo();
             let id = s.active().unwrap();
             s.execute("mask.add", &json!({"kind": if change == "depth" { "depth" } else { "sky" }})).unwrap();
@@ -656,7 +668,7 @@ mod tests {
             let pending = MaskFill {
                 geometry: mask_geometry(&original),
                 source: crate::enhance::source_hash(s.catalog.photo(id).unwrap()),
-                raw: crate::enhance::denoise::source_options(&original),
+                raw: crate::enhance::denoise::source_options(&original, false),
                 shape: original.masks[0].components[0].shape.clone(),
                 mask: original.masks[0].id,
                 comp: 0,
@@ -677,6 +689,8 @@ mod tests {
                     }
                 }
                 "upright" => edited.geometry.upright_transform = Some(lightcraft_geom::Homography::IDENTITY),
+                // the demo photo isn't a raw: its Raw section doesn't decode the source
+                "raw" => edited.raw.highlights = lightcraft_develop::HighlightMode::Reconstruct,
                 _ => unreachable!(),
             }
             s.set_develop(id, edited.clone(), "Edit").unwrap();
@@ -700,7 +714,7 @@ mod tests {
         let ids: Vec<u32> = s.develop_of(id).unwrap().masks.iter().map(|m| m.id).collect();
         let seg = to_segmask(&[0.9; 64], 8, 8, false, GRID);
         let source = crate::enhance::source_hash(s.catalog.photo(id).unwrap());
-        let raw = crate::enhance::denoise::source_options(&s.develop_of(id).unwrap());
+        let raw = crate::enhance::denoise::source_options(&s.develop_of(id).unwrap(), false);
         let fills = [ids[0], ids[1], ids[2], 999]
             .map(|mask| MaskFill {
                 geometry: mask_geometry(&s.develop_of(id).unwrap()),

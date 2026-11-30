@@ -38,6 +38,15 @@ All notable changes to Local Image are recorded here. The format follows
   exactly at 16 and 32 bits (within one level at 8 bits). It asks for a radius of 0.1 to 1000 px
   (default 4) and is refused on an empty layer, a non-pixel layer, a targeted alpha channel, Quick
   Mask or shown layer mask, and in CMYK and Lab, where the split does not add back up.
+- Raw photos rebuild clipped highlights with Inpaint Opposed by default instead of Reconstruct,
+  including edits already in the library, sidecars and Develop layers that never picked a mode
+  (their highlights may render differently). A Reconstruct saved on purpose, in a preset say,
+  stays; pick the mode under Raw Processing > Highlight Reconstruction. Develop presets, import
+  presets and copied settings saved before this change that include the Detail group (where Raw
+  Processing lives) store Reconstruct explicitly, so applying or pasting them still sets
+  Reconstruct. A raw's existing AI Denoise and AI mask results go stale once, because the source
+  they were made from now decodes differently; run them again. AI Denoise and AI mask results of
+  JPEGs and other rendered photos no longer depend on their unused Raw section.
 
 ### Security
 

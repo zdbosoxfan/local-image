@@ -98,7 +98,7 @@ fn raw_processing_defaults_and_is_default() {
         json!({
             "demosaic": "auto",
             "dual_threshold": 20.0,
-            "highlights": "reconstruct",
+            "highlights": "opposed",
             "capture": {
                 "enabled": false,
                 "radius": 0.0,
@@ -112,8 +112,9 @@ fn raw_processing_defaults_and_is_default() {
 
 #[test]
 fn raw_processing_changes_decoding_only_for_demosaic_and_highlights() {
-    let default = RawProcessing::default();
-    assert!(!default.changes_decoding());
+    let base: RawProcessing = serde_json::from_value(json!({"highlights": "reconstruct"})).unwrap();
+    assert!(!base.changes_decoding());
+    assert!(RawProcessing::default().changes_decoding(), "Inpaint Opposed is not the decoder's base");
 
     let demosaic_changed: RawProcessing = serde_json::from_value(json!({
         "demosaic": "rcd",
