@@ -1865,8 +1865,6 @@ fn settings_dialog_by_keyboard_and_clicks() {
     h.settle(SETTLE);
 }
 
-/// F: full-screen preview (arrows step, I cycles the info overlay, Esc exits); ⌘I cycles the
-/// overlay in Detail; ⇧⌘F asks the host for window full screen.
 /// Upstream lightcraft #3837: with a filter active, the info overlay starts below the loupe's
 /// filter pill instead of under it; the full-screen preview has no pill and keeps the usual top.
 #[test]
@@ -1894,6 +1892,8 @@ fn the_info_overlay_starts_below_the_filter_pill() {
     assert_eq!(overlay_top(&h), 12.0);
 }
 
+/// F: full-screen preview (arrows step, I cycles the info overlay, Esc exits); ⌘I cycles the
+/// overlay in Detail; ⇧⌘F asks the host for window full screen.
 #[test]
 fn full_screen_preview_and_info_overlay_by_keyboard() {
     use crate::state::InfoOverlay;
