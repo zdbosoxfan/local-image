@@ -397,6 +397,88 @@ fn local_state(root: &Path, ours: &str, pre: &str) -> Result<Local> {
     })
 }
 
+/// Places the files upstream moved after we took them. A modified or deleted file whose mapped path
+/// we lack goes to our file under one of its earlier upstream names. A new file goes where the
+/// commit's traced files show its directory went: under the deepest directory of a traced file
+/// that holds it, renamed as that directory was. Two candidates are refused, naming both.
+fn follow_renames(
+    root: &Path,
+    clone: &Path,
+    sha: &str,
+    map: &PathMap,
+    moved_since: &dyn Fn(&str) -> Result<bool>,
+    changes: &mut [Change],
+    refused: &mut Vec<String>,
+) -> Result<()> {
+    let parent = |p: &str| p.rfind('/').map_or(String::new(), |i| p[..=i].to_string());
+    // (upstream directory now, its name before), from each traced file that changed directory.
+    let mut moves: Vec<(String, String)> = Vec::new();
+    for c in changes.iter_mut().filter(|c| c.status != 'A') {
+        if local_state(root, &c.ours, "")? != Local::Missing {
+            continue;
+        }
+        match earlier_names(root, clone, sha, map, moved_since, &c.from)?.as_slice() {
+            [] => {}
+            [(before, ours)] => {
+                println!("followed upstream rename {before} -> {}", c.from);
+                if parent(before) != parent(&c.from) {
+                    moves.push((parent(&c.from), parent(before)));
+                }
+                c.ours = ours.clone();
+            }
+            many => {
+                let names: Vec<String> = many.iter().map(|(before, ours)| format!("{before} (our {ours})")).collect();
+                refused.push(format!("{}: earlier upstream names match more than one file of ours: {}", c.from, names.join(", ")));
+            }
+        }
+    }
+    for c in changes.iter_mut().filter(|c| c.status == 'A') {
+        let Some(now) = moves.iter().map(|(now, _)| now).filter(|now| c.from.starts_with(now.as_str())).max_by_key(|now| now.len()) else { continue };
+        let mut befores: Vec<&str> = moves.iter().filter(|(n, _)| n == now).map(|(_, b)| b.as_str()).collect();
+        befores.sort_unstable();
+        befores.dedup();
+        match befores.as_slice() {
+            [before] => {
+                let renamed = format!("{before}{}", &c.from[now.len()..]);
+                if let Route::To(ours) = map.route(&renamed, moved_since)? {
+                    println!("followed upstream rename {before} -> {now} for {}", c.from);
+                    c.ours = ours;
+                }
+            }
+            many => refused.push(format!("{}: upstream renamed {now} from more than one directory: {}", c.from, many.join(", "))),
+        }
+    }
+    Ok(())
+}
+
+/// The earlier upstream names of `path` before `sha` whose mapped file we have, with that file.
+/// Exact renames are followed first; similar ones only when exact renames find nothing.
+fn earlier_names(root: &Path, clone: &Path, sha: &str, map: &PathMap, moved_since: &dyn Fn(&str) -> Result<bool>, path: &str) -> Result<Vec<(String, String)>> {
+    for renames in ["-M100%", "-M"] {
+        let log = git_out(clone, &["log", "--follow", renames, "--name-status", "--format=", &format!("{sha}^"), "--", path])?;
+        // Each line is `<status>\t<path>`, or `R<score>\t<old>\t<new>` at a rename.
+        let mut names: Vec<&str> = Vec::new();
+        for name in log.lines().flat_map(|l| l.split('\t').skip(1)) {
+            if name != path && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        let mut found: Vec<(String, String)> = Vec::new();
+        for name in names {
+            if let Route::To(ours) = map.route(name, moved_since)?
+                && local_state(root, &ours, "")? != Local::Missing
+                && !found.iter().any(|(_, o)| *o == ours)
+            {
+                found.push((name.to_string(), ours));
+            }
+        }
+        if !found.is_empty() {
+            return Ok(found);
+        }
+    }
+    Ok(Vec::new())
+}
+
 const COMMIT_SECTION: &str = "## Upstream commit ports";
 
 /// `cargo xtask port <repo> <sha>`: applies one upstream commit at our paths with a three-way
@@ -463,6 +545,9 @@ pub fn port(root: &Path, key: &str, rev: &str, upstream_dir: &Path, mode: PortMo
     }
     // A hand port of paths the map cannot place is recorded with the files the caller names.
     let named = mode == PortMode::Record && !options.files.is_empty();
+    if !named {
+        follow_renames(root, &clone, &sha, map, &moved_since, &mut changes, &mut refused)?;
+    }
     if !refused.is_empty() && !named {
         let hint = if mode == PortMode::Record { "\nto record a port finished by hand, name our files: --record --files <a,b>" } else { "" };
         return refuse(format!("{sha} touches paths that cannot be ported automatically:\n  {}{hint}", refused.join("\n  ")));
@@ -922,6 +1007,12 @@ skip = ["docs/"]
             std::fs::write(path, text).unwrap();
         }
 
+        fn rename_upstream(&self, from: &str, to: &str) {
+            let to = self.clone.join(to);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::rename(self.clone.join(from), to).unwrap();
+        }
+
         fn commit_upstream(&self, message: &str) -> String {
             git(&self.clone, &["add", "-A"]);
             git(&self.clone, &["commit", "--quiet", "-m", message]);
@@ -1097,6 +1188,55 @@ skip = ["docs/"]
         f.commit_ours("back to the upstream's old");
         assert_eq!(f.port_with(&sha, PortMode::Apply, &allow), PortStatus::Applied);
         assert_eq!(git(&f.ours, &["diff", "--cached", "--name-status"]), format!("M\tcrates/pc-algo/src/blur.rs\nD\t{ours}"));
+    }
+
+    #[test]
+    fn port_follows_an_upstream_rename_to_our_file() {
+        let f = PortFixture::new("port-rename");
+        f.write(&f.ours, "crates/pc-algo/src/blur.rs", &blur(&[(15, "ours 15")]));
+        f.commit_ours("local change");
+        f.rename_upstream("crates/algo/src/blur.rs", "crates/algo/src/filters/blur.rs");
+        f.commit_upstream("refactor: move blur under filters");
+        f.write(&f.clone, "crates/algo/src/filters/blur.rs", &blur(&[(2, "upstream 2")]));
+        let sha = f.commit_upstream("fix(blur): line 2");
+
+        assert_eq!(f.port(&sha, PortMode::Apply), PortStatus::Applied);
+        assert_eq!(git(&f.ours, &["diff", "--cached", "--name-only"]), "crates/pc-algo/src/blur.rs");
+        assert_eq!(git(&f.ours, &["show", ":crates/pc-algo/src/blur.rs"]), blur(&[(2, "upstream 2"), (15, "ours 15")]).trim_end());
+        assert!(f.read("docs/PORTS.md").ends_with(&PortFixture::row(&sha, "fix(blur): line 2")));
+    }
+
+    #[test]
+    fn port_places_a_new_file_in_a_renamed_directory_beside_ours() {
+        let f = PortFixture::new("port-rename-dir");
+        f.rename_upstream("crates/algo/src/blur.rs", "crates/algo/src/filters/blur.rs");
+        f.commit_upstream("refactor: move blur under filters");
+        f.write(&f.clone, "crates/algo/src/filters/blur.rs", &blur(&[(2, "upstream 2")]));
+        f.write(&f.clone, "crates/algo/src/filters/blur/edge_tests.rs", "edges\n");
+        let sha = f.commit_upstream("fix(blur): edges");
+
+        assert_eq!(f.port(&sha, PortMode::Apply), PortStatus::Applied);
+        assert_eq!(git(&f.ours, &["diff", "--cached", "--name-only"]), "crates/pc-algo/src/blur.rs\ncrates/pc-algo/src/blur/edge_tests.rs");
+        assert_eq!(f.read("crates/pc-algo/src/blur/edge_tests.rs"), "edges\n");
+    }
+
+    #[test]
+    fn port_refuses_a_rename_history_that_matches_two_files_of_ours() {
+        let f = PortFixture::new("port-rename-ambiguous");
+        f.write(&f.ours, "crates/pc-algo/src/smooth.rs", &blur(&[]));
+        f.commit_ours("a second copy");
+        f.rename_upstream("crates/algo/src/blur.rs", "crates/algo/src/smooth.rs");
+        f.commit_upstream("rename blur to smooth");
+        f.rename_upstream("crates/algo/src/smooth.rs", "crates/algo/src/filters/smooth.rs");
+        f.commit_upstream("move smooth under filters");
+        f.write(&f.clone, "crates/algo/src/filters/smooth.rs", &blur(&[(2, "upstream 2")]));
+        let sha = f.commit_upstream("fix(smooth): line 2");
+
+        let why = f.refused(&sha, PortMode::Apply);
+        assert!(why.contains("crates/algo/src/smooth.rs (our crates/pc-algo/src/smooth.rs)"), "{why}");
+        assert!(why.contains("crates/algo/src/blur.rs (our crates/pc-algo/src/blur.rs)"), "{why}");
+        assert_eq!(git(&f.ours, &["status", "--porcelain", "--untracked-files=all"]), "");
+        assert_eq!(f.read("docs/PORTS.md"), PORTS_INTRO);
     }
 
     #[test]

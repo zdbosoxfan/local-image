@@ -23,7 +23,10 @@ the upstream licence as an SPDX identifier, and the date of the port (YYYY-MM-DD
 updated to a newer upstream commit, update its row (commit and date) rather than adding another.
 A whole PhotoCraft, LightCraft or VectorCraft commit is ported with `cargo xtask port <repo> <sha>`,
 which applies it at our paths (`docs/upstream-paths.toml`) and adds its row to the commit table at
-the end of this file.
+the end of this file. When upstream moved a file after we took it, `port` follows the file's rename
+history (exact renames first) to our copy, and puts a new file from a moved directory where the
+commit's followed files show that directory went in our tree; it prints each rename it followed and
+refuses when the history matches two of our files.
 
 | Our file | Upstream project | Upstream path | Upstream commit | Licence | Date | Used for |
 |---|---|---|---|---|---|---|
