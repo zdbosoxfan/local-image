@@ -11532,6 +11532,19 @@
           "url": "https://github.com/storytold/lightcraft/commit/b2929857804be4db3ba55cb5370ab31ff36af04f"
         },
         {
+          "name": "craft-libs",
+          "used_for": "craft-cms: LUT file parsing fixes and GamutCheck::mask_rgba (ports of open PhotoCraft PRs) (#860)",
+          "commit": "eadfaf85ed44e892cd6da77546d36f5dbe0da49b",
+          "ours": "crates/li-color/src/lutfile.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/craft-libs-LICENSE-APACHE",
+            "licenses/craft-libs-LICENSE-MIT",
+            "licenses/craft-libs-NOTICE"
+          ],
+          "url": "https://github.com/storytold/craft-libs/commit/eadfaf85ed44e892cd6da77546d36f5dbe0da49b"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
