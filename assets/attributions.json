@@ -11507,6 +11507,19 @@
         },
         {
           "name": "LightCraft",
+          "used_for": "develop,pipeline,color: add Process::V9 checked warm-green WB fallback (#587) (#4599)",
+          "commit": "08179b9bc3f75dc54134b1ce402cfd2d0a841b38",
+          "ours": "crates/li-color/src/cct.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/08179b9bc3f75dc54134b1ce402cfd2d0a841b38"
+        },
+        {
+          "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
           "ours": "crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/cmd/query.rs, crates/lc-engine/src/tests_xmp.rs",
