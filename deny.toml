@@ -27,11 +27,10 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant merged into zbus 6; via eframe/accesskit_unix; no compatible upgrade yet" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names merged into zbus 6; via eframe/accesskit_unix; no compatible upgrade yet" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive merged into zbus 6; via eframe/accesskit_unix; no compatible upgrade yet" },
-    # chrono, flagged unmaintained 2026-11 (no fixed version exists). Comes in through
-    # lightcraft-raw -> rawler =0.8.0 (the latest rawler, which requires chrono ^0.4) and
-    # photocraft-automation -> rmcp 3.9 (chrono unconditional before rmcp 3.12). Clears when rawler
-    # moves to jiff or time and rmcp no longer pulls it. Recorded 2026-11-30.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no fixed version; via rawler =0.8.0 (lightcraft-raw) and rmcp 3.9 (photocraft-automation); clears when both drop chrono" },
+    # chrono, flagged unmaintained 2026-11 (no fixed version exists). Its only path is
+    # lightcraft-raw -> rawler =0.8.0, the latest rawler, which requires chrono ^0.4. Clears when
+    # rawler moves to jiff or time. Recorded 2026-11-30.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no fixed version; only via rawler =0.8.0 (lightcraft-raw); clears when rawler drops chrono" },
 ]
 
 [licenses]
