@@ -348,8 +348,34 @@ pub fn merge_with_progress(w: usize, h: usize, imgs: &[&[[f32; 4]]], opts: &Merg
             let m = s / sw;
             ((s2 / sw - m * m).max(0.0)).sqrt() as f32
         });
+        // A frame whose radiance can't agree with the base's is a ghost too, also where the frames
+        // are clipped or black and so carry no weight above (#14020): each value bounds the log
+        // radiance (an interval; one-sided where it is clipped), and a pixel is a ghost when some
+        // frame's interval misses the base's by more than a factor of two in any channel.
+        // Frames the alignment left uncovered (alpha 0) say nothing about the pixel.
+        let clash: Vec<bool> = super::support::par_map(w * h, |i| {
+            if imgs[base][i][3] <= 0.0 {
+                return false;
+            }
+            let bounds = |j: usize, c: usize| -> (f64, f64) {
+                let v = imgs[j][i][c].clamp(0.0, 1.0);
+                let l = g_at(&response[c], v) - log_dt[j];
+                match v {
+                    _ if v >= 0.98 => (l, f64::INFINITY),
+                    _ if v <= 0.02 => (f64::NEG_INFINITY, l),
+                    _ => (l, l),
+                }
+            };
+            (0..3).any(|c| {
+                let (blo, bhi) = bounds(base, c);
+                (0..p).filter(|&j| j != base && imgs[j][i][3] > 0.0).any(|j| {
+                    let (lo, hi) = bounds(j, c);
+                    lo - bhi > std::f64::consts::LN_2 || blo - hi > std::f64::consts::LN_2
+                })
+            })
+        });
         for i in 0..w * h {
-            ghost[i] = if score[i] > 0.35 { 1.0 } else { 0.0 };
+            ghost[i] = if score[i] > 0.35 || clash[i] { 1.0 } else { 0.0 };
         }
         // Grow and feather the mask.
         let r = (w.max(h) as f32 / 200.0).max(2.0);

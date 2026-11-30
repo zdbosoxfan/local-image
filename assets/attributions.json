@@ -11493,6 +11493,20 @@
           "url": "https://github.com/storytold/photocraft/commit/2fc63aee8f287a79264dba3437387c5f51dfd578"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Merge to HDR Pro: Remove ghosts catches a moved object where frames are clipped (#14020)",
+          "commit": "c3fa1c57de6b35824050d6ca16976dd2c040c0b3",
+          "ours": "crates/lc-merge/src/editor/hdr.rs, crates/pc-algo/src/hdr_ghost_clipped_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/c3fa1c57de6b35824050d6ca16976dd2c040c0b3"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",

@@ -308,3 +308,7 @@ mod alpha_coverage {
         assert!(no_coverage.px.iter().all(|p| *p == [0.0; 4]));
     }
 }
+
+#[cfg(test)]
+#[path = "hdr_ghost_clipped_tests.rs"]
+mod hdr_ghost_clipped_tests;
