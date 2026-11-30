@@ -265,3 +265,47 @@ fn space_held_over_the_crop_tool_pans_and_leaves_the_crop() {
     assert_eq!(develop(&h), before, "the drag moved the crop");
     assert_ne!(h.app.ui.pan, pan, "the drag did not pan");
 }
+
+/// A grid showing the demo catalog, three photos selected with the second active.
+fn grid(view: crate::state::ViewMode) -> (Headless, Vec<lightcraft_catalog::PhotoId>) {
+    let services = Services { png: None, ..Default::default() };
+    let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), services);
+    app.ui.settings.gpu = false;
+    app.ui.view = view;
+    let mut h = Headless::new(app, [1200.0, 800.0], 1.0);
+    let ids: Vec<_> = h.app.session.visible_cloned().into_iter().take(3).collect();
+    let r = h.request("engine.execute", json!({"command": "library.select", "params": {"ids": ids.iter().map(|p| p.0).collect::<Vec<_>>(), "active": ids[1].0}}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    (h, ids)
+}
+
+/// Upstream lightcraft #4417: Space in the grid opens the active photo in Detail at Fit with the
+/// selection kept, as in Lightroom Classic; a second Space there toggles the zoom and stays.
+#[test]
+fn space_in_the_grid_opens_the_active_photo_then_toggles_the_zoom() {
+    use crate::state::ViewMode;
+    for view in [ViewMode::PhotoGrid, ViewMode::SquareGrid] {
+        let (mut h, ids) = grid(view);
+        space(&mut h, "press");
+        assert_eq!(h.app.ui.view, ViewMode::Detail, "Space from {view:?}");
+        assert_eq!(h.app.session.active(), Some(ids[1]));
+        assert_eq!(h.app.session.selection.ids, ids);
+        assert_eq!(h.app.ui.zoom, Zoom::Fit, "opens fitted to the window");
+        space(&mut h, "press");
+        assert_eq!(h.app.ui.view, ViewMode::Detail, "a second Space stays in Detail");
+        assert_ne!(h.app.ui.zoom, Zoom::Fit, "and toggles the zoom");
+    }
+}
+
+/// With nothing selected, Space leaves the grid as it is.
+#[test]
+fn space_in_the_grid_without_a_photo_does_nothing() {
+    use crate::state::ViewMode;
+    for view in [ViewMode::PhotoGrid, ViewMode::SquareGrid] {
+        let (mut h, _) = grid(view);
+        h.app.session.selection = Default::default();
+        space(&mut h, "press");
+        assert_eq!(h.app.ui.view, view);
+    }
+}
