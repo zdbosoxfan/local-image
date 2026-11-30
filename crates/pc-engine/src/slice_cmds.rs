@@ -436,7 +436,8 @@ fn divide(s: &mut Session, p: &Value) -> Result<Value> {
 fn list(s: &mut Session) -> Result<Value> {
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let all: Vec<Value> = slices::resolve(&d.doc).iter().map(|r| resolved_json(&d.doc, r)).collect();
-    Ok(json!({"slices": all, "locked": s.file_menu.slices_locked}))
+    let warnings: Vec<String> = slices::overflow_warning(&d.doc).into_iter().collect();
+    Ok(json!({"slices": all, "locked": s.file_menu.slices_locked, "warnings": warnings}))
 }
 
 fn layer_based(s: &mut Session, p: &Value) -> Result<Value> {

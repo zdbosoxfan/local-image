@@ -169,11 +169,23 @@ pub struct ResolvedSlice {
     pub kind: SliceKind,
 }
 
+/// The most stored slices [`resolve`] considers; later ones in the list are left out. Photoshop
+/// documents hold a few hundred at most, but a file's slice resource is only bounded by its size,
+/// and [`auto_slices`] is quadratic in the slice count. The canvas resolves slices on every
+/// repaint, so this keeps a hostile list to well under a second of work.
+pub const MAX_RESOLVED_SLICES: usize = 10_000;
+
+/// A warning naming how many stored slices [`resolve`] leaves out (`None` when it considers all).
+pub fn overflow_warning(doc: &Document) -> Option<String> {
+    let n = doc.slices.list.len().checked_sub(MAX_RESOLVED_SLICES).filter(|n| *n > 0)?;
+    Some(format!("{n} stored slices past the first {MAX_RESOLVED_SLICES} were ignored"))
+}
+
 /// The visible part of every stored slice (later slices cover earlier ones, as in Photoshop),
-/// clipped to the canvas.
-fn clipped(doc: &Document) -> Vec<(u32, Rect)> {
+/// clipped to the canvas, each with its index in the list (the first [`MAX_RESOLVED_SLICES`]).
+fn clipped(doc: &Document) -> Vec<(usize, Rect)> {
     let canvas = doc.bounds();
-    doc.slices.list.iter().map(|s| (s.id, s.rect.intersect(&canvas))).filter(|(_, r)| !r.is_empty()).collect()
+    doc.slices.list.iter().take(MAX_RESOLVED_SLICES).map(|s| s.rect.intersect(&canvas)).enumerate().filter(|(_, r)| !r.is_empty()).collect()
 }
 
 /// Rectangles that tile `canvas` minus `taken`. The canvas is cut into a grid along every slice
@@ -252,20 +264,22 @@ pub fn auto_slices(canvas: Rect, taken: &[Rect]) -> Vec<Rect> {
 
 /// Every slice of `doc` in display order (see [`ResolvedSlice`]). Without user or layer slices
 /// the whole canvas is one auto slice named `<base>` alone (as Photoshop's Save for Web names
-/// it); with several, generated names are numbered `<base>_NN`.
+/// it); with several, generated names are numbered `<base>_NN`. Stored slices past
+/// [`MAX_RESOLVED_SLICES`] are left out (see [`overflow_warning`]).
 pub fn resolve(doc: &Document) -> Vec<ResolvedSlice> {
     let base = base_name(doc);
     let stored = clipped(doc);
     let rects: Vec<Rect> = stored.iter().map(|(_, r)| *r).collect();
-    let mut all: Vec<(Option<u32>, Rect)> = stored.iter().map(|(id, r)| (Some(*id), *r)).collect();
+    let mut all: Vec<(Option<usize>, Rect)> = stored.iter().map(|(i, r)| (Some(*i), *r)).collect();
     all.extend(auto_slices(doc.bounds(), &rects).into_iter().map(|r| (None, r)));
     all.sort_by_key(|(_, r)| (r.y0, r.x0));
     let single = all.len() == 1;
     all.into_iter()
         .enumerate()
-        .map(|(i, (id, rect))| {
-            let s = id.and_then(|id| doc.slices.get(id));
-            let number = i + 1;
+        .map(|(n, (i, rect))| {
+            let s = i.and_then(|i| doc.slices.list.get(i));
+            let id = s.map(|s| s.id);
+            let number = n + 1;
             let name = match s.map(|s| s.name.as_str()).filter(|n| !n.is_empty()) {
                 Some(n) => n.to_string(),
                 None if single => base.clone(),
@@ -426,6 +440,18 @@ mod tests {
         assert_eq!(user.origin, SliceOrigin::User);
         d.slices.list[0].name = "logo".into();
         assert!(resolve(&d).iter().any(|s| s.name == "logo"));
+    }
+
+    #[test]
+    fn slices_past_the_limit_are_left_out() {
+        let mut d = Document::new("many.psd", Size::new(100, 100), ColorMode::Rgb, SampleType::U8);
+        d.slices.list = (0..MAX_RESOLVED_SLICES + 5).map(|i| Slice { id: i as u32 + 1, rect: Rect::new(0, 0, 10, 10), ..Default::default() }).collect();
+        let ids: Vec<u32> = resolve(&d).iter().filter_map(|s| s.id).collect();
+        assert_eq!(ids.len(), MAX_RESOLVED_SLICES);
+        assert!(ids.iter().all(|&id| id as usize <= MAX_RESOLVED_SLICES));
+        assert!(overflow_warning(&d).unwrap().starts_with("5 stored slices"));
+        d.slices.list.truncate(MAX_RESOLVED_SLICES);
+        assert_eq!(overflow_warning(&d), None);
     }
 
     #[test]
