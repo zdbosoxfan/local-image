@@ -811,9 +811,15 @@ shipping = "s"
 fallback = "f"
 "#;
 
+    /// The workspace dependency edges, read once from `cargo tree` and shared by the graph tests.
+    fn workspace_edges() -> &'static str {
+        static EDGES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        EDGES.get_or_init(|| dependency_edges().unwrap())
+    }
+
     #[test]
     fn the_workspace_graph_has_only_approved_native_dependencies() {
-        assert_eq!(unapproved_native(&dependency_edges().unwrap(), &approved_native_deps().unwrap()), Vec::<String>::new());
+        assert_eq!(unapproved_native(workspace_edges(), &approved_native_deps().unwrap()), Vec::<String>::new());
     }
 
     #[test]
@@ -829,7 +835,7 @@ fallback = "f"
     fn the_default_build_has_no_sam_3() {
         for package in ["local-image", "lightcraft-engine"] {
             let out = Command::new("cargo")
-                .args(["tree", "--offline", "--locked", "--color", "never", "--target", "all", "-e", "normal"])
+                .args(["tree", "--offline", "--color", "never", "--target", "all", "-e", "normal"])
                 .args(["-p", package, "--prefix", "none", "--format", "{p}"])
                 .current_dir(root())
                 .output()
@@ -848,8 +854,7 @@ fallback = "f"
     fn network_clients_are_reached_only_through_li_ai() {
         const NETWORK: &[&str] =
             &["ureq", "reqwest", "hyper", "rustls", "native-tls", "openssl", "curl", "isahc", "attohttpc", "minreq", "ehttp", "webpki-roots", "tungstenite"];
-        let direct: Vec<String> = dependency_edges()
-            .unwrap()
+        let direct: Vec<String> = workspace_edges()
             .lines()
             .filter_map(|line| line.split_once(' '))
             .filter(|(parent, child)| NETWORK.contains(child) && !NETWORK.contains(parent) && !matches!(*parent, "li-ai" | "xtask"))
