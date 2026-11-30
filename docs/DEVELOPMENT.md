@@ -27,14 +27,35 @@ The earlier 0.7 Python/WebView implementation remains available in Git history.
   Set `LOCAL_IMAGE_INKSCAPE` to the executable when it is not on `PATH`; on Windows use
   `C:\Program Files\Inkscape\bin\inkscape.com`. Full nightly hosts must verify both tools before starting the workspace suite.
 
+## Native dependencies
+
+Rust is the base and the default (owner decision, 2026-11-30, replacing the earlier pure-Rust
+rule). A non-Rust dependency (C/C++, assembly, a system library or one loaded at run time) is
+allowed when it is clearly the better option, and only with an entry in
+[`docs/native-deps.toml`](native-deps.toml) that records:
+
+* **reason:** why it beats the Rust options, and who decided it and when;
+* **licence:** the SPDX expression of the native code (it must also pass `deny.toml`);
+* **platforms:** where it is compiled or loaded;
+* **shipping:** how it is built or shipped: static, vendored, system or dynamic library;
+* **fallback:** how the app behaves without it: a Cargo feature or a graceful fallback where
+  reasonable, or why there is none.
+
+`cargo xtask deps-native` (also `deps-pure`, the old name) enforces the list over the `cargo tree`
+of every platform: a crate that is native itself (ring, openssl-sys, openssl-src, aws-lc-sys,
+aws-lc-rs) or that build-depends on `cc`, `cmake` or `bindgen` must have an entry, and every
+entry must have all five fields. An entry's `only-under` limits which dependents may pull the crate
+in. The check cannot see system libraries linked through `pkg-config` or `links`, or libraries
+opened at run time; record those in the same file by hand.
+
 ## Crypto provider exception
 
 TLS uses rustls with the ring provider because the pure-Rust rustls-rustcrypto provider carried
 unfixed RustSec advisories. Under the 2026-10-25 TLS security decision, ring (`Apache-2.0 AND ISC`)
-is the one C/assembly dependency added for TLS, and only under rustls (directly or via
-rustls-webpki). The `deps-pure` check enforces this: `ring` is allowed only under `rustls` or
-`rustls-webpki`, and its `cc` build dependency only under `ring`. Older C/assembly code is still
-allowed through xtask's `CC_KNOWN` list: tract-linalg's assembly kernels (used by li-seg's ONNX
+is the C/assembly dependency added for TLS, and only under rustls (directly or via
+rustls-webpki). Its entry in `docs/native-deps.toml` enforces this with
+`only-under = ["rustls", "rustls-webpki"]`. The crates xtask once listed in `CC_KNOWN` moved to the
+same file unchanged: blake3's unused `cc`, tract-linalg's assembly kernels (used by li-seg's ONNX
 inference), wayland-backend's log shim, and platform-only crates.
 
 ## Build and run
@@ -159,10 +180,11 @@ Packaging is Rust too (`xtask/`, run through the `cargo xtask` alias):
   (`portable.txt` keeps settings in `LocalImageData\` beside the exe). Both are signed when
   `WINDOWS_CERTIFICATE` or the Azure Trusted Signing variables are set (`cargo xtask sign`).
 * `cargo xtask check-icons` checks the MSI's shortcut icons (ICE50) without building.
-* `cargo xtask deps-pure` rejects C-building crates across all platforms, except the known `cc`
-  parents in xtask and the [2026-10-25 TLS security decision](#crypto-provider-exception):
-  `ring` under `rustls` or `rustls-webpki`, and `cc` under `ring`. It also runs as an xtask unit
-  test. HTTPS uses rustls
+* `cargo xtask deps-native` rejects native-code crates across all platforms unless
+  [`docs/native-deps.toml`](native-deps.toml) approves them (see
+  [Native dependencies](#native-dependencies)); `ring` is approved only under `rustls` or
+  `rustls-webpki` ([2026-10-25 TLS security decision](#crypto-provider-exception)). It also runs
+  as an xtask unit test. HTTPS uses rustls
   with ring's C/assembly crypto (set per agent in `crates/li-ai/src/tls.rs`), and blake3 uses
   its `pure` feature.
 

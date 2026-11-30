@@ -34,9 +34,10 @@ Status as of 2026-10-09.
 ### Decisions
 
 * **One develop engine everywhere.** Library Develop, Develop layers in Compositing, and the Camera Raw Filter all render through `lc-pipeline`.
-* **darktable: port, don't track.** We don't vendor darktable or pull its updates automatically. It is C/GTK/OpenCL, so it can't be merged into a pure-Rust app. Instead:
+* **darktable: port, don't track.** We don't vendor darktable or pull its updates automatically. It is C/GTK/OpenCL, so its code can't be merged into our Rust code. Porting stays the default:
   * each algorithm is ported to Rust, and its upstream path and commit are recorded in `PORTS.md`;
-  * `cargo xtask upstream-check` lists upstream changes since the ported commit, so updates are reviewed and re-ported on purpose.
+  * `cargo xtask upstream-check` lists upstream changes since the ported commit, so updates are reviewed and re-ported on purpose;
+  * since 2026-11-30 Rust is the base rather than the only language, so depending on a darktable C library is an option when it is clearly better, recorded in [`native-deps.toml`](native-deps.toml) ([Native dependencies](DEVELOPMENT.md#native-dependencies)).
 * **Reuse before writing new code.** We use existing libraries and the app's existing paths where they exist: the `lensfun` crate, PSD smart objects and the Camera Raw Filter mapping, Compositing's AI engines, and the model downloader.
 * **Licences:** only GPL-3.0-or-later or more permissive code is ported. The whole app is GPL-3.0-or-later.
 
