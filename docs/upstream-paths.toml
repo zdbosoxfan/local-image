@@ -75,10 +75,8 @@ skip = ["docs/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/", "nix/", 
 "crates/sysmem/" = "crates/lc-sysmem/"
 "crates/ui-egui/" = "crates/lc-ui-egui/"
 
-[lightcraft.moved]
-"crates/tiff/" = { ours = "crates/lc-tiff/", to = "craft-libs craft-tiff", at = "c5d60d2fa7afa4e0d29bfba25dd30a64e71b62a4" }   # 2026-11-11, PR 4088
-
 [lightcraft.unmapped]
+"crates/tiff/" = "moved to craft-libs craft-tiff in c5d60d2fa; Local Image uses craft-tiff as a git dependency (2026-11-30)"
 "crates/color/" = "merged into li-color; port by hand"
 "crates/raster/" = "merged into li-raster; port by hand"
 "crates/testkit/" = "merged into li-testkit; port by hand"

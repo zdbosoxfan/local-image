@@ -97,7 +97,17 @@ pub struct File<'a> {
 impl<'a> File<'a> {
     /// The header, or `None` when this is not a (Big)TIFF.
     pub fn parse(b: &'a [u8]) -> Option<Self> {
-        let (order, big, first_ifd) = crate::reader::strict_header(b).ok()?;
+        let order = match b.get(0..2)? {
+            b"II" => ByteOrder::Little,
+            b"MM" => ByteOrder::Big,
+            _ => return None,
+        };
+        // Strict magic: the raw-container variants (ORF, RW2) that `Tiff::parse` accepts are not image files.
+        let (big, first_ifd) = match order.read_u16(b, 2)? {
+            42 => (false, u64::from(order.read_u32(b, 4)?)),
+            43 if order.read_u16(b, 4)? == 8 && order.read_u16(b, 6)? == 0 => (true, order.read_u64(b, 8)?),
+            _ => return None,
+        };
         Some(Self { b, le: order == ByteOrder::Little, big, first_ifd })
     }
 

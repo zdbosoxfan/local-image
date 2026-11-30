@@ -3,15 +3,10 @@ name = "lightcraft-tiff"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "LightCraft TIFF/IFD reader and writer (L0)"
+description = "craft-tiff under its Local Image name, plus a zero-copy directory reader and EXIF helpers (L0)"
 
 [lints]
 workspace = true
 
 [dependencies]
-log = { workspace = true }
-serde = { workspace = true }
-thiserror = { workspace = true }
-
-[dev-dependencies]
-proptest = { workspace = true }
+craft-tiff = { workspace = true }

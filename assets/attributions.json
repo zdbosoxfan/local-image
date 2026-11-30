@@ -9564,19 +9564,6 @@
         },
         {
           "name": "LightCraft",
-          "used_for": "tiff: bound total entries across a parse (#2136)",
-          "commit": "555eb4c9fd28b433b10a8fb162b532a66109079d",
-          "ours": "crates/lc-tiff/src/reader.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/commit/555eb4c9fd28b433b10a8fb162b532a66109079d"
-        },
-        {
-          "name": "LightCraft",
           "used_for": "Never crash: Fix demosaic panic on a NaN black level",
           "commit": "cef6f2d4b8da3c1c81c2351eea90f28f44940d32",
           "ours": "crates/lc-raw/src/dng.rs, crates/lc-raw/src/lib.rs",
@@ -10464,7 +10451,7 @@
           "name": "LightCraft",
           "used_for": "security/raw: bound hostile-memory paths in raw decoders",
           "commit": "d00df6319cd382b67c25f2d4bd540b87261318eb",
-          "ours": "crates/lc-raw/src/dngwrite.rs, crates/lc-raw/src/opcodes.rs, crates/lc-raw/src/preview.rs, crates/lc-raw/src/tiffraw.rs, crates/lc-raw/tests/it/dng.rs, crates/lc-tiff/src/image.rs",
+          "ours": "crates/lc-raw/src/dngwrite.rs, crates/lc-raw/src/opcodes.rs, crates/lc-raw/src/preview.rs, crates/lc-raw/src/tiffraw.rs, crates/lc-raw/tests/it/dng.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -10477,7 +10464,7 @@
           "name": "LightCraft",
           "used_for": "security/meta,merge,raw,tiff,denoise: bound memory sized by attacker-shaped inputs",
           "commit": "d8ceb3a6af2b5bd86fdcb947eb8a4f5b1c372125",
-          "ours": "crates/lc-meta/src/xmp.rs, crates/lc-tiff/src/makernote.rs, crates/lc-merge/src/lib.rs, crates/lc-merge/src/pano/camera.rs, crates/lc-merge/src/pano/mod.rs, crates/lc-merge/tests/it/pano_coverage.rs, crates/lc-engine/src/merge.rs, crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/preset_import.rs, crates/lc-engine/src/crs.rs, crates/lc-meta/src/xmp_merge.rs, crates/lc-meta/src/file_info.rs, crates/lc-meta/src/exif.rs, crates/lc-meta/src/lib.rs, crates/lc-tiff/src/reader.rs, crates/pc-engine/src/vector_packages/pdf_export.rs",
+          "ours": "crates/lc-meta/src/xmp.rs, crates/lc-merge/src/lib.rs, crates/lc-merge/src/pano/camera.rs, crates/lc-merge/src/pano/mod.rs, crates/lc-merge/tests/it/pano_coverage.rs, crates/lc-engine/src/merge.rs, crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/preset_import.rs, crates/lc-engine/src/crs.rs, crates/lc-meta/src/xmp_merge.rs, crates/lc-meta/src/file_info.rs, crates/lc-meta/src/exif.rs, crates/lc-meta/src/lib.rs, crates/pc-engine/src/vector_packages/pdf_export.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -16457,6 +16444,13 @@
           "name": "craft-heif",
           "version": "0.1.0",
           "used_for": "Optional HEIF/HEIC still-image decoder: heic-rs for the container and HEVC, libheif-matching colour conversion, panic-guarded.",
+          "licence": "MIT OR Apache-2.0",
+          "url": "https://github.com/storytold/craft-libs"
+        },
+        {
+          "name": "craft-tiff",
+          "version": "0.1.0",
+          "used_for": "TIFF and BigTIFF IFD reader and writer: every field type, the Exif/GPS/Interop pointer IFDs, maker-note IFDs, strip and tile layout.",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/storytold/craft-libs"
         },

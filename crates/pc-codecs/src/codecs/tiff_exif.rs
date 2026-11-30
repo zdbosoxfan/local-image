@@ -26,7 +26,15 @@ pub(crate) fn read(bytes: &[u8]) -> Option<IfdBuilder> {
     }
     for tag in [34665, 34853] {
         let Some(offset) = file.tag_uint(&root, tag).filter(|o| *o != root.at && *o != 0) else { continue };
-        let options = ParseOptions { max_entries: 1024, max_ifds: 1, follow_children: false, value_budget: Some(remaining as u64), ..Default::default() };
+        // The entries are written back, so ASCII text must keep its exact bytes.
+        let options = ParseOptions {
+            max_entries: 1024,
+            max_ifds: 1,
+            follow_children: false,
+            value_budget: Some(remaining as u64),
+            exact_ascii: true,
+            ..Default::default()
+        };
         let Ok((directory, _)) = lightcraft_tiff::parse_ifd_at(bytes, offset, file.order(), 0, false, &options) else { continue };
         let mut child = IfdBuilder::new();
         for entry in directory.entries {

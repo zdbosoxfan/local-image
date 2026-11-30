@@ -215,10 +215,12 @@ pub(crate) fn be64(b: &[u8], at: usize) -> Option<u64> {
 /// Merge `CMT1` (IFD0), `CMT2` (Exif) and `CMT4` (GPS) into one TIFF stream, so the Exif readers see a CR3
 /// like any TIFF-based raw. The maker note (`CMT3`) is left out: its offsets are relative to its own block.
 pub fn merged_exif(c: &Cr3<'_>) -> Option<Vec<u8>> {
-    use lightcraft_tiff::{IfdBuilder, Tiff, TiffWriter, tags as t};
-    let ifd0 = Tiff::parse(c.cmt[0]?).ok()?;
+    use lightcraft_tiff::{IfdBuilder, ParseOptions, Tiff, TiffWriter, tags as t};
+    // The values are written back, so ASCII text must keep its exact bytes.
+    let exact = ParseOptions { exact_ascii: true, ..Default::default() };
+    let ifd0 = Tiff::parse_with(c.cmt[0]?, &exact).ok()?;
     let order = ifd0.order;
-    let first = |i: usize| c.cmt[i].and_then(|b| Tiff::parse(b).ok()).and_then(|t| t.ifds.into_iter().next());
+    let first = |i: usize| c.cmt[i].and_then(|b| Tiff::parse_with(b, &exact).ok()).and_then(|t| t.ifds.into_iter().next());
     // pointers and offsets that would dangle once the IFDs move
     const SKIP: [u16; 9] = [t::EXIF_IFD, t::GPS_IFD, t::INTEROP_IFD, t::SUB_IFDS, t::MAKER_NOTE, 273, 279, 513, 514];
     let build = |ifd: &lightcraft_tiff::Ifd| {
