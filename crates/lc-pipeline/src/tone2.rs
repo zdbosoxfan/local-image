@@ -540,7 +540,11 @@ mod tests {
             assert!((mid(automatic) - own).abs() < 0.01 && (own - 0.30).abs() > 0.02, "{automatic:?}: {} vs {own}", mid(automatic));
         }
         // Soft Film keeps its own curve with a picked profile
-        let soft = lightcraft_develop::DevelopSettings { camera_profile: "dcp:sony-ilce-7m4-standard".into(), ..Default::default() };
+        let soft = lightcraft_develop::DevelopSettings {
+            look: lightcraft_develop::Look::Adobe,
+            camera_profile: "dcp:sony-ilce-7m4-standard".into(),
+            ..Default::default()
+        };
         assert_eq!(tone_map(&soft, &info, 0.0, 0.0, 0.0).apply(0.18), ToneMap::new(0.0, 0.0, 0.0).apply(0.18));
     }
 
