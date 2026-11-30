@@ -115,9 +115,18 @@ impl DevelopSettings {
     /// True if nothing differs from a fresh default (ignoring white balance "as shot" values).
     pub fn is_unedited(&self) -> bool {
         let mut a = self.clone();
-        let d = DevelopSettings::default();
+        let d = self.defaults_when_made(DevelopSettings::default());
         a.wb = d.wb;
         a == d
+    }
+
+    /// `base` (a photo's defaults) as it was when these settings were made: settings at the
+    /// legacy Raw Processing come from when it was the default, so it is not an edit of them.
+    pub fn defaults_when_made(&self, mut base: DevelopSettings) -> DevelopSettings {
+        if self.raw.is_legacy() && base.raw.is_default() {
+            base.raw = RawProcessing::legacy();
+        }
+        base
     }
 
     pub fn section_enabled(&self, section: &str) -> bool {
@@ -366,7 +375,10 @@ mod tests {
         assert_eq!((s.look, s.curve.mode), (Look::Sigmoid, CurveMode::Rgb));
         assert!(s.to_json_full().get("process").is_none());
         assert_eq!(DevelopSettings::from_json(&s.to_json()).unwrap(), s);
-        assert_eq!(DevelopSettings::from_json(&json!({"process": "unknown-future-version"})).unwrap(), DevelopSettings::default());
+        assert_eq!(
+            DevelopSettings::from_json(&json!({"process": "unknown-future-version"})).unwrap(),
+            DevelopSettings { raw: RawProcessing::legacy(), ..DevelopSettings::default() }
+        );
         assert_eq!(extract_groups(&s, &[SettingsGroup::Profile])["look"], "sigmoid");
         assert_eq!(Look::from_id("Camera"), Some(Look::Camera));
     }
@@ -375,7 +387,7 @@ mod tests {
     fn toolset_sections_default_off_and_left_out_of_old_json() {
         let old = json!({"version": 1, "light": {"exposure": 0.3}, "optics": {"lens_profile": true}, "disabled_sections": []});
         let s = DevelopSettings::from_json(&old).unwrap();
-        assert_eq!((s.raw, s.tone_eq, s.color_cal), (RawProcessing::default(), ToneEq::default(), ColorCal::default()));
+        assert_eq!((s.raw, s.tone_eq, s.color_cal), (RawProcessing::legacy(), ToneEq::default(), ColorCal::default()));
         assert_eq!(s.lens_db, LensDb::default());
         assert!(!s.raw.capture.enabled && !s.tone_eq.enabled && !s.color_cal.enabled && !s.lens_db.enabled);
         let v = s.to_json();
@@ -411,6 +423,42 @@ mod tests {
         // pasting a photo without them turns them off
         let off = apply_partial(&c, &extract_groups(&DevelopSettings::default(), &SettingsGroup::default_copy()), 1.0);
         assert_eq!((off.raw, off.tone_eq.enabled, off.color_cal.enabled, off.lens_db.enabled), (RawProcessing::default(), false, false, false));
+    }
+
+    #[test]
+    fn new_edits_default_to_inpaint_opposed_and_older_edits_keep_reconstruct() {
+        assert_eq!(DevelopSettings::default().raw.highlights, HighlightMode::Opposed);
+        assert_eq!(DevelopSettings::for_raw(5200.0, 4.0).raw.highlights, HighlightMode::Opposed);
+        assert_eq!(DevelopSettings::default().to_json()["raw"]["highlights"], "opposed");
+
+        // settings written before: no raw section, or one without a highlight mode
+        let old = DevelopSettings::from_json(&json!({"version": 1, "light": {"exposure": 0.3}, "disabled_sections": []})).unwrap();
+        assert_eq!(old.raw, RawProcessing::legacy());
+        assert!(old.to_json().get("raw").is_none(), "old settings serialize and hash as before");
+        assert_eq!(DevelopSettings::from_json(&old.to_json()).unwrap(), old);
+        let picked = DevelopSettings::from_json(&json!({"version": 1, "raw": {"demosaic": "rcd"}})).unwrap();
+        assert_eq!((picked.raw.demosaic, picked.raw.highlights), (Demosaic::Rcd, HighlightMode::Reconstruct));
+        // a later edit of another raw setting keeps each one's mode
+        let partial = json!({"raw": {"demosaic": "rcd"}});
+        assert_eq!(old.merged(&partial).unwrap().raw.highlights, HighlightMode::Reconstruct);
+        assert_eq!(DevelopSettings::default().merged(&partial).unwrap().raw.highlights, HighlightMode::Opposed);
+
+        // the mode it was made with is no edit; another one is
+        assert!(DevelopSettings::default().is_unedited());
+        assert!(DevelopSettings::from_json(&json!({})).unwrap().is_unedited());
+        let mut clip = old.clone();
+        clip.raw.highlights = HighlightMode::Clip;
+        assert!(!clip.is_unedited());
+
+        // whatever is set round-trips, from either start
+        for base in [DevelopSettings::default(), old] {
+            for mode in HighlightMode::ALL {
+                let mut s = base.clone();
+                s.raw.highlights = mode;
+                assert_eq!(DevelopSettings::from_json(&s.to_json()).unwrap().raw.highlights, mode);
+                assert_eq!(serde_json::from_str::<DevelopSettings>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
+            }
+        }
     }
 
     #[test]

@@ -38,6 +38,9 @@ All notable changes to Local Image are recorded here. The format follows
   exactly at 16 and 32 bits (within one level at 8 bits). It asks for a radius of 0.1 to 1000 px
   (default 4) and is refused on an empty layer, a non-pixel layer, a targeted alpha channel, Quick
   Mask or shown layer mask, and in CMYK and Lab, where the split does not add back up.
+- Raw photos imported or reset from now on rebuild clipped highlights with Inpaint Opposed
+  instead of Reconstruct. Photos already in the library, sidecars and Develop layers keep
+  Reconstruct and render as before; pick the mode under Raw Processing > Highlight Reconstruction.
 
 ### Security
 

@@ -24,13 +24,19 @@ fn raw_options_default_is_default() {
 
 #[test]
 fn raw_options_of_default_settings_preserve_camera_profile_generation() {
-    let settings = develop::DevelopSettings::default();
+    // settings from before Inpaint Opposed became the default decode as the base options
+    let settings = develop::DevelopSettings { raw: develop::RawProcessing::legacy(), ..develop::DevelopSettings::default() };
     let opts = RawOptions::of(&settings);
     assert_eq!(opts.profile_generation, lightcraft_engine::dcp_profiles::cache_key());
     assert_eq!(opts, RawOptions::of(&settings), "default source options have a stable cache identity");
     let without_profiles = RawOptions { profile_generation: 0, ..opts };
     assert!(without_profiles.is_default());
     assert_eq!(without_profiles, RawOptions::default());
+    // new settings ask for Inpaint Opposed, with the same stable identity
+    let fresh = RawOptions::of(&develop::DevelopSettings::default());
+    assert_eq!(fresh, RawOptions { highlights: develop::HighlightMode::Opposed, ..opts });
+    assert_eq!(fresh.key(), RawOptions::of(&develop::DevelopSettings::default()).key());
+    assert_ne!(fresh.key(), opts.key());
 }
 
 #[test]

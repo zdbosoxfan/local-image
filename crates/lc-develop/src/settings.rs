@@ -56,9 +56,10 @@ pub struct DevelopSettings {
     /// unchanged; [`DevelopSettings::to_json_full`] includes it.
     #[serde(skip_serializing_if = "Negative::is_default")]
     pub negative: Negative,
-    /// Raw processing: demosaic, highlight reconstruction, capture sharpening ([`crate::tools`];
-    /// like the sections below, left out of the JSON at its defaults).
-    #[serde(skip_serializing_if = "crate::tools::RawProcessing::is_default")]
+    /// Raw processing: demosaic, highlight reconstruction, capture sharpening ([`crate::tools`]).
+    /// Left out of the JSON at [`crate::tools::RawProcessing::legacy`], which a missing `raw` reads
+    /// as: edits made before Inpaint Opposed became the default keep Reconstruct.
+    #[serde(default = "crate::tools::RawProcessing::legacy", skip_serializing_if = "crate::tools::RawProcessing::is_legacy")]
     pub raw: crate::tools::RawProcessing,
     /// Lens profile corrections from the lens database.
     #[serde(skip_serializing_if = "crate::tools::LensDb::is_default")]

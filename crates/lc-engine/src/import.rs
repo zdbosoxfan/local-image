@@ -251,9 +251,10 @@ pub fn import_defaults(p: &Photo) -> lightcraft_develop::DevelopSettings {
 }
 
 /// Does the photo still look as the camera rendered it (its embedded camera preview is then a
-/// fair stand-in)? Not when a default preset changed it on import.
+/// fair stand-in)? Not when a default preset changed it on import. Settings from before Inpaint
+/// Opposed became the default compare with the defaults of their time.
 pub fn has_import_look(p: &Photo) -> bool {
-    *p.develop == p.camera_defaults()
+    *p.develop == p.develop.defaults_when_made(p.camera_defaults())
 }
 
 /// User defaults applied on import (Settings → Import; saved in the library's `prefs.json`).

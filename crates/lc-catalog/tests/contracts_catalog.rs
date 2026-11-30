@@ -17,7 +17,8 @@ fn expected_reference() -> Catalog {
     p.label = Some(ColorLabel::Purple);
     p.meta.title = "Contract photo".into();
     p.meta.keywords = vec!["birds".into(), "places|海岸".into()];
-    let mut settings = DevelopSettings::default();
+    // the frozen record was written while Reconstruct was the default highlight mode
+    let mut settings = DevelopSettings { raw: lightcraft_develop::RawProcessing::legacy(), ..DevelopSettings::default() };
     settings.light.exposure = 1.25;
     settings.color.vibrance = 15.;
     settings.profile.id = "lc.vivid".into();

@@ -416,7 +416,7 @@ impl Photo {
     /// white balance the source reports, so the numbers stored with it (they label the sliders)
     /// don't count.
     pub fn is_edited(&self) -> bool {
-        let base = self.import_defaults();
+        let base = self.develop.defaults_when_made(self.import_defaults());
         if *self.develop == base || self.develop.is_unedited() {
             return false;
         }
@@ -483,6 +483,21 @@ mod edited_tests {
         assert!(p.is_edited());
         p.develop = Arc::new(DevelopSettings::default());
         assert!(!p.is_edited(), "a full reset is unedited too");
+    }
+
+    #[test]
+    fn import_settings_from_before_inpaint_opposed_are_not_an_edit() {
+        let mut p = Photo::new(PhotoId(1), Source::Demo { scene: 0 }, "a.arw", "ARW", 10, 10, "2026-10-01T00:00:00");
+        p.as_shot_wb = Some((5200.0, 4.0));
+        let mut stored = p.import_defaults().to_json();
+        stored.as_object_mut().unwrap().remove("raw");
+        p.develop = Arc::new(DevelopSettings::from_json(&stored).unwrap());
+        assert_eq!(p.develop.raw.highlights, lightcraft_develop::HighlightMode::Reconstruct);
+        assert!(!p.is_edited(), "the highlight mode import gave it then");
+        let mut d = (*p.develop).clone();
+        d.raw.highlights = lightcraft_develop::HighlightMode::Clip;
+        p.develop = Arc::new(d);
+        assert!(p.is_edited());
     }
 
     #[test]
