@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{ColorMode, aco, ase, gpl, kpl};
 const ACO: &[u8] = include_bytes!("swatches_fixtures/fixture.aco");
 const GPL: &[u8] = include_bytes!("swatches_fixtures/fixture.gpl");

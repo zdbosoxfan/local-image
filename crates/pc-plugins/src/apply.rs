@@ -244,8 +244,7 @@ fn run_groups<T: Send>(bands: &[Rect], run: impl Fn(&Rect) -> Result<T> + Sync, 
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod worker_memory_regression {
+mod worker_limits {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     #[test]
