@@ -331,6 +331,18 @@ fn port_places_a_new_file_in_a_renamed_directory_beside_ours() {
 }
 
 #[test]
+fn has_path_fails_on_a_revision_git_cannot_read() {
+    use super::super::git::has_path;
+    let f = PortFixture::new("has-path-bad-rev");
+    assert!(has_path(&f.clone, "HEAD", "crates/algo/").unwrap());
+    assert!(!has_path(&f.clone, "HEAD", "crates/gone").unwrap());
+    // A rename check that cannot read the tree must not answer "absent" and skip its refusal.
+    let root = git(&f.clone, &["rev-list", "--max-parents=0", "HEAD"]);
+    let err = has_path(&f.clone, &format!("{root}^"), "crates/algo").unwrap_err();
+    assert!(format!("{err:#}").contains("ls-tree"), "{err:#}");
+}
+
+#[test]
 fn port_refuses_a_rename_history_that_matches_two_files_of_ours() {
     let f = PortFixture::new("port-rename-ambiguous");
     f.write(&f.ours, "crates/pc-algo/src/smooth.rs", &blur(&[]));
