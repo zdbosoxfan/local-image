@@ -156,6 +156,14 @@ impl<'a> Builder<'a> {
         }
         cancelled(self.cancel)
     }
+    fn objects(&self, n: usize, what: &'static str) -> Result<()> {
+        let mut b = self.budget.borrow_mut();
+        b.objects = b.objects.saturating_add(n);
+        if b.objects > self.options.limits.objects {
+            return Err(ImportError::Limit(what));
+        }
+        Ok(())
+    }
     fn charge(&mut self, rect: Rect) -> Result<()> {
         if rect.size().area() > self.options.limits.pixels {
             return Err(ImportError::Limit("cache pixel"));
@@ -194,13 +202,7 @@ impl<'a> Builder<'a> {
         self.segments(cost)
     }
     fn push(&mut self, mut layer: Layer, masked: bool) -> Result<()> {
-        {
-            let mut b = self.budget.borrow_mut();
-            b.objects += 1;
-            if b.objects > self.options.limits.objects {
-                return Err(ImportError::Limit("expanded object"));
-            }
-        }
+        self.objects(1, "expanded object")?;
         layer.blend = self.blend;
         if masked {
             layer.mask = self.mask.clone();
@@ -239,13 +241,7 @@ impl<'a> Builder<'a> {
         group.opacity = frame.opacity;
         group.blend = frame.blend;
         group.mask = frame.mask;
-        {
-            let mut b = self.budget.borrow_mut();
-            b.objects += 1;
-            if b.objects > self.options.limits.objects {
-                return Err(ImportError::Limit("expanded object"));
-            }
-        }
+        self.objects(1, "expanded object")?;
         self.frames.last_mut().ok_or_else(|| ImportError::Invalid("missing parent frame".into()))?.children.push(group);
         Ok(())
     }
@@ -277,13 +273,7 @@ impl<'a> Builder<'a> {
         self.warnings.extend(b.warnings);
         let mut group = Layer::group("PDF mask source", children);
         if matches!(mask.mask_type(), MaskType::Luminosity) {
-            {
-                let mut budget = self.budget.borrow_mut();
-                budget.objects = budget.objects.saturating_add(2);
-                if budget.objects > self.options.limits.objects {
-                    return Err(ImportError::Limit("mask background object"));
-                }
-            }
+            self.objects(2, "mask background object")?;
             // BC is an initial backdrop: backdrop-dependent child blends must
             // see it during interpretation of the compositing tree.
             let background =
