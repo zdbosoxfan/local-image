@@ -442,30 +442,16 @@ pub(crate) fn encode_with_sampling(src: &Image, plan: Plan, opts: &EncodeOptions
         l => return Err(CodecError::encode(F, format!("unsupported layout {l:?}"))),
     };
     let sampling = if img.layout() == ChannelLayout::Cmyk { crate::ChromaSubsampling::S444 } else { sampling };
+    let (density, app) = export_segments(&img, opts)?;
     // RGB/gray use the established parallel baseline encoder on both export routes.
     if img.layout() != ChannelLayout::Cmyk && sampling != crate::ChromaSubsampling::S422 {
-        let mut segments = Vec::new();
-        let density = if opts.embed_metadata { img.meta.dpi } else { None };
-        let density = density.filter(|(x, y)| *x >= 1.0 && *y >= 1.0);
         let d = density.map_or([0, 0, 1, 0, 1], |(x, y)| {
-            let [xh, xl] = (x.round().min(65535.0) as u16).to_be_bytes();
-            let [yh, yl] = (y.round().min(65535.0) as u16).to_be_bytes();
+            let [xh, xl] = x.to_be_bytes();
+            let [yh, yl] = y.to_be_bytes();
             [1, xh, xl, yh, yl]
         });
-        segments.push((0xE0, [&b"JFIF\0\x01\x02"[..], &d, &[0, 0]].concat()));
-        if opts.embed_metadata {
-            if let Some(seg) = img.meta.exif.as_deref().and_then(|e| exif_segment_with(e, opts.keep_orientation)) {
-                segments.push((0xE1, seg));
-            }
-            if let Some(seg) = img.meta.xmp.as_deref().and_then(|x| xmp_segment_with(x, opts.keep_orientation)) {
-                segments.push((0xE1, seg));
-            }
-        }
-        if opts.embed_icc
-            && let Some(icc) = &img.icc
-        {
-            segments.extend(icc_segments(icc)?.into_iter().map(|seg| (0xE2, seg)));
-        }
+        let jfif = (0xE0, [&b"JFIF\0\x01\x02"[..], &d, &[0, 0]].concat());
+        let segments: Vec<_> = std::iter::once(jfif).chain(app.into_iter().map(|(n, seg)| (0xE0 + n, seg))).collect();
         return Ok(crate::jpeg_par::encode(img.data(), w as usize, h as usize, img.layout().channels(), opts.jpeg_quality, sampling, &segments));
     }
     let mut out = Vec::new();
@@ -479,34 +465,38 @@ pub(crate) fn encode_with_sampling(src: &Image, plan: Plan, opts: &EncodeOptions
     };
     enc.set_sampling_factor(factor);
     let e = |e: jpeg_encoder::EncodingError| CodecError::encode(F, e);
+    if let Some(density) = density {
+        enc.set_density(jpeg_encoder::PixelDensity { unit: jpeg_encoder::PixelDensityUnit::Inches, density });
+    }
+    for (n, segment) in app {
+        enc.add_app_segment(n, segment).map_err(e)?;
+    }
+    enc.encode(img.data(), w16, h16, ct).map_err(e)?;
+    Ok(out)
+}
+
+/// The pixel density and APP segments (number, payload) a JPEG export carries: DPI, EXIF and XMP
+/// when metadata is embedded, then the ICC profile when it is embedded.
+fn export_segments(img: &Image, opts: &EncodeOptions) -> Result<(Option<(u16, u16)>, Vec<(u8, Vec<u8>)>), CodecError> {
+    let mut segments = Vec::new();
+    let mut density = None;
     if opts.embed_metadata {
-        if let Some((x, y)) = img.meta.dpi
-            && x >= 1.0
-            && y >= 1.0
-        {
-            enc.set_density(jpeg_encoder::PixelDensity {
-                unit: jpeg_encoder::PixelDensityUnit::Inches,
-                density: (x.round().min(65535.0) as u16, y.round().min(65535.0) as u16),
-            });
-        }
+        density = img.meta.dpi.filter(|(x, y)| *x >= 1.0 && *y >= 1.0).map(|(x, y)| (x.round().min(65535.0) as u16, y.round().min(65535.0) as u16));
         // Metadata too large for its one segment is left out (and reported by the fidelity
         // warnings) rather than failing the whole export.
         if let Some(seg) = img.meta.exif.as_deref().and_then(|e| exif_segment_with(e, opts.keep_orientation)) {
-            enc.add_app_segment(1, seg).map_err(e)?;
+            segments.push((1, seg));
         }
         if let Some(seg) = img.meta.xmp.as_deref().and_then(|x| xmp_segment_with(x, opts.keep_orientation)) {
-            enc.add_app_segment(1, seg).map_err(e)?;
+            segments.push((1, seg));
         }
     }
     if opts.embed_icc
         && let Some(icc) = &img.icc
     {
-        for segment in icc_segments(icc)? {
-            enc.add_app_segment(2, segment).map_err(e)?;
-        }
+        segments.extend(icc_segments(icc)?.into_iter().map(|seg| (2, seg)));
     }
-    enc.encode(img.data(), w16, h16, ct).map_err(e)?;
-    Ok(out)
+    Ok((density, segments))
 }
 
 /// ICC JPEG APP2 payloads (ICC embedding technical note); used by every JPEG mode.
