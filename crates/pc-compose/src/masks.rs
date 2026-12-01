@@ -288,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn d2_compositing_half_pixel_feather_blurs() {
+    fn half_pixel_feather_blurs_and_keeps_mass() {
         let mut mask = vec![0.0; 81];
         mask[40] = 1.0;
         gaussian(&mut mask, 9, 9, 0.5);
@@ -299,7 +299,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod retained_input_regression {
+mod cache_budget_tests {
     use super::*;
 
     fn input() -> Surface {
