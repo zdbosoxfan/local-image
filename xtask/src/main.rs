@@ -196,7 +196,12 @@ fn build_env(cmd: &mut Command) {
     if let Some(sha) = sha.filter(|s| !s.is_empty()) {
         cmd.env("PHOTOCRAFT_BUILD_SHA", sha);
     }
-    // UTC date without a date crate: days since the epoch to y-m-d (civil-from-days).
+    cmd.env("PHOTOCRAFT_BUILD_DATE", utc_date());
+}
+
+/// Today's UTC date, `YYYY-MM-DD`, without a date crate: days since the epoch to y-m-d
+/// (civil-from-days).
+fn utc_date() -> String {
     let days = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) / 86_400) as i64;
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -207,7 +212,7 @@ fn build_env(cmd: &mut Command) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    cmd.env("PHOTOCRAFT_BUILD_DATE", format!("{y:04}-{m:02}-{d:02}"));
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// Files displayed by Settings > Attributions must also travel with an unpacked release.
