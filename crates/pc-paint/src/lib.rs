@@ -340,6 +340,8 @@ mod tests {
 }
 
 #[cfg(test)]
+mod brush_flip_jitter_tests;
+#[cfg(test)]
 mod brush_roundness_jitter_tests;
 #[cfg(test)]
 mod brush_size_fade_end_tests;
