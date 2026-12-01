@@ -854,6 +854,21 @@ fn analysis_handles_videos_unreadable_unknown_and_retries_pending_save() {
 }
 
 #[test]
+fn analysis_failure_reports_the_same_cause_as_worker_detection() {
+    let mut s = session();
+    s.smart.prefs.faces_enabled = true;
+    let a = s.catalog.alloc_photo_id();
+    let mut p = Photo::new(a, Source::File { path: "/nonexistent/cause.arw".into() }, "cause.arw", "RAW", 1600, 1000, "2026-10-09");
+    p.kind = MediaKind::Raw;
+    p.develop = Arc::new(p.camera_defaults());
+    s.commit("raw", Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    let input = crate::smart_sort::prepare_inputs(&mut s, &[a]).pop().unwrap();
+    let cause = detect_input(input, (1600, 1000), &MockFaces).unwrap_err();
+    let r = analyze(&mut s, &[a], &AtomicBool::new(false), &|_, _| {}).unwrap();
+    assert_eq!(r.failed, [(a, cause)]);
+}
+
+#[test]
 fn merge_keeps_saved_folder_ids_working_and_undo_restores_them() {
     let mut s = session();
     let a = add(&mut s, &[[255, 0, 0]]);
