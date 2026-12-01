@@ -325,8 +325,7 @@ pub(super) fn layers(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             // Context-menu items behave like their menu-bar twins (dialogs included).
             let ctx = ui.ctx().clone();
             if let Err(e) = crate::menus::invoke(app, &ctx, &id, json!({})) {
-                app.ui.status = e;
-                app.ui.status_error = true;
+                crate::command_feedback::report(app, e);
             }
             continue;
         }

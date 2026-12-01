@@ -211,8 +211,7 @@ pub fn open(app: &mut PhotocraftApp, path: &Path) {
     let target = if edited.is_file() { edited } else { path.to_path_buf() };
     let key = target.display().to_string();
     if let Err(e) = app.open_path(&key) {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
     strip(|s| s.follow = Some(path.to_path_buf()));
 }

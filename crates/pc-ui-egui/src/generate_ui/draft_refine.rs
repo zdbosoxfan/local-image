@@ -155,8 +155,7 @@ fn update_source(app: &mut PhotocraftApp) {
         match img {
             Ok(img) => app.draft_refine.source.set(img),
             Err(e) => {
-                app.ui.status = e;
-                app.ui.status_error = true;
+                crate::command_feedback::report(app, e);
             }
         }
         app.draft_refine.source_key = key;
@@ -462,8 +461,7 @@ fn start_stage(app: &mut PhotocraftApp, ctx: &egui::Context, refine: bool) {
     let req = match stage_request(app, refine) {
         Ok(req) => req,
         Err(e) => {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
             return;
         }
     };

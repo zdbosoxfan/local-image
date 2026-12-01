@@ -194,7 +194,7 @@ pub(crate) fn begin_transform_controls_at(app: &mut PhotocraftApp, ctx: &egui::C
     match crate::transform_tool::begin(app, ctx) {
         Ok(()) => true,
         Err(e) => {
-            app.ui.status = e;
+            crate::command_feedback::report(app, e);
             false
         }
     }

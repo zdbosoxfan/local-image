@@ -187,8 +187,7 @@ fn row(ui: &mut egui::Ui, inline: bool, label: &str, add: impl FnOnce(&mut egui:
 pub(crate) fn remove_button(app: &mut PhotocraftApp, ui: &mut egui::Ui, layer: Option<u64>, width: f32) {
     let clicked = ui.add_enabled_ui(can_remove(app), |ui| widgets::primary_button(ui, tl!("Remove Background"), width)).inner.clicked();
     if clicked && let Err(e) = run(app, layer) {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 

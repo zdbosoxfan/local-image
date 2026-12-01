@@ -588,7 +588,7 @@ pub fn commit(app: &mut PhotocraftApp) {
             None => p["quad"] = json!(quad),
         }
         if let Err(e) = app.run("select.transformSelection", p) {
-            app.ui.status = e;
+            crate::command_feedback::report(app, e);
         }
         return;
     }
@@ -625,7 +625,7 @@ pub fn commit(app: &mut PhotocraftApp) {
             if made.is_some() {
                 take_back_made(app);
             }
-            app.ui.status = e;
+            crate::command_feedback::report(app, e);
         }
     }
 }

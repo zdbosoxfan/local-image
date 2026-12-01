@@ -250,8 +250,7 @@ pub fn properties(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     for (id, params) in run {
         let params = if params.is_null() { json!({}) } else { params };
         if let Err(e) = crate::menus::invoke(app, &ctx, &id, params) {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
     }
 }

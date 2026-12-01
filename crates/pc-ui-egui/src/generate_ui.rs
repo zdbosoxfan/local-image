@@ -1047,8 +1047,7 @@ pub fn import_workflow(app: &mut PhotocraftApp) {
         if let Err(e) = r
             && e != crate::file_dialog::CANCELLED
         {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
     }
     #[cfg(target_arch = "wasm32")]

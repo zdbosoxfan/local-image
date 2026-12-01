@@ -453,8 +453,7 @@ pub(super) fn history(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     if let Some((cmd, i)) = snap_action.filter(|_| app.ui.transform.is_none())
         && let Err(e) = app.run(cmd, json!({ "index": i }))
     {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
     // An open Free Transform owns Undo (transform_tool::intercept): stepping the document's history under
     // its box would leave it transforming pixels that changed. A drawn crop frame holds the jumps

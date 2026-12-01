@@ -159,8 +159,7 @@ pub(super) fn tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
 /// Runs a tab's File command; a refusal shows in the status bar.
 fn tab_command(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, params: serde_json::Value) {
     if let Err(e) = crate::menus::invoke(app, ctx, id, params) {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 
@@ -432,8 +431,7 @@ pub(super) fn start_screen(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                 if crate::widgets::secondary_button(ui, tl!("Open Folder…"), bw).clicked() {
                     let ctx = ui.ctx().clone();
                     if let Err(e) = crate::menus::invoke(app, &ctx, "li.openFolder", serde_json::json!({})) {
-                        app.ui.status = e;
-                        app.ui.status_error = true;
+                        crate::command_feedback::report(app, e);
                     }
                 }
             });

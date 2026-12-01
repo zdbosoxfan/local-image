@@ -20,8 +20,7 @@ pub fn target(app: &PhotocraftApp) -> Option<u32> {
 
 fn run(app: &mut PhotocraftApp, id: &str, p: Value) {
     if let Err(e) = app.run(id, p) {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 

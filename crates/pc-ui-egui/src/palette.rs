@@ -191,7 +191,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         } else if let Some(name) = id.strip_prefix("module:") {
             app.switch_module = crate::Module::ALL.into_iter().find(|m| format!("{m:?}") == name);
         } else if let Err(e) = crate::menus::invoke(app, ctx, &id, serde_json::json!({})) {
-            app.ui.status = e;
+            crate::command_feedback::report(app, e);
         }
     }
 }

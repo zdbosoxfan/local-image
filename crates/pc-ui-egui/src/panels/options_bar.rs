@@ -125,8 +125,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                         if let Some((cmd, params)) = symmetry_menu(ui, current.as_deref()) {
                             let r = app.run(cmd, params);
                             if let Err(e) = r {
-                                app.ui.status = e;
-                                app.ui.status_error = true;
+                                crate::command_feedback::report(app, e);
                             }
                         }
                     }

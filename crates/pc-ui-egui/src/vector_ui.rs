@@ -107,8 +107,7 @@ pub fn finish_shape(app: &mut PhotocraftApp, tool: Tool, start: [f64; 2], end: [
     let Some(st) = app.session.active() else { return };
     let p = json!({"document":st.doc.id.0,"revision":st.revision,"above":st.active_layer.map(|id|id.0),"design":design,"fill":fill,"stroke":stroke});
     if let Err(e) = app.run("shape.design.create", p) {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 
@@ -583,8 +582,7 @@ pub fn apply_shape_edit(app: &mut PhotocraftApp, id: photocraft_doc::LayerId, ed
     let Some(mut p) = edit else { return };
     p["layer"] = json!(id.0);
     if let Err(e) = app.run("shape.edit", p) {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 
@@ -819,8 +817,7 @@ pub fn shape_layer_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> bool {
                 };
                 let params = json!({"document":st.doc.id.0,"revision":st.revision,"edits":[{"layer":id.0,"design":design}]});
                 if let Err(e) = app.run("shape.design.set", params) {
-                    app.ui.status = e;
-                    app.ui.status_error = true;
+                    crate::command_feedback::report(app, e);
                 }
             }
         }
@@ -1200,8 +1197,7 @@ pub fn paths_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     if let Some((cmd, p)) = action
         && let Err(e) = app.run(cmd, p)
     {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 

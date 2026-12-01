@@ -575,8 +575,7 @@ fn live_targets(app: &PhotocraftApp, targets: &[Target]) -> bool {
 fn run(app: &mut PhotocraftApp, id: &str, params: Value) {
     match app.run(id, params) {
         Err(e) => {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
         Ok(result) => {
             if let Ok(targets) = serde_json::from_value::<Vec<Target>>(result["targets"].clone()) {

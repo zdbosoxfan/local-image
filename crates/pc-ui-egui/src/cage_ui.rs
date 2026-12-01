@@ -192,8 +192,7 @@ pub fn commit(app: &mut PhotocraftApp) {
         return;
     }
     if let Err(e) = app.run("edit.transform.cage", s.params()) {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 
@@ -278,8 +277,7 @@ pub fn pointer(app: &mut PhotocraftApp, ev: ToolEvent) {
         }
     }
     if let Some(e) = status {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 
@@ -297,8 +295,7 @@ pub fn keys(app: &mut PhotocraftApp, ctx: &egui::Context) {
         if s.closed {
             commit(app);
         } else if let Err(e) = s.close(Some(ctx)) {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
     } else if !s.closed && pressed(Key::Backspace) {
         s.cage.pop();
@@ -401,8 +398,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         );
         if s.cage.len() >= 3 && ui.button(tl!("Close Cage")).clicked() {
             if let Err(e) = s.close(Some(&ctx)) {
-                app.ui.status = e;
-                app.ui.status_error = true;
+                crate::command_feedback::report(app, e);
             }
             return;
         }

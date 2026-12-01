@@ -212,8 +212,7 @@ pub fn sync_in(app: &mut PhotocraftApp, library: &str, photo: u64, path: &str, s
     match app.run("develop.syncPhoto", json!({"library": library, "photo": photo, "path": path, "settings": settings})) {
         Ok(r) => finish_sync(app, &r),
         Err(e) => {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
     }
 }
@@ -256,8 +255,7 @@ pub fn sync(app: &mut PhotocraftApp, photo: u64, settings: &Value) {
     match app.run("develop.syncPhoto", json!({ "photo": photo, "settings": settings })) {
         Ok(r) => finish_sync(app, &r),
         Err(e) => {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
     }
 }
