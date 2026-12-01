@@ -38,7 +38,7 @@ fn registry() -> &'static Registry {
         for &(name, bytes) in crate::icon_data::ICONS {
             r.generic.insert(name, add(bytes));
         }
-        // Keep the old tool table's first-match priority for overlapping vector IDs.
+        // First match wins: a tool table row takes priority over a vector row with the same ID.
         for (name, bytes) in
             crate::tool_icon_data::TOOL_ICONS.iter().copied().chain(crate::vector_icon_data::ICONS.iter().map(|(_, name, bytes)| (*name, *bytes)))
         {
@@ -54,8 +54,8 @@ fn registry() -> &'static Registry {
 fn source_key(bytes: &'static [u8]) -> (usize, usize) {
     (bytes.as_ptr() as usize, bytes.len())
 }
-// Promoted include_bytes slices (notably the legacy vector const table) may have different
-// addresses across codegen units. Content equality remains the authority for those aliases.
+// Slices from a `const` table (the vector table) can have a different address at each use,
+// so content equality decides those aliases.
 fn source_id(bytes: &'static [u8]) -> usize {
     let registry = registry();
     registry.source.get(&source_key(bytes)).copied().unwrap_or_else(|| registry.by_content[bytes])
@@ -106,7 +106,7 @@ pub fn image(name: &str, size: f32, tint: Color32) -> Image<'static> {
     // All missing IDs share one fallback URI, preventing aliases from multiplying cache entries.
     asset_image(r.generic["square"], StrokeStyle::Interface, size, tint)
 }
-/// Existing resvg rasterization, including the colour-mode disabled transformation.
+/// Rasterizes with resvg; `disabled` turns the icon grey and lowers its alpha.
 pub fn raster(bytes: &'static [u8], style: StrokeStyle, pixels: u32, colour: Color32, disabled: bool) -> Result<ColorImage, String> {
     let white = prepared(bytes, style);
     let tinted;
@@ -179,7 +179,7 @@ pub fn texture(ctx: &Context, bytes: &'static [u8], style: StrokeStyle, pixels: 
     cached_texture(ctx, key).ok().map(|handle| handle.id())
 }
 /// Use egui's loader API so image widgets, custom painters and cursors share physical-size textures.
-/// Other application images continue through the existing image loaders.
+/// Other application images use egui's own image loaders.
 pub fn install(ctx: &Context) {
     if !ctx.is_loader_installed(LOADER_ID) {
         ctx.add_texture_loader(Arc::new(IconLoader { cache: cache(ctx) }));
