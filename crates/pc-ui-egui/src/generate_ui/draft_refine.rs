@@ -1,4 +1,4 @@
-//! The legacy Draft/Refinement workspace, with explicit sampling controls and open-image input.
+//! The Draft/Refinement workspace, with explicit sampling controls and open-image input.
 use super::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
