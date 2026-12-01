@@ -25,6 +25,10 @@ fn moved(f: &PortFixture, sha: &str) -> Result<Moved> {
     adopt_move(&f.ours, "photocraft", sha, &f.dir.join("upstream"))
 }
 
+fn split(f: &PortFixture, sha: &str) -> Result<Vec<String>> {
+    adopt_split(&f.ours, "photocraft", sha, &f.dir.join("upstream"))
+}
+
 /// The refusal `result` ends in, after checking that it left our tree as it was.
 fn refusal<T: std::fmt::Debug>(f: &PortFixture, result: Result<T>) -> String {
     let why = format!("{:#}", result.unwrap_err());
@@ -97,4 +101,89 @@ fn move_refuses_changed_moves_taken_paths_and_code_edits() {
     let sha = f.commit_upstream("move fill and add code");
     assert!(refusal(&f, moved(&f, &sha)).contains("crates/pc-algo/src/cmd.rs: changes `pub fn extra() {}`, not only module declarations"));
     assert_eq!(f.read("docs/PORTS.md"), PORTS_INTRO);
+}
+
+/// Each top-level item's key in our file `path`, declarations aside, sorted.
+fn item_keys(f: &PortFixture, path: &str) -> Vec<String> {
+    let mut keys: Vec<String> = layout(&f.read(path)).unwrap().items.into_iter().filter(|i| !i.decl).map(|i| i.key).collect();
+    keys.sort();
+    keys
+}
+
+const FX: &str = "//! Effects.
+
+use std::fmt::Debug;
+
+/// Blurs by one.
+fn blur(x: u32) -> u32 {
+    x + 1
+}
+
+pub struct Glow;
+
+impl Glow {
+    fn run(&self) -> u32 {
+        blur(1)
+    }
+}
+
+fn sharpen() {}
+";
+
+#[test]
+fn split_puts_each_item_in_exactly_one_file() {
+    let f = PortFixture::new("adopt-split");
+    both(&f, &[("fx.rs", FX)]);
+    let ours = format!("{}\n/// Ours only.\nfn local_only() -> u32 {{\n    blur(3)\n}}\n", FX.replace("x + 1", "x + 2"));
+    f.write(&f.ours, "crates/pc-algo/src/fx.rs", &ours);
+    f.commit_ours("our changes");
+    let before = item_keys(&f, "crates/pc-algo/src/fx.rs");
+    upstream(&f, "fx.rs", "//! Effects.\n\nmod blur;\nmod glow;\n\nuse std::fmt::Debug;\nuse blur::blur;\npub use glow::Glow;\n\nfn sharpen() {}\n");
+    upstream(&f, "fx/blur.rs", "/// Blurs by one.\npub(super) fn blur(x: u32) -> u32 {\n    x + 1\n}\n");
+    upstream(&f, "fx/glow.rs", "use super::blur;\n\npub struct Glow;\n\nimpl Glow {\n    pub(super) fn run(&self) -> u32 {\n        blur(1)\n    }\n}\n");
+    let sha = f.commit_upstream("split fx.rs");
+
+    let lines = split(&f, &sha).unwrap();
+    assert_eq!(
+        lines,
+        [
+            "A crates/pc-algo/src/fx/blur.rs: 1 item(s) from crates/pc-algo/src/fx.rs",
+            "A crates/pc-algo/src/fx/glow.rs: 2 item(s) from crates/pc-algo/src/fx.rs",
+            "M crates/pc-algo/src/fx.rs",
+        ]
+    );
+    assert_eq!(f.read("crates/pc-algo/src/fx/blur.rs"), "/// Blurs by one.\npub(super) fn blur(x: u32) -> u32 {\n    x + 2\n}\n");
+    assert_eq!(
+        f.read("crates/pc-algo/src/fx/glow.rs"),
+        "use super::blur;\n\npub struct Glow;\n\nimpl Glow {\n    fn run(&self) -> u32 {\n        blur(1)\n    }\n}\n"
+    );
+    assert_eq!(
+        f.read("crates/pc-algo/src/fx.rs"),
+        "//! Effects.\n\nuse std::fmt::Debug;\nmod blur;\nmod glow;\nuse blur::blur;\npub use glow::Glow;\n\nfn sharpen() {}\n\n/// Ours only.\nfn local_only() -> u32 {\n    blur(3)\n}\n"
+    );
+    let mut after: Vec<String> = ["fx.rs", "fx/blur.rs", "fx/glow.rs"].iter().flat_map(|p| item_keys(&f, &format!("crates/pc-algo/src/{p}"))).collect();
+    after.sort();
+    assert_eq!(after, before);
+    let staged = git(&f.ours, &["diff", "--cached", "--name-status"]);
+    assert_eq!(staged, "M\tcrates/pc-algo/src/fx.rs\nA\tcrates/pc-algo/src/fx/blur.rs\nA\tcrates/pc-algo/src/fx/glow.rs");
+    assert_eq!(f.read("docs/PORTS.md"), PORTS_INTRO);
+}
+
+#[test]
+fn split_refuses_an_item_in_two_files_or_in_none() {
+    let f = PortFixture::new("adopt-split-refused");
+    let y = "pub struct A;\n\nimpl A {\n    fn f() {}\n    fn g() {}\n}\n\nfn h() {}\n";
+    both(&f, &[("y.rs", y), ("z.rs", "fn old_name() {}\n\nfn keep() {}\n\nfn other() {}\n")]);
+
+    upstream(&f, "y.rs", "mod more;\n\npub struct A;\n\nimpl A {\n    fn f() {}\n}\n");
+    upstream(&f, "y/more.rs", "use super::A;\n\nimpl A {\n    fn g() {}\n}\n\nfn h() {}\n");
+    let sha = f.commit_upstream("split y.rs");
+    let why = refusal(&f, split(&f, &sha));
+    assert!(why.contains("crates/pc-algo/src/y.rs: `impl A` is in crates/algo/src/y.rs and crates/algo/src/y/more.rs"), "{why}");
+
+    upstream(&f, "z.rs", "mod part;\n\nfn keep() {}\n");
+    upstream(&f, "z/part.rs", "fn new_name() {}\n\nfn other() {}\n");
+    let sha = f.commit_upstream("split z.rs, renaming old_name");
+    let why = refusal(&f, split(&f, &sha));
+    assert!(why.contains("crates/pc-algo/src/z.rs: `fn old_name` is in none of the files after the split"), "{why}");
 }
