@@ -87,9 +87,7 @@ impl CageSession {
                 return Err(tl!("The cage can't cross itself").into());
             }
         }
-        let mut next = self.cage.clone();
-        next.push(p);
-        self.cage = next;
+        self.cage.push(p);
         self.target = self.cage.clone();
         Ok(())
     }
@@ -102,10 +100,10 @@ impl CageSession {
         if self.cage.len() < 3 {
             return Err(tl!("A cage needs at least three points").into());
         }
-        CageMap::new(&self.cage, &self.cage, self.coords).map_err(|e| e.to_string())?;
+        let map = CageMap::new(&self.cage, &self.cage, self.coords).map_err(|e| e.to_string())?;
         self.closed = true;
         self.target = self.cage.clone();
-        self.rebuild_map();
+        self.map = Some(map);
         if let Some(ctx) = ctx {
             self.previews = Some(self.build_previews(ctx));
         }
