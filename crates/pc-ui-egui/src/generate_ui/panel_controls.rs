@@ -73,6 +73,12 @@ pub(super) fn note(ui: &egui::Ui, name: &'static str, response: &egui::Response)
     let _ = (ui, name, response);
 }
 
+/// Mean progress of the running jobs, and one "label: message" line per job for the tooltip.
+fn progress_summary(running: &[JobInfo]) -> (f32, String) {
+    let progress = running.iter().map(|job| job.progress).sum::<f32>() / running.len() as f32;
+    (progress, running.iter().map(|job| format!("{}: {}", job.label, job.message)).collect::<Vec<_>>().join("\n"))
+}
+
 /// The result history under a Results button, scrolled under `salt`.
 fn results_popup(app: &mut PhotocraftApp, button: &egui::Response, salt: &str) {
     egui::Popup::from_toggle_button_response(button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -134,10 +140,8 @@ pub(super) fn show(app: &mut PhotocraftApp, parent: &mut egui::Ui, layout: &Layo
         )
         .on_hover_text(text);
     } else {
-        let progress = running.iter().map(|job| job.progress).sum::<f32>() / running.len() as f32;
-        let response = ui
-            .add(egui::ProgressBar::new(progress).show_percentage().desired_width(ui.available_width()))
-            .on_hover_text(running.iter().map(|job| format!("{}: {}", job.label, job.message)).collect::<Vec<_>>().join("\n"));
+        let (progress, details) = progress_summary(&running);
+        let response = ui.add(egui::ProgressBar::new(progress).show_percentage().desired_width(ui.available_width())).on_hover_text(details);
         note(&ui, "progress", &response);
         ui.ctx().request_repaint_after(Duration::from_millis(100));
     }
@@ -343,14 +347,8 @@ pub(super) fn show_compact(app: &mut PhotocraftApp, parent: &mut egui::Ui, layou
             results_popup(app, &results, "generate-compact-results-scroll");
         }
         if !running.is_empty() {
-            let response = ui
-                .add(
-                    egui::ProgressBar::new(running.iter().map(|job| job.progress).sum::<f32>() / running.len() as f32)
-                        .show_percentage()
-                        .desired_width(38.0)
-                        .desired_height(18.0),
-                )
-                .on_hover_text(running.iter().map(|job| format!("{}: {}", job.label, job.message)).collect::<Vec<_>>().join("\n"));
+            let (progress, details) = progress_summary(&running);
+            let response = ui.add(egui::ProgressBar::new(progress).show_percentage().desired_width(38.0).desired_height(18.0)).on_hover_text(details);
             note(ui, "progress", &response);
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
