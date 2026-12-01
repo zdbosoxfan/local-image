@@ -737,6 +737,13 @@ pub(crate) fn process(
         let wb =
             (m.tools.wb.is_some() || m.adjust.temp != 0. || m.adjust.tint != 0.).then(|| lightcraft_pipeline::local::wb_change(from, to)).flatten();
         let flags = Stages::of(&d);
+        // Blends the layer result `q` into `img` through this mask's alpha plane.
+        let mix = |cx: &mut Cx<'_>, img: &Buf, ik: u64, q: &Buf, k: u64, alpha: &Buf| {
+            let out = run(cx, "p_mix", n, &[layout[mi].0, layout[mi].1.to_bits()], [Some(img), Some(q), Some(alpha), None, None], n * 3);
+            let ok =
+                key((ik, k, alpha_key, format!("{:?}", (&m.components, m.invert, m.refine)), lightcraft_pipeline::masks::mask_scale(m).to_bits()));
+            (Arc::new(out), ok)
+        };
         let mut q = img.clone();
         let mut qkey = ik;
         if let Some(mat) = wb {
@@ -750,27 +757,13 @@ pub(crate) fn process(
         if wb.is_some() || flags.tone || flags.clarity || flags.texture || flags.structure {
             let (q, k) = tone_detail(cx, q, &d, plan, info, pp, clip, method, cache, qkey, scene_key, &scope);
             if let Some(alpha) = alpha {
-                img = Arc::new(run(cx, "p_mix", n, &[layout[mi].0, layout[mi].1.to_bits()], [Some(&img), Some(&q), Some(alpha), None, None], n * 3));
-                ik = key((
-                    ik,
-                    k,
-                    alpha_key,
-                    format!("{:?}", (&m.components, m.invert, m.refine)),
-                    lightcraft_pipeline::masks::mask_scale(m).to_bits(),
-                ));
+                (img, ik) = mix(cx, &img, ik, &q, k, alpha);
             }
         }
         if flags.equalizer || flags.balance || flags.skin {
             let (q, k) = colour(cx, img.clone(), &d, plan, cache, ik, &scope);
             if let Some(alpha) = alpha {
-                img = Arc::new(run(cx, "p_mix", n, &[layout[mi].0, layout[mi].1.to_bits()], [Some(&img), Some(&q), Some(alpha), None, None], n * 3));
-                ik = key((
-                    ik,
-                    k,
-                    alpha_key,
-                    format!("{:?}", (&m.components, m.invert, m.refine)),
-                    lightcraft_pipeline::masks::mask_scale(m).to_bits(),
-                ));
+                (img, ik) = mix(cx, &img, ik, &q, k, alpha);
             }
         }
     }
