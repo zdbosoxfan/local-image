@@ -661,7 +661,7 @@ ports of that commit (our code had diverged), not claims that the files match. L
 | `crates/pc-ui-egui/src/puppet_ui.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/ui-egui/src/puppet_ui.rs` | `64db46f5abab516ed01ccd2efff009049274e450` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-ui-egui/src/puppet_ui.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/algo/src/puppet.rs` | `3f7d8afc7886b4732a48667959d9f291e5928ac4` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-text/src/tests.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/text/src/tests.rs` | `6f1c4481bfe158eccd5ed9b0bae344145f74e165` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-text/tests/coverage/ds_psd_coverage.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/text/src/tests.rs` | `6f1c4481bfe158eccd5ed9b0bae344145f74e165` | MIT OR Apache-2.0 | 2026-10-13 |
+| `crates/pc-text/tests/coverage/psd_coverage.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/text/src/tests.rs` | `6f1c4481bfe158eccd5ed9b0bae344145f74e165` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/tests/it/psd_type_bounds.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/tests/psd_type_bounds.rs` | `6f1c4481bfe158eccd5ed9b0bae344145f74e165` | MIT OR Apache-2.0 | 2026-10-13 |
 
 ## Unmodified RAW engine dependency

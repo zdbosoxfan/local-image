@@ -6941,7 +6941,7 @@
           "name": "PhotoCraft",
           "upstream": "crates/text/src/tests.rs",
           "commit": "6f1c4481bfe158eccd5ed9b0bae344145f74e165",
-          "ours": "crates/pc-text/tests/coverage/ds_psd_coverage.rs",
+          "ours": "crates/pc-text/tests/coverage/psd_coverage.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",
