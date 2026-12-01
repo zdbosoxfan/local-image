@@ -66,6 +66,8 @@ notices kept in `licenses/`. Photopea is proprietary: behaviour only.
 | Pen pressure curve | Preferences › Tools › **Pen pressure curve**: Soft / Linear / Firm presets or an edited monotone curve (Krita's global tablet curve), applied to every pen sample | ✅ |
 | Blur tool | Photoshop behaviour (brush size and strength) kept; Compositor's separate radius not adopted | ✅ |
 | Behind / Clear modes | Photoshop/PaintFE: in the Brush and Pencil Mode lists after Dissolve; Clear follows the Eraser's rules | ✅ |
+| Tool presets | The options-bar preset button opens Tool Presets | ✅ |
+| History panel | Delete Current State, New Snapshot, New Document from Current State; snapshots are listed above the states, click restores, right-click deletes | ✅ |
 
 ### Transforms and crop
 

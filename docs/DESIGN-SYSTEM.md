@@ -124,8 +124,9 @@ and do not establish text-only scaling support.
 **Add a token.** Add common/editor roles to `li-ui-kit::theme::Tokens` and its theme constructors.
 Library-only roles belong in `LibraryRoles`, layout in `Metrics`; update the shared Library profile
 mapping and the flattened compatibility conversions when a Library role is exposed to old callers.
-Use the role and check contrast in light and dark. The kit's golden tests guard every
-token value, style and font metric. Do not add a token for a one-off; first try an existing role.
+Use the role and check contrast in light and dark. Contrast tests in `li-ui-kit::theme::tests` check
+the secondary and status foregrounds; no test pins every token value. Do not add a token for a
+one-off; first try an existing role.
 Debug builds support `PHOTOCRAFT_THEME_FILE` through the editor facade.
 
 **Font backend.** `li-ui-kit::fonts` builds both inherited fallback profiles from the
@@ -299,9 +300,9 @@ ship. The hand-drawn Glossy Duotone tool icons and LightCraft's code-painted gly
 
 ## 5. Layout rules
 
-- **Panel inset.** Develop panels indent content `Margin { left: 24, right: 22 }` (`theme::DEVELOP_INSET`,
-  applied by `widgets::develop_body`). A row that skips the inset sits
-  flush against the panel edge; this has been a real bug. Use the same inset for new Develop rows.
+- **Panel inset.** Develop panels indent content `Margin { left: 24, right: 22 }`; use
+  `widgets::develop_body` (`theme::DEVELOP_INSET`) for new rows. A row that skips the inset sits
+  flush against the panel edge; this has been a real bug.
 - **Dock widths.** Editor dock: 250 to 520 pt, default 290/300 (`pc panels/docks.rs`). Library right panel:
   250 to 520, default 270; left sidebar 200 to 480 (`lc state.rs`). Everything must work at **250 pt
   (narrow)** and **400 pt (normal)**: no clipped labels or horizontal scrollbar. Essential labels,

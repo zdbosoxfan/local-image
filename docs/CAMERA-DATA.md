@@ -35,7 +35,7 @@ not override DNG tags. Vendor native and rawler decodes both pass through the sa
   mode and supplies no crop. The CFA remains anchored at the full sensor origin.
 * Matrices: embedded/file and the calibrated camera matrix table (including RT overrides)
   and rawler runtime fallback retain priority; rawspeed supplies otherwise missing three-plane D65
-  matrices. Unknown cameras remain on the existing fallback.
+  matrices. Unknown cameras use the generic fallback.
 * rawspeed camera modes: default mode first. Without a default, matching bit-depth modes are
   used only when all their sensor/crop/black-area/matrix calibrations agree. sRaw, DNG, CHDK and
   unidentified aspect/compression variants never inherit an arbitrary mode's calibration.
