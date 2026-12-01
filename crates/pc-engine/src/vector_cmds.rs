@@ -153,7 +153,7 @@ fn radii(p: &Value) -> Option<[f64; 4]> {
 pub(crate) fn color(v: &Value) -> Option<Color> {
     match v {
         Value::Array(a) if a.len() >= 3 => {
-            let c: Vec<f32> = a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect();
+            let c: Vec<f32> = a.iter().map(|x| x.as_f64().map(|v| v as f32)).collect::<Option<_>>()?;
             Some(Color::rgba(c[0], c[1], c[2], c.get(3).copied().unwrap_or(1.0)))
         }
         Value::String(s) => {
@@ -266,11 +266,14 @@ fn parse_fill(v: &Value) -> std::result::Result<Option<Fill>, String> {
         return Ok(Some(Fill::Solid(c)));
     }
     if let Some(g) = v.get("gradient") {
-        let stops: Vec<(f32, Color)> = g
-            .get("stops")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|s| Some((s.get(0)?.as_f64()? as f32, color(s.get(1)?)?))).collect())
-            .unwrap_or_else(|| vec![(0.0, Color::BLACK), (1.0, Color::WHITE)]);
+        let stops: Vec<(f32, Color)> = match g.get("stops").and_then(Value::as_array) {
+            Some(a) => a
+                .iter()
+                .map(|s| Some((s.get(0)?.as_f64()? as f32, color(s.get(1)?)?)))
+                .collect::<Option<_>>()
+                .ok_or("gradient stops must be [position, colour] pairs")?,
+            None => vec![(0.0, Color::BLACK), (1.0, Color::WHITE)],
+        };
         let style = match g.get("style").and_then(Value::as_str).unwrap_or("linear") {
             "radial" => GradientStyle::Radial,
             "angle" => GradientStyle::Angle,
