@@ -79,47 +79,45 @@ pub fn resize_u8<P: Pixel<Subpixel = u8> + Send + Sync + 'static>(
         copy_color_space(&mut out, source);
         return out;
     }
-    {
-        let sw = source.width() as usize;
-        let vertical = taps(source.height(), height, filter);
-        let horizontal = taps(source.width(), width, filter);
-        // One source-width float row per output row, rather than source-width × target-height.
-        // Rows remain independent and retain image-rs's vertical-then-horizontal arithmetic.
-        let alpha = P::HAS_ALPHA && source.as_raw().chunks_exact(channels).any(|p| p[channels - 1] != 255);
-        let mut out: ImageBuffer<P, Vec<u8>> = ImageBuffer::new(width, height);
-        par_rows(out.as_mut(), width as usize * channels, |y, row| {
-            let (left, weights) = &vertical[y];
-            let mut tmp = vec![[0.0f32; 4]; sw];
-            for (x, p) in tmp.iter_mut().enumerate() {
-                for (i, weight) in weights.iter().enumerate() {
-                    let at = ((*left + i) * sw + x) * channels;
-                    for c in 0..channels {
-                        let v = f32::from(source.as_raw()[at + c]);
-                        let v = if alpha && c + 1 < channels { v * f32::from(source.as_raw()[at + channels - 1]) / 255.0 } else { v };
-                        p[c] += v * weight;
-                    }
-                }
-            }
-            for (p, (left, weights)) in row.chunks_exact_mut(channels).zip(&horizontal) {
-                let mut value = [0.0f32; 4];
-                for (i, weight) in weights.iter().enumerate() {
-                    for c in 0..channels {
-                        value[c] += tmp[left + i][c] * weight;
-                    }
-                }
+    let sw = source.width() as usize;
+    let vertical = taps(source.height(), height, filter);
+    let horizontal = taps(source.width(), width, filter);
+    // One source-width float row per output row, rather than source-width × target-height.
+    // Rows remain independent and retain image-rs's vertical-then-horizontal arithmetic.
+    let alpha = P::HAS_ALPHA && source.as_raw().chunks_exact(channels).any(|p| p[channels - 1] != 255);
+    let mut out: ImageBuffer<P, Vec<u8>> = ImageBuffer::new(width, height);
+    par_rows(out.as_mut(), width as usize * channels, |y, row| {
+        let (left, weights) = &vertical[y];
+        let mut tmp = vec![[0.0f32; 4]; sw];
+        for (x, p) in tmp.iter_mut().enumerate() {
+            for (i, weight) in weights.iter().enumerate() {
+                let at = ((*left + i) * sw + x) * channels;
                 for c in 0..channels {
-                    let v = if alpha && c + 1 < channels {
-                        if value[channels - 1] > 1e-7 { value[c] * 255.0 / value[channels - 1] } else { 0.0 }
-                    } else {
-                        value[c]
-                    };
-                    p[c] = v.clamp(0.0, 255.0).round() as u8;
+                    let v = f32::from(source.as_raw()[at + c]);
+                    let v = if alpha && c + 1 < channels { v * f32::from(source.as_raw()[at + channels - 1]) / 255.0 } else { v };
+                    p[c] += v * weight;
                 }
             }
-        });
-        copy_color_space(&mut out, source);
-        out
-    }
+        }
+        for (p, (left, weights)) in row.chunks_exact_mut(channels).zip(&horizontal) {
+            let mut value = [0.0f32; 4];
+            for (i, weight) in weights.iter().enumerate() {
+                for c in 0..channels {
+                    value[c] += tmp[left + i][c] * weight;
+                }
+            }
+            for c in 0..channels {
+                let v = if alpha && c + 1 < channels {
+                    if value[channels - 1] > 1e-7 { value[c] * 255.0 / value[channels - 1] } else { 0.0 }
+                } else {
+                    value[c]
+                };
+                p[c] = v.clamp(0.0, 255.0).round() as u8;
+            }
+        }
+    });
+    copy_color_space(&mut out, source);
+    out
 }
 
 pub fn resize_rgba8(source: &image::RgbaImage, width: u32, height: u32, filter: Filter) -> image::RgbaImage {
