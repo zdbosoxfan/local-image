@@ -181,7 +181,7 @@ fn merge_preserves_reference_baseline_exposure() {
 }
 
 #[test]
-fn merge_handles_nan_input_without_panicking() {
+fn merge_rejects_nan_pixels() {
     let mut f1 = make_frame(8, 8, [0.5; 3], 1.0, Some(0.0));
     let f2 = make_frame(8, 8, [0.5; 3], 1.0, Some(0.0));
     f1.image.data[0] = [f32::NAN, f32::NAN, f32::NAN];
@@ -229,7 +229,7 @@ fn merge_is_deterministic() {
 }
 
 #[test]
-fn merge_handles_large_odd_dimensions_fast() {
+fn merge_keeps_odd_dimensions_and_finite_output() {
     let f1 = make_frame(17, 23, [0.2; 3], 1.0, None);
     let f2 = make_frame(17, 23, [0.8; 3], 1.0, None);
     let res = merge_hdr(vec![f1, f2], &simple_opts(), &no_progress).unwrap();
