@@ -471,7 +471,6 @@ impl RenderVectorMasks {
     }
 }
 
-/// Rendering context shared down the tree.
 #[derive(Clone)]
 struct BackdropCapture {
     target: photocraft_doc::LayerId,
@@ -511,6 +510,7 @@ impl Drop for MemoBuffer {
         self.stats.bytes.fetch_sub(self.buffer.px.len() * std::mem::size_of::<[f32; 4]>(), std::sync::atomic::Ordering::Relaxed);
     }
 }
+/// Rendering context shared down the tree.
 struct Ctx<'a> {
     // One heavy isolated subtree per paired scope, never retained across tiles.
     isolated_contents: Vec<IsolatedContentMemo>,
