@@ -89,6 +89,39 @@ fn gallery_click_selects_while_thumbnail_decodes_off_thread() {
 }
 
 #[test]
+fn failed_tile_with_a_multiline_error_is_drawn_as_a_warning() {
+    fn text_colors(shape: &egui::Shape, out: &mut Vec<(String, Color32)>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| text_colors(s, out)),
+            egui::Shape::Text(text) => out.extend(text.galley.job.sections.iter().map(|s| (text.galley.job.text.clone(), s.format.color))),
+            _ => {}
+        }
+    }
+    let error = "Model failed to load\nout of memory";
+    rt(|r| r.results = VecDeque::from([Tile::Failed(error.into())]));
+    let mut first = true;
+    let mut h = egui_kittest::Harness::builder().with_size(vec2(400.0, 240.0)).build_ui_state(
+        move |ui, app: &mut PhotocraftApp| {
+            if first {
+                PhotocraftApp::setup_context(ui.ctx(), crate::theme::ThemeKind::Pro);
+                first = false;
+                ui.ctx().request_repaint();
+                return;
+            }
+            results_ui(app, ui);
+        },
+        PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default()),
+    );
+    h.run_steps(3);
+    let mut texts = Vec::new();
+    h.output().shapes.iter().for_each(|s| text_colors(&s.shape, &mut texts));
+    let colors: Vec<Color32> = texts.iter().filter(|(text, _)| text == error).map(|(_, c)| *c).collect();
+    assert!(!colors.is_empty(), "the failed tile's error is painted: {texts:?}");
+    assert!(colors.iter().all(|c| *c == Tokens::get(&h.ctx).warning), "{colors:?}");
+    rt(|r| r.results.clear());
+}
+
+#[test]
 fn enhance_generate_upscale_clicks_three_methods_and_scale() {
     use egui_kittest::kittest::Queryable;
     let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());

@@ -10,27 +10,27 @@ pub(super) fn results_ui(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     }
     widgets::section_label(ui, tl!("RESULTS"));
     let items: Vec<Option<Entry>> = rt(|r| r.results.iter().map(|t| if let Tile::Done(e) = t { Some(e.clone()) } else { None }).collect());
-    let pendings: Vec<String> = rt(|r| {
+    let pendings: Vec<(String, bool)> = rt(|r| {
         r.results
             .iter()
             .map(|t| match t {
                 Tile::Pending { label, job, .. } => {
                     let p = app.session.job(photocraft_engine::jobs::JobId(*job)).map(|j| format!("{:.0}%", j.progress * 100.0)).unwrap_or_default();
-                    format!("{label}\n{p}")
+                    (format!("{label}\n{p}"), true)
                 }
-                Tile::Failed(e) => e.clone(),
-                Tile::Done(_) => String::new(),
+                Tile::Failed(e) => (e.clone(), false),
+                Tile::Done(_) => (String::new(), false),
             })
             .collect()
     });
     tile_grid(app, ui, &items, &pendings, "results");
-    if pendings.iter().zip(&items).any(|(p, i)| i.is_none() && !p.is_empty()) {
+    if pendings.iter().any(|(_, busy)| *busy) {
         ui.ctx().request_repaint_after(Duration::from_millis(250));
     }
 }
 
-/// A grid of square tiles; `None` items draw `pending[i]` as text.
-pub(super) fn tile_grid(app: &mut PhotocraftApp, ui: &mut egui::Ui, items: &[Option<Entry>], pending: &[String], salt: &str) {
+/// A grid of square tiles; `None` items draw the text of `pending[i]`, pulsing while it is busy and as a warning otherwise.
+pub(super) fn tile_grid(app: &mut PhotocraftApp, ui: &mut egui::Ui, items: &[Option<Entry>], pending: &[(String, bool)], salt: &str) {
     let t = Tokens::get(ui.ctx());
     let lib = library();
     let cols = ((ui.available_width() + 6.0) / 96.0).floor().max(2.0) as usize;
@@ -97,8 +97,7 @@ pub(super) fn tile_grid(app: &mut PhotocraftApp, ui: &mut egui::Ui, items: &[Opt
                     });
                 }
                 None => {
-                    let text = pending.get(i).cloned().unwrap_or_default();
-                    let busy = !text.starts_with(tl!("Cancelled")) && text.contains('\n');
+                    let (text, busy) = pending.get(i).cloned().unwrap_or_default();
                     if busy {
                         let phase = (ui.input(|i| i.time) * 2.0).sin() as f32 * 0.5 + 0.5;
                         ui.painter().rect_filled(rect, t.radius, t.hover.gamma_multiply(0.6 + 0.4 * phase));
