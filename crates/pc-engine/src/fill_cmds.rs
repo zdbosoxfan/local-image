@@ -169,7 +169,6 @@ fn read_rgba(src: &Surface, area: Rect, purpose: &str) -> Result<Vec<[f32; 4]>> 
     Ok(px)
 }
 
-/// The selection filled from its surroundings (`photocraft_algo::content_aware`), as straight
 /// The automatic Content-Aware sampling margin around `hole`: three quarters of its larger side,
 /// at least 32 pixels. Worked out in u64 because a loaded document can declare a selection whose
 /// extent times three overflows u32 (upstream 3ac39e1e, #963); a margin beyond i32 saturates, as
@@ -190,6 +189,7 @@ pub(crate) fn window_size(window: Rect) -> Result<(usize, usize)> {
     Ok((w as usize, h as usize))
 }
 
+/// The selection filled from its surroundings (`photocraft_algo::content_aware`), as straight
 /// RGBA over the sampling window. Only the selected pixels are used.
 fn content_aware(surf: &Surface, sel: &Surface, canvas: Rect, opts: &FillOptions) -> Result<Source> {
     let hole_bounds = sel.content_bounds().intersect(&canvas);
