@@ -398,7 +398,7 @@ pub fn title(d: &Dialog) -> String {
 pub fn cancel(app: &mut PhotocraftApp, id: u64) -> Option<crate::state::Dialog> {
     let dialog = app.ui.close_dialog(id)?;
     if dialog.fields.contains_key("__export") {
-        crate::export_dialog::cancel(app);
+        crate::export_dialog::complete(app);
     }
     crate::prefs_ui::cancel(app, &dialog.fields);
     Some(dialog)

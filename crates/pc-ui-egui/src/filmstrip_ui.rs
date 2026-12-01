@@ -174,13 +174,8 @@ pub fn toggle() {
     strip(|s| s.hidden = !s.hidden);
 }
 
-/// The open folder.
-pub fn folder() -> Option<PathBuf> {
-    strip(|s| s.dir.clone())
-}
-
-/// The files of the open folder (for automation and tests).
-pub fn files() -> Vec<PathBuf> {
+/// The files of the open folder.
+fn files() -> Vec<PathBuf> {
     strip(|s| s.files.clone())
 }
 
@@ -336,8 +331,7 @@ fn step_after_save(app: &mut PhotocraftApp, saved: Result<serde_json::Value, Str
         prompt.next_file = Some(file);
         return false;
     }
-    refresh(&file);
-    step_from(app, Some(&file), 1);
+    saved_and_next(app, &file);
     true
 }
 
@@ -668,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn bugfix_save_o007_filmstrip_waits_for_tiff_then_steps_from_original_file() {
+    fn save_and_next_waits_for_tiff_options_then_steps_from_the_original() {
         for discard_layers in [false, true] {
             let mut app = PhotocraftApp::new(
                 photocraft_engine::Session::new(),
