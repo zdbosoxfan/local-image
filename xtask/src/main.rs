@@ -37,10 +37,11 @@
 //!     commit tables count as checked when their commit is in the clone; then, for each review
 //!     cutoff in PORTS.md, the number of upstream commits since it.
 //! cargo xtask pins-check [--offline]
-//!     the sources pinned in docs/upstream-pins.toml (camera data, vendored crates, icons, fonts,
-//!     dictionary, palettes, DCP profiles): our files still have their pinned bytes, and which
-//!     upstreams have a newer file or release tag. Clones are shared with upstream-check. Writes
-//!     nothing; any unchecked or mismatched pin makes the command fail.
+//!     the sources pinned in docs/upstream-pins.toml (camera data, DCP profiles, vendored crates,
+//!     icons, fonts, palettes, model licences): our files still have their pinned bytes, and which
+//!     upstreams have a newer file, release, icon or licence text. Clones are shared with
+//!     upstream-check. Writes nothing; an unchecked or mismatched pin, a vendored patch that no
+//!     longer applies or a changed licence makes the command fail.
 //! cargo xtask upstream-reviewed <repo> <sha> [--upstream-dir DIR]
 //!     moves a storytold upstream's review cutoff in docs/PORTS.md forward to <sha>: every commit up
 //!     to it has been triaged. DIR holds the clones as DIR/<repo> (default target/upstream).
