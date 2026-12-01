@@ -40,7 +40,7 @@ impl Drop for PeopleTask {
         self.job.cancel();
     }
 }
-fn missing_inputs(todo: Vec<PhotoId>, prepared: impl IntoIterator<Item = PhotoId>) -> Vec<PhotoId> {
+pub(crate) fn missing_inputs(todo: Vec<PhotoId>, prepared: impl IntoIterator<Item = PhotoId>) -> Vec<PhotoId> {
     let prepared: std::collections::BTreeSet<_> = prepared.into_iter().collect();
     todo.into_iter().filter(|id| !prepared.contains(id)).collect()
 }
