@@ -283,6 +283,16 @@ mod tests {
         texture(&ctx, crop, StrokeStyle::Interface, 1, Color32::BLACK, false).unwrap();
         assert_eq!(cache(&ctx).lock().unwrap().entries.len(), CACHE_LIMIT);
     }
+    #[test]
+    fn tinted_interface_raster_keeps_the_thinner_interface_stroke() {
+        let crop = crate::library_icons::svg(crate::library_icons::Icon::Crop);
+        let alpha = |style, colour| raster(crop, style, 40, colour, false).unwrap().pixels.iter().map(|p| u32::from(p.a())).collect::<Vec<_>>();
+        let grey = Color32::from_gray(52);
+        let white = alpha(StrokeStyle::Interface, Color32::WHITE);
+        let tinted = alpha(StrokeStyle::Interface, grey);
+        assert!(white.iter().zip(&tinted).all(|(a, b)| a.abs_diff(*b) <= 1), "tint changed the interface geometry");
+        assert!(alpha(StrokeStyle::Tool, grey).iter().sum::<u32>() > tinted.iter().sum::<u32>(), "tool stroke must be wider than interface");
+    }
 }
 
 #[cfg(test)]
