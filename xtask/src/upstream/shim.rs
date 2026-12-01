@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 
 use super::by_key;
 use super::drift::line_drift;
-use super::git::{cat_blobs, git, git_out, output_with_stdin};
+use super::git::{cat_blobs, git, git_out, output_with_stdin, write_blob};
 
 const IDENTS: &str = "docs/upstream-idents.toml";
 
@@ -76,14 +76,10 @@ impl Shim {
     }
 }
 
-/// The shim for upstream `key`. An upstream without a table, or a tree without the file, renames
-/// nothing; every table must name a known upstream.
+/// The shim for upstream `key`. An upstream without a table renames nothing; every table must
+/// name a known upstream.
 pub(super) fn load_shim(root: &Path, key: &str) -> Result<Shim> {
-    let path = root.join(IDENTS);
-    if !path.exists() {
-        return Ok(Shim::default());
-    }
-    let mut shims = parse(&std::fs::read_to_string(path).context(IDENTS)?).context(IDENTS)?;
+    let mut shims = parse(&std::fs::read_to_string(root.join(IDENTS)).context(IDENTS)?).context(IDENTS)?;
     Ok(shims.remove(key).unwrap_or_default())
 }
 
@@ -123,20 +119,29 @@ impl fmt::Display for Merge {
     }
 }
 
-/// A committed file of ours: its mode, blob and contents.
+/// A committed regular file of ours: its mode, blob and contents.
 pub(super) struct OurFile {
     mode: String,
     id: String,
     text: Vec<u8>,
 }
 
-pub(super) fn our_file(root: &Path, path: &str) -> Result<OurFile> {
+/// Our file at `path`; None for a symlink or a submodule, which the patch carries.
+pub(super) fn our_file(root: &Path, path: &str) -> Result<Option<OurFile>> {
     let entry = git_out(root, &["ls-tree", "HEAD", "--", path])?;
     let Some((meta, _)) = entry.split_once('\t') else { bail!("{path} is not a committed file") };
-    let [mode, "blob", id] = meta.split(' ').collect::<Vec<_>>()[..] else { bail!("{path} is not a committed file: {entry}") };
+    let [mode, _, id] = meta.split(' ').collect::<Vec<_>>()[..] else { bail!("{path}: unexpected git ls-tree entry {entry}") };
+    if !is_regular(mode) {
+        return Ok(None);
+    }
     let mut blobs = cat_blobs(root, [id].into_iter())?;
     let text = blobs.remove(id).with_context(|| format!("git cat-file did not return {path}"))?;
-    Ok(OurFile { mode: mode.to_string(), id: id.to_string(), text })
+    Ok(Some(OurFile { mode: mode.to_string(), id: id.to_string(), text }))
+}
+
+/// Whether a git tree mode is a regular file's, executable or not.
+pub(super) fn is_regular(mode: &str) -> bool {
+    matches!(mode, "100644" | "100755")
 }
 
 /// What to write for one file; a conflict also keeps the shimmed upstream blobs before and after
@@ -182,14 +187,6 @@ pub(super) fn write(root: &Path, path: &str, ours: &OurFile, merged: &Merged) ->
         bail!("git update-index {path}: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(())
-}
-
-fn write_blob(root: &Path, text: Vec<u8>) -> Result<String> {
-    let out = output_with_stdin(git(root).args(["hash-object", "-w", "--stdin"]), text)?;
-    if !out.status.success() {
-        bail!("git hash-object: {}", String::from_utf8_lossy(&out.stderr).trim());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// Whether git takes the contents for binary: a NUL in the first 8000 bytes.

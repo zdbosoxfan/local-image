@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use super::follow::{Followed, follow_renames};
-use super::git::{cat_blobs, git, git_out, is_ancestor, off_main, output_with_stdin, prefetch, resolve_commit};
+use super::git::{cat_blobs, git, git_out, is_ancestor, off_main, output_with_stdin, prefetch, resolve_commit, write_blob};
 use super::pathmap::{PATH_MAP, Route, load_path_maps};
 use super::shim::{self, Merge, load_shim};
 use super::{Upstream, by_key};
@@ -185,6 +185,8 @@ pub(super) struct Change {
     /// The upstream's blobs before and after the commit; all zeros on a side without the file.
     pre: String,
     post: String,
+    /// The upstream changed the contents of a regular file and kept its mode.
+    contents_only: bool,
 }
 
 /// How our committed file compares with the upstream's before the commit.
@@ -279,10 +281,11 @@ fn port_into(
     let mut fields = touched.stdout.split(|&b| b == 0).filter(|p| !p.is_empty());
     while let Some(meta) = fields.next() {
         let meta = String::from_utf8_lossy(meta);
-        let (Some(raw), [_, _, pre, post, status]) = (fields.next(), &meta.split(' ').collect::<Vec<_>>()[..]) else {
+        let (Some(raw), [old_mode, new_mode, pre, post, status]) = (fields.next(), &meta.split(' ').collect::<Vec<_>>()[..]) else {
             bail!("unexpected git diff-tree entry {meta}")
         };
         let status = status.chars().next().unwrap_or('?');
+        let contents_only = status == 'M' && old_mode.trim_start_matches(':') == *new_mode && shim::is_regular(new_mode);
         let path = String::from_utf8_lossy(raw).into_owned();
         // Patch headers quote such paths, or end them with a tab when they hold a space, and the
         // header rewrite matches them literally.
@@ -291,7 +294,7 @@ fn port_into(
             continue;
         }
         match map.route(&path, &moved_since)? {
-            Route::To(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string(), post: post.to_string() }),
+            Route::To(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string(), post: post.to_string(), contents_only }),
             Route::Skip => dropped.push(path),
             Route::Refuse(why) => refused.push(format!("{path}: {why}")),
         }
@@ -357,17 +360,18 @@ fn port_into(
         );
         return refuse(why);
     }
-    // Modified text files are merged one by one through the ident shim; the rest go through the patch.
-    let modified: Vec<&str> = changes.iter().filter(|c| c.status == 'M').flat_map(|c| [c.pre.as_str(), c.post.as_str()]).collect();
+    // Changed contents of regular text files are merged one by one through the ident shim; the
+    // patch carries the rest, mode changes, links and submodules among them.
+    let modified: Vec<&str> = changes.iter().filter(|c| c.contents_only).flat_map(|c| [c.pre.as_str(), c.post.as_str()]).collect();
     prefetch(&clone, modified.iter().copied())?;
     let blobs = cat_blobs(&clone, modified.into_iter())?;
     let mut merges = Vec::new();
-    for (i, c) in changes.iter().enumerate().filter(|(_, c)| c.status == 'M') {
+    for (i, c) in changes.iter().enumerate().filter(|(_, c)| c.contents_only) {
         let (Some(pre), Some(post)) = (blobs.get(&c.pre), blobs.get(&c.post)) else { bail!("git cat-file did not return the blobs of {}", c.from) };
         if shim::is_binary(pre) || shim::is_binary(post) {
             continue;
         }
-        let ours = shim::our_file(root, &c.ours)?;
+        let Some(ours) = shim::our_file(root, &c.ours)? else { continue };
         let labels = [c.ours.as_str(), &format!("{key} {}^", &sha[..12]), &format!("{key} {}", &sha[..12])];
         let merged = shim::merge(root, &shim, &ours, pre, post, labels)?;
         plan.changes[i].merge = Some(merged.merge);
@@ -400,9 +404,9 @@ fn port_into(
             if !blob.status.success() {
                 bail!("git cat-file blob {pre}: {}", String::from_utf8_lossy(&blob.stderr).trim());
             }
-            let id = output_with_stdin(git(root).args(["hash-object", "-w", "--stdin"]), blob.stdout)?;
-            if !id.status.success() || String::from_utf8_lossy(&id.stdout).trim() != pre {
-                bail!("could not import upstream blob {pre}: {}", String::from_utf8_lossy(&id.stderr).trim());
+            let id = write_blob(root, blob.stdout)?;
+            if id != *pre {
+                bail!("could not import upstream blob {pre}: stored as {id}");
             }
         }
         let applied = output_with_stdin(git(root).args(["apply", "--3way", "--whitespace=nowarn"]), patch)?;

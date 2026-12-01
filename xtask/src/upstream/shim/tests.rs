@@ -121,6 +121,18 @@ fn a_conflict_is_what_git_merge_file_leaves_and_stays_unmerged() {
 }
 
 #[test]
+fn a_mode_change_upstream_reaches_our_file() {
+    let f = ShimFixture::new("shim-mode");
+    git(&f.clone, &["update-index", "--chmod=+x", WB]);
+    git(&f.clone, &["commit", "--quiet", "-m", "chmod"]);
+    let sha = git(&f.clone, &["rev-parse", "HEAD"]);
+
+    let applied = f.port(&sha, PortMode::Apply);
+    assert!(matches!(&applied.outcome, Outcome::Applied { .. }), "{applied:?}");
+    assert!(git(&f.ours, &["ls-files", "-s", OUR_WB]).starts_with("100755 "));
+}
+
+#[test]
 fn an_ident_that_brings_no_file_closer_fails_the_table_check() {
     let shim =
         parse("[lightcraft]\n\"lightcraft_color::\" = \"li_color::\"\n\"lightcraft_testkit::\" = \"li_testkit::\"\n").unwrap().remove("lightcraft").unwrap();
@@ -138,6 +150,7 @@ fn the_shim_tries_the_longest_key_first_and_never_rewrites_its_own_output() {
 #[test]
 fn the_committed_ident_table_loads() {
     assert!(!load_shim(&crate::root(), "lightcraft").unwrap().renames.is_empty());
+    assert!(format!("{:#}", load_shim(&crate::root().join("no-such-tree"), "lightcraft").unwrap_err()).contains(IDENTS));
     assert!(format!("{:#}", parse("[lightroom]\n\"a\" = \"b\"\n").unwrap_err()).contains("unknown upstream `lightroom`"));
     assert!(format!("{:#}", parse("[lightcraft]\n\"\" = \"b\"\n").unwrap_err()).contains("an empty key renames nothing"));
 }
