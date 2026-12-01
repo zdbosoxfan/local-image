@@ -748,7 +748,7 @@ mod tests {
     }
 
     #[test]
-    fn final_review_realvis_lightning_uses_author_sampling_profile() {
+    fn realvis_lightning_uses_author_sampling_profile() {
         for file in ["realvisxlV50_v50LightningBakedvae.safetensors", "RealVisXL_V5.0_Lightning_fp16.safetensors"] {
             let im = InstalledModel {
                 key: format!("ckpt:{file}"),
@@ -832,7 +832,7 @@ mod tests {
     }
 
     #[test]
-    fn registry_order_and_progress_match_legacy_ui_trace() {
+    fn on_device_files_visit_in_order_with_offsets_and_stop_at_first_error() {
         let files = on_device_files("clip-b32-laion").unwrap();
         let calls = std::cell::RefCell::new(Vec::new());
         files
