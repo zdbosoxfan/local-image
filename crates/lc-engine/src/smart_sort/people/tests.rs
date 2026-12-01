@@ -193,7 +193,7 @@ fn advanced_person_rules_resolve_nested_ids_and_report_unknowns() {
     run(&mut s, "smartSort.mergePeople", json!({"ids":[a,b]}));
     let folder = FolderDef {
         name: "Advanced".into(),
-        // Phase 2a reserved this field without enabling the people picker.
+        // A person list without people_enabled stays inactive.
         person_ids: vec![777],
         rules: RuleSet {
             rules: vec![Rule::Group {
