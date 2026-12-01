@@ -23,6 +23,16 @@ fn temp(tag: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(&d).unwrap();
     d
 }
+/// A file-backed session holding one imported 48x32 PNG from `root`.
+fn imported_png_session(root: &std::path::Path) -> Session {
+    let source = root.join("source.png");
+    let img = li_raster::Rgba8::from_fn(48, 32, |x, y| [x as u8, y as u8, 110, 255]);
+    let bytes = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&img), &Default::default()).unwrap();
+    std::fs::write(&source, bytes).unwrap();
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths":[source]})).unwrap();
+    s
+}
 #[test]
 fn safety_import_real_clicks_preview_and_second_copy_roundtrip() {
     let root = temp("import");
@@ -298,12 +308,7 @@ fn safety_proof_sheet_gpu_quality_and_interactive_timing() {
 fn safety_proof_cancel_real_click_keeps_output_unpublished() {
     use std::sync::{Arc, Condvar, Mutex};
     let root = temp("cancel");
-    let source = root.join("source.png");
-    let img = li_raster::Rgba8::from_fn(48, 32, |x, y| [x as u8, y as u8, 110, 255]);
-    let bytes = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&img), &Default::default()).unwrap();
-    std::fs::write(&source, bytes).unwrap();
-    let mut s = Session::new().with_fs();
-    s.execute("library.import", &json!({"paths":[source]})).unwrap();
+    let mut s = imported_png_session(&root);
     let load = s.media.file_loader.clone().unwrap();
     let gate = Arc::new((Mutex::new(false), Condvar::new()));
     let held = gate.clone();
@@ -347,12 +352,7 @@ fn proof_sheet_toasts_count_pages_and_show_errors_in_the_ui_language() {
     };
     const UNREADABLE: &str = "This photo can't be opened";
     let root = temp("toasts");
-    let source = root.join("source.png");
-    let img = li_raster::Rgba8::from_fn(48, 32, |x, y| [x as u8, y as u8, 110, 255]);
-    let bytes = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&img), &Default::default()).unwrap();
-    std::fs::write(&source, bytes).unwrap();
-    let mut s = Session::new().with_fs();
-    s.execute("library.import", &json!({"paths":[source]})).unwrap();
+    let mut s = imported_png_session(&root);
     let load = s.media.file_loader.clone().unwrap();
     let broken = Arc::new(AtomicBool::new(true));
     let failing = broken.clone();
