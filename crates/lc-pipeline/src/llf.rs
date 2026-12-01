@@ -17,11 +17,7 @@
 //! * [`Remap::Detail`], upstream's midtone detail term on its own, and [`local_laplacian_detail`],
 //!   which assembles the remapped levels on a zero residual: Clarity's change to the image in one
 //!   pass instead of the difference of two filters (the pyramids are linear, so the result is the
-//!   same);
-//! * a second remapping, [`Remap::Tone`] (ours): a tone curve `f` (EV) applied with the value at the
-//!   neighbourhood's level γ near γ — so detail rides along unchanged — and with the pixel's own
-//!   value across edges, blended by a Gaussian of `x − γ`; with it the coarsest level is remapped
-//!   like the others (upstream copies the input's), so the curve moves the global level too.
+//!   same).
 //!
 //! CPU reference; native Clarity kernels are in lc-gpu/wgsl/primary.wgsl. Unused SIMD
 //! overread lanes are clamped.
@@ -201,24 +197,6 @@ pub fn curve_scalar(x: f32, g: f32, sigma: f32, shadows: f32, highlights: f32, c
     val
 }
 
-/// Entries per EV of a [`Remap::Tone`] curve, and its domain (EV).
-pub const CURVE_PER_EV: usize = 32;
-pub const CURVE_MIN: f32 = -16.0;
-pub const CURVE_MAX: f32 = 12.0;
-pub const CURVE_N: usize = ((CURVE_MAX - CURVE_MIN) as usize) * CURVE_PER_EV + 1;
-
-/// A tone curve (EV → EV change) sampled for [`Remap::Tone`], linearly interpolated.
-#[inline]
-pub fn curve_at(lut: &[f32], ev: f32) -> f32 {
-    if lut.len() < 2 {
-        return lut.first().copied().unwrap_or(0.0);
-    }
-    let t = (ev.clamp(CURVE_MIN, CURVE_MAX) - CURVE_MIN) * CURVE_PER_EV as f32;
-    let i = (t as usize).min(lut.len() - 2);
-    let f = t - i as f32;
-    lut[i] + (lut[i + 1] - lut[i]) * f
-}
-
 /// The remapping of each γ sample.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Remap {
@@ -227,9 +205,6 @@ pub enum Remap {
     /// `curve_scalar`'s midtone detail term alone, `(x − γ)·dt_fast_expf(−(x − γ)²/(2σ²/3))`: the
     /// change one unit of `Darktable`'s `clarity` makes to its remapping.
     Detail { sigma: f32 },
-    /// A tone curve `lut` (EV → EV change) on a plane that maps EV `e` to `(e − lo) / range`: the
-    /// remapped value is `x + (f(γ)·K + f(x)·(1 − K)) / range` with `K = exp(−1.5 (x − γ)² / σ²)`.
-    Tone { sigma: f32, lut: Vec<f32>, lo: f32, range: f32 },
 }
 
 impl Remap {
@@ -240,13 +215,6 @@ impl Remap {
             Remap::Detail { sigma } => {
                 let c = x - g;
                 c * fast_expf(-c * c / (2.0 * sigma * sigma / 3.0))
-            }
-            Remap::Tone { sigma, lut, lo, range } => {
-                let t = x - g;
-                let k = (-1.5 * t * t / (sigma * sigma)).exp();
-                let fg = curve_at(lut, lo + g * range);
-                let fx = curve_at(lut, lo + x * range);
-                x + (fg * k + fx * (1.0 - k)) / range
             }
         }
     }
@@ -260,8 +228,6 @@ pub struct Params {
     pub num_gamma: usize,
     /// Weight of each Laplacian level's change (`None`: all 1, as upstream).
     pub level_weights: Option<Vec<f32>>,
-    /// Remap the coarsest level too (upstream: it is the input's).
-    pub remap_residual: bool,
 }
 
 /// Number of pyramid levels darktable uses for a `wd × ht` image.
@@ -273,10 +239,7 @@ pub fn num_levels(wd: usize, ht: usize) -> usize {
 /// darktable's `local_laplacian_internal` (regular mode) on a one-channel plane in 0..1 with its
 /// own `curve_scalar` and 6 γ samples: the faithful port.
 pub fn local_laplacian(input: &GrayFrame, sigma: f32, shadows: f32, highlights: f32, clarity: f32) -> GrayFrame {
-    local_laplacian_with(
-        input,
-        &Params { remap: Remap::Darktable { sigma, shadows, highlights, clarity }, num_gamma: 6, level_weights: None, remap_residual: false },
-    )
+    local_laplacian_with(input, &Params { remap: Remap::Darktable { sigma, shadows, highlights, clarity }, num_gamma: 6, level_weights: None })
 }
 
 /// [`local_laplacian`] with the extensions of [`Params`].
@@ -285,8 +248,8 @@ pub fn local_laplacian_with(input: &GrayFrame, p: &Params) -> GrayFrame {
 }
 
 /// The remapped Laplacian levels of [`local_laplacian_with`] assembled on a zero residual instead
-/// of the input's (unless `remap_residual`): for a remapping that is itself a change, such as
-/// [`Remap::Detail`], the change it makes to the image.
+/// of the input's: for a remapping that is itself a change, such as [`Remap::Detail`], the change
+/// it makes to the image.
 pub fn local_laplacian_detail(input: &GrayFrame, p: &Params) -> GrayFrame {
     filter(input, p, false)
 }
@@ -327,7 +290,7 @@ fn filter(input: &GrayFrame, p: &Params, input_residual: bool) -> GrayFrame {
         let lo = hi - 1;
         (hi, ((v - gamma[lo]) / (gamma[hi] - gamma[lo])).clamp(0.0, 1.0))
     };
-    let mut acc: Vec<Vec<f32>> = (0..=last).map(|l| vec![0.0f32; dl(w, l) * dl(h, l)]).collect();
+    let mut acc: Vec<Vec<f32>> = (0..last).map(|l| vec![0.0f32; dl(w, l) * dl(h, l)]).collect();
     // Every level lies within the input's range, so a γ that brackets neither end of it gets zero
     // weight everywhere: skipping it leaves the sums unchanged.
     let (lo, hi) = padded[0].iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
@@ -373,26 +336,9 @@ fn filter(input: &GrayFrame, p: &Params, input_residual: bool) -> GrayFrame {
                 }
             });
         }
-        if p.remap_residual {
-            let top = &buf[last];
-            for (o, (v, f)) in acc[last].iter_mut().zip(top_in.iter().zip(top)) {
-                let (hi, a) = bracket(*v);
-                if k == hi - 1 {
-                    *o += f * (1.0 - a);
-                } else if k == hi {
-                    *o += f * a;
-                }
-            }
-        }
     }
     // assemble the output pyramid coarse to fine
-    let mut out = if p.remap_residual {
-        std::mem::take(&mut acc[last])
-    } else if input_residual {
-        top_in
-    } else {
-        vec![0.0; top_in.len()]
-    };
+    let mut out = if input_residual { top_in } else { vec![0.0; top_in.len()] };
     for l in (0..last).rev() {
         let (pw, ph) = (dl(w, l), dl(h, l));
         let mut fine = gauss_expand(&out, pw, ph);
@@ -441,7 +387,7 @@ mod tests {
         let sigma = 1.5 / 24.0;
         let levels = num_levels(v.width, v.height);
         let weights: Vec<f32> = (0..levels).map(|i| (-((i as f32 - 2.0) / 1.5).powi(2)).exp()).collect();
-        let p = |remap| Params { remap, num_gamma: 48, level_weights: Some(weights.clone()), remap_residual: false };
+        let p = |remap| Params { remap, num_gamma: 48, level_weights: Some(weights.clone()) };
         let with = local_laplacian_with(&v, &p(Remap::Darktable { sigma, shadows: 1.0, highlights: 1.0, clarity: 1.0 }));
         let without = local_laplacian_with(&v, &p(Remap::Darktable { sigma, shadows: 1.0, highlights: 1.0, clarity: 0.0 }));
         let detail = local_laplacian_detail(&v, &p(Remap::Detail { sigma }));

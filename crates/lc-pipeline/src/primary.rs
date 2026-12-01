@@ -508,12 +508,7 @@ fn apply_tone_detail(
         let weights = (0..levels).map(|i| (-((i as f32 - center) / 1.5).powi(2)).exp()).collect();
         // The change Clarity +1 makes to the remapping, in one pass (upstream's filter with and
         // without it, differenced).
-        let p = llf::Params {
-            remap: llf::Remap::Detail { sigma: 1.5 / range },
-            num_gamma: CLARITY_GAMMA,
-            level_weights: Some(weights),
-            remap_residual: false,
-        };
+        let p = llf::Params { remap: llf::Remap::Detail { sigma: 1.5 / range }, num_gamma: CLARITY_GAMMA, level_weights: Some(weights) };
         let detail = llf::local_laplacian_detail(&mapped, &p).map(|v| v * range * CLARITY_GAIN);
         field = upsample_gain(&pl, &detail, &l);
         for (v, &ll) in field.data.iter_mut().zip(&l.data) {
