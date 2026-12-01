@@ -743,3 +743,13 @@ fn dsfix_pattern_stroke_with_empty_selection_allocates_no_tiles() {
     let id = s.active().unwrap().active_layer.unwrap();
     assert_eq!(doc(&s).layer(id).unwrap().surface().unwrap().tile_count(), 0);
 }
+
+#[test]
+fn malformed_fill_colours_and_gradient_stops_are_refused() {
+    assert_eq!(color(&json!([1, 0.5, 0, 0.25])), Some(Color::rgba(1.0, 0.5, 0.0, 0.25)));
+    assert_eq!(color(&json!(["x", 1, 1])), None);
+    assert!(parse_fill(&json!(["x", 1, 1])).is_err());
+    assert!(matches!(parse_fill(&json!({ "gradient": { "stops": [[0, "#000000"], [1, [1, 1, 1]]] } })), Ok(Some(Fill::Gradient { .. }))));
+    assert!(parse_fill(&json!({ "gradient": { "stops": [[0, "#000000"], [1, "nope"]] } })).is_err());
+    assert!(parse_fill(&json!({ "gradient": { "stops": [[0, "#000000"], ["x", "#ffffff"]] } })).is_err());
+}

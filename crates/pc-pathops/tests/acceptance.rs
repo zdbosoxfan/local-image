@@ -197,7 +197,7 @@ fn aligned_strokes_and_empty_outline() {
     assert!(ops::outline_stroke(&Path::default(), &ShapeStroke::default(), 0.01).unwrap().is_empty());
 }
 proptest! {
-    #![proptest_config(common::config(256))]
+    #![proptest_config(common::config())]
     #[test]
     fn degenerate_inputs_do_not_panic(points in prop::collection::vec((-10.0..10.0f64,-10.0..10.0f64),0..8),closed in any::<bool>()) {
         let path=Path::new(vec![Subpath {knots:points.iter().map(|&(x,y)|Knot::corner(x,y)).collect(),closed,op:PathOp::Combine}]);

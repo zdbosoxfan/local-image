@@ -32,6 +32,7 @@ pub mod blocks;
 mod channel_map;
 pub mod comps_map;
 pub mod develop_filter;
+pub mod doc_path;
 pub mod effects_map;
 mod flat;
 mod gradient_bake;

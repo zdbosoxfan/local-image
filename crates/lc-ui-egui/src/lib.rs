@@ -1138,7 +1138,6 @@ pub fn now_ms() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
 }
 
-/// Whether the settings render in black & white.
 /// A temporary look for the loupe (hovering a preset or profile).
 #[derive(Clone, Debug, PartialEq)]
 pub struct HoverPreview {
@@ -1148,9 +1147,7 @@ pub struct HoverPreview {
     pub settings: lightcraft_develop::DevelopSettings,
 }
 
-pub fn is_bw(d: &lightcraft_develop::DevelopSettings) -> bool {
-    d.treatment == lightcraft_develop::Treatment::Bw || d.profile.id == "lc.mono" || d.profile.id.starts_with("lc.bw.")
-}
+pub use lightcraft_pipeline::is_bw;
 
 /// Files dropped on the window that are presets rather than photos.
 pub fn is_preset_file(path: &str) -> bool {

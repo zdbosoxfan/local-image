@@ -1,4 +1,5 @@
-//! Synthetic fixtures pin the Library linear-light decode contract across consolidation.
+//! Pins the Library decode contract: linear-light goldens on synthetic fixtures,
+//! HEIC and JXL agreement with reference decodes, and PNG container metadata.
 use lightcraft_codecs::{DecodeOptions, decode};
 
 fn hash(values: impl Iterator<Item = u8>) -> u64 {
@@ -22,9 +23,7 @@ fn shared_decode_fixed_linear_goldens() {
     ] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/shared-export").join(name);
         let bytes = std::fs::read(path).unwrap();
-        let start = std::time::Instant::now();
         let d = decode(&bytes, DecodeOptions::default()).unwrap();
-        let elapsed = start.elapsed();
         // Check the numerical contract on every platform. The native f32 powf
         // path may differ from the captured Linux libm result by one ULP.
         let raw = photocraft_codecs::decode(&bytes).unwrap();
@@ -68,7 +67,7 @@ fn shared_decode_fixed_linear_goldens() {
         if !name.starts_with("rgb8") || cfg!(all(target_os = "linux", target_arch = "x86_64")) {
             assert_eq!(h, expected, "{name}: linear pixels/alpha changed");
         }
-        eprintln!("{name}: {h:#018x}, {}x{}, {elapsed:?}, f64 max error={max_error:e}", d.width, d.height);
+        eprintln!("{name}: {h:#018x}, {}x{}, f64 max error={max_error:e}", d.width, d.height);
     }
 }
 
@@ -77,9 +76,7 @@ fn shared_decode_heic_opens_in_library_and_matches_apple_reference() {
     let bytes = include_bytes!("../fixtures/shared-decode-heic/checker-64.heic");
     let reference = include_bytes!("../fixtures/shared-decode-heic/checker-64.ref.png");
     assert!(lightcraft_codecs::Format::Heif.can_decode());
-    let start = std::time::Instant::now();
     let image = decode(bytes, DecodeOptions::default()).unwrap();
-    let elapsed = start.elapsed();
     let expected = decode(reference, DecodeOptions::default()).unwrap();
     assert_eq!((image.width, image.height, image.orientation), (64, 64, 1));
     let a = image.to_srgb8();
@@ -88,7 +85,6 @@ fn shared_decode_heic_opens_in_library_and_matches_apple_reference() {
     assert_eq!(max_error, 0, "achromatic HEIC matches Apple's decode sample for sample");
     let thumb = lightcraft_codecs::decode_thumbnail(bytes, 16).unwrap();
     assert_eq!((thumb.image.width, thumb.image.height), (16, 16));
-    eprintln!("HEIC Library decode 64x64={elapsed:?}; max Apple-reference error={max_error}");
 }
 
 #[cfg(feature = "jxl")]

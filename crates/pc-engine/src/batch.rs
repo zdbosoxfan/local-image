@@ -218,8 +218,10 @@ impl Naming {
             return Err("empty".into());
         }
         let text: String = segs.iter().filter_map(|s| if let Seg::Lit(t) = s { Some(t.as_str()) } else { None }).collect();
-        if text.contains(['/', '\\', ':']) || text.split('.').any(|part| part == "..") {
-            return Err("file names can't contain path separators or `..`".into());
+        // A template of plain text `.` or `..` would name every output after a folder.
+        let dot_name = matches!(segs.as_slice(), [Seg::Lit(t)] if t == "." || t == "..");
+        if text.contains(['/', '\\', ':']) || dot_name {
+            return Err("file names can't contain path separators or be `.` or `..`".into());
         }
         Ok(Self { segs, start })
     }

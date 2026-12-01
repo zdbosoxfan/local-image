@@ -37,9 +37,11 @@ impl DevelopSettings {
         serde_json::to_value(self).unwrap_or(Value::Null)
     }
 
-    /// [`Self::to_json`] including the sections it leaves out while they are at their defaults
-    /// (`negative`, `raw`, `lens_db`, `tone_eq`, `color_cal`), for code that compares or copies settings key by key (copy/paste groups,
-    /// preset amounts, Auto Sync deltas).
+    /// [`Self::to_json`] plus the fields it leaves out while at their defaults (the camera and
+    /// lens profiles, `negative`, `raw`, `lens_db`, `tone_eq`, `color_cal`, `skin_tone`, the
+    /// Enhance denoise strength and model, the Effects structure and clarity mode, `look`,
+    /// `look_options` and the curve mode), for code that compares or copies settings key by key
+    /// (copy/paste groups, preset amounts, Auto Sync deltas).
     pub fn to_json_full(&self) -> Value {
         let mut v = self.to_json();
         if let Some(o) = v.as_object_mut() {
@@ -270,7 +272,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_old_embedded_records_load_and_radial_tables_roundtrip() {
+    fn old_embedded_lens_records_load_and_radial_tables_roundtrip() {
         let old: EmbeddedLens = serde_json::from_value(json!({"warp": null, "vignette": null})).unwrap();
         assert_eq!(old, EmbeddedLens::default());
         let old_warp: EmbeddedWarp = serde_json::from_value(json!({"planes": [[1.0,0.0,0.0,0.0,0.0,0.0], [1.0,0.0,0.0,0.0,0.0,0.0], [1.0,0.0,0.0,0.0,0.0,0.0]], "center": {"x": 0.5,"y": 0.5}, "radius": 0.6})).unwrap();

@@ -586,7 +586,7 @@
         },
         {
           "name": "darktable",
-          "used_for": "global tone: the looks and the hue-preserving tone stage.",
+          "used_for": "Global tone: the looks and the hue-preserving tone stage.",
           "upstream": "src/iop/sigmoid.c",
           "commit": "733bd69f32cac7ff5e41025115942772add1f088",
           "ours": "crates/lc-pipeline/src/tone2.rs, crates/lc-gpu/src/wgsl/finish.wgsl",
@@ -4286,7 +4286,7 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "#2938: Limits::max_alloc budgets the decoded pixel buffer, so the PNM decoder must not build a wider scratch copy (it used to collect one u32 per sample, four times an 8-bit image) next to it.",
+          "used_for": "#2938: Limits::max_alloc budgets the decoded pixel buffer, so the PNM decoder must decode straight into it, with no wider scratch copy (such as one u32 per sample) beside it.",
           "upstream": "crates/codecs/tests/pnm_peak_memory.rs",
           "commit": "59820ecafbd74aac5d4d80258eb69b482bd1d8ce",
           "ours": "crates/pc-codecs/tests/pnm_peak_memory.rs",
@@ -16203,6 +16203,13 @@
           "name": "craft-cms",
           "version": "0.1.0",
           "used_for": "Pure-Rust ICC v2/v4 colour management: profile parsing and writing, transforms, rendering intents, black point compensation",
+          "licence": "MIT OR Apache-2.0",
+          "url": "https://github.com/storytold/craft-libs"
+        },
+        {
+          "name": "craft-docpath",
+          "version": "0.1.0",
+          "used_for": "Decide whether a file path or file URL stored in a document refers to a local file.",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/storytold/craft-libs"
         },

@@ -11,23 +11,18 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// The images in `dir` Local Image can open (readable extensions and `.pcraft`), in natural order.
-/// An unreadable folder lists nothing.
-pub fn folder_images(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|rd| {
-            rd.flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.is_file()
-                        && p.extension()
-                            .and_then(|e| e.to_str())
-                            .is_some_and(|e| e.eq_ignore_ascii_case("pcraft") || photocraft_codecs::is_readable_extension(e, true))
-                })
-                .collect()
+/// Fails when the folder itself cannot be read.
+pub fn folder_images(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pcraft") || photocraft_codecs::is_readable_extension(e, true))
         })
-        .unwrap_or_default();
+        .collect();
     files.sort_by(|a, b| natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
-    files
+    Ok(files)
 }
 
 /// Natural sort: "img2" before "img10".
@@ -152,9 +147,9 @@ mod tests {
             std::fs::write(tmp.0.join(name), []).unwrap();
         }
         std::fs::create_dir(tmp.0.join("sub.png")).unwrap();
-        let names: Vec<String> = folder_images(&tmp.0).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        let names: Vec<String> = folder_images(&tmp.0).unwrap().iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["a.pcraft", "b2.JPG", "b10.png", "raw.CRW"]);
-        assert!(folder_images(&tmp.0.join("missing")).is_empty());
+        assert_eq!(folder_images(&tmp.0.join("missing")).unwrap_err().kind(), std::io::ErrorKind::NotFound);
     }
 
     #[test]

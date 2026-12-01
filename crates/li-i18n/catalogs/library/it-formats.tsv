@@ -143,3 +143,21 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	Il riordino intelligente richiede un download iniziale di {size} MB. Funziona su questo computer; le foto non vengono mai caricate.
+	Painting “{k}”: click photos to add or remove it · Esc stops	Applicazione di “{k}”: fai clic sulle foto per aggiungerla o rimuoverla · Esc interrompe
+	Couldn't open the editor: {e}	Impossibile aprire l'editor: {e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name} aperta per la modifica senza il lavoro di Compositing non salvato della foto; è raggruppata con l'originale
+	{name} opened for editing; it is stacked with the original	{name} aperta per la modifica; è raggruppata con l'originale
+	 ({unsure} with several look-alike files: use Locate)	 ({unsure} con diversi file simili: usa Individua foto)
+	Found {n} missing photo{}; {left} still missing{unsure}	Foto mancanti trovate: {n}{:.0}; ancora mancanti: {left}{unsure}
+	Tagged {n} photo{} from the tracklog	Foto georeferenziate dal tracklog: {n}{:.0}
+	; {outside} outside its time range	; fuori dal suo intervallo di tempo: {outside}
+	; {kept} already had a location	; avevano già una posizione: {kept}
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	Profili importati: {profiles}{:.0} (Browser profili ▸ i rispettivi gruppi)
+	+{} more	+{} altri
+	Filtered: {label}	Filtrato: {label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	Batch HDR: {completed} aggiunte · {failed} non riuscite · {skipped} foto non raggruppate
+	HDR batch cancelled: {completed} added	Batch HDR annullato: {completed} aggiunte
+	HDR batch failed: {e}	Batch HDR non riuscito: {e}
+	{} HDR merges added	{} unioni HDR aggiunte
+	{} photos · exposures {} EV	{} foto · esposizioni {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	{groups} serie di bracketing · {skipped} foto non raggruppate

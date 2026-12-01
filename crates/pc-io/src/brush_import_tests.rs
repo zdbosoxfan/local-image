@@ -5,6 +5,9 @@ const KPP: &[u8] = include_bytes!("../tests/fixtures/brushes/krita-basic.kpp");
 const BUNDLE: &[u8] = include_bytes!("../tests/fixtures/brushes/krita-small.bundle");
 const BRUSH: &[u8] = include_bytes!("../tests/fixtures/brushes/plain-stitch.brush");
 const MYB: &[u8] = include_bytes!("../tests/fixtures/brushes/charcoal.myb");
+fn read(bytes: &[u8], extension: &str, group: &str, ctl: &Interrupt<'_>) -> Result<BrushImport, String> {
+    read_with_svg(bytes, extension, group, ctl, &|_| Err("SVG tips require the application SVG renderer".into()))
+}
 fn load(b: &[u8], ext: &str) -> BrushImport {
     read(b, ext, "Fixture", &Interrupt::NONE).unwrap()
 }

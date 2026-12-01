@@ -29,7 +29,6 @@ use tract_onnx::prelude::*;
 use tract_onnx::tract_hir::infer::Factoid;
 
 pub mod denoise;
-pub mod enhance;
 pub mod estimate;
 mod external_data;
 pub mod faces;
@@ -287,7 +286,7 @@ pub enum Task {
     ImageText,
     FaceDetect,
     FaceEmbed,
-    /// RGB restoration and enlargement, through the dedicated enhance API.
+    /// RGB restoration and enlargement models; `li_ai::enhance` runs them through ComfyUI.
     Upscale,
     /// Masked RGB reconstruction, through the dedicated LaMa API.
     Inpaint,
@@ -1339,16 +1338,16 @@ pub fn init_executor() {
 }
 
 /// Verified, cached tier model, also used by the single and batch cutout paths.
-pub fn shared_tier(models_dir: &Path, better: bool) -> Option<Segmenter> {
+/// `Ok(None)`: the tier's model is not installed; `Err`: it is installed but failed to load.
+pub fn shared_tier(models_dir: &Path, better: bool) -> Result<Option<Segmenter>> {
     let spec = tier_spec(better);
     if !spec.files().all(|file| file_installed(models_dir, file)) {
-        return None;
+        return Ok(None);
     }
-    let snapshot = ModelSnapshot::new(spec.id.into(), model_path(models_dir, spec), Config::of_spec(spec), InUse::Official(spec))?;
-    cached(snapshot, if better { &BETTER } else { &SUBJECT }).unwrap_or_else(|e| {
-        log::warn!("The {} subject model failed to load: {e:#}", spec.label);
-        None
-    })
+    let Some(snapshot) = ModelSnapshot::new(spec.id.into(), model_path(models_dir, spec), Config::of_spec(spec), InUse::Official(spec)) else {
+        return Ok(None);
+    };
+    cached(snapshot, if better { &BETTER } else { &SUBJECT })
 }
 static BETTER: Slot = std::sync::Mutex::new(None);
 

@@ -1,9 +1,8 @@
 //! Test-only usvg normalization of externally generated SVGs. No pathops dependency.
+use super::svg_f64;
 use photocraft_doc::{FillRule, Knot, Path, PathOp, Subpath};
 use photocraft_geom::Point;
 use resvg::usvg;
-#[path = "svg_f64.rs"]
-mod svg_f64;
 const NORMALIZER: &str = "usvg 0.45.1 + svgtypes 0.15.3 f64 geometry";
 use serde_json::{Value, json};
 use std::path::PathBuf;

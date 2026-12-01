@@ -95,6 +95,20 @@ fn file_new_variants() {
 }
 
 #[test]
+fn file_new_refuses_a_malformed_background_colour() {
+    let mut s = Session::new();
+    for bad in [json!("#+f0000"), json!("#zz0000"), json!("red"), json!(["red", 0, 0]), json!(true)] {
+        let r = s.execute("file.new", json!({"width": 4, "height": 4, "background": bad}));
+        assert!(matches!(r, Err(EngineError::BadParams { .. })), "{bad}: {r:?}");
+    }
+    assert!(s.documents().is_empty());
+    s.execute("file.new", json!({"width": 4, "height": 4, "background": [0.0, 0.0, 1.0]})).unwrap();
+    assert_eq!(px(&mut s, 1, 1), vec![0.0, 0.0, 1.0, 1.0]);
+    s.execute("file.new", json!({"width": 4, "height": 4, "background": null})).unwrap();
+    assert_eq!(px(&mut s, 1, 1), vec![1.0, 1.0, 1.0, 1.0]);
+}
+
+#[test]
 fn layer_lifecycle_with_undo() {
     let mut s = session_with_doc();
     let r = s.execute("layer.new.layer", json!({})).unwrap();
@@ -382,6 +396,39 @@ fn fill_layers_and_colors() {
     let l = px(&mut s, 0, 10)[0];
     let r = px(&mut s, 63, 10)[0];
     assert!(l < r);
+}
+
+#[test]
+fn gradient_angles_and_guide_positions_must_fit_f32() {
+    // 1e39 overflowed f32 to infinity: the render went NaN and .pcraft refused to save.
+    let mut s = session_with_doc();
+    let angle = |s: &Session| {
+        let st = s.active().unwrap();
+        match &st.doc.layer(st.active_layer.unwrap()).unwrap().content {
+            photocraft_doc::LayerContent::Fill(photocraft_doc::Fill::Gradient { angle, .. }) => *angle,
+            _ => panic!("not a gradient fill"),
+        }
+    };
+    for cmd in ["layer.newFillLayer.gradient", "gradient.presets.apply"] {
+        let layers = s.active().unwrap().doc.layers.len();
+        for bad in [json!(1e39), json!(-1e300), json!("90")] {
+            assert!(s.execute(cmd, json!({"angle": bad})).is_err(), "{cmd} {bad}");
+        }
+        assert_eq!(s.active().unwrap().doc.layers.len(), layers, "{cmd}: nothing added");
+        // Normalised to (-180, 180] like gradient.fill.set.
+        for (a, want) in [(450.0, 90.0), (-90.0, -90.0), (-180.0, 180.0)] {
+            s.execute(cmd, json!({"angle": a})).unwrap();
+            assert_eq!(angle(&s), want, "{cmd} {a}");
+        }
+        s.execute(cmd, json!({})).unwrap();
+        assert_eq!(angle(&s), 90.0, "{cmd}: default");
+    }
+    s.execute("view.newGuide", json!({"orientation": "vertical", "position": 12.5})).unwrap();
+    for bad in [1e39, -1e300] {
+        assert!(s.execute("view.newGuide", json!({"orientation": "vertical", "position": bad})).is_err(), "new {bad}");
+        assert!(s.execute("view.moveGuide", json!({"orientation": "vertical", "index": 0, "position": bad})).is_err(), "move {bad}");
+    }
+    assert_eq!(s.active().unwrap().doc.guides.vertical, [12.5]);
 }
 
 #[test]

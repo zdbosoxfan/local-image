@@ -1,6 +1,5 @@
 # RawTherapee: algorithms and colour data
 
-
 Local Image is GPL-3.0-or-later (see `LICENSE`). AMaZE, RCD, dual demosaicing and capture
 sharpening originated in [RawTherapee](https://github.com/RawTherapee/RawTherapee),
 GPL-3.0-or-later. Production Rust ports use the darktable forks listed in
@@ -20,9 +19,8 @@ Fixtures account for RawTherapee's output scaling and negative-output clamp.
 
 RCD: Luis Sanz Rodríguez; tiling by Ingo Weyrich. Dual demosaicing and capture sharpening:
 Ingo Weyrich. `rtengine/dual_demosaic_RT.cc` at the same revision was read to compare its
-full-VNG4 low branch with darktable's VNG-linear + two median passes. RawTherapee's actual
-VNG4 kernel is absent from the provided offline reference files, so an independent RT VNG4
-numerical comparison remains pending.
+full-VNG4 low branch with darktable's VNG-linear + two median passes. No independent
+numerical comparison with RawTherapee's VNG4 kernel exists.
 
 No RawTherapee C/C++ is compiled or shipped as a dependency. Upstream functions run only in
 ignored `target/refvec` harnesses to produce deterministic numerical fixtures. Complete
@@ -31,7 +29,7 @@ regeneration steps are in [raw fixture README](../crates/lc-raw/tests/fixtures/R
 ## Colour calibration and DCP data
 
 Upstream: <https://github.com/RawTherapee/RawTherapee>, snapshot
-`5f486d3678b34c74ba0c63571c17babe20935019` (the coordinator's offline source archive).
+`5f486d3678b34c74ba0c63571c17babe20935019`.
 
 - `rtengine/camconst.json` → gaps in `crates/lc-raw/src/camera_matrices.rs`:
   Copyright RawTherapee developers and camera calibration contributors, **GPL-3.0-or-later**.
@@ -70,7 +68,9 @@ Hashes, precedence and refresh procedure are in `docs/CAMERA-DATA.md` and the da
 
 The camera reader also follows `rtengine/rawimage.cc` at the same pin for integer white-level
 mapping to TIFF bits per sample and the low-16-bit absolute black flag. No C++ is built or linked.
+
 ### DCB demosaic (2026-10-13)
+
 `crates/lc-raw/src/demosaic/dcb.rs` ports RawTherapee's DCB integration from
 `rtengine/demosaic_algos.cc` at `5f486d3678b34c74ba0c63571c17babe20935019`.
 DCB Copyright (C) 2010 Jacek Gozdz (cuniek@kft.umcs.lublin.pl), BSD-3-Clause;
@@ -90,8 +90,10 @@ The C++ implementation is reference-only and is never built into the app.
 
 Update with the pinned source row in `docs/PORTS.md`; compare the focused static,
 subtle-motion, chromatic-motion and real CC0 tests before changing thresholds,
-then regenerate app attributions. Preserve old failure/quality evidence.
+then regenerate app attributions.
+
 ## User LCP interpretation (2026-10-14)
+
 The original safe Rust LCP reader and geometry evaluator follow Adobe Camera Model (2010),
 https://download.macromedia.com/pub/labs/lensprofile_creator/lensprofile_creator_cameramodel.pdf,
 and RawTherapee rtengine/lcp.cc at c6d04960e14fed89e531cbbdf680021d131b4685 (Oliver Duis and RawTherapee contributors, GPL-3.0-or-later).

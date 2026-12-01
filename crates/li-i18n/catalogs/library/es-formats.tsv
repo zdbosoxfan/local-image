@@ -143,3 +143,21 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	La clasificación inteligente requiere una descarga única de {size} MB. Se ejecuta en este equipo; sus fotos nunca se suben.
+	Painting “{k}”: click photos to add or remove it · Esc stops	Pintando “{k}”: haz clic en las fotos para añadirla o quitarla · Esc para terminar
+	Couldn't open the editor: {e}	No se pudo abrir el editor: {e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name} abierta para editar sin el trabajo de Composición sin guardar de la foto; está apilada con el original
+	{name} opened for editing; it is stacked with the original	{name} abierta para editar; está apilada con el original
+	 ({unsure} with several look-alike files: use Locate)	 ({unsure} con varios archivos parecidos: usa Localizar foto)
+	Found {n} missing photo{}; {left} still missing{unsure}	Fotos que faltaban encontradas: {n}{:.0}; siguen faltando: {left}{unsure}
+	Tagged {n} photo{} from the tracklog	{n} foto{0} ubicada{0} desde el registro de ruta
+	; {outside} outside its time range	; fuera de su intervalo de tiempo: {outside}
+	; {kept} already had a location	; ya tenían ubicación: {kept}
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	Perfiles importados: {profiles}{:.0} (Explorador de perfiles ▸ sus grupos)
+	+{} more	+{} más
+	Filtered: {label}	Filtrado: {label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	Lote HDR: {completed} añadidas · {failed} con error · {skipped} fotos sin agrupar
+	HDR batch cancelled: {completed} added	Lote HDR cancelado: {completed} añadidas
+	HDR batch failed: {e}	Error en el lote HDR: {e}
+	{} HDR merges added	{} combinaciones HDR añadidas
+	{} photos · exposures {} EV	{} fotos · exposiciones {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	{groups} series de horquillado · {skipped} fotos sin agrupar

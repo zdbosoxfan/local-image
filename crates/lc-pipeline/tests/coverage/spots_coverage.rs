@@ -2,8 +2,7 @@ use li_raster::RgbFrame;
 use lightcraft_develop::{DevelopSettings, Spot, SpotMode};
 use lightcraft_geom::Point;
 use lightcraft_pipeline::geometry::Frame;
-use lightcraft_pipeline::spots::{self, Stages};
-use std::time::Duration;
+use lightcraft_pipeline::spots;
 
 /// Deterministic textured test image: gradients, a hash noise grain.
 fn synthetic(w: usize, h: usize) -> RgbFrame {
@@ -158,29 +157,6 @@ fn pick_source_respects_avoid() {
     let second =
         spots::pick_source(&src, &info, &settings, &spot, Some(first)).expect("pick_source should find another source when avoiding the first");
     assert_ne!(first, second, "avoid should change the source");
-}
-
-#[test]
-fn apply_timed_matches_apply_and_populates_stages() {
-    let mut img_a = synthetic(200, 150);
-    let mut img_b = img_a.clone();
-    let frame = Frame::new(200, 150, &DevelopSettings::default(), true);
-    let ppl = frame.px_per_long(200);
-    let spot_a = make_spot(SpotMode::Heal, vec![Point::new(0.5, 0.5)], 0.05, 20.0, None);
-    let spot_b = spot_a.clone();
-
-    spots::apply(&mut img_a, &[spot_a], &frame, ppl);
-
-    let mut stages = Stages::default();
-    spots::apply_timed(&mut img_b, &[spot_b], &frame, ppl, Some(&mut stages));
-
-    assert_eq!(img_a.data, img_b.data, "apply and apply_timed differ");
-    // Heal's PatchMatch search is part of its shared solve, rather than the
-    // separate automatic source-offset search used by Clone.
-    assert_eq!(stages.search, Duration::ZERO);
-    assert!(stages.feather > Duration::ZERO, "feather stage should be timed");
-    assert!(stages.solve > Duration::ZERO, "solve stage should be timed");
-    assert!(stages.render > Duration::ZERO, "render stage should be timed");
 }
 
 #[test]

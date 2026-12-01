@@ -106,8 +106,8 @@ pub fn perspective_params(cmd: &str, p: &Value) -> Result<Vec<Plane>> {
     Ok(planes)
 }
 
-fn interp(p: &Value) -> Interp {
-    Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic"))
+fn interp(cmd: &str, p: &Value) -> Result<Interp> {
+    Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(|e| bad(cmd, e))
 }
 
 // Pixel operations
@@ -180,21 +180,23 @@ pub fn perspective_surface(surf: &Surface, planes: &[Plane], interp: Interp) -> 
     warp_mesh_surface(surf, b, &|x, y| m.map(x, y), interp)
 }
 
-/// Smart-filter hook: re-applies a stored Liquify / Puppet / Perspective Warp to a rendered
-/// smart object (`None` for other ids).
-pub fn apply_to_surface(id: &str, params: &Value, surf: &Surface, canvas: Rect) -> Option<Surface> {
-    match id {
+/// Smart-filter hook: re-applies a stored Liquify / Puppet / Perspective Warp / Cage to a
+/// rendered smart object (`Ok(None)` for other ids). Stored params that no longer parse are an
+/// `Err`, so the filter is not silently dropped from the render.
+pub fn apply_to_surface(id: &str, params: &Value, surf: &Surface, canvas: Rect) -> Result<Option<Surface>> {
+    let out = match id {
         LIQUIFY => {
-            let (strokes, cell) = liquify_params(id, params, canvas).ok()?;
-            Some(liquify_surface(surf, &strokes, cell, canvas))
+            let (strokes, cell) = liquify_params(id, params, canvas)?;
+            liquify_surface(surf, &strokes, cell, canvas)
         }
         // A stored warp too far to render leaves the smart object as it is (#1019).
-        PUPPET | PUPPET_SMART => Some(puppet_surface(surf, &puppet_params(id, params).ok()?, interp(params)).unwrap_or_else(|| surf.clone())),
-        PERSPECTIVE | PERSPECTIVE_SMART => Some(perspective_surface(surf, &perspective_params(id, params).ok()?, interp(params))),
+        PUPPET | PUPPET_SMART => puppet_surface(surf, &puppet_params(id, params)?, interp(id, params)?).unwrap_or_else(|| surf.clone()),
+        PERSPECTIVE | PERSPECTIVE_SMART => perspective_surface(surf, &perspective_params(id, params)?, interp(id, params)?),
         // local-image: Edit › Transform › Cage on a smart object.
-        crate::cage_cmds::CAGE => crate::cage_cmds::apply_to_surface(params, surf),
-        _ => None,
-    }
+        crate::cage_cmds::CAGE => crate::cage_cmds::apply_to_surface(params, surf)?,
+        _ => return Ok(None),
+    };
+    Ok(Some(out))
 }
 
 // Commands
@@ -342,7 +344,7 @@ fn puppet(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     if w.is_identity() && !smart {
         return Ok(json!({"layer": id.0, "changed": false}));
     }
-    let it = interp(p);
+    let it = interp(cmd, p)?;
     let too_far = || bad(cmd, "the pins stretch the content too far: the result would cover more than 2^30 pixels");
     let linked = s.active().and_then(|d| d.doc.layer(id)).and_then(|l| l.mask.as_ref()).filter(|m| m.linked).map(|m| m.surface.clone());
     let moved_mask = std::cell::RefCell::new(None);
@@ -368,7 +370,7 @@ fn perspective(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     if PerspectiveMap::is_identity(&planes) && !smart {
         return Ok(json!({"layer": id.0, "changed": false, "planes": planes}));
     }
-    let it = interp(p);
+    let it = interp(cmd, p)?;
     let map = PerspectiveMap::new(&planes);
     let mask_fn = |m: &Surface| match &map {
         Some(map) => warp_mesh_gray(m, &|x, y| map.map(x, y), Interp::Bilinear),

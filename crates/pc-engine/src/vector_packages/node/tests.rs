@@ -306,3 +306,13 @@ fn dsfix_v137_indexed_provenance_keeps_coincident_and_signed_zero_rules() {
     assert_eq!(origins[0].len(), 16_384);
     assert_eq!(origins[0][16_383], Some([0, 16_383]));
 }
+
+#[test]
+fn hit_keeps_the_segment_hit_when_the_provider_rejects_the_path() {
+    let _ = Session::new();
+    let geometry = GEOMETRY.get().expect("V1 provider is installed by Session::new");
+    let path = Path::new(vec![Subpath::polygon(&[(0., 0.), (100., 0.), (100., 100.)]), Subpath::polygon(&[(f64::NAN, 500.), (600., 500.), (600., 600.)])]);
+    let p = Point::new(50., 1.);
+    assert!((geometry.nearest)(&path, p).is_err());
+    assert!(matches!(hit(&path, p, 4., &[]), Some(edit::Hit::Segment([0, 0], _))));
+}

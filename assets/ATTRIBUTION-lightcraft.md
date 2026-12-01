@@ -1,7 +1,7 @@
 # Asset attribution
 
-Every asset shipped in this repository is listed here (see the asset rules in `AGENTS.md`). No asset may come from
-Adobe products. Add an entry in the same commit as the asset.
+Every asset shipped in this repository is listed here. No asset may come from Adobe products. Add an entry in the
+same commit as the asset.
 
 ## Integrated vector test fixtures (not bundled in the app)
 
@@ -37,17 +37,16 @@ covers a whole directory), or if a licence file referenced in the Licence column
 | `assets/fonts/Inter-*.ttf` (Regular, Medium, SemiBold) | Inter | Rasmus Andersson | https://github.com/rsms/inter | SIL Open Font License 1.1 (`assets/fonts/OFL-Inter.txt`) | 2026-09-30 | none |
 | `assets/app-icon/` (`local-image-1024.png`, `local-image.ico` and `hicolor/`) | Local Image app icon | Local Image contributors | original work | GPL-3.0-or-later (`assets/app-icon/LICENSE.txt`) | 2026-10-08 | none |
 | `assets/camera-profiles/*.json` | Camera colour profiles (matrix + hue/saturation/value table), built into LightCraft | ILCE-7M4: Harald Hoyer | original work: fitted by `lightcraft-cli calibrate` to the contributor's own raw photos and their in-camera JPEGs (597 ILCE-7M4 photos, 2026); aggregate colour statistics only, no image content; no Adobe or third-party profile data | MIT OR Apache-2.0 | 2026-10-07 | none |
-| `crates/scenes/` (generated images) | Procedural demo photographs | LightCraft contributors | original work (generated at runtime, no source imagery) | MIT OR Apache-2.0 | 2026-09-30 | n/a |
+| `crates/lc-scenes/` (generated images) | Procedural demo photographs | LightCraft contributors | original work (generated at runtime, no source imagery) | MIT OR Apache-2.0 | 2026-09-30 | n/a |
 | `crates/ui-egui/src/icons.rs` | UI icons: Lucide 0.468.0 SVGs from `assets/icons/` since 2026-10-13 (the code-painted originals were retired) | LightCraft contributors (painted glyph); Lucide contributors | original work; Lucide (see `assets/icons/SOURCES.md`) | MIT OR Apache-2.0; ISC (`licenses/lucide-ISC.txt`) | 2026-09-30 | n/a |
 | `docs/images/*-tetons.jpg`, `docs/images/grid-pd.jpg` (screenshots containing it) | "The Tetons and the Snake River" | Ansel Adams (1942), U.S. National Archives | https://commons.wikimedia.org/wiki/File:Adams_The_Tetons_and_the_Snake_River.jpg | Public domain (U.S. federal government work) | 2026-09-30 | developed in LightCraft; shown inside app screenshots |
 | `docs/images/*-migrant-mother.jpg`, `docs/images/grid-pd.jpg` | "Migrant Mother" | Dorothea Lange (1936), Farm Security Administration / Library of Congress | https://commons.wikimedia.org/wiki/File:Lange-MigrantMother02.jpg | Public domain (U.S. federal government work) | 2026-09-30 | developed in LightCraft; shown inside app screenshots |
 | `docs/images/*-earthrise.jpg`, `docs/images/grid-pd.jpg` | "Earthrise" (AS08-14-2383) | NASA / Bill Anders, Apollo 8 (1968) | https://commons.wikimedia.org/wiki/File:NASA-Apollo8-Dec24-Earthrise.jpg | Public domain (NASA) | 2026-09-30 | developed in LightCraft; shown inside app screenshots |
 | `docs/images/*-blue-marble.jpg`, `docs/images/grid-pd.jpg` | "The Blue Marble" (AS17-148-22727) | NASA, Apollo 17 crew (1972) | https://commons.wikimedia.org/wiki/File:The_Earth_seen_from_Apollo_17.jpg | Public domain (NASA) | 2026-09-30 | developed in LightCraft; shown inside app screenshots |
-| `docs/images/*.jpg` (UI) | LightCraft application screenshots | LightCraft contributors | original work (captured with `docs/showcase/`) | MIT OR Apache-2.0 | 2026-09-30 | n/a |
+| `docs/images/*.jpg` (UI) | LightCraft application screenshots | LightCraft contributors | original work | MIT OR Apache-2.0 | 2026-09-30 | n/a |
 | `docs/images/v2/` | Local Image 2 interface captures and displayed demo artwork | Local Image contributors; raw.pixls.us sample contributor | User-supplied captures; `docs/images/v2/SOURCES.md` and `manifest.json`; existing example manifest; Canon EOS R sample 4515 | GPL-3.0-or-later (`LICENSE`) for contributed UI captures; CC0 for the RAW sample; existing example provenance retained | 2026-10-16 | supplied PNG bytes unchanged |
 | `docs/brand/` (artcraft-logo and artcraft-mark, SVG and PNG) | ArtCraft wordmark and mark | ArtCraft Team | original work (https://getartcraft.com/) | ArtCraft trademark, see `docs/brand/LICENSE-brand.txt` (not open source) | 2026-10-01 | none |
 | craft-fonts: optional build input, not files in this repository | BIZ UDPGothic (Regular, Bold), BIZ UDMincho Regular, Shippori Mincho Regular | Morisawa Inc. / The BIZ UDGothic and BIZ UDMincho Project Authors; The Shippori Mincho Project Authors (per craft-fonts' attribution) | https://github.com/storytold/craft-fonts/blob/main/ATTRIBUTION.md | SIL Open Font License 1.1 (each font's OFL.txt in craft-fonts; release packages ship it as OFL-<family>.txt) | 2026-10-06 | none; embedded only in builds made with `CRAFT_FONTS_DIR` (all official releases); the web (wasm32) build embeds BIZ UDPGothic Regular only |
-
 | `docs/design/vector-tool-icons.png` | Vector tool contact sheet (16/20/40 px, colour tint and monochrome) | Creators of `assets/icons/tools/` above | rendered by resvg from `assets/icons/tools` | ISC (`licenses/lucide-ISC.txt`), MIT OR Apache-2.0 (`licenses/vectorcraft-LICENSE-MIT`), GPL-3.0-or-later (`LICENSE`) | 2026-10-13 | none |
 
 Notes
@@ -56,4 +55,5 @@ Notes
 - Japanese fonts (BIZ UDPGothic, BIZ UDMincho, Shippori Mincho) are not in this repository. They live in
   [storytold/craft-fonts](https://github.com/storytold/craft-fonts), with their licences and attribution in its
   `ATTRIBUTION.md`, and are embedded only in builds made with the optional `CRAFT_FONTS_DIR` build input (all official
-  releases). Never commit font files here; add new fonts to craft-fonts (craftrules `standards/fonts.md`).
+  releases). Inter and JetBrains Mono are the only committed fonts (listed above and in
+  `licenses/photocraft-ATTRIBUTION.md`); add any other font to craft-fonts (craftrules `standards/fonts.md`).

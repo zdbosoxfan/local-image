@@ -610,15 +610,31 @@ fn write_owned_stream_held(file: File, tmp: &Path, policy: Policy, fill: &mut dy
     Ok((length, file))
 }
 fn stream_temp(path: &Path, policy: Policy, fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>) -> io::Result<(PathBuf, u64)> {
-    stream_temp_held(path, policy, fill, false).map(|(path, length, _)| (path, length))
+    stream_temp_held(path, policy, fill, false, false).map(|(path, length, _)| (path, length))
 }
-fn stream_temp_held(path: &Path, policy: Policy, fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>, readable: bool) -> io::Result<(PathBuf, u64, File)> {
+/// `private` creates the staging file owner-only on unix, before any bytes are written.
+fn stream_temp_held(
+    path: &Path,
+    policy: Policy,
+    fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
+    readable: bool,
+    private: bool,
+) -> io::Result<(PathBuf, u64, File)> {
     validate_target(path)?;
+    let mut options = OpenOptions::new();
+    options.read(readable).write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
     for _ in 0..1000 {
         let tmp = parent_of(path).join(temp_name(&path.file_name().unwrap_or_default().to_string_lossy()));
         // Only exclusive creation collisions are retried. Errors from the fill callback
         // (including AlreadyExists) abort without replaying an encoder or downloader.
-        match OpenOptions::new().read(readable).write(true).create_new(true).open(&tmp) {
+        match options.open(&tmp) {
             Ok(file) => return write_owned_stream_held(file, &tmp, policy, fill).map(|(length, file)| (tmp, length, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -712,7 +728,7 @@ fn write_new_with_inner(
     receipt: bool,
 ) -> io::Result<Option<File>> {
     check_interrupt(interrupt)?;
-    let (tmp, _, staged) = stream_temp_held(path, Policy::Durable, fill, receipt)?;
+    let (tmp, _, staged) = stream_temp_held(path, Policy::Durable, fill, receipt, false)?;
     let mut cleanup = Temp { fs: &RealFs, path: Some(tmp.clone()) };
     // Without a receipt, the staging handle is closed before `verify` opens the file.
     let held = if receipt {
@@ -730,14 +746,43 @@ fn write_new_with_inner(
     sync_dir(parent_of(path));
     Ok(held)
 }
+/// Publish `data` under the first free name in `candidates` (all in one directory), never
+/// replacing an existing file or symlink. The staged bytes are read back before publication.
 pub fn write_new_unique(candidates: &mut dyn Iterator<Item = PathBuf>, data: &[u8]) -> io::Result<PathBuf> {
+    new_unique(candidates, None, &mut |w| w.write_all(data), &mut |tmp| same_content(tmp, &mut &*data, data.len() as u64))
+}
+/// As [`write_new_unique`] for a copy of the whole of `source`, streamed rather than held in
+/// memory. The staging file is owner-only until it reads back equal to the source, then takes
+/// the source's permissions before it is published.
+pub fn copy_new_unique(candidates: &mut dyn Iterator<Item = PathBuf>, source: &File) -> io::Result<PathBuf> {
+    use std::io::{Seek, SeekFrom};
+    let metadata = source.metadata()?;
+    let from_start = || {
+        let mut reader = source;
+        reader.seek(SeekFrom::Start(0)).map(|_| reader)
+    };
+    new_unique(candidates, Some(metadata.permissions()), &mut |w| io::copy(&mut from_start()?, w).map(drop), &mut |tmp| {
+        same_content(tmp, &mut from_start()?, metadata.len())
+    })
+}
+fn new_unique(
+    candidates: &mut dyn Iterator<Item = PathBuf>,
+    permissions: Option<fs::Permissions>,
+    fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
+    same: &mut dyn FnMut(&Path) -> io::Result<bool>,
+) -> io::Result<PathBuf> {
     let mut candidates = candidates.peekable();
     let first = candidates.peek().cloned().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name to write"))?;
-    let (tmp, _) = stream_temp(&first, Policy::Durable, &mut |w| w.write_all(data))?;
+    let (tmp, _, staged) = stream_temp_held(&first, Policy::Durable, fill, false, permissions.is_some())?;
     let mut cleanup = Temp { fs: &RealFs, path: Some(tmp.clone()) };
-    if !same_content(&tmp, data)? {
+    if !same(&tmp)? {
         return Err(io::Error::other("the written file reads back different (failing drive or connection?)"));
     }
+    if let Some(permissions) = permissions {
+        staged.set_permissions(permissions)?;
+        sync_file(&staged)?;
+    }
+    drop(staged);
     for path in candidates.take(100_000) {
         if parent_of(&path) != parent_of(&first) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "new-file candidates must share a directory"));
@@ -949,26 +994,30 @@ fn copy_new_verified_handle(from: &Path, to: &Path, interrupt: &Interrupt<'_>) -
     owned.complete = true;
     owned.file.take().ok_or_else(|| io::Error::other("exclusive copy did not retain its file handle"))
 }
-/// Does the file at `path` hold exactly `data`?
-fn same_content(path: &Path, data: &[u8]) -> io::Result<bool> {
+/// Does the file at `path` hold exactly the `len` bytes `expected` reads?
+fn same_content(path: &Path, expected: &mut dyn io::Read, len: u64) -> io::Result<bool> {
     use std::io::Read;
     let mut f = File::open(path)?;
-    if f.metadata()?.len() != data.len() as u64 {
+    if f.metadata()?.len() != len {
         return Ok(false);
     }
-    let mut buf = vec![0u8; 1 << 20];
-    let mut at = 0usize;
+    let (mut buf, mut want) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    let mut at = 0u64;
     loop {
         let k = match f.read(&mut buf) {
-            Ok(0) => return Ok(at == data.len()),
+            Ok(0) => return Ok(at == len),
             Ok(k) => k,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),
         };
-        if data.get(at..at + k) != buf.get(..k) {
+        match expected.read_exact(&mut want[..k]) {
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
+            result => result?,
+        }
+        if buf[..k] != want[..k] {
             return Ok(false);
         }
-        at += k;
+        at += k as u64;
     }
 }
 

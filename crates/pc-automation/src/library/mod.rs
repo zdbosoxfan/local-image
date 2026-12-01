@@ -103,10 +103,6 @@ impl LibraryHeadless {
         Self { session, fs, allow_destructive: false }
     }
 
-    pub(crate) fn policy(&self) -> LibraryFs {
-        self.fs.clone()
-    }
-
     /// Let an untrusted session run the commands that cannot be undone
     /// ([`library_command_destructive`]). Trusted sessions always run them.
     pub fn set_allow_destructive(&mut self, allow: bool) {
@@ -212,7 +208,11 @@ impl LibraryHeadless {
     /// offered).
     pub fn import(&mut self, args: &Value) -> Result<Value, String> {
         let paths: Vec<String> = match args.get("paths") {
-            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+            Some(Value::Array(a)) => a
+                .iter()
+                .enumerate()
+                .map(|(i, v)| v.as_str().map(str::to_string).ok_or_else(|| format!("`paths[{i}]` is not a string: {v}")))
+                .collect::<Result<_, _>>()?,
             Some(Value::String(p)) => vec![p.clone()],
             _ => return Err("missing `paths`".into()),
         };
@@ -231,7 +231,7 @@ impl LibraryHeadless {
                     let listed = ws.list_files(p).map_err(|e| e.to_string())?;
                     let single = listed.len() == 1 && listed[0] == *p;
                     for rel in listed {
-                        if single || is_photo_file(&rel) {
+                        if single || is_photo_file(Path::new(&rel)) {
                             files.push(root.join(&rel).to_string_lossy().into_owned());
                         }
                     }
@@ -258,7 +258,7 @@ impl LibraryHeadless {
 
     /// `ui.render`: render a photo; with `path`, also write it there (format from the extension).
     fn render_to(&mut self, p: &Value) -> Result<Value, String> {
-        let img = self.render(p, 1600, 16384)?;
+        let img = self.render(p, 1600, tools::MAX_TRUSTED_RENDER)?;
         match p.get("path").and_then(Value::as_str) {
             Some(path) => {
                 let ext = Path::new(path).extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
@@ -388,8 +388,8 @@ fn relativize(v: Value, roots: &[PathBuf]) -> Value {
     }
 }
 
-fn is_photo_file(path: &str) -> bool {
-    Path::new(path).extension().is_some_and(|e| lightcraft_codecs::is_readable_extension(&e.to_string_lossy(), true))
+fn is_photo_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| lightcraft_codecs::is_readable_extension(&e.to_string_lossy(), true))
 }
 
 /// Photo bytes for a catalog path, read through the workspace's read capability.
@@ -580,7 +580,7 @@ pub fn expand_paths(paths: &[String]) -> Vec<String> {
                     }
                 }
             }
-        } else if p.extension().is_some_and(|e| lightcraft_codecs::is_readable_extension(&e.to_string_lossy(), true)) {
+        } else if is_photo_file(p) {
             out.push(std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().to_string());
         }
     }

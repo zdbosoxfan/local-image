@@ -454,8 +454,7 @@ pub struct Gpu {
 
 impl Drop for Gpu {
     fn drop(&mut self) {
-        // The former process-lifetime cache never dropped its free pool. A
-        // released context must remove those bytes from global bookkeeping.
+        // A released context must remove its free pool's bytes from global bookkeeping.
         let free = self.free.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
         POOLED.fetch_sub(free.iter().map(|buffer| buffer.0.size()).sum(), Ordering::Relaxed);
         free.clear();
@@ -564,8 +563,7 @@ impl Gpu {
     /// the hardware run strict: neither a software adapter nor an adapter skip can count.
     #[cfg(test)]
     pub(crate) fn numerical_test_device() -> Result<Gpu, String> {
-        // The caller holds TEST_INIT_LOCK through rendering and teardown, also
-        // excluding the crash-marker test's process-wide configuration.
+        // The caller holds TEST_INIT_LOCK through rendering and teardown.
         let backends = li_gpu::backend::default_compute_backends(std::env::consts::OS);
         let device = Self::new_inner(backends, false, li_gpu::DeviceHealth::new()).or_else(|e| {
             if std::env::var_os("LC_REQUIRE_GPU").is_some() { Err(e) } else { Self::new_inner(backends, true, li_gpu::DeviceHealth::new()) }
@@ -1059,8 +1057,7 @@ mod tests {
         assert_eq!(super::parse_limits(&(1u64 << 44).to_string()), None);
     }
 
-    /// An upload that runs out of device memory fails the render instead of panicking: it went
-    /// through `create_buffer_init`, which maps the buffer it could not allocate.
+    /// An upload that runs out of device memory fails the render instead of panicking.
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
     #[ignore = "fills device memory; requires a real hardware GPU"]

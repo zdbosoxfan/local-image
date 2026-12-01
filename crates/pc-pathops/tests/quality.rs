@@ -166,7 +166,7 @@ fn simplify_reduces_nodes_and_keeps_corners_within_tolerance() {
 }
 
 proptest! {
-    #![proptest_config(common::config(256))]
+    #![proptest_config(common::config())]
     #[test]
     fn finite_cubic_and_degenerate_boundary_inputs_never_panic(
         knots in prop::collection::vec((-10.0..10.0f64, -10.0..10.0f64, -10.0..10.0f64, -10.0..10.0f64), 0..6),

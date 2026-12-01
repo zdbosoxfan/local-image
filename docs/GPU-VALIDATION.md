@@ -87,17 +87,56 @@ output cap. The second kills the process that started a contained job and checks
 process in its scope exits; it starts `pdf_raster_owned_crash_child` itself, so do not run that
 child alone.
 
+## Raw corpus DNG gates
+
+Convert to DNG and DNG export on a real camera raw are covered only by the two ignored tests
+below. They need `corpus/raw/nef-nikon-d5100-uncompressed.nef`, the Nikon D5100 uncompressed
+NEF from raw.pixls.us (CC0), which is not in the repository; `LIGHTCRAFT_CORPUS` overrides the
+corpus root. Without the file each test fails. Run them before a release candidate ships; each
+command must report exactly one test passed.
+
+```sh
+cargo test --locked -p lightcraft-engine --lib tests_xmp::convert_raw_to_dng \
+  -- --ignored --exact
+cargo test --locked -p lightcraft-engine --lib tests_xmp::dng_export_compression_choices \
+  -- --ignored --exact
+```
+
+## Tone equalizer diagnostic dump (not a gate)
+
+`native_toneeq_extreme_fixture_dump` renders the extreme-tone fixture of
+`native_toneeq_extreme_depth_mask_fixture_matches` and prints the final differences, inputs,
+bin decisions and intermediate float words, including the (333, 52) pixel of the 5090
+follow-up below. It still fails on GPU errors or a host-stage fallback but skips the LSB
+limits, so it is not acceptance. Run it by hand on the machine that shows a tone-guidance
+mismatch:
+
+```sh
+cargo test --locked -p lightcraft-gpu --lib \
+  render::remaining_tests::native_toneeq_extreme_fixture_dump \
+  -- --ignored --exact --nocapture --test-threads=1
+```
+
 ## Opt-in sample-file tests (not GPU)
 
-Two `lc-meta` reference tests need sample folders that are not in the repository, so they
-are `#[ignore]` and fail with a message when run without their variable. Run them by hand
-when the metadata readers change:
+These tests need sample folders or external tools that are not in the repository, so they
+are `#[ignore]`. Two `lc-meta` reference tests fail with a message when run without their
+variable. Run them by hand when the metadata readers change:
 
 ```sh
 LOCAL_IMAGE_OWNER_SHOTS=<session root> cargo test --locked -p lightcraft-meta --lib \
   sony_dji_owner_tests::sony_dji_owner_metadata_matches_exiftool_reference_and_export -- --ignored --exact
 LOCAL_IMAGE_SONY_METADATA_CC0=<folder> cargo test --locked -p lightcraft-meta --lib \
   sony_cc0_metadata_tests::sony_metadata_cc0_reference_across_body_generations -- --ignored --exact
+```
+
+The `pc-trace` reference regeneration harness runs vtracer 1.0.0-alpha.4, potrace 1.16 and
+Inkscape 1.4.4 from PATH and refuses any other version. Run it by hand to regenerate the
+external-tracer references:
+
+```sh
+cargo test --locked -p pc-trace --test it \
+  regenerate::regenerate_competitor_references -- --ignored --exact
 ```
 
 ## Historical hardware results

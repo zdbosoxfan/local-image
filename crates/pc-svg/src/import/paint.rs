@@ -6,10 +6,15 @@ use super::{geometry::affine, warn};
 use photocraft_doc::{Affine, Color, Fill, GradientStyle, ShapeStroke, vector_design::exchange::VectorWarning};
 use photocraft_geom::Point;
 
+fn unit_rgb(c: usvg::Color) -> [f32; 3] {
+    [c.red, c.green, c.blue].map(|v| f32::from(v) / 255.0)
+}
+
 pub(super) fn mirror(p: &usvg::Paint, transform: Affine, opacity: f32, bounds: (f64, f64, f64, f64), warnings: &mut Vec<VectorWarning>, id: &str) -> Fill {
     let (base, style, a, b) = match p {
         usvg::Paint::Color(c) => {
-            let mut c = Color::rgb(f32::from(c.red) / 255.0, f32::from(c.green) / 255.0, f32::from(c.blue) / 255.0);
+            let [r, g, b] = unit_rgb(*c);
+            let mut c = Color::rgb(r, g, b);
             c.alpha = opacity;
             return Fill::Solid(c);
         }
@@ -41,8 +46,8 @@ pub(super) fn mirror(p: &usvg::Paint, transform: Affine, opacity: f32, bounds: (
         .stops()
         .iter()
         .map(|s| {
-            let c = s.color();
-            let mut c = Color::rgb(f32::from(c.red) / 255.0, f32::from(c.green) / 255.0, f32::from(c.blue) / 255.0);
+            let [r, g, b] = unit_rgb(s.color());
+            let mut c = Color::rgb(r, g, b);
             c.alpha = s.opacity().get() * opacity;
             (s.offset().get(), c)
         })
@@ -91,7 +96,10 @@ pub(super) fn stroke(s: &usvg::Stroke, transform: Affine, bounds: (f64, f64, f64
 
 pub(super) fn sample(p: &usvg::Paint, transform: Affine, point: Point) -> [f32; 4] {
     let (base, mut t) = match p {
-        usvg::Paint::Color(c) => return [f32::from(c.red) / 255.0, f32::from(c.green) / 255.0, f32::from(c.blue) / 255.0, 1.0],
+        usvg::Paint::Color(c) => {
+            let [r, g, b] = unit_rgb(*c);
+            return [r, g, b, 1.0];
+        }
         usvg::Paint::Pattern(_) => return [0.0; 4],
         usvg::Paint::LinearGradient(g) => {
             let Some(inv) = transform.mul(&affine(g.transform())).inverse() else { return [0.0; 4] };
@@ -124,8 +132,8 @@ pub(super) fn sample(p: &usvg::Paint, transform: Affine, point: Point) -> [f32; 
         usvg::SpreadMethod::Reflect => 1.0 - (t.rem_euclid(2.0) - 1.0).abs(),
     };
     let rgba = |s: &usvg::Stop| {
-        let c = s.color();
-        [f32::from(c.red) / 255.0, f32::from(c.green) / 255.0, f32::from(c.blue) / 255.0, s.opacity().get()]
+        let [r, g, b] = unit_rgb(s.color());
+        [r, g, b, s.opacity().get()]
     };
     let stops = base.stops();
     let Some(first) = stops.first() else { return [0.0; 4] };

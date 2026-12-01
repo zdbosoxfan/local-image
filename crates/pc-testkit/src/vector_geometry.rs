@@ -169,7 +169,6 @@ pub fn check_ratchet(cases: &[(String, Outcome)], ratchet: &[(String, String)], 
 }
 
 #[cfg(test)]
-#[path = "../tests/vector_geometry/gates.rs"]
 mod tests;
 
 #[cfg(test)]

@@ -344,23 +344,10 @@ fn num_in(cmd: &str, key: &str, v: &Value, lo: f32, hi: f32) -> Result<f32> {
     Ok((x as f32).clamp(lo, hi))
 }
 
+/// An RGB colour (see [`crate::commands::parse_color`]; alpha is ignored), clamped to 0..1.
 fn color_of(cmd: &str, key: &str, v: &Value) -> Result<[f32; 3]> {
-    let err = || bad(cmd, format!("`{key}` must be \"#rrggbb\" or [r, g, b] in 0..1"));
-    match v {
-        Value::String(s) => {
-            let h = s.trim_start_matches('#');
-            let b = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).map(|x| f32::from(x) / 255.0);
-            match (h.len(), b(0), b(2), b(4)) {
-                (6 | 8, Some(r), Some(g), Some(bb)) => Ok([r, g, bb]),
-                _ => Err(err()),
-            }
-        }
-        Value::Array(a) if a.len() >= 3 => {
-            let c = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| (x as f32).clamp(0.0, 1.0)).ok_or_else(err);
-            Ok([c(0)?, c(1)?, c(2)?])
-        }
-        _ => Err(err()),
-    }
+    let [r, g, b, _] = crate::commands::parse_color(v).ok_or_else(|| bad(cmd, format!("`{key}` must be \"#rrggbb\" or [r, g, b] in 0..1")))?;
+    Ok([r, g, b].map(|c| c.clamp(0.0, 1.0)))
 }
 
 pub fn hex(c: [f32; 3]) -> String {

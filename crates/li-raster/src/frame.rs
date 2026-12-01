@@ -430,14 +430,6 @@ impl Frame<[f32; 4]> {
     pub fn clamp01(&mut self) {
         self.map_in_place(|p| p.map(|v| v.clamp(0.0, 1.0)));
     }
-    /// Straight → premultiplied colour.
-    pub fn premultiply(&mut self) {
-        self.map_in_place(Pixel::premultiplied);
-    }
-    /// Premultiplied → straight colour (fully transparent pixels become zero).
-    pub fn unpremultiply(&mut self) {
-        self.map_in_place(Pixel::straight);
-    }
     /// Colour channels only (alpha dropped).
     pub fn rgb(&self) -> Frame<[f32; 3]> {
         self.map(|p| [p[0], p[1], p[2]])
@@ -647,7 +639,7 @@ mod tests {
             assert!((sum - 1.0).abs() < 1e-5, "{sigma}: {sum}");
             assert!((var.sqrt() - sigma).abs() / sigma < 0.05, "{sigma}: {}", var.sqrt());
         }
-        // Both shared policies now blur at 0.5 px (#706).
+        // Both shared policies blur at 0.5 px (#706).
         let mut imp = Frame::<f32>::new(9, 9);
         imp.set(4, 4, 1.0);
         assert!(imp.gaussian(0.5).get(4, 4) < 1.0);

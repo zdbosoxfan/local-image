@@ -142,7 +142,7 @@ fn centre(app: &mut LightcraftApp, ui: &mut egui::Ui, full: Rect, from: f32, to:
         if response.clicked() && enabled {
             match app.run(command, json!({})) {
                 Ok(result) if !paste || result["changed"].as_u64().unwrap_or(0) > 0 => {
-                    app.toast(ui.ctx(), if paste { "Settings pasted" } else { "Edit settings copied" })
+                    app.toast(ui.ctx(), li_i18n::library::t(if paste { "Settings pasted" } else { "Edit settings copied" }))
                 }
                 Err(error) => app.toast_error(ui.ctx(), error),
                 _ => {}

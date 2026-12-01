@@ -408,6 +408,39 @@ fn an_actions_file_that_failed_to_load_is_not_overwritten() {
 }
 
 #[test]
+fn an_actions_file_that_failed_to_open_is_not_overwritten() {
+    // "os error 24" (too many open files) is an unreadable file, not a missing one.
+    struct ActionsUnreadable(MemBackend);
+    impl PresetBackend for ActionsUnreadable {
+        fn list(&self) -> Result<Vec<(String, u64)>, String> {
+            self.0.list()
+        }
+        fn read(&self, name: &str, max: u64) -> Result<Vec<u8>, String> {
+            if name == ACTIONS_FILE {
+                return Err(format!("{name}: Too many open files (os error 24)"));
+            }
+            self.0.read(name, max)
+        }
+        fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+            self.0.write(name, bytes)
+        }
+        fn remove(&self, name: &str) -> Result<(), String> {
+            self.0.remove(name)
+        }
+    }
+    let mem = MemBackend::default();
+    let saved = br#"{"version":1,"actions":[{"name":"Keep","steps":[]}]}"#.to_vec();
+    mem.files.lock().unwrap().insert(ACTIONS_FILE.into(), saved.clone());
+    let mut s = Session::new();
+    s.attach_preset_store(open(Box::new(ActionsUnreadable(mem.clone()))));
+    s.execute("actions.record", json!({"name": "New"})).unwrap();
+    s.execute("actions.stop", json!({})).unwrap();
+    s.sync_preset_store();
+    assert_eq!(mem.files.lock().unwrap().get(ACTIONS_FILE), Some(&saved), "an actions file the store could not open was overwritten");
+    assert!(!s.preset_store.as_mut().unwrap().take_warnings().is_empty());
+}
+
+#[test]
 fn dsfix_skipped_group_keeps_tip_shared_with_deleted_group() {
     let dir = TempDir::new("shared-skipped-tip");
     let mut opened = open_dir(&dir.0);

@@ -328,3 +328,33 @@ fn puppet_with_a_selection_moves_only_the_selected_part_of_a_linked_mask() {
     assert!(mask_at(&s, 41, 30) < 0.01 && mask_at(&s, 45, 30) > 0.99, "the other stayed");
     assert_eq!(active_surface(&s).pixel(41, 30)[3], 1.0, "over its pixels");
 }
+
+#[test]
+fn unreadable_stored_warps_fail_the_render_instead_of_dropping_the_filter() {
+    let mut s = session(8);
+    s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+    let q = [[10.0, 10.0], [60.0, 10.0], [60.0, 40.0], [10.0, 40.0]];
+    let planes = json!([{"src": q, "dst": [[12.0, 10.0], [58.0, 10.0], [60.0, 40.0], [10.0, 40.0]]}]);
+    s.execute(PERSPECTIVE_SMART, json!({"planes": planes})).unwrap();
+    let placed = active_surface(&s);
+    let canvas = Rect::new(0, 0, 80, 60);
+    let render = |command: &str, params: Value| {
+        let mut sm = smart(&s);
+        sm.smart_filters[0].command = command.into();
+        sm.smart_filters[0].params = params;
+        crate::smart_cmds::apply_smart_filters_in(&placed, &sm, canvas, None)
+    };
+    // A stored name in another case still warps.
+    let warped = render(PERSPECTIVE_SMART, json!({"planes": planes, "interpolation": "Bilinear"})).unwrap();
+    assert_ne!(warped, placed);
+    let ring: Vec<[f64; 2]> =
+        (0..1025).map(|k| f64::from(k) * std::f64::consts::TAU / 1025.0).map(|a| [40.0 + 20.0 * a.cos(), 30.0 + 20.0 * a.sin()]).collect();
+    for (command, params) in [
+        (PERSPECTIVE_SMART, json!({"planes": planes, "interpolation": "lanczos"})),
+        (PUPPET_SMART, json!({"pins": [{"src": [30, 25], "dst": [34, 25]}], "mode": "rigid", "interpolation": "lanczos"})),
+        (crate::cage_cmds::CAGE, json!({"cage": ring, "target": ring})),
+    ] {
+        let r = render(command, params);
+        assert!(matches!(r, Err(EngineError::BadParams { .. })), "{command}: {r:?}");
+    }
+}

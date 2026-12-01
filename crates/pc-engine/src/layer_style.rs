@@ -35,22 +35,24 @@ fn f_of(p: &Value, k: &str) -> Option<f32> {
 fn b_of(p: &Value, k: &str) -> Option<bool> {
     p.get(k).and_then(Value::as_bool)
 }
+/// The colour param `k` (RGB; any alpha is ignored), `None` when absent. Params reach the
+/// effect only after [`check_params`], so a present colour here is well formed.
 fn color_of(p: &Value, k: &str) -> Option<Color> {
-    match p.get(k) {
-        Some(Value::Array(a)) if a.len() >= 3 => {
-            Some(Color::rgb(a[0].as_f64().unwrap_or(0.0) as f32, a[1].as_f64().unwrap_or(0.0) as f32, a[2].as_f64().unwrap_or(0.0) as f32))
-        }
-        Some(Value::String(s)) => {
-            let s = s.trim_start_matches('#');
-            let h = |i: usize| s.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).map_or(0.0, |v| f32::from(v) / 255.0);
-            (s.len() >= 6).then_some(Color::rgb(h(0), h(2), h(4)))
-        }
-        _ => None,
-    }
+    let [r, g, b, _] = crate::commands::parse_color(p.get(k)?)?;
+    Some(Color::rgb(r, g, b))
 }
 fn color(p: &Value, k: &str, d: [f32; 3]) -> Color {
     let c = color_of(p, k).map_or(d, |c| c.to_rgb());
     Color::rgb(c[0], c[1], c[2])
+}
+/// Every number fits f32 and every colour param is a colour: effects are built or edited only
+/// from params that pass, so a malformed colour is refused rather than read as the default.
+fn check_params(cmd: &str, p: &Value) -> Result<()> {
+    crate::commands::check_f32_values(cmd, p)?;
+    for k in ["color", "from", "to"] {
+        crate::commands::optional_color_param(cmd, p, k)?;
+    }
+    Ok(())
 }
 fn gradient(p: &Value) -> Gradient {
     Gradient {
@@ -157,7 +159,7 @@ fn fresh_effect(kind: &str) -> Option<Effect> {
             common: FxCommon::new(BlendMode::Normal, 1.0),
             size: 3.0,
             position: StrokePosition::Outside,
-            paint: FxPaint::Color(Color::rgb(1.0, 0.0, 0.0)),
+            paint: FxPaint::Color(Color::BLACK),
         }),
         "colorOverlay" => Effect::ColorOverlay { common: FxCommon::new(BlendMode::Normal, 1.0), color: Color::rgb(1.0, 0.0, 0.0) },
         "gradientOverlay" => Effect::GradientOverlay { common: FxCommon::new(BlendMode::Normal, 1.0), gradient: Gradient::default(), dither: false },
@@ -233,9 +235,10 @@ fn overlay_gradient(g: &mut Gradient, p: &Value) {
 /// Applies the params present in `p` onto an existing effect, in the command's
 /// parameter units. Absent (or unparseable) keys leave the effect unchanged, so
 /// a dialog round trip never touches what it doesn't model: an imported
-/// gradient stroke keeps its gradient while its opacity is edited.
+/// gradient stroke keeps its gradient while its opacity is edited. Params holding a
+/// non-finite number or a malformed colour change nothing.
 pub fn overlay_effect(fx: &mut Effect, p: &Value) {
-    if crate::commands::check_f32_values("layer.layerStyle", p).is_err() {
+    if check_params("layer.layerStyle", p).is_err() {
         return;
     }
     fn set_color(p: &Value, k: &str, c: &mut Color) {
@@ -457,9 +460,10 @@ pub fn overlay_effect(fx: &mut Effect, p: &Value) {
 }
 
 /// Builds an effect of `kind` from JSON params (Photoshop units: opacity,
-/// spread, range in percent; sizes in px; angles in degrees).
+/// spread, range in percent; sizes in px; angles in degrees). `None` for an unknown
+/// kind, or params holding a non-finite number or a malformed colour.
 pub fn effect_from_params(kind: &str, p: &Value) -> Option<Effect> {
-    crate::commands::check_f32_values("layer.layerStyle", p).ok()?;
+    check_params("layer.layerStyle", p).ok()?;
     let mut fx = fresh_effect(kind)?;
     overlay_effect(&mut fx, p);
     Some(fx)
@@ -513,6 +517,7 @@ fn replace_effects(s: &mut Session, p: &Value) -> Result<Value> {
             Some(Value::Object(_)) => e.get("params").cloned().unwrap_or_default(),
             Some(_) => return Err(bad(CMD, "`params` must be an object")),
         };
+        check_params(CMD, &params)?;
         let fx = match e.get("fx") {
             Some(fx_json) => {
                 let mut fx: Effect = serde_json::from_value(fx_json.clone()).map_err(|err| bad(CMD, format!("bad effect snapshot: {err}")))?;
@@ -544,7 +549,7 @@ fn replace_effects(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn set_effect(s: &mut Session, p: &Value, kind: &str) -> Result<Value> {
-    crate::commands::check_f32_values(&format!("layer.layerStyle.{kind}"), p)?;
+    check_params(&format!("layer.layerStyle.{kind}"), p)?;
     let fx = effect_from_params(kind, p).ok_or_else(|| EngineError::Other(format!("unknown effect {kind}")))?;
     let (fx, pattern) = crate::pattern_cmds::resolve_effect(s, fx)?;
     let label = format!("Layer Style: {}", fx.label());
@@ -575,7 +580,7 @@ fn make_default(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) if v.is_object() => v.clone(),
         _ => return Err(bad(CMD, "`params` must be an object")),
     };
-    crate::commands::check_f32_values(CMD, &params)?;
+    check_params(CMD, &params)?;
     s.presets.layer_defaults.insert(kind.to_string(), params);
     s.presets_changed();
     Ok(json!({"kind": kind}))
@@ -966,6 +971,21 @@ mod tests {
         assert!(s.execute("layer.layerStyle.makeDefault", json!({"kind": "nope", "params": {}})).is_err());
         assert!(s.execute("layer.layerStyle.makeDefault", json!({"kind": "stroke", "params": "x"})).is_err());
         assert!(s.execute("layer.layerStyle.defaultFor", json!({"kind": "nope"})).is_err());
+    }
+
+    /// A stroke built without params was red, while the dialog's factory default was black.
+    #[test]
+    fn fresh_effects_match_the_dialog_factory_defaults() {
+        for kind in
+            ["dropShadow", "innerShadow", "outerGlow", "innerGlow", "stroke", "colorOverlay", "gradientOverlay", "patternOverlay", "satin", "bevelEmboss"]
+        {
+            let bare = effect_from_params(kind, &json!({})).unwrap();
+            let dialog = effect_from_params(kind, &effect_defaults(kind)).unwrap();
+            assert_eq!(bare, dialog, "{kind}");
+        }
+        let Some(Effect::Stroke(st)) = effect_from_params("stroke", &json!({})) else { panic!("no stroke") };
+        assert_eq!((st.size, st.position, st.common.blend, st.common.opacity), (3.0, StrokePosition::Outside, BlendMode::Normal, 1.0));
+        assert_eq!(st.paint, FxPaint::Color(Color::BLACK));
     }
 
     #[test]

@@ -1333,6 +1333,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-docpath"
+version = "0.1.0"
+source = "git+https://github.com/zdbosoxfan/craft-libs?rev=229a3faa28898b6c3bb707c27d485c50e70ee004#229a3faa28898b6c3bb707c27d485c50e70ee004"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "craft-heif"
 version = "0.1.0"
 source = "git+https://github.com/zdbosoxfan/craft-libs?rev=229a3faa28898b6c3bb707c27d485c50e70ee004#229a3faa28898b6c3bb707c27d485c50e70ee004"
@@ -5800,6 +5808,7 @@ name = "photocraft-io"
 version = "0.8.0-alpha"
 dependencies = [
  "blake3",
+ "craft-docpath",
  "craft-psd",
  "li-color",
  "li-raster",

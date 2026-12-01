@@ -56,7 +56,7 @@ fn crossing_winding(bp: &BezPath, p: Point) -> i32 {
 }
 
 proptest! {
-    #![proptest_config(common::config(256))]
+    #![proptest_config(common::config())]
 
     /// PathData → BezPath → PathData → BezPath is the identity on the Bézier geometry.
     #[test]

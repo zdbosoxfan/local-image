@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use egui::epaint::{ClippedPrimitive, Primitive};
 use egui::{Color32, ColorImage, ImageData, TextureFilter, TextureId, TexturesDelta};
+use rayon::prelude::*;
 
 /// One texture's pixels (sRGB, premultiplied) and sampling filters.
 #[derive(Clone)]
@@ -181,39 +182,8 @@ pub fn paint(primitives: &[ClippedPrimitive], textures: &dyn TextureSource, size
         .collect();
 
     let mut pixels = vec![clear; len];
-    let bands: Vec<(usize, &mut [Color32])> = pixels.chunks_mut((BAND * w).max(1)).enumerate().map(|(i, c)| (i * BAND, c)).collect();
-    let threads = thread_count().min(bands.len()).max(1);
-    if threads <= 1 {
-        for (y0, band) in bands {
-            paint_band(&prepared, band, y0, w);
-        }
-    } else {
-        let mut groups: Vec<Vec<(usize, &mut [Color32])>> = (0..threads).map(|_| Vec::new()).collect();
-        for (i, b) in bands.into_iter().enumerate() {
-            groups[i % threads].push(b);
-        }
-        // One rayon task per group on the shared compute pool, not OS threads.
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            use rayon::prelude::*;
-            groups.into_par_iter().for_each(|g| {
-                for (y0, band) in g {
-                    paint_band(&prepared, band, y0, w);
-                }
-            });
-        }
-        #[cfg(target_arch = "wasm32")]
-        for g in groups {
-            for (y0, band) in g {
-                paint_band(&prepared, band, y0, w);
-            }
-        }
-    }
+    pixels.par_chunks_mut(BAND * w).enumerate().for_each(|(i, band)| paint_band(&prepared, band, i * BAND, w));
     ColorImage::new(size, pixels)
-}
-
-fn thread_count() -> usize {
-    if cfg!(target_arch = "wasm32") { 1 } else { rayon::current_num_threads().min(16) }
 }
 
 fn paint_band(prepared: &[Prepared<'_>], band: &mut [Color32], y0: usize, w: usize) {

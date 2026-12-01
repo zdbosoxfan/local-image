@@ -329,6 +329,14 @@ fn workspace_never_replaces_an_original_and_rejects_escapes() {
     assert!(root.join("shots/a.png").is_file());
 }
 
+#[test]
+fn import_refuses_a_path_that_is_not_a_string() {
+    let (_root, mut lib) = workspace("ws-path-type");
+    let e = call_tool(&mut lib, "library_import", &json!({"paths": [1, "shots"]})).unwrap_err();
+    assert!(e.contains("`paths[0]`") && e.contains('1'), "{e}");
+    assert!(lib.session.visible_cloned().is_empty(), "nothing was imported");
+}
+
 #[cfg(unix)]
 #[test]
 fn workspace_reads_never_follow_a_link_out_of_the_root() {

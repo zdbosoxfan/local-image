@@ -133,6 +133,14 @@ fn auto_write_and_naming_preference() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
+#[test]
+fn an_unknown_sidecar_naming_changes_no_preference() {
+    let mut s = Session::new();
+    let before = s.xmp;
+    assert!(s.execute("library.xmpPreferences", &json!({"autoWrite": !before.auto_write, "naming": "upper"})).is_err());
+    assert_eq!(s.xmp, before);
+}
+
 /// Hand-written sidecar in the style other raw developers use (attribute form, `crs:` fields).
 const FOREIGN: &str = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
@@ -589,26 +597,37 @@ fn all_metadata_lists_exif_and_xmp() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Convert to DNG: a corpus raw (skipped without the corpus) becomes a DNG next to it with the
-/// photo relinked and its edits kept; undo goes back to the original; non-raws are skipped.
-#[test]
-fn convert_raw_to_dng() {
-    let corpus = std::env::var_os("LIGHTCRAFT_CORPUS")
+/// The corpus NEF used by the ignored DNG tests; panics when it is absent, so `--ignored` never passes without it.
+fn corpus_nef() -> PathBuf {
+    let path = std::env::var_os("LIGHTCRAFT_CORPUS")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus"))
         .join("raw/nef-nikon-d5100-uncompressed.nef");
+    assert!(path.is_file(), "{} absent: see docs/GPU-VALIDATION.md, Raw corpus DNG gates", path.display());
+    path
+}
+
+/// Convert to DNG skips a photo that is not a raw.
+#[test]
+fn convert_to_dng_skips_non_raws() {
     let mut s = Session::new().with_fs();
-    // a non-raw is skipped
-    let dir = temp_dir("todng");
+    let dir = temp_dir("todng-nonraw");
     let png = dir.join("a.png");
     write_png(&png, 3);
     s.execute("library.import", &json!({"paths": [png.to_string_lossy()]})).unwrap();
     let r = s.execute("photo.convertToDng", &json!({})).unwrap();
     assert_eq!((r["converted"].as_array().unwrap().len(), r["skipped"].as_array().unwrap().len()), (0, 1));
-    if !corpus.exists() {
-        eprintln!("skip: {} absent", corpus.display());
-        return;
-    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Convert to DNG: a corpus raw becomes a DNG next to it with the photo relinked and its edits
+/// kept; undo goes back to the original.
+#[test]
+#[ignore = "needs corpus/raw/nef-nikon-d5100-uncompressed.nef (raw.pixls.us, CC0; LIGHTCRAFT_CORPUS overrides the root)"]
+fn convert_raw_to_dng() {
+    let corpus = corpus_nef();
+    let mut s = Session::new().with_fs();
+    let dir = temp_dir("todng");
     let nef = dir.join("shot.nef");
     std::fs::copy(&corpus, &nef).unwrap();
     s.execute("library.import", &json!({"paths": [nef.to_string_lossy()]})).unwrap();
@@ -786,6 +805,48 @@ fn duplicate_copies_the_file_and_the_edits() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A name that is taken but reads as absent (a dangling link) is skipped, not written through.
+#[cfg(unix)]
+#[test]
+fn duplicate_never_writes_through_a_taken_name() {
+    let dir = temp_dir("dup-link");
+    let f = dir.join("pic.png");
+    write_png(&f, 5);
+    let elsewhere = dir.join("elsewhere.png");
+    std::os::unix::fs::symlink(&elsewhere, dir.join("pic-copy.png")).unwrap();
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [f.to_string_lossy()]})).unwrap();
+    let r = s.execute("photo.duplicate", &json!({})).unwrap();
+    let dup = s.catalog.photo(PhotoId(r["ids"][0].as_u64().unwrap())).unwrap().clone();
+    assert_eq!(dup.file_name, "pic-copy-2.png");
+    assert_eq!(std::fs::read(dir.join("pic-copy-2.png")).unwrap(), std::fs::read(&f).unwrap());
+    assert!(!elsewhere.exists(), "the link's target was created");
+    assert!(std::fs::symlink_metadata(dir.join("pic-copy.png")).unwrap().file_type().is_symlink());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The copy keeps the original's permission bits, and a name taken by a real file is left alone.
+#[cfg(unix)]
+#[test]
+fn duplicate_keeps_the_mode_and_never_overwrites() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("dup-mode");
+    let f = dir.join("pic.png");
+    write_png(&f, 5);
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::fs::write(dir.join("pic-copy.png"), b"taken").unwrap();
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [f.to_string_lossy()]})).unwrap();
+    let r = s.execute("photo.duplicate", &json!({})).unwrap();
+    let dup = s.catalog.photo(PhotoId(r["ids"][0].as_u64().unwrap())).unwrap().clone();
+    assert_eq!(dup.file_name, "pic-copy-2.png");
+    let copy = dir.join("pic-copy-2.png");
+    assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&f).unwrap());
+    assert_eq!(std::fs::metadata(&copy).unwrap().permissions().mode() & 0o7777, 0o640);
+    assert_eq!(std::fs::read(dir.join("pic-copy.png")).unwrap(), b"taken");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn gps_typed_in_is_saved_to_xmp() {
     let mut s = Session::with_demo();
@@ -804,15 +865,9 @@ fn gps_typed_in_is_saved_to_xmp() {
 
 /// DNG export compression: lossless, zip and none all decode; none is the biggest.
 #[test]
+#[ignore = "needs corpus/raw/nef-nikon-d5100-uncompressed.nef (raw.pixls.us, CC0; LIGHTCRAFT_CORPUS overrides the root)"]
 fn dng_export_compression_choices() {
-    let corpus = std::env::var_os("LIGHTCRAFT_CORPUS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus"))
-        .join("raw/nef-nikon-d5100-uncompressed.nef");
-    if !corpus.exists() {
-        eprintln!("skip: {} absent", corpus.display());
-        return;
-    }
+    let corpus = corpus_nef();
     let mut s = Session::new().with_fs();
     s.execute("library.import", &json!({"paths": [corpus.to_string_lossy()]})).unwrap();
     let id = s.active().unwrap();

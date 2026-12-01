@@ -35,19 +35,10 @@ fn s<'a>(p: &'a Value, k: &str, d: &'a str) -> &'a str {
 fn seed(p: &Value) -> u32 {
     i(p, "seed", 0) as u32
 }
-/// Straight RGBA colour from `[r, g, b(, a)]` (0–1) or `#rrggbb`.
+/// The colour `k` (see [`crate::commands::parse_color`]), or `d` when it is absent. A stored
+/// record's malformed colour also reads as `d`; [`check_colours`] refuses one in a new call.
 fn colour(p: &Value, k: &str, d: [f32; 4]) -> [f32; 4] {
-    match p.get(k) {
-        Some(Value::Array(a)) if a.len() >= 3 => {
-            let c = |j: usize, dv: f32| a.get(j).and_then(Value::as_f64).map_or(dv, |v| v as f32);
-            [c(0, 0.0), c(1, 0.0), c(2, 0.0), c(3, 1.0)]
-        }
-        Some(Value::String(h)) if h.len() == 7 && h.starts_with('#') => {
-            let ch = |j: usize| h.get(j..j + 2).and_then(|s| u8::from_str_radix(s, 16).ok()).map_or(0.0, |v| v as f32 / 255.0);
-            [ch(1), ch(3), ch(5), 1.0]
-        }
-        _ => d,
-    }
+    p.get(k).and_then(crate::commands::parse_color).unwrap_or(d)
 }
 fn undefined(p: &Value, d: &str) -> UndefinedAreas {
     match s(p, "undefinedAreas", d) {
@@ -385,6 +376,17 @@ pub fn params_for(id: &str, p: &Value) -> Option<FilterParams> {
         "filter.video.ntscColors" => FilterParams::NtscColors,
         _ => return crate::gallery_cmds::params_for(id, p),
     })
+}
+
+/// Refuses a malformed colour parameter in a new call of filter `id`.
+pub(crate) fn check_colours(id: &str, p: &Value) -> crate::Result<()> {
+    let keys: &[&str] = match id {
+        "filter.pixelate.pointillize" => &["background"],
+        "filter.stylize.tiles" | "filter.render.fibers" => &["foreground", "background"],
+        "filter.render.lightingEffects" => &["color"],
+        _ => return crate::gallery_cmds::check_colours(id, p),
+    };
+    keys.iter().try_for_each(|k| crate::commands::optional_color_param(id, p, k).map(drop))
 }
 
 /// Ids whose rendering uses the foreground/background colours.

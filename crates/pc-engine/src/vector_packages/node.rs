@@ -85,15 +85,16 @@ pub fn install_geometry(geometry: Geometry) -> std::result::Result<(), Geometry>
 }
 
 /// V1 refines segment hit testing when integrated, preserving handle/anchor precedence.
+/// When the provider rejects the path, the sampled segment hit stands.
 pub fn hit(path: &Path, p: Point, tolerance: f64, handles: &[([usize; 2], Handle)]) -> Option<edit::Hit> {
     let legacy = edit::hit(path, p, tolerance, handles);
     if matches!(legacy, Some(edit::Hit::Anchor(_) | edit::Hit::Handle(..))) {
         return legacy;
     }
-    if let Some(geometry) = GEOMETRY.get() {
-        return (geometry.nearest)(path, p).ok().flatten().filter(|(_, _, _, _, d)| *d <= tolerance).map(|(s, k, t, _, _)| edit::Hit::Segment([s, k], t));
+    match GEOMETRY.get().map(|geometry| (geometry.nearest)(path, p)) {
+        Some(Ok(nearest)) => nearest.filter(|(_, _, _, _, d)| *d <= tolerance).map(|(s, k, t, _, _)| edit::Hit::Segment([s, k], t)),
+        _ => legacy,
     }
-    legacy
 }
 
 /// Adapts the shared feature projection/paint renderer. The same callback

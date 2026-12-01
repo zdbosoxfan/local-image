@@ -999,6 +999,8 @@ mod tests_import;
 #[cfg(test)]
 mod tests_import_move;
 #[cfg(test)]
+mod tests_import_profiles;
+#[cfg(test)]
 mod tests_layers;
 #[cfg(test)]
 mod tests_libops;
