@@ -80,6 +80,13 @@ fn ljpeg_decode_truncated_prefixes_do_not_panic() {
 }
 
 #[test]
+fn ljpeg_decode_respects_max_samples() {
+    let data = vec![100u16; 64];
+    let enc = ljpeg::encode(&data, 8, 8, 1, 12, 1, 0);
+    assert!(matches!(ljpeg::decode(&enc, 63), Err(RawError::Limit(_))));
+}
+
+#[test]
 fn ljpeg_huffman_new_rejects_bad_tables() {
     assert!(Huffman::new(&[0; 16], &[]).is_err());
     assert!(Huffman::new(&[1; 16], &[1]).is_err());
