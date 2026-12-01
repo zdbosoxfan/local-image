@@ -4,8 +4,6 @@
 //! custom pack: install it), missing companion files, GPU support of the precision, memory, and
 //! the licence. Each capability is built once against `/object_info`, exactly as a run builds it.
 
-use std::collections::BTreeMap;
-
 use super::Snapshot;
 use super::issue::{Fix, Issue, role_label, size_text};
 use crate::builders::{Params, Task};
@@ -458,13 +456,10 @@ fn declared_size(rt: &Runtime, name: &str) -> Option<u64> {
     rt.mirror(name).map(|m| m.bytes)
 }
 
-/// Capability name → ok, for the report.
-pub fn capability_map(caps: &[CapabilityCheck]) -> BTreeMap<String, bool> {
-    caps.iter().map(|c| (c.name.clone(), c.ok)).collect()
-}
-
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::companions::Pack;
 
