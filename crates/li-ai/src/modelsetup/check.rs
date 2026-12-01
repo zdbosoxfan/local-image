@@ -118,7 +118,7 @@ fn capabilities(r: &TemplateRecipe, s: &Snapshot) -> Vec<CapabilityCheck> {
         out.push(CapabilityCheck { name: name.into(), ok: res.is_ok(), references, detail: res.err().map(|e| format!("{e:#}")).unwrap_or_default() });
     };
     if r.create.is_some() || r.style.is_some() {
-        try_build("create", Params { ..base }, 0);
+        try_build("create", base.clone(), 0);
     }
     let refs = r.reference_capacity() as u32;
     if refs > 0 {
