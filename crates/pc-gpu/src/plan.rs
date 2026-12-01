@@ -731,7 +731,7 @@ impl<'a> Planner<'a> {
         }
 
         // A layer that covers little of the canvas composites only over its bounds and is
-        // copied back into the backdrop (#125): a layout with hundreds of small text and shape
+        // copied back into the backdrop: a layout with hundreds of small text and shape
         // layers otherwise shades every layer over every chunk.
         let clip = self.local_clip(layer);
         if clip.is_some_and(|c| c.is_empty()) {
@@ -917,7 +917,7 @@ impl<'a> Planner<'a> {
                 }
                 p.lut = Some(std::sync::Arc::new(rows));
             }
-            // Pattern fills fall back to the CPU compositor (see `check`).
+            // Pattern fills are planned in `content` and never reach here.
             Fill::Pattern { .. } => {}
         }
         Ok(())
@@ -1621,7 +1621,6 @@ mod tests {
     use photocraft_color::{Color, ColorMode, SampleType};
     use photocraft_geom::Size;
 
-    /// Upstream 5049a1d0: an overflowing stored LUT size uploads no table (and does not panic).
     #[test]
     fn lookup_program_keeps_input_domain_for_shader_normalization() {
         let domain = photocraft_doc::LutDomain { min: [-1.0, 0.0, 0.25], max: [1.0, 2.0, 0.75] };
