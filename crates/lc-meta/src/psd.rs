@@ -288,6 +288,18 @@ mod tests {
         truncated_record.pop();
         assert_eq!(embedded(&truncated_record), Embedded::default());
     }
+
+    #[test]
+    fn psd_rejects_resource_records_with_another_signature() {
+        let exif = crate::write_exif(&dated_metadata());
+        for signature in [b"MeSa", b"MIB8", b"XXXX"] {
+            let mut foreign = resource(4000, b"", &[1, 2]);
+            foreign[..4].copy_from_slice(signature);
+            let resources = [resource(1058, b"", &exif), foreign].concat();
+            assert_eq!(embedded(&image(1, &[], &resources)), Embedded::default(), "{signature:?}");
+        }
+    }
+
     #[test]
     fn strict_extraction_rejects_forgiving_xmp_syntax() {
         for attrs in

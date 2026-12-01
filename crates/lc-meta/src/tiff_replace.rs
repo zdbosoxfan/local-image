@@ -262,6 +262,23 @@ mod tests {
     }
 
     #[test]
+    fn photoshop_preview_filter_reads_little_endian_records_and_keeps_trailing_bytes() {
+        let mut preview = b"MIB8".to_vec();
+        preview.extend_from_slice(&1033u16.to_le_bytes());
+        preview.extend_from_slice(&[0, 0]);
+        preview.extend_from_slice(&3u32.to_le_bytes());
+        preview.extend_from_slice(b"old\0");
+        let mut iptc = b"8BIM".to_vec();
+        iptc.extend_from_slice(&1028u16.to_be_bytes());
+        iptc.extend_from_slice(&[1, b'n']);
+        iptc.extend_from_slice(&2u32.to_be_bytes());
+        iptc.extend_from_slice(b"ip");
+        let tail = b"opaque trailing bytes".to_vec();
+        let stream = [preview, iptc.clone(), tail.clone()].concat();
+        assert_eq!(without_photoshop_previews(&stream), [iptc, tail].concat());
+    }
+
+    #[test]
     fn overwrite_tiff_keeps_non_canonical_ascii_bytes_in_every_directory() {
         use lightcraft_tiff::directory::File;
         // Text a normalising read would change: padding NULs, two strings, Latin-1, no terminator.
