@@ -152,8 +152,8 @@ proptest! {
         prop_assert!(rel_close(area(&o, NZ), area(&p, NZ), 2e-3));
     }
 
-    /// Simplify stays within tolerance (plus a small fitting slack). (It should also never add
-    /// anchors — see `bug_simplify_adds_anchors`.)
+    /// Simplify stays within tolerance (plus a small fitting slack). (It must also never add
+    /// anchors; see `simplify_never_adds_anchors`.)
     #[test]
     fn simplify_error_within_tolerance(c in arb_smooth_curve(), tol in 0.2..5.0f64) {
         let s = simplify(&c, tol);
@@ -235,7 +235,7 @@ fn empty_inputs() {
 }
 
 #[test]
-fn bug_simplify_adds_anchors() {
+fn simplify_never_adds_anchors() {
     use photocraft_pathops::geom::{Anchor, SubPath};
     let a = |p: (f64, f64), i: (f64, f64), o: (f64, f64)| Anchor::with_handles(p.into(), i.into(), o.into());
     let c = PathData::single(SubPath::new(
