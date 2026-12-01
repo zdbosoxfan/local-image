@@ -46,12 +46,6 @@ pub use crate::image::{ChannelLayout, ColorHint, DecodeWarning, DeepChannel, Dee
 pub use crate::options::{DecodeOptions, EncodeOptions, ExrCompression, Limits, PngCompression, TIFF_PYRAMID_MIN, TiffCompression};
 pub use half::f16;
 
-/// Decode TIFF device samples for a colour-managed caller, keeping associated alpha
-/// until that caller removes the transfer curve. The ordinary decoder stays straight.
-fn decode_tiff_for_color(bytes: &[u8], limits: &Limits) -> Result<Image, CodecError> {
-    crate::codecs::tiff::decode_for_color(bytes, limits)
-}
-
 use crate::codecs::{exr, heif, jpeg, png, pnm, tiff, via_image, webp};
 
 /// Detect the format and decode with default [`Limits`].
@@ -132,7 +126,7 @@ pub fn decode_png_rows<E: From<CodecError>>(
 /// retain associated samples until TRC/ICC conversion; HEIF applies its container transform.
 pub fn decode_as_for_color(format: Format, bytes: &[u8], limits: &Limits) -> Result<Image, CodecError> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match format {
-        Format::Tiff => decode_tiff_for_color(bytes, limits),
+        Format::Tiff => tiff::decode_for_color(bytes, limits),
         #[cfg(feature = "jxl")]
         Format::Jxl => codecs::jxl::decode_for_color(bytes, limits),
         _ => decode_as_inner(format, bytes, &DecodeOptions { limits: *limits, keep_orientation: format != Format::Heif }),
