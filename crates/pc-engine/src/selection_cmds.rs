@@ -105,15 +105,15 @@ fn magic_wand(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "selected": selected }))
 }
 
-fn parse_color(p: &Value) -> [f32; 3] {
-    match p.get("color") {
-        Some(Value::Array(a)) if a.len() >= 3 => [0, 1, 2].map(|i| a[i].as_f64().unwrap_or(0.0) as f32),
-        Some(Value::String(h)) => {
-            let h = h.trim_start_matches('#');
-            let c = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).map_or(0.0, |v| f32::from(v) / 255.0);
-            [c(0), c(2), c(4)]
+/// A colour given as `"#rrggbb"` or `[r, g, b]` (0..1); anything else is refused, not read as black.
+fn parse_color(c: &Value) -> Option<[f32; 3]> {
+    match c {
+        Value::Array(a) if a.len() >= 3 => {
+            let v = |i: usize| a[i].as_f64().map(|x| x as f32);
+            Some([v(0)?, v(1)?, v(2)?])
         }
-        _ => [0.0; 3],
+        Value::String(h) => li_color::Rgb8::from_hex(h).map(|li_color::Rgb8(r, g, b)| [r, g, b].map(|v| f32::from(v) / 255.0)),
+        _ => None,
     }
 }
 
@@ -158,17 +158,16 @@ fn color_range(s: &mut Session, p: &Value) -> Result<Value> {
             if let Some(cs) = p.get("colors") {
                 let cs = cs.as_array().ok_or_else(|| bad("`colors` must be a list of colours".into()))?;
                 for c in cs {
-                    samples.push(sel::RangeSample { color: parse_color(&json!({ "color": c })), at: None });
+                    let color = parse_color(c).ok_or_else(|| bad(format!("bad colour in `colors`: {c}")))?;
+                    samples.push(sel::RangeSample { color, at: None });
                 }
             }
-            if p.get("color").is_some() || samples.is_empty() {
-                let color = if p.get("color").is_some() {
-                    parse_color(p)
-                } else {
-                    let [r, g, b, _] = s.tools.foreground;
-                    [r, g, b]
-                };
+            if let Some(c) = p.get("color") {
+                let color = parse_color(c).ok_or_else(|| bad(format!("bad `color`: {c}")))?;
                 samples.push(sel::RangeSample { color, at: None });
+            } else if samples.is_empty() {
+                let [r, g, b, _] = s.tools.foreground;
+                samples.push(sel::RangeSample { color: [r, g, b], at: None });
             }
             // Localized Color Clusters: Range is a percentage of the canvas's longer side.
             let localized = if b(p, "localized", false) {
@@ -617,6 +616,19 @@ mod tests {
             assert!(s.execute("select.colorRange", p.clone()).is_err(), "{p}");
         }
         assert!(s.active().unwrap().doc.selection.is_none());
+    }
+
+    #[test]
+    fn color_range_rejects_malformed_colours() {
+        let mut s = session_colours();
+        for c in [json!("#zzzzzz"), json!("#ff"), json!("#+f+f+f"), json!("##ff0000"), json!(["red", 0, 0]), json!([1, 0]), json!(3)] {
+            for p in [json!({"color": c}), json!({"colors": [c]})] {
+                assert!(s.execute("select.colorRange", p.clone()).is_err(), "{p}");
+            }
+        }
+        assert!(s.active().unwrap().doc.selection.is_none());
+        s.execute("select.colorRange", json!({"color": "0000ff", "fuzziness": 10})).unwrap();
+        assert_eq!(coverage(&s, 10, 24), 1.0);
     }
 
     #[test]
