@@ -383,7 +383,7 @@ impl Ex {
     }
 
     /// Ids for section dividers: above every layer id, wrapping past `u32::MAX` to the lowest
-    /// unused id (the release build has no overflow checks, so `+= 1` wrapped to duplicates).
+    /// unused id, so no id is handed out twice.
     fn fresh_id(&mut self) -> u32 {
         loop {
             self.next_id = self.next_id.wrapping_add(1).max(1);
