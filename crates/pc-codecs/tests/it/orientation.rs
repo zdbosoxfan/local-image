@@ -7,6 +7,7 @@ use lightcraft_meta::upright_xmp;
 use lightcraft_tiff::exif::{orientation as exif_orientation, upright as upright_exif};
 use photocraft_codecs::*;
 use proptest::prelude::{any, prop_assert, prop_assert_eq, proptest};
+use std::borrow::Cow;
 
 /// A minimal EXIF (TIFF-structured) block: a filler tag, then Orientation.
 fn exif(o: u32, big: bool, long: bool) -> Vec<u8> {
@@ -192,6 +193,15 @@ fn xmp_orientation_is_rewritten() {
     for same in [r#"tiff:Orientation="1""#, "no orientation", "tiff:Orientation", "tiff:Orientation=\"\"", "tiff:Orientation: 6"] {
         assert!(matches!(upright_xmp(same), std::borrow::Cow::Borrowed(_)), "{same}");
     }
+}
+
+#[test]
+fn upright_xmp_no_change_cases() {
+    assert!(matches!(upright_xmp(""), Cow::Borrowed(_)));
+    assert!(matches!(upright_xmp("no key"), Cow::Borrowed(_)));
+    assert!(matches!(upright_xmp("<tiff:Orientation>1</tiff:Orientation>"), Cow::Borrowed(_)));
+    assert!(matches!(upright_xmp("tiff:Orientation=\"Rotate90\""), Cow::Borrowed(_)));
+    assert!(matches!(upright_xmp("tiff:orientation=\"6\""), Cow::Borrowed(_)));
 }
 
 #[test]
