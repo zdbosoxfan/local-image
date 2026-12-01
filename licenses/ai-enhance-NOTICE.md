@@ -25,8 +25,5 @@ Model training provenance is documented in darktable's model cards. RealPLKSR us
 DF2K and realistic synthetic degradation; BSRGAN uses DIV2K, Flickr2K, WED and OST.
 DIV2K's current official dataset page limits use to academic research; the other named
 research datasets do not all carry explicit open-source licences. These datasets were
-not used for Local Image's evaluation. The owner approved these named models on
-2026-10-10. Checkpoint licences
+not used for Local Image's evaluation. Checkpoint licences
 are MIT / Apache-2.0; the weights are optional downloads and are not bundled.
-
-SeedVR2 remains the existing Apache-2.0 Generative choice, with its original attributions.

@@ -10,7 +10,7 @@ manifest specifies `LGPL-2.1`).
 We elect the ordinary GNU GPL under **LGPL 2.1 section 3** for these copied data, and distribute
 them as part of this GPL-3.0-or-later project. The corresponding source data can be reproduced
 from the v0.8.0 archive using `scripts/engine_colour_data.py`; the exact input tree and aggregate
-SHA-256 are in `crates/lc-raw/data/colour-sources.json`. The supplied offline archive has no Git
+SHA-256 are in `crates/lc-raw/data/colour-sources.json`. The source archive has no Git
 commit metadata; its immutable Git tree is `ae01bcb2d0f8a74f9dfbb9f7b5c7e315c8e668b7`.
 
 Differences: only three-channel 3×3 A/D65 matrices are imported; exact EXIF and clean aliases

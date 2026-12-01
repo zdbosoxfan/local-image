@@ -20,9 +20,8 @@ Fixtures account for RawTherapee's output scaling and negative-output clamp.
 
 RCD: Luis Sanz Rodríguez; tiling by Ingo Weyrich. Dual demosaicing and capture sharpening:
 Ingo Weyrich. `rtengine/dual_demosaic_RT.cc` at the same revision was read to compare its
-full-VNG4 low branch with darktable's VNG-linear + two median passes. RawTherapee's actual
-VNG4 kernel is absent from the provided offline reference files, so an independent RT VNG4
-numerical comparison remains pending.
+full-VNG4 low branch with darktable's VNG-linear + two median passes. No independent
+numerical comparison with RawTherapee's VNG4 kernel exists.
 
 No RawTherapee C/C++ is compiled or shipped as a dependency. Upstream functions run only in
 ignored `target/refvec` harnesses to produce deterministic numerical fixtures. Complete
@@ -31,7 +30,7 @@ regeneration steps are in [raw fixture README](../crates/lc-raw/tests/fixtures/R
 ## Colour calibration and DCP data
 
 Upstream: <https://github.com/RawTherapee/RawTherapee>, snapshot
-`5f486d3678b34c74ba0c63571c17babe20935019` (the coordinator's offline source archive).
+`5f486d3678b34c74ba0c63571c17babe20935019`.
 
 - `rtengine/camconst.json` → gaps in `crates/lc-raw/src/camera_matrices.rs`:
   Copyright RawTherapee developers and camera calibration contributors, **GPL-3.0-or-later**.
@@ -90,7 +89,7 @@ The C++ implementation is reference-only and is never built into the app.
 
 Update with the pinned source row in `docs/PORTS.md`; compare the focused static,
 subtle-motion, chromatic-motion and real CC0 tests before changing thresholds,
-then regenerate app attributions. Preserve old failure/quality evidence.
+then regenerate app attributions.
 ## User LCP interpretation (2026-10-14)
 The original safe Rust LCP reader and geometry evaluator follow Adobe Camera Model (2010),
 https://download.macromedia.com/pub/labs/lensprofile_creator/lensprofile_creator_cameramodel.pdf,

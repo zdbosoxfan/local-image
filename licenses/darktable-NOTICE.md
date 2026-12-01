@@ -106,8 +106,6 @@ in the module documentation.
   ported. All seven recovery modes are available in the raw API. WB is temporarily applied and
   undone; host GUI diagnostic masks/chroma caches are omitted. Bayer preview reductions keep
   the four CFA phases and clipped maxima before the CFA hook. X-Trans runs the full CFA hook.
-  Segmentation preview/full discrepancies and reference tolerances were recorded in
-  a wip report that now lives only in git history.
 * **`opposed.c` → inpaint-opposed highlights** (`HighlightMode::Opposed`). This is the linear
   (demosaiced) variant, by Hanno Schwalm with @garagecoder and @Iain (G'MIC). Differences: it runs
   on camera RGB before white balance; the clipped test reads each channel; the superpixel grid
@@ -143,8 +141,8 @@ Sigmoid: `commit_params`, `_generalized_loglogistic_sigmoid`, negative desaturat
 ordering and `_preserve_hue_and_energy` are faithful scalar ports. With upstream default
 primaries (work profile, zero attenuation/rotation/purity), the extra primary transforms are
 identity. Those optional darktable controls are not exposed. The runtime curve is log-sampled
-for matching CPU/GPU interpolation; exposure is +0.7 EV, chosen hue preservation defaults to
-75% (owner decision), and the absolute black endpoint is extended continuously to zero.
+for matching CPU/GPU interpolation; exposure is +0.7 EV, hue preservation defaults to
+75%, and the absolute black endpoint is extended continuously to zero.
 
 Base curves: all 31 active monotone camera/maker presets and the upstream monotone Hermite
 polynomial are retained. Above 90% display luminance a C1 asymptotic shoulder replaces the
