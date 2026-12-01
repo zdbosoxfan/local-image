@@ -182,8 +182,8 @@ impl RawImage {
     /// Bin `c` (relative to the active area) after `hook` ran on the mosaic, reduced as
     /// [`Self::develop_binned_with`] describes.
     fn bin_mosaic(&self, k: usize, clip: f32, c: crate::Rect, hook: impl FnOnce(&mut Normalized, usize)) -> Result<Option<RgbFrame>> {
-        let n = self.normalized_samples()?;
-        let Some(cfa) = n.cfa.clone() else {
+        let a = self.active_area;
+        let Some(cfa) = self.cfa.as_ref().map(|p| p.shifted(a.x, a.y)) else {
             return Ok(None);
         };
         if c.width < k || c.height < k {
@@ -194,6 +194,7 @@ impl RawImage {
             hook(&mut n, 1);
             return Ok(Some(crate::highlight::superpixels(&n, &cfa, c, k, clip)));
         }
+        let n = self.normalized_samples()?;
         let scale = k / 2;
         let (w, h) = (2 * (c.width / k), 2 * (c.height / k));
         let data: Vec<f32> = (0..w * h)
