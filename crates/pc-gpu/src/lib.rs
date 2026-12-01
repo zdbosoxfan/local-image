@@ -703,7 +703,6 @@ impl Compositor {
     pub fn set_texture_limit(&mut self, max: u32) {
         let tile = TILE_SIZE as u32;
         self.plans = Default::default();
-        self.texture_groups.clear();
         self.max_dim = max.min(self.device_max).max(tile);
         let mut page = tile;
         while page * 2 <= self.max_dim.min(PAGE) {
@@ -711,15 +710,7 @@ impl Compositor {
         }
         self.page = page;
         self.chunk = CHUNK.min(page);
-        self.texture_groups.clear();
-        self.uniforms.clear();
-        self.luts.clear();
-        self.pool.clear();
-        self.residents.clear();
-        self.fx.clear();
-        self.noise.clear();
-        self.temps.clear();
-        self.patterns.clear();
+        self.forget_all();
     }
 
     /// The page side layer surfaces are stored in.
