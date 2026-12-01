@@ -12,25 +12,15 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-#[path = "preflight/ccitt/mod.rs"]
 mod ccitt;
-#[path = "preflight/ccitt_admission.rs"]
 mod ccitt_admission;
-#[path = "preflight/decryption/mod.rs"]
 mod decryption;
-#[path = "preflight/filters.rs"]
 mod filters;
-#[path = "preflight/groups.rs"]
 pub(super) mod groups;
-#[path = "preflight/inline.rs"]
 mod inline;
-#[path = "preflight/lengths.rs"]
 mod lengths;
-#[path = "preflight/lzw.rs"]
 mod lzw;
-#[path = "preflight/predictors.rs"]
 mod predictors;
-#[path = "preflight/roles.rs"]
 mod roles;
 
 #[derive(Clone, Debug, PartialEq)]
