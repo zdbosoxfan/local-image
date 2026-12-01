@@ -5658,7 +5658,6 @@ dependencies = [
  "photocraft-paint",
  "photocraft-raster",
  "photocraft-vector",
- "proptest",
  "rayon",
 ]
 
@@ -5827,7 +5826,6 @@ dependencies = [
  "photocraft-raster",
  "photocraft-text",
  "photocraft-vector",
- "proptest",
  "rayon",
  "serde_json",
  "thiserror 2.0.21",
@@ -5970,10 +5968,8 @@ dependencies = [
  "kurbo 0.13.1",
  "li-color",
  "memory-stats",
- "photocraft-color",
  "photocraft-doc",
  "photocraft-geom",
- "photocraft-raster",
  "photocraft-vector",
  "resvg",
  "serde_json",
