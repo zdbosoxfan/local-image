@@ -244,8 +244,8 @@ pub fn split_layer(layer: &Layer, canvas: Rect, depth: SampleType) -> Option<(Su
     split(shape, canvas, depth)
 }
 
-/// Stack effects use the merged cache's alpha, including explicit empty stacks. Legacy
-/// filled shape effects may continue to use their analytic outline, as before.
+/// Stack effects use the merged cache's alpha, including explicit empty stacks. Shapes without
+/// an appearance stack keep the analytic outline for their effects.
 pub fn uses_legacy_outline(layer: &Layer) -> bool {
     layer.vector.appearance.is_none()
 }
@@ -399,8 +399,8 @@ mod tests {
         assert_eq!(renders() - n0, shapes.len(), "the second rebuild hits the cache for every shape");
     }
 
-    /// The implementation before translation caching: rasterise at the final position, clipped
-    /// to the canvas, and fit the stroke to the shape cache there.
+    /// Reference oracle: rasterise at the final position, clipped to the canvas, and fit the
+    /// stroke to the shape cache there.
     fn fresh(sh: &ShapeLayer, canvas: Rect) -> (Surface, Surface) {
         let fill = ShapeLayer { stroke: None, cache: None, ..sh.clone() };
         let stroke = ShapeLayer { fill: None, cache: None, ..sh.clone() };
