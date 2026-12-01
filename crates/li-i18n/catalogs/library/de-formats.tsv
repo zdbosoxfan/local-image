@@ -54,6 +54,7 @@
 	Imported {} photo{}	{0} Foto{1:.0} importiert
 	Label Set: {name}	Beschriftungssatz: {name}
 	Learned from {n} corrections	Aus {n} Korrekturen gelernt
+	Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.	Local Image kann diese RAW-Variante noch nicht dekodieren ({}). Du bearbeitest die eingebettete JPEG-Vorschau der Kamera. Sie enthält bereits deren Bildstil (z. B. Monochrom) und Weißabgleich.
 	Matches: {}	Treffer: {}
 	Merging… {stage} {:.0}%	Zusammenführen… {stage} {:.0}%
 	Move {what} to Recently Deleted?	{what} in „Zuletzt gelöscht“ verschieben?

@@ -51,6 +51,7 @@
 	Imported {} photo{}	Импортировано {0} фото{1:.0}
 	Label Set: {name}	Набор этикеток: {name}
 	Learned from {n} corrections	Обучено на {n} исправлениях
+	Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.	Local Image пока не умеет декодировать этот вариант RAW ({}). Вы редактируете встроенный в файл JPEG-просмотр камеры, в котором уже применены стиль изображения камеры (например, «Монохром») и баланс белого.
 	Matches: {}	Совпадений: {}
 	Merging… {stage} {:.0}%	Объединение… {stage} {:.0}%
 	Move {what} to Recently Deleted?	Переместить {what} в «Недавно удалённые»?

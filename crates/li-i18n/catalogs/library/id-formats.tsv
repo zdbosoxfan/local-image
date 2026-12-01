@@ -54,6 +54,7 @@
 	Imported {} photo{}	Diimpor {0} foto{1:.0}
 	Label Set: {name}	Set Label: {name}
 	Learned from {n} corrections	Dipelajari dari {n} koreksi
+	Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.	Local Image belum dapat mendekode varian raw ini ({}). Anda sedang mengedit pratinjau JPEG bawaan kamera, yang sudah menyertakan gaya gambar kamera (mis. Monokrom) dan keseimbangan putihnya.
 	Matches: {}	Cocok: {}
 	Merging… {stage} {:.0}%	Menggabungkan… {stage} {:.0}%
 	Move {what} to Recently Deleted?	Pindahkan {what} ke Baru Saja Dihapus?

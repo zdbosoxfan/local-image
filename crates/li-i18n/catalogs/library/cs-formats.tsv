@@ -54,6 +54,7 @@
 	Imported {} photo{}	Importováno {0} snímek{1:.0}
 	Label Set: {name}	Sada štítků: {name}
 	Learned from {n} corrections	Naučeno z {n} oprav
+	Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.	Local Image tuto variantu RAW zatím neumí dekódovat ({}). Upravujete vložený náhled JPEG fotoaparátu, který již obsahuje obrazový styl (např. monochromatický) a vyvážení bílé.
 	Matches: {}	Shody: {}
 	Merging… {stage} {:.0}%	Sloučení… {stage} {:.0}%
 	Move {what} to Recently Deleted?	Přesunout {what} do Nedávno odstraněné?
