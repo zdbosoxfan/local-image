@@ -253,7 +253,7 @@ fn brush_import_procreate_sixteen_bit_shape_and_grain_are_exact() {
 }
 
 #[test]
-fn dsfix_procreate_direction_preserves_scatter_and_randomise() {
+fn procreate_direction_preserves_scatter_and_randomise() {
     let original = photocraft_format::zip::ZipReader::new(BRUSH).unwrap();
     let shape = original.read_by_name("Shape.png", MAX_ENTRY).unwrap();
     for (archive, jitter) in [
@@ -271,7 +271,7 @@ fn dsfix_procreate_direction_preserves_scatter_and_randomise() {
 }
 
 #[test]
-fn dsfix_krita_large_finite_radian_angle_stays_finite() {
+fn krita_large_finite_radian_angle_stays_finite() {
     let xml = r#"<Preset name="Rotation" paintopid="paintbrush"><param name="brush_definition"><![CDATA[<Brush type="auto_brush" angle="3e38"><MaskGenerator diameter="10" ratio="1" type="circle"/></Brush>]]></param></Preset>"#;
     let imported = load(&kpp_xml(xml), "kpp");
     let angle = imported.presets[0].brush.angle;

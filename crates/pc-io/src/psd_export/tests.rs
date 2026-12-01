@@ -505,7 +505,7 @@ fn sparse_16_bit_layer_within_canvas_keeps_pixels_past_the_memory_budget() {
 }
 
 #[test]
-fn dsfix_shape_cache_block_and_record_share_masked_pixels() {
+fn shape_cache_block_and_record_share_masked_pixels() {
     let mut doc = Document::new("cache reuse", photocraft_geom::Size::new(32, 32), ColorMode::Rgb, SampleType::U8);
     let mut shape = photocraft_doc::ShapeLayer {
         path: photocraft_vector::shapes::rect(0., 0., 16., 16.),

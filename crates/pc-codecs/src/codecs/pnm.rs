@@ -376,7 +376,7 @@ mod ascii_budget_tests {
 }
 
 #[test]
-fn dsfix_binary_truncation_precedes_allocation() {
+fn binary_truncation_precedes_allocation() {
     for maxval in [255, 65535] {
         let err = read_binary(&[], usize::MAX / 2, maxval).err().unwrap();
         assert!(err.to_string().contains("truncated raster"), "{err}");
