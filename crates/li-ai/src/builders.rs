@@ -655,7 +655,7 @@ mod tests {
         let b = build(f, &files(), &p);
         let c = classes(&b);
         assert!(c.contains(&"SetLatentNoiseMask".into()) && c.contains(&"DifferentialDiffusion".into()) && c.contains(&"ImageToMask".into()));
-        let k = b.graph.as_object().unwrap().values().find(|n| n["class_type"] == "KSampler").unwrap();
+        let k = node(&b, "KSampler");
         assert_eq!(k["inputs"]["denoise"], json!(0.8f32));
         assert_eq!(b.slots, vec![Slot::Source, Slot::Mask]);
     }
@@ -667,7 +667,7 @@ mod tests {
         p.task = Task::Edit;
         p.references = 1;
         let b = build(f, &files(), &p);
-        let enc = b.graph.as_object().unwrap().values().find(|n| n["class_type"] == "TextEncodeQwenImageEditPlus").unwrap();
+        let enc = node(&b, "TextEncodeQwenImageEditPlus");
         assert!(enc["inputs"].get("image1").is_some() && enc["inputs"].get("image2").is_some());
         assert!(classes(&b).contains(&"ModelSamplingAuraFlow".into()));
     }
