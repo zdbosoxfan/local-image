@@ -110,6 +110,27 @@ fn a_file_over_the_limit_after_compression_is_psb() {
     }
 }
 
+/// Promotion widens the RLE row-count tables of a native shape's record after its private `liED`
+/// record was bound to them; the shape still reopens editable.
+#[test]
+fn a_promoted_psb_keeps_native_shapes_editable() {
+    let mut doc = sized_document(true, SampleType::U8);
+    let mut shape = photocraft_doc::ShapeLayer {
+        path: photocraft_vector::shapes::rect(0., 0., 16., 16.),
+        fill: Some(photocraft_doc::Fill::Solid(photocraft_doc::Color::BLACK)),
+        ..Default::default()
+    };
+    shape.cache = Some(photocraft_vector::render_shape(&shape, doc.pixel_format(), doc.bounds()));
+    let mut layer = Layer::new("shape", LayerContent::Shape(shape));
+    layer.vector_mask = Some(photocraft_doc::VectorMask::new(photocraft_vector::shapes::rect(0., 0., 12., 12.)));
+    doc.layers.push(layer);
+    let (file, _) = export_sized(&doc, SIZED_LIMIT);
+    assert_eq!(file.written_version(), Version::Psb);
+    let back = crate::import("big.psd", &file.to_bytes().unwrap()).unwrap();
+    assert!(back.warnings.iter().all(|w| !w.contains("stale native editable")), "{:?}", back.warnings);
+    assert!(matches!(back.document.layers[1].content, LayerContent::Shape(_)), "editable shape lost");
+}
+
 /// The limit is the exact written length plus the save's headroom: one byte less is a PSB.
 #[test]
 fn the_size_limit_is_the_exact_encoded_length() {
