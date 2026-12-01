@@ -14021,6 +14021,20 @@
           "url": "https://github.com/storytold/photocraft/commit/33c2c1128ab99b81df7356f1d06a3527792d01fd"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Keep a duplicated clipped layer's base when it is not copied (#11915)",
+          "commit": "20f566779f7e879a7c8de5f7d3c4e82c56aa2381",
+          "ours": "crates/pc-engine/src/layer_multi_cmds.rs, crates/pc-engine/src/layer_multi_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/20f566779f7e879a7c8de5f7d3c4e82c56aa2381"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
