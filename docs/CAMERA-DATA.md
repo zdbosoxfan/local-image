@@ -95,6 +95,12 @@ hue/chroma censuses. Membership is taken from calibrated sensor clipping and sen
 identical in both images; default crop changes are separately recorded. This is a calibration audit,
 not a universal image-quality score: colored or partly clipped bins need not become neutral.
 
+The ignored `camdata_real_raw_sources_use_profiles_and_camera_presets` test in `lightcraft-engine`
+reads two samples from target/. `python3 scripts/rawdecode_samples.py 2414` fetches the CC0 Sony
+file into target/rawdecode/. `python3 scripts/rawnind_camdata_samples.py` fetches the Canon 7D
+RawNIND pair into target/rawnind/; those files are CC-BY-SA-4.0, used for reference only and never
+committed. Both scripts verify each file's SHA-256.
+
 Full CC0 repository evaluation: build the audit with `--features testgen`, copy its executable to
 `target/camdata-corpus/camdata_audit`, then run `python3 scripts/camera_corpus.py`. Downloads
 stream to target/ and verify the repository SHA-256; `--download-only` and `--audit-only` split
