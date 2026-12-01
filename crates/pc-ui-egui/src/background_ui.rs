@@ -40,7 +40,6 @@ pub(crate) fn request(ai: &crate::ai_ui::AiOptions, layer: Option<u64>) -> (&'st
         "engine": "learned",
         "output": ai.cutout_output,
         "refine": ai.cutout_refine,
-        "refineEdges": ai.cutout_refine,
         "decontaminate": ai.cutout_decontaminate,
         "tier": ai.cutout_engine,
     });
