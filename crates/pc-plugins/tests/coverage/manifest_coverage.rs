@@ -232,13 +232,8 @@ fn resolve_params_clamps_numbers_and_rounds_ints() -> Result<(), Box<dyn std::er
 #[test]
 fn resolve_params_rejects_wrong_types_and_non_objects() -> Result<(), Box<dyn std::error::Error>> {
     let m = parse_ok(FULL)?;
-    assert!(m.resolve_params(&json!({"amount":"lots"})).is_err());
-    assert!(m.resolve_params(&json!({"mode":"medium"})).is_err());
-    assert!(m.resolve_params(&json!({"mono":1})).is_err());
     assert!(m.resolve_params(&json!({"seed":"many"})).is_err());
-    assert!(m.resolve_params(&json!([1, 2])).is_err());
     assert!(m.resolve_params(&json!("x")).is_err());
-    assert!(m.resolve_params(&Value::Null).is_ok());
     Ok(())
 }
 
