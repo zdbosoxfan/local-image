@@ -8,8 +8,6 @@ use serde_json::{Value, json};
 
 use crate::support::TempDir;
 
-// Test helpers
-
 /// A minimal `Net` implementation for tests, serving canned responses.
 struct FakeNet {
     bodies: BTreeMap<String, Result<Vec<u8>, String>>,
@@ -29,8 +27,6 @@ impl Net for FakeNet {
         Ok(self.head)
     }
 }
-
-// CatalogFile
 
 #[test]
 fn catalog_file_hf_path_edge_cases() {
@@ -66,8 +62,6 @@ fn catalog_file_size_prefers_exact() {
     let f3 = CatalogFile::default();
     assert_eq!(f3.size(), None);
 }
-
-// Item
 
 #[test]
 fn item_total_bytes_and_vram_gb_edge_cases() {
@@ -108,8 +102,6 @@ fn item_basic_controls_logic() {
     assert!(!default_item.basic_controls());
 }
 
-// family_for_label
-
 #[test]
 fn family_for_label_variants_and_unknown() {
     let reg = registry();
@@ -140,8 +132,6 @@ fn family_for_label_variants_and_unknown() {
     assert_eq!(family_for_label(reg, "Flux.3"), None);
 }
 
-// model_folder
-
 #[test]
 fn model_folder_handles_gguf_and_loader() {
     let reg = registry();
@@ -157,8 +147,6 @@ fn model_folder_handles_gguf_and_loader() {
     // Known family without Unet loader -> checkpoints
     assert_eq!(model_folder(reg, Some("sdxl"), "model.safetensors"), "checkpoints");
 }
-
-// parse_hf_list
 
 #[test]
 fn parse_hf_list_only_weights_and_skips_wrong_kind() {
@@ -220,8 +208,6 @@ fn parse_hf_list_handles_empty_and_malformed() {
     assert!(items[0].files.is_empty());
 }
 
-// parse_hf_tree
-
 #[test]
 fn parse_hf_tree_only_lfs_entries() {
     let tree = json!([
@@ -238,8 +224,6 @@ fn parse_hf_tree_only_lfs_entries() {
     assert!(!parsed.contains_key("model.bin"));
     assert!(!parsed.contains_key("README.md"));
 }
-
-// parse_manager
 
 #[test]
 fn parse_manager_parses_sizes_and_rejects_non_weights() {
@@ -297,8 +281,7 @@ fn parse_manager_parses_sizes_and_rejects_non_weights() {
     });
 
     let items = parse_manager(reg, &v);
-    // Only safetensors/gguf entries are kept; .pth and .ckpt excluded
-    // We expect: Qwen (diffusion_model), Some LoRA (lora), Huggingface placeholder (checkpoint)
+    // Only safetensors/gguf entries are kept: Qwen, Some LoRA and the Huggingface placeholder.
     assert_eq!(items.len(), 3);
 
     let qwen = items.iter().find(|i| i.title == "Qwen-Image Diffusion").unwrap();
@@ -315,8 +298,6 @@ fn parse_manager_parses_sizes_and_rejects_non_weights() {
     assert_eq!(hf_placeholder.files[0].name, "model.safetensors"); // from url
     assert_eq!(hf_placeholder.files[0].approx_bytes, Some(4_200_000_000));
 }
-
-// parse_template_index
 
 #[test]
 fn parse_template_index_filters_out_api_and_video() {
@@ -377,8 +358,6 @@ fn parse_template_index_filters_out_api_and_video() {
     assert_eq!(parsed[0].name, "image_qwen_image");
     assert_eq!(parsed[0].size, 31782757990);
 }
-
-// template_files
 
 #[test]
 fn template_files_deduplicates_and_requires_sha256() {
@@ -456,8 +435,6 @@ fn template_files_deduplicates_and_requires_sha256() {
     assert_eq!(vae.sha256.as_deref(), None); // first occurrence had md5 hash_type => no sha256
 }
 
-// template_item
-
 #[test]
 fn template_item_spreads_approx_bytes_and_preview_url() {
     let reg = registry();
@@ -492,8 +469,6 @@ fn template_item_spreads_approx_bytes_and_preview_url() {
     assert_eq!(item2.files[0].approx_bytes, None);
 }
 
-// urlencode
-
 #[test]
 fn urlencode_encodes_special_chars_and_spaces() {
     assert_eq!(urlencode("hello world"), "hello%20world");
@@ -502,8 +477,6 @@ fn urlencode_encodes_special_chars_and_spaces() {
     assert_eq!(urlencode("safe_chars-.~"), "safe_chars-.~");
     assert_eq!(urlencode(""), "");
 }
-
-// urls
 
 #[test]
 fn urls_respect_sources_and_views() {
@@ -538,8 +511,6 @@ fn urls_respect_sources_and_views() {
     assert!(!u3.iter().any(|(s, _)| *s == Source::HuggingFace || *s == Source::Civitai || *s == Source::Template));
     assert!(!u3.iter().any(|(s, _)| *s == Source::Community));
 }
-
-// items
 
 #[test]
 fn items_filters_by_search_family_and_gpu() {
@@ -608,16 +579,11 @@ fn items_filters_by_search_family_and_gpu() {
     // HF model has family sdxl via base_model tag, Civitai has family sdxl via baseModel
     assert_eq!(res.len(), 2);
 
-    // FitsGpu threshold: Big Model should have vram > 12 GB? Let's compute:
-    // sizeKB = 20_000_000 KB = 20_000_000 * 1024 bytes = 20_480_000_000 bytes ≈ 20.48 GB
-    // vram = ceil(20.48 * 1.2 + 1.5) = ceil(24.576 + 1.5) = ceil(26.076) = 27 GB
+    // The HF card has no size and the Civitai card needs about 27 GB, so nothing fits in 12 GB.
     let q_gpu = Query { view: View::FitsGpu(12.0), kind: Kind::Model, search: String::new(), sources: vec![] };
     let res = items(reg, &cfg, &q_gpu, &bodies);
-    // Both HF and Civitai? HF model has no size, so vram_gb None, so excluded. So only maybe none.
     assert!(res.is_empty());
 }
-
-// Cache
 
 #[test]
 fn cache_roundtrip_and_fetch() {
@@ -654,8 +620,6 @@ fn cache_roundtrip_and_fetch() {
     assert!(from_cache2);
 }
 
-// fetch_template
-
 #[test]
 fn fetch_template_rejects_bad_names() {
     let cfg = Config { templates: "https://example.com/templates".to_string(), ..Default::default() };
@@ -664,12 +628,8 @@ fn fetch_template_rejects_bad_names() {
     for bad in ["bad/name", "../bad", "ok/../bad", "with spaces"] {
         let result = fetch_template(&cfg, &net, bad);
         assert!(result.is_err(), "expected error for name {bad:?}");
-        // error message should mention "bad template name"
-        // (not checked to allow variation)
     }
 }
-
-// plan
 
 #[test]
 fn plan_refuses_unverified_and_bad_host() {
@@ -726,8 +686,6 @@ fn plan_refuses_unverified_and_bad_host() {
     let err = plan_res.unwrap_err().to_string();
     assert!(err.contains("not installing"), "got: {err}");
 }
-
-// End of tests
 
 fn hf_card(id: &str, tags: &[&str], files: &[&str]) -> Item {
     let list = json!([{ "id": id, "tags": tags, "siblings": files.iter().map(|f| json!({"rfilename": f})).collect::<Vec<_>>() }]);

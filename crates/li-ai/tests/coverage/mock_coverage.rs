@@ -8,8 +8,6 @@ use crate::support::TempDir;
 
 const PNG_SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
-// Minimal helpers
-
 fn http_request(addr: &str, method: &str, path: &str, body: &[u8], headers: &[(&str, &str)]) -> Result<(u16, Vec<u8>), String> {
     let mut stream = TcpStream::connect(addr).map_err(|e| e.to_string())?;
     stream.set_read_timeout(Some(Duration::from_millis(1000))).ok();
@@ -104,8 +102,6 @@ fn post_prompt(addr: &str, body: &[u8]) -> String {
     String::from_utf8_lossy(&resp).to_string()
 }
 
-// object_info tests
-
 #[test]
 fn object_info_lists_fixture_checkpoints_and_unets() {
     let info = object_info();
@@ -154,8 +150,6 @@ fn object_info_with_model_dir_dedupes_fixture_files() {
     let count = text.matches("juggernautXL_v9.safetensors").count();
     assert_eq!(count, 1, "fixture file duplicated by model_dir listing");
 }
-
-// Server lifecycle and raw HTTP endpoint tests
 
 #[test]
 fn start_on_ephemeral_host_is_reachable_and_stop_cleans_up() {
