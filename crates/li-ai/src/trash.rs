@@ -335,7 +335,7 @@ mod tests {
             return;
         }
         use std::os::unix::ffi::{OsStrExt, OsStringExt};
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target").join(format!("li-trash-names-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("li-trash-names-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let name = std::ffi::OsString::from_vec(b"model-\xff.onnx".to_vec());
         let file = root.join(&name);
