@@ -1074,24 +1074,8 @@ pub fn render(
         );
     }
     // the alpha a mask overlay shows: copied out before the readback below submits
-    let overlay_mask = if let Some((skin, reference)) = req.overlay.skin(s).and_then(|skin| skin.reference.map(|reference| (skin, reference))) {
-        let mut p = vec![n as u32];
-        p.extend(
-            [
-                reference[0] as f32,
-                reference[1] as f32,
-                (reference[2] as f32).to_radians(),
-                (skin.hue_range as f32).to_radians().max(1e-3),
-                0.04 + skin.chroma_range as f32 / 100.0 * 0.4,
-                0.05 + skin.lightness_range as f32 / 100.0 * 0.5,
-                (s.light.exposure as f32).exp2(),
-            ]
-            .map(f32::to_bits),
-        );
-        p.push(skin.protect_lips as u32);
-        let buf = gpu.buffer(n);
-        cx.run("p_skin_range", &p, &[Some(&prepared_lin), None, None, None, None, Some(&buf)], groups1(n));
-        Some(Ok(buf))
+    let overlay_mask = if let Some(skin) = req.overlay.skin(s).filter(|skin| skin.reference.is_some()) {
+        Some(Ok(stack_skin_range(&mut cx, &prepared_lin, skin, n, (s.light.exposure as f32).exp2())))
     } else if req.overlay == lightcraft_pipeline::Overlay::ToneEqMask {
         prep.tone_eq.as_ref().map(|teq| {
             let out = gpu.buffer(n);
