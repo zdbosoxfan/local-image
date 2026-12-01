@@ -795,12 +795,21 @@ mod bg_batch_tests {
         for name in ["a.CRW", "b.QOI", "c.PSB", "d.pcraft", "unsupported.avif", "notes.txt"] {
             std::fs::write(dir.join(name), [])?;
         }
-        let files = folder_images(&dir);
+        let files = folder_images(&dir)?;
         for (name, included) in [("a.CRW", true), ("b.QOI", true), ("c.PSB", true), ("d.pcraft", true), ("unsupported.avif", false), ("notes.txt", false)] {
             assert_eq!(files.contains(&dir.join(name)), included, "{name}");
         }
         std::fs::remove_dir_all(dir)?;
         Ok(())
+    }
+
+    #[test]
+    fn open_folder_reports_an_unreadable_folder_as_unreadable() {
+        let missing = directory().join("missing");
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        let err = open_folder_path(&mut app, &missing).unwrap_err();
+        let io = std::fs::read_dir(&missing).unwrap_err().to_string();
+        assert!(err.contains(&io) && !err.contains("has no images"), "{err}");
     }
 
     #[test]

@@ -26,8 +26,12 @@ pub fn open_folder(app: &mut PhotocraftApp) -> Result<Value, String> {
 
 pub use photocraft_engine::batch_io::{folder_images, natural_cmp};
 
+fn unreadable(dir: &std::path::Path, e: &std::io::Error) -> String {
+    format!("Could not read {}: {e}", dir.display())
+}
+
 pub fn open_folder_path(app: &mut PhotocraftApp, dir: &std::path::Path) -> Result<Value, String> {
-    let files = folder_images(dir);
+    let files = folder_images(dir).map_err(|e| unreadable(dir, &e))?;
     if files.is_empty() {
         return Err(format!("{} has no images Local Image can open.", dir.display()));
     }
@@ -115,8 +119,10 @@ pub fn batch_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
                             let request = crate::FileDialogSpec::new(crate::Pick::Folder);
                             crate::file_dialog::ask_later(ctx, crate::FileDialogRequest::Described(request), |_, answer| {
                                 let Some(dir) = answer.into_path() else { return Ok(Value::Null) };
+                                let dir = std::path::Path::new(&dir);
                                 add_to_batch(
-                                    folder_images(std::path::Path::new(&dir))
+                                    folder_images(dir)
+                                        .map_err(|e| unreadable(dir, &e))?
                                         .into_iter()
                                         .filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| photocraft_codecs::is_readable_extension(e, false)))
                                         .collect(),
