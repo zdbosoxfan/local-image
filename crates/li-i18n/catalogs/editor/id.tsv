@@ -3933,3 +3933,9 @@ ai	New	Baru
 # Object Selection Hard Edge option (PhotoCraft b8b7129c) and the last export folder preference (PhotoCraft 13f84218)
 	Hard Edge	Tepi Keras
 	Last folder	Folder terakhir
+# Edit › Fill… dialog labels and contents
+	Contents:	Konten:
+	Custom Pattern:	Pola Kustom:
+	Foreground Color	Warna Depan
+	Color…	Warna…
+	50% Gray	Abu-abu 50%

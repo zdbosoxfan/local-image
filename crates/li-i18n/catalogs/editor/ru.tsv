@@ -4045,3 +4045,9 @@ ai	New	Новые
 # Object Selection Hard Edge option (PhotoCraft b8b7129c) and the last export folder preference (PhotoCraft 13f84218)
 	Hard Edge	Жёсткий край
 	Last folder	Последняя папка
+# Edit › Fill… dialog labels and contents
+	Contents:	Содержимое:
+	Custom Pattern:	Свой узор:
+	Foreground Color	Основной цвет
+	Color…	Цвет…
+	50% Gray	50% серого

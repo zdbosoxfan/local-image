@@ -3945,3 +3945,9 @@ ai	New	新着
 # Object Selection Hard Edge option (PhotoCraft b8b7129c) and the last export folder preference (PhotoCraft 13f84218)
 	Hard Edge	ハードエッジ
 	Last folder	最後のフォルダー
+# Edit › Fill… dialog labels and contents
+	Contents:	内容:
+	Custom Pattern:	カスタムパターン:
+	Foreground Color	描画色
+	Color…	カラー…
+	50% Gray	50% グレー

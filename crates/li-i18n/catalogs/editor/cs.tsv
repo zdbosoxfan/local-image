@@ -3962,3 +3962,9 @@ ai	New	Nové
 # Object Selection Hard Edge option (PhotoCraft b8b7129c) and the last export folder preference (PhotoCraft 13f84218)
 	Hard Edge	Ostrý okraj
 	Last folder	Poslední složka
+# Edit › Fill… dialog labels and contents
+	Contents:	Obsah:
+	Custom Pattern:	Vlastní vzorek:
+	Foreground Color	Barva popředí
+	Color…	Barva…
+	50% Gray	50% šedá

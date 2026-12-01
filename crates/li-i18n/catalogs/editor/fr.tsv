@@ -3945,3 +3945,9 @@ ai	New	Nouveautés
 # Object Selection Hard Edge option (PhotoCraft b8b7129c) and the last export folder preference (PhotoCraft 13f84218)
 	Hard Edge	Bord net
 	Last folder	Dernier dossier
+# Edit › Fill… dialog labels and contents
+	Contents:	Contenu :
+	Custom Pattern:	Motif personnalisé :
+	Foreground Color	Couleur de premier plan
+	Color…	Couleur…
+	50% Gray	Gris 50 %
