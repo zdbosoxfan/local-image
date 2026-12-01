@@ -83,8 +83,8 @@ impl Trc {
         }
     }
 
-    /// Convert an ICC analytical/table curve into the legacy serialized summary.
-    /// ICC samples are quantized to u16 only at this compatibility boundary.
+    /// Convert an ICC analytical or table curve into its serialized form. Table samples are
+    /// quantized to u16 here.
     pub fn from_curve(t: &crate::curve::Curve) -> Self {
         use crate::curve::Curve;
         match t {
@@ -253,7 +253,6 @@ pub fn rgb_to_xyz_d50(space: &RgbSpace) -> Mat3 {
     bradford(space.white, D50).mul(&space.to_xyz())
 }
 
-/// Compatibility output adapters retain camelCase serialization and clamped rendering.
 /// The RGB space an image is rendered into.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -362,8 +361,9 @@ impl OutputSpace {
         REC2020.to_space(&self.rgb_space()).to_f32()
     }
 
-    /// Luminance weights of the target's linear RGB, as the gamut mapper uses them. sRGB keeps the
-    /// rounded BT.709 weights the pipeline has always used (byte-identical previews and exports).
+    /// Luminance weights of the target's linear RGB, as the gamut mapper uses them. sRGB uses the
+    /// rounded [`LUMA_709`](crate::LUMA_709) weights rather than ones derived from its primaries, so
+    /// sRGB previews and exports keep their exact bytes.
     pub fn luma(self) -> [f32; 3] {
         match self {
             OutputSpace::Srgb => crate::LUMA_709,
