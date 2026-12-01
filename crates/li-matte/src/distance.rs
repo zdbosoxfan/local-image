@@ -1,18 +1,18 @@
 //! Binary Euclidean distance transform: nearest seeds along columns, then a lower envelope
 //! of squared-distance parabolas along rows (Felzenszwalb and Huttenlocher, 2012).
 //!
-//! Ported from PhotoCraft upstream 3953d783 (MIT OR Apache-2.0): correct past 4K (the previous
-//! f32 transform could give a selected pixel a positive distance) and parallel.
+//! Ported from PhotoCraft upstream 3953d783 (MIT OR Apache-2.0). Selected pixels are at distance
+//! 0 on any canvas size, and the passes run in parallel.
 
 const NO_SEED: u32 = u32::MAX;
-// Keep the public API's finite result for a mask with no selected pixel.
+// Finite result for a mask with no selected pixel.
 const EMPTY_DISTANCE: f32 = 1e10;
 const BAND_ROWS: usize = 32;
 
 /// Euclidean distance to the nearest `true` pixel, in row-major order.
 ///
 /// Empty or inconsistent dimensions return an empty buffer. A mask with no seeds returns
-/// `1e10` at every pixel, as before. Native passes run in parallel; wasm uses the same scalar
+/// `1e10` at every pixel. Native passes run in parallel; wasm uses the same scalar
 /// kernel. Working storage is one u32 per pixel in addition to the returned f32 buffer, plus
 /// a 32-row band and a row envelope per task.
 pub fn edt(inside: &[bool], w: usize, h: usize) -> Vec<f32> {

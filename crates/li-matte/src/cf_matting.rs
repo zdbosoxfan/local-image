@@ -1,4 +1,4 @@
-//! local-image: hair-grade alpha matting from a trimap, and foreground colour estimation.
+//! Hair-grade alpha matting from a trimap, and foreground colour estimation.
 //!
 //! * **Closed-form matting** (A. Levin, D. Lischinski, Y. Weiss, "A Closed-Form Solution to Natural
 //!   Image Matting", PAMI 2008), as in GIMP/GEGL's `matting-levin`, but solved **matrix-free**
