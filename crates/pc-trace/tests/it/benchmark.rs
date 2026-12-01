@@ -43,13 +43,7 @@ fn fast_six_image_benchmark() -> TestResult {
             assert!(out.layers.len() <= params.max_colors);
             for l in &out.layers {
                 assert!(photocraft_testkit::vector::is_finite(&l.path));
-                assert!(
-                    photocraft_testkit::vector::self_intersections(&l.path).is_empty(),
-                    "{} {:?} crosses itself: {:?}",
-                    c.id,
-                    l.color,
-                    photocraft_testkit::vector::self_intersections(&l.path)
-                );
+                assert_eq!(photocraft_testkit::vector::self_intersections(&l.path), Ok(vec![]), "{} {:?} crosses itself", c.id, l.color);
             }
         }
     }
@@ -162,7 +156,7 @@ fn full_quality_benchmark() -> TestResult {
             assert!(fidelity.is_finite(), "{name}/{id} fidelity {fidelity}");
             for l in &out.layers {
                 assert!(photocraft_testkit::vector::is_finite(&l.path), "{name}/{id} has a non-finite path");
-                assert!(photocraft_testkit::vector::self_intersections(&l.path).is_empty(), "{name}/{id} {:?} crosses itself", l.color);
+                assert_eq!(photocraft_testkit::vector::self_intersections(&l.path), Ok(vec![]), "{name}/{id} {:?} crosses itself", l.color);
             }
         }
         let summarize = |scores: &[Score]| {
