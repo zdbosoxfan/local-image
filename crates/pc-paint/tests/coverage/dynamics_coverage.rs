@@ -163,6 +163,8 @@ fn dab_builder_no_dynamics_round_dab() {
 #[test]
 fn dab_builder_texture_depth() {
     let b = BrushSettings {
+        size: 10.0,
+        spacing: 0.5,
         seed: 11,
         texture: photocraft_paint::Texture {
             enabled: true,
@@ -173,8 +175,6 @@ fn dab_builder_texture_depth() {
         },
         ..Default::default()
     };
-    let b = BrushSettings { size: 10.0, spacing: 0.5, seed: b.seed, texture: b.texture, ..Default::default() };
-
     let mut builder = DabBuilder::new(&b);
     let mut dabs = Vec::new();
     for step in 0..4 {
