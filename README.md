@@ -51,7 +51,7 @@ The workspaces share a host and common services, but retain the controls suited 
 
 ## Tools and workflows
 
-The lists below describe the native V2 interface. Some commands require an appropriate document, selection, model or connected server; optional SAM 3 support is off in normal packages.
+The lists below describe the app's interface. Some commands require an appropriate document, selection, model or connected server; optional SAM 3 support is off in normal packages.
 
 <details>
 <summary>Catalog and Library</summary>
