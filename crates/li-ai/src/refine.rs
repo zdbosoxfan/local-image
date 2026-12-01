@@ -412,6 +412,13 @@ pub struct AiState {
     pub refine_verdicts: BTreeMap<String, Verdict>,
 }
 
+impl AiState {
+    /// A missing or unreadable file starts empty.
+    fn load(path: &Path) -> Self {
+        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Status {
     #[default]
@@ -561,12 +568,12 @@ impl Checker {
     }
     fn saved(&self, hash: &str) -> Option<Verdict> {
         let mut state = self.state.lock().ok()?;
-        let state = state.get_or_insert_with(|| std::fs::read(&self.path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default());
+        let state = state.get_or_insert_with(|| AiState::load(&self.path));
         state.refine_verdicts.get(hash).cloned()
     }
     fn store(&self, hash: &str, verdict: &Verdict) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("AI state lock poisoned"))?;
-        let state = state.get_or_insert_with(|| std::fs::read(&self.path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default());
+        let state = state.get_or_insert_with(|| AiState::load(&self.path));
         state.refine_verdicts.insert(hash.into(), verdict.clone());
         li_fs::atomic_write(&self.path, &serde_json::to_vec_pretty(state)?)?;
         Ok(())
