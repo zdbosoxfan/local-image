@@ -1,19 +1,12 @@
 //! UI for the Eraser group's colour-aware tools: Magic Eraser (click → `paint.magicEraser`) and
 //! Background Eraser (stroke → `paint.backgroundEraser`), with their options bars.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::PhotocraftApp;
 use crate::state::Tool;
 use crate::theme::Tokens;
 use crate::{icons, widgets};
-
-fn report(app: &mut PhotocraftApp, r: Result<Value, String>) {
-    if let Err(e) = r {
-        app.ui.status = e;
-        app.ui.status_error = true;
-    }
-}
 
 /// Magic Eraser click at document `(x, y)`. Returns false for other tools.
 pub fn click(app: &mut PhotocraftApp, tool: Tool, x: f64, y: f64) -> bool {
@@ -30,8 +23,9 @@ pub fn click(app: &mut PhotocraftApp, tool: Tool, x: f64, y: f64) -> bool {
         "sampleAllLayers": o.sample_all_layers,
         "opacity": o.magic_eraser_opacity,
     });
-    let r = app.run("paint.magicEraser", p);
-    report(app, r);
+    if let Err(e) = app.run("paint.magicEraser", p) {
+        crate::command_feedback::report(app, e);
+    }
     true
 }
 
@@ -49,8 +43,9 @@ pub fn finish_stroke(app: &mut PhotocraftApp, tool: Tool, points: &[[f64; 3]], l
         "protectForegroundColor": o.bg_protect_fg,
     });
     crate::canvas::unsmoothed_line(&mut p, line);
-    let r = app.run("paint.backgroundEraser", p);
-    report(app, r);
+    if let Err(e) = app.run("paint.backgroundEraser", p) {
+        crate::command_feedback::report(app, e);
+    }
     true
 }
 

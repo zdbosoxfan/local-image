@@ -434,3 +434,23 @@ fn reasons_ux_inverse_of_select_all_disables_ai_for_empty_mask() {
     assert!(a.ai_remove.is_none());
     assert_eq!(a.session.journal.len(), before);
 }
+
+#[test]
+fn reasons_ux_eraser_failures_reach_the_shared_sink() {
+    let mut app = app();
+    app.run("layer.setProps", json!({"locked": true})).unwrap();
+    let before = app.ui.notice_history.len();
+    assert!(crate::eraser_ui::click(&mut app, Tool::MagicEraser, 10.0, 10.0));
+    assert_eq!(app.ui.status, "This layer is locked.");
+    assert!(app.ui.status_error);
+    let notice = app.ui.notice_history.last().unwrap();
+    assert!(notice.error);
+    assert_eq!(notice.title, "This layer is locked.");
+    assert_eq!(notice.lines, ["Could not complete your request because the layer \"Paint\" is locked"]);
+    assert_eq!(app.ui.notice_history.len(), before + 1);
+
+    let mut empty = PhotocraftApp::new(Session::new(), Services::default());
+    assert!(crate::eraser_ui::finish_stroke(&mut empty, Tool::BackgroundEraser, &[[4.0, 4.0, 1.0], [8.0, 8.0, 1.0]], false));
+    assert_eq!(empty.ui.status, "Open a photo first.");
+    assert_eq!(empty.ui.notice_history.last().unwrap().title, "Open a photo first.");
+}
