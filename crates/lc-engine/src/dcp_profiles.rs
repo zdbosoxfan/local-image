@@ -318,9 +318,6 @@ fn read_profile(path: &Path) -> Parsed {
     let id = format!("dcp:{:016x}", hash_bytes(&bytes));
     Parsed::Camera(ProfileInfo { id, name, group: group.into(), model: p.model.clone(), path: path.to_path_buf() }, Arc::new(p))
 }
-pub fn apply(raw: &mut RawImage) {
-    apply_selected(raw, 0);
-}
 pub fn apply_selected(raw: &mut RawImage, key: u64) {
     if key == 1 {
         raw.color.profile = Default::default();
