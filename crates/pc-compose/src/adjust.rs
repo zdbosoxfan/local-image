@@ -14,8 +14,7 @@ use crate::Buffer;
 pub const LEGACY_PIVOT: f32 = 128.0 / 255.0;
 
 /// Number of values in the table of a `size`³ Color Lookup (`size³ × 3`). `None` for a size below
-/// 2 or one whose table length overflows: a stored document's size is untrusted. (Upstream
-/// 5049a1d0 keeps this in `photocraft_doc::adjust::lut3d_len`; pc-doc is not ours to edit here.)
+/// 2 or one whose table length overflows: a stored document's size is untrusted.
 pub fn lut3d_len(size: u32) -> Option<usize> {
     if size < 2 {
         return None;
