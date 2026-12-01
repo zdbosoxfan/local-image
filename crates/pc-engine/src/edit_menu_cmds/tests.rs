@@ -85,6 +85,24 @@ fn purge_commands() {
     let _ = s.execute("edit.purge.all", json!({}));
 }
 
+#[test]
+fn purge_all_releases_the_shape_stroke_cache() {
+    use photocraft_doc::vector::{ShapeLayer, ShapeStroke};
+    let shape = ShapeLayer {
+        path: Path::new(vec![Subpath::polygon(&[(4.0, 4.0), (40.0, 4.0), (40.0, 30.0), (4.0, 30.0)])]),
+        fill: Some(photocraft_doc::Fill::Solid(photocraft_color::Color::WHITE)),
+        stroke: Some(ShapeStroke { width: 3.0, ..ShapeStroke::default() }),
+        live: None,
+        cache: None,
+        psd_raw: None,
+    };
+    photocraft_compose::shape_split::split(&shape, Rect::new(0, 0, 64, 48), photocraft_color::SampleType::U8).expect("stroked");
+    let mut s = Session::new();
+    assert!(s.is_enabled("edit.purge.all"), "a cached split is something to purge");
+    let r = s.execute("edit.purge.all", json!({})).unwrap();
+    assert!(r["purged"].as_array().unwrap().contains(&json!("shape stroke cache")), "{r}");
+}
+
 /// White canvas with vertical black stripes, a red blob to remove, and a selection around it.
 fn blob_session(depth: u32) -> Session {
     let mut s = session(depth);
