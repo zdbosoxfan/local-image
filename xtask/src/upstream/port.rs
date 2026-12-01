@@ -324,7 +324,9 @@ fn port_into(
         }
         match map.route(&path, &moved_since)? {
             Route::To(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string(), post: post.to_string(), contents_only, lineage: false }),
-            Route::Lineage(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string(), post: post.to_string(), contents_only, lineage: true }),
+            Route::Lineage(ours) => {
+                changes.push(Change { status, from: path, ours, pre: pre.to_string(), post: post.to_string(), contents_only, lineage: true })
+            }
             Route::Skip => dropped.push(path),
             Route::NotTaken(why) => not_taken.push((path, why)),
             Route::Refuse(why) => refused.push(format!("{path}: {why}")),

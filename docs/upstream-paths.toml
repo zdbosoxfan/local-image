@@ -172,7 +172,6 @@ skip = ["docs/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/"]
 "crates/psd/" = "taken from the fork by rev; see craft-libs-sync"
 "crates/tiff/" = "taken from the fork by rev; see craft-libs-sync"
 "crates/cms/" = "taken from the fork by rev; see craft-libs-sync"
-"Cargo.toml" = "workspace dependencies change only through our gates"
 
 [craft-libs.never]
 "crates/" = "crate not used by Local Image"

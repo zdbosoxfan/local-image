@@ -12,7 +12,7 @@ use super::git::{cat_blobs, is_null_oid, prefetch, tree_blobs};
 use super::pathmap::{PathMap, Route};
 
 /// The workspace manifest. Member manifests are mapped and merge like any other file.
-pub(super) const ROOT_MANIFEST: &str = "Cargo.toml";
+pub(crate) const ROOT_MANIFEST: &str = "Cargo.toml";
 
 /// Why the root manifest change of `sha` (blob `pre` to blob `post` in `clone`) needs a person;
 /// empty when the file can be dropped and the rest of the commit ported.
@@ -187,7 +187,7 @@ fn dependencies_of_ours(
 ) -> Result<BTreeSet<String>> {
     let mut members = Vec::new();
     for (path, id) in tree_blobs(clone, sha, "")? {
-        if path.ends_with("/Cargo.toml") && matches!(map.route(&path, moved_since)?, Route::To(_)) {
+        if path.ends_with("/Cargo.toml") && matches!(map.route(&path, moved_since)?, Route::To(_) | Route::Lineage(_)) {
             members.push((path, id));
         }
     }

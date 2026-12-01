@@ -106,6 +106,7 @@ impl Fixture {
         write_file(&f.ours, "docs/PORTS.md", "# Ports\n");
         let map = "[photocraft]\nskip = [\"crates/raw/\", \"Cargo.lock\"]\n[photocraft.map]\n\"crates/algo/\" = \"crates/pc-algo/\"\n";
         write_file(&f.ours, "docs/upstream-paths.toml", map);
+        write_file(&f.ours, "docs/upstream-idents.toml", "");
         commit_all(&f.ours, "base");
         f
     }

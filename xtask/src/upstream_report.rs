@@ -13,8 +13,8 @@ use anyhow::{Context, Result, bail};
 use crate::attributions;
 use crate::upstream::{self, PathMap, Route};
 
-/// One upstream commit past the cutoff, by the path map's routes alone: a lineage path counts as
-/// mapped, though following its renames can still refuse it.
+/// One upstream commit past the cutoff, by the path map's routes alone: a lineage path and the root
+/// manifest count as mapped, though following its renames or the manifest gate can still refuse it.
 #[derive(Debug, PartialEq)]
 enum Class {
     /// Recorded in the commit table of docs/PORTS.md.
@@ -58,6 +58,10 @@ fn classify(clone: &Path, map: &PathMap, sha: &str, ported: &[String]) -> Result
         // `port` refuses paths its patch headers would have to quote.
         if raw.iter().any(|&b| !(0x21..0x7f).contains(&b) || b == b'"' || b == b'\\') {
             refused.push((path.into_owned(), "a path the patch headers cannot carry".to_owned()));
+            continue;
+        }
+        if path == upstream::ROOT_MANIFEST {
+            mapped = true;
             continue;
         }
         match map.route(&path, &moved_since)? {
@@ -192,6 +196,7 @@ mod tests {
         assert_eq!(class(&split)?, Class::Mapped);
         assert_eq!(class(&commit("crates/common/src/units.rs"))?, Class::Mapped);
         assert_eq!(class(&commit("crates/ipp/src/lib.rs"))?, Class::Skipped);
+        assert_eq!(class(&commit("Cargo.toml"))?, Class::Mapped);
         let not_in_map = "not in docs/upstream-paths.toml; add it there".to_owned();
         assert_eq!(class(&commit("crates/raw/src/lib.rs"))?, Class::Unmapped("crates/raw/src/lib.rs".into(), not_in_map, 1));
         Ok(())

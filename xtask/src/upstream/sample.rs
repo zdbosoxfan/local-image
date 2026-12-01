@@ -15,6 +15,7 @@ use anyhow::{Context, Result, bail};
 
 use super::git::{git, git_out, output_with_stdin};
 use super::port::{Outcome, PortMode, PortOptions, port};
+use super::shim::Merge;
 use super::{by_key, is_full_sha};
 
 /// The sample measured after each change to `port`.
@@ -33,17 +34,19 @@ struct Row {
 /// How the port of a commit ended.
 #[derive(Clone, Copy, PartialEq)]
 enum Ending {
-    /// The patch applies as it is.
+    /// The patch applies as it is, and the shim merged no file around our local changes.
     Clean,
-    /// The patch applies only three-way.
+    /// The patch applies only three-way, or the shim merged a file around our local changes.
     Merged,
     Conflict,
     Refused,
+    /// Nothing to do: the commit only touches features we never took and skipped paths.
+    NotTaken,
     Error,
 }
 
 impl Ending {
-    const ALL: [Ending; 5] = [Ending::Clean, Ending::Merged, Ending::Conflict, Ending::Refused, Ending::Error];
+    const ALL: [Ending; 6] = [Ending::Clean, Ending::Merged, Ending::Conflict, Ending::Refused, Ending::NotTaken, Ending::Error];
 
     fn name(self) -> &'static str {
         match self {
@@ -51,6 +54,7 @@ impl Ending {
             Ending::Merged => "merged",
             Ending::Conflict => "conflict",
             Ending::Refused => "refused",
+            Ending::NotTaken => "not-taken",
             Ending::Error => "error",
         }
     }
@@ -123,8 +127,8 @@ fn stand_in(clone: &Path, clones: &Path, key: &str) -> Result<()> {
     Ok(())
 }
 
-/// Ports `sha` for real; when that applies, a dry run on the reset tree tells whether the patch
-/// applied as it is or needed the three-way merge.
+/// Ports `sha` for real; when that applies, the shim's merges and a dry run on the reset tree tell
+/// whether the change applied as it is or needed a three-way merge.
 fn port_one(tree: &Path, clones: &Path, key: &str, sha: &str) -> Result<Row> {
     let row = |outcome, followed, detail| Row { key: key.to_string(), sha: sha.to_string(), outcome, followed, detail };
     let error = |e: anyhow::Error| row(Ending::Error, 0, format!("{e:#}").lines().last().unwrap_or_default().to_string());
@@ -136,13 +140,16 @@ fn port_one(tree: &Path, clones: &Path, key: &str, sha: &str) -> Result<Row> {
     let followed = verdict.followed.len();
     Ok(match verdict.outcome {
         Outcome::Refused(why) => row(Ending::Refused, followed, refusal(&why)),
+        Outcome::NotTaken(paths) => row(Ending::NotTaken, followed, refusal(&format!("only features we never took:\n  {}", paths.join("\n  ")))),
         Outcome::Conflicts { unmerged, .. } => row(Ending::Conflict, followed, unmerged.lines().collect::<Vec<_>>().join(" ")),
         Outcome::Applied { .. } => {
-            let files = format!("{} files", verdict.plan.map_or(0, |plan| plan.changes.len()));
+            let changes = verdict.plan.map(|plan| plan.changes).unwrap_or_default();
+            let files = format!("{} files", changes.len());
+            let shim_merged = changes.iter().any(|c| c.merge == Some(Merge::Merged));
             reset(tree)?;
             match port(tree, key, sha, clones, PortMode::DryRun, &options).map(|dry| dry.outcome) {
-                Ok(Outcome::Checked { failed: None, .. }) => row(Ending::Clean, followed, files),
-                Ok(Outcome::Checked { failed: Some(_), .. }) => row(Ending::Merged, followed, files),
+                Ok(Outcome::Checked { failed: None, .. }) if !shim_merged => row(Ending::Clean, followed, files),
+                Ok(Outcome::Checked { .. }) => row(Ending::Merged, followed, files),
                 Ok(other) => row(Ending::Error, followed, format!("the dry run after the port ended {other:?}")),
                 Err(e) => error(e),
             }
@@ -213,9 +220,9 @@ mod tests {
     }
 
     /// An upstream clone (`upstream/photocraft`) whose sampled commits after the base, in order,
-    /// apply cleanly, merge three-way, conflict, are refused and apply cleanly after following a
-    /// rename of blur.rs to gauss.rs, on our repository (`ours`), which holds the base's blur.rs
-    /// with a local change on line 15.
+    /// merge around our change, merge around it again, conflict, are refused, merge after following
+    /// a rename of blur.rs to gauss.rs and add a file cleanly, on our repository (`ours`), which
+    /// holds the base's blur.rs with a local change on line 15.
     struct Fixture {
         dir: PathBuf,
         ours: PathBuf,
@@ -254,10 +261,13 @@ mod tests {
             commit("rename blur to gauss");
             write(&clone, "crates/algo/src/gauss.rs", &lines(&[(2, "two"), (12, "twelve"), (15, "upstream fifteen"), (20, "twenty")]));
             commits.push(commit("twenty"));
+            write(&clone, "crates/algo/src/sharpen.rs", "sharpen\n");
+            commits.push(commit("sharpen"));
 
             write(&ours, ".gitignore", "target/\n");
             write(&ours, "crates/pc-algo/src/blur.rs", &lines(&[(15, "our fifteen")]));
             write(&ours, "docs/PORTS.md", "# Ports\n");
+            write(&ours, "docs/upstream-idents.toml", "");
             write(
                 &ours,
                 "docs/upstream-paths.toml",
@@ -295,13 +305,13 @@ mod tests {
         let f = Fixture::new("sample-outcomes");
         let table = f.run().unwrap();
         let rows: Vec<&str> = table.lines().filter(|l| !l.starts_with('#')).collect();
-        assert_eq!(rows.len(), 5, "{table}");
+        assert_eq!(rows.len(), 6, "{table}");
         let column = |n| rows.iter().map(|r| r.split_whitespace().nth(n).unwrap()).collect::<Vec<_>>();
-        assert_eq!(column(2), ["clean", "merged", "conflict", "refused", "clean"], "{table}");
-        assert_eq!(column(3), ["0", "0", "0", "0", "1"], "{table}");
+        assert_eq!(column(2), ["merged", "merged", "conflict", "refused", "merged", "clean"], "{table}");
+        assert_eq!(column(3), ["0", "0", "0", "0", "1", "0"], "{table}");
         assert!(rows[2].ends_with("crates/pc-algo/src/blur.rs"), "{table}");
         assert!(rows[3].contains("crates/raw/src/lib.rs: "), "{table}");
-        assert!(table.contains("# 5 commits: 2 clean, 1 merged, 1 conflict, 1 refused, 0 error; 1 placed"), "{table}");
+        assert!(table.contains("# 6 commits: 1 clean, 3 merged, 1 conflict, 1 refused, 0 not-taken, 0 error; 1 placed"), "{table}");
         let listed: Vec<(String, String)> = f.commits.iter().map(|sha| ("photocraft".to_string(), sha[..12].to_string())).collect();
         assert_eq!(read_sample(&table).unwrap(), listed, "the table reads back as its list");
     }
@@ -327,7 +337,7 @@ mod tests {
         git(&f.dir, &["clone", "--quiet", "--no-checkout", "--filter=blob:none", &url, &f.clone.display().to_string()]);
         let before = f.clone_state();
         let table = f.run().unwrap();
-        assert!(table.contains("1 refused, 4 error;"), "{table}");
+        assert!(table.contains("1 refused, 0 not-taken, 5 error;"), "{table}");
         assert_eq!(f.clone_state(), before, "{table}");
     }
 
@@ -338,7 +348,7 @@ mod tests {
         git(&f.ours, &["commit", "--quiet", "-am", "no path map"]);
         let before = f.ours_state();
         let table = f.run().unwrap();
-        assert!(table.contains("5 error"), "{table}");
+        assert!(table.contains("6 error"), "{table}");
         assert_eq!(f.ours_state(), before);
 
         let stale = f.ours.join("target/port-sample");
