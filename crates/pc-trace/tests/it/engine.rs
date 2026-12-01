@@ -57,6 +57,28 @@ fn invalid_params_adapter_and_cancel() -> TestResult {
     Ok(())
 }
 #[test]
+fn noise_and_watershed_detail_limits_match_at_every_entry_point() -> TestResult {
+    use pc_trace::{PIXEL_BUDGET, cleanup, cutout};
+    let img = Image { width: 1, height: 1, rgba: &[23, 89, 5, 255] };
+    let photo = Params::for_preset(Preset::Photo);
+    for p in [
+        Params { speckle: PIXEL_BUDGET + 1, ..photo.clone() },
+        Params { watershed_detail: 16001, ..photo.clone() },
+        Params { watershed_detail: 16001, layering: cutout::Layering::Cutout, ..photo.clone() },
+    ] {
+        assert!(matches!(p.validate(), Err(pc_trace::Error::InvalidParams(_))));
+        assert!(matches!(trace(img, &p), Err(pc_trace::Error::InvalidParams(_))));
+        assert!(matches!(cutout::trace(img, &p), Err(pc_trace::Error::InvalidParams(_))));
+        assert!(matches!(cleanup::trace(img, &p, &cleanup::Options::default()), Err(pc_trace::Error::InvalidParams(_))));
+    }
+    let p = Params { speckle: PIXEL_BUDGET, watershed_detail: 16000, ..photo };
+    p.validate()?;
+    trace(img, &p)?;
+    cutout::trace(img, &p)?;
+    cleanup::trace(img, &p, &cleanup::Options::default())?;
+    Ok(())
+}
+#[test]
 fn fixed_palette_is_bounded_and_unique() -> TestResult {
     let c = case(25, 128, Variant::Jpeg)?;
     let p = Params { palette: vec![[255; 3], [0; 3], [200, 35, 55], [235, 160, 20]], ..Default::default() };
