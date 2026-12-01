@@ -276,7 +276,7 @@ pub(crate) fn decode_deep(meta: &MetaData, bytes: &[u8], limits: &Limits) -> Res
     // The display window is the full stage the renderer composed onto (a render pass's data
     // window is often its crop). Open on the stage when it plausibly holds the data region:
     // sane size for the limits, and the data region inside it. Otherwise fall back to the
-    // data window alone, as before.
+    // data window alone.
     let display = header.shared_attributes.display_window;
     let display_size = (display.size.0.max(1) as u32, display.size.1.max(1) as u32);
     let (stage, origin) = match display_size {
