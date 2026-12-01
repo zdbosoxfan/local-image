@@ -35,8 +35,8 @@ fn fast_six_image_benchmark() -> TestResult {
     for (i, variant) in [Variant::Clean, Variant::Jpeg, Variant::Blur, Variant::Noise, Variant::Resample, Variant::Scan].into_iter().enumerate() {
         cases.push(case(i, 256, variant)?);
     }
-    // The specified absolute quality gates require competitors. Without those
-    // goldens, use an independent empty-canvas control for structural smoke QA.
+    // Competitor gates need reference SVGs; each trace must at least beat an
+    // empty white canvas on MS-SSIM.
     let empty = image::RgbImage::from_pixel(256, 256, image::Rgb([255; 3]));
     let controls: Vec<f64> = cases.iter().map(|c| photocraft_testkit::vector::ssim_ms(&c.clean, &empty)).collect::<Result<_, _>>()?;
     for (preset, name) in [
