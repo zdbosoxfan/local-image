@@ -761,12 +761,19 @@ fn sidecar_contents(path: &Path, fresh: String, stamp: &str) -> std::io::Result<
 }
 
 /// Most bytes of a sidecar read into memory.
-const SIDECAR_READ_MAX: u64 = 256 << 20;
+pub(crate) const SIDECAR_READ_MAX: u64 = 256 << 20;
 
 /// The whole of the regular file at `path`, at most `max` bytes: a FIFO or device under a
 /// sidecar's or original's name is refused, not read.
 fn read_regular(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
     li_fs::read::file(path, max, &lightcraft_sysmem::jobs::Interrupt::NONE)
+}
+
+/// The text of the sidecar at `path`, read as [`read_regular`] reads it. One that can't be read
+/// (too large, not a regular file, not UTF-8) is logged and reads as no sidecar.
+pub(crate) fn read_sidecar_text(path: &Path) -> Option<String> {
+    let text = read_regular(path, SIDECAR_READ_MAX).and_then(|b| String::from_utf8(b).map_err(std::io::Error::other));
+    text.inspect_err(|e| log::warn!("{}: sidecar not read: {e}", path.display())).ok()
 }
 
 /// Key of the stem sidecar a file maps to (case-insensitive).
@@ -789,7 +796,7 @@ pub fn read_packet(original: &str, kind: MediaKind, naming: SidecarNaming) -> Op
 /// [`read_packet`] for a catalogued photo: never a stem sidecar that a sibling owns.
 pub fn read_packet_in(original: &str, kind: MediaKind, lookup: SidecarLookup) -> Option<(String, PathBuf)> {
     if let Some(sc) = find_sidecar_in(original, lookup)
-        && let Some(s) = read_regular(&sc, SIDECAR_READ_MAX).ok().and_then(|b| String::from_utf8(b).ok())
+        && let Some(s) = read_sidecar_text(&sc)
     {
         return Some((s, sc));
     }

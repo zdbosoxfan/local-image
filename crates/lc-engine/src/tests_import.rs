@@ -1456,3 +1456,23 @@ fn a_file_in_a_later_batch_than_its_raw_reads_no_stem_sidecar() {
     assert_eq!((rating("IMG_1.dng"), rating("IMG_1.png")), (Some(5), Some(0)), "the raw's packet is not the PNG's");
     let _ = std::fs::remove_dir_all(&src);
 }
+
+/// Import reads a sidecar under the same size cap as every other sidecar read: a packet padded
+/// past it (a sparse file here) is not read into memory, so it states nothing.
+#[test]
+fn an_oversized_sidecar_is_not_read_at_import() {
+    let src = temp_dir("oversized-sidecar");
+    write_png(&src.join("IMG_1.png"), 3);
+    let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="5"/></rdf:RDF></x:xmpmeta>"#;
+    let sidecar = std::fs::File::create(src.join("IMG_1.xmp")).unwrap();
+    std::io::Write::write_all(&mut &sidecar, packet.as_bytes()).unwrap();
+    sidecar.set_len(crate::sidecar::SIDECAR_READ_MAX + 1).unwrap();
+    drop(sidecar);
+    let mut s = Session::new().with_fs();
+    let r = s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    assert_eq!((ids(&r, "imported"), ids(&r, "failed")), (1, 0), "{r}");
+    assert_eq!(r["sidecars"], 0, "{r}");
+    assert_eq!(s.catalog.photos().find(|p| p.file_name == "IMG_1.png").map(|p| p.rating), Some(0));
+    let _ = std::fs::remove_dir_all(&src);
+}
