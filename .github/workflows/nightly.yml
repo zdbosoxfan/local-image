@@ -86,9 +86,15 @@ jobs:
         run: |
           # Self-hosted runners keep ~/.cargo between runs: only build when the pin is missing.
           cargo fuzz --version 2>/dev/null | grep -q '0\.13\.2' || cargo +nightly install --locked --force cargo-fuzz --version 0.13.2
+      # Each fuzz crate is its own workspace with its own tracked lockfile: fetch exactly that
+      # graph, then fuzz offline so no build step can resolve anything newer.
+      - name: Fetch locked fuzz dependencies
+        working-directory: crates/${{ matrix.crate }}
+        run: cargo +nightly fetch --locked --manifest-path fuzz/Cargo.toml
       - name: Fuzz every target for 60 seconds
         working-directory: crates/${{ matrix.crate }}
         env:
+          CARGO_NET_OFFLINE: "true"
           # The runner keeps corpora between nights so coverage accumulates.
           FUZZ_CORPUS_ROOT: ${{ runner.tool_cache }}/local-image-fuzz-corpus/${{ matrix.crate }}
         run: |
