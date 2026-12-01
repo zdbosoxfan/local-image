@@ -14035,6 +14035,20 @@
           "url": "https://github.com/storytold/photocraft/commit/de014e1fd09dc12a99bc733faedb8019547e62da"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Apply Image: a transparency-locked layer keeps its transparency (#14474)",
+          "commit": "a4fd4343fe36b2aa478e146f67c9d4b6e572d207",
+          "ours": "crates/pc-engine/src/channel_cmds.rs, crates/pc-engine/src/channel_cmds/apply_image_lock_transparency_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/a4fd4343fe36b2aa478e146f67c9d4b6e572d207"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
