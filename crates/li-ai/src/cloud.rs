@@ -225,8 +225,6 @@ impl CloudRequest {
     }
 }
 
-// transport
-
 const HOSTS: &[&str] = &["api.openai.com", "generativelanguage.googleapis.com", "api.stability.ai"];
 
 /// Requests go only to the providers, over HTTPS; plain HTTP only to an allowed test host (the
@@ -401,8 +399,6 @@ fn unb64(s: &str) -> Result<Vec<u8>> {
     Ok(base64::engine::general_purpose::STANDARD.decode(s.trim())?)
 }
 
-// sizes
-
 /// The nearest of `ratios` (`"W:H"`) to `w × h`.
 fn nearest_ratio(w: u32, h: u32, ratios: &[&'static str]) -> &'static str {
     let want = (w.max(1) as f32 / h.max(1) as f32).ln();
@@ -471,8 +467,6 @@ fn prompt_for(req: &CloudRequest, green: bool) -> String {
         p.to_owned()
     }
 }
-
-// providers
 
 fn openai(req: &CloudRequest, key: &str, ctl: &JobControl) -> Result<Vec<RgbaImage>> {
     let base = Provider::OpenAi.base();
