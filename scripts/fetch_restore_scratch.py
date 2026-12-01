@@ -6,6 +6,7 @@ import urllib.request,io,zipfile,hashlib,pathlib,json
 from pinned_fetch import TIMEOUT
 url='https://github.com/microsoft/Bringing-Old-Photos-Back-to-Life/releases/download/v1.0/global_checkpoints.zip'
 size=2036400762
+out=pathlib.Path(__file__).resolve().parents[1]/'target/restore-export/FT_Epoch_latest.pt'
 class Remote(io.RawIOBase):
     def __init__(self): self.pos=0
     def seekable(self): return True
@@ -25,11 +26,11 @@ def main():
     with zipfile.ZipFile(Remote()) as z:
         info=z.getinfo('checkpoints/detection/FT_Epoch_latest.pt')
         print(info,flush=True)
-        p=pathlib.Path('target/restore-export/FT_Epoch_latest.pt')
+        out.parent.mkdir(parents=True,exist_ok=True)
         h=hashlib.sha256()
-        with z.open(info) as src,p.open('wb') as dst:
+        with z.open(info) as src,out.open('wb') as dst:
             while data:=src.read(1024*1024): dst.write(data);h.update(data)
-        print(json.dumps({'source':url,'inner':info.filename,'bytes':p.stat().st_size,'sha256':h.hexdigest()}),flush=True)
+        print(json.dumps({'source':url,'inner':info.filename,'bytes':out.stat().st_size,'sha256':h.hexdigest()}),flush=True)
 
 if __name__=='__main__':
     main()
