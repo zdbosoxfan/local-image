@@ -11,6 +11,9 @@ permissions:
 concurrency:
   group: upstream-check
   cancel-in-progress: false
+env:
+  # rustup runs every cargo call on this toolchain, whatever the runner's default is.
+  RUSTUP_TOOLCHAIN: 1.98.1
 jobs:
   report:
     runs-on: ubuntu-22.04
@@ -22,11 +25,11 @@ jobs:
       # With a SHA ref the action cannot infer the toolchain from the ref name: pass it.
       - uses: dtolnay/rust-toolchain@01e2821fc38dbca62c2557c927b33938a2e005fd # 1.98.1
         with:
-          toolchain: 1.98.1
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
       # Online build of xtask alone; the `cargo xtask` alias is --offline and would need the
       # whole workspace fetched first.
       - name: Build xtask
-        run: cargo +1.98.1 build --locked --quiet -p xtask
+        run: cargo build --locked --quiet -p xtask
       - name: Run the upstream tasks
         id: run
         run: |

@@ -11,6 +11,8 @@ concurrency:
   cancel-in-progress: true
 env:
   CARGO_BUILD_JOBS: 4
+  # rustup runs every cargo call on this toolchain, whatever the runner's default is.
+  RUSTUP_TOOLCHAIN: 1.98.1
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_RELEASE_DEBUG: 0
@@ -37,7 +39,7 @@ jobs:
       # With a SHA ref the action cannot infer the toolchain from the ref name: pass it.
       - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
         with:
-          toolchain: 1.98.1
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install independent rendering oracles
@@ -75,7 +77,7 @@ jobs:
       - name: Strict lint
         run: cargo clippy --workspace --all-targets --locked --features local-image/heif,local-image-cli/heif -- -D warnings
       - name: Build Apple Silicon installer
-        run: cargo +1.98.1 xtask package macos
+        run: cargo xtask package macos
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: local-image-macos-arm64
