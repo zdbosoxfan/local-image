@@ -52,7 +52,6 @@ skip = ["docs/", "book/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/",
 "apps/photocraft-cli/" = "merged into apps/local-image-cli; port by hand"
 "apps/photocraft-web/" = "web build not ported"
 "apps/photocraft-web-boot/" = "web build not ported"
-"Cargo.toml" = "workspace dependencies change only through our gates"
 "xtask/" = "our xtask is separate"
 
 [lightcraft]
@@ -92,7 +91,6 @@ skip = ["docs/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/", "nix/", 
 "crates/mcp/" = "no counterpart crate"
 "crates/slideshow/" = "no counterpart crate"
 "crates/wincolor/" = "Windows only"
-"Cargo.toml" = "workspace dependencies change only through our gates"
 "xtask/" = "our xtask is separate"
 
 # VectorCraft was adapted, not forked: of the files that share a path between
@@ -104,5 +102,4 @@ skip = ["docs/", "README.md", "Cargo.lock", ".github/"]
 [vectorcraft.unmapped]
 "crates/" = "VectorCraft code was adapted into pc-* crates (pc-affinity, pc-pathops, pc-svg, pc-pdf, pc-vecfx, pc-trace); port by hand"
 "apps/" = "no counterpart app"
-"Cargo.toml" = "workspace dependencies change only through our gates"
 

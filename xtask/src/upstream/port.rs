@@ -6,6 +6,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
+use super::cargo_gate::{self, ROOT_MANIFEST};
 use super::follow::{Followed, follow_renames};
 use super::git::{git, git_out, is_ancestor, off_main, output_with_stdin, resolve_commit};
 use super::pathmap::{PATH_MAP, Route, load_path_maps};
@@ -209,6 +210,7 @@ const COMMIT_SECTION: &str = "## Upstream commit ports";
 /// has local changes. Refuses, writing nothing to the tree or index, on a dirty tree, an unknown,
 /// merge or unmerged commit, a commit already recorded, any path the map cannot place, and a
 /// deletion of a file of ours that has local changes or that `--allow-delete` did not permit.
+/// The root Cargo.toml is not routed by the map: the manifest gate drops it or refuses it.
 /// The upstream blobs a merge needs are copied into our object store (unreachable until used).
 pub fn port(root: &Path, key: &str, rev: &str, upstream_dir: &Path, mode: PortMode, options: &PortOptions) -> Result<Verdict> {
     let (mut followed, mut plan) = (Vec::new(), None);
@@ -271,7 +273,7 @@ fn port_into(
     let mut fields = touched.stdout.split(|&b| b == 0).filter(|p| !p.is_empty());
     while let Some(meta) = fields.next() {
         let meta = String::from_utf8_lossy(meta);
-        let (Some(raw), [_, _, pre, _, status]) = (fields.next(), &meta.split(' ').collect::<Vec<_>>()[..]) else {
+        let (Some(raw), [_, _, pre, post, status]) = (fields.next(), &meta.split(' ').collect::<Vec<_>>()[..]) else {
             bail!("unexpected git diff-tree entry {meta}")
         };
         let status = status.chars().next().unwrap_or('?');
@@ -280,6 +282,15 @@ fn port_into(
         // header rewrite matches them literally.
         if raw.iter().any(|&b| !(0x21..0x7f).contains(&b) || b == b'"' || b == b'\\') {
             refused.push(format!("{path}: a path the patch headers cannot carry as it is; port by hand"));
+            continue;
+        }
+        if path == ROOT_MANIFEST {
+            let help = cargo_gate::needs_help(root, &clone, &sha, (pre, post), map, &moved_since)?;
+            if help.is_empty() {
+                dropped.push(path);
+            } else {
+                refused.extend(help.iter().map(|why| format!("{path}: {why}")));
+            }
             continue;
         }
         match map.route(&path, &moved_since)? {

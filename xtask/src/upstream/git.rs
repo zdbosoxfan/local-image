@@ -201,9 +201,13 @@ pub(super) fn files_under(repo: &Path, rev: &str, dir: &str) -> Result<Vec<Strin
     Ok(git_out(repo, &ls)?.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect())
 }
 
-/// Path under `prefix` → blob id, for the committed tree `rev` of `repo`.
+/// Path under `prefix` (`""` is the root) → blob id, for the committed tree `rev` of `repo`.
 pub(super) fn tree_blobs(repo: &Path, rev: &str, prefix: &str) -> Result<BTreeMap<String, String>> {
-    let out = git(repo).args(["ls-tree", "-r", "-z", rev, "--", prefix]).output()?;
+    let mut ls = vec!["ls-tree", "-r", "-z", rev];
+    if !prefix.is_empty() {
+        ls.extend(["--", prefix]);
+    }
+    let out = git(repo).args(&ls).output()?;
     if !out.status.success() {
         bail!("git ls-tree {rev} {prefix} in {}: {}", repo.display(), String::from_utf8_lossy(&out.stderr).trim());
     }
