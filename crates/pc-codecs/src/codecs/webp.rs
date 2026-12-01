@@ -29,12 +29,27 @@ pub(crate) fn decode(bytes: &[u8], limits: &Limits) -> Result<Image, CodecError>
     let size = dec.output_buffer_size().ok_or_else(|| err("image too large"))?;
     let mut buf = alloc_zeroed::<u8>(size)?;
     dec.read_image(&mut buf).map_err(err)?;
-    let icc = dec.icc_profile().ok().flatten();
-    let exif = dec.exif_metadata().ok().flatten();
-    let xmp = dec.xmp_metadata().ok().flatten().and_then(|b| String::from_utf8(b).ok());
+    let mut damaged = Vec::new();
+    let icc = dec.icc_profile().unwrap_or_else(|_| {
+        damaged.push("ICC profile");
+        None
+    });
+    let exif = dec.exif_metadata().unwrap_or_else(|_| {
+        damaged.push("EXIF metadata");
+        None
+    });
+    let xmp = match dec.xmp_metadata() {
+        Ok(Some(b)) => String::from_utf8(b).map_err(|_| damaged.push("XMP metadata")).ok(),
+        Ok(None) => None,
+        Err(_) => {
+            damaged.push("XMP metadata");
+            None
+        }
+    };
     let mut img = Image::from_u8(w, h, layout, buf)?;
     img.icc = icc;
     img.meta = Metadata { exif, xmp, ..Default::default() };
+    img.warnings.extend(damaged.into_iter().map(|what| DecodeWarning::DamagedMetadata { format: F, what }));
     if dec.is_animated() && dec.num_frames() > 1 {
         img.warnings.push(DecodeWarning::MoreFrames { total: Some(dec.num_frames()) });
     }
