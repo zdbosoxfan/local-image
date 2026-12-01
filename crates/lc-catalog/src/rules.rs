@@ -646,19 +646,18 @@ mod tests {
             assert!(!ops_for(*k).is_empty(), "{f}");
         }
     }
-}
 
-#[cfg(test)]
-#[test]
-fn person_set_operators_refuse_values_that_are_not_person_ids() {
-    for op in ["anyOf", "allOf"] {
-        for value in [serde_json::json!("Alice"), serde_json::json!([1, "Alice"]), serde_json::json!(-1), serde_json::json!(1.5)] {
-            let rules = RuleSet { rules: vec![Rule::Field { field: "person".into(), op: op.into(), value }], ..Default::default() };
-            assert_eq!(rules.problems().len(), 1);
-        }
-        for value in [serde_json::json!(1), serde_json::json!([1, 2]), serde_json::json!([])] {
-            let rules = RuleSet { rules: vec![Rule::Field { field: "person".into(), op: op.into(), value }], ..Default::default() };
-            assert!(rules.problems().is_empty());
+    #[test]
+    fn person_set_operators_refuse_values_that_are_not_person_ids() {
+        for op in ["anyOf", "allOf"] {
+            for value in [serde_json::json!("Alice"), serde_json::json!([1, "Alice"]), serde_json::json!(-1), serde_json::json!(1.5)] {
+                let rules = RuleSet { rules: vec![Rule::Field { field: "person".into(), op: op.into(), value }], ..Default::default() };
+                assert_eq!(rules.problems().len(), 1);
+            }
+            for value in [serde_json::json!(1), serde_json::json!([1, 2]), serde_json::json!([])] {
+                let rules = RuleSet { rules: vec![Rule::Field { field: "person".into(), op: op.into(), value }], ..Default::default() };
+                assert!(rules.problems().is_empty());
+            }
         }
     }
 }
