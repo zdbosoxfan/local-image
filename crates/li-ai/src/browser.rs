@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::comfy::ObjectInfo;
-use crate::family::{Family, Loader, Registry, Role};
+use crate::family::{Family, Loader, Registry};
 
 pub mod hf;
 
@@ -1223,11 +1223,6 @@ pub fn install(plan: &Plan, model_dir: &Path, cfg: &Config, ctl: &crate::comfy::
         done += f.bytes;
     }
     Ok(())
-}
-
-/// Where a role's files go (for component downloads).
-pub fn folder_for(role: Role) -> &'static str {
-    role.folder()
 }
 
 #[cfg(test)]
