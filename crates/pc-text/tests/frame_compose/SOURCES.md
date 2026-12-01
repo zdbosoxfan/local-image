@@ -25,8 +25,9 @@
   module; egui/egui_kittest 0.36 use real pointer/checkbox/keyboard events, no windows.
 - `app_gpu.rs` is the full-app acceptance test, registered in
   `pc-ui-egui/tests/gpu/main.rs`; it drives the real app State/Metadata/canvas hooks.
-  Its gate requires RTX 5090, Vulkan, discrete device, Rgba32Float accumulation and
-  premultiplied max diff <= 1/255.
+  Its gate takes the adapter from `li_testkit::gpu::check_adapter` (hardware GPU on
+  Vulkan, or Metal on macOS; `LI_GPU_TEST_ADAPTER` pins the card, e.g. `RTX 5090`) and
+  requires Rgba32Float accumulation and premultiplied max diff <= 1/255.
 - Tools: Rust 1.98.1. No proprietary paragraphs/goldens or external multilingual
   quality corpus supplied.
 
