@@ -1,9 +1,9 @@
 //! Optional frame composer on native pc-text advances and glyph runs.
 //!
-//! No alternate shaper/renderer is used. The disabled route is the native layout exactly.
-//! Bidi, vertical, tabs, discretionary/dictionary hyphenation and complex-script breaking
-//! remain native until a cluster-safe adapter for those cases is audited. The caller persists
-//! Options beside TextLayer and selects this hook during cache refresh.
+//! Lines are shaped and rendered by the native engine; when disabled, the result is the native
+//! layout exactly. Bidi, vertical, warped, tab, soft-hyphen, hyphenated and complex-script text
+//! falls back to native layout. The caller persists Options beside TextLayer and selects this
+//! hook during cache refresh.
 use std::ops::Range;
 
 use crate::{TextEngine, layout::TextLayout};
@@ -14,7 +14,7 @@ use photocraft_doc::{
 
 pub mod breaker;
 
-/// Cluster advance adapter for the pinned DesignCraft breaker; not a new glyph stack.
+/// One native cluster's advance and break properties, as input to the DesignCraft breaker.
 #[derive(Clone, Debug)]
 pub struct Glyph {
     pub ch: char,
@@ -385,7 +385,7 @@ fn position_line(line: &mut TextLayout, text: &str, target: f32, align: TextAlig
     width - left_hang - right_hang
 }
 
-/// Use the existing rasterizer with a bounded allocation, then retain document pixels only.
+/// Rasterize with the native renderer under a pixel budget, keeping only pixels inside `clip`.
 /// Huge transformed ink is rejected before raster allocation, including sparse offscreen text.
 pub fn render_bounded(
     composition: &Composition,
