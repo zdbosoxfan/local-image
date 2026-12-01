@@ -814,7 +814,7 @@ mod decode_tests {
     }
 
     #[test]
-    fn jpeg_cmyk_quality_matches_or_improves_previous_backend() {
+    fn cmyk_and_ycck_decode_no_less_accurately_than_jpeg_decoder() {
         let w = 40usize;
         let h = 32usize;
         let source: Vec<u8> = (0..w * h)
