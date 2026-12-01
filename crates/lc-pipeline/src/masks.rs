@@ -809,7 +809,7 @@ mod tests {
     }
 
     #[test]
-    fn ai_color_edge_quality_and_pipeline_timing() {
+    fn subject_matting_follows_a_colour_edge_luminance_cannot_see() {
         for (w, h) in [(96, 64), (384, 256)] {
             let scale = w as f32 / 96.0;
             let truth = GrayFrame::from_fn(w, h, |x, y| {
@@ -864,7 +864,7 @@ mod tests {
     }
 
     #[test]
-    fn develop_edge_crop_detail_and_legacy_settings() {
+    fn prompt_detail_patches_follow_the_crop_and_old_masks_load() {
         let mut settings = DevelopSettings::default();
         settings.crop.geometry.rect = lightcraft_geom::Rect::from_center(Point::new(0.75, 0.5), 0.5, 1.0);
         let (w, h) = (80, 40);
@@ -905,7 +905,7 @@ mod tests {
     }
 
     #[test]
-    fn develop_guided_golden() {
+    fn guided_cross_matches_its_frozen_hash() {
         let (w, h) = (39, 23);
         let mask = GrayFrame::from_fn(w, h, |x, _| if x < 19 { 1.0 } else { 0.0 });
         // Freeze guide words so native log2 implementations cannot change the input.
