@@ -61,4 +61,3 @@ pub fn expand(doc: &Document, layers: &[Layer]) -> Result<Expansion> {
     let layers = project(layers, &defs, Affine::IDENTITY, false, &mut transforms)?;
     Ok(Expansion { layers, transforms })
 }
-
