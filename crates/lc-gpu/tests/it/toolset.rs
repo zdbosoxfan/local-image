@@ -1409,6 +1409,20 @@ fn capture_sensor_protection_matches_and_invalidates_cached_source() {
 }
 
 #[test]
+fn clip_confidence_with_overflowing_size_is_ignored() {
+    let _gpu = crate::support::lock();
+    require_gpu();
+    let src = Arc::new(RgbFrame::from_fn(64, 64, |x, _| if x < 32 { [1.2, 0.1, 0.2] } else { [0.8, 0.8, 0.8] }));
+    let mut s = DevelopSettings::default();
+    s.light.highlights = -100.;
+    let req = RenderRequest::fit(64, 64);
+    let mut info = raw();
+    let plain = gpu_render(&src, &info, &s, &req, None);
+    info.clip_confidence = Some(Arc::new(lightcraft_pipeline::ClipConfidence { width: usize::MAX, height: 2, data: vec![1.; 2] }));
+    assert_eq!(gpu_render(&src, &info, &s, &req, None), plain);
+}
+
+#[test]
 fn cropped_refine_mask_keeps_source_scale_on_gpu() {
     let _gpu = crate::support::lock();
     require_gpu();
