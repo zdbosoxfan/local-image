@@ -771,7 +771,7 @@ mod tests {
         }
     }
     #[test]
-    fn decoder_compare_adapter_preserves_asymmetric_cfa_rows_and_columns() {
+    fn rawler_contract_preserves_asymmetric_cfa_rows_and_columns() {
         for pattern in ["GRBG", "GBRG", "RBGBRGGGRGGBGGBGGRBRGRBGGGBGGRGGRGGB"] {
             let mut raw = sensor();
             let cfa = rawler::CFA::new(pattern);
