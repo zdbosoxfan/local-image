@@ -320,7 +320,7 @@ fn vector_fallback_projection_is_detached_and_losses_survive_evaluation() {
 }
 
 #[test]
-fn review_additional_psd_projection_cannot_discard_the_user_vector_mask() {
+fn vector_fallback_projection_cannot_discard_the_user_vector_mask() {
     struct Provider;
     impl Projection for Provider {
         fn layer(&self, _: &Document, layer: &Layer) -> Result<Option<Layer>, String> {
