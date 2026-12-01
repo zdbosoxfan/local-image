@@ -79,7 +79,7 @@ mod affinity_app;
 #[path = "../../../pc-text/tests/frame_compose/app_gpu.rs"]
 mod frame30;
 
-#[path = "../../../pc-pathops/tests/quality/app_gpu.rs"]
+#[path = "geometry_quality.rs"]
 mod geometry_quality_31;
 
 #[path = "../../src/vector_packages/clip_compound/app_gpu.rs"]

@@ -555,5 +555,4 @@ fn mix(a: Point, b: Point, t: f64) -> Point {
 }
 
 #[cfg(test)]
-#[path = "../../pc-engine/src/vector_packages/pencil/fit_tests.rs"]
 mod tests;
