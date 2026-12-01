@@ -11,8 +11,8 @@ fn hash64(h: &mut u64, v: u64) {
 }
 // IEEE arithmetic snapshots were captured from the pre-unification source.
 // powf/cbrt delegate to the platform math library; these exact-bit fixtures are
-// scoped to the measured Linux x86_64 baseline, while portable formula,
-// roundtrip and f32-vs-f64 accuracy tests run on all targets.
+// scoped to the measured Linux x86_64 baseline, while portable formula and
+// roundtrip tests run on all targets.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn cms_and_curve_legacy_reference_bits() {
