@@ -214,7 +214,7 @@ mod tests {
 mod parity {
     use super::*;
     #[test]
-    fn rendered_hdr_shared_backend_parity_and_progress() {
+    fn rendered_hdr_merge_matches_goldens_and_stops_on_cancel() {
         let (w, h) = (12, 8);
         let images: Vec<Vec<[f32; 4]>> = [0.5, 1.0, 2.0]
             .iter()
