@@ -1348,6 +1348,32 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A hung job holds its runner (and any shared concurrency group) for GitHub's six-hour default.
+    #[test]
+    fn every_workflow_job_sets_a_timeout() {
+        let mut missing = Vec::new();
+        for entry in std::fs::read_dir(root().join(".github/workflows")).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let jobs = text.split_once("\njobs:\n").expect("workflow has jobs").1;
+            let mut job: Option<&str> = None;
+            let mut timed = false;
+            for line in jobs.lines().chain(["end:"]) {
+                let header = line.strip_prefix("  ").filter(|l| !l.starts_with([' ', '#'])).and_then(|l| l.strip_suffix(':'));
+                if header.is_some() || !line.starts_with(' ') && !line.is_empty() {
+                    if let Some(name) = job.filter(|_| !timed) {
+                        missing.push(format!("{}: {name}", path.display()));
+                    }
+                    job = header;
+                    timed = false;
+                } else if line.starts_with("    timeout-minutes:") {
+                    timed = true;
+                }
+            }
+        }
+        assert!(missing.is_empty(), "jobs without timeout-minutes: {missing:?}");
+    }
+
     #[test]
     fn version_reads_the_workspace() {
         assert_eq!(version().unwrap(), env!("CARGO_PKG_VERSION"));
