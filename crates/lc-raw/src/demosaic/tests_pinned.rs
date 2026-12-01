@@ -40,10 +40,10 @@ fn xtrans_quality_beats_directional_and_dual_zero_is_exact() {
     for kind in 0..3 {
         let truth = crate::quality_support::scene(kind, 256, 256);
         let n = mosaic_from_rgb(&truth, &Cfa::xtrans());
-        let old = demosaic(&n, Method::XtransDirectional);
+        let directional = demosaic(&n, Method::XtransDirectional);
         let high = demosaic(&n, Method::Markesteijn3);
-        let (p, q) = (psnr(&truth, &old, 20), psnr(&truth, &high, 20));
-        eprintln!("xtrans,{kind},old={p:.6},markesteijn={q:.6}");
+        let (p, q) = (psnr(&truth, &directional, 20), psnr(&truth, &high, 20));
+        eprintln!("xtrans,{kind},directional={p:.6},markesteijn={q:.6}");
         gains += q - p;
         // Achromatic frequency charts specifically expose X-Trans maze/zipper artifacts.
         if kind < 2 {
@@ -57,7 +57,7 @@ fn xtrans_quality_beats_directional_and_dual_zero_is_exact() {
     assert!(gains / 3.0 > 8.0, "mean CPSNR gain {gains}/3");
 }
 #[test]
-fn new_methods_thread_determinism_and_degenerate_edges() {
+fn lmmse_dcb_markesteijn_thread_determinism_and_degenerate_edges() {
     let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     let four = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
     for cfa in [Cfa::bayer("GBRG").unwrap(), Cfa::xtrans().shifted(3, 5)] {
