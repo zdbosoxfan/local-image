@@ -26,12 +26,14 @@ pub mod fill_layout;
 pub mod filter_mask;
 pub mod gradient_fill;
 pub mod masks;
+pub mod mosaic;
 pub mod multichannel;
 mod native;
 pub mod pattern;
 mod pdf_group;
 pub mod proxy;
 pub mod psblend;
+pub mod scaled_view;
 pub mod shape_split;
 
 use photocraft_color::blend::BlendMode;
@@ -2048,7 +2050,3 @@ fn blend_into_g(backdrop: &mut Buffer, src: &Buffer, mode: BlendMode, opacity: f
 mod stroke_tests;
 #[cfg(test)]
 mod tests;
-
-pub mod scaled_view;
-
-pub mod mosaic;
