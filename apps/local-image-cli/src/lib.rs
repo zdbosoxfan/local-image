@@ -336,6 +336,11 @@ fn warn_all(err: &mut dyn Write, ws: &[String]) {
     }
 }
 
+/// The `warnings` of an engine open or save result; none when they are missing or not strings.
+fn warnings(result: &Value) -> Vec<String> {
+    serde_json::from_value(result["warnings"].clone()).unwrap_or_default()
+}
+
 fn automation_workspace(args: &Args) -> Result<AuthorizedWorkspace, String> {
     AuthorizedWorkspace::new(args.get("--automation-read-root").map(Path::new), args.get("--automation-write-root").map(Path::new))
         .map_err(|error| error.to_string())
@@ -414,8 +419,7 @@ fn run_cmds(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
                 refuse_overwriting_input(a, file, dest)?;
             }
             let o = h.open(Path::new(file)).map_err(|e| e.to_string())?;
-            let ws: Vec<String> = serde_json::from_value(o["warnings"].clone()).unwrap_or_default();
-            warn_all(err, &ws);
+            warn_all(err, &warnings(&o));
         }
         ([], Some(new)) => {
             let p: Value = serde_json::from_str(new).map_err(|e| format!("bad --new JSON: {e}"))?;
@@ -433,8 +437,7 @@ fn run_cmds(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
     }
     if let Some(o) = a.get("--out") {
         let r = h.save(None, Some(Path::new(o)), a.get("--format"), &opts).map_err(|e| e.to_string())?;
-        let ws: Vec<String> = serde_json::from_value(r["warnings"].clone()).unwrap_or_default();
-        warn_all(err, &ws);
+        warn_all(err, &warnings(&r));
     }
     Ok(())
 }
@@ -526,7 +529,7 @@ fn batch(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
                 h.command_run(id, p.clone()).map_err(|e| format!("`{id}`: {e}"))?;
             }
             let r = h.save(None, Some(&target), Some(&ext), &opts).map_err(|e| e.to_string())?;
-            Ok(serde_json::from_value(r["warnings"].clone()).unwrap_or_default())
+            Ok(warnings(&r))
         })();
         match r {
             Ok(ws) => {
