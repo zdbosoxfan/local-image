@@ -1,7 +1,7 @@
 //! Fixed-shape, bounded-memory super-resolution. NCHW sRGB floats, no normalisation.
 //! Context is discarded before feathering overlapping cores, following darktable's neural
 //! restore and ComfyUI's tiled upscale conventions. The ONNX exports remain unmodified.
-use std::{io::Cursor, path::Path, sync::Arc};
+use std::{io::Cursor, sync::Arc};
 
 use anyhow::{Context, Result, bail};
 use image::{Rgb, RgbImage};
@@ -39,22 +39,6 @@ impl Upscaler {
         Self::from_onnx(bytes, shape[2], scale)
     }
 
-    pub fn load(spec: &crate::ModelSpec, models_dir: &Path) -> Result<Self> {
-        if spec.task != crate::Task::Upscale || crate::installed_bytes(models_dir, spec).is_none() {
-            bail!("Download {} in Settings › Local AI first.", spec.label);
-        }
-        let scale = if spec.id.ends_with("2x") { 2 } else { 4 };
-        let bytes = std::fs::read(crate::model_path(models_dir, spec))?;
-        let bytes = if spec.file.ends_with(".dtmodel") { archive_model(&bytes, &format!("model_x{scale}.onnx"))? } else { bytes };
-        let mut model = Self::from_onnx(&bytes, spec.size, scale)?;
-        // RRDB 4× has a much longer receptive field. The ordinary 64-pixel context
-        // produced 28-level edge differences; 112 pixels measured at most one level.
-        if spec.id == "bsrgan-4x" {
-            model.halo = spec.size * 7 / 16;
-        }
-        Ok(model)
-    }
-
     pub fn from_onnx(bytes: &[u8], tile: usize, scale: usize) -> Result<Self> {
         crate::init_executor();
         let plan = tract_onnx::onnx()
@@ -89,28 +73,6 @@ impl Upscaler {
     /// and after each inference, and while blending, so cancellation never publishes a partial.
     pub fn run(&self, input: &RgbImage, check: &dyn Fn() -> Result<()>, progress: &dyn Fn(usize, usize)) -> Result<RgbImage> {
         tiled(input, self.tile, self.scale, self.halo, &*self.predict, check, progress)
-    }
-
-    /// A single inference, with the same context/padding as tiling. Intended for small-image
-    /// reference comparisons; rejects images that cannot fit rather than silently resizing.
-    pub fn whole(&self, input: &RgbImage, check: &dyn Fn() -> Result<()>) -> Result<RgbImage> {
-        let halo = self.halo;
-        if input.width() == 0 || input.height() == 0 || input.width() as usize + halo > self.tile || input.height() as usize + halo > self.tile {
-            bail!("Image is too large for whole-image reference inference");
-        }
-        check()?;
-        let patch = RgbImage::from_fn(self.tile as u32, self.tile as u32, |x, y| {
-            let sx = (x as i32 - halo as i32).clamp(0, input.width() as i32 - 1);
-            let sy = (y as i32 - halo as i32).clamp(0, input.height() as i32 - 1);
-            *input.get_pixel(sx as u32, sy as u32)
-        });
-        let values = (self.predict)(&patch, check)?;
-        check()?;
-        let side = self.tile * self.scale;
-        Ok(RgbImage::from_fn(input.width() * self.scale as u32, input.height() * self.scale as u32, |x, y| {
-            let p = values[(y as usize + halo * self.scale) * side + x as usize + halo * self.scale];
-            Rgb(p.map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8))
-        }))
     }
 }
 
@@ -224,44 +186,6 @@ fn tiled(
     Ok(output)
 }
 
-/// The publisher's .dtmodel format is a ZIP container. Only the named ONNX member is read;
-/// filenames are never used as filesystem paths. Stored and raw-DEFLATE entries are supported.
-pub fn archive_model(bytes: &[u8], name: &str) -> Result<Vec<u8>> {
-    let u16_at = |p: usize| -> Result<u16> { Ok(u16::from_le_bytes(bytes.get(p..p + 2).context("Truncated model archive")?.try_into()?)) };
-    let u32_at = |p: usize| -> Result<u32> { Ok(u32::from_le_bytes(bytes.get(p..p + 4).context("Truncated model archive")?.try_into()?)) };
-    let mut p = 0;
-    while bytes.get(p..p + 4) == Some(b"PK\x03\x04") {
-        let flags = u16_at(p + 6)?;
-        if flags & 9 != 0 {
-            bail!("Unsupported model archive flags");
-        }
-        let method = u16_at(p + 8)?;
-        let compressed = u32_at(p + 18)? as usize;
-        let size = u32_at(p + 22)? as usize;
-        let n = u16_at(p + 26)? as usize;
-        let extra = u16_at(p + 28)? as usize;
-        let file = std::str::from_utf8(bytes.get(p + 30..p + 30 + n).context("Truncated archive name")?)?;
-        let start = p + 30 + n + extra;
-        let data = bytes.get(start..start + compressed).context("Truncated archive member")?;
-        if file.rsplit('/').next() == Some(name) {
-            if size > 200_000_000 {
-                bail!("Model archive member too large");
-            }
-            let out = match method {
-                0 => data.to_vec(),
-                8 => miniz_oxide::inflate::decompress_to_vec_with_limit(data, size).map_err(|e| anyhow::anyhow!("Model archive inflate: {e:?}"))?,
-                _ => bail!("Unsupported model archive compression"),
-            };
-            if out.len() != size {
-                bail!("Model archive size mismatch");
-            }
-            return Ok(out);
-        }
-        p = start + compressed;
-    }
-    bail!("Model archive does not contain {name}")
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -338,39 +262,7 @@ mod tests {
         assert!(tiled(&RgbImage::new(80, 50), 32, 2, 8, &*nearest(2), &check, &|_, _| {}).unwrap_err().to_string().contains("Cancelled"));
     }
     #[test]
-    fn enhance_invalid_outputs_and_archives_are_rejected() {
+    fn enhance_invalid_outputs_are_rejected() {
         assert!(tiled(&RgbImage::new(1, 1), 32, 2, 8, &|_, _| Ok(vec![]), &|| Ok(()), &|_, _| {}).is_err());
-        assert!(archive_model(b"PK\x03\x04", "model_x2.onnx").is_err());
-    }
-
-    #[test]
-    #[ignore = "Opt-in: verified real ONNX models under LOCAL_IMAGE_TEST_MODELS"]
-    fn enhance_real_tiled_vs_whole() {
-        let root = std::path::PathBuf::from(std::env::var("LOCAL_IMAGE_TEST_MODELS").unwrap());
-        for id in ["realplksr-2x", "realplksr-4x", "bsrgan-2x", "bsrgan-4x"] {
-            if std::env::var("ENHANCE_CANDIDATE").is_ok_and(|candidate| candidate != id) {
-                continue;
-            }
-            let spec = crate::spec(id).unwrap();
-            let model = Upscaler::load(spec, &root).unwrap();
-            let core = model.tile - 2 * model.halo;
-            let width = (core + 12) as u32; // crosses a tile core
-            let height = (model.tile / 3).min(core / 2) as u32;
-            let input = RgbImage::from_fn(width, height, |x, y| {
-                Rgb([(80.0 + (x as f32 * 0.1).sin() * 40.0) as u8, (90.0 + (y as f32 * 0.09).cos() * 30.0) as u8, 120])
-            });
-            let whole = model.whole(&input, &|| Ok(())).unwrap();
-            let tiled = model.run(&input, &|| Ok(()), &|_, _| {}).unwrap();
-            if let Ok(dir) = std::env::var("ENHANCE_OUTPUT") {
-                std::fs::create_dir_all(&dir).unwrap();
-                whole.save(std::path::Path::new(&dir).join(format!("{id}-whole.png"))).unwrap();
-                tiled.save(std::path::Path::new(&dir).join(format!("{id}-tiled.png"))).unwrap();
-            }
-            let error: Vec<_> = whole.pixels().zip(tiled.pixels()).flat_map(|(a, b)| (0..3).map(move |c| a[c].abs_diff(b[c]) as f64)).collect();
-            let mse = error.iter().map(|v| v * v).sum::<f64>() / error.len() as f64;
-            let max = error.into_iter().fold(0.0, f64::max);
-            eprintln!("{id} tiled/whole RMSE {:.4} levels, max {max}", mse.sqrt());
-            assert!(mse.sqrt() < 1.0 && max <= 6.0, "{id}: visible seam/reference discrepancy");
-        }
     }
 }
