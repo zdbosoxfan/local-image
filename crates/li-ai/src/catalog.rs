@@ -746,37 +746,128 @@ mod tests {
         assert!(sd15.file_overrides.is_empty());
         assert_eq!(sd15.resolved_for_file("custom.safetensors", None), sd15.clone());
     }
+
+    #[test]
+    fn final_review_realvis_lightning_uses_author_sampling_profile() {
+        for file in ["realvisxlV50_v50LightningBakedvae.safetensors", "RealVisXL_V5.0_Lightning_fp16.safetensors"] {
+            let im = InstalledModel {
+                key: format!("ckpt:{file}"),
+                family: "sdxl".into(),
+                label: file.into(),
+                files: [(Role::Checkpoint, file.into())].into(),
+                ..Default::default()
+            };
+            let key = im.key.clone();
+            let cat = build(crate::family::registry(), &[im]);
+            let f = &cat.models.iter().find(|m| m.id.key() == key).unwrap().resolved;
+            assert_eq!((f.sampling.steps.default, f.sampling.cfg.default), (5.0, 1.5));
+            assert_eq!((&*f.pipeline.sampler_name, &*f.pipeline.scheduler), ("dpmpp_sde", "karras"));
+            let built = crate::builders::build(f, &[(Role::Checkpoint, file.into())].into(), &crate::builders::Params::create("cup", 512, 352, 42, 5, 1.5));
+            let sampler = built.graph.as_object().unwrap().values().find(|n| n["class_type"] == "KSampler").unwrap();
+            assert_eq!(sampler["inputs"]["sampler_name"], "dpmpp_sde");
+            assert_eq!(sampler["inputs"]["scheduler"], "karras");
+            assert_eq!(sampler["inputs"]["steps"], 5);
+            assert_eq!(sampler["inputs"]["cfg"], 1.5);
+        }
+        let generic = crate::family::registry().family("sdxl").unwrap();
+        for file in ["realvisxlV50_v50Bakedvae.safetensors", "OtherXL_Lightning.safetensors"] {
+            assert_eq!(generic.resolved_for_file(file, None), generic.clone());
+        }
+    }
+
+    #[test]
+    fn registry_file_plans_preserve_all_runner_pins_and_golden_bundles() {
+        let mut names = std::collections::BTreeSet::new();
+        let mut members = 0;
+        for spec in li_seg::MODELS {
+            assert!(names.insert(spec.id), "duplicate model id");
+            let files = on_device_files(spec.id).unwrap();
+            assert!(std::ptr::eq(files, on_device_files(spec.id).unwrap()), "projection is cached");
+            assert_eq!(files.download_bytes(), spec.download_bytes());
+            assert_eq!(files.installed.len(), spec.files().count());
+            for (file, old) in files.installed.iter().zip(spec.files()) {
+                assert_eq!((&*file.name, &*file.url, file.bytes, &*file.sha256), (old.file, old.url, old.bytes, old.sha256));
+                assert_eq!(file.folder, "segmentation");
+                assert!(file.compatible.is_empty());
+                assert_eq!(crate::download::target_path(std::path::Path::new("root"), file), li_seg::companion_path(std::path::Path::new("root"), old.file));
+                assert!(crate::download::host_allowed(&file.url));
+                assert_eq!(file.sha256.len(), 64);
+                members += 1;
+            }
+        }
+        let clip = on_device_files("clip-b32-laion").unwrap();
+        assert_eq!(
+            clip.installed.iter().map(|f| (&*f.name, f.bytes)).collect::<Vec<_>>(),
+            [
+                ("clip-vit-b32-laion2b-visual.onnx", 351613724),
+                ("clip-vit-b32-laion2b-textual.onnx", 254193396),
+                ("clip-vocab.json", 862328),
+                ("clip-merges.txt", 524619),
+            ]
+        );
+        assert_eq!(clip.download_bytes(), 607194067);
+        let faces = on_device_files("sface").unwrap();
+        assert_eq!(
+            faces.installed.iter().map(|f| (&*f.name, f.bytes)).collect::<Vec<_>>(),
+            [("face_recognition_sface_2021dec.onnx", 38696353), ("face_detection_yunet_2023mar.onnx", 232589),]
+        );
+        let raw = on_device_files("rawdenoise-nind").unwrap();
+        let package = raw.package.as_ref().unwrap();
+        assert_eq!(
+            (&*package.name, package.bytes, &*package.sha256),
+            ("rawdenoise-nind.dtmodel", 57700134, "d71b5f1e727c85a359e6f74dca9e2016c9d8fc3e2f7ac3e9b347d80ceca969af")
+        );
+        assert_eq!(
+            raw.installed.iter().map(|f| (&*f.name, f.bytes)).collect::<Vec<_>>(),
+            [("rawdenoise-nind-linear.onnx", 31053823), ("rawdenoise-nind-bayer.onnx", 31056425),]
+        );
+        let lama = &on_device_files("big-lama").unwrap().installed[0];
+        assert_eq!(
+            (&*lama.name, lama.bytes, &*lama.sha256),
+            ("big-lama-fp32.onnx", 208044816, "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6")
+        );
+        assert_eq!(on_device_files("bsrgan-2x"), on_device_files("bsrgan-4x"));
+        assert!(on_device_files("not-a-model").is_none());
+        eprintln!("descriptor parity: {} models, {members} member references", names.len());
+    }
+
+    #[test]
+    fn registry_order_and_progress_match_legacy_ui_trace() {
+        let files = on_device_files("clip-b32-laion").unwrap();
+        let calls = std::cell::RefCell::new(Vec::new());
+        files
+            .visit(&|file, offset| {
+                calls.borrow_mut().push((file.name.clone(), offset));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            calls.into_inner(),
+            [
+                ("clip-vit-b32-laion2b-visual.onnx".into(), 0),
+                ("clip-vit-b32-laion2b-textual.onnx".into(), 351613724),
+                ("clip-vocab.json".into(), 605807120),
+                ("clip-merges.txt".into(), 606669448),
+            ]
+        );
+        let calls = std::cell::Cell::new(0);
+        assert!(
+            files
+                .visit(&|_, _| {
+                    calls.set(calls.get() + 1);
+                    if calls.get() == 2 {
+                        anyhow::bail!("fetch failed")
+                    }
+                    Ok(())
+                })
+                .is_err()
+        );
+        assert_eq!(calls.get(), 2);
+    }
 }
 
-#[cfg(test)]
-#[test]
-fn final_review_realvis_lightning_uses_author_sampling_profile() {
-    for file in ["realvisxlV50_v50LightningBakedvae.safetensors", "RealVisXL_V5.0_Lightning_fp16.safetensors"] {
-        let im = InstalledModel {
-            key: format!("ckpt:{file}"),
-            family: "sdxl".into(),
-            label: file.into(),
-            files: [(Role::Checkpoint, file.into())].into(),
-            ..Default::default()
-        };
-        let key = im.key.clone();
-        let cat = build(crate::family::registry(), &[im]);
-        let f = &cat.models.iter().find(|m| m.id.key() == key).unwrap().resolved;
-        assert_eq!((f.sampling.steps.default, f.sampling.cfg.default), (5.0, 1.5));
-        assert_eq!((&*f.pipeline.sampler_name, &*f.pipeline.scheduler), ("dpmpp_sde", "karras"));
-        let built = crate::builders::build(f, &[(Role::Checkpoint, file.into())].into(), &crate::builders::Params::create("cup", 512, 352, 42, 5, 1.5));
-        let sampler = built.graph.as_object().unwrap().values().find(|n| n["class_type"] == "KSampler").unwrap();
-        assert_eq!(sampler["inputs"]["sampler_name"], "dpmpp_sde");
-        assert_eq!(sampler["inputs"]["scheduler"], "karras");
-        assert_eq!(sampler["inputs"]["steps"], 5);
-        assert_eq!(sampler["inputs"]["cfg"], 1.5);
-    }
-    let generic = crate::family::registry().family("sdxl").unwrap();
-    for file in ["realvisxlV50_v50Bakedvae.safetensors", "OtherXL_Lightning.safetensors"] {
-        assert_eq!(generic.resolved_for_file(file, None), generic.clone());
-    }
-}
-
+// Stays outside `mod tests`: its pointer check against the `const` `li_seg::MODELS` fails there,
+// because a const has no fixed address across modules.
 #[cfg(test)]
 #[test]
 fn lama_on_device_catalog_borrows_existing_registry_and_pins() {
@@ -791,91 +882,4 @@ fn lama_on_device_catalog_borrows_existing_registry_and_pins() {
     for group in li_seg::Group::ALL {
         assert_eq!(on_device_default(group), group.official());
     }
-}
-
-#[test]
-fn registry_file_plans_preserve_all_runner_pins_and_golden_bundles() {
-    let mut names = std::collections::BTreeSet::new();
-    let mut members = 0;
-    for spec in li_seg::MODELS {
-        assert!(names.insert(spec.id), "duplicate model id");
-        let files = on_device_files(spec.id).unwrap();
-        assert!(std::ptr::eq(files, on_device_files(spec.id).unwrap()), "projection is cached");
-        assert_eq!(files.download_bytes(), spec.download_bytes());
-        assert_eq!(files.installed.len(), spec.files().count());
-        for (file, old) in files.installed.iter().zip(spec.files()) {
-            assert_eq!((&*file.name, &*file.url, file.bytes, &*file.sha256), (old.file, old.url, old.bytes, old.sha256));
-            assert_eq!(file.folder, "segmentation");
-            assert!(file.compatible.is_empty());
-            assert_eq!(crate::download::target_path(std::path::Path::new("root"), file), li_seg::companion_path(std::path::Path::new("root"), old.file));
-            assert!(crate::download::host_allowed(&file.url));
-            assert_eq!(file.sha256.len(), 64);
-            members += 1;
-        }
-    }
-    let clip = on_device_files("clip-b32-laion").unwrap();
-    assert_eq!(
-        clip.installed.iter().map(|f| (&*f.name, f.bytes)).collect::<Vec<_>>(),
-        [
-            ("clip-vit-b32-laion2b-visual.onnx", 351613724),
-            ("clip-vit-b32-laion2b-textual.onnx", 254193396),
-            ("clip-vocab.json", 862328),
-            ("clip-merges.txt", 524619),
-        ]
-    );
-    assert_eq!(clip.download_bytes(), 607194067);
-    let faces = on_device_files("sface").unwrap();
-    assert_eq!(
-        faces.installed.iter().map(|f| (&*f.name, f.bytes)).collect::<Vec<_>>(),
-        [("face_recognition_sface_2021dec.onnx", 38696353), ("face_detection_yunet_2023mar.onnx", 232589),]
-    );
-    let raw = on_device_files("rawdenoise-nind").unwrap();
-    let package = raw.package.as_ref().unwrap();
-    assert_eq!(
-        (&*package.name, package.bytes, &*package.sha256),
-        ("rawdenoise-nind.dtmodel", 57700134, "d71b5f1e727c85a359e6f74dca9e2016c9d8fc3e2f7ac3e9b347d80ceca969af")
-    );
-    assert_eq!(
-        raw.installed.iter().map(|f| (&*f.name, f.bytes)).collect::<Vec<_>>(),
-        [("rawdenoise-nind-linear.onnx", 31053823), ("rawdenoise-nind-bayer.onnx", 31056425),]
-    );
-    let lama = &on_device_files("big-lama").unwrap().installed[0];
-    assert_eq!((&*lama.name, lama.bytes, &*lama.sha256), ("big-lama-fp32.onnx", 208044816, "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6"));
-    assert_eq!(on_device_files("bsrgan-2x"), on_device_files("bsrgan-4x"));
-    assert!(on_device_files("not-a-model").is_none());
-    eprintln!("descriptor parity: {} models, {members} member references", names.len());
-}
-
-#[test]
-fn registry_order_and_progress_match_legacy_ui_trace() {
-    let files = on_device_files("clip-b32-laion").unwrap();
-    let calls = std::cell::RefCell::new(Vec::new());
-    files
-        .visit(&|file, offset| {
-            calls.borrow_mut().push((file.name.clone(), offset));
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(
-        calls.into_inner(),
-        [
-            ("clip-vit-b32-laion2b-visual.onnx".into(), 0),
-            ("clip-vit-b32-laion2b-textual.onnx".into(), 351613724),
-            ("clip-vocab.json".into(), 605807120),
-            ("clip-merges.txt".into(), 606669448),
-        ]
-    );
-    let calls = std::cell::Cell::new(0);
-    assert!(
-        files
-            .visit(&|_, _| {
-                calls.set(calls.get() + 1);
-                if calls.get() == 2 {
-                    anyhow::bail!("fetch failed")
-                }
-                Ok(())
-            })
-            .is_err()
-    );
-    assert_eq!(calls.get(), 2);
 }
