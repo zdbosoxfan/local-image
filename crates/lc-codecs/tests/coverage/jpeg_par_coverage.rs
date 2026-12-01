@@ -103,7 +103,7 @@ fn zero_height_does_not_panic() {
 
 // Width 0 must also produce an empty codestream rather than panic (`chunks_mut(0)` used to panic).
 #[test]
-fn zero_width_panics_bug() {
+fn zero_width_emits_empty_codestream() {
     let bytes = jpeg_par::encode(&[], 0, 0, 1, 90, ChromaSubsampling::S444, &[]);
     assert_eq!(&bytes[..2], &[0xFF, 0xD8]);
     assert_eq!(&bytes[bytes.len() - 2..], &[0xFF, 0xD9]);
