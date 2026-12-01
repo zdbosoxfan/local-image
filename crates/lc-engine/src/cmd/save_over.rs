@@ -354,7 +354,8 @@ fn beside(s: &mut Session, pl: &Plan, p: &Value) -> Result<Value> {
         if let Some(n) = new
             && flag("stack")
         {
-            let _ = s.execute("stack.group", &json!({"ids": [n, pl.id.0], "top": n, "collapsed": false}));
+            s.execute("stack.group", &json!({"ids": [n, pl.id.0], "top": n, "collapsed": false}))
+                .map_err(|e| bad(C, format!("{out} was saved and added to the library, but couldn't be stacked on the original: {e}")))?;
         }
     }
     Ok(json!({"mode": "beside", "id": new, "original": pl.id.0, "path": out, "format": format_label(opts.format)}))
