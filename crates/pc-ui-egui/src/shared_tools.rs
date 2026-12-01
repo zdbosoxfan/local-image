@@ -45,8 +45,6 @@ pub struct State {
     pub layout: layout::State,
     pub snapping: photocraft_engine::vector_packages::snapping::query::Settings,
     pub snap_result: Option<photocraft_engine::vector_packages::snapping::query::SnapResult>,
-    /// Host supplies edited-object/work-path exclusions before pointer capture.
-    pub snap_exclusions: photocraft_engine::vector_packages::snapping::query::Exclusions,
     /// Physical display scale for pointer-only hosts; raw egui input refreshes it automatically.
     pub pixels_per_point: Option<f64>,
     snap_cache: Option<photocraft_engine::vector_packages::snapping::query::Cache>,
@@ -175,8 +173,8 @@ impl State {
             }
             self.capture = Capture::new(&app.session);
             if let Some(st) = app.session.active() {
-                use photocraft_engine::vector_packages::snapping::query::{Cache, installed_geometry};
-                let cache = Cache::build(&st.doc, st.revision, self.snap_exclusions.clone(), installed_geometry());
+                use photocraft_engine::vector_packages::snapping::query::{Cache, Exclusions, installed_geometry};
+                let cache = Cache::build(&st.doc, st.revision, Exclusions::default(), installed_geometry());
                 match cache {
                     Ok(cache) => self.snap_cache = Some(cache),
                     Err(e) => {
