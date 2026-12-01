@@ -485,7 +485,7 @@ impl From<XmpError> for ExtractError {
     }
 }
 
-/// Lenient number parsing used by XMP/IPTC: `"28/10"`, `"2.8"`, `"+0.7"`.
+/// Lenient number parsing for XMP values: `"28/10"`, `"2.8"`, `"+0.7"`.
 pub(crate) fn parse_number(s: &str) -> Option<f64> {
     let s = s.trim();
     if let Some((n, d)) = s.split_once('/') {
