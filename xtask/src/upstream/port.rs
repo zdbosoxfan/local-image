@@ -6,8 +6,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
+use super::cargo_gate::{self, ROOT_MANIFEST};
 use super::follow::{Followed, follow_renames};
-use super::git::{cat_blobs, git, git_out, is_ancestor, off_main, output_with_stdin, prefetch, resolve_commit, write_blob};
+use super::git::{cat_blobs, git, git_out, is_ancestor, is_null_oid, off_main, output_with_stdin, prefetch, resolve_commit, write_blob};
 use super::pathmap::{PATH_MAP, Route, load_path_maps};
 use super::shim::{self, Merge, load_shim};
 use super::{Upstream, by_key};
@@ -229,6 +230,7 @@ const COMMIT_SECTION: &str = "## Upstream commit ports";
 /// whether ours has local changes. Refuses, writing nothing to the tree or index, on a dirty tree,
 /// an unknown, merge or unmerged commit, a commit already recorded, any path the map cannot place,
 /// and a deletion of a file of ours that has local changes or that `--allow-delete` did not permit.
+/// The root Cargo.toml is not routed by the map: the manifest gate drops it or refuses it.
 /// The upstream blobs a merge needs, shimmed or not, are copied into our object store (unreachable
 /// until used), in a dry run too.
 pub fn port(root: &Path, key: &str, rev: &str, upstream_dir: &Path, mode: PortMode, options: &PortOptions) -> Result<Verdict> {
@@ -288,6 +290,8 @@ fn port_into(
         bail!("git diff-tree {sha}: {}", String::from_utf8_lossy(&touched.stderr).trim());
     }
     let moved_since = |at: &str| is_ancestor(&clone, at, &sha);
+    // A hand port of paths the map cannot place is recorded with the files the caller names.
+    let named = mode == PortMode::Record && !options.files.is_empty();
     let (mut changes, mut dropped, mut refused, mut not_taken) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     // Each entry is `:<modes> <blob before> <blob after> <status>`, then the path.
     let mut fields = touched.stdout.split(|&b| b == 0).filter(|p| !p.is_empty());
@@ -305,6 +309,19 @@ fn port_into(
             refused.push(format!("{path}: a path the patch headers cannot carry as it is; port by hand"));
             continue;
         }
+        // A port recorded by hand names its own files, so it needs no verdict on the manifest.
+        if path == ROOT_MANIFEST && named {
+            continue;
+        }
+        if path == ROOT_MANIFEST {
+            let help = cargo_gate::needs_help(root, &clone, &sha, (pre, post), map, &moved_since)?;
+            if help.is_empty() {
+                dropped.push(path);
+            } else {
+                refused.extend(help.iter().map(|why| format!("{path}: {why}")));
+            }
+            continue;
+        }
         match map.route(&path, &moved_since)? {
             Route::To(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string(), post: post.to_string(), contents_only, lineage: false }),
             Route::Lineage(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string(), post: post.to_string(), contents_only, lineage: true }),
@@ -313,8 +330,6 @@ fn port_into(
             Route::Refuse(why) => refused.push(format!("{path}: {why}")),
         }
     }
-    // A hand port of paths the map cannot place is recorded with the files the caller names.
-    let named = mode == PortMode::Record && !options.files.is_empty();
     if changes.is_empty() && refused.is_empty() && !not_taken.is_empty() && !named {
         return Ok(Outcome::NotTaken(not_taken.into_iter().map(|(path, why)| format!("{path}: {why}")).collect()));
     }
@@ -426,7 +441,7 @@ fn port_into(
     let mut said = Vec::new();
     if let Some(patch) = patch {
         // Without the upstream preimage blobs, `apply --3way` cannot merge and rejects whole files.
-        for pre in patched.iter().map(|c| &c.pre).filter(|pre| !pre.bytes().all(|b| b == b'0')) {
+        for pre in patched.iter().map(|c| &c.pre).filter(|pre| !is_null_oid(pre)) {
             let blob = git(&clone).args(["cat-file", "blob", pre]).output()?;
             if !blob.status.success() {
                 bail!("git cat-file blob {pre}: {}", String::from_utf8_lossy(&blob.stderr).trim());

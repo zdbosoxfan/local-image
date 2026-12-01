@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use super::super::test_support::{git, temp_dir};
+use super::super::test_support::{blob_less_clone, commit_all, git, temp_dir, write_file};
 use super::super::{UPSTREAMS, upstream_drift};
 use super::*;
 
@@ -54,9 +54,7 @@ impl PortFixture {
     }
 
     fn write(&self, repo: &Path, path: &str, text: &str) {
-        let path = repo.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+        write_file(repo, path, text);
     }
 
     fn rename_upstream(&self, from: &str, to: &str) {
@@ -66,14 +64,11 @@ impl PortFixture {
     }
 
     fn commit_upstream(&self, message: &str) -> String {
-        git(&self.clone, &["add", "-A"]);
-        git(&self.clone, &["commit", "--quiet", "-m", message]);
-        git(&self.clone, &["rev-parse", "HEAD"])
+        commit_all(&self.clone, message)
     }
 
     fn commit_ours(&self, message: &str) {
-        git(&self.ours, &["add", "-A"]);
-        git(&self.ours, &["commit", "--quiet", "-m", message]);
+        commit_all(&self.ours, message);
     }
 
     fn port(&self, sha: &str, mode: PortMode) -> PortStatus {
@@ -99,13 +94,8 @@ impl PortFixture {
         std::fs::read_to_string(self.ours.join(path)).unwrap()
     }
 
-    /// Replaces the upstream clone with a blob-less clone of it, as `li-upstream` holds.
     fn blob_less(&self) {
-        let full = self.dir.join("full");
-        std::fs::rename(&self.clone, &full).unwrap();
-        git(&full, &["config", "uploadpack.allowFilter", "true"]);
-        let (url, clone) = (format!("file://{}", full.display()), self.clone.display().to_string());
-        git(&self.dir, &["clone", "--quiet", "--no-checkout", "--filter=blob:none", &url, &clone]);
+        blob_less_clone(&self.dir, &self.clone);
     }
 
     /// Whether the upstream clone holds `blob`, without fetching it.
