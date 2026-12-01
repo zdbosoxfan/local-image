@@ -1,5 +1,6 @@
 use li_ai::comfy::ObjectInfo;
-use li_ai::custom::{CustomWorkflow, Field, FieldKind, Inputs, basic_fields, from_api, import, list, prepare, save, ui_to_api};
+use li_ai::custom::{CustomWorkflow, Field, FieldKind, Inputs, basic_fields, from_api, import, list, prepare, save};
+use li_ai::graph::ui::ui_to_api;
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
