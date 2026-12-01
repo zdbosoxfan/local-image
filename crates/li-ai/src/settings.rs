@@ -374,8 +374,8 @@ mod tests {
     }
 
     #[test]
-    fn dsfix_model_dir_cache_avoids_frame_reads_and_refreshes_after_save() {
-        let dir = std::env::temp_dir().join(format!("li-dsfix-cache-{}", uuid::Uuid::new_v4()));
+    fn model_dir_cache_avoids_frame_reads_and_refreshes_after_save() {
+        let dir = std::env::temp_dir().join(format!("li-settings-cache-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let config = dir.join("config.json");
         std::fs::write(&config, br#"{"model_directory":"first"}"#).unwrap();
