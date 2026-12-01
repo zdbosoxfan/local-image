@@ -1,6 +1,6 @@
 // Translations are paused; English keys for the vector features.
 &[
-    // Release hygiene: translations deferred by the owner.
+    // Update checks; English until translations resume.
     "Check for Updates…",
     "Check for updates at startup",
     "Checking GitHub releases…",
@@ -35,7 +35,7 @@
     "All shortcuts reset to defaults.",
     "All modules",
     "Library / Develop",
-    // Recovery workflow labels: English until the explicitly deferred translation pass.
+    // Recovery workflow labels; English until translations resume.
     "Hide Panels",
     "Pixel",
     "The opened document is no longer available",
@@ -1287,7 +1287,7 @@
     "Select the vector objects you want to edit.",
     "Use the tool's controls in the context bar.",
     "No recent documents yet.",
-    // Swatches panel (c5849aa5): HSB slider names in the Color panel; English until translations resume.
+    // Swatches panel: HSB slider names in the Color panel; English until translations resume.
     "Colour hue",
     "Colour saturation",
     "Colour brightness",
@@ -1335,9 +1335,9 @@
     "This PDF was selected for placement in its captured document",
     "Use image fallback",
     "Image fallback requires system Poppler, bubblewrap, util-linux and a systemd user session.",
-    // Compact editor menu bar (U021); English until translations resume.
+    // Compact editor menu bar; English until translations resume.
     "Menu",
-    // U023/U029 command reasons and captured context actions.
+    // Command reasons and captured context actions.
     "Open a photo first.",
     "Select a layer first.",
     "Make a selection first.",
@@ -1377,7 +1377,7 @@
     "Create Outlines",
     "Generative Fill…",
     "AI Remove…",
-    // Vector studio U028; new English keys appended for later translation.
+    // Vector studio panels; English until translations resume.
     "Master colour",
     "Hex colour",
     "Unlock All",
