@@ -2298,6 +2298,22 @@ fn finish_pass(
     (out, masks)
 }
 
+/// `plan`'s frame and size with `settings` and no red-eye corrections: the plan of one stack
+/// layer, of its mask, or of the stack's output pass.
+fn layer_plan(plan: &Plan<'_>, settings: DevelopSettings, lin_key: u64) -> Plan<'static> {
+    Plan {
+        settings: std::borrow::Cow::Owned(settings),
+        frame: plan.frame.clone(),
+        w: plan.w,
+        h: plan.h,
+        px_per_long: plan.px_per_long,
+        src_long: plan.src_long,
+        geo: plan.geo,
+        lin_key,
+        eyes: Vec::new(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_stack(
     cx: &mut Cx<'_>,
@@ -2379,17 +2395,7 @@ fn render_stack(
             counts.1 += 1;
             let (mut d, wb) = lightcraft_pipeline::layers::settings(m, original, info);
             let li = SourceInfo { sensor_scale: info.sensor_scale, ..Default::default() };
-            let mut lp = Plan {
-                settings: std::borrow::Cow::Owned(d.clone()),
-                frame: plan.frame.clone(),
-                w,
-                h,
-                px_per_long: plan.px_per_long,
-                src_long: plan.src_long,
-                geo: plan.geo,
-                lin_key: ik,
-                eyes: Vec::new(),
-            };
+            let mut lp = layer_plan(plan, d.clone(), ik);
             let ak = cache_key((ik, format!("{:?}", (&m.components, m.invert, m.refine)), lightcraft_pipeline::masks::mask_scale(m).to_bits()));
             let alpha = if let Some(a) = old.filter(|a| a.alpha_key == ak) {
                 a.alpha.clone()
@@ -2399,17 +2405,7 @@ fn render_stack(
                 let mut ms = DevelopSettings::default();
                 ms.masks.push(m.clone());
                 ms.masks[0].tools = Default::default();
-                let mp = Plan {
-                    settings: std::borrow::Cow::Owned(ms),
-                    frame: plan.frame.clone(),
-                    w,
-                    h,
-                    px_per_long: plan.px_per_long,
-                    src_long: plan.src_long,
-                    geo: plan.geo,
-                    lin_key: ik,
-                    eyes: Vec::new(),
-                };
+                let mp = layer_plan(plan, ms, ik);
                 let p = prepare(cx, &input, &mp, req, &mut Planes::default(), info.sensor_scale);
                 let (a, _) = masks_impl(cx, &input, &p, &mp, &mut Host::default(), &li, true);
                 a.map(Arc::new)
@@ -2515,17 +2511,7 @@ fn render_stack(
         };
         overlay = alpha.map(Arc::new);
     }
-    let op = Plan {
-        settings: std::borrow::Cow::Owned(DevelopSettings::default()),
-        frame: plan.frame.clone(),
-        w,
-        h,
-        px_per_long: plan.px_per_long,
-        src_long: plan.src_long,
-        geo: plan.geo,
-        lin_key: 0,
-        eyes: Vec::new(),
-    };
+    let op = layer_plan(plan, DevelopSettings::default(), 0);
     let masks = finish_masks(cx, input, prep, &op, &mut Host::default(), info);
     let (out, _) = finish_pass(cx, input, prep, &op, info, req, masks, FinishMode::Output, fault, None);
     let output_words = output_words(req.depth);
