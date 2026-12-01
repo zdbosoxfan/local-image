@@ -210,6 +210,16 @@ pub fn load_frame(bytes: &[u8], max_edge: Option<usize>, orient: bool) -> Result
     let exposure = exif_exposure(&metadata);
     if lightcraft_raw::probe(bytes).is_some() {
         let raw = lightcraft_raw::decode(bytes).map_err(|e| MergeError::Decode(e.to_string()))?;
+        let developed = developed_metadata(&raw);
+        let metadata = if raw.metadata == Metadata::default() {
+            Metadata {
+                lens_corrections_baked: metadata.lens_corrections_baked | developed.lens_corrections_baked,
+                chromatic_aberration_baked: metadata.chromatic_aberration_baked | developed.chromatic_aberration_baked,
+                ..metadata
+            }
+        } else {
+            developed
+        };
         let small = max_edge.is_some_and(|m| m <= 1200);
         let method = if small { lightcraft_raw::Method::Bilinear } else { lightcraft_raw::Method::Auto };
         let (mut image, clip) = develop_frame(&raw, method)?;
@@ -228,12 +238,9 @@ pub fn load_frame(bytes: &[u8], max_edge: Option<usize>, orient: bool) -> Result
             raw: true,
             color: camera_color(&raw),
             orientation: raw.orientation,
-            metadata: if raw.metadata == Metadata::default() { metadata } else { developed_metadata(&raw) },
+            metadata,
             baseline_exposure: raw.color.baseline_exposure,
         };
-        let correction_metadata = developed_metadata(&raw);
-        f.metadata.lens_corrections_baked |= correction_metadata.lens_corrections_baked;
-        f.metadata.chromatic_aberration_baked |= correction_metadata.chromatic_aberration_baked;
         if f.exposure.is_none() {
             f.exposure = exif_exposure(&f.metadata);
         }
