@@ -191,7 +191,9 @@ pub fn keys(app: &mut PhotocraftApp, ctx: &egui::Context) -> bool {
     }
     if app.distort.puppet.is_some() {
         if enter(ctx) {
-            crate::puppet_ui::commit(app);
+            if let Err(error) = crate::puppet_ui::commit(app) {
+                crate::notices::error(app, error);
+            }
         } else if esc(ctx) {
             app.distort.puppet = None;
         }
