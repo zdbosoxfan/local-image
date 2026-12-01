@@ -10057,7 +10057,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "Photocraft desktop app.",
-          "upstream": "apps/photocraft/src/main.rs (local deviation: a control token, token file or automation workspace that cannot be configured exits with status 2, as a malformed control port does, instead of returning success; the inline-jobs variable is the INLINE_JOBS_ENV constant, and a test checks that docs/control-protocol.md names it)",
+          "upstream": "apps/photocraft/src/main.rs (local deviation: the inline-jobs variable is the INLINE_JOBS_ENV constant, and a test checks that docs/control-protocol.md names it)",
           "commit": "b3993e89b351b4dda9276de9eb16a3bf6bbf5580",
           "ours": "apps/local-image/src/main.rs",
           "licence": "MIT OR Apache-2.0",
@@ -10117,7 +10117,7 @@
         {
           "name": "LightCraft",
           "used_for": "Photocraft desktop app.",
-          "upstream": "apps/lightcraft/src/main.rs (local deviation: a control token, token file or automation workspace that cannot be configured exits with status 2, as a malformed control port does, instead of returning success)",
+          "upstream": "apps/lightcraft/src/main.rs",
           "commit": "9c2bad114662634deb6aedd4fce4680066b66349",
           "ours": "apps/local-image/src/main.rs",
           "licence": "MIT OR Apache-2.0",
@@ -10456,7 +10456,7 @@
         {
           "name": "rawler",
           "used_for": "Unmodified crates.io 0.8.0 dependency for Canon CR3 RAW/C-RAW/dual-pixel, compressed Fujifilm RAF and Olympus/OM ORF; fallback for any native Unsupported variant, and runtime camera calibration missing from our first-choice table.",
-          "upstream": "rawler/Cargo.toml (local deviation: the Sony MRI preflight no longer runs a constant geometry(3880, 2608) check that could never fail; the asymmetric CFA test is renamed rawler_contract_preserves_asymmetric_cfa_rows_and_columns)",
+          "upstream": "rawler/Cargo.toml (local adapter change: the Sony MRI preflight no longer runs a constant geometry(3880, 2608) check that could never fail; the asymmetric CFA test is renamed rawler_contract_preserves_asymmetric_cfa_rows_and_columns)",
           "commit": "ae01bcb2d0f8a74f9dfbb9f7b5c7e315c8e668b7",
           "ours": "crates/lc-raw/src/rawler_adapter.rs",
           "licence": "LGPL-2.1-only",
