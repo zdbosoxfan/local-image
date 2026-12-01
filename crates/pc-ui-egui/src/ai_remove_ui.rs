@@ -419,7 +419,7 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
     egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
         egui::Frame::new().fill(t.card).stroke(Stroke::new(1.0, t.card_border)).corner_radius(t.radius).inner_margin(6).show(ui, |ui| {
             ui.set_max_width((xf.rect.width() - 28.0).max(120.0));
-            // One row like before; it wraps only when the canvas is too narrow for it.
+            // One row; it wraps only when the canvas is too narrow for it.
             ui.horizontal_wrapped(|ui| {
                 actions(app, ui);
                 engine(app, ui);
