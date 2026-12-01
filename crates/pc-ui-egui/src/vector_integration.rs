@@ -1718,7 +1718,7 @@ fn poll_ase(app: &mut PhotocraftApp) {
 mod preference_tests {
     use super::*;
     #[test]
-    fn review_additional_vector_preferences_reset_and_unrelated_edits() {
+    fn vector_preferences_follow_reset_and_ignore_unrelated_edits() {
         let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
         let ctx = egui::Context::default();
         preferences(&mut app, &ctx);

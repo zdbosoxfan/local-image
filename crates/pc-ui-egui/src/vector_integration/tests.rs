@@ -21,7 +21,7 @@ fn host() -> Harness<'static, PhotocraftApp> {
     )
 }
 #[test]
-fn bugfix_vector_menu_transforms_survive_production_frames() {
+fn menu_transform_dialogs_survive_app_frames() {
     use crate::vector_transform_tools::Kind;
     for tool in [Tool::Move, Tool::Pen, Tool::Rotate] {
         for kind in [Kind::Move, Kind::Rotate, Kind::Reflect, Kind::Scale, Kind::Shear, Kind::Each] {
@@ -47,7 +47,7 @@ fn bugfix_vector_menu_transforms_survive_production_frames() {
     }
 }
 #[test]
-fn bugfix_vector_focus_loss_and_foreign_dialog_preserve_recolor_and_ase() {
+fn focus_loss_and_foreign_dialog_preserve_recolor_and_ase_import() {
     let mut h = host();
     let app = h.state_mut();
     let ids = app.session.active().unwrap().selected_layers();
@@ -78,7 +78,7 @@ fn bugfix_vector_focus_loss_and_foreign_dialog_preserve_recolor_and_ase() {
     assert!(h.state().session.active().unwrap().doc.swatches.swatches.iter().any(|s| s.name == "Imported"));
 }
 #[test]
-fn bugfix_vector_path_dialog_drawn_with_text_focus() {
+fn path_dialog_stays_open_with_text_focus() {
     let mut h = host();
     let ctx = h.ctx.clone();
     let app = h.state_mut();
@@ -91,7 +91,7 @@ fn bugfix_vector_path_dialog_drawn_with_text_focus() {
     h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Curve precision");
 }
 #[test]
-fn bugfix_vector_printed_command_and_tool_bindings_match_dispatch() {
+fn printed_command_and_tool_shortcuts_match_dispatch() {
     let mut app = app();
     app.session.edit_prefs(|p| {
         p.set_shortcut("select.deselect", Some("Cmd+D"));
@@ -131,7 +131,7 @@ fn bugfix_vector_printed_command_and_tool_bindings_match_dispatch() {
 }
 
 #[test]
-fn bugfix_vector_shared_options_own_nodes_and_live_shapes() {
+fn shared_options_bar_owns_node_and_live_shape_tools() {
     let mut app = app();
     let ctx = egui::Context::default();
     let mut output = ctx.run_ui(Default::default(), |root| {
@@ -144,7 +144,7 @@ fn bugfix_vector_shared_options_own_nodes_and_live_shapes() {
     output.textures_delta.clear();
 }
 #[test]
-fn bugfix_vector_design_rectangle_move_bar_exposes_corners() {
+fn design_rectangle_move_bar_exposes_corners() {
     for persona in [Persona::Pixel, Persona::Vector] {
         let mut app = app();
         app.session.edit_prefs(|p| p.toolbar.persona = persona);
@@ -183,7 +183,7 @@ fn bugfix_vector_design_rectangle_move_bar_exposes_corners() {
     }
 }
 #[test]
-fn bugfix_vector_place_svg_uses_picker() {
+fn place_svg_uses_the_file_picker() {
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -234,7 +234,7 @@ fn canvas_host(overlay: bool) -> Harness<'static, CanvasHost> {
     )
 }
 #[test]
-fn bugfix_vector_floating_panel_click_does_not_start_pen() {
+fn floating_panel_click_does_not_start_pen() {
     for persona in [Persona::Vector, Persona::Pixel] {
         for tool in [Tool::Pen, Tool::Rectangle] {
             for overlay in [true, false] {
@@ -256,7 +256,7 @@ fn bugfix_vector_floating_panel_click_does_not_start_pen() {
     }
 }
 #[test]
-fn bugfix_vector_space_pan_does_not_start_pen() {
+fn space_pan_does_not_start_pen() {
     for persona in [Persona::Vector, Persona::Pixel] {
         for modifiers in [egui::Modifiers::NONE, egui::Modifiers::COMMAND] {
             let mut h = canvas_host(false);
@@ -273,7 +273,7 @@ fn bugfix_vector_space_pan_does_not_start_pen() {
     }
 }
 #[test]
-fn bugfix_vector_closed_document_releases_vector_view_cache() {
+fn closed_document_releases_vector_view_cache() {
     let mut app = app();
     let source = app.session.active().unwrap().doc.clone();
     let weak = Arc::downgrade(&source);
@@ -284,7 +284,7 @@ fn bugfix_vector_closed_document_releases_vector_view_cache() {
     assert!(weak.upgrade().is_none());
 }
 #[test]
-fn bugfix_vector_puppet_delete_runs_before_generic_clear() {
+fn puppet_delete_runs_before_generic_clear() {
     let mut app = app();
     app.ui.tool = Tool::VectorPuppetWarp;
     let ctx = egui::Context::default();
@@ -315,7 +315,7 @@ fn vector_mesh_overlay_reports_unreadable_mesh() {
     assert!(app.ui.status_error, "{}", app.ui.status);
 }
 #[test]
-fn bugfix_vector_pixel_polygon_survives_focus_loss() {
+fn pixel_polygon_survives_focus_loss() {
     let mut app = app();
     app.session.edit_prefs(|p| p.toolbar.persona = Persona::Pixel);
     app.ui.tool = Tool::PolygonLasso;
@@ -330,7 +330,7 @@ fn bugfix_vector_pixel_polygon_survives_focus_loss() {
 }
 
 #[test]
-fn bugfix_vector_menu_transform_numeric_ok_copy_and_undo() {
+fn menu_transform_numeric_ok_copy_and_undo() {
     for button in ["OK", "Copy"] {
         let mut h = host();
         h.run();
@@ -356,7 +356,7 @@ fn bugfix_vector_menu_transform_numeric_ok_copy_and_undo() {
 }
 
 #[test]
-fn bugfix_vector_escape_in_recolor_text_field_preserves_plan() {
+fn escape_in_recolor_text_field_preserves_plan() {
     let mut h = host();
     let ctx = h.ctx.clone();
     crate::menus::invoke(h.state_mut(), &ctx, "ui.vector.recolor", json!({})).unwrap();
@@ -369,7 +369,7 @@ fn bugfix_vector_escape_in_recolor_text_field_preserves_plan() {
 }
 
 #[test]
-fn bugfix_vector_actual_object_transform_menu_click() {
+fn object_menu_transform_click_opens_dialog() {
     let mut h = Harness::builder().with_size(egui::vec2(1200., 800.)).build_ui_state(
         |ui, app| {
             frame(app, ui.ctx());
@@ -389,7 +389,7 @@ fn bugfix_vector_actual_object_transform_menu_click() {
     h.get_by_label("Horizontal");
 }
 #[test]
-fn bugfix_vector_preferences_preset_apply_cancel_and_custom_keys() {
+fn keyboard_preset_apply_cancel_and_custom_keys() {
     use photocraft_engine::vector_toolbar_layout::Preset;
     let mut app = app();
     let original = app.session.prefs().toolbar.vector_keyboard.preset;
@@ -441,7 +441,7 @@ fn bugfix_vector_preferences_preset_apply_cancel_and_custom_keys() {
 }
 
 #[test]
-fn dsfix_outline_and_transform_again_menu_reasons() {
+fn outline_and_transform_again_report_disabled_reasons() {
     let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
     for id in ["path.outlineStroke", "vector.transform.again"] {
         assert!(disabled_reason(&app, id).is_some(), "{id} without document");
