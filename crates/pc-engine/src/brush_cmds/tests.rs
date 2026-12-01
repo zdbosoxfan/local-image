@@ -940,3 +940,16 @@ fn resizing_a_brush_resizes_its_enabled_secondary_tip() {
     assert_eq!((for_stroke.size, for_stroke.dual_brush.size), (80.0, 18.0));
     assert_eq!((s.tools.brush.size, s.tools.brush.dual_brush.size), (40.0, 9.0));
 }
+
+#[test]
+fn paint_commands_reject_a_colour_too_large_for_32_bits() {
+    for (command, key) in [("paint.stroke", "color"), ("paint.stroke", "background"), ("paint.pencil", "color"), ("paint.mixerBrush", "color")] {
+        let mut s = session(32, 32);
+        let (doc, revision) = (s.active().unwrap().doc.clone(), s.active().unwrap().revision);
+        let mut params = json!({"points": [[4, 16], [28, 16]], "size": 6});
+        params[key] = json!([1e39, 0, 0]);
+        let err = s.execute(command, params).unwrap_err();
+        assert!(matches!(err, EngineError::BadParams { .. }) && err.to_string().contains(key), "{command} {key}: {err}");
+        assert!(std::sync::Arc::ptr_eq(&doc, &s.active().unwrap().doc) && s.active().unwrap().revision == revision, "{command} {key} painted");
+    }
+}
