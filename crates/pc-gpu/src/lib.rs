@@ -1594,51 +1594,66 @@ impl Compositor {
                 cmyk,
             };
             // A new page is assembled straight into a mapped staging buffer and copied in one go
-            // (missing tiles read as the default pixel; the buffer starts zeroed).
+            // (missing tiles read as the default pixel; the buffer starts zeroed). A page too big
+            // for one buffer, or one that fails to map, is written tile by tile instead (a new
+            // texture also starts zeroed).
             let bpp = kind.bytes_per_pixel();
             let (w, h) = (region.width() as usize, region.height() as usize);
-            let staging = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("pc_page_upload"),
-                size: (w * h * bpp) as u64,
-                usage: wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: true,
+            let size = (w * h * bpp) as u64;
+            let staging = (size <= device.limits().max_buffer_size).then(|| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("pc_page_upload"),
+                    size,
+                    usage: wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: true,
+                })
             });
-            if let Ok(mut view) = staging.slice(..).get_mapped_range_mut() {
-                let default = default_nonzero.then(|| convert_tile(surface, None, kind, TileCoord::new(0, 0)));
-                let row = TILE_SIZE as usize * bpp;
-                for c in region.tiles() {
-                    let converted;
-                    let bytes = match (surface.tile(c), &default) {
-                        (Some(t), _) => {
-                            converted = convert_tile(surface, Some(t), kind, c);
-                            stats.tiles_uploaded += 1;
-                            stats.bytes_uploaded += converted.len();
-                            r.tiles.insert(c, t.clone());
-                            &converted
-                        }
-                        (None, Some(d)) => d,
-                        (None, None) => continue,
-                    };
-                    let tr = c.rect();
-                    let (ox, oy) = ((tr.x0 - region.x0) as usize, (tr.y0 - region.y0) as usize);
-                    for (y, src) in bytes.chunks_exact(row).enumerate() {
-                        let o = ((oy + y) * w + ox) * bpp;
-                        if o + row <= view.len() {
-                            view.slice(o..o + row).copy_from_slice(src);
-                        }
+            let mut mapped = staging.as_ref().and_then(|b| b.slice(..).get_mapped_range_mut().ok());
+            let staged = mapped.is_some();
+            let default = default_nonzero.then(|| convert_tile(surface, None, kind, TileCoord::new(0, 0)));
+            let row = TILE_SIZE as usize * bpp;
+            for c in region.tiles() {
+                let converted;
+                let bytes = match (surface.tile(c), &default) {
+                    (Some(t), _) => {
+                        converted = convert_tile(surface, Some(t), kind, c);
+                        stats.tiles_uploaded += 1;
+                        stats.bytes_uploaded += converted.len();
+                        r.tiles.insert(c, t.clone());
+                        &converted
+                    }
+                    (None, Some(d)) => d,
+                    (None, None) => continue,
+                };
+                let Some(view) = mapped.as_mut() else {
+                    write_tile(queue, &r, c, bytes);
+                    self.staged += bytes.len() as u64;
+                    continue;
+                };
+                let tr = c.rect();
+                let (ox, oy) = ((tr.x0 - region.x0) as usize, (tr.y0 - region.y0) as usize);
+                for (y, src) in bytes.chunks_exact(row).enumerate() {
+                    let o = ((oy + y) * w + ox) * bpp;
+                    if o + row <= view.len() {
+                        view.slice(o..o + row).copy_from_slice(src);
                     }
                 }
             }
-            staging.unmap();
-            encoder.copy_buffer_to_texture(
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &staging,
-                    layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some((w * bpp) as u32), rows_per_image: Some(h as u32) },
-                },
-                wgpu::TexelCopyTextureInfo { texture: &r.texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
-            );
-            self.staged += (w * h * bpp) as u64;
+            drop(mapped);
+            if let Some(staging) = staging {
+                staging.unmap();
+                if staged {
+                    encoder.copy_buffer_to_texture(
+                        wgpu::TexelCopyBufferInfo {
+                            buffer: &staging,
+                            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some((w * bpp) as u32), rows_per_image: Some(h as u32) },
+                        },
+                        wgpu::TexelCopyTextureInfo { texture: &r.texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                        wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+                    );
+                    self.staged += size;
+                }
+            }
             if let Some(previous) = self.residents.insert(key, r) {
                 // Region/format/profile changes replace a page without budget eviction.
                 // Keep unrelated groups warm, but release every binding to the old page.
