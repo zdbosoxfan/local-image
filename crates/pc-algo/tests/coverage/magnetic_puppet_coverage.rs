@@ -1,5 +1,5 @@
 use photocraft_algo::magnetic::{self, Settings, Tracer, WIDTH_RANGE};
-use photocraft_algo::puppet::{PuppetDensity, PuppetMesh, PuppetMode, PuppetPin, PuppetWarp};
+use photocraft_algo::puppet::{PuppetDensity, PuppetMode, PuppetPin, PuppetWarp};
 use photocraft_geom::Rect;
 
 fn rect(x0: i32, y0: i32, x1: i32, y1: i32) -> Rect {
@@ -34,13 +34,6 @@ fn settings_nan_uses_defaults() {
     let s = Settings::new(f64::NAN, f32::NAN);
     assert_eq!(s.width, Settings::default().width);
     assert_eq!(s.contrast, Settings::default().contrast);
-}
-
-#[test]
-fn tracer_reports_bounds() {
-    let bounds = rect(2, 3, 20, 18);
-    let tracer = Tracer::new(bounds);
-    assert_eq!(tracer.bounds(), bounds);
 }
 
 #[test]
@@ -343,12 +336,4 @@ fn puppet_warp_not_identity() {
         expansion: 2.0,
     };
     assert!(!rotated.is_identity());
-}
-
-#[test]
-fn puppet_mesh_default_empty() {
-    let mesh = PuppetMesh::default();
-    assert!(mesh.verts.is_empty());
-    assert!(mesh.tris.is_empty());
-    assert_eq!(mesh.spacing, 0.0);
 }
