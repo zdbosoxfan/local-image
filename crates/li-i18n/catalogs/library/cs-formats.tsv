@@ -161,3 +161,6 @@
 	{} HDR merges added	Přidaná sloučení HDR: {}
 	{} photos · exposures {} EV	Fotografie: {} · expozice {} EV
 	{groups} bracket sets · {skipped} ungrouped photos	Sady bracketingu: {groups} · nezařazené fotografie: {skipped}
+	{task} cancelled	{task}: zrušeno
+	{task} failed	{task}: selhalo
+	Assisted Culling complete: {scored} scored, {failed} failed	Asistované třídění dokončeno: ohodnoceno {scored}, selhalo {failed}

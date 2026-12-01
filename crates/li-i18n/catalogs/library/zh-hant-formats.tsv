@@ -161,3 +161,6 @@
 	{} HDR merges added	已新增 {} 個 HDR 合併
 	{} photos · exposures {} EV	{} 張照片 · 曝光 {} EV
 	{groups} bracket sets · {skipped} ungrouped photos	{groups} 組包圍曝光 · {skipped} 張照片未分組
+	{task} cancelled	{task}已取消
+	{task} failed	{task}失敗
+	Assisted Culling complete: {scored} scored, {failed} failed	輔助挑片完成：已評分 {scored} 張，{failed} 張失敗
