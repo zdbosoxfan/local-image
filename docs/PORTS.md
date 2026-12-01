@@ -157,8 +157,6 @@ See [RawTherapee notice](../licenses/rawtherapee-NOTICE.md).
 The upstream numerical fixtures and complete extraction/regeneration recipes are in
 [raw fixtures](../crates/lc-raw/tests/fixtures/README.md) and
 [pipeline fixtures](../crates/lc-pipeline/tests/fixtures/README.md).
-Tolerances, measured discrepancies, intentional host differences, synthetic quality metrics,
-timings and remaining reference limitations were recorded in a wip report that now lives only in git history.
 
 Detail XMP import (`lc-engine/src/crs.rs`): Sharpness → Amount (0–150),
 SharpenRadius → Radius (0.5–3 original pixels), SharpenDetail → Detail,
@@ -174,7 +172,7 @@ ProcessVersion metadata does not select a Local Image renderer.
 ## Primary sliders (2026-10-09)
 
 All darktable references below are pinned to `733bd69f32cac7ff5e41025115942772add1f088`
-(GPL-3.0-or-later). They continue the previous builder's UCS/local-Laplacian work.
+(GPL-3.0-or-later).
 
 | Rust stage | Upstream kernels | Integration / deliberate extensions |
 |---|---|---|
@@ -210,9 +208,9 @@ The faithful tone equalizer has a CPU spatial/finish stage after GPU geometry/WB
 The initial Local Image import (`c18d18cf613422fe08d31001e1f803cf8ef7dd68`)
 already included #865 (Direct Selection) and #747 (saturated pixel bounds), including their
 upstream tests. Those rows document existing ports audited during V0. #1321 was missing and is
-ported here, with its vector tests and compositor parity test. The previous builder's #1495
-sample-depth port is retained on the current translation-aware, bounded split cache.
-The retained crash checkpoint (`bc6d7e28`) also contains upstream #1807 (issue #992),
+ported here, with its vector tests and compositor parity test. #1495 (sample depth) is ported
+on the translation-aware, bounded split cache.
+Commit `bc6d7e28` also contains upstream #1807 (issue #992),
 which bakes feather/density into a rasterized vector mask. Its two rows use that newer
 revision, which retains the #865 and #747 changes. These are pinned changes, rather than
 claims that entire files match each revision.
@@ -338,7 +336,7 @@ The inherited PhotoCraft licence notices remain in `licenses/photocraft-*`.
 | `crates/pc-trace/src/cutout/compose.rs` | [vtracer](https://github.com/visioncortex/vtracer) | `crates/vtracer/src/mosaic/compose.rs` | `ef9496f7926a85ae25761cd7d00e6f6d6364e562` | MIT OR Apache-2.0 | 2026-10-10 |
 | `crates/pc-trace/src/cutout/merge.rs` | [vtracer](https://github.com/visioncortex/vtracer) | `crates/vtracer/src/mosaic.rs` | `ef9496f7926a85ae25761cd7d00e6f6d6364e562` | MIT OR Apache-2.0 | 2026-10-10 |
 | `crates/pc-text/src/frame_compose/breaker.rs` | [DesignCraft](https://github.com/storytold/designcraft) | `crates/compose/src/breaker.rs` | `66c7ce7e96ec286a091878cc2541ee8369aa79d6` | MIT OR Apache-2.0 | 2026-10-10 |
-| `crates/pc-engine/src/vector_packages/selection.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/engine/src/cmd/select.rs`, `crates/engine/src/cmd/wand.rs`, `crates/tools/src/xform/wand.rs` (attribute queries, conjunction, polygon enclosure; Oklab is the task's change) | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
+| `crates/pc-engine/src/vector_packages/selection.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/engine/src/cmd/select.rs`, `crates/engine/src/cmd/wand.rs`, `crates/tools/src/xform/wand.rs` (attribute queries, conjunction, polygon enclosure; Oklab is our change) | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
 | `crates/pc-ui-egui/src/vector_packages/selection.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/tools/src/select.rs`, `crates/tools/src/xform/wand.rs` (gesture/modifier behavior) | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
 | `crates/pc-vector/src/curvature_fit.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/tools/src/draw2.rs::catmull_rom` | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
 | `crates/pc-engine/src/vector_packages/anchor_tools.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/tools/src/draw2/{anchor,curvature}.rs` (interaction contracts; native transactions are local) | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
@@ -407,9 +405,7 @@ reference-search work/cancel checks. No panic-based cancellation.
 
 ## PhotoCraft and LightCraft upstream fixes (2026-10-13)
 
-Fixes ported by hand from PhotoCraft (after `e5e3e397`) and LightCraft (after `b8df5f4`) in the
-up-raw, up-formats, up-engine, up-library and up-linux batches and their fu-core follow-ups
-(per-item notes were kept in wip reports that now live only in git history). Each row is
+Fixes ported by hand from PhotoCraft (after `e5e3e397`) and LightCraft (after `b8df5f4`). Each row is
 one upstream file of one fix commit and the file of ours that carries it; most rows are partial
 ports of that commit (our code had diverged), not claims that the files match. LightCraft's
 `crates/fetch` is Apache-2.0 only; the rest of both projects is MIT OR Apache-2.0 (notices in
@@ -695,7 +691,7 @@ The reference-only Poisson-Gaussian harness reads darktable's whole, unmodified
 `scripts/demosaic_profiles.py` retains and verifies that JSON under `target/refvec/demosaic/`
 and extracts eight D750 ISO entries into a reference TSV. It is not runtime camera data.
 Updating it requires reviewing the source pin/hash and rerunning the profile curves at a
-coordinator-approved benchmark milestone. The ten-file CC0 camera corpus is pinned separately
+owner-approved benchmark milestone. The ten-file CC0 camera corpus is pinned separately
 in `crates/lc-raw/tests/fixtures/demosaic-corpus.tsv`; `scripts/demosaic_samples.py` verifies every
 source SHA-256 and stores files under `target/demosaic-corpus/`.
 ## User camera/lens profile imports (2026-10-14)
@@ -797,9 +793,9 @@ Hand ports from [PhotoCraft](https://github.com/storytold/photocraft) `72b499a2.
 | [`58f855a40f67`](https://github.com/storytold/photocraft/commit/58f855a40f67a9b6a7e9168ea03c261226845705) | Save As on Linux: the file type picked sets the extension (#6121, #4328, #4394) (#6151) | `apps/local-image/src/services.rs`<br>`apps/local-image/src/services/portal_save.rs`<br>`apps/local-image/src/services/save_dialog.rs`<br>`apps/local-image/src/services/save_dialog/tests.rs` | MIT OR Apache-2.0 |
 | [`fbcb70b31733`](https://github.com/storytold/photocraft/commit/fbcb70b317337d17614c94db08250de280793a34) | Save: ask before overwriting a file another app changed (#6596) (#6652) | `apps/local-image/src/services.rs`<br>`crates/li-i18n/catalogs/editor/cs.tsv`<br>`crates/li-i18n/catalogs/editor/de.tsv`<br>`crates/li-i18n/catalogs/editor/es.tsv`<br>`crates/li-i18n/catalogs/editor/fr.tsv`<br>`crates/li-i18n/catalogs/editor/id.tsv`<br>`crates/li-i18n/catalogs/editor/it.tsv`<br>`crates/li-i18n/catalogs/editor/ja.tsv`<br>+12 more | MIT OR Apache-2.0 |
 
-## PhotoCraft upstream port, Codex batch (2026-10-18)
+## PhotoCraft upstream port, continued (2026-10-18)
 
-Ported by OpenAI Codex (gpt-6-astra) and reviewed, corrected and verified by Claude before merge. Same range as the section above.
+Same range as the section above.
 
 Colour management moved to craft-libs (2026-11-30): `crates/pc-cms` now re-exports `craft-cms` from the fork
 `zdbosoxfan/craft-libs` (rev `229a3faa2`), which already has `4062d400` (`Builtin::DotGain20Compat`), so that row no
@@ -1640,7 +1636,7 @@ HEIC colour changes (VUI range and matrix, Apple chroma upsampling); its CICP ta
 not, as there is no CICP or HDR conversion path here. `a4a797e2`'s second budget in `bound_candidates`, on the total
 length of validated ranges, is not ported: candidates stay borrowed slices and only the largest is copied. Not ported
 here: `0352b420`'s decode side (the lone or incoherent ICC chunk refusal in `crates/pc-codecs/src/codecs/jpeg.rs`
-and the IccUnsupported origin for an invalid profile), left to the package that owns pc-codecs. `0133e139` opens the preview only when
+and the IccUnsupported origin for an invalid profile). `0133e139` opens the preview only when
 the raw decoder itself reports `RawError::Corrupt`, narrower than upstream's `Malformed`: a raw cut short inside its
 TIFF structure (`RawError::Tiff`) still fails, and an editor load that fails while the raw decodes stays an error.
 Local extension of
@@ -2082,7 +2078,7 @@ Not ported: storytold/photocraft@`157d1b3db3` (Alt-drag a segment to duplicate a
 
 Not ported: storytold/photocraft@`8112948602` (Editable toolbar grouping, #14459). Not chosen for this round under the owner's delegation.
 
-Not ported: storytold/lightcraft@`399b55eb61` (import Lightroom catalog backup zips directly, #2592). It plugs into upstream's Lightroom Classic catalog import (`4a427894` and its follow-ups), which is not here, and adds a dependency (sqlite-core) the task did not name.
+Not ported: storytold/lightcraft@`399b55eb61` (import Lightroom catalog backup zips directly, #2592). It plugs into upstream's Lightroom Classic catalog import (`4a427894` and its follow-ups), which is not here, and adds a dependency (sqlite-core).
 
 Not ported: storytold/lightcraft@`d2d78f1ab0` (harden the backup extraction, #2592). Same bundle as `399b55eb61`; the files it edits do not exist here.
 

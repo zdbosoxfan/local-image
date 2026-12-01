@@ -2922,7 +2922,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Vector selection, adapted from VectorCraft engine/cmd/{select,wand}.rs and tools/xform/wand.rs at d522c1d7be4035bd4f4a84cd6ebfca44f5155092 (MIT OR Apache-2.0).",
-          "upstream": "crates/engine/src/cmd/select.rs, crates/engine/src/cmd/wand.rs, crates/tools/src/xform/wand.rs (attribute queries, conjunction, polygon enclosure; Oklab is the task's change)",
+          "upstream": "crates/engine/src/cmd/select.rs, crates/engine/src/cmd/wand.rs, crates/tools/src/xform/wand.rs (attribute queries, conjunction, polygon enclosure; Oklab is our change)",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-engine/src/vector_packages/selection.rs",
           "licence": "MIT OR Apache-2.0",
