@@ -597,26 +597,37 @@ fn all_metadata_lists_exif_and_xmp() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Convert to DNG: a corpus raw (skipped without the corpus) becomes a DNG next to it with the
-/// photo relinked and its edits kept; undo goes back to the original; non-raws are skipped.
-#[test]
-fn convert_raw_to_dng() {
-    let corpus = std::env::var_os("LIGHTCRAFT_CORPUS")
+/// The corpus NEF used by the ignored DNG tests; panics when it is absent, so `--ignored` never passes without it.
+fn corpus_nef() -> PathBuf {
+    let path = std::env::var_os("LIGHTCRAFT_CORPUS")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus"))
         .join("raw/nef-nikon-d5100-uncompressed.nef");
+    assert!(path.is_file(), "{} absent: see docs/GPU-VALIDATION.md, Raw corpus DNG gates", path.display());
+    path
+}
+
+/// Convert to DNG skips a photo that is not a raw.
+#[test]
+fn convert_to_dng_skips_non_raws() {
     let mut s = Session::new().with_fs();
-    // a non-raw is skipped
-    let dir = temp_dir("todng");
+    let dir = temp_dir("todng-nonraw");
     let png = dir.join("a.png");
     write_png(&png, 3);
     s.execute("library.import", &json!({"paths": [png.to_string_lossy()]})).unwrap();
     let r = s.execute("photo.convertToDng", &json!({})).unwrap();
     assert_eq!((r["converted"].as_array().unwrap().len(), r["skipped"].as_array().unwrap().len()), (0, 1));
-    if !corpus.exists() {
-        eprintln!("skip: {} absent", corpus.display());
-        return;
-    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Convert to DNG: a corpus raw becomes a DNG next to it with the photo relinked and its edits
+/// kept; undo goes back to the original.
+#[test]
+#[ignore = "needs corpus/raw/nef-nikon-d5100-uncompressed.nef (raw.pixls.us, CC0; LIGHTCRAFT_CORPUS overrides the root)"]
+fn convert_raw_to_dng() {
+    let corpus = corpus_nef();
+    let mut s = Session::new().with_fs();
+    let dir = temp_dir("todng");
     let nef = dir.join("shot.nef");
     std::fs::copy(&corpus, &nef).unwrap();
     s.execute("library.import", &json!({"paths": [nef.to_string_lossy()]})).unwrap();
@@ -832,15 +843,9 @@ fn gps_typed_in_is_saved_to_xmp() {
 
 /// DNG export compression: lossless, zip and none all decode; none is the biggest.
 #[test]
+#[ignore = "needs corpus/raw/nef-nikon-d5100-uncompressed.nef (raw.pixls.us, CC0; LIGHTCRAFT_CORPUS overrides the root)"]
 fn dng_export_compression_choices() {
-    let corpus = std::env::var_os("LIGHTCRAFT_CORPUS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus"))
-        .join("raw/nef-nikon-d5100-uncompressed.nef");
-    if !corpus.exists() {
-        eprintln!("skip: {} absent", corpus.display());
-        return;
-    }
+    let corpus = corpus_nef();
     let mut s = Session::new().with_fs();
     s.execute("library.import", &json!({"paths": [corpus.to_string_lossy()]})).unwrap();
     let id = s.active().unwrap();
