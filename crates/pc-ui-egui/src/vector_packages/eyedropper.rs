@@ -2,6 +2,7 @@
 //! at d522c1d7be4035bd4f4a84cd6ebfca44f5155092 (MIT OR Apache-2.0).
 //! Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors.
 //! Raw egui press/move/release captures preview; the existing canvas owns coordinates/hit scope.
+use crate::vector_packages::tool_owner::ToolOwner;
 use egui::{Event, Key, PointerButton, Pos2, Rect, Ui};
 use photocraft_doc::{Document, LayerId};
 use photocraft_engine::{
@@ -313,9 +314,7 @@ mod app_gpu;
 pub struct AppBridge {
     pub tool: Option<Tool>,
     pub state: State,
-    owner: Option<crate::state::Tool>,
-    persona: Option<photocraft_engine::toolsets::Persona>,
-    module: Option<crate::Module>,
+    owner: Option<ToolOwner>,
 }
 fn bridge_key() -> egui::Id {
     egui::Id::new("vector-styles-38-eyedropper")
@@ -333,17 +332,12 @@ pub fn activate(app: &crate::PhotocraftApp, ctx: &egui::Context, tool: Option<To
     if let Some(tool) = tool {
         b.state.options.tool = tool;
     }
-    b.owner = Some(app.ui.tool);
-    b.persona = Some(app.session.prefs().toolbar.persona);
-    b.module = Some(app.current_module);
+    b.owner = Some(ToolOwner::capture(app));
     save_bridge(ctx, b);
 }
 pub fn frame(app: &crate::PhotocraftApp, ctx: &egui::Context) {
     let mut b = bridge(ctx);
-    if b.owner.is_some_and(|t| t != app.ui.tool)
-        || b.persona.is_some_and(|p| p != app.session.prefs().toolbar.persona)
-        || b.module.is_some_and(|m| m != app.current_module)
-    {
+    if b.owner.is_some_and(|o| !o.is_current(app)) {
         b.tool = None;
     }
     b.state.synchronize(&app.session, b.tool.is_some() && app.ui.dialogs.is_empty() && ctx.input(|i| i.focused));
@@ -404,7 +398,7 @@ pub fn display_doc(app: &crate::PhotocraftApp, idx: usize, ctx: &egui::Context) 
         return None;
     }
     let b = bridge(ctx);
-    if b.tool.is_none() || b.owner != Some(app.ui.tool) || b.persona != Some(app.session.prefs().toolbar.persona) || b.module != Some(app.current_module) {
+    if b.tool.is_none() || b.owner.is_none_or(|o| !o.is_current(app)) {
         return None;
     }
     let c = b.state.capture.as_ref()?;
