@@ -61,9 +61,12 @@ pub fn pressured() -> bool {
     let state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
     state.sample.is_some_and(|(sample, at)| at.elapsed() < Duration::from_secs(10) && pressure(sample, state.ram_free))
 }
+/// Free device memory, capped by free host RAM when the two are one pool.
+fn usable_free(sample: Sample, ram_free: u64) -> u64 {
+    if sample.unified { sample.free.min(ram_free) } else { sample.free }
+}
 fn pressure(sample: Sample, ram_free: u64) -> bool {
-    let free = if sample.unified { sample.free.min(ram_free) } else { sample.free };
-    sample.local && (sample.busy || free < sample.total / 8)
+    sample.local && (sample.busy || usable_free(sample, ram_free) < sample.total / 8)
 }
 /// Each app GPU consumer gets at most a quarter of currently free memory, leaving room for
 /// the other consumer, display and transient allocations. Without a local sample it returns
@@ -78,9 +81,8 @@ pub fn budget(requested: u64, s: Sample, ram_free: u64) -> u64 {
     if !s.local {
         return requested;
     }
-    let free = if s.unified { s.free.min(ram_free) } else { s.free };
     let headroom = s.total / 10;
-    requested.min(free.saturating_sub(headroom) / if s.busy { 16 } else { 4 })
+    requested.min(usable_free(s, ram_free).saturating_sub(headroom) / if s.busy { 16 } else { 4 })
 }
 /// Holds local pressure from before submission until the prompt reaches a terminal state.
 /// Network servers use their own VRAM and never hold a local reservation.
