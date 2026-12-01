@@ -104,41 +104,35 @@ fn full_quality_benchmark() -> TestResult {
         let mut cases = Vec::new();
         let mut scores = Vec::new();
         let mut alternate = Vec::new();
+        // Score the preset's own fitter and, except for pixel art, the other fitter.
+        let mut measure = |c: Case| -> TestResult {
+            let image = Image { width: c.input.width(), height: c.input.height(), rgba: c.input.as_raw() };
+            let params = Params::for_preset(preset);
+            let start = Instant::now();
+            let out = trace(image, &params)?;
+            scores.push(score(&c, &out, start.elapsed().as_secs_f64())?);
+            if preset != Preset::PixelArt {
+                let mut params = params;
+                params.fitter = if params.fitter == Fitter::Potrace { Fitter::Spline } else { Fitter::Potrace };
+                let start = Instant::now();
+                let out = trace(image, &params)?;
+                alternate.push(score(&c, &out, start.elapsed().as_secs_f64())?);
+            }
+            cases.push(c);
+            Ok(())
+        };
         for i in 0..30 {
             if matches!(preset, Preset::BlackWhite | Preset::Silhouette) && i >= 6 {
                 continue;
             }
             for size in [256, 512, 1024] {
                 for variant in Variant::ALL {
-                    let c = case(i, size, variant)?;
-                    let params = Params::for_preset(preset);
-                    let start = Instant::now();
-                    let out = trace(Image { width: size, height: size, rgba: c.input.as_raw() }, &params)?;
-                    scores.push(score(&c, &out, start.elapsed().as_secs_f64())?);
-                    if preset != Preset::PixelArt {
-                        let mut params = params;
-                        params.fitter = if params.fitter == Fitter::Potrace { Fitter::Spline } else { Fitter::Potrace };
-                        let start = Instant::now();
-                        let out = trace(Image { width: size, height: size, rgba: c.input.as_raw() }, &params)?;
-                        alternate.push(score(&c, &out, start.elapsed().as_secs_f64())?);
-                    }
-                    cases.push(c);
+                    measure(case(i, size, variant)?)?;
                 }
             }
         }
         for c in external_cases_for(preset)? {
-            let params = Params::for_preset(preset);
-            let start = Instant::now();
-            let out = trace(Image { width: c.input.width(), height: c.input.height(), rgba: c.input.as_raw() }, &params)?;
-            scores.push(score(&c, &out, start.elapsed().as_secs_f64())?);
-            if preset != Preset::PixelArt {
-                let mut params = params;
-                params.fitter = if params.fitter == Fitter::Potrace { Fitter::Spline } else { Fitter::Potrace };
-                let start = Instant::now();
-                let out = trace(Image { width: c.input.width(), height: c.input.height(), rgba: c.input.as_raw() }, &params)?;
-                alternate.push(score(&c, &out, start.elapsed().as_secs_f64())?);
-            }
-            cases.push(c);
+            measure(c)?;
         }
         let summarize = |scores: &[Score]| {
             serde_json::json!({
