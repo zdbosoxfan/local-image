@@ -639,7 +639,7 @@ mod tests {
             assert!((sum - 1.0).abs() < 1e-5, "{sigma}: {sum}");
             assert!((var.sqrt() - sigma).abs() / sigma < 0.05, "{sigma}: {}", var.sqrt());
         }
-        // Both shared policies now blur at 0.5 px (#706).
+        // Both shared policies blur at 0.5 px (#706).
         let mut imp = Frame::<f32>::new(9, 9);
         imp.set(4, 4, 1.0);
         assert!(imp.gaussian(0.5).get(4, 4) < 1.0);
