@@ -369,8 +369,8 @@ fn pnm_bomb_header_rejected() {
 
 #[test]
 fn pnm_header_alone_reserves_nothing_without_limits() {
-    // #1110: ASCII PGM/PPM reserved four bytes per declared sample before reading any. A
-    // 2³¹ × 2³¹ header asked for more than isize::MAX ("capacity overflow"), and PBM reserved
+    // ASCII PGM/PPM reserves nothing per declared sample before reading any: four bytes each
+    // for a 2³¹ × 2³¹ header is more than isize::MAX ("capacity overflow"), and PBM would reserve
     // 2⁶² bytes before finding the raster missing (an abort).
     let none = opts(Limits::none());
     let side = 1u32 << 31;
@@ -396,7 +396,7 @@ fn pnm_header_sizes_that_overflow_usize_are_errors_without_limits() {
 
 #[test]
 fn ascii_pnm_with_the_tightest_layout_still_decodes() {
-    // The capacity bound for #1110 must not cut off files with no slack: PBM digits need no
+    // The ASCII capacity bound must not cut off files with no slack: PBM digits need no
     // separator, and the last ASCII sample needs no trailing whitespace.
     assert_eq!(decode(b"P1\n3 1\n010").unwrap().data(), &[255, 0, 255]);
     assert_eq!(decode(b"P2\n3 1\n255\n1 2 3").unwrap().data(), &[1, 2, 3]);

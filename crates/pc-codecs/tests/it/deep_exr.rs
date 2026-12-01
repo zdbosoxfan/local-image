@@ -375,7 +375,7 @@ fn opaque_front_hides_back() {
     assert!((a - 1.0).abs() < 1e-6, "alpha {a}");
 }
 
-/// Deep EXR is HDR: colour above 1.0 survives the composite (it used to be clamped), and a
+/// Deep EXR is HDR: colour above 1.0 survives the composite unclamped, and a
 /// tiled file whose edge tiles are narrower than the tile size decodes like the scan lines.
 #[test]
 fn hdr_colour_is_kept_and_edge_tiles_match_scanlines() {
@@ -590,7 +590,7 @@ fn hostile_sizes_and_offsets_error() {
     assert!(matches!(decode_deep_exr(&far, &Limits::none()), Err(CodecError::Malformed { .. })));
 }
 
-/// #4958: a deep tile's count table may be stored at the full tile size, and that size comes
+/// A deep tile's count table may be stored at the full tile size, and that size comes
 /// from the header alone: nothing ties it to the data window. One 1024×1024 tile over a 4×4
 /// image, its table stored at that size, makes a compressed file of tens of KB whose table
 /// inflates to 4 MiB, plus as much again for the copy that undoes the byte split. Under a
@@ -639,7 +639,7 @@ fn deep_tile_count_table_is_admitted_against_max_alloc() {
     }
 }
 
-/// #4958, the edges of that admission. A tile of the largest size exr accepts (2^30 - 2 a side,
+/// The edges of that admission. A tile of the largest size exr accepts (2^30 - 2 a side,
 /// a 2^62 byte count table) decodes from a clipped table under every budget, including no limits,
 /// where its full size passes the check and is only tried as the data arrives. Each tile is
 /// admitted on its own, because its table is freed before the next chunk: three 16×16 tiles over
@@ -866,7 +866,7 @@ fn gen_deep_cropped(
     out
 }
 
-/// A cropped render opens on the full display-window stage: MY27-style renders carry a
+/// A cropped render opens on the full display-window stage: its header carries a
 /// `display_window` of the full frame (e.g. 4000×3000) while the deep data window is the
 /// render pass's crop inside it. The image must open at stage size with the data at its
 /// crop offset, transparent elsewhere — not cropped to the data window.
