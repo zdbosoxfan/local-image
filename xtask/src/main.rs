@@ -117,6 +117,12 @@ fn version() -> Result<String> {
     bail!("could not read [workspace.package] version from Cargo.toml")
 }
 
+/// `version` without its pre-release tag (`0.8.0-alpha` is `0.8.0`), for installer fields that
+/// take numbers only.
+fn numeric_version(version: &str) -> &str {
+    version.split('-').next().unwrap_or(version)
+}
+
 /// The cargo that started xtask (`$CARGO`), so nested builds use the same toolchain.
 fn cargo() -> Command {
     Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
@@ -306,8 +312,8 @@ fn pe_header(path: &Path) -> Result<(u16, u16)> {
 
 fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
     let v = version()?;
-    // MSI ProductVersion is numeric (major.minor.build): pre-release tags are dropped there.
-    let msi_version = v.split('-').next().unwrap_or(&v).to_owned();
+    // MSI ProductVersion is numeric (major.minor.build).
+    let msi_version = numeric_version(&v);
     let (target, machine) = match arch {
         "x64" => ("x86_64-pc-windows-msvc", 0x8664),
         "x86" => ("i686-pc-windows-msvc", 0x14C),

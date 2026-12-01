@@ -4,7 +4,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::{build_env, cargo, copy_dir, copy_distribution_attributions, dist, root, run, sha256_hex, target_dir, version};
+use crate::{build_env, cargo, copy_dir, copy_distribution_attributions, dist, numeric_version, root, run, sha256_hex, target_dir, version};
 
 const ID: &str = "io.github.zdbosoxfan.LocalImage";
 
@@ -92,19 +92,19 @@ pub fn package(skip_build: bool) -> Result<()> {
 </dict></array></plist>
 "#,
     )?;
+    let numeric = numeric_version(&version);
     let mut cmd = Command::new("pkgbuild");
     cmd.arg("--root").arg(&payload).arg("--component-plist").arg(&components).args([
         "--identifier",
         ID,
         "--version",
-        version.split('-').next().unwrap_or(&version),
+        numeric,
         "--install-location",
         "/Applications",
     ]);
     let component = stage.join("LocalImage-component.pkg");
     run("build app component", cmd.arg(&component))?;
     let distribution = stage.join("Distribution.xml");
-    let numeric = version.split('-').next().unwrap_or(&version);
     std::fs::write(
         &distribution,
         format!(
@@ -197,7 +197,7 @@ fn make_icon(stage: &Path, resources: &Path) -> Result<()> {
 }
 
 fn info_plist(version: &str) -> String {
-    let numeric = version.split('-').next().unwrap_or(version);
+    let numeric = numeric_version(version);
     let version = version.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
