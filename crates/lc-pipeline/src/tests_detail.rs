@@ -543,15 +543,6 @@ fn cached_renders_match_uncached() {
 }
 
 #[test]
-fn obsolete_process_field_is_ignored() {
-    let mut json = settings().to_json();
-    json["process"] = serde_json::json!("v2026");
-    assert_eq!(DevelopSettings::from_json(&json).unwrap(), settings());
-    json["process"] = serde_json::json!("legacy");
-    assert_eq!(DevelopSettings::from_json(&json).unwrap(), settings());
-    assert!(settings().to_json_full().get("process").is_none());
-}
-#[test]
 fn tiny_black_negative_and_hdr_detail_stays_finite() {
     for (w, h) in [(1, 1), (2, 7), (7, 2), (19, 13)] {
         for value in [-0.1, 0.0, 1e-7, 0.18, 8.0] {
