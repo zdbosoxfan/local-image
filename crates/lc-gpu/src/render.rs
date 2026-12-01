@@ -940,41 +940,32 @@ pub fn render(
         prep.selection = Some((lin.clone(), l));
     }
     lap("planes", &mut t, &mut cx);
-    if let Some(original) = &stack_settings {
-        let (result, stack, counts) =
-            render_stack(&mut cx, &prepared_lin, &prep, &plan, original, info, req, method, stack_base_key, stack_cache, fault);
-        cx.flush(); // Publish cached buffers only after their commands have been submitted.
-        if let Some(c) = stages {
-            *c.stack_renders.lock().unwrap_or_else(|e| e.into_inner()) = counts;
-            c.put(Entry {
-                src: src.clone(),
-                capture,
-                clip: info.clip_confidence.clone(),
-                geo: plan.geo,
-                sampled,
-                lin: Some((plan.lin_key, lin)),
-                planes,
-                primary,
-                native_primary,
-                stack,
-            });
+    let (stacked, stack, counts) = match &stack_settings {
+        Some(original) => {
+            let (result, stack, counts) =
+                render_stack(&mut cx, &prepared_lin, &prep, &plan, original, info, req, method, stack_base_key, stack_cache, fault);
+            cx.flush(); // Publish cached buffers only after their commands have been submitted.
+            (Some(result), stack, counts)
         }
-        return result;
-    }
+        None => (None, Vec::new(), (0, 0)),
+    };
     if let Some(c) = stages {
-        *c.stack_renders.lock().unwrap_or_else(|e| e.into_inner()) = (0, 0);
+        *c.stack_renders.lock().unwrap_or_else(|e| e.into_inner()) = counts;
         c.put(Entry {
             src: src.clone(),
             capture,
             clip: info.clip_confidence.clone(),
             geo: plan.geo,
             sampled,
-            lin: Some((plan.lin_key, lin.clone())),
+            lin: Some((plan.lin_key, lin)),
             planes,
             primary,
             native_primary,
-            stack: Vec::new(),
+            stack,
         });
+    }
+    if let Some(result) = stacked {
+        return result;
     }
 
     // 4. masks
