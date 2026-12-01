@@ -245,28 +245,22 @@ pub(crate) fn mix_by_selection(old: &Surface, new: &Surface, sel: &Surface) -> S
     out
 }
 
-/// Smart-filter hook: re-applies a stored filter of this module (`None` for other ids).
-pub fn apply_to_surface(id: &str, params: &Value, surf: &Surface, canvas: Rect) -> Option<Surface> {
+/// Smart-filter hook: re-applies a stored filter of this module (`Ok(None)` for other ids).
+pub fn apply_to_surface(id: &str, params: &Value, surf: &Surface, canvas: Rect) -> Result<Option<Surface>> {
     apply_to_surface_in(id, params, surf, canvas, None)
 }
 
-/// Smart-filter adapter with the document's RGB profile; `None` retains the sRGB API.
-pub fn apply_to_surface_in(id: &str, params: &Value, surf: &Surface, canvas: Rect, profile: Option<&photocraft_cms::Profile>) -> Option<Surface> {
-    match id {
-        LENS => {
-            lens_surface(surf, canvas, &lens_setup(id, params, canvas, None, None).ok()?, profile.unwrap_or_else(|| photocraft_cms::Builtin::Srgb.profile()))
-                .ok()
-        }
-        WIDE => Some(wideangle::apply(surf, canvas, &wide_params(id, params, None).ok()?, Interp::Bicubic)),
-        RAW => camera_raw_surface_in(
-            surf,
-            canvas.union(&surf.content_bounds()),
-            &raw_params(id, params).ok()?,
-            profile.unwrap_or_else(|| photocraft_cms::Builtin::Srgb.profile()),
-        )
-        .ok(),
-        _ => None,
-    }
+/// Smart-filter adapter with the document's RGB profile (`None` = sRGB). Stored params that no
+/// longer parse are an `Err`, so the filter is not silently dropped from the render.
+pub fn apply_to_surface_in(id: &str, params: &Value, surf: &Surface, canvas: Rect, profile: Option<&photocraft_cms::Profile>) -> Result<Option<Surface>> {
+    let profile = profile.unwrap_or_else(|| photocraft_cms::Builtin::Srgb.profile());
+    let out = match id {
+        LENS => lens_surface(surf, canvas, &lens_setup(id, params, canvas, None, None)?, profile)?,
+        WIDE => wideangle::apply(surf, canvas, &wide_params(id, params, None)?, Interp::Bicubic),
+        RAW => camera_raw_surface_in(surf, canvas.union(&surf.content_bounds()), &raw_params(id, params)?, profile)?,
+        _ => return Ok(None),
+    };
+    Ok(Some(out))
 }
 
 // Commands
@@ -595,7 +589,7 @@ mod tests {
         // A curve an older editor saved must still re-apply as a Smart Filter.
         let surf = s.active().unwrap().doc.layer(s.active().unwrap().active_layer.unwrap()).unwrap().surface().unwrap().clone();
         let stored = apply_to_surface(RAW, &json!({"pointCurve": legacy_curve, "exposure": 1.0}), &surf, Rect::new(0, 0, 120, 80));
-        assert!(stored.is_some(), "a stored legacy curve must not drop the whole filter");
+        assert!(matches!(stored, Ok(Some(_))), "a stored legacy curve must not drop the whole filter");
         // Smart filter.
         let mut s = session(8);
         s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
@@ -666,6 +660,22 @@ mod smart_filter_tests {
             }
         }
     }
+
+    #[test]
+    fn unreadable_stored_params_fail_the_render_instead_of_skipping_the_filter() {
+        let area = Rect::new(0, 0, 8, 8);
+        let mut source = Surface::new(PixelFormat { mode: ColorMode::Rgb, sample: SampleType::U8, alpha: true });
+        source.write_region(area, &[0.5; 8 * 8 * 4]);
+        for (id, params) in [
+            (LENS, json!({"edge": "mirror"})),
+            (LENS, json!({"profile": "fisheye"})),
+            (WIDE, json!({"constraints": [{"a": [0, 0]}]})),
+            (RAW, json!({"exposure": "bright"})),
+        ] {
+            let r = crate::filters::apply_filter_to_surface_in(id, &params, &source, area, None, area, None);
+            assert!(matches!(r, Err(EngineError::BadParams { .. })), "{id} {params}: {r:?}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -720,7 +730,7 @@ mod lens_database_tests {
         let before = d.doc.layer(d.active_layer.unwrap()).unwrap().surface().unwrap().clone();
         let canvas = Rect::new(0, 0, 120, 80);
         let profile = crate::color_cmds::composite_profile(&d.doc);
-        let again = apply_to_surface_in(LENS, &r["params"], &before, canvas, Some(&profile)).unwrap();
+        let again = apply_to_surface_in(LENS, &r["params"], &before, canvas, Some(&profile)).unwrap().unwrap();
         assert_eq!(again.read_region(canvas), direct.read_region(canvas));
         // An unknown lens keeps the generic fallback; its Auto Scale leaves no half-transparent
         // corner either (border pixel centres now sample inside the frame).
