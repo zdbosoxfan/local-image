@@ -12,10 +12,6 @@ use crate::family::{Family, InpaintMethod, RefMethod, Role};
 use crate::imaging::{self, Rect};
 use crate::workflows::{self, LoraUse};
 
-#[cfg(test)]
-#[path = "ops_generation_tests.rs"]
-mod generation_tests;
-
 /// What turns a request into a graph: a family's builder, or an official-template recipe.
 pub enum Engine<'a> {
     Builder { family: &'a Family, files: &'a workflows::Files },
@@ -985,40 +981,6 @@ fn prepare_refs(f: &Family, refs: &[RgbaImage]) -> Result<Vec<Vec<u8>>> {
         .collect()
 }
 
-#[cfg(test)]
-#[test]
-fn refinement_request_rejects_nonfinite_and_out_of_range_parameters() {
-    let mut r = GenerateRequest::new(ModelId::Klein4B, "a test");
-    assert!(r.validate().is_ok());
-    for value in [-0.1, 1.1, f32::NAN, f32::INFINITY] {
-        r.denoise = value;
-        assert!(r.validate().is_err());
-    }
-    r.denoise = 0.35;
-    r.refine = Some(RefineStep {
-        model: ModelId::Klein4B,
-        variant: String::new(),
-        strength: 0.4,
-        default_strength: false,
-        steps: None,
-        guidance: None,
-        loras: vec![],
-        scale: 1.0,
-    });
-    assert!(r.validate().is_ok());
-    for value in [0.0, 1e6, f32::NAN, f32::INFINITY] {
-        r.refine.as_mut().unwrap().scale = value;
-        assert!(r.validate().is_err());
-    }
-    r.refine.as_mut().unwrap().scale = 4.0;
-    for value in [-0.1, 2.0, f32::NAN, f32::INFINITY] {
-        r.refine.as_mut().unwrap().strength = value;
-        assert!(r.validate().is_err());
-    }
-    r.refine.as_mut().unwrap().strength = 1.0;
-    assert!(r.validate().is_ok());
-}
-
 /// CPU cutout on the real service path. No ComfyUI inventory or GPU is involved.
 pub fn cpu_cutout(image: &RgbaImage, better: bool, dir: &std::path::Path, ctl: &JobControl) -> Result<GrayImage> {
     ctl.check()?;
@@ -1040,8 +1002,46 @@ pub fn cutout_seconds(better: bool) -> Option<f32> {
 }
 
 #[cfg(test)]
-mod cutout_tier_tests {
+#[path = "ops_generation_tests.rs"]
+mod generation_tests;
+
+#[cfg(test)]
+mod tests {
     use super::*;
+
+    #[test]
+    fn refinement_request_rejects_nonfinite_and_out_of_range_parameters() {
+        let mut r = GenerateRequest::new(ModelId::Klein4B, "a test");
+        assert!(r.validate().is_ok());
+        for value in [-0.1, 1.1, f32::NAN, f32::INFINITY] {
+            r.denoise = value;
+            assert!(r.validate().is_err());
+        }
+        r.denoise = 0.35;
+        r.refine = Some(RefineStep {
+            model: ModelId::Klein4B,
+            variant: String::new(),
+            strength: 0.4,
+            default_strength: false,
+            steps: None,
+            guidance: None,
+            loras: vec![],
+            scale: 1.0,
+        });
+        assert!(r.validate().is_ok());
+        for value in [0.0, 1e6, f32::NAN, f32::INFINITY] {
+            r.refine.as_mut().unwrap().scale = value;
+            assert!(r.validate().is_err());
+        }
+        r.refine.as_mut().unwrap().scale = 4.0;
+        for value in [-0.1, 2.0, f32::NAN, f32::INFINITY] {
+            r.refine.as_mut().unwrap().strength = value;
+            assert!(r.validate().is_err());
+        }
+        r.refine.as_mut().unwrap().strength = 1.0;
+        assert!(r.validate().is_ok());
+    }
+
     #[test]
     fn bg_cutout_cancelled_tiers_never_load_models() {
         let ctl = JobControl::new();
@@ -1059,30 +1059,28 @@ mod cutout_tier_tests {
             assert!(error.to_string().contains("Install the selected"));
         }
     }
-}
 
-#[cfg(test)]
-#[test]
-fn lama_local_validation_and_cancellation_never_need_comfy() {
-    let ai = Ai::new("http://127.0.0.1:1");
-    let engine = RemoveEngine::Lama { models_dir: std::path::PathBuf::from("/nonexistent-lama") };
-    let rgb = RgbImage::new(8, 8);
-    let mask = GrayImage::from_pixel(8, 8, Luma([255]));
-    let ctl = JobControl::new();
-    assert!(ai.remove_objects(&rgb, &mask, &engine, 0, &ctl).unwrap_err().to_string().contains("Download AI Remove"));
-    ctl.cancel();
-    assert!(ai.remove_patch(&rgb, &mask, &engine, 0, &ctl).unwrap_err().is::<lightcraft_sysmem::jobs::Cancelled>());
-}
+    #[test]
+    fn lama_local_validation_and_cancellation_never_need_comfy() {
+        let ai = Ai::new("http://127.0.0.1:1");
+        let engine = RemoveEngine::Lama { models_dir: std::path::PathBuf::from("/nonexistent-lama") };
+        let rgb = RgbImage::new(8, 8);
+        let mask = GrayImage::from_pixel(8, 8, Luma([255]));
+        let ctl = JobControl::new();
+        assert!(ai.remove_objects(&rgb, &mask, &engine, 0, &ctl).unwrap_err().to_string().contains("Download AI Remove"));
+        ctl.cancel();
+        assert!(ai.remove_patch(&rgb, &mask, &engine, 0, &ctl).unwrap_err().is::<lightcraft_sysmem::jobs::Cancelled>());
+    }
 
-#[cfg(test)]
-#[test]
-fn auto_remove_uses_on_device_lama_only_when_comfy_is_unreachable() {
-    let ai = Ai::new("http://127.0.0.1:1");
-    let rgb = RgbImage::new(8, 8);
-    let mask = GrayImage::from_pixel(8, 8, Luma([255]));
-    let ctl = JobControl::new();
-    let auto = RemoveEngine::Auto { models_dir: std::path::PathBuf::from("/nonexistent-lama") };
-    assert!(ai.remove_objects(&rgb, &mask, &auto, 0, &ctl).unwrap_err().to_string().contains("Download AI Remove"));
-    let klein = ai.remove_objects(&rgb, &mask, &RemoveEngine::Klein, 0, &ctl).unwrap_err().to_string();
-    assert!(klein.contains("Cannot reach ComfyUI"), "{klein}");
+    #[test]
+    fn auto_remove_uses_on_device_lama_only_when_comfy_is_unreachable() {
+        let ai = Ai::new("http://127.0.0.1:1");
+        let rgb = RgbImage::new(8, 8);
+        let mask = GrayImage::from_pixel(8, 8, Luma([255]));
+        let ctl = JobControl::new();
+        let auto = RemoveEngine::Auto { models_dir: std::path::PathBuf::from("/nonexistent-lama") };
+        assert!(ai.remove_objects(&rgb, &mask, &auto, 0, &ctl).unwrap_err().to_string().contains("Download AI Remove"));
+        let klein = ai.remove_objects(&rgb, &mask, &RemoveEngine::Klein, 0, &ctl).unwrap_err().to_string();
+        assert!(klein.contains("Cannot reach ComfyUI"), "{klein}");
+    }
 }
