@@ -10,7 +10,7 @@ workspace = true
 [dependencies]
 li-color.workspace = true
 image.workspace = true
-kurbo = "=0.13.1"
+kurbo.workspace = true
 photocraft-doc.workspace = true
 photocraft-vector.workspace = true
 photocraft-geom = { workspace = true }
