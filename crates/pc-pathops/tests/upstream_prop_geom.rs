@@ -228,7 +228,7 @@ proptest! {
     /// Serde round trip of the document Path built from PathData is lossless in-memory (JSON Value).
     #[test]
     fn pathdata_serde_roundtrip(p in arb_path_data()) {
-        let p=photocraft_pathops::from_geometry(&p);
+        let p = photocraft_pathops::from_geometry(&p);
         let v = serde_json::to_value(&p).unwrap();
         let back: photocraft_doc::Path = serde_json::from_value(v).unwrap();
         prop_assert_eq!(back, p);
