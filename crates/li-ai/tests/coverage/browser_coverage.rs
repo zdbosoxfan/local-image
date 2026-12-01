@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use anyhow::Result;
 use li_ai::browser::*;
@@ -7,7 +6,7 @@ use li_ai::comfy::ObjectInfo;
 use li_ai::family::registry;
 use serde_json::{Value, json};
 
-// Test helpers
+use crate::support::TempDir;
 
 /// A minimal `Net` implementation for tests, serving canned responses.
 struct FakeNet {
@@ -28,18 +27,6 @@ impl Net for FakeNet {
         Ok(self.head)
     }
 }
-
-fn unique_temp_dir(prefix: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("{}-{}", prefix, uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn cleanup(dir: &PathBuf) {
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-// CatalogFile
 
 #[test]
 fn catalog_file_hf_path_edge_cases() {
@@ -75,8 +62,6 @@ fn catalog_file_size_prefers_exact() {
     let f3 = CatalogFile::default();
     assert_eq!(f3.size(), None);
 }
-
-// Item
 
 #[test]
 fn item_total_bytes_and_vram_gb_edge_cases() {
@@ -117,8 +102,6 @@ fn item_basic_controls_logic() {
     assert!(!default_item.basic_controls());
 }
 
-// family_for_label
-
 #[test]
 fn family_for_label_variants_and_unknown() {
     let reg = registry();
@@ -149,8 +132,6 @@ fn family_for_label_variants_and_unknown() {
     assert_eq!(family_for_label(reg, "Flux.3"), None);
 }
 
-// model_folder
-
 #[test]
 fn model_folder_handles_gguf_and_loader() {
     let reg = registry();
@@ -166,8 +147,6 @@ fn model_folder_handles_gguf_and_loader() {
     // Known family without Unet loader -> checkpoints
     assert_eq!(model_folder(reg, Some("sdxl"), "model.safetensors"), "checkpoints");
 }
-
-// parse_hf_list
 
 #[test]
 fn parse_hf_list_only_weights_and_skips_wrong_kind() {
@@ -229,8 +208,6 @@ fn parse_hf_list_handles_empty_and_malformed() {
     assert!(items[0].files.is_empty());
 }
 
-// parse_hf_tree
-
 #[test]
 fn parse_hf_tree_only_lfs_entries() {
     let tree = json!([
@@ -247,8 +224,6 @@ fn parse_hf_tree_only_lfs_entries() {
     assert!(!parsed.contains_key("model.bin"));
     assert!(!parsed.contains_key("README.md"));
 }
-
-// parse_manager
 
 #[test]
 fn parse_manager_parses_sizes_and_rejects_non_weights() {
@@ -306,8 +281,7 @@ fn parse_manager_parses_sizes_and_rejects_non_weights() {
     });
 
     let items = parse_manager(reg, &v);
-    // Only safetensors/gguf entries are kept; .pth and .ckpt excluded
-    // We expect: Qwen (diffusion_model), Some LoRA (lora), Huggingface placeholder (checkpoint)
+    // Only safetensors/gguf entries are kept: Qwen, Some LoRA and the Huggingface placeholder.
     assert_eq!(items.len(), 3);
 
     let qwen = items.iter().find(|i| i.title == "Qwen-Image Diffusion").unwrap();
@@ -324,8 +298,6 @@ fn parse_manager_parses_sizes_and_rejects_non_weights() {
     assert_eq!(hf_placeholder.files[0].name, "model.safetensors"); // from url
     assert_eq!(hf_placeholder.files[0].approx_bytes, Some(4_200_000_000));
 }
-
-// parse_template_index
 
 #[test]
 fn parse_template_index_filters_out_api_and_video() {
@@ -386,8 +358,6 @@ fn parse_template_index_filters_out_api_and_video() {
     assert_eq!(parsed[0].name, "image_qwen_image");
     assert_eq!(parsed[0].size, 31782757990);
 }
-
-// template_files
 
 #[test]
 fn template_files_deduplicates_and_requires_sha256() {
@@ -465,8 +435,6 @@ fn template_files_deduplicates_and_requires_sha256() {
     assert_eq!(vae.sha256.as_deref(), None); // first occurrence had md5 hash_type => no sha256
 }
 
-// template_item
-
 #[test]
 fn template_item_spreads_approx_bytes_and_preview_url() {
     let reg = registry();
@@ -501,8 +469,6 @@ fn template_item_spreads_approx_bytes_and_preview_url() {
     assert_eq!(item2.files[0].approx_bytes, None);
 }
 
-// urlencode
-
 #[test]
 fn urlencode_encodes_special_chars_and_spaces() {
     assert_eq!(urlencode("hello world"), "hello%20world");
@@ -511,8 +477,6 @@ fn urlencode_encodes_special_chars_and_spaces() {
     assert_eq!(urlencode("safe_chars-.~"), "safe_chars-.~");
     assert_eq!(urlencode(""), "");
 }
-
-// urls
 
 #[test]
 fn urls_respect_sources_and_views() {
@@ -547,8 +511,6 @@ fn urls_respect_sources_and_views() {
     assert!(!u3.iter().any(|(s, _)| *s == Source::HuggingFace || *s == Source::Civitai || *s == Source::Template));
     assert!(!u3.iter().any(|(s, _)| *s == Source::Community));
 }
-
-// items
 
 #[test]
 fn items_filters_by_search_family_and_gpu() {
@@ -617,21 +579,16 @@ fn items_filters_by_search_family_and_gpu() {
     // HF model has family sdxl via base_model tag, Civitai has family sdxl via baseModel
     assert_eq!(res.len(), 2);
 
-    // FitsGpu threshold: Big Model should have vram > 12 GB? Let's compute:
-    // sizeKB = 20_000_000 KB = 20_000_000 * 1024 bytes = 20_480_000_000 bytes ≈ 20.48 GB
-    // vram = ceil(20.48 * 1.2 + 1.5) = ceil(24.576 + 1.5) = ceil(26.076) = 27 GB
+    // The HF card has no size and the Civitai card needs about 27 GB, so nothing fits in 12 GB.
     let q_gpu = Query { view: View::FitsGpu(12.0), kind: Kind::Model, search: String::new(), sources: vec![] };
     let res = items(reg, &cfg, &q_gpu, &bodies);
-    // Both HF and Civitai? HF model has no size, so vram_gb None, so excluded. So only maybe none.
     assert!(res.is_empty());
 }
 
-// Cache
-
 #[test]
 fn cache_roundtrip_and_fetch() {
-    let dir = unique_temp_dir("li-browser-cache");
-    let cache = Cache::new(dir.clone());
+    let dir = TempDir::new("browser-cache");
+    let cache = Cache::new(dir.path());
     let url = "https://example.com/data.json";
     let body = b"[1,2,3]".to_vec();
 
@@ -661,28 +618,18 @@ fn cache_roundtrip_and_fetch() {
     let (cached_from_error, from_cache2) = cache.fetch(&net_error, url, true).unwrap();
     assert_eq!(cached_from_error, body);
     assert!(from_cache2);
-
-    cleanup(&dir);
 }
-
-// fetch_template
 
 #[test]
 fn fetch_template_rejects_bad_names() {
-    let dir = unique_temp_dir("li-browser-template");
     let cfg = Config { templates: "https://example.com/templates".to_string(), ..Default::default() };
     let net = FakeNet { bodies: BTreeMap::new(), head: None };
 
     for bad in ["bad/name", "../bad", "ok/../bad", "with spaces"] {
         let result = fetch_template(&cfg, &net, bad);
         assert!(result.is_err(), "expected error for name {bad:?}");
-        // error message should mention "bad template name"
-        // (not checked to allow variation)
     }
-    cleanup(&dir);
 }
-
-// plan
 
 #[test]
 fn plan_refuses_unverified_and_bad_host() {
@@ -739,8 +686,6 @@ fn plan_refuses_unverified_and_bad_host() {
     let err = plan_res.unwrap_err().to_string();
     assert!(err.contains("not installing"), "got: {err}");
 }
-
-// End of tests
 
 fn hf_card(id: &str, tags: &[&str], files: &[&str]) -> Item {
     let list = json!([{ "id": id, "tags": tags, "siblings": files.iter().map(|f| json!({"rfilename": f})).collect::<Vec<_>>() }]);
@@ -854,4 +799,81 @@ fn a_misplaced_component_file_does_not_stand_in_for_the_component() {
     .unwrap();
     let vaes: Vec<&PlannedFile> = p.files.iter().filter(|f| f.folder == "vae").collect();
     assert_eq!(vaes.len(), 1, "the family's VAE is still planned: {:?}", p.files);
+}
+
+#[test]
+fn lora_file_name_edge_cases() {
+    assert_eq!(lora_file_name("me/cool-style", "adapter_model.safetensors"), "cool-style-adapter_model.safetensors");
+    assert_eq!(lora_file_name("me/cool-style", "v2/pytorch_lora_weights.safetensors"), "cool-style-v2-pytorch_lora_weights.safetensors");
+    assert_eq!(lora_file_name("me/Cool-Style", "cool-style_v1.safetensors"), "cool-style_v1.safetensors");
+    assert_ne!(lora_file_name("a/x", "adapter_model.safetensors"), lora_file_name("b/y", "adapter_model.safetensors"));
+    assert_eq!(lora_file_name("me/repo", "folder/name with spaces.safetensors"), "repo-folder-name_with_spaces.safetensors");
+}
+
+#[test]
+fn hf_path_parses_resolve_urls() {
+    let f = CatalogFile {
+        url: "https://hf.co/Comfy-Org/flux2-klein-4B/resolve/main/split_files/diffusion_models/flux-2-klein-4b.safetensors?download=true".into(),
+        ..Default::default()
+    };
+    assert_eq!(f.hf_path("https://hf.co"), Some(("Comfy-Org/flux2-klein-4B".into(), "split_files/diffusion_models/flux-2-klein-4b.safetensors".into())));
+    let bad = CatalogFile { url: "https://hf.co/Comfy-Org/flux2-klein-4B".into(), ..Default::default() };
+    assert_eq!(bad.hf_path("https://hf.co"), None);
+    let base = "https://hf.co/";
+    assert_eq!(f.hf_path(base), Some(("Comfy-Org/flux2-klein-4B".into(), "split_files/diffusion_models/flux-2-klein-4b.safetensors".into())));
+}
+
+#[test]
+fn items_filters_by_search_family_gpu_and_sorts() {
+    let reg = registry();
+    let cfg = Config::default();
+    let hf_v = json!([
+        {
+            "id": "x/alpha",
+            "tags": ["pony", "text-to-image"],
+            "siblings": [{"rfilename": "alpha.safetensors"}]
+        },
+        {
+            "id": "y/beta",
+            "tags": ["lora", "pony"],
+            "siblings": [{"rfilename": "beta.safetensors"}]
+        }
+    ]);
+    let civ_v = json!({"items": [
+        {
+            "id": 200,
+            "name": "Gamma",
+            "type": "LORA",
+            "nsfw": false,
+            "modelVersions": [{
+                "baseModel": "Pony",
+                "files": [{"name": "gamma.safetensors", "sizeKB": 100.0, "hashes": {"SHA256": "A".repeat(64)}, "downloadUrl": "https://civitai.com/api/download/models/200"}]
+            }]
+        }
+    ]});
+    let bodies = vec![(Source::HuggingFace, hf_v), (Source::Civitai, civ_v)];
+    let q = Query { view: View::Family("pony".into()), kind: Kind::Lora, search: "a".into(), sources: vec![] };
+    let result = items(reg, &cfg, &q, &bodies);
+    assert_eq!(result.len(), 2);
+    assert!(result.iter().any(|i| i.title == "beta"));
+    assert!(result.iter().any(|i| i.title == "Gamma"));
+    assert!(!result.iter().any(|i| i.title == "alpha"));
+}
+
+#[test]
+fn cache_put_get_and_overwrite() {
+    let dir = TempDir::new("browser-cache");
+    let cache = Cache::new(dir.path());
+    let url = "https://example.com/data.json";
+    let body = b"{\"a\":1}".to_vec();
+    cache.put(url, &body).unwrap();
+
+    let (got, age) = cache.get(url).unwrap();
+    assert_eq!(got, body);
+    assert!(age < 5);
+
+    let new_body = b"{\"a\":2}".to_vec();
+    cache.put(url, &new_body).unwrap();
+    let (got2, _) = cache.get(url).unwrap();
+    assert_eq!(got2, new_body);
 }

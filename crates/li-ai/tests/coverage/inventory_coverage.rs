@@ -1,6 +1,5 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::json;
 
@@ -8,29 +7,9 @@ use li_ai::arch::FileKind;
 use li_ai::comfy::ObjectInfo;
 use li_ai::inventory::{family_of, identify_file, label_for, listed_as_model_but_lora, loras, loras_for, pattern_matches, refresh, resolve_components};
 
-static TEMP_COUNT: AtomicU64 = AtomicU64::new(0);
+use crate::support::TempDir;
+
 static GLOBAL_LOCK: Mutex<()> = Mutex::new(());
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let n = TEMP_COUNT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("li-ai-inventory-{}-{}-{}", tag, std::process::id(), n));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn info() -> ObjectInfo {
     ObjectInfo(json!({
@@ -99,7 +78,7 @@ fn identify_file_returns_none_for_missing_file() {
 
 #[test]
 fn identify_file_returns_none_for_empty_file() {
-    let tmp = TempDir::new("empty");
+    let tmp = TempDir::new("inventory-empty");
     let p = tmp.path().join("empty.safetensors");
     std::fs::write(&p, b"").unwrap();
 
