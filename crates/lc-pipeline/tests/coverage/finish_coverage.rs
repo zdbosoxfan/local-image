@@ -144,33 +144,22 @@ fn mask_terms_length_and_zero_for_zero_adjustments() {
 
 #[test]
 fn mask_terms_exposure_temp_tint_contrast_mapping() {
-    let mut j = LocalAdjustments::default();
-    j.exposure = 0.8;
-    let t = mask_terms(&j);
+    let t = mask_terms(&LocalAdjustments { exposure: 0.8, ..Default::default() });
     assert_eq!(t[0], 0.8);
 
-    j = LocalAdjustments::default();
-    j.temp = 100.0;
-    let t = mask_terms(&j);
+    let t = mask_terms(&LocalAdjustments { temp: 100.0, ..Default::default() });
     assert_eq!(t[1], 1.0);
 
-    j = LocalAdjustments::default();
-    j.tint = 50.0;
-    let t = mask_terms(&j);
+    let t = mask_terms(&LocalAdjustments { tint: 50.0, ..Default::default() });
     assert_eq!(t[2], 0.5);
 
-    j = LocalAdjustments::default();
-    j.contrast = 30.0;
-    let t = mask_terms(&j);
+    let t = mask_terms(&LocalAdjustments { contrast: 30.0, ..Default::default() });
     assert_eq!(t[3], 0.3);
 }
 
 #[test]
 fn mask_terms_color_overlay_activation_sets_flags_and_amount() {
-    let mut j = LocalAdjustments::default();
-    j.color_sat = 100.0;
-    j.color_hue = 0.0;
-    let terms = mask_terms(&j);
+    let terms = mask_terms(&LocalAdjustments { color_sat: 100.0, color_hue: 0.0, ..Default::default() });
     assert_eq!(terms[MASK_SUMS], 1.0);
     assert_eq!(terms[MASK_SUMS + 3], 1.0);
     assert!(terms[MASK_SUMS + 1].is_finite());
