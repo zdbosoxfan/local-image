@@ -1470,7 +1470,7 @@
 	Sharpening Off	Nitidez desativada
 	Sharpening for	Nitidez para
 	The edited photo is saved over it at full size as	A foto editada é salva por cima dela em tamanho máximo como
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	Esta versão ainda não tem local de download para o modelo: coloque os arquivos na pasta acima você mesmo (consulte docs/ai-masks.md).
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Esta versão ainda não consegue baixar o modelo. Para instalá-lo manualmente, coloque model.safetensors, vocab.json e merges.txt do facebook/sam3 da Meta na pasta acima: Objeto e Descrever funcionam assim que eles estiverem lá.
 	This can't be undone: the backup is the way back.	Isso não pode ser desfeito: o backup é o caminho de volta.
 	Turn asking back on in Settings ▸ General.	Ative a pergunta novamente em Configurações ▸ Geral.
 	Updated export preset	Predefinição de exportação atualizada
