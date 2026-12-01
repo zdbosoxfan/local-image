@@ -195,8 +195,7 @@ pub struct InstalledModel {
 pub struct Catalog {
     pub models: Vec<ModelInfo>,
     pub presets: Vec<Preset>,
-    /// On-device resources in the same catalog, borrowing the established runner table.
-    /// Runner descriptors remain the compatibility API; downloads use [`on_device_files`].
+    /// On-device models, from `li_seg::MODELS`; their downloads come from [`on_device_files`].
     pub on_device: &'static [li_seg::ModelSpec],
 }
 
@@ -424,7 +423,7 @@ pub struct OnDeviceFiles {
 }
 
 impl OnDeviceFiles {
-    /// Compatibility adapter for runner descriptors, including custom test/embedded descriptors.
+    /// The file plan for a runner descriptor, including uncatalogued ones.
     pub fn from_spec(spec: &li_seg::ModelSpec) -> Self {
         let installed = spec
             .files()
@@ -464,14 +463,13 @@ impl OnDeviceFiles {
     }
 }
 
-/// Cached projection of the one runner table into the same FileSpec used by family presets.
-/// No pin, filename, license or inference setting is maintained a second time.
+/// File plans for every catalogued on-device model, built once as the same `FileSpec`s family presets use.
 pub fn on_device_files(id: &str) -> Option<&'static OnDeviceFiles> {
     static FILES: std::sync::OnceLock<BTreeMap<&'static str, OnDeviceFiles>> = std::sync::OnceLock::new();
     FILES.get_or_init(|| li_seg::MODELS.iter().map(|spec| (spec.id, OnDeviceFiles::from_spec(spec))).collect()).get(id)
 }
 
-/// Default descriptor for an on-device function. Pin, files and license have one source.
+/// The official model for an on-device function.
 pub fn on_device_default(group: li_seg::Group) -> &'static li_seg::ModelSpec {
     on_device_spec(group.official().id).expect("the runner's official model is cataloged")
 }
