@@ -257,8 +257,8 @@ fn dsfix_procreate_direction_preserves_scatter_and_randomise() {
     let original = photocraft_format::zip::ZipReader::new(BRUSH).unwrap();
     let shape = original.read_by_name("Shape.png", MAX_ENTRY).unwrap();
     for (archive, jitter) in [
-        (include_bytes!("../tests/fixtures/brushes/dsfix-direction-false.archive").as_slice(), 0.35),
-        (include_bytes!("../tests/fixtures/brushes/dsfix-direction-true.archive").as_slice(), 1.0),
+        (include_bytes!("../tests/fixtures/brushes/direction-false.archive").as_slice(), 0.35),
+        (include_bytes!("../tests/fixtures/brushes/direction-true.archive").as_slice(), 1.0),
     ] {
         let mut zip = photocraft_format::zip::ZipWriter::new();
         zip.add("Brush.archive", archive).unwrap();
