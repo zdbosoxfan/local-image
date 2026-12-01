@@ -770,7 +770,7 @@ mod outline_visit_tests {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
-mod paint_stream_regression {
+mod painted_outline_stream_tests {
     use super::*;
     use photocraft_doc::{
         TextLayer,
