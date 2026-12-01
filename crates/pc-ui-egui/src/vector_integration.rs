@@ -1715,7 +1715,7 @@ fn poll_ase(app: &mut PhotocraftApp) {
 }
 
 #[cfg(test)]
-mod review_tests {
+mod preference_tests {
     use super::*;
     #[test]
     fn review_additional_vector_preferences_reset_and_unrelated_edits() {
@@ -1738,5 +1738,4 @@ mod review_tests {
 }
 
 #[cfg(test)]
-#[path = "vector_integration/review_tests.rs"]
-mod bugfix_vector_tests;
+mod tests;
