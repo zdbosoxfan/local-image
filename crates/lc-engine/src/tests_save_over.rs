@@ -343,6 +343,16 @@ fn save_copy_beside_keeps_the_original() {
 }
 
 #[test]
+fn a_null_id_plans_the_active_photo_and_a_malformed_one_is_refused() {
+    let jpeg = crate::export::encode_image(&gradient(8, 8), &ExportOptions::default()).unwrap();
+    let (mut s, id, dir, _) = library_with("saveover-null-id", "IMG_4.jpg", &jpeg);
+    let plan = s.execute("photo.saveOverOriginalPlan", &json!({"id": null})).unwrap();
+    assert_eq!(plan["id"], id.0, "{plan}");
+    assert!(s.execute("photo.saveOverOriginalPlan", &json!({"id": id.0.to_string()})).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn demo_photos_and_virtual_copies_have_no_original_to_replace() {
     let mut s = Session::with_demo();
     assert!(s.execute("photo.saveOverOriginal", &json!({"confirm": true})).unwrap_err().to_string().contains("demo"));
