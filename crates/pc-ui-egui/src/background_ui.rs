@@ -236,10 +236,6 @@ pub(crate) fn properties(app: &mut PhotocraftApp, ui: &mut egui::Ui, layer: u64)
     remove_button(app, ui, Some(layer), ui.available_width());
 }
 
-#[cfg(test)]
-#[path = "background_ui_tests.rs"]
-mod tests;
-
 /// Shared single/batch processing. Uses the editor's profile-aware sampler, closed-form
 /// matting and output implementation, keeping document changes in one undoable job.
 pub(crate) fn apply_cutout(
@@ -311,3 +307,7 @@ fn refine_matte(img: &image::RgbaImage, alpha: &image::GrayImage) -> image::Gray
     let a = closed_form_matting_tiled(&rgb, &tri, &MattingParams::default(), 384, 24);
     image::GrayImage::from_fn(w as u32, h as u32, |x, y| image::Luma([(a[y as usize * w + x as usize] * 255.0).round() as u8]))
 }
+
+#[cfg(test)]
+#[path = "background_ui_tests.rs"]
+mod tests;
