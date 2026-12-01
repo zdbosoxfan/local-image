@@ -314,7 +314,7 @@ pub struct Layout {
     pub clashes: Vec<Clash>,
 }
 
-/// Turn Local Image's menus (tagged with roles) into a Mac menu bar. See the module docs.
+/// Turn Local Image's menus (tagged with roles) into a Mac menu bar.
 pub fn mac_layout(bar: &MenuBar, translate: impl Fn(&str) -> String) -> Layout {
     let bound = bar.items().into_iter().filter_map(|it| Some((Chord::parse(it.shortcut.as_deref()?)?.portable(), it.id.clone()))).collect();
     mac_layout_impl(bar, translate, bound, false)
