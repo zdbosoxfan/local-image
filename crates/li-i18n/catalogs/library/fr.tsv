@@ -1565,7 +1565,7 @@
 	−8 EV	−8 EV
 	日本語	Japonais
 	繁體中文（台灣）	Chinois traditionnel (Taïwan)
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	Cette version n’a pas encore d’emplacement de téléchargement pour le modèle : placez vous-même les fichiers dans le dossier ci-dessus (voir docs/ai-masks.md).
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Cette version ne peut pas encore télécharger le modèle. Pour l'installer à la main, placez model.safetensors, vocab.json et merges.txt de facebook/sam3 (Meta) dans le dossier ci-dessus : Objet et Décrire fonctionnent dès qu'ils s'y trouvent.
 	This can't be undone: the backup is the way back.	Cette opération est irréversible : la sauvegarde est le moyen de revenir en arrière.
 	This folder is not available (drive disconnected?). Smart previews are not built or used until it is back or you choose another folder.	Ce dossier n’est pas disponible (lecteur déconnecté ?). Les aperçus dynamiques ne sont ni créés ni utilisés jusqu’à ce qu’il soit de nouveau disponible ou que vous choisissiez un autre dossier.
 	This photo can't be opened	Impossible d’ouvrir cette photo

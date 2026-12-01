@@ -1425,7 +1425,7 @@
 	Theme	Тема
 	They can be restored from Recently Deleted until it is emptied.	Их можно восстановить из «Недавно удаленных» до очистки.
 	Thirds	Трети
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	В этой сборке еще не указано место загрузки модели: поместите файлы в папку выше самостоятельно (см. docs/ai-masks.md).
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Эта сборка пока не может загрузить модель. Чтобы установить её вручную, положите model.safetensors, vocab.json и merges.txt из facebook/sam3 от Meta в папку выше: «Объект» и «Описать» заработают сразу после этого.
 	This can't be undone: the backup is the way back.	Это действие необратимо: вернуться можно только через резервную копию.
 	This folder is not available (drive disconnected?). Smart previews are not built or used until it is back or you choose another folder.	Эта папка недоступна (диск отключен?). Смарт-превью не создаются и не используются, пока она не вернется или вы не выберете другую папку.
 	This photo can't be opened	Не удается открыть эту фотографию.

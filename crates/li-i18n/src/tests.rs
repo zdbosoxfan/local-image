@@ -264,6 +264,18 @@ fn bundled_catalogs_are_consistent() {
     }
 }
 
+/// An installed app has no docs folder, so no message sends the user to a file under `docs/`.
+#[test]
+fn no_message_points_at_a_docs_file() {
+    for l in Lang::ALL {
+        for domain in [Domain::Editor, Domain::Library] {
+            for (_, src, tr) in parse_entries(l.catalog_source(domain)).0 {
+                assert!(!src.contains("docs/") && !tr.contains("docs/"), "{}: {src:?}", l.code());
+            }
+        }
+    }
+}
+
 #[test]
 fn mixer_brush_ui_strings_have_translations_in_every_registered_language() {
     const STRINGS: &[&str] = &["Mixer Brush", "Mixer Brush Tool", "Wet", "Load", "Mix", "Flow", "Sample All Layers"];
