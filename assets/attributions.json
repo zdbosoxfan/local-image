@@ -3187,7 +3187,7 @@
         },
         {
           "name": "VectorCraft",
-          "used_for": "Vector Puppet Warp using VectorCraft's two-stage ARAP mesh, with checked inputs and V1 refit.",
+          "used_for": "Vector Puppet Warp using VectorCraft's two-stage ARAP mesh, with checked inputs and a photocraft-pathops refit.",
           "upstream": "crates/tools/src/distort/puppet.rs",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-vecfx/src/puppet/mod.rs",
