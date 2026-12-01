@@ -1,0 +1,390 @@
+# Local Image's deliberate differences from upstream PhotoCraft and LightCraft code that a port
+# could drop without a build error, and the tests that fail if it does.
+#
+# One [[change]] per customization:
+#   id     short name, unique
+#   files  our files that hold it
+#   tests  <package>::<test fn>, at least one; the package is the Cargo package name
+#   why    what the difference is and why we keep it
+# `cargo xtask upstream-guards` checks that every file is tracked and every test exists.
+# An #[ignore]d test does not run under `cargo test -p`, so it guards nothing there; list it only
+# next to a test that runs.
+
+# PhotoCraft
+
+[[change]]
+id = "automation-path-commands-denied"
+files = ["crates/pc-automation/src/workspace.rs"]
+tests = ["photocraft-automation::automation_cannot_place_or_develop_a_file_by_path"]
+why = "Automation is denied ai.placeLayer and develop.openPhoto, the two commands that read a file at any path; upstream's deny list lacks them."
+
+[[change]]
+id = "toolbar-ai-section"
+files = ["crates/pc-ui-egui/src/panels/toolbar.rs"]
+tests = ["photocraft-ui-egui::the_default_toolbar_shows_the_ai_tools_in_their_own_section"]
+why = "The toolbar has a section with AI Remove and AI Cutout that upstream's slot table lacks; keeping upstream's table drops the tools silently."
+
+[[change]]
+id = "options-bar-controls"
+files = ["crates/pc-ui-egui/src/panels/options_bar.rs"]
+tests = ["photocraft-ui-egui::the_options_bar_keeps_behind_mode_red_eye_and_wand_sample_size"]
+why = "The options bar adds Behind and Clear to the painting Mode list, the Red Eye and Pet Eye options and the Magic Wand Sample Size."
+
+[[change]]
+id = "content-aware-fill-quality"
+files = ["crates/pc-algo/src/inpaint.rs"]
+tests = ["photocraft-algo::completion_leaves_no_seam_where_the_light_changes"]
+why = "The final Content-Aware Fill pass votes sharply and removes the seam with a Poisson correction (seam_correct); upstream votes plainly and has changed the same Default fields."
+
+[[change]]
+id = "develop-layer-thumbnail"
+files = ["crates/pc-ui-egui/src/panels/layers.rs"]
+tests = ["photocraft-ui-egui::double_clicking_a_develop_layer_thumbnail_returns_to_develop"]
+why = "Double-clicking a Develop layer's thumbnail returns to Develop; upstream opens the Smart Object's contents."
+
+[[change]]
+id = "liquify-falloff"
+files = ["crates/pc-algo/src/liquify.rs"]
+tests = ["photocraft-algo::the_brush_has_a_full_core_and_fades_to_nothing_at_the_rim"]
+why = "Liquify keeps a full-strength core set by Density and eases to 0 at the rim, so warps leave no seam; upstream is still half strength at the rim."
+
+[[change]]
+id = "smudge-fine-steps"
+files = ["crates/pc-paint/src/retouch.rs", "crates/pc-engine/src/retouch_cmds.rs"]
+tests = ["photocraft-engine::smudge_smears_smoothly_without_ribs"]
+why = "Smudge dabs about 1 px apart and rescales pick-up and deposit (Smudge::fine_steps); upstream's 25% spacing leaves a rib at every pick-up."
+
+[[change]]
+id = "unsharp-mask-gaussian-blur"
+files = ["crates/pc-algo/src/sharpen.rs"]
+tests = ["photocraft-algo::unsharp_mask_sharpens_against_the_gaussian_blur"]
+why = "The sharpen filters blur with crate::blur::gaussian; upstream's direct O(r) kernel made Unsharp Mask at radius 40 31x slower."
+
+[[change]]
+id = "dct-luminance-denoise"
+files = ["crates/pc-algo/src/denoise.rs"]
+tests = ["photocraft-algo::dct_round_trips_without_threshold_and_reduces_noise_with_it"]
+why = "Luminance noise reduction is a sliding-window DCT shrinkage, which keeps the texture upstream's guided filter turns plastic."
+
+[[change]]
+id = "magic-wand-sampling"
+files = ["crates/pc-algo/src/selection.rs"]
+tests = ["photocraft-algo::sample_size_ignores_a_noisy_seed_pixel", "photocraft-algo::the_8_bit_and_f32_wands_draw_the_same_fringe"]
+why = "The Magic Wand averages a Sample Size around the seed, and the 8-bit and f32 wands share one anti-aliased fringe (wand_region_within)."
+
+[[change]]
+id = "quick-select-highlights"
+files = ["crates/pc-algo/src/segment/quick.rs"]
+tests = ["photocraft-algo::quick_select_includes_a_specular_highlight"]
+why = "Quick Select takes specular highlights on the subject into the selection."
+
+[[change]]
+id = "spline-strokes"
+files = ["crates/pc-paint/src/dynamics.rs", "crates/pc-paint/src/brush.rs"]
+tests = [
+    "photocraft-paint::a_coarse_circle_becomes_round",
+    "photocraft-paint::collinear_points_stay_straight_and_every_input_is_reached",
+    "photocraft-paint::tail_preview_shows_the_stroke_as_finishing_it_would",
+]
+why = "Brush strokes join their input points with a spline (Spliner, freehand) instead of straight segments."
+
+[[change]]
+id = "continuous-soft-brushes"
+files = ["crates/pc-paint/src/continuous.rs", "crates/pc-paint/src/render.rs", "crates/pc-paint/src/brush.rs"]
+tests = [
+    "photocraft-paint::soft_round_brushes_take_the_continuous_path_and_others_stamp",
+    "photocraft-paint::continuous_coverage_matches_the_stamped_density_without_beading",
+]
+why = "Soft round brushes paint continuous coverage instead of stamping dabs, so strokes do not bead."
+
+[[change]]
+id = "behind-and-clear-modes"
+files = ["crates/pc-paint/src/brush.rs", "crates/pc-paint/src/render.rs", "crates/pc-engine/src/brush_cmds.rs"]
+tests = ["photocraft-engine::behind_and_clear_modes"]
+why = "Painting has the Behind and Clear blend modes."
+
+[[change]]
+id = "pen-pressure-curve"
+files = ["crates/pc-paint/src/pressure.rs", "crates/pc-ui-egui/src/canvas.rs"]
+tests = ["photocraft-engine::pen_pressure_curve_pref", "photocraft-ui-egui::the_pressure_curve_shapes_pen_pressure_but_not_the_mouse"]
+why = "A saved pressure curve shapes pen pressure; the mouse stays at full pressure."
+
+[[change]]
+id = "folded-distort-quads"
+files = ["crates/pc-algo/src/transform.rs", "crates/pc-engine/src/transform_cmds.rs"]
+tests = ["photocraft-algo::folded_quad_draws_both_triangles_and_convex_is_unchanged", "photocraft-engine::concave_distort_draws_two_triangles_and_undoes"]
+why = "Distort draws folded and concave quads as two triangles (QuadMap) instead of refusing them."
+
+[[change]]
+id = "seamless-clone-stamp"
+files = ["crates/pc-engine/src/retouch_cmds.rs"]
+tests = ["photocraft-engine::seamless_clone_stamp_takes_the_colour_around_the_stroke"]
+why = "Clone Stamp has a Seamless mode that takes the colour around the stroke."
+
+[[change]]
+id = "content-aware-move-halo"
+files = ["crates/pc-engine/src/retouch_cmds.rs"]
+tests = ["photocraft-engine::content_aware_move_leaves_no_halo"]
+why = "Content-Aware Move blends the moved patch without a halo."
+
+[[change]]
+id = "subject-assist"
+files = ["crates/pc-engine/src/smartselect_cmds.rs"]
+tests = ["photocraft-engine::quick_selection_subject_assist_is_optional"]
+why = "Quick Selection's learned subject prior is optional (Subject Assist)."
+
+[[change]]
+id = "sky-model"
+files = ["crates/pc-engine/src/select_extra_cmds.rs"]
+tests = ["photocraft-engine::sky_selects_the_sky_at_every_depth"]
+why = "Select Sky uses our sky model."
+
+[[change]]
+id = "develop-layers"
+files = [
+    "crates/pc-doc/src/lib.rs",
+    "crates/pc-format/src/manifest.rs",
+    "crates/pc-io/src/smart_map.rs",
+    "crates/pc-io/src/psd_import.rs",
+    "crates/pc-io/src/psd_export.rs",
+]
+tests = [
+    "photocraft-doc::develop_link_serde_round_trip",
+    "photocraft-io::library_identity_survives_two_layered_format_cycles",
+    "photocraft-engine::develop_smart_filters_round_trip_through_psd",
+]
+why = "Documents carry Develop layers linked to Library photos, and the link and the Develop smart filters survive the native format and PSD."
+
+[[change]]
+id = "generation-settings-on-layers"
+files = ["crates/pc-doc/src/lib.rs", "crates/pc-format/src/manifest.rs"]
+tests = ["photocraft-engine::placed_generated_images_keep_their_generation_settings"]
+why = "Layers placed from AI generation keep their generation settings."
+
+[[change]]
+id = "linux-gpu-fallback-chain"
+files = ["apps/local-image/src/gpu_startup.rs"]
+tests = ["local-image::a_crash_moves_down_each_chain_and_is_remembered"]
+why = "On Linux a GPU start-up crash moves down a chain of backends that never ends on GL alone, and the choice is remembered."
+
+[[change]]
+id = "processing-prefs"
+files = ["crates/pc-engine/src/prefs.rs", "crates/pc-ui-egui/src/prefs_ui/preferences_page.rs"]
+tests = ["photocraft-ui-egui::processing_overrides_show_auto_values_and_round_trip"]
+why = "Preferences have Processing overrides that show their automatic values and round-trip."
+
+[[change]]
+id = "module-host"
+files = ["crates/pc-ui-egui/src/lib.rs"]
+tests = ["local-image::startup_view_choice_wins_over_the_remembered_module"]
+why = "The editor runs as a module inside the Local Image shell next to Library and Develop."
+
+[[change]]
+id = "straighten"
+files = ["crates/pc-engine/src/image_cmds.rs"]
+tests = ["photocraft-engine::straighten_layer_and_image"]
+why = "Straighten Layer and Straighten Image rotate to the Ruler Tool's line."
+
+# LightCraft
+
+[[change]]
+id = "library-lock-unlock-on-drop"
+files = ["crates/lc-catalog/src/lock.rs"]
+tests = ["lightcraft-catalog::dropping_the_lock_releases_it_while_an_inherited_descriptor_stays_open"]
+why = "LibraryLock::drop unlocks the flock explicitly, so a forked child holding the descriptor does not keep the library locked; upstream added its own unlock with a warning in 8166185a0, and a port that reconciles the two Drop impls can lose ours."
+
+[[change]]
+id = "calibration-in-primary"
+files = ["crates/lc-pipeline/src/finish.rs", "crates/lc-pipeline/src/primary.rs"]
+tests = [
+    "lightcraft-pipeline::the_finish_stage_never_calibrates",
+    "lightcraft-pipeline::calibration_precedes_the_colour_tools",
+    "lightcraft-pipeline::calibration_shapes_black_and_white_and_its_shadows_tint_stays_neutral",
+    "lightcraft-pipeline::calibration_edits_reach_cached_renders",
+]
+why = "Camera Calibration runs once, in the primary stage before the colour tools; upstream's finish stage calibrates before the tone map."
+
+[[change]]
+id = "list3-single-cap"
+files = ["crates/lc-raw/src/opcodes.rs"]
+tests = ["lightcraft-raw::every_kind_of_list3_pass_counts_against_the_cap"]
+why = "Every OpcodeList3 pass goes through one cap check ahead of the match; upstream checks in each arm, so a newly ported arm can skip it."
+
+[[change]]
+id = "drone-preview-binning-grid"
+files = ["crates/lc-raw/src/binned.rs", "crates/lc-raw/src/opcodes.rs"]
+tests = ["lightcraft-raw::drone_lens_opcodes_run_at_the_binned_size"]
+why = "Binned previews of DNGs with an OpcodeList3 bin on the default crop's block grid and evaluate the opcodes at each binned pixel's sensor position, so the preview is framed as the export."
+
+[[change]]
+id = "ai-masks-hidden-without-sam"
+files = ["crates/lc-ui-egui/src/panels/masking.rs", "crates/lc-ui-egui/src/panels/layer_bar.rs", "crates/lc-ui-egui/src/panels/tool_tips.rs"]
+tests = ["lightcraft-ui-egui::a_build_without_ai_masks_offers_no_object_or_describe_component"]
+why = "Object and Describe masks are offered only when SAM 3 is built in (masking::offered); upstream's menus always draw them."
+
+[[change]]
+id = "no-sam-in-default-build"
+files = ["crates/lc-engine/Cargo.toml", "apps/local-image/Cargo.toml"]
+tests = ["xtask::the_default_build_has_no_sam_3"]
+why = "SAM 3 (lightcraft-segment, candle) stays out of every default build (owner decision); upstream's feature lines would merge cleanly."
+
+[[change]]
+id = "downloads-only-through-li-ai"
+files = ["crates/lc-engine/Cargo.toml", "crates/lc-segment/Cargo.toml", "crates/lc-engine/src/segment/download.rs"]
+tests = ["xtask::network_clients_are_reached_only_through_li_ai", "li-ai::retired_families_are_neither_fetched_nor_loaded_from_disk"]
+why = "Downloads go only through li-ai (host allow-list, mandatory size and SHA-256); upstream's engine reaches rustls through its own downloader."
+
+[[change]]
+id = "output-gamut-clipping"
+files = ["crates/lc-pipeline/src/finish.rs", "crates/lc-pipeline/src/gamut.rs", "crates/lc-pipeline/src/tone2.rs"]
+tests = [
+    "lightcraft-pipeline::mixed_negative_blue_is_contained_without_rotating_hue",
+    "lightcraft-pipeline::saturated_ramps_are_monotone_and_hold_their_hue",
+    "lightcraft-pipeline::hue_sweeps_through_the_blue_corner_are_continuous",
+]
+why = "Output gamut clipping holds OkLab hue, keeps in-gamut colours out of the knees and does not rotate saturated blues."
+
+[[change]]
+id = "adobe-tint-sign"
+files = ["crates/li-color/src/cct.rs", "crates/li-color/src/camera.rs", "crates/lc-pipeline/src/local.rs"]
+tests = [
+    "li-color::kim_tint_has_the_dng_sdk_sign",
+    "li-color::d55_reads_as_lightroom_daylight",
+    "lightcraft-pipeline::positive_tint_pushes_the_image_magenta",
+    "lightcraft-pipeline::daylight_preset_neutralises_a_d55_grey",
+]
+why = "White balance tint has the Lightroom and DNG SDK sign, so presets and crs:Tint import unmirrored."
+
+[[change]]
+id = "tone-order"
+files = ["crates/lc-pipeline/src/local.rs", "crates/lc-pipeline/src/tone.rs", "crates/lc-pipeline/src/tone2.rs"]
+tests = ["lightcraft-pipeline::look_table_sees_the_exposed_value", "lightcraft-pipeline::whites_and_blacks_move_the_white_and_black_points"]
+why = "The profile look table runs after the user's exposure, and Whites and Blacks move the global tone map's end points."
+
+[[change]]
+id = "highlight-reconstruction"
+files = ["crates/lc-raw/src/highlight.rs", "crates/lc-engine/src/files.rs"]
+tests = [
+    "lightcraft-raw::a_fully_clipped_core_continues_its_ring",
+    "lightcraft-raw::dark_pixels_beside_blown_areas_stay_dark",
+    "lightcraft-raw::fully_clipped_areas_render_neutral_in_the_darktable_modes",
+    "lightcraft-raw::clip_cfa_limits_to_the_lowest_balanced_channel",
+    "lightcraft-engine::dji_shading_gains_never_mark_unclipped_data_clipped",
+]
+why = "Clipping is found on the sensor before OpcodeList3 and demosaic, fully clipped areas render neutral and clipped cores continue their ring."
+
+[[change]]
+id = "demosaic-set"
+files = ["crates/lc-raw/src/demosaic/mod.rs"]
+tests = [
+    "lightcraft-raw::neutral_edges_demosaic_as_well_under_any_white_balance",
+    "lightcraft-raw::flat_noise_does_not_turn_into_a_maze",
+    "lightcraft-raw::a_nan_sample_spreads_no_further_than_the_chosen_candidate_takes_it",
+]
+why = "Demosaic runs on the white-balanced mosaic and offers our set of methods (Markesteijn, LMMSE, DCB, AMaZE, VNG4, RCD, dual) where upstream has one file."
+
+[[change]]
+id = "hot-pixel-suppression"
+files = ["crates/lc-engine/src/files.rs", "crates/lc-engine/src/media.rs"]
+tests = [
+    "lightcraft-engine::hot_photosites_do_not_develop_into_coloured_dots",
+    "lightcraft-raw::hot_sites_go_and_point_lights_stay",
+    "lightcraft-raw::noise_is_left_alone_and_dead_sites_are_filled",
+]
+why = "Hot and dead photosites are suppressed on every raw with no saved setting; upstream's Remove Hot Pixels setting is not ported (owner decision)."
+
+[[change]]
+id = "raw-decoding"
+files = ["crates/lc-raw/src/lib.rs", "crates/lc-raw/src/dng.rs", "crates/lc-raw/src/tiffraw.rs"]
+tests = [
+    "lightcraft-raw::a_tile_that_cannot_be_decoded_fails_the_image",
+    "lightcraft-raw::truncated_strips_are_corrupt",
+    "lightcraft-raw::jpeg_xl_tiles_keep_every_dng_tag",
+]
+why = "Our decoders go first for DNG, CR2, NEF, ARW, PEF and ORF, JPEG XL DNG tiles decode natively, and a missing tile fails the decode."
+
+[[change]]
+id = "metadata-budgets"
+files = ["crates/lc-meta/src/xmp.rs", "crates/lc-meta/src/xmp_merge.rs", "crates/lc-raw/src/opcodes.rs"]
+tests = [
+    "lightcraft-meta::flattened_properties_stay_within_the_document_budget",
+    "lightcraft-meta::packets_over_the_flattened_key_budget_merge_and_export_whole",
+    "lightcraft-raw::opcodes_truncated_blob_never_panics",
+]
+why = "XMP parsing and merging and opcode lists keep memory and work budgets beyond upstream's."
+
+[[change]]
+id = "sidecar-keywords-and-protection"
+files = ["crates/lc-engine/src/sidecar.rs", "crates/lc-engine/src/originals.rs"]
+tests = ["lightcraft-engine::sidecar_writes_keyword_names_flat_and_paths_hierarchical", "lightcraft-engine::a_sidecar_that_isnt_there_yet_is_protected_too"]
+why = "Sidecars write keyword names flat in dc:subject and paths in lr:hierarchicalSubject, and no write may create a library photo's XMP sidecar."
+
+[[change]]
+id = "library-file-safety"
+files = ["crates/lc-catalog/src/store.rs", "crates/lc-engine/src/files.rs", "crates/lc-engine/src/cmd/browse.rs"]
+tests = [
+    "lightcraft-engine::the_home_folder_and_its_standard_places_are_refused_however_they_are_spelled",
+    "lightcraft-engine::the_library_folder_is_protected_from_folder_move_however_its_path_is_spelled",
+    "lightcraft-catalog::catalog_writes_preserve_destination_links_and_refuse_staging_links",
+    "li-fs::staging_names_are_not_dot_files",
+    "lightcraft-engine::a_link_swapped_in_after_the_check_is_not_copied",
+]
+why = "Library writes go through li-fs: home, its standard places and the library folder are refused however spelled, and planted links are refused."
+
+[[change]]
+id = "no-old-version-compatibility"
+files = ["crates/lc-catalog/src/journal.rs"]
+tests = [
+    "lightcraft-catalog::older_snapshot_is_refused_untouched",
+    "lightcraft-catalog::newer_snapshot_is_refused_untouched",
+    "lightcraft-catalog::unknown_op_in_the_log_is_refused_untouched",
+    "lightcraft-catalog::linked_snapshot_versions_are_refused_untouched",
+]
+why = "Older and newer catalog snapshots and unknown ops are refused untouched; there is no upgrade on open (owner decision 2026-10-14)."
+
+[[change]]
+id = "presets-touch-only-named-settings"
+files = ["crates/lc-develop/src/presets.rs", "crates/lc-develop/src/lib.rs", "crates/lc-engine/src/presets.rs"]
+tests = [
+    "lightcraft-engine::a_color_preset_after_a_bw_one_returns_the_colors",
+    "lightcraft-engine::auto_sync_temp_keeps_each_photos_tint_and_scale",
+    "lightcraft-develop::sections_reset_to_the_photos_own_defaults",
+]
+why = "Presets change only the settings they name, Auto Sync keeps each photo's own temperature scale, and resets go to the photo's own defaults."
+
+[[change]]
+id = "preview-cache"
+files = ["crates/lc-preview/src/disk.rs", "crates/lc-engine/src/media.rs", "crates/lc-engine/src/smart.rs"]
+tests = [
+    "lightcraft-engine::a_smart_preview_never_stands_in_for_the_original_at_full_size",
+    "lightcraft-preview::dropping_the_cache_stops_its_deferred_writes",
+]
+why = "A smart preview never stands in for the original at full size, and dropping the cache stops its deferred thumbnail writes."
+
+[[change]]
+id = "crop-and-resampling"
+files = ["crates/lc-geom/src/crop.rs", "crates/lc-geom/src/crop_drag.rs", "crates/lc-pipeline/src/geometry.rs"]
+tests = [
+    "lightcraft-geom::unrotated_crops_snap_to_whole_pixels",
+    "lightcraft-gpu::every_resample_path_matches_the_cpu",
+    "lightcraft-pipeline::full_size_crops_copy_whole_source_pixels",
+    "lightcraft-pipeline::lens_corrections_leave_no_blank_corners",
+    "lightcraft-pipeline::region_crop_without_constrain_stays_put_under_distortion",
+]
+why = "Unrotated crops snap to whole pixels, crops and warps resample with clamped Catmull-Rom, and crops stay inside the photo under lens corrections."
+
+[[change]]
+id = "auto-straighten"
+files = ["crates/lc-pipeline/src/upright.rs", "crates/lc-engine/src/cmd/upright.rs"]
+tests = [
+    "lightcraft-pipeline::auto_straighten_finds_a_sea_horizon_among_ripples",
+    "lightcraft-pipeline::auto_straighten_leaves_steep_lines_alone",
+    "lightcraft-pipeline::upright_vertical_and_full_correct_steep_tilts",
+]
+why = "Upright and Auto straighten find horizons and converging verticals from agreeing lines and correct steep tilts."
+
+[[change]]
+id = "shared-gpu-device"
+files = ["crates/lc-gpu/src/ctx.rs", "crates/lc-engine/src/cmd/previews.rs"]
+tests = ["lightcraft-ui-egui::full_size_renders_take_their_turn_on_the_gpu", "lightcraft-gpu::an_upload_out_of_device_memory_is_an_error_not_a_panic"]
+why = "Develop shares one GPU device (li-gpu): full-size renders and exports take turns, and an upload out of device memory is an error, not a panic."
