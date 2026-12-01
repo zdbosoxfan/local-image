@@ -199,7 +199,9 @@ pub fn keys(app: &mut PhotocraftApp, ctx: &egui::Context) -> bool {
     }
     if app.distort.perspective.is_some() {
         if enter(ctx) {
-            crate::perspective_ui::commit(app);
+            if let Err(error) = crate::perspective_ui::commit(app) {
+                crate::notices::error(app, error);
+            }
         } else if esc(ctx) {
             app.distort.perspective = None;
         }
