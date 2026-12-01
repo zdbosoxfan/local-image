@@ -14,13 +14,10 @@ use lightcraft_geom::{Orientation, Point, Rect};
 use lightcraft_pipeline::lensdb::{Distortion, LensCorrection, Tca};
 use lightcraft_pipeline::{Overlay, RenderRequest, SourceInfo, StageCache, render};
 
+use crate::parity::{require_gpu, scene};
+
 const MEAN_LSB: f64 = 0.5;
 const MAX_LSB: u8 = 3;
-
-fn require_gpu() {
-    assert!(lightcraft_gpu::available(), "real GPU required: {:?}", lightcraft_gpu::unavailable_reason());
-    eprintln!("adapter: {}", lightcraft_gpu::adapter_name().unwrap_or_default());
-}
 
 /// Benchmarks only: they also time the CPU path when no adapter exists.
 fn gpu() -> bool {
@@ -31,10 +28,6 @@ fn gpu() -> bool {
         eprintln!("skipped: no GPU adapter");
     }
     ok
-}
-
-fn scene(i: usize, w: usize, h: usize) -> Arc<RgbFrame> {
-    Arc::new(lightcraft_scenes::demo_library()[i].render(w, h))
 }
 
 fn raw() -> SourceInfo {
@@ -572,7 +565,6 @@ fn capture_sharpening_parameter_sweeps_match() {
 #[test]
 fn capture_sharpening_binned_previews_edges_and_borders_match() {
     let _gpu = crate::support::lock();
-    // Build tiny fixtures even without an adapter so border arithmetic is exercised.
     let fixtures = [(7, 5), (8, 33), (9, 9), (17, 41), (257, 193)].map(|(w, h)| ((w, h), capture_chart(w, h)));
     require_gpu();
     for ((w, h), src) in fixtures {
@@ -690,7 +682,7 @@ fn capture_sharpening_before_source_analysis_matches() {
 }
 
 /// Fresh full render reruns capture; exposure on the same view reuses its device
-/// source. RTX command: --test toolset bench_capture_sharpening_24mp -- --ignored --exact --nocapture
+/// source. Run: `cargo test --release -p lightcraft-gpu --test it toolset::bench_capture_sharpening_24mp -- --ignored --exact --nocapture`
 #[test]
 #[ignore = "24 MP benchmark: run with --release --ignored"]
 fn bench_capture_sharpening_24mp() {
@@ -913,7 +905,7 @@ fn ai_remove_patches_are_in_the_gpu_render() {
     forget("lc-gpu-test-patch");
 }
 
-// Timings at 24 MP (`cargo test --release -p lightcraft-gpu --test toolset -- --ignored --nocapture`)
+// Timings at 24 MP (`cargo test --release -p lightcraft-gpu --test it toolset::bench_toolset_24mp -- --ignored --nocapture`)
 
 #[test]
 #[ignore = "benchmark: run with --release --ignored"]
@@ -1198,7 +1190,13 @@ fn detail_sharpen_radius_detail_masking_and_alt_preview_match() {
                 s.detail.sharpen_masking = masking;
                 let req = RenderRequest::fit(edge, edge);
                 check(&format!("detail sharp r{radius} d{detail} m{masking} sensor{scale}"), &src, &info, &s, &req);
-                check("detail Alt Masking", &src, &info, &s, &RenderRequest { overlay: Overlay::SharpenMask, ..req });
+                check(
+                    &format!("detail Alt Masking {edge}px r{radius} d{detail} m{masking} sensor{scale}"),
+                    &src,
+                    &info,
+                    &s,
+                    &RenderRequest { overlay: Overlay::SharpenMask, ..req },
+                );
             }
         }
     }
@@ -1308,7 +1306,7 @@ fn tone_equalizer_extremes_masks_tiny_odd_and_cached_edits_match() {
             s.tone_eq.mask_contrast = contrast;
             for edge in [w.max(h), (w.max(h) / 2).max(1)] {
                 let req = RenderRequest::fit(edge, edge);
-                let fresh = check("tone eq extremes+mask", &src, &info, &s, &req);
+                let fresh = check(&format!("tone eq extremes+mask size{size} refine{edges} {edge}px"), &src, &info, &s, &req);
                 let cached = gpu_render(&src, &info, &s, &req, Some(&cache));
                 assert_eq!(fresh, cached, "tone mask cache tracks compensation and geometry");
             }
@@ -1356,7 +1354,7 @@ fn layer_tools_curves_and_effects_match_across_order_opacity_and_cache() {
         m.tools = t.clone();
         m.opacity = 50.0;
         s.masks.push(m);
-        let fresh = check("layer stage order", &src, &info, &s, &req);
+        let fresh = check(&format!("layer stage order {i}"), &src, &info, &s, &req);
         assert_eq!(fresh, gpu_render(&src, &info, &s, &req, Some(&cache)));
     }
     s.masks.reverse();

@@ -1,8 +1,11 @@
-//! Equivalence + toolset GPU tests in one binary. `memory`, `fallback` and `quiesce` stay separate:
-//! they assert on process-global GPU state (buffer-pool accounting, fatal-fault latch until
-//! `reset_failures`, exit-time quiesce barrier) that parallel renders would disturb.
+//! Equivalence + toolset GPU tests in one binary. `cr_float`, `denoise`, `fallback`, `memory`,
+//! `quiesce` and `warm_up_exit` stay separate: they depend on process-global GPU state (fault
+//! injection and the fatal-fault latch until `reset_failures`, buffer-pool accounting, context
+//! shutdown, the exit-time quiesce barrier, the first warm-up in a process) that parallel renders
+//! would disturb.
 mod color_range_bounds;
 mod equivalence;
+mod parity;
 #[path = "../support/mod.rs"]
 mod support;
 mod toolset;
