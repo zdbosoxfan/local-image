@@ -53,7 +53,7 @@ pub fn read(bytes: &[u8]) -> Result<ReadResult, String> {
     Ok(ReadResult { palette: Palette { swatches: vec![], groups: vec![group] }, warnings: vec![] })
 }
 pub fn write(p: &Palette) -> Result<Vec<u8>, String> {
-    let entries: Vec<_> = p.swatches.iter().chain(p.groups.iter().flat_map(|g| &g.swatches)).collect();
+    let entries: Vec<_> = p.all_swatches().collect();
     if entries.len() + 1 > MAX_ENTRIES {
         return Err("GPL entry budget exceeded".into());
     }

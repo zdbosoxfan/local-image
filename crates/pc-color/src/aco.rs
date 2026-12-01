@@ -99,7 +99,7 @@ pub fn read(bytes: &[u8]) -> Result<ReadResult, String> {
 }
 /// Write the Photoshop convention: a v1 section followed by v2 names.
 pub fn write(p: &Palette) -> Result<Vec<u8>, String> {
-    let entries: Vec<_> = p.swatches.iter().chain(p.groups.iter().flat_map(|g| &g.swatches)).collect();
+    let entries: Vec<_> = p.all_swatches().collect();
     if entries.len() > MAX_ENTRIES {
         return Err("ACO entry budget exceeded".into());
     }

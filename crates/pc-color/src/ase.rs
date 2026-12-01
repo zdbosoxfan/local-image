@@ -26,6 +26,12 @@ pub struct Palette {
     pub swatches: Vec<Swatch>,
     pub groups: Vec<Group>,
 }
+impl Palette {
+    /// Ungrouped swatches, then each group's swatches in order.
+    pub(crate) fn all_swatches(&self) -> impl Iterator<Item = &Swatch> {
+        self.swatches.iter().chain(self.groups.iter().flat_map(|g| &g.swatches))
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReadResult {
     pub palette: Palette,
