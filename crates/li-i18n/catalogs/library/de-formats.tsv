@@ -161,3 +161,6 @@
 	{} HDR merges added	{} HDR-Zusammenführungen hinzugefügt
 	{} photos · exposures {} EV	{} Fotos · Belichtungen {} EV
 	{groups} bracket sets · {skipped} ungrouped photos	{groups} Belichtungsreihen · {skipped} Fotos ohne Gruppe
+	{task} cancelled	{task} abgebrochen
+	{task} failed	{task} fehlgeschlagen
+	Assisted Culling complete: {scored} scored, {failed} failed	Unterstütztes Aussortieren abgeschlossen: {scored} bewertet, {failed} fehlgeschlagen

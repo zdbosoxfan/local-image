@@ -161,3 +161,6 @@
 	{} HDR merges added	HDR 병합 {}개 추가됨
 	{} photos · exposures {} EV	사진 {}장 · 노출 {} EV
 	{groups} bracket sets · {skipped} ungrouped photos	브라케팅 세트 {groups}개 · 그룹에 속하지 않은 사진 {skipped}장
+	{task} cancelled	{task} 취소됨
+	{task} failed	{task} 실패
+	Assisted Culling complete: {scored} scored, {failed} failed	보조 컬링 완료: {scored}장 평가, {failed}장 실패
