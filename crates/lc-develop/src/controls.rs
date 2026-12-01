@@ -122,7 +122,7 @@ impl ControlSpec {
         let u = lo + p.clamp(0.0, 1.0) * (hi - lo);
         if self.track == Track::Kelvin { -1e6 / u } else { u }
     }
-    /// The axis the track is linear in; negated mired keeps low kelvin on the left, as before.
+    /// The axis the track is linear in; negated mired keeps low kelvin on the left.
     fn track_space(&self, v: f64) -> f64 {
         if self.track == Track::Kelvin { -1e6 / v } else { v }
     }
