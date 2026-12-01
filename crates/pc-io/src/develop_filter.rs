@@ -1241,6 +1241,34 @@ mod settings_tests {
     }
 
     #[test]
+    fn edits_keep_each_untouched_wheel_field() {
+        let mut base = identity().clone();
+        let g = &mut base.grading;
+        for (i, w) in [&mut g.shadows, &mut g.midtones, &mut g.highlights, &mut g.global].into_iter().enumerate() {
+            let k = i as f64;
+            *w = LcWheel { hue: 10.123456789 + k, sat: 20.123456789 + k, lum: 5.123456789 - k };
+        }
+        let controls = to_camera_raw(&base);
+        for wheel in 0..4 {
+            for field in 0..3 {
+                let mut edited = controls.clone();
+                let mut expected = base.clone();
+                let c = &mut edited;
+                let cr = [&mut c.grade_shadows, &mut c.grade_midtones, &mut c.grade_highlights, &mut c.grade_global];
+                let g = &mut expected.grading;
+                let lc = [&mut g.shadows, &mut g.midtones, &mut g.highlights, &mut g.global];
+                let (cr, lc) = (cr.into_iter().nth(wheel).unwrap(), lc.into_iter().nth(wheel).unwrap());
+                match field {
+                    0 => (cr.hue, lc.hue) = (40.0, 40.0),
+                    1 => (cr.sat, lc.sat) = (40.0, 40.0),
+                    _ => (cr.lum, lc.lum) = (-40.0, -40.0),
+                }
+                assert_eq!(edit_camera_raw(&edited, &base), expected, "wheel {wheel}, field {field}");
+            }
+        }
+    }
+
+    #[test]
     fn proxy_scale_matches_pipeline_and_rejects_bad_sizes() {
         use lightcraft_pipeline::{DeepSamples, OutputDepth, OutputSpace, RenderRequest, SourceInfo};
         let (w, h) = (32, 24);
