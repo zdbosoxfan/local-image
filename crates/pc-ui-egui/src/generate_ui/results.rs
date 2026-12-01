@@ -169,7 +169,7 @@ pub(super) fn entry_action(app: &mut PhotocraftApp, ctx: &egui::Context, e: &Ent
         "reference" => match lib.load(e) {
             Ok(img) => {
                 app.ui.ai.generate.mode = Mode::Create;
-                add_reference(ctx, e.name.clone(), img);
+                add_reference(e.name.clone(), img);
             }
             Err(err) => {
                 app.ui.status = format!("{err:#}");

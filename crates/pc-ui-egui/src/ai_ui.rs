@@ -1389,7 +1389,7 @@ fn custom_seed_ready(status: &EngineStatus, unet: &str, vae: &str) -> bool {
         })
 }
 
-pub(crate) fn enhance_ready(method: li_ai::enhance::Method, backend: li_ai::enhance::Backend, _scale: u32) -> Result<(), String> {
+pub(crate) fn enhance_ready(method: li_ai::enhance::Method, backend: li_ai::enhance::Backend) -> Result<(), String> {
     use li_ai::enhance::{Backend, Method};
     if method == Method::Generative {
         let choice = li_ai::enhance::selection::load(&photocraft_engine::seg::models_dir(), method);
@@ -1435,7 +1435,7 @@ fn enhance_dialog(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 let (nw, nh) = ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
                 ui.label(RichText::new(format!("{w} × {h}  →  {nw} × {nh} px")).color(Tokens::get(ctx).text_dim));
             }
-            let ready = enhance_ready(app.ui.ai.enhance_method, app.ui.ai.enhance_backend, scale as u32);
+            let ready = enhance_ready(app.ui.ai.enhance_method, app.ui.ai.enhance_backend);
             if let Err(why) = &ready {
                 ui.label(RichText::new(why).color(Tokens::get(ctx).warning));
             }
