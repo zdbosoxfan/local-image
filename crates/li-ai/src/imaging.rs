@@ -467,7 +467,7 @@ mod tests {
 mod poisson_tests {
     use super::*;
 
-    /// The earlier 8-bit blend, verbatim: the golden reference for the adapter.
+    /// The earlier 8-bit blend, verbatim: the reference for 8-bit input to the frame blend.
     fn previous_poisson_blend(original: &RgbImage, generated: &RgbImage, mask: &GrayImage) -> RgbImage {
         let (w, h) = original.dimensions();
         let inside = |x: u32, y: u32| mask.get_pixel(x, y)[0] > 0;
@@ -521,7 +521,7 @@ mod poisson_tests {
     }
 
     #[test]
-    fn poisson_u8_adapter_matches_the_previous_blend() {
+    fn poisson_on_8bit_input_matches_the_previous_blend() {
         for (w, h) in [(48, 40), (160, 120), (6, 6)] {
             let (truth, generated, mask) = case(w, h);
             let original = truth.to_rgb8();
@@ -530,7 +530,7 @@ mod poisson_tests {
             let diff = old.as_raw().iter().zip(new.as_raw()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
             assert!(diff <= 1, "{w}x{h}: max difference {diff}");
             let differing = old.as_raw().iter().zip(new.as_raw()).filter(|(a, b)| a != b).count();
-            eprintln!("poisson {w}x{h}: adapter vs the previous blend max {diff} level(s), {differing} of {} samples differ", old.as_raw().len());
+            eprintln!("poisson {w}x{h}: 8-bit input vs the previous blend max {diff} level(s), {differing} of {} samples differ", old.as_raw().len());
         }
     }
 
