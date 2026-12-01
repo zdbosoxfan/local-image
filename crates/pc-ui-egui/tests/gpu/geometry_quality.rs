@@ -1,4 +1,4 @@
-//! Full-app Outline Stroke acceptance, registered only in pc-ui-egui/tests/gpu/main.rs.
+//! Full-app Outline Stroke acceptance.
 //! Requires the native Contour tool, live canvas routing, and the Outline Stroke menu.
 //! Original synthetic fixtures, CC0-1.0. No desktop window, adapter skip or software fallback.
 use egui::{Event, Modifiers, PointerButton, Pos2};
@@ -138,7 +138,7 @@ fn pointer(h: &mut H, pos: Pos2, button: Option<bool>) {
 }
 
 #[test]
-fn geometry31_app_gpu_boolean_buttons_have_independent_area_and_atomic_undo() {
+fn boolean_buttons_have_independent_area_and_atomic_undo() {
     let _gpu_gate = crate::gpu_lock();
 
     for (label, expected_area) in [("Add", 6800.), ("Subtract", 3200.), ("Intersect", 400.), ("Xor", 6400.), ("Divide", 6800.)] {
@@ -166,7 +166,7 @@ fn geometry31_app_gpu_boolean_buttons_have_independent_area_and_atomic_undo() {
 }
 
 #[test]
-fn geometry31_app_gpu_contour_live_drag_release_cancel_and_stale_targets() {
+fn contour_live_drag_release_cancel_and_stale_targets() {
     let _gpu_gate = crate::gpu_lock();
 
     for delta in [-10.0f32, 10.] {
@@ -225,7 +225,7 @@ fn geometry31_app_gpu_contour_live_drag_release_cancel_and_stale_targets() {
 }
 
 #[test]
-fn geometry31_app_gpu_outline_stroke_menu_matches_original_dashes_and_undo() {
+fn outline_stroke_menu_matches_original_dashes_and_undo() {
     let _gpu_gate = crate::gpu_lock();
 
     let shape = ShapeLayer {
@@ -238,7 +238,7 @@ fn geometry31_app_gpu_outline_stroke_menu_matches_original_dashes_and_undo() {
     let history = h.state().session.active().unwrap().history.past_len();
     let journal = h.state().session.journal.len();
     let original = parity(&mut h, &before, before.id.0);
-    // Use the real menu route to V1 path.outlineStroke; never call the command
+    // Use the real menu route to path.outlineStroke; never call the command
     // directly here to disguise an absent UI entry as integrated acceptance.
     h.get_by_label("Layer").click();
     h.run_steps(2);
