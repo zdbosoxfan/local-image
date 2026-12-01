@@ -194,11 +194,7 @@ mod tests {
         assert_eq!(licence_paths("GPL (`LICENSE`), ISC (`assets/icons/LICENSE.txt`)"), ["LICENSE", "assets/icons/LICENSE.txt"]);
         assert_eq!(licence_paths("ISC, [`notice`](assets/icons/LICENSE.txt)"), ["assets/icons/LICENSE.txt"]);
     }
-}
 
-#[cfg(test)]
-mod ds_tests {
-    use super::*;
     #[test]
     fn ds_finding_directory_globs_and_root_notices() {
         assert!(matches("assets/{icons,photos}/*/", "assets/icons/color/brush.svg"));

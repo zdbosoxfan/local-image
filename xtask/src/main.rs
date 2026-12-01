@@ -1358,6 +1358,23 @@ mod tests {
     fn version_reads_the_workspace() {
         assert_eq!(version().unwrap(), env!("CARGO_PKG_VERSION"));
     }
+
+    #[test]
+    fn ds2_contact_sheet_command_only_selects_packages_with_libraries() {
+        let root = root();
+        let command = tool_icon_command(&root);
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.iter().any(|a| a == "--lib"));
+        assert!(args.iter().any(|a| a == "write_tool_icon_contact_sheet"));
+        for pair in args.windows(2).filter(|p| p[0] == "-p") {
+            let dir = match pair[1].as_str() {
+                "photocraft-ui-egui" => "pc-ui-egui",
+                "lightcraft-ui-egui" => "lc-ui-egui",
+                other => panic!("non-library package selected: {other}"),
+            };
+            assert!(root.join("crates").join(dir).join("src/lib.rs").is_file());
+        }
+    }
 }
 
 /// HTTPS agent using ring under the [2026-10-25 TLS security decision](https://github.com/zdbosoxfan/local-image/blob/main/docs/DEVELOPMENT.md#crypto-provider-exception)
@@ -1387,22 +1404,4 @@ fn tool_icon_command(root: &Path) -> Command {
         "--nocapture",
     ]);
     command
-}
-
-#[cfg(test)]
-#[test]
-fn ds2_contact_sheet_command_only_selects_packages_with_libraries() {
-    let root = root();
-    let command = tool_icon_command(&root);
-    let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-    assert!(args.iter().any(|a| a == "--lib"));
-    assert!(args.iter().any(|a| a == "write_tool_icon_contact_sheet"));
-    for pair in args.windows(2).filter(|p| p[0] == "-p") {
-        let dir = match pair[1].as_str() {
-            "photocraft-ui-egui" => "pc-ui-egui",
-            "lightcraft-ui-egui" => "lc-ui-egui",
-            other => panic!("non-library package selected: {other}"),
-        };
-        assert!(root.join("crates").join(dir).join("src/lib.rs").is_file());
-    }
 }
