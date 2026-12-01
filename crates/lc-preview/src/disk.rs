@@ -226,15 +226,18 @@ impl DiskCache {
         if !self.writable() {
             return;
         }
-        for (done, (p, _, _)) in self.scan().into_iter().enumerate() {
+        let mut left: u64 = 0;
+        for (done, (p, len, _)) in self.scan().into_iter().enumerate() {
             if !self.may_go_on(done) {
                 // (the files left are counted again by the next look)
                 *self.total.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 return;
             }
-            let _ = std::fs::remove_file(p);
+            if std::fs::remove_file(p).is_err() {
+                left += len;
+            }
         }
-        *self.total.lock().unwrap_or_else(|e| e.into_inner()) = Some(0);
+        *self.total.lock().unwrap_or_else(|e| e.into_inner()) = Some(left);
     }
 }
 
@@ -383,6 +386,23 @@ mod accounting_tests {
         assert!(!cache.path(b).exists());
         assert_eq!(cache.size(), only_a);
         assert_eq!(cache.size(), on_disk(&cache));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clear_keeps_counting_files_it_could_not_remove() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("clear-stuck");
+        let cache = DiskCache::new(&dir, 1 << 30);
+        let key = crate::hash_bytes(b"stuck");
+        cache.put(key, &image(7));
+        let shard = cache.path(key).parent().unwrap().to_path_buf();
+        std::fs::set_permissions(&shard, std::fs::Permissions::from_mode(0o555)).unwrap();
+        cache.clear();
+        let (counted, left) = (cache.size(), on_disk(&cache));
+        std::fs::set_permissions(&shard, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(counted, left);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
