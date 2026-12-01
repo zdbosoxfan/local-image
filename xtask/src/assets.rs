@@ -126,8 +126,7 @@ pub fn run(root: &Path) -> Result<()> {
                 continue;
             }
             patterns.extend(paths.iter().flat_map(|p| [p.to_string(), relocated(p, lightcraft)]));
-            let licence = columns.get(5);
-            for path in licence_paths(licence.copied().unwrap_or("")) {
+            for path in licence_paths(columns[5]) {
                 if !root.join(path).is_file() && !root.join(relocated(path, lightcraft)).is_file() {
                     bail!("{table}: missing licence file {path}");
                 }
