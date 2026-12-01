@@ -81,6 +81,17 @@ impl Config {
         c.civitai_token = settings.extra_string("civitai_token").or_else(|| var("CIVITAI_TOKEN"));
         c
     }
+
+    /// The account token sent to `url`: only an exact Hugging Face or Civitai origin gets one.
+    fn token(&self, url: &str) -> Option<&str> {
+        if same_origin(url, &self.hf) {
+            self.hf_token.as_deref()
+        } else if same_origin(url, &self.civitai) {
+            self.civitai_token.as_deref()
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -818,13 +829,7 @@ impl HttpNet {
     }
 
     fn token(&self, url: &str) -> Option<&str> {
-        if same_origin(url, &self.cfg.hf) {
-            self.cfg.hf_token.as_deref()
-        } else if same_origin(url, &self.cfg.civitai) {
-            self.cfg.civitai_token.as_deref()
-        } else {
-            None
-        }
+        self.cfg.token(url)
     }
 }
 
@@ -1204,15 +1209,8 @@ pub fn install(plan: &Plan, model_dir: &Path, cfg: &Config, ctl: &crate::comfy::
             done += f.bytes;
             continue;
         }
-        let token = if same_origin(&f.url, &cfg.hf) {
-            cfg.hf_token.as_deref()
-        } else if same_origin(&f.url, &cfg.civitai) {
-            cfg.civitai_token.as_deref()
-        } else {
-            None
-        };
         let base = done;
-        crate::download::download_file_with(&f.url, &dest, f.bytes, &f.sha256, token, ctl, &|n| on_progress(base + n, total, &f.name)).map_err(|e| {
+        crate::download::download_file_with(&f.url, &dest, f.bytes, &f.sha256, cfg.token(&f.url), ctl, &|n| on_progress(base + n, total, &f.name)).map_err(|e| {
             let s = e.to_string();
             if s.contains("401") || s.contains("403") {
                 anyhow::anyhow!("{}: the publisher requires you to sign in or accept its licence (add a token in Local AI › Accounts). {s}", f.name)
