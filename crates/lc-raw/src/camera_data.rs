@@ -661,7 +661,7 @@ fn repair_pdaf(raw: &mut RawImage, rt: &Value) -> usize {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    pub(super) fn raw(w: usize, h: usize) -> RawImage {
+    fn raw(w: usize, h: usize) -> RawImage {
         RawImage {
             vendor_lens: None,
             format: RawFormat::Arw,
@@ -741,7 +741,7 @@ mod tests {
     }
 
     #[test]
-    fn camdata_whole_files_parse_and_aliases() {
+    fn bundled_tables_parse_and_resolve_aliases() {
         let db = parse().unwrap();
         assert!(db.constants.len() > 350);
         assert!(db.speed.len() > 1400);
@@ -756,7 +756,7 @@ mod tests {
         assert_eq!(uncomment(r#"{"url":"https://x","text":"a\"//b"} //end"#), r#"{"url":"https://x","text":"a\"//b"}      "#);
     }
     #[test]
-    fn camdata_iso_aperture_and_frame_semantics() {
+    fn iso_aperture_and_frame_semantics() {
         let db = parse().unwrap();
         let c = &db.constants["CANON EOS 5D MARK II"]["ranges"];
         assert_eq!(iso_levels(&c["white"], 160), Some([12700.0; 4]));
@@ -775,7 +775,7 @@ mod tests {
         assert!(noise_profile("Canon", "EOS 5D Mark II", 1).is_none());
     }
     #[test]
-    fn camdata_per_channel_full_lazy_and_binned_normalization() {
+    fn per_channel_full_lazy_and_binned_normalization() {
         let mut r = raw(32, 32);
         r.white = vec![1100.0, 2100.0, 3100.0, 4100.0];
         for y in 0..32 {
@@ -802,7 +802,7 @@ mod tests {
         assert!(b.data.iter().flatten().all(|v| (*v - 0.5).abs() < 1e-6));
     }
     #[test]
-    fn camdata_four_value_black_puts_g2_on_odd_sensor_rows() {
+    fn four_value_black_puts_g2_on_odd_sensor_rows() {
         // R/G1/B/G2 table on an RGGB sensor; the active area origin shifts which sites the tile starts on
         for (dx, dy, expected) in
             [(0, 0, [10.0, 20.0, 40.0, 30.0]), (1, 0, [20.0, 10.0, 30.0, 40.0]), (0, 1, [40.0, 30.0, 10.0, 20.0]), (1, 1, [30.0, 40.0, 20.0, 10.0])]
@@ -815,7 +815,7 @@ mod tests {
         }
     }
     #[test]
-    fn camdata_black_measurement_reanchors_and_rejects_hot_pixels() {
+    fn black_measurement_reanchors_and_rejects_hot_pixels() {
         let mut r = raw(64, 64);
         r.active_area = Rect::new(17, 19, 32, 32);
         if let RawData::U16(d) = &mut r.data {
@@ -831,7 +831,7 @@ mod tests {
         assert!(measured_black(&r, &[Rect::new(0, 0, 4, 64)]).is_none());
     }
     #[test]
-    fn camdata_pdaf_repairs_stripes_and_preserves_isolated_detail() {
+    fn pdaf_repairs_stripes_and_preserves_isolated_detail() {
         let mut r = raw(64, 64);
         if let RawData::U16(d) = &mut r.data {
             for x in 0..64 {
@@ -846,7 +846,7 @@ mod tests {
         assert_eq!(r.data.get(36 * 64 + 21), 2000.0);
     }
     #[test]
-    fn camdata_explicit_crop_and_measured_white_precede_generic_tables() {
+    fn explicit_crop_and_measured_white_precede_generic_tables() {
         let mut r = raw(32, 32);
         r.width = 4992;
         r.height = 3292;
@@ -868,7 +868,7 @@ mod tests {
         assert_eq!(r.white, vec![3880.0]);
     }
     #[test]
-    fn camdata_dng_and_unknown_camera_remain_unchanged() {
+    fn dng_and_unknown_camera_remain_unchanged() {
         let mut r = raw(32, 32);
         r.format = RawFormat::Dng;
         r.metadata.make = Some("Canon".into());
@@ -883,8 +883,8 @@ mod tests {
         assert_eq!(before, r);
     }
     #[test]
-    fn camdata_measured_white_recognizes_clipped_plateau() {
-        let mut r = super::tests::raw(64, 64);
+    fn measured_white_recognizes_clipped_plateau() {
+        let mut r = raw(64, 64);
         r.format = RawFormat::Cr2;
         r.metadata.make = Some("Canon".into());
         r.metadata.model = Some("EOS 5D Mark II".into());
@@ -899,8 +899,8 @@ mod tests {
         assert!(r.normalized().unwrap().data.iter().all(|v| (*v - 1.0).abs() < 1e-6));
     }
     #[test]
-    fn camdata_six_stop_pushed_dark_frame_stays_neutral() {
-        let mut r = super::tests::raw(64, 64);
+    fn six_stop_pushed_dark_frame_stays_neutral() {
+        let mut r = raw(64, 64);
         r.active_area = Rect::new(20, 0, 44, 64);
         r.crop = Rect::new(0, 0, 44, 64);
         r.black = BlackLevel::uniform(90.0);
@@ -920,8 +920,8 @@ mod tests {
         assert!(new_bias.abs() < 1e-8, "after +6EV {new_bias}");
     }
     #[test]
-    fn camdata_dng_writer_does_not_truncate_channel_whites() {
-        let mut raw = super::tests::raw(32, 32);
+    fn dng_writer_does_not_truncate_channel_whites() {
+        let mut raw = raw(32, 32);
         raw.white = vec![1100.0, 2100.0, 3100.0, 2100.0];
         assert!(matches!(crate::write_dng(&raw, &Default::default()), Err(crate::RawError::Unsupported(_))));
         raw.white = vec![3100.0; 4];
@@ -930,8 +930,8 @@ mod tests {
     }
 
     #[test]
-    fn camdata_normalized_color_preserves_file_facts_and_unclipped_chroma() {
-        let mut raw = super::tests::raw(32, 32);
+    fn normalized_color_preserves_file_facts_and_unclipped_chroma() {
+        let mut raw = raw(32, 32);
         raw.white = vec![1100.0, 2100.0, 3100.0, 2100.0];
         raw.black = BlackLevel { repeat_rows: 2, repeat_cols: 2, values: vec![100.0, 110.0, 120.0, 130.0], delta_h: vec![], delta_v: vec![] };
         raw.color.color_matrix[0] = Some(Mat3::IDENTITY);
@@ -949,20 +949,20 @@ mod tests {
         let mut baseline = raw.clone();
         baseline.white = vec![2100.0];
         let xy = crate::color::as_shot_white_xy(&baseline);
-        let old = crate::color::camera_transform(&baseline, xy);
-        let new = crate::color::camera_transform(&raw, xy);
+        let baseline_transform = crate::color::camera_transform(&baseline, xy);
+        let normalized_transform = crate::color::camera_transform(&raw, xy);
         let original = [0.2, 0.25, 0.3];
         let normalized = std::array::from_fn(|i| original[i] * ratio[i]);
         let render = |t: crate::color::CameraTransform, p: [f64; 3]| t.matrix.apply(std::array::from_fn(|i| p[i] * t.wb[i] as f64));
-        let a = render(old, original);
-        let b = render(new, normalized);
+        let a = render(baseline_transform, original);
+        let b = render(normalized_transform, normalized);
         for i in 0..3 {
             assert!((a[i] / a[1] - b[i] / b[1]).abs() < 1e-6, "chroma {a:?} -> {b:?}");
         }
     }
     #[test]
-    fn camdata_nikon_twelve_bit_maps_channel_tables_like_rawtherapee() {
-        let mut r = super::tests::raw(32, 32);
+    fn nikon_twelve_bit_maps_channel_tables_like_rawtherapee() {
+        let mut r = raw(32, 32);
         r.bits = 12;
         r.white = vec![4095.0];
         r.metadata.make = Some("NIKON CORPORATION".into());
@@ -972,8 +972,8 @@ mod tests {
         assert_eq!(r.white, vec![4075.0, 3925.0, 4075.0, 3925.0]);
     }
     #[test]
-    fn camdata_strict_plateau_fallback_keeps_sensor_samples_and_header_facts() {
-        let mut r = super::tests::raw(64, 64);
+    fn strict_plateau_fallback_keeps_sensor_samples_and_header_facts() {
+        let mut r = raw(64, 64);
         r.data = RawData::U16(vec![14700; 64 * 64]);
         let data = r.data.clone();
         let info = r.info();
@@ -984,8 +984,8 @@ mod tests {
         assert!(r.normalized().unwrap().data.iter().all(|v| (*v - 1.0).abs() < 1e-6));
     }
     #[test]
-    fn camdata_pdaf_row_fft_peak_drops_twenty_db() {
-        let mut r = super::tests::raw(64, 84);
+    fn pdaf_row_fft_peak_drops_twenty_db() {
+        let mut r = raw(64, 84);
         if let RawData::U16(d) = &mut r.data {
             for y in (12..84).step_by(12) {
                 for x in 0..64 {
