@@ -11,7 +11,6 @@
 //! Every catalog must carry the same messages: a `tr_format!` call whose message is in no catalog
 //! does not compile, so a message missing from one language would otherwise go unnoticed until it
 //! shows English.
-#![expect(clippy::allow_attributes_without_reason, reason = "baseline 2026-10-25: unreviewed")]
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,7 +19,7 @@ use std::{
 };
 
 // The run-time catalog parser: one format, one reader.
-#[allow(dead_code)]
+#[expect(dead_code, reason = "build.rs uses only parse_entries")]
 #[path = "src/catalog.rs"]
 mod catalog;
 
