@@ -38,20 +38,12 @@ impl BackgroundOutput {
                 "transparent" => Ok(Self::Transparent),
                 "white" => Ok(Self::White),
                 "newLayer" => Ok(Self::NewLayer),
-                "color" => {
-                    let valid = match p.get("color") {
-                        Some(Value::Array(a)) => (3..=4).contains(&a.len()) && a.iter().all(|v| v.as_f64().is_some_and(|v| (0.0..=1.0).contains(&v))),
-                        Some(Value::String(s)) => {
-                            let hex = s.strip_prefix('#').unwrap_or(s);
-                            matches!(hex.len(), 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
-                        }
-                        _ => false,
-                    };
-                    if !valid {
-                        return Err(bad("color must be #rrggbb[aa] or 3–4 numbers in 0..1"));
-                    }
-                    Ok(Self::Color(crate::commands::color_param("cutout", p, "color", [1.0; 4]).map_err(|_| bad("color must be finite numbers"))?))
-                }
+                "color" => p
+                    .get("color")
+                    .and_then(crate::commands::parse_color)
+                    .filter(|c| c.iter().all(|v| (0.0..=1.0).contains(v)))
+                    .map(Self::Color)
+                    .ok_or_else(|| bad("color must be #rrggbb[aa] or 3–4 numbers in 0..1")),
                 "blur" => {
                     let amount = match p.get("amount") {
                         None => 12.0,

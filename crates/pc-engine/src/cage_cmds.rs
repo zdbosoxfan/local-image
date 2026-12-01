@@ -62,10 +62,11 @@ pub fn params(p: &Value) -> Result<(CageMap, Interp)> {
     Ok((map, interp))
 }
 
-/// Smart-filter hook: the cage applied to a rendered smart object.
-pub fn apply_to_surface(p: &Value, surf: &Surface) -> Option<Surface> {
-    let (map, interp) = params(p).ok()?;
-    Some(cage_warp_surface(surf, &map, interp))
+/// Smart-filter hook: the cage applied to a rendered smart object; `Err` when the stored params
+/// no longer parse.
+pub fn apply_to_surface(p: &Value, surf: &Surface) -> Result<Surface> {
+    let (map, interp) = params(p)?;
+    Ok(cage_warp_surface(surf, &map, interp))
 }
 
 fn cage(s: &mut Session, p: &Value) -> Result<Value> {

@@ -281,8 +281,8 @@ pub(crate) fn reload(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"reloaded": reloaded.iter().map(|i| i.0).collect::<Vec<_>>()}))
 }
 
-/// Duplicate: copy the file next to itself (`<name>-copy`, never overwriting) and add it with the
-/// same settings, metadata, rating, flag, label and albums. → {ids}
+/// Duplicate: copy the file next to itself (`<name>-copy`, never overwriting, same permissions) and
+/// add it with the same settings, metadata, rating, flag, label and albums. → {ids}
 fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "photo.duplicate";
     let mut made = Vec::new();
@@ -294,8 +294,9 @@ fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
         let ext = src.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
         let dir = src.parent().unwrap_or(Path::new(""));
         let mut names = (1u32..).map(|n| if n == 1 { dir.join(format!("{stem}-copy{ext}")) } else { dir.join(format!("{stem}-copy-{n}{ext}")) });
-        let dst = li_fs::read::file(src, li_fs::read::MAX_FILE_BYTES, &lightcraft_sysmem::jobs::Interrupt::NONE)
-            .and_then(|bytes| li_fs::write_new_unique(&mut names, &bytes))
+        // any size: the copy streams, so the whole-file read limit does not apply
+        let dst = li_fs::read::open_regular(src, u64::MAX)
+            .and_then(|original| li_fs::copy_new_unique(&mut names, &original))
             .map_err(|e| bad(C, format!("{path}: {e}")))?;
         let new = s.catalog.alloc_photo_id();
         let mut q = ph.clone();

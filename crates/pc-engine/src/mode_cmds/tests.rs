@@ -189,6 +189,32 @@ fn color_table_rejects_a_bad_transparent_index() {
 }
 
 #[test]
+fn table_and_ink_colours_outside_0_to_1_are_refused() {
+    let mut s = session(16, 16, 8, "rgb");
+    s.execute("image.mode.indexedColor", json!({"palette": "uniform", "colors": 8, "dither": "none", "forced": "none"})).unwrap();
+    let before = doc(&s).color_table.clone().unwrap();
+    // 0..255 arrays are not 0..1 colours: refused, not clamped to (255, 255, 0).
+    assert!(s.execute("image.mode.colorTable", json!({"entries": {"0": [128, 64, 0]}})).is_err());
+    assert!(s.execute("image.mode.colorTable", json!({"colors": [[0, 0, 0], [255, 0, 0]]})).is_err());
+    assert_eq!(doc(&s).color_table.as_ref(), Some(&before));
+    s.execute("image.mode.colorTable", json!({"entries": {"0": [1.0, 0.5, 0.0]}})).unwrap();
+    assert_eq!(doc(&s).color_table.as_ref().unwrap().colors[0], [255, 128, 0]);
+
+    let mut s = session(4, 4, 8, "gray");
+    let inks = json!([{"name": "Black"}, {"name": "Orange", "color": [255, 128, 0]}]);
+    assert!(s.execute("image.mode.duotone", json!({"type": "duotone", "inks": inks})).is_err());
+    assert_eq!(doc(&s).mode, ColorMode::Grayscale);
+}
+
+#[test]
+fn a_null_ink_colour_keeps_the_default_ink() {
+    let mut s = session(4, 4, 8, "gray");
+    s.execute("image.mode.duotone", json!({"type": "duotone", "inks": [{"name": "Black"}, {"name": "Brown", "color": null}]})).unwrap();
+    let inks = &doc(&s).duotone.as_ref().unwrap().inks;
+    assert_eq!(inks[1].color, [0.62, 0.38, 0.18]);
+}
+
+#[test]
 fn bitmap_methods_need_grayscale() {
     let mut s = session(32, 32, 16, "rgb");
     assert!(!s.is_enabled("image.mode.bitmap"));

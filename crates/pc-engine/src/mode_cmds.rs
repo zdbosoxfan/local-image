@@ -224,19 +224,12 @@ fn hex(c: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
-fn parse_color(v: &Value) -> Option<[u8; 3]> {
-    match v {
-        Value::String(s) => {
-            let s = s.trim_start_matches('#');
-            let b = |i: usize| u8::from_str_radix(s.get(i..i + 2)?, 16).ok();
-            Some([b(0)?, b(2)?, b(4)?])
-        }
-        Value::Array(a) if a.len() >= 3 => {
-            let c = |i: usize| a[i].as_f64().map(|x| x.round().clamp(0.0, 255.0) as u8);
-            Some([c(0)?, c(1)?, c(2)?])
-        }
-        _ => None,
-    }
+/// A table or ink colour (see [`crate::commands::parse_color`]) as 8-bit RGB. `None` when a
+/// component is outside 0..1: an 8-bit table cannot hold it.
+fn rgb8(v: &Value) -> Option<[u8; 3]> {
+    let [r, g, b, _] = crate::commands::parse_color(v)?;
+    let rgb = [r, g, b];
+    rgb.iter().all(|c| (0.0..=1.0).contains(c)).then(|| rgb.map(|c| (c * 255.0).round() as u8))
 }
 
 /// Built-in Color Table presets.
@@ -275,8 +268,8 @@ fn color_table(s: &mut Session, p: &Value) -> Result<Value> {
         name => table.colors = preset_table(name).ok_or_else(|| bad(CMD, format!("unknown table `{name}`")))?,
     }
     if let Some(a) = p.get("colors").and_then(Value::as_array) {
-        let c: Option<Vec<[u8; 3]>> = a.iter().map(parse_color).collect();
-        let c = c.ok_or_else(|| bad(CMD, "colors: [\"#rrggbb\" | [r, g, b], …]"))?;
+        let c: Option<Vec<[u8; 3]>> = a.iter().map(rgb8).collect();
+        let c = c.ok_or_else(|| bad(CMD, "colors: [\"#rrggbb\" | [r, g, b] in 0..1, …]"))?;
         if c.is_empty() || c.len() > 256 {
             return Err(bad(CMD, "a color table has 1 to 256 entries"));
         }
@@ -285,7 +278,7 @@ fn color_table(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(e) = p.get("entries").and_then(Value::as_object) {
         for (k, v) in e {
             let i: usize = k.parse().map_err(|_| bad(CMD, format!("entry index `{k}`")))?;
-            let c = parse_color(v).ok_or_else(|| bad(CMD, format!("entry {i}: bad colour")))?;
+            let c = rgb8(v).ok_or_else(|| bad(CMD, format!("entry {i}: bad colour")))?;
             if i >= table.colors.len() {
                 return Err(bad(CMD, format!("entry {i} is past the table ({} entries)", table.colors.len())));
             }
@@ -395,8 +388,8 @@ fn parse_inks(cmd: &str, v: &Value, n: usize) -> Result<Vec<DuotoneInk>> {
         if let Some(name) = ink.get("name").and_then(Value::as_str) {
             d.name = name.to_string();
         }
-        if let Some(c) = ink.get("color").and_then(parse_color) {
-            d.color = c.map(|v| f32::from(v) / 255.0);
+        if let Some(c) = ink.get("color").filter(|c| !c.is_null()) {
+            d.color = rgb8(c).ok_or_else(|| bad(cmd, format!("ink {i}: bad colour {c}")))?.map(|v| f32::from(v) / 255.0);
         }
         if let Some(pts) = ink.get("curve").and_then(Value::as_array) {
             let mut curve: Vec<CurvePoint> =

@@ -4,7 +4,7 @@ All tracked fixtures are synthetic Rust geometry authored for Local Image
 (GPL-3.0-or-later). No Illustrator/Affinity/VectorCraft brand assets, screenshots,
 proprietary files or external downloaded corpus are embedded.
 
-`main.rs`: circle radii 5→17 and centers 20→100, five intermediates; analytic bounds,
+`suite.rs`: circle radii 5→17 and centers 20→100, five intermediates; analytic bounds,
 neutral-axis Oklab L(t)=t ⇒ linear RGB=t³ and standard sRGB transfer; analytic circle area
 with cubic-kappa approximation tolerance; rectangular shapes with opposite winding,
 rotated/explicit starts and extra collinear node; 20×20 outer with 10×10 hole reordered;

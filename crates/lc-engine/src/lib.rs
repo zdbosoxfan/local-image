@@ -981,6 +981,8 @@ pub fn json_delta(old: &Value, new: &Value) -> Option<Value> {
 }
 
 #[cfg(test)]
+mod test_log;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_color;
@@ -996,6 +998,8 @@ mod tests_gpu;
 mod tests_import;
 #[cfg(test)]
 mod tests_import_move;
+#[cfg(test)]
+mod tests_import_profiles;
 #[cfg(test)]
 mod tests_layers;
 #[cfg(test)]

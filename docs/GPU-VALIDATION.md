@@ -175,6 +175,43 @@ Three tests in the ordinary `-p lightcraft-ui-egui` run also need an adapter and
 `render::thumbnail_tests::full_size_renders_take_their_turn_on_the_gpu` and
 `tests_slider_speed::develop_slider_gpu_step_timings`.
 
+## Tone equalizer diagnostic dump (not a gate)
+
+`native_toneeq_extreme_fixture_dump` renders the extreme-tone fixture of
+`native_toneeq_extreme_depth_mask_fixture_matches` and prints the final differences, inputs,
+bin decisions and intermediate float words, including the (333, 52) pixel of the 5090
+follow-up below. It still fails on GPU errors or a host-stage fallback but skips the LSB
+limits, so it is not acceptance. Run it by hand on the machine that shows a tone-guidance
+mismatch:
+
+```sh
+cargo test --locked -p lightcraft-gpu --lib \
+  render::remaining_tests::native_toneeq_extreme_fixture_dump \
+  -- --ignored --exact --nocapture --test-threads=1
+```
+
+## Opt-in sample-file tests (not GPU)
+
+These tests need sample folders or external tools that are not in the repository, so they
+are `#[ignore]`. Two `lc-meta` reference tests fail with a message when run without their
+variable. Run them by hand when the metadata readers change:
+
+```sh
+LOCAL_IMAGE_OWNER_SHOTS=<session root> cargo test --locked -p lightcraft-meta --lib \
+  sony_dji_owner_tests::sony_dji_owner_metadata_matches_exiftool_reference_and_export -- --ignored --exact
+LOCAL_IMAGE_SONY_METADATA_CC0=<folder> cargo test --locked -p lightcraft-meta --lib \
+  sony_cc0_metadata_tests::sony_metadata_cc0_reference_across_body_generations -- --ignored --exact
+```
+
+The `pc-trace` reference regeneration harness runs vtracer 1.0.0-alpha.4, potrace 1.16 and
+Inkscape 1.4.4 from PATH and refuses any other version. Run it by hand to regenerate the
+external-tracer references:
+
+```sh
+cargo test --locked -p pc-trace --test it \
+  regenerate::regenerate_competitor_references -- --ignored --exact
+```
+
 ## Historical hardware results
 
 The develop GPU renderer (`lightcraft-gpu`) and the compositing GPU renderer (`photocraft-gpu`)

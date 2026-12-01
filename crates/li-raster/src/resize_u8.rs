@@ -107,11 +107,8 @@ pub fn resize_u8<P: Pixel<Subpixel = u8> + Send + Sync + 'static>(
                 }
             }
             for c in 0..channels {
-                let v = if alpha && c + 1 < channels {
-                    if value[channels - 1] > 1e-7 { value[c] * 255.0 / value[channels - 1] } else { 0.0 }
-                } else {
-                    value[c]
-                };
+                let v =
+                    if alpha && c + 1 < channels { if value[channels - 1] > 1e-7 { value[c] * 255.0 / value[channels - 1] } else { 0.0 } } else { value[c] };
                 p[c] = v.clamp(0.0, 255.0).round() as u8;
             }
         }

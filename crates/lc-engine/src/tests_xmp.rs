@@ -825,6 +825,28 @@ fn duplicate_never_writes_through_a_taken_name() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The copy keeps the original's permission bits, and a name taken by a real file is left alone.
+#[cfg(unix)]
+#[test]
+fn duplicate_keeps_the_mode_and_never_overwrites() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("dup-mode");
+    let f = dir.join("pic.png");
+    write_png(&f, 5);
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::fs::write(dir.join("pic-copy.png"), b"taken").unwrap();
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [f.to_string_lossy()]})).unwrap();
+    let r = s.execute("photo.duplicate", &json!({})).unwrap();
+    let dup = s.catalog.photo(PhotoId(r["ids"][0].as_u64().unwrap())).unwrap().clone();
+    assert_eq!(dup.file_name, "pic-copy-2.png");
+    let copy = dir.join("pic-copy-2.png");
+    assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&f).unwrap());
+    assert_eq!(std::fs::metadata(&copy).unwrap().permissions().mode() & 0o7777, 0o640);
+    assert_eq!(std::fs::read(dir.join("pic-copy.png")).unwrap(), b"taken");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn gps_typed_in_is_saved_to_xmp() {
     let mut s = Session::with_demo();

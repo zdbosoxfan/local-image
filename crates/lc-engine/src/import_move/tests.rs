@@ -1,5 +1,6 @@
 //! Synthetic files only: no camera media, library, or user folder is touched.
 use super::*;
+use crate::test_log::warnings_during;
 
 struct Fixture(PathBuf);
 impl Fixture {
@@ -132,33 +133,6 @@ fn recovery_refuses_malformed_records_and_replaced_handles() {
     replace(&captured.parent().unwrap().join("lock"), b"");
     assert!(capture.restore(&p.src).is_err());
     assert_eq!(fs::read(captured).unwrap(), b"ORIGINAL");
-}
-
-thread_local! {
-    static WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-struct WarningLog;
-impl log::Log for WarningLog {
-    fn enabled(&self, metadata: &log::Metadata) -> bool {
-        metadata.level() <= log::Level::Warn
-    }
-    fn log(&self, record: &log::Record) {
-        if self.enabled(record.metadata()) {
-            WARNINGS.with(|w| w.borrow_mut().push(record.args().to_string()));
-        }
-    }
-    fn flush(&self) {}
-}
-
-/// Warnings logged on this thread while `f` runs.
-fn warnings_during(f: impl FnOnce()) -> Vec<String> {
-    static LOG: WarningLog = WarningLog;
-    let _ = log::set_logger(&LOG);
-    log::set_max_level(log::LevelFilter::Warn);
-    WARNINGS.with(|w| w.borrow_mut().clear());
-    f();
-    WARNINGS.with(|w| w.take())
 }
 
 #[test]

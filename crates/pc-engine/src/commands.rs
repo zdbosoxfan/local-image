@@ -198,31 +198,48 @@ pub(crate) fn check_f32_values(cmd: &str, value: &Value) -> Result<()> {
     check(cmd, value, 0)
 }
 
+/// The colour parameter `key`, or `default` when it is absent or null. A malformed colour is
+/// refused (see [`parse_color`]), never read as black or as the default.
 pub(crate) fn color_param(cmd: &str, p: &Value, key: &str, default: [f32; 4]) -> Result<[f32; 4]> {
-    Ok(match p.get(key) {
-        Some(Value::Array(a)) if a.len() >= 3 => {
-            let mut out = [0.0, 0.0, 0.0, 1.0];
-            for (slot, value) in out.iter_mut().zip(a) {
-                *slot = finite_f32(cmd, key, value.as_f64().unwrap_or(0.0))?;
-            }
-            out
-        }
-        Some(Value::String(s)) => parse_hex(s).unwrap_or(default),
-        _ => default,
-    })
+    Ok(optional_color_param(cmd, p, key)?.unwrap_or(default))
 }
-fn parse_hex(s: &str) -> Option<[f32; 4]> {
-    let s = s.trim_start_matches('#');
-    // `from_str_radix` accepts a leading '+', so "+f" would read as 0x0f.
-    if !s.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return None;
+
+/// The colour parameter `key`, or `None` when it is absent or null; a malformed colour is refused.
+pub(crate) fn optional_color_param(cmd: &str, p: &Value, key: &str) -> Result<Option<[f32; 4]>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            parse_color(v).map(Some).ok_or_else(|| bad(cmd, format!("`{key}` must be \"#rrggbb\", \"#rrggbbaa\" or [r, g, b, a?] of finite 32-bit numbers")))
+        }
     }
-    let b = |i: usize| u8::from_str_radix(s.get(i..i + 2)?, 16).ok().map(|v| v as f32 / 255.0);
-    match s.len() {
-        6 => Some([b(0)?, b(2)?, b(4)?, 1.0]),
-        8 => Some([b(0)?, b(2)?, b(4)?, b(6)?]),
+}
+
+/// A colour value: `"#rrggbb"`, `"#rrggbbaa"` (the `#` optional) or `[r, g, b]` / `[r, g, b, a]`,
+/// nominally 0..1; finite values outside it are kept for 32-bit documents. `None` for anything
+/// else: a non-numeric entry, a component past f32, a sign or non-hex digit, a wrong length.
+pub(crate) fn parse_color(v: &Value) -> Option<[f32; 4]> {
+    match v {
+        Value::Array(a) if (3..=4).contains(&a.len()) => {
+            let mut out = [1.0; 4];
+            for (slot, x) in out.iter_mut().zip(a) {
+                *slot = x.as_f64().map(|x| x as f32).filter(|x| x.is_finite())?;
+            }
+            Some(out)
+        }
+        Value::String(s) => parse_hex(s),
         _ => None,
     }
+}
+
+fn parse_hex(s: &str) -> Option<[f32; 4]> {
+    let h = s.strip_prefix('#').unwrap_or(s);
+    let alpha = match h.len() {
+        6 => 255,
+        8 => h.get(6..).filter(|a| a.bytes().all(|b| b.is_ascii_hexdigit())).and_then(|a| u8::from_str_radix(a, 16).ok())?,
+        _ => return None,
+    };
+    let li_color::Rgb8(r, g, b) = li_color::Rgb8::from_hex(h.get(..6)?)?;
+    Some([r, g, b, alpha].map(|v| f32::from(v) / 255.0))
 }
 pub(crate) fn layer_param(s: &Session, p: &Value) -> Result<LayerId> {
     match p.get("layer").and_then(Value::as_u64) {
@@ -332,16 +349,17 @@ fn build() -> Vec<CommandSpec> {
                 let name = p.get("name").and_then(Value::as_str).unwrap_or("Untitled").to_string();
                 let res = p.get("resolution").and_then(Value::as_f64).unwrap_or(72.0).clamp(1.0, 30_000.0) as f32;
                 let bgc = s.tools.background;
-                let mut doc = match p.get("background").and_then(Value::as_str).unwrap_or("white") {
-                    "backgroundColor" => Document::with_background(name, Size::new(w, h), mode, depth, Color::rgba(bgc[0], bgc[1], bgc[2], 1.0)),
-                    "transparent" => {
+                let mut doc = match p.get("background").map_or(Some("white"), Value::as_str) {
+                    Some("white") => Document::with_background(name, Size::new(w, h), mode, depth, Color::WHITE),
+                    Some("backgroundColor") => Document::with_background(name, Size::new(w, h), mode, depth, Color::rgba(bgc[0], bgc[1], bgc[2], 1.0)),
+                    Some("transparent") => {
                         let mut d = Document::new(name, Size::new(w, h), mode, depth);
                         d.layers.push(Layer::raster("Layer 1", d.pixel_format()));
                         d
                     }
-                    "black" => Document::with_background(name, Size::new(w, h), mode, depth, Color::BLACK),
-                    other => {
-                        let c = parse_hex(other).unwrap_or([1.0; 4]);
+                    Some("black") => Document::with_background(name, Size::new(w, h), mode, depth, Color::BLACK),
+                    _ => {
+                        let c = color_param("file.new", p, "background", [1.0; 4])?;
                         Document::with_background(name, Size::new(w, h), mode, depth, Color::rgba(c[0], c[1], c[2], c[3]))
                     }
                 };

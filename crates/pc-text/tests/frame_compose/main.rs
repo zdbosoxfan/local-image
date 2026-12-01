@@ -163,8 +163,5 @@ fn frame_compose_numbers_paragraphs_after_cr_lf_and_crlf_breaks() {
     let t = layer("a\r\nb\rc\n", 300.0);
     let c = frame_compose::compose(&mut e, &t, 72.0, options()).unwrap();
     assert_eq!(c.route, Route::Composed);
-    assert_eq!(
-        c.layout.lines.iter().map(|l| (l.range.clone(), l.paragraph)).collect::<Vec<_>>(),
-        [(0..1, 0), (3..4, 1), (5..6, 2), (7..7, 3)]
-    );
+    assert_eq!(c.layout.lines.iter().map(|l| (l.range.clone(), l.paragraph)).collect::<Vec<_>>(), [(0..1, 0), (3..4, 1), (5..6, 2), (7..7, 3)]);
 }

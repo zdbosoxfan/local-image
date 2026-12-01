@@ -338,27 +338,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-    struct Warnings;
-
-    impl log::Log for Warnings {
-        fn enabled(&self, m: &log::Metadata) -> bool {
-            m.level() <= log::Level::Warn
-        }
-        fn log(&self, r: &log::Record) {
-            if self.enabled(r.metadata()) {
-                WARNINGS.lock().unwrap_or_else(|e| e.into_inner()).push(r.args().to_string());
-            }
-        }
-        fn flush(&self) {}
-    }
-
     #[test]
     fn a_damaged_file_reads_as_missing_and_is_logged_once_with_its_reason() {
-        static LOGGER: Warnings = Warnings;
-        log::set_logger(&LOGGER).expect("no other logger in this test binary");
-        log::set_max_level(log::LevelFilter::Warn);
         let dir = std::env::temp_dir().join(format!("lc-enhance-store-damaged-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let key = key_of(&["store-test-damaged", &std::process::id().to_string()]);
@@ -366,8 +347,10 @@ mod tests {
         let file = dir.join("remove").join(format!("{key}.lip"));
         let bytes = std::fs::read(&file).unwrap();
         std::fs::write(&file, &bytes[..bytes.len() / 2]).unwrap();
-        assert!(get_at(Kind::Remove, &key, &dir).is_none() && get_at(Kind::Remove, &key, &dir).is_none());
-        let logged: Vec<String> = WARNINGS.lock().unwrap().iter().filter(|m| m.contains(&key)).cloned().collect();
+        let warnings = crate::test_log::warnings_during(|| {
+            assert!(get_at(Kind::Remove, &key, &dir).is_none() && get_at(Kind::Remove, &key, &dir).is_none());
+        });
+        let logged: Vec<String> = warnings.into_iter().filter(|m| m.contains(&key)).collect();
         assert_eq!(logged.len(), 1, "{logged:?}");
         assert!(logged[0].contains("damaged patch file"), "{logged:?}");
         let _ = std::fs::remove_dir_all(&dir);

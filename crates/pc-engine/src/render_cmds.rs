@@ -14,35 +14,20 @@ use serde_json::{Map, Value, json};
 use crate::commands::CommandSpec;
 use crate::{EngineError, Result, Session};
 
-/// `[r, g, b(, a)]` (0–1) or `#rrggbb` → `[r, g, b, a]`.
-fn parse_colour(v: &Value) -> Option<[f32; 4]> {
-    match v {
-        Value::Array(a) if a.len() >= 3 => {
-            let c = |j: usize, d: f64| a.get(j).and_then(Value::as_f64).unwrap_or(d) as f32;
-            Some([c(0, 0.0), c(1, 0.0), c(2, 0.0), c(3, 1.0)])
-        }
-        Value::String(h) if h.len() == 7 && h.starts_with('#') => {
-            let ch = |j: usize| h.get(j..j + 2).and_then(|s| u8::from_str_radix(s, 16).ok()).map_or(0.0, |v| v as f32 / 255.0);
-            Some([ch(1), ch(3), ch(5), 1.0])
-        }
-        _ => None,
-    }
-}
-
-/// Params as an object with the named colour keys normalized to arrays (invalid ones dropped).
-fn normalized(p: &Value, colours: &[&str]) -> Map<String, Value> {
+/// Params as an object with the named colour keys normalized to `[r, g, b, a]` arrays; a
+/// malformed colour is refused and a null one dropped.
+fn normalized(cmd: &str, p: &Value, colours: &[&str]) -> Result<Map<String, Value>> {
     let mut m = p.as_object().cloned().unwrap_or_default();
     m.remove("layer");
     m.remove("newLayer");
     m.remove("path");
     for k in colours {
-        if let Some(v) = m.remove(*k)
-            && let Some(c) = parse_colour(&v)
-        {
+        m.remove(*k);
+        if let Some(c) = crate::commands::optional_color_param(cmd, p, k)? {
             m.insert((*k).to_string(), json!(c));
         }
     }
-    m
+    Ok(m)
 }
 
 fn spec_from<T: serde::de::DeserializeOwned>(m: Map<String, Value>) -> Result<T> {
@@ -132,7 +117,7 @@ fn canvas(s: &Session) -> Result<Rect> {
 }
 
 fn run_flame(s: &mut Session, p: &Value) -> Result<Value> {
-    let mut m = normalized(p, &["color"]);
+    let mut m = normalized("filter.render.flame", p, &["color"])?;
     if !m.get("useCustomColor").and_then(Value::as_bool).unwrap_or(m.contains_key("color")) {
         m.remove("color");
     }
@@ -159,7 +144,7 @@ fn run_flame(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn run_tree(s: &mut Session, p: &Value) -> Result<Value> {
-    let mut m = normalized(p, &["leavesColor", "branchesColor"]);
+    let mut m = normalized("filter.render.tree", p, &["leavesColor", "branchesColor"])?;
     index_param(&mut m, "filter.render.tree", "baseTreeType", &render2::tree_type_names())?;
     if m.contains_key("leavesColor") && !m.contains_key("defaultLeaves") {
         m.insert("defaultLeaves".into(), json!(false));
@@ -174,7 +159,7 @@ fn run_tree(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn run_frame(s: &mut Session, p: &Value) -> Result<Value> {
-    let mut m = normalized(p, &["vineColor", "flowerColor", "leafColor"]);
+    let mut m = normalized("filter.render.pictureFrame", p, &["vineColor", "flowerColor", "leafColor"])?;
     index_param(&mut m, "filter.render.pictureFrame", "frame", &render2::FRAME_STYLES)?;
     let spec: FrameSpec = spec_from(m)?;
     let prims = render2::picture_frame(&spec, canvas(s)?);

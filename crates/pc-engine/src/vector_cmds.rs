@@ -26,7 +26,7 @@ use photocraft_geom::{Affine, Point, Rect};
 use photocraft_vector as vector;
 use serde_json::{Value, json};
 
-use crate::commands::{CommandSpec, blend_from_str};
+use crate::commands::{CommandSpec, blend_from_str, color_param};
 use crate::{EngineError, Result, Session};
 
 /// Keys PSD uses for a shape layer's vector data; dropped when a shape is rasterized.
@@ -150,23 +150,8 @@ fn radii(p: &Value) -> Option<[f64; 4]> {
     }
 }
 
-pub(crate) fn color(v: &Value) -> Option<Color> {
-    match v {
-        Value::Array(a) if a.len() >= 3 => {
-            let c: Vec<f32> = a.iter().map(|x| x.as_f64().map(|v| v as f32)).collect::<Option<_>>()?;
-            Some(Color::rgba(c[0], c[1], c[2], c.get(3).copied().unwrap_or(1.0)))
-        }
-        Value::String(s) => {
-            let s = s.trim_start_matches('#');
-            let h = |i: usize| s.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).map(|v| f32::from(v) / 255.0);
-            match s.len() {
-                6 => Some(Color::rgb(h(0)?, h(2)?, h(4)?)),
-                8 => Some(Color::rgba(h(0)?, h(2)?, h(4)?, h(6)?)),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
+fn color(v: &Value) -> Option<Color> {
+    crate::commands::parse_color(v).map(|[r, g, b, a]| Color::rgba(r, g, b, a))
 }
 
 fn hex(c: &Color) -> String {
@@ -283,10 +268,8 @@ fn parse_fill(v: &Value) -> std::result::Result<Option<Fill>, String> {
         };
         let method = crate::gradient_fill_cmds::method_param("shape", g).map_err(|e| e.to_string())?.unwrap_or_default();
         use photocraft_vector::gradient_method::MAX_EXPANDED_STOPS;
-        if method == photocraft_doc::GradientMethod::Perceptual
-            && (stops.len() > MAX_EXPANDED_STOPS || stops.iter().any(|(t, c)| !t.is_finite() || c.c.iter().any(|v| !v.is_finite()) || !c.alpha.is_finite()))
-        {
-            return Err(format!("gradient stops must have finite positions and colours (max {MAX_EXPANDED_STOPS})"));
+        if method == photocraft_doc::GradientMethod::Perceptual && (stops.len() > MAX_EXPANDED_STOPS || stops.iter().any(|(t, _)| !t.is_finite())) {
+            return Err(format!("gradient stops must have finite positions (max {MAX_EXPANDED_STOPS})"));
         }
         let mut fill = Fill::gradient(
             stops,
@@ -1048,10 +1031,7 @@ fn select_to_work_path(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn path_fill(s: &mut Session, p: &Value) -> Result<Value> {
     let path = resolve_path(s, p.get("name").and_then(Value::as_str))?;
-    let fg = s.tools.foreground;
-    let c = p.get("color").and_then(color).unwrap_or(Color::rgba(fg[0], fg[1], fg[2], fg[3]));
-    let rgb = c.to_rgb();
-    let src = [rgb[0], rgb[1], rgb[2], c.alpha];
+    let src = color_param("path.fill", p, "color", s.tools.foreground)?;
     let opacity = (f64p(p, "opacity").unwrap_or(100.0) / 100.0).clamp(0.0, 1.0) as f32;
     let mode = p.get("mode").and_then(Value::as_str).and_then(blend_from_str).unwrap_or(BlendMode::Normal);
     let feather = f64p(p, "feather").unwrap_or(0.0) as f32;
@@ -1211,20 +1191,17 @@ fn path_stroke(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => false,
         Some(v) => v.as_bool().ok_or_else(|| bad("path.stroke", "`simulatePressure` must be true or false"))?,
     };
+    let color = color_param("path.stroke", p, "color", s.tools.foreground)?;
     if let Some(&(_, cmd)) = STROKE_PATH_TOOLS.iter().find(|(t, _)| *t == tool && *t != "patternStamp") {
         let lines = vector::flatten_path(&path, 0.1);
         return stroke_with_command(s, p, cmd, &lines, simulate);
     }
     let base = s.tools.brush.clone();
-    let fg = s.tools.foreground;
     let mut brush = photocraft_paint::BrushSettings {
         size: f64p(p, "size").map_or(base.size, |v| v as f32),
         hardness: f64p(p, "hardness").map_or(base.hardness, |v| v as f32),
         opacity: f64p(p, "opacity").map_or(base.opacity, |v| (v / 100.0) as f32),
-        color: p.get("color").and_then(color).map_or(fg, |c| {
-            let v = c.to_rgb();
-            [v[0], v[1], v[2], c.alpha]
-        }),
+        color,
         erase: tool == "eraser",
         ..base
     };

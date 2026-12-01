@@ -458,15 +458,9 @@ fn pdf_export_strokes_dashes_alignment_and_unsupported_warning() {
     let image_rect = photocraft_compose::composite_bounds(&d.layers[0], d.bounds()).unwrap().intersect(&d.bounds());
     let rgba = photocraft_compose::render(&d, image_rect).to_rgba8();
     let rgb = rgba.pixels.as_chunks::<4>().0.iter().flat_map(|p| p[..3].iter().copied()).collect::<Vec<_>>();
-    assert!(
-        image_streams(&pdf).any(|s| s.decoded().is_ok_and(|v| v.as_ref() == rgb.as_slice())),
-        "embedded fallback RGB equals native compositor exactly"
-    );
+    assert!(image_streams(&pdf).any(|s| s.decoded().is_ok_and(|v| v.as_ref() == rgb.as_slice())), "embedded fallback RGB equals native compositor exactly");
     let alpha = rgba.pixels.as_chunks::<4>().0.iter().map(|p| p[3]).collect::<Vec<_>>();
-    assert!(
-        image_streams(&pdf).any(|s| s.decoded().is_ok_and(|v| v.as_ref() == alpha.as_slice())),
-        "embedded fallback alpha equals native compositor exactly"
-    );
+    assert!(image_streams(&pdf).any(|s| s.decoded().is_ok_and(|v| v.as_ref() == alpha.as_slice())), "embedded fallback alpha equals native compositor exactly");
     oracle(&d, "diamond-raster-warning");
 }
 #[test]

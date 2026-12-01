@@ -180,21 +180,23 @@ pub fn perspective_surface(surf: &Surface, planes: &[Plane], interp: Interp) -> 
     warp_mesh_surface(surf, b, &|x, y| m.map(x, y), interp)
 }
 
-/// Smart-filter hook: re-applies a stored Liquify / Puppet / Perspective Warp to a rendered
-/// smart object (`None` for other ids).
-pub fn apply_to_surface(id: &str, params: &Value, surf: &Surface, canvas: Rect) -> Option<Surface> {
-    match id {
+/// Smart-filter hook: re-applies a stored Liquify / Puppet / Perspective Warp / Cage to a
+/// rendered smart object (`Ok(None)` for other ids). Stored params that no longer parse are an
+/// `Err`, so the filter is not silently dropped from the render.
+pub fn apply_to_surface(id: &str, params: &Value, surf: &Surface, canvas: Rect) -> Result<Option<Surface>> {
+    let out = match id {
         LIQUIFY => {
-            let (strokes, cell) = liquify_params(id, params, canvas).ok()?;
-            Some(liquify_surface(surf, &strokes, cell, canvas))
+            let (strokes, cell) = liquify_params(id, params, canvas)?;
+            liquify_surface(surf, &strokes, cell, canvas)
         }
         // A stored warp too far to render leaves the smart object as it is (#1019).
-        PUPPET | PUPPET_SMART => Some(puppet_surface(surf, &puppet_params(id, params).ok()?, interp(id, params).ok()?).unwrap_or_else(|| surf.clone())),
-        PERSPECTIVE | PERSPECTIVE_SMART => Some(perspective_surface(surf, &perspective_params(id, params).ok()?, interp(id, params).ok()?)),
+        PUPPET | PUPPET_SMART => puppet_surface(surf, &puppet_params(id, params)?, interp(id, params)?).unwrap_or_else(|| surf.clone()),
+        PERSPECTIVE | PERSPECTIVE_SMART => perspective_surface(surf, &perspective_params(id, params)?, interp(id, params)?),
         // local-image: Edit › Transform › Cage on a smart object.
-        crate::cage_cmds::CAGE => crate::cage_cmds::apply_to_surface(params, surf),
-        _ => None,
-    }
+        crate::cage_cmds::CAGE => crate::cage_cmds::apply_to_surface(params, surf)?,
+        _ => return Ok(None),
+    };
+    Ok(Some(out))
 }
 
 // Commands

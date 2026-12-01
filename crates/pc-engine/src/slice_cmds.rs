@@ -168,10 +168,12 @@ fn apply_options(sl: &mut Slice, p: &Value, cmd: &str) -> Result<()> {
             *slot = v.min(4) as u32;
         }
     }
-    match p.get("background").and_then(Value::as_str) {
-        Some("none") | Some("") => sl.background = None,
-        Some(c) => sl.background = Some(hex_color(c).ok_or_else(|| bad(cmd, "background is \"none\" or \"#rrggbb\""))?),
-        None => {}
+    match p.get("background") {
+        None | Some(Value::Null) => {}
+        Some(v) if v == "none" || v == "" => sl.background = None,
+        Some(v) => {
+            sl.background = Some(v.as_str().and_then(hex_color).ok_or_else(|| bad(cmd, "background is \"none\" or \"#rrggbb\""))?);
+        }
     }
     if let Some(a) = p.get("outsets").and_then(Value::as_array).filter(|a| a.len() == 4) {
         for (i, v) in a.iter().enumerate() {

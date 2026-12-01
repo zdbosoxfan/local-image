@@ -37,25 +37,6 @@ fn f32p(p: &Value, k: &str) -> Option<f32> {
     p.get(k).and_then(Value::as_f64).map(|v| v as f32).filter(|v| v.is_finite())
 }
 
-fn color(v: &Value) -> Option<Color> {
-    match v {
-        Value::Array(a) if a.len() >= 3 => {
-            let c: Vec<f32> = a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect();
-            c.iter().take(4).all(|v| v.is_finite()).then(|| Color::rgba(c[0], c[1], c[2], c.get(3).copied().unwrap_or(1.0)))
-        }
-        Value::String(s) => {
-            let s = s.trim_start_matches('#');
-            let h = |i: usize| s.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).map(|v| f32::from(v) / 255.0);
-            match s.len() {
-                6 => Some(Color::rgb(h(0)?, h(2)?, h(4)?)),
-                8 => Some(Color::rgba(h(0)?, h(2)?, h(4)?, h(6)?)),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
 /// Normalises line breaks to `\n`.
 fn norm_text(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
@@ -104,20 +85,22 @@ pub fn check_kerning(p: &Value) -> std::result::Result<(), String> {
     }
 }
 
-/// Validates text metrics that can otherwise exceed the rasterizer's supported range.
-pub fn check_size_tracking(p: &Value) -> std::result::Result<(), String> {
+/// Validates the character values [`apply_char_props`] would otherwise skip or misread: text
+/// metrics beyond the rasterizer's supported range and a malformed colour.
+pub fn check_char_values(cmd: &str, p: &Value) -> Result<()> {
     if let Some(v) = p.get("size") {
         match v.as_f64() {
             Some(size) if size.is_finite() && (TYPE_SIZE_MIN_PT..=TYPE_SIZE_MAX_PT).contains(&size) => {}
-            _ => return Err(format!("size must be between {TYPE_SIZE_MIN_PT} and {TYPE_SIZE_MAX_PT} pt")),
+            _ => return Err(bad(cmd, format!("size must be between {TYPE_SIZE_MIN_PT} and {TYPE_SIZE_MAX_PT} pt"))),
         }
     }
     if let Some(v) = p.get("tracking") {
         match v.as_f64() {
             Some(tracking) if tracking.is_finite() && (TRACKING_MIN..=TRACKING_MAX).contains(&tracking) => {}
-            _ => return Err(format!("tracking must be between {TRACKING_MIN} and {TRACKING_MAX} (1/1000 em)")),
+            _ => return Err(bad(cmd, format!("tracking must be between {TRACKING_MIN} and {TRACKING_MAX} (1/1000 em)"))),
         }
     }
+    crate::commands::optional_color_param(cmd, p, "color")?;
     Ok(())
 }
 
@@ -154,8 +137,8 @@ pub fn apply_char_props(s: &mut CharStyle, p: &Value) -> bool {
         s.size_pt = v.max(0.01);
         hit(true);
     }
-    if let Some(c) = p.get("color").and_then(color) {
-        s.color = c;
+    if let Some([r, g, b, a]) = p.get("color").and_then(crate::commands::parse_color) {
+        s.color = Color::rgba(r, g, b, a);
         hit(true);
     }
     if let Some(v) = f32p(p, "tracking") {
@@ -590,7 +573,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     Some(Value::String(value)) if value == "vertical" => Orientation::Vertical,
                     _ => return Err(bad("type.create", "orientation must be horizontal or vertical")),
                 };
-                check_size_tracking(p).map_err(|m| bad("type.create", m))?;
+                check_char_values("type.create", p)?;
                 let text = norm_text(p.get("text").and_then(Value::as_str).unwrap_or(""));
                 // Type › Save Default Type Styles sets the starting styles; the colour is always
                 // the foreground colour, as in Photoshop.
@@ -642,7 +625,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 let id = layer_id(s, p)?;
                 let name = p.get("name").and_then(Value::as_str).map(str::to_string);
                 check_kerning(p).map_err(|m| bad("type.edit", m))?;
-                check_size_tracking(p).map_err(|m| bad("type.edit", m))?;
+                check_char_values("type.edit", p)?;
                 if let Some(Value::Array(runs)) = p.get("runs") {
                     for (i, r) in runs.iter().enumerate() {
                         check_kerning(r).map_err(|m| bad("type.edit", m))?;
@@ -653,7 +636,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         {
                             return Err(bad("type.edit", format!("runs[{i}]: `end` ({end}) is before `start` ({start})")));
                         }
-                        check_size_tracking(r).map_err(|m| bad("type.edit", m))?;
+                        check_char_values("type.edit", r)?;
                     }
                 }
                 let kern_pair = match p.get("kernPair") {
@@ -765,7 +748,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: |s, p| {
                 let id = layer_id(s, p)?;
                 check_kerning(p).map_err(|m| bad("type.setStyle", m))?;
-                check_size_tracking(p).map_err(|m| bad("type.setStyle", m))?;
+                check_char_values("type.setStyle", p)?;
                 with_text_layer(s, p, "Set Type Style", |t, _, _| {
                     let (a, b) = range_param(&t.text, p);
                     let mut probe = CharStyle::default();
