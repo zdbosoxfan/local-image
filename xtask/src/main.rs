@@ -36,6 +36,12 @@
 //!     Reports checked and unchecked rows; any unchecked row makes the command fail. Rows of the
 //!     commit tables count as checked when their commit is in the clone; then, for each review
 //!     cutoff in PORTS.md, the number of upstream commits since it.
+//! cargo xtask pins-check [--offline]
+//!     the sources pinned in docs/upstream-pins.toml (camera data, DCP profiles, vendored crates,
+//!     icons, fonts, palettes, model licences): our files still have their pinned bytes, and which
+//!     upstreams have a newer file, release, icon or licence text. Clones are shared with
+//!     upstream-check. Writes nothing; an unchecked or mismatched pin, a vendored patch that no
+//!     longer applies or a changed licence makes the command fail.
 //! cargo xtask upstream-reviewed <repo> <sha> [--upstream-dir DIR]
 //!     moves a storytold upstream's review cutoff in docs/PORTS.md forward to <sha>: every commit up
 //!     to it has been triaged. DIR holds the clones as DIR/<repo> (default target/upstream).
@@ -54,10 +60,15 @@
 //!     per line) on a throwaway worktree of HEAD, printed as a table: clean, merged (three-way),
 //!     conflict, refused or error, and files placed by following renames. Run it after each change
 //!     to `port` and compare with the file. Writes nothing to our branch or the clones; never fetches.
-//! cargo xtask upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV]
+//! cargo xtask upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV] [--by-file | --cosmetic | --shim | --list-upstream-only]
 //!     a markdown table of how each mapped directory of our committed tree differs from the
 //!     upstream at REV (default: its review cutoff): identical, changed and one-sided files, and
-//!     a line count of each side's lines the other lacks. Writes nothing.
+//!     a line count of each side's lines the other lacks. --by-file lists each changed file with
+//!     the lines only we have, most first; --cosmetic the changed Rust files that differ from
+//!     the upstream (after docs/upstream-idents.toml) only in whitespace outside literals,
+//!     trailing commas, top-level `use` order or comments; --shim each directory's identical
+//!     files and shared lines without and with docs/upstream-idents.toml; --list-upstream-only
+//!     the upstream files under mapped directories that we lack. Writes nothing.
 //! cargo xtask upstream-report [--upstream-dir DIR] [--rows N]
 //!     markdown: each storytold upstream's commits past its review cutoff, as `port` would take
 //!     them (mapped, unmapped, skipped paths only, already ported); --rows lists only the oldest N
@@ -627,10 +638,13 @@ const USAGE: &str = "usage: cargo xtask <task>
   check-icons [file.wxs]
   deps-native (alias: deps-pure)
   upstream-check [--offline]
+  pins-check [--offline]
   upstream-reviewed <repo> <sha> [--upstream-dir DIR]
   port <repo> <sha> [--upstream-dir DIR] [--dry-run | --allow-delete | --record [--files A,B]]
   port-sample [--upstream-dir DIR] [--list FILE]
-  upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV]
+  upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV] [--by-file | --cosmetic | --shim | --list-upstream-only]
+  adopt-move <repo> <sha> [--upstream-dir DIR]
+  adopt-split <repo> <sha> [--upstream-dir DIR]
   upstream-report [--upstream-dir DIR] [--rows N]
   auto-port [--repo R] [--limit N] [--retry-needs-help] [--upstream-dir DIR] [--report PATH]
   assets
@@ -661,7 +675,8 @@ fn main() -> Result<()> {
             _ => bail!("{USAGE}"),
         },
         Some("upstream-drift") => {
-            print!("{}", upstream::upstream_drift(&root(), &upstream_dir(), value("--repo").as_deref(), value("--rev").as_deref())?);
+            let listing = upstream::DriftListing::from_args(&args[1..])?;
+            print!("{}", upstream::upstream_drift(&root(), &upstream_dir(), value("--repo").as_deref(), value("--rev").as_deref(), listing)?);
             Ok(())
         }
         Some("upstream-report") => upstream_report::run(&root(), &upstream_dir(), value("--rows").as_deref()),
@@ -687,7 +702,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("auto-port") => std::process::exit(upstream::autoport::run(&root(), &args[1..])?),
-        Some(task @ ("adopt-move" | "adopt-split")) => upstream::adopt::run(task, &root(), &args[1..]),
+        Some(task @ ("adopt-move" | "adopt-split")) => upstream::adopt::run(task, &root(), &upstream_dir(), &args[1..]),
         Some("upstream-status") => upstream::ledger::run(&root(), &args[1..]),
         Some("upstream-guards") => upstream::guards::run(&root(), &args[1..]),
         Some("pins-check") => upstream::pins::run(&root(), &args[1..]),
@@ -1079,6 +1094,36 @@ fn parse_ports(md: &str) -> Vec<Port> {
     out
 }
 
+/// Blob-less clones under `target/upstream/`: each is cloned or fetched once per run; offline,
+/// whatever is cached counts.
+struct Fetcher {
+    offline: bool,
+    fetched: std::collections::HashMap<PathBuf, bool>,
+}
+
+impl Fetcher {
+    fn new(offline: bool) -> Self {
+        Self { offline, fetched: std::collections::HashMap::new() }
+    }
+
+    /// Whether `dir` holds an up-to-date clone of `url` (offline: whatever is there).
+    fn fetch(&mut self, url: &str, dir: &Path) -> Result<bool> {
+        if self.offline {
+            return Ok(true);
+        }
+        if let Some(&ok) = self.fetched.get(dir) {
+            return Ok(ok);
+        }
+        let ok = if dir.join(".git").is_dir() {
+            Command::new("git").args(["-C"]).arg(dir).args(["fetch", "--quiet", "--filter=blob:none", "origin"]).status()?.success()
+        } else {
+            Command::new("git").args(["clone", "--quiet", "--filter=blob:none", "--no-checkout", url]).arg(dir).status()?.success()
+        };
+        self.fetched.insert(dir.to_path_buf(), ok);
+        Ok(ok)
+    }
+}
+
 fn upstream_check(root: &Path, offline: bool) -> Result<()> {
     let md = std::fs::read_to_string(root.join("docs").join("PORTS.md")).context("docs/PORTS.md")?;
     let ports = parse_ports(&md);
@@ -1089,23 +1134,7 @@ fn upstream_check(root: &Path, offline: bool) -> Result<()> {
     }
     let cache = root.join("target").join("upstream");
     std::fs::create_dir_all(&cache)?;
-    let mut fetched = std::collections::HashMap::new();
-    // Clones or fetches each upstream once; offline, whatever is cached counts.
-    let mut fetch = |url: &str, dir: &Path| -> Result<bool> {
-        if offline {
-            return Ok(true);
-        }
-        if let Some(&ok) = fetched.get(dir) {
-            return Ok(ok);
-        }
-        let ok = if dir.join(".git").is_dir() {
-            Command::new("git").args(["-C"]).arg(dir).args(["fetch", "--quiet", "--filter=blob:none", "origin"]).status()?.success()
-        } else {
-            Command::new("git").args(["clone", "--quiet", "--filter=blob:none", "--no-checkout", url]).arg(dir).status()?.success()
-        };
-        fetched.insert(dir.to_path_buf(), ok);
-        Ok(ok)
-    };
+    let mut fetcher = Fetcher::new(offline);
     let mut checked = 0;
     let mut behind = 0;
     for p in &ports {
@@ -1115,7 +1144,7 @@ fn upstream_check(root: &Path, offline: bool) -> Result<()> {
         };
         let name = url.rsplit('/').next().expect("fixed upstream URLs have a repository name");
         let dir = cache.join(name.to_ascii_lowercase());
-        if !fetch(url, &dir)? {
+        if !fetcher.fetch(url, &dir)? {
             println!("! {}: could not fetch {url}", p.project);
             continue;
         }
@@ -1153,7 +1182,7 @@ fn upstream_check(root: &Path, offline: bool) -> Result<()> {
     // commits are covered by the review cutoffs.
     for c in &commit_ports {
         let dir = cache.join(c.upstream.key);
-        if !fetch(c.upstream.url, &dir)? {
+        if !fetcher.fetch(c.upstream.url, &dir)? {
             println!("! {}: could not fetch {}", c.upstream.name, c.upstream.url);
             continue;
         }

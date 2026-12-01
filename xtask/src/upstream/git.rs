@@ -21,13 +21,35 @@ pub(super) fn git(dir: &Path) -> Command {
     c
 }
 
-/// Runs git in `dir` and returns its trimmed stdout; failure is an error carrying git's message.
-pub(super) fn git_out(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = git(dir).args(args).output().context("could not run git")?;
+/// Runs `cmd`, git in `dir`, with `args` and returns its stdout; failure is an error carrying
+/// git's message.
+fn stdout(mut cmd: Command, dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let out = cmd.args(args).output().context("could not run git")?;
     if !out.status.success() {
         bail!("git -C {} {}: {}", dir.display(), args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(out.stdout)
+}
+
+/// Runs git in `dir` and returns its trimmed stdout; failure is an error carrying git's message.
+pub(super) fn git_out(dir: &Path, args: &[&str]) -> Result<String> {
+    Ok(String::from_utf8_lossy(&stdout(git(dir), dir, args)?).trim().to_string())
+}
+
+/// Runs git in the clone `dir` without downloading an object the blob-less clone lacks (see
+/// `resolve_commit`): a missing object is an error, and offline runs stay offline.
+pub(super) fn git_cached(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let mut cmd = git(dir);
+    cmd.env("GIT_NO_LAZY_FETCH", "1");
+    stdout(cmd, dir, args)
+}
+
+/// `git ls-remote <args>` that fails instead of asking for credentials when a repository is
+/// private, renamed or gone.
+pub(super) fn ls_remote(dir: &Path, args: &[&str]) -> Result<String> {
+    let mut cmd = git(dir);
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    Ok(String::from_utf8_lossy(&stdout(cmd, dir, &[&["ls-remote"], args].concat())?).into_owned())
 }
 
 /// Runs `cmd` with `input` on its stdin and collects its output.
