@@ -486,5 +486,5 @@ fn blur_halos_follow_the_clamped_radius_and_never_overflow() {
     let motion = FilterParams::MotionBlur { angle: 0.0, distance: f32::INFINITY };
     assert_eq!(motion.halo(), Halo::Radius(i32::MAX));
     // The widest halo still gets the largest automatic tile, not an overflowed one.
-    assert_eq!(auto_tile(&gaussian), 2048);
+    assert_eq!(auto_tile(&gaussian, Rect::EMPTY), 2048);
 }
