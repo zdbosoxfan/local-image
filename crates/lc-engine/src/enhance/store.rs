@@ -236,8 +236,10 @@ pub fn exists(kind: Kind, key: &str) -> bool {
     yes
 }
 
-/// Delete `key` (missing is fine).
-pub fn delete(kind: Kind, key: &str) {
+/// Delete `key` (missing is fine). Tests only: the store never deletes a result, because undo
+/// steps, copies and saved settings can still name its key and it can't always be made again.
+#[cfg(test)]
+pub(crate) fn delete(kind: Kind, key: &str) {
     if !valid_key(key) {
         return;
     }
