@@ -129,8 +129,7 @@ impl State {
         }
         let result = if finish { self.pen.enter(&mut app.session) } else { self.pen.undo_anchor(&app.session) };
         if let Err(e) = result {
-            app.ui.status = e.to_string();
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e.to_string());
         }
         if self.pen.gesture.is_none() {
             self.capture = None;
@@ -246,8 +245,7 @@ impl State {
                     &style,
                 ) {
                     self.deactivate(app);
-                    app.ui.status = e.to_string();
-                    app.ui.status_error = true;
+                    crate::command_feedback::report(app, e.to_string());
                 }
                 return true;
             }
@@ -311,8 +309,7 @@ impl State {
                 );
                 if let Err(e) = result {
                     self.deactivate(app);
-                    app.ui.status = e.to_string();
-                    app.ui.status_error = true;
+                    crate::command_feedback::report(app, e.to_string());
                 }
                 return true;
             }
@@ -347,8 +344,7 @@ impl State {
             if let Some((ev, mods)) = event
                 && let Err(e) = self.pointer(app, ev, mods)
             {
-                app.ui.status = e.to_string();
-                app.ui.status_error = true;
+                crate::command_feedback::report(app, e.to_string());
             }
         }
         if let Some((at, previous)) = self.last {
@@ -357,14 +353,12 @@ impl State {
                 && self.capture.is_some()
                 && let Err(e) = self.pointer(app, ToolEvent::Move { x: at.x, y: at.y, pressure: 1. }, mods)
             {
-                app.ui.status = e.to_string();
-                app.ui.status_error = true;
+                crate::command_feedback::report(app, e.to_string());
             }
         }
         if self.pen.gesture.is_some() && !ctx.text_edit_focused() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, egui::Key::Enter)) {
             if let Err(e) = self.pen.enter(&mut app.session) {
-                app.ui.status = e.to_string();
-                app.ui.status_error = true;
+                crate::command_feedback::report(app, e.to_string());
             }
             self.capture = None;
             self.mapping = None;
@@ -404,14 +398,12 @@ impl State {
             Some(Handler::VectorPaint) => {
                 let ids = app.session.active().map(|s| s.selected_layers()).unwrap_or_default();
                 if let Err(e) = appearance::panel(ui, &mut self.paint, &mut app.session, &ids) {
-                    app.ui.status = e.to_string();
-                    app.ui.status_error = true;
+                    crate::command_feedback::report(app, e.to_string());
                 }
             }
             Some(Handler::PathText) => {
                 if let Err(e) = path_text::context(ui, &mut self.path_text, &mut app.session) {
-                    app.ui.status = e.to_string();
-                    app.ui.status_error = true;
+                    crate::command_feedback::report(app, e.to_string());
                 }
             }
             _ => {}
