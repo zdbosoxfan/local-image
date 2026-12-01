@@ -414,10 +414,10 @@ pub fn prepare_preset(
 }
 
 #[cfg(test)]
-mod ds_tests {
+mod tests {
     use super::*;
     #[test]
-    fn ds_finding_session_restrictions_are_dormant_without_sessions() {
+    fn session_restrictions_are_dormant_without_sessions() {
         let s = crate::Session::with_demo();
         let ids: Vec<_> = s.catalog.photos().map(|p| p.id).collect();
         let folder = FolderDef {
@@ -431,7 +431,7 @@ mod ds_tests {
         assert_eq!(plan_with_options(&s.catalog, &ids, &[folder], false, None).unwrap()[0].ids, ids);
     }
     #[test]
-    fn ds_finding_destination_guard_reuses_distinct_original_parents() {
+    fn destination_guard_reuses_distinct_original_parents() {
         let demo = crate::Session::with_demo();
         let mut s = crate::Session::new();
         let photos: Vec<_> = demo.catalog.photos().map(|p| (**p).clone()).collect();
