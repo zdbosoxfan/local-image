@@ -73,8 +73,8 @@ fn selected_descendant(layer: &Layer, targets: &[LayerId]) -> bool {
 pub fn partial_backdrop_dependency(doc: &Document, scope: &ExportScope) -> bool {
     let ids = match scope {
         ExportScope::Document => return false,
-        ExportScope::Selection(ids) => ids.clone(),
-        ExportScope::Artboard(id) => vec![*id],
+        ExportScope::Selection(ids) => ids.as_slice(),
+        ExportScope::Artboard(id) => std::slice::from_ref(id),
     };
     fn walk(layers: &[Layer], ids: &[LayerId], inside: bool) -> bool {
         layers.iter().any(|layer| {
@@ -83,7 +83,7 @@ pub fn partial_backdrop_dependency(doc: &Document, scope: &ExportScope) -> bool 
                 || layer.children().is_some_and(|kids| walk(kids, ids, included))
         })
     }
-    walk(&doc.layers, &ids, false)
+    walk(&doc.layers, ids, false)
 }
 /// Validates every requested id before pruning, including hidden objects. Selecting both
 /// a group and its descendant includes the group only once, in document paint order.
@@ -116,43 +116,38 @@ pub fn scoped_document(doc: &Document, scope: &ExportScope) -> Result<Document> 
         return Err(invalid("selected clipped artwork requires its clipping base; include the base or export its enclosing group"));
     }
 
-    let mut compatible = doc.clone();
-    compatible.normalize_legacy_groups();
-    let doc = &compatible;
+    let mut scene = doc.clone();
+    scene.normalize_legacy_groups();
     let ids = match scope {
-        ExportScope::Document => return Ok(doc.clone()),
-        ExportScope::Selection(ids) if !ids.is_empty() => ids.clone(),
+        ExportScope::Document => return Ok(scene),
+        ExportScope::Selection(ids) if !ids.is_empty() => ids.as_slice(),
         ExportScope::Selection(_) => return Err(invalid("selection is empty")),
         ExportScope::Artboard(id) => {
-            if doc.layer(*id).and_then(Layer::artboard).is_none() {
+            if scene.layer(*id).and_then(Layer::artboard).is_none() {
                 return Err(invalid("artboard is missing"));
             }
-            vec![*id]
+            std::slice::from_ref(id)
         }
     };
     let mut selected = BTreeSet::new();
     for id in ids {
-        if doc.layer(id).is_none() {
+        if scene.layer(*id).is_none() {
             return Err(invalid(format!("layer {} is missing", id.0)));
         }
         if !selected.insert(id.0) {
             return Err(invalid("duplicate export target"));
         }
     }
-    fn prune(layers: &[Layer], selected: &BTreeSet<u64>) -> Vec<Layer> {
+    fn prune(layers: Vec<Layer>, selected: &BTreeSet<u64>) -> Vec<Layer> {
         layers
-            .iter()
-            .filter_map(|layer| {
+            .into_iter()
+            .filter_map(|mut layer| {
                 if selected.contains(&layer.id.0) {
-                    return Some(layer.clone());
+                    return Some(layer);
                 }
-                if let LayerContent::Group(group) = &layer.content {
-                    let children = prune(&group.children, selected);
-                    if !children.is_empty() {
-                        let mut layer = layer.clone();
-                        if let LayerContent::Group(g) = &mut layer.content {
-                            g.children = children;
-                        }
+                if let LayerContent::Group(group) = &mut layer.content {
+                    group.children = prune(std::mem::take(&mut group.children), selected);
+                    if !group.children.is_empty() {
                         return Some(layer);
                     }
                 }
@@ -160,8 +155,7 @@ pub fn scoped_document(doc: &Document, scope: &ExportScope) -> Result<Document> 
             })
             .collect()
     }
-    let mut scene = doc.clone();
-    scene.layers = prune(&doc.layers, &selected);
+    scene.layers = prune(std::mem::take(&mut scene.layers), &selected);
     if scene.walk().iter().any(|(_, _, l)| matches!(&l.content, LayerContent::Group(g) if g.isolation == photocraft_doc::GroupIsolation::NonIsolated)) {
         return Err(invalid("nonisolated groups require Document export to retain their actual backdrop"));
     }
