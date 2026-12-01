@@ -1,7 +1,8 @@
-//! pc-text's native layout/outline adapter, following type_extra_cmds and the on-path text
-//! quadratic elevation. Original Local Image code; no second text shaper.
+//! pc-text's native layout/outline adapter; glyph contours convert through path_text's
+//! `glyph_subpaths`. Original Local Image code; no second text shaper.
 use super::*;
-use photocraft_doc::{Knot, Path, PathOp, ShapeLayer, Subpath, TextLayer};
+use crate::vector_packages::path_text::curves::glyph_subpaths;
+use photocraft_doc::{Path, ShapeLayer, TextLayer};
 use photocraft_geom::Point;
 use photocraft_text::{
     layout::TextLayout,
@@ -47,54 +48,8 @@ pub(super) fn from_outlines(t: &TextLayer, outlines: Vec<Vec<PathEl>>) -> Result
     if outlines.iter().map(Vec::len).sum::<usize>() > 1_000_000 {
         return Err(error("styled text outline budget"));
     }
-    let mut path = Path::default();
-    let point = |[x, y]: [f64; 2]| Point::new(x, y);
-    for elements in outlines {
-        let mut knots: Vec<Knot> = Vec::new();
-        let finish = |knots: &mut Vec<Knot>, path: &mut Path| {
-            if knots.len() > 1
-                && knots.first().zip(knots.last()).is_some_and(|(a, b)| a.anchor == b.anchor)
-                && let Some(last) = knots.pop()
-            {
-                knots[0].in_ctrl = last.in_ctrl;
-            }
-            if knots.len() > 1 {
-                path.subpaths.push(Subpath {
-                    closed: true,
-                    knots: std::mem::take(knots),
-                    op: if path.subpaths.is_empty() { PathOp::Combine } else { PathOp::Join },
-                });
-            }
-            knots.clear();
-        };
-        for el in elements {
-            match el {
-                PathEl::MoveTo([x, y]) => {
-                    finish(&mut knots, &mut path);
-                    knots.push(Knot::corner(x, y));
-                }
-                PathEl::LineTo([x, y]) => knots.push(Knot::corner(x, y)),
-                PathEl::QuadTo(c, p) => {
-                    let Some(last) = knots.last_mut() else { continue };
-                    last.out_ctrl = Point::new(last.anchor.x + (c[0] - last.anchor.x) * 2. / 3., last.anchor.y + (c[1] - last.anchor.y) * 2. / 3.);
-                    knots.push(Knot {
-                        anchor: point(p),
-                        in_ctrl: Point::new(p[0] + (c[0] - p[0]) * 2. / 3., p[1] + (c[1] - p[1]) * 2. / 3.),
-                        out_ctrl: point(p),
-                        smooth: false,
-                    });
-                }
-                PathEl::CurveTo(a, b, p) => {
-                    if let Some(last) = knots.last_mut() {
-                        last.out_ctrl = point(a);
-                    }
-                    knots.push(Knot { anchor: point(p), in_ctrl: point(b), out_ctrl: point(p), smooth: false });
-                }
-                PathEl::Close => finish(&mut knots, &mut path),
-            }
-        }
-        finish(&mut knots, &mut path);
-    }
+    // Each glyph is its own Combine component, so overlapping glyphs never cancel.
+    let path = Path::new(outlines.iter().flat_map(|elements| glyph_subpaths(elements)).collect());
     crate::vector_api::validate_path(&path)?;
     Ok(ShapeLayer { path, fill: Some(Fill::Solid(t.color)), ..Default::default() })
 }
