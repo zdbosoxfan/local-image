@@ -492,15 +492,16 @@ fn incremental_updates_follow_the_document() {
     // Paint into one tile of the top layer: only that tile uploads.
     let top = d.layers[1].surface_mut().unwrap();
     top.fill_rect(Rect::new(10, 10, 60, 60), &[1.0, 0.0, 0.0, 1.0]);
-    let before = photocraft_gpu::render_to_vec(&mut g.comp, &g.device, &g.queue, &d, Rect::new(0, 0, 1, 1)).unwrap();
-    assert_eq!(before.len(), 1);
+    let (before, s) = photocraft_gpu::render_to_vec_stats(&mut g.comp, &g.device, &g.queue, &d, Rect::new(0, 0, 1, 1)).unwrap();
+    assert_eq!((before.len(), s.tiles_uploaded), (1, 1), "{s:?}");
     check(&mut g, &d, "after paint");
-    // Remove all tiles of the top layer, hide nothing: the GPU must clear them.
+    // Replace the top layer with an empty one: the GPU must clear its old tiles.
     d.layers[1] = Layer::raster("empty", PixelFormat::RGBA8);
     check(&mut g, &d, "after clearing");
-    // Visibility and opacity changes need no uploads.
+    // An opacity change uploads nothing.
     d.layers[0].opacity = 0.5;
-    check(&mut g, &d, "opacity");
+    let s = diff_rect(&mut g, &d, d.bounds(), "opacity").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(s.tiles_uploaded, 0, "{s:?}");
 }
 
 use photocraft_doc::adjust::CurvePoint as Cp;
