@@ -196,7 +196,7 @@ pub(super) fn action(app: &PhotocraftApp) -> Action {
     let s = &app.ui.ai.generate;
     let has_doc = app.session.active().is_some();
     if s.mode == Mode::Upscale && !upscale_any() {
-        let ready = crate::ai_ui::enhance_ready(s.enhance_method, s.enhance_backend, s.upscale as u32);
+        let ready = crate::ai_ui::enhance_ready(s.enhance_method, s.enhance_backend);
         let warnings = ready.as_ref().err().cloned().into_iter().collect();
         return Action {
             label: tl!("Upscale").into(),

@@ -96,7 +96,7 @@ impl FaceTagger for MockFaces {
     }
 }
 
-/// Tuple representation is compatible with the original spec's [content-key,face-index].
+/// Serialises as the tuple [content-key, face-index] stored in people.json.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct FaceKey(pub String, pub usize);
 
@@ -484,8 +484,8 @@ pub fn refresh_cancellable(
             grouped.extend(group.members.iter().map(|k| FaceKey(k.key.clone(), k.face_index)));
             data.person_mut(id)?.cluster_faces = group.members.into_iter().map(|k| FaceKey(k.key, k.face_index)).collect();
         }
-        // Owner items 8/11 extend the original multi-face suggestions: Show everyone and a
-        // minimum of one must also expose people seen in only one photo, with stable IDs.
+        // Show everyone and a minimum of one must also expose people seen in only one photo,
+        // with stable IDs.
         unassigned.sort_by(|a, b| a.key.cmp(&b.key));
         for node in unassigned {
             if cancelled() {

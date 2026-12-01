@@ -10,17 +10,11 @@
 use photocraft_doc::vector_design::exchange::{ImportOptions, ImportedScene, VectorWarning};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[path = "import/device.rs"]
 mod device;
-#[path = "import/geometry.rs"]
 mod geometry;
-#[path = "import/pages.rs"]
 mod pages;
-#[path = "import/paint.rs"]
 mod paint;
-#[path = "import/preflight.rs"]
 mod preflight;
-#[path = "import/transfer.rs"]
 mod transfer;
 pub use pages::{PageInfo, PdfInfo};
 

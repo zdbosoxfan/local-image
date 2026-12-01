@@ -1,4 +1,4 @@
-//! Local flattened-segment topology guard, pending the shared V1-Q checker.
+//! Local flattened-segment topology guard.
 //! A fitted region that crosses itself is replaced by its exact lattice boundaries.
 use kurbo::{CubicBez, ParamCurve, Point};
 use photocraft_doc::Path;

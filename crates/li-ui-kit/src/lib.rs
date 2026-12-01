@@ -21,3 +21,6 @@ pub mod progress;
 pub mod slider;
 pub mod widget_style;
 pub mod widgets;
+
+#[cfg(test)]
+mod tests;

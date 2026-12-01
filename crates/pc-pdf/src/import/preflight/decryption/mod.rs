@@ -1,6 +1,8 @@
 //! Bounded empty-user-password decryption through pinned hayro public APIs.
 //! Bootstrap parsing sees a synthetic blank page tree, never the original tree.
-use super::{ImportError, ImportOptions, Lexer, Result, Token, Value, cancelled, invalid, lengths, white};
+use super::{
+    ImportError, ImportOptions, Lexer, Result, Token, Value, cancelled, canonical_pdf, depth_limit, hex_blocks, hex_byte, invalid, lengths, white, work_limit,
+};
 use std::{cell::Cell, collections::BTreeMap, ops::Range, sync::atomic::AtomicBool};
 mod security;
 mod serialize;
@@ -22,7 +24,7 @@ impl Budget<'_> {
     fn step(&self) -> Result<()> {
         cancelled(self.cancel)?;
         self.work.set(self.work.get().saturating_add(1));
-        if self.work.get() > self.options.limits.segments.saturating_mul(16).min(16_000_000) {
+        if self.work.get() > work_limit(self.options) {
             return Err(ImportError::Limit("decryption work"));
         }
         Ok(())
@@ -244,26 +246,7 @@ fn collect(data: &[u8], header: usize, index: &mut lengths::Index, budget: &Budg
     Ok(out)
 }
 fn assemble(objects: &BTreeMap<Id, Vec<u8>>, trailer: &[u8], budget: &Budget<'_>) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    budget.append(&mut out, b"%PDF-1.7\n")?;
-    let mut offsets = BTreeMap::new();
-    for (id, body) in objects {
-        budget.step()?;
-        offsets.insert(*id, out.len());
-        budget.append(&mut out, format!("{} {} obj\n", id.0, id.1).as_bytes())?;
-        budget.append(&mut out, body)?;
-        budget.append(&mut out, b"\nendobj\n")?;
-    }
-    let xref = out.len();
-    budget.append(&mut out, b"xref\n0 1\n0000000000 65535 f \n")?;
-    for (id, offset) in offsets {
-        budget.append(&mut out, format!("{} 1\n{offset:010} {:05} n \n", id.0, id.1).as_bytes())?;
-    }
-    let size = objects.keys().map(|id| id.0).max().unwrap_or(0).saturating_add(1);
-    budget.append(&mut out, format!("trailer\n<< /Size {size} ").as_bytes())?;
-    budget.append(&mut out, trailer)?;
-    budget.append(&mut out, format!(" >>\nstartxref\n{xref}\n%%EOF\n").as_bytes())?;
-    Ok(out)
+    canonical_pdf(objects, trailer, || budget.step(), |out, bytes| budget.append(out, bytes))
 }
 
 // These are deliberately arrays of hex strings, never copies of source PDF

@@ -5,12 +5,14 @@
 //! SPDX-License-Identifier: MIT OR Apache-2.0; see licenses/vectorcraft-NOTICE.
 //! Previews are detached; commits preflight all targets and publish one Session::edit.
 use crate::{EngineError, Result, Session, commands::CommandSpec};
-use photocraft_doc::vector_design::appearance::{AppearanceItem, StrokeItem};
+use photocraft_doc::vector_design::appearance::AppearanceItem;
+#[cfg(test)] // tests.rs builds StrokeItem values through `use super::*`
+use photocraft_doc::vector_design::appearance::StrokeItem;
 use photocraft_doc::{Document, Fill, Layer, LayerContent, LayerId, Path};
 use photocraft_geom::{Affine, Point};
 use photocraft_pathops::geom::Affine as KurboAffine;
 use photocraft_vector::{
-    appearance::{self, CompiledAppearance, StrokeProjection},
+    appearance::{self, CompiledAppearance},
     projective::{self, Map},
 };
 use serde::{Deserialize, Serialize};
@@ -220,16 +222,6 @@ pub fn preflight(doc: &Document, ids: &[LayerId]) -> Result<()> {
 }
 pub fn bounds(doc: &Document, ids: &[LayerId]) -> Result<[f64; 4]> {
     super::layout::selection_bounds(doc, ids)
-}
-struct Projection;
-impl StrokeProjection for Projection {
-    fn outline(&self, path: &Path, stroke: &StrokeItem) -> std::result::Result<Path, String> {
-        if stroke.brush.is_some() {
-            photocraft_vecfx::brush::outline(path, stroke).map_err(|e| e.to_string())
-        } else {
-            photocraft_vecfx::width::outline(path, stroke)
-        }
-    }
 }
 fn validate_path(p: &Path) -> Result<()> {
     crate::vector_api::validate_path(p)?;
@@ -616,7 +608,8 @@ pub fn prepare(s: &Session, c: &Commit) -> Result<Prepared> {
             LayerContent::Shape(sh) => {
                 let projected = super::corners::project_shape(sh, &l.vector.corners)?;
                 let compiled =
-                    CompiledAppearance::with_projection(&projected, l.vector.appearance.as_ref(), &doc.patterns, doc.bounds(), &Projection).map_err(error)?;
+                    CompiledAppearance::with_projection(&projected, l.vector.appearance.as_ref(), &doc.patterns, doc.bounds(), &photocraft_vecfx::Projection)
+                        .map_err(error)?;
                 if !render {
                     *bytes += compiled.cache_bytes(doc.pixel_format());
                     if *bytes > MAX_CACHE_BYTES {

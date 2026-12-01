@@ -11,7 +11,7 @@ pub fn render_scaled(
     visible_device_rect: Rect,
     sink: impl FnMut(&mut wgpu::CommandEncoder, super::ChunkOut<'_>),
 ) -> Result<super::Stats, super::Unsupported> {
-    if u64::from(visible_device_rect.width()) * u64::from(visible_device_rect.height()) > 16_777_216 {
+    if u64::from(visible_device_rect.width()) * u64::from(visible_device_rect.height()) > photocraft_compose::scaled_view::MAX_VIEW_PIXELS {
         return Err(super::Unsupported("scaled view exceeds visible pixel budget".into()));
     }
     compositor.render(device, queue, projected, visible_device_rect, sink)

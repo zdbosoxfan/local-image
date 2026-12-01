@@ -1,11 +1,11 @@
-//! Original Local Image V1-Q reference gates, using the existing independent vector metrics.
+//! Original Local Image reference gates, using the existing independent vector metrics.
 //! Inputs are resolved, disjoint filled regions; this module does not perform path operations.
 use crate::vector;
 use photocraft_doc::{Path, PathOp};
 use photocraft_geom::{Affine, Rect};
 use std::collections::BTreeMap;
 
-/// Golden tolerances from vector-quality-plan A.2. Hausdorff is in document pixels.
+/// Golden tolerances. Hausdorff is in document pixels.
 #[derive(Clone, Copy, Debug)]
 pub struct Thresholds {
     pub relative_area: f64,

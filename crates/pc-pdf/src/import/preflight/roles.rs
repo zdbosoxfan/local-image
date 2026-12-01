@@ -1,6 +1,6 @@
 //! Bounded stream-role discovery. Inherited role flags avoid rescanning nested
 //! role dictionaries; references enter ordered sets only after storage admission.
-use super::{Guard, ImportError, Result, Value, cancelled, invalid};
+use super::{Guard, ImportError, Result, Value, cancelled, invalid, work_limit};
 use std::{collections::BTreeSet, sync::atomic::AtomicBool};
 type Id = (u32, u16);
 #[derive(Default)]
@@ -140,7 +140,7 @@ pub(super) fn classify(g: &mut Guard<'_>, streams: &BTreeSet<Id>) -> Result<Role
     let mut budget = Budget {
         cancel: g.cancel,
         work: 0,
-        work_limit: g.options.limits.segments.saturating_mul(16).min(16_000_000),
+        work_limit: work_limit(g.options),
         objects: g.options.limits.objects,
         storage: 0,
         room: g.options.limits.decompressed_bytes.saturating_sub(g.bytes),

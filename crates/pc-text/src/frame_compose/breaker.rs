@@ -779,10 +779,10 @@ mod tests {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod soft_hyphen_tests {
     use super::*;
     #[test]
-    fn dsfix_consecutive_soft_hyphens_reuse_the_previous_glyph_width() {
+    fn consecutive_soft_hyphens_reuse_the_previous_glyph_width() {
         let base = Glyph {
             ch: 'H',
             adv: 10.,

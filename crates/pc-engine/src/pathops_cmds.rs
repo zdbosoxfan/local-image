@@ -5,7 +5,7 @@
 use crate::{
     EngineError, Result, Session,
     commands::CommandSpec,
-    vector_cmds::{bad, has_doc, refresh_shape},
+    vector_cmds::{SHAPE_BLOCKS, bad, has_doc, refresh_shape},
 };
 use photocraft_doc::{Layer, LayerContent, LayerId, Path, PathOp};
 use photocraft_pathops as ops;
@@ -103,7 +103,7 @@ fn generated_result_name(operation: Operation, p: &Value, cmd: &str) -> Result<O
             return Ok(Some(name.to_owned()));
         }
     }
-    // Name results after the Vector Geometry button that made them (U032), so a Divide's pieces
+    // Name results after the Vector Geometry button that made them, so a Divide's pieces
     // read "Divide" instead of repeating the first source's name. "Add" reads as a command, so its
     // result is the noun "Union". Absent/blank optional names never produce an unnamed layer.
     let name = match operation {
@@ -281,7 +281,7 @@ fn run(s: &mut Session, p: &Value, operation: Operation, cmd: &str, label: &str)
                     });
                 }
             }
-            layer.psd_blocks.retain(|(k, _)| ![b"vmsk", b"vsms", b"vogk", b"vstk", b"vscg", b"SoCo", b"GdFl", b"PtFl"].contains(&k));
+            layer.psd_blocks.retain(|(k, _)| !SHAPE_BLOCKS.contains(&k));
             refresh_shape(&snapshot, sh);
             if first_for.insert(source) {
                 let id = template.id;
@@ -303,12 +303,17 @@ fn run(s: &mut Session, p: &Value, operation: Operation, cmd: &str, label: &str)
         *active = ids.first().copied();
         Ok(ids)
     })?;
+    Ok(select_results(s, ids))
+}
+
+/// Select the operation's result layers and report their ids.
+fn select_results(s: &mut Session, ids: Vec<LayerId>) -> Value {
     if let Some(st) = s.active_mut() {
         st.selected_layers = ids.clone();
         st.layer_anchor = ids.first().copied();
         st.history.set_current_layers(photocraft_ops::LayerTarget { active: st.active_layer, selected: ids.clone() });
     }
-    Ok(json!({"layers":ids.iter().map(|id|id.0).collect::<Vec<_>>()}))
+    json!({"layers":ids.iter().map(|id|id.0).collect::<Vec<_>>()})
 }
 
 /// Keep the original fill below its expanded stroke. An isolated group retains the original
@@ -337,7 +342,7 @@ fn outline_layers(s: &mut Session, input: &[Layer], label: &str) -> Result<Value
         layer.vector.live_shape = None;
         layer.vector.corners.clear();
         layer.vector.appearance = None;
-        layer.psd_blocks.retain(|(k, _)| ![b"vmsk", b"vsms", b"vogk", b"vstk", b"vscg", b"SoCo", b"GdFl", b"PtFl"].contains(&k));
+        layer.psd_blocks.retain(|(k, _)| !SHAPE_BLOCKS.contains(&k));
         let ids = if shape.fill.is_some() {
             let mut fill = shape.clone();
             fill.stroke = None;
@@ -372,12 +377,7 @@ fn outline_layers(s: &mut Session, input: &[Layer], label: &str) -> Result<Value
         *active = ids.first().copied();
         Ok(ids)
     })?;
-    if let Some(st) = s.active_mut() {
-        st.selected_layers = ids.clone();
-        st.layer_anchor = ids.first().copied();
-        st.history.set_current_layers(photocraft_ops::LayerTarget { active: st.active_layer, selected: ids.clone() });
-    }
-    Ok(json!({"layers":ids.iter().map(|id|id.0).collect::<Vec<_>>()}))
+    Ok(select_results(s, ids))
 }
 
 pub fn specs() -> Vec<CommandSpec> {

@@ -1,13 +1,12 @@
-# Competitor references (coordinator)
+# Competitor references
 
-The inherited branch contains 54 matched Logo SVGs from each of vtracer-alpha4 and
+This folder contains 54 matched Logo SVGs from each of vtracer-alpha4 and
 vtracer-065: three synthetic cases, three sizes (256/512/1024), six variants.
-The alpha4 directory also contains one additional unmatched SVG. Integration
-re-scores the explicitly scoped 18-case Cutout gate (three cases, 256px, six
-variants) against these raw SVGs; this does not establish the complete B.4
+The alpha4 directory also contains one additional unmatched SVG. The explicitly
+scoped 18-case Cutout gate (three cases, 256px, six variants) re-scores these
+raw SVGs; this does not establish the complete B.4
 population or the other presets. The original generation parameter record and
 `scores.json` were not supplied, so their provenance is not reconstructed.
-No new competitor reference SVGs were generated during integration.
 Normal tests explicitly print which competitor/preset gates are unavailable.
 A complete tool suite is required to compare its medians; partial files do not
 silently change the image population. Other robustness properties still run.
@@ -45,4 +44,4 @@ PATH=~/.cargo/bin:$PATH CARGO_BUILD_JOBS=3 cargo +1.98.1 test --offline --releas
 Gates: median fidelity within 0.005 of the best competitor; per-image wins at
 least 80% for Logo/B&W, 70% otherwise; median nodes within 1.2× the closest-fidelity
 competitor; Logo 1024² below 1.5s and Photo 2048² below 8s in release on the
-coordinator machine. Update ../corpus/SOURCES.md with the measured fitter decision.
+measuring machine. Update ../corpus/SOURCES.md with the measured fitter decision.

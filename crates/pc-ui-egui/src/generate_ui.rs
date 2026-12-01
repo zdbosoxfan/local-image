@@ -1062,12 +1062,11 @@ fn references_ui(app: &mut PhotocraftApp, ui: &mut egui::Ui, max: usize, style: 
                 #[cfg(not(target_arch = "wasm32"))]
                 if crate::icons::button(ui, "folder-open", 22.0, false, tl!("Add an image file")).clicked() {
                     let request = crate::FileDialogSpec::new(crate::Pick::File).filter(tl!("Images"), &photocraft_codecs::readable_extensions());
-                    let ctx = ui.ctx().clone();
                     crate::file_dialog::ask_later(ui.ctx(), crate::FileDialogRequest::Described(request), move |_, answer| {
                         let Some(path) = answer.into_path().map(PathBuf::from) else { return Ok(Value::Null) };
                         let img = photocraft_engine::ai_cmds::file_rgba_srgb(&path).map_err(|e| e.to_string())?;
                         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                        add_reference(&ctx, name, img);
+                        add_reference(name, img);
                         Ok(Value::Null)
                     });
                 }
@@ -1075,7 +1074,7 @@ fn references_ui(app: &mut PhotocraftApp, ui: &mut egui::Ui, max: usize, style: 
                     let d = app.session.active().map(|d| (d.doc.name.clone(), photocraft_engine::ai_cmds::flatten_rgba(&d.doc)));
                     if let Some((name, img)) = d {
                         match img {
-                            Ok(img) => add_reference(ui.ctx(), name, img),
+                            Ok(img) => add_reference(name, img),
                             Err(e) => {
                                 app.ui.status = e.to_string();
                                 app.ui.status_error = true;
@@ -1119,7 +1118,7 @@ fn references_ui(app: &mut PhotocraftApp, ui: &mut egui::Ui, max: usize, style: 
     }
 }
 
-fn add_reference(_ctx: &egui::Context, name: String, img: RgbaImage) {
+fn add_reference(name: String, img: RgbaImage) {
     rt(|r| r.references.push(Reference { name, image: Arc::new(img), texture: None }));
 }
 

@@ -27,7 +27,7 @@ pub const DELAY: f64 = 0.5;
 pub const LINGER: f64 = 0.3;
 /// Widest a tip gets.
 pub const MAX_WIDTH: f32 = 320.0;
-/// Size of the icon slot at the left of a tip (coloured icons will fill it later).
+/// Size of the icon slot at the left of a tip.
 pub const ICON: f32 = 32.0;
 
 /// The words of one tip.
@@ -48,56 +48,80 @@ fn e(blurb: &str, how: &[&str]) -> Entry {
 /// The tip text of `tool`. Exhaustive, so a new tool cannot ship without one.
 pub fn entry(tool: Tool) -> Entry {
     let mut entry = match tool {
-        Tool::PointTransform => e(li_i18n::t("Point Transform Tool"), &[]),
-        Tool::VectorPencil => e(li_i18n::t("Vector Pencil Tool"), &[]),
-        Tool::VectorBrush => e(li_i18n::t("Vector Brush Tool"), &[]),
-        Tool::Smooth => e(li_i18n::t("Smooth Tool"), &[]),
-        Tool::PathEraser => e(li_i18n::t("Path Eraser Tool"), &[]),
-        Tool::Join => e(li_i18n::t("Join Tool"), &[]),
-        Tool::Corner => e(li_i18n::t("Corner Tool"), &[]),
-        Tool::RoundedRectangle => e(li_i18n::t("Rounded Rectangle Tool"), &[]),
-        Tool::Star => e(li_i18n::t("Star Tool"), &[]),
-        Tool::DoubleStar => e(li_i18n::t("Double Star Tool"), &[]),
-        Tool::SquareStar => e(li_i18n::t("Square Star Tool"), &[]),
-        Tool::Trapezoid => e(li_i18n::t("Trapezoid Tool"), &[]),
-        Tool::Diamond => e(li_i18n::t("Diamond Tool"), &[]),
-        Tool::Donut => e(li_i18n::t("Donut Tool"), &[]),
-        Tool::Pie => e(li_i18n::t("Pie Tool"), &[]),
-        Tool::Segment => e(li_i18n::t("Segment Tool"), &[]),
-        Tool::Arrow => e(li_i18n::t("Arrow Tool"), &[]),
-        Tool::Callout => e(li_i18n::t("Callout Tool"), &[]),
-        Tool::Cog => e(li_i18n::t("Cog Tool"), &[]),
-        Tool::Heart => e(li_i18n::t("Heart Tool"), &[]),
-        Tool::Tear => e(li_i18n::t("Tear Tool"), &[]),
-        Tool::Crescent => e(li_i18n::t("Crescent Tool"), &[]),
-        Tool::Cloud => e(li_i18n::t("Cloud Tool"), &[]),
-        Tool::Spiral => e(li_i18n::t("Spiral Tool"), &[]),
-        Tool::Arc => e(li_i18n::t("Arc Tool"), &[]),
-        Tool::RectGrid => e(li_i18n::t("Rectangular Grid Tool"), &[]),
-        Tool::PolarGrid => e(li_i18n::t("Polar Grid Tool"), &[]),
-        Tool::VectorFill => e(li_i18n::t("Vector Fill Tool"), &[]),
-        Tool::Transparency => e(li_i18n::t("Transparency Tool"), &[]),
-        Tool::ShapeBuilder => e(li_i18n::t("Shape Builder Tool"), &[]),
-        Tool::Contour => e(li_i18n::t("Contour Tool"), &[]),
-        Tool::Knife => e(li_i18n::t("Knife Tool"), &[]),
-        Tool::Scissors => e(li_i18n::t("Scissors Tool"), &[]),
-        Tool::LineCut => e(li_i18n::t("Line Cut Tool"), &[]),
-        Tool::Width => e(li_i18n::t("Width Tool"), &[]),
-        Tool::ArtText => e(li_i18n::t("Artistic Text Tool"), &[]),
-        Tool::FrameText => e(li_i18n::t("Frame Text Tool"), &[]),
-        Tool::TextOnPath => e(li_i18n::t("Text on Path Tool"), &[]),
-        Tool::Blend => e(li_i18n::t("Blend Tool"), &[]),
-        Tool::Repeat => e(li_i18n::t("Repeat Tool"), &[]),
-        Tool::Envelope => e(li_i18n::t("Envelope Tool"), &[]),
-        Tool::VectorCrop => e(li_i18n::t("Vector Crop Tool"), &[]),
-        Tool::Artboard => e(li_i18n::t("Artboard Tool"), &[]),
-        Tool::GroupSelection => e(li_i18n::t("Group Selection Tool"), &[]),
-        Tool::VectorMagicWand => e(li_i18n::t("Vector Magic Wand Tool"), &[]),
-        Tool::VectorLasso => e(li_i18n::t("Vector Lasso Tool"), &[]),
-        Tool::Curvature => e(li_i18n::t("Curvature Tool"), &[]),
-        Tool::AddAnchor => e(li_i18n::t("Add Anchor Tool"), &[]),
-        Tool::DeleteAnchor => e(li_i18n::t("Delete Anchor Tool"), &[]),
-        Tool::AnchorPoint => e(li_i18n::t("Anchor Point Tool"), &[]),
+        // Vector tools take their tip from their shared-tool handler, below.
+        Tool::PointTransform
+        | Tool::VectorPencil
+        | Tool::VectorBrush
+        | Tool::Smooth
+        | Tool::PathEraser
+        | Tool::Join
+        | Tool::Corner
+        | Tool::RoundedRectangle
+        | Tool::Star
+        | Tool::DoubleStar
+        | Tool::SquareStar
+        | Tool::Trapezoid
+        | Tool::Diamond
+        | Tool::Donut
+        | Tool::Pie
+        | Tool::Segment
+        | Tool::Arrow
+        | Tool::Callout
+        | Tool::Cog
+        | Tool::Heart
+        | Tool::Tear
+        | Tool::Crescent
+        | Tool::Cloud
+        | Tool::Spiral
+        | Tool::Arc
+        | Tool::RectGrid
+        | Tool::PolarGrid
+        | Tool::VectorFill
+        | Tool::Transparency
+        | Tool::ShapeBuilder
+        | Tool::Contour
+        | Tool::Knife
+        | Tool::Scissors
+        | Tool::LineCut
+        | Tool::Width
+        | Tool::ArtText
+        | Tool::FrameText
+        | Tool::TextOnPath
+        | Tool::Blend
+        | Tool::Repeat
+        | Tool::Envelope
+        | Tool::VectorCrop
+        | Tool::Artboard
+        | Tool::GroupSelection
+        | Tool::VectorMagicWand
+        | Tool::VectorLasso
+        | Tool::Curvature
+        | Tool::AddAnchor
+        | Tool::DeleteAnchor
+        | Tool::AnchorPoint
+        | Tool::Rotate
+        | Tool::Reflect
+        | Tool::Scale
+        | Tool::Shear
+        | Tool::Reshape
+        | Tool::FreeTransform
+        | Tool::StylePicker
+        | Tool::BlobBrush
+        | Tool::VectorEraser
+        | Tool::VectorWarp
+        | Tool::VectorTwirl
+        | Tool::VectorPucker
+        | Tool::VectorBloat
+        | Tool::Scallop
+        | Tool::Crystallize
+        | Tool::Wrinkle
+        | Tool::VectorPuppetWarp
+        | Tool::LivePaintBucket
+        | Tool::VectorFloodFill
+        | Tool::LivePaintSelection
+        | Tool::Mesh
+        | Tool::Measure
+        | Tool::Area => e("", &[]),
         Tool::RotateView => e(
             tl!("Turns the view of the canvas without changing the image."),
             &[
@@ -105,29 +129,6 @@ pub fn entry(tool: Tool) -> Entry {
                 tl!("Type a View angle in the options bar, or click Reset View to straighten the view."),
             ],
         ),
-        Tool::Rotate => e(li_i18n::t("Rotate Tool"), &[]),
-        Tool::Reflect => e(li_i18n::t("Reflect Tool"), &[]),
-        Tool::Scale => e(li_i18n::t("Scale Tool"), &[]),
-        Tool::Shear => e(li_i18n::t("Shear Tool"), &[]),
-        Tool::Reshape => e(li_i18n::t("Reshape Tool"), &[]),
-        Tool::FreeTransform => e(li_i18n::t("Free Transform Tool"), &[]),
-        Tool::StylePicker => e(li_i18n::t("Style Picker Tool"), &[]),
-        Tool::BlobBrush => e(li_i18n::t("Blob Brush Tool"), &[]),
-        Tool::VectorEraser => e(li_i18n::t("Vector Eraser Tool"), &[]),
-        Tool::VectorWarp => e(li_i18n::t("Warp Tool"), &[]),
-        Tool::VectorTwirl => e(li_i18n::t("Twirl Tool"), &[]),
-        Tool::VectorPucker => e(li_i18n::t("Pucker Tool"), &[]),
-        Tool::VectorBloat => e(li_i18n::t("Bloat Tool"), &[]),
-        Tool::Scallop => e(li_i18n::t("Scallop Tool"), &[]),
-        Tool::Crystallize => e(li_i18n::t("Crystallize Tool"), &[]),
-        Tool::Wrinkle => e(li_i18n::t("Wrinkle Tool"), &[]),
-        Tool::VectorPuppetWarp => e(li_i18n::t("Puppet Warp Tool"), &[]),
-        Tool::LivePaintBucket => e(li_i18n::t("Live Paint Bucket Tool"), &[]),
-        Tool::VectorFloodFill => e(li_i18n::t("Vector Flood Fill Tool"), &[]),
-        Tool::LivePaintSelection => e(li_i18n::t("Live Paint Selection Tool"), &[]),
-        Tool::Mesh => e(li_i18n::t("Mesh Tool"), &[]),
-        Tool::Measure => e(li_i18n::t("Measure Tool"), &[]),
-        Tool::Area => e(li_i18n::t("Area Tool"), &[]),
 
         Tool::Move => e(
             tl!("Moves the selected layers or the selection."),

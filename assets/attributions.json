@@ -2711,7 +2711,7 @@
         },
         {
           "name": "VectorCraft",
-          "used_for": "Synthetic containers for tests and fuzz seeds (cargo feature synth).",
+          "used_for": "Synthetic containers for the unit tests.",
           "upstream": "crates/affinity/src/synth.rs",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-affinity/src/synth.rs",
@@ -2751,32 +2751,6 @@
             "licenses/vectorcraft-NOTICE"
           ],
           "url": "https://github.com/storytold/vectorcraft/blob/b3ccdf01a7482fc4fd7545ed9e302911824a2a3c/crates/affinity/src/text.rs"
-        },
-        {
-          "name": "VectorCraft",
-          "used_for": "Synthetic .af version-12 text regression oracles; see support/text_fixture.rs for provenance.",
-          "upstream": "crates/affinity/tests/text.rs",
-          "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
-          "ours": "crates/pc-affinity/tests/text.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/vectorcraft-LICENSE-APACHE",
-            "licenses/vectorcraft-LICENSE-MIT",
-            "licenses/vectorcraft-NOTICE"
-          ]
-        },
-        {
-          "name": "VectorCraft",
-          "used_for": "Original synthetic reader fixtures, shared by native and engine regression tests.",
-          "upstream": "crates/affinity/tests/support/text_fixture.rs",
-          "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
-          "ours": "crates/pc-affinity/tests/support/text_fixture.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/vectorcraft-LICENSE-APACHE",
-            "licenses/vectorcraft-LICENSE-MIT",
-            "licenses/vectorcraft-NOTICE"
-          ]
         },
         {
           "name": "VectorCraft",
@@ -10144,7 +10118,7 @@
           "name": "PhotoCraft",
           "used_for": "security(affinity): charge archive names, failed reads, corner arrays, attachments, pages and font names (#9257)",
           "commit": "b278ff72459cbf9754863365edd822ba2248aa07",
-          "ours": "crates/pc-affinity/src/container.rs, crates/pc-affinity/src/geometry.rs, crates/pc-affinity/src/model.rs, crates/pc-affinity/src/paint.rs, crates/pc-affinity/src/raster.rs, crates/pc-affinity/src/tests.rs, crates/pc-affinity/src/text.rs, crates/pc-affinity/tests/scene/af5.rs, crates/pc-affinity/tests/support/text_fixture.rs",
+          "ours": "crates/pc-affinity/src/container.rs, crates/pc-affinity/src/geometry.rs, crates/pc-affinity/src/model.rs, crates/pc-affinity/src/paint.rs, crates/pc-affinity/src/raster.rs, crates/pc-affinity/src/tests.rs, crates/pc-affinity/src/text.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",

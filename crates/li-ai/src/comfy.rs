@@ -16,6 +16,8 @@ use lightcraft_sysmem::jobs::Cancelled;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::multipart::Multipart;
+
 /// Upload subfolder inside ComfyUI's input directory.
 pub const UPLOAD_SUBFOLDER: &str = "local-image";
 const DEADLINE: Duration = Duration::from_secs(20 * 60);
@@ -322,25 +324,14 @@ impl ComfyClient {
     /// Uploads a PNG into ComfyUI's input folder; returns the `LoadImage` value for it.
     pub fn upload_png(&self, png: &[u8]) -> Result<String> {
         let name = format!("{}.png", hex::encode(&Sha256::digest(png)[..16]));
-        let boundary = format!("----localimage{}", uuid::Uuid::new_v4().simple());
-        let mut body = Vec::with_capacity(png.len() + 512);
-        let mut field = |name: &str, value: &str| {
-            body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
-        };
-        field("type", "input");
-        field("subfolder", UPLOAD_SUBFOLDER);
-        field("overwrite", "true");
-        body.extend_from_slice(
-            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{name}\"\r\nContent-Type: image/png\r\n\r\n").as_bytes(),
-        );
-        body.extend_from_slice(png);
-        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-        let mut r = self
-            .agent
-            .post(&self.url("/upload/image"))
-            .header("Content-Type", &format!("multipart/form-data; boundary={boundary}"))
-            .send(&body[..])
-            .context("Uploading an image to ComfyUI failed")?;
+        let mut form = Multipart::new();
+        form.text("type", "input");
+        form.text("subfolder", UPLOAD_SUBFOLDER);
+        form.text("overwrite", "true");
+        form.png("image", &name, png);
+        let (ctype, body) = form.finish();
+        let mut r =
+            self.agent.post(&self.url("/upload/image")).header("Content-Type", &ctype).send(&body[..]).context("Uploading an image to ComfyUI failed")?;
         if !r.status().is_success() {
             bail!("ComfyUI refused the image upload ({})", r.status());
         }

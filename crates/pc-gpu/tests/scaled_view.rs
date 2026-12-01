@@ -1,15 +1,11 @@
-pub use photocraft_compose::{Buffer, cmyk_space, effects, fill_frame, gradient_fill, masks, pattern, render, render_tiled};
-pub use photocraft_gpu::*;
-pub use wgpu;
-#[path = "../../pc-compose/src/scaled_view.rs"]
-pub mod cpu;
-#[path = "../src/scaled_view.rs"]
-pub mod scaled;
+use photocraft_compose::{Buffer, scaled_view as cpu};
 use photocraft_doc::{
     Color, ColorMode, Document, Effect, Fill, Layer, LayerContent, LayerMask, Path, SampleType, ShapeLayer, ShapeStroke, Size, Subpath, VectorMask,
 };
 use photocraft_geom::Rect;
+pub use photocraft_gpu::*;
 use std::collections::HashMap;
+pub use wgpu;
 
 #[test]
 #[ignore = "required RTX 5090 Vulkan acceptance; see docs/GPU-VALIDATION.md"]

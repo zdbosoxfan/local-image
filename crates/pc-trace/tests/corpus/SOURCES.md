@@ -19,12 +19,12 @@ subset for B&W/Silhouette. It also includes supplied external cases, compares bo
 `target/trace-bench/scores.json`. Fitter defaults remain **provisional** until
 competitor goldens are supplied: Potrace for Logo/B&W/Few Colors/Silhouette,
 spline for Photo, exact pixel boundaries for Pixel Art. The full run records both
-candidates so the coordinator can choose the best median fidelity and node count.
+candidates so the default can be chosen by best median fidelity and node count.
 Do not call this a benchmark-selected default before running those comparisons.
 
-The coordinator has not supplied the specified external 15 CC0/PD clip-art SVGs
-or five licensed pixel-art/line-art scans. Add those here with a per-item URL,
-author and licence before the complete merge benchmark. No stand-in is labelled
+The specified external 15 CC0/PD clip-art SVGs and five licensed
+pixel-art/line-art scans are not committed. Add those here with a per-item URL,
+author and licence before running the complete benchmark. No stand-in is labelled
 as external ground truth. `external_corpus` in benchmark.rs renders SVGs with
 resvg and checks optional licensed input-only PNGs; `inputs.json` lists their licences.
 
