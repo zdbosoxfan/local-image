@@ -70,7 +70,7 @@ impl Clipping<'_> {
             return Ok(None);
         }
         let layout = self.text.layout(text, self.doc.resolution_dpi);
-        if layout.glyphs.len() > 100_000 {
+        if layout.glyphs.len() > validate::MAX_TEXT_GLYPHS {
             return Err(Error::Budget("text glyphs"));
         }
         let paints = photocraft_text::render::paint_runs(&layout);
@@ -84,13 +84,16 @@ impl Clipping<'_> {
         let mut geometry = kurbo::BezPath::new();
         let mut segments = 0usize;
         let point = |p: [f64; 2]| -> Result<kurbo::Point> {
-            if p.iter().any(|value| !value.is_finite() || value.abs() > 1_000_000.) {
+            if p.iter().any(|value| !value.is_finite() || value.abs() > validate::MAX_MAGNITUDE) {
                 return Err(invalid("text clipping outline exceeds coordinate bounds"));
             }
             Ok((p[0], p[1]).into())
         };
-        let limits =
-            photocraft_text::render::OutlineVisitLimits { max_glyphs: 100_000, max_segments: 1_000_000, max_scratch_bytes: self.max_bytes.min(16 << 20) };
+        let limits = photocraft_text::render::OutlineVisitLimits {
+            max_glyphs: validate::MAX_TEXT_GLYPHS,
+            max_segments: validate::MAX_SEGMENTS,
+            max_scratch_bytes: self.max_bytes.min(16 << 20),
+        };
         photocraft_text::render::visit_outlines(&layout, &text.transform, None, limits, self.cancelled, |event| {
             let photocraft_text::render::OutlineEvent::Element(element) = event else {
                 return Ok(());
@@ -116,7 +119,7 @@ impl Clipping<'_> {
         for decoration in &layout.decorations {
             check_cancel(self.cancelled)?;
             segments += 5;
-            if segments > 1_000_000 {
+            if segments > validate::MAX_SEGMENTS {
                 return Err(Error::Budget("text outline segments"));
             }
             let mut points = [(decoration.x0, decoration.y0), (decoration.x1, decoration.y0), (decoration.x1, decoration.y1), (decoration.x0, decoration.y1)]

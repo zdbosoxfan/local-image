@@ -10,9 +10,14 @@ pub enum Preflight {
     Svg,
     Pdf,
 }
-const MAX: f64 = 1_000_000.0;
+/// Largest magnitude of any numeric input or outline coordinate an export accepts.
+pub(crate) const MAX_MAGNITUDE: f64 = 1_000_000.0;
+/// Most path or text outline segments an export walks.
+pub(crate) const MAX_SEGMENTS: usize = 1_000_000;
+/// Most glyphs one text layer may lay out for an export.
+pub(crate) const MAX_TEXT_GLYPHS: usize = 100_000;
 fn bounded(n: f64) -> Result<()> {
-    if n.is_finite() && n.abs() <= MAX { Ok(()) } else { Err(invalid("numeric input must be finite and bounded")) }
+    if n.is_finite() && n.abs() <= MAX_MAGNITUDE { Ok(()) } else { Err(invalid("numeric input must be finite and bounded")) }
 }
 fn unit(n: f32) -> Result<()> {
     if (0.0..=1.0).contains(&n) { Ok(()) } else { Err(invalid("opacity/position must be in 0..=1")) }
@@ -26,7 +31,7 @@ fn color(c: &photocraft_doc::Color) -> Result<()> {
 fn path(p: &Path, segments: &mut usize) -> Result<()> {
     for s in &p.subpaths {
         *segments = segments.saturating_add(s.knots.len());
-        if *segments > 1_000_000 {
+        if *segments > MAX_SEGMENTS {
             return Err(Error::Budget("segments"));
         }
         for k in &s.knots {
