@@ -7,17 +7,11 @@
 use photocraft_doc::vector_design::exchange::{ImportOptions, ImportedScene, VectorWarning};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[path = "import/css.rs"]
 mod css;
-#[path = "import/geometry.rs"]
 mod geometry;
-#[path = "import/paint.rs"]
 mod paint;
-#[path = "import/preflight.rs"]
 mod preflight;
-#[path = "import/text.rs"]
 mod text;
-#[path = "import/tree.rs"]
 mod tree;
 
 #[derive(Debug, thiserror::Error)]

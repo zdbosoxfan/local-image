@@ -19,9 +19,7 @@ use photocraft_geom::Rect;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[path = "export/paint.rs"]
 mod paint;
-#[path = "export/text.rs"]
 mod text;
 
 pub type Result<T> = std::result::Result<T, ExportError>;
