@@ -246,8 +246,7 @@ mod tile_tests {
         let far = Rect::new(256, 0, 512, 256);
         assert!(projected.iter().flat_map(|group| &group.lines).all(|line| line.a.0.max(line.b.0) < f64::from(far.x0)));
         let layer = TextLayer { transform, ..text };
-        // The current view rejects the complete clipped ink bounds before it
-        // projects outlines; no font opening/flattening occurs per tile.
+        // The view rejects ink outside the clip before projecting outlines, so no tile opens fonts.
         assert!(render_layout_view(&layout, &layer, PixelFormat::RGBA32F, far, 1.).unwrap().content_bounds().is_empty());
         let pixels = rasterize_tile(&projected, PixelFormat::RGBA32F, AntiAlias::None, Rect::new(0, 0, 64, 64));
         let solid: Vec<_> = pixels.as_chunks::<4>().0.iter().filter(|p| p[3] > 0.999).collect();

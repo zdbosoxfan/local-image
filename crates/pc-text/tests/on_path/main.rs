@@ -1,4 +1,4 @@
-//! Independent analytic curves avoid sharing the V1 sampler.
+//! Analytic line and circle curves give an oracle independent of the path sampler.
 
 use photocraft_color::PixelFormat;
 use photocraft_doc::{
