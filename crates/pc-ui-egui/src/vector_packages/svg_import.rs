@@ -72,12 +72,12 @@ impl State {
         let Some(result) = self.worker.as_ref().and_then(|w| w.poll()) else { return Ok(()) };
         self.worker = None;
         let (request, scene) = result?;
-        self.warnings = scene.warnings.clone();
         if self.worker_action == 3 {
             let response = svg_import::publish_open(session, self.source.clone(), scene)?;
             self.warnings = response_warnings(&response)?;
             return Ok(());
         }
+        self.warnings = scene.warnings.clone();
         let request = request.ok_or_else(|| EngineError::Other("Missing import destination".into()))?;
         svg_import::check(session, &request)?;
         if self.worker_action != 0 {
@@ -395,13 +395,13 @@ mod async_placement_regressions {
         }
         assert_eq!(session.active().unwrap().doc.layer_count(), before + 1);
     }
-    fn open_in_background(session: &mut Session) -> Result<()> {
+    fn run_in_background(session: &mut Session, action: u8) -> Result<()> {
         let mut state = State {
             source: r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>"#.into(),
             background: true,
             ..Default::default()
         };
-        state.begin_worker(session, 3)?;
+        state.begin_worker(session, action)?;
         let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while state.worker.is_some() {
             state.poll_worker(session)?;
@@ -418,12 +418,27 @@ mod async_placement_regressions {
         }
         let mut denied = Session::new();
         denied.authorize = Some(deny_open);
-        assert!(open_in_background(&mut denied).is_err());
+        assert!(run_in_background(&mut denied, 3).is_err());
         assert!(denied.documents().is_empty());
 
         let mut session = Session::new();
-        open_in_background(&mut session).unwrap();
+        run_in_background(&mut session, 3).unwrap();
         assert_eq!(session.documents().len(), 1);
         assert_eq!(session.journal.last().map(|(id, _)| id.as_str()), Some("file.svg.import"));
+    }
+    #[test]
+    fn background_place_and_paste_are_refused_by_the_authorization_gate() {
+        let _serial = crate::import_worker::test_serial();
+        fn deny_publish(id: &str, _: &serde_json::Value) -> Result<()> {
+            if matches!(id, "file.svg.place" | "file.svg.paste") { Err(EngineError::Other("denied".into())) } else { Ok(()) }
+        }
+        let mut session = Session::new();
+        session.execute("file.new", serde_json::json!({"width":16,"height":16})).unwrap();
+        session.authorize = Some(deny_publish);
+        let before = session.active().unwrap().doc.layer_count();
+        for (action, command) in [(1, "place"), (4, "paste")] {
+            assert!(run_in_background(&mut session, action).is_err(), "{command} was published");
+            assert_eq!(session.active().unwrap().doc.layer_count(), before, "{command} added a layer");
+        }
     }
 }
