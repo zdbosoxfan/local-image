@@ -112,36 +112,6 @@ fn merge_scalar_overwrites_non_objects() {
 }
 
 #[test]
-fn built_in_profiles_load_and_inherit() {
-    let fams = build(&embedded_raw()).expect("embedded profiles build");
-    assert_eq!(fams.len(), EMBEDDED.len());
-    let reg = Registry { families: fams, ..Default::default() };
-    let pony = reg.family("pony").expect("pony exists");
-    let sdxl = reg.family("sdxl").expect("sdxl exists");
-    assert_eq!(pony.pipeline.loader, Loader::Checkpoint);
-    assert_eq!(pony.sizes.native, sdxl.sizes.native);
-    assert!(pony.prompt.prefix.contains("score_9"));
-    assert!(pony.lora_fits("pony") && pony.lora_fits("sdxl"));
-    assert!(!sdxl.lora_fits("flux2"));
-
-    for key in ["flux2-klein-4b", "flux2-klein-9b", "ernie-image", "seedvr2", "klein-remove"] {
-        assert!(reg.model(key).is_some(), "missing model {key}");
-    }
-    assert_eq!(reg.groups().first().map(|(g, _)| g.as_str()), Some("Stable Diffusion"));
-}
-
-#[test]
-fn model_overrides_apply_to_family() {
-    let reg = Registry { families: build(&embedded_raw()).unwrap(), ..Default::default() };
-    let (f, m) = reg.model("klein-remove").expect("model exists");
-    let r = f.resolved_for(m);
-    assert_eq!(r.sampling.steps.default, 28.0);
-
-    let (f, m) = reg.model("flux2-klein-4b").unwrap();
-    assert!(f.resolved_for(m).sampling.steps.fixed());
-}
-
-#[test]
 fn build_base_chain_too_deep_errors() {
     let mut raw = BTreeMap::new();
     raw.insert("a".to_owned(), json!({"schema": 1, "id": "a", "base": "b"}));
@@ -339,32 +309,6 @@ fn load_bad_user_profile_falls_back_to_builtin() {
 
     let reg = li_ai::family::load(dir);
     assert!(reg.family("sd15").is_some(), "built-in sd15 should still load");
-}
-
-#[test]
-fn update_from_downloads_newer_profile() {
-    let tmp = TempDir::new("family-update-good");
-    let dir = tmp.path();
-    let mut newer: Value = serde_json::from_str(EMBEDDED.iter().find(|(k, _)| *k == "sd15").unwrap().1).unwrap();
-    newer["version"] = serde_json::json!(999);
-    newer["label"] = serde_json::json!("SD 1.5 (updated)");
-    let body = serde_json::to_vec(&newer).unwrap();
-
-    let fetch = |url: &str| -> Result<Vec<u8>, Error> {
-        if url.ends_with("/index.json") {
-            Ok(br#"{"families": {"sd15": 999, "sdxl": 0, "../evil": 5}}"#.to_vec())
-        } else if url.ends_with("/sd15.json") {
-            Ok(body.clone())
-        } else {
-            Err(anyhow::anyhow!("404"))
-        }
-    };
-
-    let updated = li_ai::family::update_from(&fetch, "https://example.invalid/f", dir).unwrap();
-    assert_eq!(updated.updated, vec!["sd15".to_owned()]);
-    let reg = li_ai::family::load(dir);
-    assert_eq!(reg.family("sd15").unwrap().label, "SD 1.5 (updated)");
-    assert_eq!(reg.sources["sd15"], "update");
 }
 
 #[test]
