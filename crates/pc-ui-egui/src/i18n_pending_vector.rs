@@ -1346,6 +1346,7 @@
     "This layer is no longer available. Select another layer.",
     "Check the settings and try again.",
     "This command is not available in this build.",
+    "Choose a brush tool first.",
     "Convert the Background to a regular layer first.",
     "Select a layer of the matching type first.",
     "Add a layer style first.",

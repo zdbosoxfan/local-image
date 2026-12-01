@@ -354,6 +354,19 @@ fn brush_keys_can_be_rebound() {
     assert!(matches!(take_log(&h.ctx).as_slice(), [(id, Outcome::Disabled(_))] if id == "tools.increaseBrushHardness"));
 }
 
+/// A greyed shortcut explains itself with the reason its menu item's tooltip shows.
+#[test]
+fn a_disabled_shortcut_gives_the_menu_reason() {
+    let mut h = harness();
+    put_focus(&mut h, Place::Canvas);
+    h.state_mut().ui.tool = Tool::Move;
+    take_log(&h.ctx);
+    press(&mut h, "Shift+]");
+    let menu = crate::command_feedback::disabled_reason(h.state(), "tools.increaseBrushHardness");
+    assert!(matches!(take_log(&h.ctx).as_slice(), [(id, Outcome::Disabled(why))] if id == "tools.increaseBrushHardness" && *why == menu), "{menu:?}");
+    assert!(h.state().ui.status.ends_with(&menu) && h.state().ui.status_error, "{:?}", h.state().ui.status);
+}
+
 /// Bytes the app saved, newest last.
 type Saved = std::rc::Rc<std::cell::RefCell<Vec<Vec<u8>>>>;
 
