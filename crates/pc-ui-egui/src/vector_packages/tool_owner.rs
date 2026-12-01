@@ -1,7 +1,7 @@
 //! Which app tool, persona and module activated a vector canvas tool bridge.
 
 /// Captured when a bridge activates. Each bridge decides what leaving its owner cancels.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ToolOwner {
     tool: crate::state::Tool,
     persona: photocraft_engine::toolsets::Persona,
@@ -91,5 +91,26 @@ mod tests {
     fn measure_deactivates_when_the_app_leaves_it() {
         use crate::measure as m;
         assert_leaving_deactivates(AppTool::Measure, |app, ctx| m::activate(app, ctx, m::Mode::Measure), m::frame, |ctx| m::bridge(ctx).mode.is_some());
+    }
+
+    #[test]
+    fn path_effects_cancel_when_the_tool_changes() {
+        use crate::path_effects::app_hooks as p;
+        let mut app = PhotocraftApp::new(Session::new(), Default::default());
+        app.session.edit_prefs(|p| p.toolbar.persona = Persona::Vector);
+        app.ui.tool = AppTool::DirectSelection;
+        let ctx = egui::Context::default();
+        let frame = |app: &mut PhotocraftApp| {
+            ctx.run_ui(Default::default(), |ui| {
+                p::frame(app, ui.ctx());
+            })
+            .textures_delta
+            .clear();
+            p::bridge(&ctx).state.generation
+        };
+        let latched = frame(&mut app);
+        assert_eq!(frame(&mut app), latched, "an unchanged owner cancelled");
+        app.ui.tool = AppTool::Hand;
+        assert_eq!(frame(&mut app), latched + 1, "a tool change did not cancel");
     }
 }
