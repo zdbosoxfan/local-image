@@ -291,7 +291,7 @@ fn soft_proof_maps_into_the_proof_gamut_and_flags_what_does_not_fit() {
     let red = |img: &li_raster::Rgba8| img.data.iter().filter(|p| p[..3] == [255, 0, 0]).count();
     let blue = |img: &li_raster::Rgba8| img.data.iter().filter(|p| p[2] == 255 && p[0] == 0 && p[1] < 80).count();
 
-    // CMS device clipping replaces the previous luminance-desaturation mapping.
+    // Soft proofing clips to the proof device through the CMS, so even an sRGB proof differs from the plain render.
     let plain = render(&src, &info, &s, &req(OutputSpace::Srgb, None)).image;
     let same = render(&src, &info, &s, &req(OutputSpace::Srgb, Some(Proof { space: OutputSpace::Srgb, ..Default::default() }))).image;
     assert_ne!(plain, same);
