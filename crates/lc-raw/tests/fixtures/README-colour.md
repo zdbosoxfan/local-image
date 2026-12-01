@@ -3,11 +3,11 @@
 `camera-matrices.csv` contains exact A and D65 arrays read with Python `tomllib` from six
 maker TOMLs in rawler (dnglab v0.8.0). `tests_camera_matrices` compares all entries exactly,
 checks key ordering and verifies that file-provided matrices take precedence. Regenerate the
-table with `python3 scripts/engine_colour_data.py ENGINE_SOURCES`. Regenerate the independent
+table with `python3 scripts/engine_colour_data.py "$ENGINE_SOURCES"`. Regenerate the independent
 spot fixture with:
 
 ```sh
-python3 scripts/engine_colour_refvec.py /home/zdavidson/.local/share/local-image-dev/engine-sources
+python3 scripts/engine_colour_refvec.py "$ENGINE_SOURCES"
 ```
 
 The script reads `canon/1000d.toml`, `nikon/1aw1.toml`, `sony/a1.toml`, `fuji/e550.toml`,
