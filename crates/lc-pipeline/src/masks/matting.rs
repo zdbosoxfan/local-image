@@ -3,7 +3,7 @@
 //! stays the same as Develop sliders are dragged: exposure, tone and colour act after it.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use rayon::prelude::*;
 
@@ -12,7 +12,7 @@ use rayon::prelude::*;
 const KEEP: usize = 4;
 const KEEP_BYTES: usize = 256 << 20;
 
-struct Results(Mutex<Vec<(u64, Arc<Vec<f32>>)>>);
+struct Results(Mutex<Vec<(u64, Vec<f32>)>>);
 
 impl Results {
     const fn new() -> Self {
@@ -23,12 +23,12 @@ impl Results {
     fn get_or_solve(&self, key: u64, solve: impl FnOnce() -> Vec<f32>) -> Vec<f32> {
         let list = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, hit)) = list().iter().find(|(k, _)| *k == key) {
-            return hit.to_vec();
+            return hit.clone();
         }
         let out = solve();
         let mut kept = list();
         kept.retain(|(k, _)| *k != key);
-        kept.insert(0, (key, Arc::new(out.clone())));
+        kept.insert(0, (key, out.clone()));
         let mut bytes = 0;
         kept.retain(|(_, r)| {
             bytes += r.len() * size_of::<f32>();
