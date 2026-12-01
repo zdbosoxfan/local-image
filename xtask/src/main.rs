@@ -62,6 +62,13 @@
 //!     markdown: each storytold upstream's commits past its review cutoff, as `port` would take
 //!     them (mapped, unmapped, skipped paths only, already ported); --rows lists only the oldest N
 //!     to port. Run weekly by .github/workflows/upstream-check.yml. Writes nothing.
+//! cargo xtask auto-port [--repo R] [--limit N] [--retry-needs-help] [--upstream-dir DIR] [--report PATH]
+//!     ports each storytold upstream commit past its review cutoff that places without doubt,
+//!     merges cleanly and passes the tests of the packages it touches, one commit each, on the
+//!     local branch auto-port/<repo> (cut from origin/main), and records the others in
+//!     docs/upstream/ledger/<repo>.tsv. Without --repo, every upstream with a review cutoff and an
+//!     [<repo>.auto] table in docs/upstream-paths.toml. Prints the report (and writes it to PATH);
+//!     never fetches or pushes. Exit 0 all handled, 4 some commits need help, 1 error.
 //! cargo xtask assets
 //!     audit asset attribution rows and referenced licence files.
 //! cargo xtask tool-icons
@@ -625,6 +632,7 @@ const USAGE: &str = "usage: cargo xtask <task>
   port-sample [--upstream-dir DIR] [--list FILE]
   upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV]
   upstream-report [--upstream-dir DIR] [--rows N]
+  auto-port [--repo R] [--limit N] [--retry-needs-help] [--upstream-dir DIR] [--report PATH]
   assets
   icons
   tool-icons
@@ -678,7 +686,7 @@ fn main() -> Result<()> {
             print!("{}", upstream::port_sample(&root(), &upstream_dir(), &list)?);
             Ok(())
         }
-        Some("auto-port") => upstream::autoport::run(&root(), &args[1..]),
+        Some("auto-port") => std::process::exit(upstream::autoport::run(&root(), &args[1..])?),
         Some(task @ ("adopt-move" | "adopt-split")) => upstream::adopt::run(task, &root(), &args[1..]),
         Some("upstream-status") => upstream::ledger::run(&root(), &args[1..]),
         Some("upstream-guards") => upstream::guards::run(&root(), &args[1..]),

@@ -141,7 +141,6 @@ pub(crate) enum Screened {
     TooLarge { files: usize, lines: usize },
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "auto-port calls it once it is implemented"))]
 impl Auto {
     /// Whether `auto-port` leaves alone a commit with `subject` that changes `lines` lines in
     /// `paths` (upstream paths, every file of the commit).

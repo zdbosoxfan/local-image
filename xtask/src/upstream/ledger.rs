@@ -86,6 +86,11 @@ impl Ledger {
         newest
     }
 
+    /// The state of each commit's newest row.
+    pub(super) fn states(&self) -> BTreeMap<&str, State> {
+        self.newest().into_iter().map(|(sha, i)| (sha, self.rows[i].state)).collect()
+    }
+
     /// Each commit's newest row, by commit.
     fn latest(&self) -> impl Iterator<Item = &Row> {
         self.newest().into_values().map(|i| &self.rows[i])
@@ -94,7 +99,6 @@ impl Ledger {
     /// The commits of `commits` a walk still has to classify: not ported, and with no row or a
     /// newest row that is not final. `skipped` is final, and so is `needs-help` unless
     /// `retry_needs_help`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "auto-port calls it once it is implemented"))]
     pub(super) fn to_walk<'c>(&self, ported: &Ported, commits: &'c [String], retry_needs_help: bool) -> Vec<&'c str> {
         let newest = self.newest();
         let walk = |sha: &&str| {
@@ -112,7 +116,6 @@ impl Ledger {
     /// and returns how many it wrote; a rerun that finds the same writes nothing. Tabs and line
     /// breaks in a detail become spaces. Nothing is written if any row is invalid or dated before
     /// its commit's newest row.
-    #[cfg_attr(not(test), expect(dead_code, reason = "auto-port calls it once it is implemented"))]
     pub(super) fn record(&mut self, rows: impl IntoIterator<Item = Row>) -> Result<usize> {
         let mut newest: BTreeMap<String, Row> = self.newest().into_iter().map(|(sha, i)| (sha.to_string(), self.rows[i].clone())).collect();
         let mut added = Vec::new();
