@@ -273,11 +273,6 @@ mod tests {
         let broken = CameraRaw { point_curve: vec![[10.0, 10.0]], ..p.clone() };
         assert!(broken.validate_changes(&p).is_err(), "a changed curve is validated");
     }
-}
-
-#[cfg(test)]
-mod descriptor_tests {
-    use super::*;
     #[test]
     fn descriptor_defaults_and_legacy_metadata_still_load() {
         let value = serde_json::json!({"exposure":0.5,"pixelScale":0.25,"seed":42,"__acrDescriptor":{"old":true}});
