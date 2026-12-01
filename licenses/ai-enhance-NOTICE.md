@@ -12,6 +12,11 @@ Original GPU checkpoints: https://github.com/cszn/KAIR/releases/tag/v1.0 .
 ONNX exports: darktable-org/darktable-ai, release-5.6.0, upscale-bsrgan.dtmodel.
 Full upstream licence: `licenses/bsrgan-Apache-2.0.txt`.
 
+SeedVR2 (ByteDance) is used for Generative enhancement.
+Checkpoints: https://huggingface.co/ByteDance-Seed/SeedVR2-7B (Apache-2.0).
+The fp16 weights are optional downloads from the Comfy-Org/SeedVR2 Hugging Face
+repository and are not bundled.
+
 Darktable's model conversion and packaging project is GPL-3.0:
 https://github.com/darktable-org/darktable-ai . Local Image reads its published ONNX
 exports and ZIP model packages. The Rust tiler follows the overlap/context conventions;

@@ -80,7 +80,8 @@ compression (lists.gnu.org/archive/html/openexr-devel/2005-03/msg00009.html).
 
 All of these are off by default (or at the behaviour photos had before), so earlier edits render
 as before by default; the X-Trans capture-radius row offset was deliberately corrected. Each
-file's module documentation lists the upstream functions it follows and how it differs from them. Several of the algorithms started in **RawTherapee** (GPL-3.0-or-later,
+file's module documentation lists the upstream functions it follows and how it differs from them.
+Several of the algorithms started in **RawTherapee** (GPL-3.0-or-later,
 <https://github.com/RawTherapee/RawTherapee>) and **ART** (GPL-3.0-or-later). The ports here were
 made from darktable's versions. The authors named in the upstream headers are credited above and
 in the module documentation.
