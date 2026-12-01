@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
-use super::git::{git_cached, git_out, is_ancestor, ls_remote, prefetch};
+use super::git::{git_cached, git_out, is_ancestor, ls_remote, prefetch, resolve_commit, tree_blobs};
 use crate::{Fetcher, sha256_hex};
 
 /// Fetches the body at a URL; tests pass their own.
@@ -420,30 +420,27 @@ impl Checker<'_> {
         for (key, set) in &sources.sets {
             let Some(url) = &set.url else { continue };
             let (repository, pinned, path) = icon_upstream(url, set).with_context(|| format!("{list}: set {key}"))?;
+            let before = path.split("{source}").next().unwrap_or_default();
+            let dir = &before[..before.rfind('/').map_or(0, |slash| slash + 1)];
             let mut paths: Vec<String> = sources.tools.iter().filter(|tool| &tool.set == key).map(|tool| path.replace("{source}", &tool.source)).collect();
             paths.sort();
             paths.dedup();
-            lines.push(self.icon_set(&set.name, &repository, &pinned, &paths)?);
+            lines.push(self.icon_set(&set.name, &repository, &pinned, dir, &paths)?);
         }
         Ok(lines)
     }
 
     /// Each icon at the pinned revision against the newest release that contains it, or the main
-    /// branch when there is none. Changed icons are reported, never replaced.
-    fn icon_set(&mut self, name: &str, repository: &str, pinned: &str, paths: &[String]) -> Result<(Mark, String)> {
+    /// branch when there is none. Changed icons are reported, never replaced. `dir` is the
+    /// directory that holds every path.
+    fn icon_set(&mut self, name: &str, repository: &str, pinned: &str, dir: &str, paths: &[String]) -> Result<(Mark, String)> {
         let Some(clone) = self.clone_of(repository)? else {
             return Ok((Mark::Unchecked, format!("{name} icons — could not fetch {}", github(repository))));
         };
+        // A commit the clone has comes with its trees, so listing them cannot download anything.
         let blobs = |rev: &str| -> Result<BTreeMap<String, String>> {
-            let args = [&["ls-tree", "-r", rev, "--"][..], &paths.iter().map(String::as_str).collect::<Vec<_>>()].concat();
-            let listing = git_cached(&clone, &args)?;
-            Ok(String::from_utf8_lossy(&listing)
-                .lines()
-                .filter_map(|line| {
-                    let (meta, path) = line.split_once('\t')?;
-                    Some((path.to_string(), meta.rsplit(' ').next()?.to_string()))
-                })
-                .collect())
+            let blobs = tree_blobs(&clone, &resolve_commit(&clone, rev)?, dir)?;
+            Ok(blobs.into_iter().map(|(path, id)| (format!("{dir}{path}"), id)).collect())
         };
         let old = match blobs(pinned) {
             Ok(old) => old,
@@ -776,12 +773,12 @@ mod tests {
         std::fs::create_dir_all(clone.join("icons"))?;
         git(&clone, &["init", "--quiet"]);
         std::fs::write(clone.join("icons/a.svg"), "<svg/>")?;
-        std::fs::write(clone.join("icons/b.svg"), "<svg/>")?;
+        std::fs::write(clone.join("icons/b-ü.svg"), "<svg/>")?;
         git(&clone, &["add", "."]);
         git(&clone, &["commit", "--quiet", "-m", "Icons"]);
         git(&clone, &["tag", "1.0.0"]);
         let pinned = git(&clone, &["rev-parse", "HEAD"]);
-        std::fs::write(clone.join("icons/b.svg"), "<svg><path/></svg>")?;
+        std::fs::write(clone.join("icons/b-ü.svg"), "<svg><path/></svg>")?;
         git(&clone, &["commit", "--quiet", "-am", "Redraw b"]);
         git(&clone, &["tag", "1.1.0"]);
         git(&clone, &["tag", "2.0.0-beta"]);
@@ -791,13 +788,13 @@ mod tests {
             format!(
                 r#"{{"sets": {{"lucide": {{"name": "Lucide", "version": "1.0.0", "commit": "{pinned}", "url": "https://github.com/lucide-icons/lucide/blob/{{commit}}/icons/{{source}}.svg"}},
                    "local-image": {{"name": "Ours"}}}},
-                   "tools": [{{"set": "lucide", "source": "a"}}, {{"set": "lucide", "source": "b"}}, {{"set": "local-image", "source": "c"}}]}}"#
+                   "tools": [{{"set": "lucide", "source": "a"}}, {{"set": "lucide", "source": "b-ü"}}, {{"set": "local-image", "source": "c"}}]}}"#
             ),
         )?;
         let lines = checker(&root, &no_network).icons("icons.json");
         std::fs::remove_dir_all(&root)?;
         let lines: Vec<String> = lines?.into_iter().map(|(_, line)| line).collect();
-        assert_eq!(lines, [format!("Lucide icons — 1 of 2 icon(s) changed or removed in lucide-icons/lucide from {} to 1.1.0: icons/b.svg", &pinned[..7])]);
+        assert_eq!(lines, [format!("Lucide icons — 1 of 2 icon(s) changed or removed in lucide-icons/lucide from {} to 1.1.0: icons/b-ü.svg", &pinned[..7])]);
         Ok(())
     }
 
