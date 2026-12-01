@@ -13,8 +13,8 @@ use crate::imaging::{self, Rect};
 use crate::workflows::{self, LoraUse};
 
 #[cfg(test)]
-#[path = "ops_review_tests.rs"]
-mod review_tests;
+#[path = "ops_generation_tests.rs"]
+mod generation_tests;
 
 /// What turns a request into a graph: a family's builder, or an official-template recipe.
 pub enum Engine<'a> {
