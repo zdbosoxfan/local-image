@@ -195,9 +195,7 @@ fn end_cap_output_matches_expected_shape() {
     let h = rect.height() as usize;
 
     // Center pixel index (within the rect) corresponds to pixel center (0.5, 0.5).
-    let cx = rect.x0 + (w / 2) as i32;
-    let cy = rect.y0 + (h / 2) as i32;
-    let center_idx = ((cy - rect.y0) as usize) * w + ((cx - rect.x0) as usize);
+    let center_idx = (h / 2) * w + w / 2;
     assert!(center_idx < out.len(), "center index out of bounds");
     let center_val = out[center_idx];
     assert!(center_val > 0.99 && center_val <= 1.0, "center coverage {}", center_val);
