@@ -198,6 +198,11 @@ fn name_check(ui: &mut Ui, id: impl Into<String>, value: &mut bool, name: &str) 
 fn folder_label(name: &str) -> &str {
     if name == "Unsorted" { li_i18n::library::t("Unsorted") } else { name }
 }
+/// An export preset's name: built-in names are translated ("Original + Settings" reads "Copy
+/// originals"), the user's are shown as written.
+fn export_preset_label(name: &str, builtin: bool) -> &str {
+    li_i18n::library::builtin_label(if name == "Original + Settings" { "Copy originals" } else { name }, builtin)
+}
 fn ids(app: &LightcraftApp, s: &SmartSortDialog) -> Vec<PhotoId> {
     s.source.iter().copied().filter(|id| app.session.catalog.photo(*id).is_some_and(|p| s.include_rejected || p.flag != Flag::Reject)).collect()
 }
@@ -1290,14 +1295,13 @@ fn export(app: &mut LightcraftApp, ui: &mut Ui, s: &mut SmartSortDialog) {
     ui.horizontal(|ui| {
         ui.label(li_i18n::library::t("Export as:"));
         let presets = app.session.all_export_presets();
+        // Saved presets cannot take a built-in name, so a name match means a built-in preset.
+        let selected_builtin = presets.iter().any(|(p, builtin)| *builtin && p.name == s.export_preset);
         let response = egui::ComboBox::from_id_salt("smart-sort-export-preset")
-            .selected_text(li_i18n::library::t(if s.export_preset == "Original + Settings" { "Copy originals" } else { &s.export_preset }))
+            .selected_text(export_preset_label(&s.export_preset, selected_builtin))
             .show_ui(ui, |ui| {
-                for (i, (p, _)) in presets.iter().enumerate() {
-                    let r = ui.selectable_label(
-                        s.export_preset == p.name,
-                        li_i18n::library::t(if p.name == "Original + Settings" { "Copy originals" } else { &p.name }),
-                    );
+                for (i, (p, builtin)) in presets.iter().enumerate() {
+                    let r = ui.selectable_label(s.export_preset == p.name, export_preset_label(&p.name, *builtin));
                     register(ui.ctx(), format!("smartSort:exportPreset:{i}"), r.rect);
                     if r.clicked() {
                         s.export_preset = p.name.clone();

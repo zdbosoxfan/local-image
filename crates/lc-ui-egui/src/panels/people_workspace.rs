@@ -117,7 +117,8 @@ fn check(ui: &mut Ui, id: impl Into<String>, on: &mut bool, label: &str) -> bool
 }
 /// [`button`] for user text such as a person's name: shown as written, never translated.
 fn name_button(ui: &mut Ui, id: impl Into<String>, name: &str) -> egui::Response {
-    let r = li_ui_kit::widgets::selection(ui, name, false, li_ui_kit::widgets::SelectionStyle::Text, None);
+    let id = id.into();
+    let r = crate::widgets::name_button(ui, &id, name, false);
     register(ui.ctx(), id, r.rect);
     r
 }

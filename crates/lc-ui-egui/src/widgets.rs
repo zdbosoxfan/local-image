@@ -390,7 +390,12 @@ pub fn flyout_row(ui: &mut Ui, id: &str, title: &str, icon: Icon, open: bool) ->
 /// A small bordered text button, retaining translation and automation IDs.
 pub fn text_button(ui: &mut Ui, id: &str, label: &str, active: bool) -> Response {
     let label = if id.starts_with("labelSet-") { label } else { li_i18n::library::t(label) };
-    let response = li_ui_kit::widgets::selection(ui, label, active, li_ui_kit::widgets::SelectionStyle::Text, None);
+    name_button(ui, id, label, active)
+}
+
+/// [`text_button`] for user text such as a person's name: shown as written, never translated.
+pub fn name_button(ui: &mut Ui, id: &str, name: &str, active: bool) -> Response {
+    let response = li_ui_kit::widgets::selection(ui, name, active, li_ui_kit::widgets::SelectionStyle::Text, None);
     register(ui.ctx(), format!("button:{id}"), response.rect);
     response
 }
