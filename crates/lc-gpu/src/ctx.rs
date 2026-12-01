@@ -183,8 +183,6 @@ const MODULES: &[Module] = &[
             "nr_synthesize",
             "nr_residual",
             "nr_join",
-            "haze_moments",
-            "haze_solve",
             "haze_guide_moments",
             "haze_input_moments",
             "haze_solve_shared",
