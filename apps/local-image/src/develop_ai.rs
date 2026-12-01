@@ -26,6 +26,12 @@ fn engine(key: &str) -> li_ai::RemoveEngine {
     }
 }
 
+/// Row-major index of pixel (x, y) in a buffer `width` pixels wide, in `usize` so images over
+/// `u32::MAX` pixels do not wrap.
+fn pixel_index(x: u32, y: u32, width: usize) -> usize {
+    y as usize * width + x as usize
+}
+
 struct ProgressDone<'a>(&'a AtomicBool);
 impl Drop for ProgressDone<'_> {
     fn drop(&mut self) {
@@ -44,7 +50,7 @@ impl AiHost for DevelopAi {
             return Err("image buffer size mismatch".into());
         }
         let method = li_ai::enhance::Method::parse(&req.method).ok_or("unknown enhancement method")?;
-        let input = image::RgbaImage::from_fn(req.width as u32, req.height as u32, |x, y| image::Rgba(req.rgba[y as usize * req.width + x as usize]));
+        let input = image::RgbaImage::from_fn(req.width as u32, req.height as u32, |x, y| image::Rgba(req.rgba[pixel_index(x, y, req.width)]));
         let lctl = li_ai::JobControl::new();
         let done = AtomicBool::new(false);
         let out = std::thread::scope(|scope| {
@@ -113,7 +119,7 @@ impl AiHost for DevelopAi {
         }
         let (w, h) = (req.width as u32, req.height as u32);
         let rgb = li_raster::RgbFrame { width: req.width, height: req.height, data: req.rgb.clone() };
-        let mask = image::GrayImage::from_fn(w, h, |x, y| image::Luma([req.mask[(y * w + x) as usize]]));
+        let mask = image::GrayImage::from_fn(w, h, |x, y| image::Luma([req.mask[pixel_index(x, y, req.width)]]));
         // li-ai's progress and cancellation mirrored onto the Develop job
         let lctl = li_ai::JobControl::new();
         let done = Arc::new(AtomicBool::new(false));
@@ -163,6 +169,11 @@ mod tests {
         assert!(engines.iter().any(|e| e.key == "lama"));
         assert!(engines.iter().any(|e| e.key == "klein"));
     }
+    #[test]
+    fn pixel_index_does_not_wrap_past_u32_pixel_counts() {
+        assert_eq!(pixel_index(5, 70_000, 70_000), 4_900_000_005);
+    }
+
     #[test]
     fn ds2_upscale_rejects_overflow_and_zero_dimensions() {
         for (width, height) in [(usize::MAX, 2), (0, 0)] {
