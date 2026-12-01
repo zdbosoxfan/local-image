@@ -157,6 +157,50 @@ fn run_all(jobs: Vec<(u64, Vec<BuildJob>)>, state: &PreviewBuild, permits: &ligh
     state.finished.store(true, Ordering::Relaxed);
 }
 
+/// Start a build's `work` on a named Utility-class worker thread (a batch with a progress bar).
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_worker(name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    #[cfg(test)]
+    if test_gate::take_fail_spawn() {
+        return Err(std::io::Error::other("no thread (test)"));
+    }
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            lightcraft_sysmem::set_current_thread_class(lightcraft_sysmem::ThreadClass::Utility);
+            work()
+        })
+        .map(drop)
+}
+
+/// A build whose worker never started: not left "running", which would hold every later build
+/// back, and the build before it stays the session's.
+#[cfg(not(target_arch = "wasm32"))]
+fn never_started(s: &mut Session, state: &PreviewBuild, previous: Option<Arc<PreviewBuild>>, c: &str, e: std::io::Error) -> crate::EngineError {
+    state.finished.store(true, Ordering::Relaxed);
+    s.preview_build = previous;
+    bad(c, format!("could not start: {e}"))
+}
+
+#[cfg(test)]
+pub(crate) mod test_gate {
+    thread_local! {
+        /// The next build started on this thread fails to start its worker (a thread the system
+        /// won't give), taken by `spawn_worker`.
+        static FAIL_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Have the next build started on this thread fail to start its worker.
+    pub(crate) fn fail_next_spawn() {
+        FAIL_SPAWN.with(|f| f.set(true));
+    }
+
+    /// Whether this build's worker is to fail to start (once).
+    pub(crate) fn take_fail_spawn() -> bool {
+        FAIL_SPAWN.with(std::cell::Cell::take)
+    }
+}
+
 fn build(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "library.buildPreviews";
     let edge = match str_param(p, "size").unwrap_or("standard") {
@@ -183,7 +227,7 @@ fn build(s: &mut Session, p: &Value) -> Result<Value> {
         .filter(|(_, j)| !j.is_empty())
         .collect();
     let state = Arc::new(PreviewBuild { total: jobs.len(), ..Default::default() });
-    s.preview_build = Some(state.clone());
+    let previous = s.preview_build.replace(state.clone());
     let wait = p.get("wait").and_then(Value::as_bool).unwrap_or(false) || cfg!(target_arch = "wasm32");
     if wait {
         run_all(jobs, &state, lightcraft_sysmem::heavy_jobs());
@@ -192,15 +236,12 @@ fn build(s: &mut Session, p: &Value) -> Result<Value> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let st = state.clone();
-        std::thread::Builder::new()
-            .name("lc-build-previews".into())
-            .spawn(move || {
-                // A batch with a progress bar.
-                lightcraft_sysmem::set_current_thread_class(lightcraft_sysmem::ThreadClass::Utility);
-                run_all(jobs, &st, lightcraft_sysmem::heavy_jobs())
-            })
-            .map_err(|e| bad(C, format!("could not start: {e}")))?;
+        if let Err(e) = spawn_worker("lc-build-previews", move || run_all(jobs, &st, lightcraft_sysmem::heavy_jobs())) {
+            return Err(never_started(s, &state, previous, C, e));
+        }
     }
+    #[cfg(target_arch = "wasm32")]
+    let _ = previous;
     Ok(state.json())
 }
 
@@ -347,19 +388,18 @@ fn smart(s: &mut Session, p: &Value) -> Result<Value> {
     if background {
         let what = if discard { "discarding smart previews" } else { "smart previews" };
         let state = Arc::new(PreviewBuild { total: jobs.len(), what, ..Default::default() });
-        s.preview_build = Some(state.clone());
+        let previous = s.preview_build.replace(state.clone());
         let st = state.clone();
-        std::thread::Builder::new()
-            .name("lc-smart-previews".into())
-            .spawn(move || {
-                lightcraft_sysmem::set_current_thread_class(lightcraft_sysmem::ThreadClass::Utility);
-                if let Err(e) = smart_run(&dir, custom, discard, jobs, Some(&st), lightcraft_sysmem::heavy_jobs()) {
-                    log::warn!("{C}: {e}");
-                    *st.error.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
-                }
-                st.finished.store(true, Ordering::Relaxed);
-            })
-            .map_err(|e| bad(C, format!("could not start: {e}")))?;
+        let started = spawn_worker("lc-smart-previews", move || {
+            if let Err(e) = smart_run(&dir, custom, discard, jobs, Some(&st), lightcraft_sysmem::heavy_jobs()) {
+                log::warn!("{C}: {e}");
+                *st.error.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
+            }
+            st.finished.store(true, Ordering::Relaxed);
+        });
+        if let Err(e) = started {
+            return Err(never_started(s, &state, previous, C, e));
+        }
         return Ok(state.json());
     }
     let r = smart_run(&dir, custom, discard, jobs, None, lightcraft_sysmem::heavy_jobs()).map_err(|e| bad(C, e))?;
