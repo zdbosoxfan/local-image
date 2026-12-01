@@ -235,7 +235,6 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     ("dialog.cull", "Assisted Culling…", None, "Photo"),
     ("app.help", "Local Image Help", Some("F1"), "Help"),
     ("app.feedback", "Send Feedback…", None, "Help"),
-    ("app.website", "Local Image Website", None, "Help"),
     ("app.github", "Local Image on GitHub", None, "Help"),
     ("app.artcraft", "ArtCraft Website", None, "Help"),
     ("app.shortcuts", "Keyboard Shortcuts", Some("Cmd+/"), "Help"),
@@ -1437,7 +1436,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             crate::control::export_active(app, p)
         }
         "app.showInFinder" => show_in_finder(app),
-        "app.website" | "app.github" | "app.artcraft" | "app.help" | "app.feedback" => {
+        "app.github" | "app.artcraft" | "app.help" | "app.feedback" => {
             let url = crate::links::url_of(id).unwrap_or(crate::links::WEBSITE);
             crate::links::open(app, url)
         }
@@ -1811,6 +1810,19 @@ mod bugfix_save_tests {
             assert!(h.app.ui.toast.as_ref().is_some_and(|t| t.0.starts_with(prefix)), "{command}: {:?}", h.app.ui.toast);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Help ▸ What's New describes Local Image: no environment variable or command-line tool
+    /// that only another app has.
+    #[test]
+    fn whats_new_names_only_local_image_variables_and_tools() {
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+        let r = run_ui_command(&mut app, "app.whatsNew", &json!({})).unwrap().unwrap();
+        let text = r["text"].as_str().unwrap();
+        assert!(text.starts_with("# What's new in Local Image"));
+        for foreign in ["LIGHTCRAFT_", "lightcraft-cli"] {
+            assert!(!text.contains(foreign), "What's New names {foreign}");
+        }
     }
 }
 

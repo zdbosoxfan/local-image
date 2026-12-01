@@ -198,7 +198,14 @@ pub(crate) fn group_locks(doc: &Document, id: LayerId) -> Locks {
 }
 
 pub(crate) fn check_budget(src: Rect, m: &QuadMap, what: &str) -> Result<()> {
-    let Some(bounds) = photocraft_algo::transform::warp_map_output_bounds(src, m) else { return Ok(()) };
+    match photocraft_algo::transform::warp_map_output_bounds(src, m) {
+        Some(bounds) => check_area(bounds, what),
+        None => Ok(()),
+    }
+}
+
+/// Refuses a transformed `what` whose output box `bounds` is over the 2^30 px budget.
+pub(crate) fn check_area(bounds: Rect, what: &str) -> Result<()> {
     let (w, height) = (u64::from(bounds.width()), u64::from(bounds.height()));
     let budget = 1u64 << 30;
     if w.saturating_mul(height) > budget {

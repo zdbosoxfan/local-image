@@ -253,6 +253,8 @@ struct Runtime {
     customs: Option<Vec<li_ai::custom::CustomWorkflow>>,
     presets: Option<Vec<li_ai::presets::GenPreset>>,
     preset_name: String,
+    /// Why the last "Save Preset" failed, shown in the save popup.
+    preset_error: Option<String>,
     /// Upscale lists every image model, not just the official upscalers.
     upscale_any: bool,
     learned_refine: HashMap<&'static str, (ModelId, String, li_ai::refine::Defaults)>,
@@ -452,7 +454,10 @@ fn settings_ui_body(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> panel_control
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("gen-save-preset-test"), save.rect));
                 if save.clicked() {
-                    rt(|r| r.preset_name = li_i18n::fmt(tl!("My preset {n}"), &[("n", &(all_presets.iter().filter(|p| !p.built_in).count() + 1).to_string())]));
+                    rt(|r| {
+                        r.preset_name = li_i18n::fmt(tl!("My preset {n}"), &[("n", &(all_presets.iter().filter(|p| !p.built_in).count() + 1).to_string())]);
+                        r.preset_error = None;
+                    });
                 }
                 egui::Popup::from_toggle_button_response(&save).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                     ui.set_min_width(220.0);
@@ -461,8 +466,13 @@ fn settings_ui_body(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> panel_control
                     ui.text_edit_singleline(&mut name);
                     rt(|r| r.preset_name = name.clone());
                     if widgets::primary_button(ui, tl!("Save Preset"), 0.0).clicked() && !name.trim().is_empty() {
-                        save_preset(s, name.trim());
-                        ui.close();
+                        match save_preset(s, name.trim()) {
+                            Ok(()) => ui.close(),
+                            Err(e) => rt(|r| r.preset_error = Some(format!("{e:#}"))),
+                        }
+                    }
+                    if let Some(e) = rt(|r| r.preset_error.clone()) {
+                        ui.add(egui::Label::new(RichText::new(e).color(t.danger).size(11.5)).wrap());
                     }
                 });
                 let opts: Vec<(String, &str)> = all_presets.iter().map(|p| (p.name.clone(), p.name.as_str())).collect();
@@ -942,7 +952,7 @@ fn apply_preset(s: &mut GenerateState, p: &li_ai::presets::GenPreset) {
     }
 }
 
-fn save_preset(s: &mut GenerateState, name: &str) {
+fn save_preset(s: &mut GenerateState, name: &str) -> anyhow::Result<()> {
     let current = presets().into_iter().find(|p| p.name == s.preset);
     let preset = li_ai::presets::GenPreset {
         name: name.to_owned(),
@@ -968,9 +978,10 @@ fn save_preset(s: &mut GenerateState, name: &str) {
     let mut all = presets();
     all.retain(|p| p.name != preset.name || p.built_in);
     all.push(preset);
-    let _ = li_ai::presets::save_user(&preset_path(), &all);
+    li_ai::presets::save_user(&preset_path(), &all)?;
     rt(|r| r.presets = None);
     s.preset = name.to_owned();
+    Ok(())
 }
 
 /// The "Enhance prompt" switch for a template model whose official template has a local prompt

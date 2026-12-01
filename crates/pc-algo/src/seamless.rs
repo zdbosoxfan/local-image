@@ -97,7 +97,7 @@ impl Loop {
 }
 
 /// Mean value interpolation at `x` of the sampled loops (each a closed polygon, already in loop
-/// order). Returns `None` when `x` coincides with a sample (callers never evaluate there).
+/// order), written to `out[..ch]`. `x` never coincides with a sample.
 fn mvc_eval(x: [f64; 2], loops: &[Vec<([f64; 2], [f64; 8])>], ch: usize, out: &mut [f64]) {
     out[..ch].fill(0.0);
     let mut wsum = 0.0;
@@ -125,7 +125,7 @@ fn mvc_eval(x: [f64; 2], loops: &[Vec<([f64; 2], [f64; 8])>], ch: usize, out: &m
 }
 
 /// 4-connected components of `mask`: labels (0 = outside) and the count.
-fn components4(mask: &[bool], w: usize, h: usize) -> (Vec<u32>, u32) {
+pub(crate) fn components4(mask: &[bool], w: usize, h: usize) -> (Vec<u32>, u32) {
     let mut lab = vec![0u32; w * h];
     let mut next = 0u32;
     let mut stack = Vec::new();
@@ -298,11 +298,11 @@ pub fn mvc_membrane(w: usize, h: usize, mask: &[bool], diff: &[f32], ch: usize) 
     if len == 0 {
         return Vec::new();
     }
+    let mut out = vec![0.0f32; len];
+    if mask.len() < pixels || diff.len() < len {
+        return out;
+    }
     if ch > 8 {
-        let mut out = vec![0.0f32; len];
-        if mask.len() < pixels || diff.len() < len {
-            return out;
-        }
         for c0 in (0..ch).step_by(8) {
             let n = (ch - c0).min(8);
             let part: Vec<f32> = (0..w * h).flat_map(|i| diff[i * ch + c0..i * ch + c0 + n].iter().copied()).collect();
@@ -311,10 +311,6 @@ pub fn mvc_membrane(w: usize, h: usize, mask: &[bool], diff: &[f32], ch: usize) 
                 out[i * ch + c0..i * ch + c0 + n].copy_from_slice(&m[i * n..(i + 1) * n]);
             }
         }
-        return out;
-    }
-    let mut out = vec![0.0f32; len];
-    if mask.len() < pixels || diff.len() < len {
         return out;
     }
     let (lab, count) = components4(mask, w, h);

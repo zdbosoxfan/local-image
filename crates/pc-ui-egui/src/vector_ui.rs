@@ -1033,6 +1033,19 @@ pub fn paths_footer(ctx: &egui::Context) -> Option<Rect> {
     ctx.data(|d| d.get_temp(footer_id()))
 }
 
+/// Photoshop's default name for a saved path: the first free "Path N", counting from the number of
+/// saved paths.
+fn free_path_name(doc: &Document) -> String {
+    let mut n = doc.paths.len().saturating_add(1);
+    while doc.paths.iter().any(|p| p.name == format!("Path {n}")) {
+        n = n.saturating_add(1);
+        if n == usize::MAX {
+            break;
+        }
+    }
+    format!("Path {n}")
+}
+
 /// Commands offered by a Paths row's context menu. The row's path is passed explicitly so a
 /// right-click acts on that row even when another path is selected in the panel.
 fn path_context_actions(entry: &PathEntry, doc: &Document) -> Vec<(&'static str, &'static str, Value)> {
@@ -1047,14 +1060,7 @@ fn path_context_actions(entry: &PathEntry, doc: &Document) -> Vec<(&'static str,
         ("Stroke Path…", "path.stroke", json!({"name": key})),
     ];
     if entry.kind == PathRow::Work {
-        let mut n = doc.paths.len().saturating_add(1);
-        while doc.paths.iter().any(|p| p.name == format!("Path {n}")) {
-            n = n.saturating_add(1);
-            if n == usize::MAX {
-                break;
-            }
-        }
-        actions.push(("Save Path", "path.rename", json!({"name": "work", "to": format!("Path {n}")})));
+        actions.push(("Save Path", "path.rename", json!({"name": "work", "to": free_path_name(doc)})));
     } else {
         let mut n = 1usize;
         while doc.paths.iter().any(|p| p.name == format!("{} copy {n}", entry.name)) {
@@ -1126,8 +1132,7 @@ pub fn paths_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                 }
                 // Double-clicking the Work Path saves it (Photoshop's "Save Path").
                 if resp.double_clicked() && *kind == PathRow::Work {
-                    let n = doc.paths.len() + 1;
-                    action = Some(("path.rename", json!({"name": "work", "to": format!("Path {n}")})));
+                    action = Some(("path.rename", json!({"name": "work", "to": free_path_name(&doc)})));
                 }
                 resp.context_menu(|ui| {
                     crate::widgets::menu_scroll(ui, |ui| {
@@ -1162,17 +1167,13 @@ pub fn paths_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let footer_rect = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         let fg = hex(app.session.tools.foreground);
-        let mut n = doc.paths.len() + 1;
-        while doc.paths.iter().any(|p| p.name == format!("Path {n}")) {
-            n += 1;
-        }
         let items: [(&str, &str, &str, Value); 7] = [
             ("paint-bucket", "Fill path with foreground color", "path.fill", json!({"name": sel, "color": fg})),
             ("circle", "Stroke path with brush", "path.stroke", json!({"name": sel, "tool": "brush"})),
             ("square-dashed", "Load path as a selection", "path.toSelection", json!({"name": sel})),
             ("spline", "Make work path from selection", "select.toWorkPath", json!({"tolerance": 2.0})),
             ("square", "Add vector mask", "layer.vectorMask.fromPath", json!({"name": sel})),
-            ("square-plus", "Create new path", "path.set", json!({"name": format!("Path {n}"), "path": {"subpaths": []}})),
+            ("square-plus", "Create new path", "path.set", json!({"name": free_path_name(&doc), "path": {"subpaths": []}})),
             ("trash", "Delete path", "path.delete", json!({"name": sel})),
         ];
         // The layer's own path: deleting it deletes the vector mask (a shape keeps its path).
@@ -1208,7 +1209,7 @@ pub fn paths_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
 mod tests {
     use super::*;
 
-    fn app() -> PhotocraftApp {
+    pub(super) fn app() -> PhotocraftApp {
         let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
         app.session.execute("file.new", json!({"width": 200, "height": 200})).unwrap();
         app.sync_views();
@@ -1579,6 +1580,10 @@ mod tests {
 #[cfg(test)]
 #[path = "path_selection_tests.rs"]
 mod path_selection_tests;
+
+#[cfg(test)]
+#[path = "paths_panel_tests.rs"]
+mod paths_panel_tests;
 
 #[cfg(test)]
 mod zero_axis_options_regression {

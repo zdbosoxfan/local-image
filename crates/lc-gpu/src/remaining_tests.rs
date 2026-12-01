@@ -483,7 +483,7 @@ fn native_calibration_negative_hdr_and_zero_luminance_match() {
     for cat in [Cat::Cat16, Cat::LinearBradford, Cat::FullBradford, Cat::Xyz] {
         for gamut in [0.0, 0.1, 12.0] {
             for clip in [false, true] {
-                let cal = ColorCal::new(cat, Standard::F11.xy(), gamut, clip);
+                let cal = ColorCal::try_new(cat, Standard::F11.xy(), gamut, clip).expect("a valid standard illuminant");
                 let out = g.buffer(samples.len() * 3);
                 map(&mut cx, "colour_cal", samples.len(), &cal.gpu_words(), [Some(&img), None, None], &out);
                 let gpu = cx.read_rgb(&out, samples.len(), 1);

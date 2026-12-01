@@ -299,7 +299,12 @@ fn find(parent: &mut [usize], mut v: usize) -> usize {
 /// wherever they meet another path, keyed by the input they came from (the front-most where
 /// inputs share one). Empty when the paths can't be swept (non-finite, too degenerate or too big).
 pub fn live_paint(shapes: &[Shape]) -> (Vec<Region>, Vec<Shape>) {
-    build(shapes).unwrap_or_default()
+    try_live_paint(shapes).unwrap_or_default()
+}
+
+/// [`live_paint`], with the reason when the paths can't be swept.
+pub fn try_live_paint(shapes: &[Shape]) -> Result<(Vec<Region>, Vec<Shape>), PathOpsError> {
+    build(shapes)
 }
 
 /// Most segments the Shape Builder sweeps with open paths as edges: the planar map costs far more

@@ -327,24 +327,4 @@ mod tests {
             assert!(r["bounds"].is_array(), "{mode}");
         }
     }
-
-    /// `cargo test --release -p photocraft-engine render_cmds::tests::bench_24mp -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn bench_24mp() {
-        let mut s = Session::new();
-        s.execute("file.new", json!({"width": 6000, "height": 4000})).unwrap();
-        s.execute("layer.new.layer", json!({})).unwrap();
-        for (id, p) in [
-            ("filter.render.flame", json!({"flameType": "multipleFlamesAlongPath", "length": 600, "width": 160, "interval": 120})),
-            ("filter.render.flame", json!({"length": 1500, "width": 400, "flameLines": 100, "quality": "fine"})),
-            ("filter.render.tree", json!({"baseTreeType": 1, "leavesAmount": 100})),
-            ("filter.render.tree", json!({"baseTreeType": 6, "leavesAmount": 100})),
-            ("filter.render.pictureFrame", json!({"frame": 1})),
-        ] {
-            let t = std::time::Instant::now();
-            let r = s.execute(id, p).unwrap();
-            println!("{id}: {:?} ({} prims)", t.elapsed(), r["primitives"]);
-        }
-    }
 }

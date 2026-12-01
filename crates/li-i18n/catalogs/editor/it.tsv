@@ -691,7 +691,6 @@
 	Tool Presets	Predefiniti strumento
 	Tools	Strumenti
 	About Local Image	Informazioni su Local Image
-	Local Image Website	Sito web Local Image
 	Local Image on GitHub	Local Image su GitHub
 	ArtCraft Website	Sito web ArtCraft
 	Join the ArtCraft Discord…	Unisciti al Discord di ArtCraft…
@@ -1602,7 +1601,6 @@
 	Pen Tilt	Inclinazione penna
 	Pen Tool	Strumento Penna
 	Photo	Foto
-	Local Image website	Sito web Local Image
 	Picas	Pica
 	Pillow Emboss	Rilievo cuscino
 	Pixel Replacement	Sostituzione pixel
@@ -2444,6 +2442,7 @@ cameraRaw	Amount	Quantità
 	References · {n}/{max}	Riferimenti · {n}/{max}
 	Refine	Rifinisci
 	Refine model: {why}	Modello di rifinitura: {why}
+	Refine not supported ({reason})	Rifinitura non supportata ({reason})
 	Refine strength	Intensità della rifinitura
 	Refine with	Rifinisci con
 	Refine:	Rifinisci:
@@ -2537,6 +2536,12 @@ cameraRaw	Amount	Quantità
 	{n} h ago	{n} h fa
 	{n} images	{n} immagini
 	{n} images in {folder}	{n} immagini in {folder}
+	{folder} has no images Local Image can open.	{folder} non contiene immagini che Local Image possa aprire.
+	Example: {name}	Esempio: {name}
+	Overwrite	Sovrascrivi
+	Skip	Salta
+	Use a file name with {name} and/or {counter}, without folders, unknown tokens, reserved names or invalid filename characters.	Usa un nome file con {name} e/o {counter}, senza cartelle, segnaposto sconosciuti, nomi riservati o caratteri non validi.
+	Choose PNG, TIFF or PSD	Scegli PNG, TIFF o PSD
 	{n} min ago	{n} min fa
 	{n} models	{n} modelli
 	{n} refs	{n} riferimenti

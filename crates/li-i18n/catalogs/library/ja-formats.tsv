@@ -161,3 +161,6 @@
 	{} HDR merges added	HDR合成を{}件追加しました
 	{} photos · exposures {} EV	{}枚・露出 {} EV
 	{groups} bracket sets · {skipped} ungrouped photos	ブラケットセット{groups}組 · グループ化されていない写真{skipped}枚
+	{task} cancelled	{task}：キャンセルしました
+	{task} failed	{task}：失敗しました
+	Assisted Culling complete: {scored} scored, {failed} failed	写真の選別補助が完了しました：{scored}枚を採点、{failed}枚が失敗

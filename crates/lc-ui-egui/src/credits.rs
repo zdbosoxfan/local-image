@@ -1,7 +1,7 @@
 //! The About window's credits: every contributor (GitHub login always; display and real names only
 //! with recorded consent) and the AI models that helped. The tables are baked into the binary by
 //! build.rs from contributors/contributors.json (craftrules standards/contributors.md); nothing is
-//! read at run time.
+//! read at run time. UI strings go through `li_i18n::t` (column abbreviations like `+LOC` stay as they are).
 
 use std::cmp::Ordering;
 
@@ -51,9 +51,9 @@ impl NameMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            NameMode::Username => "Username",
-            NameMode::DisplayName => "Display name",
-            NameMode::RealName => "Real name",
+            NameMode::Username => li_i18n::t("Username"),
+            NameMode::DisplayName => li_i18n::t("Display name"),
+            NameMode::RealName => li_i18n::t("Real name"),
         }
     }
 }
@@ -87,19 +87,19 @@ impl SortKey {
         SortKey::LastCommit,
     ];
 
-    /// Menu label and table header.
+    /// Menu label and table header, in the UI language.
     pub fn label(self) -> (&'static str, &'static str) {
         match self {
-            SortKey::Name => ("Name (A–Z)", "Name"),
-            SortKey::Prs => ("Merged PRs", "PRs"),
-            SortKey::Commits => ("Commits", "Commits"),
-            SortKey::LinesAdded => ("Lines added", "+LOC"),
-            SortKey::LinesDeleted => ("Lines deleted", "−LOC"),
-            SortKey::LinesDelta => ("Line delta", "ΔLOC"),
-            SortKey::BinaryAdded => ("Binary assets added", "+Bin"),
-            SortKey::BinaryDeleted => ("Binary assets removed", "−Bin"),
-            SortKey::FirstCommit => ("First commit", "First"),
-            SortKey::LastCommit => ("Last commit", "Last"),
+            SortKey::Name => (li_i18n::t("Name (A–Z)"), li_i18n::t("Name")),
+            SortKey::Prs => (li_i18n::t("Merged PRs"), "PRs"),
+            SortKey::Commits => (li_i18n::t("Commits"), li_i18n::t("Commits")),
+            SortKey::LinesAdded => (li_i18n::t("Lines added"), "+LOC"),
+            SortKey::LinesDeleted => (li_i18n::t("Lines deleted"), "−LOC"),
+            SortKey::LinesDelta => (li_i18n::t("Line delta"), "ΔLOC"),
+            SortKey::BinaryAdded => (li_i18n::t("Binary assets added"), "+Bin"),
+            SortKey::BinaryDeleted => (li_i18n::t("Binary assets removed"), "−Bin"),
+            SortKey::FirstCommit => (li_i18n::t("First commit"), li_i18n::t("First")),
+            SortKey::LastCommit => (li_i18n::t("Last commit"), li_i18n::t("Last")),
         }
     }
 
@@ -125,18 +125,22 @@ impl Contributor {
 
     /// One line with everything we know, for tooltips.
     pub fn summary(&self) -> String {
-        format!(
-            "@{}: {} PRs, {} commits, +{} / −{} lines (Δ {}), +{} / −{} binary assets, {} – {}",
-            self.login,
-            self.prs,
-            self.commits,
-            group(self.lines_added),
-            group(self.lines_deleted),
-            signed(self.lines_delta()),
-            self.binary_added,
-            self.binary_deleted,
-            day(self.first_commit),
-            day(self.last_commit),
+        li_i18n::fmt(
+            li_i18n::t(
+                "@{login}: {prs} PRs, {commits} commits, +{added} / −{deleted} lines (Δ {delta}), +{binAdded} / −{binDeleted} binary assets, {first} – {last}",
+            ),
+            &[
+                ("login", self.login),
+                ("prs", &group(self.prs)),
+                ("commits", &group(self.commits)),
+                ("added", &group(self.lines_added)),
+                ("deleted", &group(self.lines_deleted)),
+                ("delta", &signed(self.lines_delta())),
+                ("binAdded", &group(self.binary_added)),
+                ("binDeleted", &group(self.binary_deleted)),
+                ("first", day(self.first_commit)),
+                ("last", day(self.last_commit)),
+            ],
         )
     }
 }
@@ -232,14 +236,14 @@ pub fn contributors_ui(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let id = egui::Id::new("credits_view");
     let mut v = ui.data_mut(|d| d.get_temp::<View>(id)).unwrap_or_default();
     ui.horizontal_wrapped(|ui| {
-        ui.label("Show");
+        ui.label(li_i18n::t("Show"));
         for m in NameMode::ALL {
             if ui.selectable_label(v.names == m, m.label()).clicked() {
                 v.names = m;
             }
         }
         ui.separator();
-        ui.label("Sort");
+        ui.label(li_i18n::t("Sort"));
         egui::ComboBox::from_id_salt("credits_sort").selected_text(v.key.label().0).show_ui(ui, |ui| {
             for k in SortKey::ALL {
                 if ui.selectable_label(v.key == k, k.label().0).clicked() {
@@ -248,27 +252,31 @@ pub fn contributors_ui(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 }
             }
         });
-        if ui.button(if v.ascending { "▲" } else { "▼" }).on_hover_text("Reverse the order").clicked() {
+        if ui.button(if v.ascending { "▲" } else { "▼" }).on_hover_text(li_i18n::t("Reverse the order")).clicked() {
             v.ascending = !v.ascending;
         }
         ui.separator();
-        let r = ui.selectable_label(!v.table, "Grab bag");
+        let r = ui.selectable_label(!v.table, li_i18n::t("Grab bag"));
         crate::widgets::register(ui.ctx(), "button:creditsGrabBag", r.rect);
         if r.clicked() {
             v.table = false;
         }
-        let r = ui.selectable_label(v.table, "Table");
+        let r = ui.selectable_label(v.table, li_i18n::t("Table"));
         crate::widgets::register(ui.ctx(), "button:creditsTable", r.rect);
         if r.clicked() {
             v.table = true;
         }
     });
     let list = sorted(CONTRIBUTORS, v.names, v.key, v.ascending);
-    ui.label(RichText::new(format!("{} contributors · {} commits", list.len(), group(TOTAL_COMMITS))).small().color(t.text_dim));
+    let counts = li_i18n::fmt(
+        li_i18n::t("Contributors: {contributors} · Commits: {commits}"),
+        &[("contributors", &group(list.len() as u64)), ("commits", &group(TOTAL_COMMITS))],
+    );
+    ui.label(RichText::new(counts).small().color(t.text_dim));
     ui.separator();
     egui::ScrollArea::both().id_salt("credits_scroll").max_height(LIST_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
         if list.is_empty() {
-            ui.label("No contributor data was built into this copy.");
+            ui.label(li_i18n::t("No contributor data was built into this copy."));
         } else if v.table {
             table(app, ui, &list, &mut v);
         } else {
@@ -318,13 +326,13 @@ fn table(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &[&Contributor], v: &
 /// About ▸ Models: AI models credited in Co-Authored-By trailers.
 pub fn models_ui(ui: &mut egui::Ui) {
     if MODELS.is_empty() {
-        ui.label("No model credits were built into this copy.");
+        ui.label(li_i18n::t("No model credits were built into this copy."));
         return;
     }
     let assisted: u64 = MODELS.iter().map(|m| m.commits).max().unwrap_or(0).max(1);
     egui::ScrollArea::both().id_salt("credits_models_scroll").max_height(LIST_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
         egui::Grid::new("credits_models").striped(true).num_columns(6).show(ui, |ui| {
-            for h in ["Company", "Model", "Version", "Commits", "% of all commits", "Lines +/−"] {
+            for h in ["Company", "Model", "Version", "Commits", "% of all commits", "Lines +/−"].map(li_i18n::t) {
                 ui.label(RichText::new(h).strong());
             }
             ui.end_row();

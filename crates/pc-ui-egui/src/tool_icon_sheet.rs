@@ -163,11 +163,25 @@ fn write_tool_icon_contact_sheet() {
         &rows,
         &[("old20", true, 20, true), ("old40", true, 40, true), ("new20", false, 20, false), ("new40", false, 40, false), ("col20", false, 20, true)],
     );
-    for (name, out) in [("tool-icons", current), ("tool-icons-before-after", comparison)] {
+    // Every vector tool, labelled by tool id, monochrome and colour mode.
+    let rows: Vec<_> = li_ui_kit::vector_icon_data::ICONS.iter().map(|(tool, name, mono)| (*tool, *name, None, *mono)).collect();
+    let vector = sheet(
+        "local image / vector tool icons",
+        &rows,
+        &[
+            ("mono16", false, 16, false),
+            ("mono20", false, 20, false),
+            ("mono40", false, 40, false),
+            ("col16", false, 16, true),
+            ("col20", false, 20, true),
+            ("col40", false, 40, true),
+        ],
+    );
+    for (name, out) in [("tool-icons", current), ("tool-icons-before-after", comparison), ("vector-tool-icons", vector)] {
         let path = root.join(format!("docs/design/{name}.png"));
         out.save(&path).unwrap();
         pages(&out, name, &root.join("target/icon-review"));
-        println!("{} tools, dark/light: {}", TOOL_ICONS.len(), path.display());
+        println!("dark/light: {}", path.display());
     }
     // target/icons-ux: every tool icon (Compositing, Develop, Liquify and Vector) at 16/20/40 px against
     // the previous artwork exported to target/icons-ux/before.
@@ -205,4 +219,32 @@ fn write_tool_icon_contact_sheet() {
         pages(&out, &format!("tools-before-after-{suffix}"), &ux.join("pages"));
         println!("{} tool icons before/after ({suffix}): {}", rows.len(), ux.display());
     }
+}
+
+/// A plain `cargo test` must not rewrite tracked review sheets: only ignored generators save into docs/design.
+#[test]
+fn only_ignored_tests_write_design_sheets() {
+    fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().map(Result::unwrap) {
+            let path = entry.path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    let mut writers = Vec::new();
+    for file in files {
+        let source = std::fs::read_to_string(&file).unwrap();
+        // Skip this test: its own needles would match.
+        for test in source.split("#[test]").skip(1).filter(|t| !t.contains("fn only_ignored_tests_write_design_sheets")) {
+            if test.contains("docs/design") && test.contains(".save(") && !test.trim_start().starts_with("#[ignore") {
+                writers.push(format!("{}: {}", file.display(), test.lines().find(|l| l.contains("fn ")).unwrap_or_default().trim()));
+            }
+        }
+    }
+    assert!(writers.is_empty(), "tests that rewrite docs/design without #[ignore]: {writers:#?}");
 }

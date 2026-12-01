@@ -89,9 +89,8 @@ RTX test: offscreen real PhotocraftApp, Vulkan/discrete/RTX 5090/Rgba32Float
 assertions; actual pointer press/drag/release and canvas texture/frame readback,
 max premultiplied channel difference ≤1/255. It clicks File→Export→PDF…,
 options and Export, uses recorded file services, and checks an actual warning
-notice. `pdf-import-integrated` adds the public PDF import/roundtrip
-comparison at the same threshold; without it that comparison is a missing gate,
-not a skip or structural-only success. No interactive performance claim is made.
+notice, then imports the export through the public PDF importer and compares
+it at the same threshold. No interactive performance claim is made.
 The original app fixture is a 256×256 white RGB/U8 canvas at 96 DPI with a
 128×128 blue rectangle at (40,40), moved by a real pointer drag by (20,10).
 

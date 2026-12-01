@@ -617,7 +617,8 @@ pub fn input(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, response: &
         return true;
     }
     if matches!(tool, Tool::BlobBrush | Tool::VectorEraser) {
-        if let Err(e) = crate::blob_eraser::canvas_input(&mut app.blob_eraser, &mut app.session, response, xf) {
+        let color = app.session.tools.foreground;
+        if let Err(e) = crate::blob_eraser::canvas_input(&mut app.blob_eraser, &mut app.session, response, xf, app.stylus.pressure(), color) {
             report(app, e);
         }
         return true;
@@ -727,6 +728,7 @@ pub fn after_paint(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, xf: &
     crate::blend::app_hooks::paint(&app.ui.vector_blend, app, &painter, xf);
     crate::repeat::app_hooks::overlay(app, ui, xf);
     app.shared_tools.overlay(&painter, xf, app);
+    crate::vector_packages::layout_app_hooks::overlay(app, &painter, xf);
     app.constructive_state.draw_overlay(&painter, &|p| xf.to_screen(p.x as f32, p.y as f32), f64::from(xf.zoom));
     let ids = app.session.active().map(|s| s.selected_layers()).unwrap_or_default();
     if app.ui.tool == Tool::Width {
@@ -738,8 +740,10 @@ pub fn after_paint(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, xf: &
     if transform(app.ui.tool).is_some() {
         app.vector_transform_tools.paint(&app.session, &ids, &painter, |p| xf.to_screen(p.x as f32, p.y as f32));
     }
-    if app.ui.tool == Tool::Mesh {
-        let _ = app.mesh_state.overlay(&app.session, &ids, &painter, |p| xf.to_screen(p[0] as f32, p[1] as f32));
+    if app.ui.tool == Tool::Mesh
+        && let Err(e) = app.mesh_state.overlay(&app.session, &ids, &painter, |p| xf.to_screen(p[0] as f32, p[1] as f32))
+    {
+        report(app, e);
     }
     crate::live_paint::state(ui.ctx()).draw_overlay(&painter, &|p| xf.to_screen(p.x as f32, p.y as f32), f64::from(xf.zoom));
 }
@@ -1134,6 +1138,13 @@ pub fn menu(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, _params: &se
         };
         return Some(app.vector_transform_tools.open_dialog(&app.session, &ids).map(|()| serde_json::json!({"handled":true})).map_err(|e| e.to_string()));
     }
+    if id == "ui.vector.livePaint.make" {
+        let mut live = crate::live_paint::state(ctx);
+        live.set_targets(ids);
+        let result = live.make(&mut app.session);
+        crate::live_paint::store(ctx, live);
+        return Some(result.map(|()| serde_json::json!({"handled":true})));
+    }
     if let Some(command) = id.strip_prefix("ui.vector.path.").or_else(|| (id == "object.path.join").then_some("join")) {
         return Some(crate::object_path::app_hooks::menu_command(app, ctx, command).map(|()| serde_json::json!({"handled":true})).map_err(|e| e.to_string()));
     }
@@ -1432,7 +1443,7 @@ pub fn disabled_reason(app: &PhotocraftApp, id: &str) -> Option<String> {
         || id.starts_with("vector.object.")
         || id.starts_with("object.clippingMask.")
         || id.starts_with("object.compoundPath.")
-        || matches!(id, "object.path.join" | "vector.transform.again")
+        || matches!(id, "object.path.join" | "vector.transform.again" | "ui.vector.livePaint.make")
         || (app.session.prefs().toolbar.persona == Persona::Vector
             && (matches!(id, "layer.groupLayers" | "layer.ungroupLayers" | "type.convertToShape") || id.starts_with("layer.arrange.")));
     if object && app.session.prefs().toolbar.persona != Persona::Vector {

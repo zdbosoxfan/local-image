@@ -51,7 +51,9 @@ def main():
             for module in model.modules():
                 if hasattr(module, "weight_orig"):
                     torch.nn.utils.remove_spectral_norm(module)
-            assert (model(x) - before).abs().max().item() < 1e-5
+            drift = (model(x) - before).abs().max().item()
+            if not drift < 1e-5:
+                raise ValueError(f"Freezing spectral norm changed the outputs by {drift}")
         names, dynamic = ["ab"], None
     else:
         verified(args.checkpoint, "b2d7ab04e9b3885c6b1991bb7a0b823129dd6e3ac078a9fd059ebd2a7ba59a95")
