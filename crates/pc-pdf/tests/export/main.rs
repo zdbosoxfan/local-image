@@ -255,8 +255,8 @@ fn pdf_export_group_opacity_clips_and_vector_density_stay_vector() {
     g.opacity = 0.5;
     g.blend = photocraft_doc::BlendMode::Normal;
     g.vector.clip = Some(photocraft_vector::shapes::rect(24., 24., 96., 72.));
-    // The compositor does not consume vector.clip until the shared display bridge lands;
-    // oracle uses the equivalent legacy vector mask to independently validate the clip.
+    // The compositor evaluates vector.clip only through a projection provider, so the
+    // oracle sees the same clip as an equivalent vector mask.
     g.vector_mask =
         Some(photocraft_doc::VectorMask { path: photocraft_vector::shapes::rect(24., 24., 96., 72.), enabled: true, linked: true, density: 1., feather: 0. });
     d.layers.push(g);
