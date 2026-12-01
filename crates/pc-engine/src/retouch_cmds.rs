@@ -11,8 +11,8 @@
 
 use photocraft_algo::inpaint::{self, CompleteParams};
 use photocraft_algo::poisson;
-use photocraft_algo::retouch::{PROTECT_DETAIL_SIGMA, ToneRange, dodge_burn, local_blur, local_sharpen, luma, sponge, tone_curve};
-use photocraft_color::{BlendMode, PixelFormat, SampleType};
+use photocraft_algo::retouch::{PROTECT_DETAIL_SIGMA, ToneRange, dodge_burn, local_blur, local_sharpen, luma, sponge, sponge_rgb, tone_curve};
+use photocraft_color::{BlendMode, ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{Document, LayerContent, LayerId};
 use photocraft_geom::Rect;
 use photocraft_paint::retouch::{Footprint, Region, Smudge, alpha_index, apply_coverage, apply_dab_stroke};
@@ -690,9 +690,11 @@ fn sponge_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let dmg = run_stroke(s, "Sponge Tool", id, p, |_, surf, sel, lock| {
         let fmt = surf.format();
         let sp = stroke.brush.spacing;
-        // Flow is already in each dab's coverage; a full-flow pass moves colours half-way.
-        apply_dab_stroke(surf, &stroke, sel, lock, 0, |work, fp| color_dab(&fmt, work, fp, 0.5, sp, |c, k| sponge(c, k, saturate, vibrance)))
-            .map_err(|e| bad(CMD, e.to_string()))
+        // Flow is already in each dab's coverage. The measured RGB response applies to integer
+        // RGB surfaces, 16-bit included; float RGB and the other models keep the older curve.
+        let measured = fmt.mode == ColorMode::Rgb && fmt.sample != SampleType::F32;
+        let tone = |c: [f32; 3], k: f32| if measured { sponge_rgb(c, k, saturate, vibrance) } else { sponge(c, k, saturate, vibrance) };
+        apply_dab_stroke(surf, &stroke, sel, lock, 0, |work, fp| color_dab(&fmt, work, fp, 0.5, sp, tone)).map_err(|e| bad(CMD, e.to_string()))
     })?;
     Ok(json!({ "damage": damage_json(dmg) }))
 }
