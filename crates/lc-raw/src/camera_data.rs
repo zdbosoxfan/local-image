@@ -491,7 +491,6 @@ pub(crate) fn apply(raw: &mut RawImage, mode: Mode) {
         if let Some(mut white) = iso_levels(&ranges["white"], iso).filter(|_| !codec_levels) {
             let factor = scaling(ranges, raw.metadata.f_number.unwrap_or(0.0));
             let max = ranges["white_max"].as_f64().unwrap_or(65535.0) as f32;
-            let stored_max = 2f32.powi(raw.bits.min(16) as i32) - 1.0;
             // RT rawimage.cc shifts each integer white until it fits TIFF bps.
             // This maps the same sensor's 14-bit tables to its 12-bit capture modes.
             white = white.map(|v| {
