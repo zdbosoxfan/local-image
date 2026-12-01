@@ -393,10 +393,10 @@ fn is_installed(item: &Item, names: &HashSet<String>) -> bool {
     item.source == Some(Source::Installed) || (!weights.is_empty() && weights.iter().all(|f| names.contains(&f.name.to_ascii_lowercase())))
 }
 
-fn load_preview(url: String) -> Slot<Option<egui::ColorImage>> {
+fn load_preview(url: String, spawn: Spawn) -> Slot<Option<egui::ColorImage>> {
     let slot: Slot<Option<egui::ColorImage>> = Arc::new(Mutex::new(None));
     let out = slot.clone();
-    let _ = std::thread::Builder::new().name("model-preview".into()).spawn(move || {
+    let work = move || {
         let net = HttpNet::new(config());
         let cache = Cache::new(Cache::default_dir().join("previews"));
         let img = cache.fetch(&net, &url, true).ok().and_then(|(b, _)| image::load_from_memory(&b).ok()).map(|i| {
@@ -407,7 +407,13 @@ fn load_preview(url: String) -> Slot<Option<egui::ColorImage>> {
             *o = Some(img);
         }
         request_repaint();
-    });
+    };
+    if spawn(std::thread::Builder::new().name("model-preview".into()), Box::new(work)).is_err() {
+        if let Ok(mut state) = slot.lock() {
+            *state = Some(None);
+        }
+        request_repaint();
+    }
     slot
 }
 
@@ -818,7 +824,7 @@ fn card(ui: &mut egui::Ui, s: &mut State, t: &Tokens, item: &Item, w: f32, names
         None => {
             let in_flight = s.previews.values().filter(|p| matches!(p, Preview::Loading(_))).count();
             if in_flight < 6 {
-                s.previews.insert(url.clone(), Preview::Loading(load_preview(url.clone())));
+                s.previews.insert(url.clone(), Preview::Loading(load_preview(url.clone(), std::thread::Builder::spawn)));
             }
             None
         }
@@ -1066,6 +1072,12 @@ mod spawn_tests {
         let fetched = slot.take().expect("catalogue fetch must leave the loading state");
         assert!(fetched.items.is_empty());
         assert_eq!(fetched.notes, ["worker thread unavailable"]);
+    }
+
+    #[test]
+    fn preview_thread_failure_completes_as_failed() {
+        let slot = load_preview("https://example.invalid/preview.png".into(), fail_spawn);
+        assert!(matches!(&*slot.lock().unwrap(), Some(None)), "preview must leave the loading state");
     }
 
     #[test]
