@@ -1,4 +1,4 @@
-//! The legacy Draft/Refinement workspace, with explicit sampling controls and open-image input.
+//! The Draft/Refinement workspace, with explicit sampling controls and open-image input.
 use super::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,13 +160,7 @@ pub(crate) fn window(app: &mut PhotocraftApp, ctx: &egui::Context) {
         return;
     }
     update_source(app);
-    if rt(|r| r.library_loaded.is_none_or(|t| t.elapsed() > Duration::from_secs(10))) {
-        let entries = crate::generate_ui::library().list();
-        rt(|r| {
-            r.library = entries.into();
-            r.library_loaded = Some(Instant::now());
-        });
-    }
+    refresh_library();
     let screen = ctx.content_rect().size();
     let size = vec2((screen.x - 64.0).clamp(700.0, 1600.0), (screen.y - 64.0).clamp(560.0, 1000.0));
     if ctx.embed_viewports() {
@@ -574,17 +568,10 @@ impl Preview {
         self.rect = Some(rect);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, label));
         let painter = ui.painter().with_clip_rect(rect);
-        let t = Tokens::get(ui.ctx());
         widgets::surface(ui, rect, t.canvas, false);
         painter.rect_stroke(rect, t.radius_sm, Stroke::new(1.0, t.field_border), StrokeKind::Inside);
         let Some(img) = self.image.clone() else {
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                tl!("Choose or generate an image."),
-                crate::theme::medium(12.5),
-                Tokens::get(ui.ctx()).text_dim,
-            );
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, tl!("Choose or generate an image."), crate::theme::medium(12.5), t.text_dim);
             return;
         };
         if response.clicked() || response.drag_started() {
