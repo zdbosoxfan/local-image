@@ -43,6 +43,14 @@ fn path(p: &Path, segments: &mut usize) -> Result<()> {
     }
     Ok(())
 }
+fn mask(density: f32, feather: f32) -> Result<()> {
+    unit(density)?;
+    bounded(f64::from(feather))?;
+    if feather < 0.0 {
+        return Err(invalid("negative mask feather"));
+    }
+    Ok(())
+}
 fn fill(f: &Fill) -> Result<()> {
     match f {
         Fill::Solid(c) => color(c)?,
@@ -128,11 +136,7 @@ pub fn document(doc: &Document, max_pixels: u64, max_bytes: usize, preflight: Pr
                 bounded(y)?;
             }
             if let Some(m) = &l.mask {
-                unit(m.density)?;
-                bounded(f64::from(m.feather))?;
-                if m.feather < 0.0 {
-                    return Err(invalid("negative mask feather"));
-                }
+                mask(m.density, m.feather)?;
             }
             // Effects are serde values. Null is legal only for optional bevel contour/texture;
             // serde's nonfinite-float-to-null conversion must never conceal a bad number.
@@ -167,11 +171,7 @@ pub fn document(doc: &Document, max_pixels: u64, max_bytes: usize, preflight: Pr
             }
             if let Some(m) = &l.vector_mask {
                 path(&m.path, segments)?;
-                unit(m.density)?;
-                bounded(f64::from(m.feather))?;
-                if m.feather < 0.0 {
-                    return Err(invalid("negative mask feather"));
-                }
+                mask(m.density, m.feather)?;
             }
             if let Some(a) = &l.vector.appearance {
                 if pdf {
