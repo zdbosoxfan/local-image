@@ -311,8 +311,8 @@ fn heal_patch_from(
         }
     }
     interrupt.check()?;
-    // Hard masks retain the solved border of the established LOCAL path. A feathered brush
-    // must composite with its original coverage, rather than silently turning its edge hard.
+    // A hard mask blends over the dilated region the solve fills; a feathered brush blends with
+    // its own coverage, so its edge stays soft.
     let alpha = if cov.iter().any(|c| *c > 0.0 && *c < 1.0) {
         cov.iter().map(|c| c.clamp(0.0, 1.0)).collect()
     } else {
@@ -381,10 +381,10 @@ fn apply_source_heal(img: &mut RgbFrame, spot: &Spot, pts: &[(f32, f32)], r: f32
 }
 
 #[cfg(test)]
-/// The straightforward pre-optimisation implementation, kept to prove the fast one is bit-identical.
+/// Sequential Clone renderer and source ranking: the parallel ones must match them bit for bit.
 mod reference {
     use super::*;
-    /// Mean colour of `img` in a disc/annulus.
+    /// Samples of `img` on an annulus (24 angles x inner/mid/outer radius).
     fn ring_stats(img: &RgbFrame, c: (f32, f32), r0: f32, r1: f32) -> Option<Vec<[f32; 3]>> {
         let mut out = Vec::new();
         let n = 24;
@@ -595,9 +595,8 @@ mod tests {
         Spot { mode, points: vec![Point::new(cx, cy)], size: r / w as f64, feather: 40.0, source_offset: src, ..Default::default() }
     }
 
-    /// Clone keeps a bit-exact gate against the reference, including automatic/manual
-    /// sources, brushed strokes and image edges. Heal/Remove have patch parity and a
-    /// measured quality gate below instead of requiring frequency-separation pixels.
+    /// Clone matches the sequential reference bit for bit, including automatic/manual sources,
+    /// brushed strokes and image edges. Heal/Remove have the quality check below.
     #[test]
     fn clone_matches_reference_bit_exactly() {
         let (w, h) = (640usize, 420usize);
