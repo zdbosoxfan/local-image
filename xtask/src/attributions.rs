@@ -991,10 +991,7 @@ pub fn run(root: &Path, fetch: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn root() -> PathBuf {
-        crate::root()
-    }
+    use crate::root;
 
     fn committed() -> Attributions {
         serde_json::from_str(&std::fs::read_to_string(root().join(OUTPUT)).expect("assets/attributions.json")).expect("valid JSON")
