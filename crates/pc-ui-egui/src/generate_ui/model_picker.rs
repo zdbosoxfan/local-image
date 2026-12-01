@@ -210,6 +210,19 @@ pub(super) fn inherit_refine_defaults(id: &'static str, s: &mut GenerateState) {
     }
 }
 
+/// Selects a saved model key: a catalogue model, a `custom:` workflow or a `cloud:` model.
+/// Returns false and leaves the state alone for any other key.
+pub(super) fn select_model_key(s: &mut GenerateState, key: &str) -> bool {
+    if let Some(m) = ModelId::from_key(key) {
+        set_model(s, m);
+    } else if key.starts_with("custom:") || key.starts_with("cloud:") {
+        s.model = key.to_owned();
+    } else {
+        return false;
+    }
+    true
+}
+
 pub(super) fn set_model(s: &mut GenerateState, m: ModelId) {
     let info = m.info();
     s.model = m.key().into();
