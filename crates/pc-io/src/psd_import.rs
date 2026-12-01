@@ -216,8 +216,7 @@ impl Ctx<'_> {
             && self.charge(w, h, 1)
             && let Some(plane) = self.channel_plane(rec, id, name)
         {
-            let s = self.mask_fmt.sample;
-            let bytes = interleave(&[Some(&plane)], &[zero_sample(s)], w * h, s, &[false]);
+            let bytes = be_to_ne_plane(&plane, self.mask_fmt.sample, w * h);
             surface.write_interleaved(Rect::new(rect.left, rect.top, rect.right, rect.bottom), &bytes);
             surface.prune();
         }
