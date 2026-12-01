@@ -1,35 +1,8 @@
 //! Malformed-input robustness: decoding random or corrupted files must never panic.
 
-use lightcraft_raw::{
-    BlackLevel, Cfa, ColorData, DngCompression, DngWriteOptions, Method, OpcodeLists, Orientation, RawData, RawFormat, RawImage, Rect,
-};
+use crate::raw_seeds::sample;
+use lightcraft_raw::{DngCompression, Method};
 use proptest::prelude::*;
-
-pub(crate) fn sample(comp: DngCompression) -> Vec<u8> {
-    let (w, h) = (24usize, 16usize);
-    let data: Vec<u16> = (0..w * h).map(|i| (i * 97 % 4000) as u16).collect();
-    let raw = RawImage {
-        format: RawFormat::Dng,
-        width: w,
-        height: h,
-        cpp: 1,
-        data: RawData::U16(data),
-        cfa: Some(Cfa::bayer("RGGB").unwrap()),
-        bits: 12,
-        black: BlackLevel::uniform(64.0),
-        white: vec![4095.0],
-        active_area: Rect::new(0, 0, w, h),
-        crop: Rect::new(0, 0, w, h),
-        orientation: Orientation::Normal,
-        color: ColorData::default(),
-        wb_multipliers: None,
-        linearized: false,
-        opcodes: OpcodeLists::default(),
-        vendor_lens: None,
-        metadata: Default::default(),
-    };
-    lightcraft_raw::write_dng(&raw, &DngWriteOptions { compression: comp, ..Default::default() }).unwrap()
-}
 
 fn exercise(bytes: &[u8]) {
     let _ = lightcraft_raw::probe(bytes);
