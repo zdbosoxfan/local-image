@@ -226,10 +226,26 @@ fn mid_log_damage_is_preserved_and_recovered() {
     assert!(r2.damaged.is_none());
 }
 
+/// An op whose JSON would not read back (a NaN is written as `null`) is refused by `append`
+/// instead of being logged as a record the next open takes for a newer version's change.
+#[test]
+fn op_that_would_not_read_back_is_refused_and_the_library_still_opens() {
+    let (m, _, live) = sample_catalog_with_log();
+    let log = m.get(LOG).unwrap();
+    let (mut j, _, _) = open(&m);
+    let id = live.photos().next().unwrap().id;
+    let analysis = Analysis { sharpness: f32::NAN, clipped: 0.0, group: None, best: false };
+    assert!(j.append(&[Op::SetAnalysis { id, analysis: Some(analysis) }]).is_err());
+    drop(j);
+    assert_eq!(m.get(LOG).unwrap(), log, "nothing was written");
+    let (_, c, _) = Journal::open(Box::new(m.clone())).expect("the library still opens");
+    assert_eq!(c.to_snapshot(), live.to_snapshot());
+}
+
 #[test]
 fn record_codec() {
     let op = Op::RenameAlbum { id: AlbumId(3), name: "Line\nbreak \"quoted\" }".into() };
-    let line = encode_record(42, &op);
+    let line = encode_record(42, &op).unwrap();
     assert!(!line.contains('\n'));
     assert_eq!(decode_record(&line), Some((42, op)));
     assert_eq!(decode_record(&line.replace("Line", "Lime")), None, "crc mismatch");
