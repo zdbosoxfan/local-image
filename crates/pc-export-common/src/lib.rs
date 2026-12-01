@@ -217,7 +217,7 @@ pub fn closed_isolated_group(layer: &Layer) -> bool {
         && !photocraft_compose::effects::has_effects(layer)
 }
 
-pub fn clipping_child_native(layer: &Layer) -> bool {
+pub(crate) fn clipping_child_native(layer: &Layer) -> bool {
     if !layer.visible {
         return true;
     }
