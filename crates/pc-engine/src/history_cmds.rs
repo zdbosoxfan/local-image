@@ -232,6 +232,19 @@ mod tests {
         let docs = s.documents().len();
         s.execute("history.newDocument", json!({})).unwrap();
         assert_eq!(s.documents().len(), docs + 1);
-        s.execute("history.deleteSnapshot", json!({"index": 0})).ok();
+    }
+
+    #[test]
+    fn deleting_a_snapshot_removes_only_that_one() {
+        let mut s = session();
+        s.execute("history.newSnapshot", json!({"name": "first"})).unwrap();
+        s.execute("history.newSnapshot", json!({"name": "second"})).unwrap();
+        let names = |s: &Session| s.active().unwrap().snapshots.iter().map(|snap| snap.name.clone()).collect::<Vec<_>>();
+        assert!(s.execute("history.deleteSnapshot", json!({"index": 2})).is_err());
+        assert!(s.execute("history.deleteSnapshot", json!({})).is_err());
+        assert_eq!(names(&s), ["first", "second"], "a refused delete keeps every snapshot");
+        let r = s.execute("history.deleteSnapshot", json!({"index": 0})).unwrap();
+        assert_eq!(r, json!({"deleted": "first"}));
+        assert_eq!(names(&s), ["second"]);
     }
 }
