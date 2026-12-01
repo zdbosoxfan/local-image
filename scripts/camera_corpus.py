@@ -15,6 +15,9 @@ root = Path(__file__).resolve().parents[1]
 work = root / 'target/camdata-corpus'
 raw = work / 'raw'
 raw.mkdir(parents=True, exist_ok=True)
+# A frame with at least this many fully clipped histogram bins is a highlight candidate.
+CLIPPED_BINS = 100
+HIGHLIGHT_RENDERS = 20
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--download-only', action='store_true')
 p.add_argument('--audit-only', action='store_true')
@@ -87,21 +90,22 @@ with result.open('a') as out:
             print(f'audit {i}/{len(entries)}: {record["status"]} {e["make"]} {e["model"]}', flush=True)
 # Render a reproducible heavily clipped set from the level census.
 records = [json.loads(line) for line in result.read_text().splitlines()]
-candidates = sorted((r for r in records if r.get('fully_clipped_bins', 0) >= 100 and r['status'] == 'ok' and not r['entry']['file'].endswith('.dng')),
+candidates = sorted((r for r in records if r.get('fully_clipped_bins', 0) >= CLIPPED_BINS and r['status'] == 'ok' and not r['entry']['file'].endswith('.dng')),
                     key=lambda r: (-r['fully_clipped_bins'], int(r['entry']['id'])))
-selected=[]
+selected = []
 with (work/'highlights.jsonl').open('w') as out:
     for r in candidates:
         process = subprocess.run([str(audit), str(raw/r['entry']['file'])], capture_output=True, text=True, timeout=180)
         if process.returncode:
             raise RuntimeError(process.stderr)
         record = json.loads(process.stdout.splitlines()[-1])
-        if record.get('fully_clipped_bins',0)<100 or 'after_full' not in record:
+        if record.get('fully_clipped_bins', 0) < CLIPPED_BINS or 'after_full' not in record:
             continue
         selected.append(r)
         record['entry'] = r['entry']
         out.write(json.dumps(record)+'\n')
         out.flush()
         print(f'highlights: {r["entry"]["id"]}', flush=True)
-        if len(selected)==20:break
+        if len(selected) == HIGHLIGHT_RENDERS:
+            break
 print(f'complete: {len(records)} level records, {len(selected)} clipped renders, {len(failures)} download errors', flush=True)
