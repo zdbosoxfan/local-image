@@ -201,11 +201,13 @@ impl<'a, 'b> State<'a, 'b> {
                     return Err(Error::Malformed("CMYK length"));
                 }
                 let key = image.profile.as_ref().map_or(0, |p| std::sync::Arc::as_ptr(p) as usize);
-                if !self.cmyk.contains_key(&key) {
-                    let transform = self.cmyk_transform(image)?;
-                    self.cmyk.insert(key, transform);
-                }
-                let transform = self.cmyk.get(&key).ok_or(Error::Malformed("CMYK transform"))?;
+                let transform: &photocraft_cms::Transform = match self.cmyk.get(&key) {
+                    Some(transform) => transform,
+                    None => {
+                        let transform = self.cmyk_transform(image)?;
+                        self.cmyk.entry(key).or_insert(transform)
+                    }
+                };
                 let mut out = vec![0f32; count as usize * 4];
                 for (index, (input, output)) in v.as_chunks::<5>().0.iter().zip(out.as_chunks_mut::<4>().0.iter_mut()).enumerate() {
                     if index % 65536 == 0 {
