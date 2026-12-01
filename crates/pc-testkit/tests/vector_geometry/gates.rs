@@ -3,7 +3,7 @@ mod svg_reference;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
-fn geometry31_ratchet_shrinks_and_missing_goldens_never_pass() -> TestResult {
+fn ratchet_shrinks_and_missing_goldens_never_pass() -> TestResult {
     let cases = vec![("good".into(), Outcome::Passed), ("bad".into(), Outcome::Failed("dropped hole".into()))];
     let ratchet = vec![("bad".into(), "known dropped hole".into())];
     assert_eq!(check_ratchet(&cases, &ratchet, 0.5)?, CorpusSummary { total: 2, passed: 1, ratcheted: 1 });
@@ -24,7 +24,7 @@ fn geometry31_ratchet_shrinks_and_missing_goldens_never_pass() -> TestResult {
 }
 
 #[test]
-fn geometry31_golden_scores_detect_holes_displacement_and_empty_results() -> TestResult {
+fn golden_scores_detect_holes_displacement_and_empty_results() -> TestResult {
     let square = photocraft_vector::shapes::rect(4.0, 4.0, 16.0, 16.0);
     let view = Affine::scale(8.0);
     let rect = Rect::new(0, 0, 256, 256);
@@ -49,7 +49,7 @@ fn geometry31_golden_scores_detect_holes_displacement_and_empty_results() -> Tes
 }
 
 #[test]
-fn geometry31_gate_rejects_nonfinite_and_enforces_node_budget() -> TestResult {
+fn gate_rejects_nonfinite_and_enforces_node_budget() -> TestResult {
     let reference = photocraft_vector::shapes::rect(4.0, 4.0, 16.0, 16.0);
     let extra_nodes =
         Path::new(vec![photocraft_doc::Subpath::polygon(&[(4., 4.), (12., 4.), (20., 4.), (20., 12.), (20., 20.), (12., 20.), (4., 20.), (4., 12.)])]);
