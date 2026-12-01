@@ -99,6 +99,13 @@ fn hold_hue(edit: vec3<f32>, reference: vec3<f32>) -> vec3<f32> {
     let k=length(e.yz)/chroma;
     return gamut_scene_lab(vec3<f32>(e.x,r.y*k,r.z*k),1.0,1.0);
 }
+// The Skin Tone selection window; j and r are (lightness, chroma, hue). CPU: primary::skin_weight.
+fn skin_weight(j: vec3<f32>,r: vec3<f32>,wh: f32,wc: f32,wl: f32,protect_lips: bool) -> f32 {
+    let dh=wrap_angle(j.z-r.z);
+    var weight=(1.0-sstep(wh*0.5,wh,abs(dh)))*(1.0-sstep(wc*0.5,wc,abs(j.y-r.y)))*(1.0-sstep(wl*0.5,wl,abs(j.x-r.x)))*sstep(0.005,0.03,j.y);
+    if(protect_lips) {weight*=1.0-sstep(0.12,0.3,-dh);}
+    return weight;
+}
 @compute @workgroup_size(256)
 fn p_skin_pre(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgroups) ng: vec3<u32>) {
     let i=lin_index(g,ng); if(i>=pu(0u)) {return;} let v=rgb_a(i); let j=xyy_jch(xyz_xyy(mul3(UCS_RGB_XYZ,v)),y_ls(1.0));
@@ -108,9 +115,8 @@ fn p_skin_pre(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgroup
 @compute @workgroup_size(256)
 fn p_skin_finish(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgroups) ng: vec3<u32>) {
     let i=lin_index(g,ng); if(i>=pu(0u)) {return;} let cc=b[4u*i]; let aa=b[4u*i+1u]; let bb=b[4u*i+2u]; let hue=b[4u*i+3u]; let chroma=d[2u*i+1u];
-    let refc=par3(1u); let dh=abs(wrap_angle(hue-refc.z)); let wh=pf(6u); let wc=pf(7u); let wl=pf(8u);
-    var weight=(1.0-sstep(wh*0.5,wh,dh))*(1.0-sstep(wc*0.5,wc,abs(chroma-refc.y)))*(1.0-sstep(wl*0.5,wl,abs(cc-refc.x)))*sstep(0.005,0.03,chroma);
-    if(pu(9u)!=0u) {weight*=1.0-sstep(0.12,0.3,-wrap_angle(hue-refc.z));} if(weight<=0.0) {put_rgb(i,rgb_a(i)); return;}
+    let refc=par3(1u); let weight=skin_weight(vec3<f32>(cc,chroma,hue),refc,pf(6u),pf(7u),pf(8u),pu(9u)!=0u);
+    if(weight<=0.0) {put_rgb(i,rgb_a(i)); return;}
     let u=weight*pf(4u); let v=weight*pf(5u)*0.25; let newa=aa+u*(refc.y*cos(refc.z)-c[pu(0u)+i]); let newb=bb+u*(refc.y*sin(refc.z)-c[2u*pu(0u)+i]);
     var hh=0.0; if(newa!=0.0 || newb!=0.0) {hh=atan2(newb,newa);} let j=vec3<f32>(max(cc+v*(refc.x-c[i]),0.0),sqrt(newa*newa+newb*newb),hh);
     put_rgb(i,hsb_rgb(gamut_hsb(jch_hsb(j),y_ls(1.0)),y_ls(1.0)));
@@ -121,9 +127,5 @@ fn p_skin_finish(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgr
 fn p_skin_range(@builtin(global_invocation_id) g:vec3<u32>,@builtin(num_workgroups) ng:vec3<u32>) {
     let i=lin_index(g,ng); if(i>=pu(0u)){return;}
     let j=xyy_jch(xyz_xyy(mul3(UCS_RGB_XYZ,rgb_a(i)*pf(7u))),y_ls(1.0));
-    let r=par3(1u); let wh=pf(4u); let wc=pf(5u); let wl=pf(6u);
-    var weight=(1.0-sstep(wh*0.5,wh,abs(wrap_angle(j.z-r.z))))
-        *(1.0-sstep(wc*0.5,wc,abs(j.y-r.y)))*(1.0-sstep(wl*0.5,wl,abs(j.x-r.x)))*sstep(0.005,0.03,j.y);
-    if(pu(8u)!=0u){weight*=1.0-sstep(0.12,0.3,-wrap_angle(j.z-r.z));}
-    out[i]=weight;
+    out[i]=skin_weight(j,par3(1u),pf(4u),pf(5u),pf(6u),pu(8u)!=0u);
 }
