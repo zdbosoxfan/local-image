@@ -424,8 +424,10 @@ pub(super) fn start_screen(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                     let fields = crate::new_doc_ui::fields(app);
                     app.ui.open_dialog(crate::state::DialogKind::NewDocument, fields);
                 }
-                if crate::widgets::secondary_button(ui, &open_label, bw).clicked() {
-                    let _ = app.open_dialog_file();
+                if crate::widgets::secondary_button(ui, &open_label, bw).clicked()
+                    && let Err(e) = app.open_dialog_file()
+                {
+                    crate::command_feedback::report(app, e);
                 }
                 if crate::widgets::secondary_button(ui, tl!("Open Folder…"), bw).clicked() {
                     let ctx = ui.ctx().clone();

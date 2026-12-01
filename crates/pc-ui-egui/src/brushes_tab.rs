@@ -404,8 +404,10 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                 let name = new_preset_name(&app.session.tools.presets);
                 run_or_status(app, "brush.presets.save", json!({ "name": name }));
             }
-            if icons::button(ui, "folder-open", 24.0, false, "Import Brushes…").clicked() {
-                let _ = app.open_dialog_file();
+            if icons::button(ui, "folder-open", 24.0, false, "Import Brushes…").clicked()
+                && let Err(e) = app.open_dialog_file()
+            {
+                crate::command_feedback::report(app, e);
             }
         });
     });

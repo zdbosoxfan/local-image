@@ -953,3 +953,38 @@ fn cpu_canvas_detail_shows_a_large_documents_own_pixels_at_100_percent() {
     assert!(ensure_texture_in_view(&mut app, &ctx, 0, None, Some(far)).unwrap().detail.is_none());
     assert!(app.canvases.values().all(|c| c.detail.is_empty()));
 }
+
+/// The Home screen's Open… and the Brushes tab's Import Brushes… say why they can't open a
+/// second file dialog, as the Open Folder… button beside them does.
+#[test]
+fn open_buttons_report_a_dialog_already_open() {
+    let _gpu_gate = crate::gpu_test_support::lock();
+    use egui_kittest::kittest::Queryable;
+    let held: std::rc::Rc<std::cell::RefCell<Vec<_>>> = Default::default();
+    let h2 = held.clone();
+    let services = crate::Services { file_dialog: Some(Box::new(move |_, reply| h2.borrow_mut().push(reply))), ..Default::default() };
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), services);
+    assert_eq!(app.open_dialog_file().unwrap(), json!({"fileDialog": "open"}));
+    app.ui.panels.brush_settings = true;
+    app.ui.brush_tab = 1;
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1600.0, 1000.0)).build_ui_state(
+        |ui, app: &mut PhotocraftApp| {
+            if !ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
+                return;
+            }
+            start_screen(app, ui);
+            crate::brush_panel::window(app, ui.ctx());
+        },
+        app,
+    );
+    PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::default());
+    h.run_steps(4);
+    for button in ["Open…", "Import Brushes…"] {
+        h.state_mut().ui.status.clear();
+        h.state_mut().ui.status_error = false;
+        h.get_by_label_contains(button).click();
+        h.run_steps(2);
+        assert_eq!((h.state().ui.status.as_str(), h.state().ui.status_error), ("a file dialog is already open", true), "{button}");
+    }
+    assert_eq!(held.borrow().len(), 1, "no second dialog");
+}
