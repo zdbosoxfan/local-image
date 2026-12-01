@@ -69,7 +69,7 @@ fn template_cards_say_when_comfyui_is_too_old_and_offer_set_up_after_install() {
 fn a_card_with_several_precisions_installs_only_the_one_chosen() {
     use egui_kittest::kittest::Queryable;
     let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let gpu = li_ai::setup::Gpu { name: "NVIDIA GeForce RTX 4090".into(), vram_total: 24_000_000_000, vram_used: None, utilization: None };
+    let gpu = li_ai::setup::Gpu { name: "NVIDIA GeForce RTX 4090".into(), vram_total: 24_000_000_000, vram_used: None };
     let st = crate::ai_ui::EngineStatus { connected: true, checked: true, gpu: Some(gpu), ..Default::default() };
     crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(st));
     let file = |name: &str, folder: &str| browser::CatalogFile { name: name.into(), folder: folder.into(), ..Default::default() };

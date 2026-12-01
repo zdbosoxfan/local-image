@@ -163,13 +163,12 @@ pub fn start(inst: &Installation, settings: &AiSettings) -> Result<Child> {
     cmd.spawn().with_context(|| format!("Could not start {}", inst.python.display()))
 }
 
-/// One GPU as reported by ComfyUI or `nvidia-smi`.
+/// One GPU as reported by ComfyUI.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gpu {
     pub name: String,
     pub vram_total: u64,
     pub vram_used: Option<u64>,
-    pub utilization: Option<u32>,
 }
 
 /// Devices from ComfyUI's `/system_stats` (non-CPU only).
@@ -193,28 +192,7 @@ pub fn gpus_from_stats(stats: &Value) -> Vec<Gpu> {
             }
             let total = d.get("vram_total").and_then(Value::as_u64).unwrap_or(0);
             let free = d.get("vram_free").and_then(Value::as_u64);
-            Gpu { name: name.trim().to_owned(), vram_total: total, vram_used: free.map(|f| total.saturating_sub(f)), utilization: None }
-        })
-        .collect()
-}
-
-/// NVIDIA GPUs via `nvidia-smi` (fast, works without ComfyUI).
-pub fn gpus_from_nvidia_smi() -> Vec<Gpu> {
-    let Ok(out) = Command::new("nvidia-smi").args(["--query-gpu=name,memory.total,memory.used,utilization.gpu", "--format=csv,noheader,nounits"]).output()
-    else {
-        return Vec::new();
-    };
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|l| {
-            let f: Vec<&str> = l.split(',').map(str::trim).collect();
-            let mib = |s: &str| s.parse::<u64>().ok().map(|m| m * 1024 * 1024);
-            Some(Gpu {
-                name: f.first()?.to_string(),
-                vram_total: mib(f.get(1)?)?,
-                vram_used: f.get(2).and_then(|s| mib(s)),
-                utilization: f.get(3).and_then(|s| s.parse().ok()),
-            })
+            Gpu { name: name.trim().to_owned(), vram_total: total, vram_used: free.map(|f| total.saturating_sub(f)) }
         })
         .collect()
 }
