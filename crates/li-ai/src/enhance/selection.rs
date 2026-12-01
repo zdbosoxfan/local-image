@@ -154,6 +154,19 @@ mod tests {
     }
 
     #[test]
+    fn saved_custom_choice_still_loads_but_is_refused() {
+        let dir = std::env::temp_dir().join(format!("enhance-custom-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let custom = Choice::Custom { name: "model.onnx".into(), file: "custom-upscale-faithful.onnx".into(), bytes: 1, sha256: "0".repeat(64), tile: 32, scale: 2 };
+        let choices = BTreeMap::from([(Method::Faithful.key(), custom.clone())]);
+        std::fs::write(dir.join("enhance-functions.json"), serde_json::to_vec(&choices).unwrap()).unwrap();
+        assert_eq!(load(&dir, Method::Faithful), custom);
+        assert!(supported(Method::Faithful, &custom).unwrap_err().to_string().contains("Custom CPU ONNX"));
+        assert!(save(&dir, Method::Faithful, Some(custom)).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn choices_durable_write_fault_preserves_previous_json_without_staging_leak() {
         let dir = std::env::temp_dir().join(format!("enhance-choices-{}", uuid::Uuid::new_v4()));
         save(&dir, Method::Faithful, Some(default_choice(Method::Faithful))).unwrap();
