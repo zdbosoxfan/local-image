@@ -245,8 +245,13 @@ impl B {
         v.lut = Some(w);
         self.push(v)
     }
+    /// `invert` flips the coverage after the contour (`fs_mfinish` p0.y = 2), as `satin_map` does
+    /// (upstream #14981); a glow's `finish_lut` inverts before its LUT.
     fn finish(&mut self, a: In, b: Option<In>, invert: bool, contour: &Contour, times_shape: bool, out: usize) {
-        self.finish_lut(a, b, invert, contour_lut(contour), times_shape, out);
+        self.finish_lut(a, b, false, contour_lut(contour), times_shape, out);
+        if invert && let Some(s) = self.stages.last_mut() {
+            s.p0[1] = 2.0;
+        }
     }
     fn finish_lut(&mut self, a: In, b: Option<In>, invert: bool, lut: Option<Vec<f32>>, times_shape: bool, out: usize) {
         let flag = |v: bool| f32::from(u8::from(v));

@@ -14063,6 +14063,20 @@
           "url": "https://github.com/storytold/photocraft/commit/378c31c92b363bb579859a9d0fa96fd717a30ca3"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Layer Style: Satin's Invert flips the result after the contour (#14981)",
+          "commit": "b84eb0fc744c88e8546aa353b95294118af539ad",
+          "ours": "crates/pc-compose/src/effects.rs, crates/pc-compose/src/effects/satin_invert_contour_tests.rs, crates/pc-gpu/src/fx.rs, crates/pc-gpu/src/compose.wgsl",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/b84eb0fc744c88e8546aa353b95294118af539ad"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",

@@ -1350,11 +1350,13 @@ fn satin_map(shape: &Map, s: &photocraft_doc::effects::Satin) -> Map {
     // Two box passes of the satin size (fitted: 0.2 % mean error on psd-tools layer_effects).
     tent(&mut a, s.size);
     tent(&mut b, s.size);
-    let mut m = Map { w: shape.w, h: shape.h, v: a.v.iter().zip(&b.v).map(|(x, y)| (x - y).abs()).collect() };
+    let m = Map { w: shape.w, h: shape.h, v: a.v.iter().zip(&b.v).map(|(x, y)| (x - y).abs()).collect() };
+    let mut m = apply_contour(m, &s.contour);
     if s.invert {
+        // Upstream #14981: Photoshop inverts after the contour, so Invert is the exact opposite of
+        // the same Satin without it.
         m = m.map(|v| 1.0 - v);
     }
-    let mut m = apply_contour(m, &s.contour);
     for (v, a) in m.v.iter_mut().zip(&shape.v) {
         *v *= a;
     }
@@ -1817,6 +1819,8 @@ pub fn distance_field(kind: FieldKind, alpha: Vec<f32>, w: usize, h: usize) -> V
 mod inner_glow_size_one_tests;
 #[cfg(test)]
 mod inner_shadow_size_one_tests;
+#[cfg(test)]
+mod satin_invert_contour_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

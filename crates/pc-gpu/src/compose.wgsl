@@ -1344,15 +1344,16 @@ fn fs_mglow(in: VOut) -> @location(0) vec4<f32> {
     return mout(m);
 }
 
-// Last step of a coverage map: p0 = (|A - B| (satin), 1 - v, contour (LUT row 0), × shape
-// (`layer_tex`)).
+// Last step of a coverage map: p0 = (|A - B| (satin), 1 - v (1 before the contour, 2 after it),
+// contour (LUT row 0), × shape (`layer_tex`)).
 @fragment
 fn fs_mfinish(in: VOut) -> @location(0) vec4<f32> {
     let p = local(in.pos);
     var v = textureLoad(tex_a, p, 0).r;
     if (op.p0.x > 0.5) { v = abs(v - textureLoad(tex_b, p, 0).r); }
-    if (op.p0.y > 0.5) { v = 1.0 - v; }
+    if (op.p0.y > 0.5 && op.p0.y < 1.5) { v = 1.0 - v; }
     if (op.p0.z > 0.5) { v = lut(0, v); }
+    if (op.p0.y > 1.5) { v = 1.0 - v; }
     // effects::noise: the fixed seed and document-coordinate hash are identical to Dissolve.
     // Apply after the contour and before the inner effect's shape gate; leave zero alone.
     if (op.p1.x > 0.0 && textureLoad(mask_tex, p, 0).r > 0.0) {
