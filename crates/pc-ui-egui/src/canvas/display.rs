@@ -278,8 +278,6 @@ pub(super) fn navigator_in_background(
         if current {
             tex.set(image, TextureOptions::LINEAR);
             app.navigator_textures.insert(id, (snapshot, preview_key, tex.clone()));
-        }
-        if current {
             return tex.id();
         }
     }
