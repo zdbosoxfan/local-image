@@ -139,8 +139,7 @@ fn target_bounds(s: &Session) -> Result<Bounds> {
         return evaluator::source_bounds(sources).map_err(|e| EngineError::Other(e.to_string()));
     }
     let layers = ids.iter().map(|id| st.doc.layer(*id).cloned().ok_or(EngineError::NoLayer(*id))).collect::<Result<Vec<_>>>()?;
-    let sources = if layers.len() == 1 && matches!(layers[0].vector.live, Some(LiveGroup::Repeat(_))) { layers[0].children().unwrap_or(&[]) } else { &layers };
-    evaluator::source_bounds(sources).map_err(|e| EngineError::Other(e.to_string()))
+    evaluator::source_bounds(&layers).map_err(|e| EngineError::Other(e.to_string()))
 }
 
 pub fn panel(ui: &mut Ui, s: &mut Session, state: &mut State, tr: impl Fn(&str) -> String) {
