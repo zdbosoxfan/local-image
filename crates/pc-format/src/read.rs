@@ -173,6 +173,11 @@ mod bounded_read_regressions {
         assert!(admit_output_size(MAX_FILE_BYTES + 1).is_err());
     }
     #[test]
+    fn an_open_reader_with_an_oversized_hint_is_refused_before_reading() {
+        let e = read_all(&mut std::io::Cursor::new(b"abc"), MAX_FILE_BYTES + 1).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
+    }
+    #[test]
     fn devices_and_network_paths_are_rejected_before_open() {
         for path in ["/dev/zero", "/proc/self/mem", "//server/share", "\\\\server\\share"] {
             assert!(read_file(Path::new(path)).is_err());
