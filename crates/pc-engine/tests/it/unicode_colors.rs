@@ -102,3 +102,15 @@ fn every_colour_parameter_refuses_the_same_malformed_colours() {
         assert!(matches!(matte, Err(EngineError::BadParams { .. })), "matte {colour}");
     }
 }
+
+#[test]
+fn style_attributes_refuse_a_malformed_colour() {
+    for colour in &malformed_colours() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 4, "height": 4})).unwrap();
+        let before = s.active().unwrap().doc.clone();
+        let r = s.execute("type.characterStyle.new", json!({"name": "Bad", "attrs": {"size": 36, "color": colour}}));
+        assert!(matches!(r, Err(EngineError::BadParams { .. })), "{colour}: {r:?}");
+        assert_eq!(s.active().unwrap().doc, before, "{colour} changed the document");
+    }
+}
