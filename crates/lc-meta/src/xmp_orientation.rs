@@ -3,6 +3,7 @@ use std::borrow::Cow;
 
 use quick_xml::events::Event;
 
+use crate::xmp::MAX_NODES;
 use crate::xmp_merge::{push_element_text, quoted_value_span};
 
 const TIFF_NS: &str = "http://ns.adobe.com/tiff/1.0/";
@@ -37,7 +38,7 @@ fn edits(packet: &str) -> Option<Vec<(usize, usize)>> {
         match event {
             Event::Start(ref e) | Event::Empty(ref e) => {
                 nodes += 1;
-                if nodes > 200_000 || scopes.len() >= 64 {
+                if nodes > MAX_NODES || scopes.len() >= 64 {
                     return None;
                 }
                 let empty = matches!(event, Event::Empty(_));
