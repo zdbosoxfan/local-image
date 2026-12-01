@@ -20,7 +20,7 @@ fn fixture_json(name: &str) -> Value {
 }
 
 /// A GGUF v3 header with the fixture's metadata (strings, `general.file_type` as u32) and tensors.
-pub fn gguf_bytes(v: &Value) -> Vec<u8> {
+fn gguf_bytes(v: &Value) -> Vec<u8> {
     let mut b = b"GGUF".to_vec();
     let s = |b: &mut Vec<u8>, s: &str| {
         b.extend((s.len() as u64).to_le_bytes());
@@ -60,7 +60,7 @@ pub fn gguf_bytes(v: &Value) -> Vec<u8> {
 }
 
 /// The header of a fixture, read through the real header reader.
-pub fn header(name: &str) -> Header {
+fn header(name: &str) -> Header {
     let v = fixture_json(name);
     let p = std::env::temp_dir().join(format!("li-hdr-{}-{}", uuid::Uuid::new_v4().simple(), listed_name(name)));
     if v.get("__gguf__").is_some() {
@@ -74,7 +74,7 @@ pub fn header(name: &str) -> Header {
 }
 
 /// The file name a ComfyUI loader would list for a fixture.
-pub fn listed_name(fixture: &str) -> String {
+fn listed_name(fixture: &str) -> String {
     let path = fixture.split_once("__").map_or(fixture, |(_, p)| p);
     let base = path.rsplit('~').next().unwrap_or(path);
     if base.ends_with(".gguf") { base.to_owned() } else { format!("{base}.safetensors") }
@@ -89,7 +89,7 @@ fn registry_without(without: &[&str]) -> Registry {
     Registry { families: family::build(&embedded_profiles(without)).unwrap(), ..Default::default() }
 }
 
-pub fn embedded_registry() -> Registry {
+fn embedded_registry() -> Registry {
     registry_without(&[])
 }
 
