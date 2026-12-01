@@ -9,7 +9,7 @@
 
 use super::{TextEngine, layout, raster, render};
 use layout::TextLayout;
-use photocraft_color::{Color, PixelFormat};
+use photocraft_color::{Color, PixelFormat, SampleType};
 use photocraft_doc::{
     TextLayer,
     text::{AntiAlias, TextAlign, TextShape},
@@ -495,7 +495,9 @@ pub fn rasterize(layout: &PathLayout, transform: &Affine, format: PixelFormat, a
         let a = px[n];
         if a > 0. {
             for v in &mut px[..n] {
-                *v = (*v / a).clamp(0., 1.);
+                let straight = *v / a;
+                // Float output keeps HDR and signed colours, as document rendering does.
+                *v = if format.sample == SampleType::F32 && straight.is_finite() { straight } else { straight.clamp(0., 1.) };
             }
         }
     }
