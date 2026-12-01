@@ -20,13 +20,18 @@ pub fn overrides_of(c: &SystemResources) -> lightcraft_sysmem::Overrides {
     }
 }
 
-/// The saved overrides (Automatic when the file is missing or unreadable; a bad value falls back to
-/// its default alone).
-pub fn saved_overrides(prefs_file: Option<&Path>) -> lightcraft_sysmem::Overrides {
+/// The saved `performance.system` preference (defaults when the file is missing or unreadable; a
+/// bad value falls back to its default alone).
+fn saved_system(prefs_file: Option<&Path>) -> SystemResources {
     let saved = prefs_file.and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
     let performance: Performance =
         saved.and_then(|v| v.get("performance").cloned()).and_then(|p| lenient::<Performance>(p).ok()).map(|(p, _)| p).unwrap_or_default();
-    overrides_of(&performance.system)
+    performance.system
+}
+
+/// The saved overrides (Automatic when the file is missing or unreadable).
+pub fn saved_overrides(prefs_file: Option<&Path>) -> lightcraft_sysmem::Overrides {
+    overrides_of(&saved_system(prefs_file))
 }
 
 /// Build the compute pool and point tract at it. Call before anything uses rayon.
