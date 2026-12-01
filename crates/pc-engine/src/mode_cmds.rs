@@ -224,10 +224,12 @@ fn hex(c: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
-/// A table or ink colour (see [`crate::commands::parse_color`]) as 8-bit RGB.
+/// A table or ink colour (see [`crate::commands::parse_color`]) as 8-bit RGB. `None` when a
+/// component is outside 0..1: an 8-bit table cannot hold it.
 fn rgb8(v: &Value) -> Option<[u8; 3]> {
     let [r, g, b, _] = crate::commands::parse_color(v)?;
-    Some([r, g, b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
+    let rgb = [r, g, b];
+    rgb.iter().all(|c| (0.0..=1.0).contains(c)).then(|| rgb.map(|c| (c * 255.0).round() as u8))
 }
 
 /// Built-in Color Table presets.
