@@ -330,13 +330,13 @@ mod tests {
 
 #[cfg(all(test, unix))]
 #[test]
-fn ds_finding_trash_preserves_non_utf8_names_and_symlinks() {
+fn trash_preserves_non_utf8_names_and_symlinks() {
     // This helper implements the freedesktop Trash, which is unavailable on macOS.
     if !available() {
         return;
     }
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target").join(format!("ds-trash-{}", uuid::Uuid::new_v4()));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target").join(format!("li-trash-names-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let name = std::ffi::OsString::from_vec(b"model-\xff.onnx".to_vec());
     let file = root.join(&name);
@@ -358,8 +358,8 @@ fn ds_finding_trash_preserves_non_utf8_names_and_symlinks() {
 
 #[cfg(test)]
 #[test]
-fn ds_finding_deletion_date_uses_process_local_timezone() {
-    const CHILD: &str = "LI_DS_TRASH_TZ_CHILD";
+fn deletion_date_uses_process_local_timezone() {
+    const CHILD: &str = "LI_TRASH_TZ_CHILD";
     let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_760_000_000);
     if let Ok(expected) = std::env::var(CHILD) {
         assert_eq!(deletion_date(t), expected);
@@ -367,7 +367,7 @@ fn ds_finding_deletion_date_uses_process_local_timezone() {
     }
     for (zone, expected) in [("UTC0", "2025-10-09T08:53:20"), ("EST5EDT,M3.2.0,M11.1.0", "2025-10-09T04:53:20"), ("JST-9", "2025-10-09T17:53:20")] {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "trash::ds_finding_deletion_date_uses_process_local_timezone"])
+            .args(["--exact", "trash::deletion_date_uses_process_local_timezone"])
             .env("TZ", zone)
             .env(CHILD, expected)
             .output()
@@ -378,8 +378,8 @@ fn ds_finding_deletion_date_uses_process_local_timezone() {
 
 #[cfg(all(test, unix))]
 #[test]
-fn ds2_copy_to_trash_keeps_dangling_symlinks() {
-    let root = std::env::temp_dir().join(format!("ds2-copy-link-{}", uuid::Uuid::new_v4()));
+fn copy_to_trash_keeps_dangling_symlinks() {
+    let root = std::env::temp_dir().join(format!("li-trash-link-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let link = root.join("link");
     std::os::unix::fs::symlink("missing-target", &link).unwrap();
