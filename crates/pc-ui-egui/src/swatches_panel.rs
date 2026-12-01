@@ -865,7 +865,7 @@ fn panel_menu(app: &mut PhotocraftApp, ui: &mut egui::Ui, s: &mut State, b: &Swa
         for ext in ["ase", "aco", "gpl", "kpl"] {
             if ui
                 .add_enabled(
-                    (app.services.file_dialog.is_some() || (cfg!(not(target_arch = "wasm32")) && app.background_jobs)) && app.services.write.is_some(),
+                    palette_picker_available(app) && app.services.write.is_some(),
                     egui::Button::new(format!("{}…", ext.to_ascii_uppercase())),
                 )
                 .on_disabled_hover_text("File saving unavailable")
