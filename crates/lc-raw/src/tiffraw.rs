@@ -675,6 +675,8 @@ mod lossy_tests {
         // the header-only read rejects it too, as the full decode will
         assert!(read_image_in(crate::Mode::Header, &file, &missing, ByteOrder::Little, Packing::Msb).is_err());
         // the second strip starts past the end of the file
+        let past_end = strip_info(comp::NONE, vec![0, 100], vec![8, 8]);
+        assert!(read_image(&file, &past_end, ByteOrder::Little, Packing::Msb).is_err());
     }
 
     /// A lossless-JPEG tile may be coded only as tall as the part inside the image, never shorter.
