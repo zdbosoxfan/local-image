@@ -114,24 +114,15 @@ fn metadata(ifd: &Ifd) -> IfdBuilder {
 
 // Resource 34377 also holds IPTC, ICC and XMP. Remove stale previews/layer bookkeeping
 // from its framed resource stream, preserving other records and any opaque trailing bytes.
-fn without_photoshop_previews(mut bytes: &[u8]) -> Vec<u8> {
+fn without_photoshop_previews(bytes: &[u8]) -> Vec<u8> {
+    let mut records = crate::psd::ResourceRecords { rest: bytes };
     let mut out = Vec::new();
-    while bytes.len() >= 12 {
-        let little = &bytes[..4] == b"MIB8";
-        if !little && !matches!(&bytes[..4], b"8BIM" | b"MeSa" | b"AgHg" | b"PHUT" | b"DCSR") {
-            break;
+    for record in records.by_ref() {
+        if !matches!(record.id, 1024 | 1026 | 1033 | 1036 | 1072) {
+            out.extend_from_slice(record.raw);
         }
-        let id = if little { u16::from_le_bytes([bytes[4], bytes[5]]) } else { u16::from_be_bytes([bytes[4], bytes[5]]) };
-        let size_at = 6 + (1 + bytes[6] as usize).next_multiple_of(2);
-        let Some(size_bytes) = bytes.get(size_at..size_at + 4).and_then(|b| b.try_into().ok()) else { break };
-        let size = if little { u32::from_le_bytes(size_bytes) } else { u32::from_be_bytes(size_bytes) } as usize;
-        let Some(end) = size.checked_add(size % 2).and_then(|size| (size_at + 4).checked_add(size)).filter(|end| *end <= bytes.len()) else { break };
-        if !matches!(id, 1024 | 1026 | 1033 | 1036 | 1072) {
-            out.extend_from_slice(&bytes[..end]);
-        }
-        bytes = &bytes[end..];
     }
-    out.extend_from_slice(bytes);
+    out.extend_from_slice(records.rest);
     out
 }
 
