@@ -249,6 +249,34 @@ fn pixel_replacement_changes_the_layer() {
     }
 }
 
+/// Upstream 0a328189a: a Pixel Replacement path stored in the document is taken from the document's
+/// folder, and a path on another computer is not opened.
+#[test]
+fn pixel_replacement_follows_only_paths_from_the_document_folder() {
+    let (mut s, photo, _b, _t) = session();
+    let dir = tmp("px-docpath");
+    let image = Document::with_background(
+        "blue",
+        photocraft_geom::Size::new(8, 8),
+        photocraft_color::ColorMode::Rgb,
+        photocraft_color::SampleType::U8,
+        photocraft_color::Color::rgba(0.0, 0.0, 1.0, 1.0),
+    );
+    std::fs::write(format!("{dir}/blue.png"), photocraft_io::export(&image, "png", &Default::default()).unwrap().bytes).unwrap();
+    s.active_mut().unwrap().path = Some(format!("{dir}/doc.pcraft"));
+    s.execute("image.variables.define", json!({"defs": [{"name": "img", "layer": photo.0, "type": "pixelReplacement", "method": "conform"}]})).unwrap();
+    let set = |name: &str, path: &str| json!({"name": name, "values": [{"variable": "img", "kind": "pixels", "value": path}]});
+    s.execute("image.variables.dataSets", json!({"dataSets": [set("remote", "//192.0.2.1/share/blue.png"), set("relative", "blue.png")]})).unwrap();
+    let centre = |s: &mut Session| s.execute("document.pixel", json!({"x": 32, "y": 24})).unwrap();
+    let before = centre(&mut s);
+    let err = s.execute("image.applyDataSet", json!({"name": "remote"})).unwrap_err().to_string();
+    assert!(err.contains("is not opened: the path is on another computer"), "{err}");
+    assert_eq!(centre(&mut s), before);
+    s.execute("image.applyDataSet", json!({"name": "relative"})).unwrap();
+    assert_ne!(centre(&mut s), before, "the image next to the document replaces the pixels");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Upstream 25def299d: an untrusted session's gate judges the image paths a data-set export reads.
 #[test]
 fn gated_data_set_export_judges_pixel_replacement_paths() {

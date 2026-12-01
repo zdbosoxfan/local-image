@@ -19,6 +19,7 @@ test-support = []
 
 [dependencies]
 lightcraft-tiff.workspace = true
+craft-docpath = { workspace = true }
 li-color.workspace = true
 lightcraft-sysmem = { workspace = true }
 # The shared compute pool for par_map / bands (pixels.rs).
