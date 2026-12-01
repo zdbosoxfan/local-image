@@ -174,7 +174,7 @@ mod tests {
         assert!(render_text_view(&mut engine, &invalid, 72.0, PixelFormat::RGBA8, clip, 4.0).is_err());
     }
     #[test]
-    fn bugfix_vector_overlapping_native_text_preserves_run_paint_order() {
+    fn overlapping_runs_keep_paint_order_in_view_native_and_on_path_rasters() {
         use photocraft_doc::{
             Color,
             text::{AntiAlias, TextRun},
