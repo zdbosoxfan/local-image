@@ -259,21 +259,8 @@ fn toolbar46_gpu_full_app_proxy_keys_icon_upload_and_pixel_parity() {
     let _gpu_gate = crate::gpu_test_support::lock();
     use eframe::{egui_wgpu, wgpu};
     let mut create = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    create.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
-    create.native_adapter_selector = Some(Arc::new(|adapters, _| {
-        adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == wgpu::Backend::Metal && i.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    i.name.contains("RTX 5090") && i.backend == wgpu::Backend::Vulkan && i.device_type == wgpu::DeviceType::DiscreteGpu
-                }
-            })
-            .cloned()
-            .ok_or_else(|| "Requires RTX 5090 / Vulkan / discrete".into())
-    }));
+    create.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
+    create.native_adapter_selector = Some(Arc::new(|adapters, _| li_testkit::gpu::select_adapter(adapters)));
     let mut setup = egui_wgpu::WgpuSetup::CreateNew(create);
     crate::gpu_canvas::use_adapter_limits_with(&mut setup, |adapter| {
         assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(adapter), wgpu::TextureFormat::Rgba32Float);
@@ -293,8 +280,6 @@ fn toolbar46_gpu_full_app_proxy_keys_icon_upload_and_pixel_parity() {
             );
         h.run_steps(6);
         assert!(h.state().gpu_active());
-        #[cfg(not(target_os = "macos"))]
-        assert!(h.state().perf.gpu_info.adapter.contains("RTX 5090"));
         // This gate intentionally fails on a widget-only branch: the real shell must be wired.
         h.get_by_label("Vector persona").click();
         h.run_steps(3);
@@ -420,21 +405,8 @@ fn toolbar46_gpu_upload_every_vector_icon_and_switch_styles() {
     let _gpu_gate = crate::gpu_test_support::lock();
     use eframe::{egui_wgpu, wgpu};
     let mut create = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    create.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
-    create.native_adapter_selector = Some(Arc::new(|adapters, _| {
-        adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == wgpu::Backend::Metal && i.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    i.name.contains("RTX 5090") && i.backend == wgpu::Backend::Vulkan && i.device_type == wgpu::DeviceType::DiscreteGpu
-                }
-            })
-            .cloned()
-            .ok_or_else(|| "Requires RTX 5090 / Vulkan / discrete".into())
-    }));
+    create.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
+    create.native_adapter_selector = Some(Arc::new(|adapters, _| li_testkit::gpu::select_adapter(adapters)));
     let mut setup = egui_wgpu::WgpuSetup::CreateNew(create);
     crate::gpu_canvas::use_adapter_limits_with(&mut setup, |a| {
         assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(a), wgpu::TextureFormat::Rgba32Float);

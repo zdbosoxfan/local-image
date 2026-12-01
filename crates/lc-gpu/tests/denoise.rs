@@ -55,7 +55,7 @@ fn ai_denoise_gpu_cancel_reads_as_a_cancelled_job() {
 }
 
 #[test]
-#[ignore = "required RTX 5090 acceptance; see docs/GPU-VALIDATION.md"]
+#[ignore = "required physical GPU acceptance; see docs/GPU-VALIDATION.md"]
 fn ai_denoise_gpu_transpose_and_shuffle() {
     let _gpu = support::lock();
     let s = Shape { c: 1, h: 16, w: 16 };
@@ -103,30 +103,19 @@ fn ai_denoise_gpu_transpose_and_shuffle() {
             assert_eq!(out[y * 32 + x], ((y % 2) * 2 + x % 2) as f32);
         }
     }
-    assert!(lightcraft_gpu::adapter_name().unwrap().contains("5090"));
+    li_testkit::gpu::assert_adapter(&li_gpu::device::current().expect("shared GPU device").adapter.get_info());
 }
 
 #[test]
-#[ignore = "approved pinned model copies required; run explicitly on the RTX 5090"]
-fn ai_denoise_real_models_match_tract_on_5090() {
+#[ignore = "approved pinned model copies and a physical GPU required; run explicitly"]
+fn ai_denoise_real_models_match_tract_on_hardware() {
     let _gpu = support::lock();
-    real_models_match_tract();
-    assert!(lightcraft_gpu::adapter_name().unwrap().contains("5090"));
-}
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-#[test]
-#[ignore = "approved pinned model copies and physical Apple Silicon Metal GPU required; run explicitly"]
-fn ai_denoise_real_models_match_tract_on_apple_silicon() {
-    let _gpu = support::lock();
-    let name = lightcraft_gpu::adapter_name().expect("physical Apple Silicon Metal GPU is required");
+    let name = lightcraft_gpu::adapter_name().expect("physical GPU is required");
     let shared = li_gpu::device::current().expect("production GPU context must register its shared device");
     let info = shared.adapter.get_info();
-    assert!(info.name.contains("Apple"), "Apple Silicon adapter required: {info:?}");
-    assert_eq!(info.backend, wgpu::Backend::Metal, "Metal backend required: {info:?}");
-    assert_ne!(info.device_type, wgpu::DeviceType::Cpu, "software adapters do not count: {info:?}");
+    li_testkit::gpu::assert_adapter(&info);
     assert_eq!(name, format!("{} ({:?})", info.name, info.backend), "denoiser and production shared device must identify the same adapter");
-    eprintln!("Apple Silicon denoise parity: adapter {info:?}, shared device {}", shared.id());
+    eprintln!("denoise parity: adapter {info:?}, shared device {}", shared.id());
     real_models_match_tract();
 }
 

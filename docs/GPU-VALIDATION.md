@@ -29,9 +29,12 @@ with other builds, GPU tests and inference idle. Preserve source manifests, comm
 adapter logs. Each command must report exactly one test passed, no skipped test, and no
 unexpected fallback. Record RTX 5090, Vulkan and DiscreteGpu identity; do not infer hardware
 from environment flags. These are numerical/correctness gates, not performance measurements.
+The GPU gates share one adapter check (`li_testkit::gpu`): a hardware Vulkan adapter (Metal on
+macOS), discrete before integrated, never a software one. `LI_GPU_TEST_ADAPTER` makes them
+insist on one card by name.
 
 ```sh
-export LC_REQUIRE_GPU=1 LOCAL_IMAGE_REQUIRE_GPU=1 LIGHTCRAFT_GPU=1
+export LC_REQUIRE_GPU=1 LOCAL_IMAGE_REQUIRE_GPU=1 LIGHTCRAFT_GPU=1 LI_GPU_TEST_ADAPTER="RTX 5090"
 export LOCAL_IMAGE_GPU_BACKEND=vulkan WGPU_BACKEND=vulkan
 export CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=1
 
@@ -60,14 +63,14 @@ cargo +1.98.1 test --offline --frozen -p photocraft-gpu --test scaled_view \
 
 The haze gate asserts a non-CPU adapter and acquires only a production device.
 Invoking it without physical hardware must fail. The denoiser graph tests require no model
-downloads. The separately existing `ai_denoise_real_models_match_tract_on_5090` keeps its
+downloads. The separately existing `ai_denoise_real_models_match_tract_on_hardware` keeps its
 original pinned-model prerequisite and opt-in schedule; it is not included by a broad
 `--ignored` command here.
 
 The other fourteen gates drive the full offscreen Photocraft app (real pointer input, live
-view textures) against independent CPU oracles. Their harness asserts an RTX 5090 Vulkan
-DiscreteGpu adapter with Rgba32Float accumulation and f16 canvas support; on macOS it admits
-a hardware Metal adapter instead, which is useful for local checks but is not acceptance. Run
+view textures) against independent CPU oracles. Their harness asserts the shared adapter check
+with Rgba32Float accumulation and f16 canvas support; a Mac's Metal adapter passes it, which is
+useful for local checks but is not acceptance. Run
 them in the same environment, one test per command:
 
 ```sh
@@ -150,7 +153,7 @@ without one. Run them serially on the RTX 5090 machine with the environment of t
 above before a release candidate ships; each command must report exactly one test passed. The
 layer-drag gate also needs `LC_DEVELOP_A_RAW` (a raw of at least 45 MP) and asserts a 16.7 ms UI
 frame; the AI Denoise gate needs `LOCAL_IMAGE_DENOISE_RAW` (a raw) and `LOCAL_IMAGE_DENOISE_MODELS`
-(the model cache). The Background overlay gate also accepts a Metal adapter on macOS.
+(the model cache). On macOS they accept a hardware Metal adapter.
 
 ```sh
 cargo test --locked -p lightcraft-ui-egui --lib \

@@ -803,9 +803,7 @@ fn lama_real_brush_gpu_confirm_stays_responsive_and_undoes() {
     let mut setup = crate::gpu_canvas::wgpu_setup();
     crate::gpu_canvas::use_adapter_limits_with(&mut setup, |adapter| {
         let info = adapter.get_info();
-        assert_eq!(info.backend, eframe::wgpu::Backend::Vulkan);
-        assert_eq!(info.device_type, eframe::wgpu::DeviceType::DiscreteGpu);
-        assert!(info.name.contains("RTX 5090"), "{info:?}");
+        li_testkit::gpu::assert_adapter(&info);
         eprintln!("LaMa real app adapter: {info:?}");
     });
     let mut h = Harness::builder().with_size(vec2(1280.0, 800.0)).with_max_steps(64).wgpu_setup(setup).build_eframe(move |cc| {

@@ -292,8 +292,7 @@ fn restoration_ui_real_5090_preview_apply_speed() {
     settings.comfy_host = "127.0.0.1".into();
     let rs = egui_kittest::wgpu::create_render_state(crate::gpu_canvas::wgpu_setup(), eframe::egui_wgpu::RendererOptions::PREDICTABLE);
     let gpu = rs.adapter.get_info();
-    assert_ne!(gpu.device_type, eframe::wgpu::DeviceType::Cpu, "real GPU required");
-    assert!(gpu.name.contains("5090"), "RTX 5090 required: {gpu:?}");
+    li_testkit::gpu::assert_adapter(&gpu);
     eprintln!("Restoration preview GPU: {gpu:?}");
     let mut session = photocraft_engine::Session::new();
     session.execute("file.new", json!({"width": 256, "height": 192})).unwrap();
@@ -376,8 +375,7 @@ fn restoration_ui_local_real_5090_colourise_and_repair() {
     config.model_directory = dir.to_string_lossy().into();
     let rs = egui_kittest::wgpu::create_render_state(crate::gpu_canvas::wgpu_setup(), eframe::egui_wgpu::RendererOptions::PREDICTABLE);
     let gpu = rs.adapter.get_info();
-    assert_ne!(gpu.device_type, eframe::wgpu::DeviceType::Cpu);
-    assert!(gpu.name.contains("5090"), "{gpu:?}");
+    li_testkit::gpu::assert_adapter(&gpu);
     eprintln!("RESTORE_UI_GPU {gpu:?}");
     let input = image::open(exports.join("astronaut.png")).unwrap().to_rgba8();
     let mut input = image::imageops::resize(&input, 257, 193, image::imageops::FilterType::CatmullRom);

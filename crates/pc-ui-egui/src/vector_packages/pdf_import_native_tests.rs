@@ -252,12 +252,9 @@ fn pdf_raster_design_system_screens() {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = eframe::wgpu::Backends::VULKAN;
     setup.native_adapter_selector = Some(Arc::new(|adapters, _| {
-        let a = adapters
-            .iter()
-            .find(|a| a.get_info().device_type == eframe::wgpu::DeviceType::DiscreteGpu && a.get_info().name.contains("5090"))
-            .ok_or("RTX 5090 required")?;
+        let a = li_testkit::gpu::select_adapter(adapters)?;
         eprintln!("PDF UI adapter: {:?}", a.get_info());
-        Ok(a.clone())
+        Ok(a)
     }));
     let renderer = egui_kittest::wgpu::WgpuTestRenderer::from_setup(eframe::egui_wgpu::WgpuSetup::CreateNew(setup));
     let mut session = Session::new();
