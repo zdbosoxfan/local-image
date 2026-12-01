@@ -78,6 +78,8 @@ pub(crate) fn attach(layer: &Layer, record: &mut LayerRecord) -> Result<(), Stri
 }
 
 const MAX_GEOMETRY_POINTS: usize = 262_144;
+/// Most subpaths or knots in one path, and most character or paragraph runs, a record may hold.
+const MAX_ENTRIES: usize = 16384;
 
 /// Admit untrusted native geometry before calling either the flattener or stroker.
 /// This digest binds edits, but is not authentication of private JSON contents.
@@ -89,7 +91,7 @@ fn shape_geometry_cost(shape: &ShapeLayer, mask: &photocraft_doc::VectorMask) ->
         return Err(bad());
     }
     let metrics = |path: &photocraft_doc::Path, tolerance: f64| -> Result<(usize, usize, f64), String> {
-        if path.subpaths.len() > 16384 {
+        if path.subpaths.len() > MAX_ENTRIES {
             return Err(bad());
         }
         let mut knots = 0usize;
@@ -97,7 +99,7 @@ fn shape_geometry_cost(shape: &ShapeLayer, mask: &photocraft_doc::VectorMask) ->
         let mut length = 0.0;
         for subpath in &path.subpaths {
             knots = knots.checked_add(subpath.knots.len()).ok_or_else(bad)?;
-            if knots > 16384 {
+            if knots > MAX_ENTRIES {
                 return Err(bad());
             }
             if subpath
@@ -187,8 +189,8 @@ pub(crate) fn restore(layer: &mut Layer, record: &LayerRecord, format: PixelForm
             let LayerContent::Text(text) = &mut layer.content else { return Err(bad()) };
             let runs: Vec<photocraft_doc::text::TextRun> = serde_json::from_value(content["runs"].clone()).map_err(|_| bad())?;
             let paragraphs: Vec<photocraft_doc::text::ParagraphRun> = serde_json::from_value(content["paragraphs"].clone()).map_err(|_| bad())?;
-            if runs.len() > 16384
-                || paragraphs.len() > 16384
+            if runs.len() > MAX_ENTRIES
+                || paragraphs.len() > MAX_ENTRIES
                 || runs.iter().try_fold(0usize, |n, run| n.checked_add(run.len)) != Some(text.text.len())
                 || paragraphs.iter().try_fold(0usize, |n, run| n.checked_add(run.len)) != Some(text.text.len())
             {
