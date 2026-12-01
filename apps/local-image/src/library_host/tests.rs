@@ -1785,7 +1785,7 @@ fn overwrite_original_gpu_real_canvas_and_library_reload() {
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor { backends: new.instance_descriptor.backends, ..wgpu::InstanceDescriptor::new_without_display_handle() });
     let config = egui_wgpu::WgpuConfiguration { wgpu_setup: setup, ..Default::default() };
-    let rs = block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).expect("real GPU required");
+    let rs = crate::services::block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).expect("real GPU required");
     let info = rs.adapter.get_info();
     assert_eq!(info.backend, if cfg!(target_os = "macos") { wgpu::Backend::Metal } else { wgpu::Backend::Vulkan });
     assert_ne!(info.device_type, wgpu::DeviceType::Cpu, "hardware GPU required");
@@ -2129,25 +2129,6 @@ fn roundtrip_cpu_grid_loupe_and_save_shortcut_show_the_edited_pixels() {
     roundtrip_edited_pixels(None);
 }
 
-/// No new executor dependency: wake the polling thread for adapter/device creation.
-fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
-    struct WakeThread(std::thread::Thread);
-    impl std::task::Wake for WakeThread {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-    let waker = std::task::Waker::from(Arc::new(WakeThread(std::thread::current())));
-    let mut cx = std::task::Context::from_waker(&waker);
-    let mut future = std::pin::pin!(future);
-    loop {
-        match future.as_mut().poll(&mut cx) {
-            std::task::Poll::Ready(value) => return value,
-            std::task::Poll::Pending => std::thread::park(),
-        }
-    }
-}
-
 #[test]
 fn roundtrip_gpu_grid_loupe_and_save_shortcut_show_the_edited_pixels() {
     use eframe::{egui_wgpu, wgpu};
@@ -2162,13 +2143,13 @@ fn roundtrip_gpu_grid_loupe_and_save_shortcut_show_the_edited_pixels() {
     let egui_wgpu::WgpuSetup::CreateNew(new) = &setup else { panic!("expected GPU setup") };
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor { backends: new.instance_descriptor.backends, ..wgpu::InstanceDescriptor::new_without_display_handle() });
-    let adapters = block_on(instance.enumerate_adapters(new.instance_descriptor.backends));
+    let adapters = crate::services::block_on(instance.enumerate_adapters(new.instance_descriptor.backends));
     if !adapters.iter().any(|a| matches!(a.get_info().device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu)) {
         eprintln!("skipped: no GPU adapter for Compositing → Library round trip");
         return;
     }
     let config = egui_wgpu::WgpuConfiguration { wgpu_setup: setup, ..Default::default() };
-    let rs = block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).unwrap();
+    let rs = crate::services::block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).unwrap();
     let info = rs.adapter.get_info();
     eprintln!("round-trip GPU test: {} ({:?}, {:?})", info.name, info.backend, info.device_type);
     assert!(matches!(info.device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu));
@@ -3495,7 +3476,7 @@ fn lrc_module_clicks_remain_interactive_with_the_real_gpu_canvas() {
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor { backends: new.instance_descriptor.backends, ..wgpu::InstanceDescriptor::new_without_display_handle() });
     let config = egui_wgpu::WgpuConfiguration { wgpu_setup: setup, ..Default::default() };
-    let rs = block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).expect("real GPU required");
+    let rs = crate::services::block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).expect("real GPU required");
     let info = rs.adapter.get_info();
     assert_ne!(info.device_type, wgpu::DeviceType::Cpu, "software adapters do not count");
     let (dir, mut host) = workflow_host("lrc-gpu-clicks");
