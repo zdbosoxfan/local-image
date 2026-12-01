@@ -908,7 +908,7 @@ pub fn area(path: &PathData, rule: FillRule) -> f64 {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
 
     fn square(x: f64, y: f64, size: f64) -> PathData {
@@ -934,7 +934,7 @@ mod dsfix_tests {
         }
     }
     #[test]
-    fn dsfix_fallback_accepts_more_than_1024_chords_and_keeps_a_finite_cap() {
+    fn flatten_fallback_keeps_dense_rings_and_refuses_past_its_cap() {
         let ring = |n| {
             let points: Vec<_> = (0..n)
                 .map(|i| {

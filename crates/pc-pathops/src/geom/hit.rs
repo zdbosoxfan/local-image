@@ -95,6 +95,15 @@ mod tests {
         let l = shapes::line(Point::new(0.0, 0.0), Point::new(10.0, 10.0));
         assert!(intersects_rect(&l, FillRule::NonZero, Rect::new(4.0, 0.0, 6.0, 10.0)));
     }
+
+    #[test]
+    fn marquee_in_evenodd_hole_misses() {
+        let mut path = crate::geom::shapes::rectangle(Rect::new(0., 0., 10., 10.));
+        path.subpaths.extend(crate::geom::shapes::rectangle(Rect::new(3., 3., 7., 7.)).subpaths);
+        let marquee = Rect::new(4., 4., 6., 6.);
+        assert!(!intersects_rect(&path, FillRule::EvenOdd, marquee));
+        assert!(intersects_rect(&path, FillRule::NonZero, marquee));
+    }
 }
 
 #[cfg(test)]
@@ -117,19 +126,5 @@ mod regress_tests {
         bp.curve_to(c.p1, c.p2, c.p3);
         let worst = (0..=200).map(|i| distance_to_outline(&bp, c.eval(i as f64 / 200.0))).fold(0.0, f64::max);
         assert!(worst < 1e-6, "{worst}");
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
-    use super::*;
-    #[test]
-    fn dsfix_marquee_in_evenodd_hole_misses() {
-        let mut path = crate::geom::shapes::rectangle(Rect::new(0., 0., 10., 10.));
-        path.subpaths.extend(crate::geom::shapes::rectangle(Rect::new(3., 3., 7., 7.)).subpaths);
-        let marquee = Rect::new(4., 4., 6., 6.);
-        assert!(!intersects_rect(&path, FillRule::EvenOdd, marquee));
-        assert!(intersects_rect(&path, FillRule::NonZero, marquee));
     }
 }
