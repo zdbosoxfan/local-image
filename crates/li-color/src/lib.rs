@@ -4,8 +4,14 @@
 //! - Chromatic adaptation (Bradford), correlated colour temperature ↔ chromaticity, and the
 //!   temperature/tint white-balance model ([`cct`]).
 //! - Transfer functions (sRGB, gamma, PQ, HLG) in [`transfer`].
-//! - Perceptual spaces: OkLab / OkLCh, HSL/HSV in [`perceptual`].
-//! - Tone-curve splines in [`spline`].
+//! - Perceptual spaces: OkLab / OkLCh, HSL/HSV in [`perceptual`] (linear Rec.2020) and
+//!   [`srgb_perceptual`] (sRGB primaries).
+//! - Tone-curve splines in [`spline`]; ICC `curv`/`para` tone curves in [`curve`].
+//! - Source colour spaces and their conversion to the working space in [`space`].
+//! - f64 matrix, CIE XYZ ↔ L*a*b* and chromatic-adaptation helpers in [`cms_math`]; f32 document
+//!   conversions (CMYK, Lab, gray) in [`convert`].
+//! - 3D LUT interpolation in [`lut`] and Color Lookup files (`.cube`, `.3dl`, `.look`) in [`lutfile`].
+//! - DNG camera calibration in [`camera`] and DNG profile look data in [`profile`].
 //!
 //! The pipeline's working space is **linear Rec.2020, D65** ([`WORKING`]).
 #![forbid(unsafe_code)]
@@ -13,6 +19,7 @@
 #![expect(clippy::map_err_ignore, reason = "baseline 2026-10-25: unreviewed")]
 #![cfg_attr(test, expect(clippy::allow_attributes_without_reason, reason = "baseline 2026-10-25: unreviewed"))]
 
+pub mod camera;
 pub mod cct;
 pub mod cms_math;
 pub mod convert;
@@ -20,6 +27,7 @@ pub mod curve;
 pub mod lut;
 pub mod lutfile;
 pub mod perceptual;
+pub mod profile;
 pub mod space;
 pub mod spline;
 pub mod srgb_perceptual;
@@ -285,7 +293,3 @@ mod tests {
         }
     }
 }
-
-pub mod camera;
-
-pub mod profile;

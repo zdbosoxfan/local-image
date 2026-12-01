@@ -16,5 +16,13 @@ RawTherapee source snapshot: `5f486d3678b34c74ba0c63571c17babe20935019`.
   application's CCT estimator. Rust xy↔CCT round trips and matrices agree within **1e-6**.
   ForwardMatrix, AnalogBalance, CameraCalibration and re-derived WB have separate Rust tests.
 
+The triple-illuminant vectors written inline in `src/camera.rs`
+(`triple_illuminant_weights_match_adobe_sdk_reference` and
+`triple_illuminant_calibrated_matrices_and_forward_path`) came from a one-off harness that
+compiled Adobe DNG SDK `dng_temperature`, `CalculateTripleIlluminantWeights`,
+`FindXYZtoCamera_Triple` and `SetWhiteXY` from the Android mirror at commit
+`de700ad461e35af50b28b861943a0b0753b10929`.
+That harness is not in the repository and has no regeneration script.
+
 No DNG SDK code or proprietary curve/profile data is bundled. See
 `licenses/rawtherapee-NOTICE.md` for attribution and intentional headroom differences.

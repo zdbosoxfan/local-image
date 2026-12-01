@@ -3,7 +3,7 @@
 
 pub use crate::transfer::{linear_to_srgb, srgb_to_linear};
 
-/// Naive CMYK → RGB (no profile): `(1 − c)(1 − k)`. Kept for reference and tests.
+/// Naive CMYK → RGB (no profile): `(1 − c)(1 − k)`.
 pub fn cmyk_to_rgb_naive(c: [f32; 4]) -> [f32; 3] {
     let k = 1.0 - c[3];
     [(1.0 - c[0]) * k, (1.0 - c[1]) * k, (1.0 - c[2]) * k]
@@ -98,7 +98,7 @@ mod parity {
             if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
         }
 
-        /// Naive CMYK → RGB (no profile): `(1 − c)(1 − k)`. Kept for reference and tests.
+        /// Naive CMYK → RGB (no profile): `(1 − c)(1 − k)`.
         pub fn cmyk_to_rgb_naive(c: [f32; 4]) -> [f32; 3] {
             let k = 1.0 - c[3];
             [(1.0 - c[0]) * k, (1.0 - c[1]) * k, (1.0 - c[2]) * k]
