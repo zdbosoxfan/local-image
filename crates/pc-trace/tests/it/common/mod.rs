@@ -40,25 +40,25 @@ struct Outline {
     scale: f64,
     x: f64,
 }
+impl Outline {
+    /// Font units grow upward; the canvas grows downward from this baseline.
+    const BASELINE: f64 = 172.;
+    fn at(&self, x: f32, y: f32) -> (f64, f64) {
+        (self.x + f64::from(x) * self.scale, Self::BASELINE - f64::from(y) * self.scale)
+    }
+}
 impl ttf_parser::OutlineBuilder for Outline {
     fn move_to(&mut self, x: f32, y: f32) {
-        self.path.move_to((self.x + f64::from(x) * self.scale, 172. - f64::from(y) * self.scale));
+        self.path.move_to(self.at(x, y));
     }
     fn line_to(&mut self, x: f32, y: f32) {
-        self.path.line_to((self.x + f64::from(x) * self.scale, 172. - f64::from(y) * self.scale));
+        self.path.line_to(self.at(x, y));
     }
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        self.path.quad_to(
-            (self.x + f64::from(x1) * self.scale, 172. - f64::from(y1) * self.scale),
-            (self.x + f64::from(x) * self.scale, 172. - f64::from(y) * self.scale),
-        );
+        self.path.quad_to(self.at(x1, y1), self.at(x, y));
     }
     fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-        self.path.curve_to(
-            (self.x + f64::from(x1) * self.scale, 172. - f64::from(y1) * self.scale),
-            (self.x + f64::from(x2) * self.scale, 172. - f64::from(y2) * self.scale),
-            (self.x + f64::from(x) * self.scale, 172. - f64::from(y) * self.scale),
-        );
+        self.path.curve_to(self.at(x1, y1), self.at(x2, y2), self.at(x, y));
     }
     fn close(&mut self) {
         self.path.close_path();
