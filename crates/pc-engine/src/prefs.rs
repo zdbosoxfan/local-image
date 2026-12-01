@@ -1550,7 +1550,7 @@ impl Session {
         let (mut prefs, mut rejected) = lenient::<Preferences>(v).map_err(|e| format!("preferences: {e}"))?;
         // A damaged profile falls back to its workspace's first built-in; bindings are kept.
         for library in [false, true] {
-            let builtins = if library { ["Lightroom", "Capture One"] } else { ["Photoshop", "Affinity Photo"] };
+            let builtins = li_keys::profiles::builtin_profiles(library);
             let workspace = prefs.shortcut_profiles.workspace_mut(library);
             for profile in workspace.custom.values_mut() {
                 if !builtins.contains(&profile.parent.as_str()) {

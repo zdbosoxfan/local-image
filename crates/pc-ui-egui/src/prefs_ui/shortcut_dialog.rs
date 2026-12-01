@@ -250,8 +250,7 @@ pub(super) fn shortcuts_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, f: &mut
         let library = scope == "library";
         let workspace = profiles.workspace_mut(library);
         let previous = workspace.active.clone();
-        let builtins = if library { ["Lightroom", "Capture One"] } else { ["Photoshop", "Affinity Photo"] };
-        let mut names: Vec<String> = builtins.iter().map(|name| (*name).into()).collect();
+        let mut names: Vec<String> = li_keys::profiles::builtin_profiles(library).map(String::from).into();
         names.extend(workspace.custom.keys().cloned());
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Profile").color(t.text_dim));
