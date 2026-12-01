@@ -44,8 +44,14 @@ fn has_paths(pdf: &Pdf) -> bool {
         false
     })
 }
+fn image_streams(pdf: &Pdf) -> impl Iterator<Item = Stream<'_>> {
+    pdf.objects().into_iter().filter_map(|o| match o {
+        Object::Stream(s) if s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n| n.as_ref() == b"Image") => Some(s),
+        _ => None,
+    })
+}
 fn images(pdf: &Pdf) -> usize {
-    pdf.objects().into_iter().filter(|o| matches!(o,Object::Stream(s) if s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n|n.as_ref()==b"Image"))).count()
+    image_streams(pdf).count()
 }
 fn files(bytes: &[u8], label: &str) -> PathBuf {
     let dir = std::env::current_dir().unwrap().join("target/refvec/pdf21");
@@ -452,9 +458,15 @@ fn pdf_export_strokes_dashes_alignment_and_unsupported_warning() {
     let image_rect = photocraft_compose::composite_bounds(&d.layers[0], d.bounds()).unwrap().intersect(&d.bounds());
     let rgba = photocraft_compose::render(&d, image_rect).to_rgba8();
     let rgb = rgba.pixels.as_chunks::<4>().0.iter().flat_map(|p| p[..3].iter().copied()).collect::<Vec<_>>();
-    assert!(pdf.objects().into_iter().any(|o|matches!(o,Object::Stream(s) if s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n|n.as_ref()==b"Image") && s.decoded().is_ok_and(|v|v.as_ref()==rgb.as_slice()))),"embedded fallback RGB equals native compositor exactly");
+    assert!(
+        image_streams(&pdf).any(|s| s.decoded().is_ok_and(|v| v.as_ref() == rgb.as_slice())),
+        "embedded fallback RGB equals native compositor exactly"
+    );
     let alpha = rgba.pixels.as_chunks::<4>().0.iter().map(|p| p[3]).collect::<Vec<_>>();
-    assert!(pdf.objects().into_iter().any(|o|matches!(o,Object::Stream(s) if s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n|n.as_ref()==b"Image") && s.decoded().is_ok_and(|v|v.as_ref()==alpha.as_slice()))),"embedded fallback alpha equals native compositor exactly");
+    assert!(
+        image_streams(&pdf).any(|s| s.decoded().is_ok_and(|v| v.as_ref() == alpha.as_slice())),
+        "embedded fallback alpha equals native compositor exactly"
+    );
     oracle(&d, "diamond-raster-warning");
 }
 #[test]
