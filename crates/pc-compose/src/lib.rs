@@ -818,9 +818,7 @@ pub fn effect_outline(layer: &Layer) -> Option<&photocraft_doc::vector::Path> {
 /// path where the fill fades out (psd-tools stroke-effects).
 fn effect_shape(layer: &Layer, rect: Rect, cx: &Ctx) -> Vec<f32> {
     let n = rect.width() as usize * rect.height() as usize;
-    if let LayerContent::Group(group) = &layer.content
-        && group.isolation == photocraft_doc::GroupIsolation::NonIsolated
-    {
+    if let Some(group) = pdf_group::non_isolated(layer) {
         let backdrop = cx.backdrop_for(layer, rect);
         return pdf_group::prepare(layer, group, &backdrop, cx).actual_shape;
     }
@@ -1460,10 +1458,7 @@ fn composite_layer_plain(layer: &Layer, clipped: &[Layer], backdrop: &mut Buffer
         return;
     }
     let opacity = layer.opacity * layer.fill_opacity;
-    let prepared_group = match &layer.content {
-        LayerContent::Group(group) if group.isolation == photocraft_doc::GroupIsolation::NonIsolated => Some(pdf_group::prepare(layer, group, backdrop, cx)),
-        _ => None,
-    };
+    let prepared_group = pdf_group::non_isolated(layer).map(|group| pdf_group::prepare(layer, group, backdrop, cx));
     if cx.capture_done() {
         return;
     }
@@ -1826,7 +1821,7 @@ fn effect_maps(layer: &Layer, cx: &Ctx) -> std::sync::Arc<effects::FxMaps> {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     layer_identity(layer, &mut h, &mut |_| {});
     (cx.paint_key, cx.mode, cx.depth, cx.canvas, cx.suppress_adjustments, cx.counterfactual_root.map(|id| id.0)).hash(&mut h);
-    if matches!(&layer.content,LayerContent::Group(g) if g.isolation==photocraft_doc::GroupIsolation::NonIsolated) {
+    if pdf_group::non_isolated(layer).is_some() {
         cx.backdrop_key.hash(&mut h);
     }
     (region.x0, region.y0, region.x1, region.y1).hash(&mut h);
@@ -1918,7 +1913,7 @@ fn composite_atop(layer: &Layer, base: &mut Buffer, cx: &Ctx) {
     }
     let enabled = cx.suppress_adjustments.then(|| cx.derived(false, cx.capture.clone()));
     let cx = enabled.as_ref().unwrap_or(cx);
-    if matches!(&layer.content,LayerContent::Group(g) if g.isolation==photocraft_doc::GroupIsolation::NonIsolated) {
+    if pdf_group::non_isolated(layer).is_some() {
         let mut opaque = Buffer { rect: base.rect, px: base.px.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect() };
         composite_layer_covered(layer, &[], &mut opaque, cx, None);
         for (p, q) in base.px.iter_mut().zip(&opaque.px) {
