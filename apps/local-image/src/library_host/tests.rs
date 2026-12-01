@@ -18,14 +18,11 @@ fn raw_standin_uses_shared_container_orientation_before_development() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("synthetic.arw");
     std::fs::write(&path, &bytes).unwrap();
-    let old = photocraft_ui_egui::filmstrip_ui::thumbnail(&path).unwrap();
     let preview = lightcraft_engine::files::fs_preview_loader()(path.to_str().unwrap(), 128).unwrap();
-    assert_eq!(old.size, [48, 32], "legacy filmstrip ignores RAW container orientation");
     assert_eq!((preview.width, preview.height), (32, 48), "shared preview applies container orientation before sensor decode");
     let source = lightcraft_codecs::decode(&jpeg, Default::default()).unwrap().to_srgb8();
     // Clockwise rotation: first output pixel is the old bottom-left pixel.
     assert_eq!(preview.data[0], source.data[31 * 48]);
-    eprintln!("RAW orientation: old 48x32 landscape, shared 32x48 portrait, first oriented pixel exact");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -52,25 +49,6 @@ fn host_developed_thumbnail_is_library_texture_and_preserves_selection() {
     let golden = egui::ColorImage::from_rgba_unmultiplied(actual.size, &expected.as_bytes());
     assert_eq!(actual.pixels, golden.pixels, "0 differing channels against Library's developed and cropped render");
     assert!(actual.size[0] < actual.size[1]);
-    let legacy_start = std::time::Instant::now();
-    let legacy = filmstrip_ui::thumbnail(std::path::Path::new(&path)).unwrap();
-    let legacy_ms = legacy_start.elapsed().as_secs_f64() * 1000.0;
-    let bytes: Vec<_> = legacy.pixels.iter().flat_map(|p| p.to_array()).collect();
-    let old = image::RgbaImage::from_raw(legacy.size[0] as u32, legacy.size[1] as u32, bytes).unwrap();
-    let old = image::imageops::crop_imm(&old, 0, 0, old.width() / 2, old.height()).to_image();
-    let old = image::imageops::resize(&old, actual.size[0] as u32, actual.size[1] as u32, image::imageops::FilterType::Triangle);
-    let legacy_error = actual
-        .pixels
-        .iter()
-        .zip(old.pixels())
-        .map(|(p, old)| p.to_array().iter().zip(old.0).take(3).map(|(a, b)| a.abs_diff(b) as f64).sum::<f64>())
-        .sum::<f64>()
-        / (actual.pixels.len() * 3) as f64;
-    assert!(legacy_error > 5.0);
-    eprintln!(
-        "catalog golden: old dimensions {:?}, developed {:?}, old normalized-crop RGB MAE={legacy_error:.3}, new MAE=0, legacy decode {legacy_ms:.3} ms",
-        legacy.size, actual.size
-    );
     assert!(h.host.filmstrip_previews.folder.is_none(), "catalog thumbnails start no extra workers/cache");
     assert_eq!(h.host.library.as_ref().unwrap().session.selection, before_selection);
     assert_eq!(serde_json::to_value(&h.host.library.as_ref().unwrap().session.catalog).unwrap(), before_catalog);
