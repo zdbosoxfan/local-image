@@ -261,7 +261,7 @@ fn touches(op: &Op, id: PhotoId) -> bool {
 }
 
 fn overwrite(s: &mut Session, pl: &Plan, format: ExportFormat) -> Result<Value> {
-    let _ = s.end_interaction();
+    s.end_interaction()?;
     let original = read_original(s, &pl.path).map_err(|e| bad(C, e))?;
     let opts = options_like(&original, format)?;
     s.media.forget(pl.id);
@@ -328,7 +328,7 @@ fn overwrite(s: &mut Session, pl: &Plan, format: ExportFormat) -> Result<Value> 
 /// Write the render beside the original (`<name>.<ext>`, a free name), optionally added to the
 /// library stacked on top of the original.
 fn beside(s: &mut Session, pl: &Plan, p: &Value) -> Result<Value> {
-    let _ = s.end_interaction();
+    s.end_interaction()?;
     let opts = match pl.format {
         Some(f) => options_like(&read_original(s, &pl.path).map_err(|e| bad(C, e))?, f)?,
         // a raw (or a format we can't write): a high-quality sRGB JPEG
