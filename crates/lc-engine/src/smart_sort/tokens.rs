@@ -326,6 +326,36 @@ mod tests {
         assert_eq!(out[3].0, "four");
         assert_eq!(norm(&out[3].1), "one/three");
     }
+
+    #[test]
+    fn error_messages_and_precedence() {
+        let err = |pattern: &str, file: bool| validate(pattern, file).unwrap_err();
+        assert_eq!(err("{seq}", false), "token not allowed in folder pattern: {seq}");
+        assert_eq!(err("{seq:x}", false), "token not allowed in folder pattern: {seq:x}");
+        assert_eq!(err("{original}", false), "token not allowed in folder pattern: {original}");
+        assert_eq!(err("{seq:x}", true), "invalid sequence padding {seq:x}");
+        assert_eq!(err("{seq:12}", true), "sequence padding must be 1..=9 in {seq:12}");
+        assert_eq!(err("{a{b}", true), "unknown token {a{b}");
+        // Brace errors anywhere in the pattern win over token errors.
+        assert_eq!(err("{wat}/{event", false), "unclosed token placeholder");
+        assert_eq!(err("{wat}_x}", true), "unmatched '}'");
+        assert_eq!(err("{wat}_{}", true), "empty token placeholder");
+        // Tokens are checked left to right.
+        assert_eq!(err("{wat}_{seq:0}", true), "unknown token {wat}");
+        assert_eq!(err("{seq:0}_{wat}", true), "sequence padding must be 1..=9 in {seq:0}");
+        // The whole pattern is checked before any value is needed.
+        assert_eq!(expand_file("{seq}_{wat}", &TokenValues::default()).unwrap_err(), "unknown token {wat}");
+        assert_eq!(expand_folder("{event}/{wat", &TokenValues::default()).unwrap_err(), "unclosed token placeholder");
+    }
+
+    #[test]
+    fn literals_and_values_keep_their_segments() {
+        let v = TokenValues { event: "a/b".into(), folder: "F".into(), seq: Some(3), ..Default::default() };
+        assert_eq!(norm(&expand_folder("x {event} é/{folder}-y//z", &v).unwrap()), "x a_b é/F-y/z");
+        assert_eq!(expand_file("é{seq:2}-{event}.", &v).unwrap(), "é03-a_b");
+        assert_eq!(expand_file("plain", &v).unwrap(), "plain");
+        assert_eq!(norm(&expand_folder("", &v).unwrap()), "");
+    }
 }
 
 #[cfg(test)]
