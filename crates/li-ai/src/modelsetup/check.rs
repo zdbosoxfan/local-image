@@ -259,7 +259,8 @@ pub fn check(m: &ModelCheck) -> Checked {
     }
     for c in caps.iter().filter(|c| !c.ok && c.name != "upscale" && !c.detail.starts_with("needs ")) {
         let severity = if c.name == "create" && r.edit.is_none() { super::issue::Severity::Blocker } else { super::issue::Severity::Warning };
-        let mut i = Issue::new("TemplateUnusable", key, &[("template", template_of(r, &c.name)), ("detail", c.detail.clone())]);
+        let template = graph_of(r, &c.name).map(|g| g.template.clone()).unwrap_or_default();
+        let mut i = Issue::new("TemplateUnusable", key, &[("template", template), ("detail", c.detail.clone())]);
         i.severity = severity;
         issues.push(i);
     }
@@ -427,15 +428,6 @@ fn commercial_text(c: Commercial) -> &'static str {
     }
 }
 
-fn template_of(r: &TemplateRecipe, capability: &str) -> String {
-    let g = match capability {
-        "edit" => r.edit.as_ref(),
-        "style" => r.style.as_ref(),
-        _ => r.create.as_ref().or(r.edit.as_ref()),
-    };
-    g.map(|g| g.template.clone()).unwrap_or_default()
-}
-
 /// A declared file's size, when the runtime data knows it (mirrors carry sizes).
 fn declared_size(rt: &Runtime, name: &str) -> Option<u64> {
     rt.mirror(name).map(|m| m.bytes)
@@ -511,5 +503,44 @@ mod tests {
             ])
         );
         assert!(option.fixes.is_empty());
+    }
+
+    #[test]
+    fn an_unusable_capability_names_the_template_it_builds_from() {
+        let info = crate::comfy::ObjectInfo::from_bytes(&serde_json::to_vec(&fixture("object_info.min.json")).unwrap()).unwrap();
+        let s = Snapshot::from_parts("127.0.0.1:8189", &fixture("system_stats.json"), info);
+        let graph = |template: &str| Some(TaskGraph { template: template.into(), ..Default::default() });
+        let identity = Identity::default();
+        let runtime = Runtime::default();
+        let named = |recipe: &TemplateRecipe, capability: &str| -> String {
+            let checked = check(&ModelCheck {
+                key: "m",
+                label: "Model",
+                file: "model.safetensors",
+                bytes: None,
+                identity: &identity,
+                recipe,
+                family: None,
+                server: &s,
+                runtime: &runtime,
+                local_bytes: &|_, _| None,
+                try_anyway: false,
+            });
+            let cap = checked.capabilities.iter().find(|c| c.name == capability && !c.ok).unwrap_or_else(|| panic!("{capability} fails"));
+            let issue = checked
+                .issues
+                .iter()
+                .find(|i| i.code == "TemplateUnusable" && i.args["detail"] == cap.detail)
+                .unwrap_or_else(|| panic!("TemplateUnusable for {capability} in {:#?}", checked.issues));
+            issue.args["template"].clone()
+        };
+
+        let style_only = TemplateRecipe { style: graph("style_tpl"), ..Default::default() };
+        assert_eq!(named(&style_only, "create"), "style_tpl");
+
+        let mut create_and_edit = TemplateRecipe { create: graph("create_tpl"), edit: graph("edit_tpl"), ..Default::default() };
+        create_and_edit.edit.as_mut().unwrap().refs = crate::template::RefCapacity::Fixed { node: "edit".into(), inputs: vec!["image1".into()] };
+        create_and_edit.controls.references = 1;
+        assert_eq!(named(&create_and_edit, "references"), "edit_tpl");
     }
 }
