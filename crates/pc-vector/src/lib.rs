@@ -424,7 +424,7 @@ pub fn midpoint_remap(u: f32, m: f32) -> f32 {
 }
 
 /// Opacity stops at `t` (stops sorted by location; 1.0 when empty).
-pub fn sample_opacity(stops: &[(f32, f32)], t: f32) -> f32 {
+fn sample_opacity(stops: &[(f32, f32)], t: f32) -> f32 {
     let (Some(first), Some(last)) = (stops.first(), stops.last()) else { return 1.0 };
     if t <= first.0 {
         return first.1;
