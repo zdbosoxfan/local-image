@@ -153,8 +153,8 @@ pub fn batch_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(tl!("Format")).color(t.text_dim));
                     widgets::dropdown(ui, "batch-format", &mut b.format, &[("png".into(), "PNG"), ("tiff".into(), "TIFF"), ("psd".into(), "PSD")], 120.0);
-                    let conflict_help = "If an output file exists, overwrite it, skip it, or save under a new name.";
-                    ui.label(RichText::new(tl!("Action")).color(t.text_dim)).on_hover_text(tl!(conflict_help));
+                    ui.label(RichText::new(tl!("Action")).color(t.text_dim))
+                        .on_hover_text(tl!("If an output file exists, overwrite it, skip it, or save under a new name."));
                     widgets::dropdown(
                         ui,
                         "batch-conflict",
@@ -329,10 +329,7 @@ pub(super) fn start_batch_with(
             let cancelled = ctl.is_cancelled();
             match res {
                 Ok(Some(dest)) => set(li_i18n::fmt(tl!("Saved {name}"), &[("name", &dest.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())])),
-                Ok(None) => {
-                    let skipped = "Skip";
-                    set(tl!(skipped).into());
-                }
+                Ok(None) => set(tl!("Skip").into()),
                 Err(_) if cancelled => set(tl!("Cancelled").into()),
                 Err(e) => set(format!("{e:#}")),
             }

@@ -343,6 +343,7 @@ fn every_tl_literal_is_translated() {
         "Background blur amount",
         "Background colour",
         "Background removal options",
+        "If an output file exists, overwrite it, skip it, or save under a new name.",
         "Colour",
         "IS-Net · CPU",
         "Install a Subject & Background model to use Standard.",
@@ -401,6 +402,33 @@ fn every_tl_literal_is_translated() {
             .collect();
         assert!(missing.is_empty(), "{}: untranslated tl! strings: {missing:#?}", l.code());
     }
+}
+
+/// The literal scanner only sees string literals written inside `tl!`, so a string bound to a
+/// local and passed as `tl!(name)` would skip the translation check. Write such strings inline.
+#[test]
+fn tl_literals_are_not_hidden_in_locals() {
+    let mut stack = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let mut hidden = Vec::new();
+    while let Some(d) = stack.pop() {
+        for entry in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                for line in text.lines() {
+                    let Some(rest) = line.trim_start().strip_prefix("let ") else { continue };
+                    let Some((name, value)) = rest.split_once(" = ") else { continue };
+                    let name = name.split(':').next().unwrap_or("").trim();
+                    if value.starts_with('"') && text.contains(&format!("tl!({name})")) {
+                        hidden.push(format!("{}: {name}", path.display()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(hidden.is_empty(), "string literals passed to tl! through a local: {hidden:#?}");
 }
 
 /// The literal scanner only sees `tl!` literals, so a message built with `format!` from English
