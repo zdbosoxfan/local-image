@@ -4,7 +4,6 @@
 use super::*;
 use crate::PhotocraftApp;
 use egui_kittest::{Harness, kittest::Queryable};
-static GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 type H = Harness<'static, PhotocraftApp>;
 fn harness() -> H {
     use eframe::{
@@ -96,7 +95,6 @@ fn open(h: &mut H, group: &str, label: &str) {
 #[test]
 fn path_effects45_full_app_rtx5090_preview_pointer_release_cancel_and_expand() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness();
     let before = h.state().session.active().unwrap().doc.clone();
     parity(&mut h, &before);

@@ -6,7 +6,6 @@ use crate::{PhotocraftApp, canvas::ViewXform};
 use egui_kittest::Harness;
 use photocraft_doc::{Color, ColorMode, Fill, Layer, LayerContent, Path, SampleType, ShapeLayer, Size, Subpath};
 type H = Harness<'static, PhotocraftApp>;
-static GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn harness(tool: Tool, nodes: usize) -> H {
     let mut setup = crate::gpu_canvas::wgpu_setup();
     crate::gpu_canvas::use_adapter_limits_with(&mut setup, |a| {
@@ -100,7 +99,6 @@ fn parity(a: &[[u8; 4]], b: &[[u8; 4]]) {
 #[test]
 fn distort41_gpu_full_app_every_tool_live_pixels_release_one_journal_undo_cancel() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for tool in Tool::ALL {
         let mut h = harness(tool, 64);
         let before = h.state().session.active().unwrap().doc.clone();
@@ -144,7 +142,6 @@ fn distort41_gpu_release_app_pointer_frames_2000_nodes_at_least_60hz() {
     let _gpu_gate = crate::gpu_test_support::lock();
     // This ignored gate must compile in debug but fail if invoked there.
     assert!(!cfg!(debug_assertions), "measure a release build");
-    let _lock = GPU_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for tool in Tool::ALL {
         let mut h = harness(tool, 2000);
         let journal = h.state().session.journal.len();
