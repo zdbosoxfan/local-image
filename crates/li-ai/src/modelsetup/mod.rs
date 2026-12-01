@@ -906,23 +906,13 @@ pub fn verify_models(
     Ok(out)
 }
 
-/// `Fill`, `Style references`, `Edit`.
-fn tool_label(capability: &str) -> String {
-    match capability {
-        "inpaint" => "Fill".to_owned(),
-        "style" => "Style references".to_owned(),
-        "prompt_enhancer" => "Prompt enhancer".to_owned(),
-        c => format!("{}{}", c[..1].to_ascii_uppercase(), &c[1..]),
-    }
-}
-
 /// The issues a verification found (failures and warnings, with the files involved, and the
 /// tools a template model's failures turn off).
 fn verification_issues(key: &str, m: &ModelState, t: &verify::Target, v: &state::Verified) -> Vec<Issue> {
     let mut out = Vec::new();
     for (cap, r) in &v.capabilities {
         let args = [
-            ("capability", tool_label(cap)),
+            ("capability", report::capability_title(cap).to_owned()),
             ("model", m.label.clone()),
             ("quant", t.quant.clone()),
             (
@@ -943,7 +933,7 @@ fn verification_issues(key: &str, m: &ModelState, t: &verify::Target, v: &state:
         out.extend(r.failure.iter().chain(&r.warnings).map(|code| Issue::new(code, Some(key), &args)));
     }
     if m.engine == "template" && status_after(v) == Status::PartiallyVerified {
-        out.extend(turned_off(v).map(|tool| Issue::new("VerifyTurnedOff", Some(key), &[("capability", tool_label(tool))])));
+        out.extend(turned_off(v).map(|tool| Issue::new("VerifyTurnedOff", Some(key), &[("capability", report::capability_title(tool).to_owned())])));
     }
     out
 }
