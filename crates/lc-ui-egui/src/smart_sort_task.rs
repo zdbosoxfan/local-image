@@ -93,8 +93,7 @@ pub fn start(app: &mut LightcraftApp, ids: &[PhotoId]) -> Result<(), String> {
         }
     }
     let inputs = smart_sort::prepare_inputs(&mut app.session, &todo);
-    let prepared: std::collections::BTreeSet<_> = inputs.iter().map(|j| j.id).collect();
-    let missing: Vec<_> = todo.into_iter().filter(|id| !prepared.contains(id)).collect();
+    let missing = crate::people_task::missing_inputs(todo, inputs.iter().map(|j| j.id));
     let total = inputs.len() + missing.len();
     let dir = app.session.quick_seg_dir.clone();
     let job = JobCtl::new();
