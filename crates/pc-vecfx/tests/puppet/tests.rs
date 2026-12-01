@@ -6,7 +6,7 @@ fn bar() -> Path {
     Path::new(vec![Subpath::polygon(&[(0., 0.), (200., 0.), (200., 100.), (0., 100.)])])
 }
 #[test]
-fn distort41_puppet_all_pins_translate_paths_exactly_including_handles_and_metadata() {
+fn uniform_pin_translation_moves_path_exactly_with_handles_and_metadata() {
     let mut p = bar();
     p.fill_rule = FillRule::EvenOdd;
     p.subpaths[0].op = PathOp::Exclude;
@@ -25,7 +25,7 @@ fn distort41_puppet_all_pins_translate_paths_exactly_including_handles_and_metad
     assert_eq!(got, expected);
 }
 #[test]
-fn distort41_puppet_rotation_with_fixed_pins_has_under_two_percent_edge_stretch() {
+fn rotated_pin_with_two_fixed_pins_stretches_edges_under_two_percent() {
     let p = bar();
     let rig = Rig::new(std::slice::from_ref(&p), Options { resolution: 16, ..Default::default() }).unwrap();
     // A small local turn is a feasible near-isometry with the other two pins held fixed.
@@ -50,7 +50,7 @@ fn distort41_puppet_rotation_with_fixed_pins_has_under_two_percent_edge_stretch(
     assert!(out.subpaths[0].closed);
 }
 #[test]
-fn distort41_puppet_automatic_pins_lie_on_artwork_and_identity_is_exact() {
+fn automatic_pins_lie_on_artwork_and_rest_pins_are_identity() {
     let p = bar();
     let rig = Rig::new(std::slice::from_ref(&p), Default::default()).unwrap();
     let pins = rig.automatic_pins();
@@ -65,7 +65,7 @@ fn distort41_puppet_automatic_pins_lie_on_artwork_and_identity_is_exact() {
     assert_eq!(rig.warp(&p, &[], &pos).unwrap(), p);
 }
 #[test]
-fn distort41_puppet_holes_and_open_paths_keep_topology_after_refit() {
+fn holes_and_open_paths_keep_topology_after_refit() {
     let mut p = bar();
     p.subpaths.push(Subpath::polygon(&[(60., 30.), (60., 70.), (140., 70.), (140., 30.)]).with_op(PathOp::Subtract));
     let rig = Rig::new(std::slice::from_ref(&p), Default::default()).unwrap();
@@ -84,7 +84,7 @@ fn distort41_puppet_holes_and_open_paths_keep_topology_after_refit() {
     assert!(!out.subpaths[0].closed);
 }
 #[test]
-fn distort41_puppet_bad_mesh_options_pins_and_deformed_vertices_are_errors() {
+fn bad_mesh_options_pins_and_deformed_vertices_are_errors() {
     let p = bar();
     assert!(Rig::new(std::slice::from_ref(&p), Options { resolution: usize::MAX, ..Default::default() }).is_err());
     let rig = Rig::new(std::slice::from_ref(&p), Default::default()).unwrap();
@@ -96,7 +96,7 @@ fn distort41_puppet_bad_mesh_options_pins_and_deformed_vertices_are_errors() {
 }
 
 #[test]
-fn review_puppet_refit_preserves_original_corner_flags_and_zero_auto_pins() {
+fn refit_keeps_corner_flags_and_zero_auto_pins_is_empty() {
     let p = bar();
     let rig = Rig::new(std::slice::from_ref(&p), Default::default()).unwrap();
     assert!(arap::auto_pins(&rig.mesh, 0).is_empty());
