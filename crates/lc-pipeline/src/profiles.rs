@@ -332,6 +332,11 @@ pub const LOOK_IDS: &[&str] = &[
     "lc.bw.sepia",
 ];
 
+/// Whether `id` is one of the black & white looks (they stay B&W at 0 % amount too).
+pub fn is_bw_look(id: &str) -> bool {
+    matches!(id, "lc.mono" | "lc.filmsim.classic-bw" | "lc.filmsim.high-speed-bw") || id.starts_with("lc.bw.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

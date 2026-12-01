@@ -356,7 +356,7 @@ fn clear(d: &mut DevelopSettings) {
     }
     d.treatment = lightcraft_develop::Treatment::Color;
     // Built-in monochrome profiles have already expanded their settings and have no LUT.
-    if d.profile.id == "lc.mono" || d.profile.id.starts_with("lc.bw.") {
+    if crate::profiles::is_bw_look(&d.profile.id) {
         d.profile.id = "lc.neutral".into();
     }
     d.skin_tone = Default::default();
