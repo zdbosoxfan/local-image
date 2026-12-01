@@ -108,9 +108,6 @@ impl Warp {
         self.lensdb_dist = (l.distortion / 100.0).clamp(0.0, 2.0);
         self.lensdb_tca = (l.tca / 100.0).clamp(0.0, 2.0);
         self.lensdb_vig = (l.vignetting / 100.0).clamp(0.0, 2.0);
-        self.lens = None;
-        self.lens_dist = 0.0;
-        self.lens_vig = 0.0;
     }
 
     /// Imported LCP is the final fallback: embedded data, then lensfun, then LCP.
@@ -125,8 +122,6 @@ impl Warp {
         self.lcp = Some(crate::lcp::LcpMap { correction, orientation: o, source_w: src_w, source_h: src_h });
         self.lcp_dist = (s.optics.profile_distortion / 100.0).clamp(0.0, 2.0);
         self.lcp_vig = (s.optics.profile_vignetting / 100.0).clamp(0.0, 2.0);
-        self.lens = None;
-        self.lensdb = None;
     }
 
     /// The lens part of the warp from the settings (optics section) and optional embedded lens data.
