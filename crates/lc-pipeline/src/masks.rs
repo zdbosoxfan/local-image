@@ -844,18 +844,11 @@ mod tests {
             };
             let frame = frame(w, h);
             let raw = evaluate_one(&Mask { refine: 0.0, ..mask.clone() }, &frame, w, h, &img, &log_l, 0.0);
-            let t = std::time::Instant::now();
-            let old_raw = evaluate_one(&Mask { refine: 0.0, ..mask.clone() }, &frame, w, h, &img, &log_l, 0.0);
-            let old = guided_cross(&log_l, &old_raw, 0.04 * w as f32, 0.02);
-            let old_ms = t.elapsed().as_secs_f64() * 1000.0;
-            let t = std::time::Instant::now();
+            // the same mask refined by a luminance-guided filter, which cannot see this edge
+            let luminance_guided = guided_cross(&log_l, &raw, 0.04 * w as f32, 0.02);
             let after = evaluate_one(&mask, &frame, w, h, &img, &log_l, 0.0);
-            let new_ms = t.elapsed().as_secs_f64() * 1000.0;
             let err = |p: &GrayFrame| p.data.iter().zip(&truth.data).map(|(a, b)| (a - b).abs()).sum::<f32>() / (w * h) as f32;
-            let (before, after_err) = (err(&old), err(&after));
-            println!(
-                "app mask path {w}x{h}: old MAE={before:.8}, shared CF MAE={after_err:.8}; old evaluate+guided={old_ms:.3} ms, new evaluate_one={new_ms:.3} ms"
-            );
+            let (before, after_err) = (err(&luminance_guided), err(&after));
             assert!(after_err < before * 0.6, "{after_err} vs {before}");
             assert_eq!(after.get(0, 0), raw.get(0, 0));
             assert_eq!(after.get(w / 2, h / 2), raw.get(w / 2, h / 2));
@@ -909,15 +902,14 @@ mod tests {
     fn guided_cross_matches_its_frozen_hash() {
         let (w, h) = (39, 23);
         let mask = GrayFrame::from_fn(w, h, |x, _| if x < 19 { 1.0 } else { 0.0 });
-        // Freeze guide words so native log2 implementations cannot change the input.
-        // The output was checked bit-for-bit against pre-li-matte Develop on Apple Silicon.
+        // A frozen guide plane, so a platform's native log2 cannot change the input.
         let bytes = include_bytes!("../tests/fixtures/guided-log-guide.f32le");
         assert_eq!(bytes.len(), w * h * 4);
         let guide = GrayFrame { width: w, height: h, data: bytes.as_chunks::<4>().0.iter().map(|v| f32::from_le_bytes(*v)).collect() };
         let q = guided_cross(&guide, &mask, 2.7, 0.02);
         let hash = q.data.iter().fold(0xcbf29ce484222325u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100000001b3));
         assert_eq!(hash, 9236099489760829479);
-        // Keep the original Linux-native input and pre-migration snapshot as well.
+        // The guide computed with log2 instead: its hash was recorded on x86-64 Linux, so it runs only there.
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         {
             let guide = GrayFrame::from_fn(w, h, |x, y| (0.03 + (x * 7 + y * 11) as f32 / 400.0).log2());
