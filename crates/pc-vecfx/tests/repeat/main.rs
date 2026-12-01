@@ -27,7 +27,7 @@ fn group(id: u64, children: Vec<Layer>, spec: RepeatSpec) -> Layer {
     l
 }
 #[test]
-fn repeat19_radial_has_exact_quarter_turn_oracle_and_n_fold_symmetry() {
+fn radial_matches_quarter_turn_oracle_and_n_fold_symmetry() {
     let spec = RepeatSpec::Radial { count: 4, center: [5., 7.], angle: 0. };
     let transforms = transforms(&spec, b()).unwrap();
     let p = Point::new(9., 10.);
@@ -44,7 +44,7 @@ fn repeat19_radial_has_exact_quarter_turn_oracle_and_n_fold_symmetry() {
     }
 }
 #[test]
-fn repeat19_grid_exact_count_spacing_and_paint_order() {
+fn grid_has_exact_count_spacing_and_paint_order() {
     let transforms = transforms(&RepeatSpec::Grid { rows: 2, cols: 3, spacing: [4., 2.] }, b()).unwrap();
     assert_eq!(transforms.len(), 6);
     let origins: Vec<_> = transforms.iter().map(|a| a.apply(Point::new(2., 3.))).collect();
@@ -54,7 +54,7 @@ fn repeat19_grid_exact_count_spacing_and_paint_order() {
     assert_eq!(transforms[1].apply(Point::new(2., 3.)).x - 12., -2.);
 }
 #[test]
-fn repeat19_mirror_is_involution_fixes_axis_and_preserves_distances() {
+fn mirror_is_involution_fixes_axis_and_preserves_distances() {
     for angle in [0., 0.3, std::f64::consts::FRAC_PI_2, -2.1] {
         let transforms = transforms(&RepeatSpec::Mirror { origin: [5., 7.], angle }, b()).unwrap();
         assert_eq!(transforms[0], Affine::IDENTITY);
@@ -72,7 +72,7 @@ fn repeat19_mirror_is_involution_fixes_axis_and_preserves_distances() {
     }
 }
 #[test]
-fn repeat19_refuses_counts_overflow_nonfinite_and_out_of_bounds() {
+fn refuses_bad_counts_overflow_nonfinite_and_out_of_bounds() {
     for spec in [
         RepeatSpec::Radial { count: 0, center: [0., 0.], angle: 0. },
         RepeatSpec::Radial { count: 1001, center: [0., 0.], angle: 0. },
@@ -91,7 +91,7 @@ fn repeat19_refuses_counts_overflow_nonfinite_and_out_of_bounds() {
     assert_eq!(transforms(&RepeatSpec::Grid { rows: 20, cols: 50, spacing: [0., 0.] }, b()).unwrap().len(), 1000);
 }
 #[test]
-fn repeat19_projection_is_deterministic_retains_sources_and_instance_clipping() {
+fn projection_is_deterministic_retains_sources_and_instance_clipping() {
     let mut top = source(2);
     top.clipped = true;
     top.opacity = 0.4;
@@ -118,7 +118,7 @@ fn repeat19_projection_is_deterministic_retains_sources_and_instance_clipping() 
     }
 }
 #[test]
-fn repeat19_nested_repeats_compose_absolute_transforms_once() {
+fn nested_repeats_compose_absolute_transforms_once() {
     let inner = group(2, vec![source(1)], RepeatSpec::Mirror { origin: [20., 0.], angle: std::f64::consts::FRAC_PI_2 });
     let outer = group(3, vec![inner], RepeatSpec::Grid { rows: 2, cols: 1, spacing: [0., 2.] });
     let ex = expand_layers(&[outer]).unwrap();
@@ -139,7 +139,7 @@ fn repeat19_nested_repeats_compose_absolute_transforms_once() {
     }
 }
 #[test]
-fn repeat19_projection_refuses_exponential_growth_duplicate_ids_and_bad_geometry() {
+fn projection_refuses_exponential_growth_duplicate_ids_and_bad_geometry() {
     let mut l = source(1);
     for i in 2..8 {
         l = group(i, vec![l], RepeatSpec::Radial { count: 10, center: [0., 0.], angle: 0. });
@@ -154,7 +154,7 @@ fn repeat19_projection_refuses_exponential_growth_duplicate_ids_and_bad_geometry
     assert!(expand_layers(&[group(u64::MAX, vec![source(1)], RepeatSpec::Mirror { origin: [0., 0.], angle: 0. })]).is_err());
 }
 #[test]
-fn repeat19_grid_uses_analytic_curve_bounds_instead_of_control_handles() {
+fn grid_uses_analytic_curve_bounds_instead_of_control_handles() {
     let mut s = source(1);
     if let LayerContent::Shape(sh) = &mut s.content {
         sh.path = Path::new(vec![Subpath::polygon(&[(0., 0.), (10., 0.)])]);
@@ -169,7 +169,7 @@ fn repeat19_grid_uses_analytic_curve_bounds_instead_of_control_handles() {
     assert_eq!(a[1].m[5], 80.);
 }
 #[test]
-fn repeat19_exchange_scene_uses_same_projection_without_engine_dependency() {
+fn exchange_scene_expands_like_its_layers() {
     let input = vec![group(2, vec![source(1)], RepeatSpec::Radial { count: 4, center: [0., 0.], angle: 0. })];
     let scene = photocraft_doc::vector_design::exchange::ImportedScene {
         size: photocraft_doc::Size::new(32, 32),
@@ -183,7 +183,7 @@ fn repeat19_exchange_scene_uses_same_projection_without_engine_dependency() {
 }
 
 #[test]
-fn review_repeat_unused_pitch_and_large_valid_reflection() {
+fn single_tile_ignores_pitch_and_large_reflection_stays_in_range() {
     let bounds = Bounds::new([999_990., 0.], [1_000_000., 10.]).unwrap();
     assert_eq!(transforms(&RepeatSpec::Grid { rows: 1, cols: 1, spacing: [-10., -10.] }, bounds).unwrap().len(), 1);
     let matrix = transforms(&RepeatSpec::Mirror { origin: [999_995., 5.], angle: std::f64::consts::FRAC_PI_2 }, bounds).unwrap();

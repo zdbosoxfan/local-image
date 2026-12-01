@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use super::*;
 fn s(x: f64, y: f64, pressure: f64) -> Sample {
     Sample { point: Point::new(x, y), pressure }
@@ -7,7 +6,7 @@ fn close(a: f64, b: f64) {
     assert!((a - b).abs() <= b.abs() * 0.005 + 1e-6, "{a} != {b}");
 }
 #[test]
-fn sweep40_capsule_area_and_ellipse_minkowski_oracles() {
+fn capsule_and_ellipse_sweep_areas_match_minkowski_oracles() {
     for angle in [0_f64, 27., 90., 155.] {
         let a = angle.to_radians();
         let samples = [s(10., 20., 1.), s(10. + 100. * a.cos(), 20. + 100. * a.sin(), 1.)];
@@ -21,7 +20,7 @@ fn sweep40_capsule_area_and_ellipse_minkowski_oracles() {
     close(ops::area(&p).unwrap(), 2000. + std::f64::consts::PI * 25.);
 }
 #[test]
-fn sweep40_pressure_dabs_stationary_changes_zero_and_reversed_rectangle() {
+fn pressure_dabs_stationary_changes_zero_pressure_and_reversed_rectangle() {
     let tip = Tip { size: 20., pressure: 1., ..Default::default() };
     close(ops::area(&outline(&[s(0., 0., 0.5)], tip).unwrap()).unwrap(), std::f64::consts::PI * 25.);
     let p = outline(&[s(0., 0., 0.), s(0., 0., 1.), s(0., 0., 0.2)], tip).unwrap();
@@ -33,7 +32,7 @@ fn sweep40_pressure_dabs_stationary_changes_zero_and_reversed_rectangle() {
     assert_eq!(ops::area(&rectangle(Point::new(70., 80.), Point::new(20., 30.)).unwrap()).unwrap(), 2500.);
 }
 #[test]
-fn sweep40_256_random_continuous_sweeps_finite_containment_and_loops() {
+fn random_continuous_sweeps_are_valid_and_contain_their_centre_line() {
     let mut seed = 0x40_u64;
     let mut random = || {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -58,7 +57,7 @@ fn sweep40_256_random_continuous_sweeps_finite_containment_and_loops() {
     assert!(ops::area(&p).unwrap() > 0.);
 }
 #[test]
-fn sweep40_invalid_inputs_and_legacy_defaults() {
+fn invalid_inputs_are_refused_and_empty_json_is_default() {
     assert_eq!(serde_json::from_str::<Tip>("{}").unwrap(), Tip::default());
     for v in [f64::NAN, f64::INFINITY, -1., 1001.] {
         assert!(outline(&[s(0., 0., 1.)], Tip { size: v, ..Default::default() }).is_err());
