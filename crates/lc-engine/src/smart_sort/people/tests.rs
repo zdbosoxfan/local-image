@@ -588,6 +588,27 @@ fn face_cache_atomic_append_failed_retry_corruption_and_no_faces_records() {
 }
 
 #[test]
+fn face_cache_later_batches_leave_saved_records_unwritten() {
+    let dir = temp();
+    let mut store = FacesStore::new(Some(&dir));
+    store.ensure("mock-faces").unwrap();
+    store.insert("mock-faces", "a".into(), MockFaces.faces(&image(&[[255, 0, 0]])).unwrap()).unwrap();
+    store.save().unwrap();
+    let path = dir.join("AI/faces-mock-faces.bin");
+    let first = std::fs::read(&path).unwrap();
+    store.insert("mock-faces", "b".into(), MockFaces.faces(&image(&[[0, 255, 0]])).unwrap()).unwrap();
+    store.save().unwrap();
+    assert!(std::fs::read(&path).unwrap() == first, "a later batch rewrote earlier face records");
+    let mut loaded = FacesStore::new(Some(&dir));
+    loaded.ensure("mock-faces").unwrap();
+    assert_eq!(loaded.get("mock-faces", "a"), store.get("mock-faces", "a"));
+    assert_eq!(loaded.get("mock-faces", "b"), store.get("mock-faces", "b"));
+    store.clear().unwrap();
+    assert_eq!(std::fs::read_dir(dir.join("AI")).unwrap().count(), 0, "face data survived clear");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn people_json_rejections_flags_names_and_opt_in_persist_per_library() {
     let dir = temp();
     let mut s = session();
