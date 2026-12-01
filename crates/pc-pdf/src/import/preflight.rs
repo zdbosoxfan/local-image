@@ -748,6 +748,37 @@ pub(super) fn check(bytes: &[u8], options: &ImportOptions, cancel: &AtomicBool) 
     }
     check_plain(bytes, options, cancel)
 }
+/// The canonical layout handed to hayro: header, bodies in id order, one xref
+/// section and a trailer of `/Size` plus `trailer`. `next_object` runs before
+/// each body and `append` writes every piece, so each caller keeps its own
+/// cancel and charge rules.
+fn canonical_pdf(
+    objects: &BTreeMap<(u32, u16), Vec<u8>>,
+    trailer: &[u8],
+    mut next_object: impl FnMut() -> Result<()>,
+    mut append: impl FnMut(&mut Vec<u8>, &[u8]) -> Result<()>,
+) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    append(&mut out, b"%PDF-1.7\n")?;
+    let mut offsets = BTreeMap::new();
+    for (id, body) in objects {
+        next_object()?;
+        offsets.insert(*id, out.len());
+        append(&mut out, format!("{} {} obj\n", id.0, id.1).as_bytes())?;
+        append(&mut out, body)?;
+        append(&mut out, b"\nendobj\n")?;
+    }
+    let xref = out.len();
+    append(&mut out, b"xref\n0 1\n0000000000 65535 f \n")?;
+    for (id, offset) in offsets {
+        append(&mut out, format!("{} 1\n{offset:010} {:05} n \n", id.0, id.1).as_bytes())?;
+    }
+    let size = objects.keys().map(|id| id.0).max().unwrap_or(0).saturating_add(1);
+    append(&mut out, format!("trailer\n<< /Size {size} ").as_bytes())?;
+    append(&mut out, trailer)?;
+    append(&mut out, format!(" >>\nstartxref\n{xref}\n%%EOF\n").as_bytes())?;
+    Ok(out)
+}
 fn check_plain(bytes: &[u8], options: &ImportOptions, cancel: &AtomicBool) -> Result<Admitted> {
     cancelled(cancel)?;
     if bytes.len() > options.limits.bytes {
@@ -973,22 +1004,16 @@ fn check_plain(bytes: &[u8], options: &ImportOptions, cancel: &AtomicBool) -> Re
     // Supply a canonical table pointing only at the exact bodies admitted above.
     // This also removes repair-parser discrepancies and hidden-object offsets.
     let root = root.filter(|id| g.objects.contains_key(id)).ok_or_else(|| invalid("PDF root was not admitted by preflight"))?;
-    let mut admitted = b"%PDF-1.7\n".to_vec();
-    let mut offsets = BTreeMap::new();
-    for (id, body) in &bodies {
-        cancelled(cancel)?;
-        offsets.insert(*id, admitted.len());
-        admitted.extend_from_slice(format!("{} {} obj\n", id.0, id.1).as_bytes());
-        admitted.extend_from_slice(body);
-        admitted.extend_from_slice(b"\nendobj\n");
-    }
-    let xref = admitted.len();
-    admitted.extend_from_slice(b"xref\n0 1\n0000000000 65535 f \n");
-    for (id, offset) in offsets {
-        admitted.extend_from_slice(format!("{} 1\n{offset:010} {:05} n \n", id.0, id.1).as_bytes());
-    }
-    let size = bodies.keys().map(|id| id.0).max().unwrap_or(0).saturating_add(1);
-    admitted.extend_from_slice(format!("trailer\n<< /Size {size} /Root {} {} R >>\nstartxref\n{xref}\n%%EOF\n", root.0, root.1).as_bytes());
+    let trailer = format!("/Root {} {} R", root.0, root.1);
+    let admitted = canonical_pdf(
+        &bodies,
+        trailer.as_bytes(),
+        || cancelled(cancel),
+        |out, bytes| {
+            out.extend_from_slice(bytes);
+            Ok(())
+        },
+    )?;
     let pdf = hayro_syntax::Pdf::new(admitted).map_err(|e| invalid(&format!("{e:?}")))?;
     if pdf.len() > options.limits.objects {
         return Err(ImportError::Limit("xref object"));
