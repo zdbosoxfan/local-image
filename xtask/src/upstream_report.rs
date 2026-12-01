@@ -13,8 +13,9 @@ use anyhow::{Context, Result, bail};
 use crate::attributions;
 use crate::upstream::{self, PathMap, Route};
 
-/// One upstream commit past the cutoff, by the path map's routes alone: a lineage path and the root
-/// manifest count as mapped, though following its renames or the manifest gate can still refuse it.
+/// One upstream commit past the cutoff, by the path map's routes alone: a lineage path counts as
+/// mapped though following its renames can still refuse it, and the root manifest decides nothing
+/// though the manifest gate can still refuse it.
 #[derive(Debug, PartialEq)]
 enum Class {
     /// Recorded in the commit table of docs/PORTS.md.
@@ -23,7 +24,7 @@ enum Class {
     Mapped,
     /// A hand port: the first refused path, why, and how many paths were refused.
     Unmapped(String, String, usize),
-    /// Only skipped paths (docs, CI, lock file) and features we never took.
+    /// Only skipped paths (docs, CI, lock file), the root manifest and features we never took.
     Skipped,
 }
 
@@ -52,7 +53,7 @@ fn classify(clone: &Path, map: &PathMap, sha: &str, ported: &[String]) -> Result
             _ => bail!("git merge-base --is-ancestor {at} {sha} failed in {}", clone.display()),
         }
     };
-    let (mut mapped, mut refused) = (false, Vec::new());
+    let (mut mapped, mut refused, mut not_taken) = (false, Vec::new(), Vec::new());
     for raw in paths.split(|&b| b == 0).filter(|p| !p.is_empty()) {
         let path = String::from_utf8_lossy(raw);
         // `port` refuses paths its patch headers would have to quote.
@@ -61,14 +62,19 @@ fn classify(clone: &Path, map: &PathMap, sha: &str, ported: &[String]) -> Result
             continue;
         }
         if path == upstream::ROOT_MANIFEST {
-            mapped = true;
             continue;
         }
         match map.route(&path, &moved_since)? {
             Route::To(_) | Route::Lineage(_) => mapped = true,
-            Route::Skip | Route::NotTaken(_) => {}
+            Route::Skip => {}
+            Route::NotTaken(why) => not_taken.push((path.into_owned(), why)),
             Route::Refuse(why) => refused.push((path.into_owned(), why)),
         }
+    }
+    // As in `port`: beside anything else, a feature we never took refuses its production code.
+    if mapped || !refused.is_empty() {
+        let code = not_taken.into_iter().filter(|(path, _)| !upstream::is_test(path));
+        refused.extend(code.map(|(path, why)| (path, format!("partly in a feature we never took ({why})"))));
     }
     let n = refused.len();
     Ok(match refused.into_iter().next() {
@@ -128,7 +134,10 @@ fn section(out: &mut String, up: &upstream::Upstream, cutoff: &str, clone: &Path
     writeln!(out, "### {}\n", up.name)?;
     write!(out, "{total} commit(s) since reviewed-up-to {}, `origin/HEAD` {}: ", link(cutoff), link(&head))?;
     write!(out, "**{mapped} mapped** (`cargo xtask port` can apply), **{unmapped} unmapped** (port by hand), ")?;
-    writeln!(out, "{skipped} touching only skipped or never-taken paths, {done} already ported; {merges} merge commit(s) not counted.\n")?;
+    writeln!(
+        out,
+        "{skipped} touching only skipped or never-taken paths and the root manifest, {done} already ported; {merges} merge commit(s) not counted.\n"
+    )?;
     if !rows.is_empty() {
         writeln!(out, "| Commit | Date | Subject | Port |\n|---|---|---|---|\n{rows}")?;
     }
@@ -170,15 +179,17 @@ mod tests {
         use upstream::test_support::{git, temp_dir};
         let clone = temp_dir("report-classify");
         git(&clone, &["init", "-q"]);
-        let commit = |path: &str| {
-            let file = clone.join(path);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(&file, path).unwrap();
+        let commit = |paths: &[&str]| {
+            for path in paths {
+                let file = clone.join(path);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, format!("{path} {}", paths.len())).unwrap();
+            }
             git(&clone, &["add", "-A"]);
-            git(&clone, &["commit", "-q", "-m", path]);
+            git(&clone, &["commit", "-q", "-m", paths[0]]);
             git(&clone, &["rev-parse", "HEAD"])
         };
-        let split = commit("crates/engine-core/src/lib.rs");
+        let split = commit(&["crates/engine-core/src/lib.rs"]);
         let map: PathMap = toml::from_str(&format!(
             r#"
             skip = ["docs/"]
@@ -194,11 +205,15 @@ mod tests {
         ))?;
         let class = |sha: &str| classify(&clone, &map, sha, &[]);
         assert_eq!(class(&split)?, Class::Mapped);
-        assert_eq!(class(&commit("crates/common/src/units.rs"))?, Class::Mapped);
-        assert_eq!(class(&commit("crates/ipp/src/lib.rs"))?, Class::Skipped);
-        assert_eq!(class(&commit("Cargo.toml"))?, Class::Mapped);
+        assert_eq!(class(&commit(&["crates/common/src/units.rs"]))?, Class::Mapped);
+        assert_eq!(class(&commit(&["crates/ipp/src/lib.rs"]))?, Class::Skipped);
+        assert_eq!(class(&commit(&["Cargo.toml", "docs/notes.md"]))?, Class::Skipped);
+        assert_eq!(class(&commit(&["Cargo.toml", "crates/engine/src/a.rs"]))?, Class::Mapped);
+        assert_eq!(class(&commit(&["crates/engine/src/b.rs", "crates/ipp/tests/it.rs"]))?, Class::Mapped);
+        let never = "partly in a feature we never took (IPP not taken)".to_owned();
+        assert_eq!(class(&commit(&["crates/engine/src/c.rs", "crates/ipp/src/lib.rs"]))?, Class::Unmapped("crates/ipp/src/lib.rs".into(), never, 1));
         let not_in_map = "not in docs/upstream-paths.toml; add it there".to_owned();
-        assert_eq!(class(&commit("crates/raw/src/lib.rs"))?, Class::Unmapped("crates/raw/src/lib.rs".into(), not_in_map, 1));
+        assert_eq!(class(&commit(&["crates/raw/src/lib.rs"]))?, Class::Unmapped("crates/raw/src/lib.rs".into(), not_in_map, 1));
         Ok(())
     }
 

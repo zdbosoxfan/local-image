@@ -476,7 +476,7 @@ fn port_into(
 
 /// Whether `path` holds only tests: a `tests/` directory, `*_tests.rs`, or LightCraft's `tests.rs` and
 /// `tests_*.rs`.
-fn is_test(path: &str) -> bool {
+pub(crate) fn is_test(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     path.split('/').rev().skip(1).any(|dir| dir == "tests") || name.ends_with("_tests.rs") || name == "tests.rs" || name.starts_with("tests_")
 }
