@@ -1718,7 +1718,6 @@ fn poll_ase(app: &mut PhotocraftApp) {
 mod review_tests {
     use super::*;
     #[test]
-    #[allow(clippy::unwrap_used)]
     fn review_additional_vector_preferences_reset_and_unrelated_edits() {
         let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
         let ctx = egui::Context::default();
