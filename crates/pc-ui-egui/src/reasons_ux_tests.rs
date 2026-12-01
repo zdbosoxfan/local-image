@@ -1,4 +1,5 @@
-//! Real command, click and offscreen screenshot acceptance for U023/U029.
+//! Disabled-command reasons, readable error notices with the raw error kept in history, and
+//! context menus, driven through real commands, clicks and offscreen screenshots.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{PhotocraftApp, Services, Tool, canvas_tool_menu, command_feedback, menus};
 use egui::{Event, Modifiers, PointerButton, vec2};
