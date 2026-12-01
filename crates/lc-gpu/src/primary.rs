@@ -137,7 +137,7 @@ fn extract(cx: &mut Cx<'_>, a: &Buf, n: usize, nc: usize, channels: usize, off: 
     one(cx, "p_extract", n, &[nc as u32, channels as u32, off as u32], a, n * channels)
 }
 fn eigf(cx: &mut Cx<'_>, input: &Buf, w: usize, h: usize, sigma: f32, eps: f32, iterations: usize, quant: f32) -> Buf {
-    eigf_with_geometric(cx, input, w, h, sigma, eps, iterations, quant, false)
+    eigf_impl(cx, input, w, h, sigma, eps, iterations, quant, false, None)
 }
 // The CPU rounds log2 to f32 before floor. Its transition can be a few floats below
 // an exact power of two. Resolve these 17 scalar boundaries once; pixel selection
@@ -153,21 +153,6 @@ fn quantization_words(quant: f32) -> Vec<u32> {
     }
     words
 }
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn eigf_with_geometric(
-    cx: &mut Cx<'_>,
-    input: &Buf,
-    w: usize,
-    h: usize,
-    sigma: f32,
-    eps: f32,
-    iterations: usize,
-    quant: f32,
-    geometric: bool,
-) -> Buf {
-    eigf_impl(cx, input, w, h, sigma, eps, iterations, quant, geometric, None)
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn toneeq_eigf(cx: &mut Cx<'_>, lin: &Buf, lum: &Buf, w: usize, h: usize, sigma: f32, eps: f32, gain: f32, slope: f32) -> Buf {
     let reference = trace_enabled().then(|| {
