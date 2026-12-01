@@ -735,7 +735,6 @@ pub fn run_batch(
 /// the originals guard and `write` stay here). Stage threads are plain OS threads in the Utility
 /// class joined by bounded channels; rayon is only used inside a stage. How many photos are in
 /// flight comes from the compute profile and the free memory, never a constant.
-#[allow(clippy::too_many_arguments)]
 pub fn run_batch_with_ctl(
     items: Vec<PreparedExport>,
     o: &ExportOptions,
@@ -762,7 +761,6 @@ enum Slot {
 }
 
 /// [`run_batch_with_ctl`] with explicit permits and pipeline shape (tests compare shapes).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_batch_shaped(
     items: Vec<PreparedExport>,
     o: &ExportOptions,
@@ -862,7 +860,6 @@ type Head = (lightcraft_catalog::PhotoId, String, std::sync::Arc<crate::original
 
 /// The write stage of [`run_batch_shaped`], on the caller's thread: takes each photo's result in
 /// input order (`next(position)`) and names, checks and writes it.
-#[allow(clippy::too_many_arguments)]
 fn write_stage(
     next: &mut dyn FnMut(usize) -> Option<Result<Exported, String>>,
     slots: &[Slot],

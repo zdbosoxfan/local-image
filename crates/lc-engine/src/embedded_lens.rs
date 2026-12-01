@@ -159,7 +159,6 @@ fn invert_panasonic(r: f64, [a, b, c]: [f64; 3], scale: f64) -> Option<f64> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use lightcraft_develop::DevelopSettings;
