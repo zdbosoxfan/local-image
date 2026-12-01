@@ -185,7 +185,7 @@ pub(super) fn trace(
             layers.push(ColorPath { color: [color[0], color[1], color[2], 255], path });
         }
     }
-    let nodes = layers.iter().flat_map(|l| &l.path.subpaths).map(|s| s.knots.len()).sum();
+    let nodes = crate::knot_count(layers.iter().map(|l| &l.path));
     Ok(Trace { width: w as u32, height: h as u32, strokes: Vec::new(), layers, nodes })
 }
 
