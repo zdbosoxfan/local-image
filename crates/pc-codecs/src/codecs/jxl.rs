@@ -60,10 +60,13 @@ fn decode_inner(bytes: &[u8], limits: &Limits, keep_associated: bool) -> Result<
         None
     };
     let mut meta = Metadata::default();
-    if let Ok(AuxBoxData::Data(exif)) = image.aux_boxes().first_exif() {
+    // The box's TIFF header starts at the offset it declares; the bytes before it are not EXIF.
+    if let Ok(AuxBoxData::Data(exif)) = image.aux_boxes().first_exif()
+        && let Some(tiff) = usize::try_from(exif.tiff_header_offset()).ok().and_then(|at| exif.payload().get(at..))
+    {
         // Samples are already oriented. Normalizing the embedded tag prevents a second turn by
         // decode_with or by consumers of the original EXIF payload.
-        meta.exif = Some(lightcraft_tiff::exif::upright(exif.payload()).into_owned());
+        meta.exif = Some(lightcraft_tiff::exif::upright(tiff).into_owned());
     }
     if let AuxBoxData::Data(xml) = image.aux_boxes().first_xml() {
         let xmp = String::from_utf8_lossy(xml).trim_end_matches('\0').to_owned();
@@ -186,6 +189,27 @@ mod tests {
         assert_eq!(bombed.meta.xmp, None, "the over-cap metadata is dropped");
         let small = decode(&with_brob(&XMP), &Limits::default()).unwrap();
         assert_eq!(small.meta.xmp.as_deref(), Some("<x:xmpmeta/>"));
+    }
+
+    /// An `Exif` box declares where its TIFF header starts; the bytes before it are not EXIF.
+    #[test]
+    fn jxl_exif_starts_at_its_declared_tiff_header_offset() {
+        let fixture = include_bytes!("../../tests/fixtures/jxl-conformance/alpha_premultiplied.jxl");
+        // Signature, ftyp and jxll boxes, then jxlc, which runs to the end of the file.
+        let jxlc = 0x29;
+        assert_eq!(&fixture[jxlc + 4..jxlc + 8], b"jxlc");
+        let tiff = b"II*\0\x08\0\0\0\0\0\0\0";
+        for offset in [0_u32, 6, 64] {
+            let mut file = fixture[..jxlc].to_vec();
+            file.extend_from_slice(&(12 + offset + tiff.len() as u32).to_be_bytes());
+            file.extend_from_slice(b"Exif");
+            file.extend_from_slice(&offset.to_be_bytes());
+            file.resize(file.len() + offset as usize, 0xab);
+            file.extend_from_slice(tiff);
+            file.extend_from_slice(&fixture[jxlc..]);
+            let img = decode(&file, &Limits::default()).unwrap();
+            assert_eq!(img.meta.exif.as_deref(), Some(&tiff[..]), "TIFF header offset {offset}");
+        }
     }
 
     #[test]
