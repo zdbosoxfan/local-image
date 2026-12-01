@@ -3,8 +3,9 @@
 //! - Photoshop PSD/PSB: Exif (1058) and XMP (1060) image resources.
 //!
 //! - JPEG (ITU-T T.81 marker structure): APP1 `Exif\0\0`, APP1 `http://ns.adobe.com/xap/1.0/\0` (XMP),
-//!   APP1 `http://ns.adobe.com/xmp/extension/\0` (extended XMP the XMP links, reassembled), APP2 `ICC_PROFILE\0`
-//!   (multi-chunk, reassembled in sequence order), APP13 `Photoshop 3.0\0` 8BIM resource 0x0404 (IPTC-IIM).
+//!   APP1 `http://ns.adobe.com/xmp/extension/\0` (extended XMP, the one GUID the XMP links, reassembled),
+//!   APP2 `ICC_PROFILE\0` (multi-chunk, reassembled in sequence order), APP13 `Photoshop 3.0\0` 8BIM resource
+//!   0x0404 (IPTC-IIM).
 //! - PNG (PNG spec 3rd ed.): `eXIf`, `iTXt` with keyword `XML:com.adobe.xmp` (uncompressed).
 //! - WebP (RIFF container spec): `EXIF`, `XMP `, `ICCP` chunks.
 //! - TIFF-based files (TIFF, DNG and most raws): the whole file is the Exif block; XMP (700), ICC (34675) and
@@ -214,21 +215,22 @@ struct ExtChunk<'a> {
     data: &'a [u8],
 }
 
-/// Put a JPEG's Extended XMP into `out`. When the main packet links a GUID (`xmpNote:HasExtendedXMP`, Adobe XMP
-/// Specification Part 3, 1.1.3.1), only that GUID's chunks count and they must cover their full length exactly
-/// once; chunks of any other GUID are left unread. Without a link every chunk is joined in offset order.
+/// Put a JPEG's Extended XMP into `out`. Only the GUID the main packet links (`xmpNote:HasExtendedXMP`, Adobe XMP
+/// Specification Part 3, 1.1.3.1) counts, or without a link the GUID of the first chunk; its chunks must cover
+/// their full length exactly once. A malformed link, or chunks of any other GUID, are left unread.
 fn attach_extension(out: &mut Embedded, mut ext: Vec<ExtChunk>) {
-    if ext.is_empty() {
-        return;
-    }
-    ext.sort_by_key(|c| c.offset);
-    let link = out.xmp.as_deref().and_then(|x| crate::parse_whole_xmp(x).ok()).and_then(|d| crate::xmp::extended_xmp_reference(&d));
-    let Some(guid) = link else {
-        let packet: Vec<u8> = ext.iter().flat_map(|c| c.data.iter().copied()).collect();
-        out.xmp_extended = Some(xmp_text(&packet, &mut out.unread));
-        return;
+    let Some(first) = ext.first() else { return };
+    let main = out.xmp.as_deref().and_then(|x| crate::parse_whole_xmp(x).ok());
+    let guid = match main.as_ref().map(crate::xmp::extended_xmp_reference) {
+        Some(Err(reason)) => {
+            out.unread.get_or_insert(reason);
+            return;
+        }
+        Some(Ok(Some(guid))) => guid.into_bytes(),
+        _ => first.guid.to_vec(),
     };
-    let (linked, other): (Vec<_>, Vec<_>) = ext.into_iter().partition(|c| c.guid.eq_ignore_ascii_case(guid.as_bytes()));
+    ext.sort_by_key(|c| c.offset);
+    let (linked, other): (Vec<_>, Vec<_>) = ext.into_iter().partition(|c| c.guid.eq_ignore_ascii_case(&guid));
     if !other.is_empty() {
         out.unread.get_or_insert(UNLINKED_EXTENSION);
     }
@@ -480,6 +482,52 @@ mod tests {
         let e = jpeg_segments(&j);
         assert_eq!(e.xmp_extended.as_deref(), Some("helloworld"));
         assert_eq!(e.unread, Some(UNLINKED_EXTENSION));
+    }
+
+    /// Without a usable link, Extended XMP of two GUIDs is not mixed: a missing link reads the first GUID and
+    /// leaves the other unread, and a malformed link leaves the whole extension unread.
+    #[test]
+    fn jpeg_extended_xmp_of_two_guids_without_a_usable_link_is_unread() {
+        let cases = [("", UNLINKED_EXTENSION), (" n:HasExtendedXMP='abc'", "an Extended XMP link that isn't 32 hexadecimal digits")];
+        for (link, reason) in cases {
+            let main = format!(
+                "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>\
+                 <rdf:Description xmlns:n='http://ns.adobe.com/xmp/note/'{link}/></rdf:RDF></x:xmpmeta>"
+            );
+            let mut j = vec![0xff, 0xd8];
+            j.extend(seg(0xe1, &[XMP_SIG, main.as_bytes()].concat()));
+            for (guid, off, part) in [(&[b'A'; 32], 0u32, &b"hello"[..]), (&[b'B'; 32], 0, b"stale"), (&[b'A'; 32], 5, b"world")] {
+                j.extend(seg(0xe1, &[XMP_EXT_SIG, guid, &10u32.to_be_bytes(), &off.to_be_bytes(), part].concat()));
+            }
+            assert_eq!(jpeg_segments(&j).unread, Some(reason), "{link:?}");
+        }
+    }
+
+    /// A linked Extended XMP whose chunks leave a gap, repeat an offset, disagree on the full length or fall short
+    /// of it is not read, and a privacy check is told so.
+    #[test]
+    fn jpeg_extended_xmp_rejects_a_broken_linked_set() {
+        let main = format!(
+            "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>\
+             <rdf:Description xmlns:n='http://ns.adobe.com/xmp/note/' n:HasExtendedXMP='{}'/></rdf:RDF></x:xmpmeta>",
+            "A".repeat(32)
+        );
+        let cases: [(&str, &[(u32, u32, &[u8])]); 4] = [
+            ("gap", &[(10, 0, b"hello"), (10, 6, b"orld")]),
+            ("repeated offset", &[(10, 0, b"hello"), (10, 0, b"hello"), (10, 5, b"world")]),
+            ("differing full length", &[(10, 0, b"hello"), (11, 5, b"world")]),
+            ("short total", &[(12, 0, b"hello"), (12, 5, b"world")]),
+        ];
+        for (name, chunks) in cases {
+            let mut j = vec![0xff, 0xd8];
+            j.extend(seg(0xe1, &[XMP_SIG, main.as_bytes()].concat()));
+            for &(full, off, part) in chunks {
+                j.extend(seg(0xe1, &[XMP_EXT_SIG, &[b'A'; 32], &full.to_be_bytes(), &off.to_be_bytes(), part].concat()));
+            }
+            let e = jpeg_segments(&j);
+            assert_eq!(e.unread, Some(BROKEN_EXTENSION), "{name}");
+            assert!(e.xmp_extended.is_none(), "{name}");
+        }
     }
 
     #[test]

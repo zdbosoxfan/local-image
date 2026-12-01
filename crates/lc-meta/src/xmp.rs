@@ -595,11 +595,16 @@ pub fn parse_whole_xmp(s: &str) -> Result<XmpData, XmpError> {
     parse_xmp_within(s, MAX_PROPERTY_KEY_BYTES)
 }
 
-/// The GUID a main packet's `xmpNote:HasExtendedXMP` names. Only the XMP Note namespace counts (a
-/// foreign `HasExtendedXMP` is not a link), and the property must occur once, as 32 hexadecimal digits.
-pub(crate) fn extended_xmp_reference(data: &XmpData) -> Option<String> {
-    let [value] = data.properties.get("xmpNote:HasExtendedXMP")?.as_slice() else { return None };
-    (value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())).then(|| value.clone())
+/// The GUID a main packet's `xmpNote:HasExtendedXMP` names, if any. Only the XMP Note namespace counts (a
+/// foreign `HasExtendedXMP` is not a link). A link that occurs more than once or is not 32 hexadecimal digits is
+/// an error, given as the reason the extension is left unread.
+pub(crate) fn extended_xmp_reference(data: &XmpData) -> Result<Option<String>, &'static str> {
+    let Some(values) = data.properties.get("xmpNote:HasExtendedXMP") else { return Ok(None) };
+    let [value] = values.as_slice() else { return Err("a repeated Extended XMP link") };
+    if value.len() != 32 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("an Extended XMP link that isn't 32 hexadecimal digits");
+    }
+    Ok(Some(value.clone()))
 }
 
 fn parse_xmp_within(s: &str, flattened_key_bytes: usize) -> Result<XmpData, XmpError> {
