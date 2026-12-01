@@ -28,7 +28,7 @@ fn cloud_run_waits_for_confirmation_and_cancel_starts_nothing() {
         refs: vec![],
         strength: 0.6,
     };
-    rt(|r| r.cloud_pending = Some(CloudRun { c, mode: Mode::Create, seed: None, base, target: None, images: 3, dont_ask: false }));
+    rt(|r| r.cloud_pending = Some(CloudRun { c, mode: Mode::Create, seed: None, base, target: None, images: 3, cap: 0, dont_ask: false }));
     let mut first = true;
     let mut h = egui_kittest::Harness::builder().with_size(vec2(700.0, 500.0)).build_ui_state(
         move |ui, app: &mut PhotocraftApp| {
@@ -51,6 +51,57 @@ fn cloud_run_waits_for_confirmation_and_cancel_starts_nothing() {
     assert!(rt(|r| r.cloud_pending.is_none()));
     assert!(!rt(|r| r.cloud_skip_confirm));
     assert!(h.state().session.jobs().is_empty());
+}
+
+#[test]
+fn cloud_confirmation_does_not_reread_settings_each_frame() {
+    use egui_kittest::kittest::Queryable;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let loads = Arc::new(AtomicUsize::new(0));
+    let counted = loads.clone();
+    let backend = li_ai::settings::StoreBackend {
+        load: Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        }),
+        save: Arc::new(|_| panic!("the fixture must not save AI settings")),
+    };
+    let c = li_ai::cloud::model("openai:gpt-image-1").unwrap();
+    let base = li_ai::cloud::CloudRequest {
+        model: c,
+        mode: li_ai::cloud::CloudMode::Create,
+        prompt: "a red boat".into(),
+        negative: String::new(),
+        width: 1024,
+        height: 1024,
+        seed: 0,
+        count: 1,
+        source: None,
+        mask: None,
+        refs: vec![],
+        strength: 0.6,
+    };
+    rt(|r| r.cloud_pending = Some(CloudRun { c, mode: Mode::Create, seed: None, base, target: None, images: 1, cap: 10, dont_ask: false }));
+    li_ai::settings::with_store_backend(backend, || {
+        let mut first = true;
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(700.0, 500.0)).build_ui_state(
+            move |ui, app: &mut PhotocraftApp| {
+                if first {
+                    PhotocraftApp::setup_context(ui.ctx(), crate::theme::ThemeKind::Pro);
+                    first = false;
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                cloud_confirm_window(app, ui.ctx());
+            },
+            PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default()),
+        );
+        h.run_steps(5);
+        h.get_by_label("0 of 10 cloud images used this session.");
+    });
+    rt(|r| r.cloud_pending = None);
+    assert_eq!(loads.load(Ordering::SeqCst), 0, "the open confirmation read the settings store");
 }
 
 #[test]

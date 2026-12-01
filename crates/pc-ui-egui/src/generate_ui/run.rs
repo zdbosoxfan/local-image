@@ -270,6 +270,8 @@ pub(super) struct CloudRun {
     pub(super) base: li_ai::cloud::CloudRequest,
     pub(super) target: Option<u64>,
     pub(super) images: u32,
+    /// `ai.cloud_session_cap_images` when the run was asked for (0 = no cap).
+    pub(super) cap: u32,
     pub(super) dont_ask: bool,
 }
 
@@ -329,9 +331,9 @@ pub(super) fn start_cloud(
         return;
     }
     let images = if mode == CloudMode::Create { s.count.clamp(1, 4) } else { 1 };
-    let run = CloudRun { c, mode: s.mode, seed: s.seed, base, target, images, dont_ask: false };
     let settings = li_ai::settings::AiSettings::load();
-    if let Some(message) = cloud_cap_message(settings.cloud_session_cap_images, rt(|r| r.cloud_images), images) {
+    let run = CloudRun { c, mode: s.mode, seed: s.seed, base, target, images, cap: settings.cloud_session_cap_images, dont_ask: false };
+    if let Some(message) = cloud_cap_message(run.cap, rt(|r| r.cloud_images), images) {
         app.ui.status = message;
         app.ui.status_error = true;
         return;
@@ -380,10 +382,10 @@ pub(super) fn run_cloud(app: &mut PhotocraftApp, run: CloudRun) {
 
 /// The cost confirmation for a paid cloud run, drawn every frame while one is waiting.
 pub fn cloud_confirm_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
-    let Some((provider, model, images, mut dont_ask)) = rt(|r| r.cloud_pending.as_ref().map(|p| (p.c.provider, p.c.label, p.images, p.dont_ask))) else {
+    let Some((provider, model, images, cap, mut dont_ask)) = rt(|r| r.cloud_pending.as_ref().map(|p| (p.c.provider, p.c.label, p.images, p.cap, p.dont_ask)))
+    else {
         return;
     };
-    let cap = li_ai::settings::AiSettings::load().cloud_session_cap_images;
     let used = rt(|r| r.cloud_images);
     let t = Tokens::get(ctx);
     let mut answer = None;
