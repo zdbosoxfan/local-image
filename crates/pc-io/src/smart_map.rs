@@ -1060,6 +1060,45 @@ mod tests {
         }
     }
 
+    /// A Develop layer's link with every field set is written into its Camera Raw Filter's
+    /// private record and comes back as the same link, with the filter taken out of the stack.
+    #[test]
+    fn develop_layer_link_with_every_field_round_trips() {
+        let mut settings = lightcraft_develop::DevelopSettings::default();
+        settings.light.exposure = 0.75;
+        settings.profile.id = "lc.vivid".into();
+        let link = photocraft_doc::DevelopLink {
+            library_baseline: Some(std::sync::Arc::new(json!({"light": {"exposure": 0.25}}))),
+            source: Some("/library/source.dng".into()),
+            library: Some("catalog-test".into()),
+            settings: serde_json::to_value(&settings).unwrap(),
+            photo: Some(7),
+        };
+        let item = item_for_filter(&develop_layer_filter(&link)).unwrap();
+        let mut record: J = serde_json::from_str(&text_of(&item, camera_raw::PRIVATE_KEY).unwrap()).unwrap();
+        assert_eq!(record.as_object_mut().unwrap().remove("fltr"), Some(json!(fltr_hash(&item))));
+        let expected = json!({
+            "command": DEVELOP_LAYER_RECORD,
+            "settings": link.settings,
+            "photo": 7,
+            "library": "catalog-test",
+            "source": "/library/source.dng",
+            "libraryBaseline": {"light": {"exposure": 0.25}},
+        });
+        assert_eq!(record, expected);
+
+        let filter = filter_from_item(&Descriptor::from_bytes(&item.to_bytes()).unwrap());
+        let source = photocraft_doc::SmartSource::Embedded { file_name: "source.dng".into(), bytes: std::sync::Arc::new(Vec::new()) };
+        let mut smart = photocraft_doc::SmartObject::new(source, Affine::IDENTITY, None);
+        smart.smart_filters.push(filter);
+        let mut doc = photocraft_doc::Document::new("develop", photocraft_doc::Size::new(4, 4), ColorMode::Rgb, SampleType::U8);
+        doc.layers.push(photocraft_doc::Layer::new("Develop", photocraft_doc::LayerContent::Smart(smart)));
+        resolve_develop_layers(&mut doc);
+        let photocraft_doc::LayerContent::Smart(smart) = &doc.layers[0].content else { panic!("smart object lost") };
+        assert_eq!(smart.develop.as_ref(), Some(&link));
+        assert!(smart.smart_filters.is_empty());
+    }
+
     #[test]
     fn hex_and_uuid() {
         assert_eq!(from_hex(&to_hex(&[0, 1, 0xab, 0xff])), Some(vec![0, 1, 0xab, 0xff]));
