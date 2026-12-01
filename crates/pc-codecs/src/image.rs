@@ -195,6 +195,9 @@ pub enum DecodeWarning {
     /// Deep image data (per-pixel sample lists) was composited into the flat image; the samples
     /// themselves (Z and other deep channels) are not part of the flat result.
     DeepFlattened { format: Format, max_samples_per_pixel: u32 },
+    /// A metadata block (`what`, e.g. "ICC profile") could not be read (cut short, over the
+    /// memory limit or not valid text) and was left out; the pixels are unaffected.
+    DamagedMetadata { format: Format, what: &'static str },
 }
 
 impl fmt::Display for DecodeWarning {
@@ -215,6 +218,9 @@ impl fmt::Display for DecodeWarning {
                 "{format} deep data was composited into a flat image (up to {max_samples_per_pixel} samples per pixel); per-pixel depth is not kept",
                 format = format.name()
             ),
+            DecodeWarning::DamagedMetadata { format, what } => {
+                write!(f, "the {} file's {what} is damaged and was not imported", format.name())
+            }
         }
     }
 }

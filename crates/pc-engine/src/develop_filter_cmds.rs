@@ -33,8 +33,8 @@ fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
 }
 
 /// The settings to store: the sanitized settings plus the private `__` keys of `p` and `keep`.
-fn stored(settings: &dev::DevelopSettings, p: &Value, keep: Option<&Value>) -> Value {
-    let mut v = serde_json::to_value(settings).unwrap_or_else(|_| json!({}));
+fn stored(settings: &dev::DevelopSettings, p: &Value, keep: Option<&Value>) -> Result<Value> {
+    let mut v = serde_json::to_value(settings).map_err(|e| EngineError::Other(format!("Camera Raw Filter: {e}")))?;
     if let Value::Object(m) = &mut v {
         for src in [keep, Some(p)].into_iter().flatten() {
             if let Value::Object(o) = src {
@@ -46,7 +46,7 @@ fn stored(settings: &dev::DevelopSettings, p: &Value, keep: Option<&Value>) -> V
             }
         }
     }
-    v
+    Ok(v)
 }
 
 /// The area a layer develops over: the canvas and any pixels past it (vignette and other
@@ -55,15 +55,15 @@ pub fn develop_area(surf: &Surface, canvas: Rect) -> Rect {
     canvas.union(&surf.content_bounds())
 }
 
-/// Smart-filter hook (`filters::apply_filter_to_surface_in`): `None` for other ids or when the
-/// stored settings can't be read.
-pub fn apply_to_surface(id: &str, params: &Value, surf: &Surface, canvas: Rect, profile: Option<&photocraft_cms::Profile>) -> Option<Surface> {
+/// Smart-filter hook (`filters::apply_filter_to_surface_in`): `Ok(None)` for other ids, `Err` when
+/// the stored settings can't be read or the develop fails.
+pub fn apply_to_surface(id: &str, params: &Value, surf: &Surface, canvas: Rect, profile: Option<&photocraft_cms::Profile>) -> Result<Option<Surface>> {
     if id != DEVELOP {
-        return None;
+        return Ok(None);
     }
-    let settings = dev::filter_settings(params).ok()?;
+    let settings = dev::filter_settings(params).map_err(|e| EngineError::Other(format!("Camera Raw Filter: {e}")))?;
     let profile = profile.unwrap_or_else(|| photocraft_cms::Builtin::Srgb.profile());
-    dev::develop_surface(surf, develop_area(surf, canvas), &settings, profile).ok()
+    dev::develop_surface(surf, develop_area(surf, canvas), &settings, profile).map(Some).map_err(EngineError::Other)
 }
 
 fn smart_filter(params: Value) -> SmartFilter {
@@ -98,12 +98,12 @@ fn develop_cmd(s: &mut Session, p: &Value) -> Result<Value> {
             if f.command != DEVELOP {
                 return Err(bad(DEVELOP, format!("smart filter {index} is not a Camera Raw Filter")));
             }
-            f.params = stored(&settings, p, Some(&f.params));
+            f.params = stored(&settings, p, Some(&f.params))?;
             if crate::smart_cmds::refresh(doc, id)? { Ok(()) } else { Err(EngineError::Other("the smart object's contents are unavailable".into())) }
         })?;
         return Ok(json!({"layer": id.0, "index": index, "ms": t0.ms()}));
     }
-    let params = stored(&settings, p, None);
+    let params = stored(&settings, p, None)?;
     let convert = p.get("convert").and_then(Value::as_bool).unwrap_or(false);
     let mut out_id = id;
     s.edit("Camera Raw Filter", |doc: &mut Document, active| {
@@ -160,7 +160,7 @@ fn composite_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         "stamp" => false,
         m => return Err(bad(COMPOSITE, format!("unknown mode `{m}` (live|stamp)"))),
     };
-    let params = stored(&settings, p, None);
+    let params = stored(&settings, p, None)?;
     let label = if live { "Develop Composite" } else { "Develop Merged Copy" };
     let mut new_id = LayerId(0);
     s.edit(label, |doc, active| {
@@ -381,6 +381,20 @@ mod tests {
         assert_eq!(doc.layers.len(), layers + 1, "a merged copy on top");
         assert_eq!(doc.layers.last().unwrap().id.0, r["layer"].as_u64().unwrap());
         assert!(s.execute(COMPOSITE, json!({"mode": "flatten"})).is_err());
+    }
+
+    #[test]
+    fn smart_filter_render_reports_unreadable_settings_and_develop_failures() {
+        let s = session(8);
+        let d = s.active().unwrap();
+        let mut surf = d.doc.layer(d.active_layer.unwrap()).unwrap().surface().unwrap().clone();
+        let canvas = d.doc.bounds();
+        let render = |params: &Value, surf: &Surface| crate::filters::apply_filter_to_surface_in(DEVELOP, params, surf, canvas, None, canvas, None);
+        assert!(render(&exposure(0.5), &surf).unwrap().is_some());
+        assert!(render(&json!({"light": "bright"}), &surf).is_err(), "unreadable settings");
+        let fmt = surf.format();
+        surf.write_pixel(30_000, 30_000, &photocraft_raster::from_rgba(&fmt, [0.5, 0.5, 0.5, 1.0]));
+        assert!(render(&exposure(0.5), &surf).is_err(), "a layer too large to develop");
     }
 
     #[test]

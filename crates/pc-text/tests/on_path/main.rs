@@ -179,6 +179,32 @@ fn on_path_styled_colors_decorations_and_faux_styles_project() {
 }
 
 #[test]
+fn on_path_alternating_colour_runs_paint_only_their_own_ink() {
+    // 4,096 one-glyph runs in two alternating colours over a ~12M-pixel cache: a full-cache
+    // pass per run would be billions of pixel writes.
+    let red = photocraft_doc::Color::rgb(1., 0., 0.);
+    let black = photocraft_doc::Color::rgb(0., 0., 0.);
+    let mut layer = text(&"AB".repeat(2048));
+    layer.runs = (0..4096)
+        .map(|i| TextRun {
+            len: 1,
+            style: CharStyle { font_family: "Inter".into(), size_pt: 60., color: if i % 2 == 0 { red } else { black }, ..Default::default() },
+        })
+        .collect();
+    let result = on_path::layout(&mut TextEngine::new(), &layer, &Line { length: 200_000. }, &options(), 72.).unwrap();
+    let (done, rendered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        done.send(on_path::rasterize(&result, &Affine::IDENTITY, PixelFormat::RGBA8, layer.antialias, Rect::new(0, 0, 200_000, 200)))
+            .expect("the test is waiting");
+    });
+    let rendered = rendered.recv_timeout(std::time::Duration::from_secs(30)).expect("rasterize finishes within 30 s").unwrap();
+    let pixels = rendered.surface.read_region(rendered.rect);
+    let painted: Vec<&[f32; 4]> = pixels.as_chunks::<4>().0.iter().filter(|p| p[3] > 0.99).collect();
+    assert!(painted.iter().any(|p| p[0] > 0.99 && p[1] < 0.01));
+    assert!(painted.iter().any(|p| p[0] < 0.01));
+}
+
+#[test]
 fn on_path_japanese_vertical_font_metrics_and_alternates() {
     // A required external OFL fixture, never silently counted as a passing skip.
     let font = std::env::var("LOCAL_IMAGE_PATH_TEXT_CJK_FONT").unwrap_or_else(|_| "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc".into());

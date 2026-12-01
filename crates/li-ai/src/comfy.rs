@@ -957,7 +957,7 @@ pub fn first_output_image(entry: &Value) -> Option<(String, String, String)> {
     let mut fallback = None;
     for k in keys {
         for img in outputs[k].get("images").and_then(Value::as_array).into_iter().flatten() {
-            let f = img.get("filename").and_then(Value::as_str)?.to_owned();
+            let Some(f) = img.get("filename").and_then(Value::as_str).map(str::to_owned) else { continue };
             let s = img.get("subfolder").and_then(Value::as_str).unwrap_or("").to_owned();
             let t = img.get("type").and_then(Value::as_str).unwrap_or("output").to_owned();
             if t == "output" {

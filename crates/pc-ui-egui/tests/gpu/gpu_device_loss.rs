@@ -80,9 +80,6 @@ fn app_switches_to_the_cpu_canvas_and_keeps_the_documents() {
     app.sync_views();
     assert!(app.gpu_active());
     assert_eq!(app.perf.gpu_info.canvas, "gpu");
-    let started = std::rc::Rc::new(std::cell::Cell::new(false));
-    let flag = started.clone();
-    app.on_started(move |_| flag.set(true));
     let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1000.0, 700.0)).build_ui_state(
         |ui, app: &mut PhotocraftApp| {
             let ctx = ui.ctx().clone();
@@ -119,7 +116,6 @@ fn app_switches_to_the_cpu_canvas_and_keeps_the_documents() {
     // The perf output carries the state for agents.
     let perf = serde_json::to_value(&h.state().perf).unwrap();
     assert_eq!(perf["gpuInfo"]["canvas"], "cpu");
-    let _ = started;
 }
 
 #[test]

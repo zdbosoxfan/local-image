@@ -385,7 +385,7 @@ mod tests {
         assert_eq!(ids.len(), 3, "{:?}", out.masks);
     }
     #[test]
-    fn bugfix_develop_copy_discards_photo_bound_mask_pixels() {
+    fn copy_discards_photo_bound_mask_pixels() {
         let mut patch = json!({"masks":[{"components":[
             {"shape":{"kind":"subject","seg":{"side":1,"data":"source"}}},
             {"shape":{"kind":"object","hint":[[0.2,0.3]],"seg":{"side":1,"data":"source"},"detail":[{"side":1,"data":"source"}]}},

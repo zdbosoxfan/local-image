@@ -458,3 +458,15 @@ fn dsfix_v111_release_rejects_density_and_feather_without_mutating_source() {
         assert_eq!(s.journal.len(), count);
     }
 }
+
+#[test]
+fn command_help_states_each_request_shape() {
+    let help = |id: &str| specs().into_iter().find(|c| c.id == id).unwrap().params;
+    for c in specs() {
+        assert!(!c.params.contains(".md"), "{} help points to a document instead of its params", c.id);
+    }
+    assert_eq!(help("object.clippingMask.make"), "{document,revision,layers}");
+    assert_eq!(help("object.moveInside"), "{capture:{document,revision,layers},target}");
+    assert_eq!(help("object.fillRule"), "{capture:{document,revision,layers},rule}");
+    assert_eq!(help("object.draw.insert"), "{capture:{document,revision,layers},mode,target?,layer,path,fill?,stroke?}");
+}

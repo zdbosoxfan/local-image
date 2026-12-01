@@ -1,5 +1,5 @@
-//! Corpus tests over `corpus/images/**`, `corpus/pngsuite/**` and `corpus/raw/**` (git-ignored; fetched
-//! with `cargo xtask corpus --download`). Each test skips cleanly when its directory is absent.
+//! Corpus tests over `corpus/images/**`, `corpus/pngsuite/**` and `corpus/raw/**` (not committed;
+//! copied in by hand). Each test skips cleanly when its directory is absent.
 //! `LIGHTCRAFT_CORPUS` overrides the corpus root.
 
 use lightcraft_codecs::*;
@@ -67,12 +67,13 @@ fn corpus_pngsuite() {
         }
         let bytes = std::fs::read(&p).unwrap();
         let name = p.file_name().unwrap().to_string_lossy().to_string();
-        let r = decode(&bytes, DecodeOptions::default());
         if name.starts_with('x') {
-            // Deliberately corrupt files: must fail gracefully (never panic).
+            // Deliberately corrupt files: rejected with an error. Unguarded, so a decoder panic fails the test.
+            let rejected = sniff(&bytes).is_none_or(|f| decode_unguarded(&bytes, f, &DecodeOptions::default()).is_err());
+            assert!(rejected, "{name}: corrupt file decoded");
             continue;
         }
-        let d = r.unwrap_or_else(|e| panic!("{name}: {e}"));
+        let d = decode(&bytes, DecodeOptions::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(d.width > 0);
         n += 1;
     }

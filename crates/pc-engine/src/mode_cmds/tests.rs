@@ -177,6 +177,18 @@ fn color_table_presets_and_entries() {
 }
 
 #[test]
+fn color_table_rejects_a_bad_transparent_index() {
+    let mut s = session(16, 16, 8, "rgb");
+    s.execute("image.mode.indexedColor", json!({"palette": "uniform", "colors": 8, "dither": "none", "forced": "none"})).unwrap();
+    let before = doc(&s).color_table.clone().unwrap();
+    let past = before.colors.len();
+    for bad in [json!(past), json!(-1), json!(1.5), json!("0")] {
+        assert!(s.execute("image.mode.colorTable", json!({"transparent": bad})).is_err(), "transparent: {bad}");
+    }
+    assert_eq!(doc(&s).color_table.as_ref(), Some(&before));
+}
+
+#[test]
 fn bitmap_methods_need_grayscale() {
     let mut s = session(32, 32, 16, "rgb");
     assert!(!s.is_enabled("image.mode.bitmap"));

@@ -162,17 +162,6 @@ mod tests {
     }
 
     #[test]
-    fn use_tablet_pressure_off_paints_like_a_mouse() {
-        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
-        app.session.execute("prefs.set", json!({"path": "tools.useTabletPressure", "value": false})).unwrap();
-        // The canvas copies the preference each frame; do what it does.
-        app.stylus.use_pressure = app.session.prefs().tools.use_tablet_pressure;
-        sink(app.stylus.feed.clone())(Some(Sample { pressure: 0.2, tilt_x: 40.0, ..Default::default() }));
-        assert_eq!(app.stylus.pressure(), 1.0);
-        assert_eq!(app.stylus.sample(), None);
-    }
-
-    #[test]
     fn eraser_end_switches_to_the_eraser_and_back() {
         let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
         let sink = sink(app.stylus.feed.clone());

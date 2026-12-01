@@ -21,6 +21,14 @@ fn version(tool: &str) -> TestResult<String> {
     }
     Ok(String::from_utf8(result.stdout)?.trim().to_owned())
 }
+/// The tool versions the committed references were generated with (tests/references/SOURCES.md).
+const PINNED_TOOLS: [(&str, &str); 3] = [("vtracer", "1.0.0-alpha.4"), ("potrace", "1.16"), ("inkscape", "1.4.4")];
+fn check_pin(tool: &str, pin: &str, found: &str) -> TestResult {
+    if !found.contains(pin) {
+        return Err(format!("expected {tool} {pin}; found {found}").into());
+    }
+    Ok(())
+}
 /// The binarization both monochrome inputs use: opaque and darker than the threshold.
 fn is_ink(px: &Rgba<u8>, threshold: u8) -> bool {
     px[3] >= 128 && (u32::from(px[0]) + u32::from(px[1]) + u32::from(px[2])) / 3 < u32::from(threshold)
@@ -34,17 +42,22 @@ fn pbm(path: &Path, c: &Case, p: &Params) -> TestResult {
     Ok(())
 }
 #[test]
-#[ignore = "requires vtracer 1.0.0-alpha.4, potrace 1.16 and Inkscape on PATH"]
+fn every_pinned_tool_rejects_an_unpinned_version() {
+    for (tool, pin) in PINNED_TOOLS {
+        assert!(check_pin(tool, pin, &format!("{tool} {pin}")).is_ok(), "{tool} rejects its pin");
+        assert!(check_pin(tool, pin, &format!("{tool} 0.0.1")).is_err(), "{tool} accepts any version");
+    }
+}
+#[test]
+#[ignore = "requires vtracer 1.0.0-alpha.4, potrace 1.16 and Inkscape 1.4.4 on PATH"]
 fn regenerate_competitor_references() -> TestResult {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let scratch = root.join("../../target/refvec/trace");
     std::fs::create_dir_all(&scratch)?;
     let mut versions = serde_json::Map::new();
-    for (tool, pin) in [("vtracer", "1.0.0-alpha.4"), ("potrace", "1.16"), ("inkscape", "")] {
+    for (tool, pin) in PINNED_TOOLS {
         let v = version(tool)?;
-        if !v.contains(pin) {
-            return Err(format!("expected {tool} {pin}; found {v}").into());
-        }
+        check_pin(tool, pin, &v)?;
         versions.insert(tool.into(), v.into());
     }
     let old = std::env::var("VTRACER_065").unwrap_or_else(|_| "vtracer-0.6.5".into());

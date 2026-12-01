@@ -108,6 +108,23 @@ fn undo_redo_and_last_document_state() {
 }
 
 #[test]
+fn cycling_comps_keeps_the_latest_edited_layout() {
+    let (mut s, a, _) = session(8);
+    let one = s.execute("layerComp.new", json!({"name": "One"})).unwrap()["comp"].clone();
+    s.execute("layer.translate", json!({"layer": a.0, "dx": 10, "dy": 0})).unwrap();
+    let two = s.execute("layerComp.new", json!({"name": "Two"})).unwrap()["comp"].clone();
+    for dx in [7, 13] {
+        s.execute("layer.translate", json!({"layer": a.0, "dx": dx, "dy": 0})).unwrap();
+        let edited = capture_states(doc(&s));
+        s.execute("layerComp.apply", json!({"comp": one})).unwrap();
+        s.execute("layerComp.apply", json!({"comp": two})).unwrap();
+        s.execute("layerComp.apply", json!({"comp": two})).unwrap();
+        s.execute("layerComp.restoreLastDocumentState", json!({})).unwrap();
+        assert_eq!(capture_states(doc(&s)), edited);
+    }
+}
+
+#[test]
 fn manage_comps_and_cycle() {
     let (mut s, _, b) = session(8);
     let c1 = s.execute("layerComp.new", json!({"name": "One", "comment": "first"})).unwrap()["comp"].as_u64().unwrap();
@@ -261,4 +278,30 @@ fn out_of_range_comp_ids_are_rejected_not_wrapped() {
     let r = s.execute("file.export.layerCompsToFiles", json!({"dir": dir.to_string_lossy(), "comps": [wrapped]}));
     assert!(r.is_err());
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unreachable_comp_positions_leave_the_layer_in_place() {
+    // #1017: a recorded position whose distance from the layer's current one leaves i32 range
+    // (e.g. from a file) panicked on apply. The move is skipped; visibility still applies.
+    for target in [(i32::MIN, 4), (4, i32::MIN)] {
+        let (mut s, a, b) = session(8);
+        let comp = LayerComp {
+            id: 1,
+            name: "Far".into(),
+            comment: String::new(),
+            apply_visibility: true,
+            apply_position: true,
+            apply_appearance: false,
+            states: vec![
+                CompLayerState { layer: a, visible: Some(false), position: Some(target), appearance: None },
+                // Control: an ordinary position on another layer still moves it.
+                CompLayerState { layer: b, visible: None, position: Some((31, 22)), appearance: None },
+            ],
+        };
+        s.edit("far", |d, _| apply_comp(d, &comp, false)).unwrap();
+        assert_eq!(pos(&s, a), Some((4, 4)), "{target:?}");
+        assert!(!doc(&s).layer(a).unwrap().visible);
+        assert_eq!(pos(&s, b), Some((31, 22)));
+    }
 }

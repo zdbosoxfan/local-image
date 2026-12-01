@@ -370,6 +370,20 @@ fn custom_shapes_join_the_shapes_panel() {
     assert!(b.2.max(b.3) > 99.9);
 }
 
+#[test]
+fn renaming_a_custom_shape_to_a_taken_name_is_refused() {
+    let mut s = session(8);
+    s.execute("shape.create", json!({"kind": "star", "rect": [0, 0, 30, 30]})).unwrap();
+    s.execute("edit.defineCustomShape", json!({"name": "My Star"})).unwrap();
+    s.execute("edit.defineCustomShape", json!({"name": "Other Star"})).unwrap();
+    for taken in ["Heart", "Other Star"] {
+        let e = s.execute("shape.presets.edit", json!({"action": "rename", "preset": "My Star", "name": taken}));
+        assert!(e.unwrap_err().to_string().contains("already exists"), "{taken}");
+    }
+    assert!(s.edit_state.custom_shapes.iter().any(|c| c.name == "My Star"));
+    s.execute("shape.presets.edit", json!({"action": "rename", "preset": "My Star", "name": "My Star"})).unwrap();
+}
+
 // Tool presets
 
 #[test]
@@ -474,6 +488,20 @@ fn clone_source_flip_scale_rotation() {
     s4.execute("paint.cloneStamp", json!({"points": [[10, 40]], "offset": [5, 0], "rotation": 0, "size": 3, "hardness": 100})).unwrap();
     let px = layer_px(&s4, 10, 40);
     assert!((px[0] - 15.0 / 63.0).abs() < 0.01, "{px:?}");
+}
+
+#[test]
+fn clone_source_negative_width_flips() {
+    let mut s = clone_doc(16);
+    let slot = s.execute("cloneSource.set", json!({"source": [20, 20], "width": -100})).unwrap();
+    assert_eq!(slot["width"], json!(-100.0));
+    s.execute("paint.cloneStamp", json!({"points": [[40, 24]], "size": 21, "hardness": 100})).unwrap();
+    // Same as Flip Horizontal: 2 px right of the anchor samples 2 px left of the source.
+    let px = layer_px(&s, 42, 24);
+    assert!((px[0] - 18.0 / 63.0).abs() < 0.02, "{px:?}");
+    // An out-of-range value clamps its magnitude and keeps the sign of both values.
+    let slot = s.execute("cloneSource.set", json!({"width": -50, "height": -5000})).unwrap();
+    assert_eq!((slot["width"].clone(), slot["height"].clone()), (json!(-50.0), json!(-1000.0)));
 }
 
 #[test]

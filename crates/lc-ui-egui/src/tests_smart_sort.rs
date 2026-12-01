@@ -1,8 +1,17 @@
 //! Exercise the real egui widgets and background tasks, with deterministic model inference.
 use crate::{LightcraftApp, Services, headless::Headless, panels::smart_sort::SmartSortDialog, state::Dialog};
-use lightcraft_engine::{Session, smart_sort::mock::MockTagger};
+use lightcraft_engine::{
+    Session,
+    smart_sort::{Tagger, mock::MockTagger},
+};
 use serde_json::json;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 const T: Duration = Duration::from_secs(30);
 
 #[test]
@@ -19,6 +28,33 @@ fn ds_finding_smart_sort_frames_keep_analyzed_rows() {
     click(&mut h, "smartSort:step:sort");
     assert_eq!(state(&h).step, 0);
     assert_eq!(state(&h).rows.as_ptr(), rows);
+}
+#[test]
+fn smart_sort_step_reads_model_status_once_per_frame() {
+    // `smartSort.status` asks the tagger for its dimension once per run.
+    struct Counting(AtomicUsize);
+    impl Tagger for Counting {
+        fn model_id(&self) -> &str {
+            MockTagger.model_id()
+        }
+        fn dim(&self) -> usize {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            MockTagger.dim()
+        }
+        fn embed_image(&self, img: &li_raster::Rgba8) -> Result<Vec<f32>, String> {
+            MockTagger.embed_image(img)
+        }
+        fn embed_text(&self, text: &str) -> Result<Vec<f32>, String> {
+            MockTagger.embed_text(text)
+        }
+    }
+    let mut h = harness([1400.0, 1000.0]);
+    let tagger = Arc::new(Counting(AtomicUsize::new(0)));
+    h.app.session.smart.tagger = Some(tagger.clone());
+    h.step();
+    tagger.0.store(0, Ordering::Relaxed);
+    h.step();
+    assert_eq!(tagger.0.load(Ordering::Relaxed), 1);
 }
 fn click(h: &mut Headless, id: &str) {
     let result = h.request("ui.clickWidget", json!({"id":id}), T);
@@ -739,4 +775,49 @@ fn ds2_smart_sort_setup_failure_does_not_start_face_worker() {
     assert!(state(&h).failed.is_empty(), "{:?}", state(&h).failed);
     assert_eq!(state(&h).analysed, ids.len());
     assert_eq!(state(&h).rows.len(), ids.len());
+}
+#[test]
+fn smart_sort_review_cells_and_errors_follow_theme_tokens() {
+    let mut h = p2b_harness([1280.0, 800.0], &[None; 4], 3);
+    let rgb = egui::Color32::from_rgb;
+    let tokens = crate::theme::Tokens {
+        cell: rgb(1, 2, 3),
+        cell_selected: rgb(4, 5, 6),
+        accent: rgb(7, 8, 9),
+        caution: rgb(10, 11, 12),
+        overlay_fg: rgb(13, 14, 15),
+        ..Default::default()
+    };
+    h.app.set_host_theme(tokens);
+    h.app.restyle(&h.view.ctx);
+    p2b_analyze(&mut h);
+    let ids = state(&h).source.clone();
+    click(&mut h, "smartSort:reviewFolder:A");
+    click(&mut h, &format!("smartSort:thumb:{}", ids[0].0));
+    key(&mut h, "1", false, false, false);
+    state_mut(&mut h).error = "theme token error".into();
+    h.step();
+
+    let mut rects = Vec::new();
+    let mut texts = Vec::new();
+    fn walk(shape: &egui::Shape, rects: &mut Vec<egui::epaint::RectShape>, texts: &mut Vec<egui::epaint::TextShape>) {
+        match shape {
+            egui::Shape::Rect(r) => rects.push(r.clone()),
+            egui::Shape::Text(t) => texts.push(t.clone()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, rects, texts)),
+            _ => {}
+        }
+    }
+    for shape in h.view.shapes() {
+        walk(&shape.shape, &mut rects, &mut texts);
+    }
+    let selected = widget(&h, &format!("smartSort:thumb:{}", ids[0].0));
+    let unselected = widget(&h, &format!("smartSort:thumb:{}", ids[1].0));
+    assert!(rects.iter().any(|r| r.rect == selected && r.fill == tokens.cell_selected));
+    assert!(rects.iter().any(|r| r.rect == selected && r.stroke.color == tokens.accent));
+    assert!(rects.iter().any(|r| r.rect == unselected && r.fill == tokens.cell));
+    let color =
+        |text: &str| texts.iter().find(|t| t.galley.text() == text).map(|t| t.galley.job.sections.iter().map(|s| s.format.color).collect::<Vec<_>>());
+    assert_eq!(color("✓"), Some(vec![tokens.overlay_fg]));
+    assert_eq!(color("theme token error"), Some(vec![tokens.caution]));
 }

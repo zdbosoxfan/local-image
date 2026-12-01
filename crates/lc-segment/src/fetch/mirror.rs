@@ -21,6 +21,7 @@
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use li_ai::JobControl;
@@ -62,12 +63,34 @@ pub fn mirrors(env: Option<&str>, file: Option<&Path>, defaults: &[&str]) -> Vec
     if let Some(env) = env {
         env.split([',', ' ', '\n', '\t']).for_each(&mut add);
     }
-    // a small text file; anything larger isn't a mirror list
-    if let Some(text) = file.and_then(|f| std::fs::metadata(f).ok().filter(|m| m.len() < 64 * 1024).and_then(|_| std::fs::read_to_string(f).ok())) {
+    if let Some(text) = file.and_then(mirrors_file) {
         text.lines().map(|l| l.split('#').next().unwrap_or_default()).for_each(&mut add);
     }
     defaults.iter().for_each(|m| add(m));
     out
+}
+
+/// The mirrors file's text: `None` when there is no such file, or, with a warning, when it cannot
+/// be read, is not UTF-8 or is 64 KiB or larger (anything that large isn't a mirror list).
+///
+/// The UI asks for the mirrors on every repaint, so a warning is logged once, not again until it
+/// changes.
+fn mirrors_file(f: &Path) -> Option<String> {
+    static LAST_WARNING: Mutex<String> = Mutex::new(String::new());
+    let text = match std::fs::metadata(f) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Ok(m) if m.len() >= 64 * 1024 => Err(format!("{} bytes, 64 KiB or more", m.len())),
+        _ => std::fs::read_to_string(f).map_err(|e| e.to_string()),
+    };
+    text.inspect_err(|e| {
+        let warning = format!("ignoring the mirrors file {}: {e}", f.display());
+        let mut last = LAST_WARNING.lock().unwrap_or_else(PoisonError::into_inner);
+        if *last != warning {
+            log::warn!("{warning}");
+            *last = warning;
+        }
+    })
+    .ok()
 }
 
 /// Download settings (connect and read timeouts are `li-ai`'s).
@@ -77,7 +100,7 @@ pub struct Options {
     pub attempts: u32,
     /// The environment variable holding a bearer token for the first mirror's host (sent only over
     /// https, never to a host a redirect leads to). `None`: nothing is ever sent, so one model's
-    /// token cannot leak to another's server (upstream LightCraft 4b57d5d).
+    /// token cannot leak to another's server.
     pub token_env: Option<&'static str>,
 }
 

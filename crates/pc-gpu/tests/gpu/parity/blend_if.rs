@@ -230,11 +230,7 @@ fn noisy_group_shape_tracks_blend_if_edits_and_document_mode() {
     d.layers.push(group);
     fx_check(&mut g, &d, "noise on Blend If group shape");
     d.layers[1].children_mut().unwrap()[0].blend_if.set(3, [photocraft_doc::BlendRange::FULL; 2]);
-    // The CPU's pre-existing effect cache omits child Blend If and document mode. Compare
-    // fresh reference maps for these synthetic edits, without changing CPU cache behavior.
-    photocraft_compose::purge_effect_cache();
     fx_check(&mut g, &d, "group child's Blend If edited");
     d.mode = ColorMode::Lab;
-    photocraft_compose::purge_effect_cache();
     fx_check(&mut g, &d, "group Blend If disabled by Lab mode");
 }

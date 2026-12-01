@@ -195,3 +195,32 @@ mod parity {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cmyk_roundtrip() {
+        for rgb in [[1.0, 0.0, 0.0], [0.2, 0.4, 0.6], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]] {
+            let back = cmyk_to_rgb_naive(rgb_to_cmyk_naive(rgb));
+            for i in 0..3 {
+                assert!((back[i] - rgb[i]).abs() < 1e-5, "{rgb:?} -> {back:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn lab_roundtrip_and_anchors() {
+        let white = srgb_to_lab([1.0, 1.0, 1.0]);
+        assert!((white[0] - 100.0).abs() < 0.1 && white[1].abs() < 0.5 && white[2].abs() < 0.5, "{white:?}");
+        let black = srgb_to_lab([0.0, 0.0, 0.0]);
+        assert!(black[0].abs() < 0.1);
+        for rgb in [[0.8, 0.3, 0.1], [0.1, 0.5, 0.9], [0.5, 0.5, 0.5]] {
+            let back = lab_to_srgb(srgb_to_lab(rgb));
+            for i in 0..3 {
+                assert!((back[i] - rgb[i]).abs() < 2e-3, "{rgb:?} -> {back:?}");
+            }
+        }
+    }
+}

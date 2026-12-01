@@ -585,11 +585,9 @@
 	Local Image Help	Local Image 帮助
 	Local Image Preset	Local Image 预设
 	Local Image Presets	Local Image 预设
-	Local Image Website	Local Image 网站
 	Local Image couldn't find where to keep your library.	Local Image 找不到保存图库的位置。
 	Local Image couldn't open the library at	Local Image 无法打开以下位置的图库：
 	Local Image on GitHub	GitHub 上的 Local Image
-	Local Image website	Local Image 网站
 	Local Image — Second Window	Local Image — 第二窗口
 	Lights	高光
 	Limit file size (KB, 0 = off)	限制文件大小（KB，0 = 关闭）
@@ -991,7 +989,7 @@
 	Select by	选择方式
 	Select by Flag, Rating or Label	按旗标、星级或颜色标签选择
 	Select photos, then choose View → Survey (N)	选择照片，然后选择 视图 → 筛选 (N)
-	Select two photos, then choose View → Compare (Shift+C)	选择两张照片，然后选择 视图 → 比较 (Shift+C)
+	Select two photos, then choose View → Compare (C)	选择两张照片，然后选择 视图 → 比较 (C)
 	Selected	已选择
 	Selenium Tone	硒色调
 	Send Feedback…	发送反馈…
@@ -1469,7 +1467,7 @@
 	The SAM 3 model is installed: Object and Describe masks are ready.	SAM 3 模型已安装：对象和描述蒙版已准备就绪。
 	The download didn't work:	下载失败：
 	The edited photo is saved over it at full size as	编辑后的照片以完整尺寸覆盖保存为
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	此版本尚无模型下载位置：请自行将文件放入上述文件夹（参见 docs/ai-masks.md）。
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	此版本尚无法下载模型。如需手动安装，请将 Meta 的 facebook/sam3 中的 model.safetensors、vocab.json 和 merges.txt 放入上方的文件夹：放入后即可使用“对象”和“描述”。
 	This can't be undone: the backup is the way back.	此操作无法撤销：备份是恢复的方法。
 	Turn asking back on in Settings ▸ General.	在设置 ▸ 通用中重新开启询问。
 	Updated export preset	已更新导出预设
@@ -1568,6 +1566,7 @@
 	An export is already running	导出已在进行中
 	No export writer is available	没有可用的导出写入器
 	Analysis is already running	分析已在进行中
+	Assisted Culling is already running	辅助筛选已在进行中
 	Could not prepare photo	无法准备照片
 	Also in this group:	此组中还有：
 	sRGB (AVIF)	sRGB (AVIF)
@@ -1590,3 +1589,11 @@
 	Export sessions as folders	将会话导出为文件夹
 	Colour	彩色
 	Monochrome (default)	黑白（默认）
+	Slideshow · Space pauses · Esc ends	幻灯片放映 · 空格键暂停 · Esc 结束
+	Info Overlay Off	关闭信息叠加
+	Info Overlay: File	信息叠加：文件
+	Info Overlay: Exposure	信息叠加：曝光
+	Settings pasted	已粘贴设置
+	Edit settings copied	已复制编辑设置
+	Remove this face box (undo with Edit ▸ Undo)	移除此人脸框（可通过“编辑 ▸ 撤销”恢复）
+	Click to clear these filters	单击以清除这些筛选条件

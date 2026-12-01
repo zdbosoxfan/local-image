@@ -130,7 +130,7 @@ cargo +1.98.1 test --offline -p lightcraft-pipeline tests_detail_refvec -- --noc
 
 The script extracts the numeric upstream functions with their bodies unchanged,
 supplies standalone types/allocation/OpenMP stubs and deterministic inputs, and
-compiles `gcc`/`g++ -O2 -ffp-contract=off` under `target/refvec/{nr,haze}`.
+compiles `gcc`/`g++ -O2 -ffp-contract=off` under `target/refvec/{nr,haze-sorted}`.
 The archive must be darktable `733bd69f32cac7ff5e41025115942772add1f088`.
 Cargo never runs this script or compiles C/C++. Only small CSV fixtures and the
 regeneration script are tracked. Source-function scope is in the script and notice.
@@ -141,24 +141,21 @@ regeneration script are tracked. Source-function scope is in the script and noti
   Matrix tolerance 1e-6, forward VST 2e-4, inverse 2e-6; fast exponent bit-exact.
   EAW coarse/detail 2e-5, synthesis 3e-5; sums/thresholds relative 1e-4 (floor 1).
   The host's wide sum is deliberately more stable than upstream f32 summation.
-- `detail-haze.csv`: modern ambient/depth selection, both signs of morphology
-  and RGB guidance at strength 0.7, scene-linear inversion, and cropped box means.
+- `detail-haze-sorted.csv`: modern ambient/depth selection, both signs of
+  morphology and RGB guidance at strength 0.7, scene-linear inversion, and cropped
+  box means. The upstream kernels are unchanged except the hand-written percentile
+  selection helper, which an independent C `qsort` rank oracle replaces: Local
+  Image does not reproduce upstream's rank error.
   Air/depth tolerance 2e-6, transmission/output 3e-5, box mean 2e-7.
 
 These check numerical kernels, independently of Local Image's six-slider/noise
 estimator host mapping. GPU execution of the same kernels needs a physical adapter.
 
-`detail-haze-sorted.csv` retains the pinned upstream ambient, morphology, RGB
-guidance, inversion and box kernels, but replaces the hand-written selection
-helper with an independent C `qsort` rank oracle. The original fixture remains
-unchanged: its percentile rank error is intentionally not reproduced by Local
-Image. Regenerate the corrected fixture without touching the NR vectors:
+Regenerate the haze fixture without touching the NR vectors:
 
 ```sh
-python3 crates/lc-pipeline/tests/fixtures/regenerate_detail.py --sources "$ENGINE_SOURCES/dt-src" --only-haze --sorted-haze-quantiles
+python3 crates/lc-pipeline/tests/fixtures/regenerate_detail.py --sources "$ENGINE_SOURCES/dt-src" --only-haze
 ```
 
-The generated C++ harness and executable remain under `target/refvec/haze-sorted`;
-Cargo does not compile them. The sorted fixture is checked with the original
-tight tolerances, alongside the separate sorted-quantile regression and real-GPU
-equivalence tests.
+The haze fixture is checked alongside the separate sorted-quantile regression and
+real-GPU equivalence tests.

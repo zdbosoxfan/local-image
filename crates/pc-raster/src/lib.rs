@@ -1094,7 +1094,7 @@ mod tests {
     }
 
     #[test]
-    fn rgba_from_gray_and_cmyk() {
+    fn rgba_from_gray_repeats_the_gray_value() {
         let mut g = Surface::new(PixelFormat::GRAYA8);
         g.write_pixel(0, 0, &[0.5, 1.0]);
         let v = g.rgba(0, 0);

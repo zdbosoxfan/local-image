@@ -520,17 +520,6 @@ fn path_signature(path: &Path) -> Result<Option<FileSignature>> {
 }
 
 fn existing_object_is_valid(path: &Path, object: &Object, what: &str) -> Result<(bool, Option<FileSignature>)> {
-    let mut file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((false, None)),
-        Err(e) => return Err(e.into()),
-    };
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Ok((false, None));
-    }
-    let signature = file_signature(&metadata);
-
     let expected_len = match object {
         Object::Tile(tile, sample) => tile_le(tile, *sample).len(),
         Object::Blob(blob) => blob.len(),
@@ -539,9 +528,13 @@ fn existing_object_is_valid(path: &Path, object: &Object, what: &str) -> Result<
     // zstd framing overhead while keeping damaged files bounded when inspected.
     let max_compressed_len = expected_len.saturating_add(expected_len / 8).saturating_add(4096);
     let max_compressed_len_u64 = u64::try_from(max_compressed_len).unwrap_or(u64::MAX);
-    if metadata.len() > max_compressed_len_u64 {
-        return Ok((false, None));
-    }
+    // A nonblocking open of a checked regular file: a FIFO or device here is rewritten, not read.
+    let mut file = match li_fs::read::open_regular(path, max_compressed_len_u64) {
+        Ok(file) => file,
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput) => return Ok((false, None)),
+        Err(e) => return Err(e.into()),
+    };
+    let signature = file_signature(&file.metadata()?);
 
     let mut compressed = Vec::new();
     (&mut file).take(max_compressed_len_u64.saturating_add(1)).read_to_end(&mut compressed)?;

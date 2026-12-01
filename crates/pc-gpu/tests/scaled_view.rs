@@ -61,13 +61,7 @@ fn scaled_view_rtx5090_vulkan_mixed_masks_clips_effects_tiled_parity() {
         let expected = cpu::flatten_scaled(&d, d.bounds(), s).unwrap().buffer();
         let actual = render_to_vec(&mut comp, &device, &queue, &projected, rect).unwrap();
         let check = |a: &[[f32; 4]], b: &[[f32; 4]]| {
-            assert_eq!(a.len(), b.len());
-            let mut max = 0.0f32;
-            for (a, b) in a.iter().zip(b) {
-                for c in 0..4 {
-                    max = max.max((a[c] * if c == 3 { 1.0 } else { a[3] } - b[c] * if c == 3 { 1.0 } else { b[3] }).abs());
-                }
-            }
+            let max = li_testkit::gpu::max_premultiplied_diff(a, b);
             eprintln!("scaled {s}x premultiplied max={max}");
             assert!(max <= 1.0 / 255.0, "{s}x premultiplied max={max}");
         };

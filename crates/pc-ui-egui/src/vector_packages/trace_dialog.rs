@@ -201,15 +201,20 @@ impl State {
                 self.preview_rx = None;
             }
         }
-        if let Some(rx) = &self.preview_rx
-            && let Ok(preview) = rx.try_recv()
-        {
-            if Some(&preview.capture) == self.capture.as_ref() {
-                self.preview = Some(preview);
-                self.source_texture = None;
-                self.result_texture = None;
+        // A worker that ended without sending drops its sender; the job record may be gone too.
+        if let Some(rx) = &self.preview_rx {
+            match rx.try_recv() {
+                Ok(preview) => {
+                    if Some(&preview.capture) == self.capture.as_ref() {
+                        self.preview = Some(preview);
+                        self.source_texture = None;
+                        self.result_texture = None;
+                    }
+                    self.preview_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.preview_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
-            self.preview_rx = None;
         }
     }
 

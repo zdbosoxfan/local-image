@@ -14,7 +14,11 @@ pub(super) fn toast(profiles: Option<&Result<Value, String>>, presets: Option<&V
         Some(Ok(v)) => {
             let profiles = v["imported"].as_array().map_or(0, Vec::len);
             if profiles > 0 {
-                parts.push(format!("Imported {profiles} profile{} (Profile browser ▸ their groups)", if profiles == 1 { "" } else { "s" }));
+                parts.push(li_i18n::tr_format!(
+                    "Imported {profiles} profile{} (Profile browser ▸ their groups)",
+                    if profiles == 1 { "" } else { "s" },
+                    profiles = profiles
+                ));
             }
             problems.extend(v["failed"].as_array().into_iter().flatten().map(|f| {
                 let name = f.get(0).and_then(Value::as_str).unwrap_or_default();

@@ -94,6 +94,17 @@ fn first_output_image_output_beats_temp_regardless_of_order() {
 }
 
 #[test]
+fn first_output_image_skips_image_without_filename() {
+    let e = json!({
+        "outputs": {
+            "1": {"images": [{"type": "output"}, {"filename": "good.png", "type": "output"}]}
+        }
+    });
+    let (file, _, _) = comfy::first_output_image(&e).unwrap();
+    assert_eq!(file, "good.png");
+}
+
+#[test]
 fn friendly_error_oom_and_generic() {
     assert_eq!(comfy::friendly_error("CUDA out of memory"), "The GPU ran out of memory. Try a smaller size, the compact model, or close other GPU work.");
     assert_eq!(comfy::friendly_error("Allocation on device"), "The GPU ran out of memory. Try a smaller size, the compact model, or close other GPU work.");

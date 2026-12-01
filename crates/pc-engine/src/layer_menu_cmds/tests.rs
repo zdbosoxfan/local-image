@@ -242,6 +242,17 @@ fn create_layer_splits_effects_and_keeps_the_look() {
 }
 
 #[test]
+fn create_layer_is_disabled_while_effects_are_hidden() {
+    let mut s = session(8, "rgb");
+    paint(&mut s, disc);
+    s.execute("layer.layerStyle.dropShadow", json!({"distance": 4, "size": 2})).unwrap();
+    s.execute("layer.layerStyle.hideAllEffects", json!({})).unwrap();
+    assert!(!s.is_enabled("layer.layerStyle.createLayer"));
+    let err = s.execute("layer.layerStyle.createLayer", json!({})).unwrap_err().to_string();
+    assert!(err.contains("hidden"), "{err}");
+}
+
+#[test]
 fn content_options_reports_the_editor() {
     let mut s = session(8, "rgb");
     assert!(!s.is_enabled("layer.layerContentOptions"));

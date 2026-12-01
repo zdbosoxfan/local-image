@@ -79,3 +79,24 @@ fn a_later_oversized_page_cell_is_rejected_before_render_or_encode_output() {
         assert!(health.is_ok());
     }
 }
+
+#[test]
+fn a_page_larger_than_the_buffer_limit_uploads_its_default_tiles() {
+    let _lock = li_testkit::gpu::lock();
+    let gpu = constrained_device();
+    let mut comp = Compositor::try_new_with_format(&gpu.device, Compositor::preferred_acc_format(&gpu.adapter)).unwrap();
+    let health = DeviceHealth::watch(&gpu.device);
+    comp.set_health(health.clone());
+    // Two diagonal tiles span a 512x512 RGBA8 page (1 MiB, sixteen times the buffer limit); the
+    // other two tiles are missing and read as the red default.
+    let mut doc = Document::new("Sparse page", Size::new(512, 512), ColorMode::Rgb, SampleType::U8);
+    let mut red = photocraft_raster::Surface::with_default(doc.pixel_format(), &[1.0, 0.0, 0.0, 1.0]);
+    for xy in [0, 256] {
+        red.fill_rect(Rect::new(xy, xy, xy + 1, xy + 1), &[0.0, 1.0, 0.0, 1.0]);
+    }
+    assert_eq!(red.tile_count(), 2);
+    doc.layers.push(Layer::new("Red", LayerContent::Raster(red)));
+    let actual = render_to_vec(&mut comp, &gpu.device, &gpu.queue, &doc, Rect::new(256, 0, 260, 4)).unwrap();
+    assert!(actual.iter().all(|px| *px == [1.0, 0.0, 0.0, 1.0]), "a missing tile reads as the default pixel: {:?}", actual[0]);
+    assert_eq!(health.errors(), 0);
+}

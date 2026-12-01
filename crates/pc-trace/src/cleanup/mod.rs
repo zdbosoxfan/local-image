@@ -152,9 +152,6 @@ pub fn trace_with_cancel(image: Image<'_>, params: &Params, options: &Options, c
     image.validate()?;
     params.validate()?;
     options.validate()?;
-    if params.speckle > crate::PIXEL_BUDGET || params.watershed_detail > 16000 {
-        return Err(Error::InvalidParams("cleanup noise/watershed parameters exceed image bounds"));
-    }
     check(&cancel)?;
     let scale = options.upscale.factor(image);
     let pixels = u64::from(image.width) * u64::from(image.height) * u64::from(scale).pow(2);
@@ -170,7 +167,7 @@ pub fn trace_with_cancel(image: Image<'_>, params: &Params, options: &Options, c
     }
     working_params.detail = (params.detail * f64::from(scale)).min(16.);
     working_params.opttolerance = (params.opttolerance * f64::from(scale)).min(16.);
-    working_params.speckle = params.speckle.saturating_mul(scale as usize * scale as usize);
+    working_params.speckle = params.speckle.saturating_mul(scale as usize * scale as usize).min(crate::PIXEL_BUDGET);
     working_params.adaptive_window = params.adaptive_window.saturating_mul(scale).min(16000);
     if options.aa_palette && params.palette.is_empty() && !stats.palette.is_empty() && !matches!(params.preset, Preset::BlackWhite | Preset::Silhouette) {
         working_params.palette.clone_from(&stats.palette);

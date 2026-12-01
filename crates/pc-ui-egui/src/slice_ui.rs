@@ -107,12 +107,7 @@ pub fn pointer(app: &mut PhotocraftApp, ev: ToolEvent, _mods: egui::Modifiers) -
 }
 
 fn hex(s: &str, fallback: Color32) -> Color32 {
-    let s = s.trim_start_matches('#');
-    let b = |i: usize| s.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok());
-    match (s.len(), b(0), b(2), b(4)) {
-        (6, Some(r), Some(g), Some(bl)) => Color32::from_rgb(r, g, bl),
-        _ => fallback,
-    }
+    li_color::Rgb8::from_hex(s).map_or(fallback, |c| Color32::from_rgb(c.0, c.1, c.2))
 }
 
 /// Slice outlines and numbered badges (View › Show › Slices; always while a slice tool is on).
@@ -278,6 +273,15 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slice_colour_falls_back_unless_plain_hex_digits() {
+        let fallback = Color32::from_rgb(1, 2, 3);
+        for bad in ["#+f+f+f", "##0f0f0f", "#0f0f+f", "#gg0000"] {
+            assert_eq!(hex(bad, fallback), fallback, "{bad:?}");
+        }
+        assert_eq!(hex("#0f80ff", fallback), Color32::from_rgb(0x0f, 0x80, 0xff));
+    }
 
     fn app() -> PhotocraftApp {
         let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());

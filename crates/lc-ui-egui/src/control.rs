@@ -143,6 +143,12 @@ fn key_from(name: &str) -> Option<egui::Key> {
     })
 }
 
+/// Most clicks one `ui.click`/`ui.clickWidget` request may inject. The control server is a
+/// local automation surface, but a request must not be able to fill memory with synthetic events.
+pub(crate) const MAX_CLICKS: u64 = 16;
+/// Most pointer-move steps one `ui.drag`/`ui.dragWidget` request may inject.
+pub(crate) const MAX_DRAG_STEPS: u64 = 1000;
+
 fn push_drag(app: &mut LightcraftApp, a: egui::Pos2, b: egui::Pos2, steps: u64, m: egui::Modifiers) {
     app.synthetic.push(egui::Event::PointerMoved(a));
     app.synthetic.push(egui::Event::PointerButton { pos: a, button: egui::PointerButton::Primary, pressed: true, modifiers: m });
@@ -190,7 +196,7 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context, req: &ControlRequest
             if req.method == "ui.hoverWidget" {
                 app.synthetic.push(egui::Event::PointerMoved(at));
             } else if req.method == "ui.clickWidget" {
-                let n = p.get("count").and_then(Value::as_u64).unwrap_or(1);
+                let n = p.get("count").and_then(Value::as_u64).unwrap_or(1).min(MAX_CLICKS);
                 app.synthetic.push(egui::Event::PointerMoved(at));
                 for _ in 0..n {
                     app.synthetic.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: m });
@@ -201,7 +207,7 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context, req: &ControlRequest
                     f("toX").map(|v| v as f32).unwrap_or(at.x + f("dx").unwrap_or(0.0) as f32),
                     f("toY").map(|v| v as f32).unwrap_or(at.y + f("dy").unwrap_or(0.0) as f32),
                 );
-                push_drag(app, at, to, p.get("steps").and_then(Value::as_u64).unwrap_or(10), m);
+                push_drag(app, at, to, p.get("steps").and_then(Value::as_u64).unwrap_or(10).min(MAX_DRAG_STEPS), m);
             }
             ctx.request_repaint();
             ok(json!({"rect": rect_json(r)}))
@@ -217,10 +223,10 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context, req: &ControlRequest
             let button = if s("button") == Some("right") { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };
             if req.method == "ui.drag" {
                 let b = egui::pos2(f("toX").unwrap_or(0.0) as f32, f("toY").unwrap_or(0.0) as f32);
-                push_drag(app, a, b, p.get("steps").and_then(Value::as_u64).unwrap_or(10), m);
+                push_drag(app, a, b, p.get("steps").and_then(Value::as_u64).unwrap_or(10).min(MAX_DRAG_STEPS), m);
             } else {
                 app.synthetic.push(egui::Event::PointerMoved(a));
-                for _ in 0..p.get("count").and_then(Value::as_u64).unwrap_or(1) {
+                for _ in 0..p.get("count").and_then(Value::as_u64).unwrap_or(1).min(MAX_CLICKS) {
                     app.synthetic.push(egui::Event::PointerButton { pos: a, button, pressed: true, modifiers: m });
                     app.synthetic.push(egui::Event::PointerButton { pos: a, button, pressed: false, modifiers: m });
                 }
@@ -579,6 +585,27 @@ mod tests {
             assert!(error.contains("`ids`"), "{bad}: {error}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn click_and_drag_requests_inject_a_bounded_number_of_events() {
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::new(), crate::Services::default());
+        let ctx = egui::Context::default();
+        app.widgets.push(("target".into(), egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(10.0, 10.0))));
+        let clicks = 1 + 2 * MAX_CLICKS as usize;
+        let drag = 3 + MAX_DRAG_STEPS as usize;
+        for (method, params, most) in [
+            ("ui.click", json!({"x": 1, "y": 1, "count": 1000}), clicks),
+            ("ui.clickWidget", json!({"id": "target", "count": 1000}), clicks),
+            ("ui.drag", json!({"x": 1, "y": 1, "toX": 5, "toY": 5, "steps": 100_000}), drag),
+            ("ui.dragWidget", json!({"id": "target", "dx": 4, "steps": 100_000}), drag),
+        ] {
+            app.synthetic.clear();
+            let (req, _) = ControlRequest::new(method, params);
+            let Outcome::Done(response) = handle(&mut app, &ctx, &req) else { panic!("{method}: expected a reply") };
+            assert_eq!(response["ok"], true, "{method}: {response}");
+            assert_eq!(app.synthetic.len(), most, "{method}");
+        }
     }
 
     #[test]

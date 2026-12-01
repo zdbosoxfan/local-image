@@ -41,7 +41,7 @@ fn harness(mode: Mode) -> Harness<'static, Host> {
             let xf = ViewXform { rect: h.rect, zoom: 1., center: [100., 100.], flip: false, rotation: 0.0 };
             h.state.frame(&h.session, ui.ctx(), h.selected);
             if h.selected {
-                h.error = canvas_input_with_pressure(&mut h.state, &mut h.session, &response, &xf, h.pressure, h.color).err().map(|e| e.to_string());
+                h.error = canvas_input(&mut h.state, &mut h.session, &response, &xf, h.pressure, h.color).err().map(|e| e.to_string());
             }
             if let Some(pos) = ui.ctx().pointer_hover_pos() {
                 paint_overlay(&h.state, &painter, &xf, pos);

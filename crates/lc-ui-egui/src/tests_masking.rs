@@ -270,6 +270,18 @@ fn remove_spots_by_pointer_and_keyboard() {
 }
 
 #[test]
+fn delete_in_masking_removes_the_selected_mask_and_never_the_photo() {
+    let mut h = detail("panel.masking");
+    exec(&mut h, "mask.add", json!({"kind": "radial"}));
+    assert!(h.app.session.active_mask.is_some());
+    h.request("ui.key", json!({"key": "delete"}), T);
+    assert!(develop(&h).masks.is_empty());
+    assert_eq!(h.app.session.active_mask, None);
+    h.request("ui.key", json!({"key": "delete"}), T);
+    assert_eq!(h.app.ui.dialog, None, "no mask selected: no photo delete prompt");
+}
+
+#[test]
 fn h_toggles_remove_overlay_when_panel_active() {
     let mut h = detail("panel.remove");
     assert_eq!(h.app.ui.right, RightPanel::Remove);

@@ -143,7 +143,7 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
         }
         Err(std::sync::mpsc::TryRecvError::Disconnected) => {
             app.export = None;
-            app.toast(ctx, "Export stopped unexpectedly");
+            app.toast(ctx, li_i18n::library::t("Export stopped unexpectedly"));
         }
     }
 }
