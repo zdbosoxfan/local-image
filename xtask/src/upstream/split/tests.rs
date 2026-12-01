@@ -142,14 +142,42 @@ fn port_places_two_split_files_of_one_commit_in_one_file_of_ours() {
 }
 
 #[test]
-fn port_record_names_our_file_for_split_files_as_it_does_for_renamed_ones() {
-    let f = SplitFixture::new("split-record", &ours_a());
+fn port_record_names_our_file_for_a_split_file_ported_by_hand() {
+    let f = SplitFixture::new("split-record-by-hand", &ours_a());
+    f.split();
+    f.write(&f.clone, X, &f.upstream(X).replace("let beta4 = 4;", "let beta4 = 40;"));
+    let sha = f.commit_upstream("fix(beta): beta4");
+    f.write(&f.ours, OURS, &ours_a().replace("let beta4 = 4;", "let beta4 = 40;"));
+    git(&f.ours, &["commit", "--quiet", "-am", "port by hand"]);
+
+    let Outcome::Recorded { row } = f.port(&sha, PortMode::Record) else { panic!("expected a record") };
+    assert!(row.contains(&format!("| `{OURS}` |")), "{row}");
+}
+
+#[test]
+fn port_record_names_our_file_once_for_two_split_files_ported_by_hand() {
+    let f = SplitFixture::new("split-record-two", &ours_a());
     let sha = f.edit_two_split_files();
+    f.write(&f.ours, OURS, &ours_a().replace("let beta2 = 2;", "let beta2 = 20;").replace("let gamma7 = 7;", "let gamma7 = 70;"));
+    git(&f.ours, &["commit", "--quiet", "-am", "port by hand"]);
 
     let Outcome::Recorded { row } = f.port(&sha, PortMode::Record) else { panic!("expected a record") };
     assert!(row.contains(&format!("| `{OURS}` |")), "{row}");
     assert!(std::fs::read_to_string(f.ours.join("docs/PORTS.md")).unwrap().contains(&row));
     assert_eq!(git(&f.ours, &["diff", "--name-only", "HEAD"]), "docs/PORTS.md");
+}
+
+#[test]
+fn port_record_names_the_mapped_path_of_a_file_the_upstream_did_not_split() {
+    let f = SplitFixture::new("split-record-not-split", &ours_a());
+    let n = "crates/algo/src/n.rs";
+    f.write(&f.clone, n, &function("eta"));
+    f.commit_upstream("feat: eta");
+    f.write(&f.clone, n, &function("eta").replace("let eta4 = 4;", "let eta4 = 40;"));
+    let sha = f.commit_upstream("fix(eta): eta4");
+
+    let Outcome::Recorded { row } = f.port(&sha, PortMode::Record) else { panic!("expected a record") };
+    assert!(row.contains("| `crates/pc-algo/src/n.rs` |"), "{row}");
 }
 
 #[test]

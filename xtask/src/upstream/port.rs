@@ -378,7 +378,7 @@ fn port_into(
     }
     if !named {
         follow_renames(root, &clone, &sha, &map, &moved_since, &mut changes, &mut refused, followed)?;
-        follow_splits(root, &clone, &sha, &map, &moved_since, &mut changes, &mut refused)?;
+        follow_splits(root, &clone, &sha, &map, &moved_since, mode == PortMode::Record, &mut changes, &mut refused)?;
     }
     if !refused.is_empty() && !named {
         let hint = if mode == PortMode::Record { "\nto record a port finished by hand, name our files: --record --files <a,b>" } else { "" };
@@ -394,11 +394,17 @@ fn port_into(
     }
     let plan = plan.insert(Plan { dropped, untested, changes: Vec::new() });
     let subject = git_out(&clone, &["show", "-s", "--no-show-signature", "--format=%s", &sha])?;
-    // Split files after the first that land on one file of ours carry an empty block.
     let ours: Vec<&str> = if named {
         options.files.iter().map(String::as_str).collect()
     } else {
-        changes.iter().filter(|c| c.split.as_ref().is_none_or(|block| !block.is_empty())).map(|c| c.ours.as_str()).collect()
+        // Several split files can land on one file of ours, which the row names once.
+        let mut ours = Vec::new();
+        for c in &changes {
+            if !ours.contains(&c.ours.as_str()) {
+                ours.push(c.ours.as_str());
+            }
+        }
+        ours
     };
     let row = commit_row(upstream, &sha, &subject, &ours);
     let recorded = with_commit_row(&md, &row, &sha)?;

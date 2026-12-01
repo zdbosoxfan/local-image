@@ -53,13 +53,15 @@ struct Landed {
 /// did not refuse. When the upstream split it out of a file we have, its hunks go into our copy,
 /// and `split` holds the patch block `mapped_patch` uses in place of the upstream's: the first
 /// change on a file of ours carries the block for all of them, the others an empty one. Anything
-/// else is refused, naming the file and why.
+/// else is refused, naming the file and why. To `record` a port made by hand, such a change only
+/// takes our copy's path, and any other is left as it is.
 pub(super) fn follow_splits(
     root: &Path,
     clone: &Path,
     sha: &str,
     map: &PathMap,
     moved_since: &dyn Fn(&str) -> Result<bool>,
+    record: bool,
     changes: &mut [Change],
     refused: &mut Vec<String>,
 ) -> Result<()> {
@@ -69,6 +71,14 @@ pub(super) fn follow_splits(
         if c.status == 'M' && !already && local_state(root, &c.ours, "")? == Local::Missing {
             wanted.push(i);
         }
+    }
+    if record {
+        for i in wanted {
+            if let Ok(ours) = our_copy(root, clone, sha, map, moved_since, &changes[i].from)? {
+                changes[i].ours = ours;
+            }
+        }
+        return Ok(());
     }
     if wanted.is_empty() {
         return Ok(());
@@ -118,6 +128,23 @@ pub(super) fn follow_splits(
     Ok(())
 }
 
+/// Our committed copy of the file the upstream split `from` out of, as of `sha`, or why not.
+fn our_copy(root: &Path, clone: &Path, sha: &str, map: &PathMap, moved_since: &dyn Fn(&str) -> Result<bool>, from: &str) -> Result<Result<String, String>> {
+    let (split, name) = match origin(clone, sha, from)? {
+        Ok(origin) => origin,
+        Err(why) => return Ok(Err(why)),
+    };
+    let donor = match donor(clone, &split, &name)? {
+        Ok(donor) => donor,
+        Err(why) => return Ok(Err(why)),
+    };
+    Ok(match map.route(&donor, moved_since)? {
+        Route::To(ours) if local_state(root, &ours, "")? != Local::Missing => Ok(ours),
+        Route::To(ours) => Err(format!("upstream split it from {donor} in {split}, and we have no {ours} either")),
+        _ => Err(format!("upstream split it from {donor} in {split}, which {PATH_MAP} does not place in our tree")),
+    })
+}
+
 /// Our file that `from`'s change goes into and the change's hunks placed there, or why not.
 fn place(
     root: &Path,
@@ -127,18 +154,9 @@ fn place(
     moved_since: &dyn Fn(&str) -> Result<bool>,
     from: &str,
 ) -> Result<Result<(String, Vec<Landed>), String>> {
-    let (split, name) = match origin(clone, sha, from)? {
-        Ok(origin) => origin,
+    let ours = match our_copy(root, clone, sha, map, moved_since, from)? {
+        Ok(ours) => ours,
         Err(why) => return Ok(Err(why)),
-    };
-    let donor = match donor(clone, &split, &name)? {
-        Ok(donor) => donor,
-        Err(why) => return Ok(Err(why)),
-    };
-    let ours = match map.route(&donor, moved_since)? {
-        Route::To(ours) if local_state(root, &ours, "")? != Local::Missing => ours,
-        Route::To(ours) => return Ok(Err(format!("upstream split it from {donor} in {split}, and we have no {ours} either"))),
-        _ => return Ok(Err(format!("upstream split it from {donor} in {split}, which {PATH_MAP} does not place in our tree"))),
     };
     let text = show(root, &format!("HEAD:{ours}"))?;
     let lines: Vec<&[u8]> = text.split_inclusive(|&b| b == b'\n').collect();
