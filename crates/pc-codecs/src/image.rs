@@ -241,7 +241,7 @@ pub struct DeepImage {
     pub height: u32,
     /// The full stage the image opens on: the EXR `display_window` size, when the file declares
     /// one the data region fits into and the limits allow. `None` when absent, absurd or not
-    /// containing the data region — then the image opens on the data window alone, as before.
+    /// containing the data region — then the image opens on the data window alone.
     pub stage: Option<(u32, u32)>,
     /// Where this image's (0, 0) sits on the stage: `data_window.position - display_window.position`.
     /// `(0, 0)` when [`Self::stage`] is `None`.
@@ -555,8 +555,6 @@ pub fn convert_samples(src: &[u8], width: u32, rows: u32, from: (ChannelLayout, 
     Ok(convert_data(src, from.0, from.1, to.0, to.1))
 }
 
-// Sample conversion helpers
-
 #[inline]
 pub(crate) fn read_normalized(data: &[u8], sample: SampleType, i: usize) -> f32 {
     match sample {
@@ -600,7 +598,7 @@ fn rgb_to_cmyk(r: f32, g: f32, b: f32) -> [f32; 4] {
 
 /// Convert normalized interleaved samples between layouts. Naive
 /// (non-colour-managed) formulas; colour-managed conversion belongs in
-/// `photocraft-color`.
+/// `photocraft-cms`.
 pub(crate) fn convert_layout(src: &[f32], from: ChannelLayout, to: ChannelLayout) -> Vec<f32> {
     if from == to {
         return src.to_vec();
