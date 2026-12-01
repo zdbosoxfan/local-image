@@ -543,10 +543,6 @@ fn from_display_change(original: &RgbFrame, out: &mut [[f32; 3]]) {
     use rayon::prelude::*;
     let to_linear = li_color::REC2020.from_xyz().mul(&li_color::SRGB.to_xyz());
     let to_srgb = li_color::SRGB.from_xyz().mul(&li_color::REC2020.to_xyz());
-    let smoothstep = |a: f32, b: f32, x: f32| {
-        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
     let (w, h) = (original.width, original.height);
     let area_mean = |x: usize, y: usize| {
         let (x0, x1) = (x.saturating_sub(CLIP_AREA), (x + CLIP_AREA + 1).min(w));
@@ -573,9 +569,9 @@ fn from_display_change(original: &RgbFrame, out: &mut [[f32; 3]]) {
                 continue;
             }
             let area = area_mean(x, y);
-            let gamut = smoothstep(0.01, 0.05, -area.iter().fold(0.0f32, |a, v| a.min(*v)));
+            let gamut = super::remove::smooth(0.01, 0.05, -area.iter().fold(0.0f32, |a, v| a.min(*v)));
             let cut = to_linear.apply_f32(v.map(|v| v.min(0.0)));
-            let white = if over { smoothstep(0.95, 1.0, area.iter().fold(f32::MIN, |a, v| a.max(*v))) } else { 0.0 };
+            let white = if over { super::remove::smooth(0.95, 1.0, area.iter().fold(f32::MIN, |a, v| a.max(*v))) } else { 0.0 };
             *px = std::array::from_fn(|i| {
                 let d = model[i] + cut[i] * gamut;
                 d + (o[i] - d) * white

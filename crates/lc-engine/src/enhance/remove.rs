@@ -279,7 +279,7 @@ pub(crate) fn heal(pixels: &[[f32; 3]], w: usize, h: usize, cov: &[f32], seed: u
     lightcraft_pipeline::spots::heal_patch(pixels, w, h, cov, seed, &interrupt).map_err(|_| super::CANCELLED.to_string())
 }
 
-fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
+pub(super) fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0).max(1e-6)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
