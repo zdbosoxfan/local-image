@@ -16,5 +16,6 @@ Columns are make, model, illuminant code (17=A, 21=D65), then the nine row-major
 CSV quoting preserves Olympus's comma. There is no tolerance: these data must match exactly.
 
 The immutable archive-tree identity and aggregate input SHA-256 are recorded in
-`data/colour-sources.json`. DCP file rights and SHA-256 values are in `data/dcp/manifest.json`.
+`crates/lc-raw/data/colour-sources.json`. DCP file rights and SHA-256 values are in
+`crates/lc-raw/data/dcp/manifest.json`.
 See `licenses/rawler-NOTICE.md` and `licenses/rawtherapee-NOTICE.md`.
