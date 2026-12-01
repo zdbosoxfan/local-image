@@ -811,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn ds_finding_narrow_recovery_plane() {
+    fn recovery_on_a_four_pixel_wide_mosaic_stays_finite() {
         let mut n = crate::demosaic::mosaic_from_rgb(&crate::RgbFrame::filled(4, 60, [2.0; 3]), &Cfa::bayer("RGGB").unwrap());
         let options = SegmentationOptions { recovery: Recovery::Small, strength: 1.0, ..Default::default() };
         assert!(segmentation(&mut n, [1.0; 3], 0.99, &options) > 0);
