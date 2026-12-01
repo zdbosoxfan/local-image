@@ -351,7 +351,7 @@ mod refvec_tests {
 }
 
 #[cfg(test)]
-mod domain_regression {
+mod custom_white_tests {
     use super::*;
     #[test]
     fn custom_white_domain_never_constructs_nonfinite_adaptation() {
