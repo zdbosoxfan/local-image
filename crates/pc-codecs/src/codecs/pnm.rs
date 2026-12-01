@@ -363,8 +363,7 @@ mod ascii_budget_tests {
     use super::*;
 
     /// The ASCII decoder writes straight into the budgeted output buffer (upstream #2938), so a
-    /// budget below the output is refused and one that holds it decodes. (Ours used to charge a
-    /// u32 temporary per sample instead; that scratch buffer is gone.)
+    /// budget below the output is refused and one that holds it decodes.
     #[test]
     fn ascii_decode_is_budgeted_by_the_output_buffer() {
         let data = format!("P2\n8 8\n255\n{}", "1 ".repeat(64));
