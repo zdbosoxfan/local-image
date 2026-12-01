@@ -14147,6 +14147,20 @@
           "url": "https://github.com/storytold/photocraft/commit/473b0a6d74e52b7f9c48a39be49d3ee4f7ff03ee"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "fix(engine): retain centered profile dither bins",
+          "commit": "3109c80fc6669721e5960ff5a6275a3c3e8bfb41",
+          "ours": "crates/pc-engine/src/color_cmds/profile_dither.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/3109c80fc6669721e5960ff5a6275a3c3e8bfb41"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",

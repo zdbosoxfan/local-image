@@ -88,6 +88,12 @@ fn quantize(value: f32, threshold: f64) -> u8 {
 }
 
 /// Stream the finite canvas and stored deviations, retaining the undithered infinite default.
+/// The dither threshold at `(x, y)`: the shared hash's 65536 bins, recentred strictly inside
+/// (0, 1).
+fn threshold(x: i32, y: i32) -> f64 {
+    (f64::from(photocraft_color::dither_noise(x, y)) * 65536.0 + 0.5) / 65536.0
+}
+
 fn surface(s: &Surface, to: PixelFormat, t: &Transform, bounds: Rect) -> Result<Surface> {
     let (ss, ds) = (s.channels(), to.channels());
     let (ni, no) = (t.inputs(), t.outputs());
@@ -117,8 +123,7 @@ fn surface(s: &Surface, to: PixelFormat, t: &Transform, bounds: Rect) -> Result<
                 *d = f32::from(*s) / 255.0;
             }
             t.eval_fast(&input[..ni], &mut output[..no]).map_err(cms_err)?;
-            // The hash can return 1.0; recenter its 65536 bins strictly inside (0, 1).
-            let threshold = (f64::from(photocraft_color::dither_noise(x, y)) * 65535.0 + 0.5) / 65536.0;
+            let threshold = threshold(x, y);
             for (d, value) in dp.iter_mut().zip(output).take(no) {
                 *d = quantize(value, threshold);
             }
@@ -197,4 +202,15 @@ pub(super) fn convert(doc: &mut Document, dst: &Profile, intent: Intent, bpc: bo
     doc.color_table = None;
     doc.duotone = None;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every hash bin keeps its centre: the lowest (at (0, 0)) and the highest (at (8, 246)) sit
+    /// half a bin inside (0, 1).
+    #[test]
+    fn thresholds_sit_at_the_hash_bin_centres() {
+        assert_eq!(super::threshold(0, 0), 0.5 / 65536.0);
+        assert_eq!(super::threshold(8, 246), 65535.5 / 65536.0);
+    }
 }
