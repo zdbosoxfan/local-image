@@ -50,8 +50,10 @@ fn fixture(backdrop: f32, siblings: usize) -> Document {
     }
     doc
 }
+/// Index of the clipping base in [`fixture`]: after the backdrop, 50 vectors and the type layer.
+const BASE: usize = 52;
 fn base(doc: &mut Document) -> &mut Layer {
-    &mut doc.layers[52]
+    &mut doc.layers[BASE]
 }
 fn verify(doc: &Document, label: &str, mask_images: bool) {
     check_native(doc, label, mask_images);
@@ -152,10 +154,10 @@ fn clipping_visibility_orphans_empty_and_partial_dependency_are_explicit() {
     assert_eq!(hidden.get(32, 32), [0.0; 4]);
     verify(&doc, "hidden-clipping-base", false);
     base(&mut doc).visible = true;
-    doc.layers.remove(52);
+    doc.layers.remove(BASE);
     // A clipped layer after the retained type would clip to that type. Move
     // these to the start of the real sibling list to create genuine orphans.
-    let orphans = doc.layers.split_off(52);
+    let orphans = doc.layers.split_off(BASE);
     doc.layers.splice(0..0, orphans);
     // CPU treats an orphan clipped layer as an ordinary source, without
     // gathering the next clipped sibling; export must match that behavior.
@@ -172,7 +174,7 @@ fn clipping_visibility_orphans_empty_and_partial_dependency_are_explicit() {
 #[test]
 fn isolated_nested_chain_and_dependent_group_keep_their_distinct_boundaries() {
     let mut doc = fixture(1.0, 2);
-    let children = doc.layers.split_off(52);
+    let children = doc.layers.split_off(BASE);
     let mut group = Layer::group("Isolated chain", children);
     group.blend = BlendMode::Normal;
     if let LayerContent::Group(g) = &mut group.content {
@@ -540,7 +542,7 @@ fn gamma_off_uniform_text_base_stays_native() {
             // Clipped paints cannot alter the base's source-atop alpha, at
             // either the partial glyph edge or its fully covered interior.
             let mut unclipped = doc.clone();
-            unclipped.layers.truncate(53);
+            unclipped.layers.truncate(BASE + 1);
             let a = photocraft_compose::flatten(&doc);
             let b = photocraft_compose::flatten(&unclipped);
             for (x, y) in [edge, interior] {
@@ -571,7 +573,7 @@ fn gamma_off_uniform_text_base_stays_native() {
     }
     check_local_fallback(&multicolor, "gamma-off-multicolor-text");
     let mut doc = text_base_fixture(0.4);
-    doc.layers.drain(0..52);
+    doc.layers.drain(0..BASE);
     let before = doc.clone();
     let calls = std::cell::Cell::new(0usize);
     let count = || {
@@ -604,7 +606,7 @@ fn gamma_off_uniform_text_base_stays_native() {
 }
 fn isolated_text_fixture(backdrop: f32) -> Document {
     let mut doc = text_base_fixture(backdrop);
-    let mut children = doc.layers.split_off(52);
+    let mut children = doc.layers.split_off(BASE);
     children.insert(0, shape(&doc, "Internal backdrop", photocraft_vector::shapes::rect(8., 28., 100., 62.), Color::rgba(0.3, 0.5, 0.7, 0.65)));
     let mut group = Layer::group("Closed text group", children);
     group.blend = BlendMode::Multiply;
