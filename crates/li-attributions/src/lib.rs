@@ -334,7 +334,7 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn ds_finding_app_only_search_does_not_say_no_matches() {
+fn app_only_search_does_not_say_no_matches() {
     let query = "layered raster editor";
     assert!(data().app.matches(query));
     assert!(!data().entries().any(|(_, e)| e.matches(query)));

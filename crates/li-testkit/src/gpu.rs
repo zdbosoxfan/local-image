@@ -100,7 +100,7 @@ mod tests {
     }
 
     #[test]
-    fn testkit_gpu_gate_accepts_any_hardware_gpu_incl_apple_metal() {
+    fn gpu_gate_accepts_any_hardware_gpu_incl_apple_metal() {
         let b = required_backend();
         assert!(check_adapter(&info("NVIDIA GeForce RTX 5090", b, wgpu::DeviceType::DiscreteGpu), None).is_ok());
         assert!(check_adapter(&info("Apple M4 Max", b, wgpu::DeviceType::IntegratedGpu), None).is_ok());
@@ -111,7 +111,7 @@ mod tests {
     }
 
     #[test]
-    fn testkit_gpu_gate_rejects_software_and_wrong_backend() {
+    fn gpu_gate_rejects_software_and_wrong_backend() {
         let b = required_backend();
         assert!(check_adapter(&info("llvmpipe (LLVM 19)", b, wgpu::DeviceType::Cpu), None).is_err());
         assert!(check_adapter(&info("virtio", b, wgpu::DeviceType::VirtualGpu), None).is_err());

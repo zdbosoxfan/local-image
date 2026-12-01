@@ -705,7 +705,7 @@ mod tests {
     }
 
     #[test]
-    fn d2_gaussian_small_sigma_and_alpha() {
+    fn gaussian_small_sigma_and_alpha() {
         let img = Frame::from_fn(3, 1, |x, _| if x == 0 { [1.0, 0.0, 0.0, 1.0] } else { [0.0, 0.0, 1.0, 0.0] });
         let actual = img.gaussian(0.5);
         assert!(actual.get(0, 0)[3] < 1.0);
@@ -780,7 +780,7 @@ mod tests {
     }
 
     #[test]
-    fn final_dense_alpha_half_nearest_and_empty() {
+    fn dense_alpha_half_nearest_and_empty() {
         let img = Frame::from_fn(3, 1, |x, _| if x == 0 { [1.0, 0.2, 0.0, 1.0] } else { [0.0, 0.0, 1.0, 0.0] });
         for got in [img.resize(7, 1, Filter::Bilinear), img.half()] {
             for p in got.data {

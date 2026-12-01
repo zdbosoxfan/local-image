@@ -465,7 +465,7 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn ds_finding_error_and_decay_are_serialized() {
+fn error_and_decay_are_serialized() {
     for _ in 0..100 {
         let h = DeviceHealth::new();
         h.error_text("validation");
