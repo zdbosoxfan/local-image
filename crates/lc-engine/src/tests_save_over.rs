@@ -406,3 +406,23 @@ fn ds_finding_add_export_imports_only_new_ids_and_reports_stack_failure() {
     assert_eq!(s.catalog.photos().count(), 2, "the imported file survives a reported stacking error");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A slider drag in progress is committed before the original is replaced; when that commit fails
+/// the overwrite (which can't be undone) must not run on the reverted settings.
+#[test]
+fn save_over_stops_when_the_drag_in_progress_cannot_be_committed() {
+    let png = lightcraft_codecs::encode_png(&EncodeImage::rgba8(&gradient(24, 16)), &EncodeMeta::default()).unwrap();
+    let (mut s, id, dir, src) = library_with("saveover-drag", "original.png", &png);
+    // Auto Sync from a Camera Raw photo to a library photo: the drag's commit is refused
+    let rgb = vec![[0.2f32, 0.3, 0.4]; 24 * 16];
+    let raw = s.open_ephemeral(&dir.join("camera-raw"), "Filter", 24, 16, &rgb, &json!({})).unwrap();
+    s.selection = crate::view::Selection { ids: vec![raw, id], active: Some(raw) };
+    s.auto_sync = true;
+    s.begin_interaction("Exposure").unwrap();
+    s.execute("develop.set", &json!({"control": "light.exposure", "value": 1.0})).unwrap();
+
+    let err = s.execute("photo.saveOverOriginal", &json!({"id": id.0, "confirm": true})).unwrap_err().to_string();
+    assert!(err.contains("separate operations"), "{err}");
+    assert_eq!(std::fs::read(&src).unwrap(), png, "the original is not replaced");
+    let _ = std::fs::remove_dir_all(&dir);
+}
