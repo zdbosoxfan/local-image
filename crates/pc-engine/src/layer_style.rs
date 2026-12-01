@@ -50,7 +50,7 @@ fn color(p: &Value, k: &str, d: [f32; 3]) -> Color {
 fn check_params(cmd: &str, p: &Value) -> Result<()> {
     crate::commands::check_f32_values(cmd, p)?;
     for k in ["color", "from", "to"] {
-        crate::commands::color_param(cmd, p, k, [0.0; 4])?;
+        crate::commands::optional_color_param(cmd, p, k)?;
     }
     Ok(())
 }
