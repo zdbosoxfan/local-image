@@ -201,9 +201,16 @@ pub(crate) fn check_f32_values(cmd: &str, value: &Value) -> Result<()> {
 /// The colour parameter `key`, or `default` when it is absent or null. A malformed colour is
 /// refused (see [`parse_color`]), never read as black or as the default.
 pub(crate) fn color_param(cmd: &str, p: &Value, key: &str, default: [f32; 4]) -> Result<[f32; 4]> {
+    Ok(optional_color_param(cmd, p, key)?.unwrap_or(default))
+}
+
+/// The colour parameter `key`, or `None` when it is absent or null; a malformed colour is refused.
+pub(crate) fn optional_color_param(cmd: &str, p: &Value, key: &str) -> Result<Option<[f32; 4]>> {
     match p.get(key) {
-        None | Some(Value::Null) => Ok(default),
-        Some(v) => parse_color(v).ok_or_else(|| bad(cmd, format!("`{key}` must be \"#rrggbb\", \"#rrggbbaa\" or [r, g, b, a?] of finite 32-bit numbers"))),
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            parse_color(v).map(Some).ok_or_else(|| bad(cmd, format!("`{key}` must be \"#rrggbb\", \"#rrggbbaa\" or [r, g, b, a?] of finite 32-bit numbers")))
+        }
     }
 }
 

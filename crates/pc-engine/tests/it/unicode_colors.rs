@@ -2,27 +2,28 @@
 use photocraft_engine::{EngineError, Session, command_specs};
 use serde_json::{Value, json};
 
-fn run(id: &str, params: Value) {
+/// Runs `id` directly, without the last-resort shell guard, and expects it to refuse `params`.
+fn refuse(id: &str, params: Value) {
     let mut s = Session::new();
     s.execute("file.new", json!({"width": 8, "height": 8})).unwrap();
     let spec = command_specs().iter().find(|c| c.id == id).unwrap();
-    // Exercise the command directly, without the last-resort shell guard.
-    (spec.run)(&mut s, &params).unwrap();
+    let r = (spec.run)(&mut s, &params);
+    assert!(matches!(r, Err(EngineError::BadParams { .. })), "{id} {params}: {r:?}");
 }
 
 #[test]
-fn unicode_pixelate_colour_uses_the_existing_fallback() {
-    run("filter.pixelate.pointillize", json!({"background": "#€€"}));
+fn unicode_pixelate_colour_is_refused() {
+    refuse("filter.pixelate.pointillize", json!({"background": "#€€"}));
 }
 
 #[test]
-fn unicode_gallery_colour_uses_the_existing_fallback() {
-    run("filter.gallery.photocopy", json!({"foreground": "#€€"}));
+fn unicode_gallery_colour_is_refused() {
+    refuse("filter.gallery.photocopy", json!({"foreground": "#€€"}));
 }
 
 #[test]
-fn unicode_render_colour_uses_the_existing_fallback() {
-    run("filter.render.tree", json!({"leavesColor": "#€€"}));
+fn unicode_render_colour_is_refused() {
+    refuse("filter.render.tree", json!({"leavesColor": "#€€"}));
 }
 
 #[test]
@@ -61,6 +62,14 @@ fn every_colour_parameter_refuses_the_same_malformed_colours() {
         ("layer.layerStyle.colorOverlay", "color", json!({})),
         ("shape.create", "fill", json!({"kind": "rect", "rect": [0, 0, 2, 2]})),
         ("gradient.fill.create", "stops", json!({"from": [0, 0], "to": [4, 0]})),
+        ("type.create", "color", json!({"x": 1, "y": 3, "text": "a"})),
+        ("filter.pixelate.pointillize", "background", json!({})),
+        ("filter.gallery.neonGlow", "glowColor", json!({})),
+        ("filter.filterGallery", "effects", json!({})),
+        ("filter.render.tree", "leavesColor", json!({})),
+        ("image.canvasSize", "extensionColor", json!({"width": 6, "height": 6})),
+        ("image.adjustments.photoFilter", "color", json!({})),
+        ("slice.new", "background", json!({"rect": [0, 0, 2, 2]})),
     ];
     let malformed = [json!(["red", 0, 0]), json!([0.5, null, 0.5]), json!("#+f+f+f"), json!("#-10000"), json!("#zz0000"), json!("#ff00"), json!([0, 1e39, 0])];
     for colour in &malformed {
@@ -68,6 +77,7 @@ fn every_colour_parameter_refuses_the_same_malformed_colours() {
             let value = match *key {
                 "colors" => json!([colour, "#ffffff"]),
                 "stops" => json!([[0, colour], [1, "#ffffff"]]),
+                "effects" => json!([{"filter": "neonGlow", "params": {"glowColor": colour}}]),
                 _ => colour.clone(),
             };
             let mut p = base.clone();
@@ -80,5 +90,7 @@ fn every_colour_parameter_refuses_the_same_malformed_colours() {
             assert_eq!(s.active().unwrap().doc, doc, "{id} {p} changed the document");
             assert_eq!((s.tools.foreground, s.tools.background), tools, "{id} {p} changed the tool colours");
         }
+        let matte = photocraft_engine::web_cmds::WebSettings::from_params(&json!({ "matte": colour }), "file.export.saveForWebLegacy");
+        assert!(matches!(matte, Err(EngineError::BadParams { .. })), "matte {colour}");
     }
 }

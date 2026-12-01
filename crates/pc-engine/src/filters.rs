@@ -265,10 +265,12 @@ fn strict_fields(id: &str) -> Option<&'static [(&'static str, Rule)]> {
     })
 }
 
-/// Rejects unknown keys and out-of-range values for the filters in [`strict_fields`], before any
-/// side effect (it runs at dispatch, ahead of committing a floating selection, and again in
-/// [`run_filter`] for Last Filter). Other commands pass unchecked.
+/// Rejects a malformed colour in any filter, and unknown keys and out-of-range values for the
+/// filters in [`strict_fields`], before any side effect (it runs at dispatch, ahead of committing
+/// a floating selection, and again in [`run_filter`] for Last Filter). Other commands pass
+/// unchecked.
 pub(crate) fn validate_params(id: &str, p: &Value) -> Result<()> {
+    crate::filters_ext::check_colours(id, p)?;
     let Some(fields) = strict_fields(id) else { return Ok(()) };
     let bad = |msg: String| EngineError::BadParams { cmd: id.to_string(), msg };
     if p.is_null() {
