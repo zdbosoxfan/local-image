@@ -468,6 +468,33 @@ mod tests {
     }
 
     #[test]
+    fn xtrans_hook_sees_mosaic_opcodes_on_the_active_area() {
+        let img = RgbFrame::from_fn(48, 42, |_, _| [0.2, 0.3, 0.4]);
+        let mut raw = raw_from(&mosaic_from_rgb(&img, &Cfa::xtrans()), 0.0, 4095.0);
+        raw.active_area = Rect::new(1, 2, 42, 36);
+        raw.crop = Rect::new(0, 0, 42, 36);
+        raw.opcodes.list2.push(Opcode::MapPolynomial {
+            area: crate::opcodes::Area { bottom: 36, right: 42, planes: 1, row_pitch: 1, col_pitch: 1, ..Default::default() },
+            coefficients: vec![0.0, 2.0],
+        });
+        let expected = raw.normalized().unwrap();
+        let out = raw
+            .develop_binned_with(6, 0.99, |n, scale| {
+                assert_eq!(scale, 1);
+                assert_eq!(n.data, expected.data);
+                assert_eq!(n.cfa, expected.cfa);
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!((out.width, out.height), (7, 6));
+        for p in &out.data {
+            for (v, want) in p.iter().zip([0.4, 0.6, 0.8]) {
+                assert!((v - want).abs() < 1e-3, "{p:?}");
+            }
+        }
+    }
+
+    #[test]
     fn cfa_hook_follows_mosaic_opcodes_and_defers_rgb_opcodes() {
         let img = RgbFrame::from_fn(48, 40, |_, _| [0.1, 0.2, 0.3]);
         let mut raw = raw_from(&mosaic_from_rgb(&img, &Cfa::bayer("RGGB").unwrap()), 256.0, 4095.0);
