@@ -14161,6 +14161,20 @@
           "url": "https://github.com/storytold/photocraft/commit/66f05c25d5a6867aa7dd403528339d0254f01a33"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "fix(engine): Auto-Blend Layers is unavailable with a type layer or smart object selected (#14204)",
+          "commit": "f5ee04545a00e05f1b5c201e7fd022fec4471c95",
+          "ours": "crates/pc-engine/src/align_cmds.rs, crates/pc-engine/src/align_cmds/auto_blend_layer_kinds_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/f5ee04545a00e05f1b5c201e7fd022fec4471c95"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
