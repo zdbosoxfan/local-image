@@ -2,13 +2,13 @@
 //! docs/PORTS.md.
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
 use super::follow::{Followed, follow_renames};
 use super::git::{git, git_out, is_ancestor, off_main, output_with_stdin, resolve_commit};
-use super::pathmap::{PATH_MAP, Route, load_path_maps};
+use super::pathmap::{PATH_MAP, PathMap, Route, load_path_maps};
 use super::{Upstream, by_key};
 use crate::attributions;
 
@@ -180,7 +180,7 @@ pub(super) struct Change {
     pub(super) from: String,
     pub(super) ours: String,
     /// The upstream's blob before the commit; all zeros for an added file.
-    pre: String,
+    pub(super) pre: String,
 }
 
 /// How our committed file compares with the upstream's before the commit.
@@ -203,6 +203,47 @@ pub(super) fn local_state(root: &Path, ours: &str, pre: &str) -> Result<Local> {
 }
 
 const COMMIT_SECTION: &str = "## Upstream commit ports";
+
+/// An upstream commit that passed the checks every tool writing one into our tree makes first.
+pub(super) struct Commit {
+    pub(super) upstream: &'static Upstream,
+    pub(super) clone: PathBuf,
+    pub(super) sha: String,
+    /// docs/PORTS.md as it is now.
+    pub(super) ports: String,
+    pub(super) map: PathMap,
+}
+
+/// Finds `rev` in the clone of `key` and checks that it may be written into our tree: the tree is
+/// clean, and the commit is on the upstream's main branch, is not a merge and is not yet recorded
+/// in docs/PORTS.md. The inner `Err` is why the commit is refused.
+pub(super) fn checked_commit(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result<Result<Commit, String>> {
+    let upstream = by_key(key).with_context(|| format!("unknown upstream `{key}`"))?;
+    let clone = upstream_dir.join(key);
+    git_out(&clone, &["rev-parse", "--git-dir"]).with_context(|| format!("no clone of {} in {}", upstream.name, clone.display()))?;
+    let status = git_out(root, &["status", "--porcelain", "--untracked-files=normal"])?;
+    if !status.is_empty() {
+        return Ok(Err(format!("the working tree has changes; commit or stash them first:\n{status}")));
+    }
+    let sha = match resolve_commit(&clone, rev) {
+        Ok(sha) => sha,
+        Err(e) => return Ok(Err(e.to_string())),
+    };
+    if let Some(why) = off_main(&clone, upstream, &sha)? {
+        return Ok(Err(why));
+    }
+    if git_out(&clone, &["rev-list", "--parents", "-n1", &sha])?.split_whitespace().count() > 2 {
+        return Ok(Err(format!("{sha} is a merge commit; port its parents' commits instead")));
+    }
+    let md = std::fs::read_to_string(root.join("docs/PORTS.md")).context("docs/PORTS.md")?;
+    let in_files = attributions::parse_ports(&md).into_iter().map(|r| (r.commit, "a file table"));
+    let in_commits = attributions::parse_commit_ports(&md)?.into_iter().map(|c| (c.commit, "the commit table"));
+    if let Some((c, table)) = in_files.chain(in_commits).find(|(c, _)| sha.starts_with(c.as_str())) {
+        return Ok(Err(format!("{sha} is already recorded in {table} of docs/PORTS.md (as {c})")));
+    }
+    let map = load_path_maps(root)?.remove(key).with_context(|| format!("{PATH_MAP} has no [{key}] table"))?;
+    Ok(Ok(Commit { upstream, clone, sha, ports: md, map }))
+}
 
 /// `cargo xtask port <repo> <sha>`: applies one upstream commit at our paths with a three-way
 /// merge, staged but not committed, and records it in PORTS.md. Says for each file whether ours
@@ -233,34 +274,12 @@ fn port_into(
     followed: &mut Vec<Followed>,
     plan: &mut Option<Plan>,
 ) -> Result<Outcome> {
-    let upstream = by_key(key).with_context(|| format!("unknown upstream `{key}`"))?;
-    let clone = upstream_dir.join(key);
-    git_out(&clone, &["rev-parse", "--git-dir"]).with_context(|| format!("no clone of {} in {}", upstream.name, clone.display()))?;
     let refuse = |why: String| Ok(Outcome::Refused(why));
-    let status = git_out(root, &["status", "--porcelain", "--untracked-files=normal"])?;
-    if !status.is_empty() {
-        return refuse(format!("the working tree has changes; commit or stash them first:\n{status}"));
-    }
-    let sha = match resolve_commit(&clone, rev) {
-        Ok(sha) => sha,
-        Err(e) => return refuse(e.to_string()),
+    let Commit { upstream, clone, sha, ports: md, map } = match checked_commit(root, key, rev, upstream_dir)? {
+        Ok(commit) => commit,
+        Err(why) => return refuse(why),
     };
-    if let Some(why) = off_main(&clone, upstream, &sha)? {
-        return refuse(why);
-    }
-    if git_out(&clone, &["rev-list", "--parents", "-n1", &sha])?.split_whitespace().count() > 2 {
-        return refuse(format!("{sha} is a merge commit; port its parents' commits instead"));
-    }
     let ports_path = root.join("docs/PORTS.md");
-    let md = std::fs::read_to_string(&ports_path).context("docs/PORTS.md")?;
-    let in_files = attributions::parse_ports(&md).into_iter().map(|r| (r.commit, "a file table"));
-    let in_commits = attributions::parse_commit_ports(&md)?.into_iter().map(|c| (c.commit, "the commit table"));
-    if let Some((c, table)) = in_files.chain(in_commits).find(|(c, _)| sha.starts_with(c.as_str())) {
-        return refuse(format!("{sha} is already recorded in {table} of docs/PORTS.md (as {c})"));
-    }
-
-    let maps = load_path_maps(root)?;
-    let map = maps.get(key).with_context(|| format!("{PATH_MAP} has no [{key}] table"))?;
     let touched = git(&clone).args(["diff-tree", "-r", "--root", "--no-commit-id", "--raw", "--no-abbrev", "--no-renames", "-z", &sha]).output()?;
     if !touched.status.success() {
         bail!("git diff-tree {sha}: {}", String::from_utf8_lossy(&touched.stderr).trim());
@@ -291,7 +310,7 @@ fn port_into(
     // A hand port of paths the map cannot place is recorded with the files the caller names.
     let named = mode == PortMode::Record && !options.files.is_empty();
     if !named {
-        follow_renames(root, &clone, &sha, map, &moved_since, &mut changes, &mut refused, followed)?;
+        follow_renames(root, &clone, &sha, &map, &moved_since, &mut changes, &mut refused, followed)?;
     }
     if !refused.is_empty() && !named {
         let hint = if mode == PortMode::Record { "\nto record a port finished by hand, name our files: --record --files <a,b>" } else { "" };
@@ -355,9 +374,21 @@ fn port_into(
         let failed = (!check.status.success()).then(|| String::from_utf8_lossy(&check.stderr).trim().to_string());
         return Ok(Outcome::Checked { row, failed });
     }
+    let (said, unmerged) = apply_three_way(root, &clone, &changes, patch)?;
+    if !unmerged.is_empty() {
+        return Ok(Outcome::Conflicts { sha, said, unmerged });
+    }
+    std::fs::write(&ports_path, recorded).context("docs/PORTS.md")?;
+    // git names in `said` the files it had to merge three-way.
+    Ok(Outcome::Applied { row, said })
+}
+
+/// Applies `patch`, made from `changes`, to our tree and index with a three-way merge, and returns
+/// what git said and the files left with conflicts. Any other failure is an error.
+pub(super) fn apply_three_way(root: &Path, clone: &Path, changes: &[Change], patch: Vec<u8>) -> Result<(String, String)> {
     // Without the upstream preimage blobs, `apply --3way` cannot merge and rejects whole files.
     for pre in changes.iter().map(|c| &c.pre).filter(|pre| !pre.bytes().all(|b| b == b'0')) {
-        let blob = git(&clone).args(["cat-file", "blob", pre]).output()?;
+        let blob = git(clone).args(["cat-file", "blob", pre]).output()?;
         if !blob.status.success() {
             bail!("git cat-file blob {pre}: {}", String::from_utf8_lossy(&blob.stderr).trim());
         }
@@ -369,21 +400,16 @@ fn port_into(
     let applied = output_with_stdin(git(root).args(["apply", "--3way", "--whitespace=nowarn"]), patch)?;
     let said = String::from_utf8_lossy(&applied.stderr).trim().to_string();
     let unmerged = git_out(root, &["diff", "--name-only", "--diff-filter=U"])?;
-    if !unmerged.is_empty() {
-        return Ok(Outcome::Conflicts { sha, said, unmerged });
-    }
-    if !applied.status.success() {
+    if unmerged.is_empty() && !applied.status.success() {
         bail!("git apply --3way: {said}");
     }
-    std::fs::write(&ports_path, recorded).context("docs/PORTS.md")?;
-    // git names in `said` the files it had to merge three-way.
-    Ok(Outcome::Applied { row, said })
+    Ok((said, unmerged))
 }
 
 /// The commit's diff with `dropped` paths' file blocks removed and the headers of the others
 /// rewritten to our paths. The commit message is left out: an unindented diff in it would otherwise
 /// be applied as part of the patch.
-fn mapped_patch(clone: &Path, sha: &str, changes: &[Change], dropped: &[String]) -> Result<Vec<u8>> {
+pub(super) fn mapped_patch(clone: &Path, sha: &str, changes: &[Change], dropped: &[String]) -> Result<Vec<u8>> {
     let out = git(clone)
         .args(["diff-tree", "-p", "--root", "--no-commit-id", "--full-index", "--binary", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", sha])
         .output()?;
@@ -426,14 +452,14 @@ fn mapped_patch(clone: &Path, sha: &str, changes: &[Change], dropped: &[String])
 }
 
 /// A row of the commit table, in the form most existing rows use.
-fn commit_row(upstream: &Upstream, sha: &str, subject: &str, ours: &[&str]) -> String {
+pub(super) fn commit_row(upstream: &Upstream, sha: &str, subject: &str, ours: &[&str]) -> String {
     let files: Vec<String> = ours.iter().map(|p| format!("`{p}`")).collect();
     format!("| [`{}`]({}/commit/{sha}) | {} | {} | {} |", &sha[..12], upstream.url, subject.replace('|', "\\|"), files.join("<br>"), upstream.licence)
 }
 
 /// `md` with `row` (the port of `sha`) appended to the table under PORTS.md's first
 /// `## Upstream commit ports` heading; the section is created at the end if it is missing.
-fn with_commit_row(md: &str, row: &str, sha: &str) -> Result<String> {
+pub(super) fn with_commit_row(md: &str, row: &str, sha: &str) -> Result<String> {
     let parts: Vec<&str> = md.split_inclusive('\n').collect();
     let mut out = String::new();
     match parts.iter().position(|l| l.trim() == COMMIT_SECTION) {
