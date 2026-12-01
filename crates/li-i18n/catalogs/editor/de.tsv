@@ -3867,8 +3867,7 @@ ai	New	Neu
 	Healing Brush	Korrektur-Pinsel
 	Spot Healing Brush	Punktkorrektur-Pinsel
 	Smudge	Wischfinger
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	Stifttablet: Kompatibilitätsmodus verwenden (XWayland)
+# Shared colour controls
 	On	Ein
 	Colour hue	Farbton der Zeichenfarbe
 	Colour saturation	Farbsättigung

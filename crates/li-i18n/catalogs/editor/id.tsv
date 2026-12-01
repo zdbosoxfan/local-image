@@ -3878,8 +3878,7 @@ ai	New	Baru
 	Healing Brush	Healing Brush
 	Spot Healing Brush	Spot Healing Brush
 	Smudge	Smudge
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	Tablet pena: gunakan mode kompatibilitas (XWayland)
+# Shared colour controls
 	On	Aktif
 	Colour hue	Rona warna
 	Colour saturation	Saturasi warna

@@ -125,6 +125,15 @@ fn json_round_trip_tolerates_unknown_and_missing_keys() {
 }
 
 #[test]
+fn retired_tablet_compatibility_mode_loads_and_is_not_saved_again() {
+    let mut s = Session::new();
+    s.load_prefs_json(r#"{"tools": {"useTabletPressure": false, "tabletCompatibilityMode": "on"}}"#).unwrap();
+    assert!(!s.prefs().tools.use_tablet_pressure);
+    assert!(s.prefs_value()["tools"].get("tabletCompatibilityMode").is_none());
+    assert!(s.execute("prefs.set", json!({"path": "tools.tabletCompatibilityMode", "value": "on"})).is_err());
+}
+
+#[test]
 fn units_convert_both_ways() {
     for u in [Unit::Pixels, Unit::Inches, Unit::Centimeters, Unit::Millimeters, Unit::Points, Unit::Picas, Unit::Percent] {
         let v = u.from_px(450.0, 300.0, 900.0, 72.0);

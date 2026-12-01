@@ -3990,8 +3990,7 @@ ai	New	Новые
 	Healing Brush	Восстанавливающая кисть
 	Spot Healing Brush	Точечная восстанавливающая кисть
 	Smudge	Палец
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	Планшет: использовать режим совместимости (XWayland)
+# Shared colour controls
 	On	Вкл.
 	Colour hue	Тон цвета
 	Colour saturation	Насыщенность цвета

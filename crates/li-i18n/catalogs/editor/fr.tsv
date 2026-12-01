@@ -3890,8 +3890,7 @@ ai	New	Nouveautés
 	Healing Brush	Pinceau correcteur
 	Spot Healing Brush	Correcteur localisé
 	Smudge	Doigt
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	Tablette graphique : utiliser le mode de compatibilité (XWayland)
+# Shared colour controls
 	On	Activé
 	Colour hue	Teinte de la couleur
 	Colour saturation	Saturation de la couleur

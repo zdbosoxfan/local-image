@@ -922,7 +922,7 @@ impl PhotocraftApp {
                 "dithered 8-bit fallback; panel depth is controlled by the compositor"
             }
         } else if cfg!(target_os = "linux") {
-            "X11 / XWayland uses 8-bit output; pen tablet compatibility mode forces this backend"
+            "X11 / XWayland uses 8-bit output"
         } else {
             "panel depth is controlled by the OS"
         }

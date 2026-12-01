@@ -3878,8 +3878,7 @@ ai	New	새 항목
 	Healing Brush	복구 브러시
 	Spot Healing Brush	스팟 복구 브러시
 	Smudge	손가락
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	펜 태블릿: 호환 모드 사용 (XWayland)
+# Shared colour controls
 	On	켜짐
 	Colour hue	색의 색조
 	Colour saturation	색의 채도

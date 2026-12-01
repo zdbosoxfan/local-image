@@ -353,8 +353,6 @@ pub struct Tools {
     pub right_click_with_painting_tools: RightClickPaint,
     /// Pen tablets: pressure, tilt and rotation reach the brush (off: a pen paints like a mouse).
     pub use_tablet_pressure: bool,
-    /// XWayland tablet compatibility on Wayland; restart to apply.
-    pub tablet_compatibility_mode: String,
     /// local-image: the global pen pressure curve, `[input, output]` points in `0..=1` (Krita's
     /// tablet pressure curve), applied to stylus pressure before brush dynamics. The default
     /// line is the identity.
@@ -375,7 +373,6 @@ impl Default for Tools {
             double_click_layer_mask_launches_select_and_mask: true,
             right_click_with_painting_tools: RightClickPaint::BrushPicker,
             use_tablet_pressure: true,
-            tablet_compatibility_mode: "auto".into(),
             pen_pressure_curve: photocraft_paint::pressure::LINEAR.to_vec(),
         }
     }
@@ -1026,7 +1023,6 @@ pub fn choices(path: &str) -> Option<&'static [&'static str]> {
         "cursors.painting" => PaintingCursor::NAMES,
         "cursors.other" => OtherCursor::NAMES,
         "tools.rightClickWithPaintingTools" => RightClickPaint::NAMES,
-        "tools.tabletCompatibilityMode" => &["auto", "on", "off"],
         "transparencyAndGamut.gridSize" => CheckerSize::NAMES,
         "transparencyAndGamut.gridColors" => CheckerColors::NAMES,
         "unitsAndRulers.rulers" | "guidesGridAndSlices.gridUnit" => Unit::NAMES,

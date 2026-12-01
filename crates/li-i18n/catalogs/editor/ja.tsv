@@ -3890,8 +3890,7 @@ ai	New	新着
 	Healing Brush	修復ブラシ
 	Spot Healing Brush	スポット修復ブラシ
 	Smudge	指先
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	ペンタブレット：互換モード（XWayland）を使用
+# Shared colour controls
 	On	オン
 	Colour hue	描画色の色相
 	Colour saturation	描画色の彩度

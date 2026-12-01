@@ -3878,8 +3878,7 @@ ai	New	最新
 	Healing Brush	修复画笔
 	Spot Healing Brush	污点修复画笔
 	Smudge	涂抹
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	数位笔：使用兼容模式（XWayland）
+# Shared colour controls
 	On	开
 	Colour hue	颜色色相
 	Colour saturation	颜色饱和度

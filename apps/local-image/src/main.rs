@@ -485,7 +485,7 @@ fn main() -> eframe::Result {
                 app.perf.gpu_info.set_adapter(&rs.adapter.get_info());
                 app.perf.gpu_info.output_depth = if rs.target_format == eframe::wgpu::TextureFormat::Rgb10a2Unorm { 10 } else { 8 };
                 app.perf.gpu_info.output_note = if cfg!(target_os = "linux") && !wayland {
-                    "X11 / XWayland uses 8-bit output; pen tablet compatibility mode forces this backend"
+                    "X11 / XWayland uses 8-bit output"
                 } else {
                     "panel depth is controlled by the OS/compositor"
                 }

@@ -3898,8 +3898,7 @@ ai	New	Nuevos
 	Healing Brush	Pincel corrector
 	Spot Healing Brush	Pincel corrector puntual
 	Smudge	Dedo
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	Tableta gráfica: usar modo de compatibilidad (XWayland)
+# Shared colour controls
 	On	Activado
 	Colour hue	Tono del color
 	Colour saturation	Saturación del color

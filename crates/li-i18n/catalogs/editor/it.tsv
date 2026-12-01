@@ -3903,8 +3903,7 @@ ai	New	Nuovi
 	Healing Brush	Pennello correttivo
 	Spot Healing Brush	Pennello correttivo al volo
 	Smudge	Sfumino
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	Tavoletta grafica: usa la modalità compatibilità (XWayland)
+# Shared colour controls
 	On	Attivo
 	Colour hue	Tonalità del colore
 	Colour saturation	Saturazione del colore

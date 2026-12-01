@@ -3897,8 +3897,7 @@ ai	New	Novos
 	Healing Brush	Pincel de recuperação
 	Spot Healing Brush	Pincel de recuperação para manchas
 	Smudge	Borrar
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	Mesa digitalizadora: usar modo de compatibilidade (XWayland)
+# Shared colour controls
 	On	Ativado
 	Colour hue	Matiz da cor
 	Colour saturation	Saturação da cor
