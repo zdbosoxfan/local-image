@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use super::*;
 fn s(x: f64, y: f64, pressure: f64) -> Sample {
     Sample { point: Point::new(x, y), pressure }
