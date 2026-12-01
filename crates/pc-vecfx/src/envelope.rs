@@ -222,7 +222,8 @@ pub fn evaluate(paths: &[Path], spec: &EnvelopeSpec, options: Options) -> Result
     let mut work = 0;
     paths.iter().map(|p| fit::path(p, &map, options.tolerance, &mut budget, &mut work)).collect()
 }
-pub(super) fn cubic(a: &photocraft_doc::Knot, b: &photocraft_doc::Knot) -> CubicBez {
+/// The cubic segment from knot `a` to knot `b`; a straight segment gets its handles at thirds.
+pub(crate) fn cubic(a: &photocraft_doc::Knot, b: &photocraft_doc::Knot) -> CubicBez {
     let p = |p: photocraft_geom::Point| Point::new(p.x, p.y);
     if a.out_ctrl == a.anchor && b.in_ctrl == b.anchor {
         let p0 = p(a.anchor);
