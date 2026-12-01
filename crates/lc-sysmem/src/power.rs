@@ -11,7 +11,7 @@ pub fn set_full_speed(on: bool) {
 }
 #[cfg(test)]
 thread_local! { static TEST_SOURCE: std::cell::Cell<Option<(bool, bool)>> = const { std::cell::Cell::new(None) }; }
-pub fn on_battery() -> bool {
+fn on_battery() -> bool {
     #[cfg(test)]
     if let Some((battery, _)) = TEST_SOURCE.with(|s| s.get()) {
         return battery;
@@ -24,9 +24,6 @@ pub fn conserving() -> bool {
         return battery && !full;
     }
     on_battery() && !FULL_SPEED.load(Ordering::Acquire)
-}
-pub fn threads(normal: usize) -> usize {
-    if conserving() { normal.div_ceil(2).max(1) } else { normal }
 }
 /// Run CPU work on the reduced shared battery pool, or the caller's existing pool on AC.
 /// Rayon cannot resize its global pool; this one lazily allocated economy pool is the runtime
@@ -164,8 +161,6 @@ mod policy_tests {
         let _reset = Reset;
         TEST_SOURCE.with(|s| s.set(Some((true, false))));
         assert!(conserving(), "battery without override conserves");
-        assert_eq!(threads(7), 4);
-        assert_eq!(threads(1), 1);
         assert!(!wait_background(&|| true), "cancel while paused must finish");
         let iterations = std::cell::Cell::new(0);
         assert!(wait_background(&|| {
@@ -174,10 +169,8 @@ mod policy_tests {
             false
         }));
         assert!(!conserving(), "AC power does not conserve");
-        assert_eq!(threads(7), 7);
         TEST_SOURCE.with(|s| s.set(Some((true, true))));
         assert!(!conserving(), "override keeps full speed on battery");
-        assert_eq!(threads(7), 7);
         assert!(wait_background(&|| false), "override resumes on battery");
     }
     #[test]
