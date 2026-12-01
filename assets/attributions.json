@@ -14147,6 +14147,20 @@
           "url": "https://github.com/storytold/photocraft/commit/92db56ab6a7d93aa9060a2586b0395e59981ba35"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Content-Aware Fill with the whole canvas selected does nothing silently (#14253) (adapted: with the \"nothing to sample from\" guard of #6532, which was missing here; our source still holds the hole pixels, so the guard tests !hole && source; Edit > Fade skips a command that left its document as it was by a kept flag that dispatch and apply_job pass to Session::after_command, as there is no actions_record::Before here)",
+          "commit": "9d123fc382d74f80730f7ecaf7d6afe6a887ef39",
+          "ours": "crates/pc-engine/src/edit_menu_cmds.rs, crates/pc-engine/src/edit_menu_cmds/caf_select_all_tests.rs, crates/pc-engine/src/jobs.rs, crates/pc-engine/src/vector_packages/svg_import.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/9d123fc382d74f80730f7ecaf7d6afe6a887ef39"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",

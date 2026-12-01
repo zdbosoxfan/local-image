@@ -453,10 +453,24 @@ fn content_aware_fill(s: &mut Session, p: &Value) -> Result<Value> {
                 }
             }
             ctx.check()?;
+            // With no pixel outside the fill area to sample from, the fill would be black (#6532).
+            if !hole.iter().zip(&source).any(|(h, s)| !*h && *s) {
+                // With the whole canvas to fill, Auto sampling has nothing left to sample, and the
+                // fill does nothing, without an error or a history state (#14253).
+                let canvas = doc.bounds();
+                let whole_canvas = hole.iter().filter(|h| **h).count() as u64 == u64::from(canvas.width()) * u64::from(canvas.height());
+                if sampling == "auto" && whole_canvas {
+                    return Ok(None);
+                }
+                return Err(bad(cmd, "nothing to sample from: the sampling area has no pixels outside the fill area"));
+            }
             let filled = ctx.stage(0.05, 1.0, label, |ctl| fill_with(w, h, n, &img, &hole, &source, &opts, ctl)).map_err(|_| EngineError::Cancelled)?;
-            Ok((own.unwrap_or(img), cover, hole, filled))
+            Ok(Some((own.unwrap_or(img), cover, hole, filled)))
         },
-        move |s, (base, cover, hole, filled)| apply_content_aware_fill(s, label, anchor, &output, fmt, window, &base, sample_all, &cover, &hole, &filled),
+        move |s, done| match done {
+            Some((base, cover, hole, filled)) => apply_content_aware_fill(s, label, anchor, &output, fmt, window, &base, sample_all, &cover, &hole, &filled),
+            None => Ok(json!({"layer": anchor.map(|l| l.0), "filled": 0})),
+        },
     )
 }
 
@@ -1106,3 +1120,7 @@ pub fn custom_shapes(s: &Session) -> &[CustomShape] {
 #[cfg(test)]
 #[path = "edit_menu_cmds/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "edit_menu_cmds/caf_select_all_tests.rs"]
+mod caf_select_all_tests;

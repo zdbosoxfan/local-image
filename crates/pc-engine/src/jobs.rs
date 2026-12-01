@@ -822,6 +822,7 @@ impl Session {
         self.coalesce_request = params.get("coalesce").and_then(Value::as_str).map(str::to_string);
         self.color_restrict = crate::channel_cmds::color_restriction(self, id, &run_params);
         self.jobs.spawn = background;
+        let before = self.active().map(|st| Arc::downgrade(&st.doc));
         // Last-resort guard (AGENTS.md, Never crash): a command that panics anyway fails with an
         // error instead of taking the app down. `edit` only commits a document after its closure
         // returns, so the documents are unchanged.
@@ -846,19 +847,25 @@ impl Session {
                 Ok(Started::Job(jid))
             }
             (Ok(v), None) => {
-                self.after_command(id, params, spec.journal);
+                let kept = before.zip(self.active()).is_some_and(|(w, st)| Weak::ptr_eq(&w, &Arc::downgrade(&st.doc)));
+                self.after_command(id, params, spec.journal, kept);
                 Ok(Started::Done(v))
             }
         }
     }
 
-    /// Bookkeeping after a command (or a job's apply) succeeded.
-    pub(crate) fn after_command(&mut self, id: &str, params: Value, journal: bool) {
+    /// Bookkeeping after a command (or a job's apply) succeeded. `kept`: the command left its
+    /// document as it was.
+    pub(crate) fn after_command(&mut self, id: &str, params: Value, journal: bool, kept: bool) {
         // A layer-mask view ends when another layer becomes active (#196).
         if let Some(st) = self.active_mut() {
             crate::mask_view_cmds::fix(st);
         }
-        crate::edit_menu_cmds::after_command(self, id);
+        // A command that left the document as it was (Content-Aware Fill with the whole canvas
+        // selected, #14253) made no step for Edit › Fade to fade.
+        if !kept {
+            crate::edit_menu_cmds::after_command(self, id);
+        }
         crate::automate_cmds::after_command(self, id);
         self.sync_preset_store();
         if journal && !crate::brush_cmds::coalesce_journal(self, id, &params) && !crate::type_cmds::coalesce_journal(self, id, &params) {
@@ -908,6 +915,7 @@ impl Session {
                 .unwrap_or_else(|_| Err(EngineError::Other(format!("`{label}` failed with an internal error (logged); the document is unchanged")))),
             None => Err(EngineError::Other("internal error: job applied twice".into())),
         };
+        let kept = target.and_then(|i| self.docs.get(i)).zip(snapshot.as_ref()).is_some_and(|(st, w)| Weak::ptr_eq(w, &Arc::downgrade(&st.doc)));
         self.coalesce_request = None;
         self.color_restrict = None;
         // Keep the user's active document unless the job opened a new one.
@@ -923,7 +931,7 @@ impl Session {
             let after = Arc::downgrade(&st.doc);
             self.jobs.rebase_group_view(*id, &before, after);
         }
-        self.after_command(command, params.clone(), *journal);
+        self.after_command(command, params.clone(), *journal, kept);
         Ok(v)
     }
 

@@ -98,7 +98,7 @@ pub fn publish_prepared(session: &mut Session, request: &Place, scene: &Imported
         return Err(EngineError::Disabled(command.to_string(), why));
     }
     let result = commit_prepared(session, request, scene)?;
-    session.after_command(command, params, true);
+    session.after_command(command, params, true, false);
     Ok(result)
 }
 
