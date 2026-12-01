@@ -86,7 +86,7 @@ pub fn sample_rgb(data: &[f32], n: usize, rgb: [f32; 3], tetrahedral: bool) -> [
 mod tests {
     use super::*;
     #[test]
-    fn layouts_and_boundaries_agree_exactly() {
+    fn overflowing_table_size_leaves_input_unchanged() {
         assert_eq!(sample_rgb(&[], usize::MAX, [0.2; 3], true), [0.2; 3]);
     }
 
