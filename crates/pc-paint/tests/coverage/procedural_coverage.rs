@@ -82,14 +82,7 @@ fn tip_deterministic_same_seed() {
 fn tip_different_seed_produces_different_data() {
     let seed1 = all_tips(48, 100);
     let seed2 = all_tips(48, 101);
-    // At least some seeded tips should differ
-    let mut any_diff = false;
-    for (a, b) in seed1.iter().zip(seed2.iter()) {
-        if a.to_f32() != b.to_f32() {
-            any_diff = true;
-            break;
-        }
-    }
+    let any_diff = seed1.iter().zip(&seed2).any(|(a, b)| a.to_f32() != b.to_f32());
     assert!(any_diff, "No tip changed with different seed");
 }
 
