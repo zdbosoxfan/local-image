@@ -575,7 +575,7 @@ fn model_loading_and_output_errors_are_reported() {
 }
 
 #[test]
-fn pinned_model_metadata_matches_the_build_spec() {
+fn face_model_downloads_are_pinned_revisions_with_known_size_and_licence() {
     assert_eq!(YUNET.bytes, 232589);
     assert_eq!(SFACE.bytes, 38696353);
     assert_eq!(YUNET.licence, "MIT");
