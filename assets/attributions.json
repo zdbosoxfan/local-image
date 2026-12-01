@@ -14063,6 +14063,20 @@
           "url": "https://github.com/storytold/photocraft/commit/4c80e88cc8848c080eb27f515eacad207bee7356"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "fix(paint): premultiplied mix keeps the source exactly at full weight",
+          "commit": "d003380fee1b8348444bf5725f4753d14e19de09",
+          "ours": "crates/pc-paint/src/retouch.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/d003380fee1b8348444bf5725f4753d14e19de09"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
