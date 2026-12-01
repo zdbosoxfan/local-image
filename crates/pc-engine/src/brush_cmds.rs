@@ -10,7 +10,7 @@ use photocraft_doc::LayerContent;
 use photocraft_geom::Rect;
 use photocraft_paint::mixer::{MixerSettings, apply_mixer_stroke};
 use photocraft_paint::replace::{Limits, ReplaceMode, ReplaceSettings, Sampling, apply_color_replacement};
-use photocraft_paint::{BrushPreset, BrushSettings, GrayTile, Stroke, StrokePoint, StrokeRenderer, TipShape, render_stroke};
+use photocraft_paint::{BrushPreset, BrushSettings, GrayTile, Stroke, StrokePoint, StrokeRenderer, TipShape};
 use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
@@ -247,38 +247,55 @@ fn stroke_with(s: &mut Session, cmd: &str, p: &Value, label: &str, brush: BrushS
     if live.is_some() {
         s.live_commits_reused += 1;
     }
-    let dmg = s.edit(label, |doc, _| {
+    let (dmg, cut_short) = s.edit(label, |doc, _| {
         let sel = doc.selection.clone();
         let (surf, lock) = crate::channel_cmds::target_surface(doc, id, p)?;
-        if let Some((done, damage)) = live {
+        if let Some((done, damage, cut_short)) = live {
             *surf = done;
-            return Ok(damage);
+            return Ok((damage, cut_short));
         }
         let mut brush = brush;
         erase_locked(&mut brush, lock, bg);
         if auto_erase {
             apply_auto_erase(&mut brush, surf, pts.first(), fg, bg);
         }
-        let damage = if let Some(axis) = &symmetry {
-            let reflected = axis.reflect_points(&pts);
-            if crate::symmetry_cmds::SymmetryAxis::has_distinct_mirror(&pts, &reflected) {
-                let pre = surf.clone();
-                let mut original = StrokeRenderer::new(&brush, Some(surf.format()), zoom);
-                original.push(&pts);
-                original.finish();
-                let mut mirror = StrokeRenderer::new(&brush, Some(surf.format()), zoom);
-                mirror.push(&reflected);
-                mirror.finish();
-                original.composite_union(&mirror, &pre, surf, sel.as_ref(), lock)
-            } else {
-                render_stroke(surf, &brush, &pts, sel.as_ref(), lock, zoom)
-            }
-        } else {
-            render_stroke(surf, &brush, &pts, sel.as_ref(), lock, zoom)
+        let fmt = surf.format();
+        let render = |pts: &[StrokePoint]| {
+            let mut r = stroke_renderer(&brush, fmt, zoom);
+            r.push(pts);
+            r.finish();
+            r
         };
-        Ok(damage)
+        let pre = surf.clone();
+        let mut original = render(&pts);
+        let mirror = symmetry
+            .as_ref()
+            .map(|axis| axis.reflect_points(&pts))
+            .filter(|reflected| crate::symmetry_cmds::SymmetryAxis::has_distinct_mirror(&pts, reflected))
+            .map(|reflected| render(&reflected));
+        let cut_short = original.budget_exhausted() || mirror.as_ref().is_some_and(StrokeRenderer::budget_exhausted);
+        let damage = match &mirror {
+            Some(mirror) => original.composite_union(mirror, &pre, surf, sel.as_ref(), lock),
+            None => original.composite(&pre, surf, sel.as_ref(), lock, true),
+        };
+        Ok((damage, cut_short))
     })?;
-    Ok(damage_json(s, dmg))
+    let mut r = damage_json(s, dmg);
+    if cut_short {
+        r["warnings"] = json!(["The stroke stopped early: it covers more brush area than one stroke may paint."]);
+    }
+    Ok(r)
+}
+
+/// A renderer for one pass (the stroke or its mirror) of a Brush, Eraser or Pencil stroke.
+fn stroke_renderer(brush: &BrushSettings, fmt: photocraft_color::PixelFormat, zoom: f32) -> StrokeRenderer {
+    let renderer = StrokeRenderer::new(brush, Some(fmt), zoom);
+    #[cfg(test)]
+    let renderer = match tests::DAB_AREA_BUDGET.get() {
+        Some(pixels) => renderer.with_dab_area_budget(pixels),
+        None => renderer,
+    };
+    renderer
 }
 
 /// Pencil Auto Erase: a stroke that starts on a pixel of the foreground colour paints the
@@ -520,8 +537,8 @@ impl LiveStroke {
         if auto_erase {
             apply_auto_erase(&mut brush, surf, pts.first(), fg, brush_background);
         }
-        let renderer = StrokeRenderer::new(&brush, Some(surf.format()), zoom);
-        let mirror = symmetry.clone().map(|axis| (axis, StrokeRenderer::new(&brush, Some(surf.format()), zoom)));
+        let renderer = stroke_renderer(&brush, surf.format(), zoom);
+        let mirror = symmetry.clone().map(|axis| (axis, stroke_renderer(&brush, surf.format(), zoom)));
         let pre = surf.clone();
         let live = Self {
             doc: std::sync::Arc::new(doc),
@@ -548,9 +565,9 @@ impl LiveStroke {
         Ok(live)
     }
 
-    /// The target's pixels and the damage rect committing `cmd` with `p` would produce, when
-    /// that commit is exactly this stroke on the document it started from (see
-    /// [`Session::prepare_live_commit`]); `None` otherwise.
+    /// The target's pixels, the damage rect and whether the dab-area budget cut the stroke short,
+    /// as committing `cmd` with `p` would produce them, when that commit is exactly this stroke on
+    /// the document it started from (see [`Session::prepare_live_commit`]); `None` otherwise.
     #[allow(clippy::too_many_arguments)]
     fn result_for(
         self,
@@ -563,7 +580,7 @@ impl LiveStroke {
         pts: &[StrokePoint],
         auto_erase: bool,
         symmetry: Option<&crate::symmetry_cmds::SymmetryAxis>,
-    ) -> Option<(Surface, Rect)> {
+    ) -> Option<(Surface, Rect, bool)> {
         let st = s.active()?;
         // Everything but the points and the seed (the brush comparison covers the seed).
         fn rest(v: &Value) -> Option<Vec<(&String, &Value)>> {
@@ -584,10 +601,12 @@ impl LiveStroke {
             return None;
         }
         let damage = self.final_damage;
+        let mirror_cut_short = self.mirror_distinct && self.mirror.as_ref().is_some_and(|(_, m)| m.budget_exhausted());
+        let cut_short = self.renderer.budget_exhausted() || mirror_cut_short;
         let (layer, params) = (self.layer, self.params);
         let mut doc = std::sync::Arc::unwrap_or_clone(self.doc);
         let (surf, _) = crate::channel_cmds::target_surface(&mut doc, layer, &params).ok()?;
-        Some((std::mem::replace(surf, Surface::new(photocraft_color::PixelFormat::GRAY8)), damage))
+        Some((std::mem::replace(surf, Surface::new(photocraft_color::PixelFormat::GRAY8)), damage, cut_short))
     }
 
     /// Everything the stroke has touched so far.

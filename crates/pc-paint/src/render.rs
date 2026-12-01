@@ -578,6 +578,8 @@ pub struct StrokeRenderer {
     dual_area_left: u64,
     /// A dab was left out for want of budget.
     refused: bool,
+    /// The finishing tail the last live composite drew left out a dab for want of budget.
+    tail_refused: bool,
 }
 
 /// Most dab-rectangle pixels one stroke rasterizes: past it the stroke stops painting, so a very
@@ -673,6 +675,7 @@ impl StrokeRenderer {
             area_left: MAX_STROKE_DAB_AREA,
             dual_area_left: MAX_STROKE_DAB_AREA,
             refused: false,
+            tail_refused: false,
         }
     }
 
@@ -683,9 +686,11 @@ impl StrokeRenderer {
         self
     }
 
-    /// Whether a dab was left out because the stroke used up its dab-area budget.
+    /// Whether a dab was left out because the stroke used up its dab-area budget, counting the
+    /// finishing tail the last [`composite_live`](Self::composite_live) or
+    /// [`composite_union_live`](Self::composite_union_live) drew.
     pub fn budget_exhausted(&self) -> bool {
-        self.refused
+        self.refused || self.tail_refused
     }
 
     /// [`new`](Self::new), always stamping dabs (no continuous coverage): for comparisons.
@@ -890,6 +895,7 @@ impl StrokeRenderer {
             area_left: self.area_left,
             dual_area_left: self.dual_area_left,
             refused: self.refused,
+            tail_refused: false,
         };
         t.raster_pending();
         t.end_cap();
@@ -974,6 +980,7 @@ impl StrokeRenderer {
         old_tail: Rect,
     ) -> (Rect, Rect, Rect) {
         let tail = self.tail_preview();
+        self.tail_refused = tail.as_ref().is_some_and(|t| t.refused);
         let bounds = tail.as_ref().map_or(self.bounds(), Self::bounds);
         let mut keys = std::mem::take(&mut self.cov.dirty);
         if let Some(d) = &mut self.dual {
@@ -1033,6 +1040,8 @@ impl StrokeRenderer {
             }
         }
         let (ta, tb) = (self.tail_preview(), other.tail_preview());
+        self.tail_refused = ta.as_ref().is_some_and(|t| t.refused);
+        other.tail_refused = tb.as_ref().is_some_and(|t| t.refused);
         let mut tail_keys: HashSet<(i32, i32)> = HashSet::new();
         for t in [&ta, &tb].into_iter().flatten() {
             tail_keys.extend(t.cov.tiles.keys().copied());
