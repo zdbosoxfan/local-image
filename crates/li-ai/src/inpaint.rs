@@ -51,7 +51,7 @@ fn pad(r: Rect, pad: u32, min: u32, multiple: u32, square: bool, w: u32, h: u32)
     Rect { x0, y0, x1: x0 + nw, y1: y0 + nh }
 }
 
-/// Plans an inpaint of `mask` (white = regenerate) on a `w × h` canvas. `None` when empty.
+/// Plans an inpaint of `mask` (white = regenerate) on a canvas of the mask's size. `None` when empty.
 pub fn plan(mask: &GrayImage) -> Option<Plan> {
     let (w, h) = mask.dimensions();
     let b = bbox(mask, 0)?;
