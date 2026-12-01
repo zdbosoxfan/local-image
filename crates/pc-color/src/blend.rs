@@ -557,7 +557,7 @@ mod tests {
         let below = blend_channel(BlendMode::SoftLight, 0.25, 1.0);
         let above = blend_channel(BlendMode::SoftLight, 0.25 + 1e-6, 1.0);
         assert!(close(below, 0.5) && (above - below).abs() < 1e-4, "{below} {above}");
-        // A negative backdrop (32-bit documents) counts as black under a light source, as before.
+        // A negative backdrop (32-bit documents) counts as black under a light source.
         assert!(close(blend_channel(BlendMode::SoftLight, -0.1, 1.0), 0.0));
     }
     #[test]
