@@ -6,11 +6,7 @@ from reference_profile import prepare
 prepare()
 root=pathlib.Path('crates/pc-pathops/tests/tricky');out=root/'goldens'
 manifest=json.loads((root/'manifest.json').read_text());record=json.loads((out/'generation.json').read_text())
-profile=pathlib.Path('/tmp/vector-inkscape-profile');prefs=profile/'preferences.xml'
-tree=E.parse(prefs)
-for group in tree.getroot().iter('group'):
-    if group.attrib.get('id')=='svgoutput':group.set('numericprecision','16');group.set('minimumexponent','-16')
-tree.write(prefs,encoding='utf-8',xml_declaration=True)
+profile=pathlib.Path('/tmp/vector-inkscape-profile')
 env=dict(os.environ,DISPLAY='',INKSCAPE_PROFILE_DIR=str(profile))
 number=r'[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?'
 def scaled(data):
