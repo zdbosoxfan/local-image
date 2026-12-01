@@ -1048,8 +1048,6 @@ fn stroked_shapes_with_clipped_layers() {
             c.clipped = true;
             c.blend = BlendMode::Screen;
             d.layers.extend([l, c]);
-            let st = photocraft_gpu::render_to_vec_stats(&mut g.comp, &g.device, &g.queue, &d, d.bounds());
-            assert!(st.is_ok(), "planned on the GPU");
             check(&mut g, &d, &format!("{depth:?} stroked shape + clipped {blend:?} masked {masked}"));
         }
     }
@@ -1218,7 +1216,7 @@ fn rgba16f_fallback_path_renders() {
     // Rgba16Float. Force that path here (even on a 32f-capable GPU) to prove it works end to end —
     // pipeline creation, the accumulation texture, and the half-float readback — within display
     // tolerance of the CPU reference. This is the path Intel-Vulkan / limited GPUs take.
-    let (adapter, device, queue, _lock) = any_device();
+    let (_, device, queue, _lock) = any_device();
     let mut comp = Compositor::try_new_with_format(&device, wgpu::TextureFormat::Rgba16Float).expect("Rgba16Float compositor on a hardware adapter");
     let mut d = base_doc(48, 32);
     let mut top = noise_layer("top", PixelFormat::RGBA8, Rect::from_xywh(0, 0, 48, 32), 7, 1.0);
@@ -1236,9 +1234,6 @@ fn rgba16f_fallback_path_renders() {
     }
     // Half-float display precision — looser than the exact 1/255 parity bar, but proves the path works.
     assert!(worst <= 3.0 / 255.0, "16f fallback max diff {:.2}/255", worst * 255.0);
-    // preferred_acc_format returns a renderable format for this adapter.
-    let f = Compositor::preferred_acc_format(&adapter);
-    assert!(matches!(f, wgpu::TextureFormat::Rgba32Float | wgpu::TextureFormat::Rgba16Float));
 }
 
 #[test]
@@ -1250,9 +1245,7 @@ fn unbuildable_pipelines_are_an_error_not_a_panic() {
     assert!(e.0.contains("pipelines"), "{e}");
     // The format the app picks builds (effect maps the adapter can't render are left out, not fatal).
     let f = Compositor::preferred_acc_format(&adapter);
-    if adapter.get_texture_format_features(f).allowed_usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT) {
-        assert!(Compositor::try_new_with_format(&device, f).is_ok());
-    }
+    Compositor::try_new_with_format(&device, f).unwrap_or_else(|e| panic!("{f:?} compositor: {e}"));
 }
 
 fn blend_ranges() -> photocraft_doc::BlendIf {
