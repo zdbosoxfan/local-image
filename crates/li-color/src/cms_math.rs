@@ -184,22 +184,12 @@ pub fn lab_to_xyz(lab: [f64; 3], white: [f64; 3]) -> [f64; 3] {
 
 #[inline]
 pub fn xyz_to_lab_f32(xyz: [f32; 3]) -> [f32; 3] {
-    xyz_to_lab_f32_with_white(xyz, [0.9642, 1.0, 0.8249])
-}
-
-#[inline]
-pub fn xyz_to_lab_f32_with_white(xyz: [f32; 3], white: [f32; 3]) -> [f32; 3] {
-    xyz_to_lab_kernel(xyz, white, false)
+    xyz_to_lab_kernel(xyz, [0.9642, 1.0, 0.8249], false)
 }
 
 #[inline]
 pub fn lab_to_xyz_f32(lab: [f32; 3]) -> [f32; 3] {
-    lab_to_xyz_f32_with_white(lab, [0.9642, 1.0, 0.8249])
-}
-
-#[inline]
-pub fn lab_to_xyz_f32_with_white(lab: [f32; 3], white: [f32; 3]) -> [f32; 3] {
-    lab_to_xyz_kernel(lab, white, false)
+    lab_to_xyz_kernel(lab, [0.9642, 1.0, 0.8249], false)
 }
 
 /// Existing compositor f32 arithmetic, with an explicit caller-supplied white.
