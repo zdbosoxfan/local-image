@@ -150,23 +150,8 @@ fn radii(p: &Value) -> Option<[f64; 4]> {
     }
 }
 
-pub(crate) fn color(v: &Value) -> Option<Color> {
-    match v {
-        Value::Array(a) if a.len() >= 3 => {
-            let c: Vec<f32> = a.iter().map(|x| x.as_f64().map(|v| v as f32)).collect::<Option<_>>()?;
-            Some(Color::rgba(c[0], c[1], c[2], c.get(3).copied().unwrap_or(1.0)))
-        }
-        Value::String(s) => {
-            let s = s.trim_start_matches('#');
-            let h = |i: usize| s.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).map(|v| f32::from(v) / 255.0);
-            match s.len() {
-                6 => Some(Color::rgb(h(0)?, h(2)?, h(4)?)),
-                8 => Some(Color::rgba(h(0)?, h(2)?, h(4)?, h(6)?)),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
+fn color(v: &Value) -> Option<Color> {
+    crate::commands::parse_color(v).map(|[r, g, b, a]| Color::rgba(r, g, b, a))
 }
 
 fn hex(c: &Color) -> String {

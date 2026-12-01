@@ -105,16 +105,9 @@ fn magic_wand(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "selected": selected }))
 }
 
-/// A colour given as `"#rrggbb"` or `[r, g, b]` (0..1); anything else is refused, not read as black.
-fn parse_color(c: &Value) -> Option<[f32; 3]> {
-    match c {
-        Value::Array(a) if a.len() >= 3 => {
-            let v = |i: usize| a[i].as_f64().map(|x| x as f32);
-            Some([v(0)?, v(1)?, v(2)?])
-        }
-        Value::String(h) => li_color::Rgb8::from_hex(h).map(|li_color::Rgb8(r, g, b)| [r, g, b].map(|v| f32::from(v) / 255.0)),
-        _ => None,
-    }
+/// A Color Range sample colour (see [`crate::commands::parse_color`]); its alpha is not used.
+fn sample_color(c: &Value) -> Option<[f32; 3]> {
+    crate::commands::parse_color(c).map(|[r, g, b, _]| [r, g, b])
 }
 
 /// Eyedropper samples from `key` (`[[x, y], …]` in document pixels): the colour under each point
@@ -158,12 +151,12 @@ fn color_range(s: &mut Session, p: &Value) -> Result<Value> {
             if let Some(cs) = p.get("colors") {
                 let cs = cs.as_array().ok_or_else(|| bad("`colors` must be a list of colours".into()))?;
                 for c in cs {
-                    let color = parse_color(c).ok_or_else(|| bad(format!("bad colour in `colors`: {c}")))?;
+                    let color = sample_color(c).ok_or_else(|| bad(format!("bad colour in `colors`: {c}")))?;
                     samples.push(sel::RangeSample { color, at: None });
                 }
             }
             if let Some(c) = p.get("color") {
-                let color = parse_color(c).ok_or_else(|| bad(format!("bad `color`: {c}")))?;
+                let color = sample_color(c).ok_or_else(|| bad(format!("bad `color`: {c}")))?;
                 samples.push(sel::RangeSample { color, at: None });
             } else if samples.is_empty() {
                 let [r, g, b, _] = s.tools.foreground;

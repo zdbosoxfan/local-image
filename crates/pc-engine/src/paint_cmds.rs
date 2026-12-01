@@ -3,7 +3,7 @@
 use photocraft_algo::paint::{GradientShape, bucket_fill, bucket_fill_src, paint_gradient};
 use serde_json::{Value, json};
 
-use crate::commands::{CommandSpec, blend_from_str};
+use crate::commands::{CommandSpec, blend_from_str, color_param, parse_color};
 use crate::presets::gradients;
 use crate::{EngineError, Result, Session};
 
@@ -13,25 +13,17 @@ fn f(p: &Value, k: &str, d: f32) -> f32 {
 fn b(p: &Value, k: &str, d: bool) -> bool {
     p.get(k).and_then(Value::as_bool).unwrap_or(d)
 }
-fn color(v: Option<&Value>, d: [f32; 4]) -> [f32; 4] {
-    match v {
-        Some(Value::Array(a)) if a.len() >= 3 => {
-            let c: Option<Vec<f32>> = a.iter().take(4).map(|x| x.as_f64().map(|v| v as f32).filter(|v| v.is_finite())).collect();
-            c.map_or(d, |c| [c[0], c[1], c[2], c.get(3).copied().unwrap_or(1.0)])
-        }
-        Some(Value::String(h)) => {
-            let h = h.trim_start_matches('#');
-            let c = |i: usize| {
-                let x = h.get(i..i + 2).filter(|x| x.bytes().all(|b| b.is_ascii_hexdigit()))?;
-                u8::from_str_radix(x, 16).ok().map(|v| f32::from(v) / 255.0)
-            };
-            match (c(0), c(2), c(4)) {
-                (Some(r), Some(g), Some(b)) => [r, g, b, c(6).unwrap_or(1.0)],
-                _ => d,
-            }
-        }
-        _ => d,
-    }
+/// The `colors` list of a gradient, evenly spaced; a malformed entry is refused.
+fn spaced_colors(cmd: &str, colors: &[Value]) -> Result<Vec<(f32, [f32; 4])>> {
+    let n = colors.len();
+    colors
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let c = parse_color(c).ok_or_else(|| EngineError::BadParams { cmd: cmd.into(), msg: format!("bad colour in `colors`: {c}") })?;
+            Ok((if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 }, c))
+        })
+        .collect()
 }
 fn point(p: &Value, k: &str) -> Option<(f32, f32)> {
     let a = p.get(k)?.as_array()?;
@@ -39,8 +31,7 @@ fn point(p: &Value, k: &str) -> Option<(f32, f32)> {
 }
 
 fn bucket(s: &mut Session, p: &Value) -> Result<Value> {
-    let fg = s.tools.foreground;
-    let c = color(p.get("color"), fg);
+    let c = color_param("paint.bucket", p, "color", s.tools.foreground)?;
     let (x, y) = (f(p, "x", 0.0).floor() as i32, f(p, "y", 0.0).floor() as i32);
     let (tol, contiguous, aa, opacity) = (f(p, "tolerance", 32.0), b(p, "contiguous", true), b(p, "antiAlias", true), f(p, "opacity", 100.0) / 100.0);
     // Fill source: foreground colour (default) or a pattern (the Paint Bucket "Fill" dropdown).
@@ -95,10 +86,10 @@ fn gradient(s: &mut Session, p: &Value) -> Result<Value> {
         match gradients::tool_stops(s, p)? {
             Some(st) => st,
             None => {
-                let colors: Vec<[f32; 4]> =
-                    p.get("colors").and_then(Value::as_array).map(|a| a.iter().map(|v| color(Some(v), fg)).collect()).unwrap_or_else(|| vec![fg, bg]);
-                let n = colors.len();
-                let cs = colors.into_iter().enumerate().map(|(i, c)| (if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 }, c)).collect();
+                let cs = match p.get("colors").and_then(Value::as_array) {
+                    Some(a) => spaced_colors("paint.gradient", a)?,
+                    None => vec![(0.0, fg), (1.0, bg)],
+                };
                 gradients::apply_opacity(cs, &gradients::transparency_param(p, "paint.gradient")?.unwrap_or_default())
             }
         }
@@ -145,9 +136,7 @@ fn perceptual_stops(s: &Session, p: &Value) -> Result<Vec<(f32, [f32; 4])>> {
     let (stops, opacity) = if let Some(colors) = p.get("colors").and_then(Value::as_array).filter(|a| !a.is_empty()) {
         check_source(colors.len(), opacity_count)?;
         let opacity = gradients::transparency_param(p, CMD)?.unwrap_or_default();
-        let stops =
-            colors.iter().enumerate().map(|(i, c)| (if colors.len() > 1 { i as f32 / (colors.len() - 1) as f32 } else { 0.0 }, color(Some(c), fg))).collect();
-        (stops, opacity)
+        (spaced_colors(CMD, colors)?, opacity)
     } else {
         let preset = match gradients::tool_preset(s, p)? {
             Some(preset) => prepare_preset(preset)?,

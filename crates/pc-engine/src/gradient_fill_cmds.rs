@@ -92,26 +92,13 @@ pub fn style_name(s: GradientStyle) -> &'static str {
     }
 }
 
-/// A stop colour: `"#rrggbb"`, `"#rrggbbaa"`, `[r, g, b, a?]` (0..1), `"foreground"` or
+/// A stop colour, clamped to 0..1: any [`crate::commands::parse_color`] value, `"foreground"` or
 /// `"background"`.
-fn parse_color(v: &Value, fg: [f32; 4], bg: [f32; 4]) -> Option<Color> {
+fn stop_color(v: &Value, fg: [f32; 4], bg: [f32; 4]) -> Option<Color> {
     let c = match v {
         Value::String(s) if s == "foreground" => fg,
         Value::String(s) if s == "background" => bg,
-        Value::String(s) => {
-            let h = s.trim_start_matches('#');
-            let b = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).map(|v| f32::from(v) / 255.0);
-            match h.len() {
-                6 => [b(0)?, b(2)?, b(4)?, 1.0],
-                8 => [b(0)?, b(2)?, b(4)?, b(6)?],
-                _ => return None,
-            }
-        }
-        Value::Array(a) if (3..=4).contains(&a.len()) => {
-            let f = |i: usize| a.get(i).and_then(Value::as_f64).map(|v| v as f32).filter(|v| v.is_finite());
-            [f(0)?, f(1)?, f(2)?, if a.len() == 4 { f(3)? } else { 1.0 }]
-        }
-        _ => return None,
+        _ => crate::commands::parse_color(v)?,
     };
     let c = c.map(|v| v.clamp(0.0, 1.0));
     Some(Color::rgba(c[0], c[1], c[2], c[3]))
@@ -249,7 +236,7 @@ pub fn apply_set(layer: &Layer, f: &Fill, canvas: Rect, p: &Value, fg: [f32; 4],
             let t = pair.first().and_then(Value::as_f64).map(|v| v as f32).filter(|v| v.is_finite()).ok_or_else(|| bad(CMD, "stop location is a number"))?;
             let c = pair
                 .get(1)
-                .and_then(|c| parse_color(c, fg, bg))
+                .and_then(|c| stop_color(c, fg, bg))
                 .ok_or_else(|| bad(CMD, "stop colour is \"#rrggbb\", [r,g,b,a], \"foreground\" or \"background\""))?;
             new.push((t.clamp(0.0, 1.0), c));
         }
@@ -432,7 +419,7 @@ pub fn apply_stop(f: &Fill, p: &Value, fg: [f32; 4], bg: [f32; 4]) -> Result<Fil
             let t = location()?;
             // A new stop takes the colour the gradient has there (Photoshop), unless given.
             let c = match p.get("color") {
-                Some(c) => parse_color(c, fg, bg).ok_or_else(|| bad(CMD, "bad `color`"))?,
+                Some(c) => stop_color(c, fg, bg).ok_or_else(|| bad(CMD, "bad `color`"))?,
                 None => {
                     let s = ramp.sample(t);
                     Color::rgba(s[0], s[1], s[2], ramp_color_alpha(f, t))
@@ -464,7 +451,7 @@ pub fn apply_stop(f: &Fill, p: &Value, fg: [f32; 4], bg: [f32; 4]) -> Result<Fil
         }
         "color" => {
             let i = index()?;
-            let c = p.get("color").and_then(|c| parse_color(c, fg, bg)).ok_or_else(|| bad(CMD, "missing or bad `color`"))?;
+            let c = p.get("color").and_then(|c| stop_color(c, fg, bg)).ok_or_else(|| bad(CMD, "missing or bad `color`"))?;
             v.get_mut(i).ok_or_else(|| bad(CMD, format!("no colour stop {i}")))?.1 = c;
         }
         "midpoint" => {

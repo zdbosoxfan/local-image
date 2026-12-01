@@ -1,5 +1,5 @@
 //! Colour strings supplied through the same commands used by CLI/MCP clients.
-use photocraft_engine::{Session, command_specs};
+use photocraft_engine::{EngineError, Session, command_specs};
 use serde_json::{Value, json};
 
 fn run(id: &str, params: Value) {
@@ -33,20 +33,52 @@ fn unicode_preference_colour_is_invalid() {
 }
 
 #[test]
-fn malformed_effect_and_paint_colours_use_the_fallback() {
-    let style = |p: Value| photocraft_engine::layer_style::effect_from_params("colorOverlay", &p).unwrap();
-    let factory = style(json!({}));
+fn malformed_effect_and_paint_colours_are_refused() {
     for colour in [json!("#zz0000"), json!("#+f0000"), json!(["red", 0, 0])] {
-        assert_eq!(style(json!({ "color": colour })), factory, "effect colour {colour}");
+        let effect = photocraft_engine::layer_style::effect_from_params("colorOverlay", &json!({ "color": colour }));
+        assert!(effect.is_none(), "effect colour {colour}");
     }
 
     for colour in [json!(["red", 0, 0]), json!([0, 1e39, 0]), json!("#zz0000"), json!("#+f0000")] {
         let mut s = Session::new();
         s.execute("file.new", json!({"width": 4, "height": 4})).unwrap();
         s.execute("tools.setColors", json!({"foreground": "#336699"})).unwrap();
-        s.execute("paint.bucket", json!({"x": 1, "y": 1, "color": colour, "antiAlias": false})).unwrap();
-        let d = s.active().unwrap();
-        let px = d.doc.layer(d.active_layer.unwrap()).unwrap().surface().unwrap().pixel(1, 1);
-        assert_eq!(px, s.tools.foreground.to_vec(), "bucket colour {colour}");
+        let before = s.active().unwrap().doc.clone();
+        let r = s.execute("paint.bucket", json!({"x": 1, "y": 1, "color": colour, "antiAlias": false}));
+        assert!(matches!(r, Err(EngineError::BadParams { .. })), "bucket colour {colour}: {r:?}");
+        assert_eq!(s.active().unwrap().doc, before, "bucket colour {colour}");
+    }
+}
+
+#[test]
+fn every_colour_parameter_refuses_the_same_malformed_colours() {
+    let commands = [
+        ("tools.setColors", "foreground", json!({})),
+        ("layer.newFillLayer.solidColor", "color", json!({})),
+        ("paint.bucket", "color", json!({"x": 1, "y": 1})),
+        ("paint.gradient", "colors", json!({"from": [0, 0], "to": [4, 0]})),
+        ("select.colorRange", "color", json!({})),
+        ("layer.layerStyle.colorOverlay", "color", json!({})),
+        ("shape.create", "fill", json!({"kind": "rect", "rect": [0, 0, 2, 2]})),
+        ("gradient.fill.create", "stops", json!({"from": [0, 0], "to": [4, 0]})),
+    ];
+    let malformed = [json!(["red", 0, 0]), json!([0.5, null, 0.5]), json!("#+f+f+f"), json!("#-10000"), json!("#zz0000"), json!("#ff00"), json!([0, 1e39, 0])];
+    for colour in &malformed {
+        for (id, key, base) in &commands {
+            let value = match *key {
+                "colors" => json!([colour, "#ffffff"]),
+                "stops" => json!([[0, colour], [1, "#ffffff"]]),
+                _ => colour.clone(),
+            };
+            let mut p = base.clone();
+            p[*key] = value;
+            let mut s = Session::new();
+            s.execute("file.new", json!({"width": 4, "height": 4})).unwrap();
+            let (doc, tools) = (s.active().unwrap().doc.clone(), (s.tools.foreground, s.tools.background));
+            let r = s.execute(id, p.clone());
+            assert!(matches!(r, Err(EngineError::BadParams { .. })), "{id} {p}: {r:?}");
+            assert_eq!(s.active().unwrap().doc, doc, "{id} {p} changed the document");
+            assert_eq!((s.tools.foreground, s.tools.background), tools, "{id} {p} changed the tool colours");
+        }
     }
 }

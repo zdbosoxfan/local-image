@@ -35,26 +35,24 @@ fn f_of(p: &Value, k: &str) -> Option<f32> {
 fn b_of(p: &Value, k: &str) -> Option<bool> {
     p.get(k).and_then(Value::as_bool)
 }
+/// The colour param `k` (RGB; any alpha is ignored), `None` when absent. Params reach the
+/// effect only after [`check_params`], so a present colour here is well formed.
 fn color_of(p: &Value, k: &str) -> Option<Color> {
-    match p.get(k) {
-        Some(Value::Array(a)) if a.len() >= 3 => {
-            let c = |i: usize| a[i].as_f64().map(|v| v as f32);
-            Some(Color::rgb(c(0)?, c(1)?, c(2)?))
-        }
-        Some(Value::String(s)) => {
-            let s = s.trim_start_matches('#');
-            let h = |i: usize| {
-                let x = s.get(i..i + 2).filter(|x| x.bytes().all(|b| b.is_ascii_hexdigit()))?;
-                u8::from_str_radix(x, 16).ok().map(|v| f32::from(v) / 255.0)
-            };
-            Some(Color::rgb(h(0)?, h(2)?, h(4)?))
-        }
-        _ => None,
-    }
+    let [r, g, b, _] = crate::commands::parse_color(p.get(k)?)?;
+    Some(Color::rgb(r, g, b))
 }
 fn color(p: &Value, k: &str, d: [f32; 3]) -> Color {
     let c = color_of(p, k).map_or(d, |c| c.to_rgb());
     Color::rgb(c[0], c[1], c[2])
+}
+/// Every number fits f32 and every colour param is a colour: effects are built or edited only
+/// from params that pass, so a malformed colour is refused rather than read as the default.
+fn check_params(cmd: &str, p: &Value) -> Result<()> {
+    crate::commands::check_f32_values(cmd, p)?;
+    for k in ["color", "from", "to"] {
+        crate::commands::color_param(cmd, p, k, [0.0; 4])?;
+    }
+    Ok(())
 }
 fn gradient(p: &Value) -> Gradient {
     Gradient {
@@ -237,9 +235,10 @@ fn overlay_gradient(g: &mut Gradient, p: &Value) {
 /// Applies the params present in `p` onto an existing effect, in the command's
 /// parameter units. Absent (or unparseable) keys leave the effect unchanged, so
 /// a dialog round trip never touches what it doesn't model: an imported
-/// gradient stroke keeps its gradient while its opacity is edited.
+/// gradient stroke keeps its gradient while its opacity is edited. Params holding a
+/// non-finite number or a malformed colour change nothing.
 pub fn overlay_effect(fx: &mut Effect, p: &Value) {
-    if crate::commands::check_f32_values("layer.layerStyle", p).is_err() {
+    if check_params("layer.layerStyle", p).is_err() {
         return;
     }
     fn set_color(p: &Value, k: &str, c: &mut Color) {
@@ -461,9 +460,10 @@ pub fn overlay_effect(fx: &mut Effect, p: &Value) {
 }
 
 /// Builds an effect of `kind` from JSON params (Photoshop units: opacity,
-/// spread, range in percent; sizes in px; angles in degrees).
+/// spread, range in percent; sizes in px; angles in degrees). `None` for an unknown
+/// kind, or params holding a non-finite number or a malformed colour.
 pub fn effect_from_params(kind: &str, p: &Value) -> Option<Effect> {
-    crate::commands::check_f32_values("layer.layerStyle", p).ok()?;
+    check_params("layer.layerStyle", p).ok()?;
     let mut fx = fresh_effect(kind)?;
     overlay_effect(&mut fx, p);
     Some(fx)
@@ -517,6 +517,7 @@ fn replace_effects(s: &mut Session, p: &Value) -> Result<Value> {
             Some(Value::Object(_)) => e.get("params").cloned().unwrap_or_default(),
             Some(_) => return Err(bad(CMD, "`params` must be an object")),
         };
+        check_params(CMD, &params)?;
         let fx = match e.get("fx") {
             Some(fx_json) => {
                 let mut fx: Effect = serde_json::from_value(fx_json.clone()).map_err(|err| bad(CMD, format!("bad effect snapshot: {err}")))?;
@@ -548,7 +549,7 @@ fn replace_effects(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn set_effect(s: &mut Session, p: &Value, kind: &str) -> Result<Value> {
-    crate::commands::check_f32_values(&format!("layer.layerStyle.{kind}"), p)?;
+    check_params(&format!("layer.layerStyle.{kind}"), p)?;
     let fx = effect_from_params(kind, p).ok_or_else(|| EngineError::Other(format!("unknown effect {kind}")))?;
     let (fx, pattern) = crate::pattern_cmds::resolve_effect(s, fx)?;
     let label = format!("Layer Style: {}", fx.label());
@@ -579,7 +580,7 @@ fn make_default(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) if v.is_object() => v.clone(),
         _ => return Err(bad(CMD, "`params` must be an object")),
     };
-    crate::commands::check_f32_values(CMD, &params)?;
+    check_params(CMD, &params)?;
     s.presets.layer_defaults.insert(kind.to_string(), params);
     s.presets_changed();
     Ok(json!({"kind": kind}))
