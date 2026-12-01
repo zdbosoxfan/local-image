@@ -285,11 +285,11 @@ pub fn key(input: u64, m: &Mask) -> u64 {
 }
 
 /// Maximum retained stack pixels per output size. The current image is always retained,
-/// even when a single full-resolution image exceeds this bound. No new compute pool is created.
+/// even when a single full-resolution image exceeds this bound.
 pub const STACK_CACHE_BYTES: usize = 512 << 20;
 
 /// Prefix cache (at most two output sizes live in StageCache). Pixel work uses the application's
-/// existing bounded rayon pool; no thread-per-layer pool or simultaneous layer renders.
+/// existing bounded rayon pool.
 #[derive(Clone, Default)]
 pub(crate) struct Cache {
     pub outputs: Vec<(u64, Option<Arc<RgbFrame>>)>,

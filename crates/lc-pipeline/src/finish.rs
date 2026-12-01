@@ -1049,10 +1049,10 @@ mod colour_tone_tests {
         use lightcraft_develop::{LocalAdjustments, Mask, MaskComponent, MaskOp, MaskShape};
         use std::sync::Arc;
 
-        // The resampled scene and masked adjustments from GPU equivalence's
-        // "masks (cpu shapes, ops, amount)" failure. A small log-luminance change
-        // models CPU/GPU rounding before the CPU-evaluated Sky/Background shapes.
-        // Out-of-gamut blues give the scene negative channels.
+        // A +-1e-6 log-luminance change (CPU/GPU rounding before the CPU-evaluated
+        // Sky/Background shapes) flips tiny alpha residues on negative scene colours;
+        // no output channel may move by more than 1 LSB. Out-of-gamut blues give the
+        // scene its negative channels.
         let src = lightcraft_scenes::demo_library()[0].render(960, 640).map(|p| [p[0], p[1], p[2] - 0.01]);
         let info = SourceInfo { raw: true, ..Default::default() };
         let s = DevelopSettings {
