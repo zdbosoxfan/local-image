@@ -229,7 +229,7 @@ fn resolve_params_int_uses_default_min_max_when_omitted() -> Result<(), Box<dyn 
 }
 
 #[test]
-fn manifest_write_read_roundtrip_to_temp_dir() -> Result<(), Box<dyn std::error::Error>> {
+fn manifest_serializes_and_parses_back_equal() -> Result<(), Box<dyn std::error::Error>> {
     let m = Manifest::parse(FULL.as_bytes())?;
     let json = serde_json::to_vec_pretty(&m)?;
     let m2 = Manifest::parse(&json)?;
