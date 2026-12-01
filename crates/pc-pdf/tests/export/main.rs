@@ -522,7 +522,7 @@ fn pdf_export_appearance_stack_and_pattern_use_public_renderer() {
 }
 
 #[test]
-fn review_additional_pdf_selection_of_empty_artboard_keeps_page_and_background() {
+fn pdf_export_of_a_selected_empty_artboard_keeps_page_and_background() {
     let mut doc = scene(rect(), Fill::Solid(Color::BLACK));
     doc.layers.clear();
     let mut board = Layer::group("Empty board", vec![]);
@@ -536,7 +536,7 @@ fn review_additional_pdf_selection_of_empty_artboard_keeps_page_and_background()
     let bytes = export::export(&doc, &ExportScope::Selection(vec![id]), &ExportOptions::default()).unwrap().bytes;
     let pdf = Pdf::new(bytes.clone()).unwrap();
     assert_eq!(pdf.pages()[0].base_dimensions(), (60., 48.));
-    assert_eq!(render(&bytes, "review-empty-board", 96.).get_pixel(40, 32).0, [0, 0, 0]);
+    assert_eq!(render(&bytes, "selected-empty-board", 96.).get_pixel(40, 32).0, [0, 0, 0]);
 }
 
 mod blends;

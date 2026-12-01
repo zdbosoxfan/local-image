@@ -6,7 +6,7 @@ fn native_blend_matches_shared_native_set() {
     }
 }
 #[test]
-fn dsfix_selected_empty_artboard_exports_its_background() {
+fn selected_empty_artboard_sizes_the_page() {
     let mut doc = Document::new("board", photocraft_geom::Size::new(100, 100), photocraft_doc::ColorMode::Rgb, photocraft_doc::SampleType::U8);
     let mut layer = Layer::group("board", vec![]);
     if let LayerContent::Group(g) = &mut layer.content {
@@ -21,7 +21,7 @@ fn dsfix_selected_empty_artboard_exports_its_background() {
     assert_eq!(pdf.pages()[0].base_dimensions(), (40., 40.));
 }
 #[test]
-fn dsfix_raster_text_bounds_include_warped_ink() {
+fn raster_text_bounds_include_warped_ink() {
     let mut doc = Document::new("warped", photocraft_geom::Size::new(256, 256), photocraft_doc::ColorMode::Rgb, photocraft_doc::SampleType::U8);
     let text = photocraft_doc::TextLayer {
         text: "HHHH".into(),
@@ -40,7 +40,7 @@ fn dsfix_raster_text_bounds_include_warped_ink() {
     assert_eq!(layer_bounds(&doc.layers, &doc, &mut cx).unwrap(), expected);
 }
 #[test]
-fn dsfix_raster_layer_embeds_only_its_content_bounds() {
+fn raster_layer_embeds_only_its_content_bounds() {
     use hayro_syntax::object::{Name, Object};
     let mut doc = Document::new("bounded image", photocraft_geom::Size::new(1000, 1000), photocraft_doc::ColorMode::Rgb, photocraft_doc::SampleType::U8);
     let mut pixels = photocraft_doc::Surface::new(doc.pixel_format());

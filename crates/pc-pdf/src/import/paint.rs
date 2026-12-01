@@ -236,23 +236,18 @@ pub(super) fn mesh(p: &Paint<'_>, limit: usize, bytes: u64) -> Result<Vec<hayro_
 }
 
 #[cfg(test)]
-mod review_tests {
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
     use super::*;
     #[test]
-    fn review_additional_pdf_rejects_nonfinite_normalized_dash_and_mesh_color() {
+    fn rejects_nonfinite_normalized_dash_and_mesh_color() {
         let props = StrokeProps { line_width: f32::MIN_POSITIVE / 4., dash_array: vec![1.].into(), ..Default::default() };
         assert!(stroke(&props, Fill::Solid(Color::BLACK), 1.).is_err());
         assert!(finite_rgba([0., 0., f32::NAN, 1.]).is_err());
         assert!(finite_rgba([0., 0., 0., 1.]).is_ok());
     }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
-    use super::*;
     #[test]
-    fn dsfix_denormal_width_cannot_produce_infinite_dash_values() {
+    fn denormal_width_cannot_produce_infinite_dash_values() {
         let mut props = StrokeProps { line_width: 1e-40, ..Default::default() };
         props.dash_array.push(1.);
         assert!(stroke(&props, Fill::Solid(Color::BLACK), 1.).is_err());
