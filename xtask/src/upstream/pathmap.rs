@@ -21,6 +21,8 @@ pub(crate) struct PathMap {
     #[serde(default)]
     pub(super) unmapped: BTreeMap<String, String>,
     #[serde(default)]
+    never: BTreeMap<String, String>,
+    #[serde(default)]
     pub(super) skip: Vec<String>,
 }
 
@@ -37,6 +39,8 @@ pub(crate) struct Moved {
 pub(crate) enum Route {
     To(String),
     Skip,
+    /// Part of a feature we never took; why.
+    NotTaken(String),
     Refuse(String),
 }
 
@@ -44,6 +48,7 @@ enum Rule<'a> {
     Map(&'a str),
     Moved(&'a Moved),
     Unmapped(&'a str),
+    Never(&'a str),
     Skip,
 }
 
@@ -52,7 +57,8 @@ impl PathMap {
         let map = self.map.iter().map(|(p, ours)| (p.as_str(), Rule::Map(ours)));
         let moved = self.moved.iter().map(|(p, m)| (p.as_str(), Rule::Moved(m)));
         let unmapped = self.unmapped.iter().map(|(p, why)| (p.as_str(), Rule::Unmapped(why)));
-        map.chain(moved).chain(unmapped).chain(self.skip.iter().map(|p| (p.as_str(), Rule::Skip)))
+        let never = self.never.iter().map(|(p, why)| (p.as_str(), Rule::Never(why)));
+        map.chain(moved).chain(unmapped).chain(never).chain(self.skip.iter().map(|p| (p.as_str(), Rule::Skip)))
     }
 
     /// The longest prefix rule for `path`. `moved_since(at)` says whether the commit being ported
@@ -71,6 +77,7 @@ impl PathMap {
                 }
             }
             Some((_, Rule::Unmapped(why))) => Route::Refuse(why.to_string()),
+            Some((_, Rule::Never(why))) => Route::NotTaken(why.to_string()),
             Some((_, Rule::Skip)) => Route::Skip,
         })
     }
