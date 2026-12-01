@@ -1,4 +1,4 @@
-//! V3 live shape/corner parameters. This is a data boundary, not a geometry implementation.
+//! Live shape and corner parameters. This is a data boundary, not a geometry implementation.
 //! Coordinates are document pixels, angles radians. Corners address the unexpanded base path;
 //! inserting/deleting/reordering knots must remap these indices in the same engine edit.
 use serde::{Deserialize, Serialize};

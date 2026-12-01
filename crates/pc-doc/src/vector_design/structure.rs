@@ -1,4 +1,4 @@
-//! V8 symbols and constraints. Definitions own ordinary layers, in paint order. Symbol
+//! Symbols and constraints. Definitions own ordinary layers, in paint order. Symbol
 //! instances are the `Symbol` content variant.
 //! Constraints follow Affinity's edge pins and fixed-size choices in parent coordinates.
 use crate::{Affine, Layer, Surface};

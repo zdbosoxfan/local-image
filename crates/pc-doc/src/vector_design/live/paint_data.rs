@@ -1,4 +1,4 @@
-//! Data-only Live Paint schema, GPL-3.0-or-later. Include this exact source in pc-doc
+//! Data-only Live Paint schema, GPL-3.0-or-later.
 //! Native schema shared by the evaluator; no renderer, engine or UI dependencies.
 use crate::{Fill, ShapeStroke};
 use serde::{Deserialize, Serialize};

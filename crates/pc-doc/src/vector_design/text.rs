@@ -1,4 +1,4 @@
-//! V6 path text data, following SVG 2 textPath's path/offset/side model.
+//! Path text data, following SVG 2 textPath's path/offset/side model.
 //! Offsets here are fractions of total arc length; importers convert absolute SVG lengths.
 //! Text stays owned by the existing TextLayer; its transform maps this text-space path.
 use crate::Path;

@@ -517,7 +517,7 @@ impl LayerContent {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
-    /// Additive vector-persona metadata; empty for legacy layers.
+    /// Vector-persona metadata; empty unless a vector feature set it.
     pub vector: VectorData,
     pub id: LayerId,
     pub name: String,
@@ -714,7 +714,7 @@ pub struct Metadata {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Document {
-    /// Vector symbol masters. Instance content is activated with format v2 in V8.
+    /// Vector symbol masters; `Symbol` layers place instances of them.
     pub symbols: Vec<SymbolDef>,
     pub graphic_styles: Vec<vector_design::styles::GraphicStyle>,
     pub swatches: vector_design::swatches::SwatchBook,
