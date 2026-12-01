@@ -212,13 +212,8 @@ pub fn klein_highlight(crop: &RgbImage, region_in_crop: Rect) -> RgbImage {
 /// the original at the selection's edge, so the repair has no visible seam or colour shift.
 /// Solves Laplace's equation for the correction `c = blended − generated` (membrane
 /// interpolation) with a coarse-to-fine Gauss–Seidel solver. Pixels outside the selection are
-/// returned untouched.
-pub fn poisson_blend(original: &RgbImage, generated: &RgbImage, mask: &GrayImage) -> RgbImage {
-    poisson_blend_frame(&RgbFrame::from_rgb8(original), &RgbFrame::from_rgb8(generated), mask).to_rgb8()
-}
-
-/// [`poisson_blend`] on normalized frames: the boundary is matched against the unquantized
-/// original (a 16-bit or float document), and the result is not rounded.
+/// returned untouched. Works on normalized frames: the boundary is matched against the
+/// unquantized original (a 16-bit or float document), and the result is not rounded.
 pub fn poisson_blend_frame(original: &RgbFrame, generated: &RgbFrame, mask: &GrayImage) -> RgbFrame {
     let (w, h) = (original.width as u32, original.height as u32);
     assert_eq!(generated.dimensions(), original.dimensions());
