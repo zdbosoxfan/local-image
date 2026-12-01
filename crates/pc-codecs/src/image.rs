@@ -305,21 +305,7 @@ impl Image {
     /// A zero-filled image, or an error if the byte size overflows `usize`.
     pub fn new(width: u32, height: u32, layout: ChannelLayout, sample: SampleType) -> Result<Self, CodecError> {
         let len = byte_len(width, height, layout, sample).ok_or_else(|| CodecError::InvalidImage("image size overflows usize".into()))?;
-        Ok(Image {
-            width,
-            height,
-            layout,
-            sample,
-            data: vec![0; len],
-            icc: None,
-            meta: Metadata::default(),
-            warnings: Vec::new(),
-            color_hint: None,
-            source_bit_depth: None,
-            source_float: None,
-            associated_alpha: false,
-            orientation: 1,
-        })
+        Self::from_raw(width, height, layout, sample, vec![0; len])
     }
 
     /// Wrap raw interleaved, native-endian bytes.
