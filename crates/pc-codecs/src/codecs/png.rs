@@ -346,7 +346,7 @@ fn read_text_metadata(bytes: &[u8], mut remaining: usize, meta: &mut Metadata) -
             _ => international.push((keyword, text)),
         }
     }
-    // Preserve the previous decoder's grouping of text entries by chunk type.
+    // Text entries are grouped by chunk type: tEXt, then zTXt, then iTXt.
     meta.text.extend(plain);
     meta.text.extend(compressed);
     meta.text.extend(international);
@@ -822,7 +822,7 @@ mod parallel_tests {
     #[test]
     fn bands_that_end_just_past_a_block_keep_all_their_data() {
         // Deflate output ~0.6 of the input, cut just past one of miniz_oxide's block
-        // boundaries: a sync flush that fills the output buffer there used to lose the
+        // boundaries: a sync flush that fills the output buffer there would lose the
         // last lookahead bytes, corrupting every band after it.
         for (k, len) in [(20u32, 136_916usize), (20, 345_044), (24, 195_796), (28, 189_142)] {
             let mut x = 0x9E37_79B9u32 ^ k;
