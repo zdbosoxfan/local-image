@@ -62,12 +62,22 @@ pub fn mirrors(env: Option<&str>, file: Option<&Path>, defaults: &[&str]) -> Vec
     if let Some(env) = env {
         env.split([',', ' ', '\n', '\t']).for_each(&mut add);
     }
-    // a small text file; anything larger isn't a mirror list
-    if let Some(text) = file.and_then(|f| std::fs::metadata(f).ok().filter(|m| m.len() < 64 * 1024).and_then(|_| std::fs::read_to_string(f).ok())) {
+    if let Some(text) = file.and_then(mirrors_file) {
         text.lines().map(|l| l.split('#').next().unwrap_or_default()).for_each(&mut add);
     }
     defaults.iter().for_each(|m| add(m));
     out
+}
+
+/// The mirrors file's text: `None` when there is no such file, or, with a warning, when it cannot
+/// be read, is not UTF-8 or is 64 KiB or larger (anything that large isn't a mirror list).
+fn mirrors_file(f: &Path) -> Option<String> {
+    let text = match std::fs::metadata(f) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Ok(m) if m.len() >= 64 * 1024 => Err(format!("{} bytes, 64 KiB or more", m.len())),
+        _ => std::fs::read_to_string(f).map_err(|e| e.to_string()),
+    };
+    text.inspect_err(|e| log::warn!("ignoring the mirrors file {}: {e}", f.display())).ok()
 }
 
 /// Download settings (connect and read timeouts are `li-ai`'s).
