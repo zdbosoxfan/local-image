@@ -1,6 +1,13 @@
 //! Build tasks for Local Image, in Rust (`cargo xtask <task>`):
 //!
 //! ```text
+//! cargo xtask test-fast
+//!     the portable core test suites and the release-update UI tests, offline; not a substitute
+//!     for the full test run.
+//! cargo xtask package macos [--skip-build]
+//!     dist/release/local-image-<version>-macos-arm64.pkg (+ .sha256) and its .dSYM.zip, built
+//!     natively on an Apple Silicon Mac. The app is ad-hoc signed unless MACOS_SIGN_IDENTITY is
+//!     set; MACOS_INSTALLER_SIGN_IDENTITY signs the installer.
 //! cargo xtask package linux [--skip-build]
 //!     dist/release/local-image-<version>-linux-<arch>.tar.gz (+ .sha256): the app and CLI symlink,
 //!     README, LICENSE and licenses/. From the unpacked folder, run `./local-image --install`:
@@ -878,7 +885,7 @@ fallback = "f"
         assert!(args.windows(2).any(|a| a == ["--color", "never"]));
     }
 
-    /// SAM 3 stays out of every default build (owner decision): neither the app nor the engine
+    /// SAM 3 stays out of every default build: neither the app nor the engine
     /// pulls in lightcraft-segment or the candle runtime unless `--features sam` asks for it.
     #[test]
     fn the_default_build_has_no_sam_3() {

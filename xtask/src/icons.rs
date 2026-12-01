@@ -1,9 +1,9 @@
 //! `cargo xtask icons`: verify the vendored tool icon set against `assets/icons/source-manifest.json`.
 //!
 //! Every tool icon is a pinned upstream file (Lucide 0.468.0, PhotoCraft, VectorCraft, Tabler) or a
-//! Local Image original drawn to Lucide's rules; nothing is generated (the Glossy Duotone generator
-//! was retired with that artwork on 2026-10-13). This check keeps the files, hashes, licences, line
-//! style and registries in step. How to add an icon: `docs/DESIGN-SYSTEM.md`, section 4.
+//! Local Image original drawn to Lucide's rules; nothing is generated. This check keeps the files,
+//! hashes, licences, line style and registries in step. How to add an icon:
+//! `docs/DESIGN-SYSTEM.md`, section 4.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
