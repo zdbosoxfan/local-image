@@ -19,7 +19,11 @@
 //! The process-wide [`registry`] holds the installed plug-ins.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
-#![expect(clippy::allow_attributes_without_reason, clippy::map_err_ignore, reason = "baseline 2026-10-25: unreviewed")]
+#![expect(
+    clippy::allow_attributes_without_reason,
+    clippy::map_err_ignore,
+    reason = "kept as upstream wrote it: a bare allow in runtime.rs, and two map_err calls that replace a panic payload and a UTF-8 error with fixed messages"
+)]
 
 mod apply;
 pub mod manifest;
