@@ -1,7 +1,5 @@
-//! Integration tests for the public blur and artistic filter APIs.
-//!
-//! Synthetic images only; no files, no network. All tests are fast and use
-//! small surfaces.
+//! Blur and Filter Gallery behaviour through the public `apply` entry points, on small
+//! synthetic RGBA images.
 
 use photocraft_algo::{FilterParams, GalleryEffect, GalleryFilter, RadialMethod, apply, apply_in, apply_tiled};
 use photocraft_color::{ColorMode, PixelFormat, SampleType};
