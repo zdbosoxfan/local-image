@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, ensure};
 use image::{GrayImage, RgbaImage};
+use lightcraft_sysmem::jobs::Cancelled;
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 use tract_onnx::prelude::*;
@@ -87,7 +88,7 @@ impl Pin {
             let mut buffer = vec![0u8; 1024 * 1024];
             loop {
                 if !keep_going() {
-                    return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
+                    return Err(std::io::Error::other(Cancelled));
                 }
                 let n = src.read(&mut buffer)?;
                 if n == 0 {
@@ -96,7 +97,8 @@ impl Pin {
                 out.write_all(&buffer[..n])?;
             }
             Ok(())
-        })?;
+        })
+        .map_err(|e| e.downcast::<Cancelled>().map_or_else(anyhow::Error::from, anyhow::Error::from))?;
         self.verify(staged.path())?;
         check(keep_going)?;
         staged.commit()?;
@@ -150,8 +152,7 @@ fn model(pin: Pin, dir: &Path, w: usize, h: usize) -> Result<Arc<Model>> {
 }
 
 fn check(keep_going: &dyn Fn() -> bool) -> Result<()> {
-    ensure!(keep_going(), "cancelled");
-    Ok(())
+    crate::check(&|| !keep_going())
 }
 fn linear(v: f32) -> f32 {
     li_color::transfer::srgb_to_linear(v)
@@ -329,7 +330,7 @@ mod tests {
                 calls.get() < 5 // Cancel after the verified copy, immediately before publication.
             })
             .unwrap_err();
-        assert!(error.to_string().contains("cancelled"));
+        assert!(crate::is_cancelled(&error), "{error:#}");
         assert_eq!(calls.get(), 5);
         assert_eq!(std::fs::read(&dest).unwrap(), b"previous model");
         assert_eq!(std::fs::read_dir(dest.parent().unwrap()).unwrap().count(), 1);
@@ -358,6 +359,29 @@ mod tests {
         assert!(li_fs::syncs_on_this_thread() > before);
         assert_eq!(std::fs::read(&dest).unwrap(), bytes);
         assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn restore_cancel_is_reported_as_the_shared_cancelled_error() {
+        let dir = std::env::temp_dir().join(format!("restoration-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.onnx");
+        let bytes = b"verified restoration fixture";
+        std::fs::write(&source, bytes).unwrap();
+        let pin =
+            Pin { bytes: bytes.len() as u64, sha256: Box::leak(format!("{:x}", Sha256::digest(bytes)).into_boxed_str()), file: "fixture.onnx", ..DD_COLOR };
+        // Stop before verification, during the copy, and before publication.
+        for stop_at in [1, 3, 5] {
+            let calls = std::cell::Cell::new(0);
+            let error = pin
+                .install_checked(&source, &dir, &|| {
+                    calls.set(calls.get() + 1);
+                    calls.get() < stop_at
+                })
+                .unwrap_err();
+            assert!(crate::is_cancelled(&error), "stop at {stop_at}: {error:#}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -512,8 +536,8 @@ mod tests {
         assert!(DD_COLOR.install(&source, &dir).is_err());
         assert!(!DD_COLOR.path(&dir).exists());
         let image = RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]));
-        assert!(colourise(&dir, &image, &|| false).unwrap_err().to_string().contains("cancelled"));
-        assert!(scratches(&dir, &image, &|| false).unwrap_err().to_string().contains("cancelled"));
+        assert!(crate::is_cancelled(&colourise(&dir, &image, &|| false).unwrap_err()));
+        assert!(crate::is_cancelled(&scratches(&dir, &image, &|| false).unwrap_err()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
