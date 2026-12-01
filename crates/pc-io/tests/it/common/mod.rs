@@ -368,7 +368,7 @@ pub fn strict_block_errors(bytes: &[u8]) -> Vec<String> {
         let pad = li.padding.as_ref().map_or(body % 2, |p| p.len() as u64);
         // In a global `Lr16`/`Lr32` block the padding to 4 follows the block, outside its length.
         // A global block's padding parses as `None` exactly when it is the default, zero padding
-        // to four (PhotoCraft cf83e0582; it was to two before).
+        // to four.
         let after = match &file.layer_info_placement {
             photocraft_psd::LayerInfoPlacement::GlobalBlock { padding, .. } => padding.as_ref().map_or((4 - (body + pad) % 4) % 4, |p| p.len() as u64),
             photocraft_psd::LayerInfoPlacement::Section => 0,
