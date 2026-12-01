@@ -203,8 +203,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let area = subject_area(layer, doc.bounds(), sample_all);
     let require_learned = p.get("engine").and_then(Value::as_str) == Some("learned");
     // Resolved here, on the thread that started the job (a test's mock model is per thread).
-    let learned = crate::seg::wanted(p).map_err(|msg| EngineError::BadParams { cmd: CMD.into(), msg })?;
-    let model = if learned { crate::seg::SubjectModel::current() } else { None };
+    let model = crate::seg::requested_model(p).map_err(|msg| EngineError::BadParams { cmd: CMD.into(), msg })?;
     crate::jobs::edit_job(
         s,
         "Remove Background",
