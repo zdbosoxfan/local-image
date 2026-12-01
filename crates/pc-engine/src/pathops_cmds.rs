@@ -303,12 +303,17 @@ fn run(s: &mut Session, p: &Value, operation: Operation, cmd: &str, label: &str)
         *active = ids.first().copied();
         Ok(ids)
     })?;
+    Ok(select_results(s, ids))
+}
+
+/// Select the operation's result layers and report their ids.
+fn select_results(s: &mut Session, ids: Vec<LayerId>) -> Value {
     if let Some(st) = s.active_mut() {
         st.selected_layers = ids.clone();
         st.layer_anchor = ids.first().copied();
         st.history.set_current_layers(photocraft_ops::LayerTarget { active: st.active_layer, selected: ids.clone() });
     }
-    Ok(json!({"layers":ids.iter().map(|id|id.0).collect::<Vec<_>>()}))
+    json!({"layers":ids.iter().map(|id|id.0).collect::<Vec<_>>()})
 }
 
 /// Keep the original fill below its expanded stroke. An isolated group retains the original
@@ -372,12 +377,7 @@ fn outline_layers(s: &mut Session, input: &[Layer], label: &str) -> Result<Value
         *active = ids.first().copied();
         Ok(ids)
     })?;
-    if let Some(st) = s.active_mut() {
-        st.selected_layers = ids.clone();
-        st.layer_anchor = ids.first().copied();
-        st.history.set_current_layers(photocraft_ops::LayerTarget { active: st.active_layer, selected: ids.clone() });
-    }
-    Ok(json!({"layers":ids.iter().map(|id|id.0).collect::<Vec<_>>()}))
+    Ok(select_results(s, ids))
 }
 
 pub fn specs() -> Vec<CommandSpec> {
