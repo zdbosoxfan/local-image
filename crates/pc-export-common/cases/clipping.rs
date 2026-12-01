@@ -459,11 +459,7 @@ fn gamma_off_uniform_text_base_stays_native() {
         use std::process::{Command, Stdio};
         use std::time::{Duration, Instant};
         let gamma = photocraft_compose::psblend::text_gamma();
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/text-clip-qa").join(format!(
-            "{}-{}",
-            env!("CARGO_PKG_NAME"),
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("gamma-off-clip-{}-{}", env!("CARGO_PKG_NAME"), std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("gamma-off.log");
         let log = std::fs::File::create(&path).unwrap();
@@ -493,6 +489,7 @@ fn gamma_off_uniform_text_base_stays_native() {
         std::fs::File::open(&path).unwrap().take(64 << 10).read_to_string(&mut detail).unwrap();
         assert!(status.success(), "gamma-off isolated child failed: {detail}");
         assert_eq!(photocraft_compose::psblend::text_gamma(), gamma);
+        std::fs::remove_dir_all(&dir).unwrap();
         return;
     }
     photocraft_compose::psblend::set_text_gamma(1.0);
