@@ -66,10 +66,8 @@ fn gamut_map_handles_non_finite_without_panic() {
 fn dither8_handles_extreme_floats() {
     assert_eq!(dither8(-1.0, 0, 0, 0), 0);
     assert_eq!(dither8(2.0, 0, 0, 0), 255);
-    let v_nan = dither8(f32::NAN, 0, 0, 0);
-    let v_inf = dither8(f32::INFINITY, 0, 0, 0);
-    assert!((0..=255).contains(&v_nan));
-    assert_eq!(v_inf, 255);
+    assert_eq!(dither8(f32::NAN, 0, 0, 0), 0);
+    assert_eq!(dither8(f32::INFINITY, 0, 0, 0), 255);
 }
 
 #[test]
