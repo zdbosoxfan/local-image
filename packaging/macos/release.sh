@@ -56,27 +56,26 @@ rm -rf -- "$stage"
 mkdir -p "$stage"
 ditto "$app" "$stage/Local Image.app"
 ln -s /Applications "$stage/Applications"
-# Derive the output name from the installer built by xtask.
 checksum() {
   (cd -- "$(dirname -- "$1")" && shasum -a 256 "$(basename -- "$1")" > "$(basename -- "$1").sha256")
 }
 packages=(dist/release/*macos-arm64.pkg)
 [[ ${#packages[@]} == 1 && -f ${packages[0]} ]] || { echo 'Expected exactly one fresh installer in dist/release' >&2; exit 1; }
-for pkg in "${packages[@]}"; do
-  dmg="${pkg%.pkg}.dmg"
-  hdiutil create -volname 'Local Image' -srcfolder "$stage" -ov -format UDZO "$dmg"
-  if [[ $signed == true ]]; then codesign --force --sign "$MACOS_SIGN_IDENTITY" --timestamp "$dmg"; fi
-  if [[ $notarize == true ]]; then
-    for artifact in "$pkg" "$dmg"; do
-      xcrun notarytool submit "$artifact" --apple-id "$MACOS_NOTARY_APPLE_ID" --team-id "$MACOS_NOTARY_TEAM_ID" --password "$MACOS_NOTARY_PASSWORD" --wait
-      xcrun stapler staple "$artifact"
-      xcrun stapler validate "$artifact"
-    done
-    spctl --assess --type install --verbose=2 "$pkg"
-  fi
-  checksum "$pkg"
-  checksum "$dmg"
-done
+pkg=${packages[0]}
+# Derive the output name from the installer built by xtask.
+dmg="${pkg%.pkg}.dmg"
+hdiutil create -volname 'Local Image' -srcfolder "$stage" -ov -format UDZO "$dmg"
+if [[ $signed == true ]]; then codesign --force --sign "$MACOS_SIGN_IDENTITY" --timestamp "$dmg"; fi
+if [[ $notarize == true ]]; then
+  for artifact in "$pkg" "$dmg"; do
+    xcrun notarytool submit "$artifact" --apple-id "$MACOS_NOTARY_APPLE_ID" --team-id "$MACOS_NOTARY_TEAM_ID" --password "$MACOS_NOTARY_PASSWORD" --wait
+    xcrun stapler staple "$artifact"
+    xcrun stapler validate "$artifact"
+  done
+  spctl --assess --type install --verbose=2 "$pkg"
+fi
+checksum "$pkg"
+checksum "$dmg"
 # Preserve the signed/stapled bundle and symlinks for download as an artifact.
 ditto -c -k --keepParent "$app" dist/release/local-image-macos-arm64.app.zip
 checksum dist/release/local-image-macos-arm64.app.zip
