@@ -106,7 +106,6 @@ fn segment_constant_radius_output_in_range() {
     let _rect = segment(&a, &b, 0.5, 0.25, &mut None, &mut out);
     assert!(!out.is_empty());
     assert_finite_in_range(&out, 1.0, "segment constant");
-    // ensure at least some non-zero coverage near the path
     let any_non_zero = out.iter().any(|v| *v > 0.0);
     assert!(any_non_zero, "expected non-zero coverage");
 }
@@ -131,11 +130,9 @@ fn segment_reuses_table_without_changing_result() {
     let hardness = 0.6;
     let spacing = 0.25;
 
-    // first call with None
     let mut out1 = Vec::new();
     let _ = segment(&a, &b1, hardness, spacing, &mut None, &mut out1);
 
-    // create a table and use it for b1
     let table = LineTable::new(&a, hardness);
     let mut table_opt = Some(table);
     let mut out2 = Vec::new();
@@ -156,7 +153,7 @@ fn segment_nan_radius_no_panic_and_finite() {
     a.radius = f32::NAN;
     let b = Dab::round(Point::new(1.0, 0.0), 2.0, 0.5);
     let mut out = Vec::new();
-    // should not panic, output should be all zeros because step_px gives NaN for a.radius
+    // A non-finite radius has no pixel reach, so the segment paints nothing.
     let _ = segment(&a, &b, 0.5, 0.25, &mut None, &mut out);
     assert!(!out.is_empty());
     assert_finite_in_range(&out, 1.0, "segment with NaN radius");
