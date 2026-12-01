@@ -508,8 +508,7 @@ fn masked_dehaze_unit_transmission_is_identity() {
             s.masks[0].opacity = opacity;
             let cpu = render(&src, &info, &s, &req).image;
             if opacity < 100.0 {
-                // Runs without an adapter too: regression for the discontinuous
-                // clip triggered by arbitrarily small positive alpha.
+                // An arbitrarily small positive alpha must not clip discontinuously.
                 assert_eq!(cpu, zero, "{look:?}, opacity {opacity}");
             } else {
                 assert_ne!(cpu, zero, "actual masked dehaze must still apply");

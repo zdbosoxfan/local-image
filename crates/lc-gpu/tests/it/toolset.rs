@@ -572,7 +572,6 @@ fn capture_sharpening_parameter_sweeps_match() {
 #[test]
 fn capture_sharpening_binned_previews_edges_and_borders_match() {
     let _gpu = crate::support::lock();
-    // Build tiny fixtures even without an adapter so border arithmetic is exercised.
     let fixtures = [(7, 5), (8, 33), (9, 9), (17, 41), (257, 193)].map(|(w, h)| ((w, h), capture_chart(w, h)));
     require_gpu();
     for ((w, h), src) in fixtures {
@@ -690,7 +689,7 @@ fn capture_sharpening_before_source_analysis_matches() {
 }
 
 /// Fresh full render reruns capture; exposure on the same view reuses its device
-/// source. RTX command: --test toolset bench_capture_sharpening_24mp -- --ignored --exact --nocapture
+/// source. Run: `cargo test --release -p lightcraft-gpu --test it toolset::bench_capture_sharpening_24mp -- --ignored --exact --nocapture`
 #[test]
 #[ignore = "24 MP benchmark: run with --release --ignored"]
 fn bench_capture_sharpening_24mp() {
@@ -913,7 +912,7 @@ fn ai_remove_patches_are_in_the_gpu_render() {
     forget("lc-gpu-test-patch");
 }
 
-// Timings at 24 MP (`cargo test --release -p lightcraft-gpu --test toolset -- --ignored --nocapture`)
+// Timings at 24 MP (`cargo test --release -p lightcraft-gpu --test it toolset::bench_toolset_24mp -- --ignored --nocapture`)
 
 #[test]
 #[ignore = "benchmark: run with --release --ignored"]
