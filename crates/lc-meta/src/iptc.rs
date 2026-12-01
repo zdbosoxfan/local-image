@@ -162,9 +162,7 @@ pub(crate) mod tests {
     fn iptc_location_fields_are_extracted() {
         let mut data = Vec::new();
         for (id, text) in [(90, "City"), (92, "Sublocation"), (95, "State"), (100, "ZZZ"), (101, "Country")] {
-            data.extend_from_slice(&[0x1c, 2, id]);
-            data.extend_from_slice(&(text.len() as u16).to_be_bytes());
-            data.extend_from_slice(text.as_bytes());
+            ds(&mut data, 2, id, text.as_bytes());
         }
         let m = parse_iptc(&data);
         assert_eq!(
