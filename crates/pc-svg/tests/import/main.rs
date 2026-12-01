@@ -25,6 +25,14 @@ fn flat(layers: &[Layer]) -> Vec<&Layer> {
     }
     out
 }
+/// Renders `source` with resvg at its own size, the independent reference renderer.
+fn resvg_pixmap(source: &[u8], dpi: f32) -> resvg::tiny_skia::Pixmap {
+    let tree = usvg::Tree::from_data(source, &usvg::Options { dpi, ..Default::default() }).unwrap();
+    let size = tree.size().to_int_size();
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height()).unwrap();
+    resvg::render(&tree, usvg::Transform::identity(), &mut pixmap.as_mut());
+    pixmap
+}
 
 #[test]
 fn a_clip_over_the_path_budget_is_dropped_with_a_warning_and_the_import_continues() {
@@ -574,9 +582,7 @@ fn svg_import_duplicate_resources_match_downstream_last_recognized_binding() {
     assert_eq!(pixels.get(1, 5)[3], 0.);
     assert_eq!(pixels.get(6, 5), [0., 1., 0., 1.]);
     // Independent downstream renderer confirms the observed 0.45.1 resource policy.
-    let tree = usvg::Tree::from_str(source, &usvg::Options::default()).unwrap();
-    let mut reference = resvg::tiny_skia::Pixmap::new(8, 8).unwrap();
-    resvg::render(&tree, usvg::Transform::identity(), &mut reference.as_mut());
+    let reference = resvg_pixmap(source.as_bytes(), 96.);
     for (x, y) in [(2, 1), (1, 5), (6, 5)] {
         let expected = reference.pixels()[(y * 8 + x) as usize];
         let actual = pixels.get(x, y);
@@ -639,9 +645,7 @@ fn svg_import_namespace_less_whitespace_use_cannot_hide_duplicate_expansion() {
         let scene = photocraft_svg::import(source.as_bytes(), &options).unwrap();
         let pixels = photocraft_compose::flatten(&document(scene));
         assert_eq!(pixels.get(0, 0), expected_pixel);
-        let tree = usvg::Tree::from_str(source, &usvg::Options::default()).unwrap();
-        let mut reference = resvg::tiny_skia::Pixmap::new(2, 2).unwrap();
-        resvg::render(&tree, usvg::Transform::identity(), &mut reference.as_mut());
+        let reference = resvg_pixmap(source.as_bytes(), 96.);
         for y in 0..2 {
             for x in 0..2 {
                 let expected = reference.pixels()[(y * 2 + x) as usize];
@@ -711,10 +715,8 @@ fn svg_import_resolved_duplicate_id_corpus_cases_keep_their_art() {
         let scene = photocraft_svg::import(&source, &options).unwrap();
         assert!(scene.warnings.iter().any(|warning| warning.feature == "duplicate-id"));
         let cpu = photocraft_compose::flatten(&document(scene));
-        let tree = usvg::Tree::from_data(&source, &usvg::Options { dpi: 96., ..Default::default() }).unwrap();
-        let size = tree.size().to_int_size();
-        let mut reference = resvg::tiny_skia::Pixmap::new(size.width(), size.height()).unwrap();
-        resvg::render(&tree, usvg::Transform::identity(), &mut reference.as_mut());
+        let reference = resvg_pixmap(&source, 96.);
+        let width = reference.width();
         if name.contains("/stroke/") {
             for (x, y) in [(100, 40), (40, 100), (100, 100)] {
                 let pixel = cpu.get(x, y);
@@ -722,7 +724,7 @@ fn svg_import_resolved_duplicate_id_corpus_cases_keep_their_art() {
                     pixel[3] > 0.99 && pixel[0] < 0.001 && pixel[2] < 0.001 && (0.49..0.51).contains(&pixel[1]),
                     "green fallback/underlying stroke missing: {name} {pixel:?}"
                 );
-                let expected = reference.pixels()[(y as u32 * size.width() + x as u32) as usize];
+                let expected = reference.pixels()[(y as u32 * width + x as u32) as usize];
                 assert_eq!([expected.red(), expected.green(), expected.blue(), expected.alpha()], [0, 128, 0, 255]);
             }
             assert_eq!(cpu.get(50, 50)[3], 0.);
@@ -731,7 +733,7 @@ fn svg_import_resolved_duplicate_id_corpus_cases_keep_their_art() {
             let mut error = 0.0;
             for y in (20..180).step_by(10) {
                 for x in (20..180).step_by(10) {
-                    let at = (y * size.width() as i32 + x) as usize;
+                    let at = (y * width as i32 + x) as usize;
                     let pixel = reference.pixels()[at];
                     let channels = [pixel.red(), pixel.green(), pixel.blue()];
                     if pixel.alpha() != 255 || channels.iter().max().unwrap() - channels.iter().min().unwrap() < 32 {
@@ -739,7 +741,7 @@ fn svg_import_resolved_duplicate_id_corpus_cases_keep_their_art() {
                     }
                     if [-1, 0, 1]
                         .into_iter()
-                        .any(|dy| [-1, 0, 1].into_iter().any(|dx| reference.pixels()[((y + dy) * size.width() as i32 + x + dx) as usize].alpha() != 255))
+                        .any(|dy| [-1, 0, 1].into_iter().any(|dx| reference.pixels()[((y + dy) * width as i32 + x + dx) as usize].alpha() != 255))
                     {
                         continue;
                     }
@@ -780,9 +782,7 @@ fn svg_import_removed_text_descendant_ids_cannot_hide_duplicate_expansion() {
     let start = small.find("<text").unwrap();
     let end = small.find("</text>").unwrap() + "</text>".len();
     let prepared = format!("{}<g id='retained'/>{}", &small[..start], &small[end..]);
-    let tree = usvg::Tree::from_str(&prepared, &usvg::Options::default()).unwrap();
-    let mut reference = resvg::tiny_skia::Pixmap::new(2, 2).unwrap();
-    resvg::render(&tree, usvg::Transform::identity(), &mut reference.as_mut());
+    let reference = resvg_pixmap(prepared.as_bytes(), 96.);
     assert_eq!(reference.pixels()[0].red(), 255);
     assert_eq!(reference.pixels()[0].alpha(), 255);
     let hostile = graph(8);
