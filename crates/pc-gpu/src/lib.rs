@@ -1046,6 +1046,7 @@ impl Compositor {
         region: Rect,
         sink: &mut dyn FnMut(&mut wgpu::CommandEncoder, ChunkOut<'_>),
     ) -> Result<Stats, Unsupported> {
+        self.admit_compute()?;
         self.encode_inner(device, queue, encoder, doc, region, sink, false)
     }
 
@@ -1073,10 +1074,6 @@ impl Compositor {
         sink: &mut dyn FnMut(&mut wgpu::CommandEncoder, ChunkOut<'_>),
         flush: bool,
     ) -> Result<Stats, Unsupported> {
-        self.admit_compute()?;
-        if let Some(f) = self.fault() {
-            return Err(Unsupported(f.to_string()));
-        }
         // CMYK layers convert through the document's own CMYK profile (uploads and plan colours).
         let space = photocraft_compose::cmyk_space(doc);
         self.cmyk = space.as_ref().map_or(0, |s| s.id);
