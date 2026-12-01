@@ -890,6 +890,20 @@ fn analysis_failure_reports_the_same_cause_as_worker_detection() {
 }
 
 #[test]
+fn face_analysis_cancelled_before_the_first_batch_detects_nothing() {
+    let mut s = session();
+    s.smart.prefs.faces_enabled = true;
+    let a = s.catalog.alloc_photo_id();
+    let p = Photo::new(a, Source::Demo { scene: 1 }, "cancelled.jpg", "JPEG", 1600, 1000, "2026-10-09");
+    s.commit("photo", Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    let r = analyze(&mut s, &[a], &AtomicBool::new(true), &|_, _| panic!("cancelled analysis reported progress")).unwrap();
+    assert!(r.cancelled);
+    assert_eq!((r.analysed, r.skipped), (0, 0));
+    assert!(r.failed.is_empty());
+    assert_eq!(s.smart.people.store.len("mock-faces"), 0);
+}
+
+#[test]
 fn merge_keeps_saved_folder_ids_working_and_undo_restores_them() {
     let mut s = session();
     let a = add(&mut s, &[[255, 0, 0]]);
