@@ -36,10 +36,6 @@ fn profiles() -> Vec<(&'static str, Profile)> {
     ]
 }
 
-fn default_camera_raw() -> CameraRaw {
-    CameraRaw::default()
-}
-
 #[test]
 fn parse_settings_defaults_and_meta_ignore() {
     let empty = json!({});
@@ -111,7 +107,7 @@ fn beyond_camera_raw_detects_unsupported() {
     s2.negative.enabled = true;
     assert!(beyond_camera_raw(&s2));
 
-    let s3 = from_camera_raw(&default_camera_raw(), &DevelopSettings::default());
+    let s3 = from_camera_raw(&CameraRaw::default(), &DevelopSettings::default());
     assert!(!beyond_camera_raw(&s3));
 }
 
