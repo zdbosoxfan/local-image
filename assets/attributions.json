@@ -2725,7 +2725,7 @@
         },
         {
           "name": "VectorCraft",
-          "used_for": "Unit tests on synthetic inputs; tests/real_files.rs covers public Affinity documents.",
+          "used_for": "Unit tests on synthetic inputs; affinity_import_licensed_real_files in tests/import.rs covers public Affinity documents.",
           "upstream": "crates/affinity/src/tests.rs",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-affinity/src/tests.rs",
