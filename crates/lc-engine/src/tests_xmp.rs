@@ -595,7 +595,7 @@ fn corpus_nef() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus"))
         .join("raw/nef-nikon-d5100-uncompressed.nef");
-    assert!(path.is_file(), "{} absent: download it to run this test", path.display());
+    assert!(path.is_file(), "{} absent: see docs/GPU-VALIDATION.md, Raw corpus DNG gates", path.display());
     path
 }
 

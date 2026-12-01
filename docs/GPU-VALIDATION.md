@@ -87,6 +87,21 @@ output cap. The second kills the process that started a contained job and checks
 process in its scope exits; it starts `pdf_raster_owned_crash_child` itself, so do not run that
 child alone.
 
+## Raw corpus DNG gates
+
+Convert to DNG and DNG export on a real camera raw are covered only by the two ignored tests
+below. They need `corpus/raw/nef-nikon-d5100-uncompressed.nef`, the Nikon D5100 uncompressed
+NEF from raw.pixls.us (CC0), which is not in the repository; `LIGHTCRAFT_CORPUS` overrides the
+corpus root. Without the file each test fails. Run them before a release candidate ships; each
+command must report exactly one test passed.
+
+```sh
+cargo test --locked -p lightcraft-engine --lib tests_xmp::convert_raw_to_dng \
+  -- --ignored --exact
+cargo test --locked -p lightcraft-engine --lib tests_xmp::dng_export_compression_choices \
+  -- --ignored --exact
+```
+
 ## Historical hardware results
 
 The develop GPU renderer (`lightcraft-gpu`) and the compositing GPU renderer (`photocraft-gpu`)
