@@ -122,14 +122,7 @@ fn composite_frame(doc: &Document, rect: Rect) -> Result<RgbFrame> {
 
 /// Read a file through the bounded, profile-preserving importer, then convert for an AI model.
 pub fn file_rgba_srgb(path: &std::path::Path) -> Result<RgbaImage> {
-    use std::io::Read;
-    let limit = photocraft_format::read::MAX_FILE_BYTES;
-    let file = std::fs::File::open(path).map_err(|e| EngineError::Other(format!("Could not read {}: {e}", path.display())))?;
-    let mut bytes = Vec::new();
-    file.take(limit + 1).read_to_end(&mut bytes).map_err(|e| EngineError::Other(format!("Could not read {}: {e}", path.display())))?;
-    if bytes.len() as u64 > limit {
-        return Err(EngineError::Other("Image exceeds the file memory limit.".into()));
-    }
+    let bytes = photocraft_format::read_file(path).map_err(|e| EngineError::Other(format!("Could not read {}: {e}", path.display())))?;
     let imported = photocraft_io::import(&path.to_string_lossy(), &bytes).map_err(|e| EngineError::Other(e.to_string()))?;
     flatten_rgba(&imported.document)
 }
@@ -728,6 +721,13 @@ mod tests {
         let mut untagged = doc.clone();
         untagged.icc_profile = None;
         assert_ne!(flatten_rgba(&untagged).unwrap(), expected, "fixture distinguishes the document's CMYK context");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ai_file_references_refuse_device_paths() {
+        let err = file_rgba_srgb(std::path::Path::new("/dev/null")).unwrap_err().to_string();
+        assert!(err.contains("device"), "{err}");
     }
 
     #[test]
