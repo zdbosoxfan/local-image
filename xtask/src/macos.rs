@@ -242,4 +242,41 @@ mod tests {
             assert!(plist.contains(field), "missing {field}");
         }
     }
+
+    /// Runs the release script from outside the repository with `DIST` and `CARGO_TARGET_DIR`
+    /// set, using stand-ins for `cargo xtask package macos` and `hdiutil`.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn release_script_uses_dist_and_target_from_any_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = std::env::temp_dir().join(format!("li-release-sh-{}", std::process::id()));
+        let (bin, dist, target, cwd) = (tmp.join("bin"), tmp.join("dist"), tmp.join("target"), tmp.join("cwd"));
+        for d in [&bin, &dist, &target, &cwd] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let stub = |name: &str, body: &str| {
+            let path = bin.join(name);
+            std::fs::write(&path, format!("#!/bin/bash\nset -e\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        stub("cargo", r#"mkdir -p "$CARGO_TARGET_DIR/macos-package/Local Image.app/Contents" && touch "$DIST/local-image-0.0.0-macos-arm64.pkg""#);
+        stub("hdiutil", r#"touch "${@: -1}""#);
+        let status = std::process::Command::new(super::root().join("packaging/macos/release.sh"))
+            .current_dir(&cwd)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("RUNNER_TEMP", &tmp)
+            .env("DIST", &dist)
+            .env("CARGO_TARGET_DIR", &target)
+            .env_remove("RELEASE_REQUIRE_SIGNING")
+            .env_remove("MACOS_CERTIFICATE")
+            .status()
+            .unwrap();
+        let produced: Vec<_> = ["local-image-0.0.0-macos-arm64.pkg.sha256", "local-image-0.0.0-macos-arm64.dmg.sha256", "local-image-macos-arm64.app.zip.sha256"]
+            .into_iter()
+            .filter(|f| dist.join(f).is_file())
+            .collect();
+        std::fs::remove_dir_all(&tmp).unwrap();
+        assert!(status.success(), "release.sh failed: {status}");
+        assert_eq!(produced.len(), 3, "only {produced:?} in DIST");
+    }
 }
