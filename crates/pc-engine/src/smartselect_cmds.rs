@@ -65,6 +65,12 @@ pub(crate) fn with_doc_sampler<R>(doc: &Document, layer: Option<LayerId>, all_la
 
 /// Stores `region` combined with the current selection by `m` as one history step.
 fn apply(s: &mut Session, label: &str, region: Option<Region>, m: SelectionMode) -> Result<Value> {
+    apply_dropping(s, label, region, m, None)
+}
+
+/// [`apply`]; with `layer`, the selection it leaves also loses that layer's fully transparent
+/// pixels ([`drop_transparent`]).
+fn apply_dropping(s: &mut Session, label: &str, region: Option<Region>, m: SelectionMode, layer: Option<LayerId>) -> Result<Value> {
     if region.is_none() && matches!(m, SelectionMode::Add | SelectionMode::Subtract) {
         // Nothing found: leave the selection (and history) alone.
         let selected = s.active().ok_or(EngineError::NoDocument)?.doc.selection.is_some();
@@ -72,10 +78,28 @@ fn apply(s: &mut Session, label: &str, region: Option<Region>, m: SelectionMode)
     }
     let bbox = region.as_ref().map(|r| r.bbox);
     let selected = s.edit(label, |doc, _| {
-        doc.selection = combine_region(doc.selection.as_ref(), region.as_ref(), m);
+        let out = combine_region(doc.selection.as_ref(), region.as_ref(), m);
+        doc.selection = match layer.and_then(|id| doc.layer(id)) {
+            Some(l) => out.and_then(|sel| drop_transparent(l, sel)),
+            None => out,
+        };
         Ok(doc.selection.is_some())
     })?;
     Ok(json!({ "selected": selected, "changed": true, "bounds": bbox.map(|r| [r.x0, r.y0, r.width() as i32, r.height() as i32]) }))
+}
+
+/// `sel` without the pixels that are fully transparent on `layer`, for a pixel or type layer
+/// (Quick Selection with Sample All Layers off, #12919). Other layers (smart objects, shapes,
+/// fills, groups; not measured) leave it as it is.
+fn drop_transparent(layer: &Layer, sel: photocraft_raster::Surface) -> Option<photocraft_raster::Surface> {
+    let surf = match layer.content {
+        LayerContent::Raster(_) | LayerContent::Text(_) => layer.surface(),
+        _ => None,
+    };
+    let Some(surf) = surf else { return Some(sel) };
+    let area = sel.content_bounds();
+    let mask = SurfaceSampler(surf).rgba(area).iter().map(|p| if p[3] > 0.0 { 255 } else { 0 }).collect();
+    combine_region(Some(&sel), Some(&Region { bbox: area, mask }), SelectionMode::Intersect)
 }
 
 fn points(p: &Value) -> Vec<(f32, f32)> {
@@ -103,6 +127,12 @@ fn quick_selection(s: &mut Session, p: &Value) -> Result<Value> {
     let enhance = b(p, "enhanceEdge", false);
     let all = b(p, "sampleAllLayers", false);
     let (doc, layer) = snapshot(s)?;
+    // With Sample All Layers off and the layer's pixels targeted (not its mask or a single
+    // channel), every stroke drops the layer's fully transparent pixels, in every mode (#12919).
+    let pixels_targeted = !crate::commands::is_mask_target(p)
+        && !crate::channel_cmds::is_channel_target(p)
+        && s.active().is_some_and(|d| d.channel_view.target == crate::channel_cmds::ChannelTarget::Composite);
+    let drop_from = layer.filter(|_| !all && pixels_targeted);
     // local-image: the installed subject model as a weak prior (`subjectAssist`, on by default;
     // nothing happens without a model).
     let model = if b(p, "subjectAssist", true) { crate::seg::SubjectModel::current() } else { None };
@@ -123,7 +153,7 @@ fn quick_selection(s: &mut Session, p: &Value) -> Result<Value> {
             if enhance { matting::refine_mask(smp, &matting::region_reader(&r), r.bbox, canvas, &ENHANCE) } else { Some(r) }
         }))
     };
-    let finish = move |s: &mut Session, region: Option<Region>| apply(s, "Quick Selection", region, m);
+    let finish = move |s: &mut Session, region: Option<Region>| apply_dropping(s, "Quick Selection", region, m, drop_from);
     if needs_model {
         crate::jobs::run(s, "Quick Selection", true, work, finish)
     } else {
@@ -449,6 +479,9 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
     ]
 }
+
+#[cfg(test)]
+mod quick_drop_transparent_tests;
 
 #[cfg(test)]
 mod tests {
