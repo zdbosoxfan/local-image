@@ -86,13 +86,8 @@ impl Ledger {
         newest
     }
 
-    /// The state of each commit's newest row.
-    pub(super) fn states(&self) -> BTreeMap<&str, State> {
-        self.newest().into_iter().map(|(sha, i)| (sha, self.rows[i].state)).collect()
-    }
-
     /// Each commit's newest row, by commit.
-    fn latest(&self) -> impl Iterator<Item = &Row> {
+    pub(super) fn latest(&self) -> impl Iterator<Item = &Row> {
         self.newest().into_values().map(|i| &self.rows[i])
     }
 

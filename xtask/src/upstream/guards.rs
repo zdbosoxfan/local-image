@@ -56,10 +56,13 @@ pub(super) struct Touched {
     pub(super) guard_tests: Vec<String>,
 }
 
-pub(super) fn touched(root: &Path, files: &[&str]) -> Result<Touched> {
+/// `failed`, `<package>::<test>`, is the test an earlier port of the same commit failed; its
+/// package, when it is one of ours, is tested again even if the files are elsewhere.
+pub(super) fn touched(root: &Path, files: &[&str], failed: Option<&str>) -> Result<Touched> {
     let register: Register = toml::from_str(&std::fs::read_to_string(root.join(REGISTER)).context(REGISTER)?).context(REGISTER)?;
     let tree = Tree::read(root)?;
     let mut packages: BTreeSet<String> = files.iter().filter_map(|f| tree.package_of(f)).collect();
+    packages.extend(failed.and_then(|t| t.split_once("::")).map(|(package, _)| package).filter(|p| tree.packages.contains_key(*p)).map(str::to_string));
     let mut guard_tests = Vec::new();
     for c in register.change.iter().filter(|c| c.files.iter().any(|f| files.contains(&f.as_str()))) {
         packages.extend(c.tests.iter().filter_map(|t| t.split_once("::")).map(|(package, _)| package.to_string()));

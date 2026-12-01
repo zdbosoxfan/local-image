@@ -176,7 +176,7 @@ fn auto_port(root: &Path, upstream: &'static Upstream, options: &Options, checks
     }
     let back = git_out(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).or_else(|_| git_out(root, &["rev-parse", "HEAD"]))?;
     let result = enter_branch(root, upstream).and_then(|(start, tested)| {
-        let mut walk = Walk { root, upstream, options, checks, start, tested, red: BTreeSet::new(), failed: BTreeMap::new() };
+        let mut walk = Walk { root, upstream, options, checks, start, tested, red: BTreeSet::new(), failed: BTreeMap::new(), retried: BTreeMap::new() };
         let result = walk.run();
         // A tool error drops the ports not yet tested; the next run walks their commits again.
         if let Err(e) = &result {
@@ -323,6 +323,9 @@ struct Walk<'a> {
     /// Upstream commits whose ports by an earlier run broke the tests and were dropped, with what
     /// failed.
     failed: BTreeMap<String, String>,
+    /// Upstream commits whose newest ledger row is failed-tests, with the test that failed: a port
+    /// that retries one is tested on that test's package too.
+    retried: BTreeMap<String, String>,
 }
 
 impl Walk<'_> {
@@ -348,7 +351,8 @@ impl Walk<'_> {
         let range: Vec<String> = listed.lines().map(str::to_string).collect();
         let ported = Ported::read(&md, self.upstream)?;
         let mut ledger = Ledger::load(root, self.upstream)?;
-        let skipped: BTreeSet<String> = ledger.states().into_iter().filter(|(_, s)| *s == State::Skipped).map(|(sha, _)| sha.to_string()).collect();
+        let skipped: BTreeSet<String> = ledger.latest().filter(|r| r.state == State::Skipped).map(|r| r.sha.clone()).collect();
+        self.retried = ledger.latest().filter(|r| r.state == State::FailedTests).map(|r| (r.sha.clone(), r.detail.clone())).collect();
         let to_walk: BTreeSet<&str> = ledger.to_walk(&ported, &range, self.options.retry_needs_help).into_iter().take(self.options.limit).collect();
         let end = range.iter().rposition(|sha| to_walk.contains(sha.as_str())).map_or(0, |i| i + 1);
 
@@ -470,7 +474,7 @@ impl Walk<'_> {
         }
         let plan = verdict.plan.as_ref().context("an applied port has a plan")?;
         let ours: Vec<&str> = plan.changes.iter().map(|c| c.ours.as_str()).collect();
-        let touched = guards::touched(root, &ours)?;
+        let touched = guards::touched(root, &ours, self.retried.get(sha).map(String::as_str))?;
         if !touched.guard_tests.is_empty() {
             return undo("guarded-test", touched.guard_tests.join(", "));
         }

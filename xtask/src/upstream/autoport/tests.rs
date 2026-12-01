@@ -328,6 +328,10 @@ fn a_port_that_breaks_a_package_it_was_not_tested_on_is_dropped_when_a_later_run
     f.auto_port_limited(limit, &mut FakeChecks::default())?;
     assert_eq!(f.ledger(), std::slice::from_ref(&row), "the drop records the culprit");
     assert!(!f.on_branch("crates/pc-algo/src/blur.rs").contains("BREAK"));
+    // A retry of the culprit alone is tested on the package it broke.
+    f.auto_port_limited(1, &mut FakeChecks::default())?;
+    assert!(!f.on_branch("crates/pc-algo/src/blur.rs").contains("BREAK"), "the retry is dropped again");
+    assert_eq!(f.ledger(), std::slice::from_ref(&row));
     f.auto_port_limited(limit, &mut FakeChecks::default())?;
 
     assert_eq!(f.ledger(), [row]);
