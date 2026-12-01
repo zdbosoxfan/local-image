@@ -14049,6 +14049,20 @@
           "url": "https://github.com/storytold/photocraft/commit/944d0b67d610021094ed9adf1e29ec8cad4bf744"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "fix(tablet): reset cached samples when device mappings change",
+          "commit": "92bfcce4e35b63aca882f8be57fa2134a0b38628",
+          "ours": "crates/pc-tablet/src/xi.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/92bfcce4e35b63aca882f8be57fa2134a0b38628"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
