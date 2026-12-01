@@ -445,6 +445,7 @@ fn full_app_node_gpu_harness() -> (H, u64) {
 
 /// This gate deliberately runs the complete eframe app, using no test-host router injection.
 #[test]
+#[ignore = "required physical GPU acceptance: run explicitly on RTX 5090 Vulkan with --ignored --exact --nocapture"]
 fn node_full_app_gpu_drag_preview_release_escape_pixels_rtx5090() {
     let _gpu_gate = crate::gpu_test_support::lock();
     let (mut h, id) = full_app_node_gpu_harness();

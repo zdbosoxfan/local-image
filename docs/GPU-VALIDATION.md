@@ -21,7 +21,7 @@ the independent sorted-quantile oracle: the two short cases, three large sizes Ã
 distributions, and seven compacted brightness counts, with poisoned unused storage. They
 differ only in adapter admission.
 
-**All twenty physical gates below are required final acceptance on the exact release candidate.**
+**All twenty-one physical gates below are required final acceptance on the exact release candidate.**
 Their `ignore` attributes schedule them explicitly; they do not waive coverage. Hosted CI
 success is insufficient for release acceptance. Run them serially on the approved RTX 5090
 machine, using the existing isolated validation profile and persistent target/toolchain,
@@ -64,7 +64,7 @@ downloads. The separately existing `ai_denoise_real_models_match_tract_on_5090` 
 original pinned-model prerequisite and opt-in schedule; it is not included by a broad
 `--ignored` command here.
 
-The other thirteen gates drive the full offscreen Photocraft app (real pointer input, live
+The other fourteen gates drive the full offscreen Photocraft app (real pointer input, live
 view textures) against independent CPU oracles. Their harness asserts an RTX 5090 Vulkan
 DiscreteGpu adapter with Rgba32Float accumulation and f16 canvas support; on macOS it admits
 a hardware Metal adapter instead, which is useful for local checks but is not acceptance. Run
@@ -89,9 +89,12 @@ do
   cargo +1.98.1 test --offline --frozen -p photocraft-ui-egui --lib "gpu_canvas::view_tests::$t" \
     -- --ignored --exact --nocapture --test-threads=1 || break
 done
+cargo +1.98.1 test --offline --frozen -p photocraft-ui-egui --lib \
+  direct_select::tests::node_full_app_gpu_drag_preview_release_escape_pixels_rtx5090 \
+  -- --ignored --exact --nocapture --test-threads=1
 ```
 
-The same module holds one release acceptance benchmark, outside the twenty gates: on a
+The same module holds one release acceptance benchmark, outside the twenty-one gates: on a
 6000x4000 document with 500 shapes, the warm median frame while dragging a node must stay under
 16 ms. It refuses to run in a debug build. Run it on the same machine before a release
 candidate ships:
