@@ -33,6 +33,8 @@
 //!     for every algorithm ported from another project (docs/PORTS.md), the upstream commits that
 //!     touched its source file since the commit it was ported from — what to review and re-port.
 //!     Clones go to target/upstream/ (blob-less); --offline skips cloning and fetching.
+//!     A row is a port when its commit cell starts with a commit hash; rows pinned to a release
+//!     tree, a file checksum or a date have no upstream history to check and are not ports here.
 //!     Reports checked and unchecked rows; any unchecked row makes the command fail. Rows of the
 //!     commit tables count as checked when their commit is in the clone; then, for each review
 //!     cutoff in PORTS.md, the number of upstream commits since it.
@@ -1069,11 +1071,13 @@ fn parse_ports(md: &str) -> Vec<Port> {
         }
         let Some((a, b, c, d)) = cols else { continue };
         let get = |i: usize| cells.get(i).cloned().unwrap_or_default();
-        let commit = get(d);
+        let cell = get(d);
+        // The hash leads the cell; a note after it ("(0.22.2)", "; Adobe PDF") is not part of it.
+        let commit = cell.split_whitespace().next().unwrap_or_default().trim_matches(|ch: char| !ch.is_ascii_alphanumeric());
         if commit.len() >= 7 && commit.chars().all(|ch| ch.is_ascii_hexdigit()) {
             let project = get(b);
             let project = attributions::first_link(&project).map_or(project, |(name, _)| name);
-            out.push(Port { ours: get(a), project, path: get(c), commit });
+            out.push(Port { ours: get(a), project, path: get(c), commit: commit.to_owned() });
         }
     }
     out
@@ -1230,6 +1234,17 @@ mod tests {
         {
             assert_eq!(upstream_repo(&port.project), Some(url), "{}", port.project);
         }
+    }
+
+    #[test]
+    fn ports_keep_a_commit_followed_by_a_note() {
+        let md = "| Our file | Upstream | Upstream path | Commit |\n|---|---|---|---|\n\
+| a.rs | libraw | a.c | `0123456789abcdef` (0.22.2) |\n\
+| b.rs | rawtherapee | b.c | `fedcba9876543210`; camera model PDF |\n\
+| c.rs | rawler | c.toml | v0.8.0; immutable tree `0123456789abcdef` |\n\
+| d.rs | potrace | d.c | `potrace-1.16.tar.gz; sha256 0123456789abcdef` |\n";
+        let commits: Vec<(String, String)> = parse_ports(md).into_iter().map(|p| (p.ours, p.commit)).collect();
+        assert_eq!(commits, [("a.rs".to_owned(), "0123456789abcdef".to_owned()), ("b.rs".to_owned(), "fedcba9876543210".to_owned())]);
     }
 
     #[test]
