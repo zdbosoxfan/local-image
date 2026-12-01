@@ -15,9 +15,8 @@
 #   skip      prefixes dropped from patches and listed in the output
 #   auto      what `cargo xtask auto-port` decides before placing a commit: `skip_subjects`
 #             (substrings of subjects to skip), `hold_paths` (prefixes whose commits need a
-#             person), `max_files` and `max_lines` (larger commits need a person), and `gap`
-#             ("block" holds a commit that changes a function an earlier unported commit changed;
-#             "flag" tries it and says so)
+#             person) and `max_files` and `max_lines` (larger commits need a person). A commit that
+#             changes a function an earlier unported commit changed always needs a person
 # A path takes its longest matching prefix ("dir/" matches below it, "file" only itself). A path
 # that matches nothing is refused until it is added here.
 #
@@ -85,7 +84,6 @@ skip = ["docs/", "book/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/",
 hold_paths = ["apps/photocraft/"]   # the app shell, merged into ours
 max_files = 12
 max_lines = 600
-gap = "block"
 
 [lightcraft]
 skip = ["docs/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/", "nix/", "clean-room/"]
@@ -144,7 +142,6 @@ skip = ["docs/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/", "nix/", 
 skip_subjects = ["Release: "]   # version and credits bumps
 max_files = 12
 max_lines = 600
-gap = "block"
 
 # VectorCraft was adapted, not forked: of the files that share a path between
 # crates/{affinity,pathops,pdf,svg,trace,geom,doc} and our pc-* crates, none has an identical blob
@@ -179,4 +176,3 @@ skip = ["docs/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/"]
 [craft-libs.auto]
 max_files = 12
 max_lines = 600
-gap = "block"

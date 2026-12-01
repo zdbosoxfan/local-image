@@ -128,19 +128,6 @@ pub(crate) struct Auto {
     /// A commit over either size needs help.
     max_files: usize,
     max_lines: usize,
-    #[cfg_attr(not(test), expect(dead_code, reason = "auto-port reads it once it is implemented"))]
-    pub(super) gap: Gap,
-}
-
-/// What `auto-port` does with a commit that changes a function an earlier commit it did not keep
-/// also changed.
-#[derive(Debug, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Gap {
-    /// Needs help, as the earlier change may be what makes it right.
-    Block,
-    /// Tried, and named in the report if kept.
-    Flag,
 }
 
 /// Why `auto-port` does not try a commit.
@@ -348,19 +335,17 @@ skip_subjects = ["Release: "]
 hold_paths = ["apps/photocraft/"]
 max_files = 2
 max_lines = 10
-gap = "block"
 "#,
         )?;
         let auto = maps["photocraft"].auto.as_ref().unwrap();
-        assert_eq!(auto.gap, Gap::Block);
         assert_eq!(auto.screen("Release: bump to 0.22.0", &["Cargo.toml"], 2), Some(Screened::Subject("Release: ".into())));
         assert_eq!(auto.screen("fix: menu", &["crates/ui/a.rs", "apps/photocraft/src/main.rs"], 2), Some(Screened::Held("apps/photocraft/src/main.rs".into())));
         assert_eq!(auto.screen("fix: three files", &["a.rs", "b.rs", "c.rs"], 3), Some(Screened::TooLarge { files: 3, lines: 3 }));
         assert_eq!(auto.screen("fix: long", &["a.rs"], 11), Some(Screened::TooLarge { files: 1, lines: 11 }));
         assert_eq!(auto.screen("fix: blur", &["a.rs", "b.rs"], 10), None);
         let err = |toml: &str| format!("{:#}", parse_path_maps(toml).unwrap_err());
-        assert!(err("[photocraft.auto]\nskip_subjects = [\"\"]\nmax_files = 1\nmax_lines = 1\ngap = \"block\"\n").contains("would skip every commit"));
-        assert!(err("[photocraft.auto]\nmax_files = 1\nmax_lines = 1\ngap = \"maybe\"\n").contains("unknown variant `maybe`"));
+        assert!(err("[photocraft.auto]\nskip_subjects = [\"\"]\nmax_files = 1\nmax_lines = 1\n").contains("would skip every commit"));
+        assert!(err("[photocraft.auto]\nmax_files = 1\nmax_lines = 1\ngap = \"flag\"\n").contains("unknown field `gap`"));
         Ok(())
     }
 
