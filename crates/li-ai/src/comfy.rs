@@ -1193,7 +1193,7 @@ mod tests {
     }
 
     #[test]
-    fn bugfix_develop_lost_comfy_prompt_fails_before_deadline() {
+    fn a_prompt_missing_from_queue_and_history_fails_before_the_deadline() {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let host = server.server_addr().to_string();
         let stop = Arc::new(AtomicBool::new(false));
