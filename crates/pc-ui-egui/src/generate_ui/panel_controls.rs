@@ -73,6 +73,14 @@ pub(super) fn note(ui: &egui::Ui, name: &'static str, response: &egui::Response)
     let _ = (ui, name, response);
 }
 
+/// The result history under a Results button, scrolled under `salt`.
+fn results_popup(app: &mut PhotocraftApp, button: &egui::Response, salt: &str) {
+    egui::Popup::from_toggle_button_response(button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        ui.set_width(280.0);
+        egui::ScrollArea::vertical().id_salt(salt).max_height(240.0).show(ui, |ui| results_ui(app, ui));
+    });
+}
+
 pub(super) fn show(app: &mut PhotocraftApp, parent: &mut egui::Ui, layout: &Layout, action: Action) {
     #[cfg(test)]
     parent.ctx().data_mut(|data| data.insert_temp(egui::Id::new("generate-pinned-hits"), Vec::<Hit>::new()));
@@ -104,10 +112,7 @@ pub(super) fn show(app: &mut PhotocraftApp, parent: &mut egui::Ui, layout: &Layo
             if browse_only {
                 let results = ui.small_button(tl!("RESULTS"));
                 note(ui, "results", &results);
-                egui::Popup::from_toggle_button_response(&results).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                    ui.set_width(280.0);
-                    egui::ScrollArea::vertical().id_salt("generate-pending-result-history").max_height(240.0).show(ui, |ui| results_ui(app, ui));
-                });
+                results_popup(app, &results, "generate-pending-result-history");
             }
             response.clicked()
         })
@@ -163,10 +168,7 @@ fn completion(app: &mut PhotocraftApp, ui: &mut egui::Ui, entry: &Entry) {
             ui.horizontal(|ui| {
                 let results = ui.small_button(tl!("RESULTS"));
                 note(ui, "results", &results);
-                egui::Popup::from_toggle_button_response(&results).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                    ui.set_width(280.0);
-                    egui::ScrollArea::vertical().id_salt("generate-result-history").max_height(240.0).show(ui, |ui| results_ui(app, ui));
-                });
+                results_popup(app, &results, "generate-result-history");
                 ui.add(egui::Label::new(RichText::new(&entry.name).size(11.0).color(t.text_dim)).truncate()).on_hover_text(entry.prompt());
             });
             ui.horizontal(|ui| {
@@ -338,10 +340,7 @@ pub(super) fn show_compact(app: &mut PhotocraftApp, parent: &mut egui::Ui, layou
             let results = compact_button(ui, tl!("View"), results_width).on_hover_text(tl!("View generation results"));
             results.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tl!("View generation results")));
             note(ui, "results", &results);
-            egui::Popup::from_toggle_button_response(&results).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                ui.set_width(280.0);
-                egui::ScrollArea::vertical().id_salt("generate-compact-results-scroll").max_height(240.0).show(ui, |ui| results_ui(app, ui));
-            });
+            results_popup(app, &results, "generate-compact-results-scroll");
         }
         if !running.is_empty() {
             let response = ui
