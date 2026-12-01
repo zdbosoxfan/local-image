@@ -67,6 +67,16 @@ fn scan_bounds(p: &Pending, area: Rect) -> Rect {
     bounds
 }
 
+const UNDO_STEPS: usize = 32;
+const UNDO_BYTES: usize = 32 << 20;
+
+/// Drops the oldest local Undo snapshots until one more of `incoming` bytes fits the budget.
+fn trim_undo(p: &mut Pending, incoming: usize) {
+    while !p.undo.is_empty() && (p.undo.len() >= UNDO_STEPS || p.undo.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() + incoming > UNDO_BYTES) {
+        p.undo.remove(0);
+    }
+}
+
 fn changed(p: &mut Pending) {
     let full = Rect::from_xywh(0, 0, p.size[0], p.size[1]);
     p.bounds = scan_bounds(p, full);
@@ -125,10 +135,7 @@ pub(crate) fn paint(app: &mut PhotocraftApp, points: &[[f64; 3]], subtract: bool
     }
     p.dirty = p.dirty.union(&dirty);
     p.show_bar = true;
-    const UNDO_BYTES: usize = 32 << 20;
-    while !p.undo.is_empty() && (p.undo.len() >= 32 || p.undo.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() + before.len() > UNDO_BYTES) {
-        p.undo.remove(0);
-    }
+    trim_undo(p, before.len());
     if before.len() <= UNDO_BYTES {
         p.undo.push((clipped, before));
     }
@@ -254,9 +261,7 @@ fn clear(app: &mut PhotocraftApp) {
         row.fill(0);
     }
     // Keep Clear undoable, even when that single snapshot exceeds the stroke budget.
-    while !p.undo.is_empty() && (p.undo.len() >= 32 || p.undo.iter().map(|(_, b)| b.len()).sum::<usize>() + before.len() > (32 << 20)) {
-        p.undo.remove(0);
-    }
+    trim_undo(p, before.len());
     p.undo.push((rect, before));
     changed(p);
     // Nothing is left to confirm: the options bar keeps Cancel, and the next stroke brings the bar back.
