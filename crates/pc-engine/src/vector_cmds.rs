@@ -30,7 +30,7 @@ use crate::commands::{CommandSpec, blend_from_str};
 use crate::{EngineError, Result, Session};
 
 /// Keys PSD uses for a shape layer's vector data; dropped when a shape is rasterized.
-const SHAPE_BLOCKS: [&[u8; 4]; 8] = [b"vmsk", b"vsms", b"vogk", b"vstk", b"vscg", b"SoCo", b"GdFl", b"PtFl"];
+pub(crate) const SHAPE_BLOCKS: [&[u8; 4]; 8] = [b"vmsk", b"vsms", b"vogk", b"vstk", b"vscg", b"SoCo", b"GdFl", b"PtFl"];
 
 pub(crate) fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
     EngineError::BadParams { cmd: cmd.into(), msg: msg.into() }
@@ -1768,7 +1768,6 @@ fn stroke_compound<R>(s: &mut Session, label: &str, f: impl FnOnce(&mut Session)
 
 /// Pattern Stamp uses ordinary brush coverage and the app's existing pattern placement.
 /// Work in small tiles so a long or disjoint path never allocates a dense bounding rectangle.
-#[allow(clippy::too_many_arguments)]
 fn pattern_path_stroke(
     surf: &mut photocraft_raster::Surface,
     canvas: Rect,
