@@ -30,9 +30,6 @@ li-matte = { path = "../li-matte" }
 lightcraft-sysmem = { workspace = true }
 image = { workspace = true }
 anyhow = { workspace = true }
-# local-image: LightCraft's fast thumbnails (embedded camera previews, DCT-scaled JPEG) for the filmstrip.
-lightcraft-codecs = { workspace = true }
-lightcraft-raw = { workspace = true }
 photocraft-geom = { workspace = true }
 photocraft-color = { workspace = true }
 photocraft-cms = { workspace = true }
