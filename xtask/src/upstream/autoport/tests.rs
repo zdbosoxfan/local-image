@@ -6,18 +6,20 @@ use super::*;
 /// The package whose tests fail while our file holds `BREAK`, and the test that fails.
 /// photocraft-color also reads blur.rs.
 const BREAKS: [(&str, &str, &str); 3] = [
-    ("photocraft-algo", "crates/pc-algo/src/sharpen.rs", "photocraft-algo::sharpen_keeps_edges"),
-    ("photocraft-color", "crates/pc-color/src/curve.rs", "photocraft-color::curve_rises"),
-    ("photocraft-color", "crates/pc-algo/src/blur.rs", "photocraft-color::blur_feeds_curve"),
+    ("photocraft-algo", "crates/pc-algo/src/sharpen.rs", "sharpen_keeps_edges"),
+    ("photocraft-color", "crates/pc-color/src/curve.rs", "curve_rises"),
+    ("photocraft-color", "crates/pc-algo/src/blur.rs", "blur_feeds_curve"),
 ];
 
-/// Stands in for cargo, failing as `BREAKS` says.
+/// Stands in for cargo, failing as `BREAKS` says, with the output cargo would print.
 #[derive(Default)]
 struct FakeChecks {
     /// The package sets tested, in order.
     runs: Vec<BTreeSet<String>>,
     /// Dies at the first test run, as a killed process would.
     die: bool,
+    /// A broken package fails to build rather than failing its test.
+    build_error: bool,
 }
 
 impl Checks for FakeChecks {
@@ -28,7 +30,12 @@ impl Checks for FakeChecks {
         self.runs.push(packages.clone());
         for (package, file, test) in BREAKS {
             if packages.contains(package) && std::fs::read_to_string(root.join(file))?.contains("BREAK") {
-                return Ok(Some(test.to_string()));
+                let (stdout, stderr) = if self.build_error {
+                    (String::new(), format!("error[E0425]: cannot find value `x`\nerror: could not compile `{package}` (lib test) due to 1 previous error\n"))
+                } else {
+                    (format!("test {test} ... FAILED\n"), format!("error: test failed, to rerun pass `-p {package} --lib`\n"))
+                };
+                return Ok(Some(first_failure(&stdout, &stderr)));
             }
         }
         Ok(None)
@@ -327,10 +334,21 @@ fn ports_that_need_a_package_failing_at_the_branch_start_are_held() -> Result<()
 
 #[test]
 fn a_port_that_breaks_a_package_it_was_not_tested_on_is_dropped_when_a_later_run_tests_it() -> Result<()> {
-    let f = Fixture::new("auto-port-culprit");
+    port_breaking_an_untested_package("auto-port-culprit", false, "photocraft-color::blur_feeds_curve")
+}
+
+#[test]
+fn a_port_that_breaks_the_build_of_a_package_it_was_not_tested_on_is_dropped_when_a_later_run_tests_it() -> Result<()> {
+    port_breaking_an_untested_package("auto-port-culprit-build", true, "photocraft-color::error[E0425]: cannot find value `x`")
+}
+
+/// `failure` is the failed-tests detail cargo's output gives when blur.rs breaks photocraft-color.
+fn port_breaking_an_untested_package(name: &str, build_error: bool, failure: &str) -> Result<()> {
+    let f = Fixture::new(name);
+    let checks = || FakeChecks { build_error, ..FakeChecks::default() };
     // Breaks photocraft-color, which a port of blur.rs alone does not test.
     let culprit = f.upstream("crates/algo/src/blur.rs", &lines("line", &[(3, "BREAK")]), "Rework blur");
-    f.auto_port_limited(1, &mut FakeChecks::default())?;
+    f.auto_port_limited(1, &mut checks())?;
     assert!(f.on_branch("crates/pc-algo/src/blur.rs").contains("BREAK"), "the first run keeps it");
     // Enough sharpen fixes that the curve fix is tested in a later batch than the culprit.
     let mut fixes = Vec::new();
@@ -340,17 +358,17 @@ fn a_port_that_breaks_a_package_it_was_not_tested_on_is_dropped_when_a_later_run
         fixes.push(f.upstream("crates/algo/src/sharpen.rs", &lines("s", &fixed), &format!("Fix sharpen line {n}")));
     }
     f.upstream("crates/color/src/curve.rs", &lines("c", &[(2, "c 2 fixed")]), "Fix curve start");
-    let row = format!("{culprit}\tfailed-tests\tfailed-tests\tphotocraft-color::blur_feeds_curve");
+    let row = format!("{culprit}\tfailed-tests\tfailed-tests\t{failure}");
     // The walk after the drop reaches the culprit and the sharpen fixes but not the curve fix.
     let limit = BATCH + 1;
-    f.auto_port_limited(limit, &mut FakeChecks::default())?;
+    f.auto_port_limited(limit, &mut checks())?;
     assert_eq!(f.ledger(), std::slice::from_ref(&row), "the drop records the culprit");
     assert!(!f.on_branch("crates/pc-algo/src/blur.rs").contains("BREAK"));
     // A retry of the culprit alone is tested on the package it broke.
-    f.auto_port_limited(1, &mut FakeChecks::default())?;
+    f.auto_port_limited(1, &mut checks())?;
     assert!(!f.on_branch("crates/pc-algo/src/blur.rs").contains("BREAK"), "the retry is dropped again");
     assert_eq!(f.ledger(), std::slice::from_ref(&row));
-    f.auto_port_limited(limit, &mut FakeChecks::default())?;
+    f.auto_port_limited(limit, &mut checks())?;
 
     assert_eq!(f.ledger(), [row]);
     assert!(!f.on_branch("crates/pc-algo/src/blur.rs").contains("BREAK"));
@@ -381,6 +399,9 @@ fn first_failure_names_the_failing_test_with_its_package_or_the_first_error() {
     let hint = "error: test failed, to rerun pass `-p photocraft-algo --lib`\n";
     assert_eq!(first_failure(failed, hint), "photocraft-algo::sharpen::keeps_edges");
     assert_eq!(first_failure(failed, ""), "sharpen::keeps_edges");
-    assert_eq!(first_failure("", "   Compiling photocraft-algo\nerror[E0425]: cannot find value `x`\n"), "error[E0425]: cannot find value `x`");
+    let unbuilt =
+        "   Compiling photocraft-algo\nerror[E0425]: cannot find value `x`\nerror: could not compile `photocraft-algo` (lib test) due to 1 previous error\n";
+    assert_eq!(first_failure("", unbuilt), "photocraft-algo::error[E0425]: cannot find value `x`");
+    assert_eq!(first_failure("", "error[E0425]: cannot find value `x`\n"), "error[E0425]: cannot find value `x`");
     assert_eq!(first_failure("", ""), "cargo test failed");
 }

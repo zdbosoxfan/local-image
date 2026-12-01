@@ -151,15 +151,20 @@ impl Checks for Cargo {
     }
 }
 
-/// `<package>::<test>` of the first test cargo reports failed, else cargo's first error line.
+/// `<package>::<test>` of the first test cargo reports failed, else `<package>::<first error line>`
+/// of the package that did not build, else cargo's first error line.
 fn first_failure(stdout: &str, stderr: &str) -> String {
     let test = stdout.lines().find_map(|l| l.strip_prefix("test ")?.strip_suffix(" ... FAILED"));
-    // cargo names the failing target's package in its hint "to rerun pass `-p <package> --lib`".
+    // cargo names the failing target's package in its hint "to rerun pass `-p <package> --lib`",
+    // and a package that does not build in "could not compile `<package>` (lib test)".
     let package = stderr.lines().find_map(|l| l.split_once("to rerun pass `-p ")).and_then(|(_, rest)| rest.split([' ', '`']).next());
-    match (package, test) {
-        (Some(package), Some(test)) => format!("{package}::{test}"),
-        (None, Some(test)) => test.to_string(),
-        (_, None) => stderr.lines().find(|l| l.starts_with("error")).unwrap_or("cargo test failed").to_string(),
+    let unbuilt = stderr.lines().find_map(|l| l.split_once("could not compile `")).and_then(|(_, rest)| rest.split('`').next());
+    let error = || stderr.lines().find(|l| l.starts_with("error")).unwrap_or("cargo test failed");
+    match (package, test, unbuilt) {
+        (Some(package), Some(test), _) => format!("{package}::{test}"),
+        (None, Some(test), _) => test.to_string(),
+        (_, None, Some(package)) => format!("{package}::{}", error()),
+        (_, None, None) => error().to_string(),
     }
 }
 
