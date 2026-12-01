@@ -162,15 +162,6 @@ pub fn mock_subject_model_on_thread(model: Option<Arc<MockModel>>) {
     MOCK.with(|m| *m.borrow_mut() = model);
 }
 
-/// A cancel flag nobody sets, for callers that can't cancel.
-static NEVER: AtomicBool = AtomicBool::new(false);
-
-/// Foreground probability over the canvas, or `None` (no model, or no clear subject).
-pub fn probability(doc: &Document, layer: Option<LayerId>, all_layers: bool) -> Option<(Rect, Vec<f32>)> {
-    let p = probability_with(&SubjectModel::current()?, doc, layer, all_layers, &NEVER)?;
-    Some((*p).clone())
-}
-
 /// The tight region of the non-zero coverage in `prob` (over `area`).
 pub fn region(area: Rect, prob: &[f32]) -> Option<Region> {
     let w = area.width() as usize;
@@ -192,11 +183,6 @@ pub fn region(area: Rect, prob: &[f32]) -> Option<Region> {
     Some(Region { bbox: Rect::new(area.x0 + x0 as i32, area.y0 + y0 as i32, area.x0 + x1 as i32 + 1, area.y0 + y1 as i32 + 1), mask })
 }
 
-/// Select Subject with the learned model.
-pub fn subject(doc: &Document, layer: Option<LayerId>, all_layers: bool) -> Option<Region> {
-    subject_with(&SubjectModel::current()?, doc, layer, all_layers, &NEVER)
-}
-
 /// Select Subject with `model`; `None` too when `cancel` stopped the model.
 pub fn subject_with(model: &SubjectModel, doc: &Document, layer: Option<LayerId>, all_layers: bool, cancel: &AtomicBool) -> Option<Region> {
     let p = probability_with(model, doc, layer, all_layers, cancel)?;
@@ -204,13 +190,8 @@ pub fn subject_with(model: &SubjectModel, doc: &Document, layer: Option<LayerId>
 }
 
 /// The object under document point `(x, y)` (Object Selection click mode): the connected part of
-/// the salient map around the click.
-pub fn object_at(doc: &Document, layer: Option<LayerId>, all_layers: bool, x: i32, y: i32) -> Option<Region> {
-    object_at_with(&SubjectModel::current()?, doc, layer, all_layers, x, y, &NEVER)
-}
-
-/// [`object_at`] with `model`. Repeated clicks on the same pixels reuse the model's map; `None` too
-/// when `cancel` stopped the model.
+/// `model`'s salient map around the click. Repeated clicks on the same pixels reuse the map; `None`
+/// too when `cancel` stopped the model.
 pub fn object_at_with(model: &SubjectModel, doc: &Document, layer: Option<LayerId>, all_layers: bool, x: i32, y: i32, cancel: &AtomicBool) -> Option<Region> {
     if !doc.bounds().contains(x, y) {
         return None;
