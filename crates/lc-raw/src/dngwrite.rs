@@ -267,7 +267,7 @@ pub fn write_dng(raw: &RawImage, opts: &DngWriteOptions) -> Result<Vec<u8>> {
         && (third.hue_divisions, third.sat_divisions, third.val_divisions, third.srgb_value)
             == (first.hue_divisions, first.sat_divisions, first.val_divisions, first.srgb_value)
     {
-        ifd.set(52537, flat(third));
+        ifd.set(crate::dng::PROFILE_HUE_SAT_MAP_DATA_3, flat(third));
     }
     if let Some(l) = &p.look_table {
         table_tags(&mut ifd, l, t::PROFILE_LOOK_TABLE_DIMS, t::PROFILE_LOOK_TABLE_ENCODING);
