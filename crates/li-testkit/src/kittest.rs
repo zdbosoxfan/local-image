@@ -92,7 +92,7 @@ mod tests {
     /// The kittest adapter adds nothing of its own: for the same frame it returns exactly the
     /// bytes `softpaint::paint` produces (content rect × ppp, transparent clear, premultiplied).
     #[test]
-    fn testkit_kittest_renderer_matches_softpaint() {
+    fn renderer_matches_softpaint() {
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(1.5);
         let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(220.0, 140.0))), ..Default::default() };
@@ -117,7 +117,7 @@ mod tests {
 
     /// A real harness renders on the CPU, deterministically, with no GPU or window.
     #[test]
-    fn testkit_kittest_harness_renders_deterministically() {
+    fn harness_renders_deterministically() {
         let a = shot(1.0);
         assert_eq!((a.width(), a.height()), (220, 140));
         let b = shot(1.0);
@@ -127,7 +127,7 @@ mod tests {
 
     /// HiDPI: the image is the content rect in physical pixels.
     #[test]
-    fn testkit_kittest_renderer_scales_with_pixels_per_point() {
+    fn renderer_scales_with_pixels_per_point() {
         let a = shot(2.0);
         assert_eq!((a.width(), a.height()), (440, 280));
     }

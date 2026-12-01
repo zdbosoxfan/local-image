@@ -50,7 +50,7 @@ fn scene() -> (Vec<ClippedPrimitive>, TextureStore) {
 }
 
 #[test]
-fn testkit_softpaint_golden_unchanged_by_move() {
+fn reference_scene_matches_golden_hash() {
     let (prims, store) = scene();
     let img = paint(&prims, &store, [64, 64], 1.5, Color32::from_rgb(18, 18, 18));
     let again = paint(&prims, &store, [64, 64], 1.5, Color32::from_rgb(18, 18, 18));
