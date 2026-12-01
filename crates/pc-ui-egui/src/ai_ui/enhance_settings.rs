@@ -79,7 +79,7 @@ pub(super) fn row(ui: &mut egui::Ui, t: &Tokens, dls: &BTreeMap<String, Download
                         .color(t.text_faint)
                         .size(11.0),
                     );
-                    download_controls(ui, dls, dir, spec);
+                    download_controls(ui, dls, spec);
                 }
             }
             Choice::Custom { .. } => {
@@ -151,8 +151,7 @@ pub(super) fn row(ui: &mut egui::Ui, t: &Tokens, dls: &BTreeMap<String, Download
     ui.add_space(4.0);
 }
 
-pub(super) fn download_controls(ui: &mut egui::Ui, dls: &BTreeMap<String, Download>, dir: &std::path::Path, spec: &'static li_seg::ModelSpec) {
-    let _ = dir;
+pub(super) fn download_controls(ui: &mut egui::Ui, dls: &BTreeMap<String, Download>, spec: &'static li_seg::ModelSpec) {
     let gpu = format!("{}:default", spec.id);
     if let Some(d) = dls.get(&gpu).filter(|d| !d.finished) {
         ui.label("GPU");
@@ -175,7 +174,6 @@ mod tests {
     fn ds2_gpu_download_displays_progress_and_cancel() {
         let _lock = AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = super::super::tests::temp_dir("ds2-gpu-download");
-        let folder = dir.clone();
         let control = JobControl::new();
         let test_control = control.clone();
         let mut downloads = BTreeMap::new();
@@ -188,7 +186,7 @@ mod tests {
                 ui.ctx().request_repaint();
                 return;
             }
-            download_controls(ui, &downloads, &folder, li_seg::spec("realplksr-2x").unwrap());
+            download_controls(ui, &downloads, li_seg::spec("realplksr-2x").unwrap());
         });
         h.run_steps(3);
         assert!(h.query_by_label("Download GPU model").is_none());
