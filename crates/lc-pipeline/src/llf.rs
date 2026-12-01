@@ -7,7 +7,7 @@
 //! level); GPL-3.0-or-later, see `docs/PORTS.md`. [`local_laplacian`] reproduces upstream's output
 //! (fixtures from the C code: `tests/fixtures/darktable`).
 //!
-//! Extensions, each off in the faithful entry point (documented in `licenses/darktable-NOTICE.md`):
+//! Extensions, each off in the faithful entry point (documented in `docs/PORTS.md`):
 //! * the number of γ samples is a parameter (upstream: 6). On log luminance a finer grid is needed
 //!   for small σ; more samples only make the interpolation more accurate. Samples bracketing no
 //!   value of the input are skipped, which leaves the result unchanged;
