@@ -1349,13 +1349,12 @@ fn cancel_stops_predict_at_the_next_model_stage() {
     assert!(is_cancelled(&seg.predict_with_cancel(&photo, 40, 40, &cancelled).unwrap_err()));
     let fresh = AtomicBool::new(false);
     assert!(seg.predict_with_cancel(&photo, 40, 40, &fresh).unwrap().is_some());
-    let sky_path = picked(&dir, "sky.onnx", Some((32, 32)), Out::Map);
-    let sky = Segmenter::load(&ModelSpec { size: 32, ..*spec("sky-mobileseg").unwrap() }, &sky_path);
-    if let Ok(sky) = sky
-        && sky.predict_sky(&photo, 40, 40).is_ok()
-    {
-        assert!(is_cancelled(&sky.predict_sky_with_cancel(&photo, 40, 40, &cancelled).unwrap_err()));
-    }
+    let sky_spec = ModelSpec { size: 32, ..*spec("sky-mobileseg").unwrap() };
+    let Task::Sky { classes, .. } = sky_spec.task else { panic!("sky-mobileseg is a sky model") };
+    let sky_path = picked(&dir, "sky.onnx", Some((32, 32)), Out::Classes(classes));
+    let sky = Segmenter::load(&sky_spec, &sky_path).unwrap();
+    sky.predict_sky(&photo, 40, 40).unwrap();
+    assert!(is_cancelled(&sky.predict_sky_with_cancel(&photo, 40, 40, &cancelled).unwrap_err()));
     let _ = std::fs::remove_dir_all(dir);
 }
 
