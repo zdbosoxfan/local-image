@@ -179,18 +179,18 @@ fn native_toneeq_filter_extremes_and_cached_overlay_match() {
 }
 
 #[test]
-fn native_toneeq_5090_extreme_fixture_matches() {
-    toneeq_5090_fixture(false);
+fn native_toneeq_extreme_depth_mask_fixture_matches() {
+    toneeq_extreme_fixture(false);
 }
 
 #[test]
 #[ignore = "diagnostic: prints final differences, inputs, bin decisions and intermediate float words"]
-fn native_toneeq_5090_dump() {
+fn native_toneeq_extreme_fixture_dump() {
     let _trace = crate::primary::trace::Scope::new();
-    toneeq_5090_fixture(true);
+    toneeq_extreme_fixture(true);
 }
 
-fn toneeq_5090_fixture(dump: bool) {
+fn toneeq_extreme_fixture(dump: bool) {
     let gpu_device = crate::test_device().unwrap_or_else(device);
     let g = &*gpu_device;
     eprintln!("toneeq fixture adapter: {:?}", g.info);
@@ -612,7 +612,7 @@ fn full_scalar_opacity_mixed_masks_and_skin_overlay_match() {
 }
 
 #[test]
-fn sequential_stack_owner_order_composition_and_prefix_cache() {
+fn sequential_stack_order_composition_and_prefix_cache() {
     use lightcraft_develop::{LayerTools, Light, Mixer, ToneCurve};
     let gpu_device = crate::test_device().expect("stack acceptance requires physical GPU");
     let g = &*gpu_device;
@@ -847,7 +847,7 @@ fn stacked_hidden_and_imported_mask_overlays_match_warm_cpu() {
 }
 
 #[test]
-fn camdata_profiled_nr_real_gpu_matches_cpu() {
+fn camera_profiled_nr_matches_cpu() {
     let gpu_device = device();
     let g = &*gpu_device;
     let _scope = crate::ctx::RenderScope::new(g);
