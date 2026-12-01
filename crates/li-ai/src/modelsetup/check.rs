@@ -462,3 +462,74 @@ fn declared_size(rt: &Runtime, name: &str) -> Option<u64> {
 pub fn capability_map(caps: &[CapabilityCheck]) -> BTreeMap<String, bool> {
     caps.iter().map(|c| (c.name.clone(), c.ok)).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::companions::Pack;
+
+    fn fixture(name: &str) -> serde_json::Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/comfy-0.42.5").join(name);
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_template_names_its_missing_nodes_options_and_comfyui_version() {
+        let mut info = fixture("object_info.min.json");
+        let info_map = info.as_object_mut().unwrap();
+        info_map.remove("EmptyFlux2LatentImage");
+        info_map.remove("VAEDecode");
+        info["CLIPLoader"]["input"]["required"]["type"][0].as_array_mut().unwrap().retain(|t| t != "flux3");
+        let mut stats = fixture("system_stats.json");
+        stats["system"]["comfyui_version"] = "0.38.0".into();
+        let s = Snapshot::from_parts("127.0.0.1:8189", &stats, crate::comfy::ObjectInfo::from_bytes(&serde_json::to_vec(&info).unwrap()).unwrap());
+        let pack = Pack {
+            id: "layout".into(),
+            name: "Layout nodes".into(),
+            manager: "comfyui-layout".into(),
+            repo: "https://example.invalid/layout".into(),
+            classes: vec!["VAEDecode".into()],
+        };
+        let runtime = Runtime { packs: vec![pack], ..Default::default() };
+        let entry = TemplateEntry {
+            name: "image_flux3_klein_distilled_t2i".into(),
+            title: "Flux 3 fixture".into(),
+            min_comfyui: Version::parse("0.41.0"),
+            ..Default::default()
+        };
+        let issues = check_template(&entry, &fixture("templates/image_flux3_klein_distilled_t2i.json"), &s, &runtime);
+
+        let args = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect::<BTreeMap<_, _>>();
+        let find = |code: &str| issues.iter().find(|i| i.code == code).unwrap_or_else(|| panic!("{code} in {issues:#?}"));
+        assert_eq!(issues[0].code, "ComfyTooOld", "{issues:#?}");
+        let too_old = find("ComfyTooOld");
+        assert_eq!(too_old.model, None);
+        assert_eq!(too_old.args, args(&[("model", "Flux 3 fixture"), ("need", "0.41.0"), ("have", "0.38.0"), ("how", &update_how(&s))]));
+        assert_eq!(too_old.fixes, [Fix::CopyCommand { label: "Update ComfyUI".into(), command: update_how(&s) }]);
+        let custom = find("CustomNodesMissing");
+        assert_eq!(
+            custom.args,
+            args(&[("file", "Flux 3 fixture"), ("pack", "Layout nodes"), ("manager", "comfyui-layout"), ("repo", "https://example.invalid/layout")])
+        );
+        assert_eq!(custom.fixes, [Fix::OpenUrl { label: "Custom nodes".into(), url: "https://example.invalid/layout".into() }]);
+        let core = find("NodeMissing");
+        assert_eq!(
+            core.args,
+            args(&[("have", "0.38.0"), ("class", "EmptyFlux2LatentImage"), ("model", "Flux 3 fixture"), ("need_clause", " to 0.41.0 or newer")])
+        );
+        assert!(core.fixes.is_empty());
+        let option = find("ValueNotOffered");
+        assert_eq!(
+            option.args,
+            args(&[
+                ("have", "0.38.0"),
+                ("class", "CLIPLoader"),
+                ("input", "type"),
+                ("value", "flux3"),
+                ("model", "Flux 3 fixture"),
+                ("need_clause", " to 0.41.0 or newer"),
+            ])
+        );
+        assert!(option.fixes.is_empty());
+    }
+}
