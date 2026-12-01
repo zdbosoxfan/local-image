@@ -249,6 +249,33 @@ fn pixel_replacement_changes_the_layer() {
     }
 }
 
+/// Upstream 25def299d: an untrusted session's gate judges the image paths a data-set export reads.
+#[test]
+fn gated_data_set_export_judges_pixel_replacement_paths() {
+    fn deny_paths(_: &str, p: &Value) -> Result<()> {
+        if p.get("path").is_some() { Err(EngineError::Other("ambient filesystem paths are disabled".into())) } else { Ok(()) }
+    }
+    let (mut s, photo, _b, _t) = session();
+    let dir = tmp("px-gate");
+    let png = format!("{dir}/blue.png");
+    let image = Document::with_background(
+        "blue",
+        photocraft_geom::Size::new(8, 8),
+        photocraft_color::ColorMode::Rgb,
+        photocraft_color::SampleType::U8,
+        photocraft_color::Color::rgba(0.0, 0.0, 1.0, 1.0),
+    );
+    std::fs::write(&png, photocraft_io::export(&image, "png", &Default::default()).unwrap().bytes).unwrap();
+    s.execute("image.variables.define", json!({"defs": [{"name": "img", "layer": photo.0, "type": "pixelReplacement"}]})).unwrap();
+    s.execute("image.variables.dataSets", json!({"dataSets": [{"name": "blue", "values": [{"variable": "img", "kind": "pixels", "value": png}]}]})).unwrap();
+    s.authorize = Some(deny_paths);
+    let out = format!("{dir}/sets");
+    let err = s.execute("file.export.dataSetsAsFiles", json!({"dir": out, "format": "png"})).unwrap_err().to_string();
+    assert!(err.contains("ambient filesystem paths"), "{err}");
+    assert_eq!(std::fs::read_dir(&out).map_or(0, Iterator::count), 0, "nothing of the refused batch is written");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn parse_csv_keeps_utf8_quotes_and_embedded_newlines() {
     let rec = parse_csv("é,😀,\"a\nb\",\"say \"\"hi\"\"\"", ',');
