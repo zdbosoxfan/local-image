@@ -809,7 +809,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lenscorr_merge_native_decode_keeps_calibration_after_the_decoder() {
+    fn decode_applies_camera_calibration_after_the_native_decoder() {
         let bytes = packed_arw(8, 8, pack12(&[1500; 64]));
         let native = crate::decode_native(&bytes, RawFormat::Arw, Mode::Full).unwrap();
         let mut expected = native.clone();
