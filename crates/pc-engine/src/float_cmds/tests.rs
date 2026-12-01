@@ -245,3 +245,28 @@ fn tile_clear_matches_dense_clear_with_soft_and_sparse_selections() {
         }
     }
 }
+
+/// After a refused command the piece of [`session`], floated 15 px right, still floats: the
+/// document, its selection and its History are as they were before the command (#13169).
+fn assert_still_floating(s: &Session, id: LayerId, steps: usize, what: &str) {
+    let st = s.active().unwrap();
+    assert_eq!(floating(st).map(|f| f.offset), Some((15, 0)), "{what}: the piece still floats");
+    assert!(alpha(&st.doc, id, 12, 12) == 1.0 && alpha(&st.doc, id, 35, 12) == 0.0, "{what}: nothing dropped");
+    assert_eq!(st.doc.selection.as_ref().unwrap().content_bounds(), Rect::new(10, 10, 30, 30), "{what}: the selection did not move");
+    assert_eq!(st.history.past_len(), steps, "{what}: no History step");
+}
+
+#[test]
+fn a_disabled_command_leaves_the_piece_floating() {
+    let (mut s, id) = session();
+    let steps = s.active().unwrap().history.past_len();
+    s.execute("select.float", json!({"dx": 15, "dy": 0})).unwrap();
+    let refused = s.execute("layer.ungroupLayers", json!({}));
+    assert!(matches!(refused, Err(EngineError::Disabled(..))), "a pixel layer is not a group: {refused:?}");
+    assert_still_floating(&s, id, steps, "Ungroup Layers");
+    // The piece drops as before once a command may run.
+    s.execute("select.drop", json!({})).unwrap();
+    let st = s.active().unwrap();
+    assert!(floating(st).is_none() && alpha(&st.doc, id, 12, 12) == 0.0 && alpha(&st.doc, id, 35, 12) == 1.0);
+    assert_eq!(st.history.past_len(), steps + 1);
+}

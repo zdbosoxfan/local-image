@@ -777,6 +777,21 @@ impl Session {
         }
     }
 
+    /// What `dispatch` checks once the params are valid, before a floating selection drops (so a
+    /// refused command leaves it floating) and again after: the precondition and a job running on
+    /// the document. The run params (the Channels panel's target filled in) when it may run.
+    fn admit(&mut self, id: &str, spec: &crate::commands::CommandSpec, params: &Value) -> Result<Value> {
+        // Pixel commands follow the Channels panel target unless the caller names one.
+        let run_params = crate::channel_cmds::inject_target(self, id, crate::commands::inject_kind(id, params.clone()));
+        if let Err(why) = crate::smart_cmds::target_enabled(self, spec, params).unwrap_or_else(|| self.precondition(spec, &run_params)) {
+            return Err(EngineError::Disabled(id.to_string(), why));
+        }
+        if let Some(why) = self.job_conflict(id, spec.journal) {
+            return Err(EngineError::Disabled(id.to_string(), why));
+        }
+        Ok(run_params)
+    }
+
     /// Run the command `id`: inline, or (with `background`) as a job when it is one.
     pub(crate) fn dispatch(&mut self, id: &str, params: Value, background: bool) -> Result<Started> {
         let spec = crate::commands::find(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
@@ -793,18 +808,17 @@ impl Session {
         }
         let _authorization = AuthorizationScope::enter(self.authorize);
         crate::filters::validate_params(id, &params)?;
+        // A command that may not run leaves a floating selection floating (#13169): it is refused
+        // before the piece drops, without a History step. One that may run is checked again
+        // below, once the piece has dropped, on the pixels and selection it will change.
+        if crate::float_cmds::drops_for(self, id) {
+            self.admit(id, spec, &params)?;
+        }
         // A floating selection drops before any other command (Undo puts it back instead).
         if let Some(v) = crate::float_cmds::before_command(self, id)? {
             return Ok(Started::Done(v));
         }
-        // Pixel commands follow the Channels panel target unless the caller names one.
-        let run_params = crate::channel_cmds::inject_target(self, id, crate::commands::inject_kind(id, params.clone()));
-        if let Err(why) = crate::smart_cmds::target_enabled(self, spec, &params).unwrap_or_else(|| self.precondition(spec, &run_params)) {
-            return Err(EngineError::Disabled(id.to_string(), why));
-        }
-        if let Some(why) = self.job_conflict(id, spec.journal) {
-            return Err(EngineError::Disabled(id.to_string(), why));
-        }
+        let run_params = self.admit(id, spec, &params)?;
         self.coalesce_request = params.get("coalesce").and_then(Value::as_str).map(str::to_string);
         self.color_restrict = crate::channel_cmds::color_restriction(self, id, &run_params);
         self.jobs.spawn = background;

@@ -14133,6 +14133,20 @@
           "url": "https://github.com/storytold/photocraft/commit/6c795466063315f1c674128cf1fbe9751d970bc8"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Floating selection: a refused command leaves it floating (#13169) (adapted: admit is a private Session method in jobs.rs here, as there is no session/execute.rs; Undo here is only edit.undo and edit.stepBackward; there is no hidden-target check, so that test is not ported, and the Indexed Color test is not ported because the Indexed Background cannot float here)",
+          "commit": "92db56ab6a7d93aa9060a2586b0395e59981ba35",
+          "ours": "crates/pc-engine/src/float_cmds.rs, crates/pc-engine/src/float_cmds/tests.rs, crates/pc-engine/src/jobs.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/92db56ab6a7d93aa9060a2586b0395e59981ba35"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
