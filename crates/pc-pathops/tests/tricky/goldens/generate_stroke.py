@@ -2,10 +2,10 @@
 # Exact common similarity lowers Livarot's absolute intersection quantization; stroke
 # widths, absolute dash lengths and dash offsets scale with the path, preserving SVG units.
 import os,json,pathlib,subprocess,re,xml.etree.ElementTree as E
-from reference_profile import prepare
+from reference_profile import inkscape_env,prepare
 prepare()
 root=pathlib.Path('crates/pc-pathops/tests/tricky');out=root/'goldens';m=json.loads((root/'manifest.json').read_text());g=json.loads((out/'generation.json').read_text())
-env=dict(os.environ,DISPLAY='',INKSCAPE_PROFILE_DIR='/tmp/vector-inkscape-profile');factor=4096
+env=inkscape_env();factor=4096
 number=r'[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?'
 def scaled(value):return re.sub(number,lambda match:format(float(match[0])*factor,'.17g'),value)
 E.register_namespace('','http://www.w3.org/2000/svg')
