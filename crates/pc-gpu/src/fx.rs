@@ -324,7 +324,9 @@ pub(crate) fn program_with(e: &Effect, light: &GlobalLight, vector_shape: bool, 
                 };
                 m = b.dilate(src, d, r);
             }
-            let m = b.blur(m, bw);
+            // Upstream #14933: a Size 1 inner shadow with Choke 0 takes the CPU's ¼ ½ ¼ taps, as
+            // `shadow_map` does; the identity width-1 blur would let the shape gate remove it.
+            let m = if inner && s.size == 1.0 && s.spread == 0.0 { b.conv(m, photocraft_compose::effects::size_one_kernel()) } else { b.blur(m, bw) };
             b.finish(m, None, false, &s.contour, inner, 0);
             b.noise(s.noise);
             1
@@ -886,5 +888,39 @@ mod tests {
         s.spread = 0.5;
         let shadow = program(&Effect::DropShadow(s), &light, false);
         assert!(shadow.fields.iter().any(|(k, _)| *k == FieldKind::StrokeOutside), "the shadow spread keeps the chamfer: {:?}", shadow.fields);
+    }
+
+    /// Upstream #14933: the Size 1 Inner Shadow program convolves the ¼ ½ ¼ taps the CPU's
+    /// `shadow_map` applies, instead of dropping the identity width-1 blur, so both compositors
+    /// build the same map. A Size 6 inner shadow still takes the tent of its own size.
+    #[test]
+    fn size_one_inner_shadow_convolves_the_cpus_kernel() {
+        let light = GlobalLight::default();
+        let Effect::DropShadow(mut s) = Effect::default_drop_shadow() else { unreachable!() };
+        s.distance = 0.0;
+        s.spread = 0.0;
+        let mut blurs = |size: f32| {
+            s.size = size;
+            program(&Effect::InnerShadow(s.clone()), &light, false)
+                .stages
+                .into_iter()
+                .filter(|st| st.kernel == Kernel::MBlur)
+                .map(|st| (st.radius, st.lut.map(|l| (*l).clone()).unwrap_or_default()))
+                .collect::<Vec<_>>()
+        };
+        let one = blurs(1.0);
+        assert_eq!(one.len(), 2, "two separable passes over the Size 1 inner shadow map");
+        let (r1, w1) = photocraft_compose::effects::size_one_kernel();
+        for (radius, lut) in &one {
+            assert_eq!(*radius, r1, "the Size 1 kernel radius");
+            assert_eq!(lut.as_slice(), w1.as_slice(), "the taps the CPU map applies");
+        }
+        let (r6, w6) = photocraft_compose::effects::tent_kernel(6.0);
+        let six = blurs(6.0);
+        assert_eq!(six.len(), 2, "a Size 6 inner shadow still blurs twice");
+        for (radius, lut) in &six {
+            assert_eq!(*radius, r6);
+            assert_eq!(lut.as_slice(), w6.as_slice(), "Size 6 stays on the tent");
+        }
     }
 }

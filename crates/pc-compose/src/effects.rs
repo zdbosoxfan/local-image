@@ -357,6 +357,47 @@ fn blur(m: &mut Map, size: f32) {
     }
 }
 
+/// The Size 1 kernel of a measured effect (upstream #14933 Inner Shadow).
+///
+/// [`box_width`] floors every box at one pixel and a width-1 box is the identity, so
+/// `blur(m, 1.0)` moves nothing: an Inner Shadow keeps the hard inverted alpha, which the clip to
+/// the layer then removes completely. Photoshop spreads the coverage one pixel instead. Split the
+/// width-1 box into the two half taps its edge falls on (½ at −½ px and ½ at +½ px) and take it
+/// twice, the way [`tent`] takes a box: `¼ ½ ¼` at radius 1, one pixel of quarter-strength ramp
+/// on either side of a hard edge and nothing past it.
+///
+/// Effects whose Size 1 profile is measured ask for this at their own map call site. Every other
+/// blur user, and every width of at least 2 px, stays on the tent.
+const SIZE_ONE_TAPS: [f32; 3] = [0.25, 0.5, 0.25];
+
+/// [`SIZE_ONE_TAPS`] in the (radius, weights) shape [`tent_kernel`] returns, so a GPU program
+/// convolves exactly what the CPU map applies.
+pub fn size_one_kernel() -> (i32, Vec<f32>) {
+    (1, SIZE_ONE_TAPS.to_vec())
+}
+
+/// [`SIZE_ONE_TAPS`] over a map: one pass along each axis, zero outside the map (as the GPU's
+/// `fs_mblur` and [`tent_direct`] do for any kernel). The taps are exact binary fractions, so an
+/// anti-aliased edge and a hard one land on the same values on both compositors.
+fn size_one_blur(m: &mut Map) {
+    let (w, h) = (m.w, m.h);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let [t0, t1, t2] = SIZE_ONE_TAPS;
+    let mut rows = Map::new(w, h, 0.0);
+    for y in 0..h as i64 {
+        for x in 0..w as i64 {
+            rows.v[y as usize * w + x as usize] = t0 * m.get(x - 1, y) + t1 * m.get(x, y) + t2 * m.get(x + 1, y);
+        }
+    }
+    for y in 0..h as i64 {
+        for x in 0..w as i64 {
+            m.v[y as usize * w + x as usize] = t0 * rows.get(x, y - 1) + t1 * rows.get(x, y) + t2 * rows.get(x, y + 1);
+        }
+    }
+}
+
 /// Grows the shape by `r` pixels (anti-aliased), keeping the original soft edge. Distances use
 /// the 5 × 5 chamfer metric, as for strokes: Photoshop's spread of a group drop shadow around an
 /// ellipse (ag-psd group-drop-shadows) is round at 0° and 45° and falls short in between, peaking
@@ -678,7 +719,14 @@ fn shadow_coverage(shape: &Map, s: &Shadow, light: &GlobalLight, inner: bool, or
     let mut m = src.shifted(dx, dy, if inner { 1.0 } else { 0.0 });
     let (r, bw) = spread_split(s.size, s.spread);
     m = dilate(&m, r);
-    blur(&mut m, bw);
+    if inner && s.size == 1.0 && s.spread == 0.0 {
+        // Upstream #14933: at Size 1 with Choke 0 the box blur is the identity, so the clip to the
+        // layer below would remove the whole shadow; Photoshop keeps a quarter-strength shadow on
+        // the first pixel inside every edge.
+        size_one_blur(&mut m);
+    } else {
+        blur(&mut m, bw);
+    }
     let mut m = apply_contour(m, &s.contour);
     if gate_only {
         return m;
@@ -1758,6 +1806,8 @@ pub fn distance_field(kind: FieldKind, alpha: Vec<f32>, w: usize, h: usize) -> V
     }
 }
 
+#[cfg(test)]
+mod inner_shadow_size_one_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
