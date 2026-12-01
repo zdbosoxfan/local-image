@@ -224,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_merge_sony_adapter_consumes_metadata_without_reparsing_bytes() {
+    fn sony_adapter_consumes_metadata_without_reparsing_bytes() {
         let metadata = crate::Metadata {
             sony: Some(lightcraft_meta::SonyMetadata {
                 lens_correction: Some(lightcraft_meta::SonyLensCorrection {
