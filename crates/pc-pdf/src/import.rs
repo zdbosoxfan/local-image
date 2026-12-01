@@ -90,7 +90,7 @@ pub fn import_with(bytes: &[u8], options: &ImportOptions, pdf_options: &PdfOptio
 pub fn info(bytes: &[u8], options: &ImportOptions, cancel: &AtomicBool) -> Result<PdfInfo> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let pdf = pages::open(bytes, options, cancel)?;
-        pages::info(&pdf, options, cancel)
+        pages::info(&pdf, cancel)
     }))
     .map_err(|_| ImportError::Invalid("PDF decoder rejected malformed data".into()))?
 }

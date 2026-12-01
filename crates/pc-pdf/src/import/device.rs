@@ -10,7 +10,7 @@ use hayro_interpret::{
 };
 use kurbo::{Affine, BezPath, Point};
 use photocraft_doc::{
-    BlendMode, Fill, GroupIsolation, Layer, LayerContent, LayerMask, Path, PixelFormat, Rect, ShapeLayer, Surface, VectorMask,
+    BlendMode, Fill, GroupIsolation, Layer, LayerContent, LayerMask, Path, PixelFormat, Rect, ShapeLayer, ShapeStroke, Surface, VectorMask,
     vector_design::exchange::{ImportOptions, VectorWarning},
 };
 use std::{
@@ -156,6 +156,22 @@ impl<'a> Builder<'a> {
         }
         cancelled(self.cancel)
     }
+    fn objects(&self, n: usize, what: &'static str) -> Result<()> {
+        let mut b = self.budget.borrow_mut();
+        b.objects = b.objects.saturating_add(n);
+        if b.objects > self.options.limits.objects {
+            return Err(ImportError::Limit(what));
+        }
+        Ok(())
+    }
+    /// Refuses a dashed stroke of `length` whose dash count would exceed a sixteenth of the segment limit.
+    fn dash_budget(&self, stroke: &ShapeStroke, length: f64) -> Result<()> {
+        let period: f64 = stroke.dashes.iter().map(|d| f64::from(*d) * f64::from(stroke.width)).sum();
+        if period > 0.0 && length / period * stroke.dashes.len() as f64 > self.options.limits.segments as f64 / 16.0 {
+            return Err(ImportError::Limit("dash expansion"));
+        }
+        Ok(())
+    }
     fn charge(&mut self, rect: Rect) -> Result<()> {
         if rect.size().area() > self.options.limits.pixels {
             return Err(ImportError::Limit("cache pixel"));
@@ -194,13 +210,7 @@ impl<'a> Builder<'a> {
         self.segments(cost)
     }
     fn push(&mut self, mut layer: Layer, masked: bool) -> Result<()> {
-        {
-            let mut b = self.budget.borrow_mut();
-            b.objects += 1;
-            if b.objects > self.options.limits.objects {
-                return Err(ImportError::Limit("expanded object"));
-            }
-        }
+        self.objects(1, "expanded object")?;
         layer.blend = self.blend;
         if masked {
             layer.mask = self.mask.clone();
@@ -239,13 +249,7 @@ impl<'a> Builder<'a> {
         group.opacity = frame.opacity;
         group.blend = frame.blend;
         group.mask = frame.mask;
-        {
-            let mut b = self.budget.borrow_mut();
-            b.objects += 1;
-            if b.objects > self.options.limits.objects {
-                return Err(ImportError::Limit("expanded object"));
-            }
-        }
+        self.objects(1, "expanded object")?;
         self.frames.last_mut().ok_or_else(|| ImportError::Invalid("missing parent frame".into()))?.children.push(group);
         Ok(())
     }
@@ -277,13 +281,7 @@ impl<'a> Builder<'a> {
         self.warnings.extend(b.warnings);
         let mut group = Layer::group("PDF mask source", children);
         if matches!(mask.mask_type(), MaskType::Luminosity) {
-            {
-                let mut budget = self.budget.borrow_mut();
-                budget.objects = budget.objects.saturating_add(2);
-                if budget.objects > self.options.limits.objects {
-                    return Err(ImportError::Limit("mask background object"));
-                }
-            }
+            self.objects(2, "mask background object")?;
             // BC is an initial backdrop: backdrop-dependent child blends must
             // see it during interpretation of the compositing tree.
             let background =
@@ -351,10 +349,7 @@ impl<'a> Builder<'a> {
                     let lines = photocraft_vector::flatten_path(&local, 0.01);
                     self.segments(lines.iter().map(|l| l.pts.len()).sum())?;
                     let length: f64 = lines.iter().flat_map(|l| l.pts.windows(2)).map(|p| (p[1].0 - p[0].0).hypot(p[1].1 - p[0].1)).sum();
-                    let period: f64 = style.dashes.iter().map(|v| f64::from(*v) * f64::from(style.width)).sum();
-                    if period > 0.0 && length / period * style.dashes.len() as f64 > self.options.limits.segments as f64 / 16.0 {
-                        return Err(ImportError::Limit("dash expansion"));
-                    }
+                    self.dash_budget(&style, length)?;
                     let polys = photocraft_vector::stroke_polygons(&lines, &photocraft_vector::stroke_style(&style), 0.01);
                     self.segments(polys.iter().map(Vec::len).sum())?;
                     let mut path = Path::new(
@@ -378,7 +373,6 @@ impl<'a> Builder<'a> {
             return Ok(());
         }
         if let Some(stroke) = &shape.stroke {
-            let period: f64 = stroke.dashes.iter().map(|d| f64::from(*d) * f64::from(stroke.width)).sum();
             let length: f64 = shape
                 .path
                 .subpaths
@@ -386,9 +380,7 @@ impl<'a> Builder<'a> {
                 .flat_map(|s| s.segments())
                 .map(|p| p.windows(2).map(|q| (q[1].x - q[0].x).hypot(q[1].y - q[0].y)).sum::<f64>())
                 .sum();
-            if period > 0.0 && length / period * stroke.dashes.len() as f64 > self.options.limits.segments as f64 / 16.0 {
-                return Err(ImportError::Limit("dash expansion"));
-            }
+            self.dash_budget(stroke, length)?;
         }
         // Estimate/control cache extent before the renderer compiles or allocates it.
         let b = shape.path.control_bounds().unwrap_or((0.0, 0.0, 0.0, 0.0));
