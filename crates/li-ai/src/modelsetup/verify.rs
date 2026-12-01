@@ -311,8 +311,7 @@ pub struct Stalled;
 
 impl std::fmt::Display for Stalled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let text = super::issue::CATALOGUE.iter().find(|(c, _, _)| *c == "Stalled").map(|(_, _, t)| *t);
-        f.write_str(text.unwrap_or("ComfyUI stopped processing prompts. Restart it, then verify again."))
+        f.write_str(&super::issue::Issue::new("Stalled", None, &[]).english())
     }
 }
 
