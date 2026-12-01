@@ -18,7 +18,7 @@ fn parse_artboard_does_not_panic_on_garbage() {
 }
 
 #[test]
-fn parse_artboard_rejects_odd_length_prefix() {
+fn parse_artboard_returns_none_for_nine_zero_bytes() {
     let data = [0u8; 9];
     assert!(comps_map::parse_artboard(&data).is_none());
 }
