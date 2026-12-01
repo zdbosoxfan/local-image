@@ -55,9 +55,9 @@ fn cleanup_logo_same_input_quality_and_every_toggle() -> TestResult {
             }
         }
     }
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/cleanup-26");
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/trace-bench");
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join("toggles.json"), serde_json::to_vec_pretty(&measurements)?)?;
+    std::fs::write(dir.join("cleanup-toggles.json"), serde_json::to_vec_pretty(&measurements)?)?;
     let reduction = 1. - total_after as f64 / total_before as f64;
     let max_loss = losses.into_iter().fold(f64::NEG_INFINITY, f64::max);
     eprintln!("Logo fast subset: reduction {reduction:.5}, max fidelity loss {max_loss:.6}");

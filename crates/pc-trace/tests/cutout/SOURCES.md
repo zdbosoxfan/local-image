@@ -26,7 +26,7 @@ module but the three-case subset does not use a wordmark. Re-rasterized fidelity
 and node comparisons use committed SVGs under tests/references/vtracer-alpha4 and
 vtracer-065/logo. SVG generator comments identify versions 1.0.0-alpha.4 and 0.6.5.
 ../references/SOURCES.md has no generation parameters or scores.json for these
-SVGs. Measurements go to target/cutout27/competitor-scores.json.
+SVGs. Measurements go to target/trace-bench/cutout-competitor-scores.json.
 The available 18-case subset is not the full B.4 corpus.
 
 Missing: complete references for six fill presets/sizes and Potrace 1.16, licensed

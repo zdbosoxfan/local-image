@@ -34,7 +34,7 @@ Rust 1.98.1, pc-vector/testkit/kurbo/resvg/wgpu at workspace lock pins.
 `benchmark.rs` reads the `tests/corpus/inputs.json` local
 filename/licence/URL schema; non-SVG inputs are input-only scan comparisons.
 Absent files, fewer than five scans, unsupported width projection and unmeasured
-competitor gates are listed in `target/trace-bench/centerline25-scores.json`,
+competitor gates are listed in `target/trace-bench/centerline-scores.json`,
 which has `complete: false` in those circumstances. A test process success is
 not a passed external quality gate. The repository has no such manifest,
 licensed scans or centreline competitor sets.
