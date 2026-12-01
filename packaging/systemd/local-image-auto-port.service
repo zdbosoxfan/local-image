@@ -11,7 +11,7 @@ Documentation=https://github.com/zdbosoxfan/local-image/blob/main/scripts/auto-p
 [Service]
 Type=oneshot
 # A login shell, so PATH holds cargo and gh as in a terminal.
-ExecStart=/bin/bash -lc 'exec %h/local-image-auto-port/scripts/auto-port-run.sh'
+ExecStart=/bin/bash -lc 'exec %h/local-image-auto-port/scripts/auto-port-run.sh %h/local-image-auto-port'
 Environment=CARGO_BUILD_JOBS=4
 Nice=10
 IOSchedulingClass=idle

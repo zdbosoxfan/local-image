@@ -91,6 +91,18 @@ class AutoPortRunTests(unittest.TestCase):
         self.assertEqual(result.stderr.count("script from main"), 1, result.stderr)
         self.assertEqual(self.git("rev-parse", "HEAD"), git(self.origin, "rev-parse", "main"))
 
+    def test_the_locked_dependencies_are_fetched_before_any_xtask_command(self):
+        _, calls = self.run_script(0)
+        cargo = [c[1] for c in calls if c[0] == "cargo"]
+        self.assertEqual(cargo[0], ["fetch", "--locked"], cargo)
+        self.assertEqual(cargo[1], ["xtask", "upstream-fetch"], cargo)
+
+    def test_it_refuses_to_run_without_a_checkout(self):
+        result = subprocess.run(["bash", str(self.script)], env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("usage:", result.stderr)
+        self.assertFalse(self.log.exists())
+
     def test_a_failed_auto_port_pushes_nothing(self):
         result, calls = self.run_script(1)
         self.assertEqual(result.returncode, 1, result.stderr)
@@ -107,6 +119,14 @@ class AutoPortRunTests(unittest.TestCase):
         self.assertEqual(len(gh), 2, gh)
         body = (self.checkout / "target/upstream/auto-port-reports/photocraft.md").read_text()
         self.assertIn("```text\nUpstream auto-port 2026-12-01  PhotoCraft\nUpdated (1)\n```", body)
+
+    def test_local_tags_stay_local_even_when_git_is_set_to_follow_them(self):
+        self.git("config", "push.followTags", "true")
+        self.git("tag", "--annotate", "--message", "Local only", "v0-local", "origin/main")
+        result, _ = self.run_script(0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.origin_branch(), "")
+        self.assertEqual(git(self.origin, "tag"), "")
 
     def test_a_branch_auto_port_rewrote_replaces_its_last_push_and_updates_the_open_pull_request(self):
         self.run_script(0)

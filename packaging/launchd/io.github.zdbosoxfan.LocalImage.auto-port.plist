@@ -16,7 +16,7 @@ Log of the last run: ~/Library/Logs/local-image-auto-port.log (each run replaces
     <!-- A login shell, so PATH holds cargo and gh as in a terminal. -->
     <string>/bin/zsh</string>
     <string>-lc</string>
-    <string>exec "$HOME/local-image-auto-port/scripts/auto-port-run.sh" &gt; "$HOME/Library/Logs/local-image-auto-port.log" 2&gt;&amp;1</string>
+    <string>exec "$HOME/local-image-auto-port/scripts/auto-port-run.sh" "$HOME/local-image-auto-port" &gt; "$HOME/Library/Logs/local-image-auto-port.log" 2&gt;&amp;1</string>
   </array>
   <key>StartCalendarInterval</key>
   <dict>

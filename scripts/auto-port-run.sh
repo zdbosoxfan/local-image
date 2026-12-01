@@ -5,15 +5,16 @@
 # auto-port fails (any exit but 0, or 4 for "some commits need help") nothing is pushed and the
 # script exits with auto-port's status.
 #
-# Usage: scripts/auto-port-run.sh [CHECKOUT]   (default: the checkout this script is in)
+# Usage: scripts/auto-port-run.sh CHECKOUT
 #
-# Give it a checkout of its own, such as `git worktree add --detach ~/local-image-auto-port
-# origin/main`: auto-port needs a clean tree and switches branches. Each run first moves that
-# checkout to the newest origin/main and restarts from the script found there, so the tools, the
-# ledger and this script always come from main, not from the commit the checkout was made on. It
-# needs git with push access to origin, gh logged in (`gh repo set-default` once if the checkout
-# has several remotes), and cargo, or the command named by $CARGO. packaging/systemd and
-# packaging/launchd hold the timers that run it; install one, on one machine.
+# CHECKOUT is a checkout kept for this script alone, such as `git worktree add --detach
+# ~/local-image-auto-port origin/main`: auto-port needs a clean tree and switches branches. Each
+# run first moves that checkout to the newest origin/main and restarts from the script found there,
+# so the tools, the ledger and this script always come from main, not from the commit the checkout
+# was made on. It needs git with push access to origin, gh logged in (`gh repo set-default` once if
+# the checkout has several remotes), and cargo, or the command named by $CARGO, with network
+# access: the xtask alias builds offline, so each run first downloads what main's Cargo.lock names.
+# packaging/systemd and packaging/launchd hold the timers that run it; install one, on one machine.
 #
 # A branch on origin is replaced only when that loses nothing: it is missing, the new branch or
 # origin/main contains it, or it is what this checkout last pushed (refs/auto-port-pushed/<repo>;
@@ -21,7 +22,11 @@
 # else pushed is left as it is, and the script exits 1 after delivering the others.
 set -euo pipefail
 
-cd "${1:-$(dirname "$0")/..}"
+if [ $# != 1 ]; then
+  echo "usage: $0 CHECKOUT  (a checkout kept for this script; it is moved to origin/main)" >&2
+  exit 2
+fi
+cd "$1"
 if [ -z "${AUTO_PORT_RUN_ON_MAIN:-}" ]; then
   git fetch --quiet origin main
   git checkout --quiet --detach origin/main
@@ -38,6 +43,7 @@ fi
 
 reports=target/upstream/auto-port-reports
 rm -rf "$reports"
+"$cargo" fetch --locked
 "$cargo" xtask upstream-fetch
 status=0
 "$cargo" xtask auto-port --report "$reports" || status=$?
@@ -63,7 +69,7 @@ for report in "$reports"/*.txt; do
     failed=1
     continue
   fi
-  git push --quiet --force-with-lease="refs/heads/$branch:$theirs" origin "refs/heads/$branch:refs/heads/$branch"
+  git push --quiet --no-follow-tags --force-with-lease="refs/heads/$branch:$theirs" origin "refs/heads/$branch:refs/heads/$branch"
   git update-ref "refs/auto-port-pushed/$repo" "$branch"
 
   body=$reports/$repo.md
