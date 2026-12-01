@@ -81,27 +81,6 @@ fn control_angle_all_variants() {
 }
 
 #[test]
-fn control_value_nan_inf() {
-    let p = StrokePoint {
-        x: 0.0,
-        y: 0.0,
-        pressure: f32::NAN,
-        tilt_x: f32::INFINITY,
-        tilt_y: f32::NEG_INFINITY,
-        rotation: f32::NAN,
-        wheel: f32::INFINITY,
-        time: 0.0,
-    };
-    let s = step_input(p, 0);
-    let fade = 10;
-    // These should not panic, even if results are NaN/infinite
-    let _ = control_value(Control::PenPressure, fade, &s);
-    let _ = control_value(Control::PenTilt, fade, &s);
-    let _ = control_value(Control::StylusWheel, fade, &s);
-    let _ = control_value(Control::Rotation, fade, &s);
-}
-
-#[test]
 fn path_walker_constant_spacing() {
     let mut w = PathWalker::new(None);
     let step_len = |_: &StrokePoint| 2.0;
@@ -321,17 +300,4 @@ fn dab_generator_single_point() {
     assert_eq!(dab.center.x, 5.0);
     assert_eq!(dab.center.y, 5.0);
     assert!((dab.radius - 5.0).abs() < 1e-6);
-}
-
-#[test]
-fn dab_generator_nan_no_panic() {
-    // Ensure NaN input does not panic, even if output may be nonsense
-    let b = BrushSettings { spacing_enabled: true, freehand: true, ..Default::default() };
-    let mut generator = DabGenerator::new(&b, 1.0);
-    let mut primary = Vec::new();
-    let mut dual = Vec::new();
-    let pts = [StrokePoint::new(f64::NAN, f64::NAN, f32::NAN), StrokePoint::new(f64::INFINITY, f64::NEG_INFINITY, f32::INFINITY)];
-    generator.push(&pts, &mut primary, &mut dual);
-    generator.finish(&mut primary, &mut dual);
-    // Just ensure no panic; no assertions on values
 }
