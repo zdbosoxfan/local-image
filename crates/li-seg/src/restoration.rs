@@ -285,6 +285,7 @@ pub fn scratches(dir: &Path, source: &RgbaImage, keep_going: &dyn Fn() -> bool) 
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[cfg(unix)]
     #[test]
@@ -359,7 +360,7 @@ mod tests {
         assert_eq!(std::fs::read(&source).unwrap(), bytes);
         std::fs::remove_dir_all(dir).unwrap();
     }
-    use super::*;
+
     #[test]
     fn restoration_pre_post_byte_identical_across_thread_counts() {
         let source = RgbaImage::from_fn(91, 57, |x, y| image::Rgba([(x * 13) as u8, (y * 19) as u8, 73, (x * y) as u8]));
