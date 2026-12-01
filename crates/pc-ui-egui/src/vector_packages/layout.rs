@@ -1,5 +1,5 @@
-//! Original V8 layout widgets and captured tools. Router registration lives outside this
-//! module; interaction tests compile the same source.
+//! Transform and Layout panel widgets and the captured layout tools (Artboard, Point
+//! Transform, Crop). App routing lives in layout/app_hooks.rs.
 use egui::{Context, Key, Modifiers, Pos2, Ui};
 use photocraft_doc::vector_design::structure::DesignUnits;
 use photocraft_doc::{Document, LayerContent, LayerId};
@@ -490,7 +490,7 @@ const ANCHORS: [&str; 9] = [
     "Anchor bottom center",
     "Anchor bottom right",
 ];
-/// English-source lookup matches existing catalog convention. Every string is in i18n/16.tsv.
+/// The whole Transform and Layout panel; `text` translates each English label.
 pub fn panel(ui: &mut Ui, state: &mut State, s: &mut Session, text: impl Fn(&str) -> String) -> Result<()> {
     panel_section(ui, state, s, None, text)
 }
@@ -665,6 +665,9 @@ fn run_layout(s: &mut Session, state: &mut State, command: &str, mut params: ser
     s.execute(command, params).map(|_| ())
 }
 pub fn overlay(state: &State, s: &Session, painter: &egui::Painter, to_screen: impl Fn(Point) -> Pos2) {
+    if state.tool == Tool::None {
+        return;
+    }
     let doc = state.preview.as_deref().or_else(|| s.active().map(|st| st.doc.as_ref()));
     let Some(doc) = doc else { return };
     let ids = selected(s);
@@ -676,9 +679,6 @@ pub fn overlay(state: &State, s: &Session, painter: &egui::Painter, to_screen: i
     } else {
         crop_box(doc, &ids)
     };
-    if state.tool == Tool::None {
-        return;
-    }
     if let Ok(b) = bounds {
         let color = egui::Color32::from_rgb(70, 160, 255);
         let points = [0, 2, 8, 6, 0].map(|i| to_screen(anchor_point(b, i)));
@@ -689,13 +689,11 @@ pub fn overlay(state: &State, s: &Session, painter: &egui::Painter, to_screen: i
             for node in path_nodes(doc, &ids) {
                 painter.circle_filled(to_screen(node), 3., color);
             }
+            painter.circle_stroke(to_screen(state.pivot.unwrap_or_else(|| anchor_point(b, state.anchor))), 5., egui::Stroke::new(1., color));
         } else {
             for i in [0, 1, 2, 3, 5, 6, 7, 8] {
                 painter.circle_filled(to_screen(anchor_point(b, i)), 3., color);
             }
-        }
-        if state.tool == Tool::PointTransform {
-            painter.circle_stroke(to_screen(state.pivot.unwrap_or_else(|| anchor_point(b, state.anchor))), 5., egui::Stroke::new(1., color));
         }
     }
 }
