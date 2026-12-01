@@ -186,9 +186,9 @@ pub(crate) fn kpp(bytes: &[u8], group: &str, resources: &BTreeMap<String, Vec<u8
             other => return Err(format!("unsupported Krita brush tip {other}")),
         }
     }
-    b.pressure_size = sensor(&params, "Size") == Control::PenPressure;
-    b.pressure_opacity = sensor(&params, "Opacity") == Control::PenPressure;
     let size = sensor(&params, "Size");
+    b.pressure_size = size == Control::PenPressure;
+    b.pressure_opacity = sensor(&params, "Opacity") == Control::PenPressure;
     let angle = sensor(&params, "Rotation");
     let flow = sensor(&params, "Flow");
     if size != Control::Off || angle != Control::Off {
