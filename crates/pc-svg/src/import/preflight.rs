@@ -714,7 +714,7 @@ pub(super) fn warnings(xml: &roxmltree::Document<'_>, warnings: &mut Vec<VectorW
 }
 
 #[cfg(test)]
-mod hostile_svg_tests {
+mod tests {
     use super::*;
     #[test]
     fn marker_work_is_charged_per_vertex_before_usvg() {
@@ -748,11 +748,6 @@ mod hostile_svg_tests {
         let art = format!(r#"<svg xmlns="http://www.w3.org/2000/svg"><style>{} {{fill:red}}</style><text>Hi</text></svg>"#, "g ".repeat(20));
         assert!(matches!(xml(&art, &ImportOptions::default(), &AtomicBool::new(false)), Err(ImportError::Limit("CSS selector complexity"))));
     }
-}
-
-#[cfg(test)]
-mod unused_marker_tests {
-    use super::*;
     #[test]
     fn unused_marker_definitions_do_not_multiply_path_work() {
         let art = format!(
@@ -763,11 +758,6 @@ mod unused_marker_tests {
         options.limits.objects = 100;
         assert!(xml(&art, &options, &AtomicBool::new(false)).is_ok());
     }
-}
-
-#[cfg(test)]
-mod nested_marker_regression {
-    use super::*;
     #[test]
     fn nested_css_marker_chains_are_charged_before_usvg() {
         let points = " L1 1".repeat(30);
@@ -778,11 +768,6 @@ mod nested_marker_regression {
         options.limits.objects = 10_000;
         assert!(matches!(xml(&source, &options, &AtomicBool::new(false)), Err(ImportError::Limit(_))));
     }
-}
-
-#[cfg(test)]
-mod referenced_marker_regression {
-    use super::*;
     #[test]
     fn markers_on_use_charge_the_referenced_path_vertices() {
         let points = " L1 1".repeat(100);
@@ -794,11 +779,6 @@ mod referenced_marker_regression {
         options.limits.objects = 20_000;
         assert!(matches!(xml(&source, &options, &AtomicBool::new(false)), Err(ImportError::Limit("expanded marker"))));
     }
-}
-
-#[cfg(test)]
-mod benign_complexity_regressions {
-    use super::*;
     #[test]
     fn short_documents_admit_bounded_longer_descendant_selectors() {
         let source = include_str!("../../fixtures/import/resvg/structure/style/rule-specificity.svg");
@@ -809,11 +789,6 @@ mod benign_complexity_regressions {
         let source = include_str!("../../fixtures/import/resvg/painting/marker/recursive-3.svg");
         assert!(xml(source, &ImportOptions::default(), &AtomicBool::new(false)).is_ok());
     }
-}
-
-#[cfg(test)]
-mod class_matching_regression {
-    use super::*;
     #[test]
     fn large_class_compounds_are_charged_before_style_matching() {
         let names: Vec<_> = (0..100).map(|n| format!("a{n}")).collect();
