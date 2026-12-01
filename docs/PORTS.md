@@ -4,6 +4,10 @@ Code in this repository that is a port (a re-implementation, usually in Rust) of
 another project. Each ported file also names its source in its own module documentation, and each
 upstream project has a notice in [`licenses/`](../licenses).
 
+PSD moved to craft-libs (2026-11-30): `crates/pc-psd` is gone and `photocraft-psd` is an alias for `craft-psd`
+from the fork `zdbosoxfan/craft-libs` (rev `229a3faa2`), which already has every upstream PSD commit listed in this
+file, so no row lists pc-psd files any more.
+
 ## Upstream review cutoffs
 
 Every commit up to and including this one has been triaged; newer ones have not.
@@ -403,10 +407,6 @@ reference-search work/cancel checks. No panic-based cancellation.
 
 ## PhotoCraft and LightCraft upstream fixes (2026-10-13)
 
-PSD moved to craft-libs (2026-11-30): `crates/pc-psd` is gone and `photocraft-psd` is an alias for `craft-psd`
-from the fork `zdbosoxfan/craft-libs` (rev `229a3faa2`), which already has every upstream PSD commit listed in this
-file, so no row lists pc-psd files any more.
-
 Fixes ported by hand from PhotoCraft (after `e5e3e397`) and LightCraft (after `b8df5f4`) in the
 up-raw, up-formats, up-engine, up-library and up-linux batches and their fu-core follow-ups
 (per-item notes were kept in wip reports that now live only in git history). Each row is
@@ -713,9 +713,6 @@ CIE data update instructions are [with the whole pinned data](../crates/lc-raw/d
 
 ## PhotoCraft upstream port (2026-10-17)
 
-PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
-longer list pc-psd files.
-
 Hand ports from [PhotoCraft](https://github.com/storytold/photocraft) `72b499a2..efa1edd0`, triaged MUST/SHOULD. One row per upstream commit with the files it changed here.
 
 | Upstream commit | Subject | Our files | Licence |
@@ -801,9 +798,6 @@ Hand ports from [PhotoCraft](https://github.com/storytold/photocraft) `72b499a2.
 | [`fbcb70b31733`](https://github.com/storytold/photocraft/commit/fbcb70b317337d17614c94db08250de280793a34) | Save: ask before overwriting a file another app changed (#6596) (#6652) | `apps/local-image/src/services.rs`<br>`crates/li-i18n/catalogs/editor/cs.tsv`<br>`crates/li-i18n/catalogs/editor/de.tsv`<br>`crates/li-i18n/catalogs/editor/es.tsv`<br>`crates/li-i18n/catalogs/editor/fr.tsv`<br>`crates/li-i18n/catalogs/editor/id.tsv`<br>`crates/li-i18n/catalogs/editor/it.tsv`<br>`crates/li-i18n/catalogs/editor/ja.tsv`<br>+12 more | MIT OR Apache-2.0 |
 
 ## PhotoCraft upstream port, Codex batch (2026-10-18)
-
-PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
-longer list pc-psd files.
 
 Ported by OpenAI Codex (gpt-6-astra) and reviewed, corrected and verified by Claude before merge. Same range as the section above.
 
@@ -895,9 +889,6 @@ longer lists pc-cms files.
 
 ## PhotoCraft and LightCraft hardening fixes (2026-10-22)
 
-PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
-longer list pc-psd files.
-
 | Upstream commit | Subject | Our files | Licence |
 |---|---|---|---|
 | [`035d572ac81a`](https://github.com/storytold/lightcraft/commit/035d572ac81ae8bfa87817bb189fb014e7a6018c) | Refuse catalog snapshots with an out-of-range seq | `crates/lc-catalog/src/journal.rs`<br>`crates/lc-catalog/src/tests_journal.rs` | MIT OR Apache-2.0 |
@@ -956,9 +947,6 @@ polls through `DeviceHealth`; its lost-device regression tests need a real GPU a
 ported.
 
 ## PhotoCraft editor file safety (2026-10-23)
-
-PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
-longer list pc-psd files.
 
 | Upstream commit | Subject | Our files | Licence |
 |---|---|---|---|
@@ -1435,9 +1423,6 @@ Adapted ports: `fe632e05` adds no `PanoResult::native_megapixels`; its test chec
 
 ## Upstream commit ports (2026-11-15)
 
-PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
-longer list pc-psd files.
-
 The `c6a71929` row (CLUT budget in `crates/pc-cms`) is removed: colour management moved to `craft-cms` from the
 craft-libs fork (2026-11-30), which charges CLUT values and curve samples against per-profile budgets (`b59aeeb1`).
 
@@ -1688,9 +1673,6 @@ its own container builder.
 | [`6c2ff558d90a`](https://github.com/storytold/lightcraft/commit/6c2ff558d90a9ab6e314f9ce4f19bd1d542fee6b) | #2284: read the Exif and XMP items of HEIF files | `crates/lc-meta/src/heif.rs`<br>`crates/lc-meta/src/container.rs`<br>`crates/lc-meta/src/cr3.rs`<br>`crates/lc-meta/src/lib.rs`<br>`crates/lc-meta/tests/robust.rs` | MIT OR Apache-2.0 |
 
 ## Adopted PhotoCraft behaviour changes (2026-11-16)
-
-PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
-longer list pc-psd files.
 
 Each of these changes an existing test exactly as upstream changed its counterpart (owner decision 2026-11-15).
 
