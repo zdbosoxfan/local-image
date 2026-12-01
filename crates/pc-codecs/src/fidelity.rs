@@ -134,7 +134,7 @@ fn pick_layout(src: ChannelLayout, layouts: &[ChannelLayout], alpha: bool) -> Ch
     if layouts.contains(&cand) {
         return cand;
     }
-    // CMYK falls back to RGB; gray expands to RGB.
+    // CMYK and Lab fall back to RGB; gray expands to RGB.
     if cand.is_cmyk() || cand.is_gray() || cand.is_lab() {
         cand = if cand.has_alpha() { ChannelLayout::Rgba } else { ChannelLayout::Rgb };
     }
