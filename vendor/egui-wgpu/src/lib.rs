@@ -384,10 +384,18 @@ impl core::fmt::Debug for WgpuConfiguration {
 
 impl WgpuConfiguration {
     /// Select from actual surface capabilities, preserving the upstream fallback.
-    fn framebuffer_format(&self, formats: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat, WgpuError> {
-        self.preferred_formats.iter().copied().find(|f| formats.contains(f))
-            .map(Ok).unwrap_or_else(|| preferred_framebuffer_format(formats))
+    fn framebuffer_format(
+        &self,
+        formats: &[wgpu::TextureFormat],
+    ) -> Result<wgpu::TextureFormat, WgpuError> {
+        self.preferred_formats
+            .iter()
+            .copied()
+            .find(|f| formats.contains(f))
+            .map(Ok)
+            .unwrap_or_else(|| preferred_framebuffer_format(formats))
     }
+
     #[inline]
     pub fn with_surface_config(mut self, surface_config: SurfaceConfig) -> Self {
         self.surface = surface_config;
