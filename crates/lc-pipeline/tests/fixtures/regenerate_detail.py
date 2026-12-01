@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--sources', type=Path, default=Path('/home/zdavidson/.local/share/local-image-dev/engine-sources/dt-src'))
+parser.add_argument('--sources', type=Path, required=True, help='pinned darktable source directory')
 parser.add_argument('--only-haze', action='store_true')
 parser.add_argument('--sorted-haze-quantiles', action='store_true', help='independent sorted-rank oracle for the corrected percentile selection')
 args = parser.parse_args()

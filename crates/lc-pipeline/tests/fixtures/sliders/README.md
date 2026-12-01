@@ -12,7 +12,7 @@ Regenerate offline with gcc:
 python3 scripts/engine_sliders_refvec.py /path/to/pinned/darktable
 ```
 
-The default source path is the owner's read-only engine reference directory. Compilation:
+The source directory argument is required. Compilation:
 `gcc -O0 -ffp-contract=off … -lm`; SIMD/OpenMP dispatch is suppressed in the host adapters.
 The LLF allocator has spare unused SIMD lanes, as upstream reads a fourth lane which does
 not contribute to its three-lane stencil. Rust bounds that lane and tests every output.
