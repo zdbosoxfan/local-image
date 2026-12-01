@@ -3,7 +3,7 @@
 Synthetic paths, colors, patterns and hand-derived areas are original Local Image fixtures,
 GPL-3.0-or-later. There are no brand assets, downloaded goldens or proprietary files.
 
-Implementation references read before design:
+Implementation references:
 - VectorCraft `d522c1d7be4035bd4f4a84cd6ebfca44f5155092`,
   `crates/doc/src/appearance.rs`, `crates/effects/src/stroke/arrow.rs`, `dash.rs` and `gradient.rs`.
   MIT OR Apache-2.0, copyright ArtCraft Team and contributors. Local Image's stroker and
@@ -11,7 +11,7 @@ Implementation references read before design:
   arrow placement/shape semantics are adapted. These are not copied render modules.
 - Existing PhotoCraft fork `c18d18cf613422fe08d31001e1f803cf8ef7dd68`,
   `crates/pc-compose/src/pattern.rs`: phase/link/rotation/uniform scale and premultiplied
-  wrap interpolation. MIT OR Apache-2.0. Read-only local source, not an upstream app pin.
+  wrap interpolation. MIT OR Apache-2.0. Local fork source, not an upstream app pin.
 - Existing pc-vector V0 gradient layout/sampling at `4a4af2ed`, itself ported from official
   PhotoCraft #1321 `d438f842256435dba7aa41ca306656a216b98fbf`.
 - W3C SVG 2 paint servers: https://www.w3.org/TR/SVG2/pservers.html
@@ -35,11 +35,10 @@ reported as equivalent native paints. Additional limitations/oracles are tracked
 
 Plain-document native fixture is the existing licensed repository
 `crates/pc-format/tests/fixtures/vector-basic.pcraft` (current format); new native roundtrips are generated in
-memory. Width/brush projection fixtures inject a synthetic filled rectangle and explicitly
-exercise the provider contract, not an implementation of packages 11/17.
+memory. Width/brush projection fixtures inject a synthetic filled rectangle and exercise
+the provider contract, not the width or brush implementations.
 
 GPU tests require Vulkan, discrete NVIDIA RTX 5090 and Rgba32Float. Missing/software
 adapters fail. Engine preview/release tests compare pc-compose and the real GPU compositor
-in premultiplied RGBA with max diff <=1/255. UI widget frames and eventual full-app frames
-are separate acceptance gates; full-app source waits for 00/01's actual router hooks. PSD
-reopen/export warnings require package 23, and are not supplied by native ZIP tests.
+in premultiplied RGBA with max diff <=1/255. PSD reopen/export warnings are not covered
+by native ZIP tests.

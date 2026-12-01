@@ -6,9 +6,9 @@ SVG or external binary corpus is used. Squares, a cubic, an eight-sided outline,
 a flat line and normalized grids have explicit coordinates in the tests.
 
 - Warp/grid/Coons reference: VectorCraft `crates/doc/src/live.rs` and
-  `crates/effects/src/warp.rs`, verified checkout
+  `crates/effects/src/warp.rs` at
   `d522c1d7be4035bd4f4a84cd6ebfca44f5155092`, MIT OR Apache-2.0.
-- Fitting reference: cached kurbo **0.13.1** `src/fit.rs`,
+- Fitting reference: kurbo **0.13.1** `src/fit.rs`,
   [official API](https://docs.rs/kurbo/0.13.1/kurbo/fn.fit_to_cubic.html),
   MIT OR Apache-2.0. Its numerical distance metric is not a rigorous interval bound.
 - Identity checks retain all original coordinates/handles and test Hausdorff <1e-6.
@@ -28,19 +28,17 @@ a flat line and normalized grids have explicit coordinates in the tests.
 - Engine/UI fixtures use native pc-text bundled fallback fonts (the repository's
   existing licensed assets) and original strings `ABC O` / `OABC`, visibly red text plus a black
   path on a 192x160 transparent native document. Native tests use `.pcraft` ZIP
-  memory round-trips; the existing v1 fixture is loaded without modification.
-- Toolchain: Rust/Cargo 1.98.1, egui/egui_kittest 0.36, existing wgpu 30.
-  Tests are offline with `PHOTOCRAFT_NO_SYSTEM_FONTS=1` (committed OFL Inter/JetBrains Mono only). No external fixture generator or reference executable ran.
+  memory round-trips; the existing `pc-format/tests/fixtures/vector-basic.pcraft`
+  fixture is loaded without modification.
+- Tests are offline with `PHOTOCRAFT_NO_SYSTEM_FONTS=1` (committed OFL Inter/JetBrains
+  Mono only). No external fixture generator or reference executable is used.
 - UI regressions deliver real `WindowFocused(false)` input and type a 4x4 mesh
   before dragging its center handle; the same original document capture must
   survive the numeric preview and publish only one undoable edit.
 
-The native ZIP roundtrip currently fails because the pre-existing shared
-`LiveGroup`/`EnvelopeSpec` wire schema uses `kind` twice. The test remains active
-and this gate is not counted as passed.
+Native documents store an envelope group with an adjacent `spec` field (pc-doc
+`LiveGroupWire`), so the group kind and the nested envelope kind stay separate.
 
-GPU tests require RTX 5090, Vulkan, discrete adapter, Rgba32Float and the app's
-float canvas support. They remain ignored integration gates under the owner's
-2026-10-10 speed rule. They are supplied, not counted as executed acceptance.
-Missing external/proprietary corpus and manual production-router acceptance are
-recorded in the report, never counted as passed tests.
+GPU tests require an RTX 5090 (Vulkan, discrete adapter), Rgba32Float and the app's
+float canvas support; missing or software adapters fail. No external or proprietary
+corpus is used.
