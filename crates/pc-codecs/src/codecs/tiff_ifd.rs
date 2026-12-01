@@ -42,7 +42,7 @@ pub(crate) const TAG_SAMPLE_FORMAT: u16 = 339;
 /// hostile count can neither make it allocate nor read past the end.
 pub(crate) const STRUCTURAL_TAGS: &[u16] = &[256, 257, 258, 259, 262, 273, 277, 278, 279, 284, 317, 322, 323, 324, 325, 338, 339, 347, 530];
 
-// Keep the codec's private names while the shared TIFF backend owns byte parsing.
+// The directory reader lives in lightcraft-tiff; these names keep the codec's call sites short.
 pub(crate) use lightcraft_tiff::directory::{File, Ifd};
 
 /// A directory's Orientation (1–8), with the rules of [`lightcraft_tiff::exif::orientation`]: the first
