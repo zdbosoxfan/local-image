@@ -142,24 +142,16 @@ pub fn guided_filter_color(guide: &RgbImage<'_>, p: &[f32], r: usize, eps: f32) 
         let mu = [m[0][i] as f64, m[1][i] as f64, m[2][i] as f64];
         let s = |k: usize, a: usize, b: usize| mii[k][i] as f64 - mu[a] * mu[b];
         let e = eps as f64;
-        let (rr, rg, rb, gg, gb, bb) = (s(0, 0, 0) + e, s(1, 0, 1), s(2, 0, 2), s(3, 1, 1) + e, s(4, 1, 2), s(5, 2, 2) + e);
+        let sigma = [s(0, 0, 0) + e, s(1, 0, 1), s(2, 0, 2), s(3, 1, 1) + e, s(4, 1, 2), s(5, 2, 2) + e];
         let cov = [mip[0][i] as f64 - mu[0] * mp[i] as f64, mip[1][i] as f64 - mu[1] * mp[i] as f64, mip[2][i] as f64 - mu[2] * mp[i] as f64];
-        // Inverse of the symmetric 3×3 matrix.
-        let i00 = gg * bb - gb * gb;
-        let i01 = gb * rb - rg * bb;
-        let i02 = rg * gb - gg * rb;
-        let i11 = rr * bb - rb * rb;
-        let i12 = rb * rg - rr * gb;
-        let i22 = rr * gg - rg * rg;
-        let det = rr * i00 + rg * i01 + rb * i02;
-        let (a0, a1, a2) = if det.abs() < 1e-30 {
-            (0.0, 0.0, 0.0)
-        } else {
-            (
+        let ([i00, i01, i02, i11, i12, i22], det) = sym3_cofactors(sigma);
+        let (a0, a1, a2) = match det {
+            None => (0.0, 0.0, 0.0),
+            Some(det) => (
                 (i00 * cov[0] + i01 * cov[1] + i02 * cov[2]) / det,
                 (i01 * cov[0] + i11 * cov[1] + i12 * cov[2]) / det,
                 (i02 * cov[0] + i12 * cov[1] + i22 * cov[2]) / det,
-            )
+            ),
         };
         av[0][i] = a0 as f32;
         av[1][i] = a1 as f32;
@@ -169,6 +161,20 @@ pub fn guided_filter_color(guide: &RgbImage<'_>, p: &[f32], r: usize, eps: f32) 
     let ma: Vec<Vec<f32>> = av.iter().map(|a| box_mean(a, w, h, r)).collect();
     let mb = box_mean(&bv, w, h, r);
     (0..n).map(|i| ma[0][i] * chans[0][i] + ma[1][i] * chans[1][i] + ma[2][i] * chans[2][i] + mb[i]).collect()
+}
+
+/// Cofactors of the symmetric 3×3 matrix `[rr, rg, rb, gg, gb, bb]` (upper triangle, row-major),
+/// in the same order, and its determinant; `None` when `|det| < 1e-30` (treated as singular).
+/// The inverse is each cofactor divided by the determinant.
+pub(crate) fn sym3_cofactors([rr, rg, rb, gg, gb, bb]: [f64; 6]) -> ([f64; 6], Option<f64>) {
+    let i00 = gg * bb - gb * gb;
+    let i01 = gb * rb - rg * bb;
+    let i02 = rg * gb - gg * rb;
+    let i11 = rr * bb - rb * rb;
+    let i12 = rb * rg - rr * gb;
+    let i22 = rr * gg - rg * rg;
+    let det = rr * i00 + rg * i01 + rb * i02;
+    ([i00, i01, i02, i11, i12, i22], if det.abs() < 1e-30 { None } else { Some(det) })
 }
 
 /// Shared exact-small / running-sum-large Gaussian (replicated borders).
