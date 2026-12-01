@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cache a bounded, SHA256-verified CC0 Sony body/variant selection under target/.
 
-The complete public Sony inventory is also recorded for honest availability reporting.
+The complete public CC0 Sony inventory is also written to inventory.tsv.
 Reference unpacking invokes the existing out-of-build LibRaw harness; no cargo or GUI.
 """
 import argparse
@@ -25,7 +25,8 @@ def main():
     parser.add_argument('--references', action='store_true')
     args = parser.parse_args()
     cache = args.cache.resolve()
-    cache.relative_to((ROOT / 'target').resolve())
+    if not cache.is_relative_to((ROOT / 'target').resolve()):
+        raise ValueError("reference files must stay under this worktree's target/")
     cache.mkdir(parents=True, exist_ok=True)
     with (ROOT / 'crates/lc-raw/tests/fixtures/sony-excellence-samples.tsv').open() as f:
         pinned = {row['id']: row for row in csv.DictReader(f, delimiter='\t')}
@@ -36,12 +37,12 @@ def main():
         suffix = Path(urllib.parse.urlparse(sample['url']).path).suffix
         rows.append(dict(zip(FIELDS, [sample['id'], sample['id'] + suffix, record[0], record[1],
                     (record[2] + ' ' + record[4]).strip(), sample['sha256'], sample['url']])))
-    for name, selected in [('inventory.tsv', rows), ('manifest.tsv', [pinned.get(r['id'], r) for r in rows if r['id'] in args.ids])]:
+    chosen = [pinned.get(r['id'], r) for r in rows if r['id'] in args.ids]
+    for name, selected in [('inventory.tsv', rows), ('manifest.tsv', chosen)]:
         with (cache / name).open('w') as f:
             writer = csv.DictWriter(f, fieldnames=FIELDS, delimiter='\t', lineterminator='\n')
             writer.writeheader()
             writer.writerows(selected)
-    chosen = [pinned.get(r['id'], r) for r in rows if r['id'] in args.ids]
     if set(args.ids) - {r['id'] for r in chosen}:
         raise RuntimeError('Requested ID absent from current CC0 Sony inventory')
     for row in chosen:
