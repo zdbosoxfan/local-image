@@ -257,11 +257,7 @@ pub fn gaussian_with_policy<T: Pixel>(src: &[T], width: usize, height: usize, si
         return img.data;
     }
     img.data.iter_mut().for_each(|p| *p = p.premultiplied());
-    let mut out = match plan {
-        GaussianPlan::Sampled => convolve(&img.data, width, height, &gaussian_kernel(sigma)),
-        GaussianPlan::Boxes(_) => gaussian_boxes(&img, sigma).data,
-        GaussianPlan::Identity => img.data,
-    };
+    let mut out = if plan == GaussianPlan::Sampled { convolve(&img.data, width, height, &gaussian_kernel(sigma)) } else { gaussian_boxes(&img, sigma).data };
     out.iter_mut().for_each(|p| *p = p.straight());
     out
 }
