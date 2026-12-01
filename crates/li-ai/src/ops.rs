@@ -960,7 +960,7 @@ fn prepare_refs(f: &Family, refs: &[RgbaImage]) -> Result<Vec<Vec<u8>>> {
                     )
                 }
                 _ => {
-                    // About one megapixel on a 32 px grid (0.7's rule for FLUX.2 Klein references).
+                    // About one megapixel on a 32 px grid: the reference size used for FLUX.2 Klein.
                     let s = (1_048_576.0 / (white.width() as f64 * white.height() as f64)).sqrt();
                     let (sw, sh) = (((white.width() as f64 * s) as u32).max(32), ((white.height() as f64 * s) as u32).max(32));
                     let (rw, rh) = imaging::qwen_canvas_size(sw, sh);
