@@ -14175,6 +14175,20 @@
           "url": "https://github.com/storytold/photocraft/commit/f5ee04545a00e05f1b5c201e7fd022fec4471c95"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Commit Free Transform's Rotate and Flip presets on whole pixels",
+          "commit": "fca3fba90920fada11f227b5f8020b1e91fe397d",
+          "ours": "crates/pc-ui-egui/src/transform_tool.rs, crates/pc-ui-egui/src/transform_rotate90_bounds_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/fca3fba90920fada11f227b5f8020b1e91fe397d"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
