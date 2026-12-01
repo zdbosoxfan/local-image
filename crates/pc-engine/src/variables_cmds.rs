@@ -4,6 +4,7 @@
 //! headless and scriptable, so an agent can bind a template once and batch-render many files over
 //! the CLI/MCP (`file.export.dataSetsAsFiles`).
 
+use std::path::Path;
 use std::sync::Arc;
 
 use li_raster::resample::Resample;
@@ -156,7 +157,8 @@ fn data_sets(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Apply one data set's values to the document (visibility, text, pixels). A history step.
-fn apply_to_doc(doc: &mut Document, vars: &Variables, set: &DataSet) -> Result<()> {
+/// `document` is the document's file, which relative image paths are taken from.
+fn apply_to_doc(doc: &mut Document, document: Option<&Path>, vars: &Variables, set: &DataSet) -> Result<()> {
     for dv in &set.values {
         let Some(def) = vars.def(&dv.variable) else { continue };
         match (&def.kind, &dv.value) {
@@ -185,7 +187,7 @@ fn apply_to_doc(doc: &mut Document, vars: &Variables, set: &DataSet) -> Result<(
                 }
             }
             (VarKind::PixelReplacement { method, align, clip }, VarValue::Pixels(path)) => {
-                replace_pixels(doc, def.layer, path, *method, *align, *clip)?;
+                replace_pixels(doc, document, def.layer, path, *method, *align, *clip)?;
             }
             _ => {} // value type doesn't match the variable kind: skip
         }
@@ -194,13 +196,15 @@ fn apply_to_doc(doc: &mut Document, vars: &Variables, set: &DataSet) -> Result<(
 }
 
 /// Replace a pixel layer's content with an image file, scaled (method) and aligned.
-fn replace_pixels(doc: &mut Document, layer: LayerId, path: &str, method: PixelMethod, align: PixelAlign, clip: bool) -> Result<()> {
+fn replace_pixels(doc: &mut Document, document: Option<&Path>, layer: LayerId, path: &str, method: PixelMethod, align: PixelAlign, clip: bool) -> Result<()> {
     let target = doc.layer(layer).and_then(|l| l.surface()).map(|s| s.content_bounds()).filter(|r| !r.is_empty()).unwrap_or_else(|| doc.bounds());
     if target.is_empty() {
         return Ok(());
     }
     let fmt = doc.pixel_format();
-    let bytes = std::fs::read(path).map_err(|e| EngineError::Other(format!("read `{path}`: {e}")))?;
+    // The path is stored in the document's data sets.
+    let file = photocraft_io::doc_path::resolve(path, document).map_err(|why| EngineError::Other(format!("the image {path} is not opened: {why}")))?;
+    let bytes = std::fs::read(&file).map_err(|e| EngineError::Other(format!("read `{path}`: {e}")))?;
     let src = photocraft_io::import(path, &bytes).map_err(|e| EngineError::Other(format!("`{path}`: {e}")))?.document;
     let img = crate::file_cmds::flattened(&src, fmt)?;
     let (iw, ih) = (src.size.width.max(1) as f64, src.size.height.max(1) as f64);
@@ -257,9 +261,10 @@ fn authorize_pixel_paths(s: &Session, set: &DataSet) -> Result<()> {
 
 fn apply_data_set(s: &mut Session, p: &Value) -> Result<Value> {
     let (set, idx) = resolve_set(s, p, "image.applyDataSet")?;
-    let vars = s.active().ok_or(EngineError::NoDocument)?.doc.variables.clone();
+    let st = s.active().ok_or(EngineError::NoDocument)?;
+    let (vars, document) = (st.doc.variables.clone(), st.path.clone());
     authorize_pixel_paths(s, &set)?;
-    s.edit(&format!("Apply Data Set \"{}\"", set.name), |doc, _| apply_to_doc(doc, &vars, &set))?;
+    s.edit(&format!("Apply Data Set \"{}\"", set.name), |doc, _| apply_to_doc(doc, document.as_deref().map(Path::new), &vars, &set))?;
     set_vars(s, |v| v.active = Some(idx))?;
     Ok(json!({"applied": set.name, "index": idx}))
 }
@@ -377,6 +382,7 @@ fn export_as_files(s: &mut Session, p: &Value) -> Result<Value> {
     let format = p.get("format").and_then(Value::as_str).unwrap_or("png");
     let st = s.active().ok_or(EngineError::NoDocument)?;
     let original = st.doc.clone();
+    let document = st.path.clone();
     let vars = original.variables.clone();
     let wanted: Option<Vec<String>> = p.get("dataSets").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect());
     let sets: Vec<DataSet> = vars.data_sets.iter().filter(|d| wanted.as_ref().is_none_or(|w| w.contains(&d.name))).cloned().collect();
@@ -401,7 +407,7 @@ fn export_as_files(s: &mut Session, p: &Value) -> Result<Value> {
     let mut files = Vec::new();
     for (n, set) in sets.iter().enumerate() {
         let mut doc = (*original).clone();
-        apply_to_doc(&mut doc, &vars, set)?;
+        apply_to_doc(&mut doc, document.as_deref().map(Path::new), &vars, set)?;
         let safe: String = set.name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
         let stem = template.replace("{name}", &safe).replace("{index}", &format!("{:03}", n + 1)).replace("{document}", &doc_stem);
         let path: String = format!("{stem}.{format}")
