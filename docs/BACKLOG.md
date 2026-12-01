@@ -1,7 +1,6 @@
 # Backlog
 
-Open items carried over from the retired `docs/wip` working notes (bug-fix backlog of 2026-10-09 and the
-2026-10-13 duplicate-systems audit). Items that were completed since then are not listed.
+Known issues and follow-ups that are not yet fixed.
 
 ## Known issues
 - NVIDIA exit crash: SIGABRT after a long Library test run because the driver's shader compiler is still active during Vulkan unload; `LIGHTCRAFT_GPU=0` avoids it.
