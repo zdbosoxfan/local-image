@@ -405,7 +405,6 @@ pub(crate) fn bake_layer(
     Ok(out)
 }
 
-#[path = "vector_integration/save_worker.rs"]
 mod save_worker;
 pub use save_worker::export_document_background;
 
