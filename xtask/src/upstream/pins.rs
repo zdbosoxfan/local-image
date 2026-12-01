@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use super::git::{git, git_out};
+use super::git::{git, git_out, prefetch};
 use crate::{Fetcher, sha256_hex};
 
 #[derive(Deserialize)]
@@ -34,7 +34,7 @@ enum Kind {
     FileHash { manifest: String },
     /// A release tag of a GitHub repository; `pinned_in` is the file of ours that records it.
     Tag { repository: String, tag: String, pinned_in: String },
-    /// No upstream to watch: the files (a manifest's `file` and `sha256`, or `files` as path =
+    /// Not watched upstream: the files (a manifest's `file` and `sha256`, or `files` as path =
     /// sha256 from the repository root) must still match.
     Static {
         manifest: Option<String>,
@@ -120,7 +120,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         [flag] if flag == "--offline" => true,
         _ => bail!("usage: cargo xtask pins-check [--offline]"),
     };
-    let report = check(root, offline)?;
+    let report = check(root, &root.join("target").join("upstream"), offline)?;
     for line in &report.lines {
         println!("{line}");
     }
@@ -132,18 +132,18 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn check(root: &Path, offline: bool) -> Result<Report> {
+/// Checks the pins of `root`, with upstream clones cached under `cache`.
+fn check(root: &Path, cache: &Path, offline: bool) -> Result<Report> {
     let path = root.join("docs").join("upstream-pins.toml");
     let pins: PinsFile =
         toml::from_str(&std::fs::read_to_string(&path).with_context(|| path.display().to_string())?).with_context(|| format!("parse {}", path.display()))?;
-    let cache = root.join("target").join("upstream");
     let mut fetcher = Fetcher::new(offline);
     let mut report = Report::default();
     for pin in &pins.pin {
         match &pin.kind {
             Kind::FileHash { manifest } => {
                 for row in read_manifest::<UpstreamFile>(root, manifest)? {
-                    report.add(check_file(root, manifest, &row, &cache, &mut fetcher)?);
+                    report.add(check_file(root, manifest, &row, cache, &mut fetcher, offline)?);
                 }
             }
             Kind::Tag { repository, tag, pinned_in } => report.add(check_tag(root, &pin.name, repository, tag, pinned_in, offline)?),
@@ -172,8 +172,8 @@ fn beside(manifest: &str, file: &str) -> String {
 }
 
 /// Our bytes must match the manifest's hash and the upstream file at its revision; a different
-/// file at the upstream tip is reported with its hash.
-fn check_file(root: &Path, manifest: &str, row: &UpstreamFile, cache: &Path, fetcher: &mut Fetcher) -> Result<(Mark, String)> {
+/// file at the upstream tip is reported with its hash. Offline, only what the clone holds is read.
+fn check_file(root: &Path, manifest: &str, row: &UpstreamFile, cache: &Path, fetcher: &mut Fetcher, offline: bool) -> Result<(Mark, String)> {
     let ours = beside(manifest, &row.file);
     let upstream = format!("{}:{}", row.repository, row.path);
     let short = &row.revision[..7.min(row.revision.len())];
@@ -188,7 +188,7 @@ fn check_file(root: &Path, manifest: &str, row: &UpstreamFile, cache: &Path, fet
     if !fetcher.fetch(&url, &clone)? {
         return Ok((Mark::Unchecked, format!("{ours}: could not fetch {url}")));
     }
-    let blob = |rev: &str| git_out(&clone, &["rev-parse", "--verify", &format!("{rev}:{}", row.path)]);
+    let blob = |rev: &str| cached(&clone, &["rev-parse", "--verify", &format!("{rev}:{}", row.path)]).map(|id| String::from_utf8_lossy(&id).trim().to_string());
     let (pinned, tip) = match (blob(&row.revision), blob("origin/HEAD")) {
         (Ok(pinned), Ok(tip)) => (pinned, tip),
         (Err(e), _) | (_, Err(e)) => return Ok((Mark::Unchecked, format!("{ours} — cannot inspect {upstream}: {e:#}"))),
@@ -200,15 +200,28 @@ fn check_file(root: &Path, manifest: &str, row: &UpstreamFile, cache: &Path, fet
     if tip == pinned {
         return Ok((Mark::Checked, format!("{ours} — {upstream} unchanged since {short}")));
     }
-    let out = git(&clone).args(["cat-file", "blob", &tip]).output().context("could not run git")?;
-    if !out.status.success() {
-        return Ok((Mark::Unchecked, format!("{ours} — cannot read {upstream} at origin/HEAD: {}", String::from_utf8_lossy(&out.stderr).trim())));
+    if !offline && let Err(e) = prefetch(&clone, [tip.as_str()]) {
+        return Ok((Mark::Unchecked, format!("{ours} — cannot download {upstream} at origin/HEAD: {e:#}")));
     }
-    let sha = hex::encode(Sha256::digest(&out.stdout));
+    let bytes = match cached(&clone, &["cat-file", "blob", &tip]) {
+        Ok(bytes) => bytes,
+        Err(e) => return Ok((Mark::Unchecked, format!("{ours} — cannot read {upstream} at origin/HEAD: {e:#}"))),
+    };
+    let sha = hex::encode(Sha256::digest(&bytes));
     Ok((Mark::Newer, format!("{ours} — {upstream} changed since {short}: sha256 {sha} at origin/HEAD")))
 }
 
-/// One line per file that does not match, then one for the pin.
+/// Runs git in `clone` without downloading an object the blob-less clone lacks (see
+/// `resolve_commit`); a missing object is an error.
+fn cached(clone: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let out = git(clone).env("GIT_NO_LAZY_FETCH", "1").args(args).output().context("could not run git")?;
+    if !out.status.success() {
+        bail!("git -C {} {}: {}", clone.display(), args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(out.stdout)
+}
+
+/// One line per file that does not match, or one for the pin when all do.
 fn check_static(root: &Path, pin: &Pin, files: &BTreeMap<String, String>, report: &mut Report) {
     let mut matched = 0;
     for (file, pinned) in files {
@@ -218,13 +231,15 @@ fn check_static(root: &Path, pin: &Pin, files: &BTreeMap<String, String>, report
             Err(e) => report.add((Mark::Changed, format!("{file} — {e:#}"))),
         }
     }
-    let what = if files.is_empty() { String::new() } else { format!("{matched} of {} file(s) match; ", files.len()) };
-    report.add((Mark::Checked, format!("{} — {what}no upstream to watch: {}", pin.name, pin.note)));
+    if matched == files.len() {
+        let what = if files.is_empty() { String::new() } else { format!("{matched} file(s) match; ") };
+        report.add((Mark::Checked, format!("{} — {what}not watched upstream: {}", pin.name, pin.note)));
+    }
 }
 
 fn check_tag(root: &Path, name: &str, repository: &str, tag: &str, pinned_in: &str, offline: bool) -> Result<(Mark, String)> {
     let recorded = std::fs::read_to_string(root.join(pinned_in)).with_context(|| pinned_in.to_string())?;
-    if !recorded.contains(tag.trim_start_matches('v')) {
+    if !mentions(&recorded, tag.trim_start_matches('v')) {
         return Ok((Mark::Changed, format!("{name} — {pinned_in} does not mention {tag}")));
     }
     if offline {
@@ -242,6 +257,17 @@ fn check_tag(root: &Path, name: &str, repository: &str, tag: &str, pinned_in: &s
                 (Mark::Newer, format!("{name} — {repository} has {} release(s) after {tag}, newest {newest}; the pin is in {pinned_in}", newer.len()))
             }
         },
+    })
+}
+
+/// Whether `text` names `version` whole: "0.36.2" is not in "0.36.21", "10.36.2" or "0.36.2.1".
+fn mentions(text: &str, version: &str) -> bool {
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    text.match_indices(version).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let mut after = text[at + version.len()..].chars();
+        let next = after.next();
+        !digit(before) && before != Some('.') && !digit(next) && !(next == Some('.') && digit(after.next()))
     })
 }
 
@@ -263,6 +289,10 @@ mod tests {
     use crate::upstream::test_support::{git, temp_dir};
 
     const DATA: &str = "data/cameras.xml";
+
+    fn offline(root: &Path) -> Result<Report> {
+        check(root, &root.join("target/upstream"), true)
+    }
 
     /// A repository with a pinned file copied from a cached upstream clone at its first commit,
     /// and a second upstream commit that changes the file.
@@ -296,9 +326,9 @@ mod tests {
     #[test]
     fn a_matching_file_is_checked_and_a_changed_byte_fails() -> Result<()> {
         let (root, _, _) = fixture("pins-changed");
-        let matching = check(&root, true)?;
+        let matching = offline(&root)?;
         std::fs::write(root.join("data/cameras/cameras.xml"), "<Cameras/>\r\n")?;
-        let changed = check(&root, true)?;
+        let changed = offline(&root)?;
         let result = run(&root, &["--offline".into()]);
         std::fs::remove_dir_all(&root)?;
         assert_eq!((matching.checked, matching.unchecked, matching.changed), (1, 0, 0), "{:?}", matching.lines);
@@ -316,7 +346,7 @@ mod tests {
         let manifest = std::fs::read_to_string(root.join("data/cameras/manifest.json"))?;
         let rehashed = manifest.replace(&hex::encode(Sha256::digest(b"<Cameras/>\n")), &hex::encode(Sha256::digest(edited)));
         std::fs::write(root.join("data/cameras/manifest.json"), rehashed)?;
-        let report = check(&root, true)?;
+        let report = offline(&root)?;
         std::fs::remove_dir_all(&root)?;
         assert_eq!(report.changed, 1, "{:?}", report.lines);
         assert!(report.lines[0].contains("not the bytes of darktable-org/rawspeed:data/cameras.xml"), "{:?}", report.lines);
@@ -329,7 +359,7 @@ mod tests {
         std::fs::write(clone.join(DATA), "<Cameras><Camera/></Cameras>\n")?;
         git(&clone, &["commit", "--quiet", "-am", "Add a camera"]);
         git(&clone, &["update-ref", "refs/remotes/origin/HEAD", "HEAD"]);
-        let report = check(&root, true)?;
+        let report = offline(&root)?;
         std::fs::remove_dir_all(&root)?;
         let sha = hex::encode(Sha256::digest(b"<Cameras><Camera/></Cameras>\n"));
         assert_eq!((report.checked, report.newer, report.unchecked, report.changed), (1, 1, 0, 0), "{:?}", report.lines);
@@ -344,12 +374,34 @@ mod tests {
     fn offline_without_a_clone_reports_unchecked_rows_and_fails() -> Result<()> {
         let (root, clone, _) = fixture("pins-offline");
         std::fs::remove_dir_all(&clone)?;
-        let report = check(&root, true)?;
+        let report = offline(&root)?;
         let result = run(&root, &["--offline".into()]);
         std::fs::remove_dir_all(&root)?;
         assert_eq!((report.checked, report.unchecked), (0, 1), "{:?}", report.lines);
         assert!(report.lines[0].starts_with("! data/cameras/cameras.xml — cannot inspect darktable-org/rawspeed:data/cameras.xml"), "{:?}", report.lines);
         assert!(result.expect_err("an unchecked row must fail").to_string().contains("0 checked, 1 unchecked"));
+        Ok(())
+    }
+
+    #[test]
+    fn offline_reads_only_what_a_blobless_clone_holds() -> Result<()> {
+        let (root, full, _) = fixture("pins-blobless");
+        std::fs::write(full.join(DATA), "<Cameras><Camera/></Cameras>\n")?;
+        git(&full, &["commit", "--quiet", "-am", "Add a camera"]);
+        git(&full, &["config", "uploadpack.allowFilter", "true"]);
+        let remote = root.join("remote");
+        std::fs::rename(&full, &remote)?;
+        git(&root, &["clone", "--quiet", "--filter=blob:none", "--no-checkout", &format!("file://{}", remote.display()), "target/upstream/rawspeed"]);
+        let promisor = git(&root.join("target/upstream/rawspeed"), &["config", "remote.origin.promisor"]);
+        let report = offline(&root)?;
+        std::fs::remove_dir_all(&root)?;
+        assert_eq!(promisor, "true", "the clone must be blob-less");
+        assert_eq!((report.checked, report.unchecked), (0, 1), "{:?}", report.lines);
+        assert!(
+            report.lines[0].starts_with("! data/cameras/cameras.xml — cannot read darktable-org/rawspeed:data/cameras.xml at origin/HEAD"),
+            "{:?}",
+            report.lines
+        );
         Ok(())
     }
 
@@ -369,22 +421,33 @@ mod tests {
                  [[pin]]\nname = \"stale\"\nkind = \"tag\"\nrepository = \"emilk/egui\"\ntag = \"0.37.0\"\npinned_in = \"LOCAL.md\"\n"
             ),
         )?;
-        let report = check(&root, true)?;
+        let report = offline(&root)?;
         std::fs::write(root.join("dict.gz"), "word")?;
-        let changed = check(&root, true)?;
+        let changed = offline(&root)?;
         std::fs::remove_dir_all(&root)?;
         assert_eq!(
             report.lines,
             [
-                "✓ Dictionary — 1 of 1 file(s) match; no upstream to watch: SCOWL",
-                "✓ potrace — no upstream to watch: tarball",
+                "✓ Dictionary — 1 file(s) match; not watched upstream: SCOWL",
+                "✓ potrace — not watched upstream: tarball",
                 "! egui — emilk/egui tags not checked offline",
                 "! stale — LOCAL.md does not mention 0.37.0",
             ]
         );
         assert_eq!((report.checked, report.unchecked, report.changed), (2, 1, 1));
         assert_eq!(changed.changed, 2, "{:?}", changed.lines);
+        assert!(!changed.lines.iter().any(|line| line.starts_with("✓ Dictionary")), "{:?}", changed.lines);
         Ok(())
+    }
+
+    #[test]
+    fn a_tag_is_mentioned_only_as_a_whole_version() {
+        assert!(mentions("egui-wgpu 0.36.2.\n", "0.36.2"));
+        assert!(mentions("`2200871d` (13.59 snapshot)", "13.59"));
+        assert!(mentions("\"version\": \"3.44.0\"", "3.44.0"));
+        for text in ["0.36.21", "10.36.2", "0.36.2.1"] {
+            assert!(!mentions(text, "0.36.2"), "{text}");
+        }
     }
 
     #[test]
@@ -396,10 +459,14 @@ mod tests {
         assert_eq!(newer_tags(listing, "0.36.1"), None);
     }
 
-    /// Every pinned file in the repository still has the bytes its pin records.
+    /// Every pinned file in the repository still has the bytes its pin records. An empty cache
+    /// keeps the result independent of the clones under target/upstream.
     #[test]
     fn the_repository_pins_match_their_files() -> Result<()> {
-        let report = check(&crate::root(), true)?;
+        let cache = temp_dir("pins-repository");
+        let report = check(&crate::root(), &cache, true);
+        std::fs::remove_dir_all(&cache)?;
+        let report = report?;
         assert_eq!(report.changed, 0, "{:#?}", report.lines);
         assert!(report.checked > 0, "{:#?}", report.lines);
         Ok(())

@@ -9,10 +9,12 @@
 #   (target/upstream/<repository name>).
 # kind = "tag": a release `tag` of GitHub `repository`, recorded in `pinned_in` (which must mention
 #   it). Newer release tags are reported.
-# kind = "static": no upstream to watch. Files in `manifest` (rows with file and sha256) or in
-#   `files` (path = sha256) must still match. `note` says where the source came from.
+# kind = "static": not watched upstream, either because there is no upstream or because no check
+#   is built yet (`note` says which, and where the source came from). Files in `manifest` (rows
+#   with file and sha256) or in `files` (path = sha256) must still match.
 #
-# Only crates.io dependencies and GitHub Actions are left out: Dependabot and `cargo deny` cover them.
+# Left out: crates.io dependencies (Dependabot and `cargo deny`) and GitHub Actions (pinned by SHA,
+# Dependabot).
 
 [[pin]]
 name = "Camera data"
@@ -94,3 +96,26 @@ note = "potrace-1.16.tar.gz from potrace.sourceforge.net, no git upstream; tarba
 name = "Oklab"
 kind = "static"
 note = "published conversion matrices (bottosson.github.io/posts/oklab, 2021-01-25), no git upstream"
+
+[[pin]]
+name = "Rust toolchain"
+kind = "tag"
+repository = "rust-lang/rust"
+tag = "1.98.1"
+pinned_in = ".github/workflows/ci.yml"
+note = "RUSTUP_TOOLCHAIN in the workflows; updated by hand"
+
+[[pin]]
+name = "PhotoCraft and VectorCraft icons"
+kind = "static"
+note = "assets/icons from storytold/photocraft at 72b499a2 and storytold/vectorcraft at d522c1d7 (which vendors lucide-static 1.49.0), recorded in assets/icons/source-manifest.json; hashes and licences checked by `cargo xtask icons`; newer upstream icons are not compared yet"
+
+[[pin]]
+name = "craft-fonts"
+kind = "static"
+note = "storytold/craft-fonts at 3d9ab3a1, the `ref:` of the font checkout in .github/workflows; not compared with its main yet"
+
+[[pin]]
+name = "AI models and ComfyUI templates"
+kind = "static"
+note = "downloaded at run time by crates/li-ai, with model sha256 in crates/li-ai/families/*.json and crates/li-ai/src/catalog.rs; licence and model-card hashes are not in the repository yet, so licence changes are not watched"
