@@ -5925,7 +5925,6 @@ dependencies = [
  "photocraft-color",
  "photocraft-geom",
  "proptest",
- "serde",
 ]
 
 [[package]]
