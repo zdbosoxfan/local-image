@@ -440,7 +440,6 @@ pub fn cloud_confirm_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
 
 /// Starts one job that produces an image, saves it to the library and shows its tile (`shown`:
 /// the tile's label in the UI language; the job keeps the English `label`).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn launch(
     app: &mut PhotocraftApp,
     label: &str,
@@ -454,7 +453,6 @@ pub(super) fn launch(
     launch_resolved(app, label, shown, name, meta, edit, open, move |ctl| Ok((work(ctl)?, Value::Null)))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn launch_resolved(
     app: &mut PhotocraftApp,
     label: &str,
