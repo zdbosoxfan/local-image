@@ -1076,23 +1076,8 @@ pub fn render(
     // the alpha a mask overlay shows: copied out before the readback below submits
     let overlay_mask = if let Some(skin) = req.overlay.skin(s).filter(|skin| skin.reference.is_some()) {
         Some(Ok(skin_range(&mut cx, &prepared_lin, skin, n, (s.light.exposure as f32).exp2())))
-    } else if req.overlay == lightcraft_pipeline::Overlay::ToneEqMask {
-        prep.tone_eq.as_ref().map(|teq| {
-            let out = gpu.buffer(n);
-            map(&mut cx, "toneeq_preview", n, &[], [Some(teq), None, None], &out);
-            Ok(out)
-        })
-    } else if req.overlay == lightcraft_pipeline::Overlay::SharpenMask {
-        let (b2, sigma) = prep.sharp.as_ref().map_or((&prep.log_l, 0.0), |(_, b2, sg)| (b2, *sg));
-        let k = lightcraft_pipeline::detail::SharpK::new(0.0, fp.sharp_masking, sigma);
-        let buf = gpu.buffer(n);
-        map(&mut cx, "sharp_preview", n, &[w as u32, h as u32, k.mask_t.to_bits(), k.edge_k.to_bits()], [Some(b2), None, None], &buf);
-        Some(Ok(buf))
-    } else if req.overlay == lightcraft_pipeline::Overlay::SharpenDetail {
-        let (b1, b2) = prep.sharp.as_ref().map_or((&prep.log_l, &prep.log_l), |(b1, b2, _)| (b1, b2));
-        let buf = gpu.buffer(n);
-        map(&mut cx, "sharp_detail_preview", n, &[fp.sharp_detail.to_bits()], [Some(&prep.log_l), Some(b1), Some(b2)], &buf);
-        Some(Ok(buf))
+    } else if let Some(plane) = tool_overlay(&mut cx, &prep, req.overlay, s, w, h) {
+        Some(Ok(plane))
     } else {
         req.overlay.mask(s).filter(|m| lightcraft_pipeline::masks::scalar_alpha(m).is_none()).map(|m| {
             let list = s.masks.iter().filter(|m| m.visible && !m.components.is_empty());
@@ -2430,24 +2415,8 @@ fn render_stack(
     } else {
         None
     };
-    if req.overlay == lightcraft_pipeline::Overlay::ToneEqMask {
-        overlay = prep.tone_eq.as_ref().map(|teq| {
-            let out = cx.gpu.buffer(n);
-            map(cx, "toneeq_preview", n, &[], [Some(teq), None, None], &out);
-            Arc::new(out)
-        });
-    } else if req.overlay == lightcraft_pipeline::Overlay::SharpenMask {
-        let (b2, sigma) = prep.sharp.as_ref().map_or((&prep.log_l, 0.0), |(_, b2, sg)| (b2, *sg));
-        let k = lightcraft_pipeline::detail::SharpK::new(0.0, (original.detail.sharpen_masking / 100.0) as f32, sigma);
-        let out = cx.gpu.buffer(n);
-        map(cx, "sharp_preview", n, &[w as u32, h as u32, k.mask_t.to_bits(), k.edge_k.to_bits()], [Some(b2), None, None], &out);
-        overlay = Some(Arc::new(out));
-    } else if req.overlay == lightcraft_pipeline::Overlay::SharpenDetail {
-        let (b1, b2) = prep.sharp.as_ref().map_or((&prep.log_l, &prep.log_l), |(b1, b2, _)| (b1, b2));
-        let detail = (original.detail.sharpen_detail / 100.0).clamp(0.0, 1.0) as f32;
-        let out = cx.gpu.buffer(n);
-        map(cx, "sharp_detail_preview", n, &[detail.to_bits()], [Some(&prep.log_l), Some(b1), Some(b2)], &out);
-        overlay = Some(Arc::new(out));
+    if let Some(plane) = tool_overlay(cx, prep, req.overlay, original, w, h) {
+        overlay = Some(Arc::new(plane));
     }
     if let Some(m) = req.overlay.mask(original).filter(|m| lightcraft_pipeline::masks::scalar_alpha(m).is_none())
         && m.tools.is_empty()
@@ -2686,6 +2655,38 @@ fn trim_stack(stack: &mut [StackLayer]) {
         }
         total -= before.saturating_sub(bytes(layer));
     }
+}
+
+/// The plane a tone equalizer or sharpening overlay shows, from the prepared planes and the
+/// sliders of `s`; `None` for every other overlay (and for the tone equalizer when it is off).
+fn tool_overlay(cx: &mut Cx<'_>, prep: &Prep, overlay: lightcraft_pipeline::Overlay, s: &DevelopSettings, w: usize, h: usize) -> Option<Buf> {
+    use lightcraft_pipeline::Overlay;
+    let n = w * h;
+    let out = match overlay {
+        Overlay::ToneEqMask => {
+            let teq = prep.tone_eq.as_ref()?;
+            let out = cx.gpu.buffer(n);
+            map(cx, "toneeq_preview", n, &[], [Some(teq), None, None], &out);
+            out
+        }
+        Overlay::SharpenMask => {
+            let (b2, sigma) = prep.sharp.as_ref().map_or((&prep.log_l, 0.0), |(_, b2, sg)| (b2, *sg));
+            let masking = (s.detail.sharpen_masking / 100.0).clamp(0.0, 1.0) as f32;
+            let k = lightcraft_pipeline::detail::SharpK::new(0.0, masking, sigma);
+            let out = cx.gpu.buffer(n);
+            map(cx, "sharp_preview", n, &[w as u32, h as u32, k.mask_t.to_bits(), k.edge_k.to_bits()], [Some(b2), None, None], &out);
+            out
+        }
+        Overlay::SharpenDetail => {
+            let (b1, b2) = prep.sharp.as_ref().map_or((&prep.log_l, &prep.log_l), |(b1, b2, _)| (b1, b2));
+            let detail = (s.detail.sharpen_detail / 100.0).clamp(0.0, 1.0) as f32;
+            let out = cx.gpu.buffer(n);
+            map(cx, "sharp_detail_preview", n, &[detail.to_bits()], [Some(&prep.log_l), Some(b1), Some(b2)], &out);
+            out
+        }
+        _ => return None,
+    };
+    Some(out)
 }
 
 fn skin_range(cx: &mut Cx<'_>, input: &Buf, skin: &lightcraft_develop::SkinTone, n: usize, gain: f32) -> Buf {
