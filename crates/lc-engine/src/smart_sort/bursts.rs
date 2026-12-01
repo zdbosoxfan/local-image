@@ -200,14 +200,6 @@ fn pick_best(cat: &Catalog, run: &[(i64, PhotoId)], sharp: &HashMap<PhotoId, f32
     best.1
 }
 
-/// The photos to export: the best of each burst, or every photo, in burst order.
-pub fn export_ids(bursts: &[Burst], mode: BurstExport) -> Vec<PhotoId> {
-    match mode {
-        BurstExport::BestOnly => bursts.iter().map(|b| b.best).collect(),
-        BurstExport::All => bursts.iter().flat_map(|b| b.photos.iter().copied()).collect(),
-    }
-}
-
 /// Groups from cached embeddings and sharpness only, so the model is never loaded.
 pub fn for_session(session: &mut crate::Session, ids: &[PhotoId], strictness: BurstStrictness) -> Result<Vec<Burst>, String> {
     let (model, dim) = session.smart.selected();
@@ -363,16 +355,6 @@ mod tests {
         let (c, ids) = cat(&[(Some(t[0]), 0), (Some(t[0]), 0)]);
         let g = group(&c, &[ids[1], ids[0]], &[Some(at(0.0)), Some(at(0.0))], &HashMap::new(), BurstStrictness::Normal);
         assert_eq!(g[0].best, ids[0]);
-    }
-
-    #[test]
-    fn export_modes() {
-        let (c, ids) = cat(&[(Some("2026-04-01T10:00:00"), 0), (Some("2026-04-01T10:00:01"), 0), (Some("2026-04-01T12:00:00"), 0)]);
-        let e = vec![Some(at(0.0)); 3];
-        let sh: HashMap<_, _> = [(ids[1], 5.0)].into();
-        let g = group(&c, &ids, &e, &sh, BurstStrictness::Normal);
-        assert_eq!(export_ids(&g, BurstExport::BestOnly), vec![ids[1], ids[2]]);
-        assert_eq!(export_ids(&g, BurstExport::All), vec![ids[0], ids[1], ids[2]]);
     }
 
     #[test]
