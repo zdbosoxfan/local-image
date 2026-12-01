@@ -77,6 +77,7 @@ mod tests {
     fn ui(ui: &mut egui::Ui) {
         ui.heading("Local Image");
         ui.label("Deterministic CPU screenshot");
+        #[expect(clippy::let_underscore_must_use, reason = "the fixture only draws the button; its response is irrelevant")]
         let _ = ui.button("Apply");
         let mut v = 0.4_f32;
         ui.add(egui::Slider::new(&mut v, 0.0..=1.0));
