@@ -1349,13 +1349,12 @@ fn cancel_stops_predict_at_the_next_model_stage() {
     assert!(is_cancelled(&seg.predict_with_cancel(&photo, 40, 40, &cancelled).unwrap_err()));
     let fresh = AtomicBool::new(false);
     assert!(seg.predict_with_cancel(&photo, 40, 40, &fresh).unwrap().is_some());
-    let sky_path = picked(&dir, "sky.onnx", Some((32, 32)), Out::Map);
-    let sky = Segmenter::load(&ModelSpec { size: 32, ..*spec("sky-mobileseg").unwrap() }, &sky_path);
-    if let Ok(sky) = sky
-        && sky.predict_sky(&photo, 40, 40).is_ok()
-    {
-        assert!(is_cancelled(&sky.predict_sky_with_cancel(&photo, 40, 40, &cancelled).unwrap_err()));
-    }
+    let sky_spec = ModelSpec { size: 32, ..*spec("sky-mobileseg").unwrap() };
+    let Task::Sky { classes, .. } = sky_spec.task else { panic!("sky-mobileseg is a sky model") };
+    let sky_path = picked(&dir, "sky.onnx", Some((32, 32)), Out::Classes(classes));
+    let sky = Segmenter::load(&sky_spec, &sky_path).unwrap();
+    sky.predict_sky(&photo, 40, 40).unwrap();
+    assert!(is_cancelled(&sky.predict_sky_with_cancel(&photo, 40, 40, &cancelled).unwrap_err()));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1370,6 +1369,7 @@ fn cancel_from_another_thread_ends_a_long_predict_promptly() {
     let t = std::time::Instant::now();
     assert!(seg.predict(&photo, w, h).unwrap().is_some());
     let full = t.elapsed();
+    assert!(full >= std::time::Duration::from_millis(30), "the full run ({full:?}) is too short to time a cancel");
     let flag = AtomicBool::new(false);
     let t = std::time::Instant::now();
     let r = std::thread::scope(|sc| {
@@ -1381,7 +1381,7 @@ fn cancel_from_another_thread_ends_a_long_predict_promptly() {
     let cancelled_after = t.elapsed();
     assert!(is_cancelled(&r.unwrap_err()));
     // One stage of twelve plus scheduling noise; generous for a loaded machine.
-    assert!(cancelled_after < full.mul_f32(0.8) || full < std::time::Duration::from_millis(30), "cancelled after {cancelled_after:?}, full run {full:?}");
+    assert!(cancelled_after < full.mul_f32(0.8), "cancelled after {cancelled_after:?}, full run {full:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
 
