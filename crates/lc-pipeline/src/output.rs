@@ -293,8 +293,6 @@ mod tests {
     fn proof_matches_shared_cms_presets_and_printer_exactly() {
         use photocraft_cms::{Builtin, Transform};
         let samples = [[0.0; 3], [0.18; 3], [1.0; 3], [0.8, 0.02, 0.04], [0.02, 0.8, 0.04], [0.01, 0.02, 0.9], [0.6, 0.3, 0.02]];
-        let mut max_error = 0.0f32;
-        let mut count = 0;
         for profile in Builtin::ALL {
             if matches!(profile, Builtin::LabD50 | Builtin::LinearSrgb) {
                 continue;
@@ -319,17 +317,12 @@ mod tests {
                             let mut expected = [0.0; 3];
                             reference.eval(&sample, &mut expected).unwrap();
                             let actual = params.apply(sample);
-                            for c in 0..3 {
-                                max_error = max_error.max((actual[c] - expected[c]).abs());
-                            }
                             assert_eq!(actual, expected, "{profile:?} {out:?} {intent:?}");
-                            count += 1;
                         }
                     }
                 }
             }
         }
-        println!("precise CMS parity: {count} samples, max device-channel error {max_error}");
     }
 
     #[test]
