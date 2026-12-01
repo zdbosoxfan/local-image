@@ -720,6 +720,7 @@ fn rasterize_brush(strokes: &[BrushStroke], frame: &Frame, w: usize, h: usize, i
 mod tests {
     use super::*;
     use lightcraft_develop::{DevelopSettings, MaskComponent};
+    use lightcraft_geom::Rect;
 
     fn frame(w: usize, h: usize) -> Frame {
         Frame::new(w, h, &DevelopSettings::default(), true)
@@ -1166,13 +1167,6 @@ mod tests {
         let (plain, sharp) = (step(&soft), step(&refined));
         assert!(sharp > plain * 1.5 && sharp > 0.1, "the edge in the mask follows the photo's: {plain} → {sharp}");
     }
-}
-
-#[cfg(test)]
-mod crop_refine_regression {
-    use super::*;
-    use lightcraft_develop::{DevelopSettings, MaskComponent};
-    use lightcraft_geom::Rect;
 
     #[test]
     fn refine_coverage_is_invariant_under_crop_at_the_same_pixel_scale() {
