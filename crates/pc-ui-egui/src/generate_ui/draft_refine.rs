@@ -93,9 +93,17 @@ impl Preview {
         if self.texture.is_none()
             && let Some(img) = &self.image
         {
-            // Preview textures are bounded; the full pixels stay available for refinement.
-            let thumb = image::imageops::thumbnail(img.as_ref(), 2048, 2048);
-            let color = egui::ColorImage::from_rgba_unmultiplied([thumb.width() as usize, thumb.height() as usize], thumb.as_raw());
+            // Preview textures are at most 2048 px on the long side; the full pixels stay available for refinement.
+            let scale = (2048.0 / img.width().max(img.height()) as f32).min(1.0);
+            let thumb;
+            let pixels = if scale < 1.0 {
+                let size = |n: u32| ((n as f32 * scale).round() as u32).max(1);
+                thumb = image::imageops::thumbnail(img.as_ref(), size(img.width()), size(img.height()));
+                &thumb
+            } else {
+                img.as_ref()
+            };
+            let color = egui::ColorImage::from_rgba_unmultiplied([pixels.width() as usize, pixels.height() as usize], pixels.as_raw());
             self.texture = Some(ctx.load_texture("draft-refine-preview", color, egui::TextureOptions::LINEAR));
         }
         self.texture.as_ref().map(TextureHandle::id)
