@@ -197,15 +197,8 @@ pub fn guided_fast_step(sigma: f32) -> usize {
     (sigma / 3.0).floor().clamp(1.0, 16.0) as usize
 }
 
-/// Wavelet noise reduction at the output's original-pixel scale.
-pub fn denoise(img: &mut RgbFrame, s: &DevelopSettings, src_long: usize, px_per_long: f64, sensor_scale: f32) {
-    let scale = crate::detail::out_per_orig(px_per_long, src_long, sensor_scale);
-    if let Some(p) = crate::detail::nr_params(s, scale) {
-        crate::timed("wavelet NR", || crate::detail::denoise(img, &p));
-    }
-}
-
-/// Resolve the calibrated sensor model through the same WB matrix as the rendered pixels.
+/// Wavelet noise reduction at the output's original-pixel scale, profiled by the camera's noise
+/// calibration (through the same WB matrix as the rendered pixels) when there is one.
 pub fn denoise_source(img: &mut RgbFrame, s: &DevelopSettings, src_long: usize, px_per_long: f64, info: &SourceInfo) {
     let scale = crate::detail::out_per_orig(px_per_long, src_long, info.sensor_scale);
     let Some(p) = crate::detail::nr_params(s, scale) else {
@@ -596,7 +589,7 @@ mod nr_tests {
         let (v0, m0) = var(&img);
         let mut s = DevelopSettings::default();
         s.detail.nr_luminance = 80.0;
-        denoise(&mut img, &s, 64, 64.0, 1.0);
+        denoise_source(&mut img, &s, 64, 64.0, &SourceInfo::default());
 
         let (v1, m1) = var(&img);
         assert!(v1 < v0 * 0.5, "{v0} -> {v1}");
