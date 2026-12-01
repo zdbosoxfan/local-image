@@ -312,9 +312,7 @@ pub(super) fn thumb_texture(ctx: &egui::Context, key: &str, path: &std::path::Pa
 }
 
 pub(super) fn image_texture(ctx: &egui::Context, key: &str, img: &RgbaImage) -> TextureHandle {
-    let t = image::imageops::thumbnail(img, 160.min(img.width()).max(1), (160 * img.height() / img.width().max(1)).clamp(1, 160));
-    let ci = egui::ColorImage::from_rgba_unmultiplied([t.width() as usize, t.height() as usize], t.as_raw());
-    ctx.load_texture(format!("ref-{key}"), ci, egui::TextureOptions::LINEAR)
+    ctx.load_texture(format!("ref-{key}"), super::thumbs::thumbnail(img), egui::TextureOptions::LINEAR)
 }
 
 pub(super) fn label(ui: &mut egui::Ui, s: &str) {
