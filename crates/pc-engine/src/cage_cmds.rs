@@ -51,7 +51,7 @@ pub fn params(p: &Value) -> Result<(CageMap, Interp)> {
         Some(c) => CageCoords::parse(c).ok_or_else(|| bad("coordinates: green|meanValue"))?,
     };
     let map = CageMap::new(&cage, &target, coords).map_err(|e| bad(e.to_string()))?;
-    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic"));
+    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(bad)?;
     Ok((map, interp))
 }
 

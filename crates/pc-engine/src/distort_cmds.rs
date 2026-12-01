@@ -106,8 +106,8 @@ pub fn perspective_params(cmd: &str, p: &Value) -> Result<Vec<Plane>> {
     Ok(planes)
 }
 
-fn interp(p: &Value) -> Interp {
-    Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic"))
+fn interp(cmd: &str, p: &Value) -> Result<Interp> {
+    Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(|e| bad(cmd, e))
 }
 
 // Pixel operations
@@ -189,8 +189,8 @@ pub fn apply_to_surface(id: &str, params: &Value, surf: &Surface, canvas: Rect) 
             Some(liquify_surface(surf, &strokes, cell, canvas))
         }
         // A stored warp too far to render leaves the smart object as it is (#1019).
-        PUPPET | PUPPET_SMART => Some(puppet_surface(surf, &puppet_params(id, params).ok()?, interp(params)).unwrap_or_else(|| surf.clone())),
-        PERSPECTIVE | PERSPECTIVE_SMART => Some(perspective_surface(surf, &perspective_params(id, params).ok()?, interp(params))),
+        PUPPET | PUPPET_SMART => Some(puppet_surface(surf, &puppet_params(id, params).ok()?, interp(id, params).ok()?).unwrap_or_else(|| surf.clone())),
+        PERSPECTIVE | PERSPECTIVE_SMART => Some(perspective_surface(surf, &perspective_params(id, params).ok()?, interp(id, params).ok()?)),
         // local-image: Edit › Transform › Cage on a smart object.
         crate::cage_cmds::CAGE => crate::cage_cmds::apply_to_surface(params, surf),
         _ => None,
@@ -342,7 +342,7 @@ fn puppet(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     if w.is_identity() && !smart {
         return Ok(json!({"layer": id.0, "changed": false}));
     }
-    let it = interp(p);
+    let it = interp(cmd, p)?;
     let too_far = || bad(cmd, "the pins stretch the content too far: the result would cover more than 2^30 pixels");
     let linked = s.active().and_then(|d| d.doc.layer(id)).and_then(|l| l.mask.as_ref()).filter(|m| m.linked).map(|m| m.surface.clone());
     let moved_mask = std::cell::RefCell::new(None);
@@ -368,7 +368,7 @@ fn perspective(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     if PerspectiveMap::is_identity(&planes) && !smart {
         return Ok(json!({"layer": id.0, "changed": false, "planes": planes}));
     }
-    let it = interp(p);
+    let it = interp(cmd, p)?;
     let map = PerspectiveMap::new(&planes);
     let mask_fn = |m: &Surface| match &map {
         Some(map) => warp_mesh_gray(m, &|x, y| map.map(x, y), Interp::Bilinear),

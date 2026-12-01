@@ -194,7 +194,7 @@ fn transform_selection(s: &mut Session, p: &Value) -> Result<Value> {
         }
         _ => [b.x0 as f64, b.y0 as f64, b.x1 as f64, b.y1 as f64],
     };
-    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bilinear"));
+    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bilinear")).map_err(|e| bad(CMD, e))?;
     let is_warp = ["warp", "style", "mesh", "grid"].iter().any(|k| p.get(*k).is_some());
     if is_warp {
         let r = Rect::new(rect[0].floor() as i32, rect[1].floor() as i32, rect[2].ceil() as i32, rect[3].ceil() as i32);
