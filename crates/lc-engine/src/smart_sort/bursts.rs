@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn final_burst_blur_keeps_sharpness_order() {
+    fn sharpness_ranks_a_non_square_sharp_image_above_its_blur() {
         let sharp = li_raster::Rgba8::from_fn(48, 32, |x, y| {
             let v = if (x / 4 + y / 4).is_multiple_of(2) { 235 } else { 20 };
             [v, v, v, 255]
