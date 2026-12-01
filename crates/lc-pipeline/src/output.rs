@@ -168,10 +168,6 @@ impl Proof {
         self.hash(&mut h);
         h.finish()
     }
-    /// Compatibility entry point to fallible CMS construction.
-    pub fn params(&self, out: OutputSpace) -> Result<std::sync::Arc<ProofParams>, photocraft_cms::CmsError> {
-        self.try_params(out)
-    }
     /// Build the selected proof or return its linking error; never substitute another device.
     pub fn try_params(&self, out: OutputSpace) -> Result<std::sync::Arc<ProofParams>, photocraft_cms::CmsError> {
         use photocraft_cms::builtin::from_named;
@@ -303,7 +299,7 @@ mod tests {
                 {
                     for (bpc, simulate_paper) in [(false, false), (true, false), (true, true)] {
                         let proof = Proof { profile: Some(custom_profile.clone()), intent, bpc, simulate_paper, ..Default::default() };
-                        let params = proof.params(out).unwrap();
+                        let params = proof.try_params(out).unwrap();
                         let reference = Transform::proof(
                             photocraft_cms::builtin::linear_rec2020(),
                             custom_profile.0.as_ref(),
@@ -334,7 +330,7 @@ mod tests {
         let restored: Proof = serde_json::from_slice(&saved).unwrap();
         assert_eq!(proof, restored);
         assert_eq!(proof.key(), restored.key());
-        assert!(std::sync::Arc::ptr_eq(&proof.params(OutputSpace::Srgb).unwrap(), &restored.params(OutputSpace::Srgb).unwrap()));
+        assert!(std::sync::Arc::ptr_eq(&proof.try_params(OutputSpace::Srgb).unwrap(), &restored.try_params(OutputSpace::Srgb).unwrap()));
         let key = proof.key();
         for variant in [
             Proof { bpc: false, ..proof.clone() },
@@ -389,7 +385,7 @@ mod tests {
     fn proof_warnings_match_shared_gamut_and_monitor() {
         use photocraft_cms::{Builtin, GamutCheck};
         let proof = Proof { space: OutputSpace::DisplayP3, dest_warning: true, display_warning: true, ..Default::default() };
-        let p = proof.params(OutputSpace::Srgb).unwrap();
+        let p = proof.try_params(OutputSpace::Srgb).unwrap();
         let src = photocraft_cms::builtin::linear_rec2020();
         let dest = GamutCheck::new(src, Builtin::DisplayP3.profile(), photocraft_cms::gamut::DEFAULT_THRESHOLD).unwrap();
         let monitor = GamutCheck::new(src, Builtin::Srgb.profile(), photocraft_cms::gamut::DEFAULT_THRESHOLD).unwrap();
@@ -416,7 +412,7 @@ mod tests {
         }
         assert!(states[0] && states[1] && states[3], "neutral, monitor-only and both warnings tested");
         let p3 = Proof { monitor: Some(ProofProfile::monitor(std::sync::Arc::new(Builtin::DisplayP3.profile().clone()))), ..proof }
-            .params(OutputSpace::Srgb)
+            .try_params(OutputSpace::Srgb)
             .unwrap();
         assert_ne!(p3.apply([0.1, 0.5, 0.1]), p.apply([0.1, 0.5, 0.1]), "active monitor changes warning or device output");
     }
