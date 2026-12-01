@@ -108,8 +108,8 @@ pub fn install_window(instance: &wgpu::Instance, adapter: &wgpu::Adapter, device
     })
 }
 
-/// Request the union of the renderer/compute limits on hardware. GL retains egui's downlevel
-/// base (compute may be unavailable there), with large texture/buffer support as before.
+/// Request the union of the renderer/compute limits on hardware. GL keeps egui's downlevel
+/// base (compute may be unavailable there) but takes the adapter's texture and buffer sizes.
 pub fn device_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
     limits_for(adapter.get_info().backend, adapter.limits())
 }
