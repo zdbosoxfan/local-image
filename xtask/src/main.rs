@@ -1006,7 +1006,7 @@ fallback = "f"
 
 // upstream-check
 
-/// A row of docs/PORTS.md: one ported algorithm.
+/// One upstream file of a docs/PORTS.md row (a row naming several files gives one each).
 #[derive(Debug, PartialEq)]
 struct Port {
     ours: String,
@@ -1054,7 +1054,8 @@ fn parse_ports(md: &str) -> Vec<Port> {
     let mut out = Vec::new();
     let mut cols: Option<(usize, usize, usize, usize)> = None;
     for line in md.lines().map(str::trim).filter(|l| l.starts_with('|')) {
-        let cells: Vec<String> = line.trim_matches('|').split('|').map(|c| c.trim().trim_matches('`').to_string()).collect();
+        let raw: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
+        let cells: Vec<String> = raw.iter().map(|c| c.trim_matches('`').to_string()).collect();
         if cells.iter().all(|c| c.chars().all(|ch| matches!(ch, '-' | ':' | ' '))) {
             continue;
         }
@@ -1077,10 +1078,30 @@ fn parse_ports(md: &str) -> Vec<Port> {
         if commit.len() >= 7 && commit.chars().all(|ch| ch.is_ascii_hexdigit()) {
             let project = get(b);
             let project = attributions::first_link(&project).map_or(project, |(name, _)| name);
-            out.push(Port { ours: get(a), project, path: get(c), commit: commit.to_owned() });
+            for path in upstream_paths(raw.get(c).copied().unwrap_or_default()) {
+                out.push(Port { ours: get(a), project: project.clone(), path, commit: commit.to_owned() });
+            }
         }
     }
     out
+}
+
+/// The files of a PORTS.md `Upstream path` cell: its leading code spans (`` `a.c`, `b.c` (note) ``),
+/// or the whole cell when it starts with none.
+fn upstream_paths(cell: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut rest = cell;
+    while let Some((path, after)) = rest.strip_prefix('`').and_then(|r| r.split_once('`')) {
+        paths.push(path.to_owned());
+        match after.trim_start().strip_prefix(',') {
+            Some(next) => rest = next.trim_start(),
+            None => break,
+        }
+    }
+    if paths.is_empty() {
+        paths.push(cell.to_owned());
+    }
+    paths
 }
 
 fn upstream_check(root: &Path, offline: bool) -> Result<()> {

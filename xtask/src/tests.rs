@@ -61,6 +61,17 @@ fn ports_keep_a_commit_followed_by_a_note() {
 }
 
 #[test]
+fn ports_take_each_upstream_path_before_a_note() {
+    let md = "| Our file | Upstream | Upstream path | Commit |\n|---|---|---|---|\n\
+| a.rs | darktable | `src/a.c` (local deviation: `blend` differs, see `b.c`) | `0123456789abcdef` |\n\
+| b.rs | darktable | `src/b.c`, `src/c.c` (adapted) | `0123456789abcdef` |\n\
+| c.rs | darktable | src/d.c | `0123456789abcdef` |\n";
+    let paths: Vec<(String, String)> = parse_ports(md).into_iter().map(|p| (p.ours, p.path)).collect();
+    let expected = [("a.rs", "src/a.c"), ("b.rs", "src/b.c"), ("b.rs", "src/c.c"), ("c.rs", "src/d.c")];
+    assert_eq!(paths, expected.map(|(ours, path)| (ours.to_owned(), path.to_owned())));
+}
+
+#[test]
 fn upstream_check_reports_unchecked_rows() {
     let dir = temp_dir("upstream-unchecked");
     std::fs::create_dir_all(dir.join("docs")).unwrap();

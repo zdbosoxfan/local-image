@@ -1277,7 +1277,7 @@
         {
           "name": "LightCraft",
           "used_for": "Corpus tests over corpus/images/, corpus/pngsuite/ and corpus/raw/ (not committed; copied in by hand).",
-          "upstream": "crates/codecs/tests/corpus.rs (local deviation: eprintln! in place of lightcraft_testkit::skip!; the CMYK TIFF fixture uses tiff::encoder::TiffEncoder; the corrupt PNGSuite files, whose names start with x, must be refused by sniff or decode_unguarded)",
+          "upstream": "crates/codecs/tests/corpus.rs (local deviation: eprintln! in place of lightcraft_testkit::skip!; the CMYK TIFF fixture uses tiff::encoder::TiffEncoder; the corrupt PNGSuite files, whose names start with x, must be refused by sniff or decode_unguarded; the header says the corpus is not committed and is copied in by hand, instead of naming cargo xtask corpus --download, which Local Image's xtask lacks)",
           "commit": "fa59a060dc5d7fbeae24920c38b205bcb84c5545",
           "ours": "crates/lc-codecs/tests/it/corpus.rs",
           "licence": "MIT OR Apache-2.0",
@@ -1287,20 +1287,6 @@
             "licenses/lightcraft-NOTICE"
           ],
           "url": "https://github.com/storytold/lightcraft/blob/fa59a060dc5d7fbeae24920c38b205bcb84c5545/crates/codecs/tests/corpus.rs"
-        },
-        {
-          "name": "LightCraft",
-          "used_for": "Corpus tests over corpus/images/, corpus/pngsuite/ and corpus/raw/ (not committed; copied in by hand).",
-          "upstream": "crates/codecs/tests/it/corpus.rs (local deviation: the header says the corpus is not committed and is copied in by hand, instead of naming cargo xtask corpus --download, which Local Image's xtask lacks)",
-          "commit": "25ffe3e5d4ac754829b99dd7368d94185adbf8d5",
-          "ours": "crates/lc-codecs/tests/it/corpus.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/blob/25ffe3e5d4ac754829b99dd7368d94185adbf8d5/crates/codecs/tests/it/corpus.rs"
         },
         {
           "name": "LightCraft",
@@ -2573,21 +2559,7 @@
         {
           "name": "LightCraft",
           "used_for": "Headless tests of the Masking and Remove tools on the photo: overlay keys, pins, spot editing.",
-          "upstream": "crates/ui-egui/src/tests/masking.rs (local deviation: the ignore reason of the Local Image-only dsfix_gpu_stack_preserves_background_range_overlay points to docs/GPU-VALIDATION.md; no upstream line changed)",
-          "commit": "1a301fc2d85a4d19f1d482d9dd62ddd6059dc55c",
-          "ours": "crates/lc-ui-egui/src/tests_masking.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/blob/1a301fc2d85a4d19f1d482d9dd62ddd6059dc55c/crates/ui-egui/src/tests/masking.rs"
-        },
-        {
-          "name": "LightCraft",
-          "used_for": "Headless tests of the Masking and Remove tools on the photo: overlay keys, pins, spot editing.",
-          "upstream": "crates/ui-egui/src/tests_masking.rs (adapted: adds local tests)",
+          "upstream": "crates/ui-egui/src/tests_masking.rs (adapted: adds local tests; local deviation: the ignore reason of the Local Image-only dsfix_gpu_stack_preserves_background_range_overlay points to docs/GPU-VALIDATION.md; no upstream line changed)",
           "commit": "d716d74af51a1e40a754a6eea71a6ffb16a06d6f",
           "ours": "crates/lc-ui-egui/src/tests_masking.rs",
           "licence": "MIT OR Apache-2.0",
@@ -3280,22 +3252,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "Malformed input must produce errors, never panics or huge allocations.",
-          "upstream": "crates/codecs/tests/it/malformed.rs (local deviation: the HEIC comment and missing-file message say the corpus is copied in by hand instead of naming cargo xtask corpus, which Local Image's xtask lacks)",
-          "commit": "a6428d3dfbf86d3275fcbeac94099070a6793a6d",
-          "ours": "crates/pc-codecs/tests/it/malformed.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/a6428d3dfbf86d3275fcbeac94099070a6793a6d/crates/codecs/tests/it/malformed.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "used_for": "Malformed input must produce errors, never panics or huge allocations.",
-          "upstream": "crates/codecs/tests/malformed.rs (local deviation: comments cite no upstream issue or tiff version history)",
+          "upstream": "crates/codecs/tests/malformed.rs (local deviation: comments cite no upstream issue or tiff version history; the HEIC comment and missing-file message say the corpus is copied in by hand instead of naming cargo xtask corpus, which Local Image's xtask lacks)",
           "commit": "47f9306fd06d5dee11acb84b108606f4c867222a",
           "ours": "crates/pc-codecs/tests/it/malformed.rs",
           "licence": "MIT OR Apache-2.0",
@@ -3413,49 +3370,6 @@
         },
         {
           "name": "PhotoCraft",
-          "upstream": "crates/engine-paint/src/cmd/brush_cmds/tests.rs (local deviation: the ignored print-only pencil_latency_24mp benchmark is removed)",
-          "commit": "4c8b12c5fa7ef1b2ba7df751ba0d70d4c420f9cb",
-          "ours": "crates/pc-engine/src/brush_cmds/tests.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/4c8b12c5fa7ef1b2ba7df751ba0d70d4c420f9cb/crates/engine-paint/src/cmd/brush_cmds/tests.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "used_for": "Channels: alpha and spot channels, Select › Save / Load Selection, Quick Mask, channel targeting and visibility (the Channels panel), Image › Apply Image / Calculations, and the Channels panel menu (Split / Merge Channels, Merge Spot Channel).",
-          "upstream": "crates/engine/src/cmd/channel_cmds.rs (local deviation: Split Channels and Merge Channels pass on a refused close (edited Edit Contents that can't update their smart object) instead of ignoring it; Merge first updates every edited source, so a refusal closes none)",
-          "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
-          "ours": "crates/pc-engine/src/channel_cmds.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/eea5859589de077826c7b50f9ad02e4bc47e93fe/crates/engine/src/cmd/channel_cmds.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/engine/src/cmd/channel_cmds/tests.rs (local deviation: regression test that Split and Merge Channels fail and close nothing when a source can't update its smart object)",
-          "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
-          "ours": "crates/pc-engine/src/channel_cmds/tests.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/eea5859589de077826c7b50f9ad02e4bc47e93fe/crates/engine/src/cmd/channel_cmds/tests.rs"
-        },
-        {
-          "name": "PhotoCraft",
           "used_for": "Colour management commands and helpers: document profiles (Edit › Assign / Convert to Profile), CMS-based Image › Mode conversions, soft proofing (View › Proof Setup / Proof Colors / Gamut Warning) and the display transform the canvas applies.",
           "upstream": "crates/engine-core/src/cmd/color_cmds.rs (local deviation: the ignored print-only bench_cmyk_conversion_6016 benchmark is removed)",
           "commit": "4c8b12c5fa7ef1b2ba7df751ba0d70d4c420f9cb",
@@ -3468,21 +3382,6 @@
             "licenses/photocraft-NOTICE"
           ],
           "url": "https://github.com/storytold/photocraft/blob/4c8b12c5fa7ef1b2ba7df751ba0d70d4c420f9cb/crates/engine-core/src/cmd/color_cmds.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "used_for": "The command registry.",
-          "upstream": "crates/engine/src/cmd.rs (local deviation: file.close passes on the commit_child error instead of dropping it, so a close that can't update the smart object leaves the document open)",
-          "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
-          "ours": "crates/pc-engine/src/commands.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/eea5859589de077826c7b50f9ad02e4bc47e93fe/crates/engine/src/cmd.rs"
         },
         {
           "name": "PhotoCraft",
@@ -3515,21 +3414,6 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "File-menu commands beyond New/Close: Close All / Others, Revert, Save a Copy, Open As, Place Embedded / Linked, File Info, the Automate and Scripts items (Fit Image, Conditional Mode Change, Batch, Image Processor, Load Files into Stack, Flatten All Layer Effects / Masks), Export › Layers to Files and Color Lookup Tables, plus the document-level guide layouts of the View menu (New Guide Layout, New Guides From Shape, Clear Canvas Guides).",
-          "upstream": "crates/engine/src/cmd/file_cmds/open.rs (local deviation: Close All and Close Others pass on the commit_child error instead of dropping it, so a close that can't update the smart object leaves the document open)",
-          "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
-          "ours": "crates/pc-engine/src/file_cmds.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/eea5859589de077826c7b50f9ad02e4bc47e93fe/crates/engine/src/cmd/file_cmds/open.rs"
-        },
-        {
-          "name": "PhotoCraft",
           "used_for": "File › Open as Smart Object… (#11678): a file opens as a new untitled document holding one embedded smart object layer.",
           "upstream": "crates/engine/src/cmd/file_cmds/open_as_smart_object_tests.rs (local deviation: tests unwrap the Result that Session::close returns)",
           "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
@@ -3542,21 +3426,6 @@
             "licenses/photocraft-NOTICE"
           ],
           "url": "https://github.com/storytold/photocraft/blob/eea5859589de077826c7b50f9ad02e4bc47e93fe/crates/engine/src/cmd/file_cmds/open_as_smart_object_tests.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "used_for": "Edit › Fill… (edit.fill): Photoshop's Fill dialog as one command.",
-          "upstream": "crates/engine-paint/src/cmd/fill_cmds/tests.rs (local deviation: the ignored print-only timing_24mp benchmark is removed)",
-          "commit": "4c8b12c5fa7ef1b2ba7df751ba0d70d4c420f9cb",
-          "ours": "crates/pc-engine/src/fill_cmds.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/4c8b12c5fa7ef1b2ba7df751ba0d70d4c420f9cb/crates/engine-paint/src/cmd/fill_cmds/tests.rs"
         },
         {
           "name": "PhotoCraft",
@@ -3722,20 +3591,6 @@
         },
         {
           "name": "PhotoCraft",
-          "upstream": "crates/engine-core/src/preset_store/tests.rs (local deviation: the ignored print-only bench_load_500_sampled_presets benchmark is removed)",
-          "commit": "4c8b12c5fa7ef1b2ba7df751ba0d70d4c420f9cb",
-          "ours": "crates/pc-engine/src/preset_store/tests.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/4c8b12c5fa7ef1b2ba7df751ba0d70d4c420f9cb/crates/engine-core/src/preset_store/tests.rs"
-        },
-        {
-          "name": "PhotoCraft",
           "used_for": "Filter › Render › Flame…, Picture Frame… and Tree…: procedural renderers (photocraft_algo::render2).",
           "upstream": "crates/engine-core/src/cmd/render_cmds.rs (local deviation: the ignored print-only bench_24mp benchmark is removed)",
           "commit": "4c8b12c5fa7ef1b2ba7df751ba0d70d4c420f9cb",
@@ -3748,20 +3603,6 @@
             "licenses/photocraft-NOTICE"
           ],
           "url": "https://github.com/storytold/photocraft/blob/4c8b12c5fa7ef1b2ba7df751ba0d70d4c420f9cb/crates/engine-core/src/cmd/render_cmds.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/engine/src/cmd/retouch_cmds/tests.rs (local deviation: tests unwrap the Result that Session::close returns)",
-          "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
-          "ours": "crates/pc-engine/src/retouch_cmds/tests.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/eea5859589de077826c7b50f9ad02e4bc47e93fe/crates/engine/src/cmd/retouch_cmds/tests.rs"
         },
         {
           "name": "PhotoCraft",
@@ -4101,21 +3942,6 @@
             "licenses/photocraft-NOTICE"
           ],
           "url": "https://github.com/storytold/photocraft/blob/2b0deddec2fa5b29463e0e0a43b7fae4102fb923/crates/io/src/smart_map.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "used_for": "Notes (Anno) and the measurement scale (resource 1074) through PSD: verbatim while unchanged, regenerated after edits.",
-          "upstream": "crates/io/tests/it/annotations.rs (local deviation: the missing-corpus message says the corpus is copied in by hand (licenses/photocraft-ATTRIBUTION.md) instead of naming cargo xtask corpus, which Local Image's xtask lacks)",
-          "commit": "74330157cb601573ae4523a95bb9132822fc3918",
-          "ours": "crates/pc-io/tests/it/annotations.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/74330157cb601573ae4523a95bb9132822fc3918/crates/io/tests/it/annotations.rs"
         },
         {
           "name": "PhotoCraft",
@@ -8351,8 +8177,8 @@
         {
           "name": "PhotoCraft",
           "used_for": "Notes (Anno) and the measurement scale (resource 1074) through PSD: verbatim while unchanged, regenerated after edits.",
-          "upstream": "crates/io/tests/annotations.rs (local deviation: the unreadable-Anno test doc states the behaviour in place of upstream's issue history)",
-          "commit": "4f33c8152485cc940785a74db81fbd6b54ac9a08",
+          "upstream": "crates/io/tests/it/annotations.rs (local deviation: the unreadable-Anno test doc states the behaviour in place of upstream's issue history; the missing-corpus message says the corpus is copied in by hand (licenses/photocraft-ATTRIBUTION.md) instead of naming cargo xtask corpus, which Local Image's xtask lacks)",
+          "commit": "a6428d3dfbf86d3275fcbeac94099070a6793a6d",
           "ours": "crates/pc-io/tests/it/annotations.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -8361,7 +8187,7 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/4f33c8152485cc940785a74db81fbd6b54ac9a08/crates/io/tests/annotations.rs"
+          "url": "https://github.com/storytold/photocraft/blob/a6428d3dfbf86d3275fcbeac94099070a6793a6d/crates/io/tests/it/annotations.rs"
         },
         {
           "name": "PhotoCraft",
@@ -8544,7 +8370,7 @@
         },
         {
           "name": "PhotoCraft",
-          "upstream": "crates/engine/src/retouch_cmds/tests.rs",
+          "upstream": "crates/engine/src/retouch_cmds/tests.rs (local deviation: tests unwrap the Result that Session::close returns)",
           "commit": "af3c99d817609c981ec2fc0296cd81b2ba9aa450",
           "ours": "crates/pc-engine/src/retouch_cmds/tests.rs",
           "licence": "MIT OR Apache-2.0",
@@ -8855,7 +8681,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "File-menu commands beyond New/Close: Close All / Others, Revert, Save a Copy, Open As, Place Embedded / Linked, File Info, the Automate and Scripts items (Fit Image, Conditional Mode Change, Batch, Image Processor, Load Files into Stack, Flatten All Layer Effects / Masks), Export › Layers to Files and Color Lookup Tables, plus the document-level guide layouts of the View menu (New Guide Layout, New Guides From Shape, Clear Canvas Guides).",
-          "upstream": "crates/engine/src/file_cmds.rs",
+          "upstream": "crates/engine/src/file_cmds.rs (local deviation: Close All and Close Others pass on the commit_child error instead of dropping it, so a close that can't update the smart object leaves the document open)",
           "commit": "3cc0d48410b00d21da06a9f9b391d52a79f6a938",
           "ours": "crates/pc-engine/src/file_cmds.rs",
           "licence": "MIT OR Apache-2.0",
@@ -8898,7 +8724,7 @@
         },
         {
           "name": "PhotoCraft",
-          "upstream": "crates/engine/src/preset_store/tests.rs",
+          "upstream": "crates/engine/src/preset_store/tests.rs (local deviation: the ignored print-only bench_load_500_sampled_presets benchmark is removed)",
           "commit": "fb36a3fdc49b1a30f433339ffcd7170a67f72ffa",
           "ours": "crates/pc-engine/src/preset_store/tests.rs",
           "licence": "MIT OR Apache-2.0",
@@ -8913,7 +8739,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "Channels: alpha and spot channels, Select › Save / Load Selection, Quick Mask, channel targeting and visibility (the Channels panel), Image › Apply Image / Calculations, and the Channels panel menu (Split / Merge Channels, Merge Spot Channel).",
-          "upstream": "crates/engine/src/channel_cmds.rs",
+          "upstream": "crates/engine/src/channel_cmds.rs (local deviation: Split Channels and Merge Channels pass on a refused close (edited Edit Contents that can't update their smart object) instead of ignoring it; Merge first updates every edited source, so a refusal closes none)",
           "commit": "278e2941315957c6860f0638ab2196fdf00f5064",
           "ours": "crates/pc-engine/src/channel_cmds.rs",
           "licence": "MIT OR Apache-2.0",
@@ -8927,7 +8753,7 @@
         },
         {
           "name": "PhotoCraft",
-          "upstream": "crates/engine/src/channel_cmds/tests.rs",
+          "upstream": "crates/engine/src/channel_cmds/tests.rs (local deviation: regression test that Split and Merge Channels fail and close nothing when a source can't update its smart object)",
           "commit": "278e2941315957c6860f0638ab2196fdf00f5064",
           "ours": "crates/pc-engine/src/channel_cmds/tests.rs",
           "licence": "MIT OR Apache-2.0",
@@ -8942,7 +8768,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "The command registry.",
-          "upstream": "crates/engine/src/commands.rs",
+          "upstream": "crates/engine/src/commands.rs (local deviation: file.close passes on the commit_child error instead of dropping it, so a close that can't update the smart object leaves the document open)",
           "commit": "2425431c78c40b12593b5e6ec79dc309de8369ff",
           "ours": "crates/pc-engine/src/commands.rs",
           "licence": "MIT OR Apache-2.0",
@@ -9046,7 +8872,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "Edit › Fill… (edit.fill): Photoshop's Fill dialog as one command.",
-          "upstream": "crates/engine/src/fill_cmds.rs (local deviation: blend_into builds its tile mask with Mask::of, as upstream 403009648 does)",
+          "upstream": "crates/engine/src/fill_cmds.rs (local deviation: blend_into builds its tile mask with Mask::of, as upstream 403009648 does; the ignored print-only timing_24mp benchmark is removed)",
           "commit": "3ac39e1edefb6847de06f7174bf6c9caf570c4d6",
           "ours": "crates/pc-engine/src/fill_cmds.rs",
           "licence": "MIT OR Apache-2.0",
@@ -9163,7 +8989,7 @@
         },
         {
           "name": "PhotoCraft",
-          "upstream": "crates/engine/src/brush_cmds/tests.rs",
+          "upstream": "crates/engine/src/brush_cmds/tests.rs (local deviation: the ignored print-only pencil_latency_24mp benchmark is removed)",
           "commit": "c88dbd26cd272f14ef54afcc18d18a5d6947b7b7",
           "ours": "crates/pc-engine/src/brush_cmds/tests.rs",
           "licence": "MIT OR Apache-2.0",
