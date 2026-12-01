@@ -113,20 +113,9 @@ pub fn write_dng(raw: &RawImage, opts: &DngWriteOptions) -> Result<Vec<u8>> {
     // Sony sample curves travel whole through DNG conversion/Pixel Shift output.
     // Darktable's DNG round trip uses these original numeric tags in IFD0.
     // They are vendor data, never fitted into a different polynomial model.
-    if let Some(lens) = raw.metadata.sony.as_ref().and_then(|s| s.lens_correction.as_ref()) {
-        let n = lens.distortion.len();
-        if (2..=16).contains(&n) && lens.ca_red.len() == n && lens.ca_blue.len() == n && lens.vignetting.len() == n {
-            let prefixed = |count: usize, values: &[i16]| {
-                let mut out = Vec::with_capacity(values.len() + 1);
-                out.push(count as i16);
-                out.extend_from_slice(values);
-                Value::SShort(out)
-            };
-            ifd.set(0x7037, prefixed(n, &lens.distortion));
-            ifd.set(0x7032, prefixed(n, &lens.vignetting));
-            let mut ca = lens.ca_red.clone();
-            ca.extend_from_slice(&lens.ca_blue);
-            ifd.set(0x7035, prefixed(2 * n, &ca));
+    if let Some(tags) = raw.metadata.sony.as_ref().and_then(|s| s.lens_correction.as_ref()?.tiff_tags()) {
+        for (tag, value) in tags {
+            ifd.set(tag, value);
         }
     }
     // Capture settings and lens let other raw editors match lens profiles and ISO-adaptive
