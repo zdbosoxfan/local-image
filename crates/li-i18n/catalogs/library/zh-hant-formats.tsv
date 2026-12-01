@@ -36,7 +36,8 @@
 	Exported {} point curve preset{}	已匯出 {} 個點曲線預設集{:.0}
 	Exported {} preset{}	已匯出 {} 個預設集{:.0}
 	Exporting {} of {total}	正在匯出第 {}／{total} 張
-	Filter bar — {active} active filter{}	篩選列 — 已套用 {active} 個篩選條件{:.0}
+	Filter bar — {active} active filter	篩選列 — 已套用 {active} 個篩選條件
+	Filter bar — {active} active filters	篩選列 — 已套用 {active} 個篩選條件
 	Healed {n} dust spot{}	已修復 {n} 個灰塵斑點{:.0}
 	Import cancelled · {} photo{} added	已取消匯入 · 已加入 {} 張照片{:.0}
 	Imported {n} point curve preset{}	已匯入 {n} 個點曲線預設集{:.0}
@@ -94,7 +95,8 @@
 	{name} Off	關閉{name}
 	{name} On	開啟{name}
 	{name} — double-click to reset it	{name} — 按兩下可重設
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n} 項變更{0:.0}已保留在記憶體，但尚未寫入磁碟：{e}\nLocal Image 會自動重試；現在結束程式將會遺失這些變更。{1:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n} 項變更已保留在記憶體，但尚未寫入磁碟：{e}\nLocal Image 會自動重試；現在結束程式將會遺失這些變更。
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n} 項變更已保留在記憶體，但尚未寫入磁碟：{e}\nLocal Image 會自動重試；現在結束程式將會遺失這些變更。
 	{n} found · {sel} selected	找到 {n} 張 · 已選取 {sel} 張
 	{n} photos	{n} 張照片
 	{n} photos in {} are hidden by the filters above	{}中的 {n} 張照片被上方篩選條件隱藏

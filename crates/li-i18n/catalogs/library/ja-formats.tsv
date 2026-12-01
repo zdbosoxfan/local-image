@@ -30,7 +30,8 @@
 	Exported {} point curve preset{}	{}件のポイントカーブを書き出しました{:.0}
 	Exported {} preset{}	{}件のプリセットを書き出しました{:.0}
 	Exporting {} of {total}	書き出し中：{total}枚中{}枚
-	Filter bar — {active} active filter{}	フィルターバー：{active}件適用中{:.0}
+	Filter bar — {active} active filter	フィルターバー：{active}件適用中
+	Filter bar — {active} active filters	フィルターバー：{active}件適用中
 	Healed {n} dust spot{}	{n}か所のほこりを修復しました{:.0}
 	Imported {n} point curve preset{}	{n}件のポイントカーブを読み込みました{:.0}
 	Imported {n} preset{}	{n}件のプリセットを読み込みました{:.0}
@@ -80,7 +81,8 @@
 	{name} Off	{name}を無効にする
 	{name} On	{name}を有効にする
 	{name} — double-click to reset it	{name}：ダブルクリックでリセット
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n}件の変更{:.0}をディスクに保存できません：{e}\n自動で再試行します。終了すると変更が失われます{:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n}件の変更をディスクに保存できません：{e}\n自動で再試行します。終了すると変更が失われます
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n}件の変更をディスクに保存できません：{e}\n自動で再試行します。終了すると変更が失われます
 	{n} found · {sel} selected	{n}枚検出・{sel}枚選択
 	{n} photos	{n}枚
 	{n} photos in {} are hidden by the filters above	{}の{n}枚は上のフィルターで非表示になっています

@@ -43,7 +43,8 @@
 	Exported {} point curve preset{}	{0} Punktkurven-Vorgabe{1:.0} exportiert
 	Exported {} preset{}	{0} Vorgabe{1:.0} exportiert
 	Exporting {} of {total}	Exportiere {} von {total}
-	Filter bar — {active} active filter{}	Filterleiste — {active} aktive Filter{0:.0}
+	Filter bar — {active} active filter	Filterleiste — {active} aktiver Filter
+	Filter bar — {active} active filters	Filterleiste — {active} aktive Filter
 	Follows {name}	Folgt {name}
 	Healed {n} dust spot{}	{n} Staubfleck{0:.0} repariert
 	Import cancelled · {} photo{} added	Import abgebrochen · {0} Foto{1:.0} hinzugefügt
@@ -105,7 +106,8 @@
 	{name} On	{name} Ein
 	{name} — double-click to reset it	{name} — Doppelklick zum Zurücksetzen
 	{n} already analysed	{n} bereits analysiert
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n} Änderung(en){0:.0} im Speicher, aber nicht auf die Festplatte geschrieben: {e}\nLocal Image versucht es automatisch erneut; wenn Sie jetzt beenden, gehen sie verloren.{1:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n} Änderung im Speicher, aber nicht auf die Festplatte geschrieben: {e}\nLocal Image versucht es automatisch erneut; wenn Sie jetzt beenden, geht sie verloren.
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n} Änderungen im Speicher, aber nicht auf die Festplatte geschrieben: {e}\nLocal Image versucht es automatisch erneut; wenn Sie jetzt beenden, gehen sie verloren.
 	{n} found · {sel} selected	{n} gefunden · {sel} ausgewählt
 	{n} more layers	{n} weitere Ebenen
 	{n} photos	{n} Fotos

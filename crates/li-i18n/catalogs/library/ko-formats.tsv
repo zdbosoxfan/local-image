@@ -40,7 +40,8 @@
 	Exported {} point curve preset{}	포인트 커브 프리셋 {}개 내보냄{1:.0}
 	Exported {} preset{}	프리셋 {}개 내보냄{1:.0}
 	Exporting {} of {total}	내보내는 중 {} / {total}
-	Filter bar — {active} active filter{}	필터 막대 — 활성 필터 {active}개{0:.0}
+	Filter bar — {active} active filter	필터 막대 — 활성 필터 {active}개
+	Filter bar — {active} active filters	필터 막대 — 활성 필터 {active}개
 	Follows {name}	{name} 팔로우
 	Healed {n} dust spot{}	먼지 반점 {n}개 복구됨{0:.0}
 	Import cancelled · {} photo{} added	가져오기 취소됨 · 사진 {}장 추가됨{1:.0}
@@ -132,7 +133,8 @@
 	Delete "{label}"	"{label}" 삭제
 	Delete "{label}" (and the mask)	"{label}" 삭제 (마스크 포함)
 	Duplicate "{label}"	"{label}" 복제
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n}개의 변경 사항{0:.0}이 메모리에만 있고 디스크에 기록되지 않았습니다: {e}\nLocal Image가 자동으로 다시 시도합니다. 지금 종료하면 변경 사항이 손실됩니다.{1:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n}개의 변경 사항이 메모리에만 있고 디스크에 기록되지 않았습니다: {e}\nLocal Image가 자동으로 다시 시도합니다. 지금 종료하면 변경 사항이 손실됩니다.
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n}개의 변경 사항이 메모리에만 있고 디스크에 기록되지 않았습니다: {e}\nLocal Image가 자동으로 다시 시도합니다. 지금 종료하면 변경 사항이 손실됩니다.
 	{start}–{end} · {n} photos	{start}–{end} · 사진 {n}장
 	Skipped {n} headshots without exactly one face	Skipped {n} headshots without exactly one face
 	Faces: {done} of {total}	Faces: {done} of {total}
