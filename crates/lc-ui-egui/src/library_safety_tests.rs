@@ -182,7 +182,7 @@ fn safety_proof_sheet_real_clicks_export_background_pdf() {
     std::fs::remove_dir_all(root).unwrap();
 }
 #[test]
-#[ignore = "requires a real hardware GPU; explicit interactive-path quality/timing evidence"]
+#[ignore = "physical GPU acceptance; see docs/GPU-VALIDATION.md"]
 fn safety_proof_sheet_gpu_quality_and_interactive_timing() {
     let root = temp("gpu");
     let photo = root.join("reference.png");

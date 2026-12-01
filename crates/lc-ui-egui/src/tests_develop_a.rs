@@ -315,7 +315,7 @@ fn save(h: &Headless, name: &str, _crop: Option<Rect>) {
 }
 
 #[test]
-#[ignore = "RTX 5090 interactive layer benchmark, run explicitly with LC_REQUIRE_GPU=1"]
+#[ignore = "RTX 5090 and a 45 MP raw in LC_DEVELOP_A_RAW; see docs/GPU-VALIDATION.md"]
 fn develop_a_layer_drag_interactive_gpu_budget() {
     use crate::render::Slot;
     use egui::pos2;
@@ -567,7 +567,7 @@ fn develop_a_stack_reorder_drag_changes_displayed_pixels() {
 }
 
 #[test]
-#[ignore = "real GPU pressure/recovery interactive path; run explicitly with LC_REQUIRE_GPU=1"]
+#[ignore = "physical GPU acceptance; see docs/GPU-VALIDATION.md"]
 fn develop_gpu_pressure_recovery_slider_remains_responsive() {
     use std::time::Instant;
     let mut h = setup(400.0, true, 1.0);
