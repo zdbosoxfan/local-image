@@ -534,9 +534,9 @@ mod reference_vectors {
 }
 
 #[cfg(test)]
-mod ds_review_tests {
+mod tone_curve_edge_tests {
     #[test]
-    fn ds_finding_subnormal_tone_intervals_are_finite() {
+    fn subnormal_tone_intervals_are_finite() {
         let curve = super::ToneCurve::from_tag(&[0.0, 0.0, 1e-45, 1.0, 1.0, 1.0]).unwrap();
         for x in [0.0, f32::from_bits(1), 0.5, 1.0] {
             assert!(curve.eval(x).is_finite(), "at {x}");

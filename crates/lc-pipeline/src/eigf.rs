@@ -173,11 +173,11 @@ pub fn filter(input: &GrayFrame, p: Params) -> GrayFrame {
 }
 
 #[cfg(test)]
-mod review_tests {
+mod edge_case_tests {
     use super::*;
 
     #[test]
-    fn ds_finding_quantized_negative_guide_stays_finite() {
+    fn quantized_negative_guide_stays_finite() {
         let input = GrayFrame::from_fn(8, 8, |_, _| -0.5);
         let p = Params { quantization: 1.0, ..Params::new(2.0, 0.1) };
         let out = filter(&input, p);
@@ -185,7 +185,7 @@ mod review_tests {
     }
 
     #[test]
-    fn review_zero_feathering_keeps_constant_planes() {
+    fn zero_feathering_keeps_constant_planes() {
         let input = GrayFrame::from_fn(8, 8, |_, _| 0.5);
         for quantization in [0.0, 1.0] {
             let p = Params { quantization, ..Params::new(2.0, 0.0) };
