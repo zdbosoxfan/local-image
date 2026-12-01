@@ -1304,7 +1304,7 @@ mod live_tile_tests {
     use super::*;
 
     #[test]
-    fn bigbrush_single_live_pass_equals_previous_restore_and_two_passes() {
+    fn live_composite_matches_the_two_pass_oracle() {
         let mut brushes = Vec::new();
         let soft = BrushSettings { size: 90.0, hardness: 0.0, pressure_size: false, ..Default::default() };
         brushes.push(soft.clone());
@@ -1351,7 +1351,7 @@ mod live_tile_tests {
     }
 
     #[test]
-    fn bigbrush_cancel_flag_stops_disposable_pixel_work() {
+    fn cancel_flag_stops_stroke_pixel_work() {
         let flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let brush = BrushSettings { size: 2500.0, hardness: 0.0, pressure_size: false, ..Default::default() };
         let mut r = StrokeRenderer::new(&brush, Some(PixelFormat::RGBA8), 0.15);
