@@ -57,9 +57,6 @@ pub enum Standard {
 }
 
 impl Standard {
-    pub const ALL: [Standard; 9] =
-        [Standard::A, Standard::D50, Standard::D55, Standard::D65, Standard::D75, Standard::F2, Standard::F7, Standard::F11, Standard::E];
-
     pub fn xy(self) -> Xy {
         match self {
             Standard::A => Xy::new(0.44757, 0.40745),
@@ -73,31 +70,6 @@ impl Standard {
             Standard::E => Xy::new(1.0 / 3.0, 1.0 / 3.0),
         }
     }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Standard::A => "A (incandescent)",
-            Standard::D50 => "D50",
-            Standard::D55 => "D55",
-            Standard::D65 => "D65",
-            Standard::D75 => "D75",
-            Standard::F2 => "F2 (cool white fluorescent)",
-            Standard::F7 => "F7 (daylight fluorescent)",
-            Standard::F11 => "F11 (tri-band fluorescent)",
-            Standard::E => "E (equal energy)",
-        }
-    }
-}
-
-/// CIE daylight locus chromaticity at correlated colour temperature `t` (4000–25000 K, clamped).
-pub fn daylight_xy(t: f64) -> Xy {
-    let t = t.clamp(4000.0, 25000.0);
-    let x = if t <= 7000.0 {
-        -4.6070e9 / t.powi(3) + 2.9678e6 / t.powi(2) + 0.09911e3 / t + 0.244063
-    } else {
-        -2.0064e9 / t.powi(3) + 1.9018e6 / t.powi(2) + 0.24748e3 / t + 0.237040
-    };
-    Xy::new(x, -3.0 * x * x + 2.87 * x - 0.275)
 }
 
 /// A colour calibration for one render.
@@ -106,7 +78,6 @@ pub struct ColorCal {
     /// Linear Rec.2020 → linear Rec.2020: the whole adaptation when it is linear; for the full
     /// Bradford only RGB → XYZ.
     pub matrix: [[f32; 3]; 3],
-    cat: Cat,
     /// Full Bradford: the source white in Bradford LMS, its blue exponent, the D65 white in LMS.
     full: Option<([f32; 3], f32, [f32; 3])>,
     to_xyz: [[f32; 3]; 3],
@@ -147,7 +118,6 @@ impl ColorCal {
             // external whites. Production settings use try_new and reject them.
             ColorCal {
                 matrix: Mat3::IDENTITY.to_f32(),
-                cat: Cat::Xyz,
                 full: None,
                 to_xyz: REC2020.to_xyz().to_f32(),
                 from_xyz: REC2020.from_xyz().to_f32(),
@@ -184,7 +154,6 @@ impl ColorCal {
         });
         Some(ColorCal {
             matrix: matrix.to_f32(),
-            cat,
             full,
             to_xyz: to_xyz.to_f32(),
             from_xyz: from_xyz.to_f32(),
@@ -226,10 +195,6 @@ impl ColorCal {
         }
         let rgb = mul(&self.from_xyz, xyz);
         if self.clip { rgb.map(|v| v.max(0.0)) } else { rgb }
-    }
-
-    pub fn cat(&self) -> Cat {
-        self.cat
     }
 }
 
@@ -356,8 +321,6 @@ mod tests {
         let r = soft.apply(red);
         assert!(chroma(r) < chroma(red) && chroma(r) > 0.3, "{r:?}");
         assert!((y(r) - y(red)).abs() < 1e-4, "{} {}", y(r), y(red));
-        assert!((daylight_xy(6504.0).x - 0.3127).abs() < 2e-3);
-        assert_eq!(Standard::ALL.len(), 9);
     }
 }
 
@@ -384,7 +347,6 @@ mod refvec_tests {
                 } else {
                     Mat3::diag(f64::from(dst[0] / src[0]), f64::from(dst[1] / src[1]), f64::from(dst[2] / src[2])).to_f32()
                 },
-                cat: if nonlinear { Cat::FullBradford } else { Cat::Cat16 },
                 full: nonlinear.then(|| (src, (src[2] / dst[2]).powf(0.0834), dst)),
                 to_xyz: identity,
                 from_xyz: identity,
