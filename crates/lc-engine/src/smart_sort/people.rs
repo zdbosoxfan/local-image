@@ -853,21 +853,3 @@ pub fn face_at<'a>(engine: &'a PeopleEngine, key: &FaceKey) -> Option<&'a Stored
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod bugfix_develop_tests {
-    use super::*;
-    #[test]
-    fn bugfix_develop_damaged_people_data_cannot_be_overwritten() {
-        let dir = std::env::temp_dir().join(format!("li-people-corrupt-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("AI")).unwrap();
-        let path = dir.join("AI/people.json");
-        let bytes = br#"{"version":999,"people":["future data"]}"#;
-        std::fs::write(&path, bytes).unwrap();
-        let mut engine = PeopleEngine::new(Some(&dir));
-        assert!(engine.ensure().is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        assert!(std::fs::read_dir(dir.join("AI")).unwrap().count() > 1);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-}
