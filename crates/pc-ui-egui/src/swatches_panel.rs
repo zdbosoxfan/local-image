@@ -202,7 +202,7 @@ fn select(app: &mut PhotocraftApp, s: &mut State, w: &Swatch, secondary: bool) -
     s.secondary = secondary;
     let ts = targets(app, secondary);
     if is_vector(app) && s.scope == Scope::Document && !ts.is_empty() {
-        command(app, if w.global { Action::Assign { targets: ts, swatch: w.id, tint: 100. } } else { Action::AssignPaint { targets: ts, swatch: w.id } })?;
+        command(app, assign(w, ts))?;
     } else if is_vector(app) {
         app.ui.fill_stroke_proxy.active = if secondary { ActivePaint::Stroke } else { ActivePaint::Fill };
         if let Fill::Solid(c) = w.paint {
@@ -211,10 +211,7 @@ fn select(app: &mut PhotocraftApp, s: &mut State, w: &Swatch, secondary: bool) -
             if s.scope == Scope::Document {
                 let ts = targets(app, secondary);
                 if !ts.is_empty() {
-                    command(
-                        app,
-                        if w.global { Action::Assign { targets: ts, swatch: w.id, tint: 100. } } else { Action::AssignPaint { targets: ts, swatch: w.id } },
-                    )?;
+                    command(app, assign(w, ts))?;
                 }
             }
         }
