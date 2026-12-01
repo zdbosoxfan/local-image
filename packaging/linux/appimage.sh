@@ -6,7 +6,6 @@ set -euo pipefail
 : "${APPIMAGE_RUNTIME:?set APPIMAGE_RUNTIME to the verified type-2 runtime}"
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$repo"
-cargo +1.98.1 xtask package linux --skip-build
 stage="${CARGO_TARGET_DIR:-$repo/target}/appimage"
 mkdir -p "$stage"
 appdir="$stage/LocalImage.AppDir"
