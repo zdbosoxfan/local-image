@@ -219,6 +219,23 @@ fn needs_paint_projection(layer: &Layer) -> bool {
     false
 }
 
+/// The first feature on this layer that only the shared projection can evaluate.
+fn projected_feature(layer: &Layer) -> Option<&'static str> {
+    if !layer.vector.corners.is_empty() {
+        Some("corners")
+    } else if layer.vector.on_path.is_some() {
+        Some("path text")
+    } else if layer.vector.live.is_some() {
+        Some("live geometry")
+    } else if matches!(layer.content, LayerContent::Symbol(_)) {
+        Some("symbols")
+    } else if needs_paint_projection(layer) {
+        Some("paint raster")
+    } else {
+        None
+    }
+}
+
 fn project(layers: &mut [Layer], original: &Document, cx: &ExportContext<'_>, depth: usize) -> Result<()> {
     if depth > photocraft_doc::MAX_GROUP_DEPTH {
         return Err(ExportError::Budget("projection depth"));
@@ -228,27 +245,9 @@ fn project(layers: &mut [Layer], original: &Document, cx: &ExportContext<'_>, de
         if !layer.visible {
             continue;
         }
-        let feature = if !layer.vector.corners.is_empty() {
-            Some("corners")
-        } else if layer.vector.on_path.is_some() {
-            Some("path text")
-        } else if layer.vector.live.is_some() {
-            Some("live geometry")
-        } else if matches!(layer.content, LayerContent::Symbol(_)) {
-            Some("symbols")
-        } else if needs_paint_projection(layer) {
-            Some("paint raster")
-        } else {
-            None
-        };
-        if let Some(feature) = feature {
+        if let Some(feature) = projected_feature(layer) {
             *layer = cx.projection.ok_or(ExportError::Projection(feature))?.layer(original, layer)?.ok_or(ExportError::Projection(feature))?;
-            if !layer.vector.corners.is_empty()
-                || layer.vector.on_path.is_some()
-                || layer.vector.live.is_some()
-                || matches!(layer.content, LayerContent::Symbol(_))
-                || needs_paint_projection(layer)
-            {
+            if projected_feature(layer).is_some() {
                 return Err(invalid("projection retained unevaluated metadata"));
             }
         }
