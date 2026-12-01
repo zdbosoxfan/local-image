@@ -618,20 +618,19 @@ fn follow_log(clone: &Path, renames: &str, pre: &str, path: &str) -> Result<Stri
 
 /// The earlier upstream names of `path` before `sha` whose mapped file we have, with that file, or
 /// why those names cannot be trusted. Exact renames are followed first; similar ones only when
-/// exact renames find nothing. The walk (`follow_log`) follows a name, not a file, and also
-/// reports copies: the
-/// walk stops at the file's creation (`A`) and at a copy (`C`), since what precedes either is
-/// another file's history. It also stops at a commit that does not come before the one that
-/// renamed the current name away: `--follow` keeps one name across all lines, so there it walks
-/// into another line's file of that name, and where the file took the name is unknown, which is
-/// refused. A name the upstream still has at `sha^` is skipped: our file under it is that file's
-/// copy. A name that held another file before this one took it, or that the
-/// upstream touched again after renaming it away, is refused: our file under it may be a copy of
-/// that other file, not of this one's past. So is a name another line also renamed or deleted:
-/// a merge may keep two files of it. So is a name reached only past a doubtful step: the
-/// upstream overwrote the file with another one, rewrote it or changed its type, in `sha` or
-/// before it, or renamed it in a commit that git, pairing the whole commit, does not see as that
-/// rename, or a merge put another file at one of its names (see `merge_doubt`).
+/// exact renames find nothing. The walk (`follow_log`) follows a name, not a file, and also reports
+/// copies: the walk stops at the file's creation (`A`) and at a copy (`C`), since what precedes
+/// either is another file's history. It also stops at a commit that does not come before the one
+/// that renamed the current name away: `--follow` keeps one name across all lines, so there it
+/// walks into another line's file of that name, and where the file took the name is unknown, which
+/// is refused. A name the upstream still has at `sha^` is skipped: our file under it is that file's
+/// copy. A name that held another file before this one took it, or that the upstream touched again
+/// after renaming it away, is refused: our file under it may be a copy of that other file, not of
+/// this one's past. So is a name another line also renamed or deleted: a merge may keep two files
+/// of it. So is a name reached only past a doubtful step: the upstream overwrote the file with
+/// another one, rewrote it or changed its type, in `sha` or before it, or renamed it in a commit
+/// that git, pairing the whole commit, does not see as that rename, or a merge put another file at
+/// one of its names (see `merge_doubt`).
 fn earlier_names(
     root: &Path,
     clone: &Path,
