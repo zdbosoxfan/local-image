@@ -288,6 +288,7 @@ pub(super) fn layout(text: &str) -> Result<Layout, String> {
         let last = end.ok_or_else(|| format!("the item at line {} has no end", line_of(text, head)))?;
         t = last + 1;
         let mut end = toks[last].end;
+        let key = key.unwrap_or_else(|| squash(&text[head..end]));
         // A comment after the item on its own line belongs to it.
         if let Some(next) = toks.get(t)
             && matches!(next.tok, Tok::Comment { .. })
@@ -296,10 +297,27 @@ pub(super) fn layout(text: &str) -> Result<Layout, String> {
             end = next.end;
             t += 1;
         }
-        let key = key.unwrap_or_else(|| squash(&text[head..end]));
         items.push(Item { start, head, end, key, decl, vis });
     }
     Ok(Layout { preamble, items })
+}
+
+/// `text` as its tokens one space apart, without any `pub` or `pub(...)`: what two versions of an
+/// item that differ only in layout and visibility have in common.
+pub(super) fn shape(text: &str) -> Result<String, String> {
+    let toks = tokens(text)?;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(tok) = toks.get(i) {
+        let word = &text[tok.start..tok.end];
+        i = if tok.tok == Tok::Ident && word == "pub" {
+            if toks.get(i + 1).is_some_and(|t| t.tok == Tok::Punct(b'(')) { group_end(text, &toks, i + 1)? } else { i + 1 }
+        } else {
+            out.push(word);
+            i + 1
+        };
+    }
+    Ok(out.join(" "))
 }
 
 #[cfg(test)]
@@ -316,7 +334,7 @@ mod tests {
 #![allow(dead_code)]
 
 // A plain comment.
-use std::fmt;
+use std::fmt; // formatting
 use super::{a, b};
 
 /// Docs with a brace { in them.
@@ -375,12 +393,21 @@ extern crate alloc;
         let point = item("struct Point");
         assert!(text[point.start..point.end].starts_with("/// Docs with a brace { in them.\n#[derive(Debug)]\npub(crate) struct"));
         assert_eq!(&text[point.vis.unwrap().0..point.vis.unwrap().1], "pub(crate)");
-        assert_eq!(&text[item("use std::fmt;").start..item("use std::fmt;").end], "// A plain comment.\nuse std::fmt;");
+        assert_eq!(&text[item("use std::fmt;").start..item("use std::fmt;").end], "// A plain comment.\nuse std::fmt; // formatting");
         assert!(text[item("impl Point").start..item("impl Point").end].ends_with("} // trailing note"));
         assert!(text[item("mod tests").start..].starts_with("#[cfg(test)]\nmod tests;"));
         assert_eq!(item("fn twice").vis.map(|(a, b)| &text[a..b]), Some("pub"));
         assert_eq!(item("struct Unit").vis.map(|(a, b)| &text[a..b]), Some("pub"));
         assert_eq!(item("const LIMIT").vis, None);
+    }
+
+    #[test]
+    fn shape_ignores_layout_and_visibility() {
+        let shape = |text| shape(text).unwrap();
+        assert_eq!(shape("pub(super) fn f(x: u32)\n{\n    x\n}"), shape("fn f(x: u32) { x }"));
+        assert_eq!(shape("impl A {\n    pub fn g(&self) {}\n}"), shape("impl A { fn g(&self) {} }"));
+        assert_ne!(shape("fn f() { 1 }"), shape("fn f() { 2 }"));
+        assert_ne!(shape("fn f() { \"a  b\" }"), shape("fn f() { \"a b\" }"));
     }
 
     #[test]

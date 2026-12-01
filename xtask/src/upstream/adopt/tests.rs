@@ -1,4 +1,5 @@
 use super::super::port::tests::{PORTS_INTRO, PortFixture};
+use super::super::port::{Outcome, PortMode, PortOptions, port};
 use super::super::test_support::git;
 use super::*;
 
@@ -25,7 +26,7 @@ fn moved(f: &PortFixture, sha: &str) -> Result<Moved> {
     adopt_move(&f.ours, "photocraft", sha, &f.dir.join("upstream"))
 }
 
-fn split(f: &PortFixture, sha: &str) -> Result<Vec<String>> {
+fn split(f: &PortFixture, sha: &str) -> Result<(Vec<String>, String)> {
     adopt_split(&f.ours, "photocraft", sha, &f.dir.join("upstream"))
 }
 
@@ -107,6 +108,24 @@ fn move_refuses_changed_moves_taken_paths_and_code_edits() {
     assert_eq!(f.read("docs/PORTS.md"), PORTS_INTRO);
 }
 
+#[test]
+fn move_conflicts_are_recorded_by_port_once_resolved_and_committed() {
+    let f = PortFixture::new("adopt-move-conflict");
+    both(&f, &[("cmd.rs", "pub mod undo;\n"), ("sharpen.rs", "pub fn sharpen() {}\n")]);
+    f.write(&f.ours, "crates/pc-algo/src/cmd.rs", "pub mod redo;\n");
+    f.commit_ours("our cmd");
+    move_upstream(&f, "sharpen.rs", "cmd/sharpen.rs");
+    upstream(&f, "cmd.rs", "pub mod sharpen;\npub mod undo;\n");
+    let sha = f.commit_upstream("move sharpen under cmd");
+
+    assert_eq!(moved(&f, &sha).unwrap().unmerged, "crates/pc-algo/src/cmd.rs");
+    assert_eq!(f.read("docs/PORTS.md"), PORTS_INTRO);
+    f.write(&f.ours, "crates/pc-algo/src/cmd.rs", "pub mod redo;\npub mod sharpen;\n");
+    f.commit_ours("resolve");
+    let recorded = port(&f.ours, "photocraft", &sha, &f.dir.join("upstream"), PortMode::Record, &PortOptions::default()).unwrap();
+    assert!(matches!(recorded.outcome, Outcome::Recorded { .. }), "{:?}", recorded.outcome);
+}
+
 /// Each top-level item's key in our file `path`, declarations aside, sorted.
 fn item_keys(f: &PortFixture, path: &str) -> Vec<String> {
     let mut keys: Vec<String> = layout(&f.read(path)).unwrap().items.into_iter().filter(|i| !i.decl).map(|i| i.key).collect();
@@ -142,12 +161,12 @@ fn split_puts_each_item_in_exactly_one_file() {
     f.write(&f.ours, "crates/pc-algo/src/fx.rs", &ours);
     f.commit_ours("our changes");
     let before = item_keys(&f, "crates/pc-algo/src/fx.rs");
-    upstream(&f, "fx.rs", "//! Effects.\n\nmod blur;\nmod glow;\n\nuse std::fmt::Debug;\nuse blur::blur;\npub use glow::Glow;\n\nfn sharpen() {}\n");
+    upstream(&f, "fx.rs", "//! Effects.\n\nmod blur;\nmod glow;\n\nuse std::fmt::{Debug, Display};\nuse blur::blur;\npub use glow::Glow;\n\nfn sharpen() {}\n");
     upstream(&f, "fx/blur.rs", "/// Blurs by one.\npub(super) fn blur(x: u32) -> u32 {\n    x + 1\n}\n");
     upstream(&f, "fx/glow.rs", "use super::blur;\n\npub struct Glow;\n\nimpl Glow {\n    pub(super) fn run(&self) -> u32 {\n        blur(1)\n    }\n}\n");
     let sha = f.commit_upstream("split fx.rs");
 
-    let lines = split(&f, &sha).unwrap();
+    let (lines, row) = split(&f, &sha).unwrap();
     assert_eq!(
         lines,
         [
@@ -163,21 +182,33 @@ fn split_puts_each_item_in_exactly_one_file() {
     );
     assert_eq!(
         f.read("crates/pc-algo/src/fx.rs"),
-        "//! Effects.\n\nuse std::fmt::Debug;\nmod blur;\nmod glow;\nuse blur::blur;\npub use glow::Glow;\n\nfn sharpen() {}\n\n/// Ours only.\nfn local_only() -> u32 {\n    blur(3)\n}\n"
+        "//! Effects.\n\nmod blur;\nmod glow;\nuse std::fmt::{Debug, Display};\nuse blur::blur;\npub use glow::Glow;\n\nfn sharpen() {}\n\n/// Ours only.\nfn local_only() -> u32 {\n    blur(3)\n}\n"
     );
     let mut after: Vec<String> = ["fx.rs", "fx/blur.rs", "fx/glow.rs"].iter().flat_map(|p| item_keys(&f, &format!("crates/pc-algo/src/{p}"))).collect();
     after.sort();
     assert_eq!(after, before);
     let staged = git(&f.ours, &["diff", "--cached", "--name-status"]);
     assert_eq!(staged, "M\tcrates/pc-algo/src/fx.rs\nA\tcrates/pc-algo/src/fx/blur.rs\nA\tcrates/pc-algo/src/fx/glow.rs");
-    assert_eq!(f.read("docs/PORTS.md"), PORTS_INTRO);
+    let files = "`crates/pc-algo/src/fx/blur.rs`<br>`crates/pc-algo/src/fx/glow.rs`<br>`crates/pc-algo/src/fx.rs`";
+    assert!(row.contains(&format!("| split fx.rs | {files} |")), "{row}");
+    assert!(f.read("docs/PORTS.md").ends_with(&format!("{row}\n")));
 }
 
 #[test]
-fn split_refuses_an_item_in_two_files_or_in_none() {
+fn split_refuses_an_item_in_two_files_or_in_none_and_any_edit() {
     let f = PortFixture::new("adopt-split-refused");
     let y = "pub struct A;\n\nimpl A {\n    fn f() {}\n    fn g() {}\n}\n\nfn h() {}\n";
-    both(&f, &[("y.rs", y), ("z.rs", "fn old_name() {}\n\nfn keep() {}\n\nfn other() {}\n")]);
+    let t = "fn f() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {}\n}\n";
+    both(
+        &f,
+        &[
+            ("y.rs", y),
+            ("z.rs", "fn old_name() {}\n\nfn keep() {}\n\nfn other() {}\n"),
+            ("w.rs", "fn a() {}\n\nfn b() {}\n"),
+            ("o.rs", "fn o() {}\n"),
+            ("t.rs", t),
+        ],
+    );
 
     upstream(&f, "y.rs", "mod more;\n\npub struct A;\n\nimpl A {\n    fn f() {}\n}\n");
     upstream(&f, "y/more.rs", "use super::A;\n\nimpl A {\n    fn g() {}\n}\n\nfn h() {}\n");
@@ -190,4 +221,19 @@ fn split_refuses_an_item_in_two_files_or_in_none() {
     let sha = f.commit_upstream("split z.rs, renaming old_name");
     let why = refusal(&f, split(&f, &sha));
     assert!(why.contains("crates/pc-algo/src/z.rs: `fn old_name` is in none of the files after the split"), "{why}");
+
+    upstream(&f, "w.rs", "mod part;\n\nfn b() {\n    1;\n}\n");
+    upstream(&f, "w/part.rs", "fn a() {}\n");
+    upstream(&f, "o.rs", "fn o() {\n    2;\n}\n");
+    let sha = f.commit_upstream("split w.rs, with fixes");
+    let why = refusal(&f, split(&f, &sha));
+    assert!(why.contains("crates/algo/src/w.rs: changes `fn b` beyond its visibility"), "{why}");
+    assert!(why.contains("crates/algo/src/o.rs: changes `fn o` beyond its visibility"), "{why}");
+
+    upstream(&f, "t.rs", "fn f() {}\n\n#[cfg(test)]\nmod tests;\n");
+    upstream(&f, "t/tests.rs", "#[test]\nfn t() {}\n");
+    let sha = f.commit_upstream("move t.rs tests to t/tests.rs");
+    let why = refusal(&f, split(&f, &sha));
+    assert!(why.contains("crates/algo/src/t/tests.rs: holds the body of an inline `mod tests` moved to its own file"), "{why}");
+    assert_eq!(f.read("docs/PORTS.md"), PORTS_INTRO);
 }

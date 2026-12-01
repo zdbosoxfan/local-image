@@ -11,7 +11,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use self::items::{Item, Layout, layout};
+use self::items::{Item, Layout, layout, shape};
 use super::git::{cat_blobs, git_out, is_ancestor, prefetch, raw_changes};
 use super::pathmap::Route;
 use super::port::{Change, Commit, Local, apply_three_way, checked_commit, commit_row, local_state, mapped_patch, with_commit_row};
@@ -37,14 +37,15 @@ pub fn run(task: &str, root: &Path, upstream_dir: &Path, args: &[String]) -> Res
             eprintln!("{}", moved.said);
         }
         if !moved.unmerged.is_empty() {
-            bail!("conflicts left in the tree:\n{}\nresolve them, then run `cargo xtask port {repo} {sha} --record`", moved.unmerged);
+            bail!("conflicts left in the tree:\n{}\nresolve them, commit, then run `cargo xtask port {repo} {sha} --record`", moved.unmerged);
         }
         println!("{}\nthe moves are staged and the docs/PORTS.md row is not", moved.row);
     } else {
-        for line in adopt_split(root, repo, sha, upstream_dir)? {
+        let (lines, row) = adopt_split(root, repo, sha, upstream_dir)?;
+        for line in lines {
             println!("{line}");
         }
-        println!("the split is staged; build and test the crates, then run `cargo xtask port {repo} {sha} --record`");
+        println!("{row}\nthe split is staged and the docs/PORTS.md row is not; build and test the crates before committing");
     }
     Ok(())
 }
@@ -68,9 +69,10 @@ struct Moved {
 /// file of the upstream's is not ours or its new path is taken in our tree, or if the commit
 /// changes anything else.
 fn adopt_move(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result<Moved> {
-    let Commit { upstream, clone, sha, ports, map } = checked(root, key, rev, upstream_dir)?;
-    let moved_since = |at: &str| is_ancestor(&clone, at, &sha);
-    let changes = raw_changes(&clone, &sha, None)?;
+    let commit = checked(root, key, rev, upstream_dir)?;
+    let Commit { clone, sha, map, .. } = &commit;
+    let moved_since = |at: &str| is_ancestor(clone, at, sha);
+    let changes = raw_changes(clone, sha, None)?;
     let mut problems = Vec::new();
     // A file moved unchanged is a deletion and an addition of the same blob.
     let (mut deleted, mut added): (BTreeMap<&str, Vec<&str>>, BTreeMap<&str, Vec<&str>>) = Default::default();
@@ -133,17 +135,15 @@ fn adopt_move(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result<
     if problems.is_empty() && moves.is_empty() {
         problems.push("it moves no file of ours".to_string());
     }
-    refuse(&sha, &problems)?;
+    refuse(sha, &problems)?;
 
-    let patch = mapped_patch(&clone, &sha, &placed)?;
-    refuse(&sha, &not_declarations(&String::from_utf8_lossy(&patch)))?;
-    let subject = git_out(&clone, &["show", "-s", "--no-show-signature", "--format=%s", &sha])?;
+    let patch = mapped_patch(clone, sha, &placed)?;
+    refuse(sha, &not_declarations(&String::from_utf8_lossy(&patch)))?;
     let ours: Vec<&str> = moves.iter().map(|(_, to)| to.as_str()).chain(placed.iter().map(|c| c.ours.as_str())).collect();
-    let row = commit_row(upstream, &sha, &subject, &ours);
-    let recorded = with_commit_row(&ports, &row, &sha)?;
+    let (row, recorded) = row(&commit, &ours)?;
 
     // The edits go first: a failed apply leaves nothing behind, and they touch none of the moved files.
-    let (said, unmerged) = if placed.is_empty() { Default::default() } else { apply_three_way(root, &clone, &placed, patch)? };
+    let (said, unmerged) = if placed.is_empty() { Default::default() } else { apply_three_way(root, clone, &placed, patch)? };
     for (from, to) in &moves {
         if let Some(dir) = Path::new(to).parent() {
             std::fs::create_dir_all(root.join(dir)).with_context(|| format!("creating {}", dir.display()))?;
@@ -229,22 +229,25 @@ impl Source {
 }
 
 /// `cargo xtask adopt-split <repo> <sha>`: takes the commit's split of files into new files on our
-/// copies. Each new file's donor is the one changed file the commit took any of its items from.
-/// From our copy of a donor, every top-level item the upstream had in it before the commit goes
-/// where the commit put it: to a new file, in the upstream's order and with the upstream's
-/// visibility, under the new file's own header lines; or it stays. Items the upstream never had
-/// stay. The module declarations the commit added to the files it changed are added to ours.
-/// Nothing else of the commit is taken, and nothing is recorded. Refuses the whole commit if a
-/// new file has no donor or two, if an item of ours would land in two files or in none, if we
-/// have none of a new file's items, or if a new file's path is taken in our tree.
-fn adopt_split(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result<Vec<String>> {
-    let Commit { clone, sha, map, .. } = checked(root, key, rev, upstream_dir)?;
-    let moved_since = |at: &str| is_ancestor(&clone, at, &sha);
+/// copies, and returns what it did and the commit's PORTS.md row, which it writes. Each new file's
+/// donor is the one changed file the commit took any of its items from. From our copy of a donor,
+/// every top-level item the upstream had in it before the commit goes where the commit put it: to
+/// a new file, in the upstream's order and with the upstream's visibility, under the new file's
+/// own header lines; or it stays. Items the upstream never had stay. The module declarations the
+/// commit added to or removed from the files it changed are added to or removed from ours.
+/// Refuses the whole commit if it changes anything else (a file that is not Rust, a file's header
+/// lines, or an item it adds, drops or edits beyond its visibility), if a new file has no donor or
+/// two, if an item of ours would land in two files or in none, if we have none of a new file's
+/// items, or if a new file's path is taken in our tree.
+fn adopt_split(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result<(Vec<String>, String)> {
+    let commit = checked(root, key, rev, upstream_dir)?;
+    let Commit { clone, sha, map, .. } = &commit;
+    let moved_since = |at: &str| is_ancestor(clone, at, sha);
     let zero = |id: &str| id.bytes().all(|b| b == b'0');
-    let changes = raw_changes(&clone, &sha, None)?;
+    let changes = raw_changes(clone, sha, None)?;
     let ids: Vec<&str> = changes.iter().filter(|c| c.1.ends_with(".rs")).flat_map(|c| [c.2.as_str(), c.3.as_str()]).filter(|id| !zero(id)).collect();
-    prefetch(&clone, ids.iter().copied())?;
-    let blobs = cat_blobs(&clone, ids.into_iter())?;
+    prefetch(clone, ids.iter().copied())?;
+    let blobs = cat_blobs(clone, ids.into_iter())?;
     let source = |path: &str, id: &str| -> Result<Source> {
         let text = String::from_utf8(blobs.get(id).with_context(|| format!("no blob {id} for {path}"))?.clone())
             .with_context(|| format!("{path} at {id} is not UTF-8"))?;
@@ -262,7 +265,7 @@ fn adopt_split(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result
             }
         };
         match status.as_str() {
-            _ if !path.ends_with(".rs") => lines.push(format!("not taken: {path}")),
+            _ if !path.ends_with(".rs") => problems.push(format!("{path}: not a Rust file; adopt-split takes only splits of Rust files")),
             "A" if root.join(&ours).exists() => problems.push(format!("{path}: we already have {ours}")),
             "A" => new_files.push((ours, source(path, post)?)),
             "M" => changed.push((ours, source(path, pre)?, source(path, post)?)),
@@ -285,7 +288,7 @@ fn adopt_split(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result
             .collect();
         match donors.as_slice() {
             [d] => groups[*d].push((ours, new)),
-            [] => problems.push(format!("{}: none of its items left a file this commit changed", new.path)),
+            [] => problems.push(no_donor(&new, &changed)),
             _ => problems.push(format!(
                 "{}: its items come from {}",
                 new.path,
@@ -297,9 +300,12 @@ fn adopt_split(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result
     // Our files and their new text: each new file, then the file it was cut from.
     let mut writes = Vec::new();
     for ((ours, before, after), group) in changed.iter().zip(groups) {
-        let before_decls: BTreeSet<&str> = before.decls().map(|i| i.key.as_str()).collect();
+        problems.extend(edits(before, after, &group)?);
+        let (before_decls, after_decls): (BTreeSet<&str>, BTreeSet<&str>) =
+            (before.decls().map(|i| i.key.as_str()).collect(), after.decls().map(|i| i.key.as_str()).collect());
         let added: Vec<&Item> = after.decls().filter(|i| !before_decls.contains(i.key.as_str())).collect();
-        if added.is_empty() && group.is_empty() {
+        let removed: BTreeSet<&str> = before_decls.difference(&after_decls).copied().collect();
+        if added.is_empty() && removed.is_empty() && group.is_empty() {
             continue;
         }
         if local_state(root, ours, "")? == Local::Missing {
@@ -316,13 +322,15 @@ fn adopt_split(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result
                     writes.push((path.clone(), new_file(&mine, new, &homes, n + 1)));
                     lines.push(format!("A {path}: {} item(s) from {ours}", homes.iter().filter(|&&h| h == n + 1).count()));
                 }
-                writes.push((ours.clone(), rewrite(&mine, &homes, &decls)));
+                let cut: Vec<bool> = mine.layout.items.iter().zip(&homes).map(|(i, &h)| h != 0 || (i.decl && removed.contains(i.key.as_str()))).collect();
+                writes.push((ours.clone(), rewrite(&mine, &cut, &decls)));
                 lines.push(format!("M {ours}"));
             }
             Err(why) => problems.extend(why),
         }
     }
-    refuse(&sha, &problems)?;
+    refuse(sha, &problems)?;
+    let (row, recorded) = row(&commit, &writes.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>())?;
 
     for (path, text) in &writes {
         if let Some(dir) = Path::new(path).parent() {
@@ -333,7 +341,59 @@ fn adopt_split(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result
     let mut add = vec!["add", "--"];
     add.extend(writes.iter().map(|(path, _)| path.as_str()));
     git_out(root, &add)?;
-    Ok(lines)
+    std::fs::write(root.join("docs/PORTS.md"), recorded).context("docs/PORTS.md")?;
+    Ok((lines, row))
+}
+
+/// One problem per item the commit added, dropped or edited beyond its visibility on its way from
+/// the upstream's donor `before` to `after` and the new files in `group`, and one if it changed
+/// the donor's header lines: edits that adopt-split does not take.
+fn edits(before: &Source, after: &Source, group: &[(String, Source)]) -> Result<Vec<String>> {
+    let mut problems = Vec::new();
+    if before.text[..before.layout.preamble] != after.text[..after.layout.preamble] {
+        problems.push(format!("{}: changes its header lines", after.path));
+    }
+    // Per key: the shapes of its items before, after, and the first file holding it after.
+    let mut shapes: BTreeMap<&str, (Vec<String>, Vec<String>, &str)> = BTreeMap::new();
+    let now = std::iter::once(after).chain(group.iter().map(|(_, new)| new));
+    for (was, src) in std::iter::once((true, before)).chain(now.map(|src| (false, src))) {
+        for item in src.layout.items.iter().filter(|i| !i.decl) {
+            let shape = shape(&src.text[item.start..item.end]).map_err(|why| anyhow!("{}: {why}", src.path))?;
+            let entry = shapes.entry(&item.key).or_default();
+            if was {
+                entry.0.push(shape);
+            } else {
+                entry.1.push(shape);
+                if entry.2.is_empty() {
+                    entry.2 = &src.path;
+                }
+            }
+        }
+    }
+    for (key, (mut had, mut has, at)) in shapes {
+        had.sort();
+        has.sort();
+        if had == has {
+            continue;
+        }
+        problems.push(match (had.is_empty(), has.is_empty()) {
+            (true, _) => format!("{at}: adds `{key}`, which {} did not have", before.path),
+            (_, true) => format!("{}: drops `{key}`", before.path),
+            _ => format!("{}: changes `{key}` beyond its visibility", before.path),
+        });
+    }
+    Ok(problems)
+}
+
+/// Why `new` has no donor among `changed`.
+fn no_donor(new: &Source, changed: &[(String, Source, Source)]) -> String {
+    let stem = Path::new(&new.path).file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    let module = format!("mod {stem}");
+    if changed.iter().any(|(_, before, after)| before.keys().contains(module.as_str()) && after.decls().any(|i| i.key == module)) {
+        format!("{}: holds the body of an inline `{module}` moved to its own file, which adopt-split does not take", new.path)
+    } else {
+        format!("{}: none of its items left a file this commit changed", new.path)
+    }
 }
 
 /// Where each item of `mine` goes: 0 stays in the donor, `n` goes to `group[n - 1]`. An item the
@@ -368,32 +428,34 @@ fn place_items(mine: &Source, before: &Source, after: &Source, group: &[(String,
     if problems.is_empty() { Ok(homes) } else { Err(problems) }
 }
 
-/// `mine` without the items that leave it, with `decls` after its leading declarations.
-fn rewrite(mine: &Source, homes: &[usize], decls: &[&str]) -> String {
+/// `mine` without its items that are `cut`, with `decls` after its last leading declaration that stays.
+fn rewrite(mine: &Source, cut: &[bool], decls: &[&str]) -> String {
     let (text, items) = (&mine.text, &mine.layout.items);
     let lead = items.iter().take_while(|i| i.decl).count();
-    let at = if lead > 0 { items[lead - 1].end } else { mine.layout.preamble };
-    let mut out = text[..at].to_string();
-    if !decls.is_empty() {
-        let sep = if lead > 0 {
-            "\n"
-        } else if at > 0 {
-            "\n\n"
-        } else {
-            ""
-        };
-        out.push_str(&format!("{sep}{}", decls.join("\n")));
-        if at == 0 {
-            out.push_str("\n\n");
+    let last_decl = items[..lead].iter().zip(cut).rev().find(|(_, cut)| !**cut).map(|(i, _)| i.end);
+    let at = last_decl.unwrap_or(mine.layout.preamble);
+    let mut insert = (!decls.is_empty()).then(|| {
+        let decls = decls.join("\n");
+        match (last_decl, at) {
+            (Some(_), _) => format!("\n{decls}"),
+            // A file of items alone; or one whose cut first item leaves its gap to the next.
+            (None, 0) if lead == 0 => format!("{decls}\n\n"),
+            (None, 0) => decls,
+            (None, _) => format!("\n\n{decls}"),
         }
+    });
+    let (mut out, mut pos) = (String::new(), 0);
+    // A cut item takes the gap before it, so the gap before the next item stays.
+    let cuts = items.iter().enumerate().filter(|(n, _)| cut[*n]).map(|(n, item)| (if n == 0 { mine.layout.preamble } else { items[n - 1].end }, item.end));
+    for (start, end) in cuts.chain([(text.len(), text.len())]) {
+        if let Some(decls) = insert.take_if(|_| at <= start) {
+            out.push_str(&text[pos..at]);
+            out.push_str(&decls);
+            pos = at;
+        }
+        out.push_str(&text[pos..start]);
+        pos = end;
     }
-    let mut pos = at;
-    for (n, item) in items.iter().enumerate().filter(|(n, _)| homes[*n] != 0) {
-        out.push_str(&text[pos..item.start]);
-        // The gap after a cut item goes with it; the last item's trailing text stays.
-        pos = items.get(n + 1).map_or(item.end, |next| next.start);
-    }
-    out.push_str(&text[pos..]);
     format!("{}\n", out.trim_end())
 }
 
@@ -425,6 +487,14 @@ fn new_file(mine: &Source, new: &Source, homes: &[usize], home: usize) -> String
     }
     out.push('\n');
     out
+}
+
+/// The commit's PORTS.md row naming `ours`, and docs/PORTS.md with it.
+fn row(commit: &Commit, ours: &[&str]) -> Result<(String, String)> {
+    let subject = git_out(&commit.clone, &["show", "-s", "--no-show-signature", "--format=%s", &commit.sha])?;
+    let row = commit_row(commit.upstream, &commit.sha, &subject, ours);
+    let recorded = with_commit_row(&commit.ports, &row, &commit.sha)?;
+    Ok((row, recorded))
 }
 
 /// [`checked_commit`], with a refusal as an error.
