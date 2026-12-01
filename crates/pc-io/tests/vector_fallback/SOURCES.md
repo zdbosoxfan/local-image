@@ -34,7 +34,7 @@ and existing notice/Save As flow. Keep their PhotoCraft/VectorCraft attribution.
 
 Official format reference: Adobe Photoshop File Formats Specification,
 November 2019, https://www.adobe.com/devnet-apps/photoshop/fileformatashtml/.
-Consulted 2026-10-10. Marker semantics are original Local Image architecture §7
+Consulted 2026-10-10. Marker semantics are original Local Image
 policy, not an Adobe editable feature or a copied upstream format extension.
 
 External Photoshop corpus expected at `corpus/psd`; it is not committed. Both

@@ -6,7 +6,7 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 /// Re-scores every competitor's committed references for `cases` and applies the
-/// B.4 gates. A missing reference is an error: the gate never passes unrun.
+/// benchmark gates. A missing reference is an error: the gate never passes unrun.
 fn compare_references(cases: &[Case], scores: &[Score], preset: &str, strict: bool) -> TestResult {
     let mut competitors = Vec::new();
     for tool in ["vtracer-alpha4", "vtracer-065", "potrace-116"] {
