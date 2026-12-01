@@ -370,6 +370,20 @@ fn custom_shapes_join_the_shapes_panel() {
     assert!(b.2.max(b.3) > 99.9);
 }
 
+#[test]
+fn renaming_a_custom_shape_to_a_taken_name_is_refused() {
+    let mut s = session(8);
+    s.execute("shape.create", json!({"kind": "star", "rect": [0, 0, 30, 30]})).unwrap();
+    s.execute("edit.defineCustomShape", json!({"name": "My Star"})).unwrap();
+    s.execute("edit.defineCustomShape", json!({"name": "Other Star"})).unwrap();
+    for taken in ["Heart", "Other Star"] {
+        let e = s.execute("shape.presets.edit", json!({"action": "rename", "preset": "My Star", "name": taken}));
+        assert!(e.unwrap_err().to_string().contains("already exists"), "{taken}");
+    }
+    assert!(s.edit_state.custom_shapes.iter().any(|c| c.name == "My Star"));
+    s.execute("shape.presets.edit", json!({"action": "rename", "preset": "My Star", "name": "My Star"})).unwrap();
+}
+
 // Tool presets
 
 #[test]
