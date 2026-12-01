@@ -8,7 +8,7 @@
 use crate::{DEFAULT_TOLERANCE, Rasterizer, fill_rasterizer};
 use li_color::convert::{linear_to_srgb, srgb_to_linear};
 use photocraft_color::PixelFormat;
-use photocraft_doc::{Path, vector_design::exchange::VectorWarning};
+use photocraft_doc::Path;
 use photocraft_geom::{Affine, Rect, TILE_SIZE};
 use photocraft_raster::Surface;
 use std::collections::BTreeMap;
@@ -574,24 +574,6 @@ impl CompiledMesh {
         }
         Ok(s)
     }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExportFormat {
-    Pdf,
-    Svg,
-    Psd,
-}
-/// krilla 0.8.2 has linear/radial/sweep/pattern paint, no type 6/7 public shading API.
-/// A future provider must also represent linear-light colour, dither and point alpha.
-pub fn raster_fallback_warning(warnings: &mut Vec<VectorWarning>, format: ExportFormat) {
-    if warnings.iter().any(|w| w.feature == "gradient_mesh") {
-        return;
-    }
-    warnings.push(VectorWarning {
-        feature: "gradient_mesh".into(),
-        object: None,
-        message: format!("Gradient mesh paint was rasterized for {format:?}; mesh points lost editability."),
-    });
 }
 #[cfg(test)]
 #[path = "../tests/mesh_paint/tests.rs"]
