@@ -366,7 +366,7 @@ impl OutputSpace {
     /// rounded BT.709 weights the pipeline has always used (byte-identical previews and exports).
     pub fn luma(self) -> [f32; 3] {
         match self {
-            OutputSpace::Srgb => [0.2126, 0.7152, 0.0722],
+            OutputSpace::Srgb => crate::LUMA_709,
             o => o.rgb_space().luma().map(|v| v as f32),
         }
     }
