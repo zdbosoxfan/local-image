@@ -37,6 +37,9 @@ const BATCH: usize = 8;
 /// Packages whose tests need a GPU; elsewhere they would pass without running.
 const GPU_PACKAGES: [&str; 3] = ["photocraft-gpu", "lightcraft-gpu", "li-gpu"];
 const LOCK: &str = "target/upstream/auto-port.lock";
+/// Gives Rust files git's Rust hunk headers, which name the `fn` around a change even inside an
+/// `impl` or `mod` block; the clones set no diff driver, and git's default names the block.
+const RUST_DIFF: &str = "target/upstream/auto-port.gitattributes";
 const USAGE: &str = "usage: cargo xtask auto-port [--repo R] [--limit N] [--retry-needs-help] [--upstream-dir DIR] [--report PATH]";
 
 /// Returns the exit status: 0 when every commit walked was ported or skipped, 4 when some need
@@ -247,9 +250,11 @@ struct Touches {
 }
 
 impl Touches {
-    fn read(clone: &Path, sha: &str) -> Result<Touches> {
+    /// Reads `sha` with the hunk headers that the git attributes file `rust_diff` gives.
+    fn read(clone: &Path, sha: &str, rust_diff: &Path) -> Result<Touches> {
         let files = raw_changes(clone, sha, None)?.into_iter().map(|(status, path, ..)| (status.chars().next().unwrap_or('?'), path)).collect();
-        let patch = git_out(clone, &["diff-tree", "-p", "-U0", "--no-renames", "--no-commit-id", "--no-color", "--no-ext-diff", sha])?;
+        let attributes = format!("core.attributesFile={}", rust_diff.display());
+        let patch = git_out(clone, &["-c", &attributes, "diff-tree", "-p", "-U0", "--no-renames", "--no-commit-id", "--no-color", "--no-ext-diff", sha])?;
         let (mut lines, mut functions, mut path, mut in_hunk) = (0, BTreeSet::new(), None::<&str>, false);
         for line in patch.lines() {
             if line.starts_with("diff --git ") {
@@ -350,6 +355,9 @@ impl Walk<'_> {
         let listed = git_out(&clone, &["rev-list", "--reverse", "--topo-order", "--no-merges", &format!("{cutoff}..origin/HEAD")])?;
         let range: Vec<String> = listed.lines().map(str::to_string).collect();
         let ported = Ported::read(&md, self.upstream)?;
+        let rust_diff = root.join(RUST_DIFF);
+        std::fs::create_dir_all(rust_diff.parent().context(RUST_DIFF)?)?;
+        std::fs::write(&rust_diff, "*.rs diff=rust\n").context(RUST_DIFF)?;
         let mut ledger = Ledger::load(root, self.upstream)?;
         let skipped: BTreeSet<String> = ledger.latest().filter(|r| r.state == State::Skipped).map(|r| r.sha.clone()).collect();
         self.retried = ledger.latest().filter(|r| r.state == State::FailedTests).map(|r| (r.sha.clone(), r.detail.clone())).collect();
@@ -376,7 +384,7 @@ impl Walk<'_> {
                         let (index, sha, subject) = (kept[n].index, kept[n].sha.clone(), kept[n].subject.clone());
                         walked.retain(|w| w.index < index);
                         open.retain(|(j, _)| *j < index);
-                        open.push((index, Touches::read(&clone, &sha)?));
+                        open.push((index, Touches::read(&clone, &sha, &rust_diff)?));
                         walked.push(Walked { index, sha, subject, fate: Fate::Left(State::FailedTests, "failed-tests", why) });
                         (i, tested_at) = (index + 1, index + 1);
                     }
@@ -390,7 +398,7 @@ impl Walk<'_> {
             let sha = &range[i];
             if to_walk.contains(sha.as_str()) {
                 let subject = git_out(&clone, &["show", "-s", "--no-show-signature", "--format=%s", sha])?;
-                let touches = Touches::read(&clone, sha)?;
+                let touches = Touches::read(&clone, sha, &rust_diff)?;
                 let fate = match self.failed.get(sha) {
                     Some(why) => Fate::Left(State::FailedTests, "failed-tests", why.clone()),
                     None => self.fate(sha, &subject, &map, auto, &clone, &touches, &open)?,
@@ -400,7 +408,7 @@ impl Walk<'_> {
                 }
                 walked.push(Walked { index: i, sha: sha.clone(), subject, fate });
             } else if !ported.contains(sha) && !skipped.contains(sha) {
-                open.push((i, Touches::read(&clone, sha)?));
+                open.push((i, Touches::read(&clone, sha, &rust_diff)?));
             }
             i += 1;
         }

@@ -52,6 +52,9 @@ fn lines(prefix: &str, changes: &[(usize, &str)]) -> String {
 }
 
 const TONE: &str = "fn lift() {\n    a1\n    a2\n    a3\n    a4\n    a5\n    a6\n    a7\n    a8\n    a9\n    a10\n}\n";
+/// Two methods of one `impl` block.
+const METHODS: &str =
+    "impl Tone {\n    fn a() {\n        a1\n        a2\n        a3\n    }\n\n    fn b() {\n        b1\n        b2\n        b3\n        b4\n    }\n}\n";
 const BRANCH: &str = "auto-port/photocraft";
 
 /// Upstream PhotoCraft (`upstream/photocraft`) with blur.rs, sharpen.rs and curve.rs, and our
@@ -257,6 +260,21 @@ fn subjects_sizes_followed_renames_conflicts_and_gaps_are_not_ported() -> Result
     );
     assert!(f.on_branch("docs/PORTS.md").contains(&format!("| PhotoCraft | `{release}` |")), "only the skipped commit is closed");
     assert_eq!(f.on_branch("crates/pc-algo/src/sharpen.rs"), lines("s", &[]).trim_end(), "the followed port is undone");
+    Ok(())
+}
+
+#[test]
+fn a_change_to_another_method_of_the_same_impl_block_is_not_a_gap() -> Result<()> {
+    let f = Fixture::new("auto-port-methods");
+    let added = f.upstream("crates/algo/src/tone.rs", METHODS, "Add tone");
+    write_file(&f.ours, "crates/pc-algo/src/tone.rs", &METHODS.replace("a2", "a2 ours"));
+    f.set_cutoff(&added);
+    let conflict = f.upstream("crates/algo/src/tone.rs", &METHODS.replace("a2", "a2 upstream"), "Rework a");
+    f.upstream("crates/algo/src/tone.rs", &METHODS.replace("a2", "a2 upstream").replace("b4", "b4 upstream"), "Fix b");
+    f.auto_port(&mut FakeChecks::default())?;
+
+    assert_eq!(f.ledger(), [format!("{conflict}\tneeds-help\tconflict\tcrates/pc-algo/src/tone.rs")]);
+    assert_eq!(f.on_branch("crates/pc-algo/src/tone.rs"), METHODS.replace("a2", "a2 ours").replace("b4", "b4 upstream").trim_end());
     Ok(())
 }
 
