@@ -571,13 +571,7 @@ impl Preview {
         widgets::surface(ui, rect, t.canvas, false);
         painter.rect_stroke(rect, t.radius_sm, Stroke::new(1.0, t.field_border), StrokeKind::Inside);
         let Some(img) = self.image.clone() else {
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                tl!("Choose or generate an image."),
-                crate::theme::medium(12.5),
-                t.text_dim,
-            );
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, tl!("Choose or generate an image."), crate::theme::medium(12.5), t.text_dim);
             return;
         };
         if response.clicked() || response.drag_started() {
