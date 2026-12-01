@@ -25,7 +25,7 @@ impl State {
     pub fn open(&mut self, s: &Session, access: Access, ids: &[LayerId]) -> Result<()> {
         let plan = recolor::begin(s, access, ids)?;
         self.count = plan.colors.len();
-        self.hex = plan.rows.iter().map(|r| hex(r.to)).collect();
+        self.hex = row_hex(&plan);
         self.plan = Some(plan);
         self.generation = self.generation.wrapping_add(1);
         self.preview = None;
@@ -45,6 +45,17 @@ impl State {
 }
 fn hex(c: Color) -> String {
     c.to_rgba8()[..3].iter().map(|v| format!("{v:02X}")).collect()
+}
+/// The hex text shown for each row's assigned colour.
+fn row_hex(plan: &Plan) -> Vec<String> {
+    plan.rows.iter().map(|r| hex(r.to)).collect()
+}
+fn valid_hex(value: &str) -> bool {
+    value.len() == 6 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+/// A swatch group name is needed only when the result is saved as a group.
+fn valid_group(save_group: bool, name: &str) -> bool {
+    !save_group || photocraft_doc::vector_design::swatches::validate_name(name).is_ok()
 }
 fn color_button(ui: &mut egui::Ui, color: &mut Color) -> bool {
     let mut bytes = color.to_rgba8();
@@ -79,7 +90,7 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
                     match plan.reduce(state.count, plan.seed) {
                         Ok(()) => {
                             state.dirty = true;
-                            state.hex = plan.rows.iter().map(|r| hex(r.to)).collect();
+                            state.hex = row_hex(plan);
                         }
                         Err(e) => error = Some(e.to_string()),
                     }
@@ -95,7 +106,7 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
             egui::ScrollArea::vertical().max_height(300.).show(ui, |ui| {
                 for row in 0..plan.rows.len() {
                     let frame = egui::Frame::group(ui.style());
-                    let (inner, dropped) = ui.dnd_drop_zone::<usize, _>(frame, |ui| {
+                    let (_, dropped) = ui.dnd_drop_zone::<usize, _>(frame, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(format!("{} {}", tl!("Row"), row + 1));
                             for &i in &plan.rows[row].from {
@@ -113,8 +124,7 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
                             let response = ui.add(egui::TextEdit::singleline(value).desired_width(70.).id(egui::Id::new(("recolor_hex", row))));
                             state.dirty |= response.changed();
                             if response.changed()
-                                && value.len() == 6
-                                && value.bytes().all(|b| b.is_ascii_hexdigit())
+                                && valid_hex(value)
                                 && let Ok(value) = u32::from_str_radix(value, 16)
                             {
                                 let alpha = plan.rows[row].to.alpha;
@@ -125,7 +135,6 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
                             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, format!("{} {}", tl!("Assign Row"), row + 1)));
                         });
                     });
-                    let _ = inner;
                     if let Some(color) = dropped {
                         move_color = Some((*color, row));
                     }
@@ -135,13 +144,13 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
                 if ui.button(tl!("Randomize Order")).clicked() {
                     plan.seed = plan.seed.wrapping_add(1);
                     plan.randomize_order(plan.seed);
-                    state.hex = plan.rows.iter().map(|r| hex(r.to)).collect();
+                    state.hex = row_hex(plan);
                     state.dirty = true;
                 }
                 if ui.button(tl!("Randomize Saturation/Brightness")).clicked() {
                     plan.seed = plan.seed.wrapping_add(1);
                     plan.randomize_saturation_brightness(plan.seed);
-                    state.hex = plan.rows.iter().map(|r| hex(r.to)).collect();
+                    state.hex = row_hex(plan);
                     state.dirty = true;
                 }
             });
@@ -156,13 +165,12 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
             if let Some(e) = &state.error {
                 ui.colored_label(egui::Color32::RED, e);
             }
-            let valid_hex = state.hex.iter().all(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()));
-            if !valid_hex {
+            let hex_ok = state.hex.iter().all(|v| valid_hex(v));
+            if !hex_ok {
                 ui.colored_label(egui::Color32::RED, tl!("Enter six hexadecimal digits"));
             }
-            let valid_group = !state.save_group || photocraft_doc::vector_design::swatches::validate_name(&state.group_name).is_ok();
             ui.horizontal(|ui| {
-                if ui.add_enabled(valid_hex && valid_group, egui::Button::new(tl!("Apply"))).clicked() {
+                if ui.add_enabled(hex_ok && valid_group(state.save_group, &state.group_name), egui::Button::new(tl!("Apply"))).clicked() {
                     plan.save_group = state.save_group.then(|| state.group_name.clone());
                     result = Some(plan.clone());
                     cancel = true;
@@ -176,7 +184,7 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
             match plan.move_color(color, row) {
                 Ok(()) => {
                     state.dirty = true;
-                    state.hex = plan.rows.iter().map(|r| hex(r.to)).collect();
+                    state.hex = row_hex(plan);
                 }
                 Err(e) => error = Some(e.to_string()),
             }
@@ -198,8 +206,8 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
         state.generation = state.generation.wrapping_add(1);
         state.preview = None;
         if state.preview_enabled
-            && state.hex.iter().all(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
-            && (!state.save_group || photocraft_doc::vector_design::swatches::validate_name(&state.group_name).is_ok())
+            && state.hex.iter().all(|v| valid_hex(v))
+            && valid_group(state.save_group, &state.group_name)
             && let Some(plan) = &state.plan
         {
             match recolor::prepare(s, access, plan) {
