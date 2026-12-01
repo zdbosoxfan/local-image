@@ -1,4 +1,4 @@
-//! Type layers in the real-file corpus (`corpus/psd`, gitignored; feature `corpus`, copied in by
+//! Type layers in the real-file corpus (`corpus/psd`, not committed; feature `corpus`, copied in by
 //! hand; a missing corpus fails).
 //!
 //! For every text layer: the TySh/EngineData model must parse (text, fonts, sizes, colours,
