@@ -250,7 +250,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shared_notice_parity_retains_warnings_and_persistent_guidance() {
+    fn active_cap_keeps_guidance_and_newest_and_completion_merges_details() {
         let mut active = vec![Notice { id: 1, dismiss_pref: Some("guidance".into()), ..Default::default() }];
         let mut history = Vec::new();
         let mut omitted = 0;
