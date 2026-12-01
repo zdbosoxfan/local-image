@@ -20,6 +20,14 @@ impl SourcePath {
         *self.matches.entry(path.into()).or_insert_with(|| self.canonical.as_ref().zip(std::fs::canonicalize(path).ok().as_ref()).is_some_and(|(a, b)| a == b))
     }
 }
+fn each_layer(layers: &[Layer], f: &mut impl FnMut(&Layer)) {
+    for layer in layers {
+        f(layer);
+        if let Some(children) = layer.children() {
+            each_layer(children, f);
+        }
+    }
+}
 fn layers_mut(layers: &mut [Layer], f: &mut impl FnMut(&mut Layer) -> bool) -> bool {
     let mut changed = false;
     for layer in layers {
@@ -109,8 +117,7 @@ impl Session {
         let mut affected = HashSet::new();
         let mut keys = HashSet::new();
         for state in &self.docs {
-            let mut inspect = (*state.doc).clone();
-            let mut scan = |layer: &mut Layer| {
+            let mut scan = |layer: &Layer| {
                 if let LayerContent::Smart(smart) = &layer.content {
                     let direct = matches!(&smart.source,SmartSource::Linked{path} if source.matches(path));
                     let linked = source_of(smart).is_some_and(|path| source.matches(path));
@@ -124,11 +131,10 @@ impl Session {
                         }
                     }
                 }
-                false
             };
-            layers_mut(&mut inspect.layers, &mut scan);
-            for symbol in &mut inspect.symbols {
-                layers_mut(&mut symbol.layers, &mut scan);
+            each_layer(&state.doc.layers, &mut scan);
+            for symbol in &state.doc.symbols {
+                each_layer(&symbol.layers, &mut scan);
             }
         }
         if self.jobs.conflicts_source_rebase(&affected, &keys, |path| source.matches(path)) || self.live_commit.is_some() {
