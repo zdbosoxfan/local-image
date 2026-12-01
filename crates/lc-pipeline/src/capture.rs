@@ -472,7 +472,7 @@ mod refvec_tests {
 }
 
 #[cfg(test)]
-mod sensor_protection_regression {
+mod sensor_clipping_tests {
     use super::*;
     use crate::{ClipConfidence, SourceInfo, StageCache};
     use lightcraft_develop::DevelopSettings;
