@@ -169,6 +169,47 @@ mod tests {
         assert!(encode(&json!({"prompt":"x".repeat(MAX_BYTES - base + 1)})).is_err());
         assert!(encode(&json!({"escaped":"\n".repeat(MAX_BYTES / 2)})).is_err(), "wire escaping also counts");
     }
+    /// The `liGM` block is the magic, the JSON's length (u32 BE), the JSON, and zero padding to an
+    /// even length.
+    #[test]
+    fn attach_frames_generation_after_magic_and_length() {
+        for (value, expected) in
+            [(json!({"prompt":"x"}), &b"LIGEN001\0\0\0\x0e{\"prompt\":\"x\"}"[..]), (json!({"prompt":"xy"}), &b"LIGEN001\0\0\0\x0f{\"prompt\":\"xy\"}\0"[..])]
+        {
+            let mut record = LayerRecord::default();
+            let mut left = DOCUMENT_BYTES;
+            attach(&layer(value), &mut record, &mut left).unwrap();
+            assert_eq!(record.block(&KEY).unwrap().data, expected);
+        }
+    }
+    /// `restore` takes one `liGM` block with at most one trailing zero byte, and refuses a
+    /// non-zero pad byte, a length past the data or a second block.
+    #[test]
+    fn generation_restore_accepts_only_well_framed_records() {
+        let json = br#"{"prompt":"kept"}"#;
+        let framed = |tail: &[u8]| {
+            let mut framed = record(json);
+            framed.blocks[0].data.extend_from_slice(tail);
+            framed
+        };
+        let mut past_end = framed(&[]);
+        past_end.blocks[0].data[8..12].copy_from_slice(&(json.len() as u32 + 1).to_be_bytes());
+        let mut two_blocks = framed(&[]);
+        two_blocks.blocks.push(two_blocks.blocks[0].clone());
+        for (case, record, accepted) in [
+            ("no padding", framed(&[]), true),
+            ("one zero", framed(&[0]), true),
+            ("two zeros", framed(&[0; 2]), false),
+            ("three zeros", framed(&[0; 3]), false),
+            ("four zeros", framed(&[0; 4]), false),
+            ("non-zero pad", framed(&[1]), false),
+            ("length past the data", past_end, false),
+            ("two blocks", two_blocks, false),
+        ] {
+            let mut left = DOCUMENT_BYTES;
+            assert_eq!(restore(&record, &mut left).is_ok(), accepted, "{case}");
+        }
+    }
     #[test]
     fn generation_malformed_records_never_consume_budget() {
         let valid = record(br#"{"prompt":"kept"}"#);

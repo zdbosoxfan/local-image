@@ -269,6 +269,51 @@ mod tests {
         }
     }
 
+    /// The `liED` block is the magic, the JSON's length (u32 BE), the JSON, and zero padding to an
+    /// even length.
+    #[test]
+    fn attach_frames_the_record_after_magic_and_length() {
+        let layer = shape_layer();
+        let LayerContent::Shape(shape) = &layer.content else { panic!("shape") };
+        let mut record = LayerRecord::default();
+        attach(&layer, &mut record).unwrap();
+        let content = json!({"kind":"shape", "path":shape.path, "fill":shape.fill, "stroke":shape.stroke, "live":shape.live, "mask":layer.vector_mask});
+        let json = serde_json::to_vec(&json!({"version":1, "record":fingerprint(&LayerRecord::default()), "content":content})).unwrap();
+        let mut expected = b"LIEDIT01".to_vec();
+        expected.extend_from_slice(&(json.len() as u32).to_be_bytes());
+        expected.extend_from_slice(&json);
+        expected.resize(expected.len().next_multiple_of(2), 0);
+        assert_eq!(record.block(&KEY).unwrap().data, expected);
+    }
+
+    /// `restore` takes the first `liED` block with up to three trailing zero bytes, and refuses a
+    /// non-zero pad byte or a length past the data.
+    #[test]
+    fn restore_accepts_only_well_framed_records() {
+        let mut attached = LayerRecord::default();
+        attach(&shape_layer(), &mut attached).unwrap();
+        let data = &attached.block(&KEY).unwrap().data;
+        let len = u32::from_be_bytes(data[8..12].try_into().unwrap()) as usize;
+        let framed = |tail: &[u8]| [&data[..12 + len], tail].concat();
+        let mut past_end = framed(&[]);
+        past_end[8..12].copy_from_slice(&(len as u32 + 1).to_be_bytes());
+        for (case, blocks, accepted) in [
+            ("no padding", vec![framed(&[])], true),
+            ("one zero", vec![framed(&[0])], true),
+            ("two zeros", vec![framed(&[0; 2])], true),
+            ("three zeros", vec![framed(&[0; 3])], true),
+            ("four zeros", vec![framed(&[0; 4])], false),
+            ("non-zero pad", vec![framed(&[1])], false),
+            ("length past the data", vec![past_end], false),
+            ("a second block", vec![framed(&[]), b"not a record".to_vec()], true),
+        ] {
+            let record = LayerRecord { blocks: blocks.into_iter().map(|data| TaggedBlock::new(KEY, data)).collect(), ..Default::default() };
+            let mut layer = Layer::new("fallback", LayerContent::Raster(Surface::new(PixelFormat::RGBA8)));
+            let mut remaining = 2 * 1024 * 1024;
+            assert_eq!(restore(&mut layer, &record, PixelFormat::RGBA8, Rect::new(0, 0, 64, 64), &mut remaining).is_ok(), accepted, "{case}");
+        }
+    }
+
     #[test]
     fn private_dash_payloads_are_rejected_before_stroker_or_allocation() {
         let layer = shape_layer();
