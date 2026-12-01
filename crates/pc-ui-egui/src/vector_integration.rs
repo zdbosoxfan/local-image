@@ -1138,6 +1138,13 @@ pub fn menu(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, _params: &se
         };
         return Some(app.vector_transform_tools.open_dialog(&app.session, &ids).map(|()| serde_json::json!({"handled":true})).map_err(|e| e.to_string()));
     }
+    if id == "ui.vector.livePaint.make" {
+        let mut live = crate::live_paint::state(ctx);
+        live.set_targets(ids);
+        let result = live.make(&mut app.session);
+        crate::live_paint::store(ctx, live);
+        return Some(result.map(|()| serde_json::json!({"handled":true})));
+    }
     if let Some(command) = id.strip_prefix("ui.vector.path.").or_else(|| (id == "object.path.join").then_some("join")) {
         return Some(crate::object_path::app_hooks::menu_command(app, ctx, command).map(|()| serde_json::json!({"handled":true})).map_err(|e| e.to_string()));
     }
@@ -1436,7 +1443,7 @@ pub fn disabled_reason(app: &PhotocraftApp, id: &str) -> Option<String> {
         || id.starts_with("vector.object.")
         || id.starts_with("object.clippingMask.")
         || id.starts_with("object.compoundPath.")
-        || matches!(id, "object.path.join" | "vector.transform.again")
+        || matches!(id, "object.path.join" | "vector.transform.again" | "ui.vector.livePaint.make")
         || (app.session.prefs().toolbar.persona == Persona::Vector
             && (matches!(id, "layer.groupLayers" | "layer.ungroupLayers" | "type.convertToShape") || id.starts_with("layer.arrange.")));
     if object && app.session.prefs().toolbar.persona != Persona::Vector {
