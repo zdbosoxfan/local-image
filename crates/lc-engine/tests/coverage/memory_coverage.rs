@@ -1,18 +1,11 @@
 use lightcraft_engine::Session;
 use lightcraft_engine::memory::{
-    WorkGate, cache_share, default_budget, gpu_usage, in_background, is_background, release, set_release_hook, work_gate,
+    WorkGate, cache_share, default_budget, gpu_usage, in_background, is_background, release, work_gate,
 };
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
-
-static RELEASE_HOOK_CALLS: AtomicUsize = AtomicUsize::new(0);
-
-fn increment_release_count() {
-    RELEASE_HOOK_CALLS.fetch_add(1, Ordering::SeqCst);
-}
 
 #[test]
 fn default_budget_respects_bounds() {
@@ -82,13 +75,16 @@ fn in_background_nested_restores_previous_state() {
 }
 
 #[test]
-fn release_hook_called_once_per_call() {
-    set_release_hook(increment_release_count);
-    let before = RELEASE_HOOK_CALLS.load(Ordering::SeqCst);
+fn release_hands_freed_allocator_pages_back() {
+    // Free well over the allocator's large-block threshold. After `release()` a second release
+    // must find little left (on platforms that unmap large frees both find nothing).
+    let blocks: Vec<Vec<u8>> = (1..=16).map(|i| vec![i as u8; 16 << 20]).collect();
+    let last_bytes: u64 = blocks.iter().map(|b| u64::from(b[b.len() - 1])).sum();
+    assert_eq!(last_bytes, 136);
+    drop(blocks);
     release();
-    assert_eq!(RELEASE_HOOK_CALLS.load(Ordering::SeqCst), before + 1);
-    release();
-    assert_eq!(RELEASE_HOOK_CALLS.load(Ordering::SeqCst), before + 2);
+    let left = lightcraft_sysmem::release_free_memory();
+    assert!(left < 64 << 20, "release() left {left} freed bytes with the allocator");
 }
 
 #[test]

@@ -242,22 +242,12 @@ pub struct MemoryReport {
 }
 
 static HEAP: OnceLock<fn() -> HeapUsage> = OnceLock::new();
-static RELEASE: OnceLock<fn()> = OnceLock::new();
-
-/// Install a hook that hands memory the allocator keeps after frees back to the system (first
-/// call wins). The macOS allocator keeps freed large blocks resident (reusable, but counted in
-/// the resident size) until the system runs short; the apps install
-/// `malloc_zone_pressure_relief` so the resident size follows what is actually held.
-pub fn set_release_hook(f: fn()) {
-    let _ = RELEASE.set(f);
-}
 
 /// Return freed memory to the system now (after large temporaries were dropped: a decode, an
-/// import). No-op without a hook.
+/// import), so the resident size follows what is actually held. See
+/// [`lightcraft_sysmem::release_free_memory`].
 pub fn release() {
-    if let Some(f) = RELEASE.get() {
-        f();
-    }
+    lightcraft_sysmem::release_free_memory();
 }
 
 /// Install the heap counter of an instrumented binary (first call wins).
