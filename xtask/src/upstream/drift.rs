@@ -8,10 +8,8 @@ use anyhow::{Context, Result, bail};
 use super::git::{cat_blobs, resolve_commit, tree_blobs};
 use super::markers::review_markers;
 use super::pathmap::{PathMap, load_path_maps};
+use super::shim::{Shim, load_shim};
 use super::{UPSTREAMS, Upstream, by_key};
-
-/// Upstream crate paths and the paths we say instead, per upstream.
-const IDENTS: &str = "docs/upstream-idents.toml";
 
 /// What `upstream-drift` prints.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -20,8 +18,8 @@ pub enum DriftListing {
     Summary,
     /// Per changed file: the lines only we have, most first.
     ByFile,
-    /// Changed files that differ from the shimmed upstream only in whitespace, `use` order or
-    /// comment lines.
+    /// Changed Rust files that differ from the shimmed upstream only in whitespace outside
+    /// literals, trailing commas, top-level `use` order or comments.
     Cosmetic,
     /// Per mapped directory: identical files and shared lines, without and with the ident shim.
     Shim,
@@ -88,7 +86,6 @@ pub fn upstream_drift(root: &Path, upstream_dir: &Path, repo: Option<&str>, rev:
     }
     let maps = load_path_maps(root)?;
     let markers = review_markers(&std::fs::read_to_string(root.join("docs/PORTS.md")).context("docs/PORTS.md")?)?;
-    let idents = if matches!(listing, DriftListing::Cosmetic | DriftListing::Shim) { load_idents(root)? } else { BTreeMap::new() };
     let mut upstreams: Vec<&Upstream> = match repo {
         Some(key) => vec![by_key(key).with_context(|| format!("unknown upstream `{key}`"))?],
         None => UPSTREAMS.iter().collect(),
@@ -107,13 +104,13 @@ pub fn upstream_drift(root: &Path, upstream_dir: &Path, repo: Option<&str>, rev:
         for (dir, ours) in &map.map {
             dirs.push(Mapped { dir, ours, theirs: tree_blobs(&clone, &rev, dir)?, mine: tree_blobs(root, "HEAD", ours)? });
         }
-        let shim_idents = idents.get(upstream.key).map_or(&[][..], Vec::as_slice);
+        let shim = if matches!(listing, DriftListing::Cosmetic | DriftListing::Shim) { load_shim(root, upstream.key)? } else { Shim::default() };
         let sides = Sides { root, clone: &clone, name: upstream.name };
         let rows = match listing {
             DriftListing::Summary => sides.summary(map, &dirs)?,
             DriftListing::ByFile => sides.by_file(&dirs)?,
-            DriftListing::Cosmetic => sides.cosmetic(&dirs, shim_idents)?,
-            DriftListing::Shim => sides.shim(&dirs, shim_idents)?,
+            DriftListing::Cosmetic => sides.cosmetic(&dirs, &shim)?,
+            DriftListing::Shim => sides.shim(&dirs, &shim)?,
             DriftListing::UpstreamOnly => upstream_only(upstream.name, &dirs),
         };
         for row in rows {
@@ -184,15 +181,15 @@ impl Sides<'_> {
         Ok(rows.into_iter().map(|(plus, minus, path)| format!("| {} | {path} | {plus} | {minus} |", self.name)).collect())
     }
 
-    /// Changed files that are not the shimmed upstream text but have its cosmetic key, by our
+    /// Changed Rust files that are not the shimmed upstream text but have its cosmetic key, by our
     /// path.
-    fn cosmetic(&self, dirs: &[Mapped], idents: &[(String, String)]) -> Result<Vec<String>> {
+    fn cosmetic(&self, dirs: &[Mapped], shim: &Shim) -> Result<Vec<String>> {
         let changed: Vec<(&Mapped, &str, &str, &str)> =
-            dirs.iter().flat_map(|d| d.both().filter(|(_, o, t)| o != t).map(move |(p, o, t)| (d, p, o, t))).collect();
+            dirs.iter().flat_map(|d| d.both().filter(|(p, o, t)| o != t && p.ends_with(".rs")).map(move |(p, o, t)| (d, p, o, t))).collect();
         let (ours, theirs) = self.texts(changed.iter().map(|&(_, _, o, t)| (o, t)))?;
         let mut rows = Vec::new();
         for (d, p, o, t) in changed {
-            let upstream = shim(&theirs[t], idents);
+            let upstream = shim.apply(&theirs[t]);
             if ours[o] != upstream && cosmetic_key(&ours[o]) == cosmetic_key(&upstream) {
                 rows.push(format!("| {} | {}{p} | {}{p} |", self.name, d.ours, d.dir));
             }
@@ -203,7 +200,7 @@ impl Sides<'_> {
 
     /// Per mapped directory, over the files both sides have: how many are identical and how many
     /// lines they share, against the upstream text as it is and after the ident shim.
-    fn shim(&self, dirs: &[Mapped], idents: &[(String, String)]) -> Result<Vec<String>> {
+    fn shim(&self, dirs: &[Mapped], shim: &Shim) -> Result<Vec<String>> {
         let (ours, theirs) = self.texts(dirs.iter().flat_map(|d| d.both().map(|(_, o, t)| (o, t))))?;
         Ok(dirs
             .iter()
@@ -211,7 +208,7 @@ impl Sides<'_> {
                 let (mut identical, mut identical_shim, mut shared, mut shared_shim) = (0, 0, 0, 0);
                 for (_, o, t) in d.both() {
                     let (ours, upstream) = (&ours[o], &theirs[t]);
-                    let shimmed = shim(upstream, idents);
+                    let shimmed = shim.apply(upstream);
                     identical += usize::from(ours == upstream);
                     identical_shim += usize::from(*ours == shimmed);
                     shared += shared_lines(ours, upstream);
@@ -232,101 +229,152 @@ fn upstream_only(name: &str, dirs: &[Mapped]) -> Vec<String> {
     rows
 }
 
-/// Upstream key → (upstream ident, ours) pairs from docs/upstream-idents.toml, longest upstream
-/// ident first. No file means no idents.
-fn load_idents(root: &Path) -> Result<BTreeMap<String, Vec<(String, String)>>> {
-    let text = match std::fs::read_to_string(root.join(IDENTS)) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
-        Err(e) => return Err(e).context(IDENTS),
-    };
-    let tables: BTreeMap<String, BTreeMap<String, String>> = toml::from_str(&text).context(IDENTS)?;
-    tables
-        .into_iter()
-        .map(|(key, idents)| {
-            if by_key(&key).is_none() {
-                bail!("{IDENTS}: unknown upstream `{key}`");
-            }
-            if idents.contains_key("") {
-                bail!("{IDENTS}: [{key}] has an empty ident");
-            }
-            let mut pairs: Vec<(String, String)> = idents.into_iter().collect();
-            pairs.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
-            Ok((key, pairs))
-        })
-        .collect()
-}
-
-/// `text` with each upstream ident replaced by ours in one pass from the left, trying the longest
-/// ident first at each position, so a replacement is never rewritten again.
-fn shim(text: &[u8], idents: &[(String, String)]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(&byte) = rest.first() {
-        match idents.iter().find(|(from, _)| rest.starts_with(from.as_bytes())) {
-            Some((from, to)) => {
-                out.extend_from_slice(to.as_bytes());
-                rest = &rest[from.len()..];
-            }
-            None => {
-                out.push(byte);
-                rest = &rest[1..];
-            }
-        }
-    }
-    out
-}
-
-/// What is left of a source file once whitespace, trailing commas, comment lines and `use` order
-/// are ignored: the sorted `use` items and the rest, both with all whitespace removed and without
-/// a comma before a closing bracket. Two files with equal keys differ only in those.
+/// What is left of a Rust file once whitespace outside literals, comments, trailing commas and the
+/// order of top-level `use` items are ignored: the sorted top-level `use` items and the rest. Two
+/// files with equal keys differ only in those.
 fn cosmetic_key(text: &[u8]) -> (Vec<Vec<u8>>, Vec<u8>) {
     let (mut uses, mut rest) = (Vec::new(), Vec::new());
     let mut open_use: Option<Vec<u8>> = None;
-    let mut in_block_comment = false;
-    for line in lines(text) {
-        let line = line.trim_ascii();
-        let closes_block = line.windows(2).any(|w| w == b"*/");
-        if in_block_comment || line.starts_with(b"/*") {
-            in_block_comment = !closes_block;
-            continue;
-        }
-        if line.is_empty() || line.starts_with(b"//") {
-            continue;
-        }
-        let squeezed = line.iter().copied().filter(|b| !b.is_ascii_whitespace());
+    for (starts_use, code) in code_lines(text) {
+        let ends = code.ends_with(b";");
         match open_use.as_mut() {
-            Some(item) => item.extend(squeezed),
-            None if is_use(line) => open_use = Some(squeezed.collect()),
+            Some(item) => item.extend(code),
+            None if starts_use => open_use = Some(code),
             None => {
-                rest.extend(squeezed);
+                rest.extend(code);
                 continue;
             }
         }
-        if line.ends_with(b";") {
+        if ends {
             uses.extend(open_use.take());
         }
     }
     uses.extend(open_use);
-    let mut uses: Vec<Vec<u8>> = uses.into_iter().map(|u| without_trailing_commas(&u)).collect();
     uses.sort();
-    (uses, without_trailing_commas(&rest))
+    (uses, rest)
 }
 
-/// `squeezed` (text without whitespace) without each comma that directly precedes `)`, `]` or `}`.
-fn without_trailing_commas(squeezed: &[u8]) -> Vec<u8> {
-    let closes = |b: Option<&u8>| matches!(b, Some(b')' | b']' | b'}'));
-    squeezed.iter().enumerate().filter(|&(i, &b)| !(b == b',' && closes(squeezed.get(i + 1)))).map(|(_, &b)| b).collect()
+/// The code of each line of `text` that has any, with whether it starts a `use` item outside any
+/// braces: comments, whitespace outside literals and commas before a closing bracket are dropped,
+/// and string and char literals are kept whole (a string or comment that spans lines joins them).
+fn code_lines(text: &[u8]) -> Vec<(bool, Vec<u8>)> {
+    let (mut lines, mut line, mut starts_use) = (Vec::new(), Vec::new(), false);
+    let (mut depth, mut i) = (0usize, 0);
+    while let Some(&byte) = text.get(i) {
+        let rest = &text[i..];
+        if byte == b'\n' {
+            if !line.is_empty() {
+                lines.push((starts_use, std::mem::take(&mut line)));
+            }
+            i += 1;
+            continue;
+        }
+        let skip = trivia_len(rest);
+        if skip > 0 {
+            i += skip;
+            continue;
+        }
+        let len = literal_len(rest).unwrap_or(1);
+        let trailing_comma = byte == b',' && matches!(text.get(next_code(text, i + 1)), Some(b')' | b']' | b'}'));
+        if !trailing_comma {
+            if line.is_empty() {
+                starts_use = depth == 0 && is_use(rest);
+            }
+            match byte {
+                b'{' => depth += 1,
+                b'}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            line.extend_from_slice(&rest[..len]);
+        }
+        i += len;
+    }
+    if !line.is_empty() {
+        lines.push((starts_use, line));
+    }
+    lines
 }
 
-/// Whether a trimmed line starts a `use` item (`use`, `pub use`, `pub(crate) use`, ...).
-fn is_use(line: &[u8]) -> bool {
-    let line = match line.strip_prefix(b"pub") {
+/// The index of the first byte at or after `i` that is neither whitespace nor in a comment.
+fn next_code(text: &[u8], mut i: usize) -> usize {
+    while let Some(skip) = text.get(i..).map(trivia_len).filter(|&n| n > 0) {
+        i += skip;
+    }
+    i
+}
+
+/// The length of the whitespace byte or comment that `code` starts with (a line comment without
+/// its newline), or 0.
+fn trivia_len(code: &[u8]) -> usize {
+    if code.starts_with(b"//") {
+        return code.iter().position(|&b| b == b'\n').unwrap_or(code.len());
+    }
+    if !code.starts_with(b"/*") {
+        return usize::from(code.first().is_some_and(u8::is_ascii_whitespace));
+    }
+    let (mut depth, mut i) = (0, 0);
+    while i < code.len() {
+        if code[i..].starts_with(b"/*") {
+            depth += 1;
+            i += 2;
+        } else if code[i..].starts_with(b"*/") {
+            depth -= 1;
+            i += 2;
+            if depth == 0 {
+                return i;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    code.len()
+}
+
+/// The length of the string, raw string or char literal (`b` or `c` prefix included) that `code`
+/// starts with, if any. A lifetime is not a literal.
+fn literal_len(code: &[u8]) -> Option<usize> {
+    let prefix = usize::from(matches!(code.first(), Some(b'b' | b'c')));
+    let rest = &code[prefix..];
+    let len = match rest.first()? {
+        b'"' => {
+            let mut i = 1;
+            while let Some(&b) = rest.get(i) {
+                i += if b == b'\\' { 2 } else { 1 };
+                if b == b'"' {
+                    break;
+                }
+            }
+            i.min(rest.len())
+        }
+        b'r' => {
+            let hashes = rest[1..].iter().take_while(|&&b| b == b'#').count();
+            let body = rest.get(hashes + 2..).filter(|_| rest.get(hashes + 1) == Some(&b'"'))?;
+            let close: Vec<u8> = std::iter::once(b'"').chain(std::iter::repeat_n(b'#', hashes)).collect();
+            hashes + 2 + body.windows(close.len()).position(|w| w == close).map_or(body.len(), |end| end + close.len())
+        }
+        b'\'' if rest.get(1) == Some(&b'\\') => rest.get(3..)?.iter().position(|&b| b == b'\'')? + 4,
+        b'\'' => {
+            let n = match *rest.get(1)? {
+                0xF0.. => 4,
+                0xE0.. => 3,
+                0xC0.. => 2,
+                _ => 1,
+            };
+            (rest.get(n + 1) == Some(&b'\'')).then_some(n + 2)?
+        }
+        _ => return None,
+    };
+    Some(prefix + len)
+}
+
+/// Whether `code` starts a `use` item (`use`, `pub use`, `pub(crate) use`, ...).
+fn is_use(code: &[u8]) -> bool {
+    let code = match code.strip_prefix(b"pub") {
         Some(rest) if rest.starts_with(b"(") => rest.iter().position(|&b| b == b')').map_or(rest, |end| &rest[end + 1..]),
         Some(rest) => rest,
-        None => line,
+        None => code,
     };
-    line.trim_ascii_start().starts_with(b"use ")
+    code.trim_ascii_start().starts_with(b"use ")
 }
 
 /// The lines of `text`, without a final empty line after its last newline.

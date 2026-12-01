@@ -31,6 +31,7 @@ impl Fixture {
             ("crates/algo/src/tidy.rs", TIDY_UPSTREAM),
             ("crates/algo/src/real.rs", "fn f() -> u8 {\n    1\n}\n"),
             ("crates/algo/src/upstream_only.rs", "u\n"),
+            ("crates/algo/tools/gen.py", "if x:\n    y()\nz()\n"),
             ("crates/io/src/only.rs", "o\n"),
         ];
         let rev = commit(&clone, &upstream);
@@ -44,6 +45,7 @@ impl Fixture {
             ("crates/pc-algo/src/tidy.rs", TIDY_OURS),
             ("crates/pc-algo/src/real.rs", "fn f() -> u8 {\n    2\n}\n"),
             ("crates/pc-algo/src/ours_only.rs", "mine\n"),
+            ("crates/pc-algo/tools/gen.py", "if x:\n    y()\n    z()\n"),
             ("docs/upstream-paths.toml", paths),
             ("docs/upstream-idents.toml", "[photocraft]\n\"photocraft_color::\" = \"li_color::\"\n"),
             ("docs/PORTS.md", &ports),
@@ -77,12 +79,14 @@ fn by_file_lists_the_lines_only_we_have_most_first() {
          | PhotoCraft | crates/pc-algo/src/changed.rs | 2 | 1 |\n\
          | PhotoCraft | crates/pc-algo/src/ident.rs | 1 | 1 |\n\
          | PhotoCraft | crates/pc-algo/src/real.rs | 1 | 1 |\n\
-         | PhotoCraft | crates/pc-algo/src/small.rs | 1 | 1 |\n"
+         | PhotoCraft | crates/pc-algo/src/small.rs | 1 | 1 |\n\
+         | PhotoCraft | crates/pc-algo/tools/gen.py | 1 | 1 |\n"
     );
 }
 
 /// tidy.rs differs from the shimmed upstream in comments, whitespace, a trailing comma and `use`
-/// order only; ident.rs equals it after the shim (nothing to restore); real.rs changes a value.
+/// order only; ident.rs equals it after the shim (nothing to restore); real.rs changes a value;
+/// gen.py changes only indentation, which is not cosmetic in Python.
 #[test]
 fn cosmetic_lists_files_that_differ_only_in_layout() {
     assert_eq!(
@@ -97,7 +101,7 @@ fn shim_reports_identical_files_and_shared_lines_with_and_without_idents() {
         Fixture::new("drift-shim").list(DriftListing::Shim),
         "| Upstream | Upstream dir | Ours | In both | Identical | Identical with shim | Shared lines | Shared lines with shim |\n\
          |---|---|---|---|---|---|---|---|\n\
-         | PhotoCraft | crates/algo/ | crates/pc-algo/ | 6 | 1 | 2 | 8 | 10 |\n\
+         | PhotoCraft | crates/algo/ | crates/pc-algo/ | 7 | 1 | 2 | 10 | 12 |\n\
          | PhotoCraft | crates/io/ | crates/pc-io/ | 0 | 0 | 0 | 0 | 0 |\n"
     );
 }
@@ -132,13 +136,28 @@ fn listing_flags_exclude_each_other() {
 }
 
 #[test]
-fn shim_takes_the_longest_ident_and_never_rewrites_a_replacement() {
-    let idents = [("lightcraft_color::".to_string(), "li_color::".to_string()), ("li_".to_string(), "xx_".to_string())];
-    assert_eq!(shim(b"lightcraft_color::Rgb li_x", &idents), b"li_color::Rgb xx_x");
-}
-
-#[test]
 fn cosmetic_key_keeps_code_that_only_looks_like_a_use() {
     assert_eq!(cosmetic_key(b"pub(crate) use a::B;\nlet user = 1;\n").0, vec![b"pub(crate)usea::B;".to_vec()]);
     assert_ne!(cosmetic_key(b"let s = \"a\";\n"), cosmetic_key(b"let s = \"b\";\n"));
+}
+
+#[test]
+fn cosmetic_key_keeps_code_after_a_block_comment() {
+    assert_ne!(cosmetic_key(b"/* c */ let x = 1;\n"), cosmetic_key(b"/* c */ let x = 2;\n"));
+    assert_ne!(cosmetic_key(b"/* a\n b */ let x = 1;\n"), cosmetic_key(b"/* a\n b */ let x = 2;\n"));
+}
+
+#[test]
+fn cosmetic_key_keeps_literals_whole() {
+    assert_ne!(cosmetic_key(b"let s = \"a b\";\n"), cosmetic_key(b"let s = \"ab\";\n"));
+    assert_ne!(cosmetic_key(b"f(\"a,)\");\n"), cosmetic_key(b"f(\"a)\");\n"));
+    assert_ne!(cosmetic_key(b"let s = r#\"a // b\"#;\n"), cosmetic_key(b"let s = r#\"a\"#;\n"));
+    assert_ne!(cosmetic_key(b"let c = ' ';\n"), cosmetic_key(b"let c = '';\n"));
+    assert_eq!(cosmetic_key(b"fn f<'a>(x: &'a str) {}\n"), cosmetic_key(b"fn f<'a>(x:&'a str){}\n"));
+}
+
+#[test]
+fn cosmetic_key_sorts_only_top_level_use_items() {
+    assert_eq!(cosmetic_key(b"use b::B;\nuse a::A;\n"), cosmetic_key(b"use a::A;\nuse b::B;\n"));
+    assert_ne!(cosmetic_key(b"use a::A;\nmod t {\n    use b::B;\n}\n"), cosmetic_key(b"use b::B;\nmod t {\n    use a::A;\n}\n"));
 }

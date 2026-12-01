@@ -53,9 +53,9 @@
 //!     a markdown table of how each mapped directory of our committed tree differs from the
 //!     upstream at REV (default: its review cutoff): identical, changed and one-sided files, and
 //!     a line count of each side's lines the other lacks. --by-file lists each changed file with
-//!     the lines only we have, most first; --cosmetic the changed files that differ from the
-//!     upstream (after docs/upstream-idents.toml) only in whitespace, `use` order or comment
-//!     lines; --shim each directory's identical files and shared lines without and with
+//!     the lines only we have, most first; --cosmetic the changed Rust files that differ from
+//!     the upstream (after docs/upstream-idents.toml) only in whitespace outside literals,
+//!     trailing commas, top-level `use` order or comments; --shim each directory's identical files and shared lines without and with
 //!     docs/upstream-idents.toml; --list-upstream-only the upstream files under mapped
 //!     directories that we lack. Writes nothing.
 //! cargo xtask upstream-report [--upstream-dir DIR] [--rows N]
