@@ -117,10 +117,19 @@ pub fn apply_mixer_stroke(
     st.brush.opacity = 1.0;
     let mut acc = vec![0.0f32; n];
     let mut paint = vec![0.0f32; n];
-    // The supply is measured in stroke length between dab centres, from this stroke's first dab.
+    // The supply is measured in stroke length between dab centres, the first dab at none.
     let mut travelled = 0.0f32;
     let mut last: Option<(f64, f64)> = None;
     let dmg = apply_dab_stroke(target, &st, selection, lock_transparency, 0, |work, fp| {
+        // The dab deposits the supply left at its own distance from the stroke start.
+        let (x, y) = (fp.dab.center.x, fp.dab.center.y);
+        let step = last.map_or(0.0, |(lx, ly)| (x - lx).hypot(y - ly) as f32);
+        let after = travelled + if step.is_finite() { step } else { 0.0 };
+        // Far enough past the supply both shares underflow to zero; the load is then simply used up.
+        let left = supply_left(load, travelled);
+        amount = if left > 0.0 { amount * supply_left(load, after) / left } else { 0.0 };
+        travelled = after;
+        last = Some((x, y));
         // Transfer › Wetness / Mix Jitter scale the settings per dab.
         let (wet, mix) = (wet * fp.dab.wet.clamp(0.0, 1.0), mix * fp.dab.mix.clamp(0.0, 1.0));
         // Sample the canvas under the dab.
@@ -175,14 +184,6 @@ pub fn apply_mixer_stroke(
                 }
             }
         }
-        let (x, y) = (fp.dab.center.x, fp.dab.center.y);
-        let step = last.map_or(0.0, |(lx, ly)| (x - lx).hypot(y - ly) as f32);
-        let after = travelled + if step.is_finite() { step } else { 0.0 };
-        // Far enough past the supply both shares underflow to zero; the load is then simply used up.
-        let left = supply_left(load, travelled);
-        amount = if left > 0.0 { amount * supply_left(load, after) / left } else { 0.0 };
-        travelled = after;
-        last = Some((x, y));
     })?;
     state.amount = amount;
     state.pickup = pickup.map(|p| to_rgba(&fmt, &p));
