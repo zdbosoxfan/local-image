@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn hostile_levels_are_left_alone() {
-        // a negative or NaN black level used to let the search start below NEIGHBOURHOOD and underflow
+        // a negative or NaN black level must not start the search below NEIGHBOURHOOD and underflow
         for black in [-5000.0, f32::NAN] {
             let mut r = raw_with(Some(40), 4095.0);
             r.black = BlackLevel::uniform(black);
