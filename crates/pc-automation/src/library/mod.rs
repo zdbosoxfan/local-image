@@ -208,7 +208,11 @@ impl LibraryHeadless {
     /// offered).
     pub fn import(&mut self, args: &Value) -> Result<Value, String> {
         let paths: Vec<String> = match args.get("paths") {
-            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+            Some(Value::Array(a)) => a
+                .iter()
+                .enumerate()
+                .map(|(i, v)| v.as_str().map(str::to_string).ok_or_else(|| format!("`paths[{i}]` is not a string: {v}")))
+                .collect::<Result<_, _>>()?,
             Some(Value::String(p)) => vec![p.clone()],
             _ => return Err("missing `paths`".into()),
         };
