@@ -239,6 +239,18 @@ mod tests {
     }
 
     #[test]
+    fn missing_or_mistyped_keys_load_the_defaults() {
+        assert_eq!(AiSettings::from_value(serde_json::json!({})), AiSettings::default());
+        assert_eq!(AiSettings::from_value(serde_json::json!("not an object")), AiSettings::default());
+        let mistyped = serde_json::json!({
+            "comfy_host": 1, "comfy_port": "8190", "comfy_directory": false, "comfy_python": [], "model_directory": {},
+            "setup_mode": null, "hardware_guide_dismissed": "yes", "lora_show_adult_content": 1,
+            "auto_start_comfy": "no", "cloud_confirm_each_run": 0, "cloud_session_cap_images": "12",
+        });
+        assert_eq!(AiSettings::from_value(mistyped), AiSettings::default());
+    }
+
+    #[test]
     fn remote_hosts_and_tunnels_do_not_manage_local_models() {
         let mut settings = AiSettings::default();
         assert!(!settings.is_remote());
