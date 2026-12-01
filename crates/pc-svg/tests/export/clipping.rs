@@ -43,9 +43,8 @@ fn assert_inkscape_color(doc: &Document, rgba: &[[u8; 4]], label: &str) {
     assert_eq!(rgba.len() * 4, expected.pixels.len());
     let mut delta = 0.0;
     for (a, b) in rgba.iter().zip(expected.pixels.as_chunks::<4>().0) {
-        let white = |p: &[u8]| std::array::from_fn::<_, 3, _>(|c| ((u32::from(p[c]) * u32::from(p[3]) + 127) / 255 + 255 - u32::from(p[3])).min(255) as u8);
-        let a = photocraft_testkit::vector::oklab(white(a));
-        let b = photocraft_testkit::vector::oklab(white(b));
+        let a = photocraft_testkit::vector::oklab(over_white(*a, false));
+        let b = photocraft_testkit::vector::oklab(over_white(*b, false));
         delta += a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt() * 100.;
     }
     let mean = delta / rgba.len() as f64;

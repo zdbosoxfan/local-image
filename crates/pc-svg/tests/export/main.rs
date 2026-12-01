@@ -28,6 +28,13 @@ fn embedded_png(image: roxmltree::Node<'_, '_>) -> image::RgbaImage {
     let png = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
     image::load_from_memory(&png).unwrap().into_rgba8()
 }
+/// Composites a pixel over white; `premultiplied` says how its colour is stored.
+fn over_white(pixel: [u8; 4], premultiplied: bool) -> [u8; 3] {
+    std::array::from_fn(|i| {
+        let colour = if premultiplied { u32::from(pixel[i]) } else { (u32::from(pixel[i]) * u32::from(pixel[3]) + 127) / 255 };
+        (colour + 255 - u32::from(pixel[3])).min(255) as u8
+    })
+}
 fn render(s: &str) -> Vec<[u8; 4]> {
     let opts = resvg::usvg::Options { dpi: 96.0, ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(s, &opts).unwrap();
@@ -45,14 +52,8 @@ fn assert_oracle_svg(doc: &Document, s: &str, label: &str) {
     let reference = photocraft_compose::flatten(doc).to_rgba8();
     let mut delta = 0.0;
     for (a, b) in out.iter().zip(reference.pixels.as_chunks::<4>().0.iter()) {
-        let white = |p: [u8; 4], premul: bool| -> [u8; 3] {
-            std::array::from_fn(|i| {
-                let v = if premul { u32::from(p[i]) } else { (u32::from(p[i]) * u32::from(p[3]) + 127) / 255 };
-                (v + 255 - u32::from(p[3])).min(255) as u8
-            })
-        };
-        let x = white(*a, true);
-        let y = white([b[0], b[1], b[2], b[3]], false);
+        let x = over_white(*a, true);
+        let y = over_white(*b, false);
         let x = photocraft_testkit::vector::oklab(x);
         let y = photocraft_testkit::vector::oklab(y);
         delta += x.iter().zip(y).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt() * 100.0;
@@ -507,14 +508,8 @@ fn assert_raster_oracle_svg(doc: &Document, source: &str, label: &str) {
     for (a, b) in actual.iter().zip(expected.pixels.as_chunks::<4>().0) {
         intersection += u64::from(a[3].min(b[3]));
         union += u64::from(a[3].max(b[3]));
-        let white = |pixel: [u8; 4], premultiplied: bool| {
-            std::array::from_fn(|i| {
-                let colour = if premultiplied { u32::from(pixel[i]) } else { (u32::from(pixel[i]) * u32::from(pixel[3]) + 127) / 255 };
-                (colour + 255 - u32::from(pixel[3])).min(255) as u8
-            })
-        };
-        let a = photocraft_testkit::vector::oklab(white(*a, false));
-        let b = photocraft_testkit::vector::oklab(white(*b, false));
+        let a = photocraft_testkit::vector::oklab(over_white(*a, false));
+        let b = photocraft_testkit::vector::oklab(over_white(*b, false));
         delta += a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt() * 100.;
     }
     let iou = if union == 0 { 1. } else { intersection as f64 / union as f64 };
