@@ -1423,6 +1423,14 @@ mod tests {
             assert!(root.join("crates").join(dir).join("src/lib.rs").is_file());
         }
     }
+
+    /// The corpora are copied in by hand (licenses/photocraft-ATTRIBUTION.md, Test data): this
+    /// xtask has no `corpus` or `test-corpus` task for a missing-corpus message to point at.
+    #[test]
+    fn no_source_names_a_corpus_task() {
+        let out = Command::new("git").args(["grep", "-nE", "xtask (test-)?corpus", "--", "crates", "apps"]).current_dir(root()).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    }
 }
 
 /// HTTPS agent using ring under the [2026-10-25 TLS security decision](https://github.com/zdbosoxfan/local-image/blob/main/docs/DEVELOPMENT.md#crypto-provider-exception)

@@ -211,7 +211,7 @@ fn vector_mask_roundtrip_and_removal() {
 #[test]
 fn corpus_shape_coverage_matches_photoshop() {
     let root = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/psd");
-    assert!(root.is_dir(), "{} is missing: run `cargo xtask corpus --all`", root.display());
+    assert!(root.is_dir(), "{} is missing: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", root.display());
     let mut files = Vec::new();
     crate::common::collect_psd_files(&root, &mut files);
     files.sort();
@@ -262,7 +262,7 @@ type NamedBlock = (String, [u8; 4], Arc<Vec<u8>>);
 #[test]
 fn corpus_vector_blocks_survive_roundtrip() {
     let root = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/psd");
-    assert!(root.is_dir(), "{} is missing: run `cargo xtask corpus --all`", root.display());
+    assert!(root.is_dir(), "{} is missing: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", root.display());
     let mut files = Vec::new();
     crate::common::collect_psd_files(&root, &mut files);
     files.sort();

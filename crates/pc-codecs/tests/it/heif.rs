@@ -1,6 +1,6 @@
 //! HEIF/HEIC decoding against Apple's own encoder and decoder (features `corpus` and `heif`;
-//! run with `cargo xtask test-corpus`). The fixtures are fetched into `corpus/heif/` by
-//! `cargo xtask corpus --heif` (pins: `xtask/src/corpus_pins.rs`); a missing corpus fails.
+//! `cargo test -p photocraft-codecs --features corpus,heif`). The fixtures in `corpus/heif/` are
+//! copied in by hand (licenses/photocraft-ATTRIBUTION.md); a missing corpus fails.
 //! Most come from heic-rs (`heic-rs/`, MIT OR Apache-2.0): encoded by macOS `sips` from synthetic
 //! PNGs, each `.ref.png` being Apple's decode of the `.heic` next to it, the ground truth we
 //! compare with. The 10-bit one is pillow-heif's (`pillow-heif/`, BSD-3-Clause), with the source
@@ -17,7 +17,7 @@ use std::sync::LazyLock;
 /// A file of `corpus/heif/`.
 fn corpus(rel: &str) -> Vec<u8> {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/heif").join(rel);
-    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}: run `cargo xtask corpus --all`", p.display()))
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", p.display()))
 }
 
 static FILES: LazyLock<[Vec<u8>; 4]> =
