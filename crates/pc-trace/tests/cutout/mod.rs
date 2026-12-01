@@ -297,9 +297,9 @@ fn cutout_gradient_merging_uses_running_means_and_keeps_outside_and_order() -> T
     let mut map = grid(5, &[0, 1, 2, OUTSIDE, 3], 4);
     map.colors = vec![[100, 100, 100, 255], [103, 103, 103, 255], [106, 106, 106, 255], [100, 100, 100, 255]];
     merge::similar(&mut map, 9, &|| false)?;
+    // A disconnected same-colour patch cannot be merged across alpha.
     assert_eq!(map.colors, vec![[101, 101, 101, 255], [106, 106, 106, 255], [100, 100, 100, 255]]);
     assert_eq!(map.labels, vec![0, 0, 1, OUTSIDE, 2]);
-    // A disconnected same-colour patch cannot be merged across alpha.
     assert!(matches!(merge::similar(&mut map, 9, &|| true), Err(Error::Cancelled)));
     let mut exact = grid(2, &[0, 1], 2);
     exact.colors = vec![[100, 100, 100, 255], [101, 101, 101, 255]];
