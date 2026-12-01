@@ -10,6 +10,8 @@ use li_ai::family::{self, Registry};
 use li_ai::identify::{self, Identity};
 use serde_json::{Value, json};
 
+use crate::support::TempDir;
+
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/headers")
 }
@@ -20,7 +22,7 @@ fn fixture_json(name: &str) -> Value {
 }
 
 /// A GGUF v3 header with the fixture's metadata (strings, `general.file_type` as u32) and tensors.
-pub fn gguf_bytes(v: &Value) -> Vec<u8> {
+fn gguf_bytes(v: &Value) -> Vec<u8> {
     let mut b = b"GGUF".to_vec();
     let s = |b: &mut Vec<u8>, s: &str| {
         b.extend((s.len() as u64).to_le_bytes());
@@ -59,47 +61,38 @@ pub fn gguf_bytes(v: &Value) -> Vec<u8> {
     b
 }
 
-/// The safetensors header bytes (8-byte length + JSON) of a fixture.
-pub fn safetensors_bytes(v: &Value) -> Vec<u8> {
-    let mut o = serde_json::Map::new();
-    for (k, t) in v.as_object().unwrap() {
-        match k.as_str() {
-            "__metadata__" => {
-                o.insert(k.clone(), t.clone());
-            }
-            k if k.starts_with("__") => {}
-            _ => {
-                o.insert(k.clone(), json!({"dtype": t["dtype"], "shape": t["shape"], "data_offsets": [0, 0]}));
-            }
-        }
-    }
-    let body = serde_json::to_vec(&Value::Object(o)).unwrap();
-    let mut out = (body.len() as u64).to_le_bytes().to_vec();
-    out.extend(body);
-    out
-}
-
 /// The header of a fixture, read through the real header reader.
-pub fn header(name: &str) -> Header {
+fn header(name: &str) -> Header {
     let v = fixture_json(name);
-    let bytes = if v.get("__gguf__").is_some() { gguf_bytes(&v) } else { safetensors_bytes(&v) };
     let p = std::env::temp_dir().join(format!("li-hdr-{}-{}", uuid::Uuid::new_v4().simple(), listed_name(name)));
-    std::fs::write(&p, bytes).unwrap();
+    if v.get("__gguf__").is_some() {
+        std::fs::write(&p, gguf_bytes(&v)).unwrap();
+    } else {
+        li_ai::mock::write_header_only(&p, &v).unwrap();
+    }
     let h = arch::read_header(&p).unwrap_or_else(|e| panic!("{name}: {e:#}"));
     let _ = std::fs::remove_file(&p);
     h
 }
 
 /// The file name a ComfyUI loader would list for a fixture.
-pub fn listed_name(fixture: &str) -> String {
+fn listed_name(fixture: &str) -> String {
     let path = fixture.split_once("__").map_or(fixture, |(_, p)| p);
     let base = path.rsplit('~').next().unwrap_or(path);
     if base.ends_with(".gguf") { base.to_owned() } else { format!("{base}.safetensors") }
 }
 
-pub fn embedded_registry() -> Registry {
-    let raw: BTreeMap<String, Value> = family::EMBEDDED.iter().map(|(k, t)| ((*k).to_owned(), serde_json::from_str(t).unwrap())).collect();
-    Registry { families: family::build(&raw).unwrap(), ..Default::default() }
+/// The built-in profiles as JSON, without the ids in `without`.
+fn embedded_profiles(without: &[&str]) -> BTreeMap<String, Value> {
+    family::EMBEDDED.iter().filter(|(k, _)| !without.contains(k)).map(|(k, t)| ((*k).to_owned(), serde_json::from_str(t).unwrap())).collect()
+}
+
+fn registry_without(without: &[&str]) -> Registry {
+    Registry { families: family::build(&embedded_profiles(without)).unwrap(), ..Default::default() }
+}
+
+fn embedded_registry() -> Registry {
+    registry_without(&[])
 }
 
 fn identify_fixture(reg: &Registry, name: &str, listed: FileKind) -> Identity {
@@ -222,12 +215,7 @@ fn every_fixture_is_in_the_table() {
 
 /// The registry without the template-only profiles (as a build before they existed saw it).
 fn without_new_profiles() -> Registry {
-    let raw: BTreeMap<String, Value> = family::EMBEDDED
-        .iter()
-        .filter(|(k, _)| !matches!(*k, "flux3-klein" | "krea2" | "moss-image"))
-        .map(|(k, t)| ((*k).to_owned(), serde_json::from_str(t).unwrap()))
-        .collect();
-    Registry { families: family::build(&raw).unwrap(), ..Default::default() }
+    registry_without(&["flux3-klein", "krea2", "moss-image"])
 }
 
 #[test]
@@ -322,8 +310,7 @@ fn gguf_files_are_decided_by_their_tensors() {
 /// override what the weights say.
 #[test]
 fn detection_rules_arrive_as_profile_data() {
-    let mut raw: BTreeMap<String, Value> =
-        family::EMBEDDED.iter().filter(|(k, _)| *k != "flux3-klein").map(|(k, t)| ((*k).to_owned(), serde_json::from_str(t).unwrap())).collect();
+    let mut raw = embedded_profiles(&["flux3-klein"]);
     raw.insert(
         "flux3-test".into(),
         json!({"schema": 2, "id": "flux3-test", "label": "FLUX.3 test", "kind": "template",
@@ -361,7 +348,8 @@ fn detection_rules_arrive_as_profile_data() {
 
 #[test]
 fn local_files_are_identified_from_their_headers_on_disk() {
-    let d = std::env::temp_dir().join(format!("li-id-{}", uuid::Uuid::new_v4().simple()));
+    let tmp = TempDir::new("id");
+    let d = tmp.path();
     std::fs::create_dir_all(d.join("diffusion_models")).unwrap();
     let fixture = "unsloth_FLUX.2-klein-9B-GGUF__flux-2-klein-9b-Q4_K_M.gguf";
     let p = d.join("diffusion_models").join("renamed.gguf");
@@ -369,5 +357,4 @@ fn local_files_are_identified_from_their_headers_on_disk() {
     let id = li_ai::inventory::identify_file(Path::new(&p), D, &embedded_registry()).unwrap();
     assert_eq!(id.arch.as_deref(), Some("flux2-klein"));
     assert_eq!(id.quant.class.map(|q| q.id()).as_deref(), Some("gguf:Q4_K_M"));
-    let _ = std::fs::remove_dir_all(d);
 }
