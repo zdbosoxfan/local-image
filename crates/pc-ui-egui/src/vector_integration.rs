@@ -1685,11 +1685,42 @@ fn owned_preview(runtime: &mut State, doc: &Document, key: u64) -> Arc<Document>
     }
     runtime.owned_preview.as_ref().map_or_else(|| Arc::new(doc.clone()), |(_, _, doc)| doc.clone())
 }
-/// Native document palette alongside the unchanged application swatches.
-pub fn palette(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
-    // The legacy ASE worker remains outside this task's function ownership.
-    let _ = begin_ase;
-    crate::panels::swatches_panel::panel(app, ui);
+/// The Document Palette tab: the active document's own swatches. Edits preview on the canvas
+/// and Apply commits one undoable `swatch.document.edit`; the Swatches tab keeps the user palette.
+fn palette(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    use crate::{panels::swatches_panel, swatches_doc::Event};
+    use photocraft_engine::vector_packages::colours;
+    let stroke = app.ui.fill_stroke_proxy.active == crate::fill_stroke_proxy::ActivePaint::Stroke;
+    let targets = swatches_panel::targets(app, stroke);
+    let paint = app
+        .session
+        .active()
+        .zip(targets.first())
+        .and_then(|(st, t)| colours::layer(&st.doc, t).and_then(|l| colours::paint(l, &t.paint)).ok().map(|p| p.into_owned()))
+        .unwrap_or(photocraft_doc::Fill::Solid(photocraft_doc::Color::BLACK));
+    let mut state = std::mem::take(&mut app.vector_runtime.swatches);
+    let event = colours::access().and_then(|access| crate::swatches_doc::panel(ui, &app.session, access, &paint, &targets, &mut state));
+    app.vector_runtime.swatches = state;
+    let result = match event {
+        Ok(Some(Event::Commit(request))) => {
+            app.vector_runtime.swatches.cancel();
+            let result = app.session.execute("swatch.document.edit", serde_json::json!(request)).map(|_| ()).map_err(|e| e.to_string());
+            app.vector_runtime.swatches.error = result.as_ref().err().cloned();
+            result
+        }
+        Ok(Some(Event::Recolor)) => menu(app, ui.ctx(), "ui.vector.recolor", &serde_json::Value::Null).unwrap_or(Ok(serde_json::Value::Null)).map(|_| ()),
+        Ok(Some(Event::ImportAse(capture))) => {
+            begin_ase(app, capture);
+            Ok(())
+        }
+        Ok(Some(Event::ExportAse(book))) => photocraft_doc::vector_design::swatches::export_ase(&book)
+            .and_then(|out| swatches_panel::export_palette(app, "ase", out.bytes, out.warnings.into_iter().map(|w| w.message).collect())),
+        Ok(None) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    };
+    if let Err(e) = result {
+        report(app, e);
+    }
 }
 
 type AseResult = (
