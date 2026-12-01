@@ -40,7 +40,7 @@ const LOCK: &str = "target/upstream/auto-port.lock";
 /// Gives Rust files git's Rust hunk headers, which name the `fn` around a change even inside an
 /// `impl` or `mod` block; the clones set no diff driver, and git's default names the block.
 const RUST_DIFF: &str = "target/upstream/auto-port.gitattributes";
-const USAGE: &str = "usage: cargo xtask auto-port [--repo R] [--limit N] [--retry-needs-help] [--upstream-dir DIR] [--report PATH]";
+const USAGE: &str = "usage: cargo xtask auto-port [--repo R] [--limit N] [--retry-needs-help] [--upstream-dir DIR] [--report DIR]";
 
 /// Returns the exit status: 0 when every commit walked was ported or skipped, 4 when some need
 /// help. Without `--repo` it takes every upstream with a review cutoff and an `[<repo>.auto]` table.
@@ -55,17 +55,20 @@ pub fn run(root: &Path, args: &[String]) -> Result<i32> {
         }
     };
     let _lock = lock(root)?;
-    let (mut report, mut code) = (String::new(), 0);
+    if let Some(dir) = &options.report {
+        std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
+    }
+    let mut code = 0;
     for upstream in upstreams {
         let (text, needs_help) = auto_port(root, upstream, &options, &mut Cargo)?;
         print!("{text}");
-        report.push_str(&text);
+        if let Some(dir) = &options.report {
+            let path = dir.join(format!("{}.txt", upstream.key));
+            std::fs::write(&path, &text).with_context(|| path.display().to_string())?;
+        }
         if needs_help {
             code = 4;
         }
-    }
-    if let Some(path) = &options.report {
-        std::fs::write(path, &report).with_context(|| path.display().to_string())?;
     }
     Ok(code)
 }
@@ -75,6 +78,7 @@ struct Options {
     limit: usize,
     retry_needs_help: bool,
     upstream_dir: PathBuf,
+    /// The folder each upstream's report is written to, as `<repo>.txt`.
     report: Option<PathBuf>,
     /// The runner has a GPU (`LOCAL_IMAGE_REQUIRE_GPU=1`), so the GPU packages' tests run.
     gpu: bool,
