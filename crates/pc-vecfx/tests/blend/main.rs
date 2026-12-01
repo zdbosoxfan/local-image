@@ -21,7 +21,7 @@ fn spec(n: u32) -> BlendSpec {
     BlendSpec { spacing: BlendSpacing::Steps(n), ..Default::default() }
 }
 #[test]
-fn blend18_two_circles_five_steps_exact_radius_and_perceptual_colour() {
+fn two_circles_five_steps_exact_radius_and_perceptual_colour() {
     let keys = vec![circle(20., 5., Color::BLACK), circle(100., 17., Color::WHITE)];
     let out = blend::evaluate(&keys, &spec(5)).unwrap();
     assert_eq!(out.len(), 7);
@@ -43,7 +43,7 @@ fn blend18_two_circles_five_steps_exact_radius_and_perceptual_colour() {
     }
 }
 #[test]
-fn blend18_zero_steps_is_exact_keys_and_many_keys_keep_order() {
+fn zero_steps_is_exact_keys_and_many_keys_keep_order() {
     let keys = vec![circle(20., 5., Color::BLACK), circle(60., 9., Color::WHITE), circle(100., 17., Color::BLACK)];
     assert_eq!(blend::evaluate(&keys, &spec(0)).unwrap(), keys);
     let out = blend::evaluate(&keys, &spec(2)).unwrap();
@@ -53,7 +53,7 @@ fn blend18_zero_steps_is_exact_keys_and_many_keys_keep_order() {
     assert_eq!(out[6], keys[2]);
 }
 #[test]
-fn blend18_winding_and_start_rotation_preserve_square_area() {
+fn winding_and_start_rotation_preserve_square_area() {
     let a = photocraft_vector::shapes::rect(0., 0., 10., 10.);
     for rotation in 0..4 {
         let mut b = photocraft_vector::shapes::rect(100., 0., 10., 10.);
@@ -69,7 +69,7 @@ fn blend18_winding_and_start_rotation_preserve_square_area() {
     }
 }
 #[test]
-fn blend18_explicit_start_nodes_and_open_endpoints_override_automatic_match() {
+fn explicit_start_nodes_and_open_endpoints_override_automatic_match() {
     let a = photocraft_vector::shapes::rect(0., 0., 10., 10.);
     let b = photocraft_vector::shapes::rect(100., 0., 10., 10.);
     let mid = PathPair::with_starts(&a, &b, (Some(0), Some(2))).unwrap().at(0.5).unwrap();
@@ -80,7 +80,7 @@ fn blend18_explicit_start_nodes_and_open_endpoints_override_automatic_match() {
     assert!(PathPair::with_starts(&a, &b, (Some(99), None)).is_err());
 }
 #[test]
-fn blend18_different_counts_resample_without_changing_key_geometry() {
+fn different_counts_resample_without_changing_key_geometry() {
     let a = photocraft_vector::shapes::rect(0., 0., 10., 10.);
     let b = photocraft_vector::shapes::rect(100., 0., 10., 10.);
     let mut g = photocraft_pathops::to_geometry(&b);
@@ -98,7 +98,7 @@ fn ring(x: f64, swap: bool) -> Path {
     Path::new(subs)
 }
 #[test]
-fn blend18_compound_holes_match_by_role_when_contours_are_reordered() {
+fn compound_holes_match_by_role_when_contours_are_reordered() {
     let a = ring(0., false);
     let mut b = ring(100., true);
     b.subpaths[0].knots.rotate_left(1);
@@ -111,7 +111,7 @@ fn blend18_compound_holes_match_by_role_when_contours_are_reordered() {
     assert!((pixels.iter().sum::<f32>() - 300.).abs() < 1e-4);
 }
 #[test]
-fn blend18_missing_hole_shrinks_continuously() {
+fn missing_hole_shrinks_continuously() {
     let a = ring(0., false);
     let b = photocraft_vector::shapes::rect(100., 0., 20., 20.);
     let mid = PathPair::new(&a, &b).unwrap().at(0.5).unwrap();
@@ -119,7 +119,7 @@ fn blend18_missing_hole_shrinks_continuously() {
     assert!((pixels.iter().sum::<f32>() - 375.).abs() < 1e-4);
 }
 #[test]
-fn blend18_spine_length_distance_spacing_and_tangent_orientation() {
+fn spine_length_distance_spacing_and_tangent_orientation() {
     let spine = Path::new(vec![Subpath::polyline(&[(20., 20.), (50., 60.), (80., 20.)])]);
     let rail = Spine::new(&spine).unwrap();
     assert_eq!(rail.length(), 100.);
@@ -142,7 +142,7 @@ fn blend18_spine_length_distance_spacing_and_tangent_orientation() {
     assert!((b.3 - b.1 - 10.).abs() < 1e-9);
 }
 #[test]
-fn blend18_curved_spine_uses_curve_length_and_places_symmetrically() {
+fn curved_spine_uses_curve_length_and_places_symmetrically() {
     let path = Path::new(vec![Subpath {
         closed: false,
         op: PathOp::Combine,
@@ -159,7 +159,7 @@ fn blend18_curved_spine_uses_curve_length_and_places_symmetrically() {
     assert!(angle.abs() < 0.006);
 }
 #[test]
-fn blend18_malformed_parameters_and_output_budgets_are_errors() {
+fn malformed_parameters_and_output_budgets_are_errors() {
     let keys = vec![circle(20., 5., Color::BLACK), circle(100., 17., Color::WHITE)];
     for spacing in [
         BlendSpacing::Steps(u32::MAX),
@@ -182,7 +182,7 @@ fn blend18_malformed_parameters_and_output_budgets_are_errors() {
     assert!(PathPair::new(path(&keys[0]), path(&keys[1])).unwrap().at(f64::NAN).is_err());
 }
 #[test]
-fn blend18_group_children_grow_and_projection_is_deterministic_lazy_and_bounded() {
+fn group_children_grow_and_projection_is_deterministic_lazy_and_bounded() {
     let keys =
         vec![Layer::group("A", vec![circle(20., 5., Color::BLACK), circle(40., 3., Color::WHITE)]), Layer::group("B", vec![circle(100., 9., Color::WHITE)])];
     let out = blend::evaluate(&keys, &spec(1)).unwrap();
@@ -223,7 +223,7 @@ fn blend18_group_children_grow_and_projection_is_deterministic_lazy_and_bounded(
     assert_ne!(path(&updated.layers[0].children().unwrap()[1].children().unwrap()[0]), &before);
 }
 #[test]
-fn blend18_old_specs_load_and_gradient_stop_correspondence_preserves_alpha() {
+fn old_specs_load_and_gradient_stop_correspondence_preserves_alpha() {
     let old: BlendSpec = serde_json::from_str("{}").unwrap();
     assert_eq!(old, BlendSpec::default());
     let keys = [circle(20., 5., Color::BLACK), circle(100., 17., Color::WHITE)];
@@ -244,7 +244,7 @@ fn blend18_old_specs_load_and_gradient_stop_correspondence_preserves_alpha() {
 }
 
 #[test]
-fn blend18_appearance_unmatched_paints_and_strokes_interpolate_continuously() {
+fn appearance_unmatched_paints_and_strokes_interpolate_continuously() {
     use photocraft_doc::vector_design::appearance::{Appearance, AppearanceItem, FillItem, StrokeItem, WidthPoint, WidthProfile};
     let mut a = circle(20., 5., Color::BLACK);
     let mut b = circle(100., 17., Color::WHITE);
@@ -286,7 +286,7 @@ fn blend18_appearance_unmatched_paints_and_strokes_interpolate_continuously() {
 }
 
 #[test]
-fn blend18_scene_projection_is_deterministic_and_preserves_exchange_metadata() {
+fn scene_projection_is_deterministic_and_preserves_exchange_metadata() {
     use photocraft_doc::vector_design::{
         exchange::ImportedScene,
         structure::{SymbolDef, SymbolId},
@@ -320,7 +320,7 @@ fn blend18_scene_projection_is_deterministic_and_preserves_exchange_metadata() {
 }
 
 #[test]
-fn review_blend_gradient_endpoints_and_additional_colors() {
+fn gradient_endpoints_and_additional_colors() {
     use photocraft_doc::GradientStyle;
     let a = Fill::gradient(vec![(0., Color::BLACK), (1., Color::WHITE)], 0., 100., GradientStyle::Linear, false);
     let mut b = Fill::gradient(vec![(0., Color::BLACK), (0.5, Color::WHITE), (1., Color::rgb(1., 0., 0.))], 0., 100., GradientStyle::Linear, false);
@@ -341,7 +341,7 @@ fn review_blend_gradient_endpoints_and_additional_colors() {
 }
 
 #[test]
-fn review_blend_cache_rejects_excessive_document_depth() {
+fn cache_rejects_excessive_document_depth() {
     let mut layer = circle(20., 5., Color::BLACK);
     for _ in 0..=photocraft_doc::MAX_GROUP_DEPTH {
         layer = Layer::group("deep", vec![layer]);
