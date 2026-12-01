@@ -5,7 +5,7 @@ fn close(a: (f64, f64), b: (f64, f64), eps: f64) -> bool {
 }
 
 #[test]
-fn all_styles_parse_names_and_ids() {
+fn parse_ignores_case_and_padding_and_accepts_aliases() {
     for style in WarpStyle::all() {
         let spaced_upper = format!("  {}  ", style.label().to_ascii_uppercase());
         assert_eq!(WarpStyle::parse(&spaced_upper), Some(style), "{style:?}");
