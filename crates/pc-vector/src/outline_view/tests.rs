@@ -68,3 +68,19 @@ fn refuses_nonfinite_unbounded_or_singular_input() {
     assert!(o.hit(Point::new(0., 0.), f64::NAN).is_err());
     assert!(o.render(PixelFormat::RGBA8, Rect::new(0, 0, 20_000, 20_000)).is_err());
 }
+/// Open zigzag along the x axis between 0 and `len`, `segments` cubics long. Each cubic's
+/// handles sit 0.6 and 0.7 of the way along it, lifted off the axis by `lift`.
+fn zigzag(segments: usize, len: f64, lift: f64) -> Path {
+    let knots = (0..=segments)
+        .map(|i| {
+            let (x, back, ahead) = if i % 2 == 0 { (0., 0.3 * len, 0.6 * len) } else { (len, 0.7 * len, 0.4 * len) };
+            photocraft_doc::Knot::smooth(Point::new(x, 0.), Point::new(back, lift), Point::new(ahead, lift))
+        })
+        .collect();
+    Path::new(vec![Subpath { closed: false, knots, op: photocraft_doc::PathOp::Combine }])
+}
+#[test]
+fn refuses_curves_whose_flattening_exceeds_the_point_budget() {
+    let err = Outline::new(&zigzag(64, 1e7, 1e7), Affine::IDENTITY, Rect::new(0, 0, 32, 32)).err().unwrap();
+    assert!(err.contains("point budget"), "{err}");
+}
