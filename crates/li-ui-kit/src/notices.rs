@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// At most three notices remain active; older entries stay in session history.
 pub const MAX_NOTICES: usize = 3;
 /// Disclose truncation rather than silently losing older diagnostics.
-pub const MAX_HISTORY: usize = 256;
+const MAX_HISTORY: usize = 256;
 
 /// Stable wire representation used by the editor's control channel.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
