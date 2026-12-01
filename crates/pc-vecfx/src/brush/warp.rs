@@ -321,10 +321,10 @@ pub(super) fn pattern(pb: &PatternBrush, ts: &[Track], stroke: &StrokeItem) -> R
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_bent_open_art_includes_its_last_corner() {
+    fn bent_open_art_includes_its_last_corner() {
         let art = Path::new(vec![Subpath::polyline(&[(0., 0.), (0., 20.), (100., 20.)])]);
         let guide = Path::new(vec![Subpath::polyline(&[(0., 0.), (100., 0.)])]);
         let tracks = tracks(&guide, 0.01).unwrap();

@@ -520,10 +520,10 @@ fn sp_bounds(sp: &SubPath) -> Option<Rect> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_degenerate_subpath_bounds_are_culled_by_distance() {
+    fn degenerate_subpath_bounds_are_culled_by_distance() {
         let bb = Rect::new(-5., -5., 5., 5.);
         for points in [[Point::new(100., 100.), Point::new(200., 100.)], [Point::new(100., 100.), Point::new(100., 200.)]] {
             assert!(!touches(&SubPath::polyline(&points, false), bb));

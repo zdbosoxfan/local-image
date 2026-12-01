@@ -297,10 +297,10 @@ impl PathPair {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_empty_closed_contour_correspondence_does_not_panic() {
+    fn empty_closed_contour_correspondence_does_not_panic() {
         for swap in [false, true] {
             let empty = geom::SubPath::new(vec![], true);
             let full = geom::SubPath::polyline(&[geom::Point::new(0., 0.), geom::Point::new(10., 0.), geom::Point::new(10., 10.)], true);

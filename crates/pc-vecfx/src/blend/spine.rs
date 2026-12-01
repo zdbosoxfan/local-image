@@ -92,10 +92,10 @@ impl Spine {
 }
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_spine_inverse_length_matches_curved_metric_and_tangent() {
+    fn spine_inverse_length_matches_curved_metric_and_tangent() {
         let path = Path::new(vec![photocraft_doc::Subpath {
             closed: false,
             op: Default::default(),
