@@ -188,7 +188,14 @@ pub fn migrate(from: &Path, to: &Path, what: Existing) -> (usize, Vec<String>) {
     if what == Existing::Leave {
         return (done, failed);
     }
-    let Ok(rd) = std::fs::read_dir(from) else { return (done, failed) };
+    let rd = match std::fs::read_dir(from) {
+        Ok(rd) => rd,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return (done, failed),
+        Err(err) => {
+            failed.push(format!("{}: {err}", from.display()));
+            return (done, failed);
+        }
+    };
     for e in rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "lcsp")) {
         let src = e.path();
         let r = match what {
@@ -321,6 +328,21 @@ mod tests {
         assert!(a.join("note.txt").exists(), "only smart previews are touched");
         assert_eq!(migrate(&b, &a, Existing::Discard).0, 1);
         assert_eq!(stats(&b).0, 0);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn migrate_reports_an_unreadable_old_folder() {
+        let base = temp("migrate-unreadable");
+        let (not_a_dir, to) = (base.join("old"), base.join("new"));
+        std::fs::write(&not_a_dir, b"").unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        for what in [Existing::Move, Existing::Discard] {
+            let (done, failed) = migrate(&not_a_dir, &to, what);
+            assert_eq!(done, 0);
+            assert_eq!(failed.len(), 1, "{what:?}: {failed:?}");
+        }
+        assert_eq!(migrate(&base.join("gone"), &to, Existing::Move), (0, Vec::new()), "a missing folder holds nothing");
         let _ = std::fs::remove_dir_all(&base);
     }
 
