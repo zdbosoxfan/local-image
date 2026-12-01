@@ -10,16 +10,7 @@ fn uniform_plane(width: usize, height: usize, value: f32) -> GrayFrame {
 }
 
 fn vertical_line_plane(width: usize, height: usize, x: usize, thickness: usize, brightness: f32, background: f32) -> GrayFrame {
-    let mut data = vec![background; width * height];
-    for y in 0..height {
-        for dx in 0..thickness {
-            let xx = x + dx;
-            if xx < width {
-                data[y * width + xx] = brightness;
-            }
-        }
-    }
-    plane_from(data, width, height)
+    vertical_lines_plane(width, height, &[x], thickness, brightness, background)
 }
 
 fn vertical_lines_plane(width: usize, height: usize, xs: &[usize], thickness: usize, brightness: f32, background: f32) -> GrayFrame {
@@ -51,20 +42,9 @@ fn horizontal_line_plane(width: usize, height: usize, y: usize, thickness: usize
 }
 
 fn grid_plane(width: usize, height: usize) -> GrayFrame {
-    let mut data = vec![1.0f32; width * height];
-    let xs = [28usize, 64, 100];
     let ys = [28usize, 64, 100];
     let thickness = 2usize;
-    for y in 0..height {
-        for &lx in &xs {
-            for dx in 0..thickness {
-                let xx = lx + dx;
-                if xx < width {
-                    data[y * width + xx] = 0.0;
-                }
-            }
-        }
-    }
+    let mut data = vertical_lines_plane(width, height, &[28, 64, 100], thickness, 0.0, 1.0).data;
     for x in 0..width {
         for &ly in &ys {
             for dy in 0..thickness {

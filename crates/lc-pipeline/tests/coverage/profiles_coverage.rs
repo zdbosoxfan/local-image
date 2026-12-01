@@ -2,6 +2,9 @@ use lightcraft_develop::{DevelopSettings, Treatment, Wheel};
 use lightcraft_pipeline::profiles::{LOOK_IDS, effective};
 use std::borrow::Cow;
 
+const BW_LOOKS: &[&str] =
+    &["lc.mono", "lc.filmsim.classic-bw", "lc.filmsim.high-speed-bw", "lc.bw.mono-rich", "lc.bw.red-filter", "lc.bw.soft", "lc.bw.sepia"];
+
 #[test]
 fn effective_identity_ids_are_borrowed() {
     let mut s = DevelopSettings::default();
@@ -103,9 +106,8 @@ fn effective_clamps_modified_sliders() {
 
 #[test]
 fn bw_looks_set_treatment_to_bw() {
-    let bw_ids = ["lc.mono", "lc.filmsim.classic-bw", "lc.filmsim.high-speed-bw", "lc.bw.mono-rich", "lc.bw.red-filter", "lc.bw.soft", "lc.bw.sepia"];
     let mut s = DevelopSettings::default();
-    for &id in &bw_ids {
+    for &id in BW_LOOKS {
         s.profile.id = id.to_string();
         s.profile.amount = 100.0;
         let e = effective(&s);
@@ -115,10 +117,9 @@ fn bw_looks_set_treatment_to_bw() {
 
 #[test]
 fn non_bw_looks_do_not_change_treatment() {
-    let bw_ids = ["lc.mono", "lc.filmsim.classic-bw", "lc.filmsim.high-speed-bw", "lc.bw.mono-rich", "lc.bw.red-filter", "lc.bw.soft", "lc.bw.sepia"];
     let base = DevelopSettings { treatment: Treatment::Color, ..DevelopSettings::default() };
     for &id in LOOK_IDS {
-        if bw_ids.contains(&id) {
+        if BW_LOOKS.contains(&id) {
             continue;
         }
         let mut s = base.clone();
