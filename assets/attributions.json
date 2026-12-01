@@ -14105,6 +14105,20 @@
           "url": "https://github.com/storytold/photocraft/commit/4c586aba1f4464950df116cc8f9e3173bbbd5a6e"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Quick Selection: transparency is an edge for the cut on a layer (#12921) (adapted: our geodesic cut stops at the ramp's 5-level steps on a click even on an opaque composite, so the three click tests are not ported; the drag, red-rectangle and composite tests are)",
+          "commit": "9845156cac138981371cda9d8061ed68f066a64a",
+          "ours": "crates/pc-algo/src/segment/quick.rs, crates/pc-algo/src/segment/quick_ramp_tests.rs, crates/pc-engine/src/smartselect_cmds.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/9845156cac138981371cda9d8061ed68f066a64a"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",

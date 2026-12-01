@@ -118,7 +118,8 @@ fn quick_selection(s: &mut Session, p: &Value) -> Result<Value> {
         Ok(with_doc_sampler(&doc, layer, all, |smp, doc| {
             let canvas = doc.bounds();
             let prior = prior.as_ref().map(|p| quick::Prior { area: p.0, prob: &p.1 });
-            let r = quick::quick_select_with(smp, canvas, &pts, size, quick::WORK_PX, prior)?;
+            // Transparency is an edge for the cut (#12921); Enhance Edge reads the pixels as before.
+            let r = quick::quick_select_with(&quick::CutSampler(smp), canvas, &pts, size, quick::WORK_PX, prior)?;
             if enhance { matting::refine_mask(smp, &matting::region_reader(&r), r.bbox, canvas, &ENHANCE) } else { Some(r) }
         }))
     };
