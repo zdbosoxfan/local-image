@@ -97,7 +97,7 @@ impl Loop {
 }
 
 /// Mean value interpolation at `x` of the sampled loops (each a closed polygon, already in loop
-/// order). Returns `None` when `x` coincides with a sample (callers never evaluate there).
+/// order), written to `out[..ch]`. `x` never coincides with a sample.
 fn mvc_eval(x: [f64; 2], loops: &[Vec<([f64; 2], [f64; 8])>], ch: usize, out: &mut [f64]) {
     out[..ch].fill(0.0);
     let mut wsum = 0.0;

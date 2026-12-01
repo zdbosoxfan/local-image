@@ -57,7 +57,7 @@ pub struct Prior<'a> {
     pub prob: &'a [f32],
 }
 
-/// Options of [`quick_select_with`].
+/// Options of [`segment_with`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuickOptions {
     /// Look through specular highlights (see the module docs).
