@@ -31,7 +31,7 @@ use crate::family::{Family, Registry, Role};
 use crate::identify::{Identity, QuantClass};
 use crate::template::TemplateRecipe;
 use crate::template::compile::{self, Source};
-use crate::template::index::{self as tindex, DeclaredFile, IndexSource, TemplateEntry, Version};
+use crate::template::index::{self as tindex, DeclaredFile, TemplateEntry, Version};
 use crate::template::matching::{self, Candidate, Query};
 use issue::{Fix, Issue};
 use report::{BindingReport, CapabilityReport, FileReport, LicenceReport, LoraReport, ModelReport, Report, ServerReport};
@@ -120,7 +120,6 @@ impl Snapshot {
 #[derive(Clone, Debug, Default)]
 pub struct Templates {
     pub version: String,
-    pub source: IndexSource,
     pub entries: Vec<TemplateEntry>,
     pub declared: BTreeMap<String, Vec<DeclaredFile>>,
     bodies: BTreeMap<String, Arc<Vec<u8>>>,
