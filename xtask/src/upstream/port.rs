@@ -7,8 +7,9 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use super::follow::{Followed, follow_renames};
-use super::git::{git, git_out, is_ancestor, off_main, output_with_stdin, resolve_commit};
+use super::git::{cat_blobs, git, git_out, is_ancestor, off_main, output_with_stdin, prefetch, resolve_commit, write_blob};
 use super::pathmap::{PATH_MAP, Route, load_path_maps};
+use super::shim::{self, Merge, load_shim};
 use super::{Upstream, by_key};
 use crate::attributions;
 
@@ -71,6 +72,8 @@ pub struct Placed {
     pub from: String,
     pub ours: String,
     pub note: Option<&'static str>,
+    /// How the change was merged into a text file of ours that it modifies, once merged.
+    pub merge: Option<Merge>,
 }
 
 /// How `port` ended; `row` is the commit's PORTS.md row.
@@ -179,8 +182,11 @@ pub(super) struct Change {
     pub(super) status: char,
     pub(super) from: String,
     pub(super) ours: String,
-    /// The upstream's blob before the commit; all zeros for an added file.
+    /// The upstream's blobs before and after the commit; all zeros on a side without the file.
     pre: String,
+    post: String,
+    /// The upstream changed the contents of a regular file and kept its mode.
+    contents_only: bool,
 }
 
 /// How our committed file compares with the upstream's before the commit.
@@ -205,11 +211,14 @@ pub(super) fn local_state(root: &Path, ours: &str, pre: &str) -> Result<Local> {
 const COMMIT_SECTION: &str = "## Upstream commit ports";
 
 /// `cargo xtask port <repo> <sha>`: applies one upstream commit at our paths with a three-way
-/// merge, staged but not committed, and records it in PORTS.md. Says for each file whether ours
-/// has local changes. Refuses, writing nothing to the tree or index, on a dirty tree, an unknown,
-/// merge or unmerged commit, a commit already recorded, any path the map cannot place, and a
-/// deletion of a file of ours that has local changes or that `--allow-delete` did not permit.
-/// The upstream blobs a merge needs are copied into our object store (unreachable until used).
+/// merge, staged but not committed, and records it in PORTS.md. A modified text file is merged
+/// with `git merge-file` after the ident shim (docs/upstream-idents.toml) has rewritten the
+/// upstream's crate paths to ours; other files go through `git apply --3way`. Says for each file
+/// whether ours has local changes. Refuses, writing nothing to the tree or index, on a dirty tree,
+/// an unknown, merge or unmerged commit, a commit already recorded, any path the map cannot place,
+/// and a deletion of a file of ours that has local changes or that `--allow-delete` did not permit.
+/// The upstream blobs a merge needs, shimmed or not, are copied into our object store (unreachable
+/// until used), in a dry run too.
 pub fn port(root: &Path, key: &str, rev: &str, upstream_dir: &Path, mode: PortMode, options: &PortOptions) -> Result<Verdict> {
     let (mut followed, mut plan) = (Vec::new(), None);
     match port_into(root, key, rev, upstream_dir, mode, options, &mut followed, &mut plan) {
@@ -261,6 +270,7 @@ fn port_into(
 
     let maps = load_path_maps(root)?;
     let map = maps.get(key).with_context(|| format!("{PATH_MAP} has no [{key}] table"))?;
+    let shim = load_shim(root, key)?;
     let touched = git(&clone).args(["diff-tree", "-r", "--root", "--no-commit-id", "--raw", "--no-abbrev", "--no-renames", "-z", &sha]).output()?;
     if !touched.status.success() {
         bail!("git diff-tree {sha}: {}", String::from_utf8_lossy(&touched.stderr).trim());
@@ -271,10 +281,11 @@ fn port_into(
     let mut fields = touched.stdout.split(|&b| b == 0).filter(|p| !p.is_empty());
     while let Some(meta) = fields.next() {
         let meta = String::from_utf8_lossy(meta);
-        let (Some(raw), [_, _, pre, _, status]) = (fields.next(), &meta.split(' ').collect::<Vec<_>>()[..]) else {
+        let (Some(raw), [old_mode, new_mode, pre, post, status]) = (fields.next(), &meta.split(' ').collect::<Vec<_>>()[..]) else {
             bail!("unexpected git diff-tree entry {meta}")
         };
         let status = status.chars().next().unwrap_or('?');
+        let contents_only = status == 'M' && old_mode.trim_start_matches(':') == *new_mode && shim::is_regular(new_mode);
         let path = String::from_utf8_lossy(raw).into_owned();
         // Patch headers quote such paths, or end them with a tab when they hold a space, and the
         // header rewrite matches them literally.
@@ -283,7 +294,7 @@ fn port_into(
             continue;
         }
         match map.route(&path, &moved_since)? {
-            Route::To(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string() }),
+            Route::To(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string(), post: post.to_string(), contents_only }),
             Route::Skip => dropped.push(path),
             Route::Refuse(why) => refused.push(format!("{path}: {why}")),
         }
@@ -311,7 +322,7 @@ fn port_into(
     let row = commit_row(upstream, &sha, &subject, &ours);
     let recorded = with_commit_row(&md, &row, &sha)?;
 
-    let placed = |c: &Change, note| Placed { status: c.status, from: c.from.clone(), ours: c.ours.clone(), note };
+    let placed = |c: &Change, note| Placed { status: c.status, from: c.from.clone(), ours: c.ours.clone(), note, merge: None };
     if mode == PortMode::Record {
         plan.changes.extend(changes.iter().filter(|_| !named).map(|c| placed(c, None)));
         std::fs::write(&ports_path, recorded).context("docs/PORTS.md")?;
@@ -349,41 +360,80 @@ fn port_into(
         );
         return refuse(why);
     }
-    let patch = mapped_patch(&clone, &sha, &changes, &plan.dropped)?;
+    // Changed contents of regular text files are merged one by one through the ident shim; the
+    // patch carries the rest, mode changes, links and submodules among them.
+    let modified: Vec<&str> = changes.iter().filter(|c| c.contents_only).flat_map(|c| [c.pre.as_str(), c.post.as_str()]).collect();
+    prefetch(&clone, modified.iter().copied())?;
+    let blobs = cat_blobs(&clone, modified.into_iter())?;
+    let mut merges = Vec::new();
+    for (i, c) in changes.iter().enumerate().filter(|(_, c)| c.contents_only) {
+        let (Some(pre), Some(post)) = (blobs.get(&c.pre), blobs.get(&c.post)) else { bail!("git cat-file did not return the blobs of {}", c.from) };
+        if shim::is_binary(pre) || shim::is_binary(post) {
+            continue;
+        }
+        let Some(ours) = shim::our_file(root, &c.ours)? else { continue };
+        let labels = [c.ours.as_str(), &format!("{key} {}^", &sha[..12]), &format!("{key} {}", &sha[..12])];
+        let merged = shim::merge(root, &shim, &ours, pre, post, labels)?;
+        plan.changes[i].merge = Some(merged.merge);
+        merges.push((c, ours, merged));
+    }
+    // How each file merged through the shim went; a dry run names only the conflicts.
+    let merge_lines = |plan: &Plan, conflicts_only: bool| -> Vec<String> {
+        let merged = plan.changes.iter().filter_map(|p| Some((p, p.merge?)));
+        merged.filter(|&(_, m)| !conflicts_only || m == Merge::Conflict).map(|(p, m)| format!("{}: {m}", p.ours)).collect()
+    };
+    let left_out: Vec<&str> = plan.dropped.iter().map(String::as_str).chain(merges.iter().map(|(c, ..)| c.from.as_str())).collect();
+    let patched: Vec<&Change> = changes.iter().filter(|c| !left_out.contains(&c.from.as_str())).collect();
+    let patch = if patched.is_empty() { None } else { Some(mapped_patch(&clone, &sha, &patched, &left_out)?) };
     if mode == PortMode::DryRun {
-        let check = output_with_stdin(git(root).args(["apply", "--check", "--whitespace=nowarn"]), patch)?;
-        let failed = (!check.status.success()).then(|| String::from_utf8_lossy(&check.stderr).trim().to_string());
-        return Ok(Outcome::Checked { row, failed });
-    }
-    // Without the upstream preimage blobs, `apply --3way` cannot merge and rejects whole files.
-    for pre in changes.iter().map(|c| &c.pre).filter(|pre| !pre.bytes().all(|b| b == b'0')) {
-        let blob = git(&clone).args(["cat-file", "blob", pre]).output()?;
-        if !blob.status.success() {
-            bail!("git cat-file blob {pre}: {}", String::from_utf8_lossy(&blob.stderr).trim());
+        let mut failed = Vec::new();
+        if let Some(patch) = patch {
+            let check = output_with_stdin(git(root).args(["apply", "--check", "--whitespace=nowarn"]), patch)?;
+            if !check.status.success() {
+                failed.push(String::from_utf8_lossy(&check.stderr).trim().to_string());
+            }
         }
-        let id = output_with_stdin(git(root).args(["hash-object", "-w", "--stdin"]), blob.stdout)?;
-        if !id.status.success() || String::from_utf8_lossy(&id.stdout).trim() != pre {
-            bail!("could not import upstream blob {pre}: {}", String::from_utf8_lossy(&id.stderr).trim());
-        }
+        failed.extend(merge_lines(plan, true));
+        return Ok(Outcome::Checked { row, failed: (!failed.is_empty()).then(|| failed.join("\n")) });
     }
-    let applied = output_with_stdin(git(root).args(["apply", "--3way", "--whitespace=nowarn"]), patch)?;
-    let said = String::from_utf8_lossy(&applied.stderr).trim().to_string();
+    let mut said = Vec::new();
+    if let Some(patch) = patch {
+        // Without the upstream preimage blobs, `apply --3way` cannot merge and rejects whole files.
+        for pre in patched.iter().map(|c| &c.pre).filter(|pre| !pre.bytes().all(|b| b == b'0')) {
+            let blob = git(&clone).args(["cat-file", "blob", pre]).output()?;
+            if !blob.status.success() {
+                bail!("git cat-file blob {pre}: {}", String::from_utf8_lossy(&blob.stderr).trim());
+            }
+            let id = write_blob(root, blob.stdout)?;
+            if id != *pre {
+                bail!("could not import upstream blob {pre}: stored as {id}");
+            }
+        }
+        let applied = output_with_stdin(git(root).args(["apply", "--3way", "--whitespace=nowarn"]), patch)?;
+        let stderr = String::from_utf8_lossy(&applied.stderr).trim().to_string();
+        if !applied.status.success() && git_out(root, &["diff", "--name-only", "--diff-filter=U"])?.is_empty() {
+            bail!("git apply --3way: {stderr}");
+        }
+        said.extend((!stderr.is_empty()).then_some(stderr));
+    }
+    for (c, ours, merged) in &merges {
+        shim::write(root, &c.ours, ours, merged)?;
+    }
+    said.extend(merge_lines(plan, false));
+    let said = said.join("\n");
     let unmerged = git_out(root, &["diff", "--name-only", "--diff-filter=U"])?;
     if !unmerged.is_empty() {
         return Ok(Outcome::Conflicts { sha, said, unmerged });
     }
-    if !applied.status.success() {
-        bail!("git apply --3way: {said}");
-    }
     std::fs::write(&ports_path, recorded).context("docs/PORTS.md")?;
-    // git names in `said` the files it had to merge three-way.
+    // `said` holds what git said of files it merged three-way, then the shim's merges.
     Ok(Outcome::Applied { row, said })
 }
 
-/// The commit's diff with `dropped` paths' file blocks removed and the headers of the others
+/// The commit's diff with the file blocks of `left_out` paths removed and the headers of `changes`
 /// rewritten to our paths. The commit message is left out: an unindented diff in it would otherwise
 /// be applied as part of the patch.
-fn mapped_patch(clone: &Path, sha: &str, changes: &[Change], dropped: &[String]) -> Result<Vec<u8>> {
+fn mapped_patch(clone: &Path, sha: &str, changes: &[&Change], left_out: &[&str]) -> Result<Vec<u8>> {
     let out = git(clone)
         .args(["diff-tree", "-p", "--root", "--no-commit-id", "--full-index", "--binary", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", sha])
         .output()?;
@@ -398,7 +448,7 @@ fn mapped_patch(clone: &Path, sha: &str, changes: &[Change], dropped: &[String])
         if line.starts_with(b"diff --git ") {
             let is = |p: &str| line == format!("diff --git a/{p} b/{p}\n").as_bytes();
             in_header = true;
-            if dropped.iter().any(|p| is(p)) {
+            if left_out.iter().any(|p| is(p)) {
                 block = None;
                 continue;
             }

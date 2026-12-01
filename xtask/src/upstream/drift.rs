@@ -422,7 +422,7 @@ fn shared_lines(ours: &[u8], theirs: &[u8]) -> usize {
 
 /// (lines of `ours` missing from `theirs`, lines of `theirs` missing from `ours`), each side
 /// counted as a multiset of lines.
-fn line_drift(ours: &[u8], theirs: &[u8]) -> (usize, usize) {
+pub(super) fn line_drift(ours: &[u8], theirs: &[u8]) -> (usize, usize) {
     let lines = |b: &[u8]| -> Vec<Vec<u8>> {
         let b = b.strip_suffix(b"\n").unwrap_or(b);
         if b.is_empty() { Vec::new() } else { b.split(|&c| c == b'\n').map(<[u8]>::to_vec).collect() }
