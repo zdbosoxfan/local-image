@@ -1,17 +1,12 @@
 # Original Local Image external-oracle recipe. SPDX-License-Identifier: GPL-3.0-or-later
 # A common power-of-two similarity preserves every input's visible 96x96 geometry,
 # while moving Livarot's fixed coordinate quantization below the thinnest 1e-4 region.
-import os,json,pathlib,subprocess,re,xml.etree.ElementTree as E
-from reference_profile import prepare
+import json,pathlib,subprocess,re,xml.etree.ElementTree as E
+from reference_profile import inkscape_env,prepare
 prepare()
 root=pathlib.Path('crates/pc-pathops/tests/tricky');out=root/'goldens'
 manifest=json.loads((root/'manifest.json').read_text());record=json.loads((out/'generation.json').read_text())
-profile=pathlib.Path('/tmp/vector-inkscape-profile');prefs=profile/'preferences.xml'
-tree=E.parse(prefs)
-for group in tree.getroot().iter('group'):
-    if group.attrib.get('id')=='svgoutput':group.set('numericprecision','16');group.set('minimumexponent','-16')
-tree.write(prefs,encoding='utf-8',xml_declaration=True)
-env=dict(os.environ,DISPLAY='',INKSCAPE_PROFILE_DIR=str(profile))
+env=inkscape_env()
 number=r'[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?'
 def scaled(data):
     assert not re.search(r'[AaQqSsTt]',data), 'recipe expects corpus M/L/H/V/C/Z geometry'
