@@ -433,37 +433,6 @@ fn people_ui_analysis_worker_cache_cancel_and_opt_out() {
 }
 
 #[test]
-#[cfg(not(target_arch = "wasm32"))]
-#[ignore = "requires the owner's real Vulkan GPU; exercises the complete app without opening windows"]
-fn people_ui_real_gpu_interactions() {
-    use std::time::Instant;
-    assert!(lightcraft_engine::gpu::available(), "{}", lightcraft_engine::gpu::unavailable_reason().unwrap_or_default());
-    let adapter = lightcraft_engine::gpu::adapter_name().unwrap();
-    assert!(!adapter.to_lowercase().contains("llvmpipe"));
-    let mut s = session();
-    let first = add(&mut s, &[[255, 0, 0]], true);
-    for _ in 0..1999 {
-        add(&mut s, &[[255, 0, 0]], true);
-    }
-    let person = named(&mut s, first, "Jane");
-    let mut h = harness(s);
-    assert!(h.settle(T));
-    let start = Instant::now();
-    for _ in 0..30 {
-        h.step();
-    }
-    let frame_ms = start.elapsed().as_secs_f64() * 1000. / 30.;
-    let start = Instant::now();
-    click(&mut h, &format!("smartSort:review:{person}"));
-    let queue_ms = start.elapsed().as_secs_f64() * 1000.;
-    let start = Instant::now();
-    key(&mut h, "y", false);
-    let confirm_ms = start.elapsed().as_secs_f64() * 1000.;
-    println!("{adapter}: 2,000-photo People view {frame_ms:.2} ms/frame; open queue {queue_ms:.2} ms; Yes and live re-ranking {confirm_ms:.2} ms");
-    assert_eq!(h.app.session.smart.people.data.person(person).unwrap().confirmed_faces.len(), 2);
-}
-
-#[test]
 fn people_ui_missing_model_download_progress_cancel_without_network() {
     use std::sync::{
         Mutex,

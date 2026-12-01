@@ -140,6 +140,38 @@ cargo test --locked -p lightcraft-engine --lib tests_xmp::dng_export_compression
   -- --ignored --exact
 ```
 
+## Library and Develop app gates
+
+These ignored `lightcraft-ui-egui` tests drive the whole headless app on a physical GPU and fail
+without one. Run them serially on the RTX 5090 machine with the environment of the physical gates
+above before a release candidate ships; each command must report exactly one test passed. The
+layer-drag gate also needs `LC_DEVELOP_A_RAW` (a raw of at least 45 MP) and asserts a 16.7 ms UI
+frame; the AI Denoise gate needs `LOCAL_IMAGE_DENOISE_RAW` (a raw) and `LOCAL_IMAGE_DENOISE_MODELS`
+(the model cache). The Background overlay gate also accepts a Metal adapter on macOS.
+
+```sh
+cargo test --locked -p lightcraft-ui-egui --lib \
+  tests_develop_a::develop_a_layer_drag_interactive_gpu_budget \
+  -- --ignored --exact --nocapture --test-threads=1
+cargo test --locked -p lightcraft-ui-egui --lib \
+  tests_develop_a::develop_gpu_pressure_recovery_slider_remains_responsive \
+  -- --ignored --exact --nocapture --test-threads=1
+cargo test --locked -p lightcraft-ui-egui --lib \
+  library_safety_tests::safety_proof_sheet_gpu_quality_and_interactive_timing \
+  -- --ignored --exact --nocapture --test-threads=1
+cargo test --locked -p lightcraft-ui-egui --lib \
+  tests_masking::dsfix_gpu_stack_preserves_background_range_overlay \
+  -- --ignored --exact --nocapture --test-threads=1
+cargo test --locked -p lightcraft-ui-egui --lib \
+  tests_ai::ai_denoise_real_app_preview_and_strength_latency \
+  -- --ignored --exact --nocapture --test-threads=1
+```
+
+Three tests in the ordinary `-p lightcraft-ui-egui` run also need an adapter and fail without one:
+`tool_icon_tests::library_shutdown_waits_for_kernel_warm_up_even_without_a_photo`,
+`render::thumbnail_tests::full_size_renders_take_their_turn_on_the_gpu` and
+`tests_slider_speed::develop_slider_gpu_step_timings`.
+
 ## Historical hardware results
 
 The develop GPU renderer (`lightcraft-gpu`) and the compositing GPU renderer (`photocraft-gpu`)

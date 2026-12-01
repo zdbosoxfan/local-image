@@ -399,7 +399,7 @@ fn ai_denoise_ui_clicks_model_preview_apply_and_drags_strength() {
 }
 
 #[test]
-#[ignore = "real raw, approved model cache and physical GPU required"]
+#[ignore = "RTX 5090, a raw and the denoise model cache; see docs/GPU-VALIDATION.md"]
 fn ai_denoise_real_app_preview_and_strength_latency() {
     use std::time::Instant;
     let file = std::env::var("LOCAL_IMAGE_DENOISE_RAW").expect("set raw path");

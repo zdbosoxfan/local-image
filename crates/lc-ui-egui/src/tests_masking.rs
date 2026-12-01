@@ -903,7 +903,7 @@ fn dsfix_pending_gradient_click_and_tool_switch_do_not_convert_shape() {
 }
 
 #[test]
-#[ignore = "real hardware GPU regression; run explicitly"]
+#[ignore = "physical GPU acceptance; see docs/GPU-VALIDATION.md"]
 fn dsfix_gpu_stack_preserves_background_range_overlay() {
     use lightcraft_develop::{LayerTools, LocalAdjustments, Mask, MaskComponent};
     use lightcraft_pipeline::{MaskView, Overlay, RenderRequest, SourceInfo};
