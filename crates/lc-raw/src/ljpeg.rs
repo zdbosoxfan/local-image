@@ -182,10 +182,6 @@ impl<'a> BitReader<'a> {
         }
         false
     }
-    /// Bytes consumed so far (approximate while bits are buffered).
-    pub fn position(&self) -> usize {
-        self.pos
-    }
 }
 
 /// Difference value for category `ssss` (T.81 Table H.2 / F.12 EXTEND).
