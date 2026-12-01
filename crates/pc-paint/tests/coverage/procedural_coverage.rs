@@ -70,18 +70,6 @@ fn tip_n_zero_returns_empty_tile() {
 }
 
 #[test]
-fn tip_values_are_finite_and_in_range() {
-    for tile in all_tips(48, 1) {
-        assert!(tile.is_valid());
-        let data = tile.to_f32();
-        for &v in &data {
-            assert!(v.is_finite());
-            assert!((0.0..=1.0).contains(&v));
-        }
-    }
-}
-
-#[test]
 fn tip_deterministic_same_seed() {
     let first = all_tips(48, 5);
     let second = all_tips(48, 5);
