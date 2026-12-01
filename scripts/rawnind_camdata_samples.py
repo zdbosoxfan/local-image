@@ -2,9 +2,8 @@
 """Fetch the pinned Canon 7D RawNIND evaluation pair under target/ (CC-BY-SA-4.0).
 Credit Benoit Brummer / Christophe De Vleeschouwer; dataset doi:10.14428/DVN/DEQCIM.
 """
-import hashlib
 from pathlib import Path
-import urllib.request
+from pinned_fetch import fetch_pinned
 
 root = Path(__file__).resolve().parents[1] / 'target/rawnind'
 root.mkdir(parents=True, exist_ok=True)
@@ -14,12 +13,5 @@ samples = [
     (28658, 'Bayer_7D-1_ISO6400_sha1=733cb095be69607aa14eca55b1f9f471bd0f00a3.cr2', '095d8cad96ca799992ae3b51dd4f625cf095e9bbf80ef9f5bdec4dc451f98c77'),
 ]
 for file_id, name, expected in samples:
-    path = root / name
-    if not path.exists():
-        data = urllib.request.urlopen(f'https://dataverse.uclouvain.be/api/access/datafile/{file_id}', timeout=120).read()
-        if hashlib.sha256(data).hexdigest() != expected:
-            raise RuntimeError(f'{name}: download hash mismatch')
-        path.write_bytes(data)
-    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
-        raise RuntimeError(f'{name}: local hash mismatch')
+    fetch_pinned(f'https://dataverse.uclouvain.be/api/access/datafile/{file_id}', root / name, expected)
     print(f'{name}: verified')

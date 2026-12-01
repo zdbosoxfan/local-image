@@ -2,8 +2,9 @@
 """Permanent CC0 decoder comparison driver. No C/reference program enters the Cargo build.
 Use --fetch, --references, --run, --robustness, --timings (explicit opt-in), --threads 4.
 """
-import argparse, csv, ctypes, hashlib, json, os, re, resource, shutil, subprocess, urllib.request, urllib.parse
+import argparse, csv, ctypes, hashlib, json, os, re, resource, shutil, subprocess, urllib.request
 from pathlib import Path
+from pinned_fetch import fetch_pinned, sha256_file
 LIBRAW_HARNESS = r'''/* External reference only: compiled under target/, never in Cargo or the shipped app. */
 #include <libraw/libraw.h>
 int main(int argc,char **argv) {
@@ -88,12 +89,8 @@ def main():
     with a.manifest.open() as f:rows=[r for r in csv.DictReader(f,delimiter='\t') if not a.ids or r['id'] in a.ids]
     for row in rows:
         path=cache/row['file']
-        if a.fetch and not path.exists():
-            previous=ROOT/'target/rawdecode'/row['file']
-            data=previous.read_bytes() if previous.exists() else urllib.request.urlopen(urllib.parse.quote(row['url'],safe=':/'),timeout=120).read()
-            if hashlib.sha256(data).hexdigest()!=row['sha256']:raise RuntimeError('source hash mismatch '+row['file'])
-            path.write_bytes(data)
-        if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest()!=row['sha256']:raise RuntimeError('source hash mismatch '+row['file'])
+        if a.fetch:fetch_pinned(row['url'],path,row['sha256'],reuse=ROOT/'target/rawdecode'/row['file'])
+        elif path.exists() and sha256_file(path)!=row['sha256']:raise RuntimeError('source hash mismatch '+row['file'])
     if a.references:libraw_reference(cache,rows)
     if a.renders:rendered_references(cache,rows,a.threads)
     logical=os.cpu_count()

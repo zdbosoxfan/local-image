@@ -10,34 +10,22 @@ import csv
 import hashlib
 import io
 from pathlib import Path
-import urllib.parse
-import urllib.request
 import zipfile
+from pinned_fetch import fetch_pinned, read_pinned, write_atomic
 
 ROOT = Path(__file__).resolve().parents[1]
 
-def verified(data, digest, label):
-    if hashlib.sha256(data).hexdigest() != digest:
-        raise RuntimeError(f"{label}: SHA-256 mismatch")
-    return data
-
 def fetch(row, cache):
     destination = cache / row["file"]
-    if destination.exists():
-        verified(destination.read_bytes(), row["sha256"], destination)
+    if not row.get("member") or destination.exists():
+        fetch_pinned(row["url"], destination, row["sha256"])
         return
-    request = urllib.request.Request(urllib.parse.quote(row["url"], safe=":/%"), headers={"User-Agent": "LocalImage-Sony-DJI-reference"})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        data = response.read()
-    if row.get("member"):
-        verified(data, row["archive_sha256"], row["url"])
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            # Extract one named file to our destination, never an archive path.
-            data = archive.read(row["member"])
-    verified(data, row["sha256"], destination)
-    temporary = destination.with_suffix(destination.suffix + ".part")
-    temporary.write_bytes(data)
-    temporary.replace(destination)
+    with zipfile.ZipFile(io.BytesIO(read_pinned(row["url"], row["archive_sha256"]))) as archive:
+        # Extract one named file to our destination, never an archive path.
+        data = archive.read(row["member"])
+    if hashlib.sha256(data).hexdigest() != row["sha256"]:
+        raise RuntimeError(f"{destination}: SHA-256 mismatch")
+    write_atomic(destination, data)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
