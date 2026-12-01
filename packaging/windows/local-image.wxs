@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Local Image MSI (WiX Toolset v5: `dotnet tool install -g wix`). Built by package.ps1:
+  Local Image MSI (WiX Toolset v5: `dotnet tool install -g wix`). Built by `cargo xtask package windows`, which runs:
 
     wix build local-image.wxs -arch x64 -d Version=1.2.3 -d BinDir=... -d IconPath=... -o out.msi
 
