@@ -64,11 +64,17 @@ pub fn current_log_dir() -> Option<PathBuf> {
 
 /// `20261016-123456-789`: a UTC time that sorts like the time itself, safe in file names.
 pub fn file_stamp(now: SystemTime) -> String {
+    let (y, mo, day, h, mi, s, ms) = utc_parts(now);
+    format!("{y:04}{mo:02}{day:02}-{h:02}{mi:02}{s:02}-{ms:03}")
+}
+
+/// `now` in UTC: year, month, day, hour, minute, second, millisecond.
+fn utc_parts(now: SystemTime) -> (i64, i64, i64, u64, u64, u64, u32) {
     let d = now.duration_since(UNIX_EPOCH).unwrap_or_default();
     let secs = d.as_secs();
     let (y, mo, day) = civil_from_days((secs / 86_400) as i64);
     let rem = secs % 86_400;
-    format!("{y:04}{mo:02}{day:02}-{:02}{:02}{:02}-{:03}", rem / 3600, rem / 60 % 60, rem % 60, d.subsec_millis())
+    (y, mo, day, rem / 3600, rem / 60 % 60, rem % 60, d.subsec_millis())
 }
 
 /// The level for `target` under `over` (`LOCAL_IMAGE_LOG`, when set).
@@ -162,11 +168,8 @@ impl Log for AppLogger {
 
 /// One log line: `2026-10-09 20:10:28.123Z WARN  target: message\n`.
 fn format_line(now: SystemTime, level: Level, target: &str, msg: &str) -> String {
-    let d = now.duration_since(UNIX_EPOCH).unwrap_or_default();
-    let secs = d.as_secs();
-    let (y, mo, day) = civil_from_days((secs / 86_400) as i64);
-    let rem = secs % 86_400;
-    format!("{y:04}-{mo:02}-{day:02} {:02}:{:02}:{:02}.{:03}Z {level:<5} {target}: {msg}\n", rem / 3600, rem / 60 % 60, rem % 60, d.subsec_millis())
+    let (y, mo, day, h, mi, s, ms) = utc_parts(now);
+    format!("{y:04}-{mo:02}-{day:02} {h:02}:{mi:02}:{s:02}.{ms:03}Z {level:<5} {target}: {msg}\n")
 }
 
 /// Install the logger (once, at the start of `main`). Returns the log file's path when the file
