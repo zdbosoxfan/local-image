@@ -617,6 +617,32 @@ mod tests {
     }
 
     #[test]
+    fn linear_gain_is_matched_once_over_the_tiled_image() {
+        let (w, h) = (520, 300);
+        let mut src = img(w, h);
+        // a dark, flat corner where a per-tile mean would be ~0
+        for y in 0..64 {
+            for x in 0..64 {
+                src[y * w + x] = [0.0; 3];
+            }
+        }
+        let pixels = src.as_flattened();
+        for gain in [0.5f32, 3.0, -1.0] {
+            let mut out = run_tiled_channels(pixels, 3, w, h, 256, 1, |t| Ok(t.iter().map(|v| v * gain).collect()), &all).unwrap();
+            match_variant_gain(&mut out, pixels, Variant::Linear, w);
+            for (a, b) in src.iter().zip(&out) {
+                for c in 0..3 {
+                    assert!((a[c] - b[c]).abs() < 1e-4, "gain {gain}: {a:?} {b:?}");
+                }
+            }
+        }
+        // a zero output stays put instead of blowing up
+        let mut z = vec![[0.0f32; 3]; 4];
+        match_gain(&mut z, 0.5);
+        assert_eq!(z, vec![[0.0; 3]; 4]);
+    }
+
+    #[test]
     fn cancelling_stops_the_run() {
         let (w, h) = (700, 300);
         let src = img(w, h);
