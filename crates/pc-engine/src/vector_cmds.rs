@@ -26,7 +26,7 @@ use photocraft_geom::{Affine, Point, Rect};
 use photocraft_vector as vector;
 use serde_json::{Value, json};
 
-use crate::commands::{CommandSpec, blend_from_str};
+use crate::commands::{CommandSpec, blend_from_str, color_param};
 use crate::{EngineError, Result, Session};
 
 /// Keys PSD uses for a shape layer's vector data; dropped when a shape is rasterized.
@@ -1047,10 +1047,7 @@ fn select_to_work_path(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn path_fill(s: &mut Session, p: &Value) -> Result<Value> {
     let path = resolve_path(s, p.get("name").and_then(Value::as_str))?;
-    let fg = s.tools.foreground;
-    let c = p.get("color").and_then(color).unwrap_or(Color::rgba(fg[0], fg[1], fg[2], fg[3]));
-    let rgb = c.to_rgb();
-    let src = [rgb[0], rgb[1], rgb[2], c.alpha];
+    let src = color_param("path.fill", p, "color", s.tools.foreground)?;
     let opacity = (f64p(p, "opacity").unwrap_or(100.0) / 100.0).clamp(0.0, 1.0) as f32;
     let mode = p.get("mode").and_then(Value::as_str).and_then(blend_from_str).unwrap_or(BlendMode::Normal);
     let feather = f64p(p, "feather").unwrap_or(0.0) as f32;
@@ -1209,20 +1206,17 @@ fn path_stroke(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => false,
         Some(v) => v.as_bool().ok_or_else(|| bad("path.stroke", "`simulatePressure` must be true or false"))?,
     };
+    let color = color_param("path.stroke", p, "color", s.tools.foreground)?;
     if let Some(&(_, cmd)) = STROKE_PATH_TOOLS.iter().find(|(t, _)| *t == tool && *t != "patternStamp") {
         let lines = vector::flatten_path(&path, 0.1);
         return stroke_with_command(s, p, cmd, &lines, simulate);
     }
     let base = s.tools.brush.clone();
-    let fg = s.tools.foreground;
     let mut brush = photocraft_paint::BrushSettings {
         size: f64p(p, "size").map_or(base.size, |v| v as f32),
         hardness: f64p(p, "hardness").map_or(base.hardness, |v| v as f32),
         opacity: f64p(p, "opacity").map_or(base.opacity, |v| (v / 100.0) as f32),
-        color: p.get("color").and_then(color).map_or(fg, |c| {
-            let v = c.to_rgb();
-            [v[0], v[1], v[2], c.alpha]
-        }),
+        color,
         erase: tool == "eraser",
         ..base
     };

@@ -51,6 +51,10 @@ fn malformed_effect_and_paint_colours_are_refused() {
     }
 }
 
+fn malformed_colours() -> [Value; 7] {
+    [json!(["red", 0, 0]), json!([0.5, null, 0.5]), json!("#+f+f+f"), json!("#-10000"), json!("#zz0000"), json!("#ff00"), json!([0, 1e39, 0])]
+}
+
 #[test]
 fn every_colour_parameter_refuses_the_same_malformed_colours() {
     let commands = [
@@ -70,9 +74,10 @@ fn every_colour_parameter_refuses_the_same_malformed_colours() {
         ("image.canvasSize", "extensionColor", json!({"width": 6, "height": 6})),
         ("image.adjustments.photoFilter", "color", json!({})),
         ("slice.new", "background", json!({"rect": [0, 0, 2, 2]})),
+        ("path.fill", "color", json!({})),
+        ("path.stroke", "color", json!({})),
     ];
-    let malformed = [json!(["red", 0, 0]), json!([0.5, null, 0.5]), json!("#+f+f+f"), json!("#-10000"), json!("#zz0000"), json!("#ff00"), json!([0, 1e39, 0])];
-    for colour in &malformed {
+    for colour in &malformed_colours() {
         for (id, key, base) in &commands {
             let value = match *key {
                 "colors" => json!([colour, "#ffffff"]),
@@ -84,6 +89,9 @@ fn every_colour_parameter_refuses_the_same_malformed_colours() {
             p[*key] = value;
             let mut s = Session::new();
             s.execute("file.new", json!({"width": 4, "height": 4})).unwrap();
+            if id.starts_with("path.") {
+                s.execute("path.set", json!({"path": {"subpaths": [{"knots": [[0, 1], [3, 1]]}]}})).unwrap();
+            }
             let (doc, tools) = (s.active().unwrap().doc.clone(), (s.tools.foreground, s.tools.background));
             let r = s.execute(id, p.clone());
             assert!(matches!(r, Err(EngineError::BadParams { .. })), "{id} {p}: {r:?}");
