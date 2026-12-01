@@ -157,23 +157,13 @@ fn native_toneeq_filter_extremes_and_cached_overlay_match() {
         let mut m = mask();
         m.adjust.exposure = 0.7;
         s.masks.push(m);
+        let original = s.clone();
         let first = compare(g, &src, &info, &s, &req, &stages);
         s.tone_eq.size = 50.0;
         s.tone_eq.refine = 100.0;
         s.tone_eq.smoothing = -2.33;
         compare(g, &src, &info, &s, &req, &stages);
         compare(g, &src, &info, &s, &RenderRequest { overlay: lightcraft_pipeline::Overlay::ToneEqMask, ..req.clone() }, &stages);
-        s.tone_eq.size = 10.0; // Restore via complete settings below for cache equality.
-        let mut original = DevelopSettings::default();
-        original.tone_eq.enabled = true;
-        original.tone_eq.ev4 = 2.0;
-        original.tone_eq.ev6 = -2.0;
-        original.tone_eq.mask_contrast = 0.7;
-        original.tone_eq.mask_exposure = -0.3;
-        original.light.exposure = 0.8;
-        let mut m = mask();
-        m.adjust.exposure = 0.7;
-        original.masks.push(m);
         assert_eq!(first, compare(g, &src, &info, &original, &req, &stages));
     }
 }
@@ -851,7 +841,7 @@ fn camera_profiled_nr_matches_cpu() {
     let gpu_device = device();
     let g = &*gpu_device;
     let _scope = crate::ctx::RenderScope::new(g);
-    let src = Arc::new(input(96, 64));
+    let src = input(96, 64);
     let info = SourceInfo {
         camera_noise: Some(lightcraft_pipeline::detail::nr::NoiseCalibration {
             a: [0.001, 0.002, 0.003],
