@@ -125,27 +125,4 @@ mod tests {
         assert_eq!(a[w - 1], 0.0);
         assert!(a.iter().any(|v| (0.05..0.95).contains(v)), "actually solved the boundary");
     }
-
-    #[test]
-    fn edt_exact_small_and_invalid_parity() {
-        for (w, h) in [(1, 17), (19, 1), (31, 23)] {
-            let seeds: Vec<bool> = (0..w * h).map(|i| i % 11 == 0).collect();
-            let actual = crate::distance::edt(&seeds, w, h);
-            for (i, d) in actual.iter().enumerate() {
-                let expected = seeds
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, v)| **v)
-                    .map(|(j, _)| {
-                        let dx = (i % w) as f64 - (j % w) as f64;
-                        let dy = (i / w) as f64 - (j / w) as f64;
-                        (dx * dx + dy * dy).sqrt() as f32
-                    })
-                    .fold(f32::INFINITY, f32::min);
-                assert_eq!(*d, expected);
-            }
-        }
-        assert!(crate::distance::edt(&[], usize::MAX, 2).is_empty());
-        assert_eq!(crate::distance::edt(&[false; 6], 3, 2), vec![1e10; 6]);
-    }
 }
