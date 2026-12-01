@@ -47,19 +47,17 @@ struct Registry {
     compute: bool,
     device: Option<Arc<SharedDevice>>,
 }
-impl Default for Registry {
-    fn default() -> Self {
-        Self { window: false, compute: true, device: None }
-    }
+impl Registry {
+    const INITIAL: Self = Self { window: false, compute: true, device: None };
 }
 #[cfg(not(target_arch = "wasm32"))]
-static REGISTRY: Mutex<Registry> = Mutex::new(Registry { window: false, compute: true, device: None });
+static REGISTRY: Mutex<Registry> = Mutex::new(Registry::INITIAL);
 
 #[cfg(target_arch = "wasm32")]
 thread_local! {
     // WebGPU handles are not Send/Sync. The browser renderer and callbacks own them on
     // their JS thread; don't rely on egui's optional fragile-send-sync feature.
-    static REGISTRY: std::cell::RefCell<Registry> = std::cell::RefCell::new(Registry::default());
+    static REGISTRY: std::cell::RefCell<Registry> = std::cell::RefCell::new(Registry::INITIAL);
 }
 
 fn with_registry<T>(f: impl FnOnce(&mut Registry) -> T) -> T {
@@ -195,11 +193,7 @@ pub fn current() -> Option<Arc<SharedDevice>> {
 /// After the shell has stopped all workers and finished its queue, release its service lease.
 /// Outstanding resource/consumer handles remain valid until those owners drop them.
 pub fn release_window() {
-    with_registry(|registry| {
-        registry.device = None;
-        registry.window = false;
-        registry.compute = true;
-    });
+    with_registry(|registry| *registry = Registry::INITIAL);
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
