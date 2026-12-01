@@ -659,4 +659,21 @@ mod tests {
         assert!(download_preset(&dir, &preset, &JobControl::new(), &|_| {}).unwrap_err().to_string().contains("user-installed only"));
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn privacy_page_lists_the_request_redirecting_variables() {
+        let privacy = include_str!("../../../PRIVACY.md");
+        for var in [
+            "LOCAL_IMAGE_COMFY",
+            "LOCAL_IMAGE_TEST_DOWNLOAD_HOST",
+            "LOCAL_IMAGE_HF_BASE",
+            "LOCAL_IMAGE_CIVITAI_BASE",
+            "LOCAL_IMAGE_MANAGER_LIST",
+            "LOCAL_IMAGE_TEMPLATES_BASE",
+            "LOCAL_IMAGE_FAMILIES_BASE",
+            "LOCAL_IMAGE_CLOUD_BASE",
+        ] {
+            assert!(privacy.contains(&format!("`{var}`")), "PRIVACY.md does not list {var}");
+        }
+    }
 }
