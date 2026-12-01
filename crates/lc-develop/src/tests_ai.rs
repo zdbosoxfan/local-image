@@ -1,4 +1,4 @@
-//! AI Remove settings round-trip; obsolete Enhance fields are ignored on load.
+//! AI settings (Remove spots, Denoise, adaptive masks): round-trips, older edits, and what copies carry.
 
 use serde_json::json;
 
@@ -17,7 +17,7 @@ fn older_settings_load_and_serialize_unchanged() {
     let s = DevelopSettings::from_json(&v).unwrap();
     assert_eq!(s.spots[0].mode, SpotMode::Heal);
     assert!(s.spots[0].polygon.is_empty() && s.spots[0].mask.is_none() && s.spots[0].patch.is_none());
-    // The obsolete field is dropped on reserialization.
+    // A zero denoise strength is left out when serialized.
     let mut expected = v.clone();
     expected["enhance"].as_object_mut().unwrap().remove("denoise");
     assert_eq!(s.to_json(), expected);
