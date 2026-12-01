@@ -568,7 +568,6 @@ impl Preview {
         self.rect = Some(rect);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, label));
         let painter = ui.painter().with_clip_rect(rect);
-        let t = Tokens::get(ui.ctx());
         widgets::surface(ui, rect, t.canvas, false);
         painter.rect_stroke(rect, t.radius_sm, Stroke::new(1.0, t.field_border), StrokeKind::Inside);
         let Some(img) = self.image.clone() else {
@@ -577,7 +576,7 @@ impl Preview {
                 egui::Align2::CENTER_CENTER,
                 tl!("Choose or generate an image."),
                 crate::theme::medium(12.5),
-                Tokens::get(ui.ctx()).text_dim,
+                t.text_dim,
             );
             return;
         };
