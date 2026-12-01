@@ -214,6 +214,72 @@ impl AiSettings {
     }
 }
 
+struct ModelDirCache {
+    config: PathBuf,
+    fallback: PathBuf,
+    directory: PathBuf,
+}
+static MODEL_DIR: std::sync::Mutex<Option<ModelDirCache>> = std::sync::Mutex::new(None);
+
+fn refresh_model_dir_cache(path: &Path, settings: &AiSettings) {
+    let mut cached = MODEL_DIR.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(c) = cached.as_mut().filter(|c| c.config == path) {
+        c.directory = if settings.model_directory.trim().is_empty() { c.fallback.clone() } else { PathBuf::from(&settings.model_directory) };
+    }
+}
+
+/// The host binds AI to its existing checked preferences writer, never a second settings file.
+#[derive(Clone)]
+pub struct StoreBackend {
+    pub load: std::sync::Arc<dyn Fn() -> std::result::Result<Option<Value>, String> + Send + Sync>,
+    pub save: std::sync::Arc<dyn Fn(Value) -> std::result::Result<(), String> + Send + Sync>,
+}
+static STORE: std::sync::OnceLock<StoreBackend> = std::sync::OnceLock::new();
+pub fn install_store_backend(store: StoreBackend) {
+    let _ = STORE.set(store);
+}
+thread_local! { static SESSION_STORE: std::cell::RefCell<Option<StoreBackend>> = const { std::cell::RefCell::new(None) }; }
+/// A [`with_store_backend`] session keeps its model folder to itself: only the process store sets
+/// the process-wide one ([`publish`] and the model folder cache).
+fn session_bound() -> bool {
+    SESSION_STORE.with(|store| store.borrow().is_some())
+}
+fn store_backend() -> Option<StoreBackend> {
+    SESSION_STORE.with(|store| store.borrow().clone()).or_else(|| STORE.get().cloned())
+}
+/// A scoped store binding for embedded sessions and offscreen UI fixtures; restores the previous
+/// binding even if the caller unwinds. Native windows normally use the installed process store.
+pub fn with_store_backend<R>(store: StoreBackend, run: impl FnOnce() -> R) -> R {
+    struct Restore(Option<StoreBackend>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SESSION_STORE.with(|store| *store.borrow_mut() = self.0.take());
+        }
+    }
+    let _restore = Restore(SESSION_STORE.with(|slot| slot.replace(Some(store))));
+    run()
+}
+static SETTINGS_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+thread_local! { static SESSION_REV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+/// Changes with every save. A save through a [`with_store_backend`] store changes it only on that
+/// thread, since other threads' sessions read other stores.
+pub fn revision() -> u64 {
+    SETTINGS_REV.load(std::sync::atomic::Ordering::Acquire).wrapping_add(SESSION_REV.with(std::cell::Cell::get))
+}
+pub fn publish(settings: &AiSettings) {
+    lightcraft_sysmem::app_dirs::set_models_root(settings.model_dir());
+    *MODEL_DIR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some(ModelDirCache { config: config_path(), fallback: default_model_dir(), directory: settings.model_dir() });
+}
+
+fn checked_port<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<u16, D::Error> {
+    let port = <u16 as serde::Deserialize>::deserialize(deserializer)?;
+    if port == 0 {
+        return Err(serde::de::Error::custom("not a usable ComfyUI port"));
+    }
+    Ok(port)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,151 +361,84 @@ mod tests {
         assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         std::fs::remove_dir_all(dir).ok();
     }
-}
 
-struct ModelDirCache {
-    config: PathBuf,
-    fallback: PathBuf,
-    directory: PathBuf,
-}
-static MODEL_DIR: std::sync::Mutex<Option<ModelDirCache>> = std::sync::Mutex::new(None);
-
-#[cfg(test)]
-fn cached_model_dir_for(path: &Path, fallback: PathBuf) -> PathBuf {
-    let mut cached = MODEL_DIR.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(c) = cached.as_ref().filter(|c| c.config == path && c.fallback == fallback) {
-        return c.directory.clone();
-    }
-    let settings = AiSettings::load_from(path);
-    let directory = if settings.model_directory.trim().is_empty() { fallback.clone() } else { PathBuf::from(&settings.model_directory) };
-    *cached = Some(ModelDirCache { config: path.into(), fallback, directory: directory.clone() });
-    directory
-}
-
-fn refresh_model_dir_cache(path: &Path, settings: &AiSettings) {
-    let mut cached = MODEL_DIR.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(c) = cached.as_mut().filter(|c| c.config == path) {
-        c.directory = if settings.model_directory.trim().is_empty() { c.fallback.clone() } else { PathBuf::from(&settings.model_directory) };
-    }
-}
-
-#[test]
-fn dsfix_model_dir_cache_avoids_frame_reads_and_refreshes_after_save() {
-    let dir = std::env::temp_dir().join(format!("li-dsfix-cache-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let config = dir.join("config.json");
-    std::fs::write(&config, br#"{"model_directory":"first"}"#).unwrap();
-    let fallback = dir.join("default");
-    assert_eq!(cached_model_dir_for(&config, fallback.clone()), PathBuf::from("first"));
-    // Removing the file makes an accidental per-frame load observable as a fallback.
-    std::fs::remove_file(&config).unwrap();
-    for _ in 0..120 {
-        assert_eq!(cached_model_dir_for(&config, fallback.clone()), PathBuf::from("first"));
-    }
-    let settings = AiSettings { model_directory: "second".into(), ..Default::default() };
-    settings.save_to(&config).unwrap();
-    assert_eq!(cached_model_dir_for(&config, fallback.clone()), PathBuf::from("second"));
-    AiSettings::default().save_to(&config).unwrap();
-    assert_eq!(cached_model_dir_for(&config, fallback.clone()), fallback);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// The host binds AI to its existing checked preferences writer, never a second settings file.
-#[derive(Clone)]
-pub struct StoreBackend {
-    pub load: std::sync::Arc<dyn Fn() -> std::result::Result<Option<Value>, String> + Send + Sync>,
-    pub save: std::sync::Arc<dyn Fn(Value) -> std::result::Result<(), String> + Send + Sync>,
-}
-static STORE: std::sync::OnceLock<StoreBackend> = std::sync::OnceLock::new();
-pub fn install_store_backend(store: StoreBackend) {
-    let _ = STORE.set(store);
-}
-thread_local! { static SESSION_STORE: std::cell::RefCell<Option<StoreBackend>> = const { std::cell::RefCell::new(None) }; }
-/// A [`with_store_backend`] session keeps its model folder to itself: only the process store sets
-/// the process-wide one ([`publish`] and the model folder cache).
-fn session_bound() -> bool {
-    SESSION_STORE.with(|store| store.borrow().is_some())
-}
-fn store_backend() -> Option<StoreBackend> {
-    SESSION_STORE.with(|store| store.borrow().clone()).or_else(|| STORE.get().cloned())
-}
-/// A scoped store binding for embedded sessions and offscreen UI fixtures; restores the previous
-/// binding even if the caller unwinds. Native windows normally use the installed process store.
-pub fn with_store_backend<R>(store: StoreBackend, run: impl FnOnce() -> R) -> R {
-    struct Restore(Option<StoreBackend>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            SESSION_STORE.with(|store| *store.borrow_mut() = self.0.take());
+    fn cached_model_dir_for(path: &Path, fallback: PathBuf) -> PathBuf {
+        let mut cached = MODEL_DIR.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(c) = cached.as_ref().filter(|c| c.config == path && c.fallback == fallback) {
+            return c.directory.clone();
         }
+        let settings = AiSettings::load_from(path);
+        let directory = if settings.model_directory.trim().is_empty() { fallback.clone() } else { PathBuf::from(&settings.model_directory) };
+        *cached = Some(ModelDirCache { config: path.into(), fallback, directory: directory.clone() });
+        directory
     }
-    let _restore = Restore(SESSION_STORE.with(|slot| slot.replace(Some(store))));
-    run()
-}
-static SETTINGS_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-thread_local! { static SESSION_REV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
-/// Changes with every save. A save through a [`with_store_backend`] store changes it only on that
-/// thread, since other threads' sessions read other stores.
-pub fn revision() -> u64 {
-    SETTINGS_REV.load(std::sync::atomic::Ordering::Acquire).wrapping_add(SESSION_REV.with(std::cell::Cell::get))
-}
-pub fn publish(settings: &AiSettings) {
-    lightcraft_sysmem::app_dirs::set_models_root(settings.model_dir());
-    *MODEL_DIR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some(ModelDirCache { config: config_path(), fallback: default_model_dir(), directory: settings.model_dir() });
-}
 
-#[test]
-fn a_save_through_a_thread_bound_store_changes_only_that_threads_revision() {
-    let store = StoreBackend { load: std::sync::Arc::new(|| Ok(None)), save: std::sync::Arc::new(|_| Ok(())) };
-    let (saved_tx, saved_rx) = std::sync::mpsc::channel();
-    let (read_tx, read_rx) = std::sync::mpsc::channel();
-    let other = std::thread::spawn(move || {
-        let before = revision();
-        read_tx.send(()).unwrap();
-        saved_rx.recv().unwrap();
-        assert_eq!(revision(), before, "another thread's session save must not look like a change here");
-    });
-    read_rx.recv().unwrap();
-    with_store_backend(store, || {
-        let before = revision();
-        AiSettings::default().save().unwrap();
-        assert_ne!(revision(), before);
-    });
-    saved_tx.send(()).unwrap();
-    other.join().unwrap();
-}
-
-fn checked_port<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<u16, D::Error> {
-    let port = <u16 as serde::Deserialize>::deserialize(deserializer)?;
-    if port == 0 {
-        return Err(serde::de::Error::custom("not a usable ComfyUI port"));
+    #[test]
+    fn dsfix_model_dir_cache_avoids_frame_reads_and_refreshes_after_save() {
+        let dir = std::env::temp_dir().join(format!("li-dsfix-cache-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.json");
+        std::fs::write(&config, br#"{"model_directory":"first"}"#).unwrap();
+        let fallback = dir.join("default");
+        assert_eq!(cached_model_dir_for(&config, fallback.clone()), PathBuf::from("first"));
+        // Removing the file makes an accidental per-frame load observable as a fallback.
+        std::fs::remove_file(&config).unwrap();
+        for _ in 0..120 {
+            assert_eq!(cached_model_dir_for(&config, fallback.clone()), PathBuf::from("first"));
+        }
+        let settings = AiSettings { model_directory: "second".into(), ..Default::default() };
+        settings.save_to(&config).unwrap();
+        assert_eq!(cached_model_dir_for(&config, fallback.clone()), PathBuf::from("second"));
+        AiSettings::default().save_to(&config).unwrap();
+        assert_eq!(cached_model_dir_for(&config, fallback.clone()), fallback);
+        std::fs::remove_dir_all(dir).unwrap();
     }
-    Ok(port)
-}
 
-#[test]
-fn cloud_spend_settings_default_to_confirming_without_a_cap_and_round_trip() {
-    let defaults = AiSettings::from_value(serde_json::json!({}));
-    assert!(defaults.cloud_confirm_each_run);
-    assert_eq!(defaults.cloud_session_cap_images, 0);
-    let set = AiSettings::from_value(serde_json::json!({"cloud_confirm_each_run":false,"cloud_session_cap_images":12}));
-    assert!(!set.cloud_confirm_each_run);
-    assert_eq!(set.cloud_session_cap_images, 12);
-    let normalized = serde_json::to_value(&set).unwrap();
-    assert_eq!(normalized["cloud_confirm_each_run"], false);
-    assert_eq!(serde_json::from_value::<AiSettings>(normalized).unwrap(), set);
-    let junk = AiSettings::from_value(serde_json::json!({"cloud_confirm_each_run":"no","cloud_session_cap_images":-3}));
-    assert!(junk.cloud_confirm_each_run);
-    assert_eq!(junk.cloud_session_cap_images, 0);
-}
+    #[test]
+    fn a_save_through_a_thread_bound_store_changes_only_that_threads_revision() {
+        let store = StoreBackend { load: std::sync::Arc::new(|| Ok(None)), save: std::sync::Arc::new(|_| Ok(())) };
+        let (saved_tx, saved_rx) = std::sync::mpsc::channel();
+        let (read_tx, read_rx) = std::sync::mpsc::channel();
+        let other = std::thread::spawn(move || {
+            let before = revision();
+            read_tx.send(()).unwrap();
+            saved_rx.recv().unwrap();
+            assert_eq!(revision(), before, "another thread's session save must not look like a change here");
+        });
+        read_rx.recv().unwrap();
+        with_store_backend(store, || {
+            let before = revision();
+            AiSettings::default().save().unwrap();
+            assert_ne!(revision(), before);
+        });
+        saved_tx.send(()).unwrap();
+        other.join().unwrap();
+    }
 
-#[test]
-fn ai_auto_start_comfy_normalizes_without_duplicate_fields_and_preserves_unknowns() {
-    for (value, expected) in [(serde_json::json!({"auto_start_comfy":false,"future":[1,2]}), false), (serde_json::json!({"future":[1,2]}), true)] {
-        let settings = AiSettings::from_value(value.clone());
-        let normalized = serde_json::to_value(&settings).unwrap();
-        assert_eq!(normalized["auto_start_comfy"], expected);
-        assert_eq!(normalized.get("future"), value.get("future"));
-        assert_eq!(serde_json::from_value::<AiSettings>(normalized).unwrap(), settings);
+    #[test]
+    fn cloud_spend_settings_default_to_confirming_without_a_cap_and_round_trip() {
+        let defaults = AiSettings::from_value(serde_json::json!({}));
+        assert!(defaults.cloud_confirm_each_run);
+        assert_eq!(defaults.cloud_session_cap_images, 0);
+        let set = AiSettings::from_value(serde_json::json!({"cloud_confirm_each_run":false,"cloud_session_cap_images":12}));
+        assert!(!set.cloud_confirm_each_run);
+        assert_eq!(set.cloud_session_cap_images, 12);
+        let normalized = serde_json::to_value(&set).unwrap();
+        assert_eq!(normalized["cloud_confirm_each_run"], false);
+        assert_eq!(serde_json::from_value::<AiSettings>(normalized).unwrap(), set);
+        let junk = AiSettings::from_value(serde_json::json!({"cloud_confirm_each_run":"no","cloud_session_cap_images":-3}));
+        assert!(junk.cloud_confirm_each_run);
+        assert_eq!(junk.cloud_session_cap_images, 0);
+    }
+
+    #[test]
+    fn ai_auto_start_comfy_normalizes_without_duplicate_fields_and_preserves_unknowns() {
+        for (value, expected) in [(serde_json::json!({"auto_start_comfy":false,"future":[1,2]}), false), (serde_json::json!({"future":[1,2]}), true)] {
+            let settings = AiSettings::from_value(value.clone());
+            let normalized = serde_json::to_value(&settings).unwrap();
+            assert_eq!(normalized["auto_start_comfy"], expected);
+            assert_eq!(normalized.get("future"), value.get("future"));
+            assert_eq!(serde_json::from_value::<AiSettings>(normalized).unwrap(), settings);
+        }
     }
 }
