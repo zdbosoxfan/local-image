@@ -1218,13 +1218,14 @@ impl PhotocraftApp {
         let (index, color) = self.session.open_document_deferred(doc, None);
         let document = self.session.documents()[index].doc.id;
         if let Some(error) = color.get("error").and_then(Value::as_str) {
-            warnings.push(format!("Colour conversion was not applied: {error}"));
+            warnings.push(li_i18n::fmt(tl!("Colour conversion was not applied: {error}"), &[("error", error)]));
         }
         let color_target = prefs_ui::mismatch_target(&self.session);
         self.sync_views();
-        self.ui.status = format!("Opened {name}");
+        let opened = li_i18n::fmt(tl!("Opened {name}"), &[("name", name)]);
+        self.ui.status = opened.clone();
         self.ui.status_error = false;
-        notices::io_warnings(self, &format!("Opened {name}"), &warnings);
+        notices::io_warnings(self, &opened, &warnings);
         // Script events bound to "Open Document".
         photocraft_engine::automate_cmds::document_opened(&mut self.session);
         self.sync_views();
@@ -1268,9 +1269,10 @@ impl PhotocraftApp {
         // The caller records the path it read from.
         self.session.add_document(doc, None);
         self.sync_views();
-        self.ui.status = format!("Opened {name}");
+        let opened = li_i18n::fmt(tl!("Opened {name}"), &[("name", name)]);
+        self.ui.status = opened.clone();
         self.ui.status_error = false;
-        notices::io_warnings(self, &format!("Opened {name}"), &warnings);
+        notices::io_warnings(self, &opened, &warnings);
         Ok(warnings)
     }
 
