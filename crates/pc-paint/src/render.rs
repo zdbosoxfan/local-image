@@ -198,6 +198,9 @@ impl BrushContext {
 
     /// Bounding rectangle of a dab (rotated sampled tips need the corner reach).
     pub fn dab_rect(&self, d: &Dab, dual: bool) -> Rect {
+        if !crate::continuous::paintable(d) {
+            return Rect::EMPTY;
+        }
         let sampled = if dual { self.dual_tip.is_some() } else { self.tip.is_some() };
         let hardness = if dual { self.brush.dual_brush.hardness } else { self.brush.hardness };
         let reach = if sampled {
@@ -207,9 +210,6 @@ impl BrushContext {
         } else {
             crate::tip_reach(d.radius, hardness).max(d.radius)
         };
-        if !d.center.x.is_finite() || !d.center.y.is_finite() || !d.radius.is_finite() || d.radius < 0.0 || d.radius > 5000.0 {
-            return Rect::EMPTY;
-        }
         rect_around(d, reach)
     }
 
@@ -963,8 +963,7 @@ impl StrokeRenderer {
     }
 
     /// Composite the finished live stroke once, replacing previous tail tiles directly from
-    /// `pre`. The old path first restored the whole tail rectangle, then blended the base and
-    /// tail in two separate passes. Tile overrides select the finished coverage before blending.
+    /// `pre`. Tile overrides select the finished coverage before blending.
     pub fn composite_live(
         &mut self,
         pre: &Surface,
@@ -1163,7 +1162,6 @@ fn tile_keys(r: Rect) -> impl Iterator<Item = (i32, i32)> {
 /// Composite the stroke buffer `cov` (stroke-level masks from `ctx` and `dual`) over its tiles
 /// `keys`, clipped to `bounds`, onto `target` from the pre-stroke pixels `pre`. Returns the
 /// rectangle written.
-#[allow(clippy::too_many_arguments)]
 fn composite_tiles(
     ctx: &BrushContext,
     cov: &CoverageMap,
@@ -1176,112 +1174,110 @@ fn composite_tiles(
     selection: Option<&Surface>,
     lock_transparency: bool,
 ) -> Rect {
-    {
-        #[cfg(debug_assertions)]
-        let _span = crate::profiling::span(crate::profiling::Stage::Composite);
-        let fmt = target.format();
-        let n = fmt.channels();
-        let a_idx = alpha_index(&fmt);
-        let nc = fmt.mode.color_channels();
-        let b = &ctx.brush;
-        let opacity = b.opacity.clamp(0.0, 1.0);
-        let mut src = [0.0f32; 8];
-        from_rgba_into(&fmt, b.color, &mut src);
-        if let Some(a) = a_idx {
-            src[a] = b.color[3];
+    #[cfg(debug_assertions)]
+    let _span = crate::profiling::span(crate::profiling::Stage::Composite);
+    let fmt = target.format();
+    let n = fmt.channels();
+    let a_idx = alpha_index(&fmt);
+    let nc = fmt.mode.color_channels();
+    let b = &ctx.brush;
+    let opacity = b.opacity.clamp(0.0, 1.0);
+    let mut src = [0.0f32; 8];
+    from_rgba_into(&fmt, b.color, &mut src);
+    if let Some(a) = a_idx {
+        src[a] = b.color[3];
+    }
+    let mut dmg = Rect::EMPTY;
+    let mut region = Vec::new();
+    for &(tx, ty) in keys {
+        if ctx.cancelled() {
+            break;
         }
-        let mut dmg = Rect::EMPTY;
-        let mut region = Vec::new();
-        for &(tx, ty) in keys {
-            if ctx.cancelled() {
-                break;
-            }
-            let tile = cov.tiles.get(&(tx, ty));
-            let tr = Rect::new(tx * COV_TILE, ty * COV_TILE, (tx + 1) * COV_TILE, (ty + 1) * COV_TILE).intersect(&bounds);
-            if tr.is_empty() {
-                continue;
-            }
-            let dual_tile = dual.and_then(|d| d.tiles.get(&(tx, ty)));
-            pre.read_region_into(tr, &mut region);
-            let Some(tile) = tile else {
-                // An old preview tail can disappear entirely (pressure/smoothing). Its sparse
-                // coverage tile is absent now; write the original bytes back in the same pass.
-                target.write_region(tr, &region);
-                dmg = dmg.union(&tr);
-                continue;
-            };
-            let sel = selection.map(|s| (s.channels(), s.read_region(tr)));
-            let w = tr.width() as usize;
-            for y in tr.y0..tr.y1 {
-                for x in tr.x0..tr.x1 {
-                    let ti = ((y - ty * COV_TILE) * COV_TILE + (x - tx * COV_TILE)) as usize;
-                    let c = tile.cov[ti];
-                    if c <= 0.0 {
-                        continue;
-                    }
-                    let i = (y - tr.y0) as usize * w + (x - tr.x0) as usize;
-                    let m = ctx.stroke_mask_wet(c, tile.depth.get(ti).copied(), dual.map(|_| dual_tile.map_or(0.0, |d| d.cov[ti])), x, y);
-                    let s = sel.as_ref().map_or(1.0, |(sc, v)| v[i * sc]);
-                    let mut k = (m * opacity * s).min(1.0);
-                    if k <= 0.0 {
-                        continue;
-                    }
-                    if b.mode == BlendMode::Dissolve {
-                        k = if hash2(x, y, b.seed) < k { 1.0 } else { 0.0 };
-                        if k == 0.0 {
-                            continue;
-                        }
-                    }
-                    let px = &mut region[i * n..(i + 1) * n];
-                    if b.erase {
-                        if let (Some(a), false) = (a_idx, lock_transparency) {
-                            px[a] *= 1.0 - k;
-                        }
-                        continue;
-                    }
-                    if lock_transparency && a_idx.is_some_and(|a| px[a] <= 0.0) {
-                        continue;
-                    }
-                    if per_dab_color && !tile.col.is_empty() {
-                        let p = &tile.col[ti * nc..(ti + 1) * nc];
-                        for ch in 0..nc {
-                            src[ch] = p[ch] / c;
-                        }
-                    }
-                    // local-image: Behind: the paint goes under the layer's pixels.
-                    if b.paint_mode == crate::brush::PaintMode::Behind {
-                        if let (Some(a), false) = (a_idx, lock_transparency) {
-                            let (da, sa) = (px[a], src[a] * k);
-                            let oa = da + sa * (1.0 - da);
-                            if oa > 0.0 {
-                                for ch in 0..a {
-                                    px[ch] = (px[ch] * da + src[ch] * sa * (1.0 - da)) / oa;
-                                }
-                            }
-                            px[a] = oa;
-                        }
-                        continue;
-                    }
-                    if matches!(b.mode, BlendMode::Normal | BlendMode::Dissolve) {
-                        over_native(&fmt, px, &src[..n], k, lock_transparency);
-                    } else {
-                        let d = to_rgba(&fmt, px);
-                        let sr = to_rgba(&fmt, &src[..n]);
-                        let mut o = photocraft_color::blend::composite(b.mode, d, sr, k);
-                        if lock_transparency {
-                            o[3] = d[3];
-                        }
-                        let mut enc = [0.0f32; 8];
-                        from_rgba_into(&fmt, o, &mut enc);
-                        px.copy_from_slice(&enc[..n]);
-                    }
-                }
-            }
+        let tile = cov.tiles.get(&(tx, ty));
+        let tr = Rect::new(tx * COV_TILE, ty * COV_TILE, (tx + 1) * COV_TILE, (ty + 1) * COV_TILE).intersect(&bounds);
+        if tr.is_empty() {
+            continue;
+        }
+        let dual_tile = dual.and_then(|d| d.tiles.get(&(tx, ty)));
+        pre.read_region_into(tr, &mut region);
+        let Some(tile) = tile else {
+            // An old preview tail can disappear entirely (pressure/smoothing). Its sparse
+            // coverage tile is absent now; write the original bytes back in the same pass.
             target.write_region(tr, &region);
             dmg = dmg.union(&tr);
+            continue;
+        };
+        let sel = selection.map(|s| (s.channels(), s.read_region(tr)));
+        let w = tr.width() as usize;
+        for y in tr.y0..tr.y1 {
+            for x in tr.x0..tr.x1 {
+                let ti = ((y - ty * COV_TILE) * COV_TILE + (x - tx * COV_TILE)) as usize;
+                let c = tile.cov[ti];
+                if c <= 0.0 {
+                    continue;
+                }
+                let i = (y - tr.y0) as usize * w + (x - tr.x0) as usize;
+                let m = ctx.stroke_mask_wet(c, tile.depth.get(ti).copied(), dual.map(|_| dual_tile.map_or(0.0, |d| d.cov[ti])), x, y);
+                let s = sel.as_ref().map_or(1.0, |(sc, v)| v[i * sc]);
+                let mut k = (m * opacity * s).min(1.0);
+                if k <= 0.0 {
+                    continue;
+                }
+                if b.mode == BlendMode::Dissolve {
+                    k = if hash2(x, y, b.seed) < k { 1.0 } else { 0.0 };
+                    if k == 0.0 {
+                        continue;
+                    }
+                }
+                let px = &mut region[i * n..(i + 1) * n];
+                if b.erase {
+                    if let (Some(a), false) = (a_idx, lock_transparency) {
+                        px[a] *= 1.0 - k;
+                    }
+                    continue;
+                }
+                if lock_transparency && a_idx.is_some_and(|a| px[a] <= 0.0) {
+                    continue;
+                }
+                if per_dab_color && !tile.col.is_empty() {
+                    let p = &tile.col[ti * nc..(ti + 1) * nc];
+                    for ch in 0..nc {
+                        src[ch] = p[ch] / c;
+                    }
+                }
+                // local-image: Behind: the paint goes under the layer's pixels.
+                if b.paint_mode == crate::brush::PaintMode::Behind {
+                    if let (Some(a), false) = (a_idx, lock_transparency) {
+                        let (da, sa) = (px[a], src[a] * k);
+                        let oa = da + sa * (1.0 - da);
+                        if oa > 0.0 {
+                            for ch in 0..a {
+                                px[ch] = (px[ch] * da + src[ch] * sa * (1.0 - da)) / oa;
+                            }
+                        }
+                        px[a] = oa;
+                    }
+                    continue;
+                }
+                if matches!(b.mode, BlendMode::Normal | BlendMode::Dissolve) {
+                    over_native(&fmt, px, &src[..n], k, lock_transparency);
+                } else {
+                    let d = to_rgba(&fmt, px);
+                    let sr = to_rgba(&fmt, &src[..n]);
+                    let mut o = photocraft_color::blend::composite(b.mode, d, sr, k);
+                    if lock_transparency {
+                        o[3] = d[3];
+                    }
+                    let mut enc = [0.0f32; 8];
+                    from_rgba_into(&fmt, o, &mut enc);
+                    px.copy_from_slice(&enc[..n]);
+                }
+            }
         }
-        dmg
+        target.write_region(tr, &region);
+        dmg = dmg.union(&tr);
     }
+    dmg
 }
 
 /// Render a whole stroke onto `target` (one-shot). Returns the damaged rectangle.
@@ -1308,7 +1304,7 @@ mod live_tile_tests {
     use super::*;
 
     #[test]
-    fn bigbrush_single_live_pass_equals_previous_restore_and_two_passes() {
+    fn live_composite_matches_the_two_pass_oracle() {
         let mut brushes = Vec::new();
         let soft = BrushSettings { size: 90.0, hardness: 0.0, pressure_size: false, ..Default::default() };
         brushes.push(soft.clone());
@@ -1339,7 +1335,7 @@ mod live_tile_tests {
                     let point = StrokePoint::new(x, y, pressure);
                     old.push(&[point]);
                     new.push(&[point]);
-                    // The pre-change LiveStroke algorithm is kept here as a pixel oracle.
+                    // Oracle: restore the previous tail from `pre`, composite the stroke, then its tail preview (two passes).
                     if !old_tail.is_empty() {
                         previous.write_region(old_tail, &pre.read_region(old_tail));
                         old.mark_dirty(old_tail);
@@ -1355,7 +1351,7 @@ mod live_tile_tests {
     }
 
     #[test]
-    fn bigbrush_cancel_flag_stops_disposable_pixel_work() {
+    fn cancel_flag_stops_stroke_pixel_work() {
         let flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let brush = BrushSettings { size: 2500.0, hardness: 0.0, pressure_size: false, ..Default::default() };
         let mut r = StrokeRenderer::new(&brush, Some(PixelFormat::RGBA8), 0.15);
