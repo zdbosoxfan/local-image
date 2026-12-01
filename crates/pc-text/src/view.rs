@@ -4,10 +4,10 @@
 //! Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors.
 use super::layout::TextLayout;
 use super::raster::{Coverage, LineSink, Xform};
-use super::render::{color_in, draw};
+use super::render::{color_in, composite, draw, unpremultiply};
 use super::warp::Warp;
 use photocraft_color::Color;
-use photocraft_color::{PixelFormat, SampleType};
+use photocraft_color::PixelFormat;
 use photocraft_doc::TextLayer;
 use photocraft_doc::text::AntiAlias;
 use photocraft_geom::{Affine, Rect};
@@ -114,8 +114,8 @@ fn project_lines(layout: &TextLayout, transform: &Affine, warp: Option<&Warp>) -
 fn rasterize_tile(projected: &[ProjectedColor], format: PixelFormat, antialias: AntiAlias, rect: Rect) -> Vec<f32> {
     let (w, h) = (rect.width() as usize, rect.height() as usize);
     let n = format.mode.color_channels();
-    let stride = n + 1;
-    let mut acc = vec![0.0; w * h * stride];
+    let mut acc = vec![0.0; w * h * (n + 1)];
+    let whole = Rect::new(0, 0, w as i32, h as i32);
     for group in projected {
         let c = group.color;
         let mut cov = Coverage::new(w, h);
@@ -126,32 +126,9 @@ fn rasterize_tile(projected: &[ProjectedColor], format: PixelFormat, antialias: 
             let local = |p: (f64, f64)| (p.0 - f64::from(rect.x0), p.1 - f64::from(rect.y0));
             cov.line(local(line.a), local(line.b));
         }
-        let cov = cov.finish();
-        let comps = color_in(&format, &c);
-        let alpha = c.alpha.clamp(0.0, 1.0);
-        for (i, cv) in cov.into_iter().enumerate() {
-            let cv = if antialias == AntiAlias::None { if cv >= 0.5 { 1.0 } else { 0.0 } } else { cv };
-            let a = cv * alpha;
-            if a <= 0.0 {
-                continue;
-            }
-            let px = &mut acc[i * stride..(i + 1) * stride];
-            for j in 0..n {
-                px[j] = comps[j] * a + px[j] * (1.0 - a);
-            }
-            px[n] = a + px[n] * (1.0 - a);
-        }
+        composite(&mut acc, w, whole, &cov.finish(), &color_in(&format, &c), c.alpha.clamp(0.0, 1.0), antialias);
     }
-    for px in acc.chunks_exact_mut(stride) {
-        let a = px[n];
-        if a > 0.0 {
-            for v in &mut px[..n] {
-                let straight = *v / a;
-                // Float output keeps HDR and signed colours, as document rendering does.
-                *v = if format.sample == SampleType::F32 && straight.is_finite() { straight } else { straight.clamp(0.0, 1.0) };
-            }
-        }
-    }
+    unpremultiply(&mut acc, n, format.sample);
     acc
 }
 

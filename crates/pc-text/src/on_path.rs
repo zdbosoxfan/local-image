@@ -9,7 +9,7 @@
 
 use super::{TextEngine, layout, raster, render};
 use layout::TextLayout;
-use photocraft_color::{Color, PixelFormat, SampleType};
+use photocraft_color::{Color, PixelFormat};
 use photocraft_doc::{
     TextLayer,
     text::{AntiAlias, TextAlign, TextShape},
@@ -464,43 +464,24 @@ pub fn rasterize(layout: &PathLayout, transform: &Affine, format: PixelFormat, a
         return Err(Error("path text exceeds the paint budget"));
     }
     let n = format.mode.color_channels();
-    let stride = n + 1;
-    let mut pixels = vec![0.0_f32; w * h * stride];
+    let mut pixels = vec![0.0_f32; w * h * (n + 1)];
     let mut budget = 1_048_576;
     for (run, pass) in runs.iter().zip(&passes).filter(|(_, pass)| !pass.is_empty()) {
         let color = run[0].color;
         let (pw, ph) = (pass.width() as usize, pass.height() as usize);
         let mut coverage = raster::Coverage::new(pw, ph);
         draw(run, Some(color), &mut coverage, Affine::translate(-f64::from(pass.x0), -f64::from(pass.y0)), &mut budget)?;
-        let [r, g, b] = color.to_rgb();
-        let comps = if color.mode == format.mode {
-            color.c[..n].to_vec()
-        } else {
-            photocraft_raster::from_rgba(&PixelFormat { alpha: false, ..format }, [r, g, b, 1.])
-        };
-        let (dx, dy) = ((pass.x0 - rect.x0) as usize, (pass.y0 - rect.y0) as usize);
-        for (row, coverage) in coverage.finish().chunks_exact(pw).enumerate() {
-            let start = ((dy + row) * w + dx) * stride;
-            for (px, &cov) in pixels[start..start + pw * stride].chunks_exact_mut(stride).zip(coverage) {
-                let cov = if antialias == AntiAlias::None { if cov >= 0.5 { 1.0 } else { 0.0 } } else { cov };
-                let a = cov * color.alpha.clamp(0., 1.);
-                for (v, c) in px[..n].iter_mut().zip(&comps) {
-                    *v = *c * a + *v * (1. - a);
-                }
-                px[n] = a + px[n] * (1. - a);
-            }
-        }
+        render::composite(
+            &mut pixels,
+            w,
+            pass.translate(-rect.x0, -rect.y0),
+            &coverage.finish(),
+            &render::color_in(&format, &color),
+            color.alpha.clamp(0., 1.),
+            antialias,
+        );
     }
-    for px in pixels.chunks_exact_mut(stride) {
-        let a = px[n];
-        if a > 0. {
-            for v in &mut px[..n] {
-                let straight = *v / a;
-                // Float output keeps HDR and signed colours, as document rendering does.
-                *v = if format.sample == SampleType::F32 && straight.is_finite() { straight } else { straight.clamp(0., 1.) };
-            }
-        }
-    }
+    render::unpremultiply(&mut pixels, n, format.sample);
     surface.write_region(rect, &pixels);
     surface.prune();
     Ok(render::Rendered { surface, rect })

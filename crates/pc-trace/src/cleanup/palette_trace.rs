@@ -159,7 +159,7 @@ pub(super) fn trace(
                     }
                 }
             }
-            if super::topology::crosses(&part, cancel)? {
+            if crate::topology::crosses(&part, cancel)? {
                 part = crate::adapter::bezpath_to_path(&crate::boundary::polygon(&crate::boundary::remove_collinear(&points)))?;
             }
             for sub in &mut part.subpaths {
@@ -167,7 +167,7 @@ pub(super) fn trace(
             }
             path.subpaths.extend(part.subpaths);
         }
-        if super::topology::crosses(&path, cancel)? {
+        if crate::topology::crosses(&path, cancel)? {
             path = Path::default();
             for contour in if params.fitter == Fitter::Pixel {
                 crate::boundary::contours(&mask, &mut budget, cancel)?
