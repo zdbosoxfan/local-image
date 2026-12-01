@@ -287,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn ds_finding_disabled_monochrome_tool_has_faint_tint_and_ignores_click() {
+    fn disabled_monochrome_tool_has_faint_tint_and_ignores_click() {
         use egui_kittest::kittest::Queryable;
         let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(120., 80.)).build_ui_state(
             |ui, clicked: &mut bool| {
