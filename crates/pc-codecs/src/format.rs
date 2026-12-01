@@ -60,17 +60,17 @@ pub struct FormatCaps {
 pub const ASYMMETRIC_EXCEPTIONS: &[(Format, &str)] = &[
     (
         Format::Avif,
-        "AVIF encode uses ravif (pure Rust) but decoding requires dav1d (C); read stays unsupported \
-         until a pure-Rust AV1 decoder is viable. Only enabled with the non-default `avif` feature.",
+        "AVIF encode uses ravif; no AV1 decoder (such as dav1d) is wired in, so read is unsupported. \
+         Only enabled with the non-default `avif` feature.",
     ),
     (Format::Jxl, "JPEG XL decoding uses jxl-oxide behind the jxl feature; no JPEG XL encoder is available."),
     (Format::Psd, "Photoshop merged composites are decoded here; layered PSD/PSB writing is provided by photocraft-psd."),
     (
         Format::Heif,
-        "HEIC decode uses heic-rs (pure Rust, in the optional craft-heif crate behind the \
-         non-default `heif` feature, which official builds enable), so iPhone and Mac photos open; \
-         writing needs an HEVC encoder, and the mature ones (x265, libheif) are C, so write stays \
-         unsupported. Without the feature HEIF is detected but neither read nor written.",
+        "HEIC decode uses heic-rs (in the optional craft-heif crate behind the non-default `heif` \
+         feature, which official builds enable), so iPhone and Mac photos open; no HEVC encoder \
+         (such as x265) is wired in, so write is unsupported. Without the feature HEIF is detected \
+         but neither read nor written.",
     ),
 ];
 
@@ -473,7 +473,7 @@ mod registry_tests {
     }
 
     #[test]
-    fn shared_detection_handles_extended_bmff_and_malformed_sizes() {
+    fn identify_reads_extended_ftyp_brands_and_refuses_malformed_box_sizes() {
         let mut bmff = vec![0; 84];
         bmff[..4].copy_from_slice(&84u32.to_be_bytes());
         bmff[4..8].copy_from_slice(b"ftyp");
@@ -492,7 +492,7 @@ mod registry_tests {
     }
 
     #[test]
-    fn shared_detection_keeps_raw_routing_and_tiff_compatibility() {
+    fn identify_routes_raw_containers_and_detect_keeps_raw_tiff_as_tiff() {
         let raw = b"II*\0\x10\0\0\0CR\x02\0";
         assert_eq!(identify(raw), Some(DetectedFormat::RawTiffLike));
         assert_eq!(detect(raw), Some(Format::Tiff));

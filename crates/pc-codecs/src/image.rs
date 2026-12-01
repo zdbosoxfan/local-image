@@ -241,7 +241,7 @@ pub struct DeepImage {
     pub height: u32,
     /// The full stage the image opens on: the EXR `display_window` size, when the file declares
     /// one the data region fits into and the limits allow. `None` when absent, absurd or not
-    /// containing the data region — then the image opens on the data window alone, as before.
+    /// containing the data region — then the image opens on the data window alone.
     pub stage: Option<(u32, u32)>,
     /// Where this image's (0, 0) sits on the stage: `data_window.position - display_window.position`.
     /// `(0, 0)` when [`Self::stage`] is `None`.
@@ -305,21 +305,7 @@ impl Image {
     /// A zero-filled image, or an error if the byte size overflows `usize`.
     pub fn new(width: u32, height: u32, layout: ChannelLayout, sample: SampleType) -> Result<Self, CodecError> {
         let len = byte_len(width, height, layout, sample).ok_or_else(|| CodecError::InvalidImage("image size overflows usize".into()))?;
-        Ok(Image {
-            width,
-            height,
-            layout,
-            sample,
-            data: vec![0; len],
-            icc: None,
-            meta: Metadata::default(),
-            warnings: Vec::new(),
-            color_hint: None,
-            source_bit_depth: None,
-            source_float: None,
-            associated_alpha: false,
-            orientation: 1,
-        })
+        Self::from_raw(width, height, layout, sample, vec![0; len])
     }
 
     /// Wrap raw interleaved, native-endian bytes.
@@ -555,8 +541,6 @@ pub fn convert_samples(src: &[u8], width: u32, rows: u32, from: (ChannelLayout, 
     Ok(convert_data(src, from.0, from.1, to.0, to.1))
 }
 
-// Sample conversion helpers
-
 #[inline]
 pub(crate) fn read_normalized(data: &[u8], sample: SampleType, i: usize) -> f32 {
     match sample {
@@ -600,7 +584,7 @@ fn rgb_to_cmyk(r: f32, g: f32, b: f32) -> [f32; 4] {
 
 /// Convert normalized interleaved samples between layouts. Naive
 /// (non-colour-managed) formulas; colour-managed conversion belongs in
-/// `photocraft-color`.
+/// `photocraft-cms`.
 pub(crate) fn convert_layout(src: &[f32], from: ChannelLayout, to: ChannelLayout) -> Vec<f32> {
     if from == to {
         return src.to_vec();

@@ -8,7 +8,7 @@
 //! refined per frame from the frame's own token statistics. Macroblocks without coefficients
 //! are skipped. The loop filter is left to the decoder at a level matched to the quantizer.
 //!
-//! What it does not do (yet): rate-distortion optimized mode decisions and quantization,
+//! What it does not do: rate-distortion optimized mode decisions and quantization,
 //! segments, multiple token partitions, or SIMD. It is deterministic, allocation-bounded and
 //! never panics: dimensions are checked up front and every index is derived from them.
 
