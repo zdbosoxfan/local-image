@@ -127,27 +127,8 @@ pub fn pick_source(
     Some(Point::new(n1.x - n0.x, n1.y - n0.y))
 }
 
-/// Per-stage wall time of [`apply_timed`].
-#[derive(Default, Clone, Copy, Debug)]
-pub struct Stages {
-    /// Automatic source search (candidate scoring).
-    pub search: std::time::Duration,
-    /// Stroke alpha (feathering) and source-patch sampling over the spot's box.
-    pub feather: std::time::Duration,
-    /// Patch completion and Poisson seamless blending (zero for Clone).
-    pub solve: std::time::Duration,
-    /// Blend back into the image.
-    pub render: std::time::Duration,
-}
-
 /// Apply all spots to `img` (output resolution). `ppl` = output pixels per long-edge unit.
 pub fn apply(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64) {
-    apply_timed(img, spots, frame, ppl, None);
-}
-
-/// [`apply`], adding each stage's time to `stages`.
-pub fn apply_timed(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64, mut stages: Option<&mut Stages>) {
-    use std::time::Instant;
     if spots.is_empty() {
         return;
     }
@@ -166,10 +147,9 @@ pub fn apply_timed(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64, 
             .collect();
         let Some(&first) = pts.first() else { continue };
         if spot.mode != SpotMode::Clone {
-            apply_source_heal(img, spot, &pts, r, to_out, stages.as_deref_mut());
+            apply_source_heal(img, spot, &pts, r, to_out);
             continue;
         }
-        let t0 = Instant::now();
         let offset = match spot.source_offset {
             Some(o) => {
                 let a = to_out.apply(Point::new(0.0, 0.0));
@@ -178,9 +158,6 @@ pub fn apply_timed(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64, 
             }
             None => auto_source(img, first, r),
         };
-        if let Some(s) = stages.as_deref_mut() {
-            s.search += t0.elapsed();
-        }
         // Bounding box of the stroke.
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
         for p in &pts {
@@ -198,7 +175,6 @@ pub fn apply_timed(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64, 
         let (bw, bh) = (bx1 - bx0, by1 - by0);
         let feather = (spot.feather / 100.0).clamp(0.0, 1.0) as f32;
         let opacity = (spot.opacity / 100.0).clamp(0.0, 1.0) as f32;
-        let t1 = Instant::now();
         // per pixel of the box: [stroke alpha, source r, g, b]
         let mut asrc = vec![[0.0f32; 4]; bw * bh];
         {
@@ -214,10 +190,6 @@ pub fn apply_timed(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64, 
                 }
             });
         }
-        if let Some(s) = stages.as_deref_mut() {
-            s.feather += t1.elapsed();
-        }
-        let t3 = Instant::now();
         par_rows(&mut img.data[by0 * w..by1 * w], w, |y, row| {
             for x in 0..bw {
                 let i = y * bw + x;
@@ -230,9 +202,6 @@ pub fn apply_timed(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64, 
                 row[bx0 + x] = [t[0] + (v[0] - t[0]) * a, t[1] + (v[1] - t[1]) * a, t[2] + (v[2] - t[2]) * a].map(|c| c.max(0.0));
             }
         });
-        if let Some(s) = stages.as_deref_mut() {
-            s.render += t3.elapsed();
-        }
     }
 }
 
@@ -374,9 +343,7 @@ pub fn inflate(b: PxBox, m: usize, w: usize, h: usize) -> PxBox {
 
 /// Source-based spots keep their coordinates, source pin, feather and opacity. The work is
 /// restricted to the stroke plus three diameters of context, just like the background worker.
-fn apply_source_heal(img: &mut RgbFrame, spot: &Spot, pts: &[(f32, f32)], r: f32, to_out: lightcraft_geom::Affine, stages: Option<&mut Stages>) {
-    use std::time::Instant;
-    let start = Instant::now();
+fn apply_source_heal(img: &mut RgbFrame, spot: &Spot, pts: &[(f32, f32)], r: f32, to_out: lightcraft_geom::Affine) {
     let margin = (r * 6.0).ceil().clamp(48.0, 600.0);
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for &(x, y) in pts {
@@ -403,22 +370,13 @@ fn apply_source_heal(img: &mut RgbFrame, spot: &Spot, pts: &[(f32, f32)], r: f32
             .map(|i| img.sample_bilinear((bx + i % w) as f32 + 0.5 + (b.x - a.x) as f32, (by + i / w) as f32 + 0.5 + (b.y - a.y) as f32))
             .collect::<Vec<_>>()
     });
-    let gather = start.elapsed();
-    let solve = Instant::now();
     let Ok((out, _)) = heal_patch_from(&pixels, w, h, &cov, 1, source.as_deref(), &lightcraft_sysmem::jobs::Interrupt::NONE) else { return };
-    let solved = solve.elapsed();
-    let render = Instant::now();
     let opacity = (spot.opacity / 100.0).clamp(0.0, 1.0) as f32;
     for (i, p) in out.iter().enumerate() {
         let a = cov[i] * opacity;
         if a > 0.0 {
             img.set(bx + i % w, by + i / w, std::array::from_fn(|c| (pixels[i][c] + (p[c] - pixels[i][c]) * a).max(0.0)));
         }
-    }
-    if let Some(stages) = stages {
-        stages.feather += gather;
-        stages.solve += solved;
-        stages.render += render.elapsed();
     }
 }
 
