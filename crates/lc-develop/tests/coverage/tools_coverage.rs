@@ -294,7 +294,7 @@ fn malformed_json_does_not_panic() {
     assert!(serde_json::from_str::<ColorCal>("{\"clip\": \"not bool\"}").is_err());
 }
 
-// Not a bug: serde's derived Deserialize also accepts a struct written as a sequence, and with `#[serde(default)]`
+// Serde's derived Deserialize also accepts a struct written as a sequence, and with `#[serde(default)]`
 // an empty sequence yields the defaults. Settings are only ever written as objects, so this is harmless; a hand-written
 // Deserialize to reject it would add risk to loading older edits for no benefit.
 #[test]

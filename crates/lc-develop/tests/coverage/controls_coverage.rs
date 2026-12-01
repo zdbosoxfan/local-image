@@ -22,7 +22,6 @@ fn every_regular_control_has_valid_spec_and_find_works() {
         assert_eq!(found.default, spec.default);
         assert_eq!(found.step, spec.step);
         assert_eq!(found.decimals, spec.decimals);
-        // Track is not PartialEq, so we cannot compare directly; but we can check id matching.
     }
 }
 
@@ -255,9 +254,6 @@ fn setting_to_default_keeps_settings_equal_to_default() {
     for c in CONTROLS.iter() {
         assert!(set(&mut s1, c.id, c.default));
     }
-    // Since all controls are set to their defaults, the entire settings struct should remain default.
-    // But this is expensive; just compare a few fields or check that no changes occurred.
-    // For safety, we can serialize both and compare.
     assert_eq!(
         serde_json::to_value(&s1).unwrap(),
         serde_json::to_value(&s2).unwrap(),
