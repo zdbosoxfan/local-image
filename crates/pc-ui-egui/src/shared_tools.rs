@@ -131,13 +131,16 @@ impl State {
             crate::command_feedback::report(app, e.to_string());
         }
         if self.pen.gesture.is_none() {
-            self.capture = None;
-            self.mapping = None;
-            self.snap_cache = None;
-            self.snap_result = None;
-            app.session.vector_insertion = None;
+            self.release_capture(app);
         }
         true
+    }
+    fn release_capture(&mut self, app: &mut PhotocraftApp) {
+        self.capture = None;
+        self.mapping = None;
+        self.snap_cache = None;
+        self.snap_result = None;
+        app.session.vector_insertion = None;
     }
     pub fn activate(&mut self, app: &mut PhotocraftApp, id: &str, persona: Persona) -> bool {
         let id = photocraft_engine::toolsets::canonical_tool(id).filter(|id| registry::resolve(id, persona).is_some());
@@ -190,11 +193,7 @@ impl State {
         } else {
             self.last = Some((at, mods));
             if matches!(ev, ToolEvent::Up { .. }) && self.pen.gesture.is_none() && self.path_text.draft.is_none() {
-                self.capture = None;
-                app.session.vector_insertion = None;
-                self.mapping = None;
-                self.snap_cache = None;
-                self.snap_result = None;
+                self.release_capture(app);
             }
         }
         result.map(|()| true)
