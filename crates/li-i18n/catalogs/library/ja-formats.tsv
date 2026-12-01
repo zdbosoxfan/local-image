@@ -167,3 +167,20 @@
 	Couldn't open Compositing: {e}	合成を開けませんでした：{e}
 	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count}枚の写真に未保存の合成作業があり、この書き出しには含まれません。先に合成で保存してください。
 	{count} files already exist in the destination. What should the export do?	書き出し先に{count}個のファイルが既に存在します。書き出しをどうしますか？
+	Moved; {n} photo(s) relinked	移動しました。{n} 枚の写真を再リンクしました
+	{op}{label} (inverted)	{op}{label}（反転）
+	{n} samples	サンプル {n} 個
+	Pet Eye {i} of {n}	ペットの目 {i}/{n}
+	Red Eye {i} of {n}	赤目 {i}/{n}
+	Virtual copy “{name}” of {of}	{of} の仮想コピー「{name}」
+	Focus {score:.0}	ピント {score:.0}
+	{percent:.0}% clipped	白飛び・黒つぶれ {percent:.0}%
+	{pid} (missing)	{pid}（見つかりません）
+	GPU: {name}	GPU：{name}
+	{path}  (library default)	{path}（ライブラリの既定）
+	Smart previews folder changed; moved {n}	スマートプレビューのフォルダを変更しました。{n} 個を移動しました
+	Smart previews folder changed; deleted {n}	スマートプレビューのフォルダを変更しました。{n} 個を削除しました
+	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	1 件の変更をディスクに書き込めませんでした：{e}\n今終了すると失われます。
+	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	{n} 件の変更をディスクに書き込めませんでした：{e}\n今終了すると失われます。
+	{name} — show their photos	{name} — この人物の写真を表示
+	Showing recent results; {n} older notices were removed from this session history.	最近の結果を表示しています。古い通知 {n} 件はこのセッションの履歴から削除されました。

@@ -470,3 +470,32 @@ fn layer_delete_and_existing_files_questions_are_translated() {
         assert!(text.contains(german), "{german:?} not painted in\n{text}");
     }
 }
+
+/// The Info panel's file rows and the Performance tab's cache line are painted in the UI language,
+/// like the labels around them.
+#[test]
+fn info_panel_and_performance_tab_are_translated() {
+    let ctx = fonts_ctx(lightcraft_engine::CRAFT_FONTS);
+    let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+    app.ui.right = crate::state::RightPanel::Info;
+    let mut tab = "performance".to_string();
+    li_i18n::set_current(Lang::De);
+    let input = crate::headless::HeadlessView::raw_input(egui::vec2(1600.0, 1000.0), 1.0, 0.0, vec![]);
+    let mut out = ctx.run_ui(input, |ui| {
+        crate::panels::right::show(&mut app, ui);
+        crate::panels::settings::body(&mut app, ui, &mut tab);
+    });
+    li_i18n::set_current(Lang::En);
+    out.textures_delta.clear();
+    let mut text = String::new();
+    for shape in &out.shapes {
+        collect(&shape.shape, &mut text);
+    }
+    let painted: Vec<&str> = text.lines().collect();
+    let missing: Vec<(&str, &str)> = ["File Name", "File Path", "Captured", "Generated demo photo", "memory only"]
+        .into_iter()
+        .map(|english| (english, li_i18n::library::tr(Lang::De, english)))
+        .filter(|(english, german)| german == english || !painted.contains(german))
+        .collect();
+    assert!(missing.is_empty(), "untranslated: {missing:?}\n{text}");
+}

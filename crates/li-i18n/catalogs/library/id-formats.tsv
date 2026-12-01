@@ -167,3 +167,20 @@
 	Couldn't open Compositing: {e}	Tidak dapat membuka Pengomposisian: {e}
 	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count} foto memiliki pekerjaan Pengomposisian yang belum disimpan, yang tidak disertakan dalam ekspor ini. Simpan dulu di Pengomposisian.
 	{count} files already exist in the destination. What should the export do?	{count} file sudah ada di tujuan. Apa yang harus dilakukan ekspor?
+	Moved; {n} photo(s) relinked	Dipindahkan; {n} foto ditautkan ulang
+	{op}{label} (inverted)	{op}{label} (dibalik)
+	{n} samples	{n} sampel
+	Pet Eye {i} of {n}	Mata Hewan {i} dari {n}
+	Red Eye {i} of {n}	Mata Merah {i} dari {n}
+	Virtual copy “{name}” of {of}	Salinan virtual “{name}” dari {of}
+	Focus {score:.0}	Fokus {score:.0}
+	{percent:.0}% clipped	{percent:.0}% terklip
+	{pid} (missing)	{pid} (hilang)
+	GPU: {name}	GPU: {name}
+	{path}  (library default)	{path}  (bawaan perpustakaan)
+	Smart previews folder changed; moved {n}	Folder pratinjau cerdas diubah; {n} dipindahkan
+	Smart previews folder changed; deleted {n}	Folder pratinjau cerdas diubah; {n} dihapus
+	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	1 perubahan tidak dapat ditulis ke disk: {e}\nJika Anda keluar sekarang, perubahan itu akan hilang.
+	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	{n} perubahan tidak dapat ditulis ke disk: {e}\nJika Anda keluar sekarang, perubahan itu akan hilang.
+	{name} — show their photos	{name} — tampilkan fotonya
+	Showing recent results; {n} older notices were removed from this session history.	Menampilkan hasil terbaru; {n} pemberitahuan lama telah dihapus dari riwayat sesi ini.
