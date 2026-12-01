@@ -500,8 +500,9 @@ fn enhance(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let doc = s.active().ok_or(EngineError::NoDocument)?.doc.clone();
     let (sw, sh) = (doc.size.width, doc.size.height);
+    let dim = |key: &str, v: u64| u32::try_from(v).map_err(|_| bad(CMD, &format!("`{key}` = {v} is too large")));
     let (mut w, mut h) = match (p.get("width").and_then(Value::as_u64), p.get("height").and_then(Value::as_u64)) {
-        (Some(w), Some(h)) => (w as u32, h as u32),
+        (Some(w), Some(h)) => (dim("width", w)?, dim("height", h)?),
         _ => {
             let factor = p.get("scale").and_then(Value::as_f64).unwrap_or(2.0).clamp(1.1, 4.0);
             ((sw as f64 * factor) as u32, (sh as f64 * factor) as u32)
@@ -814,6 +815,15 @@ mod tests {
         for id in ["ai.remove", "ai.generativeFill", "ai.generateBackground", "ai.enhance"] {
             assert!(s.execute(id, json!({})).is_err(), "{id}");
         }
+    }
+
+    #[test]
+    fn enhance_rejects_sizes_beyond_u32_instead_of_wrapping() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 67, "height": 49})).unwrap();
+        let huge = (1u64 << 32) + 10;
+        let err = s.execute("ai.enhance", json!({"width": huge, "height": huge})).unwrap_err();
+        assert!(matches!(&err, EngineError::BadParams { msg, .. } if msg.contains("`width`")), "{err}");
     }
 
     #[test]
