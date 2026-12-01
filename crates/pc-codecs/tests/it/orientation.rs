@@ -1,4 +1,4 @@
-//! EXIF / TIFF orientation (#285): files are opened upright, and every export
+//! EXIF / TIFF orientation: files are opened upright, and every export
 //! writes Orientation = 1 so the upright pixels are never rotated twice.
 
 use crate::common;
@@ -7,6 +7,7 @@ use lightcraft_meta::upright_xmp;
 use lightcraft_tiff::exif::{orientation as exif_orientation, upright as upright_exif};
 use photocraft_codecs::*;
 use proptest::prelude::{any, prop_assert, prop_assert_eq, proptest};
+use std::borrow::Cow;
 
 /// A minimal EXIF (TIFF-structured) block: a filler tag, then Orientation.
 fn exif(o: u32, big: bool, long: bool) -> Vec<u8> {
@@ -131,9 +132,11 @@ fn reads_orientation_in_every_encoding() {
             }
         }
     }
-    // Already upright, no tag, or garbage: borrowed unchanged.
+    // Already upright, no tag, a malformed tag, or garbage: borrowed unchanged.
     assert!(matches!(upright_exif(&exif(1, false, false)), std::borrow::Cow::Borrowed(_)));
     assert!(matches!(upright_exif(&sample_exif()), std::borrow::Cow::Borrowed(_)));
+    assert!(matches!(upright_exif(&ifd(false, &[(0x0100, 3, 1, [0; 4])], &[])), std::borrow::Cow::Borrowed(_)), "no Orientation tag");
+    assert!(matches!(upright_exif(&ifd(false, &[(0x0112, 3, 2, [0; 4])], &[])), std::borrow::Cow::Borrowed(_)), "count 2");
     assert!(matches!(upright_exif(b"nonsense"), std::borrow::Cow::Borrowed(_)));
 }
 
@@ -161,6 +164,8 @@ fn malformed_or_out_of_range_orientation_reads_as_1() {
     assert_eq!(exif_orientation(&typed), 1);
     assert_eq!(exif_orientation(&[]), 1);
     assert_eq!(exif_orientation(b"II*\0"), 1);
+    assert_eq!(exif_orientation(&[0; 8]), 1, "not a TIFF header");
+    assert_eq!(exif_orientation(&ifd(false, &[], &[])), 1, "no entries");
 }
 
 proptest! {
@@ -192,6 +197,15 @@ fn xmp_orientation_is_rewritten() {
     for same in [r#"tiff:Orientation="1""#, "no orientation", "tiff:Orientation", "tiff:Orientation=\"\"", "tiff:Orientation: 6"] {
         assert!(matches!(upright_xmp(same), std::borrow::Cow::Borrowed(_)), "{same}");
     }
+}
+
+#[test]
+fn upright_xmp_no_change_cases() {
+    assert!(matches!(upright_xmp(""), Cow::Borrowed(_)));
+    assert!(matches!(upright_xmp("no key"), Cow::Borrowed(_)));
+    assert!(matches!(upright_xmp("<tiff:Orientation>1</tiff:Orientation>"), Cow::Borrowed(_)));
+    assert!(matches!(upright_xmp("tiff:Orientation=\"Rotate90\""), Cow::Borrowed(_)));
+    assert!(matches!(upright_xmp("tiff:orientation=\"6\""), Cow::Borrowed(_)));
 }
 
 #[test]
@@ -372,8 +386,8 @@ fn every_layout_and_depth_orients_and_inverts() {
     }
 }
 
-/// #285 performance budget: turning a 24 MP photo upright on open adds ≤ 50 ms
-/// (release build: `cargo test --release -p photocraft-codecs --test orientation -- --ignored`).
+/// Performance budget: turning a 24 MP photo upright on open adds ≤ 50 ms
+/// (release build: `cargo test --release -p photocraft-codecs --test it -- orientation:: --ignored`).
 #[test]
 #[ignore = "timing; run in release"]
 fn rotating_24_mp_is_fast() {
