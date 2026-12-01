@@ -6,11 +6,8 @@ use photocraft_pathops as ops;
 #[test]
 fn constructive_vector_geometry_matches_cpu() {
     let _lock = li_testkit::gpu::lock();
-    let li_testkit::gpu::HardwareGpu { adapter, info, device, queue } = li_testkit::gpu::hardware_device("photocraft-gpu vector geometry");
+    let li_testkit::gpu::HardwareGpu { adapter, device, queue, .. } = li_testkit::gpu::hardware_device("photocraft-gpu vector geometry");
     assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(&adapter), wgpu::TextureFormat::Rgba32Float, "hardware adapter can't render Rgba32Float");
-    if std::env::var_os("REQUIRE_VECTOR_GPU").is_some() {
-        assert!(info.name.contains("RTX 5090") && info.device_type == wgpu::DeviceType::DiscreteGpu, "RTX 5090 required: {info:?}");
-    }
     let mut comp = photocraft_gpu::Compositor::try_new_with_format(&device, wgpu::TextureFormat::Rgba32Float).unwrap();
     let a = photocraft_vector::shapes::ellipse(6.0, 6.0, 32.0, 32.0);
     let b = photocraft_vector::shapes::ellipse(18.0, 8.0, 32.0, 32.0);
@@ -29,7 +26,7 @@ fn constructive_vector_geometry_matches_cpu() {
     paths.push(ops::smooth(&a, 0.2).unwrap());
     paths.push(ops::reverse(&a).unwrap());
     for path in paths {
-        let mut doc = Document::new("V1 parity", Size::new(64, 48), ColorMode::Rgb, SampleType::F32);
+        let mut doc = Document::new("constructive geometry", Size::new(64, 48), ColorMode::Rgb, SampleType::F32);
         let mut sh = ShapeLayer { path, fill: Some(Fill::Solid(Color::rgba(0.7, 0.2, 0.1, 0.6))), ..Default::default() };
         sh.cache = Some(photocraft_vector::render_shape(&sh, PixelFormat::RGBA32F, doc.bounds()));
         doc.layers.push(Layer::new("Geometry", LayerContent::Shape(sh)));
