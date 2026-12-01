@@ -50,6 +50,16 @@ pub fn clipping_source_eligible(doc: &Document, base: &Layer, clipped: &[Layer])
     clipped.iter().all(clipping_child_native)
 }
 
+/// A solid base color drawn opaque inside an isolated group that carries its alpha;
+/// [`Clipping::source`] adds the clipped layers to this group.
+fn opaque_body(group: &str, layer: &str, color: photocraft_doc::Color) -> Layer {
+    let mut opaque = color;
+    opaque.alpha = 1.0;
+    let mut body = isolated_group(group, vec![Layer::new(layer, LayerContent::Fill(Fill::Solid(opaque)))]);
+    body.opacity = color.alpha;
+    body
+}
+
 impl Clipping<'_> {
     fn warn(&mut self, feature: &str, message: &str) {
         self.warnings.entry(feature.into()).or_insert_with(|| VectorWarning { feature: feature.into(), object: None, message: message.into() });
@@ -136,10 +146,7 @@ impl Clipping<'_> {
                 if geometry.is_empty() {
                     return Ok(Some(isolated_group("Empty text clipping base", Vec::new())));
                 }
-                let mut opaque = color;
-                opaque.alpha = 1.0;
-                let mut body = isolated_group("Text clipping colors", vec![Layer::new("Text base color", LayerContent::Fill(Fill::Solid(opaque)))]);
-                body.opacity = color.alpha;
+                let mut body = opaque_body("Text clipping colors", "Text base color", color);
                 body.vector_mask = Some(photocraft_doc::VectorMask::new(geometry));
                 self.warn(
                     "text clipping outlines",
@@ -159,10 +166,7 @@ impl Clipping<'_> {
                 if shape.stroke.as_ref().is_some_and(|s| !gradient::supported(&s.paint)) {
                     return Ok(None);
                 }
-                let mut opaque = *color;
-                opaque.alpha = 1.0;
-                let mut body = isolated_group("Clipping colors", vec![Layer::new("Base color", LayerContent::Fill(Fill::Solid(opaque)))]);
-                body.opacity = color.alpha;
+                let mut body = opaque_body("Clipping colors", "Base color", *color);
                 let geometry = normalized_fill(base, &shape.path, self.rect)?;
                 if geometry.is_empty() {
                     // Compound fill operations can cancel while the original
@@ -186,13 +190,7 @@ impl Clipping<'_> {
                 });
                 (body, stroke)
             }
-            LayerContent::Fill(Fill::Solid(color)) => {
-                let mut opaque = *color;
-                opaque.alpha = 1.0;
-                let mut body = isolated_group("Clipping colors", vec![Layer::new("Base color", LayerContent::Fill(Fill::Solid(opaque)))]);
-                body.opacity = color.alpha;
-                (body, None)
-            }
+            LayerContent::Fill(Fill::Solid(color)) => (opaque_body("Clipping colors", "Base color", *color), None),
             LayerContent::Raster(surface) => {
                 let rect = photocraft_compose::composite_bounds(base, self.doc.bounds()).unwrap_or(self.doc.bounds()).intersect(&self.rect);
                 if rect.is_empty() {
