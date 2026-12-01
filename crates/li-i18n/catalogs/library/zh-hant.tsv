@@ -1475,7 +1475,6 @@
 	Watermark:	浮水印：
 	You can close this: the download continues, and resumes if interrupted.	您可以關閉此視窗：下載會繼續，若中斷會自動續傳。
 	added to the library	已加入資料庫
-	in the destination. What should the export do?	在目的地中。轉存應該如何處理？
 	is a raw file (or a format Local Image can't write), so it is never replaced.	是原始檔（或 Local Image 無法寫入的格式），因此絕不會被取代。
 	original backed up to	原始檔已備份至
 	pixels per inch	每英吋像素
@@ -1597,3 +1596,10 @@
 	Edit settings copied	已複製編輯設定
 	Remove this face box (undo with Edit ▸ Undo)	移除此臉部框（可用「編輯 ▸ 復原」還原）
 	Click to clear these filters	點擊以清除這些篩選條件
+	Show the layer list	顯示圖層清單
+	Hide the layer list	隱藏圖層清單
+	Delete this layer?	刪除此圖層？
+	Pick Skin Reference	選取膚色參考
+	Pick a skin tone on the photo to enable	在照片上選取膚色以啟用
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	1 張照片有未儲存的合成工作，此次匯出不包含這些內容。請先在合成中儲存。
+	1 file already exists in the destination. What should the export do?	目的地中已存在 1 個檔案。匯出應該如何處理？

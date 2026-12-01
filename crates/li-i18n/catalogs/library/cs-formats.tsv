@@ -164,3 +164,6 @@
 	{task} cancelled	{task}: zrušeno
 	{task} failed	{task}: selhalo
 	Assisted Culling complete: {scored} scored, {failed} failed	Asistované třídění dokončeno: ohodnoceno {scored}, selhalo {failed}
+	Couldn't open Compositing: {e}	Skládání se nepodařilo otevřít: {e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	Fotografie s neuloženou prací ve Skládání, kterou tento export vynechá: {count}. Nejprve ji uložte ve Skládání.
+	{count} files already exist in the destination. What should the export do?	Soubory, které už v cílovém umístění existují: {count}. Co má export provést?

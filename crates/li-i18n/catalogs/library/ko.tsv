@@ -1548,7 +1548,6 @@
 	added to the library	라이브러리에 추가됨
 	and	및
 	comma, separated	쉼표로 구분
-	in the destination. What should the export do?	대상에 있습니다. 내보내기를 어떻게 할까요?
 	is a raw file (or a format Local Image can't write), so it is never replaced.	Raw 파일(또는 Local Image에서 쓸 수 없는 형식)이므로 절대 교체되지 않습니다.
 	memory only	메모리 전용
 	none	없음
@@ -1597,3 +1596,10 @@
 	Edit settings copied	편집 설정을 복사했습니다
 	Remove this face box (undo with Edit ▸ Undo)	이 얼굴 상자 제거 (편집 ▸ 실행 취소로 되돌리기)
 	Click to clear these filters	클릭하여 이 필터 지우기
+	Show the layer list	레이어 목록 표시
+	Hide the layer list	레이어 목록 숨기기
+	Delete this layer?	이 레이어를 삭제하시겠습니까?
+	Pick Skin Reference	피부 기준 선택
+	Pick a skin tone on the photo to enable	사용하려면 사진에서 피부색을 선택하십시오
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	사진 1장에 저장되지 않은 합성 작업이 있으며, 이 내보내기에는 포함되지 않습니다. 먼저 합성에서 저장하십시오.
+	1 file already exists in the destination. What should the export do?	대상에 파일 1개가 이미 있습니다. 내보내기를 어떻게 할까요?

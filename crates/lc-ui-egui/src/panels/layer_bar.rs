@@ -376,7 +376,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 let title = if collapsed {
                     // one line: which layer is being edited
-                    let active = d.masks.iter().find(|m| Some(m.id) == app.session.active_mask).map(|m| m.name.as_str()).unwrap_or("Background");
+                    let active =
+                        d.masks.iter().find(|m| Some(m.id) == app.session.active_mask).map_or(li_i18n::library::t("Background"), |m| m.name.as_str());
                     format!("{} · {active}", li_i18n::library::t("Layers"))
                 } else {
                     format!("{} ({})", li_i18n::library::t("Layers"), d.masks.len())
@@ -384,7 +385,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                 let resp = crate::widgets::disclosure(ui, "button:layerCollapse", &title, !collapsed, ui.available_width() - 27.0, false);
                 // screen readers keep the header's plain name
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::CollapsingHeader, true, !collapsed, li_i18n::library::t("Layers")));
-                if resp.on_hover_text(if collapsed { "Show the layer list" } else { "Hide the layer list" }).clicked() {
+                if resp.on_hover_text(li_i18n::library::t(if collapsed { "Show the layer list" } else { "Hide the layer list" })).clicked() {
                     app.ui.layer_bar_collapsed = !collapsed;
                 }
                 let plus = icon_button_as(ui, "button:layerNew", Icon::Plus, vec2(24.0, 24.0), "New layer");
@@ -530,7 +531,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             }
         }
         if let Some(mid) = app.ui.deleting_layer {
-            ui.label("Delete this layer?");
+            ui.label(li_i18n::library::t("Delete this layer?"));
             ui.horizontal(|ui| {
                 if text_button(ui, "layerDeleteConfirm", "Delete", false).clicked() {
                     let _ = app.run("mask.delete", json!({"id":mid}));

@@ -164,3 +164,6 @@
 	{task} cancelled	{task}: отменено
 	{task} failed	{task}: ошибка
 	Assisted Culling complete: {scored} scored, {failed} failed	Ассистируемый отбор завершён: оценено {scored}, с ошибкой {failed}
+	Couldn't open Compositing: {e}	Не удалось открыть Композитинг: {e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	Фото с несохраненной работой в Композитинге, которую этот экспорт не включает: {count}. Сначала сохраните ее в Композитинге.
+	{count} files already exist in the destination. What should the export do?	Файлы, которые уже есть в месте назначения: {count}. Что следует сделать при экспорте?

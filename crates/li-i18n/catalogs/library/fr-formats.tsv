@@ -164,3 +164,6 @@
 	{task} cancelled	{task} : annulé
 	{task} failed	{task} : échec
 	Assisted Culling complete: {scored} scored, {failed} failed	Sélection assistée terminée : {scored} notée(s), {failed} en échec
+	Couldn't open Compositing: {e}	Impossible d’ouvrir le compositing : {e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count} photos comportent un travail de compositing non enregistré, que cette exportation laisse de côté. Enregistrez-le d'abord dans le compositing.
+	{count} files already exist in the destination. What should the export do?	{count} fichiers existent déjà dans la destination. Que doit faire l'exportation ?

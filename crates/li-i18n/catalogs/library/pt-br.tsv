@@ -1475,7 +1475,6 @@
 	W:	L:
 	Watermark:	Marca d'água:
 	added to the library	adicionado à biblioteca
-	in the destination. What should the export do?	no destino. O que a exportação deve fazer?
 	is a raw file (or a format Local Image can't write), so it is never replaced.	é um arquivo raw (ou um formato que o Local Image não pode gravar), portanto nunca é substituído.
 	original backed up to	backup do original em
 	pixels per inch	pixels por polegada
@@ -1597,3 +1596,10 @@
 	Edit settings copied	Ajustes de edição copiados
 	Remove this face box (undo with Edit ▸ Undo)	Remover esta caixa de rosto (desfaça com Editar ▸ Desfazer)
 	Click to clear these filters	Clique para limpar estes filtros
+	Show the layer list	Mostrar a lista de camadas
+	Hide the layer list	Ocultar a lista de camadas
+	Delete this layer?	Excluir esta camada?
+	Pick Skin Reference	Escolher referência de pele
+	Pick a skin tone on the photo to enable	Escolha um tom de pele na foto para ativar
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	1 foto tem trabalho de Composição não salvo, que esta exportação deixa de fora. Salve-o primeiro na Composição.
+	1 file already exists in the destination. What should the export do?	1 arquivo já existe no destino. O que a exportação deve fazer?

@@ -164,3 +164,6 @@
 	{task} cancelled	{task} dibatalkan
 	{task} failed	{task} gagal
 	Assisted Culling complete: {scored} scored, {failed} failed	Penyortiran Berbantuan selesai: {scored} dinilai, {failed} gagal
+	Couldn't open Compositing: {e}	Tidak dapat membuka Pengomposisian: {e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count} foto memiliki pekerjaan Pengomposisian yang belum disimpan, yang tidak disertakan dalam ekspor ini. Simpan dulu di Pengomposisian.
+	{count} files already exist in the destination. What should the export do?	{count} file sudah ada di tujuan. Apa yang harus dilakukan ekspor?
