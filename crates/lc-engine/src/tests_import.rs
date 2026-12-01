@@ -608,6 +608,23 @@ fn cube_luts_become_profiles() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
+/// LUT files (in a folder or picked) and zips that can't be read are listed under `failed`.
+#[test]
+fn unreadable_luts_are_reported() {
+    let (src, lib) = (temp_dir("cubeunread"), temp_dir("cubeunreadlib"));
+    std::fs::create_dir_all(src.join("Looks")).unwrap();
+    std::fs::write(src.join("Looks/Bad.cube"), [0xff, 0xfe, 0x00]).unwrap(); // not UTF-8
+    let mut s = Session::new().with_fs();
+    s.open_library(&lib, true).unwrap();
+    let paths = ["Looks", "Gone.cube", "Gone Bundle.zip"].map(|p| src.join(p).to_string_lossy().to_string());
+    let r = s.execute("profile.import", &json!({"paths": paths})).unwrap();
+    let mut failed: Vec<(&str, &str)> = r["failed"].as_array().unwrap().iter().map(|f| (f[0].as_str().unwrap(), f[1].as_str().unwrap())).collect();
+    failed.sort_unstable();
+    assert_eq!(failed.iter().map(|f| f.0).collect::<Vec<_>>(), ["Bad", "Gone", "Gone Bundle"], "{r}");
+    assert!(ids(&r, "imported") == 0 && failed.iter().all(|f| !f.1.is_empty()), "{r}");
+    let _ = (std::fs::remove_dir_all(&src), std::fs::remove_dir_all(&lib));
+}
+
 /// Folder rename / move on disk: files and sidecars go along, the photos are relinked and
 /// still render; clashes and moving into itself are refused.
 #[test]
