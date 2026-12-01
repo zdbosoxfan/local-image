@@ -798,6 +798,14 @@ mod tests {
         let out = compress([1.4, 0.8, 0.5], 0.85, 1.0, 0.0);
         assert!(out.iter().all(|x| *x <= 1.0 && *x >= 0.0), "{out:?}");
     }
+
+    #[test]
+    fn display_tone_keeps_white_without_positive_whites() {
+        for contrast in [-100.0, 10.0, 100.0] {
+            assert!((super::display_tone(1.0, contrast, 0.0, 0.0) - 1.0).abs() < 1e-6);
+        }
+        assert!(super::display_tone(1.0, 10.0, 20.0, 0.0) < 1.0);
+    }
 }
 
 #[cfg(test)]
@@ -822,16 +830,5 @@ mod reference_vectors {
             }
         }
         assert!(worst < 2e-6, "darktable C absolute error: {worst}");
-    }
-}
-
-#[cfg(test)]
-mod ds_review_tests {
-    #[test]
-    fn display_tone_keeps_white_without_positive_whites() {
-        for contrast in [-100.0, 10.0, 100.0] {
-            assert!((super::display_tone(1.0, contrast, 0.0, 0.0) - 1.0).abs() < 1e-6);
-        }
-        assert!(super::display_tone(1.0, 10.0, 20.0, 0.0) < 1.0);
     }
 }
