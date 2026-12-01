@@ -78,6 +78,23 @@ fn tag(s: &str) -> Result<(&str, BTreeMap<String, String>), String> {
     }
     Ok((name, attrs))
 }
+/// Offset of the `>` that ends the tag at the start of `rest`; a `>` inside a
+/// quoted attribute value does not end it.
+fn tag_end(rest: &str) -> Option<usize> {
+    let mut quote = None;
+    rest.char_indices().find_map(|(i, c)| {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            }
+        } else if matches!(c, '\'' | '"') {
+            quote = Some(c);
+        } else if c == '>' {
+            return Some(i);
+        }
+        None
+    })
+}
 fn component(a: &BTreeMap<String, String>, k: &str, min: f32, max: f32) -> Result<f32, String> {
     let v: f32 = a.get(k).ok_or_else(|| format!("missing KPL {k}"))?.parse().map_err(|_| "invalid KPL number")?;
     if !v.is_finite() || !(min..=max).contains(&v) {
@@ -121,22 +138,7 @@ pub fn read_xml_with_profiles(bytes: &[u8], mut profile: impl FnMut(Color, &str)
             continue;
         }
         rest = rest.strip_prefix('<').ok_or("unexpected XML text")?;
-        let mut quote = None;
-        let end = rest
-            .char_indices()
-            .find_map(|(i, c)| {
-                if let Some(q) = quote {
-                    if c == q {
-                        quote = None;
-                    }
-                } else if matches!(c, '\'' | '"') {
-                    quote = Some(c);
-                } else if c == '>' {
-                    return Some(i);
-                }
-                None
-            })
-            .ok_or("unterminated XML tag")?;
+        let end = tag_end(rest).ok_or("unterminated XML tag")?;
         let raw = rest[..end].trim();
         rest = rest[end + 1..].trim_start();
         if let Some(name) = raw.strip_prefix('/') {
@@ -320,22 +322,7 @@ pub fn read_profiles_xml(bytes: &[u8]) -> Result<Vec<(String, String)>, String> 
             return Ok(out);
         }
         rest = rest.strip_prefix('<').ok_or("invalid profile XML")?;
-        let mut quote = None;
-        let end = rest
-            .char_indices()
-            .find_map(|(i, c)| {
-                if let Some(q) = quote {
-                    if c == q {
-                        quote = None;
-                    }
-                } else if matches!(c, '\'' | '"') {
-                    quote = Some(c);
-                } else if c == '>' {
-                    return Some(i);
-                }
-                None
-            })
-            .ok_or("unterminated profile XML tag")?;
+        let end = tag_end(rest).ok_or("unterminated profile XML tag")?;
         let body = rest[..end].trim().strip_suffix('/').ok_or("Profile must be empty")?.trim_end();
         let (name, attrs) = tag(body)?;
         if name != "Profile" {
@@ -355,7 +342,7 @@ pub fn read_profiles_xml(bytes: &[u8]) -> Result<Vec<(String, String)>, String> 
 }
 
 #[test]
-fn dsfix_profile_xml_accepts_bom_and_names_reject_invalid_xml_scalars() {
+fn profile_xml_accepts_bom_and_names_reject_noncharacters() {
     let xml = "\u{feff}<?xml version=\"1.0\"?><Profiles><Profile name=\"sRGB\" filename=\"srgb.icc\"/></Profiles>";
     assert_eq!(read_profiles_xml(xml.as_bytes()).unwrap(), vec![("sRGB".into(), "srgb.icc".into())]);
     for bad in ["bad\u{fffe}", "bad\u{ffff}"] {
