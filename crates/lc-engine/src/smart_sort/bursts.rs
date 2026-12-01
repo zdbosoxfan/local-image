@@ -436,20 +436,19 @@ mod tests {
         let big = checker(600, 8);
         assert!(sharpness(&big) > sharpness(&box_blur(&big, 3)));
     }
-}
 
-#[cfg(test)]
-#[test]
-fn final_burst_blur_keeps_sharpness_order() {
-    let sharp = li_raster::Rgba8::from_fn(48, 32, |x, y| {
-        let v = if (x / 4 + y / 4).is_multiple_of(2) { 235 } else { 20 };
-        [v, v, v, 255]
-    });
-    let mut samples: Vec<f32> = sharp.data.iter().map(|p| f32::from(p[0])).collect();
-    li_raster::blur::box_blur_n(&mut samples, sharp.width, sharp.height, 1, 2);
-    let soft = li_raster::Rgba8::from_fn(sharp.width, sharp.height, |x, y| {
-        let v = samples[y * sharp.width + x] as u8;
-        [v, v, v, 255]
-    });
-    assert!(sharpness(&sharp) > sharpness(&soft));
+    #[test]
+    fn final_burst_blur_keeps_sharpness_order() {
+        let sharp = li_raster::Rgba8::from_fn(48, 32, |x, y| {
+            let v = if (x / 4 + y / 4).is_multiple_of(2) { 235 } else { 20 };
+            [v, v, v, 255]
+        });
+        let mut samples: Vec<f32> = sharp.data.iter().map(|p| f32::from(p[0])).collect();
+        li_raster::blur::box_blur_n(&mut samples, sharp.width, sharp.height, 1, 2);
+        let soft = li_raster::Rgba8::from_fn(sharp.width, sharp.height, |x, y| {
+            let v = samples[y * sharp.width + x] as u8;
+            [v, v, v, 255]
+        });
+        assert!(sharpness(&sharp) > sharpness(&soft));
+    }
 }
