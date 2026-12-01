@@ -14,7 +14,7 @@ use crate::other2::{hsl_to_rgb, rgb_to_hsl};
 use crate::photo_util::{par_map, par_rows};
 
 fn luma(c: [f32; 3]) -> f32 {
-    li_color::convert::rgb_to_gray([c[0], c[1], c[2]])
+    li_color::convert::rgb_to_gray(c)
 }
 
 /// Blurred luminance (Gaussian, `radius` px ≈ 2σ like Photoshop's radius fields).
