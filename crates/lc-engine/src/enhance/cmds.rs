@@ -41,6 +41,10 @@ fn finish_inline(s: &mut Session, c: &str, job: &super::Job) -> Result<Value> {
 pub(crate) fn add_ai(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "spot.add";
     let id = s.active().ok_or_else(|| bad(C, "no active photo"))?;
+    let mask = match p.get("mask") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad(C, "`mask` must be a mask id"))?),
+    };
     let d = lightcraft_develop::Spot::default();
     let stroke = AiStroke {
         points: points(p, "points"),
@@ -48,7 +52,7 @@ pub(crate) fn add_ai(s: &mut Session, p: &Value) -> Result<Value> {
         size: f64_or(p, "size", d.size).clamp(SIZE.0, SIZE.1),
         feather: f64_or(p, "feather", d.feather).clamp(0.0, 100.0),
         opacity: f64_or(p, "opacity", d.opacity).clamp(0.0, 100.0),
-        mask: p.get("mask").and_then(Value::as_u64).map(|m| m as u32),
+        mask,
     };
     let wait = bool_or(p, "wait", false);
     let seed = p.get("seed").and_then(Value::as_u64);

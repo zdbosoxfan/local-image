@@ -145,7 +145,10 @@ fn mask_and_spot_commands_refuse_ids_that_are_not_ids() {
         for cmd in ["spot.delete", "spot.select"] {
             assert!(s.execute(cmd, &json!({"index": bad})).is_err(), "{cmd} {bad}");
         }
+        let e = s.execute("spot.add", &json!({"mode": "ai", "points": [[0.4, 0.5]], "mask": bad})).unwrap_err();
+        assert!(e.to_string().contains("`mask`"), "spot.add ai {bad}: {e}");
     }
+    assert!(s.enhance.jobs().is_empty(), "no removal was started");
     assert_eq!(s.undo.len(), commits, "nothing was changed");
     assert_eq!(state(&s), before);
     // well-formed ids and a null still work
