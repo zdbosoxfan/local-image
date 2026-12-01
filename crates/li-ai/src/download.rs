@@ -57,16 +57,22 @@ pub fn allow_test_host(authority: &str) {
 }
 
 /// Whether a download may come from `url`: HTTPS to an allow-listed host, or plain HTTP to the
-/// exact `host:port` of a mock server (in-process, or named in `LOCAL_IMAGE_TEST_DOWNLOAD_HOST`
-/// for demos against `examples/mock_comfy`).
+/// exact `host:port` of a mock server (in-process, or, in debug builds only, named in
+/// `LOCAL_IMAGE_TEST_DOWNLOAD_HOST` for demos against `examples/mock_comfy`).
 pub fn host_allowed(url: &str) -> bool {
     let Some(authority) = host_of(url) else { return false };
     if url.starts_with("http://") {
         return TEST_HOSTS.lock().is_ok_and(|v| v.contains(&authority))
-            || std::env::var("LOCAL_IMAGE_TEST_DOWNLOAD_HOST").is_ok_and(|t| !t.is_empty() && t.eq_ignore_ascii_case(&authority));
+            || env_host_matches(&authority, std::env::var("LOCAL_IMAGE_TEST_DOWNLOAD_HOST").ok().as_deref(), cfg!(debug_assertions));
     }
     let host = authority.split(':').next().unwrap_or("");
     ALLOWED_HOSTS.contains(&host) || ALLOWED_SUFFIXES.iter().any(|s| host.ends_with(s))
+}
+
+/// Whether `authority` is the demo host named in `LOCAL_IMAGE_TEST_DOWNLOAD_HOST` (`env`), which
+/// only `debug` builds honour.
+fn env_host_matches(authority: &str, env: Option<&str>, debug: bool) -> bool {
+    debug && env.is_some_and(|t| !t.is_empty() && t.eq_ignore_ascii_case(authority))
 }
 
 /// The whole-body time budget for a download of `bytes`: two minutes plus the time at 256 KiB/s.
@@ -525,6 +531,17 @@ mod tests {
         // li-seg's sky models (Settings › Local AI) are served from here
         assert!(host_allowed("https://raw.githubusercontent.com/kisakutanaka/SkySegmentation/4f1715a/models/x.onnx"));
         assert!(!host_allowed("https://raw.githubusercontent.com.evil.com/x"));
+    }
+
+    #[test]
+    fn env_download_host_is_honoured_only_by_debug_builds() {
+        const HOST: &str = "192.0.2.7:8199";
+        assert!(env_host_matches(HOST, Some(HOST), true));
+        assert!(env_host_matches("mock.test:8199", Some("MOCK.test:8199"), true));
+        assert!(!env_host_matches(HOST, Some(HOST), false));
+        assert!(!env_host_matches(HOST, Some("192.0.2.7:8200"), true));
+        assert!(!env_host_matches(HOST, Some(""), true));
+        assert!(!env_host_matches(HOST, None, true));
     }
 
     #[test]
