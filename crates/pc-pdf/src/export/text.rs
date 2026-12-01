@@ -138,7 +138,7 @@ impl Writer<'_, '_, '_> {
             let points =
                 [(d.x0, d.y0), (d.x1, d.y0), (d.x1, d.y1), (d.x0, d.y1)].map(|(x, y)| transform.apply(photocraft_geom::Point::new(f64::from(x), f64::from(y))));
             let path = Path::new(vec![photocraft_doc::Subpath::polygon(&points.map(|p| (p.x, p.y)))]);
-            draw_solid(s, &path, st.color, 1.0)?;
+            draw_solid(s, &path, st.color, 1.0);
         }
         Ok(())
     }

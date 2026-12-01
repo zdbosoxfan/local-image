@@ -598,7 +598,7 @@ impl Writer<'_, '_, '_> {
             let result = (|| {
                 if let Some(p) = &l.vector.clip {
                     let clip = normalized_fill(l, p, self.rect)?;
-                    if let Some(p) = pdf_path(&clip)? {
+                    if let Some(p) = pdf_path(&clip) {
                         s.push_clip_path(&p, &rule(clip.fill_rule));
                         pushes += 1;
                     } else {
@@ -606,7 +606,7 @@ impl Writer<'_, '_, '_> {
                     }
                 }
                 if let Some(a) = l.artboard()
-                    && let Some(p) = pdf_path(&rect_path(a.rect))?
+                    && let Some(p) = pdf_path(&rect_path(a.rect))
                 {
                     s.push_clip_path(&p, &krilla::paint::FillRule::NonZero);
                     pushes += 1;
@@ -624,7 +624,7 @@ impl Writer<'_, '_, '_> {
                     } else {
                         let p = normalized_fill(l, &m.path, self.rect)?;
                         if m.density == 1.0 {
-                            if let Some(path) = pdf_path(&p)? {
+                            if let Some(path) = pdf_path(&p) {
                                 s.push_clip_path(&path, &rule(p.fill_rule));
                                 pushes += 1;
                             } else {
@@ -633,8 +633,8 @@ impl Writer<'_, '_, '_> {
                         } else {
                             let mut builder = s.stream_builder();
                             let mut ms = builder.surface();
-                            draw_solid(&mut ms, &rect_path(self.rect), photocraft_doc::Color::WHITE, 1.0 - m.density)?;
-                            draw_solid(&mut ms, &p, photocraft_doc::Color::WHITE, 1.0)?;
+                            draw_solid(&mut ms, &rect_path(self.rect), photocraft_doc::Color::WHITE, 1.0 - m.density);
+                            draw_solid(&mut ms, &p, photocraft_doc::Color::WHITE, 1.0);
                             ms.finish();
                             let mask = krilla::mask::Mask::new(builder.finish(), krilla::mask::MaskType::Alpha);
                             s.push_mask(mask);
@@ -660,7 +660,7 @@ impl Writer<'_, '_, '_> {
                                 photocraft_doc::ArtboardBackground::Transparent => None,
                             };
                             if let Some(c) = c {
-                                draw_solid(s, &rect_path(a.rect), c, 1.0)?;
+                                draw_solid(s, &rect_path(a.rect), c, 1.0);
                             }
                         }
                         self.layers(s, &g.children, depth + 1)
@@ -700,7 +700,7 @@ impl Writer<'_, '_, '_> {
     }
     fn path_fill(&mut self, s: &mut Surface<'_>, layer: &Layer, path: &Path, fill: &Fill, opacity: f32) -> Result<()> {
         let p = normalized_fill(layer, path, self.rect)?;
-        let Some(pdf) = pdf_path(&p)? else {
+        let Some(pdf) = pdf_path(&p) else {
             return Ok(());
         };
         let (paint, alpha) = paint::convert(self.doc, fill, path, self.cx)?;
@@ -715,7 +715,7 @@ impl Writer<'_, '_, '_> {
         }
         if st.align != photocraft_doc::StrokeAlign::Center && path.subpaths.iter().all(|s| s.closed) {
             let p = photocraft_pathops::outline_stroke(path, st, 0.01).map_err(|e| path_error(layer, e))?;
-            let Some(pdf) = pdf_path(&p)? else {
+            let Some(pdf) = pdf_path(&p) else {
                 return Ok(());
             };
             let (paint, alpha) = paint::convert(self.doc, &st.paint, path, self.cx)?;
@@ -724,7 +724,7 @@ impl Writer<'_, '_, '_> {
             s.draw_path(&pdf);
             return Ok(());
         }
-        let Some(p) = pdf_path(path)? else {
+        let Some(p) = pdf_path(path) else {
             return Ok(());
         };
         let (paint, alpha) = paint::convert(self.doc, &st.paint, path, self.cx)?;
@@ -826,7 +826,7 @@ fn rect_path(r: Rect) -> Path {
         (r.x0 as f64, r.y1 as f64),
     ])])
 }
-fn pdf_path(p: &Path) -> Result<Option<krilla::geom::Path>> {
+fn pdf_path(p: &Path) -> Option<krilla::geom::Path> {
     let mut b = PathBuilder::new();
     for sub in &p.subpaths {
         let Some(first) = sub.knots.first() else {
@@ -852,15 +852,14 @@ fn pdf_path(p: &Path) -> Result<Option<krilla::geom::Path>> {
             b.close();
         }
     }
-    Ok(b.finish())
+    b.finish()
 }
-fn draw_solid(s: &mut Surface<'_>, p: &Path, c: photocraft_doc::Color, opacity: f32) -> Result<()> {
-    if let Some(p) = pdf_path(p)? {
+fn draw_solid(s: &mut Surface<'_>, p: &Path, c: photocraft_doc::Color, opacity: f32) {
+    if let Some(p) = pdf_path(p) {
         s.set_stroke(None);
         s.set_fill(Some(krilla::paint::Fill { paint: paint::color(&c).into(), opacity: norm(c.alpha * opacity), rule: Default::default() }));
         s.draw_path(&p);
     }
-    Ok(())
 }
 fn draw_image(s: &mut Surface<'_>, pixels: Vec<u8>, rect: Rect) -> Result<()> {
     let size = krilla::geom::Size::from_wh(rect.width() as f32, rect.height() as f32).ok_or_else(|| invalid("image size is invalid"))?;
