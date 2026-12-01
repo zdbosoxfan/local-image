@@ -2,7 +2,6 @@ use lightcraft_codecs::encode::{
     ChromaSubsampling, EncodeImage, EncodeMeta, Samples, TiffCompression, encode_avif, encode_jpeg, encode_png, encode_tiff, encode_webp_lossless,
 };
 
-// Helper to build a small u8 EncodeImage.
 fn u8_image(width: u32, height: u32, channels: u8, data: &[u8]) -> EncodeImage<'_> {
     EncodeImage::new(width, height, channels, Samples::U8(data))
 }
