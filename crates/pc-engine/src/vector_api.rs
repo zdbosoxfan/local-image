@@ -19,7 +19,7 @@ pub struct ShapeEdit {
 
 /// Snapshot selected shapes for a tool's transient Begin/Preview state. Duplicates, missing
 /// layers, non-shapes and inherited pixel/all locks are errors, before any expensive rendering.
-fn shape_targets<'a>(doc: &'a Document, ids: &[LayerId]) -> Result<Vec<&'a photocraft_doc::Layer>> {
+fn shape_targets<'a>(doc: &'a Document, ids: &[LayerId]) -> Result<Vec<(&'a photocraft_doc::Layer, &'a ShapeLayer)>> {
     if ids.is_empty() {
         return Err(EngineError::Other("select at least one shape".into()));
     }
@@ -34,23 +34,16 @@ fn shape_targets<'a>(doc: &'a Document, ids: &[LayerId]) -> Result<Vec<&'a photo
                 return Err(EngineError::Other("shape target is locked".into()));
             }
             let layer = doc.layer(*id).ok_or(EngineError::NoLayer(*id))?;
-            if !matches!(layer.content, LayerContent::Shape(_)) {
+            let LayerContent::Shape(shape) = &layer.content else {
                 return Err(EngineError::Other("vector edit requires shape layers".into()));
-            }
-            Ok(layer)
+            };
+            Ok((layer, shape))
         })
         .collect()
 }
 pub fn snapshot_shapes(doc: &Document, ids: &[LayerId]) -> Result<Vec<ShapeEdit>> {
-    shape_targets(doc, ids)?
-        .into_iter()
-        .map(|l| {
-            let LayerContent::Shape(shape) = &l.content else {
-                return Err(EngineError::Other("vector edit requires shape layers".into()));
-            };
-            Ok(ShapeEdit { layer: l.id, shape: shape.clone(), vector: l.vector.clone() })
-        })
-        .collect()
+    let targets = shape_targets(doc, ids)?;
+    Ok(targets.into_iter().map(|(l, shape)| ShapeEdit { layer: l.id, shape: shape.clone(), vector: l.vector.clone() }).collect())
 }
 
 /// Publish prepared edits atomically. The renderer is feature-owned; it must build a cache
