@@ -13,7 +13,7 @@ const THUMB: u32 = 48;
 
 /// The layers of the document at `path` (runs on the Library's worker thread).
 pub fn load(path: &str) -> Result<DocLayers, String> {
-    crate::crash_guard::guard("Layers preview", || guarded_load(|| load_inner(path)))
+    guarded_load(|| load_inner(path))
 }
 fn guarded_load(f: impl FnOnce() -> Result<DocLayers, String>) -> Result<DocLayers, String> {
     lightcraft_engine::guard::catch("Read document layers", f)?
