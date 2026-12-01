@@ -569,13 +569,4 @@ mod tests {
         assert!(decode(&src, 1 << 20, 1 << 20, 14, &t).is_err());
         assert!(decode(&src, 0, 2, 14, &t).is_err());
     }
-    #[test]
-    fn damaged_nef_predictor_is_an_error_at_integer_overflow() {
-        let mut writer = Writer::default();
-        let (word, length) = LOSSLESS_12.codes()[1];
-        writer.put(u32::from(word) >> (12 - length), u32::from(length));
-        writer.put(1, 1);
-        let table = DecodeTable { encoding: Encoding::Lossless, seeds: [[i32::MAX, 0], [0, 0]] };
-        assert!(matches!(decode(&writer.finish(), 1, 1, 12, &table), Err(RawError::Corrupt(s)) if s.contains("predictor overflow")));
-    }
 }

@@ -33,6 +33,8 @@
 //!     for every algorithm ported from another project (docs/PORTS.md), the upstream commits that
 //!     touched its source file since the commit it was ported from — what to review and re-port.
 //!     Clones go to target/upstream/ (blob-less); --offline skips cloning and fetching.
+//!     A row is a port when its commit cell starts with a commit hash; rows pinned to a release
+//!     tree, a file checksum or a date have no upstream history to check and are not ports here.
 //!     Reports checked and unchecked rows; any unchecked row makes the command fail. Rows of the
 //!     commit tables count as checked when their commit is in the clone; then, for each review
 //!     cutoff in PORTS.md, the number of upstream commits since it.
@@ -205,6 +207,16 @@ fn build_env(cmd: &mut Command) {
     cmd.env("PHOTOCRAFT_BUILD_DATE", format!("{y:04}-{m:02}-{d:02}"));
 }
 
+/// README, licence and every notice an unpacked release must carry, at their repository paths.
+fn stage_notices(dest: &Path) -> Result<()> {
+    std::fs::create_dir_all(dest)?;
+    for f in ["README.md", "LICENSE"] {
+        std::fs::copy(root().join(f), dest.join(f))?;
+    }
+    copy_dir(&root().join("licenses"), &dest.join("licenses"))?;
+    copy_distribution_attributions(dest)
+}
+
 /// Files displayed by Settings > Attributions must also travel with an unpacked release.
 /// Keep their repository-relative paths so references in notices continue to resolve.
 fn copy_distribution_attributions(stage: &Path) -> Result<()> {
@@ -259,11 +271,7 @@ fn package_linux(skip_build: bool) -> Result<()> {
     let debug = dist()?.join(&debug_name);
     split_debug_info(&stage.join("local-image"), &debug)?;
     link_cli(&stage)?;
-    for f in ["README.md", "LICENSE"] {
-        std::fs::copy(root().join(f), stage.join(f))?;
-    }
-    copy_dir(&root().join("licenses"), &stage.join("licenses"))?;
-    copy_distribution_attributions(&stage)?;
+    stage_notices(&stage)?;
     run("local-image-cli --version", Command::new(stage.join(CLI)).arg("--version"))?;
     std::fs::write(debug.with_extension("debug.sha256"), format!("{}  {debug_name}\n", sha256_hex(&debug)?))?;
     let out = dist()?.join(format!("{name}.tar.gz"));
@@ -366,6 +374,8 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
         std::fs::copy(bin.join(e.file_name().expect("file name")), e)?;
     }
     sign(&exes)?;
+    let notices = stage.join("notices");
+    stage_notices(&notices)?;
 
     // MSI.
     let wxs = root().join("packaging").join("windows").join("local-image.wxs");
@@ -379,6 +389,8 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
             .args(["-arch", arch, "-d", &format!("Version={msi_version}"), "-d"])
             .arg(format!("BinDir={}", stage.display()))
             .arg("-d")
+            .arg(format!("NoticeDir={}", notices.display()))
+            .arg("-d")
             .arg(format!("IconPath={}", root().join("assets").join("app-icon").join("local-image.ico").display()))
             .arg("-o")
             .arg(&msi),
@@ -390,28 +402,9 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
     let _ = std::fs::remove_file(msi.with_extension("wixpdb"));
     sign(std::slice::from_ref(&msi))?;
 
-    // Portable zip: the executables, README, licences, and portable.txt (settings beside the exe).
     let name = format!("local-image-{v}-windows-{arch}-portable");
     let zip_path = dist()?.join(format!("{name}.zip"));
-    let mut z = zip::ZipWriter::new(std::fs::File::create(&zip_path)?);
-    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let mut add = |rel: &str, path: &Path| -> Result<()> {
-        z.start_file(format!("{name}/{rel}"), opts)?;
-        std::io::copy(&mut std::fs::File::open(path)?, &mut z)?;
-        Ok(())
-    };
-    for e in &exes {
-        add(&e.file_name().expect("file name").to_string_lossy(), e)?;
-    }
-    for f in ["README.md", "LICENSE"] {
-        add(f, &root().join(f))?;
-    }
-    add("portable.txt", &root().join("packaging").join("windows").join("portable.txt"))?;
-    for e in std::fs::read_dir(root().join("licenses"))? {
-        let e = e?;
-        add(&format!("licenses/{}", e.file_name().to_string_lossy()), &e.path())?;
-    }
-    z.finish()?;
+    write_portable_zip(&zip_path, &name, &exes, &notices)?;
 
     let host_arm = std::env::consts::ARCH == "aarch64";
     if arch != "arm64" || host_arm {
@@ -420,6 +413,36 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
         println!("skipping local-image-cli --version: an {arch} build doesn't run on this machine");
     }
     println!("{}\n{}", msi.display(), zip_path.display());
+    Ok(())
+}
+
+/// Portable zip: the executables, portable.txt (settings beside the exe) and every file under
+/// `notices`, all inside `name/`.
+fn write_portable_zip(out: &Path, name: &str, exes: &[PathBuf], notices: &Path) -> Result<()> {
+    let mut z = zip::ZipWriter::new(std::fs::File::create(out)?);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut add = |rel: &str, path: &Path| -> Result<()> {
+        z.start_file(format!("{name}/{rel}"), opts)?;
+        std::io::copy(&mut std::fs::File::open(path)?, &mut z)?;
+        Ok(())
+    };
+    for e in exes {
+        add(&e.file_name().expect("file name").to_string_lossy(), e)?;
+    }
+    add("portable.txt", &root().join("packaging").join("windows").join("portable.txt"))?;
+    let mut dirs = vec![notices.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for e in std::fs::read_dir(&dir)? {
+            let path = e?.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                let rel = path.strip_prefix(notices)?.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+                add(&rel, &path)?;
+            }
+        }
+    }
+    z.finish()?;
     Ok(())
 }
 
@@ -622,7 +645,10 @@ const USAGE: &str = "usage: cargo xtask <task>
   sign <files…>";
 
 fn main() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    dispatch(&std::env::args().skip(1).collect::<Vec<_>>())
+}
+
+fn dispatch(args: &[String]) -> Result<()> {
     let flag = |f: &str| args.iter().any(|a| a == f);
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     let positional = |i: usize| args.get(i).filter(|a| !a.starts_with("--"));
@@ -675,10 +701,11 @@ fn main() -> Result<()> {
         Some("attributions") => attributions::run(&root(), flag("--fetch")),
         Some("slop-check") => slop_check::run(&root(), &args[1..]),
         Some("sign") if args.len() > 1 => sign(&args[1..].iter().map(PathBuf::from).collect::<Vec<_>>()),
-        _ => {
+        None | Some("--help" | "-h") => {
             println!("{USAGE}");
             Ok(())
         }
+        _ => bail!("{USAGE}"),
     }
 }
 
@@ -1044,11 +1071,13 @@ fn parse_ports(md: &str) -> Vec<Port> {
         }
         let Some((a, b, c, d)) = cols else { continue };
         let get = |i: usize| cells.get(i).cloned().unwrap_or_default();
-        let commit = get(d);
+        let cell = get(d);
+        // The hash leads the cell; a note after it ("(0.22.2)", "; Adobe PDF") is not part of it.
+        let commit = cell.split_whitespace().next().unwrap_or_default().trim_matches(|ch: char| !ch.is_ascii_alphanumeric());
         if commit.len() >= 7 && commit.chars().all(|ch| ch.is_ascii_hexdigit()) {
             let project = get(b);
             let project = attributions::first_link(&project).map_or(project, |(name, _)| name);
-            out.push(Port { ours: get(a), project, path: get(c), commit });
+            out.push(Port { ours: get(a), project, path: get(c), commit: commit.to_owned() });
         }
     }
     out
@@ -1160,6 +1189,17 @@ mod tests {
     use upstream::test_support::{git, temp_dir};
 
     #[test]
+    fn a_misspelt_or_incomplete_task_fails() {
+        for args in [&["deps-natve"][..], &["sign"], &["--dry-run"]] {
+            let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+            let err = dispatch(&args).expect_err(&format!("{args:?} must fail"));
+            assert!(err.to_string().contains("usage: cargo xtask"), "{err}");
+        }
+        dispatch(&[]).unwrap();
+        dispatch(&["--help".to_owned()]).unwrap();
+    }
+
+    #[test]
     fn the_installer_icons_pass_ice50() {
         check_icons(&root().join("packaging").join("windows").join("local-image.wxs")).unwrap();
     }
@@ -1194,6 +1234,17 @@ mod tests {
         {
             assert_eq!(upstream_repo(&port.project), Some(url), "{}", port.project);
         }
+    }
+
+    #[test]
+    fn ports_keep_a_commit_followed_by_a_note() {
+        let md = "| Our file | Upstream | Upstream path | Commit |\n|---|---|---|---|\n\
+| a.rs | libraw | a.c | `0123456789abcdef` (0.22.2) |\n\
+| b.rs | rawtherapee | b.c | `fedcba9876543210`; camera model PDF |\n\
+| c.rs | rawler | c.toml | v0.8.0; immutable tree `0123456789abcdef` |\n\
+| d.rs | potrace | d.c | `potrace-1.16.tar.gz; sha256 0123456789abcdef` |\n";
+        let commits: Vec<(String, String)> = parse_ports(md).into_iter().map(|p| (p.ours, p.commit)).collect();
+        assert_eq!(commits, [("a.rs".to_owned(), "0123456789abcdef".to_owned()), ("b.rs".to_owned(), "fedcba9876543210".to_owned())]);
     }
 
     #[test]
@@ -1348,6 +1399,29 @@ mod tests {
         std::fs::remove_dir_all(stage).unwrap();
     }
 
+    #[test]
+    fn windows_packages_include_every_referenced_attribution_text() {
+        let dir = temp_dir("windows-notices");
+        let notices = dir.join("notices");
+        stage_notices(&notices).unwrap();
+        let exe = dir.join("local-image.exe");
+        std::fs::write(&exe, b"executable").unwrap();
+        let zip_path = dir.join("portable.zip");
+        write_portable_zip(&zip_path, "portable", &[exe], &notices).unwrap();
+        let zip = zip::ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap();
+        let names: std::collections::BTreeSet<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
+        let a: attributions::Attributions = serde_json::from_slice(&std::fs::read(root().join(attributions::OUTPUT)).unwrap()).unwrap();
+        let mut expected = attributions::referenced_files(&a);
+        expected.extend(["README.md", "LICENSE", "portable.txt", "local-image.exe", attributions::OUTPUT].map(String::from));
+        for rel in expected {
+            assert!(names.contains(&format!("portable/{rel}")), "portable zip lacks {rel}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        // The MSI installs the same staged notices beside the executables.
+        let wxs = std::fs::read_to_string(root().join("packaging/windows/local-image.wxs")).unwrap();
+        assert!(wxs.contains(r#"<Files Include="$(var.NoticeDir)\**" />"#), "the MSI does not install the notices");
+    }
+
     #[cfg(unix)]
     #[test]
     fn linux_package_ships_the_cli_as_a_link_to_the_one_executable() {
@@ -1422,6 +1496,14 @@ mod tests {
             };
             assert!(root.join("crates").join(dir).join("src/lib.rs").is_file());
         }
+    }
+
+    /// The corpora are copied in by hand (licenses/photocraft-ATTRIBUTION.md, Test data): this
+    /// xtask has no `corpus` or `test-corpus` task for a missing-corpus message to point at.
+    #[test]
+    fn no_source_names_a_corpus_task() {
+        let out = Command::new("git").args(["grep", "-nE", "xtask (test-)?corpus", "--", "crates", "apps"]).current_dir(root()).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     }
 }
 

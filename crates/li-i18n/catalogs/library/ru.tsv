@@ -79,6 +79,7 @@
 	An export is already running	Экспорт уже выполняется
 	Analyse photos before review	Анализировать фотографии перед просмотром
 	Analysis is already running	Анализ уже выполняется
+	Assisted Culling is already running	Ассистируемый отбор уже выполняется
 	Aperture	Диафрагма
 	Application	Приложение
 	Applies adjustments to just part of the photo.	Применяет корректировки только к части фотографии.
@@ -766,11 +767,9 @@
 	Local Image Help	Справка Local Image
 	Local Image Preset	Пресет Local Image
 	Local Image Presets	Пресеты Local Image
-	Local Image Website	Сайт Local Image
 	Local Image couldn't find where to keep your library.	Local Image не удалось найти место для хранения библиотеки.
 	Local Image couldn't open the library at	Local Image не удалось открыть библиотеку по адресу: 
 	Local Image on GitHub	Local Image на GitHub
-	Local Image website	Сайт Local Image
 	Local Image — Second Window	Local Image — второе окно
 	Local folders	Локальные папки
 	Local library — no cloud account needed	Локальная библиотека — облачная учётная запись не нужна
@@ -1590,3 +1589,11 @@
 	Export sessions as folders	Экспортировать сессии как папки
 	Colour	Цвет
 	Monochrome (default)	Монохромный (по умолчанию)
+	Slideshow · Space pauses · Esc ends	Слайд-шоу · Пробел — пауза · Esc — выход
+	Info Overlay Off	Информационное наложение выкл.
+	Info Overlay: File	Информационное наложение: файл
+	Info Overlay: Exposure	Информационное наложение: экспозиция
+	Settings pasted	Настройки вставлены
+	Edit settings copied	Настройки редактирования скопированы
+	Remove this face box (undo with Edit ▸ Undo)	Удалить эту рамку лица (отмена: Правка ▸ Отменить)
+	Click to clear these filters	Щёлкните, чтобы сбросить эти фильтры

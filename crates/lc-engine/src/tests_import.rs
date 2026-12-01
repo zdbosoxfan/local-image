@@ -608,6 +608,60 @@ fn cube_luts_become_profiles() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
+/// Profile import names every input it can't use in `failed` (a file that doesn't parse, a
+/// corrupt zip, a FIFO) instead of dropping it or waiting on it, still reads a named file without
+/// a LUT extension as .cube, and without a library on disk the imported LUT lives only in the
+/// session: no copy is written to the temp folder.
+#[test]
+fn profile_import_reports_unusable_inputs_and_writes_no_temp_copy() {
+    let src = temp_dir("cubebad");
+    std::fs::create_dir_all(src.join("Looks")).unwrap();
+    let mut cube = String::from("TITLE \"Session Only\"\nLUT_3D_SIZE 2\n");
+    for b in 0..2 {
+        for g in 0..2 {
+            for r in 0..2 {
+                cube.push_str(&format!("{r} {g} {b}\n"));
+            }
+        }
+    }
+    std::fs::write(src.join("Looks/good.cube"), &cube).unwrap();
+    std::fs::write(src.join("Looks/binary.cube"), [0xff, 0xfe, 0x00, 0x80]).unwrap();
+    std::fs::write(src.join("bundle.zip"), b"not a zip").unwrap();
+    std::fs::write(src.join("look.txt"), &cube).unwrap();
+    let mut s = Session::new().with_fs();
+    let paths = [src.join("Looks"), src.join("bundle.zip"), src.join("look.txt")].map(|p| p.to_string_lossy().into_owned());
+    let r = s.execute("profile.import", &json!({ "paths": paths })).unwrap();
+    let mut failed: Vec<&str> = r["failed"].as_array().unwrap().iter().filter_map(|f| f[0].as_str()).collect();
+    failed.sort_unstable();
+    assert_eq!(failed, ["binary", "bundle"], "{r}");
+    let ids: Vec<String> = r["imported"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()).collect();
+    assert_eq!(ids.len(), 2, "good.cube and look.txt: {r}");
+    for id in &ids {
+        assert!(lightcraft_pipeline::lut::get(id).is_some(), "usable in this session");
+        let file = &s.lut_profiles.iter().find(|p| &p.id == id).unwrap().file;
+        assert!(file.is_empty(), "no copy written without a library: {file}");
+    }
+    // (a test session holds the GPU test lock: the import below runs in its own)
+    drop(s);
+    #[cfg(unix)]
+    {
+        let fifo = src.join("pipe.cube");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let path = fifo.to_string_lossy().into_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let r = Session::new().with_fs().execute("profile.import", &json!({"paths": [path]}));
+            tx.send(r.map(|r| r["failed"].clone()).map_err(|e| e.to_string()))
+        });
+        let failed = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("a FIFO is refused, not waited on").unwrap();
+        assert_eq!(failed[0][0], "pipe", "{failed}");
+    }
+    for id in &ids {
+        lightcraft_pipeline::lut::unregister(id);
+    }
+    let _ = std::fs::remove_dir_all(&src);
+}
+
 /// Folder rename / move on disk: files and sidecars go along, the photos are relinked and
 /// still render; clashes and moving into itself are refused.
 #[test]
@@ -1481,4 +1535,24 @@ fn a_build_whose_worker_cannot_start_does_not_hold_later_builds_back() {
     }
     let _ = std::fs::remove_dir_all(&src);
     let _ = std::fs::remove_dir_all(&lib);
+}
+
+/// Import reads a sidecar under the same size cap as every other sidecar read: a packet padded
+/// past it (a sparse file here) is not read into memory, so it states nothing.
+#[test]
+fn an_oversized_sidecar_is_not_read_at_import() {
+    let src = temp_dir("oversized-sidecar");
+    write_png(&src.join("IMG_1.png"), 3);
+    let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="5"/></rdf:RDF></x:xmpmeta>"#;
+    let sidecar = std::fs::File::create(src.join("IMG_1.xmp")).unwrap();
+    std::io::Write::write_all(&mut &sidecar, packet.as_bytes()).unwrap();
+    sidecar.set_len(crate::sidecar::SIDECAR_READ_MAX + 1).unwrap();
+    drop(sidecar);
+    let mut s = Session::new().with_fs();
+    let r = s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    assert_eq!((ids(&r, "imported"), ids(&r, "failed")), (1, 0), "{r}");
+    assert_eq!(r["sidecars"], 0, "{r}");
+    assert_eq!(s.catalog.photos().find(|p| p.file_name == "IMG_1.png").map(|p| p.rating), Some(0));
+    let _ = std::fs::remove_dir_all(&src);
 }

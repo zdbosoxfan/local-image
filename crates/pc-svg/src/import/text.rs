@@ -1,7 +1,7 @@
 //! XML text placeholders retain draw order, group effects and <use> instances without fontdb.
 //! Adapted from VectorCraft crates/svg/src/import/text.rs at d522c1d7be4035bd4f4a84cd6ebfca44f5155092.
 //! Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors. MIT OR Apache-2.0.
-use super::{ImportError, Result, css::Styles, geometry::MAX_COORD, warn};
+use super::{ImportError, Result, SVG_NS, XML_NS, css::Styles, geometry::MAX_COORD, warn};
 use photocraft_doc::{
     Affine, Color, TextLayer,
     text::{CharStyle, ParagraphRun, ParagraphStyle, TextAlign, TextRun},
@@ -222,7 +222,7 @@ fn content_style(css: &Styles, root: roxmltree::Node<'_, '_>, parent: roxmltree:
     let mut groups = Vec::new();
     for node in parent.ancestors().take_while(|node| *node != root) {
         if !node.is_element()
-            || node.tag_name().namespace() != Some("http://www.w3.org/2000/svg")
+            || node.tag_name().namespace() != Some(SVG_NS)
             || !matches!(node.tag_name().name(), "tspan" | "textPath" | "a" | "tref")
             || css.own(node, "display").as_deref() == Some("none")
         {
@@ -267,7 +267,7 @@ pub(super) fn prepare(
     let mut copied = 0;
     let mut characters = 0usize;
     let mut outline_segments = 0usize;
-    for n in xml.descendants().filter(|n| n.is_element() && n.tag_name().name() == "text" && n.tag_name().namespace() == Some("http://www.w3.org/2000/svg")) {
+    for n in xml.descendants().filter(|n| n.is_element() && n.tag_name().name() == "text" && n.tag_name().namespace() == Some(SVG_NS)) {
         super::cancelled(cancel)?;
         let range = n.range();
         if range.start < copied {
@@ -286,7 +286,7 @@ pub(super) fn prepare(
         let st = style(&css, n, options.dpi);
         let mut text = TextLayer::default();
         let mut paint_sources = Vec::new();
-        let preserve = n.ancestors().any(|n| n.attribute(("http://www.w3.org/XML/1998/namespace", "space")) == Some("preserve"));
+        let preserve = n.ancestors().any(|n| n.attribute((XML_NS, "space")) == Some("preserve"));
         let mut was_space = true;
         for t in n.descendants().filter(|n| n.is_text()) {
             let parent = t.parent().unwrap_or(n);

@@ -214,7 +214,6 @@ const LAYOUT: &[(&str, &[&str])] = &[
         &[
             "app.feedback",
             "---",
-            "app.website",
             "app.github",
             "app.artcraft",
             "---",

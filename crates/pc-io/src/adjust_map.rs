@@ -272,7 +272,7 @@ fn parse_gradient_map(d: &[u8]) -> Option<Adjustment> {
     let nt = usize::from(be16(d, at)?);
     at += 2 + nt * 10 + 2; // transparency stops, expansion count
     let smooth = f32::from(be16(d, at)?) / 4096.0;
-    // Midpoint k applies to the segment after stop k (in location order).
+    // Each segment's midpoint is stored on the stop that ends it (in location order).
     let mut order: Vec<usize> = (0..stops.len()).collect();
     order.sort_by(|a, b| stops[*a].0.total_cmp(&stops[*b].0));
     let mids: Vec<f32> = order.iter().skip(1).map(|i| mids[*i]).collect();
@@ -714,9 +714,7 @@ pub fn write(adj: &Adjustment) -> Vec<([u8; 4], Vec<u8>)> {
             v.extend_from_slice(&((density.clamp(0.0, 1.0) * 100.0).round() as u32).to_be_bytes());
             v.push(u8::from(*preserve_luminosity));
             // Photoshop requires the 17-byte Photo Filter payload after the version to be
-            // padded to a 4-byte boundary INSIDE the tagged block's declared length.
-            // A single pad byte made an 18-byte `phfl` block that Photoshop could not open
-            // even though tolerant readers accepted it (upstream #1455).
+            // padded to a 4-byte boundary inside the tagged block's declared length.
             v.extend_from_slice(&[0, 0, 0]);
             return vec![(*b"phfl", v)];
         }

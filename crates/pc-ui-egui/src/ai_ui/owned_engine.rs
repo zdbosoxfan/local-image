@@ -71,6 +71,13 @@ impl Drop for OwnedEngine {
     }
 }
 
+/// Whether `pid` still has a process-table entry; a killed child stays as a
+/// zombie until it is reaped, so this is false only once the child was waited for.
+#[cfg(all(test, unix))]
+pub(super) fn process_exists(pid: u32) -> std::io::Result<bool> {
+    std::process::Command::new("sh").args(["-c", &format!("kill -0 {pid} 2>/dev/null")]).status().map(|status| status.success())
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -82,6 +89,16 @@ mod tests {
 
     fn sleeper() -> Result<(Child, String), String> {
         std::process::Command::new("sleep").arg("60").spawn().map(|child| (child, "test child".into())).map_err(|e| e.to_string())
+    }
+    #[test]
+    fn process_exists_until_the_child_is_reaped() {
+        let (mut child, _) = sleeper().unwrap();
+        let pid = child.id();
+        assert!(process_exists(pid).unwrap(), "a running child exists");
+        child.kill().unwrap();
+        assert!(process_exists(pid).unwrap(), "a killed but unreaped child still exists");
+        child.wait().unwrap();
+        assert!(!process_exists(pid).unwrap(), "a reaped child is gone");
     }
     #[test]
     fn concurrent_starts_reserve_one_owned_child_and_shutdown_reaps_it() {
@@ -111,7 +128,7 @@ mod tests {
         assert!(owned.stop());
         assert!(!owned.is_running().unwrap());
         assert!(!owned.stop());
-        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists(), "owned child was reaped");
+        assert!(!process_exists(pid).unwrap(), "owned child was reaped");
     }
     #[test]
     fn failed_and_exited_starts_release_the_slot_without_touching_other_processes() {

@@ -170,7 +170,8 @@ fn import_brushes(s: &mut Session, p: &Value) -> Result<Value> {
             let group = p
                 .get("group")
                 .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
                 .unwrap_or(if stem.is_empty() { "Imported Brushes" } else { &stem })
                 .to_string();
             let imp = ctx
@@ -481,6 +482,15 @@ mod pack_tests {
         let before = s.tools.presets.clone();
         assert!(s.execute("brush.presets.importAbr", json!({"data":"AA==","format":"afbrushes","group":"Artist Pack"})).is_err());
         assert_eq!(s.tools.presets, before);
+    }
+    #[test]
+    fn pack_import_trims_the_group_name_so_reimport_replaces_it() {
+        let mut s = Session::new();
+        let data = photocraft_paint::tile::b64_encode(BRUSH);
+        let out = s.execute("brush.presets.importAbr", json!({"data":data,"format":"brush","group":" Pack "})).unwrap();
+        assert_eq!(out["group"], "Pack");
+        s.execute("brush.presets.importAbr", json!({"data":data,"format":"brush","group":"Pack"})).unwrap();
+        assert_eq!(s.tools.presets.iter().filter(|p| !p.builtin).map(|p| p.group.as_str()).collect::<Vec<_>>(), ["Pack"]);
     }
     #[test]
     fn brush_batch_tablet_preference_defaults_and_validation() {

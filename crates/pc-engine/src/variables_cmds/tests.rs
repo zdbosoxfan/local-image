@@ -249,6 +249,61 @@ fn pixel_replacement_changes_the_layer() {
     }
 }
 
+/// Upstream 0a328189a: a Pixel Replacement path stored in the document is taken from the document's
+/// folder, and a path on another computer is not opened.
+#[test]
+fn pixel_replacement_follows_only_paths_from_the_document_folder() {
+    let (mut s, photo, _b, _t) = session();
+    let dir = tmp("px-docpath");
+    let image = Document::with_background(
+        "blue",
+        photocraft_geom::Size::new(8, 8),
+        photocraft_color::ColorMode::Rgb,
+        photocraft_color::SampleType::U8,
+        photocraft_color::Color::rgba(0.0, 0.0, 1.0, 1.0),
+    );
+    std::fs::write(format!("{dir}/blue.png"), photocraft_io::export(&image, "png", &Default::default()).unwrap().bytes).unwrap();
+    s.active_mut().unwrap().path = Some(format!("{dir}/doc.pcraft"));
+    s.execute("image.variables.define", json!({"defs": [{"name": "img", "layer": photo.0, "type": "pixelReplacement", "method": "conform"}]})).unwrap();
+    let set = |name: &str, path: &str| json!({"name": name, "values": [{"variable": "img", "kind": "pixels", "value": path}]});
+    s.execute("image.variables.dataSets", json!({"dataSets": [set("remote", "//192.0.2.1/share/blue.png"), set("relative", "blue.png")]})).unwrap();
+    let centre = |s: &mut Session| s.execute("document.pixel", json!({"x": 32, "y": 24})).unwrap();
+    let before = centre(&mut s);
+    let err = s.execute("image.applyDataSet", json!({"name": "remote"})).unwrap_err().to_string();
+    assert!(err.contains("is not opened: the path is on another computer"), "{err}");
+    assert_eq!(centre(&mut s), before);
+    s.execute("image.applyDataSet", json!({"name": "relative"})).unwrap();
+    assert_ne!(centre(&mut s), before, "the image next to the document replaces the pixels");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Upstream 25def299d: an untrusted session's gate judges the image paths a data-set export reads.
+#[test]
+fn gated_data_set_export_judges_pixel_replacement_paths() {
+    fn deny_paths(_: &str, p: &Value) -> Result<()> {
+        if p.get("path").is_some() { Err(EngineError::Other("ambient filesystem paths are disabled".into())) } else { Ok(()) }
+    }
+    let (mut s, photo, _b, _t) = session();
+    let dir = tmp("px-gate");
+    let png = format!("{dir}/blue.png");
+    let image = Document::with_background(
+        "blue",
+        photocraft_geom::Size::new(8, 8),
+        photocraft_color::ColorMode::Rgb,
+        photocraft_color::SampleType::U8,
+        photocraft_color::Color::rgba(0.0, 0.0, 1.0, 1.0),
+    );
+    std::fs::write(&png, photocraft_io::export(&image, "png", &Default::default()).unwrap().bytes).unwrap();
+    s.execute("image.variables.define", json!({"defs": [{"name": "img", "layer": photo.0, "type": "pixelReplacement"}]})).unwrap();
+    s.execute("image.variables.dataSets", json!({"dataSets": [{"name": "blue", "values": [{"variable": "img", "kind": "pixels", "value": png}]}]})).unwrap();
+    s.authorize = Some(deny_paths);
+    let out = format!("{dir}/sets");
+    let err = s.execute("file.export.dataSetsAsFiles", json!({"dir": out, "format": "png"})).unwrap_err().to_string();
+    assert!(err.contains("ambient filesystem paths"), "{err}");
+    assert_eq!(std::fs::read_dir(&out).map_or(0, Iterator::count), 0, "nothing of the refused batch is written");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn parse_csv_keeps_utf8_quotes_and_embedded_newlines() {
     let rec = parse_csv("é,😀,\"a\nb\",\"say \"\"hi\"\"\"", ',');
@@ -332,4 +387,130 @@ fn data_set_import_is_one_undoable_history_step() {
     assert_eq!(*doc(&s), before, "undo restores the document as it was");
     assert!(s.redo());
     assert_eq!(doc(&s).variables.data_sets[0].name, "New");
+}
+
+#[test]
+fn applied_text_is_rendered_in_the_document_and_in_exports() {
+    // Applying a text value cleared the type layer's render cache and nothing rebuilt it, so the
+    // text vanished from the canvas and from every exported file (#990).
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 200, "height": 60, "background": "white"})).unwrap();
+    let id = s.execute("type.create", json!({"x": 4, "y": 40, "text": "HELLO", "size": 32, "color": "#000000"})).unwrap()["layer"].clone();
+    let dark = |d: &Document| photocraft_compose::render(d, d.bounds()).px.iter().filter(|p| p[0] < 0.5).count();
+    assert!(dark(doc(&s)) > 0);
+    s.execute("image.variables.define", json!({"defs": [{"name": "headline", "layer": id, "type": "textReplacement"}]})).unwrap();
+    s.execute("image.variables.dataSets", json!({"dataSets": [{"name": "row1", "values": [{"variable": "headline", "kind": "text", "value": "BYE"}]}]}))
+        .unwrap();
+    let dir = tmp("text-export");
+    let out = s.execute("file.export.dataSetsAsFiles", json!({"dir": dir, "format": "png"})).unwrap();
+    let path = out["files"][0].as_str().unwrap();
+    let exported = photocraft_io::import(path, &std::fs::read(path).unwrap()).unwrap().document;
+    assert!(dark(&exported) > 0, "the exported row keeps its text");
+    s.execute("image.applyDataSet", json!({"name": "row1"})).unwrap();
+    assert!(dark(doc(&s)) > 0, "the applied text is drawn");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A text layer created bold-italic with tracking, underline, all caps and colour, bound to a
+/// `headline` text variable with one data set per value.
+fn styled_text_session(values: &[&str]) -> (Session, Value) {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 400, "height": 120, "background": "white"})).unwrap();
+    let id = s
+        .execute(
+            "type.create",
+            json!({"x": 10, "y": 60, "text": "Before", "font": "Inter", "weight": 700, "italic": true, "size": 40,
+                   "color": "#C0392B", "tracking": 120, "underline": true, "caps": "all"}),
+        )
+        .unwrap()["layer"]
+        .clone();
+    s.execute("image.variables.define", json!({"defs": [{"name": "headline", "layer": id, "type": "textReplacement"}]})).unwrap();
+    let sets: Vec<Value> =
+        values.iter().enumerate().map(|(i, v)| json!({"name": format!("s{i}"), "values": [{"variable": "headline", "kind": "text", "value": v}]})).collect();
+    s.execute("image.variables.dataSets", json!({ "dataSets": sets })).unwrap();
+    (s, id)
+}
+
+fn text_layer(s: &Session, id: &Value) -> TextLayer {
+    match &doc(s).layer(LayerId(id.as_u64().unwrap())).unwrap().content {
+        LayerContent::Text(t) => t.clone(),
+        _ => panic!("not a text layer"),
+    }
+}
+
+#[test]
+fn applied_text_keeps_the_character_style() {
+    // Applying a text value cleared the style runs, so weight, italic, tracking, underline and
+    // caps fell back to the defaults (#2742). The new text takes the first character's style.
+    let (mut s, id) = styled_text_session(&["After"]);
+    let before = text_layer(&s, &id);
+    let style = before.char_runs()[0].style.clone();
+    assert_eq!((style.weight, style.italic), (700, true), "precondition: {style:?}");
+    let paragraphs = before.paragraph_runs()[0].style.clone();
+    s.execute("image.applyDataSet", json!({"name": "s0"})).unwrap();
+    let after = text_layer(&s, &id);
+    assert_eq!(after.text, "After");
+    let runs = after.char_runs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].len, "After".len());
+    assert_eq!(runs[0].style, style, "the whole character style is kept");
+    assert_eq!(after.paragraph_runs()[0].style, paragraphs, "paragraph settings are kept");
+    assert_eq!((after.font_family.as_str(), after.size_pt, after.color), (before.font_family.as_str(), before.size_pt, before.color));
+    // type.info reports the same style as before.
+    let info = s.execute("type.info", json!({"layer": id})).unwrap();
+    assert_eq!(info["runs"][0]["style"]["weight"], 700);
+    assert_eq!(info["runs"][0]["style"]["italic"], true);
+
+    // Undo restores the original text and runs.
+    s.execute("edit.undo", json!({})).unwrap();
+    let undone = text_layer(&s, &id);
+    assert_eq!(undone.text, "Before");
+    assert_eq!(undone.runs, before.runs);
+}
+
+#[test]
+fn applied_text_takes_the_first_runs_style_and_survives_empty_values() {
+    let (mut s, id) = styled_text_session(&["One style", ""]);
+    // Make the second half of the text regular, upright and blue: a two-run layer.
+    s.execute("type.edit", json!({"layer": id, "runs": [{"start": 3, "end": 6, "weight": 400, "italic": false, "color": "#0000FF"}]})).unwrap();
+    let before = text_layer(&s, &id);
+    assert_eq!(before.char_runs().len(), 2, "precondition: two runs");
+    let first = before.char_runs()[0].style.clone();
+    s.execute("image.applyDataSet", json!({"name": "s0"})).unwrap();
+    let after = text_layer(&s, &id);
+    assert_eq!(after.text, "One style");
+    let runs = after.char_runs();
+    assert_eq!(runs.len(), 1, "the replacement is one run");
+    assert_eq!(runs[0].style, first, "in the first run's style");
+
+    // An empty value empties the layer without panicking and keeps the style for later text.
+    s.execute("image.applyDataSet", json!({"name": "s1"})).unwrap();
+    let empty = text_layer(&s, &id);
+    assert_eq!(empty.text, "");
+    assert_eq!(empty.char_runs()[0].style, first);
+    s.execute("image.applyDataSet", json!({"name": "s0"})).unwrap();
+    assert_eq!(text_layer(&s, &id).char_runs()[0].style, first);
+}
+
+#[test]
+fn exported_data_sets_keep_the_character_style() {
+    // file.export.dataSetsAsFiles applies each set to a copy of the document the same way.
+    let (mut s, id) = styled_text_session(&["After"]);
+    let style = text_layer(&s, &id).char_runs()[0].style.clone();
+    let dir = tmp("styled-export");
+    let out = s.execute("file.export.dataSetsAsFiles", json!({"dir": dir, "format": "psd"})).unwrap();
+    let path = out["files"][0].as_str().unwrap();
+    let exported = photocraft_io::import(path, &std::fs::read(path).unwrap()).unwrap().document;
+    let t = exported
+        .layers
+        .iter()
+        .find_map(|l| match &l.content {
+            LayerContent::Text(t) => Some(t.clone()),
+            _ => None,
+        })
+        .expect("the export keeps the type layer");
+    assert_eq!(t.text, "After");
+    let got = &t.char_runs()[0].style;
+    assert_eq!((got.weight, got.italic, got.underline), (style.weight, style.italic, style.underline));
+    let _ = std::fs::remove_dir_all(&dir);
 }

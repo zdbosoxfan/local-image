@@ -309,9 +309,7 @@ pub fn encode_jpeg_rgb8(
     // Photoshop 2025's output; its Save As keeps 4:2:0 at every quality).
     let subsampled = quality <= 50;
     enc.set_progressive(progressive);
-    // jpeg-encoder 0.6 writes corrupt baseline scans when optimised Huffman tables meet 4:2:0
-    // (both zune-jpeg and image-rs decode them green); progressive output is fine.
-    enc.set_optimized_huffman_tables(progressive || (optimized && !subsampled));
+    enc.set_optimized_huffman_tables(progressive || optimized);
     enc.set_sampling_factor(if subsampled { jpeg_encoder::SamplingFactor::R_4_2_0 } else { jpeg_encoder::SamplingFactor::R_4_4_4 });
     if let Some(d) = dpi.filter(|d| *d >= 1.0) {
         let v = d.round().min(65535.0) as u16;
@@ -440,8 +438,7 @@ mod tests {
 mod subsampling_tests {
     use super::*;
 
-    /// jpeg-encoder 0.6 writes broken scans for baseline 4:2:0 with optimised Huffman tables;
-    /// `encode_jpeg_rgb8` must avoid that combination.
+    /// Every subsampling, scan and Huffman table choice decodes back to the source.
     #[test]
     fn every_option_combination_decodes_to_the_source() {
         let (w, h) = (64u32, 48u32);
@@ -454,6 +451,20 @@ mod subsampling_tests {
                 assert!(err < 24, "q{q} progressive={prog} optimized={opt}: max error {err}");
             }
         }
+    }
+
+    /// "Optimized" shrinks a baseline 4:2:0 file too, not only 4:4:4 and progressive ones.
+    #[test]
+    fn optimized_baseline_subsampled_jpeg_is_smaller() {
+        let (w, h) = (64u32, 48u32);
+        let rgb: Vec<u8> = (0..w * h).flat_map(|i| [((i % w) * 4) as u8, 76, ((i / w) * 5) as u8]).collect();
+        let plain = encode_jpeg_rgb8(w, h, &rgb, 40, false, false, None, None, None).unwrap();
+        let optimized = encode_jpeg_rgb8(w, h, &rgb, 40, false, true, None, None, None).unwrap();
+        assert!(optimized.len() < plain.len(), "optimized {} bytes, plain {} bytes", optimized.len(), plain.len());
+        // A second, independent decoder reads the optimised scans too.
+        let pixels = jpeg_decoder::Decoder::new(optimized.as_slice()).decode().unwrap();
+        let err = pixels.iter().zip(&rgb).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(err < 24, "jpeg-decoder max error {err}");
     }
 }
 

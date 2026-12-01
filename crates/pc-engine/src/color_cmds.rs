@@ -888,7 +888,7 @@ fn profile_info(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = s.active().map(|d| d.doc.clone());
     let info = match p.get("profile").and_then(Value::as_str) {
         Some(spec) => {
-            let prof = resolve_profile(spec, doc.as_deref(), None)?;
+            let prof = s.color.resolve(spec, doc.as_deref(), None)?;
             Some(profile_json(&prof))
         }
         None => doc.as_deref().map(|d| {
@@ -939,7 +939,7 @@ fn gamut_warning(s: &mut Session, p: &Value) -> Result<Value> {
     let mut setup = pv.setup.clone();
     let (on, threshold) = (pv.gamut_warning, pv.gamut_threshold);
     if let Some(spec) = p.get("profile").and_then(Value::as_str) {
-        setup.profile = resolve_profile(spec, Some(&doc), Some(ColorMode::Cmyk))?;
+        setup.profile = s.color.resolve(spec, Some(&doc), Some(ColorMode::Cmyk))?;
     }
     let (_, count) = gamut_mask(&doc, &setup, threshold)?;
     let total = doc.size.width as usize * doc.size.height as usize;
@@ -1026,7 +1026,13 @@ fn profile_mismatch(s: &mut Session, p: &Value) -> Result<Value> {
         "convert" | "convertToWorking" => {
             let dst = s.color.working(mode);
             let (intent, bpc) = (s.color.settings.intent(), s.color.settings.bpc);
-            s.edit("Convert to Working RGB", |doc, _| convert_document(doc, &dst, intent, bpc))?;
+            let label = match mode_space(mode) {
+                ColorSpace::Cmyk => "Convert to Working CMYK",
+                ColorSpace::Gray => "Convert to Working Gray",
+                ColorSpace::Lab => "Convert to Working Lab",
+                _ => "Convert to Working RGB",
+            };
+            s.edit(label, |doc, _| convert_document(doc, &dst, intent, bpc))?;
             Ok(json!({"action": "converted", "profile": dst.description}))
         }
         "discard" | "off" => {
@@ -1351,36 +1357,6 @@ mod tests {
         let s = session("cmyk", 8);
         assert_eq!(composite_profile(doc(&s)).description, "sRGB IEC61966-2.1");
     }
-
-    /// `cargo test -p photocraft-engine --release -- --ignored bench_cmyk --nocapture`
-    #[test]
-    #[ignore]
-    fn bench_cmyk_conversion_6016() {
-        let mut s = Session::new();
-        s.execute("file.new", json!({"width": 6016, "height": 6016, "mode": "rgb", "depth": 8})).unwrap();
-        s.edit("noise", |doc, _| {
-            let r = doc.bounds();
-            let surf = doc.layers[0].surface_mut().unwrap();
-            let mut bytes = vec![0u8; r.width() as usize * r.height() as usize * 4];
-            let mut x = 1u32;
-            for px in bytes.as_chunks_mut::<4>().0 {
-                x ^= x << 13;
-                x ^= x >> 17;
-                x ^= x << 5;
-                px.copy_from_slice(&[x as u8, (x >> 8) as u8, (x >> 16) as u8, 255]);
-            }
-            surf.write_interleaved(r, &bytes);
-            Ok(())
-        })
-        .unwrap();
-        let mut d = (*s.active().unwrap().doc).clone();
-        let t = std::time::Instant::now();
-        convert_document(&mut d, Builtin::CoatedCmyk.profile(), Intent::RelativeColorimetric, true).unwrap();
-        eprintln!("convert_document alone: {} ms", t.elapsed().as_millis());
-        let t = std::time::Instant::now();
-        s.execute("image.mode.cmyk", json!({})).unwrap();
-        eprintln!("6016×6016 RGB8 → CMYK: {} ms", t.elapsed().as_millis());
-    }
 }
 
 #[cfg(test)]
@@ -1493,6 +1469,23 @@ mod settings_tests {
     }
 
     #[test]
+    fn profile_info_and_gamut_warning_follow_working_spaces() {
+        let mut press = Builtin::from_id("coated-cmyk").unwrap().profile().clone();
+        press.description = "Press CMYK".into();
+        let path = std::env::temp_dir().join(format!("pc-working-cmyk-{}.icc", std::process::id()));
+        std::fs::write(&path, press.with_encoded_bytes().to_bytes().as_slice()).unwrap();
+        let mut s = Session::new();
+        s.execute("edit.colorSettings", json!({"workingRgb": "rec2020", "workingCmyk": path.to_str().unwrap()})).unwrap();
+        s.open_document(tagged("srgb"), None);
+        let info = s.execute("edit.profileInfo", json!({"profile": "working-rgb"}));
+        let gamut = s.execute("view.gamutWarning", json!({"on": true, "profile": "working-cmyk"}));
+        std::fs::remove_file(&path).unwrap();
+        let info = info.unwrap();
+        assert!(info["profile"]["description"].as_str().unwrap().contains("2020"), "{info}");
+        assert_eq!(gamut.unwrap()["profile"], "Press CMYK");
+    }
+
+    #[test]
     fn mismatch_resolution_command() {
         let mut s = Session::new();
         s.open_document(tagged("adobe-rgb-compat"), None);
@@ -1502,6 +1495,16 @@ mod settings_tests {
         s.execute("color.profileMismatch", json!({"action": "discard"})).unwrap();
         assert!(s.active().unwrap().doc.icc_profile.is_none());
         assert!(s.execute("color.profileMismatch", json!({"action": "explode"})).is_err());
+    }
+
+    #[test]
+    fn mismatch_convert_names_the_working_space_of_the_document_mode() {
+        let mut s = Session::new();
+        for (mode, label) in [("rgb", "Convert to Working RGB"), ("cmyk", "Convert to Working CMYK"), ("gray", "Convert to Working Gray")] {
+            s.execute("file.new", json!({"width": 4, "height": 4, "mode": mode})).unwrap();
+            s.execute("color.profileMismatch", json!({"action": "convert"})).unwrap();
+            assert_eq!(s.active().unwrap().history.undo_label(), Some(label), "{mode}");
+        }
     }
 }
 

@@ -424,7 +424,7 @@ fn proof_render_all_depths_matches_finished_float_edit() {
     let proof =
         Proof { profile: Some(ProofProfile::try_from(photocraft_cms::Builtin::CoatedCmyk.profile().to_bytes()).unwrap()), ..Default::default() };
     let expected: Vec<_> =
-        base.as_chunks::<3>().0.iter().flat_map(|p| proof.params(OutputSpace::Srgb).unwrap().apply(*p).map(|v| v.clamp(0.0, 1.0))).collect();
+        base.as_chunks::<3>().0.iter().flat_map(|p| proof.try_params(OutputSpace::Srgb).unwrap().apply(*p).map(|v| v.clamp(0.0, 1.0))).collect();
     let mut max_float_error = 0.0f32;
     for depth in [OutputDepth::F32Linear, OutputDepth::U16, OutputDepth::U8] {
         let actual = render(&src, &info, &settings, &RenderRequest { depth, proof: Some(proof.clone()), ..RenderRequest::fit(24, 12) });

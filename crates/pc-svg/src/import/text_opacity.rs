@@ -1,7 +1,7 @@
 //! Bounded outlines for SVG text subtrees whose opacity requires real compositing groups.
 //! Shape once in pc-text, retain its source-run/cluster mapping, and group the resulting
 //! contours without reflowing text or applying group opacity separately to every glyph.
-use super::super::{ImportError, Result};
+use super::super::{ImportError, Result, cancelled};
 use photocraft_doc::{Affine, Color, vector_design::exchange::ImportOptions};
 use photocraft_text::{
     TextLayout,
@@ -144,9 +144,7 @@ pub(super) fn build(
     finish_glyph(current, &mut runs, transform)?;
     let mut result = Vec::new();
     for (index, run) in runs.into_iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(ImportError::Cancelled);
-        }
+        cancelled(cancel)?;
         let color = layout.styles[index].color;
         if color.alpha > 0.0
             && let Some(path) = run.finish()

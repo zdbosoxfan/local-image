@@ -68,7 +68,7 @@ fn rotate_arbitrary(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(json!({"width": s.active().map(|d| d.doc.size.width), "height": s.active().map(|d| d.doc.size.height)}));
     }
     let bg = s.tools.background;
-    let interp = Interp::parse(str_or(p, "interpolation", "bicubic"));
+    let interp = Interp::parse(str_or(p, "interpolation", "bicubic")).map_err(|e| bad(CMD, e))?;
     let size = s.edit("Rotate Canvas", |doc, _| {
         let (size, _) = rotate_doc(doc, deg, interp, bg)?;
         // As in Photoshop, Image Rotation drops the selection; the step's one undo brings it back.
@@ -294,7 +294,11 @@ fn color_table(s: &mut Session, p: &Value) -> Result<Value> {
     }
     match p.get("transparent") {
         Some(Value::Null) => table.transparent = None,
-        Some(v) => table.transparent = v.as_u64().filter(|&i| (i as usize) < table.colors.len()).map(|i| i as u8).or(table.transparent),
+        Some(v) => {
+            let n = table.colors.len();
+            let i = v.as_u64().filter(|&i| (i as usize) < n).ok_or_else(|| bad(CMD, format!("transparent: an entry index below {n}, or null")))?;
+            table.transparent = Some(i as u8);
+        }
         None => {}
     }
     let report = |t: &ColorTable| json!({"colors": t.colors.iter().map(|c| hex(*c)).collect::<Vec<_>>(), "transparent": t.transparent});

@@ -21,8 +21,6 @@ retained. This task's brief was the only untracked input.
   Local Image GPL-3.0-or-later. Recognition rows define intent, not empirical user recognition.
 - Compact popup behavior follows the locally pinned egui 0.36.2 `containers/popup.rs` API (`Popup::menu`, `from_response`, `open_bool`, CloseOnClickOutside). Colour editor uses its existing Window container; these are in-app surfaces.
 - Existing `egui_extras` 0.36.2 SVG loader / resvg 0.45.1 is used through the existing UI API.
-  The tiny 5x7 label alphabet in the new sheet test reuses Local Image's existing original
-  tool_icon_sheet alphabet. `image` is the already-linked encoder; no dependency was added.
 
 Fixtures are original GPL-3.0-or-later and deterministic. `Host` creates an 80x80 RGB U8
 shape with a red fill, 4px blue stroke and 50x50 square at (10,10). The independent swap
@@ -36,10 +34,9 @@ TOOL_SHORTCUTS row (including unbound Blur). `pixel-accelerators.json` captures 
 menu conflicts, four channel targets and D/X plus an unaffected clipboard control chord.
 These are independent frozen input records; tests compare actual catalog/registry output.
 They are not regenerated from the new override table. Renderer-alpha tests enumerate all
-new and reused icon mappings at physical 16/20/40px, both styles. Contact sheet parameters:
-1080px wide, 68px per mapping, original 5x7 labels, twelve 60px tiles per row for each size's
-colour dark/light and mono dark/light (backgrounds 30 and 240). PNG output is
-`docs/design/vector-tool-icons.png`.
+new and reused icon mappings at physical 16/20/40px, both styles. The vector contact sheet
+`docs/design/vector-tool-icons.png` (16/20/40px, mono and colour, dark and light) is written
+by `cargo xtask tool-icons` with the other tool icon review sheets (`src/tool_icon_sheet.rs`).
 
 Hardware tests use offscreen egui_kittest 0.36.2 / egui-wgpu and require specifically
 NVIDIA RTX 5090, Vulkan, DiscreteGpu, Rgba32Float compositor and supported f16 canvas.

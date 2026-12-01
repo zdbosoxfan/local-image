@@ -26,13 +26,11 @@ polycool = { version = "=0.4.0" }
 photocraft-pathops = { path = "crates/pc-pathops" }
 ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
 anyhow = { version = "1" }
-arc-swap = { version = "1" }
 bytemuck = { version = "1", features = ["derive"] }
 candle-core = { version = "=0.11.1", default-features = false }
 candle-nn = { version = "=0.11.1", default-features = false }
 crc32fast = { version = "1" }
 criterion = { version = "0.5", default-features = false }
-dhat = { version = "0.3" }
 dirs = { version = "6" }
 eframe = { version = "0.36", default-features = false }
 egui = { version = "0.36" }
@@ -42,8 +40,6 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend", 
 getrandom = { version = "0.4" }
 half = { version = "2" }
 hex = { version = "0.4" }
-# Owner-approved vector bootstrap. Keep these exact pins and selected
-# features; xtask's optional vector-bootstrap anchors the lock until the adapters land.
 hayro-interpret = { version = "=0.8.0", default-features = false, features = ["embed-fonts", "embed-cmaps"] }
 hayro-syntax = { version = "=0.8.0", default-features = false, features = ["std", "images"] }
 krilla = { version = "=0.8.2", default-features = false, features = ["raster-images"] }
@@ -51,7 +47,6 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 image-webp = { version = "0.2" }
 jpeg-decoder = { version = "0.3", default-features = false }
 jpeg-encoder = { version = "0.7", default-features = false, features = ["std"] }
-js-sys = { version = "0.3" }
 jxl-oxide = { version = "0.12", default-features = false }
 # lens profile database (LGPL-3.0-or-later; bundled lensfun database CC-BY-SA 3.0)
 lensfun = { version = "=0.7.0" }
@@ -85,12 +80,13 @@ craft-tiff = { git = "https://github.com/zdbosoxfan/craft-libs", rev = "229a3faa
 lightcraft-ui-egui = { path = "crates/lc-ui-egui" }
 log = { version = "0.4" }
 miniz_oxide = { version = "0.8" }
-muda = { version = "0.21", default-features = false }
 photocraft-algo = { path = "crates/pc-algo" }
 photocraft-automation = { path = "crates/pc-automation" }
 # Wraps craft-cms from the craft-libs fork (see photocraft-heif), pinned to the same rev.
 photocraft-cms = { path = "crates/pc-cms" }
 craft-cms = { git = "https://github.com/zdbosoxfan/craft-libs", rev = "229a3faa28898b6c3bb707c27d485c50e70ee004" }
+# Which paths stored in a document may be opened (pc-io doc_path), from the craft-libs fork at the same rev.
+craft-docpath = { git = "https://github.com/zdbosoxfan/craft-libs", rev = "229a3faa28898b6c3bb707c27d485c50e70ee004" }
 photocraft-codecs = { path = "crates/pc-codecs" }
 photocraft-color = { path = "crates/pc-color" }
 photocraft-compose = { path = "crates/pc-compose" }
@@ -137,9 +133,6 @@ tungstenite = { version = "0.30" }
 ureq = { version = "3", default-features = false, features = ["json", "gzip", "rustls"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 uuid = { version = "1", features = ["v4"] }
-wasm-bindgen = { version = "0.2.129" }
-wasm-bindgen-futures = { version = "0.4" }
-web-sys = { version = "0.3" }
 web-time = { version = "1" }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "metal", "vulkan", "dx12", "wgsl"] }
 zune-core = { version = "0.5", default-features = false, features = ["std"] }

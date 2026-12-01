@@ -168,7 +168,7 @@ fn parse_lrfx_bad_signature_returns_none() {
 }
 
 #[test]
-fn nan_and_inf_floats_do_not_panic_and_roundtrip() {
+fn non_finite_shadow_values_write_and_parse_back_as_a_shadow() {
     // Test with NaN and infinity in fields that go through unit floats.
     let shadow = Shadow { distance: f32::NAN, size: f32::INFINITY, spread: f32::NEG_INFINITY, ..default_drop_shadow() };
     let effect = Effect::DropShadow(shadow);

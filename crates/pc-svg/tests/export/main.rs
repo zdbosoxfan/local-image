@@ -22,6 +22,19 @@ fn svg(doc: &Document) -> String {
 fn xml(s: &str) -> roxmltree::Document<'_> {
     roxmltree::Document::parse(s).unwrap()
 }
+/// Decodes the PNG data URI of an exported `<image>` element.
+fn embedded_png(image: roxmltree::Node<'_, '_>) -> image::RgbaImage {
+    let href = image.attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
+    let png = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
+    image::load_from_memory(&png).unwrap().into_rgba8()
+}
+/// Composites a pixel over white; `premultiplied` says how its colour is stored.
+fn over_white(pixel: [u8; 4], premultiplied: bool) -> [u8; 3] {
+    std::array::from_fn(|i| {
+        let colour = if premultiplied { u32::from(pixel[i]) } else { (u32::from(pixel[i]) * u32::from(pixel[3]) + 127) / 255 };
+        (colour + 255 - u32::from(pixel[3])).min(255) as u8
+    })
+}
 fn render(s: &str) -> Vec<[u8; 4]> {
     let opts = resvg::usvg::Options { dpi: 96.0, ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(s, &opts).unwrap();
@@ -39,14 +52,8 @@ fn assert_oracle_svg(doc: &Document, s: &str, label: &str) {
     let reference = photocraft_compose::flatten(doc).to_rgba8();
     let mut delta = 0.0;
     for (a, b) in out.iter().zip(reference.pixels.as_chunks::<4>().0.iter()) {
-        let white = |p: [u8; 4], premul: bool| -> [u8; 3] {
-            std::array::from_fn(|i| {
-                let v = if premul { u32::from(p[i]) } else { (u32::from(p[i]) * u32::from(p[3]) + 127) / 255 };
-                (v + 255 - u32::from(p[3])).min(255) as u8
-            })
-        };
-        let x = white(*a, true);
-        let y = white([b[0], b[1], b[2], b[3]], false);
+        let x = over_white(*a, true);
+        let y = over_white(*b, false);
         let x = photocraft_testkit::vector::oklab(x);
         let y = photocraft_testkit::vector::oklab(y);
         delta += x.iter().zip(y).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt() * 100.0;
@@ -267,9 +274,7 @@ fn svg_export_png_fallback_preserves_pixels_and_aggregates_warnings() {
     let p = xml(&s);
     let imgs = p.descendants().filter(|n| n.has_tag_name("image")).collect::<Vec<_>>();
     assert_eq!(imgs.len(), 2);
-    let href = imgs[0].attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
-    let png = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
-    let decoded = image::load_from_memory(&png).unwrap().into_rgba8();
+    let decoded = embedded_png(imgs[0]);
     let original = photocraft_compose::flatten(&scene(
         photocraft_vector::shapes::rect(10., 10., 220., 220.),
         Fill::gradient(vec![(0., Color::BLACK), (1., Color::WHITE)], 20., 1., GradientStyle::Angle, false),
@@ -344,7 +349,6 @@ proptest! {
         let a=export::export(&doc,&ExportScope::Document,&options).unwrap(); let b=export::export(&doc,&ExportScope::Document,&options).unwrap(); prop_assert_eq!(&a,&b); let s=String::from_utf8(a.bytes).unwrap(); prop_assert!(roxmltree::Document::parse(&s).is_ok());
     }
 }
-#[cfg(feature = "svg-import-integrated")]
 mod roundtrip;
 
 #[test]
@@ -503,14 +507,8 @@ fn assert_raster_oracle_svg(doc: &Document, source: &str, label: &str) {
     for (a, b) in actual.iter().zip(expected.pixels.as_chunks::<4>().0) {
         intersection += u64::from(a[3].min(b[3]));
         union += u64::from(a[3].max(b[3]));
-        let white = |pixel: [u8; 4], premultiplied: bool| {
-            std::array::from_fn(|i| {
-                let colour = if premultiplied { u32::from(pixel[i]) } else { (u32::from(pixel[i]) * u32::from(pixel[3]) + 127) / 255 };
-                (colour + 255 - u32::from(pixel[3])).min(255) as u8
-            })
-        };
-        let a = photocraft_testkit::vector::oklab(white(*a, false));
-        let b = photocraft_testkit::vector::oklab(white(*b, false));
+        let a = photocraft_testkit::vector::oklab(over_white(*a, false));
+        let b = photocraft_testkit::vector::oklab(over_white(*b, false));
         delta += a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt() * 100.;
     }
     let iou = if union == 0 { 1. } else { intersection as f64 / union as f64 };
@@ -543,9 +541,7 @@ fn svg_cropped_fallback_scales_with_small_effect_layers_and_preserves_oracle() {
         let h = image.attribute("height").unwrap().parse::<u64>().unwrap();
         assert!(w < 128 && h < 128, "small icon fallback must not allocate canvas-sized PNG");
         area += w * h;
-        let href = image.attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
-        let bytes = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
-        let decoded = image::load_from_memory(&bytes).unwrap();
+        let decoded = image::DynamicImage::from(embedded_png(image));
         assert_eq!((decoded.width() as u64, decoded.height() as u64), (w, h));
         let x: i32 = image.attribute("x").unwrap().parse().unwrap();
         let y: i32 = image.attribute("y").unwrap().parse().unwrap();
@@ -608,9 +604,7 @@ fn svg_cropped_fallback_preserves_canvas_relative_gradient_frame() {
         let (x, y, w, h) = (coordinate("x"), coordinate("y"), coordinate("width"), coordinate("height"));
         assert!(w < 128 && h < 128, "gradient fallback must remain cropped");
         let crop = photocraft_doc::Rect::new(x, y, x + w, y + h);
-        let href = image.attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
-        let png = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
-        let pixels = image::load_from_memory(&png).unwrap().into_rgba8();
+        let pixels = embedded_png(image);
         let expected = photocraft_compose::render(&doc, crop).to_rgba8();
         assert_eq!(pixels.as_raw(), &expected.pixels, "align={align}: cropped PNG retains original canvas paint frame");
         if !align {
@@ -655,9 +649,7 @@ fn svg_cropped_fallback_preserves_rotated_warped_text() {
     let crop = photocraft_doc::Rect::new(x, y, x + w, y + h);
     assert_eq!(crop, warped.intersect(&doc.bounds()), "crop must include rotated and warped ink");
     assert!(w > 0 && h > 0 && w < 512 && h < 512, "small text must not embed the full canvas");
-    let href = image.attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
-    let png = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
-    let pixels = image::load_from_memory(&png).unwrap().into_rgba8();
+    let pixels = embedded_png(image);
     assert_eq!(pixels.dimensions(), (w as u32, h as u32));
     assert!(pixels.pixels().any(|pixel| pixel[3] > 0));
     assert_eq!(pixels.as_raw(), &photocraft_compose::render(&doc, crop).to_rgba8().pixels);

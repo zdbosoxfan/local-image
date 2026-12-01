@@ -11,12 +11,13 @@
 
 use std::collections::HashSet;
 
-use photocraft_doc::{Document, LayerContent, LayerId};
+use photocraft_doc::{Document, Layer, LayerContent, LayerId};
 use photocraft_text::spell::Dictionary;
 use serde_json::{Value, json};
 
-use crate::commands::{CommandSpec, layer_param};
-use crate::type_cmds::{refresh, replace_text};
+use crate::commands::{CommandSpec, check_layer_unlocked, layer_param};
+use crate::type_cmds::replace_text;
+use crate::vector_integration::refresh_text;
 use crate::{EngineError, Result, Session};
 
 fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
@@ -94,6 +95,7 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
     let to = p.get("replace").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`change` needs `replace`"))?.to_string();
     let doc = s.active().ok_or(EngineError::NoDocument)?.doc.clone();
     let t = text(&doc, id).ok_or_else(|| bad(cmd, format!("layer {} is not a type layer", id.0)))?;
+    check_layer_unlocked(&doc, id, false)?;
     let (a, b) = (byte_at(t, start), byte_at(t, end.max(start)));
     if let Some(w) = p.get("word").and_then(Value::as_str)
         && &t[a..b] != w
@@ -102,9 +104,9 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
     }
     s.edit("Check Spelling", |doc, _| {
         let snapshot = doc.clone();
-        if let Some(LayerContent::Text(t)) = doc.layer_mut(id).map(|l| &mut l.content) {
+        if let Some(Layer { content: LayerContent::Text(t), vector, .. }) = doc.layer_mut(id) {
             replace_text(t, a, b, &to);
-            refresh(&snapshot, t);
+            refresh_text(&snapshot, t, vector)?;
         }
         Ok(())
     })?;
@@ -130,11 +132,11 @@ fn change_all(s: &mut Session, p: &Value) -> Result<Value> {
         s.edit("Check Spelling", |doc, _| {
             let snapshot = doc.clone();
             for (id, hits) in &plan {
-                if let Some(LayerContent::Text(t)) = doc.layer_mut(*id).map(|l| &mut l.content) {
+                if let Some(Layer { content: LayerContent::Text(t), vector, .. }) = doc.layer_mut(*id) {
                     for (a, b) in hits.iter().rev() {
                         replace_text(t, *a, *b, &to);
                     }
-                    refresh(&snapshot, t);
+                    refresh_text(&snapshot, t, vector)?;
                 }
             }
             Ok(())
@@ -198,6 +200,7 @@ fn insert_text(s: &mut Session, p: &Value) -> Result<Value> {
     let new = p.get("text").and_then(Value::as_str).filter(|t| !t.is_empty()).ok_or_else(|| bad(cmd, "missing `text`"))?.to_string();
     let doc = s.active().ok_or(EngineError::NoDocument)?.doc.clone();
     let t = text(&doc, id).ok_or_else(|| bad(cmd, format!("layer {} is not a type layer", id.0)))?;
+    check_layer_unlocked(&doc, id, false)?;
     let n = t.chars().count();
     let (a, b) = match (p.get("range").and_then(Value::as_array), p.get("at").and_then(Value::as_u64)) {
         (Some(r), _) if r.len() == 2 => {
@@ -213,9 +216,9 @@ fn insert_text(s: &mut Session, p: &Value) -> Result<Value> {
     let label = p.get("label").and_then(Value::as_str).unwrap_or("Insert Glyph").to_string();
     s.edit(&label, |doc, _| {
         let snapshot = doc.clone();
-        if let Some(LayerContent::Text(t)) = doc.layer_mut(id).map(|l| &mut l.content) {
+        if let Some(Layer { content: LayerContent::Text(t), vector, .. }) = doc.layer_mut(id) {
             replace_text(t, ba, bb, &new);
-            refresh(&snapshot, t);
+            refresh_text(&snapshot, t, vector)?;
         }
         Ok(())
     })?;

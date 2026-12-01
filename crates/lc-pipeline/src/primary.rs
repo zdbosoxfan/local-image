@@ -356,7 +356,7 @@ fn clear(d: &mut DevelopSettings) {
     }
     d.treatment = lightcraft_develop::Treatment::Color;
     // Built-in monochrome profiles have already expanded their settings and have no LUT.
-    if d.profile.id == "lc.mono" || d.profile.id.starts_with("lc.bw.") {
+    if crate::profiles::is_bw_look(&d.profile.id) {
         d.profile.id = "lc.neutral".into();
     }
     d.skin_tone = Default::default();
@@ -365,10 +365,7 @@ fn clear(d: &mut DevelopSettings) {
 
 /// Fraction clipped, transformed with the same geometry. No scene-RGB clipping heuristic.
 fn clips(info: &SourceInfo, plan: &Plan<'_>) -> Option<GrayFrame> {
-    let c = info.clip_confidence.as_ref()?;
-    if c.width == 0 || c.height == 0 || c.data.len() != c.width.checked_mul(c.height)? {
-        return None;
-    }
+    let c = info.clip_confidence.as_ref().filter(|c| c.is_valid())?;
     let rgb = RgbFrame { width: c.width, height: c.height, data: c.data.iter().map(|v| [*v; 3]).collect() };
     let frame = plan.frame.for_metadata();
     Some(frame.sample(&rgb, plan.w, plan.h).map(|c| c[0].clamp(0., 1.)))

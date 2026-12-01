@@ -33,9 +33,9 @@ not override DNG tags. Vendor native and rawler decodes both pass through the sa
   its original coordinate representation; table crops fill files without an explicit crop.
   A rawspeed entry whose sensor whites all exceed the stored bit range is an incompatible
   mode and supplies no crop. The CFA remains anchored at the full sensor origin.
-* Matrices: embedded/file and the existing calibrated camera matrix table (including RT overrides)
+* Matrices: embedded/file and the calibrated camera matrix table (including RT overrides)
   and rawler runtime fallback retain priority; rawspeed supplies otherwise missing three-plane D65
-  matrices. Unknown cameras remain on the existing fallback.
+  matrices. Unknown cameras use the generic fallback.
 * rawspeed camera modes: default mode first. Without a default, matching bit-depth modes are
   used only when all their sensor/crop/black-area/matrix calibrations agree. sRaw, DNG, CHDK and
   unidentified aspect/compression variants never inherit an arbitrary mode's calibration.
@@ -50,8 +50,8 @@ whites are explicitly rejected rather than silently truncated to red, because DN
 per sample. A future normalized floating-point DNG conversion can represent that case.
 `saturation.rs` retains the image pile-up audit and uses channel whites when lifting plateaus.
 For vendor raws, a statistically strong lower plateau caps that channel's white as the final
-per-frame fallback. It preserves unpacked samples and header metadata; the detector's existing
-population, spike, upper-half, margin and stray-above tests are unchanged.
+per-frame fallback. It preserves unpacked samples and header metadata; the detector keeps its
+population, spike, upper-half, margin and stray-above tests.
 PDAF repair follows RT's repeated row pattern (the final pattern item is its period), green-triplet
 outlier detection on a marked row and its neighbours, and immutable detection before same-colour
 clean-row interpolation. It avoids replacing isolated edges or every pixel on a PDAF row.
@@ -60,15 +60,15 @@ clean-row interpolation. It avoids replacing isolated edges or every pixel on a 
 
 Noise lookup uses exact normalized maker/model names and linearly interpolates between surrounding
 ISO measurements. Skipped profiles are omitted; fitted negative `b` values are retained. ISO outside
-that measured interval uses the existing image estimator, rather than extrapolated coefficients.
-The calibrated path adapts the fit amplitude with the existing robust high-pass estimator in
+that measured interval uses the image estimator, rather than extrapolated coefficients.
+The calibrated path adapts the fit amplitude with the robust high-pass estimator in
 camera coordinates, retaining measured channel ratios. This accounts for demosaic/resampling and
 per-frame departures from laboratory measurements. It passes the resulting three fits into the
-existing wavelet algorithm's VST in sensor
+wavelet algorithm's VST in sensor
 camera coordinates. Its matrix carries as-shot WB, baseline gain and camera conversion and is updated
 by the same global WB matrix as the pixels. Coefficients never masquerade as Rec.2020 noise.
-The GPU app path uses the exact host variance transform and runs the existing precise GPU
-wavelet/reduction/synthesis stages; generic NR keeps its existing GPU implementation. Source facts and render cache keys include calibration.
+The GPU app path uses the exact host variance transform and runs the precise GPU
+wavelet/reduction/synthesis stages; generic NR uses its own GPU implementation. Source facts and render cache keys include calibration.
 Baked nonlinear DCP/look-table sources retain the estimator: no safe inverse of those tables is
 available. Nonlinear colour calibration and film-negative settings also retain the estimator.
 This is a quality limitation, not an assertion of parity with darktable's earlier NR stage.
@@ -78,16 +78,14 @@ A table describes one capture's mosaic at one ISO; averaging brackets or shots, 
 third-party demosaic change that noise, and the file does not say which happened.
 
 The WB menu includes each camera's zero-tuning preset names, measured multipliers converted through
-its camera colour model. Named generic presets use camera measurements when available; their old
-Kelvin/tint values remain fallbacks. The command also accepts `preset: "NAME"`. The resolved Kelvin
-and tint are stored as existing Custom settings, so old catalogs/settings load without migration;
-matching values show the camera preset name again. Unsupported/relative-WB sources keep the
+its camera colour model. Named generic presets use camera measurements when available; their generic
+Kelvin/tint values are the fallback. The command also accepts `preset: "NAME"`. The resolved Kelvin
+and tint are stored as Custom settings; matching values show the camera preset name. Unsupported/relative-WB sources keep the
 established menu. Upstream tuning variants are retained in the data and lookup API, but the UI exposes
 zero-tuning presets; temperature/tint sliders remain the adjustment controls.
 
 The interaction follows Adobe's official [Lightroom Classic white-balance help](https://helpx.adobe.com/ie/lightroom-classic/desktop/process-and-develop-photos/image-tone-color.html):
-named presets, editable temperature/tint and Custom on adjustment. It uses the shared dropdown and
-existing menu rows, theme tokens and the existing pointer-input test harness.
+named presets, editable temperature/tint and Custom on adjustment.
 
 ## Validation
 
@@ -97,9 +95,16 @@ hue/chroma censuses. Membership is taken from calibrated sensor clipping and sen
 identical in both images; default crop changes are separately recorded. This is a calibration audit,
 not a universal image-quality score: colored or partly clipped bins need not become neutral.
 
+The ignored `camdata_real_raw_sources_use_profiles_and_camera_presets` test in `lightcraft-engine`
+reads two samples from target/. `python3 scripts/rawdecode_samples.py 2414` fetches the CC0 Sony
+file into target/rawdecode/. `python3 scripts/rawnind_camdata_samples.py` fetches the Canon 7D
+RawNIND pair into target/rawnind/; those files are CC-BY-SA-4.0, used for reference only and never
+committed. Both scripts verify each file's SHA-256.
+
 Full CC0 repository evaluation: build the audit with `--features testgen`, copy its executable to
 `target/camdata-corpus/camdata_audit`, then run `python3 scripts/camera_corpus.py`. Downloads
 stream to target/ and verify the repository SHA-256; `--download-only` and `--audit-only` split
-those stages. Logs distinguish decoder errors from calibration/header failures. The highlight
+those stages. The raw.pixls.us listing is cached in target/camdata-reference/ and its date is
+printed on each run; `--refresh-listing` downloads it again. Logs distinguish decoder errors from calibration/header failures. The highlight
 census uses valid-image sensor bins, reanchors black phases/deltas and separates full from partial
 clipping.

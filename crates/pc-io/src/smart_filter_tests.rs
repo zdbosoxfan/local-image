@@ -470,6 +470,24 @@ fn wind_extrude_tiles_write_defaults_and_photoshop_ranges() {
     assert_eq!(fltr("filter.stylize.extrude", json!({"size": f64::NAN})), extrude("Blks", long(30), long(30), "Rndm", no.clone(), no));
 }
 
+/// A `null` choice renders as the engine's default, so it is saved as that default, like the
+/// blur and distort choices; refusing it dropped the filter from the PSD.
+#[test]
+fn null_stylize_choices_write_the_default() {
+    for (c, key) in [
+        ("filter.stylize.diffuse", "mode"),
+        ("filter.stylize.traceContour", "edge"),
+        ("filter.stylize.wind", "method"),
+        ("filter.stylize.wind", "direction"),
+        ("filter.stylize.extrude", "type"),
+        ("filter.stylize.extrude", "depthMode"),
+        ("filter.stylize.tiles", "fill"),
+    ] {
+        let null = item_for_filter(&sf(c, json!({ key: null }))).unwrap_or_else(|e| panic!("{c} {key}: {e}"));
+        assert_eq!(null, item_for_filter(&sf(c, json!({}))).unwrap(), "{c} {key}");
+    }
+}
+
 #[test]
 fn malformed_wind_extrude_tiles_are_kept_verbatim() {
     let long = Value::Integer;
@@ -534,7 +552,6 @@ fn malformed_wind_extrude_tiles_are_kept_verbatim() {
         ("filter.stylize.wind", json!({"direction": "fromTop"})),
         ("filter.stylize.wind", json!({"direction": 1})),
         ("filter.stylize.extrude", json!({"type": "cubes"})),
-        ("filter.stylize.extrude", json!({"depthMode": null})),
         ("filter.stylize.tiles", json!({"fill": "transparent"})),
         ("filter.stylize.tiles", json!({"foreground": "teal"})),
         ("filter.stylize.tiles", json!({"background": [1.0]})),

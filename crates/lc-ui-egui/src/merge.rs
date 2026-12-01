@@ -419,15 +419,20 @@ fn poll_batch(app: &mut LightcraftApp, ctx: &egui::Context) {
                 Ok(summary) => {
                     let failed = summary["failed"].as_array().map_or(0, Vec::len);
                     let skipped = summary["skipped"].as_array().map_or(0, Vec::len);
-                    let message = format!("HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos");
+                    let message = li_i18n::tr_format!(
+                        "HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos",
+                        completed = completed,
+                        failed = failed,
+                        skipped = skipped
+                    );
                     (summary, message)
                 }
                 Err(error) => {
                     let message = if error == "cancelled" {
-                        format!("HDR batch cancelled: {completed} added")
+                        li_i18n::tr_format!("HDR batch cancelled: {completed} added", completed = completed)
                     } else {
                         app.ui.status = error.clone();
-                        format!("HDR batch failed: {e}", e = error)
+                        li_i18n::tr_format!("HDR batch failed: {e}", e = error)
                     };
                     (json!({"completed": completed, "error": error}), message)
                 }
@@ -452,7 +457,7 @@ fn poll_batch(app: &mut LightcraftApp, ctx: &egui::Context) {
 fn batch_progress(ui: &mut egui::Ui, task: &MergeTask) {
     let (fraction, stage) = task.progress.lock().map(|g| g.clone()).unwrap_or_default();
     ui.label(li_i18n::tr_format!("{stage}… {:.0}%", fraction * 100.0, stage = stage));
-    ui.label(format!("{} HDR merges added", task.batch_results.len()));
+    ui.label(li_i18n::tr_format!("{} HDR merges added", task.batch_results.len()));
     let cancelling = task.cancel.load(Ordering::Relaxed);
     ui.add_enabled_ui(!cancelling, |ui| {
         if crate::widgets::text_button(ui, "merge.batchCancel", if cancelling { "Cancelling…" } else { "Cancel" }, false).clicked() {
@@ -513,12 +518,19 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, opts: &mut MergeDialog) 
                 } else {
                     let ev: Vec<String> =
                         info["ev"].as_array().map(|a| a.iter().filter_map(Value::as_f64).map(|v| format!("{v:+.1}")).collect()).unwrap_or_default();
-                    format!("{} photos · exposures {} EV", ev.len(), ev.join(" / "))
+                    li_i18n::tr_format!("{} photos · exposures {} EV", ev.len(), ev.join(" / "))
                 };
                 ui.label(egui::RichText::new(txt).color(t.text_dim));
                 if let Some(groups) = info["bracketSets"].as_u64() {
                     let skipped = info["skippedPhotos"].as_u64().unwrap_or(0);
-                    ui.label(egui::RichText::new(format!("{groups} bracket sets · {skipped} ungrouped photos")).color(t.text_dim));
+                    ui.label(
+                        egui::RichText::new(li_i18n::tr_format!(
+                            "{groups} bracket sets · {skipped} ungrouped photos",
+                            groups = groups,
+                            skipped = skipped
+                        ))
+                        .color(t.text_dim),
+                    );
                 }
             }
         });

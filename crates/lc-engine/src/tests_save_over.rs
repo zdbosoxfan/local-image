@@ -343,6 +343,20 @@ fn save_copy_beside_keeps_the_original() {
 }
 
 #[test]
+fn save_copy_beside_reports_a_failed_stack() {
+    let jpeg = crate::export::encode_image(&gradient(20, 20), &ExportOptions::default()).unwrap();
+    let (mut s, _, dir, _) = library_with("saveover-beside-stack", "IMG_5.jpg", &jpeg);
+    let mut catalog = serde_json::to_value(&s.catalog).unwrap();
+    catalog["next_stack"] = json!(u64::MAX);
+    s.catalog = serde_json::from_value(catalog).unwrap();
+    let err = s.execute("photo.saveOverOriginal", &json!({"confirm": true, "beside": true})).unwrap_err().to_string();
+    assert!(err.contains("stack.group") && err.contains("IMG_5-2.jpg"), "{err}");
+    assert!(dir.join("IMG_5-2.jpg").exists(), "the copy is kept");
+    assert_eq!(s.catalog.photos().count(), 2, "and stays in the library");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_null_id_plans_the_active_photo_and_a_malformed_one_is_refused() {
     let jpeg = crate::export::encode_image(&gradient(8, 8), &ExportOptions::default()).unwrap();
     let (mut s, id, dir, _) = library_with("saveover-null-id", "IMG_4.jpg", &jpeg);

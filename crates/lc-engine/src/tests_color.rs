@@ -129,6 +129,17 @@ fn targeted_adjustment_on_curve_and_mixer() {
 }
 
 #[test]
+fn targeted_adjustment_on_every_bw_look_moves_the_bw_mix() {
+    for look in ["lc.mono", "lc.bw.sepia", "lc.filmsim.classic-bw", "lc.filmsim.high-speed-bw"] {
+        let mut s = demo();
+        s.execute("develop.profile", &json!({"id": look})).unwrap();
+        let r = s.execute("develop.targeted", &json!({"target": "lum", "x": 0.5, "y": 0.1, "delta": 20})).unwrap();
+        let o = r.as_object().unwrap();
+        assert!(!o.is_empty() && o.keys().all(|k| k.starts_with("bw.")), "{look}: {r}");
+    }
+}
+
+#[test]
 fn skin_reference_pick_controls_history_and_layers() {
     let mut s = demo();
     let r = s.execute("skinTone.pick", &json!({"x":0.5,"y":0.4})).unwrap();

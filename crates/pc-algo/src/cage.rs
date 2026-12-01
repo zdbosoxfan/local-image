@@ -124,14 +124,16 @@ pub fn cage_warp_surface(src: &Surface, map: &CageMap, interp: Interp) -> Surfac
 }
 
 /// [`cage_warp_surface`] for a single-channel surface whose outside reads as its default (a
-/// layer mask): the caged values move, the area they leave reads as the default.
-pub fn cage_warp_gray(s: &Surface, map: &CageMap, interp: Interp) -> Surface {
+/// layer mask): the caged values move, the area they leave reads as the default. Only the part of
+/// the cage over `canvas` or the surface's content is lifted, so a cage reaching far out costs no
+/// more than one over the canvas.
+pub fn cage_warp_gray(s: &Surface, map: &CageMap, interp: Interp, canvas: Rect) -> Surface {
     let fmt = s.format();
     if fmt.alpha || fmt.channels() != 1 {
         return cage_warp_surface(s, map, interp);
     }
     let default = s.default_pixel().first().copied().unwrap_or(0.0);
-    let r = cage_rect(map, Rect::new(-(1 << 24), -(1 << 24), 1 << 24, 1 << 24));
+    let r = cage_rect(map, canvas.union(&s.content_bounds()));
     let mut out = s.clone();
     if map.is_identity() || r.is_empty() {
         return out;
@@ -207,9 +209,26 @@ mod tests {
         let cage = vec![[30.0, 30.0], [60.0, 30.0], [60.0, 60.0], [30.0, 60.0]];
         let target: Vec<[f64; 2]> = cage.iter().map(|p| [p[0] + 20.0, p[1]]).collect();
         let map = CageMap::new(&cage, &target, CageCoords::MeanValue).unwrap();
-        let o = cage_warp_gray(&m, &map, Interp::Bilinear);
+        let o = cage_warp_gray(&m, &map, Interp::Bilinear, Rect::new(0, 0, 100, 100));
         assert!(o.pixel(65, 45)[0] < 0.05, "{:?}", o.pixel(65, 45));
         assert!(o.pixel(45, 45)[0] > 0.95, "{:?}", o.pixel(45, 45));
         assert_eq!(o.pixel(5, 5)[0], 1.0);
+    }
+
+    #[test]
+    fn a_far_reaching_mask_cage_lifts_only_the_canvas_and_content() {
+        let mut m = Surface::with_default(PixelFormat::GRAY8, &[1.0]);
+        m.fill_rect(Rect::new(4, 4, 8, 8), &[0.0]);
+        m.fill_rect(Rect::new(0, 10, 2, 12), &[0.0]);
+        let far = 1.0e7;
+        let cage = vec![[2.0, 2.0], [far, 2.0], [2.0, far]];
+        let target: Vec<[f64; 2]> = cage.iter().map(|p| [p[0] + 3.0, p[1]]).collect();
+        let map = CageMap::new(&cage, &target, CageCoords::MeanValue).unwrap();
+        let o = cage_warp_gray(&m, &map, Interp::Bilinear, Rect::new(0, 0, 16, 16));
+        assert!(o.pixel(9, 5)[0] < 0.05, "{:?}", o.pixel(9, 5));
+        assert!(o.pixel(5, 5)[0] > 0.95, "{:?}", o.pixel(5, 5));
+        // Outside the cage nothing changed.
+        assert_eq!(o.pixel(0, 10)[0], 0.0);
+        assert_eq!(o.pixel(0, 0)[0], 1.0);
     }
 }

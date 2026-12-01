@@ -138,11 +138,6 @@ pub(crate) fn grain(s: &DevelopSettings, px_per_long: f64) -> Option<(f32, f32, 
     })
 }
 
-/// The tone map for `s` on `info`'s source with these contrast / whites / blacks.
-pub(crate) fn tone_map(s: &DevelopSettings, info: &SourceInfo, contrast: f64, whites: f64, blacks: f64) -> ToneMap {
-    crate::tone2::tone_map(s, info, contrast, whites, blacks)
-}
-
 /// Hash constants of [`grain_noise`] (shared with the GPU kernel).
 pub const GRAIN_HASH: [u32; 4] = [0x8da6_b343, 0xd816_3841, 0xcb1a_b31f, 0x5bd1_e995];
 
@@ -210,8 +205,6 @@ pub fn mask_terms(j: &LocalAdjustments) -> [f32; MASK_TERMS] {
     ]
 }
 
-/// Everything the per-pixel stage computes once per render: the CPU loop below and the GPU kernel
-/// (`lightcraft-gpu`) both read their parameters from here, so the two cannot drift apart.
 /// Internal render boundary; never persisted in settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FinishMode {
@@ -225,6 +218,8 @@ pub enum FinishMode {
     Output,
 }
 
+/// Everything the per-pixel stage computes once per render: the CPU loop below and the GPU kernel
+/// (`lightcraft-gpu`) both read their parameters from here, so the two cannot drift apart.
 pub struct FinishParams {
     pub mode: FinishMode,
     /// Developed-image contrast, independent of the Background tone map.
@@ -303,7 +298,7 @@ impl FinishParams {
         FinishParams {
             mode: FinishMode::Display,
             layer_contrast: 0.0,
-            tone: tone_map(s, info, s.light.contrast, s.light.whites, s.light.blacks),
+            tone: crate::tone2::tone_map(s, info, s.light.contrast, s.light.whites, s.light.blacks),
             layers: crate::layers::resolve(s, info, px_per_long),
             tone_eq: crate::toneeq::of(s),
             lut: crate::lut::get(&s.profile.id).map(|l| (l, (s.profile.amount / 100.0).clamp(0.0, 2.0) as f32)).filter(|(_, amount)| *amount > 0.0),
@@ -383,7 +378,7 @@ pub(crate) fn finish_mode(
     let (w, h) = (p.img.width, p.img.height);
     let mut fp = FinishParams::new(s, frame, info, w, h, p.px_per_long, space)
         .with_planes(p.sharp.as_ref().map(|x| x.2), p.haze.as_ref().map(|x| (x.air, x.distance)));
-    fp.proof = match proof.map(|pr| pr.params(space)).transpose() {
+    fp.proof = match proof.map(|pr| pr.try_params(space)).transpose() {
         Ok(params) => params,
         Err(_) => return Rgba8::new(0, 0),
     };
@@ -427,7 +422,7 @@ pub(crate) fn finish_deep_mode(
     let (w, h) = (p.img.width, p.img.height);
     let mut fp = FinishParams::new(s, frame, info, w, h, p.px_per_long, space)
         .with_planes(p.sharp.as_ref().map(|x| x.2), p.haze.as_ref().map(|x| (x.air, x.distance)));
-    fp.proof = match proof.map(|pr| pr.params(space)).transpose() {
+    fp.proof = match proof.map(|pr| pr.try_params(space)).transpose() {
         Ok(params) => params,
         Err(_) => {
             return DeepImage {
@@ -1054,10 +1049,10 @@ mod colour_tone_tests {
         use lightcraft_develop::{LocalAdjustments, Mask, MaskComponent, MaskOp, MaskShape};
         use std::sync::Arc;
 
-        // The resampled scene and masked adjustments from GPU equivalence's
-        // "masks (cpu shapes, ops, amount)" failure. A small log-luminance change
-        // models CPU/GPU rounding before the CPU-evaluated Sky/Background shapes.
-        // Out-of-gamut blues give the scene negative channels.
+        // A +-1e-6 log-luminance change (CPU/GPU rounding before the CPU-evaluated
+        // Sky/Background shapes) flips tiny alpha residues on negative scene colours;
+        // no output channel may move by more than 1 LSB. Out-of-gamut blues give the
+        // scene its negative channels.
         let src = lightcraft_scenes::demo_library()[0].render(960, 640).map(|p| [p[0], p[1], p[2] - 0.01]);
         let info = SourceInfo { raw: true, ..Default::default() };
         let s = DevelopSettings {

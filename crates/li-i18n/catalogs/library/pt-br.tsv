@@ -590,11 +590,9 @@
 	Local Image Help	Ajuda do Local Image
 	Local Image Preset	Predefinição do Local Image
 	Local Image Presets	Predefinições do Local Image
-	Local Image Website	Site do Local Image
 	Local Image couldn't find where to keep your library.	O Local Image não conseguiu encontrar onde guardar sua biblioteca.
 	Local Image couldn't open the library at	O Local Image não conseguiu abrir a biblioteca em
 	Local Image on GitHub	Local Image no GitHub
-	Local Image website	Site do Local Image
 	Local Image — Second Window	Local Image — segunda janela
 	Lights	Luzes
 	Limit file size (KB, 0 = off)	Limitar tamanho do arquivo (KB, 0 = desativado)
@@ -1568,6 +1566,7 @@
 	An export is already running	Uma exportação já está em andamento
 	No export writer is available	Nenhum gravador de exportação está disponível
 	Analysis is already running	Uma análise já está em andamento
+	Assisted Culling is already running	A seleção assistida já está em andamento
 	Could not prepare photo	Não foi possível preparar a foto
 	Also in this group:	Também neste grupo:
 	sRGB (AVIF)	sRGB (AVIF)
@@ -1590,3 +1589,11 @@
 	Export sessions as folders	Exportar sessões como pastas
 	Colour	Cor
 	Monochrome (default)	Monocromático (padrão)
+	Slideshow · Space pauses · Esc ends	Apresentação de slides · Espaço pausa · Esc encerra
+	Info Overlay Off	Sobreposição de informações desativada
+	Info Overlay: File	Sobreposição de informações: arquivo
+	Info Overlay: Exposure	Sobreposição de informações: exposição
+	Settings pasted	Ajustes colados
+	Edit settings copied	Ajustes de edição copiados
+	Remove this face box (undo with Edit ▸ Undo)	Remover esta caixa de rosto (desfaça com Editar ▸ Desfazer)
+	Click to clear these filters	Clique para limpar estes filtros

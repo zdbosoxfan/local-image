@@ -279,3 +279,16 @@ fn package_copies_only_links_to_images() {
     assert_eq!(s.active().unwrap().doc, before);
     assert!(std::path::Path::new(result["document"].as_str().unwrap()).is_file());
 }
+
+#[test]
+fn spooled_print_leaves_no_pdf_in_temp() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 40, "height": 20, "name": "Spool Leftover.psd"})).unwrap();
+    // No such printer: `lp` refuses the job (or is missing), so nothing reaches a real printer.
+    let r = s.execute("file.print", json!({"send": true, "printer": "local-image-no-such-printer"}));
+    assert!(r.is_err(), "{r:?}");
+    let prefix = format!("Spool Leftover-print-{}-", std::process::id());
+    let left: Vec<_> =
+        std::fs::read_dir(std::env::temp_dir()).unwrap().filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|n| n.starts_with(&prefix)).collect();
+    assert!(left.is_empty(), "spool files left in temp: {left:?}");
+}

@@ -356,10 +356,39 @@ fn clip_half_plane(poly: &[[f64; 2]], a: [f64; 2], b: [f64; 2], side: f64) -> Ve
 /// folded quads the two affine pieces, each over its side of the diagonal (so content beyond the
 /// frame and the anti-aliased edges are mapped too), the second drawn over the first.
 pub fn warp_surface_map(src: &Surface, src_rect: Rect, m: &QuadMap, interp: Interp) -> Surface {
-    let rect = match m {
-        QuadMap::Projective(h) => return warp_surface(src, src_rect, h, interp),
-        QuadMap::Folded { rect, .. } => *rect,
-    };
+    if let QuadMap::Projective(h) = m {
+        return warp_surface(src, src_rect, h, interp);
+    }
+    let (verts, tris) = folded_triangles(src_rect, m);
+    crate::warp::warp_triangles(src, src_rect, &verts, &tris, interp)
+}
+
+/// [`warp_output_bounds`] through a [`QuadMap`]: for folded quads, the box around the triangles
+/// [`warp_surface_map`] draws.
+pub fn warp_map_output_bounds(src_rect: Rect, m: &QuadMap) -> Option<Rect> {
+    if let QuadMap::Projective(h) = m {
+        return warp_output_bounds(src_rect, h);
+    }
+    if src_rect.is_empty() {
+        return None;
+    }
+    let (verts, tris) = folded_triangles(src_rect, m);
+    let corners: Vec<[f64; 2]> = tris.iter().flatten().map(|&i| verts[i].0).collect();
+    if corners.is_empty() || corners.iter().any(|c| !c[0].is_finite() || !c[1].is_finite()) {
+        return None;
+    }
+    let lim = f64::from(1 << 20);
+    let x0 = (corners.iter().map(|c| c[0]).fold(f64::MAX, f64::min).floor().max(-lim) as i32).saturating_sub(1);
+    let y0 = (corners.iter().map(|c| c[1]).fold(f64::MAX, f64::min).floor().max(-lim) as i32).saturating_sub(1);
+    let x1 = (corners.iter().map(|c| c[0]).fold(f64::MIN, f64::max).ceil().min(lim) as i32).saturating_add(1);
+    let y1 = (corners.iter().map(|c| c[1]).fold(f64::MIN, f64::max).ceil().min(lim) as i32).saturating_add(1);
+    Some(Rect::new(x0, y0, x1, y1))
+}
+
+/// Folded maps: the textured triangles `(destination, source)` that draw the content inside
+/// `src_rect`. Empty for projective maps.
+fn folded_triangles(src_rect: Rect, m: &QuadMap) -> (Vec<([f64; 2], [f64; 2])>, Vec<[usize; 3]>) {
+    let QuadMap::Folded { rect, .. } = *m else { return (Vec::new(), Vec::new()) };
     // The area to map: the content (plus a filter margin) and the frame.
     let r = src_rect.inflate(2);
     let area = [f64::from(r.x0).min(rect[0]), f64::from(r.y0).min(rect[1]), f64::from(r.x1).max(rect[2]), f64::from(r.y1).max(rect[3])];
@@ -377,7 +406,7 @@ pub fn warp_surface_map(src: &Surface, src_rect: Rect, m: &QuadMap, interp: Inte
             tris.push([base, base + k, base + k + 1]);
         }
     }
-    crate::warp::warp_triangles(src, src_rect, &verts, &tris, interp)
+    (verts, tris)
 }
 
 /// Resampling used by transforms (Photoshop's interpolation menu).
@@ -391,11 +420,13 @@ pub enum Interp {
 }
 
 impl Interp {
-    pub fn parse(s: &str) -> Self {
+    /// The method a command names: `nearest` (or `nearestNeighbor`), `bilinear` or `bicubic`.
+    pub fn parse(s: &str) -> Result<Self, String> {
         match s {
-            "nearest" | "nearestNeighbor" => Interp::Nearest,
-            "bilinear" => Interp::Bilinear,
-            _ => Interp::Bicubic,
+            "nearest" | "nearestNeighbor" => Ok(Interp::Nearest),
+            "bilinear" => Ok(Interp::Bilinear),
+            "bicubic" => Ok(Interp::Bicubic),
+            _ => Err(format!("interpolation `{s}` (bicubic|bilinear|nearest)")),
         }
     }
 }

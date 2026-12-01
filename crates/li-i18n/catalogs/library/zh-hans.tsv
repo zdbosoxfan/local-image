@@ -585,11 +585,9 @@
 	Local Image Help	Local Image 帮助
 	Local Image Preset	Local Image 预设
 	Local Image Presets	Local Image 预设
-	Local Image Website	Local Image 网站
 	Local Image couldn't find where to keep your library.	Local Image 找不到保存图库的位置。
 	Local Image couldn't open the library at	Local Image 无法打开以下位置的图库：
 	Local Image on GitHub	GitHub 上的 Local Image
-	Local Image website	Local Image 网站
 	Local Image — Second Window	Local Image — 第二窗口
 	Lights	高光
 	Limit file size (KB, 0 = off)	限制文件大小（KB，0 = 关闭）
@@ -1568,6 +1566,7 @@
 	An export is already running	导出已在进行中
 	No export writer is available	没有可用的导出写入器
 	Analysis is already running	分析已在进行中
+	Assisted Culling is already running	辅助筛选已在进行中
 	Could not prepare photo	无法准备照片
 	Also in this group:	此组中还有：
 	sRGB (AVIF)	sRGB (AVIF)
@@ -1590,3 +1589,11 @@
 	Export sessions as folders	将会话导出为文件夹
 	Colour	彩色
 	Monochrome (default)	黑白（默认）
+	Slideshow · Space pauses · Esc ends	幻灯片放映 · 空格键暂停 · Esc 结束
+	Info Overlay Off	关闭信息叠加
+	Info Overlay: File	信息叠加：文件
+	Info Overlay: Exposure	信息叠加：曝光
+	Settings pasted	已粘贴设置
+	Edit settings copied	已复制编辑设置
+	Remove this face box (undo with Edit ▸ Undo)	移除此人脸框（可通过“编辑 ▸ 撤销”恢复）
+	Click to clear these filters	单击以清除这些筛选条件

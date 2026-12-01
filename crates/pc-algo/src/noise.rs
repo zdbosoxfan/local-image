@@ -195,10 +195,13 @@ mod median_tests {
     }
 
     #[test]
-    fn large_radii_are_fast() {
-        let img = noisy(400, 300, 3);
-        let t = std::time::Instant::now();
-        let _ = median(&img, Rect::new(0, 0, 400, 300), 40.0, None);
-        assert!(t.elapsed().as_secs_f32() < 10.0, "{:?}", t.elapsed());
+    fn large_radii_use_the_sliding_histogram() {
+        // Values between bin centres, so the exact and binned medians differ.
+        let mut img = noisy(100, 100, 1);
+        img.data.iter_mut().for_each(|v| *v = *v * 0.9 + 0.2 / 4095.0);
+        let out = Rect::new(45, 45, 55, 55);
+        let binned = median_histogram(&img, out, 40, None);
+        assert_ne!(binned, median_exact(&img, out, 40, None));
+        assert_eq!(median(&img, out, 40.0, None), binned);
     }
 }
