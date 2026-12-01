@@ -556,6 +556,8 @@ impl<'a> Planner<'a> {
         p.b = Some(after);
         p.c = Some(own);
         p.params[0][0] = if self.cx.mode == photocraft_color::ColorMode::Rgb { 4.0 } else { 2.0 };
+        // compose::blend_if_weight: split points fade over both ends in 8-bit documents.
+        p.params[0][1] = f32::from(u8::from(self.cx.depth == photocraft_color::SampleType::U8));
         let mut row = [0.0; 4096];
         for side in 0..2 {
             for ch in 0..4 {
@@ -1874,5 +1876,22 @@ mod tests {
         d.layers[1].blend_if = Default::default();
         d.layers.push(l);
         assert!(plan(&d).unwrap().passes.iter().any(|p| p.kernel == Kernel::BlendIf));
+    }
+
+    /// Upstream #14855: the Blend If pass marks 8-bit documents in `p0.y`, where `compose.wgsl`'s
+    /// `blend_ramp` fades a split point over both ends as `BlendRange::weight_8bit` does; deeper
+    /// documents keep the plain ramp.
+    #[test]
+    fn blend_if_marks_eight_bit_documents_for_the_split_fade() {
+        for (depth, levels) in [(SampleType::U8, 1.0), (SampleType::U16, 0.0), (SampleType::F32, 0.0)] {
+            let mut d = Document::with_background("t", Size::new(8, 8), ColorMode::Rgb, depth, Color::WHITE);
+            let mut l = Layer::raster("bi", d.pixel_format());
+            l.surface_mut().unwrap().fill_rect(Rect::new(0, 0, 4, 4), &[1.0, 0.0, 0.0, 1.0]);
+            l.blend_if.set(0, [photocraft_doc::BlendRange { black: [40, 90], white: [255, 255] }, photocraft_doc::BlendRange::FULL]);
+            d.layers.push(l);
+            let plan = plan(&d).unwrap();
+            let pass = plan.passes.iter().find(|p| p.kernel == Kernel::BlendIf).expect("a Blend If pass");
+            assert_eq!(pass.params[0][1], levels, "{depth:?}");
+        }
     }
 }
