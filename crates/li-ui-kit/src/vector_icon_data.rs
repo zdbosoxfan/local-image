@@ -1,8 +1,6 @@
 //! Vector persona tool icons: (tool id, icon name, monochrome line SVG). The SVGs are the shared
 //! tool set in assets/icons/tools (provenance in assets/icons/source-manifest.json); colour mode tints
 //! the same artwork by family (color_icon_data.rs).
-// This shared asset table is included by UI crates with different rustfmt widths.
-#[rustfmt::skip]
 pub const ICONS: &[(&str, &str, &[u8])] = &[
     ("Move", "mouse-pointer-2", include_bytes!("../../../assets/icons/tools/mouse-pointer-2.svg")),
     ("DirectSelection", "direct-select", include_bytes!("../../../assets/icons/tools/direct-select.svg")),
