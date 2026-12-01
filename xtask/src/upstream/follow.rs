@@ -598,7 +598,7 @@ impl Step<'_> {
 /// version. This one keeps the old walk: the commits in `git rev-list` order, one name for all
 /// lines, changed only where a commit adds the name as a rename or copy of another file, which
 /// `git log --follow` of that one commit pairs the same in every version.
-fn follow_log(clone: &Path, renames: &str, pre: &str, path: &str) -> Result<String> {
+pub(super) fn follow_log(clone: &Path, renames: &str, pre: &str, path: &str) -> Result<String> {
     let walk = git_out(clone, &["rev-list", pre])?;
     let (mut name, mut from, mut out) = (path.to_string(), 0, String::new());
     'names: loop {
