@@ -103,10 +103,6 @@ impl LibraryHeadless {
         Self { session, fs, allow_destructive: false }
     }
 
-    pub(crate) fn policy(&self) -> LibraryFs {
-        self.fs.clone()
-    }
-
     /// Let an untrusted session run the commands that cannot be undone
     /// ([`library_command_destructive`]). Trusted sessions always run them.
     pub fn set_allow_destructive(&mut self, allow: bool) {
