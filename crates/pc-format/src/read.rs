@@ -1,12 +1,12 @@
-//! Reading a whole file to open it: the read side of [`crate::atomic`].
+//! Reading a whole file to open it.
 //!
-//! What it adds over `std::fs::read` for multi-gigabyte PSB files:
-//!
-//! - **Bounded reads.** Each read asks for at most [`READ_CHUNK`] bytes. `std` asks Windows for up
-//!   to 4 GiB in one `ReadFile`, and some file systems (exFAT, network redirectors) reject a read
-//!   that large with `ERROR_INVALID_PARAMETER` ("The parameter is incorrect", #375).
-//! - **A clear out-of-memory error.** The buffer is reserved up front with `try_reserve_exact`,
-//!   and a file larger than the memory available says how much it needed.
+//! [`read_file`] refuses network and device paths and anything that is not a regular file within
+//! [`MAX_FILE_BYTES`], then hands the read to `li_fs::read`. [`read_all`] reads a file that is
+//! already open. Both read in bounded chunks rather than through `std::fs::read`: `std` asks Windows
+//! for up to 4 GiB in one `ReadFile`, and some file systems (exFAT, network redirectors) reject a
+//! read that large with `ERROR_INVALID_PARAMETER` ("The parameter is incorrect", #375). Both
+//! reserve the buffer up front, so a file larger than the memory available is an out-of-memory
+//! error; [`buffer_for`] says how much it needed.
 //!
 //! On `wasm32` there is no file system and every call returns the `std` "unsupported" error.
 
