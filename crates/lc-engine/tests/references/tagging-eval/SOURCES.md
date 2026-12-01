@@ -61,5 +61,5 @@ measures ranking; precision/recall include Unsorted abstentions. RAM is separate
 process peak RSS from `/usr/bin/time -v`, including decoding and model loading.
 
 CLIP is the only tagging model. `results-clip.json` holds its measurements,
-category counts and predictions. CPU timings
-are exploratory on a shared developer machine, not isolated release benchmarks.
+category counts and predictions. CPU timings are exploratory on a shared
+developer machine, not isolated release benchmarks.

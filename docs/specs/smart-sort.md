@@ -542,7 +542,7 @@ cache remains reusable and retired model caches are never read for tagging.
 
 ## 11. Owner decisions (2026-10-09)
 
-1. Default tagging model: **CLIP** (OpenCLIP ViT-B-32, section 4.1). **Updated 2026-10-10:** the owner authorised real model comparison and selection of the most effective practical default. The 330-photo comparison retains CLIP as the only tagging model. Missing or obsolete `taggingModel` preferences load with CLIP; the comparison is archived in the tagging evaluation report.
+1. Default tagging model: **CLIP** (OpenCLIP ViT-B-32, section 4.1). **Updated 2026-10-10:** the owner authorised real model comparison and selection of the most effective practical default. The 330-photo comparison retains CLIP as the only tagging model. Missing or obsolete `taggingModel` preferences load with CLIP; the tagging evaluation report keeps CLIP's results only.
 2. Face recognition: **yes, opt-in per library** (Phase 3), with "Clear face data"; face data never leaves the machine.
 3. Photo matching several folders: **a per-sort choice in the dialog** ("Copy into every matching folder" / "First
    matching folder only"), defaulting to copying into every matching folder; saved with the sort preset.
