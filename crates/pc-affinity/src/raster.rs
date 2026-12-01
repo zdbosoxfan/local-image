@@ -68,10 +68,7 @@ pub(crate) fn node_image(r: &mut Reader, id: ObjId, world: Affine) -> Result<Opt
             )
         })
         .unwrap_or((0, 0, width, height));
-    let state_slots = (1..=4).fold(0usize, |count, c| count.saturating_add(s.array_len(bitmap, &tag(b"Sta", c))));
-    if !r.charge_slots(state_slots) {
-        return Err(r.failure.unwrap_or(Error::Limit("array traversal slots")));
-    }
+    charge_state_slots(r, bitmap, 4)?;
     let source_tiles_only =
         (1..=4).all(|c| matches!(s.field(bitmap, &tag(b"Sta", c)), Some(Value::Array(a)) if !a.is_empty() && a.iter().all(|v| *v == Value::UInt(5))));
     if s.field(bitmap, b"Bckg").is_some() && has_tiles && !source_tiles_only && !s.is(id, b"ImgN") {
@@ -143,10 +140,7 @@ pub(crate) fn embedded(r: &mut Reader, id: ObjId, world: Affine) -> Result<Optio
 fn decode_auxiliary(r: &mut Reader, bitmap: ObjId, crop: (u32, u32, u32, u32), world: Affine, warning: &str) -> Result<Option<Image>, Error> {
     crate::import::cancelled(r.archive.cancel)?;
     let count = u64::from(crop.2.saturating_sub(crop.0)) * u64::from(crop.3.saturating_sub(crop.1));
-    let state_slots = (1..=4).fold(0usize, |count, c| count.saturating_add(r.s.array_len(bitmap, &tag(b"Sta", c))));
-    if !r.charge_slots(state_slots) {
-        return Err(r.failure.unwrap_or(Error::Limit("array traversal slots")));
-    }
+    charge_state_slots(r, bitmap, 4)?;
     let source = if source_entry(r.s, bitmap).is_some() {
         let width = r.s.int(bitmap, b"BmpW").and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
         let height = r.s.int(bitmap, b"BmpH").and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
@@ -193,10 +187,7 @@ fn decode(r: &mut Reader, bitmap: ObjId, crop: (u32, u32, u32, u32), world: Affi
     // Support only the observed, same-size RGBA8 image with a zero bitmap origin; other
     // representations still receive the existing loss warning rather than guessing a mapping.
     // Pay for shared state arrays before source detection or the per-channel tile walk.
-    let state_slots = (1..=channels).fold(0usize, |count, c| count.saturating_add(s.array_len(bitmap, &tag(b"Sta", c))));
-    if !r.charge_slots(state_slots) {
-        return Err(r.failure.unwrap_or(Error::Limit("array traversal slots")));
-    }
+    charge_state_slots(r, bitmap, channels)?;
     let source = if let Some(name) = source_entry(s, bitmap) {
         let width = s.int(bitmap, b"BmpW").and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
         let height = s.int(bitmap, b"BmpH").and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
@@ -301,6 +292,12 @@ fn source_pixels(bytes: &[u8], width: u32, height: u32) -> Result<Vec<u8>, Error
         _ => Error::Malformed("embedded image decoding"),
     })?;
     Ok(decoded.into_rgba8().into_raw())
+}
+
+/// Pays for the shared state arrays of channels 1..=`channels` before any of them is walked.
+fn charge_state_slots(r: &mut Reader, bitmap: ObjId, channels: usize) -> Result<(), Error> {
+    let slots = (1..=channels).fold(0usize, |count, c| count.saturating_add(r.s.array_len(bitmap, &tag(b"Sta", c))));
+    if r.charge_slots(slots) { Ok(()) } else { Err(r.failure.unwrap_or(Error::Limit("array traversal slots"))) }
 }
 
 fn tag(prefix: &[u8; 3], c: usize) -> [u8; 4] {
