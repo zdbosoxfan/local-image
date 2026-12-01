@@ -755,6 +755,20 @@ fn mock_headshots_seed_exactly_one_face_name_list_and_gallery_matches() {
 }
 
 #[test]
+fn headshots_skip_oversized_files_unread_and_report_each_reason() {
+    let dir = temp();
+    std::fs::File::create(dir.join("huge.png")).unwrap().set_len(li_fs::read::MAX_FILE_BYTES + 1).unwrap();
+    std::fs::write(dir.join("two.png"), png(&image(&[[255, 0, 0], [0, 255, 0]])).unwrap()).unwrap();
+    let mut s = session();
+    s.smart.prefs.faces_enabled = true;
+    let r = run(&mut s, "smartSort.peopleSeedHeadshots", json!({"dir":dir}));
+    assert_eq!(r["skipped"][0][0], "huge.png", "{r}");
+    assert!(r["skipped"][0][1].as_str().is_some_and(|e| e.contains("memory limit")), "{r}");
+    assert_eq!(r["skipped"][1], json!(["two.png", "expected exactly one face"]), "{r}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 #[ignore = "requires LI_SEG_TEST_MODELS pointing to verified YuNet/SFace models"]
 fn real_weight_people_end_to_end() {
     let model_dir = PathBuf::from(std::env::var("LI_SEG_TEST_MODELS").expect("LI_SEG_TEST_MODELS"));
