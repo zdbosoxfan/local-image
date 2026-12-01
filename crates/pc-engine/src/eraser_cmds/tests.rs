@@ -275,38 +275,3 @@ fn magic_eraser_tolerance_counts_opposite_channel_changes_double() {
     s.execute("paint.magicEraser", json!({"x": 2, "y": 2, "tolerance": 30, "contiguous": false, "antiAlias": false})).unwrap();
     assert_eq!(alpha(&s, 30, 10), 0.0);
 }
-
-/// `cargo test --release -p photocraft-engine --lib bench_magic_eraser -- --ignored --nocapture`
-#[test]
-#[ignore]
-fn bench_magic_eraser_24mp() {
-    let mut s = Session::new();
-    s.execute("file.new", json!({"width": 6000, "height": 4000})).unwrap();
-    s.execute("select.rect", json!({"x": 1500, "y": 1000, "width": 3000, "height": 2000, "ellipse": true})).unwrap();
-    s.execute("edit.fill", json!({"color": "#204080"})).unwrap();
-    s.execute("select.deselect", json!({})).unwrap();
-    for (label, p) in [
-        ("contiguous, background (~19 MP)", json!({"x": 10, "y": 10})),
-        ("non-contiguous", json!({"x": 10, "y": 10, "contiguous": false})),
-        ("contiguous, ellipse (~4.7 MP)", json!({"x": 3000, "y": 2000})),
-    ] {
-        let mut best = f64::MAX;
-        for _ in 0..3 {
-            let t0 = std::time::Instant::now();
-            s.execute("paint.magicEraser", p.clone()).unwrap();
-            best = best.min(t0.elapsed().as_secs_f64() * 1000.0);
-            s.execute("edit.undo", json!({})).unwrap();
-        }
-        println!("magic eraser 6000x4000 {label}: {best:.1} ms");
-    }
-    // Phase breakdown.
-    let t0 = std::time::Instant::now();
-    let (area, img) = crate::selection_cmds::sample_rgba8(&s, false).unwrap();
-    let t1 = t0.elapsed().as_secs_f64() * 1000.0;
-    let region = sel::wand_region(&img, area, (10, 10), 32.0, true, true).unwrap();
-    let t2 = t0.elapsed().as_secs_f64() * 1000.0;
-    let mut surf = surface(&s).clone();
-    photocraft_algo::erase::magic_erase(&mut surf, &region, 1.0, None, None);
-    let t3 = t0.elapsed().as_secs_f64() * 1000.0;
-    println!("phases: sample {t1:.1} ms, wand {:.1} ms, erase {:.1} ms", t2 - t1, t3 - t2);
-}

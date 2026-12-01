@@ -1,5 +1,4 @@
-//! Benchmark-ish, ignored by default. Run with:
-//! `cargo test --release -p lightcraft-codecs --test it bench:: -- --ignored --nocapture`
+//! 24 MP JPEG decode, thumbnail and encode timings: `cargo bench -p lightcraft-codecs --bench jpeg_24mp`.
 
 use lightcraft_codecs::*;
 use std::time::Instant;
@@ -38,9 +37,7 @@ fn time<T>(label: &str, mp: f64, reps: usize, mut f: impl FnMut() -> T) -> T {
     out
 }
 
-#[test]
-#[ignore]
-fn bench_24mp_jpeg() {
+fn main() {
     let (w, h) = (6000usize, 4000usize);
     let mp = (w * h) as f64 / 1e6;
     let px = synthetic(w, h);

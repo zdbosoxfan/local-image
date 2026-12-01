@@ -83,7 +83,7 @@ jpegxl-rs / imagequant (GPL / C), dav1d / libheif (C).
 
 ## Performance (Apple M-series, release, synthetic 24 MP JPEG q90 4:2:0)
 
-Run `cargo test --release -p lightcraft-codecs --test it bench::bench_24mp_jpeg -- --exact --ignored --nocapture`.
+Run `cargo bench -p lightcraft-codecs --bench jpeg_24mp`.
 
 | Operation | Time |
 |---|---|
