@@ -23,7 +23,7 @@ pub enum Kind {
     Scratches,
 }
 
-/// A locally produced export of the approved official checkpoint. Imports must match both
+/// A pinned, locally produced export of an official checkpoint. Imports must match both
 /// length and digest. There is deliberately no unverified third-party download URL.
 #[derive(Clone, Copy, Debug)]
 pub struct Pin {
@@ -450,8 +450,8 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Actual app inference contracts and pin importer, on the real owner's CPU. Models and
-    /// public-domain NASA test image remain in target; no owner photo is used.
+    /// The app's inference and the pin importer on the CPU, with the pinned exports and the
+    /// public-domain NASA test image kept under target/.
     #[test]
     #[ignore = "requires approved exports and NASA astronaut fixture; see docs/RESTORE-MODELS.md"]
     fn restoration_real_cpu_colourise_and_scratch_mask() {
