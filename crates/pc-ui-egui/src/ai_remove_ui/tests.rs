@@ -436,6 +436,22 @@ fn fresh_remove_submits_only_on_release_and_keeps_unavailable_or_failed_work_for
 }
 
 #[test]
+fn failed_remove_keeps_the_plain_command_error_and_the_mask() {
+    // The service fails the way the real command does: `run` has already reported the error.
+    TEST_REMOVE.with(|mock| *mock.borrow_mut() = Some(Box::new(|app, _| app.run("edit.undo", json!({})))));
+    let _reset = RemoveMockReset;
+    let mut h = harness_mode(true);
+    let raw = h.state_mut().run("edit.undo", json!({})).unwrap_err();
+    h.state_mut().ui.notice_history.clear();
+    stroke(&mut h, 60.0, 70.0, Modifiers::NONE);
+    assert!(h.state().ai_remove.as_ref().is_some_and(|p| p.require_confirmation));
+    assert!(h.state().ui.status_error);
+    assert_eq!(h.state().ui.status, "There are no edits to undo.");
+    let records: Vec<_> = h.state().ui.notice_history.iter().map(|n| (n.title.as_str(), n.lines.clone())).collect();
+    assert_eq!(records, [("There are no edits to undo.", vec![raw])], "one failure, one history record");
+}
+
+#[test]
 fn pending_remove_terminal_identity_failure_and_cancel_retain_the_exact_mask() {
     use photocraft_engine::jobs::{JobEvent, JobId, JobOutcome};
     for outcome in [JobOutcome::Failed("Synthetic worker failure".into()), JobOutcome::Cancelled] {

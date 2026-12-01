@@ -221,11 +221,10 @@ fn remove(app: &mut PhotocraftApp) {
         None => app.run("ai.remove", params),
     });
     match result {
-        Err(error) => {
+        // `run` has already reported the failure in plain words.
+        Err(_) => {
             p.require_confirmation = true;
             app.ai_remove = Some(p);
-            app.ui.status = error;
-            app.ui.status_error = true;
         }
         Ok(value) => {
             if p.colourise_after {
