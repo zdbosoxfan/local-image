@@ -18,6 +18,7 @@ mod markers;
 mod pathmap;
 pub mod pins;
 mod port;
+mod sample;
 mod shim;
 mod split;
 
@@ -25,6 +26,7 @@ pub use drift::upstream_drift;
 pub use markers::{commits_since_markers, review_markers, upstream_reviewed};
 pub use pathmap::PATH_MAP;
 pub use port::{Outcome, PortArgs, Verdict, port};
+pub use sample::{SAMPLE, port_sample};
 
 /// A storytold upstream: `key` is its repository name and the folder of its clone.
 #[derive(Debug, PartialEq)]
