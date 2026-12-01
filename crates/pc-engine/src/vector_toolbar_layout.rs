@@ -318,15 +318,6 @@ pub fn command_bindings_for(persona: Persona, preset: Preset, pixel: &[(String, 
     out.extend(overrides.into_iter().map(|b| (b.target.into(), b.key.into())));
     out
 }
-pub fn command_bindings(persona: Persona, pixel: &[(String, String)]) -> Vec<(String, String)> {
-    if persona == Persona::Pixel {
-        return pixel.to_vec();
-    }
-    let overrides: Vec<_> = ACCELERATORS.iter().chain(PROXY_KEYS).collect();
-    let mut out: Vec<_> = pixel.iter().filter(|(_, key)| !overrides.iter().any(|b| b.key == key)).cloned().collect();
-    out.extend(overrides.into_iter().map(|b| (b.target.into(), b.key.into())));
-    out
-}
 #[cfg(test)]
 #[path = "vector_toolbar_layout/tests.rs"]
 mod tests;

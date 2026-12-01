@@ -45,8 +45,8 @@ fn toolbar46_registered_tools_appear_once_with_stable_flyout_order() {
 #[test]
 fn toolbar46_pixel_accelerator_snapshot_and_vector_channel_conflicts() {
     let pixel: Vec<(String, String)> = serde_json::from_str(include_str!("pixel-accelerators.json")).unwrap();
-    assert_eq!(command_bindings(Persona::Pixel, &pixel), pixel);
-    let vector = command_bindings(Persona::Vector, &pixel);
+    assert_eq!(command_bindings_for(Persona::Pixel, Preset::Illustrator, &pixel), pixel);
+    let vector = command_bindings_for(Persona::Vector, Preset::Illustrator, &pixel);
     assert_eq!(vector.iter().filter(|(_, key)| key == "Cmd+D").map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["vector.transform.again"]);
     for id in [
         "select.deselect",
@@ -88,5 +88,5 @@ fn toolbar46_frozen_pixel_tool_keys_and_query_no_journal() {
 #[test]
 fn review_followup_vector_accelerators_preserve_custom_nonconflicting_chords() {
     let pixel = vec![("object.pasteBack".into(), "Shift+Cmd+V".into())];
-    assert!(command_bindings(Persona::Vector, &pixel).contains(&pixel[0]));
+    assert!(command_bindings_for(Persona::Vector, Preset::Illustrator, &pixel).contains(&pixel[0]));
 }

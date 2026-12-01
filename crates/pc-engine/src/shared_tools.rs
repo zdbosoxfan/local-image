@@ -1,7 +1,7 @@
 //! Canonical tool families. Persona selects defaults and shortcuts, never an implementation.
 //! Raster Pencil/Gradient keep their historic identities; Vector Pencil/Fill are available
 //! in either persona and use the same vector handlers.
-use crate::toolsets::{ALL_TOOLS, Persona, VECTOR_TOOLS};
+use crate::toolsets::{Persona, VECTOR_TOOLS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handler {
@@ -68,7 +68,7 @@ pub fn shared_in_pixel(id: &str) -> bool {
 
 /// Allocation-free lookup. All aliases of a family converge here before persona defaults.
 pub fn handler(id: &str) -> Option<Handler> {
-    let canonical = ALL_TOOLS.iter().copied().chain(VECTOR_TOOLS.iter().map(|t| t.id)).find(|name| name.eq_ignore_ascii_case(id))?;
+    let canonical = crate::toolsets::canonical_tool(id)?;
     Some(match canonical {
         "Move" => Handler::Move,
         "Pen" => Handler::Pen,
@@ -102,6 +102,7 @@ pub fn resolve(id: &str, persona: Persona) -> Option<Handler> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::toolsets::ALL_TOOLS;
     #[test]
     fn shared47_every_shared_tool_has_one_handler_and_legacy_settings_load() {
         for id in ALL_TOOLS.iter().copied().filter(|id| crate::toolsets::supports(id, Persona::Vector)).chain(SHARED_ADDITIONS.iter().copied()) {
