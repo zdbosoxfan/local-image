@@ -476,6 +476,12 @@ struct RuntimeEntry {
     signature: Option<(PathBuf, FileStamp)>,
 }
 
+impl RuntimeEntry {
+    fn new(status: Status, ctl: &JobControl) -> Self {
+        Self { status, ctl: ctl.clone(), next_attempt: Instant::now(), signature: None }
+    }
+}
+
 type HashCache = BTreeMap<PathBuf, (FileStamp, String)>;
 
 pub struct Checker {
@@ -628,7 +634,7 @@ impl Checker {
             if !retest && r.get(&key).is_some_and(|e| e.status != Status::Unchecked || e.next_attempt > Instant::now()) {
                 return;
             }
-            r.insert(key.clone(), RuntimeEntry { status: Status::Testing, ctl: ctl.clone(), next_attempt: Instant::now(), signature: None });
+            r.insert(key.clone(), RuntimeEntry::new(Status::Testing, &ctl));
         }
         let checker = self.clone();
         let _ = std::thread::Builder::new().name("refine-check".into()).spawn(move || {
@@ -655,12 +661,7 @@ impl Checker {
     pub fn check_in(&self, client: &ComfyClient, model: ModelId, variant: &str, model_dir: &Path, retest: bool, ctl: &JobControl) -> Result<Option<Verdict>> {
         let Ok(_job) = TEST_JOB.try_lock() else { return Ok(None) };
         if let Ok(mut r) = self.runtime.lock() {
-            r.entry(Self::key(client, model, variant)).or_insert_with(|| RuntimeEntry {
-                status: Status::Unchecked,
-                ctl: ctl.clone(),
-                next_attempt: Instant::now(),
-                signature: None,
-            });
+            r.entry(Self::key(client, model, variant)).or_insert_with(|| RuntimeEntry::new(Status::Unchecked, ctl));
         }
         let result = match self.check_inner(client, model, variant, model_dir, retest, ctl) {
             Err(e) if e.is::<Busy>() => Ok(None),
@@ -765,12 +766,7 @@ impl Checker {
             }
         }
         if let Ok(mut r) = self.runtime.lock() {
-            let e = r.entry(Self::key(client, model, variant)).or_insert_with(|| RuntimeEntry {
-                status: Status::Unchecked,
-                ctl: ctl.clone(),
-                next_attempt: Instant::now(),
-                signature: None,
-            });
+            let e = r.entry(Self::key(client, model, variant)).or_insert_with(|| RuntimeEntry::new(Status::Unchecked, ctl));
             e.ctl = ctl.clone();
             e.status = Status::Testing;
         }
