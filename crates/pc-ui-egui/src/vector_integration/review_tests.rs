@@ -440,3 +440,33 @@ fn dsfix_outline_and_transform_again_menu_reasons() {
     app.run("shape.create", json!({"kind":"rect","rect":[1,1,10,10],"fill":"#ffffff","stroke":{"color":"#000000","width":2}})).unwrap();
     assert!(disabled_reason(&app, "path.outlineStroke").is_none(), "an ordinary stroked shape can be outlined");
 }
+#[test]
+fn layout_tool_handles_are_drawn_on_the_canvas() {
+    use crate::vector_packages::layout::Tool as LayoutTool;
+    fn handle(shape: &egui::Shape) -> bool {
+        match shape {
+            egui::Shape::Circle(c) => c.fill == egui::Color32::from_rgb(70, 160, 255),
+            egui::Shape::Vec(shapes) => shapes.iter().any(handle),
+            _ => false,
+        }
+    }
+    for tool in [LayoutTool::Artboard, LayoutTool::PointTransform, LayoutTool::Crop] {
+        let mut app = app();
+        app.ui.tool = Tool::PathSelection;
+        app.shared_tools.layout.tool = tool;
+        let mut h = Harness::builder().with_size(egui::vec2(400., 400.)).build_ui_state(
+            |ui, app| {
+                frame(app, ui.ctx());
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let rect = egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(300., 300.));
+                    let xf = ViewXform { rect, zoom: 1., center: [100., 100.], flip: false, rotation: 0.0 };
+                    after_paint(app, ui, 0, &xf, rect);
+                });
+            },
+            app,
+        );
+        h.run();
+        assert_eq!(h.state().shared_tools.layout.tool, tool);
+        assert!(h.output().shapes.iter().any(|s| handle(&s.shape)), "{tool:?} handles are painted");
+    }
+}

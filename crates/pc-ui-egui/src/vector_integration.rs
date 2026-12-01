@@ -727,6 +727,7 @@ pub fn after_paint(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, xf: &
     crate::blend::app_hooks::paint(&app.ui.vector_blend, app, &painter, xf);
     crate::repeat::app_hooks::overlay(app, ui, xf);
     app.shared_tools.overlay(&painter, xf, app);
+    crate::vector_packages::layout_app_hooks::overlay(app, &painter, xf);
     app.constructive_state.draw_overlay(&painter, &|p| xf.to_screen(p.x as f32, p.y as f32), f64::from(xf.zoom));
     let ids = app.session.active().map(|s| s.selected_layers()).unwrap_or_default();
     if app.ui.tool == Tool::Width {
