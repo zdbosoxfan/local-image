@@ -252,14 +252,14 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
                         }
                         continue;
                     }
-                    R::Masking | R::Edit if app.session.active_mask.is_some() => {
+                    R::Masking => {
                         if app.session.active_mask.is_some() {
-                            if app.ui.right == R::Edit {
-                                app.ui.deleting_layer = app.session.active_mask;
-                            } else {
-                                let _ = app.run("mask.delete", json!({}));
-                            }
+                            let _ = app.run("mask.delete", json!({}));
                         }
+                        continue;
+                    }
+                    R::Edit if app.session.active_mask.is_some() => {
+                        app.ui.deleting_layer = app.session.active_mask;
                         continue;
                     }
                     R::Remove => {
