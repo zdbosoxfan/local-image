@@ -67,8 +67,6 @@ fn sparse_mask_defaults_invalidate_warm_resident_pages() {
     }
 }
 
-// Documents larger than the texture limit
-
 /// A document several pages wide under [`PAGED_LIMIT`]: pixel layers crossing page borders (one
 /// masked, one off-canvas), a big effect layer whose region exceeds the limit (maps built per
 /// page cell), a type layer with a shadow, an adjustment, a clipped group and a gradient fill.

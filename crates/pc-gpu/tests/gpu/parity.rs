@@ -503,8 +503,6 @@ fn incremental_updates_follow_the_document() {
     check(&mut g, &d, "opacity");
 }
 
-// Layer effects
-
 use photocraft_doc::adjust::CurvePoint as Cp;
 use photocraft_doc::{
     Bevel, BevelStyle, BevelTechnique, Contour, Effect, FxCommon, FxPaint, Glow, GlowSource, GlowTechnique, Gradient, Pattern, Satin, Shadow, StrokeFx,
@@ -1063,7 +1061,6 @@ fn stroked_shapes_with_clipped_layers() {
 fn shape_gradient_fields_strokes_clips_and_effects() {
     let mut g = gpu();
     use photocraft_doc::vector::{ShapeLayer, ShapeStroke};
-    use photocraft_doc::{Effect, FxCommon, FxPaint, StrokeFx, StrokePosition};
     for depth in [SampleType::U8, SampleType::U16, SampleType::F32] {
         for style in [GradientStyle::Linear, GradientStyle::Radial, GradientStyle::Angle, GradientStyle::Reflected, GradientStyle::Diamond] {
             for align in [false, true] {
@@ -1311,7 +1308,7 @@ fn native_cmyk_lab_tones_depth_blends_masks_clipping() {
 }
 
 #[test]
-fn former_fallbacks_combined_damage_and_pages() {
+fn blend_if_noisy_glow_and_native_tone_group_match_cpu_across_damage_and_pages() {
     use photocraft_doc::adjust::ToneSpace;
     let mut g = gpu();
     for depth in [SampleType::U8, SampleType::U16, SampleType::F32] {
@@ -1329,7 +1326,7 @@ fn former_fallbacks_combined_damage_and_pages() {
         group.mask = Some(mask(d.bounds(), 935, 1.0));
         group.opacity = 0.75;
         d.layers.push(group);
-        check(&mut g, &d, "former fallback paths combined");
+        check(&mut g, &d, "Blend If, noisy glow and native tone combined");
         let r = Rect::new(250, 30, 265, 45);
         d.layers[1].children_mut().unwrap()[0].surface_mut().unwrap().fill_rect(r, &[0.1, 0.6, 0.3, 0.8]);
         diff_rect(&mut g, &d, r.inflate(12), "combined damaged pages").unwrap();
