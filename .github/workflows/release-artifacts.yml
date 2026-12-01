@@ -13,6 +13,8 @@ concurrency:
   cancel-in-progress: false
 env:
   CARGO_BUILD_JOBS: 4
+  # rustup runs every cargo call on this toolchain, whatever the runner's default is.
+  RUSTUP_TOOLCHAIN: 1.98.1
   MACOSX_DEPLOYMENT_TARGET: '13.0'
   CRAFT_FONTS_REQUIRED: 1
   CRAFT_FONTS_DIR: ${{ github.workspace }}/.cache/craft-fonts
@@ -49,7 +51,7 @@ jobs:
       # With a SHA ref the action cannot infer the toolchain from the ref name: pass it.
       - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
         with:
-          toolchain: 1.98.1
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Linux build prerequisites
         if: runner.os == 'Linux'
@@ -57,23 +59,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev
       - name: Fetch locked dependencies
-        run: cargo +1.98.1 fetch --locked
+        run: cargo fetch --locked
       - name: Audit assets and dependencies
         run: |
-          cargo +1.98.1 xtask assets
-          cargo +1.98.1 xtask deps-native
+          cargo xtask assets
+          cargo xtask deps-native
       # Installers are never built from a tree whose portable lane has not passed.
       - name: Fast portable test lane
         env:
           RUST_TEST_THREADS: 2
-        run: cargo +1.98.1 xtask test-fast
+        run: cargo xtask test-fast
       - name: Build Linux payload and AppImage
         if: runner.os == 'Linux'
         env:
           APPIMAGETOOL: ${{ runner.temp }}/appimagetool.AppImage
           APPIMAGE_RUNTIME: ${{ runner.temp }}/runtime-x86_64
         run: |
-          cargo +1.98.1 xtask package linux
+          cargo xtask package linux
           curl --fail --location --retry 2 https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o "$APPIMAGETOOL"
           echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $APPIMAGETOOL" | sha256sum --check
           curl --fail --location --retry 2 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o "$APPIMAGE_RUNTIME"
