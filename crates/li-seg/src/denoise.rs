@@ -1,5 +1,7 @@
-//! AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai,
-//! run on the CPU with `tract`, using the tiler shared with WGSL GPU execution.
+//! AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai.
+//! The GPU runs the models; this module holds their contracts, the tiler and gain matching it
+//! uses, model package installs, and a CPU `tract` runner for single tiles that checks custom
+//! models and serves as the reference for GPU output.
 //!
 //! The official variants keep their exported static shapes: 512 for RawNIND, 768 for NIND.
 //! RawNIND takes either un-white-balanced packed RGGB or white-balanced linear Rec.2020;
@@ -27,7 +29,7 @@ pub use lightcraft_sysmem::jobs::Cancelled;
 
 type Runner = dyn Fn(Tensor) -> TractResult<TVec<TValue>> + Send + Sync;
 
-/// A loaded denoiser (cheap to clone; tiles can run on several threads at once).
+/// A denoise model loaded on the CPU with `tract`, run one tile at a time (cheap to clone).
 #[derive(Clone)]
 pub struct Denoiser {
     tile: usize,
@@ -163,8 +165,6 @@ pub fn match_variant_gain(out: &mut [[f32; 3]], input: &[f32], kind: Variant, wi
         match_gain(out, target);
     }
 }
-
-// install
 
 /// Read entry `name` from a zip archive (stored or deflated), at most `limit` bytes.
 pub fn zip_entry(zip: &[u8], name: &str, limit: usize) -> Result<Vec<u8>> {
@@ -503,8 +503,8 @@ mod tests {
 }
 
 /// Sequential, bounded-memory tiling of RGB or packed Bayer input. A reflected context border
-/// also surrounds the image itself; only reliable tile interiors contribute. The original
-/// implementation's smooth overlap weights are retained, including its exclusion margin.
+/// also surrounds the image itself; only reliable tile interiors contribute, feathered by
+/// [`axis_weight`].
 pub fn run_tiled_channels(
     pixels: &[f32],
     channels: usize,
