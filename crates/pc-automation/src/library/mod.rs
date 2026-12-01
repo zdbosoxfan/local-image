@@ -254,7 +254,7 @@ impl LibraryHeadless {
 
     /// `ui.render`: render a photo; with `path`, also write it there (format from the extension).
     fn render_to(&mut self, p: &Value) -> Result<Value, String> {
-        let img = self.render(p, 1600, 16384)?;
+        let img = self.render(p, 1600, tools::MAX_TRUSTED_RENDER)?;
         match p.get("path").and_then(Value::as_str) {
             Some(path) => {
                 let ext = Path::new(path).extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
