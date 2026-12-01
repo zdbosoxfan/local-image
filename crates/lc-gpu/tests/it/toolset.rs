@@ -14,13 +14,10 @@ use lightcraft_geom::{Orientation, Point, Rect};
 use lightcraft_pipeline::lensdb::{Distortion, LensCorrection, Tca};
 use lightcraft_pipeline::{Overlay, RenderRequest, SourceInfo, StageCache, render};
 
+use crate::parity::{require_gpu, scene};
+
 const MEAN_LSB: f64 = 0.5;
 const MAX_LSB: u8 = 3;
-
-fn require_gpu() {
-    assert!(lightcraft_gpu::available(), "real GPU required: {:?}", lightcraft_gpu::unavailable_reason());
-    eprintln!("adapter: {}", lightcraft_gpu::adapter_name().unwrap_or_default());
-}
 
 /// Benchmarks only: they also time the CPU path when no adapter exists.
 fn gpu() -> bool {
@@ -31,10 +28,6 @@ fn gpu() -> bool {
         eprintln!("skipped: no GPU adapter");
     }
     ok
-}
-
-fn scene(i: usize, w: usize, h: usize) -> Arc<RgbFrame> {
-    Arc::new(lightcraft_scenes::demo_library()[i].render(w, h))
 }
 
 fn raw() -> SourceInfo {

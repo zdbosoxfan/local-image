@@ -11,12 +11,10 @@ use lightcraft_develop::{BrushStroke, DevelopSettings, Mask, MaskComponent, Mask
 use lightcraft_geom::{Orientation, Point, Rect};
 use lightcraft_pipeline::{Quality, RenderRequest, SourceInfo, StageCache, render};
 
+use crate::parity::{require_gpu, scene};
+
 const MEAN_LSB: f64 = 0.5;
 const MAX_LSB: u8 = 3;
-
-fn require_gpu() {
-    assert!(lightcraft_gpu::available(), "real GPU required: {:?}", lightcraft_gpu::unavailable_reason());
-}
 
 #[test]
 fn camera_tone_and_relative_wb() {
@@ -47,10 +45,6 @@ fn camera_tone_and_relative_wb() {
         &RenderRequest::fit(320, 240),
     );
     check("camera chroma curve edited", &src, &info, &s, &RenderRequest::fit(320, 240));
-}
-
-fn scene(i: usize, w: usize, h: usize) -> Arc<RgbFrame> {
-    Arc::new(lightcraft_scenes::demo_library()[i].render(w, h))
 }
 
 /// (mean |Δ|, max |Δ|, share of channels with |Δ| > 1).

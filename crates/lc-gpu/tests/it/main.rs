@@ -5,6 +5,7 @@
 //! would disturb.
 mod color_range_bounds;
 mod equivalence;
+mod parity;
 #[path = "../support/mod.rs"]
 mod support;
 mod toolset;
