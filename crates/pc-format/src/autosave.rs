@@ -572,7 +572,7 @@ fn remove_entry(dir: &Path, key: &str) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn bugfix_develop_discard_returns_before_busy_writer_finishes() {
+    fn discard_returns_before_a_busy_writer_finishes() {
         let dir = std::env::temp_dir().join(format!("li-discard-{}", std::process::id()));
         let (release, wait) = mpsc::channel();
         let handle = std::thread::spawn(move || {
