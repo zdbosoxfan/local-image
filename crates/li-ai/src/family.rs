@@ -899,6 +899,13 @@ pub fn load(dir: &Path) -> Registry {
     Registry { families, sources, errors }
 }
 
+/// The built-in profiles alone, without cached updates or the user's own.
+pub fn builtin() -> Registry {
+    let (families, errors) = build_tolerant(&embedded_raw());
+    let sources = families.iter().map(|f| (f.id.clone(), "built-in".to_owned())).collect();
+    Registry { families, sources, errors }
+}
+
 static REGISTRY: RwLock<Option<&'static Registry>> = RwLock::new(None);
 static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 

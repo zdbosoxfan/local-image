@@ -89,7 +89,7 @@ impl Setup {
     }
 
     fn scan(&self) -> Scan {
-        modelsetup::scan(&self.options())
+        modelsetup::scan_with(&self.options(), &family::builtin())
     }
 }
 
@@ -624,7 +624,7 @@ fn a_hidream_o1_template_card_plans_only_its_own_files() {
     let index: Value = serde_json::from_slice(&std::fs::read(fixtures().join("comfy-0.42.5/templates/index.json")).unwrap()).unwrap();
     let cfg = li_ai::browser::Config { templates: "http://templates.invalid/templates".into(), ..Default::default() };
     let q = Query { view: View::Trending, kind: Kind::Model, search: String::new(), sources: Vec::new() };
-    let items = li_ai::browser::items(li_ai::family::registry(), &cfg, &q, &[(Source::Template, index)]);
+    let items = li_ai::browser::items(&family::builtin(), &cfg, &q, &[(Source::Template, index)]);
     let card = |name: &str| items.iter().find(|i| i.template.as_deref() == Some(name)).unwrap().clone();
     // The index labels both "HiDream"; only E1 is the HiDream family the builder runs.
     assert_eq!(card("image_hidream_o1").family, None);
