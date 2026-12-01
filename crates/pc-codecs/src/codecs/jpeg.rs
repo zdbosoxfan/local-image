@@ -505,7 +505,7 @@ pub(crate) fn icc_segments(icc: &[u8]) -> Result<Vec<Vec<u8>>, CodecError> {
     if count > 255 {
         return Err(CodecError::encode(F, "ICC profile too large for JPEG"));
     }
-    Ok(icc.chunks(65_519).enumerate().map(|(i, chunk)| [&b"ICC_PROFILE\0"[..], &[i as u8 + 1, count as u8], chunk].concat()).collect())
+    Ok(icc.chunks(65_519).enumerate().map(|(i, chunk)| [ICC_HEADER, &[i as u8 + 1, count as u8], chunk].concat()).collect())
 }
 
 /// The most data one APP segment holds (its 16-bit length counts its own two bytes).
