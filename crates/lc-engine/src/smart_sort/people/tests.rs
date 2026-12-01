@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::sync::atomic::AtomicUsize;
 
 #[test]
-fn ds_finding_manual_region_keeps_identity_without_detection() {
+fn manual_region_keeps_identity_without_detection() {
     let mut s = session();
     let photo = add(&mut s, &[]);
     let alice = s.smart.people.data.add("Alice".into()).unwrap();
@@ -1025,7 +1025,7 @@ fn merged_identity_keeps_library_filters_and_smart_albums_working_and_undoable()
 }
 
 #[test]
-fn ds_finding_identity_exhaustion_is_an_error_without_mutation() {
+fn identity_exhaustion_is_an_error_without_mutation() {
     let mut data = PeopleData { next_id: u64::MAX - 1, ..Default::default() };
     let before = data.clone();
     assert!(data.add("Overflow".into()).is_err());
@@ -1033,7 +1033,7 @@ fn ds_finding_identity_exhaustion_is_an_error_without_mutation() {
 }
 
 #[test]
-fn ds_finding_deleted_face_cache_is_rebuilt_completely() {
+fn deleted_face_cache_is_rebuilt_completely() {
     let dir = temp();
     let mut store = FacesStore::new(Some(&dir));
     store.ensure("mock").unwrap();
@@ -1050,7 +1050,7 @@ fn ds_finding_deleted_face_cache_is_rebuilt_completely() {
 }
 
 #[test]
-fn ds_finding_people_shared_pass_preserves_margins_and_rejections() {
+fn shared_match_pass_preserves_margins_and_rejections() {
     let mut s = session();
     let a = add(&mut s, &[[255, 0, 0]]);
     let b = add(&mut s, &[[250, 5, 0]]);
@@ -1090,7 +1090,7 @@ fn parameter_errors_name_the_command_that_ran() {
 }
 
 #[test]
-fn bugfix_develop_damaged_people_data_cannot_be_overwritten() {
+fn damaged_people_data_cannot_be_overwritten() {
     let dir = std::env::temp_dir().join(format!("li-people-corrupt-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("AI")).unwrap();
     let path = dir.join("AI/people.json");
