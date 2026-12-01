@@ -791,7 +791,6 @@ fn generated_edit_returns_to_the_document_the_user_is_viewing() {
     library().delete(&[entry.id]).unwrap();
 }
 
-#[cfg(test)]
 mod bg_batch_tests {
     use super::*;
     use photocraft_engine::batch_io::batch_destination;
