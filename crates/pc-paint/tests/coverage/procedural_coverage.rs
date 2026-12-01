@@ -50,7 +50,7 @@ fn pattern_extreme_seed_does_not_panic() {
 }
 
 #[test]
-fn tip_dimensions_match_for_odd_sizes() {
+fn tip_dimensions_match_requested_size() {
     for n in [1, 2, 3, 7, 13, 255] {
         for tile in all_tips(n, 1) {
             assert_eq!(tile.width, n, "width mismatch for n={}", n);
