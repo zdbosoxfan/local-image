@@ -41,7 +41,7 @@ fn cleanup_logo_same_input_quality_and_every_toggle() -> TestResult {
                 assert!(metrics::is_finite(&l.path));
                 let crossings = metrics::self_intersections(&l.path);
                 if !crossings.is_empty() {
-                    // T1's coarse topology guard has a known tiny-cusp limit. A toggle
+                    // The base trace topology guard has a known tiny-cusp limit. A toggle
                     // may inherit its exact unchanged path, but never introduce a crossing.
                     let bytes = serde_json::to_vec(&l.path)?;
                     let inherited = baseline.layers.iter().any(|b| b.color == l.color && serde_json::to_vec(&b.path).is_ok_and(|v| v == bytes));
