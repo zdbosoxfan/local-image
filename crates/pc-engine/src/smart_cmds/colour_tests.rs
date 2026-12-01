@@ -188,7 +188,6 @@ fn smart_colour_plain_lab_keeps_colours_outside_srgb_when_placing_in_p3() {
     let actual = image.surface.read_region(doc.bounds());
     let encoded_profile = crate::color_cmds::document_profile(&doc);
     let direct = convert(&lab_pixel, &encoded_profile, p3, 4);
-    eprintln!("Lab direct ICC reference {direct:?}; smart source {actual:?}");
     close(&actual, &direct, 1e-6);
     // Compare against the independently observable old route: Lab is clipped into
     // sRGB by compositing, then converted to P3. The direct route must retain the
