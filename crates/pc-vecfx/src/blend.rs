@@ -10,11 +10,8 @@ use photocraft_doc::vector_design::live::{BlendOrientation, BlendSpacing, BlendS
 use photocraft_doc::{Document, Layer, LayerContent, LayerId, Path};
 use photocraft_geom::{Affine, Point};
 
-#[path = "blend/correspondence.rs"]
 pub mod correspondence;
-#[path = "blend/paint.rs"]
 pub mod paint;
-#[path = "blend/spine.rs"]
 pub mod spine;
 
 pub const MAX_KEYS: usize = 32;
@@ -58,10 +55,6 @@ pub fn validate_spec(spec: &BlendSpec) -> Result<()> {
         _ => {}
     }
     if let Some(path) = &spec.spine {
-        validate_path(path)?;
-        if path.subpaths.len() != 1 || path.subpaths[0].knots.len() < 2 || path.subpaths[0].knots.len() > 128 || path.inverted {
-            return Err(error("blend spine requires one non-inverted path with 2 to 128 knots"));
-        }
         spine::Spine::new(path)?;
     }
     Ok(())
@@ -306,8 +299,7 @@ fn place(layer: &mut Layer, centers: &[Point], i: usize, t: f64, rail: Option<&s
     }
     Ok(())
 }
-/// Shared display/export projection. Generated IDs are deterministic and cannot collide with
-/// source IDs. Bounds-limited caches are prepared in two passes before any document publishes.
+/// Largest layer, symbol or document ID in `doc`.
 pub fn max_document_id(doc: &Document) -> u64 {
     let mut max = doc.id.0;
     let mut stack: Vec<_> = doc.layers.iter().collect();
@@ -324,6 +316,8 @@ pub fn max_document_id(doc: &Document) -> u64 {
     max
 }
 
+/// Shared display/export projection. Generated IDs are deterministic and cannot collide with
+/// source IDs. Bounds-limited caches are prepared in two passes before any document publishes.
 pub fn project_document(source: &Document) -> Result<Document> {
     let mut doc = source.clone();
     let mut next = max_document_id(source);
