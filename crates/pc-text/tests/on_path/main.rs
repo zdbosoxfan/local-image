@@ -1,12 +1,5 @@
-//! Compiles the `on_path` source directly rather than through the public module.
 //! Independent analytic curves avoid sharing the V1 sampler.
-#![expect(clippy::allow_attributes_without_reason, reason = "baseline 2026-10-25: unreviewed")]
 
-pub use photocraft_text::{TextEngine, layout, raster, render};
-#[path = "../../src/on_path.rs"]
-#[allow(dead_code)]
-mod on_path;
-use on_path::{Curve, place};
 use photocraft_color::PixelFormat;
 use photocraft_doc::{
     Path, TextLayer,
@@ -14,6 +7,8 @@ use photocraft_doc::{
     vector_design::text::{PathText, PathTextAlign},
 };
 use photocraft_geom::{Affine, Point, Rect};
+use photocraft_text::on_path::{self, Curve, place};
+use photocraft_text::{TextEngine, layout, render};
 struct Line {
     length: f64,
 }

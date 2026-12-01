@@ -1,4 +1,4 @@
-# Package 12 layout fixtures
+# Text-on-path fixtures and reference sources
 
 Synthetic strings and analytic line/circle inputs in `main.rs` are original
 Local Image GPL-3.0-or-later fixtures. Geometry oracle: exact radius 100 circle,
@@ -26,4 +26,4 @@ Placement reference: VectorCraft `crates/text/src/layout.rs` at
 remain in `licenses/vectorcraft-*`. SVG semantics:
 https://www.w3.org/TR/SVG2/text.html#TextPathLayoutRules (method=align,
 advance midpoint tangent). Test toolchain Rust 1.98.1; parley 0.11.1,
-harfrust 0.12.0, skrifa 0.44.0 from the unchanged workspace lock.
+harfrust 0.12.0, skrifa 0.44.0 from Cargo.lock.
