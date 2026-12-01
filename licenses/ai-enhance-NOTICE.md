@@ -18,11 +18,11 @@ The fp16 weights are optional downloads from the Comfy-Org/SeedVR2 Hugging Face
 repository and are not bundled.
 
 Darktable's model conversion and packaging project is GPL-3.0:
-https://github.com/darktable-org/darktable-ai . Local Image reads its published ONNX
-exports and ZIP model packages. The Rust tiler follows the overlap/context conventions;
-it incorporates no Python or C runtime in the application build.
+https://github.com/darktable-org/darktable-ai . Local Image runs none of its code, ONNX
+exports or model packages; it downloads only the RealPLKSR GPU checkpoints that darktable
+hosts on Hugging Face.
 
-The optional GPU route uses ComfyUI's core UpscaleModelLoader / ImageUpscaleWithModel
+The GPU route uses ComfyUI's core UpscaleModelLoader / ImageUpscaleWithModel
 nodes (GPL-3.0, https://github.com/Comfy-Org/ComfyUI) and spandrel's main registry
 (MIT, https://github.com/chaiNNer-org/spandrel). No extra architectures are required.
 
