@@ -182,48 +182,6 @@ fn safety_proof_sheet_real_clicks_export_background_pdf() {
     std::fs::remove_dir_all(root).unwrap();
 }
 #[test]
-#[ignore = "visual QA: run explicitly for dark/light, narrow/normal and HiDPI"]
-fn safety_visual_screenshots() {
-    use crate::{headless::HeadlessView, theme::Tokens};
-    for dark in [true, false] {
-        for width in [250., 400.] {
-            for ppp in [1., 1.5] {
-                let mut app = LightcraftApp::new(Session::new(), Services::default());
-                let dir = temp(&format!("shots-{}-{width}-{ppp}", dark));
-                app.session.open_library(&dir, false).unwrap();
-                let tokens = if dark { Tokens::default() } else { super::tests_develop_c::light() };
-                app.set_host_theme(tokens);
-                for kind in ["proof", "backup", "import"] {
-                    let mut view = HeadlessView::new();
-                    let mut opts = Default::default();
-                    let mut folder = String::new();
-                    let mut name = "Proof Sheet.pdf".into();
-                    let mut import = crate::import::ImportDialog { second_copy_enabled: true, ..Default::default() };
-                    for frame in 0..3 {
-                        view.run(HeadlessView::raw_input(egui::vec2(width, 950.), ppp, frame as f64 / 60., vec![]), |ui| {
-                            crate::theme::apply_tokens(ui.ctx(), tokens);
-                            egui::Frame::NONE.fill(tokens.chrome).inner_margin(ui.spacing().window_margin).show(ui, |ui| match kind {
-                                "proof" => crate::proof_sheet::body(&mut app, ui, &mut opts, &mut folder, &mut name),
-                                "backup" => crate::library_safety_ui::settings(&mut app, ui),
-                                _ => crate::import::safety_options(&mut app, ui, &mut import),
-                            });
-                        });
-                    }
-                    let image = view.paint(&Default::default());
-                    let out = li_raster::Rgba8::from_fn(image.size[0], image.size[1], |x, y| image.pixels[y * image.size[0] + x].to_array());
-                    let bytes = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&out), &Default::default()).unwrap();
-                    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/library-safety");
-                    std::fs::create_dir_all(&target).unwrap();
-                    std::fs::write(target.join(format!("{kind}-{}-{width}-{ppp}.png", if dark { "dark" } else { "light" })), bytes).unwrap();
-                }
-                drop(app);
-                std::fs::remove_dir_all(dir).unwrap();
-            }
-        }
-    }
-}
-
-#[test]
 #[ignore = "requires a real hardware GPU; explicit interactive-path quality/timing evidence"]
 fn safety_proof_sheet_gpu_quality_and_interactive_timing() {
     let root = temp("gpu");
