@@ -5,6 +5,8 @@ use super::super::test_support::{git, temp_dir};
 use super::super::{UPSTREAMS, upstream_drift};
 use super::*;
 
+mod routes;
+
 /// An upstream clone (`upstream/photocraft`: a base commit, then `moved`, the commit that moved
 /// crates/cms away) and our repository (`ours`) holding the base's blur.rs at its mapped path.
 struct PortFixture {

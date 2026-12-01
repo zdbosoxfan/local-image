@@ -18,6 +18,7 @@ Move a cutoff with `cargo xtask upstream-reviewed <repo> <sha>`.
 | PhotoCraft | `eea5859589de077826c7b50f9ad02e4bc47e93fe` |
 | LightCraft | `d7191e78df943a64d1741f09fa5df92cb9f3ffc4` |
 | VectorCraft | `5bd8acfce98e784a37618e8c6c082fc13e2e0165` |
+| craft-libs | `0984f412a6f7867677cb557cf696d5165f2ab6e3` |
 
 ## Ported files
 

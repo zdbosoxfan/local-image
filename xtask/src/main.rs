@@ -701,6 +701,7 @@ fn print_port(key: &str, verdict: &upstream::Verdict) {
     }
     match &verdict.outcome {
         upstream::Outcome::Refused(why) => eprintln!("refused: {why}"),
+        upstream::Outcome::NotTaken(paths) => println!("skipped, a feature we never took:\n  {}", paths.join("\n  ")),
         upstream::Outcome::Recorded { row } => println!("recorded in docs/PORTS.md:\n{row}"),
         upstream::Outcome::Checked { row, failed: None } => println!("{row}\ngit apply --check: applies cleanly"),
         upstream::Outcome::Checked { row, failed: Some(said) } => {

@@ -29,12 +29,14 @@ pub enum PortStatus {
     /// Nothing was written; the reason why.
     Refused(String),
     Conflicts,
+    /// Nothing was written, and nothing is left to do.
+    NotTaken,
 }
 
 impl PortStatus {
     pub fn code(&self) -> i32 {
         match self {
-            PortStatus::Applied => 0,
+            PortStatus::Applied | PortStatus::NotTaken => 0,
             PortStatus::Refused(_) => 2,
             PortStatus::Conflicts => 3,
         }
@@ -60,6 +62,8 @@ pub struct Verdict {
 pub struct Plan {
     /// Upstream paths the map skips.
     pub dropped: Vec<String>,
+    /// Upstream tests of a feature we never took, left out of the port.
+    pub untested: Vec<String>,
     /// The files placed at ours; none for a hand port recorded with `--files`.
     pub changes: Vec<Placed>,
 }
@@ -78,6 +82,9 @@ pub struct Placed {
 pub enum Outcome {
     /// Nothing was written; the reason why.
     Refused(String),
+    /// Nothing was written: the commit only touches features we never took and skipped paths.
+    /// Each of the former with why.
+    NotTaken(Vec<String>),
     /// `Record`: the row is appended to PORTS.md.
     Recorded { row: String },
     /// `DryRun`: what `git apply --check` said when the patch does not apply cleanly.
@@ -97,6 +104,7 @@ impl Verdict {
     pub fn status(&self) -> PortStatus {
         match &self.outcome {
             Outcome::Refused(why) => PortStatus::Refused(why.clone()),
+            Outcome::NotTaken(_) => PortStatus::NotTaken,
             Outcome::Conflicts { .. } => PortStatus::Conflicts,
             Outcome::Recorded { .. } | Outcome::Checked { .. } | Outcome::Applied { .. } => PortStatus::Applied,
         }
@@ -107,6 +115,7 @@ fn found_lines(followed: &[Followed], plan: Option<&Plan>) -> Vec<String> {
     let mut lines: Vec<String> = followed.iter().map(ToString::to_string).collect();
     if let Some(plan) = plan {
         lines.extend(plan.dropped.iter().map(|path| format!("dropped: {path}")));
+        lines.extend(plan.untested.iter().map(|path| format!("ported without upstream test {path}")));
         lines.extend(plan.changes.iter().map(ToString::to_string));
     }
     lines
@@ -181,6 +190,9 @@ pub(super) struct Change {
     pub(super) ours: String,
     /// The upstream's blob before the commit; all zeros for an added file.
     pre: String,
+    /// Placed only by following the file's upstream renames (`Route::Lineage`); until then
+    /// `ours` is where a new file would go.
+    pub(super) lineage: bool,
 }
 
 /// How our committed file compares with the upstream's before the commit.
@@ -266,7 +278,7 @@ fn port_into(
         bail!("git diff-tree {sha}: {}", String::from_utf8_lossy(&touched.stderr).trim());
     }
     let moved_since = |at: &str| is_ancestor(&clone, at, &sha);
-    let (mut changes, mut dropped, mut refused) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut changes, mut dropped, mut refused, mut not_taken) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     // Each entry is `:<modes> <blob before> <blob after> <status>`, then the path.
     let mut fields = touched.stdout.split(|&b| b == 0).filter(|p| !p.is_empty());
     while let Some(meta) = fields.next() {
@@ -283,13 +295,28 @@ fn port_into(
             continue;
         }
         match map.route(&path, &moved_since)? {
-            Route::To(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string() }),
+            Route::To(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string(), lineage: false }),
+            Route::Lineage(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string(), lineage: true }),
             Route::Skip => dropped.push(path),
+            Route::NotTaken(why) => not_taken.push((path, why)),
             Route::Refuse(why) => refused.push(format!("{path}: {why}")),
         }
     }
     // A hand port of paths the map cannot place is recorded with the files the caller names.
     let named = mode == PortMode::Record && !options.files.is_empty();
+    if changes.is_empty() && refused.is_empty() && !not_taken.is_empty() && !named {
+        return Ok(Outcome::NotTaken(not_taken.into_iter().map(|(path, why)| format!("{path}: {why}")).collect()));
+    }
+    // Beside files we have, the upstream's tests of a feature we never took are left out; its
+    // production code is not, since porting the rest without it would be a guess.
+    let mut untested = Vec::new();
+    for (path, why) in not_taken {
+        if is_test(&path) {
+            untested.push(path);
+        } else {
+            refused.push(format!("{path}: partly in a feature we never took ({why})"));
+        }
+    }
     if !named {
         follow_renames(root, &clone, &sha, map, &moved_since, &mut changes, &mut refused, followed)?;
     }
@@ -305,7 +332,7 @@ fn port_into(
             return refuse(format!("--files: {file} is not a committed file of ours"));
         }
     }
-    let plan = plan.insert(Plan { dropped, changes: Vec::new() });
+    let plan = plan.insert(Plan { dropped, untested, changes: Vec::new() });
     let subject = git_out(&clone, &["show", "-s", "--no-show-signature", "--format=%s", &sha])?;
     let ours: Vec<&str> = if named { options.files.iter().map(String::as_str).collect() } else { changes.iter().map(|c| c.ours.as_str()).collect() };
     let row = commit_row(upstream, &sha, &subject, &ours);
@@ -349,7 +376,7 @@ fn port_into(
         );
         return refuse(why);
     }
-    let patch = mapped_patch(&clone, &sha, &changes, &plan.dropped)?;
+    let patch = mapped_patch(&clone, &sha, &changes, &[&plan.dropped[..], &plan.untested[..]].concat())?;
     if mode == PortMode::DryRun {
         let check = output_with_stdin(git(root).args(["apply", "--check", "--whitespace=nowarn"]), patch)?;
         let failed = (!check.status.success()).then(|| String::from_utf8_lossy(&check.stderr).trim().to_string());
@@ -378,6 +405,13 @@ fn port_into(
     std::fs::write(&ports_path, recorded).context("docs/PORTS.md")?;
     // git names in `said` the files it had to merge three-way.
     Ok(Outcome::Applied { row, said })
+}
+
+/// Whether `path` holds only tests: a `tests/` directory, `*_tests.rs`, or LightCraft's `tests.rs` and
+/// `tests_*.rs`.
+fn is_test(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    path.split('/').rev().skip(1).any(|dir| dir == "tests") || name.ends_with("_tests.rs") || name == "tests.rs" || name.starts_with("tests_")
 }
 
 /// The commit's diff with `dropped` paths' file blocks removed and the headers of the others

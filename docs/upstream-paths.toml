@@ -3,9 +3,21 @@
 # One table per upstream (its repository name):
 #   map       upstream path prefix -> our path prefix
 #   moved     upstream moved this code to craft-libs in commit `at`: commits before `at` still map
-#             to `ours`; later ones are refused, because later fixes land in craft-libs
+#             to `ours`; later ones are refused, because later fixes land in craft-libs. The first
+#             word of `to` names the upstream that takes `ours` over (it may map it again)
+#   lineage   upstream moved files out of `from` into this prefix, starting with commit `since`: a
+#             changed file is placed only by following its upstream renames back to a file of
+#             ours; a new one goes where its path under `from` maps, if we have that directory
+#   shared    upstream file -> our file, for a file two upstreams feed (the merged li-* crates)
 #   unmapped  prefix -> why `port` refuses it (port such changes by hand)
+#   never     prefix -> the feature we never took. A commit touching only these and `skip` paths
+#             is not taken; beside files we have, their tests are left out and their code refuses
 #   skip      prefixes dropped from patches and listed in the output
+#   auto      what `cargo xtask auto-port` decides before placing a commit: `skip_subjects`
+#             (substrings of subjects to skip), `hold_paths` (prefixes whose commits need a
+#             person), `max_files` and `max_lines` (larger commits need a person), and `gap`
+#             ("block" holds a commit that changes a function an earlier unported commit changed;
+#             "flag" tries it and says so)
 # A path takes its longest matching prefix ("dir/" matches below it, "file" only itself). A path
 # that matches nothing is refused until it is added here.
 #
@@ -43,17 +55,38 @@ skip = ["docs/", "book/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/",
 "crates/affinity/" = { ours = "crates/pc-affinity/", to = "craft-libs craft-affinity", at = "8c7544ed2a16b33dae8e56fcbe7aa36605fdc23c" }   # 2026-11-14
 "crates/codecs/" = { ours = "crates/pc-codecs/", to = "craft-libs craft-image-codecs", at = "b0e0bcc6c470d39a21fac74fcdf966604a000af7" }   # 2026-11-13, PR 14236 (squash commit; removes crates/codecs)
 
+# The engine split of 2026-11-22/24 moved crates/engine/ files into these crates; ours stay in
+# crates/pc-engine/. `since` is the first commit of each crate (step 3, and step 8's file move).
+[photocraft.lineage]
+"crates/engine-core/" = { from = "crates/engine/", since = "b69ad02ccc4ed27914908e0b8cb0daac1908dd4f" }
+"crates/engine-vector/" = { from = "crates/engine/", since = "eb982b0c8251c1d57b6cc1068d2f8e1db691ddcd" }
+
 [photocraft.unmapped]
 "crates/cms/" = "moved to craft-libs craft-cms in 2b75a0092; Local Image uses craft-cms as a git dependency (2026-11-30)"
 "crates/psd/" = "moved to craft-libs craft-psd in 74330157c; Local Image uses craft-psd as a git dependency (2026-11-30)"
 "crates/heif/" = "moved to craft-libs craft-heif in 5d4b68f04; Local Image uses craft-heif as a git dependency (2026-11-30)"
 "crates/raw/" = "Local Image reads RAW with lc-raw (LightCraft)"
-"crates/ipp/" = "printing (CUPS/IPP) is not ported"
 "apps/photocraft-cli/" = "merged into apps/local-image-cli; port by hand"
-"apps/photocraft-web/" = "web build not ported"
-"apps/photocraft-web-boot/" = "web build not ported"
 "Cargo.toml" = "workspace dependencies change only through our gates"
 "xtask/" = "our xtask is separate"
+
+# Upstream files absent from our copies at the review cutoff (checked 2026-12-01).
+[photocraft.never]
+"crates/ipp/" = "printing (CUPS/IPP) is not ported"
+"apps/photocraft-web/" = "web build not ported"
+"apps/photocraft-web-boot/" = "web build not ported"
+"crates/algo/src/tone/checked_hdr.rs" = "checked HDR toning not taken"
+"crates/vector/src/feather.rs" = "vector feather not taken"
+"crates/paint/src/render/reference.rs" = "scalar reference rasterizer (a test oracle) not taken"
+"crates/paint/src/mixer/reference_tests.rs" = "mixer brush reference tests not taken"
+"crates/engine/src/cmd/brush_cmds/mixer_live_tests.rs" = "mixer brush live tests not taken"
+"crates/gpu/tests/it/parity.rs" = "GPU parity integration tests not taken"
+
+[photocraft.auto]
+hold_paths = ["apps/photocraft/"]   # the app shell, merged into ours
+max_files = 12
+max_lines = 600
+gap = "block"
 
 [lightcraft]
 skip = ["docs/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/", "nix/", "clean-room/"]
@@ -77,9 +110,9 @@ skip = ["docs/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/", "nix/", 
 
 [lightcraft.unmapped]
 "crates/tiff/" = "moved to craft-libs craft-tiff in c5d60d2fa; Local Image uses craft-tiff as a git dependency (2026-11-30)"
-"crates/color/" = "merged into li-color; port by hand"
-"crates/raster/" = "merged into li-raster; port by hand"
-"crates/testkit/" = "merged into li-testkit; port by hand"
+"crates/color/" = "merged into li-color; port by hand unless listed in [lightcraft.shared]"
+"crates/raster/" = "merged into li-raster; port by hand unless listed in [lightcraft.shared]"
+"crates/testkit/" = "merged into li-testkit; port by hand unless listed in [lightcraft.shared]"
 "apps/lightcraft/" = "merged into apps/local-image; port by hand"
 "crates/denoise/" = "no counterpart crate"
 "crates/denoise-core/" = "no counterpart crate"
@@ -91,9 +124,29 @@ skip = ["docs/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/", "nix/", 
 "crates/lensdb/" = "no counterpart crate"
 "crates/mcp/" = "no counterpart crate"
 "crates/slideshow/" = "no counterpart crate"
-"crates/wincolor/" = "Windows only"
 "Cargo.toml" = "workspace dependencies change only through our gates"
 "xtask/" = "our xtask is separate"
+
+# The files of the merged crates that are still mostly LightCraft's: the same path, at least half
+# their lines shared at the review cutoff d7191e78 and at the upstream tip (checked 2026-12-01).
+[lightcraft.shared]
+"crates/color/src/cct.rs" = "crates/li-color/src/cct.rs"
+"crates/color/src/lib.rs" = "crates/li-color/src/lib.rs"
+"crates/color/src/spline.rs" = "crates/li-color/src/spline.rs"
+"crates/color/src/transfer.rs" = "crates/li-color/src/transfer.rs"
+"crates/raster/examples/blur_bench.rs" = "crates/li-raster/examples/blur_bench.rs"
+
+# Upstream files absent from our copies at the review cutoff (checked 2026-12-01).
+[lightcraft.never]
+"crates/wincolor/" = "Windows only"
+"crates/ui-egui/src/panels/keyword_list.rs" = "keyword list panel not taken"
+"crates/ui-egui/src/tests/crop_tool.rs" = "crop tool UI tests not taken"
+
+[lightcraft.auto]
+skip_subjects = ["Release: "]   # version and credits bumps
+max_files = 12
+max_lines = 600
+gap = "block"
 
 # VectorCraft was adapted, not forked: of the files that share a path between
 # crates/{affinity,pathops,pdf,svg,trace,geom,doc} and our pc-* crates, none has an identical blob
@@ -106,3 +159,28 @@ skip = ["docs/", "README.md", "Cargo.lock", ".github/"]
 "apps/" = "no counterpart app"
 "Cargo.toml" = "workspace dependencies change only through our gates"
 
+# craft-libs holds the codecs and affinity crates PhotoCraft moved there (see [photocraft.moved]);
+# ours are crates/pc-codecs and crates/pc-affinity. Four others come in as git dependencies of the
+# fork, pinned by rev. The rest are crates Local Image does not use: a commit touching only those
+# is not taken.
+[craft-libs]
+skip = ["docs/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/"]
+
+[craft-libs.map]
+"crates/image-codecs/" = "crates/pc-codecs/"
+"crates/affinity/" = "crates/pc-affinity/"
+
+[craft-libs.unmapped]
+"crates/heif/" = "taken from the fork by rev; see craft-libs-sync"
+"crates/psd/" = "taken from the fork by rev; see craft-libs-sync"
+"crates/tiff/" = "taken from the fork by rev; see craft-libs-sync"
+"crates/cms/" = "taken from the fork by rev; see craft-libs-sync"
+"Cargo.toml" = "workspace dependencies change only through our gates"
+
+[craft-libs.never]
+"crates/" = "crate not used by Local Image"
+
+[craft-libs.auto]
+max_files = 12
+max_lines = 600
+gap = "block"

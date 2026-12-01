@@ -4,71 +4,18 @@
 //! The weekly workflow (.github/workflows/upstream-check.yml) posts it to the "Upstream check"
 //! issue. Reads the clones like the other upstream tasks; never fetches.
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
 
-use crate::{attributions, upstream};
+use crate::attributions;
+use crate::upstream::{self, PathMap, Route};
 
-/// The parts of a docs/upstream-paths.toml table that decide whether `port` can place a path.
-/// Mirrors `PathMap::route` in upstream.rs, which is private to the port tool: keep them in step.
-#[derive(Default, Deserialize)]
-struct Routes {
-    #[serde(default)]
-    map: BTreeMap<String, String>,
-    #[serde(default)]
-    moved: BTreeMap<String, Moved>,
-    #[serde(default)]
-    unmapped: BTreeMap<String, String>,
-    #[serde(default)]
-    skip: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct Moved {
-    to: String,
-    at: String,
-}
-
-/// What `port` does with one upstream path.
+/// One upstream commit past the cutoff, by the path map's routes alone: a lineage path counts as
+/// mapped, though following its renames can still refuse it.
 #[derive(Debug, PartialEq)]
-enum Fate {
-    Mapped,
-    Skipped,
-    Unmapped(String),
-}
-
-impl Routes {
-    /// The longest matching prefix decides; `moved_since(at)` says whether the commit is `at` or
-    /// a descendant of it.
-    fn fate(&self, path: &str, moved_since: &dyn Fn(&str) -> Result<bool>) -> Result<Fate> {
-        enum Rule<'a> {
-            Map,
-            Moved(&'a Moved),
-            Unmapped(&'a str),
-            Skip,
-        }
-        let rules = self.map.keys().map(|p| (p, Rule::Map));
-        let rules = rules.chain(self.moved.iter().map(|(p, m)| (p, Rule::Moved(m))));
-        let rules = rules.chain(self.unmapped.iter().map(|(p, why)| (p, Rule::Unmapped(why))));
-        let rules = rules.chain(self.skip.iter().map(|p| (p, Rule::Skip)));
-        let matches = |prefix: &str| path == prefix || (prefix.ends_with('/') && path.starts_with(prefix));
-        Ok(match rules.filter(|(p, _)| matches(p)).max_by_key(|(p, _)| p.len()) {
-            None => Fate::Unmapped(format!("not in {}", upstream::PATH_MAP)),
-            Some((_, Rule::Map)) => Fate::Mapped,
-            Some((_, Rule::Moved(m))) if moved_since(&m.at)? => Fate::Unmapped(format!("moved to {}", m.to)),
-            Some((_, Rule::Moved(_))) => Fate::Mapped,
-            Some((_, Rule::Unmapped(why))) => Fate::Unmapped(why.to_owned()),
-            Some((_, Rule::Skip)) => Fate::Skipped,
-        })
-    }
-}
-
-/// One upstream commit past the cutoff.
 enum Class {
     /// Recorded in the commit table of docs/PORTS.md.
     Ported,
@@ -76,7 +23,7 @@ enum Class {
     Mapped,
     /// A hand port: the first refused path, why, and how many paths were refused.
     Unmapped(String, String, usize),
-    /// Only skipped paths (docs, CI, lock file).
+    /// Only skipped paths (docs, CI, lock file) and features we never took.
     Skipped,
 }
 
@@ -92,7 +39,7 @@ pub(crate) fn git_text(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&git(dir, args)?).trim().to_owned())
 }
 
-fn classify(clone: &Path, routes: &Routes, sha: &str, ported: &[String]) -> Result<Class> {
+fn classify(clone: &Path, map: &PathMap, sha: &str, ported: &[String]) -> Result<Class> {
     if ported.iter().any(|c| sha.starts_with(c.as_str())) {
         return Ok(Class::Ported);
     }
@@ -113,10 +60,10 @@ fn classify(clone: &Path, routes: &Routes, sha: &str, ported: &[String]) -> Resu
             refused.push((path.into_owned(), "a path the patch headers cannot carry".to_owned()));
             continue;
         }
-        match routes.fate(&path, &moved_since)? {
-            Fate::Mapped => mapped = true,
-            Fate::Skipped => {}
-            Fate::Unmapped(why) => refused.push((path.into_owned(), why)),
+        match map.route(&path, &moved_since)? {
+            Route::To(_) | Route::Lineage(_) => mapped = true,
+            Route::Skip | Route::NotTaken(_) => {}
+            Route::Refuse(why) => refused.push((path.into_owned(), why)),
         }
     }
     let n = refused.len();
@@ -137,7 +84,7 @@ fn code_span(s: &str) -> String {
 }
 
 /// One upstream's section of the report.
-fn section(out: &mut String, up: &upstream::Upstream, cutoff: &str, clone: &Path, routes: &Routes, ported: &[String], max_rows: usize) -> Result<()> {
+fn section(out: &mut String, up: &upstream::Upstream, cutoff: &str, clone: &Path, map: &PathMap, ported: &[String], max_rows: usize) -> Result<()> {
     let range = format!("{cutoff}..origin/HEAD");
     let head = git_text(clone, &["rev-parse", "origin/HEAD"])?;
     let merges = git_text(clone, &["rev-list", "--count", "--merges", &range])?;
@@ -150,7 +97,7 @@ fn section(out: &mut String, up: &upstream::Upstream, cutoff: &str, clone: &Path
         let (Some(sha), Some(date), Some(subject)) = (fields.next(), fields.next(), fields.next()) else { bail!("unexpected git log line {line}") };
         // Code spans keep upstream `#123` and `@name` from linking or notifying in our issue.
         let cell = |s: &str| s.replace('`', "'").replace('|', "\\|");
-        let port = match classify(clone, routes, sha, ported)? {
+        let port = match classify(clone, map, sha, ported)? {
             Class::Ported => {
                 done += 1;
                 continue;
@@ -177,7 +124,7 @@ fn section(out: &mut String, up: &upstream::Upstream, cutoff: &str, clone: &Path
     writeln!(out, "### {}\n", up.name)?;
     write!(out, "{total} commit(s) since reviewed-up-to {}, `origin/HEAD` {}: ", link(cutoff), link(&head))?;
     write!(out, "**{mapped} mapped** (`cargo xtask port` can apply), **{unmapped} unmapped** (port by hand), ")?;
-    writeln!(out, "{skipped} touching only skipped paths, {done} already ported; {merges} merge commit(s) not counted.\n")?;
+    writeln!(out, "{skipped} touching only skipped or never-taken paths, {done} already ported; {merges} merge commit(s) not counted.\n")?;
     if !rows.is_empty() {
         writeln!(out, "| Commit | Date | Subject | Port |\n|---|---|---|---|\n{rows}")?;
     }
@@ -191,14 +138,13 @@ fn section(out: &mut String, up: &upstream::Upstream, cutoff: &str, clone: &Path
 fn report(root: &Path, upstream_dir: &Path, max_rows: usize) -> Result<String> {
     let md = std::fs::read_to_string(root.join("docs/PORTS.md")).context("docs/PORTS.md")?;
     let ported: Vec<String> = attributions::parse_commit_ports(&md)?.into_iter().map(|c| c.commit).collect();
-    let maps: BTreeMap<String, Routes> =
-        toml::from_str(&std::fs::read_to_string(root.join(upstream::PATH_MAP)).context(upstream::PATH_MAP)?).context(upstream::PATH_MAP)?;
-    let (mut out, no_table) = (String::new(), Routes::default());
+    let maps = upstream::load_path_maps(root)?;
+    let (mut out, no_table) = (String::new(), PathMap::default());
     for (key, cutoff) in upstream::review_markers(&md)? {
         let up = upstream::by_key(key).context("review cutoffs name known upstreams")?;
         // Without a table every path is refused, as `port` refuses the upstream.
-        let routes = maps.get(key).unwrap_or(&no_table);
-        if let Err(e) = section(&mut out, up, &cutoff, &upstream_dir.join(key), routes, &ported, max_rows) {
+        let map = maps.get(key).unwrap_or(&no_table);
+        if let Err(e) = section(&mut out, up, &cutoff, &upstream_dir.join(key), map, &ported, max_rows) {
             writeln!(out, "### {}\n\n! {e:#}\n", up.name)?;
         }
     }
@@ -216,29 +162,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fate_follows_the_longest_prefix_like_port() -> Result<()> {
-        let routes: Routes = toml::from_str(
+    fn classify_follows_the_path_map_like_port() -> Result<()> {
+        use upstream::test_support::{git, temp_dir};
+        let clone = temp_dir("report-classify");
+        git(&clone, &["init", "-q"]);
+        let commit = |path: &str| {
+            let file = clone.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, path).unwrap();
+            git(&clone, &["add", "-A"]);
+            git(&clone, &["commit", "-q", "-m", path]);
+            git(&clone, &["rev-parse", "HEAD"])
+        };
+        let split = commit("crates/engine-core/src/lib.rs");
+        let map: PathMap = toml::from_str(&format!(
             r#"
-            skip = ["docs/", "Cargo.lock"]
+            skip = ["docs/"]
             [map]
-            "crates/algo/" = "crates/pc-algo/"
-            [moved]
-            "crates/cms/" = { ours = "crates/pc-cms/", to = "craft-libs craft-cms", at = "abc" }
-            [unmapped]
-            "crates/raw/" = "read by lc-raw"
-            "crates/algo/old/" = "dropped"
-            "#,
-        )?;
-        let before = |_: &str| Ok(false);
-        let after = |_: &str| Ok(true);
-        assert_eq!(routes.fate("crates/algo/src/blur.rs", &before)?, Fate::Mapped);
-        assert_eq!(routes.fate("crates/algo/old/x.rs", &before)?, Fate::Unmapped("dropped".into()));
-        assert_eq!(routes.fate("crates/raw/src/lib.rs", &before)?, Fate::Unmapped("read by lc-raw".into()));
-        assert_eq!(routes.fate("docs/a.md", &before)?, Fate::Skipped);
-        assert_eq!(routes.fate("Cargo.lock", &before)?, Fate::Skipped);
-        assert_eq!(routes.fate("Cargo.lock.bak", &before)?, Fate::Unmapped(format!("not in {}", upstream::PATH_MAP)));
-        assert_eq!(routes.fate("crates/cms/src/lib.rs", &before)?, Fate::Mapped);
-        assert_eq!(routes.fate("crates/cms/src/lib.rs", &after)?, Fate::Unmapped("moved to craft-libs craft-cms".into()));
+            "crates/engine/" = "crates/pc-engine/"
+            [lineage]
+            "crates/engine-core/" = {{ from = "crates/engine/", since = "{split}" }}
+            [shared]
+            "crates/common/src/units.rs" = "crates/li-units/src/lib.rs"
+            [never]
+            "crates/ipp/" = "IPP not taken"
+            "#
+        ))?;
+        let class = |sha: &str| classify(&clone, &map, sha, &[]);
+        assert_eq!(class(&split)?, Class::Mapped);
+        assert_eq!(class(&commit("crates/common/src/units.rs"))?, Class::Mapped);
+        assert_eq!(class(&commit("crates/ipp/src/lib.rs"))?, Class::Skipped);
+        let not_in_map = "not in docs/upstream-paths.toml; add it there".to_owned();
+        assert_eq!(class(&commit("crates/raw/src/lib.rs"))?, Class::Unmapped("crates/raw/src/lib.rs".into(), not_in_map, 1));
         Ok(())
     }
 
