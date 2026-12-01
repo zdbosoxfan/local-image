@@ -281,7 +281,7 @@ mod tests {
         let n = demosaic::mosaic_from_rgb(&wall, &cfa);
         r.data = RawData::U16(n.data.iter().map(|&v| (528.0 + v * 3039.0).min(3567.0) as u16).collect());
         let render = |r: &RawImage| {
-            let mut img = r.develop(Method::Bilinear).unwrap_or_else(|_| RgbFrame::new(1, 1));
+            let mut img = r.develop(Method::Bilinear).unwrap();
             highlight::reconstruct(&mut img, wb, 0.99);
             let p = img.get(32, 32);
             [p[0] * wb[0], p[1] * wb[1], p[2] * wb[2]]
@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(r.saturation_points(), [Some(3567); 3]);
         let before = r.data.clone();
         assert!(r.lift_clipped_samples() > 100);
-        let (RawData::U16(b), RawData::U16(a)) = (&before, &r.data) else { return };
+        let (RawData::U16(b), RawData::U16(a)) = (&before, &r.data) else { panic!("integer samples") };
         for (i, (old, new)) in b.iter().zip(a).enumerate() {
             let (x, y) = (i % 64, i / 64);
             let white = match (x % 2, y % 2) {
