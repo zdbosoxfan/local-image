@@ -22,10 +22,9 @@ name = "local-image-cli"
 path = "src/main.rs"
 
 [dependencies]
-photocraft-automation = { path = "../../crates/pc-automation" }
+photocraft-automation = { workspace = true }
 photocraft-engine = { workspace = true }
 photocraft-io = { workspace = true }
-photocraft-format = { path = "../../crates/pc-format" }
 photocraft-codecs = { workspace = true }
 # `convert` and `run` refuse an output that is their input file.
 li-fs = { workspace = true }
@@ -37,5 +36,6 @@ serde_json = { workspace = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"] }
 
 [dev-dependencies]
+photocraft-format = { workspace = true }
 lightcraft-tiff = { workspace = true }
 lightcraft-raw = { workspace = true, features = ["testgen"] }
