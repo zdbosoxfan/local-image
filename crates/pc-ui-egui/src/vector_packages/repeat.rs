@@ -345,8 +345,7 @@ pub fn input(ui: &mut Ui, s: &mut Session, state: &mut State, rect: Rect, view: 
         && let Some(pos) = pos.filter(|p| rect.contains(*p))
         && let Some((handle, _)) = positions.iter().find(|(_, p)| view.screen(*p).distance(pos) <= 8.)
     {
-        let result = Capture::new(s, &selected(s));
-        match result {
+        match Capture::new(s, &selected(s)) {
             Ok(capture) => {
                 state.panel = None;
                 state.drag = Some(Drag { capture, original: spec.clone(), handle: *handle, start: view.point(pos), view });
