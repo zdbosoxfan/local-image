@@ -115,11 +115,14 @@ pub fn export_with(doc: &Document, scope: &ExportScope, opts: &ExportOptions, cx
         DesignUnits::Millimeters => ("mm", 25.4 / f64::from(scene.resolution_dpi)),
         DesignUnits::Inches => ("in", 1.0 / f64::from(scene.resolution_dpi)),
     };
+    let width = number(f64::from(rect.width()) * factor, opts.precision);
+    let height = number(f64::from(rect.height()) * factor, opts.precision);
+    if width == "0" || height == "0" {
+        return Err(invalid("precision rounds physical size to zero; use more decimal places"));
+    }
     let nl = if opts.minify { "" } else { "\n" };
     let mut out = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{}{unit}\" height=\"{}{unit}\" viewBox=\"{} {} {} {}\">{nl}",
-        number(f64::from(rect.width()) * factor, opts.precision),
-        number(f64::from(rect.height()) * factor, opts.precision),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{width}{unit}\" height=\"{height}{unit}\" viewBox=\"{} {} {} {}\">{nl}",
         rect.x0,
         rect.y0,
         rect.width(),
@@ -131,9 +134,6 @@ pub fn export_with(doc: &Document, scope: &ExportScope, opts: &ExportOptions, cx
     out.push_str(&w.body);
     out.push_str("</svg>");
     out.push_str(nl);
-    if number(f64::from(rect.width()) * factor, opts.precision) == "0" || number(f64::from(rect.height()) * factor, opts.precision) == "0" {
-        return Err(invalid("precision rounds physical size to zero; use more decimal places"));
-    }
     if out.len() > opts.max_bytes {
         return Err(ExportError::Budget("output bytes"));
     }
@@ -315,6 +315,22 @@ fn layer_bounds(layers: &[Layer], doc: &Document, cx: &mut ExportContext<'_>, ra
         rect = rect.union(&b);
     }
     Ok(rect)
+}
+
+fn rect_path(r: Rect) -> Path {
+    Path::new(vec![photocraft_doc::Subpath::polygon(&[
+        (r.x0 as f64, r.y0 as f64),
+        (r.x1 as f64, r.y0 as f64),
+        (r.x1 as f64, r.y1 as f64),
+        (r.x0 as f64, r.y1 as f64),
+    ])])
+}
+
+/// A pixel mask, or a vector mask that only an alpha image can carry (density, feather, or an
+/// inverted empty path), is written as an SVG soft mask.
+fn soft_mask_needed(layer: &Layer) -> bool {
+    layer.mask.as_ref().is_some_and(|m| m.enabled)
+        || layer.vector_mask.as_ref().is_some_and(|m| m.enabled && (m.density != 1.0 || m.feather != 0.0 || m.path.is_empty() && m.path.inverted))
 }
 
 /// Bound compressed allocation and observe cancellation during encoder writes.
@@ -580,8 +596,7 @@ impl Writer<'_, '_, '_> {
                 self.label = None;
                 continue;
             }
-            let soft_mask = layer.mask.as_ref().is_some_and(|m| m.enabled)
-                || layer.vector_mask.as_ref().is_some_and(|m| m.enabled && (m.density != 1.0 || m.feather != 0.0 || m.path.is_empty() && m.path.inverted));
+            let soft_mask = soft_mask_needed(layer);
             if soft_mask {
                 let mask = self.soft_mask(layer)?;
                 attrs.push_str(&format!(" mask=\"url(#{mask})\""));
@@ -598,12 +613,7 @@ impl Writer<'_, '_, '_> {
                 clips.push(m.path.clone());
             }
             if let Some(a) = layer.artboard() {
-                clips.push(Path::new(vec![photocraft_doc::Subpath::polygon(&[
-                    (a.rect.x0 as f64, a.rect.y0 as f64),
-                    (a.rect.x1 as f64, a.rect.y0 as f64),
-                    (a.rect.x1 as f64, a.rect.y1 as f64),
-                    (a.rect.x0 as f64, a.rect.y1 as f64),
-                ])]));
+                clips.push(rect_path(a.rect));
             }
             if !clips.is_empty() {
                 let mut compound = Path::default();
@@ -658,17 +668,7 @@ impl Writer<'_, '_, '_> {
                 LayerContent::Shape(s) => self.shape(layer, s)?,
                 LayerContent::Text(t) => self.text(t)?,
                 LayerContent::Fill(f) => {
-                    let r = self.doc.bounds();
-                    let p = Path {
-                        subpaths: vec![photocraft_doc::Subpath::polygon(&[
-                            (r.x0 as f64, r.y0 as f64),
-                            (r.x1 as f64, r.y0 as f64),
-                            (r.x1 as f64, r.y1 as f64),
-                            (r.x0 as f64, r.y1 as f64),
-                        ])],
-                        ..Default::default()
-                    };
-                    self.path_fill(layer, &p, f, 1.0)?;
+                    self.path_fill(layer, &rect_path(self.doc.bounds()), f, 1.0)?;
                 }
                 _ => return Err(invalid("unhandled layer content")),
             }
@@ -680,9 +680,7 @@ impl Writer<'_, '_, '_> {
         Ok(())
     }
     fn raster_reason(&mut self, l: &Layer) -> bool {
-        let mask = l.mask.as_ref().is_some_and(|m| m.enabled)
-            || l.vector_mask.as_ref().is_some_and(|m| m.enabled && (m.density != 1.0 || m.feather != 0.0 || m.path.is_empty() && m.path.inverted));
-        if mask {
+        if soft_mask_needed(l) {
             self.warn("masks", "Soft alpha masks were embedded as PNG; their artwork remains native where supported.");
         }
         let mut fallback =
@@ -740,6 +738,25 @@ impl Writer<'_, '_, '_> {
         }
         fallback
     }
+    /// `rgba` encoded as PNG and then base64 within the output budget; `budget` names the limit
+    /// an oversized image reports.
+    fn png_base64(&self, rgba: &[u8], rect: Rect, budget: &'static str) -> Result<String> {
+        let mut sink = PngSink { bytes: Vec::new(), cancelled: self.cx.cancelled, limit: self.opts.max_bytes, exceeded: false };
+        image::codecs::png::PngEncoder::new(&mut sink).write_image(rgba, rect.width(), rect.height(), image::ExtendedColorType::Rgba8).map_err(|e| {
+            if (self.cx.cancelled)() {
+                ExportError::Cancelled
+            } else if sink.exceeded {
+                ExportError::Budget(budget)
+            } else {
+                invalid(e.to_string())
+            }
+        })?;
+        check_cancel(self.cx)?;
+        if sink.bytes.len().saturating_mul(4).div_ceil(3) > self.opts.max_bytes {
+            return Err(ExportError::Budget(budget));
+        }
+        Ok(base64::engine::general_purpose::STANDARD.encode(sink.bytes))
+    }
     fn raster(&mut self, layers: &[Layer], rect: Rect) -> Result<()> {
         check_pixels(rect, self.opts)?;
         let mut doc = self.doc.clone();
@@ -754,22 +771,7 @@ impl Writer<'_, '_, '_> {
             check_cancel(self.cx)
         })?;
         check_cancel(self.cx)?;
-        let mut sink = PngSink { bytes: Vec::new(), cancelled: self.cx.cancelled, limit: self.opts.max_bytes, exceeded: false };
-        image::codecs::png::PngEncoder::new(&mut sink).write_image(&rgba, rect.width(), rect.height(), image::ExtendedColorType::Rgba8).map_err(|e| {
-            if (self.cx.cancelled)() {
-                ExportError::Cancelled
-            } else if sink.exceeded {
-                ExportError::Budget("embedded PNG bytes")
-            } else {
-                invalid(e.to_string())
-            }
-        })?;
-        check_cancel(self.cx)?;
-        let png = sink.bytes;
-        if png.len().saturating_mul(4).div_ceil(3) > self.opts.max_bytes {
-            return Err(ExportError::Budget("embedded PNG bytes"));
-        }
-        let data = base64::engine::general_purpose::STANDARD.encode(png);
+        let data = self.png_base64(&rgba, rect, "embedded PNG bytes")?;
         self.line(&format!(
             "<image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" xlink:href=\"data:image/png;base64,{data}\"/>",
             rect.x0,
@@ -805,21 +807,7 @@ impl Writer<'_, '_, '_> {
                 pixels.extend([255, 255, 255, (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8]);
             }
         }
-        let mut sink = PngSink { bytes: Vec::new(), cancelled: self.cx.cancelled, limit: self.opts.max_bytes, exceeded: false };
-        image::codecs::png::PngEncoder::new(&mut sink).write_image(&pixels, rect.width(), rect.height(), image::ExtendedColorType::Rgba8).map_err(|e| {
-            if (self.cx.cancelled)() {
-                ExportError::Cancelled
-            } else if sink.exceeded {
-                ExportError::Budget("mask PNG bytes")
-            } else {
-                invalid(e.to_string())
-            }
-        })?;
-        check_cancel(self.cx)?;
-        if sink.bytes.len().saturating_mul(4).div_ceil(3) > self.opts.max_bytes {
-            return Err(ExportError::Budget("mask PNG bytes"));
-        }
-        let data = base64::engine::general_purpose::STANDARD.encode(sink.bytes);
+        let data = self.png_base64(&pixels, rect, "mask PNG bytes")?;
         let id = self.id("alpha");
         let definition = format!(
             "<mask id=\"{id}\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" style=\"mask-type:alpha\"><image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" xlink:href=\"data:image/png;base64,{data}\"/></mask>",
