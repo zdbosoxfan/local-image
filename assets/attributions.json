@@ -3057,7 +3057,7 @@
         },
         {
           "name": "PhotoCraft",
-          "upstream": "crates/codecs/README.md",
+          "upstream": "crates/codecs/README.md (local deviation: a paragraph says this crate is Local Image's own copy, not craft-libs craft-image-codecs, and upstream codec fixes are ported by hand)",
           "commit": "ec7302f4b3d1f1c530ac39e744ccb17301d4ccda",
           "ours": "crates/pc-codecs/README.md",
           "licence": "MIT OR Apache-2.0",
@@ -3250,7 +3250,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "Deep EXR: a synthetic generator builds deep chunks per the OpenEXR file layout specification (NONE, RLE and ZIPS × scanline and tile), the oracle tests check the compositing math against hand-computed values, and malformed inputs must error, never panic.",
-          "upstream": "crates/codecs/tests/deep_exr.rs (local deviation: test comments cite no upstream issue)",
+          "upstream": "crates/codecs/tests/deep_exr.rs (local deviation: test comments cite no upstream issue; real_deep_files_decode builds only with the corpus feature and fails, instead of skipping, when corpus/exr holds no .exr files)",
           "commit": "e4b2868a02c99afb30ed5c61022e03b13574e873",
           "ours": "crates/pc-codecs/tests/it/deep_exr.rs",
           "licence": "MIT OR Apache-2.0",
@@ -3427,6 +3427,35 @@
         },
         {
           "name": "PhotoCraft",
+          "used_for": "Channels: alpha and spot channels, Select › Save / Load Selection, Quick Mask, channel targeting and visibility (the Channels panel), Image › Apply Image / Calculations, and the Channels panel menu (Split / Merge Channels, Merge Spot Channel).",
+          "upstream": "crates/engine/src/cmd/channel_cmds.rs (local deviation: Split Channels and Merge Channels pass on a refused close (edited Edit Contents that can't update their smart object) instead of ignoring it; Merge first updates every edited source, so a refusal closes none)",
+          "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
+          "ours": "crates/pc-engine/src/channel_cmds.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/blob/eea5859589de077826c7b50f9ad02e4bc47e93fe/crates/engine/src/cmd/channel_cmds.rs"
+        },
+        {
+          "name": "PhotoCraft",
+          "upstream": "crates/engine/src/cmd/channel_cmds/tests.rs (local deviation: regression test that Split and Merge Channels fail and close nothing when a source can't update its smart object)",
+          "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
+          "ours": "crates/pc-engine/src/channel_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/blob/eea5859589de077826c7b50f9ad02e4bc47e93fe/crates/engine/src/cmd/channel_cmds/tests.rs"
+        },
+        {
+          "name": "PhotoCraft",
           "used_for": "Colour management commands and helpers: document profiles (Edit › Assign / Convert to Profile), CMS-based Image › Mode conversions, soft proofing (View › Proof Setup / Proof Colors / Gamut Warning) and the display transform the canvas applies.",
           "upstream": "crates/engine-core/src/cmd/color_cmds.rs (local deviation: the ignored print-only bench_cmyk_conversion_6016 benchmark is removed)",
           "commit": "4c8b12c5fa7ef1b2ba7df751ba0d70d4c420f9cb",
@@ -3501,6 +3530,21 @@
         },
         {
           "name": "PhotoCraft",
+          "used_for": "File › Open as Smart Object… (#11678): a file opens as a new untitled document holding one embedded smart object layer.",
+          "upstream": "crates/engine/src/cmd/file_cmds/open_as_smart_object_tests.rs (local deviation: tests unwrap the Result that Session::close returns)",
+          "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
+          "ours": "crates/pc-engine/src/file_cmds/open_as_smart_object_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/blob/eea5859589de077826c7b50f9ad02e4bc47e93fe/crates/engine/src/cmd/file_cmds/open_as_smart_object_tests.rs"
+        },
+        {
+          "name": "PhotoCraft",
           "used_for": "Edit › Fill… (edit.fill): Photoshop's Fill dialog as one command.",
           "upstream": "crates/engine-paint/src/cmd/fill_cmds/tests.rs (local deviation: the ignored print-only timing_24mp benchmark is removed)",
           "commit": "4c8b12c5fa7ef1b2ba7df751ba0d70d4c420f9cb",
@@ -3545,6 +3589,34 @@
         },
         {
           "name": "PhotoCraft",
+          "upstream": "crates/engine/src/jobs/tests.rs (local deviation: tests unwrap the Result that Session::close returns)",
+          "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
+          "ours": "crates/pc-engine/src/jobs_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/blob/eea5859589de077826c7b50f9ad02e4bc47e93fe/crates/engine/src/jobs/tests.rs"
+        },
+        {
+          "name": "PhotoCraft",
+          "upstream": "crates/engine/src/cmd/layer_copy_cmds/tests.rs (local deviation: tests unwrap the Result that Session::close returns)",
+          "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
+          "ours": "crates/pc-engine/src/layer_copy_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/blob/eea5859589de077826c7b50f9ad02e4bc47e93fe/crates/engine/src/cmd/layer_copy_cmds/tests.rs"
+        },
+        {
+          "name": "PhotoCraft",
           "used_for": "Filter › Lens Correction, Filter › Adaptive Wide Angle, Filter › Camera Raw Filter and File › Automate › Lens Correction (the batch twin).",
           "upstream": "crates/engine/src/lens_cmds.rs (local deviation: Adaptive Wide Angle refuses an unknown interpolation name, which upstream resamples as Bicubic)",
           "commit": "1ee12eb90de1c64c5608af8128306052a01a699c",
@@ -3561,7 +3633,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "The Photocraft engine façade: open documents, history, and the command registry.",
-          "upstream": "crates/engine/src/session/documents.rs (local deviation: close_with_discard passes on the commit_child error from on_close instead of dropping it, so a close that can't update the smart object leaves the document open)",
+          "upstream": "crates/engine/src/session/documents.rs (local deviation: close_with_discard passes on the commit_child error from on_close instead of dropping it, so a close that can't update the smart object leaves the document open; close returns that Result too instead of turning a refusal into None)",
           "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
           "ours": "crates/pc-engine/src/lib.rs",
           "licence": "MIT OR Apache-2.0",
@@ -3620,6 +3692,21 @@
         },
         {
           "name": "PhotoCraft",
+          "used_for": "Computational-photography automation: File › Automate › Photomerge, Merge to HDR Pro and Crop and Straighten Photos.",
+          "upstream": "crates/engine/src/cmd/photo_cmds.rs (local deviation: tests unwrap the Result that Session::close returns)",
+          "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
+          "ours": "crates/pc-engine/src/photo_cmds.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/blob/eea5859589de077826c7b50f9ad02e4bc47e93fe/crates/engine/src/cmd/photo_cmds.rs"
+        },
+        {
+          "name": "PhotoCraft",
           "used_for": "Persistent preferences (Edit › Preferences), keyboard-shortcut, menu and toolbar customisation, grouped like Photoshop's Preferences dialog sections.",
           "upstream": "crates/engine-core/src/prefs/validate.rs (local deviation: parse_hex trims and calls li_color::Rgb8::from_hex instead of the upstream per-pair from_str_radix parser, so signed pairs (\"#+f+f+f\") and repeated '#' are refused; no upstream fix exists)",
           "commit": "307761b4424a00c034a3b3f9697bbdc09329aee9",
@@ -3664,6 +3751,20 @@
         },
         {
           "name": "PhotoCraft",
+          "upstream": "crates/engine/src/cmd/retouch_cmds/tests.rs (local deviation: tests unwrap the Result that Session::close returns)",
+          "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
+          "ours": "crates/pc-engine/src/retouch_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/blob/eea5859589de077826c7b50f9ad02e4bc47e93fe/crates/engine/src/cmd/retouch_cmds/tests.rs"
+        },
+        {
+          "name": "PhotoCraft",
           "used_for": "Select › Sky, Select › Isolate Layers and Select › Transform Selection.",
           "upstream": "crates/engine/src/select_extra_cmds.rs (local deviation: Transform Selection refuses an unknown interpolation name, which upstream resamples as Bicubic; its warp and folded-quad paths refuse a result over the 2^30 px budget, where upstream checks only the projective path)",
           "commit": "b70fbd4ff62021c28a643899266d556e4d42ebf8",
@@ -3695,7 +3796,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "Smart Objects and Smart Filters: Layer › Smart Objects, Layer › Smart Filter and Filter › Convert for Smart Filters.",
-          "upstream": "crates/engine/src/cmd/smart_cmds/contents.rs (local deviation: on_close returns the commit_child error instead of dropping it, so a close that can't update the smart object leaves the document open)",
+          "upstream": "crates/engine/src/cmd/smart_cmds/contents.rs (local deviation: on_close returns the commit_child error instead of dropping it, so a close that can't update the smart object leaves the document open; commit_if_edited is split out of on_close so Merge Channels can update every source before closing any)",
           "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
           "ours": "crates/pc-engine/src/smart_cmds.rs",
           "licence": "MIT OR Apache-2.0",
@@ -4512,6 +4613,21 @@
         },
         {
           "name": "PhotoCraft",
+          "used_for": "Menu bar generated from the engine command registry plus UI-level commands.",
+          "upstream": "crates/ui-egui/src/menus.rs (local deviation: tests unwrap the Result that Session::close returns)",
+          "commit": "eea5859589de077826c7b50f9ad02e4bc47e93fe",
+          "ours": "crates/pc-ui-egui/src/menus.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/blob/eea5859589de077826c7b50f9ad02e4bc47e93fe/crates/ui-egui/src/menus.rs"
+        },
+        {
+          "name": "PhotoCraft",
           "used_for": "Edit › Perspective Warp on the canvas.",
           "upstream": "crates/ui-egui/src/perspective_ui.rs (local deviation: a refused Perspective Warp commit keeps the planes and reports the error; upstream, now at crates/ui-egui/src/tools/perspective_ui.rs, still drops it)",
           "commit": "17d4cd0d789ec15a17bddc51862e1d4847c9b53d",
@@ -5200,7 +5316,7 @@
         },
         {
           "name": "PhotoCraft",
-          "upstream": "crates/engine/src/vector_cmds/tests.rs",
+          "upstream": "crates/engine/src/vector_cmds/tests.rs (local deviation: six bugfix_vector_ tests renamed by behaviour without the prefix, for example legacy_paint_edits_update_appearance_and_rasterize_clears_metadata; bodies and assertions unchanged)",
           "commit": "d4884d33fa83486be13172dc7c9a0182a7ac94c3",
           "ours": "crates/pc-engine/src/vector_cmds/tests.rs",
           "licence": "MIT OR Apache-2.0",
@@ -5388,7 +5504,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Atomic Pen commit and detached preview boundary.",
-          "upstream": "crates/tools/src/pen.rs (transaction/gesture boundary adaptation)",
+          "upstream": "crates/tools/src/pen.rs (transaction/gesture boundary adaptation; local deviation: commit drops its second check_fresh/check_target pair and relies on the same checks prepare runs just before it)",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-engine/src/vector_packages/pen.rs",
           "licence": "MIT OR Apache-2.0",
@@ -5472,7 +5588,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Vector Pencil and Sculpt; raster paint.pencil is untouched.",
-          "upstream": "crates/engine/src/cmd/draw2.rs",
+          "upstream": "crates/engine/src/cmd/draw2.rs (local deviation: prepare_with and its injected fitter are folded into prepare, which calls fitting::fit directly; the three captured-shape lookups share one base closure)",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-engine/src/vector_packages/pencil.rs",
           "licence": "MIT OR Apache-2.0",
@@ -5828,7 +5944,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Stable SVG writer adapted from VectorCraft crates/svg/src/export.rs at d522c1d7be4035bd4f4a84cd6ebfca44f5155092.",
-          "upstream": "crates/svg/src/export.rs (path/stack/resource writer adaptation; local deviation: submodules at their default paths; local test isolated_child_does_not_force_outer_passthrough_raster; pass-through rasterization rule and rect_path come from pc-export-common; only enabled masks and effects force a pass-through group to raster)",
+          "upstream": "crates/svg/src/export.rs (path/stack/resource writer adaptation; local deviation: submodules at their default paths; pass-through rasterization rule and rect_path come from pc-export-common; only enabled masks and effects force a pass-through group to raster)",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-svg/src/export.rs",
           "licence": "MIT OR Apache-2.0",
@@ -6662,7 +6778,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Object clipping/compound command semantics adapted from VectorCraft cmd/object.rs at d522c1d7be4035bd4f4a84cd6ebfca44f5155092 (MIT OR Apache-2.0).",
-          "upstream": "crates/engine/src/cmd/object.rs",
+          "upstream": "crates/engine/src/cmd/object.rs (local deviation: the file's own brush/width Projection is removed and render_layers uses the identical styles::Projection; the redundant #[path] attributes on outlines and tests are dropped)",
           "commit": "7e82dbc05b972d8b32b68e7b31444a87ed8e6d48",
           "ours": "crates/pc-engine/src/vector_packages/clip_compound.rs",
           "licence": "MIT OR Apache-2.0",
@@ -7026,7 +7142,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Captured Live Paint / Vector Flood Fill transactions.",
-          "upstream": "crates/engine/src/cmd/buildcmds.rs (adapted)",
+          "upstream": "crates/engine/src/cmd/buildcmds.rs (adapted; local deviation: calls evaluator::set_face/set_edge as free functions; the capture is checked once at the start of prepare_gesture instead of again before caching and in commit; flood shares plain_compositing and clear_shape_caches helpers and computes the original fill once)",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-engine/src/vector_packages/live_paint.rs",
           "licence": "MIT OR Apache-2.0",
@@ -7096,7 +7212,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Region painting on pc-pathops' fallible planar arrangement.",
-          "upstream": "crates/engine/src/cmd/buildcmds.rs (adapted)",
+          "upstream": "crates/engine/src/cmd/buildcmds.rs (adapted; local deviation: the spec types are the pc-doc LivePaintSpec family, re-exported; spec checks and edits are the free functions validate_spec, set_face and set_edge; the planar build calls try_live_paint and passes its refusal on as an error)",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-vecfx/src/live_paint/mod.rs",
           "licence": "MIT OR Apache-2.0",
@@ -8665,7 +8781,7 @@
         },
         {
           "name": "PhotoCraft",
-          "upstream": "crates/engine/src/web_cmds/tests.rs",
+          "upstream": "crates/engine/src/web_cmds/tests.rs (local deviation: library_identity_save_scripts_cannot_retarget_generated_assets enables image assets with the documented on key instead of enabled and asserts the setting took effect)",
           "commit": "61b6276c78f1df34e0967ba78e235b3b0c055ba8",
           "ours": "crates/pc-engine/src/web_cmds/tests.rs",
           "licence": "MIT OR Apache-2.0",
@@ -10441,7 +10557,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "Edit › Puppet Warp on the canvas: click on the mesh to add pins, drag pins to move them, ⌥-click a pin to remove it; the options bar sets mode, density, expansion, mesh visibility, the selected pin's depth and rotation.",
-          "upstream": "crates/ui-egui/src/puppet_ui.rs (local deviation: commit returns the engine error and ends Puppet Warp only on success, so a refused warp keeps its pins and the control channel does not answer committed: true; upstream crates/ui-egui/src/tools/puppet_ui.rs drops the error)",
+          "upstream": "crates/ui-egui/src/puppet_ui.rs (local deviation: commit returns the engine error and ends Puppet Warp only on success, so a refused warp keeps its pins and the control channel does not answer committed: true; upstream crates/ui-egui/src/tools/puppet_ui.rs drops the error; its test unwraps the Result that Session::close returns)",
           "commit": "64db46f5abab516ed01ccd2efff009049274e450",
           "ours": "crates/pc-ui-egui/src/puppet_ui.rs",
           "licence": "MIT OR Apache-2.0",
