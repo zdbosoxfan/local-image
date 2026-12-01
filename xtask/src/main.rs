@@ -613,6 +613,8 @@ const USAGE: &str = "usage: cargo xtask <task>
   upstream-reviewed <repo> <sha> [--upstream-dir DIR]
   port <repo> <sha> [--upstream-dir DIR] [--dry-run | --allow-delete | --record [--files A,B]]
   upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV]
+  adopt-move <repo> <sha> [--upstream-dir DIR]
+  adopt-split <repo> <sha> [--upstream-dir DIR]
   upstream-report [--upstream-dir DIR] [--rows N]
   assets
   icons
@@ -663,7 +665,7 @@ fn main() -> Result<()> {
             Err(e) => bail!("{e}\n{USAGE}"),
         },
         Some("auto-port") => upstream::autoport::run(&root(), &args[1..]),
-        Some(task @ ("adopt-move" | "adopt-split")) => upstream::adopt::run(task, &root(), &args[1..]),
+        Some(task @ ("adopt-move" | "adopt-split")) => upstream::adopt::run(task, &root(), &upstream_dir(), &args[1..]),
         Some("upstream-status") => upstream::ledger::run(&root(), &args[1..]),
         Some("upstream-guards") => upstream::guards::run(&root(), &args[1..]),
         Some("pins-check") => upstream::pins::run(&root(), &args[1..]),

@@ -492,4 +492,4 @@ pub(super) fn with_commit_row(md: &str, row: &str, sha: &str) -> Result<String> 
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
