@@ -14077,6 +14077,20 @@
           "url": "https://github.com/storytold/photocraft/commit/9dfc375dc8b0173e0965f9d212b403dee9a07784"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Use exact quarter turns for Arbitrary canvas rotation",
+          "commit": "a5ccbf01852023207e21939e2e00f432f1a3ec5d",
+          "ours": "crates/pc-engine/src/mode_cmds.rs, crates/pc-engine/src/mode_cmds/rotate_canvas_right_angle_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/a5ccbf01852023207e21939e2e00f432f1a3ec5d"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
