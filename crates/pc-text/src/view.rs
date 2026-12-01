@@ -174,7 +174,7 @@ mod tests {
         assert!(render_text_view(&mut engine, &invalid, 72.0, PixelFormat::RGBA8, clip, 4.0).is_err());
     }
     #[test]
-    fn bugfix_vector_overlapping_native_text_preserves_run_paint_order() {
+    fn overlapping_runs_keep_paint_order_in_view_native_and_on_path_rasters() {
         use photocraft_doc::{
             Color,
             text::{AntiAlias, TextRun},
@@ -225,7 +225,6 @@ mod tests {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tile_tests {
     use super::*;
     #[test]
@@ -247,8 +246,7 @@ mod tile_tests {
         let far = Rect::new(256, 0, 512, 256);
         assert!(projected.iter().flat_map(|group| &group.lines).all(|line| line.a.0.max(line.b.0) < f64::from(far.x0)));
         let layer = TextLayer { transform, ..text };
-        // The current view rejects the complete clipped ink bounds before it
-        // projects outlines; no font opening/flattening occurs per tile.
+        // The view rejects ink outside the clip before projecting outlines, so no tile opens fonts.
         assert!(render_layout_view(&layout, &layer, PixelFormat::RGBA32F, far, 1.).unwrap().content_bounds().is_empty());
         let pixels = rasterize_tile(&projected, PixelFormat::RGBA32F, AntiAlias::None, Rect::new(0, 0, 64, 64));
         let solid: Vec<_> = pixels.as_chunks::<4>().0.iter().filter(|p| p[3] > 0.999).collect();
