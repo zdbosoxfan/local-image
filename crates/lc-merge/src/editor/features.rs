@@ -379,10 +379,10 @@ mod tests {
 }
 
 #[cfg(test)]
-mod parity {
+mod fit_and_mask {
     use super::*;
     #[test]
-    fn editor_fitter_parity_with_shared_native() {
+    fn homography_fit_reproduces_its_truth_and_refuses_mismatched_lengths() {
         let src = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [5.0, 3.0]];
         let truth = Homography([1.02, -0.03, 7.25, 0.03, 1.02, -4.5, 0.001, -0.0003, 1.0]);
         let dst: Vec<_> = src
