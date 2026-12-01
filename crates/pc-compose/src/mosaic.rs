@@ -59,7 +59,6 @@ pub fn surface(layer: &Layer, rect: Rect, scale: f64, format: photocraft_color::
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used)]
     use super::*;
     use photocraft_doc::{Color, Path, ShapeLayer, Subpath};
     fn partition() -> Layer {
