@@ -95,10 +95,12 @@ fn sensor(params: &BTreeMap<String, String>, prefix: &str) -> Control {
     }
 }
 
-pub(crate) fn kpp(bytes: &[u8], group: &str, resources: &BTreeMap<String, Vec<u8>>, svg: &SvgTip<'_>) -> Result<photocraft_paint::BrushPreset, String> {
+fn preset_xml(bytes: &[u8]) -> Result<Vec<xml::Node>, String> {
     let im = common::image(bytes)?;
     let text = im.meta.text.iter().find(|(k, _)| k == "preset").map(|(_, v)| v.as_str()).ok_or("KPP PNG has no preset XML")?;
-    let nodes = xml::parse(text)?;
+    xml::parse(text)
+}
+fn kpp(nodes: &[xml::Node], group: &str, resources: &BTreeMap<String, Vec<u8>>, svg: &SvgTip<'_>) -> Result<photocraft_paint::BrushPreset, String> {
     let root = nodes.get(1).ok_or("missing preset root")?;
     if root.name != "Preset" {
         return Err("KPP XML root is not Preset".into());
@@ -186,9 +188,9 @@ pub(crate) fn kpp(bytes: &[u8], group: &str, resources: &BTreeMap<String, Vec<u8
             other => return Err(format!("unsupported Krita brush tip {other}")),
         }
     }
-    b.pressure_size = sensor(&params, "Size") == Control::PenPressure;
-    b.pressure_opacity = sensor(&params, "Opacity") == Control::PenPressure;
     let size = sensor(&params, "Size");
+    b.pressure_size = size == Control::PenPressure;
+    b.pressure_opacity = sensor(&params, "Opacity") == Control::PenPressure;
     let angle = sensor(&params, "Rotation");
     let flow = sensor(&params, "Flow");
     if size != Control::Off || angle != Control::Off {
@@ -244,10 +246,8 @@ pub(crate) fn kpp_variants(
     resources: &BTreeMap<String, Vec<u8>>,
     svg: &SvgTip<'_>,
 ) -> Result<Vec<photocraft_paint::BrushPreset>, String> {
-    let base = kpp(bytes, group, resources, svg)?;
-    let im = common::image(bytes)?;
-    let text = im.meta.text.iter().find(|(k, _)| k == "preset").map(|(_, v)| v.as_str()).ok_or("missing preset XML")?;
-    let nodes = xml::parse(text)?;
+    let nodes = preset_xml(bytes)?;
+    let base = kpp(&nodes, group, resources, svg)?;
     let Some(def) = nodes.iter().find(|n| n.name == "param" && n.attr("name") == "brush_definition") else {
         return Ok(vec![base]);
     };
