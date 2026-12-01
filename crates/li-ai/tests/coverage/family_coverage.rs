@@ -1,6 +1,4 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Error;
 use li_ai::family::{
@@ -8,6 +6,8 @@ use li_ai::family::{
     Sampling, Sizes, build, merge, validate,
 };
 use serde_json::{Value, json};
+
+use crate::support::TempDir;
 
 fn embedded_raw() -> BTreeMap<String, Value> {
     EMBEDDED.iter().map(|(k, t)| ((*k).to_owned(), serde_json::from_str(t).unwrap_or_else(|e| panic!("{k}: {e}")))).collect()
@@ -30,11 +30,6 @@ fn valid_image_family(id: &str, label: &str) -> Family {
         }
     }))
     .unwrap()
-}
-
-fn unique_dir(tag: &str) -> PathBuf {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock before epoch").as_nanos();
-    std::env::temp_dir().join(format!("li-ai-family-test-{tag}-{nanos}"))
 }
 
 #[test]
@@ -319,7 +314,8 @@ fn registry_groups_preserve_order_and_group_names() {
 
 #[test]
 fn load_user_profiles_override_embedded() {
-    let dir = unique_dir("load-user");
+    let tmp = TempDir::new("family-load-user");
+    let dir = tmp.path();
     let user_dir = dir.join("user");
     std::fs::create_dir_all(&user_dir).unwrap();
 
@@ -328,31 +324,27 @@ fn load_user_profiles_override_embedded() {
     updated["label"] = serde_json::json!("SD 1.5 (user)");
     std::fs::write(user_dir.join("sd15.json"), serde_json::to_vec(&updated).unwrap()).unwrap();
 
-    let reg = li_ai::family::load(&dir);
+    let reg = li_ai::family::load(dir);
     assert_eq!(reg.family("sd15").unwrap().label, "SD 1.5 (user)");
     assert_eq!(reg.sources.get("sd15").map(String::as_str), Some("user"));
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn load_bad_user_profile_falls_back_to_builtin() {
-    let dir = unique_dir("load-bad");
+    let tmp = TempDir::new("family-load-bad");
+    let dir = tmp.path();
     let user_dir = dir.join("user");
     std::fs::create_dir_all(&user_dir).unwrap();
     std::fs::write(user_dir.join("bad.json"), b"{ not valid json").unwrap();
 
-    let reg = li_ai::family::load(&dir);
+    let reg = li_ai::family::load(dir);
     assert!(reg.family("sd15").is_some(), "built-in sd15 should still load");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn update_from_downloads_newer_profile() {
-    let dir = unique_dir("update-good");
-    std::fs::create_dir_all(&dir).unwrap();
-
+    let tmp = TempDir::new("family-update-good");
+    let dir = tmp.path();
     let mut newer: Value = serde_json::from_str(EMBEDDED.iter().find(|(k, _)| *k == "sd15").unwrap().1).unwrap();
     newer["version"] = serde_json::json!(999);
     newer["label"] = serde_json::json!("SD 1.5 (updated)");
@@ -368,20 +360,17 @@ fn update_from_downloads_newer_profile() {
         }
     };
 
-    let updated = li_ai::family::update_from(&fetch, "https://example.invalid/f", &dir).unwrap();
+    let updated = li_ai::family::update_from(&fetch, "https://example.invalid/f", dir).unwrap();
     assert_eq!(updated.updated, vec!["sd15".to_owned()]);
-    let reg = li_ai::family::load(&dir);
+    let reg = li_ai::family::load(dir);
     assert_eq!(reg.family("sd15").unwrap().label, "SD 1.5 (updated)");
     assert_eq!(reg.sources["sd15"], "update");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn update_from_rejects_bad_profile() {
-    let dir = unique_dir("update-bad");
-    std::fs::create_dir_all(&dir).unwrap();
-
+    let tmp = TempDir::new("family-update-bad");
+    let dir = tmp.path();
     let fetch = |url: &str| -> Result<Vec<u8>, Error> {
         if url.ends_with("/index.json") {
             Ok(br#"{"families": {"broken": 123}}"#.to_vec())
@@ -392,12 +381,10 @@ fn update_from_rejects_bad_profile() {
         }
     };
 
-    let updated = li_ai::family::update_from(&fetch, "https://example.invalid/f", &dir).unwrap();
+    let updated = li_ai::family::update_from(&fetch, "https://example.invalid/f", dir).unwrap();
     assert!(updated.updated.is_empty(), "invalid update should be skipped");
     assert_eq!(updated.rejected.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["broken"]);
     assert!(!dir.join("broken.json").exists(), "no file should be written for invalid profile");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -462,39 +449,40 @@ fn sd15_at(version: u64, label: &str) -> Value {
 /// written, so it is not "updated" again on every click.
 #[test]
 fn future_schema_profiles_need_a_newer_app() {
-    let dir = unique_dir("update-future");
+    let tmp = TempDir::new("family-update-future");
+    let dir = tmp.path();
     let future = serde_json::to_vec(&json!({"schema": 99, "version": 1, "id": "future", "label": "F"})).unwrap();
     let fetch = serve(vec![("index.json", br#"{"families": {"future": 1, "gated": 1}, "min_schema": {"gated": 7}}"#.to_vec()), ("future.json", future)]);
-    let report = li_ai::family::update_from(&fetch, "https://example.invalid/f", &dir).unwrap();
+    let report = li_ai::family::update_from(&fetch, "https://example.invalid/f", dir).unwrap();
     assert!(report.updated.is_empty(), "{report:?}");
     assert_eq!(report.needs_newer_app, ["future", "gated"]);
     assert!(!dir.join("future.json").exists() && !dir.join("gated.json").exists());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// One semantically broken user profile drops only itself; cached updates stay.
 #[test]
 fn a_broken_user_profile_keeps_the_other_updates() {
-    let dir = unique_dir("load-tolerant");
+    let tmp = TempDir::new("family-load-tolerant");
+    let dir = tmp.path();
     std::fs::create_dir_all(dir.join("user")).unwrap();
     std::fs::write(dir.join("sd15.json"), serde_json::to_vec(&sd15_at(999, "SD 1.5 (updated)")).unwrap()).unwrap();
     std::fs::write(dir.join("user/x.json"), serde_json::to_vec(&json!({"schema": 1, "label": "X", "pipeline": {"sampler": "ksampler2"}})).unwrap()).unwrap();
-    let reg = li_ai::family::load(&dir);
+    let reg = li_ai::family::load(dir);
     assert_eq!(reg.sources.get("sd15").map(String::as_str), Some("update"));
     assert_eq!(reg.family("sd15").unwrap().label, "SD 1.5 (updated)");
     assert!(reg.family("x").is_none() && reg.errors.contains_key("x"), "{:?}", reg.errors);
     // A cached profile for a newer schema never replaces the readable built-in copy.
     std::fs::write(dir.join("sdxl.json"), serde_json::to_vec(&json!({"schema": 99, "version": 999, "id": "sdxl", "label": "future"})).unwrap()).unwrap();
-    let reg = li_ai::family::load(&dir);
+    let reg = li_ai::family::load(dir);
     assert_eq!(reg.sources.get("sdxl").map(String::as_str), Some("built-in"));
     assert!(reg.family("pony").is_some(), "families based on sdxl keep loading");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A new base family and a family derived from it arrive in one update.
 #[test]
 fn new_base_and_derived_families_update_together() {
-    let dir = unique_dir("update-batch");
+    let tmp = TempDir::new("family-update-batch");
+    let dir = tmp.path();
     let base = sd15_at(1, "New base");
     let mut base = base;
     base["id"] = json!("newbase");
@@ -505,38 +493,37 @@ fn new_base_and_derived_families_update_together() {
         ("newbase.json", serde_json::to_vec(&base).unwrap()),
         ("newderived.json", serde_json::to_vec(&derived).unwrap()),
     ]);
-    let report = li_ai::family::update_from(&fetch, "https://example.invalid/f", &dir).unwrap();
+    let report = li_ai::family::update_from(&fetch, "https://example.invalid/f", dir).unwrap();
     assert_eq!(report.updated, ["newbase", "newderived"], "{report:?}");
-    let reg = li_ai::family::load(&dir);
+    let reg = li_ai::family::load(dir);
     assert_eq!(reg.family("newderived").unwrap().pipeline, reg.family("newbase").unwrap().pipeline);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A profile the user overrides is cached and reported as kept, and the next
 /// update finds nothing new.
 #[test]
 fn user_overrides_are_reported_once() {
-    let dir = unique_dir("update-user");
+    let tmp = TempDir::new("family-update-user");
+    let dir = tmp.path();
     std::fs::create_dir_all(dir.join("user")).unwrap();
     std::fs::write(dir.join("user/sd15.json"), serde_json::to_vec(&sd15_at(1, "Mine")).unwrap()).unwrap();
     let fetch = serve(vec![("index.json", br#"{"families": {"sd15": 5}}"#.to_vec()), ("sd15.json", serde_json::to_vec(&sd15_at(5, "Remote")).unwrap())]);
-    let first = li_ai::family::update_from(&fetch, "https://example.invalid/f", &dir).unwrap();
+    let first = li_ai::family::update_from(&fetch, "https://example.invalid/f", dir).unwrap();
     assert_eq!((first.updated.len(), first.kept_user.as_slice()), (0, ["sd15".to_owned()].as_slice()), "{first:?}");
-    assert!(li_ai::family::update_from(&fetch, "https://example.invalid/f", &dir).unwrap().is_empty());
-    assert_eq!(li_ai::family::load(&dir).family("sd15").unwrap().label, "Mine");
-    let _ = std::fs::remove_dir_all(&dir);
+    assert!(li_ai::family::update_from(&fetch, "https://example.invalid/f", dir).unwrap().is_empty());
+    assert_eq!(li_ai::family::load(dir).family("sd15").unwrap().label, "Mine");
 }
 
 /// A downloaded detect rule may not claim built-in tensors without `refines`.
 #[test]
 fn updates_cannot_take_built_in_tensors() {
-    let dir = unique_dir("update-detect");
+    let tmp = TempDir::new("family-update-detect");
+    let dir = tmp.path();
     let thief = json!({"schema": 2, "version": 1, "id": "thief", "label": "T", "kind": "template", "detect": {"tensors_all": ["double_stream_modulation_img.lin.weight"]}});
     let fetch = serve(vec![("index.json", br#"{"families": {"thief": 1}}"#.to_vec()), ("thief.json", serde_json::to_vec(&thief).unwrap())]);
-    let report = li_ai::family::update_from(&fetch, "https://example.invalid/f", &dir).unwrap();
+    let report = li_ai::family::update_from(&fetch, "https://example.invalid/f", dir).unwrap();
     assert_eq!(report.rejected.len(), 1, "{report:?}");
     assert!(report.rejected[0].1.contains("refines"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The profile channel and Help point at the live `main` branch.
@@ -576,21 +563,21 @@ fn runtime_data_updates_with_the_profiles() {
         r
     };
     let index = |v: u64| format!(r#"{{"families": {{}}, "data": {{"runtime": {v}}}}}"#).into_bytes();
-    let dir = unique_dir("update-runtime");
+    let tmp = TempDir::new("family-update-runtime");
+    let dir = tmp.path();
     let fetch = serve(vec![("index.json", index(7)), ("runtime.json", serde_json::to_vec(&at(7, 1)).unwrap())]);
-    let report = li_ai::family::update_from(&fetch, "https://example.invalid/f", &dir).unwrap();
+    let report = li_ai::family::update_from(&fetch, "https://example.invalid/f", dir).unwrap();
     assert_eq!(report.updated, ["runtime"], "{report:?}");
-    assert_eq!(li_ai::companions::load(&dir).version, 7);
+    assert_eq!(li_ai::companions::load(dir).version, 7);
     // Nothing newer: nothing fetched.
-    assert!(li_ai::family::update_from(&fetch, "https://example.invalid/f", &dir).unwrap().is_empty());
+    assert!(li_ai::family::update_from(&fetch, "https://example.invalid/f", dir).unwrap().is_empty());
     let mut bad = at(8, 1);
     bad["equivalent"] = json!([{"folder": "vae", "stems": ["flux2-vae", "qwen_image_vae"]}]);
     bad["never_substitute"] = json!([{"folder": "vae", "stems": ["flux2-vae", "qwen_image_vae"]}]);
     let fetch = serve(vec![("index.json", index(8)), ("runtime.json", serde_json::to_vec(&bad).unwrap())]);
-    let report = li_ai::family::update_from(&fetch, "https://example.invalid/f", &dir).unwrap();
+    let report = li_ai::family::update_from(&fetch, "https://example.invalid/f", dir).unwrap();
     assert_eq!(report.rejected.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["runtime"], "{report:?}");
-    assert_eq!(li_ai::companions::load(&dir).version, 7, "the rejected copy is not written");
+    assert_eq!(li_ai::companions::load(dir).version, 7, "the rejected copy is not written");
     let fetch = serve(vec![("index.json", index(9)), ("runtime.json", serde_json::to_vec(&at(9, 2)).unwrap())]);
-    assert_eq!(li_ai::family::update_from(&fetch, "https://example.invalid/f", &dir).unwrap().needs_newer_app, ["runtime"]);
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(li_ai::family::update_from(&fetch, "https://example.invalid/f", dir).unwrap().needs_newer_app, ["runtime"]);
 }
