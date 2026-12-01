@@ -342,3 +342,21 @@ fn traditional_chinese_presets_and_panel_headers_are_painted() {
     assert_eq!(crate::library_labels::history_label("Preset: Warm Glow", &app.session.presets), "預設集：Warm Glow");
     li_i18n::set_current(Lang::En);
 }
+
+/// The Assisted Culling dialog paints its slider label and both threshold hints translated.
+#[test]
+fn assisted_culling_dialog_is_translated() {
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+    for (reject_below, hint) in [(0.0, "0: nothing is rejected."), (30.0, "Blurry photos below the score are flagged as rejects.")] {
+        app.ui.dialog = Some(crate::state::Dialog::Cull { reject_below, pick_best: true });
+        let text = painted_text(&ctx, &mut app, Lang::De);
+        for english in ["Reject below focus", hint] {
+            let german = li_i18n::library::tr(Lang::De, english);
+            assert_ne!(german, english, "the German catalog translates {english:?}");
+            assert!(text.contains(german), "{english:?} -> {german:?} not in\n{text}");
+        }
+    }
+    li_i18n::set_current(Lang::En);
+}
