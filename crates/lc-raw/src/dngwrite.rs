@@ -567,8 +567,6 @@ mod sony_dji_roundtrip_tests {
             dji: Some(lightcraft_meta::DjiMetadata { relative_altitude: Some(12.5), gimbal_yaw: Some(-44.0), ..Default::default() }),
             ..Default::default()
         };
-        // Both kinds of metadata use the same writer; this synthetic metadata is
-        // intentionally camera-independent and contains no owner image values.
         metadata.dji.as_mut().unwrap().properties.insert("CalibrationTag".into(), "1.2340".into());
         let raw = RawImage {
             vendor_lens: None,
