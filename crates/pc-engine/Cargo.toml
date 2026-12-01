@@ -34,7 +34,7 @@ lightcraft-merge = { workspace = true }
 # local-image: engine jobs: the shared job handle (cancel, progress), heavy-job permits and thread priority classes.
 lightcraft-sysmem = { workspace = true }
 image = { workspace = true }
-anyhow = "1"
+anyhow = { workspace = true }
 photocraft-geom = { workspace = true }
 photocraft-color = { workspace = true }
 photocraft-cms = { workspace = true }
