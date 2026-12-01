@@ -4,11 +4,17 @@
 
 pub mod appearance;
 pub mod drawing;
+pub mod effects;
 pub mod exchange;
 pub mod live;
+pub mod mosaic;
 pub mod structure;
+pub mod styles;
 pub mod swatches;
+pub mod symbol_expansion;
+pub mod symbol_validation;
 pub mod text;
+pub mod validation;
 
 use crate::Path;
 use appearance::Appearance;
@@ -74,13 +80,3 @@ mod tests {
         assert_eq!(serde_json::to_string(&old).unwrap(), "{}");
     }
 }
-
-pub mod symbol_expansion;
-pub mod symbol_validation;
-
-pub mod styles;
-
-pub mod effects;
-
-pub mod mosaic;
-pub mod validation;
