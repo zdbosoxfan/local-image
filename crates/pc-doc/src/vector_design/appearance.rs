@@ -3,6 +3,8 @@
 //! Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors.
 //! Paint order is bottom to top. An explicit empty stack means no paint; None means legacy paint.
 
+use crate::effects::yes;
+use crate::serde_defaults::{is_false, is_one, is_true, is_zero, one};
 use crate::{BlendMode, Fill, ShapeStroke};
 use serde::{Deserialize, Serialize};
 
@@ -117,23 +119,8 @@ pub enum StrokeGradientMode {
 fn normal() -> BlendMode {
     BlendMode::Normal
 }
-fn one() -> f32 {
-    1.0
-}
-fn yes() -> bool {
-    true
-}
-fn is_one(x: &f32) -> bool {
-    *x == 1.0
-}
 fn is_normal(x: &BlendMode) -> bool {
     *x == BlendMode::Normal
-}
-fn is_true(x: &bool) -> bool {
-    *x
-}
-fn is_false(x: &bool) -> bool {
-    !*x
 }
 fn is_arrow_scale(x: &[f64; 2]) -> bool {
     *x == [1.0; 2]
@@ -161,11 +148,8 @@ pub struct GradientMesh {
     pub points: Vec<MeshPoint>,
     #[serde(default = "yes")]
     pub dither: bool,
-    #[serde(default, skip_serializing_if = "mesh_seed_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub seed: u32,
-}
-fn mesh_seed_zero(seed: &u32) -> bool {
-    *seed == 0
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MeshFillItem {

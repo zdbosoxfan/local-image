@@ -17,6 +17,7 @@ pub mod comps;
 pub mod effects;
 pub mod mode;
 pub mod pattern;
+mod serde_defaults;
 pub mod slices;
 pub mod text;
 pub mod text_styles;

@@ -1,5 +1,6 @@
 //! Data-only Live Paint schema, GPL-3.0-or-later.
 //! Native schema shared by the evaluator; no renderer, engine or UI dependencies.
+use crate::serde_defaults::is_zero;
 use crate::{Fill, ShapeStroke};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -18,9 +19,6 @@ pub struct Signature {
     pub boundary: Vec<Boundary>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub branch: u32,
-}
-fn is_zero(v: &u32) -> bool {
-    *v == 0
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
