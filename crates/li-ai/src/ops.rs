@@ -622,12 +622,7 @@ impl Ai {
             }
             GenerateMode::Edit if f.capabilities.edit => {
                 let src = source.context("Open an image to edit.")?;
-                let (w, h) = crate::inpaint::work_size(src.width(), src.height(), f.sizes.native, f.sizes.max, f.sizes.multiple);
-                let png = imaging::encode_png(&li_raster::resize_rgba8(&imaging::over_white(src), w, h, li_raster::Filter::Lanczos3))?;
-                let refs = prepare_refs(f, refs)?;
-                let p = Params { task: Task::Edit, width: w, height: h, references: refs.len(), ..base };
-                let out = self.run_built(engine.build(&p, info)?, Some(png), None, &refs, ctl)?;
-                Ok(resize_to(&imaging::over_white(&out), src.width(), src.height()))
+                self.refine_image(src, &engine, info, Params { task: Task::Edit, ..base }, prepare_refs(f, refs)?, ctl)
             }
             GenerateMode::Edit | GenerateMode::Refine => {
                 let src = source.context("Open an image first.")?;
@@ -667,7 +662,8 @@ impl Ai {
         imaging::decode_rgba(&self.run(built.graph, &images, ctl)?)
     }
 
-    /// img2img of the whole image at the family's working size; the result keeps `src`'s size.
+    /// Runs `p`'s task (img2img or instruction edit) on the whole image at the family's working
+    /// size; the result keeps `src`'s size.
     fn refine_image(&self, src: &RgbaImage, engine: &Engine, info: &ObjectInfo, p: Params, refs: Vec<Vec<u8>>, ctl: &JobControl) -> Result<RgbaImage> {
         let f = engine.family();
         let (w, h) = crate::inpaint::work_size(src.width(), src.height(), f.sizes.native, f.sizes.max, f.sizes.multiple);
