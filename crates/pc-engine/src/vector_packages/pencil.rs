@@ -263,9 +263,7 @@ pub fn prepare(session: &Session, capture: &Capture, samples: &[Sample], closed:
         Operation::Continue { subpath, at_start, .. } => {
             fitting::continue_path(base()?, subpath, at_start, &fitted, closed || close_extension).map_err(EngineError::Other)?
         }
-        Operation::Sculpt { subpath, first, last, .. } => {
-            fitting::sculpt(base()?, subpath, first, last, &fitted).map_err(EngineError::Other)?
-        }
+        Operation::Sculpt { subpath, first, last, .. } => fitting::sculpt(base()?, subpath, first, last, &fitted).map_err(EngineError::Other)?,
         Operation::SculptRange { subpath, from, to, .. } => {
             let (base, first, last) = fitting::sculpt_boundaries(base()?, subpath, from.tuple(), to.tuple()).map_err(EngineError::Other)?;
             fitting::sculpt(&base, subpath, first, last, &fitted).map_err(EngineError::Other)?
