@@ -82,9 +82,28 @@ fn request_hardware_device(label: &str, desc: impl FnOnce(&wgpu::Adapter) -> wgp
     Ok(HardwareGpu { adapter, info, device, queue })
 }
 
+/// Largest difference between two RGBA pixel buffers, comparing alpha directly and colour
+/// premultiplied by its alpha. A NaN anywhere makes the result NaN, so `max <= tolerance` fails.
+pub fn max_premultiplied_diff(a: &[[f32; 4]], b: &[[f32; 4]]) -> f32 {
+    assert_eq!(a.len(), b.len(), "pixel counts differ");
+    a.iter()
+        .zip(b)
+        .flat_map(|(a, b)| (0..4).map(move |k| if k == 3 { (a[3] - b[3]).abs() } else { (a[k] * a[3] - b[k] * b[3]).abs() }))
+        .fold(0.0, |max, d| if d.is_nan() || d > max { d } else { max })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nan_pixel_is_never_within_tolerance() {
+        let cpu = [[0.5, 0.5, 0.5, 1.0]; 3];
+        let mut gpu = cpu;
+        assert_eq!(max_premultiplied_diff(&cpu, &gpu), 0.0);
+        gpu[1][2] = f32::NAN;
+        assert!(max_premultiplied_diff(&cpu, &gpu).is_nan(), "a NaN pixel passed as a zero difference");
+    }
 
     fn info(name: &str, backend: wgpu::Backend, device_type: wgpu::DeviceType) -> wgpu::AdapterInfo {
         wgpu::AdapterInfo { name: name.into(), ..wgpu::AdapterInfo::new(device_type, backend) }
