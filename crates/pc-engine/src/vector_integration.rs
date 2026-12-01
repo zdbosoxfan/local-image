@@ -716,29 +716,19 @@ pub fn insert_layer(
     };
     let id = layer.id;
     if mode != packages::clip_compound::DrawMode::Normal {
-        let c = packages::clip_compound::Capture::begin(session, &target.into_iter().collect::<Vec<_>>())?;
-        let mut prepared = packages::clip_compound::prepare_insert(session, &c, mode, target, layer)?;
-        stable_insertion_container(session, &mut prepared, target);
+        let prepared = prepare_clip_insert(session, mode, target, layer)?;
         packages::clip_compound::publish(session, prepared, label)?;
         return Ok(id);
     }
     if let Some(packages::isolation::Target::Compound { layer: parent }) = scope.current() {
-        let capture = packages::clip_compound::Capture::begin(session, &[parent])?;
-        let mut prepared = packages::clip_compound::prepare_insert(session, &capture, packages::clip_compound::DrawMode::Inside, Some(parent), layer)?;
-        stable_insertion_container(session, &mut prepared, Some(parent));
+        let prepared = prepare_clip_insert(session, packages::clip_compound::DrawMode::Inside, Some(parent), layer)?;
         packages::clip_compound::publish(session, prepared, label)?;
         return Ok(id);
     }
     if scope.current().is_some() {
         let st = session.active().ok_or(crate::EngineError::NoDocument)?;
         let insertion = scope.insertion_target(&st.doc)?;
-        if insertion.from_document != photocraft_geom::Affine::IDENTITY {
-            let a = insertion.from_document;
-            let [a0, b, c, d, e, f] = a.m;
-            let h = photocraft_algo::transform::Homography([a0, c, e, b, d, f, 0., 0., 1.]);
-            crate::transform_cmds::transform_layer(None, Default::default(), &mut layer, &h, Some(a), photocraft_algo::transform::Interp::Bicubic)?;
-            crate::transform_cmds::refresh_text(&st.doc, &mut layer)?;
-        }
+        into_isolation_frame(&st.doc, insertion.from_document, &mut layer)?;
         let above = isolation_anchor(&st.doc, &scope, above);
         return packages::isolation::insert_prepared(session, &scope, capture, above, layer);
     }
@@ -747,6 +737,30 @@ pub fn insert_layer(
         *active = Some(id);
         Ok(id)
     })
+}
+
+/// Clip-compound insertion relative to `target`, keeping the captured container id.
+fn prepare_clip_insert(
+    session: &crate::Session,
+    mode: packages::clip_compound::DrawMode,
+    target: Option<photocraft_doc::LayerId>,
+    layer: photocraft_doc::Layer,
+) -> Result<packages::clip_compound::Prepared> {
+    let capture = packages::clip_compound::Capture::begin(session, &target.into_iter().collect::<Vec<_>>())?;
+    let mut prepared = packages::clip_compound::prepare_insert(session, &capture, mode, target, layer)?;
+    stable_insertion_container(session, &mut prepared, target);
+    Ok(prepared)
+}
+
+/// Map a document-space layer into the isolated container's coordinates.
+fn into_isolation_frame(doc: &Document, from_document: photocraft_geom::Affine, layer: &mut photocraft_doc::Layer) -> Result<()> {
+    if from_document == photocraft_geom::Affine::IDENTITY {
+        return Ok(());
+    }
+    let [a0, b, c, d, e, f] = from_document.m;
+    let h = photocraft_algo::transform::Homography([a0, c, e, b, d, f, 0., 0., 1.]);
+    crate::transform_cmds::transform_layer(None, Default::default(), layer, &h, Some(from_document), photocraft_algo::transform::Interp::Bicubic)?;
+    crate::transform_cmds::refresh_text(doc, layer)
 }
 
 fn stable_insertion_container(session: &crate::Session, prepared: &mut packages::clip_compound::Prepared, target: Option<photocraft_doc::LayerId>) {
@@ -799,19 +813,10 @@ pub fn insertion_preview(session: &crate::Session, preview: &Document) -> Result
     }
     let mut layer = created[0].clone();
     if policy.mode != packages::clip_compound::DrawMode::Normal {
-        let capture = packages::clip_compound::Capture::begin(session, &policy.target.into_iter().collect::<Vec<_>>())?;
-        let mut prepared = packages::clip_compound::prepare_insert(session, &capture, policy.mode, policy.target, layer)?;
-        stable_insertion_container(session, &mut prepared, policy.target);
-        return Ok(prepared.document);
+        return Ok(prepare_clip_insert(session, policy.mode, policy.target, layer)?.document);
     }
     let target = scope.insertion_target(source)?;
-    if target.from_document != photocraft_geom::Affine::IDENTITY {
-        let a = target.from_document;
-        let [a0, b, c, d, e, f] = a.m;
-        let h = photocraft_algo::transform::Homography([a0, c, e, b, d, f, 0., 0., 1.]);
-        crate::transform_cmds::transform_layer(None, Default::default(), &mut layer, &h, Some(a), photocraft_algo::transform::Interp::Bicubic)?;
-        crate::transform_cmds::refresh_text(source, &mut layer)?;
-    }
+    into_isolation_frame(source, target.from_document, &mut layer)?;
     let mut document = preview.clone();
     document.layers.retain(|l| l.id != layer.id);
     match scope.current() {
@@ -822,10 +827,7 @@ pub fn insertion_preview(session: &crate::Session, preview: &Document) -> Result
             children.insert(index, layer);
         }
         Some(packages::isolation::Target::Compound { layer: parent }) => {
-            let capture = packages::clip_compound::Capture::begin(session, &[parent])?;
-            let mut prepared = packages::clip_compound::prepare_insert(session, &capture, packages::clip_compound::DrawMode::Inside, Some(parent), layer)?;
-            stable_insertion_container(session, &mut prepared, Some(parent));
-            return Ok(prepared.document);
+            return Ok(prepare_clip_insert(session, packages::clip_compound::DrawMode::Inside, Some(parent), layer)?.document);
         }
         Some(packages::isolation::Target::Symbol { master, .. }) => {
             document.symbols.iter_mut().find(|s| s.id == master).ok_or_else(|| error("Missing isolated symbol"))?.layers.push(layer);
