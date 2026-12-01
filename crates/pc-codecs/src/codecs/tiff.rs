@@ -954,6 +954,19 @@ fn prepare(f: &File<'_>, dir: &Ifd, limits: &Limits, keep_associated: bool, whol
     })
 }
 
+/// The smallest piece of a buffer one worker zeroes. Without a floor, rayon splits a byte
+/// iterator down to single bytes when workers steal from each other, and on a pool with a hundred
+/// or more workers the nested splits overflow a worker's 2 MiB stack.
+#[cfg(not(target_arch = "wasm32"))]
+const ZERO_PIECE: usize = 1 << 20;
+
+/// Appends `len` zero bytes to `v` on all cores, in pieces of at least [`ZERO_PIECE`] bytes.
+#[cfg(not(target_arch = "wasm32"))]
+fn extend_zeros(v: &mut Vec<u8>, len: usize) {
+    use rayon::prelude::*;
+    v.par_extend(rayon::iter::repeat_n(0u8, len).with_min_len(ZERO_PIECE));
+}
+
 /// `v` refilled with `len` zero bytes, reusing its allocation when it is large enough.
 fn refill_zeroed(mut v: Vec<u8>, len: usize) -> Result<Vec<u8>, CodecError> {
     if v.capacity() < len {
@@ -962,10 +975,7 @@ fn refill_zeroed(mut v: Vec<u8>, len: usize) -> Result<Vec<u8>, CodecError> {
     }
     v.clear();
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        use rayon::prelude::*;
-        v.par_extend(rayon::iter::repeat_n(0u8, len));
-    }
+    extend_zeros(&mut v, len);
     #[cfg(target_arch = "wasm32")]
     v.resize(len, 0);
     Ok(v)
@@ -977,12 +987,9 @@ fn refill_zeroed(mut v: Vec<u8>, len: usize) -> Result<Vec<u8>, CodecError> {
 fn zeroed(len: usize) -> Result<Vec<u8>, CodecError> {
     let mut v = Vec::new();
     v.try_reserve_exact(len).map_err(|_| CodecError::LimitExceeded(format!("cannot allocate {len} bytes for the image")))?;
+    // The capacity is already there: this only writes the zeros.
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        use rayon::prelude::*;
-        // The capacity is already there: this only writes the zeros.
-        v.par_extend(rayon::iter::repeat_n(0u8, len));
-    }
+    extend_zeros(&mut v, len);
     #[cfg(target_arch = "wasm32")]
     v.resize(len, 0);
     Ok(v)
@@ -1796,3 +1803,6 @@ mod shared_directory_tests {
         }
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod zeroing_tests;

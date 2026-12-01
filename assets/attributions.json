@@ -17455,6 +17455,19 @@
           "url": "https://github.com/storytold/craft-libs/commit/6417d6b90adbefb89b044d2a41e94222e7decbaf"
         },
         {
+          "name": "craft-libs",
+          "used_for": "image-codecs: zero TIFF buffers in pieces of at least 1 MiB",
+          "commit": "c58f543f1870e95b5c3e1dceef448f3ae04cccfb",
+          "ours": "crates/pc-codecs/src/codecs/tiff.rs, crates/pc-codecs/src/codecs/tiff/zeroing_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/craft-libs-LICENSE-APACHE",
+            "licenses/craft-libs-LICENSE-MIT",
+            "licenses/craft-libs-NOTICE"
+          ],
+          "url": "https://github.com/storytold/craft-libs/commit/c58f543f1870e95b5c3e1dceef448f3ae04cccfb"
+        },
+        {
           "name": "vkdt",
           "author": "Johannes Hanika",
           "used_for": "The local-Laplacian reduce/assemble stencils and sampled construction in LI Tone, with Local Image's exposure remapping and rectangular pyramid extensions.",
