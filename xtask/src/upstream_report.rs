@@ -80,7 +80,7 @@ enum Class {
     Skipped,
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let out = Command::new("git").arg("-C").arg(dir).args(args).output().context("could not run git")?;
     if !out.status.success() {
         bail!("git -C {} {}: {}", dir.display(), args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
@@ -88,7 +88,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
-fn git_text(dir: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git_text(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&git(dir, args)?).trim().to_owned())
 }
 

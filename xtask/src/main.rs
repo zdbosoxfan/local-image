@@ -61,6 +61,10 @@
 //!     regenerate assets/attributions.json (Settings › Attributions) from
 //!     assets/attributions-curated.json, docs/PORTS.md, the AI model tables and Cargo.lock.
 //!     Offline; --fetch first runs `cargo fetch` so every crate's licence can be read.
+//! cargo xtask slop-check <base> [head]
+//!     the de-slop ratchet: mechanical slop patterns on the lines a branch adds between the merge
+//!     base of <base> and <head> (default HEAD). Git reads only; exit 1 on a blocking hit. Run on
+//!     every pull request by .github/workflows/deslop.yml (see docs/DEVELOPMENT.md).
 //! cargo xtask sign <files…>
 //!     Authenticode signing with signtool, from WINDOWS_CERTIFICATE (+ _PASSWORD) or Azure Trusted
 //!     Signing (AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_SIGNING_ENDPOINT,
@@ -80,6 +84,7 @@ mod assets;
 mod attributions;
 mod icons;
 mod macos;
+mod slop_check;
 mod test_lane;
 mod upstream;
 mod upstream_report;
@@ -603,6 +608,7 @@ const USAGE: &str = "usage: cargo xtask <task>
   icons
   tool-icons
   attributions [--fetch]
+  slop-check <base> [head]
   sign <files…>";
 
 fn main() -> Result<()> {
@@ -657,6 +663,7 @@ fn main() -> Result<()> {
         Some("icons") => icons::run(&root()),
         Some("tool-icons") => run("render tool icon contact sheet", &mut tool_icon_command(&root())),
         Some("attributions") => attributions::run(&root(), flag("--fetch")),
+        Some("slop-check") => slop_check::run(&root(), &args[1..]),
         Some("sign") if args.len() > 1 => sign(&args[1..].iter().map(PathBuf::from).collect::<Vec<_>>()),
         _ => {
             println!("{USAGE}");
