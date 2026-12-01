@@ -179,8 +179,8 @@ fn conv_row<T: Pixel>(src: &[T], out: &mut [T], taps: &[f32]) {
 }
 
 /// Blur with the true Gaussian kernel of `sigma` for `sigma` < [`FINE_SIGMA`] (separable,
-/// clamped edges; see [`gauss_taps`]), else [`gaussian`]. For small radii the box approximation
-/// rounds to whole-pixel boxes (σ = 0.5 is a copy); this keeps the frequency response.
+/// clamped edges; see [`gauss_taps`]), else the three-box approximation ([`box_radii`]). Small
+/// radii would round to whole-pixel boxes; the true kernel keeps the frequency response.
 /// `sigma <= 0.05` returns a copy.
 fn gaussian_fine_buffer<T: Pixel>(img: &Buffer<T>, sigma: f32) -> Buffer<T> {
     if sigma >= FINE_SIGMA {
