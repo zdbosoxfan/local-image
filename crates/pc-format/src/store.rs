@@ -17,6 +17,8 @@ use crate::{FormatError, LoadOptions, Result, SaveOptions};
 
 pub(crate) const MANIFEST: &str = "manifest.json";
 pub(crate) const THUMB: &str = "thumb.png";
+/// Largest thumbnail [`crate::read_thumbnail`] reads; a save refuses a larger one.
+pub(crate) const THUMB_READ_LIMIT: usize = 64 << 20;
 pub(crate) const COMPOSITE: &str = "composite/preview.png";
 
 fn tile_path(h: &str) -> String {
@@ -605,8 +607,8 @@ impl PcraftWriter {
         if let Some(t) = &opts.composite {
             previews.push((COMPOSITE, png(t)?));
         }
-        if previews.iter().any(|(name, bytes)| *name == THUMB && bytes.len() > 64 << 20) {
-            return Err(FormatError::LimitExceeded("saved thumbnail exceeds the 64 MiB read limit".into()));
+        if previews.iter().any(|(name, bytes)| *name == THUMB && bytes.len() > THUMB_READ_LIMIT) {
+            return Err(FormatError::LimitExceeded(format!("saved thumbnail exceeds the {} MiB read limit", THUMB_READ_LIMIT >> 20)));
         }
         let manifest = Manifest {
             format_version: FORMAT_VERSION,
