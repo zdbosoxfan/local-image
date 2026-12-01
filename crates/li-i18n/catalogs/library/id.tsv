@@ -1548,7 +1548,6 @@
 	added to the library	ditambahkan ke perpustakaan
 	and	dan
 	comma, separated	dipisahkan koma
-	in the destination. What should the export do?	di tujuan. Apa yang harus dilakukan ekspor?
 	is a raw file (or a format Local Image can't write), so it is never replaced.	adalah file raw (atau format yang tidak dapat ditulis Local Image), jadi tidak pernah diganti.
 	memory only	hanya memori
 	none	tidak ada
@@ -1597,3 +1596,10 @@
 	Edit settings copied	Pengaturan edit disalin
 	Remove this face box (undo with Edit ▸ Undo)	Hapus kotak wajah ini (urungkan dengan Edit ▸ Urungkan)
 	Click to clear these filters	Klik untuk menghapus filter ini
+	Show the layer list	Tampilkan daftar lapisan
+	Hide the layer list	Sembunyikan daftar lapisan
+	Delete this layer?	Hapus lapisan ini?
+	Pick Skin Reference	Pilih Referensi Kulit
+	Pick a skin tone on the photo to enable	Pilih warna kulit pada foto untuk mengaktifkan
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	1 foto memiliki pekerjaan Pengomposisian yang belum disimpan, yang tidak disertakan dalam ekspor ini. Simpan dulu di Pengomposisian.
+	1 file already exists in the destination. What should the export do?	1 file sudah ada di tujuan. Apa yang harus dilakukan ekspor?

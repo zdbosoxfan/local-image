@@ -164,3 +164,6 @@
 	{task} cancelled	{task}：キャンセルしました
 	{task} failed	{task}：失敗しました
 	Assisted Culling complete: {scored} scored, {failed} failed	写真の選別補助が完了しました：{scored}枚を採点、{failed}枚が失敗
+	Couldn't open Compositing: {e}	合成を開けませんでした：{e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count}枚の写真に未保存の合成作業があり、この書き出しには含まれません。先に合成で保存してください。
+	{count} files already exist in the destination. What should the export do?	書き出し先に{count}個のファイルが既に存在します。書き出しをどうしますか？

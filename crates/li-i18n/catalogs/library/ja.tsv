@@ -1470,7 +1470,6 @@
 	XMP Sidecar Preferences	XMPサイドカーの環境設定
 	You can close this: the download continues, and resumes if interrupted.	この画面を閉じてもダウンロードは続行され、中断された場合は再開されます。
 	added to the library	ライブラリに追加されました
-	in the destination. What should the export do?	書き出し先に既に存在します。書き出しをどうしますか？
 	is a raw file (or a format Local Image can't write), so it is never replaced.	はRAWファイル（またはLocal Imageが書き込めない形式）のため、上書きされません。
 	original backed up to	元のファイルは次の場所にバックアップされました：
 	pixels per inch	ピクセル/インチ
@@ -1597,3 +1596,10 @@
 	Edit settings copied	編集設定をコピーしました
 	Remove this face box (undo with Edit ▸ Undo)	この顔の枠を除去（「編集 ▸ 取り消す」で元に戻せます）
 	Click to clear these filters	クリックしてこれらのフィルターを解除
+	Show the layer list	レイヤーリストを表示
+	Hide the layer list	レイヤーリストを隠す
+	Delete this layer?	このレイヤーを削除しますか？
+	Pick Skin Reference	肌の基準を選択
+	Pick a skin tone on the photo to enable	有効にするには写真上の肌色を選択します
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	1枚の写真に未保存の合成作業があり、この書き出しには含まれません。先に合成で保存してください。
+	1 file already exists in the destination. What should the export do?	書き出し先に1個のファイルが既に存在します。書き出しをどうしますか？

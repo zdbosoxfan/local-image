@@ -1548,7 +1548,6 @@
 	added to the library	přidáno do knihovny
 	and	a
 	comma, separated	čárkou oddělené
-	in the destination. What should the export do?	v cílovém umístění. Co má export provést?
 	is a raw file (or a format Local Image can't write), so it is never replaced.	je soubor raw (nebo formát, který Local Image neumí zapisovat), takže není nikdy nahrazen.
 	memory only	pouze paměť
 	none	žádné
@@ -1597,3 +1596,10 @@
 	Edit settings copied	Nastavení úprav zkopírováno
 	Remove this face box (undo with Edit ▸ Undo)	Odebrat tento rámeček obličeje (vrátíte příkazem Upravit ▸ Zpět)
 	Click to clear these filters	Klepnutím tyto filtry zrušíte
+	Show the layer list	Zobrazit seznam vrstev
+	Hide the layer list	Skrýt seznam vrstev
+	Delete this layer?	Smazat tuto vrstvu?
+	Pick Skin Reference	Vybrat referenci pleti
+	Pick a skin tone on the photo to enable	Pro zapnutí vyberte pleťový tón na fotografii
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	1 fotografie má neuloženou práci ve Skládání, kterou tento export vynechá. Nejprve ji uložte ve Skládání.
+	1 file already exists in the destination. What should the export do?	1 soubor už v cílovém umístění existuje. Co má export provést?

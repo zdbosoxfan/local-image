@@ -441,3 +441,32 @@ fn about_contributors_tab_is_translated() {
         .collect();
     assert!(missing.is_empty(), "untranslated in the Contributors tab: {missing:?}\n{text}");
 }
+
+/// The layer list's delete question and the export dialog's existing-files question are painted
+/// in the UI language.
+#[test]
+fn layer_delete_and_existing_files_questions_are_translated() {
+    let ctx = fonts_ctx(lightcraft_engine::CRAFT_FONTS);
+    let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+    app.run("mask.add", serde_json::json!({"kind": "radial", "center": [0.5, 0.5], "rx": 0.1, "ry": 0.1})).unwrap();
+    let id = app.session.active().expect("active photo");
+    app.ui.deleting_layer = app.session.active_mask;
+    let mut dialog = crate::panels::export_dialog::new_dialog("/out".into());
+    if let crate::state::Dialog::Export { existing, .. } = &mut dialog {
+        *existing = Some(2);
+    }
+    li_i18n::set_current(Lang::De);
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        crate::panels::layer_bar::show(&mut app, ui, id);
+        crate::panels::export_dialog::body(&mut app, ui, &mut dialog);
+    });
+    li_i18n::set_current(Lang::En);
+    out.textures_delta.clear();
+    let mut text = String::new();
+    for shape in &out.shapes {
+        collect(&shape.shape, &mut text);
+    }
+    for german in ["Diese Ebene löschen?", "2 Dateien sind im Zielordner bereits vorhanden. Was soll der Export tun?"] {
+        assert!(text.contains(german), "{german:?} not painted in\n{text}");
+    }
+}

@@ -1548,7 +1548,6 @@
 	added to the library	добавлено в библиотеку
 	and	и
 	comma, separated	через запятую
-	in the destination. What should the export do?	в месте назначения. Что следует сделать при экспорте?
 	is a raw file (or a format Local Image can't write), so it is never replaced.	является RAW-файлом (или форматом, который Local Image не может записывать), поэтому никогда не заменяется.
 	memory only	только в памяти
 	none	нет
@@ -1597,3 +1596,10 @@
 	Edit settings copied	Настройки редактирования скопированы
 	Remove this face box (undo with Edit ▸ Undo)	Удалить эту рамку лица (отмена: Правка ▸ Отменить)
 	Click to clear these filters	Щёлкните, чтобы сбросить эти фильтры
+	Show the layer list	Показать список слоев
+	Hide the layer list	Скрыть список слоев
+	Delete this layer?	Удалить этот слой?
+	Pick Skin Reference	Выбрать образец кожи
+	Pick a skin tone on the photo to enable	Чтобы включить, выберите тон кожи на фото
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	У 1 фото есть несохраненная работа в Композитинге, которую этот экспорт не включает. Сначала сохраните ее в Композитинге.
+	1 file already exists in the destination. What should the export do?	1 файл уже есть в месте назначения. Что следует сделать при экспорте?

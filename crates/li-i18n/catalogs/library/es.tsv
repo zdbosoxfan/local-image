@@ -1548,7 +1548,6 @@
 	added to the library	añadido a la biblioteca
 	and	y
 	comma, separated	separados por comas
-	in the destination. What should the export do?	en el destino. ¿Qué debe hacer la exportación?
 	is a raw file (or a format Local Image can't write), so it is never replaced.	es un archivo raw (o un formato que Local Image no puede escribir), por lo que nunca se reemplaza.
 	memory only	solo memoria
 	none	ninguno
@@ -1597,3 +1596,10 @@
 	Edit settings copied	Ajustes de edición copiados
 	Remove this face box (undo with Edit ▸ Undo)	Quitar este recuadro de cara (deshacer con Editar ▸ Deshacer)
 	Click to clear these filters	Haz clic para borrar estos filtros
+	Show the layer list	Mostrar la lista de capas
+	Hide the layer list	Ocultar la lista de capas
+	Delete this layer?	¿Eliminar esta capa?
+	Pick Skin Reference	Elegir referencia de piel
+	Pick a skin tone on the photo to enable	Elige un tono de piel en la foto para activar
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	1 foto tiene trabajo de composición sin guardar, que esta exportación omite. Guárdalo primero en la composición.
+	1 file already exists in the destination. What should the export do?	1 archivo ya existe en el destino. ¿Qué debe hacer la exportación?

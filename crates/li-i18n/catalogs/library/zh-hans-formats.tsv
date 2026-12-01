@@ -164,3 +164,6 @@
 	{task} cancelled	{task}已取消
 	{task} failed	{task}失败
 	Assisted Culling complete: {scored} scored, {failed} failed	辅助筛选完成：已评分 {scored} 张，{failed} 张失败
+	Couldn't open Compositing: {e}	无法打开合成：{e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count} 张照片有未保存的合成工作，此次导出不包含这些内容。请先在合成中保存。
+	{count} files already exist in the destination. What should the export do?	目标位置已存在 {count} 个文件。导出应如何处理？
