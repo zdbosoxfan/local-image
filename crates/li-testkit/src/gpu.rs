@@ -28,10 +28,6 @@ pub fn required_backend() -> wgpu::Backend {
     if cfg!(target_os = "macos") { wgpu::Backend::Metal } else { wgpu::Backend::Vulkan }
 }
 
-fn required_backends() -> wgpu::Backends {
-    if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN }
-}
-
 /// Why `info` is not an acceptable strict-gate adapter, or `Ok` when it is. `pin` is the
 /// optional required name fragment ([`ADAPTER_PIN_ENV`]).
 pub fn check_adapter(info: &wgpu::AdapterInfo, pin: Option<&str>) -> Result<(), String> {
@@ -70,7 +66,8 @@ pub fn hardware_device_with(label: &str, desc: impl FnOnce(&wgpu::Adapter) -> wg
 }
 
 fn request_hardware_device(label: &str, desc: impl FnOnce(&wgpu::Adapter) -> wgpu::DeviceDescriptor<'static>) -> Result<HardwareGpu, String> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: required_backends(), ..wgpu::InstanceDescriptor::new_without_display_handle() });
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor { backends: required_backend().into(), ..wgpu::InstanceDescriptor::new_without_display_handle() });
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         force_fallback_adapter: false,
