@@ -1,4 +1,4 @@
-//! Region painting on V1's fallible planar arrangement. Local Image, GPL-3.0-or-later.
+//! Region painting on pc-pathops' fallible planar arrangement. Local Image, GPL-3.0-or-later.
 //! Face/edge initialization and paint projection follow VectorCraft buildcmds.rs at
 //! d522c1d7be4035bd4f4a84cd6ebfca44f5155092, MIT OR Apache-2.0.
 //! Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors.
@@ -197,8 +197,8 @@ impl Graph {
             ops::shape_builder(&inputs, true).map_err(error)?
         } else {
             // Shape Builder's closed-only mode intentionally excludes unfilled holes.
-            // Use V1's existing full Live Paint map for those inputs. Its legacy helper
-            // returns empty on sweep failure: explicitly reject that outcome, so it
+            // Use pc-pathops' full Live Paint map for those inputs. It returns
+            // empty on sweep failure: explicitly reject that outcome, so it
             // can never become a successful destructive empty edit.
             let native = inputs
                 .iter()
@@ -315,7 +315,7 @@ impl Graph {
         }
         let regions = faces.iter().map(|i| self.faces.get(*i).map(|f| &f.region).ok_or_else(|| error("invalid face index"))).collect::<Result<Vec<_>>>()?;
         // A cutting line splits one filled coverage cell into multiple planar faces.
-        // If all pieces of each selected coverage cell are selected, use V1's exact
+        // If all pieces of each selected coverage cell are selected, use pc-pathops' exact
         // closed arrangement. Reuniting the split cubic pieces through the open-path
         // fallback can refit their boundaries at Pathfinder's 0.01px precision.
         let complete_cells = regions.iter().all(|r| !r.sources.is_empty())

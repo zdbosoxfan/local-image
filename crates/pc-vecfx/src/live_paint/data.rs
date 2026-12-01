@@ -1,5 +1,5 @@
-//! Data-only Live Paint schema, GPL-3.0-or-later. Include this exact source in pc-doc
-//! unchanged; it has no evaluator, renderer, engine or UI dependencies.
+//! Data-only Live Paint schema, GPL-3.0-or-later. Mirrors pc-doc's
+//! vector_design::live::paint_data; projection.rs converts between them through serde.
 use photocraft_doc::{Fill, ShapeStroke};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
