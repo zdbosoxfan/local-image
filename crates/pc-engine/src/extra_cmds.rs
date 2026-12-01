@@ -427,9 +427,11 @@ fn is_empty_layer(l: &Layer) -> bool {
     }
 }
 
+/// Layer › Ungroup Layers: replace the group with its children in place, selecting every former
+/// direct child with the topmost one active, as Photoshop does.
 fn ungroup(s: &mut Session, p: &Value) -> Result<Value> {
     let id = layer_param(s, p)?;
-    s.edit("Ungroup Layers", |doc, active| {
+    let former = s.edit("Ungroup Layers", |doc, active| {
         let path = doc.path_of(id).ok_or(EngineError::NoLayer(id))?;
         let g = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
         let LayerContent::Group(group) = &g.content else {
@@ -444,13 +446,17 @@ fn ungroup(s: &mut Session, p: &Value) -> Result<Value> {
         }
         let sib = if parent.is_empty() { &mut doc.layers } else { doc.layer_at_mut(parent).and_then(Layer::children_mut).ok_or(EngineError::NoLayer(id))? };
         sib.remove(idx);
-        let top = children.last().map(|l| l.id);
+        let ids: Vec<LayerId> = children.iter().map(|l| l.id).collect();
         for (k, l) in children.into_iter().enumerate() {
             sib.insert(idx + k, l);
         }
-        *active = top.or_else(|| doc.top_layer());
-        Ok(())
+        *active = ids.last().copied().or_else(|| doc.top_layer());
+        Ok(ids)
     })?;
+    // An empty group leaves the fallback target the edit set.
+    if let Some(top) = former.last().copied() {
+        crate::layer_multi_cmds::reselect(s, former, Some(top));
+    }
     Ok(Value::Null)
 }
 
@@ -1091,6 +1097,43 @@ mod tests {
         assert_eq!(s.active().unwrap().active_layer, Some(a));
         assert!(doc(&s).layers.iter().all(|l| !l.is_group()));
         assert_eq!(doc(&s).layers.len(), 2);
+    }
+
+    fn select(s: &mut Session, ids: &[LayerId]) {
+        s.execute("layer.select", json!({"layer": ids[0].0})).unwrap();
+        for id in &ids[1..] {
+            s.execute("layer.select", json!({"layer": id.0, "mode": "add"})).unwrap();
+        }
+    }
+
+    fn new_layer(s: &mut Session) -> LayerId {
+        LayerId(s.execute("layer.new.layer", json!({})).unwrap()["layer"].as_u64().unwrap())
+    }
+
+    fn sorted(mut ids: Vec<LayerId>) -> Vec<LayerId> {
+        ids.sort_by_key(|id| id.0);
+        ids
+    }
+
+    /// Every former direct child ends up selected with the topmost active, replacing a selection
+    /// that held another layer too; one undo brings back the group.
+    #[test]
+    fn ungroup_selects_every_former_child_with_topmost_active() {
+        let mut s = session(8);
+        let other = active(&s).id;
+        let (a, b, c) = (new_layer(&mut s), new_layer(&mut s), new_layer(&mut s));
+        select(&mut s, &[a, b, c]);
+        let group = LayerId(s.execute("layer.groupLayers", json!({})).unwrap()["layer"].as_u64().unwrap());
+        select(&mut s, &[other, group]);
+        s.execute("layer.ungroupLayers", json!({"layer": group.0})).unwrap();
+        let st = s.active().unwrap();
+        assert_eq!(st.active_layer, Some(c));
+        assert_eq!(sorted(st.selected_layers()), sorted(vec![a, b, c]));
+        assert!(doc(&s).layer(group).is_none());
+        assert!(s.undo());
+        let children: Vec<LayerId> = doc(&s).layer(group).unwrap().children().unwrap().iter().map(|l| l.id).collect();
+        assert_eq!(children, vec![a, b, c]);
+        assert_eq!(s.active().unwrap().active_layer, Some(group));
     }
 
     #[test]
