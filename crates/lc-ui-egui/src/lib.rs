@@ -82,6 +82,8 @@ mod tests_panels;
 #[cfg(test)]
 mod tests_people;
 #[cfg(test)]
+mod tests_preset_import;
+#[cfg(test)]
 mod tests_quit_unsaved;
 #[cfg(test)]
 mod tests_scroll;

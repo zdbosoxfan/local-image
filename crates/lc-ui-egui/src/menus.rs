@@ -1,6 +1,7 @@
 //! UI-level commands (views, panels, zoom, tools, dialogs) and the menu model shared by the native
 //! menu bar, the shortcut handler and the control channel.
 
+mod preset_import;
 mod reference;
 
 use serde::Serialize;
@@ -1291,64 +1292,31 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
                     crate::is_lut_file(p) || l.ends_with(".zip") || std::path::Path::new(p.as_str()).is_dir()
                 })
                 .collect();
-            let profiles = if lut_paths.is_empty() {
-                0
-            } else {
-                app.session
-                    .execute("profile.import", &json!({"paths": lut_paths}))
-                    .ok()
-                    .and_then(|v| v["imported"].as_array().map(Vec::len))
-                    .unwrap_or(0)
-            };
+            let profiles =
+                (!lut_paths.is_empty()).then(|| app.session.execute("profile.import", &json!({"paths": lut_paths})).map_err(|e| e.to_string()));
             let preset_paths: Vec<&String> = paths.iter().filter(|p| !crate::is_lut_file(p)).collect();
             let r = if preset_paths.is_empty() {
                 Ok(json!({"imported": [], "failed": [], "skipped": 0}))
             } else {
                 app.session.execute("preset.import", &json!({"paths": preset_paths})).map_err(|e| e.to_string())
             };
-            if profiles > 0 {
-                app.toast(
-                    &ctx,
-                    li_i18n::tr_format!(
-                        "Imported {profiles} profile{} (Profile browser ▸ their groups)",
-                        if profiles == 1 { "" } else { "s" },
-                        profiles = profiles
-                    ),
-                );
+            let presets = r.as_ref().ok().filter(|_| !preset_paths.is_empty());
+            match preset_import::toast(profiles.as_ref(), presets) {
+                Some((msg, true)) => app.toast_error(&ctx, msg),
+                Some((msg, false)) => app.toast(&ctx, msg),
+                None => {}
             }
-            if let Ok(v) = &r {
-                let n = v["imported"].as_array().map_or(0, Vec::len);
-                let failed = v["failed"].as_array().map_or(0, Vec::len);
-                let mut msg = match (n, failed) {
-                    (0, 0) => "No new presets".to_string(),
-                    (n, 0) => li_i18n::tr_format!("Imported {n} preset{}", if n == 1 { "" } else { "s" }, n = n),
-                    (n, f) => li_i18n::tr_format!(
-                        "Imported {n} preset{}, {f} file{} not readable",
-                        if n == 1 { "" } else { "s" },
-                        if f == 1 { "" } else { "s" },
-                        f = f,
-                        n = n
-                    ),
-                };
-                // settings with no counterpart here (the other editor's profiles, masks…)
-                let mut skipped: Vec<&str> = v["imported"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .flat_map(|i| i["unmapped"].as_array().into_iter().flatten())
-                    .filter_map(Value::as_str)
-                    .collect();
-                skipped.sort_unstable();
-                skipped.dedup();
-                if !skipped.is_empty() {
-                    let names: Vec<&str> = skipped.iter().take(3).copied().collect();
-                    msg += &format!(" — not carried over: {}{}", names.join(", "), if skipped.len() > 3 { "…" } else { "" });
-                }
-                app.toast(&ctx, msg);
-                if n > 0 {
-                    app.ui.presets = true;
-                }
+            if presets.is_some_and(|v| v["imported"].as_array().is_some_and(|a| !a.is_empty())) {
+                app.ui.presets = true;
             }
+            let r = r.map(|mut v| {
+                if let Some(p) = profiles
+                    && let Some(o) = v.as_object_mut()
+                {
+                    o.insert("profiles".into(), p.unwrap_or_else(|e| json!({"error": e})));
+                }
+                v
+            });
             return Some(r);
         }
         "file.exportPresets" => {
