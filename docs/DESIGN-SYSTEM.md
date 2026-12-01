@@ -91,8 +91,8 @@ remain distinct. `text_secondary_on_fill` is `#c5c5c5` in Pro and `#60606a` in S
 use it for secondary metadata on selected rows, hover and pressed fills, and tabs. Studio Light
 also needs it on the darker canvas and dock surfaces. Choose the foreground when choosing the
 surface; changing only a galley's fallback colour does not replace its baked text colour.
-Other themes retain their existing faint values for this role. Disabled controls retain their
-separate semantics; neither opacity reductions nor arbitrary image pixels belong to this envelope.
+In the other themes it equals `text_faint`. Disabled controls are not part of this role;
+neither opacity reductions nor arbitrary image pixels belong to this envelope.
 
 Studio Light status foregrounds are `accent #5d4fc7`, `warning #82590e`, `danger #b23333`.
 The 37-pair neutral envelope in `theme::tests::secondary_and_status_text_meet_neutral_surface_contrast`
@@ -100,12 +100,11 @@ checks the assigned secondary foreground over Pro's nine and Studio Light's seve
 plus each of the three light status roles over seven surfaces, at an unrounded 4.5:1 minimum.
 This is a foreground/surface contract, not a claim that every widget state is accessible.
 Image preview glyphs use `LibraryRoles::overlay_caution` (exposed by the Library facade),
-which preserves their existing foreground independently of the darker neutral `caution` mapping.
-The existing translucent image-badge backings and text remain unchanged.
+a foreground independent of the darker neutral `caution` mapping.
 
 **Shape.** Radii: `radius_sm` / `radius` / `radius_lg` = Pro 3/4/6, Studio 6/8/12, Classic 0/0/0
 (`li-ui-kit::theme`). Library: buttons and rows 4, windows and menus 6, swatch tile 3 (`SWATCH_RADIUS`),
-badge 6 (`BADGE_RADIUS`). Chrome strokes use the existing shared metrics, typically 1 pt;
+badge 6 (`BADGE_RADIUS`). Chrome strokes use the shared metrics, typically 1 pt;
 keyboard focus uses `li-ui-kit::widget_style::FOCUS_STROKE` and `FOCUS_OUTSET` (both 2 pt).
 Spacing: editor `item_spacing` 8x6, `button_padding` 10x4, `interact_size` 24, `ROW_GAP` 4 between stacked
 panel rows, `TOOLTIP_DELAY` 0.35 s (both `li-ui-kit::theme`). Library: item spacing 6x4, button padding
@@ -125,14 +124,14 @@ and do not establish text-only scaling support.
 **Add a token.** Add common/editor roles to `li-ui-kit::theme::Tokens` and its theme constructors.
 Library-only roles belong in `LibraryRoles`, layout in `Metrics`; update the shared Library profile
 mapping and the flattened compatibility conversions when a Library role is exposed to old callers.
-Use the role and check contrast in light and dark. The kit's frozen pre-merge goldens guard every
-existing value, style and font metric. Do not add a token for a one-off; first try an existing role.
-Debug builds still support `PHOTOCRAFT_THEME_FILE` through the editor facade.
+Use the role and check contrast in light and dark. The kit's golden tests guard every
+token value, style and font metric. Do not add a token for a one-off; first try an existing role.
+Debug builds support `PHOTOCRAFT_THEME_FILE` through the editor facade.
 
-**Font backend.** `li-ui-kit::fonts` builds both inherited fallback profiles from the existing
+**Font backend.** `li-ui-kit::fonts` builds both inherited fallback profiles from the
 `pc-text::fonts` statics; no UI crate embeds another copy of the Latin fonts. The shared scaling
-plugin retains the saved-size first-frame fix. Locale-specific craft-font ordering and the editor's
-lazy system CJK source selection remain in their existing UI adapters.
+plugin applies the saved UI font size from the first frame. Locale-specific craft-font ordering and the
+editor's lazy system CJK source selection stay in each UI adapter.
 
 ## 3. Widget catalogue
 
@@ -145,9 +144,9 @@ file `crates/pc-ui-egui/src/widgets.rs` (`pc`), library file `crates/lc-ui-egui/
 
 The Library and editor command menu rows share `li-commands::widgets`: themed icon gutter,
 button enablement, accessible checked state and row rendering. Each shell supplies translated
-labels, effective shortcut text and its existing monochrome icon painter. The editor's
-`widgets::menu_row_*` and `command_menu_item` remain compatibility adapters; menu navigation,
-scrolling and saved menu tints stay with their established surfaces.
+labels, effective shortcut text and its own monochrome icon painter. The editor's
+`widgets::menu_row_*` and `command_menu_item` are adapters over it; menu navigation,
+scrolling and saved menu tints stay with each shell.
 
 ### Editor (`pc`)
 
@@ -155,8 +154,8 @@ scrolling and saved menu tints stay with their established surfaces.
 | --- | --- |
 | `card` / `card_ex` | Dock card with pill-tab header, collapsible; `card(ui, id, &tabs, &mut sel, \|ui, i\| ..)` |
 | `module_switcher` | Shared title-bar module picker; the first control in the right-to-left group in every module/persona |
-| `preferences_tab` | Shared accessible Preferences navigation for application, Library/Develop and AI pages |
-| `pill_tab` (`_translated`) | One tab in a strip or a two-way switch: `pill_tab(ui, "Layers", on)` |
+| `preferences_tab` | Shared accessible Preferences navigation for application, Library/Develop and AI pages; sized by `PREFERENCES_TAB_HEIGHT`, `PREFERENCES_TAB_INSET`, `PREFERENCES_TAB_TEXT_MARGIN` |
+| `pill_tab` (`_translated`) | One tab in a strip or a two-way switch: `pill_tab(ui, "Layers", on)`; sized by `PILL_TAB_FONT_SIZE`, `PILL_TAB_PADDING`, `PILL_TAB_HEIGHT` |
 | `surface` | Flat or Classic-bevelled box behind custom content |
 | `drop_line` | Accent insertion line while dragging onto a row |
 | `slider` / `slider_row` (`_translated`) | Thin slider; labelled row with value field and optional gradient track |
@@ -202,8 +201,11 @@ Also in `pc-ui-egui/src/icons.rs`: `icons::button` (square icon button), `rail_b
 | `tool_button` | Tool-strip button with tool image |
 | `modal` | Shared Preferences fallback with a stable top anchor and egui modal focus/backdrop |
 | `panel_content` | Standard inset for Develop section content and Add tool actions (`theme::PANEL_CONTENT_MARGIN`) |
-| `checkbox`, `choice_menu` | Shared Preferences checkbox and dropdown shell; callers retain legacy automation IDs |
-| `dropdown` | Borderless text + chevron button that opens a menu |
+| `develop_body` | Inset body of a Develop section (`theme::DEVELOP_INSET`) |
+| `panel_note` | Small dim note in a panel (token type and `text_dim`), e.g. profile availability |
+| `checkbox`, `choice_menu` | Shared Preferences checkbox and dropdown shell; callers keep their automation IDs; rows share `PREFERENCES_BODY_WIDTH`, choices use `BUTTON_FONT_SIZE`, `CONTROL_FONT_SIZE` and `DROPDOWN_ARROW_SPACE` |
+| `dropdown` | Borderless text + chevron button that opens a menu; elides its label to the available width, so use it instead of a fixed-width `ComboBox` |
+| `profile_choice` | Camera/lens profile picker: labelled, width-bounded combo on theme text and panel inset tokens; choices carry group headings and automation ids (`combo:<id>` / `choice:<id>:<profile>`). Used in Develop and the profile browser |
 | `color_swatch` | Colour sample tile, optionally a selectable choice; `SWATCH_RADIUS` 3 |
 | `range_strip` | Caption over a colour strip with selected window(s) outlined; `RANGE_STRIP_H` 14 |
 | `image_badge` | Badge over photo pixels (`overlay_bg`/`overlay_fg`); `BADGE_H` 24, `BADGE_RADIUS` 6 |
@@ -224,20 +226,19 @@ accessible labels, register automation IDs, and text fields adapt to the availab
 `li-ui-kit::widgets` owns the paired icon action, colour tile/swatch, choice shell, selection/tab,
 separator, heading, text button and checkbox controls, plus the automation registry and disabled
 reason tooltip. `Profile::Editor` and `Profile::Library` select the inherited theme vocabulary and
-layout; both old `widgets.rs` modules are compatibility adapters for these pairs. Callers retain
+layout; both `widgets.rs` modules are adapters for these pairs. Callers retain
 translation, tool-icon selection, numeric edit ownership, and document/session state.
 
 `li-ui-kit::widget_style` holds the inherited reusable geometry and type tokens. Colours come from
-`theme::Tokens`; both palettes keep their established appearance. Transparent Library colour tiles
-now use the same transparency checker as Editor tiles. Selection controls and section-enable controls
+`theme::Tokens`. Library and Editor colour tiles share one transparency checker. Selection controls and section-enable controls
 also expose their selected/checked state and keyboard focus.
 
 `li-ui-kit::slider` owns range mapping, drag/release/fine-motion accumulation, nudge quantization,
-and gradient/track painting. Editor and hollow Library thumbs retain their profiles; Library numeric
-owner/draft guards remain in the Library adapter. Library tracks use continuous gradients instead of
-48 sampled rectangles; this reaches both gradient endpoints exactly.
+and gradient/track painting. Editor and hollow Library thumbs have separate profiles; Library numeric
+owner/draft guards stay in the Library adapter. Library tracks paint continuous gradients that reach
+both endpoints exactly.
 
-`li-ui-kit::histogram` borrows existing 256-bin histograms (`u32`/`u64`) with Editor ribbon and Library
+`li-ui-kit::histogram` borrows the caller's 256-bin histograms (`u32`/`u64`) with Editor ribbon and Library
 sqrt/luma profiles. Scope colour roles live in `Tokens`. Clipping responds to click and keyboard.
 Domain statistics and cached metadata stay in their callers.
 
@@ -247,12 +248,12 @@ persistent Details / History. History never enters saved settings and dismissal 
 
 ## 4. Icons
 
-Backend: `li-ui-kit::icons` interns the existing registries by SVG content, prepares white SVGs
-lazily, rasterizes through the existing egui_extras/resvg implementation, and shares one per-context
+Backend: `li-ui-kit::icons` interns the icon registries by SVG content, prepares white SVGs
+lazily, rasterizes through egui_extras/resvg, and shares one per-context
 texture cache across image widgets, Library painters and colour tools. The normal resident limits
 are 1024 entries and 8 MiB; textures used in the current frame remain alive until they can be retired.
 Keys use physical pixels, stroke profile, tint, disabled state and texture options. Interface strokes
-retain 1.75 px; tools retain their sourced 2 px (or 1.5 px) geometry. Public IDs and artwork are unchanged.
+are 1.75 px; tools keep their sourced 2 px (or 1.5 px) geometry.
 
 Owner decision 2026-10-13: industry-standard **monochrome line icons**, the set PhotoCraft and VectorCraft
 ship. The hand-drawn Glossy Duotone tool icons and LightCraft's code-painted glyphs are retired.
@@ -275,7 +276,7 @@ ship. The hand-drawn Glossy Duotone tool icons and LightCraft's code-painted gly
   light themes). Selection tools are blue, retouch green, paint orange, shapes cyan, transform/crop
   purple, measure slate, samplers yellow, Liquify pink; navigation and panels stay neutral.
 - **Size.** Draw at about half the button box (`box_size * 0.52`); tool buttons draw 20 to 24 px
-  (`(box_size * 0.62).clamp(20, 24)`). Rasterize at the physical pixel size (both renderers already do).
+  (`(box_size * 0.62).clamp(20, 24)`). Rasterize at the physical pixel size (both renderers do).
 - **Use.** Editor: `icons::button(ui, "name", box, selected, "Tooltip")`, `icons::tool_button`, or
   `widgets::icon_action`; tool images via `icons::tool_icon` / `icons::paint_tool`. Library/Develop:
   `widgets::icon_button(ui, id, Icon::X, size, active, enabled, "Tooltip")` and `icons::paint_tool`;
@@ -477,19 +478,3 @@ In practice: no `Color32::from_rgb` or `from_gray` in chrome, no `rect_filled` f
 `ui.checkbox`/`ComboBox`/`ui.button` where `widgets::` has one, no private copy of a widget in a panel file.
 A new widget goes in `widgets.rs` with a doc comment saying what it is for and where it is used, themes
 through tokens, names itself for accessibility, and replaces every ad hoc copy in the same change.
-
-Optics uses `lc-ui-egui::widgets::checkbox` (registered accessibility/test ID),
-`develop_body` (theme `DEVELOP_INSET`) and `panel_note` (token small type/dim text).
-These shared helpers style the profile master, lens-database switch and profile
-availability note in both themes. Dropdowns elide labels to the available width.
-The RAW Look row uses the same eliding dropdown and parameter slider widgets;
-it keeps their widths within the available panel body instead of fixed ComboBox
-minimum widths. The headless lens test verifies declared panel/window bounds.
-Shared navigation metrics retain the existing pill typography/padding/height as
-`PILL_TAB_FONT_SIZE`, `PILL_TAB_PADDING`, `PILL_TAB_HEIGHT`. Preferences navigation uses
-`PREFERENCES_TAB_HEIGHT`, `PREFERENCES_TAB_INSET`, `PREFERENCES_TAB_TEXT_MARGIN`.
-Library Preferences rows share `PREFERENCES_BODY_WIDTH`; choices use `BUTTON_FONT_SIZE`,
-`CONTROL_FONT_SIZE` and `DROPDOWN_ARROW_SPACE`. These metrics preserve the existing visual sizes.
-`widgets::profile_choice` is the shared camera/lens profile picker: a labelled, width-bounded
-combo using theme text and panel inset tokens. Its choices carry group headings and automation
-ids (`combo:<id>` / `choice:<id>:<profile>`), and it is used in Develop and the profile browser.
