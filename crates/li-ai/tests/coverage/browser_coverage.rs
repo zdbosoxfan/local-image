@@ -669,7 +669,6 @@ fn cache_roundtrip_and_fetch() {
 
 #[test]
 fn fetch_template_rejects_bad_names() {
-    let dir = unique_temp_dir("li-browser-template");
     let cfg = Config { templates: "https://example.com/templates".to_string(), ..Default::default() };
     let net = FakeNet { bodies: BTreeMap::new(), head: None };
 
@@ -679,7 +678,6 @@ fn fetch_template_rejects_bad_names() {
         // error message should mention "bad template name"
         // (not checked to allow variation)
     }
-    cleanup(&dir);
 }
 
 // plan
