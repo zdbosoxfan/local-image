@@ -342,7 +342,7 @@ pub fn read_profiles_xml(bytes: &[u8]) -> Result<Vec<(String, String)>, String> 
 }
 
 #[test]
-fn dsfix_profile_xml_accepts_bom_and_names_reject_invalid_xml_scalars() {
+fn profile_xml_accepts_bom_and_names_reject_noncharacters() {
     let xml = "\u{feff}<?xml version=\"1.0\"?><Profiles><Profile name=\"sRGB\" filename=\"srgb.icc\"/></Profiles>";
     assert_eq!(read_profiles_xml(xml.as_bytes()).unwrap(), vec![("sRGB".into(), "srgb.icc".into())]);
     for bad in ["bad\u{fffe}", "bad\u{ffff}"] {
