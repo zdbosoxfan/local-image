@@ -385,6 +385,14 @@ pub struct MetadataM {
     pub psd_global_blocks: Vec<(String, String, Hash)>,
 }
 
+/// Symbol master mirror: surfaces/blobs use the same content-addressed storage as root layers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SymbolDefM {
+    pub id: photocraft_doc::SymbolId,
+    pub name: String,
+    pub layers: Vec<LayerM>,
+}
+
 #[cfg(test)]
 mod channel_tests {
     use super::*;
@@ -417,12 +425,4 @@ mod channel_tests {
         assert_eq!(c.opacity, 0.5);
         assert_eq!(c.indicates, photocraft_doc::ColorIndicates::MaskedAreas);
     }
-}
-
-/// Symbol master mirror: surfaces/blobs use the same content-addressed storage as root layers.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SymbolDefM {
-    pub id: photocraft_doc::SymbolId,
-    pub name: String,
-    pub layers: Vec<LayerM>,
 }
