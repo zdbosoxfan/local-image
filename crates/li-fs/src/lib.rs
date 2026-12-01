@@ -690,7 +690,7 @@ pub fn write_new(path: &Path, data: &[u8]) -> io::Result<()> {
     write_new_unique(&mut std::iter::once(path.to_path_buf()), data).map(|_| ())
 }
 pub fn write_new_with(path: &Path, fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>, verify: &mut dyn FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
-    write_new_with_interrupted(path, fill, verify, &Interrupt::NONE)
+    write_new_with_inner(path, fill, verify, &Interrupt::NONE, false).map(|_| ())
 }
 /// Publish a verified new file and retain the file actually created by this write.
 /// The read/write handle is held across rename/link publication, or is the original
@@ -703,15 +703,6 @@ pub fn write_new_with_receipt(
     verify: &mut dyn FnMut(&Path) -> io::Result<()>,
 ) -> io::Result<File> {
     write_new_with_inner(path, fill, verify, &Interrupt::NONE, true)?.ok_or_else(|| io::Error::other("publication did not retain its file handle"))
-}
-/// Verified new-file write with cancellation during fallback publication as well as before commit.
-pub fn write_new_with_interrupted(
-    path: &Path,
-    fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
-    verify: &mut dyn FnMut(&Path) -> io::Result<()>,
-    interrupt: &Interrupt<'_>,
-) -> io::Result<()> {
-    write_new_with_inner(path, fill, verify, interrupt, false).map(|_| ())
 }
 fn write_new_with_inner(
     path: &Path,
