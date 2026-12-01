@@ -628,17 +628,20 @@ fn filter_row(row: &[u8], prev: Option<&[u8]>, bpp: usize, scratch: &mut [u8], o
             c
         }
     };
+    let filtered = |kind: u8, i: usize| {
+        let x = row[i];
+        match kind {
+            1 => x.wrapping_sub(left(i)),
+            2 => x.wrapping_sub(up(i)),
+            3 => x.wrapping_sub(((u16::from(left(i)) + u16::from(up(i))) / 2) as u8),
+            _ => x.wrapping_sub(paeth(left(i), up(i), ul(i))),
+        }
+    };
     let cost = |v: &[u8]| v.iter().map(|&b| u64::from((b as i8).unsigned_abs())).sum::<u64>();
     let mut best = (cost(row), 0u8);
     for kind in 1u8..=4 {
-        for i in 0..n {
-            let x = row[i];
-            scratch[i] = match kind {
-                1 => x.wrapping_sub(left(i)),
-                2 => x.wrapping_sub(up(i)),
-                3 => x.wrapping_sub(((u16::from(left(i)) + u16::from(up(i))) / 2) as u8),
-                _ => x.wrapping_sub(paeth(left(i), up(i), ul(i))),
-            };
+        for (i, s) in scratch[..n].iter_mut().enumerate() {
+            *s = filtered(kind, i);
         }
         let c = cost(&scratch[..n]);
         if c < best.0 {
@@ -650,16 +653,7 @@ fn filter_row(row: &[u8], prev: Option<&[u8]>, bpp: usize, scratch: &mut [u8], o
         out.extend_from_slice(row);
         return;
     }
-    for i in 0..n {
-        let x = row[i];
-        scratch[i] = match best.1 {
-            1 => x.wrapping_sub(left(i)),
-            2 => x.wrapping_sub(up(i)),
-            3 => x.wrapping_sub(((u16::from(left(i)) + u16::from(up(i))) / 2) as u8),
-            _ => x.wrapping_sub(paeth(left(i), up(i), ul(i))),
-        };
-    }
-    out.extend_from_slice(&scratch[..n]);
+    out.extend((0..n).map(|i| filtered(best.1, i)));
 }
 
 const ADLER_MOD: u32 = 65_521;
