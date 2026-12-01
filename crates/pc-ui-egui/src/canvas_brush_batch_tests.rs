@@ -497,3 +497,31 @@ fn blob_brush_stroke_width_follows_pen_pressure() {
     assert_eq!(preview.get(90, 46)[3], 0.0);
     assert_eq!(preview.get(90, 53)[3], 0.0);
 }
+
+#[test]
+fn bigbrush_worker_that_dies_reports_the_lost_stroke() {
+    // A panic on the stroke thread closes its channels; the UI may notice on either one first.
+    for output_closed in [true, false] {
+        let mut h = worker_harness();
+        let before = strokes(&h);
+        button(&mut h, 40.0, 50.0, true);
+        // The first move is egui's drag start; the swap below follows it.
+        let q = pos(&h, 100.0, 50.0);
+        h.input_mut().events.push(egui::Event::PointerMoved(q));
+        h.run_steps(1);
+        let (input, requests) = std::sync::mpsc::sync_channel(1);
+        let (responses, output) = std::sync::mpsc::sync_channel(1);
+        drop(requests);
+        let open_output = (!output_closed).then_some(responses);
+        let dead = super::stroke::StrokeWorker { input, output, cancel: Default::default(), busy: false };
+        h.state_mut().live_stroke.as_mut().unwrap().worker = Some(dead);
+        let q = pos(&h, 160.0, 50.0);
+        h.input_mut().events.push(egui::Event::PointerMoved(q));
+        h.run_steps(1);
+        assert!(h.state().live_stroke.is_none());
+        assert!(h.state().drag.is_none());
+        assert!(h.state().ui.status_error && !h.state().ui.status.is_empty(), "output closed: {output_closed}");
+        assert_eq!(strokes(&h), before);
+        drop(open_output);
+    }
+}
