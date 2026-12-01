@@ -78,7 +78,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ordered_finite_tables_match_the_previous_renderer() {
+    fn ordered_finite_tables_match_the_raised_cosine_region_formula() {
         for splits in [[25.0, 50.0, 75.0], [8.0, 37.0, 92.0], [0.0, 0.0, 100.0]] {
             for amounts in [[0.0; 4], [90.0, -80.0, -70.0, 60.0], [-100.0, 30.0, 70.0, 100.0]] {
                 let c = ToneCurve {
