@@ -29,6 +29,7 @@ mod large_psb;
 mod modes;
 mod multichannel_resources;
 mod orientation;
+mod overwrite_original;
 mod pattern_fill_psd;
 mod psd32_export;
 mod psd_block_alignment;
