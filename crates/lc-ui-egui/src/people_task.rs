@@ -205,7 +205,8 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
                     task.failed = true;
                 }
                 app.ui.people.names.clear();
-                app.ui.people.notice = li_i18n::tr_format!("Skipped {n} headshots without exactly one face", n = skipped);
+                app.ui.people.notice =
+                    if skipped == 0 { String::new() } else { li_i18n::tr_format!("Skipped {n} headshots without exactly one face", n = skipped) };
                 changed = true;
             }
             Ok(Event::Done(result)) => {
@@ -385,6 +386,32 @@ mod ds2_tests {
         poll(&mut app, &egui::Context::default());
         assert_eq!(app.session.smart.people.data.people.len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn headshot_seeding_with_nothing_skipped_shows_no_skip_notice() {
+        let dir = std::env::temp_dir().join(format!("headshot-no-skips-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut image = li_raster::Rgba8::filled(16, 16, [255, 0, 0, 255]);
+        for y in 0..8 {
+            for x in 0..8 {
+                image.set(x, y, [255; 4]);
+            }
+        }
+        let png = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&image), &Default::default()).unwrap();
+        std::fs::write(dir.join("Jane.png"), png).unwrap();
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::new(), Default::default());
+        app.session.smart.prefs.faces_enabled = true;
+        app.session.smart.people.tagger = Some(Arc::new(lightcraft_engine::smart_sort::people::MockFaces));
+        start(&mut app, &[], Some(dir.to_string_lossy().into_owned())).unwrap();
+        let job = app.people_task.as_ref().unwrap().job.clone();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while job.status().step != Some((1, 1)) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        poll(&mut app, &egui::Context::default());
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(app.session.smart.people.data.people.len(), 1);
+        assert_eq!(app.ui.people.notice, "");
     }
     #[test]
     fn ds2_disconnected_face_worker_reports_failure_and_does_not_advance() {
