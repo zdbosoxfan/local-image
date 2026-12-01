@@ -33,21 +33,25 @@ pub fn cursor(ctx: &egui::Context, name: &str, p: egui::Pos2, hot: Vec2, size: f
     });
 }
 
+/// The vector-persona icon drawn for `t`, if it has one.
+fn vector_icon(t: Tool) -> Option<&'static str> {
+    let id = format!("{t:?}");
+    li_ui_kit::vector_icon_data::ICONS.iter().find(|(tool, _, _)| *tool == id).map(|(_, name, _)| *name)
+}
+
 pub fn tool_icon_name_for(t: Tool, persona: photocraft_engine::toolsets::Persona) -> &'static str {
-    if persona == photocraft_engine::toolsets::Persona::Vector || t.key() == '\0' {
-        let id = format!("{t:?}");
-        if let Some((_, name, _)) = li_ui_kit::vector_icon_data::ICONS.iter().find(|(tool, _, _)| *tool == id) {
-            return name;
-        }
+    if persona == photocraft_engine::toolsets::Persona::Vector
+        && let Some(name) = vector_icon(t)
+    {
+        return name;
     }
     tool_icon_name(t)
 }
 pub fn tool_icon_name(t: Tool) -> &'static str {
-    if t.key() == '\0' {
-        let id = format!("{t:?}");
-        if let Some((_, name, _)) = li_ui_kit::vector_icon_data::ICONS.iter().find(|(tool, _, _)| *tool == id) {
-            return name;
-        }
+    if t.key() == '\0'
+        && let Some(name) = vector_icon(t)
+    {
+        return name;
     }
     match t {
         Tool::Move => "move",
