@@ -496,8 +496,7 @@ fn dehaze_keeps_shadows_beside_a_window_out_of_black() {
 
 #[test]
 fn previews_approximate_full_size() {
-    let (clean, noisy) = texture_scene(240);
-    let _ = clean;
+    let (_, noisy) = texture_scene(240);
     let hazy = hazy_scene(240, 240);
     let mut s = settings();
     s.detail.nr_luminance = 40.0;
