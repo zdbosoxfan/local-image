@@ -190,7 +190,7 @@ impl PathPair {
         Self::with_starts(a, b, (None, None))
     }
     /// Explicit first-contour start anchors win over the automatic least-twist match.
-    /// The shared persisted BlendSpec has no clicked-start field yet.
+    /// The persisted BlendSpec stores no clicked start, so documents always use [`Self::new`].
     pub fn with_starts(a: &Path, b: &Path, starts: (Option<usize>, Option<usize>)) -> Result<Self> {
         validate_path(a)?;
         validate_path(b)?;
@@ -216,7 +216,7 @@ impl PathPair {
             let mut matched = Vec::new();
             for (i, x) in sa.iter().enumerate() {
                 let role = depth(sa, i);
-                // Spatial contour correspondence in each key's normalized component frame.
+                // Spatial contour correspondence, normalized to each key's whole-path bounds.
                 let (ba, bb) = (ga.bounds().unwrap_or(geom::Rect::ZERO), gb.bounds().unwrap_or(geom::Rect::ZERO));
                 let norm_center = |s: &geom::SubPath, frame: geom::Rect| (bounds(s).center() - frame.center()) / frame.width().max(frame.height()).max(1e-9);
                 let j = sb

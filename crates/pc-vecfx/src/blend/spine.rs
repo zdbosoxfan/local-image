@@ -1,7 +1,7 @@
 //! Spine arc-length placement adapted from VectorCraft doc/blend.rs at
 //! d522c1d7be4035bd4f4a84cd6ebfca44f5155092 (MIT OR Apache-2.0).
 //! Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors.
-//! Uses V1's curve-length metric and native exact curve tangents; lookup is bounded.
+//! Uses photocraft-pathops curve lengths and exact curve tangents; lookup is bounded.
 use super::{Result, correspondence::section, error, validate_path};
 use photocraft_doc::Path;
 use photocraft_geom::Point;
