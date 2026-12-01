@@ -152,6 +152,7 @@ impl Lua {
 struct LuaParser<'a> {
     s: &'a [u8],
     i: usize,
+    depth: usize,
 }
 
 impl LuaParser<'_> {
@@ -266,6 +267,15 @@ impl LuaParser<'_> {
         std::str::from_utf8(&self.s[start..self.i]).ok().and_then(|t| t.parse().ok()).map_or_else(|| self.err("bad number"), Ok)
     }
     fn value(&mut self) -> Result<Lua, String> {
+        if self.depth >= 64 {
+            return self.err("Lua settings exceed nesting limit");
+        }
+        self.depth += 1;
+        let result = self.value_inner();
+        self.depth -= 1;
+        result
+    }
+    fn value_inner(&mut self) -> Result<Lua, String> {
         self.skip_ws();
         let Some(&c) = self.s.get(self.i) else { return self.err("unexpected end") };
         match c {
@@ -371,7 +381,10 @@ impl LuaParser<'_> {
 
 /// Parse a Lua table literal, optionally preceded by `name =` or `return`.
 pub fn parse_lua(text: &str) -> Result<Lua, String> {
-    let mut p = LuaParser { s: text.as_bytes(), i: 0 };
+    if text.len() > 16 << 20 {
+        return Err("Lua settings exceed 16 MiB".into());
+    }
+    let mut p = LuaParser { s: text.as_bytes(), i: 0, depth: 0 };
     p.skip_ws();
     let save = p.i;
     match p.ident().as_deref() {
@@ -686,6 +699,17 @@ text]], z = ZSTR "loc" }"#,
         assert_eq!(arr[..2], [Lua::Num(-25.0), Lua::Num(16.0)]);
         assert_eq!(arr[2], Lua::Str("long\ntext".into()));
         assert!(parse_lua("s = { a = ").is_err());
+    }
+
+    #[test]
+    fn deeply_nested_lua_is_an_error_not_a_stack_overflow() {
+        // "- " and not "-": two dashes start a comment
+        for open in ["{", "- "] {
+            let err = parse_lua(&format!("s = {}", open.repeat(100_000))).unwrap_err();
+            assert!(err.contains("nesting limit"), "{err}");
+        }
+        let nested = format!("s = {}1{}", "{ ".repeat(32), " }".repeat(32));
+        assert!(parse_lua(&nested).is_ok());
     }
 
     #[test]
