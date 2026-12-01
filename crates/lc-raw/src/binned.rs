@@ -408,8 +408,8 @@ mod tests {
                 d[6 * raw.width + 5] = 16383;
             }
             for k in [2, 4, 6, 8] {
-                let old = raw.develop_binned(k, 0.99).unwrap().unwrap();
-                let new = raw
+                let plain = raw.develop_binned(k, 0.99).unwrap().unwrap();
+                let hooked = raw
                     .develop_binned_with(k, 0.99, |n, scale| {
                         assert_eq!(scale, k / 2);
                         assert_eq!((n.width, n.height), (2 * (40 / k), 2 * (32 / k)));
@@ -418,8 +418,8 @@ mod tests {
                     })
                     .unwrap()
                     .unwrap();
-                assert_eq!((new.width, new.height), (old.width, old.height));
-                for (a, b) in new.data.iter().zip(&old.data) {
+                assert_eq!((hooked.width, hooked.height), (plain.width, plain.height));
+                for (a, b) in hooked.data.iter().zip(&plain.data) {
                     for c in 0..3 {
                         assert!((a[c] - b[c]).abs() < 2e-7, "{pattern} k={k}: {a:?} {b:?}");
                     }
