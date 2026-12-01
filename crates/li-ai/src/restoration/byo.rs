@@ -656,16 +656,15 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
-}
 
-#[cfg(test)]
-#[test]
-fn same_name_in_different_folders_remains_visible() {
-    let files = [
-        InstalledFile { folder: "folder-a".into(), name: "CodeFormer.pth".into() },
-        InstalledFile { folder: "folder-b".into(), name: "CodeFormer.pth".into() },
-    ];
-    let models = detect(&ObjectInfo::default(), &files);
-    assert_eq!(models.len(), 2);
-    assert_ne!(models[0].identity("host"), models[1].identity("host"));
+    #[test]
+    fn same_name_in_different_folders_remains_visible() {
+        let files = [
+            InstalledFile { folder: "folder-a".into(), name: "CodeFormer.pth".into() },
+            InstalledFile { folder: "folder-b".into(), name: "CodeFormer.pth".into() },
+        ];
+        let models = detect(&ObjectInfo::default(), &files);
+        assert_eq!(models.len(), 2);
+        assert_ne!(models[0].identity("host"), models[1].identity("host"));
+    }
 }

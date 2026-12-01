@@ -324,6 +324,8 @@ fn execute_checked(client: &ComfyClient, task: Task, source: &RgbaImage, ctl: &J
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use image::Rgba;
 
     #[test]
     fn probe_honours_timeout_and_cancellation() {
@@ -357,9 +359,6 @@ mod tests {
         assert!(error.to_string().contains("model changed"));
         assert!(server.prompts().is_empty());
     }
-
-    use super::*;
-    use image::Rgba;
 
     fn info() -> ObjectInfo {
         ObjectInfo(crate::mock::object_info())
