@@ -331,8 +331,7 @@ fn step_after_save(app: &mut PhotocraftApp, saved: Result<serde_json::Value, Str
         prompt.next_file = Some(file);
         return false;
     }
-    refresh(&file);
-    step_from(app, Some(&file), 1);
+    saved_and_next(app, &file);
     true
 }
 
