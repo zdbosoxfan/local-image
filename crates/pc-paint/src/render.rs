@@ -963,8 +963,7 @@ impl StrokeRenderer {
     }
 
     /// Composite the finished live stroke once, replacing previous tail tiles directly from
-    /// `pre`. The old path first restored the whole tail rectangle, then blended the base and
-    /// tail in two separate passes. Tile overrides select the finished coverage before blending.
+    /// `pre`. Tile overrides select the finished coverage before blending.
     pub fn composite_live(
         &mut self,
         pre: &Surface,
@@ -1336,7 +1335,7 @@ mod live_tile_tests {
                     let point = StrokePoint::new(x, y, pressure);
                     old.push(&[point]);
                     new.push(&[point]);
-                    // The pre-change LiveStroke algorithm is kept here as a pixel oracle.
+                    // Oracle: restore the previous tail from `pre`, composite the stroke, then its tail preview (two passes).
                     if !old_tail.is_empty() {
                         previous.write_region(old_tail, &pre.read_region(old_tail));
                         old.mark_dirty(old_tail);
