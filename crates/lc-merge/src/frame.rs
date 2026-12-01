@@ -147,6 +147,8 @@ fn develop_frame(raw: &RawImage, method: lightcraft_raw::Method) -> Result<(RgbF
     let normalized = raw.normalized().map_err(|e| MergeError::Decode(e.to_string()))?;
     let mut image = lightcraft_raw::demosaic_balanced(normalized, method, &Default::default(), raw.as_shot_wb());
     let sensor_clip = detect_clip(&image);
+    // Each input gets its own ordered lens corrections before registration: a merged
+    // mosaic has no source lens frame left to correct.
     let clip = apply_lens_opcodes(&raw.opcodes.list3, &mut image, sensor_clip);
     let crop = raw.crop.clipped(image.width, image.height);
     if crop.width > 0 && crop.height > 0 && crop != Rect::new(0, 0, image.width, image.height) {
@@ -208,8 +210,6 @@ pub fn load_frame(bytes: &[u8], max_edge: Option<usize>, orient: bool) -> Result
     let exposure = exif_exposure(&metadata);
     if lightcraft_raw::probe(bytes).is_some() {
         let raw = lightcraft_raw::decode(bytes).map_err(|e| MergeError::Decode(e.to_string()))?;
-        // Each panorama input must have its own ordered camera-RGB corrections
-        // applied before registration. The final mosaic has no source lens frame.
         let small = max_edge.is_some_and(|m| m <= 1200);
         let method = if small { lightcraft_raw::Method::Bilinear } else { lightcraft_raw::Method::Auto };
         let (mut image, clip) = develop_frame(&raw, method)?;
