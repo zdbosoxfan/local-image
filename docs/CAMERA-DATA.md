@@ -98,6 +98,7 @@ not a universal image-quality score: colored or partly clipped bins need not bec
 Full CC0 repository evaluation: build the audit with `--features testgen`, copy its executable to
 `target/camdata-corpus/camdata_audit`, then run `python3 scripts/camera_corpus.py`. Downloads
 stream to target/ and verify the repository SHA-256; `--download-only` and `--audit-only` split
-those stages. Logs distinguish decoder errors from calibration/header failures. The highlight
+those stages. The raw.pixls.us listing is cached in target/camdata-reference/ and its date is
+printed on each run; `--refresh-listing` downloads it again. Logs distinguish decoder errors from calibration/header failures. The highlight
 census uses valid-image sensor bins, reanchors black phases/deltas and separates full from partial
 clipping.
