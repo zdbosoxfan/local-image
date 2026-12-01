@@ -25,7 +25,7 @@ impl State {
     pub fn open(&mut self, s: &Session, access: Access, ids: &[LayerId]) -> Result<()> {
         let plan = recolor::begin(s, access, ids)?;
         self.count = plan.colors.len();
-        self.hex = plan.rows.iter().map(|r| hex(r.to)).collect();
+        self.hex = row_hex(&plan);
         self.plan = Some(plan);
         self.generation = self.generation.wrapping_add(1);
         self.preview = None;
@@ -45,6 +45,10 @@ impl State {
 }
 fn hex(c: Color) -> String {
     c.to_rgba8()[..3].iter().map(|v| format!("{v:02X}")).collect()
+}
+/// The hex text shown for each row's assigned colour.
+fn row_hex(plan: &Plan) -> Vec<String> {
+    plan.rows.iter().map(|r| hex(r.to)).collect()
 }
 fn valid_hex(value: &str) -> bool {
     value.len() == 6 && value.bytes().all(|b| b.is_ascii_hexdigit())
@@ -86,7 +90,7 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
                     match plan.reduce(state.count, plan.seed) {
                         Ok(()) => {
                             state.dirty = true;
-                            state.hex = plan.rows.iter().map(|r| hex(r.to)).collect();
+                            state.hex = row_hex(plan);
                         }
                         Err(e) => error = Some(e.to_string()),
                     }
@@ -141,13 +145,13 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
                 if ui.button(tl!("Randomize Order")).clicked() {
                     plan.seed = plan.seed.wrapping_add(1);
                     plan.randomize_order(plan.seed);
-                    state.hex = plan.rows.iter().map(|r| hex(r.to)).collect();
+                    state.hex = row_hex(plan);
                     state.dirty = true;
                 }
                 if ui.button(tl!("Randomize Saturation/Brightness")).clicked() {
                     plan.seed = plan.seed.wrapping_add(1);
                     plan.randomize_saturation_brightness(plan.seed);
-                    state.hex = plan.rows.iter().map(|r| hex(r.to)).collect();
+                    state.hex = row_hex(plan);
                     state.dirty = true;
                 }
             });
@@ -181,7 +185,7 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
             match plan.move_color(color, row) {
                 Ok(()) => {
                     state.dirty = true;
-                    state.hex = plan.rows.iter().map(|r| hex(r.to)).collect();
+                    state.hex = row_hex(plan);
                 }
                 Err(e) => error = Some(e.to_string()),
             }
