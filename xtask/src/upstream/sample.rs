@@ -24,12 +24,36 @@ pub const SAMPLE: &str = "docs/upstream/sample-69.txt";
 struct Row {
     key: String,
     sha: String,
-    /// `clean` (the patch applies as it is), `merged` (only three-way), `conflict`, `refused` or
-    /// `error`.
-    outcome: &'static str,
+    outcome: Ending,
     /// Files placed by following an upstream rename.
     followed: usize,
     detail: String,
+}
+
+/// How the port of a commit ended.
+#[derive(Clone, Copy, PartialEq)]
+enum Ending {
+    /// The patch applies as it is.
+    Clean,
+    /// The patch applies only three-way.
+    Merged,
+    Conflict,
+    Refused,
+    Error,
+}
+
+impl Ending {
+    const ALL: [Ending; 5] = [Ending::Clean, Ending::Merged, Ending::Conflict, Ending::Refused, Ending::Error];
+
+    fn name(self) -> &'static str {
+        match self {
+            Ending::Clean => "clean",
+            Ending::Merged => "merged",
+            Ending::Conflict => "conflict",
+            Ending::Refused => "refused",
+            Ending::Error => "error",
+        }
+    }
 }
 
 /// `cargo xtask port-sample`: ports each commit of `list` with the clones in `upstream_dir` and
@@ -103,7 +127,7 @@ fn stand_in(clone: &Path, clones: &Path, key: &str) -> Result<()> {
 /// applied as it is or needed the three-way merge.
 fn port_one(tree: &Path, clones: &Path, key: &str, sha: &str) -> Result<Row> {
     let row = |outcome, followed, detail| Row { key: key.to_string(), sha: sha.to_string(), outcome, followed, detail };
-    let error = |e: anyhow::Error| row("error", 0, format!("{e:#}").lines().last().unwrap_or_default().to_string());
+    let error = |e: anyhow::Error| row(Ending::Error, 0, format!("{e:#}").lines().last().unwrap_or_default().to_string());
     let options = PortOptions::default();
     let verdict = match port(tree, key, sha, clones, PortMode::Apply, &options) {
         Ok(verdict) => verdict,
@@ -111,15 +135,15 @@ fn port_one(tree: &Path, clones: &Path, key: &str, sha: &str) -> Result<Row> {
     };
     let followed = verdict.followed.len();
     Ok(match verdict.outcome {
-        Outcome::Refused(why) => row("refused", followed, refusal(&why)),
-        Outcome::Conflicts { unmerged, .. } => row("conflict", followed, unmerged.lines().collect::<Vec<_>>().join(" ")),
+        Outcome::Refused(why) => row(Ending::Refused, followed, refusal(&why)),
+        Outcome::Conflicts { unmerged, .. } => row(Ending::Conflict, followed, unmerged.lines().collect::<Vec<_>>().join(" ")),
         Outcome::Applied { .. } => {
             let files = format!("{} files", verdict.plan.map_or(0, |plan| plan.changes.len()));
             reset(tree)?;
             match port(tree, key, sha, clones, PortMode::DryRun, &options).map(|dry| dry.outcome) {
-                Ok(Outcome::Checked { failed: None, .. }) => row("clean", followed, files),
-                Ok(Outcome::Checked { failed: Some(_), .. }) => row("merged", followed, files),
-                Ok(other) => row("error", followed, format!("the dry run after the port ended {other:?}")),
+                Ok(Outcome::Checked { failed: None, .. }) => row(Ending::Clean, followed, files),
+                Ok(Outcome::Checked { failed: Some(_), .. }) => row(Ending::Merged, followed, files),
+                Ok(other) => row(Ending::Error, followed, format!("the dry run after the port ended {other:?}")),
                 Err(e) => error(e),
             }
         }
@@ -161,22 +185,12 @@ fn refusal(why: &str) -> String {
 }
 
 fn table(head: &str, rows: &[Row]) -> Result<String> {
-    let count = |outcome| rows.iter().filter(|r| r.outcome == outcome).count();
+    let counts: Vec<String> = Ending::ALL.iter().map(|&e| format!("{} {}", rows.iter().filter(|r| r.outcome == e).count(), e.name())).collect();
     let mut out = format!("# cargo xtask port-sample at {head}: a real `port` of each commit on a throwaway worktree.\n");
-    writeln!(
-        out,
-        "# {} commits: {} clean, {} merged, {} conflict, {} refused, {} error; {} placed a file by following a rename.",
-        rows.len(),
-        count("clean"),
-        count("merged"),
-        count("conflict"),
-        count("refused"),
-        count("error"),
-        rows.iter().filter(|r| r.followed > 0).count()
-    )?;
+    writeln!(out, "# {} commits: {}; {} placed a file by following a rename.", rows.len(), counts.join(", "), rows.iter().filter(|r| r.followed > 0).count())?;
     writeln!(out, "# upstream  commit        outcome   renames  detail")?;
     for r in rows {
-        writeln!(out, "{:<11} {:<13} {:<9} {:>7}  {}", r.key, r.sha, r.outcome, r.followed, r.detail.replace('\t', " "))?;
+        writeln!(out, "{:<11} {:<13} {:<9} {:>7}  {}", r.key, r.sha, r.outcome.name(), r.followed, r.detail.replace('\t', " "))?;
     }
     Ok(out)
 }
@@ -198,9 +212,10 @@ mod tests {
         (1..=20).map(|i| changes.iter().find(|(n, _)| *n == i).map_or(format!("line {i}\n"), |(_, l)| format!("{l}\n"))).collect()
     }
 
-    /// An upstream clone (`upstream/photocraft`) whose commits after the base, in order, apply
-    /// cleanly, merge three-way, conflict and are refused on our repository (`ours`), which
-    /// holds the base's blur.rs with a local change on line 15.
+    /// An upstream clone (`upstream/photocraft`) whose sampled commits after the base, in order,
+    /// apply cleanly, merge three-way, conflict, are refused and apply cleanly after following a
+    /// rename of blur.rs to gauss.rs, on our repository (`ours`), which holds the base's blur.rs
+    /// with a local change on line 15.
     struct Fixture {
         dir: PathBuf,
         ours: PathBuf,
@@ -235,6 +250,10 @@ mod tests {
             }
             write(&clone, "crates/raw/src/lib.rs", "raw fix\n");
             commits.push(commit("raw fix"));
+            std::fs::rename(clone.join("crates/algo/src/blur.rs"), clone.join("crates/algo/src/gauss.rs")).unwrap();
+            commit("rename blur to gauss");
+            write(&clone, "crates/algo/src/gauss.rs", &lines(&[(2, "two"), (12, "twelve"), (15, "upstream fifteen"), (20, "twenty")]));
+            commits.push(commit("twenty"));
 
             write(&ours, ".gitignore", "target/\n");
             write(&ours, "crates/pc-algo/src/blur.rs", &lines(&[(15, "our fifteen")]));
@@ -265,9 +284,9 @@ mod tests {
             [git(&self.ours, &["show-ref"]), git(&self.ours, &["worktree", "list", "--porcelain"]), git(&self.ours, &["status", "--porcelain", "--ignored"])]
         }
 
-        /// The clone's refs and object count.
+        /// The clone's refs and its loose and packed object counts.
         fn clone_state(&self) -> [String; 2] {
-            [git(&self.clone, &["show-ref"]), git(&self.clone, &["count-objects"])]
+            [git(&self.clone, &["show-ref"]), git(&self.clone, &["count-objects", "-v"])]
         }
     }
 
@@ -276,12 +295,13 @@ mod tests {
         let f = Fixture::new("sample-outcomes");
         let table = f.run().unwrap();
         let rows: Vec<&str> = table.lines().filter(|l| !l.starts_with('#')).collect();
-        assert_eq!(rows.len(), 4, "{table}");
-        let outcomes: Vec<&str> = rows.iter().map(|r| r.split_whitespace().nth(2).unwrap()).collect();
-        assert_eq!(outcomes, ["clean", "merged", "conflict", "refused"], "{table}");
+        assert_eq!(rows.len(), 5, "{table}");
+        let column = |n| rows.iter().map(|r| r.split_whitespace().nth(n).unwrap()).collect::<Vec<_>>();
+        assert_eq!(column(2), ["clean", "merged", "conflict", "refused", "clean"], "{table}");
+        assert_eq!(column(3), ["0", "0", "0", "0", "1"], "{table}");
         assert!(rows[2].ends_with("crates/pc-algo/src/blur.rs"), "{table}");
         assert!(rows[3].contains("crates/raw/src/lib.rs: "), "{table}");
-        assert!(table.contains("# 4 commits: 1 clean, 1 merged, 1 conflict, 1 refused, 0 error;"), "{table}");
+        assert!(table.contains("# 5 commits: 2 clean, 1 merged, 1 conflict, 1 refused, 0 error; 1 placed"), "{table}");
         let listed: Vec<(String, String)> = f.commits.iter().map(|sha| ("photocraft".to_string(), sha[..12].to_string())).collect();
         assert_eq!(read_sample(&table).unwrap(), listed, "the table reads back as its list");
     }
@@ -295,6 +315,22 @@ mod tests {
         assert!(!f.ours.join("target/port-sample").exists());
     }
 
+    /// A blob-less clone, as `li-upstream` holds, lacks the blobs `port` reads; they are reported
+    /// as errors, not fetched from its remote.
+    #[test]
+    fn never_fetches_into_a_blob_less_clone() {
+        let f = Fixture::new("sample-blob-less");
+        let full = f.dir.join("full");
+        std::fs::rename(&f.clone, &full).unwrap();
+        git(&full, &["config", "uploadpack.allowFilter", "true"]);
+        let url = format!("file://{}", full.display());
+        git(&f.dir, &["clone", "--quiet", "--no-checkout", "--filter=blob:none", &url, &f.clone.display().to_string()]);
+        let before = f.clone_state();
+        let table = f.run().unwrap();
+        assert!(table.contains("1 refused, 4 error;"), "{table}");
+        assert_eq!(f.clone_state(), before, "{table}");
+    }
+
     #[test]
     fn errors_leave_no_worktree_behind() {
         let f = Fixture::new("sample-failed");
@@ -302,7 +338,7 @@ mod tests {
         git(&f.ours, &["commit", "--quiet", "-am", "no path map"]);
         let before = f.ours_state();
         let table = f.run().unwrap();
-        assert!(table.contains("4 error"), "{table}");
+        assert!(table.contains("5 error"), "{table}");
         assert_eq!(f.ours_state(), before);
 
         let stale = f.ours.join("target/port-sample");
