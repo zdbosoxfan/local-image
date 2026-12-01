@@ -6,7 +6,7 @@ fn p(x: f64, y: f64) -> Point {
     Point::new(x, y)
 }
 #[test]
-fn anchor33_curvature_interpolates_four_clicks_with_g1_and_a_true_corner() {
+fn interpolates_four_clicks_with_g1_and_a_true_corner() {
     let points = [(p(0., 0.), false), (p(30., 60.), false), (p(90., 10.), false), (p(140., 80.), false)];
     let path = fit(&points, false).unwrap();
     let sp = &path.subpaths[0];
@@ -41,7 +41,7 @@ fn anchor33_curvature_interpolates_four_clicks_with_g1_and_a_true_corner() {
     assert!((midpoint.x - 58.75).abs() < 1e-12 && (midpoint.y - 34.375).abs() < 1e-12);
 }
 #[test]
-fn anchor33_curvature_closed_seam_is_smooth_and_duplicates_are_retained() {
+fn closed_seam_is_smooth_and_duplicates_are_retained() {
     let points = [(p(0., 0.), false), (p(60., 0.), false), (p(60., 60.), false), (p(0., 60.), false)];
     let path = fit(&points, true).unwrap();
     let segments = path.subpaths[0].segments();
@@ -57,7 +57,7 @@ fn anchor33_curvature_closed_seam_is_smooth_and_duplicates_are_retained() {
     assert!(fit(&same, true).unwrap().subpaths[0].knots.iter().all(|k| !k.smooth));
 }
 #[test]
-fn anchor33_curvature_rejects_nonfinite_oversize_and_overflow_and_handles_short_paths() {
+fn rejects_nonfinite_oversize_and_overflow_and_handles_short_paths() {
     for bad in [f64::NAN, f64::INFINITY, 1_000_001.] {
         assert!(fit(&[(p(bad, 0.), false)], false).is_err());
     }

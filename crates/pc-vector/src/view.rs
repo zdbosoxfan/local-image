@@ -2,8 +2,7 @@
 use photocraft_doc::{Fill, ShapeLayer};
 use photocraft_geom::{Affine, Rect};
 
-/// Project a legacy shape with one uniform positive scale. The caller supplies a global
-/// canvas for paint layout and a separate clip for bounds-limited tile rasterization.
+/// Project a legacy shape with one uniform positive scale.
 pub fn project_shape(shape: &ShapeLayer, scale: f64) -> Result<ShapeLayer, &'static str> {
     if !scale.is_finite() || !(1.0..=64.0).contains(&scale) {
         return Err("display scale must be finite and within 1..=64");
@@ -49,6 +48,8 @@ pub fn scale_paint(fill: &mut Fill, scale: f64) {
     }
 }
 
+/// Render a projected shape. The caller supplies a global canvas for paint layout and a
+/// separate clip for bounds-limited tile rasterization.
 pub fn render_shape_view(
     shape: &ShapeLayer,
     format: photocraft_color::PixelFormat,

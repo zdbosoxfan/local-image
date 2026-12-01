@@ -25,7 +25,7 @@ fn assert_oracle(path: &Path, map: Map, oracle: impl Fn(Point) -> Point) {
     }
 }
 #[test]
-fn transform34_projective_square_trapezoid_exact_corners_straight_edges() {
+fn square_to_trapezoid_keeps_exact_corners_and_straight_edges() {
     let q = [Point::new(20., 0.), Point::new(80., 0.), Point::new(100., 100.), Point::new(0., 100.)];
     let p = Path::new(vec![Subpath::polygon(&[(0., 0.), (100., 0.), (100., 100.), (0., 100.)])]);
     for map in [Map::bilinear([0., 0., 100., 100.], q).unwrap(), Map::perspective([0., 0., 100., 100.], q).unwrap()] {
@@ -44,7 +44,7 @@ fn transform34_projective_square_trapezoid_exact_corners_straight_edges() {
     }
 }
 #[test]
-fn transform34_projective_bilinear_curves_independent_degree_six_oracle() {
+fn bilinear_curves_match_independent_degree_six_oracle() {
     let p = Path::new(vec![Subpath {
         knots: vec![
             Knot { anchor: Point::new(0., 0.), in_ctrl: Point::new(0., 0.), out_ctrl: Point::new(50., 120.), smooth: false },
@@ -56,7 +56,7 @@ fn transform34_projective_bilinear_curves_independent_degree_six_oracle() {
     assert_oracle(&p, Map::bilinear([0., 0., 100., 100.], q).unwrap(), |p| Point::new(20. + 0.6 * p.x - 0.2 * p.y + 0.004 * p.x * p.y, p.y));
 }
 #[test]
-fn transform34_projective_circle_independent_homography_oracle() {
+fn circle_matches_independent_homography_oracle() {
     let p = crate::shapes::live_path(&photocraft_doc::LiveShape::Ellipse { rect: [0., 0., 100., 100.] });
     let q = [Point::new(20., 0.), Point::new(80., 0.), Point::new(100., 100.), Point::new(0., 100.)];
     // Solving the four corners independently: X=(.6x-.2y+20)/(1-.004y), Y=.6y/(1-.004y).
@@ -66,7 +66,7 @@ fn transform34_projective_circle_independent_homography_oracle() {
     });
 }
 #[test]
-fn transform34_projective_topology_empty_single_open_handles_and_error_budget() {
+fn keeps_topology_of_empty_single_and_open_subpaths_and_checks_tolerance() {
     let mut p = Path::new(vec![
         Subpath::polygon(&[(0., 0.), (100., 0.), (100., 100.)]),
         Subpath::polygon(&[(10., 10.), (20., 20.), (20., 10.)]).with_op(PathOp::Join),
@@ -88,7 +88,7 @@ fn transform34_projective_topology_empty_single_open_handles_and_error_budget() 
     assert_eq!(map_path(&p, map, 0.3).unwrap_err(), Error::Invalid);
 }
 #[test]
-fn transform34_projective_rejects_horizon_folds_singular_nonfinite() {
+fn rejects_horizon_folds_singular_and_nonfinite_maps() {
     let p = Path::new(vec![Subpath::polyline(&[(-2., 0.), (2., 0.)])]);
     assert_eq!(map_path(&p, Map::Projective([1., 0., 0., 0., 1., 0., 1., 0., 0.5]), 0.25).unwrap_err(), Error::Horizon);
     assert!(Map::Projective([0.; 9]).validate().is_err());
@@ -97,7 +97,7 @@ fn transform34_projective_rejects_horizon_folds_singular_nonfinite() {
 }
 
 #[test]
-fn review_projective_tangent_horizon_is_classified_before_refitting() {
+fn tangent_horizon_is_classified_before_refitting() {
     let mut sub = Subpath::polyline(&[(0.25, 0.), (0.25, 1.)]);
     sub.knots[0].out_ctrl = Point::new(-1. / 12., 1. / 3.);
     sub.knots[1].in_ctrl = Point::new(-1. / 12., 2. / 3.);

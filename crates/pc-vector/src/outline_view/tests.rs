@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use super::*;
 #[test]
-fn view37_outline_hairline_profile_is_one_device_pixel_at_100_and_800_percent() {
+fn hairline_is_one_device_pixel_at_100_and_800_percent() {
     for scale in [1., 8.] {
         // Device-space x=24.5 in both cases, independently chosen to align a 1px line.
         let path = Path::new(vec![Subpath::polyline(&[(24.5 / scale, 1.), (24.5 / scale, 7.)])]);
@@ -13,7 +13,7 @@ fn view37_outline_hairline_profile_is_one_device_pixel_at_100_and_800_percent() 
     }
 }
 #[test]
-fn view37_outline_overlapping_shapes_exposes_bottom_path_and_no_fill() {
+fn overlapping_shapes_expose_bottom_path_and_no_fill() {
     let clip = Rect::new(0, 0, 40, 40);
     let bottom = Outline::new(&crate::shapes::rect(5.5, 5.5, 20., 20.), Affine::IDENTITY, clip).unwrap();
     let top = Outline::new(&crate::shapes::rect(10.5, 10.5, 20., 20.), Affine::IDENTITY, clip).unwrap();
@@ -26,14 +26,14 @@ fn view37_outline_overlapping_shapes_exposes_bottom_path_and_no_fill() {
     }
 }
 #[test]
-fn view37_outline_open_paths_do_not_hit_implicit_fill_closure() {
+fn open_paths_do_not_hit_implicit_fill_closure() {
     let p = Path::new(vec![Subpath::polyline(&[(4., 4.), (24., 4.), (24., 24.)])]);
     let outline = Outline::new(&p, Affine::IDENTITY, Rect::new(0, 0, 32, 32)).unwrap();
     assert!(!outline.hit(Point::new(14., 14.), 0.5).unwrap());
     assert!(outline.hit(Point::new(15., 4.), 0.5).unwrap());
 }
 #[test]
-fn view37_outline_raster_box_and_tile_pixels_are_deterministic() {
+fn raster_box_and_tile_pixels_are_deterministic() {
     let clip = Rect::new(0, 0, 64, 64);
     let path = raster_box(Rect::new(8, 8, 56, 56));
     let outline = Outline::new(&path, Affine::IDENTITY, clip).unwrap();
@@ -56,7 +56,7 @@ fn view37_outline_raster_box_and_tile_pixels_are_deterministic() {
     }
 }
 #[test]
-fn view37_outline_refuses_nonfinite_unbounded_or_singular_input() {
+fn refuses_nonfinite_unbounded_or_singular_input() {
     let mut path = crate::shapes::rect(0., 0., 10., 10.);
     let clip = Rect::new(0, 0, 32, 32);
     for a in [Affine::scale(0.), Affine::scale(f64::INFINITY)] {

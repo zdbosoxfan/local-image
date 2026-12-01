@@ -171,7 +171,7 @@ fn stroke_polygons_with_dashes() {
 }
 
 #[test]
-fn round_cap_tesselation_respects_tolerance() {
+fn round_cap_tessellation_respects_tolerance() {
     let pl = polyline(&[(0.0, 0.0)], false);
     let style = StrokeStyle { width: 2.0, cap: LineCap::Round, ..Default::default() };
     let tol_fine = 0.01;
