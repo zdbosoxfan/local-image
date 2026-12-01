@@ -19,9 +19,7 @@ fn rich_image(layout: ChannelLayout) -> Image {
 
 fn check_format(format: Format) {
     let c = caps(format);
-    if !(c.read && c.write) {
-        return;
-    }
+    assert!(c.read && c.write, "{format:?} must be readable and writable");
     let layout = if c.layouts.contains(&ChannelLayout::Rgb) { ChannelLayout::Rgb } else { c.layouts[0] };
     let img = rich_image(layout);
     let bytes = encode(&img, format, &EncodeOptions::default()).unwrap();
