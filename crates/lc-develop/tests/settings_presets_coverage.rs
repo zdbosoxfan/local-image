@@ -1,5 +1,3 @@
-#![expect(clippy::let_underscore_must_use, reason = "baseline 2026-10-25: unreviewed")]
-
 use lightcraft_develop::*;
 use serde_json::{Value, json};
 use std::sync::mpsc;
@@ -400,7 +398,9 @@ fn layer_tools_view_and_set_controls_by_id() {
 }
 
 #[test]
-fn malformed_inputs_return_errors_not_panics() {
+fn malformed_settings_are_rejected_and_leave_the_photo_unchanged() {
+    let mut photo = DevelopSettings::default();
+    controls::set(&mut photo, "light.exposure", 0.75);
     let cases = [
         Value::Null,
         json!([]),
@@ -410,9 +410,9 @@ fn malformed_inputs_return_errors_not_panics() {
     ];
 
     for case in &cases {
-        let _ = DevelopSettings::from_json(case);
-        let _ = DevelopSettings::default().merged(case);
-        let _ = apply_partial(&DevelopSettings::default(), case, 1.0);
+        assert!(DevelopSettings::from_json(case).is_err(), "{case} loaded");
+        assert!(photo.merged(case).is_err(), "{case} merged");
+        assert_eq!(apply_partial(&photo, case, 1.0), photo, "{case} changed the photo");
     }
 }
 
