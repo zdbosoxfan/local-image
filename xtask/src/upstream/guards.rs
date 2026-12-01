@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use super::git::git_out;
+use super::is_test;
 
 const REGISTER: &str = "docs/upstream/local-changes.toml";
 
@@ -44,6 +45,32 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         println!("! {p}");
     }
     bail!("{REGISTER}: {} problem(s)", problems.len())
+}
+
+/// What a port that changes our `files` must answer for.
+pub(super) struct Touched {
+    /// The packages that hold the files, and those of the guard tests of every customization in
+    /// them.
+    pub(super) packages: BTreeSet<String>,
+    /// Registered files among them that hold only tests, which a port must not change.
+    pub(super) guard_tests: Vec<String>,
+}
+
+/// `failed`, `<package>::<test>`, is the test an earlier port of the same commit failed; its
+/// package, when it is one of ours, is tested again even if the files are elsewhere.
+pub(super) fn touched(root: &Path, files: &[&str], failed: Option<&str>) -> Result<Touched> {
+    let register: Register = toml::from_str(&std::fs::read_to_string(root.join(REGISTER)).context(REGISTER)?).context(REGISTER)?;
+    let tree = Tree::read(root)?;
+    let mut packages: BTreeSet<String> = files.iter().filter_map(|f| tree.package_of(f)).collect();
+    packages.extend(failed.and_then(|t| t.split_once("::")).map(|(package, _)| package).filter(|p| tree.packages.contains_key(*p)).map(str::to_string));
+    let mut guard_tests = Vec::new();
+    for c in register.change.iter().filter(|c| c.files.iter().any(|f| files.contains(&f.as_str()))) {
+        packages.extend(c.tests.iter().filter_map(|t| t.split_once("::")).map(|(package, _)| package.to_string()));
+        guard_tests.extend(c.files.iter().filter(|f| files.contains(&f.as_str()) && is_test(f)).cloned());
+    }
+    guard_tests.sort_unstable();
+    guard_tests.dedup();
+    Ok(Touched { packages, guard_tests })
 }
 
 /// The number of registered changes and one line per missing file, missing test or malformed
@@ -110,6 +137,12 @@ impl Tree {
             }
         }
         Ok(Tree { files, packages })
+    }
+
+    /// The package whose directory holds `path` most closely.
+    fn package_of(&self, path: &str) -> Option<String> {
+        let holds = |dir: &str| dir.is_empty() || path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'));
+        self.packages.iter().filter(|(_, dir)| holds(dir)).max_by_key(|(_, dir)| dir.len()).map(|(name, _)| name.clone())
     }
 
     /// The `#[test]` fns in the Rust files of the package at `dir`, leaving out packages nested
