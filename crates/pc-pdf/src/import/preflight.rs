@@ -107,6 +107,21 @@ fn work_limit(options: &ImportOptions) -> usize {
 fn depth_limit(options: &ImportOptions) -> usize {
     options.limits.depth.min(64)
 }
+fn hex_byte(b: u8) -> [u8; 2] {
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    [DIGITS[usize::from(b >> 4)], DIGITS[usize::from(b & 15)]]
+}
+/// Uppercase hex of `src` in blocks of at most 8192 digits, so callers can charge each block.
+fn hex_blocks(src: &[u8], mut emit: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+    for chunk in src.chunks(4096) {
+        let mut block = [0u8; 8192];
+        for (pair, &b) in block.as_chunks_mut::<2>().0.iter_mut().zip(chunk) {
+            *pair = hex_byte(b);
+        }
+        emit(&block[..chunk.len() * 2])?;
+    }
+    Ok(())
+}
 impl<'a> Lexer<'a> {
     fn new(data: &'a [u8], options: &'a ImportOptions, cancel: &'a AtomicBool) -> Self {
         Self { data, at: 0, start: 0, tokens: 0, options, cancel, allocation: None }

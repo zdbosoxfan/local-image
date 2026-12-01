@@ -1,6 +1,6 @@
 //! Bounded empty-user-password decryption through pinned hayro public APIs.
 //! Bootstrap parsing sees a synthetic blank page tree, never the original tree.
-use super::{ImportError, ImportOptions, Lexer, Result, Token, Value, cancelled, depth_limit, invalid, lengths, white, work_limit};
+use super::{ImportError, ImportOptions, Lexer, Result, Token, Value, cancelled, depth_limit, hex_blocks, hex_byte, invalid, lengths, white, work_limit};
 use std::{cell::Cell, collections::BTreeMap, ops::Range, sync::atomic::AtomicBool};
 mod security;
 mod serialize;
