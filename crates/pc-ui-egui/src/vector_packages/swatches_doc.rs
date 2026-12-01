@@ -105,6 +105,11 @@ fn rgb_rows(ui: &mut egui::Ui, c: &mut Color) -> bool {
     }
     changed
 }
+/// A local (non-global, ungrouped) swatch with the next free id and a unique name.
+fn new_swatch(book: &SwatchBook, name: &str, paint: Fill) -> std::result::Result<Action, String> {
+    let id = book.next_id()?;
+    Ok(Action::Add { swatch: Swatch { id: SwatchId(id), name: book.free_name(name), paint, global: false, spot: false, group: None, stops: Vec::new() } })
+}
 /// The Document Palette tab: the active document's swatch book, with live canvas preview;
 /// Apply commits one undoable `swatch.document.edit`.
 pub(crate) fn app_tab(app: &mut crate::PhotocraftApp, ui: &mut egui::Ui) -> std::result::Result<(), String> {
@@ -154,38 +159,15 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
     ui.label(tl!("Document Palette"));
     ui.horizontal_wrapped(|ui| {
         if ui.button(tl!("Add Swatch")).clicked() {
-            match book.next_id() {
-                Ok(id) => {
-                    action = Some(Action::Add {
-                        swatch: Swatch {
-                            id: SwatchId(id),
-                            name: book.free_name(tl!("Swatch")),
-                            paint: paint.clone(),
-                            global: false,
-                            spot: false,
-                            group: None,
-                            stops: Vec::new(),
-                        },
-                    })
-                }
+            match new_swatch(&book, tl!("Swatch"), paint.clone()) {
+                Ok(add) => action = Some(add),
                 Err(e) => state.error = Some(e),
             }
         }
         if ui.button(tl!("Add Gradient")).clicked() {
-            match book.next_id() {
-                Ok(id) => {
-                    action = Some(Action::Add {
-                        swatch: Swatch {
-                            id: SwatchId(id),
-                            name: book.free_name(tl!("Gradient")),
-                            paint: Fill::gradient(vec![(0., Color::BLACK), (1., Color::WHITE)], 0., 100., GradientStyle::Linear, false),
-                            global: false,
-                            spot: false,
-                            group: None,
-                            stops: Vec::new(),
-                        },
-                    })
-                }
+            let gradient = Fill::gradient(vec![(0., Color::BLACK), (1., Color::WHITE)], 0., 100., GradientStyle::Linear, false);
+            match new_swatch(&book, tl!("Gradient"), gradient) {
+                Ok(add) => action = Some(add),
                 Err(e) => state.error = Some(e),
             }
         }
