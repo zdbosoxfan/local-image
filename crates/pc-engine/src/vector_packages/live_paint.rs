@@ -447,12 +447,16 @@ fn prepare_gesture(s: &Session, request: &Request, g: &Gesture) -> Result<Previe
                     }
                 }
                 for i in hits {
-                    spec.set_edge(g.graph.edges[i].signature.clone(), paint.clone().map(|p| ShapeStroke { paint: p, width: *width, ..Default::default() }))
-                        .map_err(error)?;
+                    evaluator::set_edge(
+                        &mut spec,
+                        g.graph.edges[i].signature.clone(),
+                        paint.clone().map(|p| ShapeStroke { paint: p, width: *width, ..Default::default() }),
+                    )
+                    .map_err(error)?;
                 }
             } else {
                 for i in g.graph.touched(&pts).map_err(error)? {
-                    spec.set_face(g.graph.faces[i].signature.clone(), paint.clone()).map_err(error)?;
+                    evaluator::set_face(&mut spec, g.graph.faces[i].signature.clone(), paint.clone()).map_err(error)?;
                 }
             }
             if spec == g.spec {
@@ -484,7 +488,7 @@ fn prepare_gesture(s: &Session, request: &Request, g: &Gesture) -> Result<Previe
                     && let Some(old_i) = old_graph.face_at(Point::new(p.x, p.y)).map_err(error)?
                 {
                     let paint = old_graph.face_paint(old_i, old_sources, &old_spec).map_err(error)?;
-                    spec.set_face(g.graph.faces[i].signature.clone(), paint).map_err(error)?;
+                    evaluator::set_face(&mut spec, g.graph.faces[i].signature.clone(), paint).map_err(error)?;
                 }
             }
             // An added path may split an existing painted edge into several branches.
@@ -496,7 +500,7 @@ fn prepare_gesture(s: &Session, request: &Request, g: &Gesture) -> Result<Previe
                 for (i, old_edge) in old_graph.edges.iter().enumerate().filter(|(_, e)| e.source == edge.source) {
                     if ops::nearest(&old_edge.path, Point::new(p.x, p.y)).map_err(error)?.is_some_and(|(_, _, _, _, d)| d < 0.01) {
                         let stroke = old_graph.edge_paint(i, old_sources, &old_spec).map_err(error)?;
-                        spec.set_edge(edge.signature.clone(), stroke).map_err(error)?;
+                        evaluator::set_edge(&mut spec, edge.signature.clone(), stroke).map_err(error)?;
                         break;
                     }
                 }
