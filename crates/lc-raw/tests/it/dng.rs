@@ -630,10 +630,13 @@ fn jpeg_xl_tiles_keep_every_dng_tag() {
         raw.set_image(ImageData::Strips { rows_per_strip: h as u32, strips: vec![full.to_vec()] });
         decode(&dng(raw, ByteOrder::Little))
     };
+    // integer samples in a floating-point DNG keep jxl-oxide's samples, normalized to [0, 1]
+    let RawData::F32(normalized) = with(16, true).unwrap().data else { panic!("floating-point samples") };
+    assert_eq!(normalized.len(), cfa_values.len());
+    assert!(normalized.iter().zip(&cfa_values).all(|(v, c)| (v - f32::from(*c) / 65535.0).abs() < 1e-6));
     // the stream's own bit depth recovers the stored code values, whatever BitsPerSample says
     assert_eq!(with(12, false).unwrap().data, RawData::U16(cfa_values));
-    // integer samples in a floating-point DNG, and a stream cut short, are refused
-    assert!(matches!(with(16, true), Err(lightcraft_raw::RawError::Corrupt(_))));
+    // a stream cut short is refused
     assert!(decode(&jxl(1, &full[..full.len() / 2], compression::JPEG_XL)).is_err());
     // hostile streams: every truncation and single-byte corruption returns, never panics
     for n in 0..full.len() {

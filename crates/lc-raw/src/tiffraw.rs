@@ -441,7 +441,8 @@ fn read_jxl(src: &[u8], limit: usize) -> jxl_oxide::Result<jxl_oxide::JxlImage> 
 }
 
 /// One DNG 1.7 JPEG XL tile or strip. Integer samples come back as the code values the stream
-/// stores, floating-point samples as stored. The stream must cover the chunk's pixels inside the
+/// stores, floating-point samples as stored, and an integer stream in a floating-point DNG
+/// normalized to [0, 1]. The stream must cover the chunk's pixels inside the
 /// image; it is never allowed to be larger than the chunk.
 fn jpeg_xl(src: &[u8], (cw, ch): (usize, usize), (vw, vh): (usize, usize), cpp: usize, bits: u32, float: bool) -> Result<ChunkPx> {
     use jxl_oxide::image::BitDepth;
@@ -457,6 +458,9 @@ fn jpeg_xl(src: &[u8], (cw, ch): (usize, usize), (vw, vh): (usize, usize), cpp: 
     // back by that depth recovers the stored code values, whatever BitsPerSample says
     let max = match (image.image_header().metadata.bit_depth, float) {
         (BitDepth::IntegerSample { bits_per_sample }, false) if (1..=16).contains(&bits_per_sample) => Some(((1u32 << bits_per_sample) - 1) as f32),
+        // Some writers label a DNG floating point while storing a lossless integer stream:
+        // jxl-oxide renders it normalized to [0, 1], so it is kept as float samples.
+        (BitDepth::IntegerSample { bits_per_sample }, true) if (1..=16).contains(&bits_per_sample) => None,
         (BitDepth::FloatSample { .. }, true) => None,
         (depth, _) => {
             let kind = if float { "floating-point" } else { "integer" };

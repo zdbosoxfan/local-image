@@ -17442,6 +17442,19 @@
           "url": "https://github.com/storytold/craft-libs/commit/d61671b6ded40929dcaacaaa658512d9f7981fc4"
         },
         {
+          "name": "craft-libs",
+          "used_for": "Preserve shared format boundary behavior (adapted: the raw/jxl.rs hunk, which keeps an integer JPEG XL stream in a floating-point DNG as normalized floats, and the Affinity artboard warning; the image-codecs allocation probe, the CR3 and TIFF raw orientation fallback and the XML error text have no counterpart here)",
+          "commit": "6417d6b90adbefb89b044d2a41e94222e7decbaf",
+          "ours": "crates/lc-raw/src/tiffraw.rs, crates/lc-raw/tests/it/dng.rs, crates/pc-affinity/src/model.rs, crates/pc-affinity/src/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/craft-libs-LICENSE-APACHE",
+            "licenses/craft-libs-LICENSE-MIT",
+            "licenses/craft-libs-NOTICE"
+          ],
+          "url": "https://github.com/storytold/craft-libs/commit/6417d6b90adbefb89b044d2a41e94222e7decbaf"
+        },
+        {
           "name": "vkdt",
           "author": "Johannes Hanika",
           "used_for": "The local-Laplacian reduce/assemble stencils and sampled construction in LI Tone, with Local Image's exposure remapping and rectangular pyramid extensions.",
