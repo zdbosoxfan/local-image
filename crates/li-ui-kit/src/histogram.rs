@@ -45,16 +45,16 @@ pub fn editor(ui: &mut egui::Ui, h: Histogram<'_>, height: f32, label: &str) -> 
     response
 }
 
-pub const EDITOR_INSET: f32 = 4.0;
-pub const LIBRARY_HEIGHT: f32 = 118.0;
-pub const LIBRARY_PLOT_TOP: f32 = 6.0;
-pub const LIBRARY_METADATA_HEIGHT: f32 = 26.0;
-pub const CLIP_INDICATOR_INSET: f32 = 12.0;
-pub const CLIP_INDICATOR_TOP: f32 = 10.0;
-pub const CLIP_INDICATOR_SIZE: egui::Vec2 = egui::vec2(14.0, 12.0);
-pub const CLIP_INDICATOR_RADIUS: f32 = 2.0;
-pub const CLIP_THRESHOLD: f32 = 0.003;
-pub const LIBRARY_LINE_WIDTH: f32 = 1.5;
+const EDITOR_INSET: f32 = 4.0;
+const LIBRARY_HEIGHT: f32 = 118.0;
+const LIBRARY_PLOT_TOP: f32 = 6.0;
+const LIBRARY_METADATA_HEIGHT: f32 = 26.0;
+const CLIP_INDICATOR_INSET: f32 = 12.0;
+const CLIP_INDICATOR_TOP: f32 = 10.0;
+const CLIP_INDICATOR_SIZE: egui::Vec2 = egui::vec2(14.0, 12.0);
+const CLIP_INDICATOR_RADIUS: f32 = 2.0;
+const CLIP_THRESHOLD: f32 = 0.003;
+const LIBRARY_LINE_WIDTH: f32 = 1.5;
 
 /// Library histogram shell, including the accessible clipping toggle. The caller retains metadata
 /// and clipping semantics; preview histograms still use display-bin endpoint counts.

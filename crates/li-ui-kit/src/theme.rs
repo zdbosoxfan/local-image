@@ -327,23 +327,23 @@ impl Tokens {
     }
 
     /// Library scope hues, fixed regardless of chrome and accent.
-    pub fn histogram_library_color(&self, channel: usize) -> Color32 {
+    pub(crate) fn histogram_library_color(&self, channel: usize) -> Color32 {
         match channel {
             0 => Color32::from_rgb(0xdf, 0x39, 0x39),
             1 => Color32::from_rgb(0x44, 0xb0, 0x72),
             _ => Color32::from_rgb(0x3b, 0x6f, 0xe0),
         }
     }
-    pub fn histogram_library_luma_fill(&self) -> Color32 {
+    pub(crate) fn histogram_library_luma_fill(&self) -> Color32 {
         Color32::from_gray(120).gamma_multiply(0.35)
     }
-    pub fn histogram_library_neutral(&self) -> Color32 {
+    pub(crate) fn histogram_library_neutral(&self) -> Color32 {
         Color32::from_gray(200)
     }
-    pub fn histogram_clip_background(&self) -> Color32 {
+    pub(crate) fn histogram_clip_background(&self) -> Color32 {
         Color32::from_gray(60)
     }
-    pub fn histogram_clip_color(&self, clipped: bool) -> Color32 {
+    pub(crate) fn histogram_clip_color(&self, clipped: bool) -> Color32 {
         if clipped { Color32::WHITE } else { Color32::from_gray(130) }
     }
 
@@ -758,7 +758,7 @@ impl Default for LibraryRoles {
 
 /// Editor slider and Classic bevel colours, shared by reusable controls.
 #[derive(Clone, Copy, Debug)]
-pub struct SliderColors {
+pub(crate) struct SliderColors {
     pub knob: Color32,
     pub knob_border: Color32,
     pub knob_shadow: Color32,
@@ -767,7 +767,7 @@ pub struct SliderColors {
 }
 
 impl Tokens {
-    pub fn slider_colors(self) -> SliderColors {
+    pub(crate) fn slider_colors(self) -> SliderColors {
         SliderColors {
             knob: if self.pro { Color32::from_gray(236) } else { Color32::WHITE },
             knob_border: Color32::from_gray(40),
