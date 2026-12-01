@@ -1,5 +1,5 @@
-//! Tests for the Pixelate, Stylize, Render, Blur Gallery and Video filters, and for further
-//! Distort, Noise, Blur and Other filters.
+//! Tests for the `FilterParams` variants declared from its Pixelate section through its Video
+//! section in lib.rs.
 
 use super::*;
 use photocraft_color::{PixelFormat, SampleType};
@@ -42,6 +42,9 @@ fn map_image(v: [f32; 4]) -> Arc<Image> {
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
+/// One or more of each `FilterParams` variant declared in lib.rs from the `// Pixelate` section
+/// through `NtscColors` in the `// Video` section, in declaration order: Pixelate, Stylize, Distort,
+/// Render, Noise, Blur, Blur Gallery, Other and Video. Filter Gallery is not in the table.
 fn pixelate_to_video_filters() -> Vec<FilterParams> {
     vec![
         FilterParams::ColorHalftone { max_radius: 4.0, angles: [108.0, 162.0, 90.0, 45.0] },
