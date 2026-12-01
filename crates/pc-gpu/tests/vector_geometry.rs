@@ -26,7 +26,7 @@ fn constructive_vector_geometry_matches_cpu() {
     paths.push(ops::smooth(&a, 0.2).unwrap());
     paths.push(ops::reverse(&a).unwrap());
     for path in paths {
-        let mut doc = Document::new("V1 parity", Size::new(64, 48), ColorMode::Rgb, SampleType::F32);
+        let mut doc = Document::new("constructive geometry", Size::new(64, 48), ColorMode::Rgb, SampleType::F32);
         let mut sh = ShapeLayer { path, fill: Some(Fill::Solid(Color::rgba(0.7, 0.2, 0.1, 0.6))), ..Default::default() };
         sh.cache = Some(photocraft_vector::render_shape(&sh, PixelFormat::RGBA32F, doc.bounds()));
         doc.layers.push(Layer::new("Geometry", LayerContent::Shape(sh)));
