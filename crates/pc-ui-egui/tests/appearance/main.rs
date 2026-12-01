@@ -128,6 +128,42 @@ fn appearance_ui_add_reorder_hide_duplicate_delete_change_canvas_and_undo() {
     assert!(h.state_mut().s.redo());
 }
 #[test]
+fn appearance_ui_item_path_effects_follow_their_paint_through_reorder_duplicate_delete() {
+    use photocraft_doc::vector_design::effects::{EffectKind, EffectTarget, PathEffect};
+    let mut h = harness();
+    let id = h.state().ids[0];
+    let on_fill = PathEffect { target: EffectTarget::Item { index: 0 }, ..PathEffect::new(EffectKind::Twist { angle: 10. }) };
+    h.state_mut()
+        .s
+        .edit("Effect", |doc, _| {
+            doc.layer_mut(id).unwrap().vector.effects = vec![on_fill];
+            Ok(())
+        })
+        .unwrap();
+    let targets = |h: &Harness<'_, Host>| h.state().s.active().unwrap().doc.layer(id).unwrap().vector.effects.iter().map(|e| e.target).collect::<Vec<_>>();
+    let item = |index| EffectTarget::Item { index };
+    h.get_by_label("Add stroke").click();
+    h.step();
+    assert_eq!(targets(&h), [item(0)]);
+    h.get_by_label("Move down").click();
+    h.step();
+    assert_eq!(targets(&h), [item(1)], "the stroke moved below the fill");
+    h.get_by_label("Duplicate item").click();
+    h.run_steps(2);
+    assert_eq!(targets(&h), [item(2)], "the stroke copy went in below the fill");
+    h.get_by_label("Delete item").click();
+    h.run_steps(2);
+    assert_eq!(targets(&h), [item(1)], "the stroke copy was deleted");
+    h.get_by_label("Fill 2").click();
+    h.step();
+    h.get_by_label("Delete item").click();
+    h.step();
+    assert!(h.state().error.is_none(), "{:?}", h.state().error);
+    assert_eq!(targets(&h), [], "the fill's effect is deleted with the fill");
+    assert!(h.state_mut().s.undo());
+    assert_eq!(targets(&h), [item(1)]);
+}
+#[test]
 fn appearance_ui_gradient_and_transparency_actual_drags_preview_release_escape_stale() {
     let mut h = harness();
     let before = h.state().s.active().unwrap().doc.clone();
