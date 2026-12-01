@@ -702,7 +702,7 @@ fn image_dependent_shape(mask: &Mask) -> Option<&MaskShape> {
 }
 
 #[test]
-fn dsfix_mixed_mask_badge_uses_image_dependent_component() {
+fn mixed_mask_badge_uses_image_dependent_component() {
     use lightcraft_develop::MaskComponent;
     let mask = Mask {
         components: vec![

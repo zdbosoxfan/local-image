@@ -107,7 +107,7 @@ fn list(s: &mut Session) -> Value {
     s.execute("smartSort.people", &json!({"showEveryone":true})).unwrap()
 }
 #[test]
-fn ds_finding_large_people_query_keeps_ui_cancellable() {
+fn large_people_query_keeps_ui_cancellable() {
     let mut s = session();
     for _ in 0..5000 {
         add(&mut s, &[[255, 0, 0]], true);
@@ -630,30 +630,8 @@ fn people_ui_minimum_range_and_top_sixty_show_all() {
     assert_eq!(h.app.ui.people.list["people"].as_array().unwrap().len(), 62);
 }
 
-pub(crate) fn ds2_painted_text(h: &Headless) -> String {
-    fn text(shape: &egui::Shape, out: &mut String) {
-        match shape {
-            egui::Shape::Text(t) => {
-                out.push_str(t.galley.text());
-                out.push('\n');
-            }
-            egui::Shape::Vec(v) => {
-                for s in v {
-                    text(s, out)
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut result = String::new();
-    for shape in h.view.shapes() {
-        text(&shape.shape, &mut result)
-    }
-    result
-}
-
 #[test]
-fn ds2_finder_retains_download_error_and_settings_owns_input() {
+fn finder_retains_download_error_and_settings_owns_input() {
     let mut s = Session::new();
     let id = add(&mut s, &[], false);
     let mut h = harness(s);
@@ -663,7 +641,7 @@ fn ds2_finder_retains_download_error_and_settings_owns_input() {
     h.step();
     click(&mut h, "smartSort:facesDownload");
     assert_eq!(h.app.ui.people.error, "DS download failed");
-    assert!(ds2_painted_text(&h).contains("DS download failed"));
+    assert!(super::tests_develop_c::texts(&h).contains("DS download failed"));
     h.app.ui.dialog = Some(Dialog::Settings { tab: "general".into() });
     h.step();
     h.step();
@@ -674,8 +652,8 @@ fn ds2_finder_retains_download_error_and_settings_owns_input() {
 }
 
 #[test]
-fn ds2_clear_face_data_failure_is_displayed_in_settings() {
-    let dir = std::env::temp_dir().join(format!("ds2-face-clear-{}", std::process::id()));
+fn clear_face_data_failure_is_displayed_in_settings() {
+    let dir = std::env::temp_dir().join(format!("face-clear-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("AI/faces-blocked.bin")).unwrap();
     let mut s = Session::new();
     s.smart.people = lightcraft_engine::smart_sort::PeopleEngine::new(Some(&dir));
@@ -689,12 +667,12 @@ fn ds2_clear_face_data_failure_is_displayed_in_settings() {
     click(&mut h, "button:settingsClearFaces");
     click(&mut h, "smartSort:clearFaceData");
     assert!(h.app.ui.people.error.contains("could not delete face cache"));
-    assert!(ds2_painted_text(&h).contains(&h.app.ui.people.error));
+    assert!(super::tests_develop_c::texts(&h).contains(&h.app.ui.people.error));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn ds2_imported_people_cache_shares_snapshots_and_empty_filter_remains_actionable() {
+fn imported_people_cache_shares_snapshots_and_empty_filter_remains_actionable() {
     let mut s = session();
     add(&mut s, &[], false);
     let id = s.smart.people.data.add("Jane".into()).unwrap();
@@ -709,7 +687,7 @@ fn ds2_imported_people_cache_shares_snapshots_and_empty_filter_remains_actionabl
     h.app.session.execute("library.filter", &json!({"personIds":[id]})).unwrap();
     h.step();
     h.step();
-    assert!(ds2_painted_text(&h).contains("No named people in these photos"));
+    assert!(super::tests_develop_c::texts(&h).contains("No named people in these photos"));
     assert!(h.app.widgets.iter().any(|(name, _)| name.starts_with("chip:")), "active filter must still offer a removable chip");
 }
 
@@ -726,7 +704,7 @@ fn person_filter_shows_names_untranslated() {
     h.step();
     h.step();
     click(&mut h, "filter:person");
-    let painted = ds2_painted_text(&h);
+    let painted = super::tests_develop_c::texts(&h);
     assert!(painted.contains("Wedding"), "{painted}");
     assert!(!painted.contains("Hochzeit"), "{painted}");
 }

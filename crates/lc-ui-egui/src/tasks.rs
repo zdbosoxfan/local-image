@@ -392,9 +392,9 @@ pub fn start_culling(app: &mut LightcraftApp, params: Value) -> Result<Value, St
     Ok(json!({"running":true}))
 }
 #[cfg(test)]
-mod bugfix_develop_tests {
+mod culling_tests {
     #[test]
-    fn bugfix_develop_culling_runs_as_cancellable_background_task() {
+    fn culling_runs_as_cancellable_background_task() {
         let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
         super::start_culling(&mut app, serde_json::json!({})).unwrap();
         assert!(app.tasks.is_running("Assisted Culling"));

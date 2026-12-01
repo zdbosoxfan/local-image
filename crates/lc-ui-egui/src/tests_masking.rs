@@ -211,7 +211,7 @@ fn remove_spots_by_pointer_and_keyboard() {
     let mut h = detail("panel.remove");
     assert_eq!(h.app.ui.right, RightPanel::Remove);
     let spots = |h: &Headless| develop(h).spots;
-    // Clone retains editable spots; Remove/Heal now produce shared local patches.
+    // Clone keeps editable spots (Remove and Heal produce shared local patches).
     // Paint a spot with the brush's size/feather/opacity and select it.
     let r = h.request("ui.set", json!({"tool": "clone", "removeFeather": 30.0, "removeOpacity": 80.0}), T);
     assert_eq!(r["ok"], true, "{r}");
@@ -866,7 +866,7 @@ fn a_selected_mask_shows_its_layer_tools() {
 }
 
 #[test]
-fn dsfix_edit_switch_and_enter_finish_mask_tools() {
+fn edit_switch_and_enter_finish_mask_tools() {
     let mut h = detail("panel.remove");
     h.app.ui.tool = "heal".into();
     exec(&mut h, "panel.edit", json!({}));
@@ -882,7 +882,7 @@ fn dsfix_edit_switch_and_enter_finish_mask_tools() {
 }
 
 #[test]
-fn dsfix_pending_gradient_click_and_tool_switch_do_not_convert_shape() {
+fn pending_gradient_click_and_tool_switch_do_not_convert_shape() {
     let mut h = detail("panel.edit");
     exec(&mut h, "tool.linear", json!({}));
     pointer(&mut h, json!([{"kind":"down","x":0.4,"y":0.4},{"kind":"up","x":0.4,"y":0.4}]));
@@ -915,7 +915,7 @@ fn dsfix_gpu_stack_preserves_background_range_overlay() {
         if cfg!(target_os = "macos") { adapter.contains("Metal") } else { adapter.contains("RTX 5090") && adapter.contains("Vulkan") },
         "hardware GPU required: {adapter}"
     );
-    eprintln!("dsfix Background overlay adapter: {adapter}");
+    eprintln!("Background overlay adapter: {adapter}");
     let source = Arc::new(li_raster::RgbFrame::from_fn(64, 32, |x, _| [0.01 + x as f32 / 128.0; 3]));
     let component = |shape| MaskComponent { shape, name: None, op: Default::default(), invert: false };
     let settings = lightcraft_develop::DevelopSettings {
