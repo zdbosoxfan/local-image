@@ -406,7 +406,11 @@ fn reduce(s: &mut Session, v: &Value) -> Result<Value> {
     if n > MAX_COLORS as u64 {
         return Err(bad("colour count budget exceeded"));
     }
-    plan.reduce(n as usize, v.get("seed").and_then(Value::as_u64).unwrap_or(1))?;
+    let seed = match v.get("seed").filter(|s| !s.is_null()) {
+        Some(s) => s.as_u64().ok_or_else(|| bad("seed must be a non-negative integer"))?,
+        None => 1,
+    };
+    plan.reduce(n as usize, seed)?;
     serde_json::to_value(plan).map_err(|e| bad(e.to_string()))
 }
 fn preview(s: &mut Session, v: &Value) -> Result<Value> {
