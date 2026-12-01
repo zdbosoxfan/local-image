@@ -269,11 +269,11 @@ fn lens_database_renders_reuse_uploaded_source() {
     assert!(!crate::ctx::failed());
 }
 
-/// Compare the actual old geometry path to the new one at 24 MP, with GPU work
-/// synchronized and no finish/readback in either timing. Full renders are also
+/// Time the CPU-geometry fallback (CPU resample + upload) against GPU upload + warp at 24 MP,
+/// with GPU work synchronized and no finish/readback in any timing. Full renders are also
 /// covered by toolset::bench_toolset_24mp's lens rows.
 #[test]
-#[ignore = "24 MP before/after benchmark: run with --release --ignored"]
+#[ignore = "24 MP geometry benchmark: run with --release --ignored"]
 fn bench_lensdb_geometry_24mp() {
     let Some(gpu_device) = crate::test_device() else {
         eprintln!("skipped: no GPU adapter");
@@ -316,7 +316,7 @@ fn bench_lensdb_geometry_24mp() {
             }
         }
         eprintln!(
-            "24 MP lens {strength:3}%: before CPU geometry + upload {:.1} ms; after GPU upload + warp {:.1} ms; after GPU reused upload + warp {:.1} ms",
+            "24 MP lens {strength:3}%: CPU geometry + upload {:.1} ms; GPU upload + warp {:.1} ms; GPU reused upload + warp {:.1} ms",
             best[0], best[1], best[2]
         );
     }

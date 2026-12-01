@@ -259,7 +259,8 @@ static POOL_REQUESTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 #[cfg(all(test, not(target_arch = "wasm32")))]
 static TEST_INIT_LOCK: Mutex<()> = Mutex::new(());
 
-/// Unit tests serialize creation with the crash-marker test's global configuration.
+/// The cached device for one unit test; holding TEST_INIT_LOCK keeps tests that create, render on
+/// and tear down the device from overlapping.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 fn test_device() -> Option<TestGpu> {
     let lock = TEST_INIT_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

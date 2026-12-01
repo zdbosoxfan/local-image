@@ -1,4 +1,4 @@
-//! Native remaining-stage numerics use the same test-only device as primary tests.
+//! GPU-versus-CPU numerics for the stages after the primary layers, on the primary tests' device.
 use super::*;
 use crate::primary::tests::device;
 use lightcraft_develop::{Mask, MaskComponent, MaskShape};
@@ -184,7 +184,7 @@ fn native_toneeq_5090_extreme_fixture_matches() {
 }
 
 #[test]
-#[ignore = "5090 diagnostic: prints final differences, inputs, bin decisions and intermediate float words"]
+#[ignore = "diagnostic: prints final differences, inputs, bin decisions and intermediate float words"]
 fn native_toneeq_5090_dump() {
     let _trace = crate::primary::trace::Scope::new();
     toneeq_5090_fixture(true);
