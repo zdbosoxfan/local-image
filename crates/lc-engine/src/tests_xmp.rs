@@ -794,6 +794,26 @@ fn duplicate_copies_the_file_and_the_edits() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A name that is taken but reads as absent (a dangling link) is skipped, not written through.
+#[cfg(unix)]
+#[test]
+fn duplicate_never_writes_through_a_taken_name() {
+    let dir = temp_dir("dup-link");
+    let f = dir.join("pic.png");
+    write_png(&f, 5);
+    let elsewhere = dir.join("elsewhere.png");
+    std::os::unix::fs::symlink(&elsewhere, dir.join("pic-copy.png")).unwrap();
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [f.to_string_lossy()]})).unwrap();
+    let r = s.execute("photo.duplicate", &json!({})).unwrap();
+    let dup = s.catalog.photo(PhotoId(r["ids"][0].as_u64().unwrap())).unwrap().clone();
+    assert_eq!(dup.file_name, "pic-copy-2.png");
+    assert_eq!(std::fs::read(dir.join("pic-copy-2.png")).unwrap(), std::fs::read(&f).unwrap());
+    assert!(!elsewhere.exists(), "the link's target was created");
+    assert!(std::fs::symlink_metadata(dir.join("pic-copy.png")).unwrap().file_type().is_symlink());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn gps_typed_in_is_saved_to_xmp() {
     let mut s = Session::with_demo();
