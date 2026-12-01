@@ -14,7 +14,7 @@ independent reference.
   Reference: resvg **0.45.1**, usvg **0.45.1**, tiny-skia **0.11.4**, parsed
   with explicit 96 DPI, transparent canvas, identity render transform. Compare
   8× supersampled opaque coverage IoU>0.995 (integrated min/max fractional
-  coverage, as required by the quality plan) and output-resolution mean
+  coverage) and output-resolution mean
   DeltaE_ok<0.5 over white, using the existing
   pc-testkit Oklab metric. resvg output is premultiplied; pc-compose is straight.
 - Additional generated cases: subtract/even-odd/inverted rectangle holes
@@ -27,8 +27,8 @@ independent reference.
 - PNG fallback: native angle gradient, image **0.25.10** PNG encoder and decoder;
   inspect the embedded base64 signature and decode pixels against the independent
   pc-compose result. The pinned resvg feature graph has no raster-images: enabling
-  that feature adds gif 0.13.3 / zune-core 0.4.12 / zune-jpeg 0.4.21, which this
-  package is forbidden to add. This PNG decoder check is recorded separately
+  that feature adds gif 0.13.3 / zune-core 0.4.12 / zune-jpeg 0.4.21, which are
+  not added. This PNG decoder check is recorded separately
   from the resvg vector gate, never as a passed resvg PNG gate.
 - Text: existing bundled `assets/fonts/Inter-Regular.ttf` (SIL OFL-1.1,
   existing repository font attribution), 48pt, red H/blue i, translation (20,100).
@@ -44,8 +44,7 @@ independent reference.
 - GPU gates: strict RTX 5090, discrete Vulkan, Rgba32Float; 128² library
   roundtrip and 256² real PhotocraftApp canvas with actual Move pointer press,
   motion, release, export command and public import, max premultiplied
-  channel difference <=1/255. Missing package-13 registration is a dependency,
-  not a successful skip. No performance claims are made.
+  channel difference <=1/255. No performance claims are made.
 
 ## Implementation references
 
@@ -73,7 +72,7 @@ already normalized SVG stops retain their count. These serialization choices
 are original Local Image code based on the native sampler and SVG interpolation.
 
 
-## Cropped raster-fallback gate (FS007)
+## Cropped raster-fallback gate
 
 The cropped PNG fallback fixtures require installed **Inkscape 1.4+**. They use
 `inkscape` on PATH by default; set `LOCAL_IMAGE_INKSCAPE` to an executable path
@@ -105,7 +104,7 @@ bounds, one cropped PNG matching the full warped ink rectangle, exact embedded
 pixels against the original compositor crop, and the same native Inkscape gates.
 
 
-## Native layer blend retention (FS008)
+## Native layer blend retention
 
 Synthetic GPL-3.0-or-later fixtures in `tests/export/blends.rs` retain twenty
 small vector rectangles, their vector backdrop and a text layer beneath an
@@ -122,10 +121,10 @@ Soft Light, Linear Dodge, Blend If, an adjustment, clipped stacking and a blende
 layer with effects. Soft Light is deliberately excluded from native mappings:
 the compositor uses Photoshop's square-root variant whereas CSS/PDF specifies
 a different low-backdrop branch. Unsupported effects/artboard blend interactions
-remain conservative; this change does not claim portable adjustment semantics.
+remain conservative; portable adjustment semantics are not claimed.
 
 
-FS008 sibling clipping source-atop fixtures (Local Image contributors, GPL-3.0-or-later):
+Sibling clipping source-atop fixtures (Local Image contributors, GPL-3.0-or-later):
 `tests/export/clipping.rs` authors fifty independent vector objects plus native type,
 solid vector clipping bases with fractional alpha/opacity/fill and one/two/three
 blended siblings, even-odd/inverted geometry, stroke-over-clip order, cropped
@@ -134,18 +133,18 @@ nesting, dependency guards and cancellation/output limits. Existing independent
 renderer thresholds are unchanged. CPU interior alpha/color also has closed-form
 source-atop assertions; SVG's independent RGBA output checks retained alpha.
 Mask/base images are structurally cropped and distinguishable from whole-artwork
-flattening. Existing clipped-text-base negative controls remain unsupported: this
-stage admits constant solid-vector and raster base decomposition, not text-gamma
+flattening. Existing clipped-text-base negative controls remain unsupported: export
+admits constant solid-vector and raster base decomposition, not text-gamma
 source reconstruction or general variable-alpha gradient decomposition.
 
-Reviewer controls additionally retain the stroke of a compound-cancelled fill,
+Further controls retain the stroke of a compound-cancelled fill,
 require initial cancellation to fail, and route tagged CMYK sources through the
 existing document-profile-aware raster path. The CMYK control derives a valid
 nondefault profile from the repository CC0 coated-CMYK profile by scaling only
 A2B1 mft2 CLUT L* samples; it asserts active profile, changed source color, retained
 alpha and the unchanged independent renderer thresholds. Native direct source
-decomposition in this stage is limited to RGB documents and RGB raster sources.
+decomposition is limited to RGB documents and RGB raster sources.
 
-CMYK cache-context follow-up: `tagged_cmyk_vector_and_text_cache_rebuild_matches_independent_cms_inks` spans three 256-pixel bands with RGB/CMYK solid and gradient paint plus RGB text. A synthesized nondefault profile changes both A2B and B2A behavior. Expected ink caches are populated from explicit canonical CMS Transform evaluations, never render_shape; text uses white glyph coverage only. Actual exporter cache regeneration must produce identical bytes regardless of whether those reference caches are present, and independent renderer/alpha assertions retain existing thresholds. pc-vector profile tests also force two Rayon workers and test captured None, restoration and unwind.
+CMYK cache context: `tagged_cmyk_vector_and_text_cache_rebuild_matches_independent_cms_inks` spans three 256-pixel bands with RGB/CMYK solid and gradient paint plus RGB text. A synthesized nondefault profile changes both A2B and B2A behavior. Expected ink caches are populated from explicit canonical CMS Transform evaluations, never render_shape; text uses white glyph coverage only. Actual exporter cache regeneration must produce identical bytes regardless of whether those reference caches are present, and independent renderer/alpha assertions retain existing thresholds. pc-vector profile tests also force two Rayon workers and test captured None, restoration and unwind.
 
 Uniform-color gamma-off text clipping uses public positioned glyph outlines (including counters and decorations), a single coverage boundary, existing masks, and native child blends. Gamma-off tests self-spawn their exact test in a deadline/reaped child process, preserving the parent global gamma and inherited private profiles/fonts. Default-gamma text remains guarded at the root; a supported closed isolated parent may rasterize only its bounded source, with outside50paths/native type preserved. Closed-parent tests include actual internal backdrop, opacity/fill/blend, masks, exact embedded RGB/alpha source samples, independent renderer comparisons and negative external-dependency/effect cases. Original numeric renderer thresholds remain.

@@ -1,4 +1,4 @@
-# Cutout package 27 sources and fixtures
+# Cutout sources and fixtures
 
 Own fixtures in mod.rs: lattice checkerboard, three-colour junction, nested counter,
 alpha cross, sinusoidal abutting edge, disk on a full opaque canvas, cancellation,
@@ -25,22 +25,20 @@ blur1/noise4/resample/scan; OFL Inter helper remains part of that existing fixtu
 module but the three-case subset does not use a wordmark. Re-rasterized fidelity
 and node comparisons use committed SVGs under tests/references/vtracer-alpha4 and
 vtracer-065/logo. SVG generator comments identify versions 1.0.0-alpha.4 and 0.6.5.
-The supplied reference SOURCES.md still lacks updated generation parameters and
-scores.json; those provenance gaps are explicitly reported. No baseline was
-regenerated or fabricated. Measurements go to target/cutout27/competitor-scores.json.
+../references/SOURCES.md has no generation parameters or scores.json for these
+SVGs. Measurements go to target/cutout27/competitor-scores.json.
 The available 18-case subset is not the full B.4 corpus.
 
 Missing: complete references for six fill presets/sizes and Potrace 1.16, licensed
-external CC0/PD clip art and owner scans (no corpus inputs.json), full-app package
-28 interaction and package 09 registered scaled-canvas acceptance. No interactive
+external CC0/PD clip art and owner scans (no corpus inputs.json), full-app
+interaction and scaled-canvas acceptance. No interactive
 performance claim is made from library timing.
 
-Algorithm sources read locally at the architecture pin:
+Algorithm sources at the vtracer pin:
 - https://github.com/visioncortex/vtracer/tree/928ed0a6f654408e28fb741b6133d4c456bd0160/crates/vtracer/src/mosaic
 - https://github.com/visioncortex/vtracer/blob/928ed0a6f654408e28fb741b6133d4c456bd0160/docs/design/mosaic.md
 - kurbo 0.13.1 cached official source simplify.rs (optimized fit_to_bezpath_opt,
-  angle threshold, endpoint behavior). Online docs fetch failed; cached source
-  was inspected. Existing T1 closed Potrace/spline implementations are reused.
+  angle threshold, endpoint behavior). Existing T1 closed Potrace/spline implementations are reused.
 
 ## Verified upstream hashes
 Tree pin: 928ed0a6f654408e28fb741b6133d4c456bd0160.

@@ -1,7 +1,6 @@
-# Centreline package 25 source / fixture records
+# Centreline source and fixture records
 
-The read-only VectorCraft checkout is
-`~/.local/share/local-image-dev/engine-sources/vectorcraft`, verified at
+The VectorCraft source was read at
 `d522c1d7be4035bd4f4a84cd6ebfca44f5155092`.
 
 - `crates/trace/src/centerline.rs`: SHA-256
@@ -32,12 +31,12 @@ speckle 0; Sketch detail 0.8. Synthetic benchmarks use fixed threshold 128;
 external scans use the actual adaptive preset, with per-case Params recorded.
 Rust 1.98.1, pc-vector/testkit/kurbo/resvg/wgpu at workspace lock pins.
 
-`benchmark.rs` reads the existing coordinator `tests/corpus/inputs.json` local
+`benchmark.rs` reads the `tests/corpus/inputs.json` local
 filename/licence/URL schema; non-SVG inputs are input-only scan comparisons.
 Absent files, fewer than five scans, unsupported width projection and unmeasured
 competitor gates are listed in `target/trace-bench/centerline25-scores.json`,
 which has `complete: false` in those circumstances. A test process success is
-not a passed external quality gate. Current baseline supplies no such manifest,
+not a passed external quality gate. The repository has no such manifest,
 licensed scans or centreline competitor sets.
 
 The diagonal-case T1 fitter produces five anchors at detail 0.8, whereas VC's
