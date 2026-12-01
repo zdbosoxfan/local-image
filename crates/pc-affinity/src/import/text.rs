@@ -1,5 +1,8 @@
 //! Editable Affinity text conversion and bounded layout.
-use super::{cancelled, paint, scene::State};
+use super::{
+    cancelled, paint,
+    scene::{self, State},
+};
 use crate::{Error, model};
 use photocraft_doc::{Affine, Layer, LayerContent, PixelFormat};
 use photocraft_doc::{
@@ -129,11 +132,11 @@ impl State<'_, '_> {
         text.paragraphs = paragraphs;
         // Font sizes are in node pixels; the node transform applies the DPI conversion once.
         let anchor = t.frame.map_or(t.anchor, |r| model::Point { x: r.x0, y: r.y0 });
-        text.transform = m.mul(&Affine { m: t.transform.0 }).mul(&Affine::translate(anchor.x, anchor.y));
+        text.transform = m.mul(&scene::affine(t.transform)).mul(&Affine::translate(anchor.x, anchor.y));
         self.affine(text.transform)?;
         if let Some(b) = t.frame {
             let (w, h) = (b.x1 - b.x0, b.y1 - b.y0);
-            if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. || w > 1_000_000. || h > 1_000_000. {
+            if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. || w > super::MAX_COORDINATE || h > super::MAX_COORDINATE {
                 return Err(Error::Limit("text frame"));
             }
             text.shape = TextShape::Box { x: 0., y: 0., width: w as f32, height: h as f32 };
@@ -364,7 +367,7 @@ impl State<'_, '_> {
             }
             parts.push(self.render_text(&source, text, layout, "Table cell")?);
         }
-        let at = m.mul(&Affine { m: table.transform.0 });
+        let at = m.mul(&scene::affine(table.transform));
         for (edges, vertical) in [(&table.vertical, true), (&table.horizontal, false)] {
             for (index, stroke) in edges.iter().enumerate() {
                 let Some(stroke) = stroke else { continue };
