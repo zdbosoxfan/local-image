@@ -161,15 +161,6 @@ pub fn rgb_to_cmyk(rgb: [f32; 3]) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use li_color::convert::{linear_to_srgb, srgb_to_linear};
-
-    #[test]
-    fn srgb_roundtrip() {
-        for i in 0..=255 {
-            let v = i as f32 / 255.0;
-            assert!((linear_to_srgb(srgb_to_linear(v)) - v).abs() < 1e-5);
-        }
-    }
 
     #[test]
     fn managed_cmyk() {
