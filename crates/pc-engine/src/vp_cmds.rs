@@ -13,6 +13,11 @@ use crate::commands::CommandSpec;
 use crate::{EngineError, Result, Session};
 
 pub const VP: &str = "filter.vanishingPoint";
+/// Most planes a scene holds.
+pub const MAX_PLANES: usize = 64;
+/// Most clone strokes, and dabs over all of them, one run paints.
+pub const MAX_CLONE_STROKES: usize = 4096;
+pub const MAX_CLONE_DABS: usize = 200_000;
 
 fn bad(msg: impl Into<String>) -> EngineError {
     EngineError::BadParams { cmd: VP.into(), msg: msg.into() }
@@ -29,6 +34,9 @@ pub fn scene(p: &Value, canvas: Rect) -> Result<Scene> {
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty())
         .ok_or_else(|| bad("pass `planes`: [{\"corners\":[[x,y]×4]}, {\"from\":0,\"edge\":\"top\",\"angle\":90}]"))?;
+    if planes.len() > MAX_PLANES {
+        return Err(bad(format!("at most {MAX_PLANES} planes")));
+    }
     let center = [(canvas.x0 + canvas.x1) as f64 / 2.0, (canvas.y0 + canvas.y1) as f64 / 2.0];
     let corners = |v: &Value| -> Option<[[f64; 2]; 4]> {
         let a = v.get("corners")?.as_array()?;
@@ -57,12 +65,65 @@ pub fn scene(p: &Value, canvas: Rect) -> Result<Scene> {
         };
         let angle = pl.get("angle").and_then(Value::as_f64).unwrap_or(90.0);
         let depth = pl.get("depth").and_then(Value::as_f64).unwrap_or(1.0);
+        if !angle.is_finite() || !(0.0..=360.0).contains(&angle) {
+            return Err(bad(format!("plane {i}: `angle` must be 0..360 degrees")));
+        }
+        if !depth.is_finite() || !(0.0..=1000.0).contains(&depth) {
+            return Err(bad(format!("plane {i}: `depth` must be 0..1000")));
+        }
         sc.tear_off(from, edge, angle, depth).ok_or_else(|| bad(format!("plane {i} would lie behind the camera")))?;
     }
     if sc.planes.iter().any(|p| p.homography().is_none()) {
         return Err(bad("a plane is degenerate"));
     }
     Ok(sc)
+}
+
+/// One stroke of `"clone"`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CloneSpec {
+    pub source: [f64; 2],
+    pub points: Vec<[f64; 2]>,
+    pub size: f64,
+    pub hardness: f64,
+    pub opacity: f64,
+}
+
+/// Reads `"clone"`: finite points, at most [`MAX_CLONE_STROKES`] strokes and
+/// [`MAX_CLONE_DABS`] dabs in all.
+pub fn clone_specs(p: &Value) -> Result<Vec<CloneSpec>> {
+    let Some(v) = p.get("clone").filter(|v| !v.is_null()) else { return Ok(Vec::new()) };
+    let strokes = v.as_array().ok_or_else(|| bad("`clone` is a list of strokes"))?;
+    if strokes.len() > MAX_CLONE_STROKES {
+        return Err(bad(format!("at most {MAX_CLONE_STROKES} clone strokes")));
+    }
+    let finite = |q: [f64; 2]| q.iter().all(|v| v.is_finite() && v.abs() < 1e7);
+    let num = |c: &Value, k: &str, default: f64, lo: f64, hi: f64| -> Result<f64> {
+        match c.get(k) {
+            None | Some(Value::Null) => Ok(default),
+            Some(v) => v.as_f64().filter(|x| x.is_finite()).map(|x| x.clamp(lo, hi)).ok_or_else(|| bad(format!("clone `{k}` must be a number"))),
+        }
+    };
+    let mut dabs = 0usize;
+    let mut out = Vec::with_capacity(strokes.len());
+    for (k, c) in strokes.iter().enumerate() {
+        let source = c.get("source").and_then(pt).filter(|q| finite(*q)).ok_or_else(|| bad(format!("clone {k}: `source` [x,y]")))?;
+        let raw = c.get("points").and_then(Value::as_array).ok_or_else(|| bad(format!("clone {k}: `points` [[x,y], …]")))?;
+        dabs = dabs.saturating_add(raw.len());
+        if dabs > MAX_CLONE_DABS {
+            return Err(bad(format!("at most {MAX_CLONE_DABS} clone points in all")));
+        }
+        let points =
+            raw.iter().map(|q| pt(q).filter(|q| finite(*q))).collect::<Option<Vec<_>>>().ok_or_else(|| bad(format!("clone {k}: every point is [x,y]")))?;
+        out.push(CloneSpec {
+            source,
+            points,
+            size: num(c, "size", 40.0, 1.0, 2000.0)?,
+            hardness: num(c, "hardness", 50.0, 0.0, 100.0)? / 100.0,
+            opacity: num(c, "opacity", 100.0, 0.0, 100.0)? / 100.0,
+        });
+    }
+    Ok(out)
 }
 
 fn has_layer(s: &Session) -> std::result::Result<(), String> {
@@ -124,7 +185,7 @@ fn vanishing_point(s: &mut Session, p: &Value) -> Result<Value> {
         let width = item.get("width").and_then(Value::as_f64).unwrap_or(0.5).clamp(0.01, 10.0);
         pastes.push((plane, surf, rect, at, width));
     }
-    let clones: Vec<Value> = p.get("clone").and_then(Value::as_array).cloned().unwrap_or_default();
+    let clones = clone_specs(p)?;
     let new_layer = p.get("newLayer").and_then(Value::as_bool).unwrap_or(false);
     let mut dabs = 0usize;
     let target = s.edit("Vanishing Point", |doc: &mut Document, active| {
@@ -149,12 +210,7 @@ fn vanishing_point(s: &mut Session, p: &Value) -> Result<Value> {
                 over(surf, &out);
             }
         }
-        for (k, c) in clones.iter().enumerate() {
-            let source = c.get("source").and_then(pt).ok_or_else(|| bad(format!("clone {k}: `source` [x,y]")))?;
-            let points: Vec<[f64; 2]> = c.get("points").and_then(Value::as_array).map(|a| a.iter().filter_map(pt).collect()).unwrap_or_default();
-            let size = c.get("size").and_then(Value::as_f64).unwrap_or(40.0).clamp(1.0, 2000.0);
-            let hardness = c.get("hardness").and_then(Value::as_f64).unwrap_or(50.0).clamp(0.0, 100.0) / 100.0;
-            let opacity = (c.get("opacity").and_then(Value::as_f64).unwrap_or(100.0).clamp(0.0, 100.0) / 100.0) as f32;
+        for c in &clones {
             // Sample from the original pixels (merged with what's been pasted).
             let mut work = match &base {
                 Some(b) => {
@@ -165,7 +221,7 @@ fn vanishing_point(s: &mut Session, p: &Value) -> Result<Value> {
                 None => surf.clone(),
             };
             let before = work.clone();
-            dabs += clone_stroke(&sc, &mut work, source, &points, size, hardness, opacity, Some(canvas));
+            dabs += clone_stroke(&sc, &mut work, c.source, &c.points, c.size, c.hardness, c.opacity as f32, Some(canvas));
             // Copy back only what the stroke changed.
             let b = work.content_bounds().union(&before.content_bounds()).intersect(&canvas);
             if !b.is_empty() {
@@ -283,5 +339,38 @@ mod tests {
             let bounds = s.active().unwrap().doc.layer(id).unwrap().surface().unwrap().content_bounds();
             assert!(!bounds.is_empty() && canvas.contains_rect(&bounds), "newLayer={new_layer}: {bounds:?}");
         }
+    }
+
+    #[test]
+    fn rejects_hostile_clone_and_tear_off_params() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 200, "height": 200, "depth": 32})).unwrap();
+        s.execute("layer.new.layer", json!({})).unwrap();
+        let floor = json!({"corners": [[60, 60], [140, 60], [190, 190], [10, 190]]});
+        for torn in [json!({"from": 0, "angle": 1e9}), json!({"from": 0, "depth": -1}), json!({"from": 0, "depth": 1e300})] {
+            let e = s.execute(VP, json!({"planes": [floor, torn]})).unwrap_err().to_string();
+            assert!(e.contains("plane 1"), "{e}");
+        }
+        let many: Vec<[f64; 2]> = vec![[100.0, 150.0]; MAX_CLONE_DABS + 1];
+        let strokes: Vec<Value> = std::iter::repeat_n(json!({"source": [100, 180], "points": []}), MAX_CLONE_STROKES + 1).collect();
+        for clone in [
+            json!([{"points": [[100, 150]]}]),
+            json!([{"source": [100, 180], "points": [[100, 150], "x"]}]),
+            json!([{"source": [100, 180], "points": [[100, 150]], "size": "big"}]),
+            json!([{"source": [100, 180], "points": many}]),
+            json!(strokes),
+            json!({"source": [100, 180]}),
+        ] {
+            let label: String = clone.to_string().chars().take(80).collect();
+            assert!(s.execute(VP, json!({"planes": [floor], "clone": clone})).is_err(), "{label}");
+        }
+        let planes: Vec<Value> = std::iter::repeat_n(floor.clone(), MAX_PLANES + 1).collect();
+        assert!(s.execute(VP, json!({"planes": planes})).is_err());
+        // A clone on a torn-off wall, at 32 bits, sampling the floor.
+        let r = s
+            .execute(VP, json!({"planes": [floor, {"from": 0, "edge": "top", "angle": 90, "depth": 0.5}], "clone": [{"source": [100, 150], "points": [[100, 50], [104, 50]], "size": 8}]}))
+            .unwrap();
+        assert_eq!(r["planes"].as_array().unwrap().len(), 2);
+        assert!(r["dabs"].as_u64().unwrap() >= 1, "{r}");
     }
 }
