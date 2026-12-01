@@ -296,7 +296,7 @@ fn assignment_threshold_margin_runner_up_ties_and_rejections() {
     assert!(assign_cluster(&cluster, &people(&[0.9]), &nobody).unwrap().is_some());
 }
 
-// Small protobuf writers like src/tests.rs: no protobuf dependency, no real weights.
+// Hand-written protobuf writers, as in src/tests.rs, for tiny test models without real weights.
 fn varint(mut v: u64, out: &mut Vec<u8>) {
     loop {
         let b = (v & 127) as u8;
@@ -575,7 +575,7 @@ fn model_loading_and_output_errors_are_reported() {
 }
 
 #[test]
-fn pinned_model_metadata_matches_the_build_spec() {
+fn face_model_downloads_are_pinned_revisions_with_known_size_and_licence() {
     assert_eq!(YUNET.bytes, 232589);
     assert_eq!(SFACE.bytes, 38696353);
     assert_eq!(YUNET.licence, "MIT");

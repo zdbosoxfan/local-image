@@ -23,7 +23,7 @@ pub enum Kind {
     Scratches,
 }
 
-/// A locally produced export of the approved official checkpoint. Imports must match both
+/// A pinned, locally produced export of an official checkpoint. Imports must match both
 /// length and digest. There is deliberately no unverified third-party download URL.
 #[derive(Clone, Copy, Debug)]
 pub struct Pin {
@@ -285,6 +285,7 @@ pub fn scratches(dir: &Path, source: &RgbaImage, keep_going: &dyn Fn() -> bool) 
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[cfg(unix)]
     #[test]
@@ -359,7 +360,7 @@ mod tests {
         assert_eq!(std::fs::read(&source).unwrap(), bytes);
         std::fs::remove_dir_all(dir).unwrap();
     }
-    use super::*;
+
     #[test]
     fn restoration_pre_post_byte_identical_across_thread_counts() {
         let source = RgbaImage::from_fn(91, 57, |x, y| image::Rgba([(x * 13) as u8, (y * 19) as u8, 73, (x * y) as u8]));
@@ -449,8 +450,8 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Actual app inference contracts and pin importer, on the real owner's CPU. Models and
-    /// public-domain NASA test image remain in target; no owner photo is used.
+    /// The app's inference and the pin importer on the CPU, with the pinned exports and the
+    /// public-domain NASA test image kept under target/.
     #[test]
     #[ignore = "requires approved exports and NASA astronaut fixture; see docs/RESTORE-MODELS.md"]
     fn restoration_real_cpu_colourise_and_scratch_mask() {
