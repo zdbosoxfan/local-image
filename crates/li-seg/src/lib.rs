@@ -29,7 +29,6 @@ use tract_onnx::prelude::*;
 use tract_onnx::tract_hir::infer::Factoid;
 
 pub mod denoise;
-pub mod enhance;
 pub mod estimate;
 mod external_data;
 pub mod faces;
@@ -287,7 +286,7 @@ pub enum Task {
     ImageText,
     FaceDetect,
     FaceEmbed,
-    /// RGB restoration and enlargement, through the dedicated enhance API.
+    /// RGB restoration and enlargement models; `li_ai::enhance` runs them through ComfyUI.
     Upscale,
     /// Masked RGB reconstruction, through the dedicated LaMa API.
     Inpaint,
