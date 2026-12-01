@@ -14161,6 +14161,20 @@
           "url": "https://github.com/storytold/photocraft/commit/9d123fc382d74f80730f7ecaf7d6afe6a887ef39"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "test(engine): Content-Aware Fill with an empty sampling area is refused and changes nothing (#6532)",
+          "commit": "36d6b669d40d1f86118c6e92831f4cd7dc73f5f8",
+          "ours": "crates/pc-engine/src/edit_menu_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/36d6b669d40d1f86118c6e92831f4cd7dc73f5f8"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
