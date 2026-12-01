@@ -9,12 +9,21 @@
 //!
 //! A protect map (`0..=1`, e.g. an alpha channel or detected skin tones) adds a large energy so
 //! seams avoid protected pixels. Buffers are interleaved `w × h × ch` normalised floats of any
-//! colour model and depth (alpha is carried like any other channel). Deterministic.
+//! colour model and depth (alpha is carried like any other channel). Deterministic on every
+//! platform: an energy that isn't a number (from NaN samples, or infinite ones next to each other
+//! or at the border) is the highest energy, and NaN protection protects nothing, so no NaN (whose
+//! sign and payload arithmetic does not keep consistently across builds) reaches the seam search.
 
 use lightcraft_sysmem::jobs::{Cancelled, Interrupt};
 
 /// Energy added per unit of protection: far above any gradient magnitude.
 const PROTECT_ENERGY: f32 = 1.0e4;
+
+/// The energy protection `p` (`0..=1`) adds. NaN protects nothing.
+#[inline]
+fn protection(p: f32) -> f32 {
+    if p.is_nan() { 0.0 } else { p.clamp(0.0, 1.0) * PROTECT_ENERGY }
+}
 
 /// Gradient-magnitude energy (the paper's e1, `|∂x| + |∂y|` summed over channels). Forward and
 /// backward differences are both counted so one-pixel lines (whose central difference is zero)
@@ -40,7 +49,8 @@ pub fn energy(w: usize, h: usize, ch: usize, img: &[f32]) -> Vec<f32> {
 }
 
 /// [`energy`] of one pixel of a `cw`-wide image whose rows are `stride` pixels apart. Shared by
-/// the full map and the per-seam updates so both give bit-identical values.
+/// the full map and the per-seam updates so both give bit-identical values. An energy that isn't
+/// a number is the highest energy (`+inf`).
 #[inline]
 fn energy_at(img: &[f32], stride: usize, cw: usize, h: usize, ch: usize, x: usize, y: usize) -> f32 {
     let (xl, xr) = (x.saturating_sub(1), (x + 1).min(cw - 1));
@@ -52,7 +62,8 @@ fn energy_at(img: &[f32], stride: usize, cw: usize, h: usize, ch: usize, x: usiz
         s += (at(xr, y, c) - v).abs() + (v - at(xl, y, c)).abs();
         s += (at(x, yd, c) - v).abs() + (v - at(x, yu, c)).abs();
     }
-    s * 0.5
+    let e = s * 0.5;
+    if e.is_nan() { f32::INFINITY } else { e }
 }
 
 /// The lowest-energy vertical seam: one x per row.
@@ -141,8 +152,8 @@ impl Carver {
     fn new(w: usize, h: usize, ch: usize, img: Vec<f32>, prot: Option<Vec<f32>>, track: bool) -> Self {
         let mut e = energy(w, h, ch, &img);
         if let Some(p) = &prot {
-            for (e, p) in e.iter_mut().zip(p) {
-                *e += p.clamp(0.0, 1.0) * PROTECT_ENERGY;
+            for (e, &p) in e.iter_mut().zip(p) {
+                *e += protection(p);
             }
         }
         let idx = track.then(|| (0..h).flat_map(|_| 0..w).collect());
@@ -186,7 +197,7 @@ impl Carver {
             for x in lo..=hi {
                 let mut v = energy_at(img, stride, cw, h, ch, x, y);
                 if let Some(p) = prot {
-                    v += p[y * stride + x].clamp(0.0, 1.0) * PROTECT_ENERGY;
+                    v += protection(p[y * stride + x]);
                 }
                 e[x] = v;
             }
@@ -234,6 +245,11 @@ fn transpose(w: usize, h: usize, ch: usize, img: &[f32]) -> Vec<f32> {
     out
 }
 
+/// No pixels or channels to work with, or `img` holds fewer than `w × h × ch` values.
+fn unusable(w: usize, h: usize, ch: usize, img: &[f32]) -> bool {
+    w == 0 || h == 0 || ch == 0 || w.checked_mul(h).and_then(|n| n.checked_mul(ch)).is_none_or(|n| img.len() < n)
+}
+
 /// Change the width of `img` to `new_w` by removing or duplicating vertical seams.
 pub fn carve_width(w: usize, h: usize, ch: usize, img: &[f32], protect: Option<&[f32]>, new_w: usize) -> Vec<f32> {
     // Never cancelled; the fallback is unreachable.
@@ -243,9 +259,17 @@ pub fn carve_width(w: usize, h: usize, ch: usize, img: &[f32], protect: Option<&
 /// [`carve_width`] that checks `ctl` before every seam and reports progress per seam.
 pub fn carve_width_with(w: usize, h: usize, ch: usize, img: &[f32], protect: Option<&[f32]>, new_w: usize, ctl: &Interrupt) -> Result<Vec<f32>, Cancelled> {
     let new_w = new_w.max(1);
-    if new_w == w || w == 0 || h == 0 {
+    // Nothing to carve: no pixels or channels, or fewer values than the size says.
+    if unusable(w, h, ch, img) {
         return Ok(img.to_vec());
     }
+    // Values past the size are not part of the image.
+    let img = img.get(..w * h * ch).unwrap_or(img);
+    if new_w == w {
+        return Ok(img.to_vec());
+    }
+    // A protection map that doesn't cover the image protects nothing.
+    let protect = protect.filter(|p| p.len() >= w * h);
     let seams = new_w.abs_diff(w).max(1) as f32;
     if new_w < w {
         let mut carver = Carver::new(w, h, ch, img.to_vec(), protect.map(<[f32]>::to_vec), false);
@@ -330,6 +354,11 @@ pub fn carve_with(
     ctl: &Interrupt,
 ) -> Result<Vec<f32>, Cancelled> {
     let (new_w, new_h) = (new_w.max(1), new_h.max(1));
+    if unusable(w, h, ch, img) {
+        return Ok(img.to_vec());
+    }
+    let img = img.get(..w * h * ch).unwrap_or(img);
+    let protect = protect.filter(|p| p.len() >= w * h);
     // Split progress between the passes by their seam counts.
     let (sw, sh) = (new_w.abs_diff(w) as f32, new_h.abs_diff(h) as f32);
     let split = if sw + sh > 0.0 { sw / (sw + sh) } else { 1.0 };
@@ -339,18 +368,37 @@ pub fn carve_with(
     if new_h == h {
         return Ok(wide);
     }
-    // Protection follows the width change by plain resampling (it only steers seams).
-    let prot_t = protect.map(|p| transpose(new_w, h, 1, &resize_bilinear(w, h, 1, p, new_w, h)));
+    let prot_t = protect.map(|p| transpose(new_w, h, 1, &resample_protection(w, h, p, new_w)));
     let t = transpose(new_w, h, ch, &wide);
     let second = |f: f32| ctl.progress(split + f * (1.0 - split));
     let tall = carve_width_with(h, new_w, ch, &t, prot_t.as_deref(), new_h, &Interrupt::new(&cancel, &second))?;
     Ok(transpose(new_h, new_w, ch, &tall))
 }
 
+/// The protection map `p` (`w × h`) for the height pass, after the width changed to `new_w`:
+/// plainly resampled (it only steers seams). Where values out of `0..=1` resample to NaN
+/// (infinities, or neighbours whose difference overflows), the map clamped to `0..=1` (NaN to 0)
+/// resampled instead, so an infinite protection still protects.
+fn resample_protection(w: usize, h: usize, p: &[f32], new_w: usize) -> Vec<f32> {
+    let mut out = resize_bilinear(w, h, 1, p, new_w, h);
+    if out.iter().any(|v| v.is_nan()) {
+        let clamped: Vec<f32> = p.iter().map(|&v| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) }).collect();
+        for (v, c) in out.iter_mut().zip(resize_bilinear(w, h, 1, &clamped, new_w, h)) {
+            if v.is_nan() {
+                *v = c;
+            }
+        }
+    }
+    out
+}
+
 /// Plain bilinear resize (the non-content-aware part of the Amount blend).
 pub fn resize_bilinear(w: usize, h: usize, ch: usize, img: &[f32], nw: usize, nh: usize) -> Vec<f32> {
-    let mut out = vec![0.0f32; nw * nh * ch];
-    if w == 0 || h == 0 {
+    let Some(len) = nw.checked_mul(nh).and_then(|n| n.checked_mul(ch)) else {
+        return Vec::new();
+    };
+    let mut out = vec![0.0f32; len];
+    if len == 0 || unusable(w, h, ch, img) {
         return out;
     }
     for y in 0..nh {
@@ -397,7 +445,7 @@ mod tests {
     /// The straightforward implementation the per-seam carver replaced (full energy map, fresh
     /// seam search and a new buffer per seam), kept as the oracle for `carver_matches_reference`.
     mod reference {
-        use super::super::{PROTECT_ENERGY, resize_bilinear, transpose};
+        use super::super::{protection, resample_protection, transpose};
 
         pub(super) fn energy(w: usize, h: usize, ch: usize, img: &[f32]) -> Vec<f32> {
             let mut e = vec![0.0f32; w * h];
@@ -412,7 +460,8 @@ mod tests {
                         s += (at(xr, y, c) - v).abs() + (v - at(xl, y, c)).abs();
                         s += (at(x, yd, c) - v).abs() + (v - at(x, yu, c)).abs();
                     }
-                    e[y * w + x] = s * 0.5;
+                    let v = s * 0.5;
+                    e[y * w + x] = if v.is_nan() { f32::INFINITY } else { v };
                 }
             }
             e
@@ -465,8 +514,8 @@ mod tests {
             }
             let protect_e = |e: &mut [f32], p: Option<&Vec<f32>>| {
                 if let Some(p) = p {
-                    for (e, p) in e.iter_mut().zip(p) {
-                        *e += p.clamp(0.0, 1.0) * PROTECT_ENERGY;
+                    for (e, &p) in e.iter_mut().zip(p) {
+                        *e += protection(p);
                     }
                 }
             };
@@ -549,7 +598,7 @@ mod tests {
             if new_h == h {
                 return wide;
             }
-            let prot_t = protect.map(|p| transpose(new_w, h, 1, &resize_bilinear(w, h, 1, p, new_w, h)));
+            let prot_t = protect.map(|p| transpose(new_w, h, 1, &resample_protection(w, h, p, new_w)));
             let t = transpose(new_w, h, ch, &wide);
             let tall = carve_width(h, new_w, ch, &t, prot_t.as_deref(), new_h);
             transpose(new_h, new_w, ch, &tall)
@@ -587,6 +636,83 @@ mod tests {
             let img = noise(w * h * 3, 7, 3 + case);
             let bits = |v: Vec<f32>| v.into_iter().map(f32::to_bits).collect::<Vec<_>>();
             assert_eq!(bits(energy(w, h, 3, &img)), bits(reference::energy(w, h, 3, &img)), "energy case {case}");
+        }
+    }
+
+    /// Hostile but well-formed shapes return early instead of panicking: no channels, empty
+    /// sizes (also through the height pass), and images or protection maps shorter than their
+    /// size says (a short map protects nothing).
+    #[test]
+    fn degenerate_inputs_do_not_panic() {
+        assert!(carve(3, 3, 0, &[], None, 2, 2).is_empty());
+        assert!(carve(3, 3, 0, &[], None, 5, 5).is_empty());
+        assert!(transpose(3, 3, 0, &[]).is_empty());
+        assert!(resize_bilinear(3, 3, 0, &[], 2, 2).is_empty());
+        assert!(resize_bilinear(3, 3, 1, &[0.5; 9], 0, 2).is_empty());
+        assert!(resize_bilinear(3, 3, 1, &[0.5; 9], 2, 0).is_empty());
+        assert_eq!(resize_bilinear(3, 3, 1, &[0.5; 4], 2, 2), vec![0.0; 4]);
+        assert!(carve(0, 5, 3, &[], None, 3, 7).is_empty());
+        assert!(carve(0, 5, 3, &[], None, 3, 2).is_empty());
+        let img = noise(10 * 5, 7, 3);
+        assert_eq!(carve(10, 5, 1, &img, Some(&[0.0; 3]), 4, 5), carve(10, 5, 1, &img, None, 4, 5));
+        assert_eq!(carve(10, 5, 1, &img, Some(&[0.0; 3]), 4, 3), carve(10, 5, 1, &img, None, 4, 3));
+        assert_eq!(carve(10, 5, 3, &[0.5; 20], None, 4, 5), vec![0.5; 20]);
+        assert_eq!(carve_width(usize::MAX, 2, 4, &[0.5; 8], None, 1), vec![0.5; 8]);
+        // Values past the size are ignored, through both passes.
+        let long = noise(20, 7, 4);
+        assert_eq!(carve(5, 3, 1, &long, None, 3, 3), carve(5, 3, 1, &long[..15], None, 3, 3));
+        assert_eq!(carve(5, 3, 1, &long, None, 5, 2), carve(5, 3, 1, &long[..15], None, 5, 2));
+    }
+
+    /// Infinite samples, and finite ones whose differences overflow, give energies that aren't
+    /// numbers; those are the highest energy.
+    #[test]
+    fn infinite_samples_carve_deterministically() {
+        let inf = f32::INFINITY;
+        assert_eq!(carve(2, 1, 1, &[inf, 0.5], None, 1, 1), [0.5]);
+        assert_eq!(carve(2, 1, 1, &[f32::MAX, f32::MAX], None, 6, 1), [f32::MAX, inf, inf, inf, inf, f32::MAX]);
+        let mut img = noise(30 * 20 * 3, 255, 41);
+        img.iter_mut().step_by(11).for_each(|v| *v = inf);
+        img.iter_mut().skip(4).step_by(23).for_each(|v| *v = -inf);
+        let out = carve(30, 20, 3, &img, None, 21, 14);
+        assert_eq!(out.len(), 21 * 14 * 3);
+        assert_eq!(out, carve(30, 20, 3, &img, None, 21, 14));
+    }
+
+    /// Infinite protection protects like full protection in the height pass too, where the map
+    /// is resampled (and an infinity alone would resample to NaN).
+    #[test]
+    fn infinite_protection_protects_in_both_passes() {
+        let (w, h) = (6, 6);
+        let img: Vec<f32> = (0..w * h).map(|i| (i * 7 % 5) as f32 / 4.0).collect();
+        let row = |v: f32| (0..w * h).map(|i| if i / w == 2 { v } else { 0.0 }).collect::<Vec<f32>>();
+        let (full, inf) = (row(1.0), row(f32::INFINITY));
+        for (nw, nh) in [(6, 3), (4, 3), (3, 6)] {
+            assert_eq!(carve(w, h, 1, &img, Some(&inf), nw, nh), carve(w, h, 1, &img, Some(&full), nw, nh), "{nw}x{nh}");
+        }
+        let kept = carve(w, h, 1, &img, Some(&inf), 6, 3);
+        assert!(kept.chunks(6).any(|r| r == &img[12..18]), "the protected row survives");
+    }
+
+    /// NaN samples and NaN protection steer seams the same whatever their sign and payload
+    /// (which arithmetic does not preserve consistently across builds): the same pixels are kept.
+    #[test]
+    fn nan_payloads_do_not_steer_seams() {
+        let (w, h, ch) = (24, 18, 3);
+        let (base, prot_base) = (noise(w * h * ch, 255, 21), noise(w * h, 3, 22));
+        let carve_with_nans = |pixel: f32, prot: f32| {
+            let (mut img, mut p) = (base.clone(), prot_base.clone());
+            img.iter_mut().step_by(37).for_each(|v| *v = pixel);
+            p.iter_mut().step_by(29).for_each(|v| *v = prot);
+            carve(w, h, ch, &img, Some(&p), 15, 11)
+        };
+        let canonical = |v: Vec<f32>| v.into_iter().map(|f| if f.is_nan() { u32::MAX } else { f.to_bits() }).collect::<Vec<_>>();
+        let nans = [f32::NAN, -f32::NAN, f32::from_bits(0x7fc0_1234), f32::from_bits(0xffc0_0001)];
+        let want = canonical(carve_with_nans(nans[0], nans[0]));
+        for &a in &nans {
+            for &b in &nans {
+                assert_eq!(canonical(carve_with_nans(a, b)), want, "pixel NaN {:#x}, protection NaN {:#x}", a.to_bits(), b.to_bits());
+            }
         }
     }
 
