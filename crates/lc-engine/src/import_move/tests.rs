@@ -134,6 +134,50 @@ fn recovery_refuses_malformed_records_and_replaced_handles() {
     assert_eq!(fs::read(captured).unwrap(), b"ORIGINAL");
 }
 
+thread_local! {
+    static WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct WarningLog;
+impl log::Log for WarningLog {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Warn
+    }
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            WARNINGS.with(|w| w.borrow_mut().push(record.args().to_string()));
+        }
+    }
+    fn flush(&self) {}
+}
+
+/// Warnings logged on this thread while `f` runs.
+fn warnings_during(f: impl FnOnce()) -> Vec<String> {
+    static LOG: WarningLog = WarningLog;
+    let _ = log::set_logger(&LOG);
+    log::set_max_level(log::LevelFilter::Warn);
+    WARNINGS.with(|w| w.borrow_mut().clear());
+    f();
+    WARNINGS.with(|w| w.take())
+}
+
+#[test]
+fn damaged_recovery_record_is_reported_but_live_capture_is_not() {
+    let f = Fixture::new();
+    let p = f.place(Fault::NoLink);
+    let damaged = recovery::Capture::take(&p.src, None, None).unwrap();
+    let dir = damaged.path.parent().unwrap().to_path_buf();
+    drop(damaged);
+    fs::write(dir.join("recovery.json"), b"{damaged").unwrap();
+    let other = p.src.with_file_name("other.jpg");
+    fs::write(&other, b"OTHER").unwrap();
+    let _live = recovery::Capture::take(&other, None, None).unwrap();
+    let warnings = warnings_during(|| recover_pending(p.src.parent().unwrap()));
+    assert_eq!(fs::read(dir.join("payload")).unwrap(), b"ORIGINAL");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains(&*dir.to_string_lossy()), "{warnings:?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn recovery_does_not_follow_payload_or_record_symlinks() {
