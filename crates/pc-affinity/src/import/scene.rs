@@ -520,7 +520,7 @@ pub(super) fn convert(
     }
     Ok(ImportedScene { size, resolution_dpi: options.dpi, units: DesignUnits::Pixels, layers, symbols: vec![], warnings: state.warnings })
 }
-fn affine(m: model::Affine) -> Affine {
+pub(super) fn affine(m: model::Affine) -> Affine {
     Affine { m: m.0 }
 }
 fn rect_of(points: &[Point]) -> Result<Rect, Error> {
