@@ -227,7 +227,7 @@ impl LensMap {
     }
 }
 
-/// Smallest scale (percent) at which the corrected image covers the whole frame (Auto Scale).
+/// Smallest scale (percent) at which every output pixel samples fully inside the frame (Auto Scale).
 pub fn auto_scale(lc: &LensCorrection, frame: Rect) -> f64 {
     auto_scale_with(lc, frame, &|s| s)
 }
@@ -256,7 +256,7 @@ pub fn auto_scale_with(lc: &LensCorrection, frame: Rect, post: &dyn Fn(Sample) -
         })
     };
     if covers(lc.scale) {
-        // Shrink while it still covers (never below the user's 100 % baseline when it covers).
+        // Already covered at the user's scale: Auto Scale only enlarges.
         return lc.scale;
     }
     let (mut lo, mut hi) = (lc.scale, lc.scale);
