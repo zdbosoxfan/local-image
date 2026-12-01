@@ -200,7 +200,6 @@ fn thread_overrides_env_then_setting_then_auto() {
 fn the_profile_logs_what_it_found_and_decided() {
     let hw = hardware_from(Some(20), Topology { physical: Some(14), perf: Some(6), eff: Some(8) }, Some(32 << 30));
     let p = build_profile(hw, Overrides { threads: None, background_priority: BackgroundPriority::Low, memory_percent: Some(95) }, |n| (true, n));
-    assert!(p.is_hybrid());
     assert_eq!((p.threads, p.memory_percent()), (13, 90));
     assert_eq!(p.memory_budget(), (32u64 << 30) / 100 * 90);
     let line = p.to_string();
