@@ -15,20 +15,16 @@ fn ready(s: &mut Session) -> Result<String> {
     s.require_faces()?;
     s.smart.people.ready().map_err(EngineError::Other)
 }
+// Shared parameter checks leave the command empty: `Session::execute` names the one that ran.
 fn number(p: &Value, key: &str) -> Result<u64> {
-    p.get(key).and_then(Value::as_u64).ok_or_else(|| bad("smartSort.people", format!("missing {key}")))
+    p.get(key).and_then(Value::as_u64).ok_or_else(|| bad("", format!("missing {key}")))
 }
 fn name(p: &Value) -> Result<String> {
-    p.get("name")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|n| !n.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| bad("smartSort.people", "missing name"))
+    p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned).ok_or_else(|| bad("", "missing name"))
 }
 fn source(s: &mut Session, p: &Value) -> Result<Vec<PhotoId>> {
     let ids = if let Some(ids) = p.get("ids") {
-        serde_json::from_value(ids.clone()).map_err(|_| bad("smartSort.facesAnalyze", "invalid ids"))?
+        serde_json::from_value(ids.clone()).map_err(|_| bad("", "invalid ids"))?
     } else if s.selection.ids.len() > 1 {
         s.selection.ids.clone()
     } else {
@@ -43,13 +39,13 @@ fn face_key(s: &Session, p: &Value) -> Result<FaceKey> {
         return Ok(FaceKey(key.into(), number(p, "face")? as usize));
     }
     let id = PhotoId(number(p, "photo")?);
-    let photo = s.catalog.photo(id).ok_or_else(|| bad("smartSort.people", "unknown photo"))?;
+    let photo = s.catalog.photo(id).ok_or_else(|| bad("", "unknown photo"))?;
     Ok(FaceKey(crate::media::content_key(photo), number(p, "face")? as usize))
 }
 fn valid_face(s: &Session, p: &Value) -> Result<FaceKey> {
     let key = face_key(s, p)?;
     if people::face_at(&s.smart.people, &key).is_none() {
-        return Err(bad("smartSort.people", "unknown face"));
+        return Err(bad("", "unknown face"));
     }
     Ok(key)
 }
@@ -200,7 +196,7 @@ fn ranked(s: &Session, id: u64, p: &Value) -> Result<Value> {
 }
 fn confirm(data: &mut PeopleData, id: u64, key: FaceKey) -> Result<()> {
     if data.person(id).map_err(EngineError::Other)?.rejected_faces.contains(&key) {
-        return Err(bad("smartSort.confirmFace", "face was rejected for this person"));
+        return Err(bad("", "face was rejected for this person"));
     }
     for person in &mut data.people {
         if person.id != id {
