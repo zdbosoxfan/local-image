@@ -1,4 +1,4 @@
-//! Shared, dependency-free process isolation for the two engine command fuzzers.
+//! Shared process isolation for the two engine command fuzzers.
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
