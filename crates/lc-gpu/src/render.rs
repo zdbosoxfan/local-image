@@ -864,13 +864,7 @@ pub fn render(
                 let clip = info
                     .clip_confidence
                     .as_ref()
-                    .filter(|c| {
-                        lightcraft_pipeline::primary::needs_clip(&plan.settings)
-                            && c.width > 0
-                            && c.height > 0
-                            && c.data.len() == c.width * c.height
-                            && c.data.iter().any(|v| *v > 0.66)
-                    })
+                    .filter(|c| lightcraft_pipeline::primary::needs_clip(&plan.settings) && c.is_valid() && c.data.iter().any(|v| *v > 0.66))
                     .map(|c| {
                         native_primary.clip(plan.geo, Arc::as_ptr(c) as usize, || {
                             let metadata = Arc::new(RgbFrame { width: c.width, height: c.height, data: c.data.iter().map(|v| [*v; 3]).collect() });
