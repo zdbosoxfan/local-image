@@ -133,6 +133,14 @@ fn auto_write_and_naming_preference() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
+#[test]
+fn an_unknown_sidecar_naming_changes_no_preference() {
+    let mut s = Session::new();
+    let before = s.xmp;
+    assert!(s.execute("library.xmpPreferences", &json!({"autoWrite": !before.auto_write, "naming": "upper"})).is_err());
+    assert_eq!(s.xmp, before);
+}
+
 /// Hand-written sidecar in the style other raw developers use (attribute form, `crs:` fields).
 const FOREIGN: &str = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
