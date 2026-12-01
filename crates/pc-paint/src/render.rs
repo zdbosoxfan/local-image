@@ -1163,7 +1163,6 @@ fn tile_keys(r: Rect) -> impl Iterator<Item = (i32, i32)> {
 /// Composite the stroke buffer `cov` (stroke-level masks from `ctx` and `dual`) over its tiles
 /// `keys`, clipped to `bounds`, onto `target` from the pre-stroke pixels `pre`. Returns the
 /// rectangle written.
-#[allow(clippy::too_many_arguments)]
 fn composite_tiles(
     ctx: &BrushContext,
     cov: &CoverageMap,

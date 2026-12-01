@@ -344,7 +344,6 @@ impl LineTable {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod hostile_dab_tests {
     use super::*;
     #[test]
