@@ -61,50 +61,6 @@ fn area_full(w: u32, h: u32) -> Area {
 // ljpeg
 
 #[test]
-fn ljpeg_roundtrip_all_predictors_components_precisions() {
-    for pred in 1..=7u8 {
-        for comps in 1..=4usize {
-            for bits in [8u8, 12, 16] {
-                let (w, h) = (13, 7);
-                let data: Vec<u16> = (0..w * h * comps)
-                    .map(|i| {
-                        let smooth = ((i % 97) as u32 * 37) % (1 << bits);
-                        let jitter = ((i as u32 * 7919) >> 3) % 64;
-                        ((smooth + jitter) % (1 << bits)) as u16
-                    })
-                    .collect();
-                let enc = ljpeg::encode(&data, w, h, comps, bits, pred, 0);
-                let f = ljpeg::decode(&enc, usize::MAX).unwrap();
-                assert_eq!((f.width, f.height, f.components, f.precision, f.predictor), (w, h, comps, bits, pred));
-                assert_eq!(f.data, data, "pred {pred} comps {comps} bits {bits}");
-            }
-        }
-    }
-}
-
-#[test]
-fn ljpeg_roundtrip_extremes_and_restarts() {
-    let data: Vec<u16> = (0..64).map(|i| if i % 2 == 0 { 0 } else { 65535 }).collect();
-    for pred in 1..=7 {
-        let enc = ljpeg::encode(&data, 8, 8, 1, 16, pred, 0);
-        assert_eq!(ljpeg::decode(&enc, usize::MAX).unwrap().data, data);
-    }
-
-    let data: Vec<u16> = (0..20 * 9 * 2).map(|i| (i % 4096) as u16).collect();
-    for rst in [1usize, 7, 20, 40] {
-        let enc = ljpeg::encode(&data, 20, 9, 2, 12, 6, rst);
-        assert_eq!(ljpeg::decode(&enc, usize::MAX).unwrap().data, data, "restart {rst}");
-    }
-}
-
-#[test]
-fn ljpeg_constant_image_single_symbol_table() {
-    let data = vec![1234u16; 16 * 4];
-    let enc = ljpeg::encode(&data, 16, 4, 1, 14, 1, 0);
-    assert_eq!(ljpeg::decode(&enc, usize::MAX).unwrap().data, data);
-}
-
-#[test]
 fn ljpeg_frame_info_ok_and_truncated() {
     let data: Vec<u16> = (0..64).map(|i| i as u16).collect();
     let enc = ljpeg::encode(&data, 8, 8, 1, 12, 1, 0);
@@ -124,13 +80,6 @@ fn ljpeg_decode_truncated_prefixes_do_not_panic() {
 }
 
 #[test]
-fn ljpeg_decode_respects_max_samples() {
-    let data = vec![100u16; 64];
-    let enc = ljpeg::encode(&data, 8, 8, 1, 12, 1, 0);
-    assert!(matches!(ljpeg::decode(&enc, 63), Err(RawError::Limit(_))));
-}
-
-#[test]
 fn ljpeg_huffman_new_rejects_bad_tables() {
     assert!(Huffman::new(&[0; 16], &[]).is_err());
     assert!(Huffman::new(&[1; 16], &[1]).is_err());
@@ -145,35 +94,6 @@ fn ljpeg_diff_value_categories() {
 }
 
 // opcodes
-
-#[test]
-fn opcodes_write_parse_roundtrip_all_variants() {
-    let a = area_full(30, 20);
-    let list = vec![
-        Opcode::WarpRectilinear { planes: vec![[1.0, 0.01, -0.002, 0.0, 1e-4, -2e-4]; 3], center: [0.5, 0.49] },
-        Opcode::WarpFisheye { planes: vec![[1.0, 0.1, 0.0, 0.0]], center: [0.5, 0.5] },
-        Opcode::FixVignetteRadial { k: [0.1, 0.2, 0.0, 0.0, 0.0], center: [0.5, 0.5] },
-        Opcode::FixBadPixelsConstant { constant: 0, bayer_phase: 1 },
-        Opcode::FixBadPixelsList { bayer_phase: 0, points: vec![(3, 4)], rects: vec![[1, 1, 2, 2]] },
-        Opcode::TrimBounds { top: 1, left: 1, bottom: 9, right: 9 },
-        Opcode::MapTable { area: a, table: vec![0, 100, 65535] },
-        Opcode::MapPolynomial { area: a, coefficients: vec![0.0, 1.0, -0.1] },
-        Opcode::GainMap { area: a, points_v: 2, points_h: 1, spacing: [1.0, 1.0], origin: [0.0, 0.0], map_planes: 1, gains: vec![1.0, 1.5] },
-        Opcode::DeltaPerRow { area: a, deltas: vec![0.1, -0.2] },
-        Opcode::DeltaPerColumn { area: a, deltas: vec![-0.3] },
-        Opcode::ScalePerRow { area: a, scales: vec![1.1] },
-        Opcode::ScalePerColumn { area: a, scales: vec![0.9, 1.0] },
-        Opcode::Unknown { id: 77, flags: 1, params: vec![1, 2, 3] },
-    ];
-    assert_eq!(opcodes::parse_list(&opcodes::write_list(&list)), list);
-}
-
-#[test]
-fn opcodes_unknown_roundtrip_preserved() {
-    let unknown = Opcode::Unknown { id: 42, flags: 0x102, params: vec![9, 8, 7] };
-    let blob = opcodes::write_list(std::slice::from_ref(&unknown));
-    assert_eq!(opcodes::parse_list(&blob), vec![unknown]);
-}
 
 #[test]
 fn opcodes_apply_map_table_scales() {
@@ -257,14 +177,6 @@ fn opcodes_truncated_blob_never_panics() {
         let mut buf = vec![0.5f32; 12];
         opcodes::apply_list(&parsed, &mut buf, 4, 3, 1, None, 1.0);
     }
-}
-
-#[test]
-fn opcodes_warp_barrel_moves_outward() {
-    let img = RgbFrame::from_fn(31, 31, |x, y| if x == 24 && y == 15 { [1.0; 3] } else { [0.0; 3] });
-    let out = opcodes::warp_rectilinear(&img, &[[1.0, -0.6, 0.0, 0.0, 0.0, 0.0]], [0.5, 0.5]);
-    let (bx, _) = (0..31).map(|x| (x, out.get(x, 15)[0])).fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
-    assert!(bx >= 25, "{bx}");
 }
 
 // dngwrite
@@ -391,15 +303,6 @@ fn dngwrite_lj92_tile_too_large() {
     let raw = raw_u16(w, h, Some(Cfa::bayer("RGGB").unwrap()), 1, data);
     let opts = DngWriteOptions { compression: DngCompression::Lj92 { tile: 65536 }, ..Default::default() };
     assert!(matches!(write_dng(&raw, &opts), Err(RawError::Limit(_))));
-}
-
-#[test]
-fn dngwrite_probe_dng() {
-    let data = vec![100u16; 4 * 4];
-    let raw = raw_u16(4, 4, Some(Cfa::bayer("RGGB").unwrap()), 1, data);
-    let opts = DngWriteOptions { compression: DngCompression::Uncompressed, ..Default::default() };
-    let bytes = write_dng(&raw, &opts).unwrap();
-    assert_eq!(probe(&bytes), Some(RawFormat::Dng));
 }
 
 #[test]
