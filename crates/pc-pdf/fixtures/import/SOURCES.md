@@ -30,7 +30,7 @@ and `ExportOptions::default()` (or only `compress` changed). Embedded Inter text
 `PDF`, 14pt, at (4,24), from the workspace's existing pc-text font assets and
 licenses. The exporter is not copied into the import implementation.
 
-Libraries: hayro-syntax 0.7.2, hayro-interpret 0.7.0, kurbo 0.13.1, and
+Libraries: hayro-syntax 0.8.0, hayro-interpret 0.8.0, kurbo 0.13.1, and
 image/flate2/proptest at workspace-lock versions. No external or proprietary PDF
 suite is used.
 
@@ -58,7 +58,7 @@ indirect filters, unsupported encryption handlers and others) are listed in
 9/10/11/12-bit boundaries for both EarlyChange values, exercises clear resets
 and table saturation, and renders the resulting PDFs against uncompressed art.
 The private decoder known-answer vector is also used by pinned hayro-syntax
-0.7.2 (`filter/lzw_flate.rs`), with expected bytes `-----A---B`; it exercises
+0.8.0 (`filter/lzw_flate.rs`), with expected bytes `-----A---B`; it exercises
 actual dictionary references and the next-code special case rather than literals.
 
 TIFF Predictor 2 and PNG predictors 10–15 are compared against unfiltered native
@@ -95,10 +95,11 @@ must fail before canonical PDF publication. No partial upstream rows count as
 success. The adapted implementation's source/hash/license is in `docs/PORTS.md`.
 
 Admitted CCITT streams use direct one-bit DeviceGray or stencil image metadata,
-matching positive Width/Columns and Height/Rows. Explicit Rows=0 remains refused
-because pinned Group3 and Group4 interpret it differently; missing Rows uses
-Height in pinned hayro-syntax 0.7.2. Indexed/indirect color spaces, overriding
-inline aliases and damaged-row repair need separate normalization.
+matching positive Width/Columns and Height/Rows. Pinned hayro-syntax 0.8.0 decodes
+and preallocates max(Rows, Height) rows, so Rows must equal Height or be absent
+(missing Rows uses Height); explicit Rows=0 is refused rather than normalized.
+Indexed/indirect color spaces, overriding inline aliases and damaged-row repair
+need separate normalization.
 
 ## Inline images and canonical marker normalization
 
@@ -119,8 +120,8 @@ backslashes, existing octal/name escapes, non-ASCII and NUL). Canonical stream
 rewrite tests preserve opaque dictionary spans while updating transport fields.
 
 Implementation is original and based on observed APIs/semantics, not copied
-upstream code. The compatibility target is hayro-syntax 0.7.2, registry-verified
-commit `34834627c0b4afa9c83c9b64d4d978b127030c77`: `content/mod.rs` heuristically
+upstream code. The compatibility target is hayro-syntax 0.8.0, registry-verified
+commit `ea9c81dc70cde40c64205986fdcfcd481fe934d8`: `content/mod.rs` heuristically
 searches EI and ignores inline Length; `page.rs` concatenates content arrays.
 Exact boundaries and ASCIIHex wrapping prevent those heuristics from seeing
 binary marker candidates. Equivalent octal/# escapes and comment removal cover
@@ -140,8 +141,8 @@ vector marker, proving that the PDF separator and later drawing are retained.
 
 ## Optional Type names
 
-Pinned hayro-interpret 0.7.0 dispatches Type3 fonts
-from Subtype and tiling patterns from stream objects, without requiring Type.
+Pinned hayro-interpret 0.8.0 dispatches Type3 fonts from Subtype and tiling
+patterns from stream objects, without requiring Type.
 The role classifier therefore accepts Subtype Type3 CharProcs and declared
 PatternType1 streams without those optional Type names. Canonical and pixel
 fixtures omit Type, include fake EI/BI image samples in a glyph/pattern, and
