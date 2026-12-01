@@ -7,11 +7,8 @@ use serde_json::{Value, json};
 
 use super::session::patch_state;
 use super::{AiStroke, CANCELLED};
-use crate::cmd::{CommandSpec, always, bad, bool_or, cmd, f64_or, has_active, str_param};
+use crate::cmd::{CommandSpec, SPOT_SIZE, always, bad, bool_or, cmd, f64_or, has_active, str_param};
 use crate::{Result, Session};
-
-/// Spot radius limits (fraction of the long edge), as `spot.add`'s.
-const SIZE: (f64, f64) = (0.001, 0.25);
 
 fn points(p: &Value, key: &str) -> Vec<Point> {
     p.get(key)
@@ -45,7 +42,7 @@ pub(crate) fn add_ai(s: &mut Session, p: &Value) -> Result<Value> {
     let stroke = AiStroke {
         points: points(p, "points"),
         polygon: points(p, "polygon"),
-        size: f64_or(p, "size", d.size).clamp(SIZE.0, SIZE.1),
+        size: f64_or(p, "size", d.size).clamp(SPOT_SIZE.0, SPOT_SIZE.1),
         feather: f64_or(p, "feather", d.feather).clamp(0.0, 100.0),
         opacity: f64_or(p, "opacity", d.opacity).clamp(0.0, 100.0),
         mask,
