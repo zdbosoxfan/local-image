@@ -1,9 +1,9 @@
 //! Shared widgets respond to real pointer clicks.
-use egui::{Color32, Rect, Vec2, vec2};
 use crate::{
     fonts, library, theme,
     widgets::{self, Profile, SelectionStyle},
 };
+use egui::{Color32, Rect, Vec2, vec2};
 
 fn paint_arrow(ui: &egui::Ui, rect: Rect, color: Color32) {
     let side = rect.width().min(rect.height());
