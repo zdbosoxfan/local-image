@@ -103,7 +103,6 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use photocraft_doc::LayerId;
     use photocraft_geom::Rect;
 
     fn session() -> Session {
@@ -182,7 +181,7 @@ mod tests {
         let sid = s.active().unwrap().active_layer.unwrap_or(id);
         s.execute(CAGE, cage_params(20.0)).unwrap();
         let d = s.active().unwrap();
-        let l = d.doc.layer(sid).or_else(|| d.doc.layer(LayerId(sid.0))).unwrap();
+        let l = d.doc.layer(sid).unwrap();
         let LayerContent::Smart(sm) = &l.content else { panic!("not a smart object") };
         assert_eq!(sm.smart_filters.last().map(|f| f.command.as_str()), Some(CAGE));
         let c = sm.cache.as_ref().unwrap();
