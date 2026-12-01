@@ -120,12 +120,9 @@ impl Rig {
         if let Some(delta) = translation(pins) {
             return Ok(self.mesh.verts.iter().map(|p| *p + delta).collect());
         }
-        let out = arap::deform(&self.mesh, &pins.iter().copied().map(Pin::solver).collect::<Vec<_>>());
+        let out = arap::deform(&self.mesh, &pins.iter().copied().map(Pin::solver).collect::<Vec<_>>()).ok_or_else(|| "Puppet Warp solve failed".to_string())?;
         for p in &out {
             valid_point([p.x, p.y])?;
-        }
-        if out.len() != self.mesh.verts.len() {
-            return Err("Puppet Warp solve failed".into());
         }
         Ok(out)
     }
