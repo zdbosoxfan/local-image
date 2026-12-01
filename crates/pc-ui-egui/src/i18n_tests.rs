@@ -277,6 +277,25 @@ fn complete_languages_translate_every_menu_string() {
     }
 }
 
+/// Every `.rs` file under this crate's `src`, with its text.
+fn src_rs_files() -> Vec<(std::path::PathBuf, String)> {
+    let mut files = Vec::new();
+    let mut stack = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    while let Some(d) = stack.pop() {
+        for entry in std::fs::read_dir(&d).expect("read src dir").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).expect("read source file");
+                files.push((path, text));
+            }
+        }
+    }
+    assert!(!files.is_empty(), "no source files found under src");
+    files
+}
+
 /// Every literal passed to `tl!` in the shell has an entry in each language that claims complete menus
 /// (so a new label can't ship untranslated by accident). Literals that are deliberately shown as
 /// they are (names, units) are listed in `KEEP_AS_IS`.
@@ -353,32 +372,28 @@ fn every_tl_literal_is_translated() {
     // Notice and status text: the notices history window's "warnings" count label and the open
     // path's messages. English until translations resume.
     const PENDING_NOTICE_TRANSLATIONS: &[&str] = &["warnings", "Opened {name}", "Colour conversion was not applied: {error}"];
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    // The batch dialog's conflict-action help. English until translations resume.
+    const PENDING_BATCH_TRANSLATIONS: &[&str] = &["If an output file exists, overwrite it, skip it, or save under a new name."];
     let mut literals = std::collections::BTreeSet::new();
-    let mut stack = vec![dir];
-    while let Some(d) = stack.pop() {
-        for entry in std::fs::read_dir(&d).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("lib.rs") {
-                let text = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
-                // Test modules aside, scan every literal `tl!` call. Cut at the test *module*: a
-                // `#[cfg(test)]` on a single item earlier in the file must not hide the rest.
-                let code = text.split("#[cfg(test)]\nmod ").next().unwrap_or("");
-                let mut rest = code;
-                while let Some(at) = rest.find("tl!(\"") {
-                    rest = &rest[at + 5..];
-                    let mut end = 0;
-                    let bytes = rest.as_bytes();
-                    while end < bytes.len() && !(bytes[end] == b'"' && (end == 0 || bytes[end - 1] != b'\\')) {
-                        end += 1;
-                    }
-                    let lit = rest.get(..end).unwrap_or("").replace("\\\"", "\"");
-                    if rest.get(end + 1..end + 2) == Some(")") {
-                        literals.insert(lit);
-                    }
-                }
+    for (path, text) in src_rs_files() {
+        if path.ends_with("lib.rs") {
+            continue;
+        }
+        let text = text.replace("\r\n", "\n");
+        // Test modules aside, scan every literal `tl!` call. Cut at the test *module*: a
+        // `#[cfg(test)]` on a single item earlier in the file must not hide the rest.
+        let code = text.split("#[cfg(test)]\nmod ").next().unwrap_or("");
+        let mut rest = code;
+        while let Some(at) = rest.find("tl!(\"") {
+            rest = &rest[at + 5..];
+            let mut end = 0;
+            let bytes = rest.as_bytes();
+            while end < bytes.len() && !(bytes[end] == b'"' && (end == 0 || bytes[end - 1] != b'\\')) {
+                end += 1;
+            }
+            let lit = rest.get(..end).unwrap_or("").replace("\\\"", "\"");
+            if rest.get(end + 1..end + 2) == Some(")") {
+                literals.insert(lit);
             }
         }
     }
@@ -391,6 +406,7 @@ fn every_tl_literal_is_translated() {
                 !KEEP_AS_IS.contains(&s.as_str())
                     && !PENDING_NOTICE_TRANSLATIONS.contains(&s.as_str())
                     && !PENDING_BACKGROUND_TRANSLATIONS.contains(&s.as_str())
+                    && !PENDING_BATCH_TRANSLATIONS.contains(&s.as_str())
                     && !PENDING_LRC_UX_TRANSLATIONS.contains(&s.as_str())
                     && !PENDING_AI_TRANSLATIONS.contains(&s.as_str())
                     && !PENDING_OVERWRITE_TRANSLATIONS.contains(&s.as_str())
@@ -401,6 +417,25 @@ fn every_tl_literal_is_translated() {
             .collect();
         assert!(missing.is_empty(), "{}: untranslated tl! strings: {missing:#?}", l.code());
     }
+}
+
+/// The literal scanner only sees string literals written inside `tl!`, so a string bound to a
+/// local and passed as `tl!(name)` would skip the translation check. Write such strings inline.
+#[test]
+fn tl_literals_are_not_hidden_in_locals() {
+    let mut hidden = Vec::new();
+    for (path, text) in src_rs_files() {
+        for line in text.lines() {
+            let Some(rest) = line.trim_start().strip_prefix("let ") else { continue };
+            let rest = rest.strip_prefix("mut ").unwrap_or(rest);
+            let Some((name, value)) = rest.split_once(" = ") else { continue };
+            let name = name.split(':').next().unwrap_or("").trim();
+            if value.starts_with('"') && text.contains(&format!("tl!({name})")) {
+                hidden.push(format!("{}: {name}", path.display()));
+            }
+        }
+    }
+    assert!(hidden.is_empty(), "string literals passed to tl! through a local: {hidden:#?}");
 }
 
 /// The literal scanner only sees `tl!` literals, so a message built with `format!` from English
