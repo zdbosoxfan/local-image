@@ -494,7 +494,7 @@ Acceptance:
 
 CLIP is the only shipped tagging model, with its existing BPE tokenizer, three-crop
 preprocessing, 512-dimensional embeddings and softmax/background scoring. The
-330-photo open comparison and rejected candidate's results remain in
+330-photo open evaluation and CLIP's results are in
 `crates/lc-engine/tests/references/tagging-eval/`.
 
 The model-choice setting and UI have been removed. Older libraries' `taggingModel`
