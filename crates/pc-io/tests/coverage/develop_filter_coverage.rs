@@ -10,8 +10,6 @@ use photocraft_io::develop_filter::{
 use photocraft_raster::{Surface, from_rgba_into};
 use serde_json::json;
 
-// Helpers
-
 fn pattern(fmt: PixelFormat, w: i32, h: i32) -> Surface {
     let mut s = Surface::new(fmt);
     let mut data = Vec::new();
@@ -41,8 +39,6 @@ fn profiles() -> Vec<(&'static str, Profile)> {
 fn default_camera_raw() -> CameraRaw {
     CameraRaw::default()
 }
-
-// Tests
 
 #[test]
 fn parse_settings_defaults_and_meta_ignore() {
