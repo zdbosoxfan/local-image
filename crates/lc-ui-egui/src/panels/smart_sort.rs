@@ -182,6 +182,22 @@ fn check(ui: &mut Ui, id: impl Into<String>, value: &mut bool, label: &str) -> R
     register(ui.ctx(), id, r.rect);
     r
 }
+/// [`button`] for user text such as a tag or folder name: shown as written, never translated.
+fn name_button(ui: &mut Ui, id: impl Into<String>, name: &str) -> Response {
+    let r = ui.button(name);
+    register(ui.ctx(), id, r.rect);
+    r
+}
+/// [`check`] for user text such as a tag name: shown as written, never translated.
+fn name_check(ui: &mut Ui, id: impl Into<String>, value: &mut bool, name: &str) -> Response {
+    let r = ui.checkbox(value, name);
+    register(ui.ctx(), id, r.rect);
+    r
+}
+/// A review folder's name: the built-in "Unsorted" is translated, the user's folders are not.
+fn folder_label(name: &str) -> &str {
+    if name == "Unsorted" { li_i18n::library::t("Unsorted") } else { name }
+}
 fn ids(app: &LightcraftApp, s: &SmartSortDialog) -> Vec<PhotoId> {
     s.source.iter().copied().filter(|id| app.session.catalog.photo(*id).is_some_and(|p| s.include_rejected || p.flag != Flag::Reject)).collect()
 }
@@ -425,10 +441,14 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
 fn sort(app: &mut LightcraftApp, ui: &mut Ui, s: &mut SmartSortDialog) {
     ui.horizontal(|ui| {
         ui.label(li_i18n::library::t("Preset"));
-        let presets: Vec<_> = builtin_presets().into_iter().chain(app.session.smart.prefs.presets.clone()).collect();
-        let response = egui::ComboBox::from_id_salt("smart-sort-preset").selected_text(li_i18n::library::t(&s.preset.name)).show_ui(ui, |ui| {
+        let builtin = builtin_presets();
+        let builtin_count = builtin.len();
+        let presets: Vec<_> = builtin.into_iter().chain(app.session.smart.prefs.presets.clone()).collect();
+        // Saved presets cannot take a built-in name, so a name match means a built-in preset.
+        let selected = li_i18n::library::builtin_label(&s.preset.name, presets[..builtin_count].iter().any(|p| p.name == s.preset.name));
+        let response = egui::ComboBox::from_id_salt("smart-sort-preset").selected_text(selected).show_ui(ui, |ui| {
             for (i, preset) in presets.iter().enumerate() {
-                let r = ui.selectable_label(s.preset.name == preset.name, li_i18n::library::t(&preset.name));
+                let r = ui.selectable_label(s.preset.name == preset.name, li_i18n::library::builtin_label(&preset.name, i < builtin_count));
                 register(ui.ctx(), format!("smartSort:preset:{i}"), r.rect);
                 if r.clicked() {
                     s.preset = preset.clone();
@@ -595,7 +615,7 @@ fn sort(app: &mut LightcraftApp, ui: &mut Ui, s: &mut SmartSortDialog) {
                         .collect();
                     ui.horizontal_wrapped(|ui| {
                         for (j, tag) in candidates.iter().take(5).enumerate() {
-                            if button(ui, format!("smartSort:tagSuggestion:{i}:{j}"), tag).clicked() {
+                            if name_button(ui, format!("smartSort:tagSuggestion:{i}:{j}"), tag).clicked() {
                                 c.prompts.push(tag.clone());
                                 s.inputs[i].clear();
                                 s.dirty = !s.rows.is_empty();
@@ -856,13 +876,8 @@ fn review(app: &mut LightcraftApp, ui: &mut Ui, s: &mut SmartSortDialog) {
                 let hint = if name == "Unsorted" { "0" } else { smart_sort_keys::folder_hint(index).unwrap_or("") };
                 let r = ui.add_sized(
                     [215.0, 28.0],
-                    egui::Button::new(format!(
-                        "{}  {}  [{}]",
-                        if name == "Unsorted" { li_i18n::library::t("Unsorted") } else { name.as_str() },
-                        s.counts.get(name).copied().unwrap_or(0),
-                        hint
-                    ))
-                    .selected(s.review_folder == *name),
+                    egui::Button::new(format!("{}  {}  [{}]", folder_label(name), s.counts.get(name).copied().unwrap_or(0), hint))
+                        .selected(s.review_folder == *name),
                 );
                 let r = if hint.is_empty() {
                     r
@@ -886,7 +901,7 @@ fn review(app: &mut LightcraftApp, ui: &mut Ui, s: &mut SmartSortDialog) {
                 ui.separator();
                 ui.label(li_i18n::library::t("Move to"));
                 for name in &names {
-                    if button(ui, format!("smartSort:moveTo:{name}"), if name == "Unsorted" { "Unsorted" } else { name }).clicked() {
+                    if name_button(ui, format!("smartSort:moveTo:{name}"), folder_label(name)).clicked() {
                         correct(app, ui.ctx(), s, name, false, false);
                     }
                 }
@@ -1008,9 +1023,7 @@ fn review(app: &mut LightcraftApp, ui: &mut Ui, s: &mut SmartSortDialog) {
                                 for (prefix, label, add) in [("moveTo", "Move to", false), ("alsoAdd", "Also add to", true)] {
                                     let menu = ui.menu_button(li_i18n::library::t(label), |ui| {
                                         for name in &names {
-                                            if button(ui, format!("smartSort:{prefix}:{name}"), if name == "Unsorted" { "Unsorted" } else { name })
-                                                .clicked()
-                                            {
+                                            if name_button(ui, format!("smartSort:{prefix}:{name}"), folder_label(name)).clicked() {
                                                 correct(app, ui.ctx(), s, name, add, false);
                                                 ui.close();
                                             }
@@ -1193,7 +1206,7 @@ fn export(app: &mut LightcraftApp, ui: &mut Ui, s: &mut SmartSortDialog) {
                     let response = ui.menu_button(li_i18n::library::t("Tags"), |ui| {
                         for (j, c) in s.preset.categories.iter().enumerate() {
                             let mut on = folder.tags.contains(&c.name);
-                            if check(ui, format!("smartSort:folders:tag:{i}:{j}"), &mut on, &c.name).changed() {
+                            if name_check(ui, format!("smartSort:folders:tag:{i}:{j}"), &mut on, &c.name).changed() {
                                 folder.use_rules = true;
                                 if on {
                                     folder.tags.push(c.name.clone());

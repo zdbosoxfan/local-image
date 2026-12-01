@@ -744,6 +744,24 @@ fn ds2_imported_people_cache_shares_snapshots_and_empty_filter_remains_actionabl
     assert!(h.app.widgets.iter().any(|(name, _)| name.starts_with("chip:")), "active filter must still offer a removable chip");
 }
 
+/// A person's name is shown as typed even when it matches a catalog entry ("Wedding" is
+/// "Hochzeit" in German).
+#[test]
+fn person_filter_shows_names_untranslated() {
+    let mut s = session();
+    let photo = add(&mut s, &[[255, 0, 0]], true);
+    named(&mut s, photo, "Wedding");
+    let mut h = harness(s);
+    h.app.ui.language = li_i18n::Lang::De;
+    h.app.ui.view = ViewMode::PhotoGrid;
+    h.step();
+    h.step();
+    click(&mut h, "filter:person");
+    let painted = ds2_painted_text(&h);
+    assert!(painted.contains("Wedding"), "{painted}");
+    assert!(!painted.contains("Hochzeit"), "{painted}");
+}
+
 #[test]
 fn shared_shell_people_name_blur_waits_for_library_input_ownership() {
     let mut s = session();
