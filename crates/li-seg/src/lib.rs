@@ -730,7 +730,7 @@ impl Segmenter {
     fn load_cfg(cfg: Config, path: &Path) -> Result<Self> {
         admit(&cfg)?;
         match ort::session(path.to_owned(), &cfg.id) {
-            Some(session) => Ok(Self::on_ort(cfg, session)),
+            Some(session) => Ok(Self::on_ort(cfg, Arc::new(session))),
             None => Self::on_tract(cfg, |onnx| onnx.model_for_path(path).with_context(|| format!("Could not read the segmentation model {}", path.display()))),
         }
     }
@@ -740,7 +740,7 @@ impl Segmenter {
         Self::on_tract(cfg, load)
     }
 
-    fn on_ort(cfg: Config, session: ort::Session) -> Self {
+    fn on_ort(cfg: Config, session: Arc<ort::Session>) -> Self {
         let flexible = cfg.keeps_aspect && session.input_dims(0).get(2..4).is_some_and(|hw| hw.iter().all(|d| *d < 0));
         let run = move |t: Tensor, stop: &dyn Fn() -> bool| -> TractResult<TVec<TValue>> {
             let shape: Vec<i64> = t.shape().iter().map(|d| *d as i64).collect();

@@ -987,7 +987,7 @@ fn onnx_runtime_masks_match_tract() {
     let masks = |seg: &Segmenter| {
         let started = std::time::Instant::now();
         let mask = match seg.cfg.task {
-            Task::Subject => seg.predict(&img, w, h).unwrap().unwrap_or_default(),
+            Task::Subject => seg.predict(&img, w, h).unwrap().expect("a clear subject"),
             Task::Sky { .. } => seg.predict_sky(&img, w, h).unwrap(),
             _ => seg.predict_depth(&img, w, h).unwrap(),
         };
@@ -1012,10 +1012,12 @@ fn onnx_runtime_masks_match_tract() {
                 }
                 Err(e) => panic!("{id}: the CPU provider must open it: {e:#}"),
             };
-            let seg = Segmenter::on_ort(Config::of_spec(spec), session);
+            let session = Arc::new(session);
+            let seg = Segmenter::on_ort(Config::of_spec(spec), Arc::clone(&session));
             masks(&seg);
             let (got, took) = masks(&seg);
-            assert_eq!(got.len(), want.len(), "{id} on {}: a subject on one runtime only", provider.name());
+            assert_eq!(session.provider(), provider, "{id}: {} failed it and it moved to the CPU", provider.name());
+            assert_eq!(got.len(), want.len(), "{id} on {}: masks of different sizes", provider.name());
             let worst = got.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
             eprintln!("{id}: ONNX Runtime {} {took:?} (warm), largest difference {worst:.5}", provider.name());
             assert!(worst <= 1.0 / 255.0, "{id} on {}: differs from tract by {worst}", provider.name());

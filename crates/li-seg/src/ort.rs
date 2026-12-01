@@ -118,9 +118,14 @@ fn system() -> Vec<PathBuf> {
 }
 
 fn probe() -> Result<PathBuf, Unavailable> {
+    let env = std::env::var_os(ENV);
+    // Unit tests run on tract on every machine unless a library is named.
+    if cfg!(test) && env.is_none() {
+        return Err(Unavailable::Off);
+    }
     // Followed through links: the library sits beside the file, not beside a link to it.
     let exe = std::env::current_exe().ok().map(|e| if cfg!(unix) { std::fs::canonicalize(&e).unwrap_or(e) } else { e });
-    decide(std::env::var_os(ENV).as_deref(), exe.as_deref(), &system(), Path::is_file)
+    decide(env.as_deref(), exe.as_deref(), &system(), Path::is_file)
 }
 
 /// An execution provider, in the order they are tried.
@@ -223,17 +228,20 @@ impl Runtime {
             // SAFETY: `OrtGetApiBase` takes nothing and returns a static table.
             let get: libloading::Symbol<'_, unsafe extern "system" fn() -> *const api::OrtApiBase> =
                 unsafe { library.get(b"OrtGetApiBase\0") }.context("not an ONNX Runtime library")?;
+            // SAFETY: as above.
             unsafe { get() }
         };
         ensure!(!base.is_null(), "OrtGetApiBase returned nothing");
         // SAFETY: checked non-null; the base table is static in the library.
         let base = unsafe { &*base };
+        // SAFETY: the base table's functions return a static string and a static table.
         let version = unsafe { CStr::from_ptr((base.get_version_string)()) }.to_string_lossy().into_owned();
         let table = unsafe { (base.get_api)(api::VERSION) };
         ensure!(!table.is_null(), "version {version} is older than 1.12");
         // SAFETY: a non-null table of at least API version `api::VERSION`.
         let api = unsafe { Api::new(table) };
         let mut env = null_mut();
+        // SAFETY: a static C string and an out-pointer to a local.
         check(api, unsafe { api.create_env(api::LOG_ERROR, c"local-image".as_ptr(), &mut env) })?;
         let providers = offered(api, at_least(&version, (1, 20)))?;
         let names: Vec<&str> = providers.iter().map(|p| p.name()).collect();
@@ -267,12 +275,14 @@ impl Runtime {
                 const FLAGS: u32 = 0x008 | 0x010 | 0x020;
                 // SAFETY: the provider factory's exported function.
                 let append: libloading::Symbol<'_, AppendCoreMl> = unsafe { self.library.get(b"OrtSessionOptionsAppendExecutionProvider_CoreML\0") }?;
+                // SAFETY: `options` is a live session options object.
                 check(self.api, unsafe { append(options, FLAGS) })
             }
             Provider::Cuda => {
                 type AppendCuda = unsafe extern "system" fn(*mut OrtSessionOptions, c_int) -> Status;
                 // SAFETY: the provider factory's exported function, `cuda_provider_factory.h`.
                 let append: libloading::Symbol<'_, AppendCuda> = unsafe { self.library.get(b"OrtSessionOptionsAppendExecutionProvider_CUDA\0") }?;
+                // SAFETY: `options` is a live session options object; device 0.
                 check(self.api, unsafe { append(options, 0) })
             }
         }
@@ -289,6 +299,7 @@ fn at_least(version: &str, min: (u32, u32)) -> bool {
 /// 1.18's provider aborts the process on the flags asked for (an Objective-C exception).
 fn offered(api: Api, core_ml: bool) -> Result<Vec<Provider>> {
     let (mut names, mut count) = (null_mut(), 0);
+    // SAFETY: here and below, out-pointers to locals; the array is released once, after reading.
     check(api, unsafe { api.available_providers(&mut names, &mut count) })?;
     let mut have = Vec::new();
     for i in 0..usize::try_from(count).unwrap_or(0) {
@@ -366,6 +377,12 @@ impl Session {
         Err(failed)
     }
 
+    /// The provider the model runs on now.
+    #[cfg(test)]
+    pub(crate) fn provider(&self) -> Provider {
+        self.open.read().unwrap_or_else(PoisonError::into_inner).0.provider
+    }
+
     /// Input `index`'s dimensions, -1 where free.
     pub(crate) fn input_dims(&self, index: usize) -> Vec<i64> {
         self.open.read().unwrap_or_else(PoisonError::into_inner).0.input_dims.get(index).cloned().unwrap_or_default()
@@ -412,6 +429,8 @@ impl Session {
     fn run_on(&self, raw: &Raw, inputs: &[Input<'_>], stop: &dyn Fn() -> bool) -> Result<Output> {
         let api = self.rt.api;
         ensure!(inputs.len() == raw.inputs.len(), "the model takes {} inputs, not {}", raw.inputs.len(), inputs.len());
+        // SAFETY (unmarked blocks below): API calls on live objects this function owns, with
+        // out-pointers to locals.
         let mut memory = null_mut();
         check(api, unsafe { api.create_cpu_memory_info(api::ARENA, api::MEM_DEFAULT, &mut memory) })?;
         let memory = Owned::new(api, memory, Api::release_memory_info);
@@ -523,6 +542,8 @@ impl Call {
 impl Raw {
     fn open(rt: &Runtime, path: &Path, provider: Provider) -> Result<Self> {
         let api = rt.api;
+        // SAFETY (unmarked blocks below): API calls on the live options and session made here,
+        // with out-pointers to locals; each object is released by its `Owned`.
         let mut options = null_mut();
         check(api, unsafe { api.create_session_options(&mut options) })?;
         let options = Owned::new(api, options, Api::release_session_options);
@@ -573,6 +594,7 @@ impl Raw {
 /// A tensor's element type and dimensions.
 fn tensor_shape(api: Api, info: *const OrtTensorTypeAndShapeInfo) -> Result<(c_int, Vec<i64>)> {
     let (mut element, mut count) = (0, 0);
+    // SAFETY: `info` is live for the call; `dims` holds the `count` values asked for.
     check(api, unsafe { api.tensor_element_type(info, &mut element) })?;
     check(api, unsafe { api.dimensions_count(info, &mut count) })?;
     let mut dims = vec![0i64; count];
@@ -620,6 +642,13 @@ mod tests {
         assert_eq!(decide(Some(OsStr::new("")), Some(exe), &system, everywhere), Ok(beside.clone()));
         assert_eq!(decide(None, Some(exe), &system, |p| p == system[0]), Ok(system[0].clone()));
         assert_eq!(decide(None, Some(exe), &system, |_| false), Err(Unavailable::NotFound(vec![beside, system[0].clone()])));
+    }
+
+    #[test]
+    fn unit_tests_stay_on_tract_unless_a_library_is_named() {
+        if std::env::var_os(ENV).is_none() {
+            assert_eq!(probe(), Err(Unavailable::Off));
+        }
     }
 
     #[test]
