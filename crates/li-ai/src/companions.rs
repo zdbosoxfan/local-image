@@ -184,7 +184,7 @@ pub fn load(dir: &Path) -> Runtime {
     let builtin = embedded();
     let cached = std::fs::read(dir.join("runtime.json")).ok().and_then(|b| serde_json::from_slice::<Runtime>(&b).ok());
     match cached {
-        Some(r) if r.schema <= 1 && r.version > builtin.version && validate_runtime(&r).is_ok() => r,
+        Some(r) if r.version > builtin.version && check(&r).is_ok() => r,
         Some(r) if r.version > builtin.version => {
             log::warn!("runtime.json update (version {}) rejected; using the built-in copy", r.version);
             builtin
@@ -218,11 +218,31 @@ pub fn reload() {
 /// Parses and checks a downloaded runtime.json.
 pub fn parse_update(bytes: &[u8]) -> Result<Runtime> {
     let r: Runtime = serde_json::from_slice(bytes).context("runtime.json is not valid")?;
-    if r.schema > 1 {
-        bail!("runtime.json format {} needs a newer Local Image", r.schema);
-    }
-    validate_runtime(&r)?;
+    check(&r)?;
     Ok(r)
+}
+
+/// The newest runtime.json format this build reads.
+const SCHEMA: u32 = 1;
+
+/// A runtime.json in a format newer than [`SCHEMA`].
+#[derive(Debug)]
+pub struct NewerFormat(u32);
+
+impl std::fmt::Display for NewerFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "runtime.json format {} needs a newer Local Image", self.0)
+    }
+}
+
+impl std::error::Error for NewerFormat {}
+
+/// Rejects runtime data in an unknown format ([`NewerFormat`]) or that fails [`validate_runtime`].
+fn check(r: &Runtime) -> Result<()> {
+    if r.schema > SCHEMA {
+        return Err(NewerFormat(r.schema).into());
+    }
+    validate_runtime(r)
 }
 
 /// How a companion was found.
