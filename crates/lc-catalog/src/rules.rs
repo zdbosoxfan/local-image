@@ -650,7 +650,7 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn ds2_person_set_operators_validate_value_types() {
+fn person_set_operators_refuse_values_that_are_not_person_ids() {
     for op in ["anyOf", "allOf"] {
         for value in [serde_json::json!("Alice"), serde_json::json!([1, "Alice"]), serde_json::json!(-1), serde_json::json!(1.5)] {
             let rules = RuleSet { rules: vec![Rule::Field { field: "person".into(), op: op.into(), value }], ..Default::default() };
