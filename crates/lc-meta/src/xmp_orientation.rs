@@ -3,7 +3,7 @@ use std::borrow::Cow;
 
 use quick_xml::events::Event;
 
-use crate::xmp_merge::quoted_value_span;
+use crate::xmp_merge::{push_element_text, quoted_value_span};
 
 const TIFF_NS: &str = "http://ns.adobe.com/tiff/1.0/";
 
@@ -80,20 +80,9 @@ fn edits(packet: &str) -> Option<Vec<(usize, usize)>> {
                     elements.push((target, after, String::new(), false));
                 }
             }
-            Event::Text(text) => {
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) => {
                 if let Some((true, _, value, _)) = elements.last_mut() {
-                    value.push_str(&quick_xml::escape::unescape(&text.decode().ok()?).ok()?);
-                }
-            }
-            Event::CData(text) => {
-                if let Some((true, _, value, _)) = elements.last_mut() {
-                    value.push_str(&text.decode().ok()?);
-                }
-            }
-            Event::GeneralRef(reference) => {
-                if let Some((true, _, value, _)) = elements.last_mut() {
-                    let name = reference.decode().ok()?;
-                    value.push_str(&quick_xml::escape::unescape(&format!("&{name};")).ok()?);
+                    push_element_text(value, &event).ok()?;
                 }
             }
             Event::End(_) => {

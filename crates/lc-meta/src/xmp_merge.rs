@@ -452,13 +452,11 @@ fn rewrite_xmp_geometry(packet: &str, width: u32, height: u32, extended_guid: Op
                     let mut semantic_value = String::new();
                     let closing_start = loop {
                         let before = pos(&reader);
-                        match reader.read_event().map_err(|e| XmpError::Xml(e.to_string()))? {
-                            Event::Text(text) => semantic_value.push_str(&xml_value(&text.decode().map_err(|e| XmpError::Xml(e.to_string()))?)?),
-                            Event::CData(text) => semantic_value.push_str(&text.decode().map_err(|e| XmpError::Xml(e.to_string()))?),
-                            Event::GeneralRef(reference) => {
-                                let name = reference.decode().map_err(|e| XmpError::Xml(e.to_string()))?;
-                                semantic_value.push_str(&xml_value(&format!("&{name};"))?);
-                            }
+                        let event = reader.read_event().map_err(|e| XmpError::Xml(e.to_string()))?;
+                        if push_element_text(&mut semantic_value, &event)? {
+                            continue;
+                        }
+                        match event {
                             Event::Comment(_) => {}
                             Event::End(_) => break before,
                             _ => return Err(bad()),
@@ -510,6 +508,22 @@ pub(crate) fn quoted_value_span(tag: &[u8], at: usize, key_len: usize) -> Option
     let start = at + 1;
     let end = start + tag.get(start..)?.iter().position(|b| *b == quote)?;
     Some((start, end))
+}
+
+/// Append the decoded text a text, CDATA or entity-reference event adds to an
+/// element's value. False, with nothing appended, for any other event.
+pub(crate) fn push_element_text(value: &mut String, event: &Event) -> Result<bool, XmpError> {
+    let decode_error = |e: quick_xml::encoding::EncodingError| XmpError::Xml(e.to_string());
+    match event {
+        Event::Text(text) => value.push_str(&xml_value(&text.decode().map_err(decode_error)?)?),
+        Event::CData(text) => value.push_str(&text.decode().map_err(decode_error)?),
+        Event::GeneralRef(reference) => {
+            let name = reference.decode().map_err(decode_error)?;
+            value.push_str(&xml_value(&format!("&{name};"))?);
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
