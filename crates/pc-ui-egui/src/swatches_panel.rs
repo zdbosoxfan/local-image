@@ -202,7 +202,7 @@ fn select(app: &mut PhotocraftApp, s: &mut State, w: &Swatch, secondary: bool) -
     s.secondary = secondary;
     let ts = targets(app, secondary);
     if is_vector(app) && s.scope == Scope::Document && !ts.is_empty() {
-        command(app, if w.global { Action::Assign { targets: ts, swatch: w.id, tint: 100. } } else { Action::AssignPaint { targets: ts, swatch: w.id } })?;
+        command(app, assign(w, ts))?;
     } else if is_vector(app) {
         app.ui.fill_stroke_proxy.active = if secondary { ActivePaint::Stroke } else { ActivePaint::Fill };
         if let Fill::Solid(c) = w.paint {
@@ -211,10 +211,7 @@ fn select(app: &mut PhotocraftApp, s: &mut State, w: &Swatch, secondary: bool) -
             if s.scope == Scope::Document {
                 let ts = targets(app, secondary);
                 if !ts.is_empty() {
-                    command(
-                        app,
-                        if w.global { Action::Assign { targets: ts, swatch: w.id, tint: 100. } } else { Action::AssignPaint { targets: ts, swatch: w.id } },
-                    )?;
+                    command(app, assign(w, ts))?;
                 }
             }
         }
@@ -868,7 +865,7 @@ fn panel_menu(app: &mut PhotocraftApp, ui: &mut egui::Ui, s: &mut State, b: &Swa
         for ext in ["ase", "aco", "gpl", "kpl"] {
             if ui
                 .add_enabled(
-                    (app.services.file_dialog.is_some() || (cfg!(not(target_arch = "wasm32")) && app.background_jobs)) && app.services.write.is_some(),
+                    palette_picker_available(app) && app.services.write.is_some(),
                     egui::Button::new(format!("{}…", ext.to_ascii_uppercase())),
                 )
                 .on_disabled_hover_text("File saving unavailable")
@@ -1250,7 +1247,7 @@ pub(crate) fn panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let region = DropRegion { rect: ui.min_rect(), layer: ui.layer_id(), frame: ui.ctx().cumulative_frame_nr(), scope: s.scope };
     ui.data_mut(|d| d.insert_temp(drop_region_id(), region));
     // Standalone panel hosts also use the dispatch seam. The desktop shell must
-    // call it before its image-open dispatch (see report's prepared hook).
+    // call it before its image-open dispatch.
     let files = ui.input(|i| i.raw.dropped_files.clone());
     if !files.is_empty() {
         save(app, ui, s.clone());
@@ -1288,10 +1285,9 @@ pub(crate) fn route_drops(
     let region: Option<DropRegion> = ctx.data(|d| d.get_temp(drop_region_id()));
     let Some(region) = region else { return files };
     let frame = ctx.cumulative_frame_nr();
-    let Some(at) = at.filter(|at| region.rect.contains(*at) && region.frame.saturating_add(1) >= frame && ctx.layer_id_at(*at) == Some(region.layer)) else {
+    if !at.is_some_and(|at| region.rect.contains(at) && region.frame.saturating_add(1) >= frame && ctx.layer_id_at(at) == Some(region.layer)) {
         return files;
-    };
-    let _ = at;
+    }
     let mut state: State = ctx.data(|d| d.get_temp(state_id()).unwrap_or_default());
     let already = state.last_drop_frame == Some(frame);
     let mut remaining = Vec::new();
