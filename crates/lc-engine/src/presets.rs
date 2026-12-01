@@ -619,6 +619,19 @@ mod tests {
     }
 
     #[test]
+    fn a_preset_created_after_a_delete_gets_its_own_id() {
+        let mut s = Session::with_demo();
+        let create = |s: &mut Session, name: &str| s.execute("preset.create", &json!({"name": name})).unwrap()["id"].as_str().unwrap().to_string();
+        let a = create(&mut s, "A");
+        let b = create(&mut s, "B");
+        s.execute("preset.delete", &json!({"id": a})).unwrap();
+        let b2 = create(&mut s, "B");
+        assert_ne!(b2, b);
+        s.execute("preset.delete", &json!({"id": b2})).unwrap();
+        assert!(s.presets.iter().any(|p| p.id == b), "deleting the new preset keeps the older one");
+    }
+
+    #[test]
     fn id_clashes_get_fresh_ids_and_bad_files_are_reported() {
         let d = dir("clash");
         let builtin = builtin().remove(0);
