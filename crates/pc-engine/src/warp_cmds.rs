@@ -10,7 +10,7 @@
 
 use photocraft_algo::transform::{Homography, Interp};
 use photocraft_algo::warp::{warp_mesh_gray, warp_mesh_surface};
-use photocraft_doc::{Document, Layer, LayerContent, LayerId, Locks, Rect};
+use photocraft_doc::{Document, Layer, LayerContent, LayerId, Locks, Rect, SmartObject};
 use photocraft_geom::warp::{BezierMesh, Warp, WarpStyle};
 use photocraft_raster::Surface;
 use serde_json::{Value, json};
@@ -308,6 +308,18 @@ fn inline_warp(cmd: &str, p: &Value) -> Result<Option<Warp>> {
     Ok(Some(warp_from_params(cmd, p, param_rect(p))?))
 }
 
+/// The warp an unwarped smart object starts from: its layer's pixels back in source space,
+/// through the full placement (affine, or Distort / Perspective).
+fn unwarped(layer: &Layer, sm: &SmartObject) -> Warp {
+    let r = rect_f(layer.surface().map_or(Rect::EMPTY, Surface::content_bounds));
+    let c = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]];
+    let c = match crate::smart_cmds::placement(sm).inverse() {
+        Some(inv) => c.map(|p| hom_apply(&inv, p)),
+        None => c,
+    };
+    Warp::none(c.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]))
+}
+
 fn split(s: &mut Session, p: &Value, cmd: &str, how: Split) -> Result<Value> {
     let at = p.get("at").and_then(Value::as_array).and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?]));
     if let Some(w) = inline_warp(cmd, p)? {
@@ -321,12 +333,7 @@ fn split(s: &mut Session, p: &Value, cmd: &str, how: Split) -> Result<Value> {
     let LayerContent::Smart(sm) = &layer.content else {
         return Err(bad(cmd, "pass the warp being edited (`warp`), or select a warped smart object"));
     };
-    let w = sm.warp.clone().unwrap_or_else(|| {
-        let b = layer.surface().map_or(Rect::EMPTY, Surface::content_bounds);
-        let inv = crate::smart_cmds::placement(sm).inverse().unwrap_or(Homography::IDENTITY);
-        let c = [hom_apply(&inv, [f64::from(b.x0), f64::from(b.y0)]), hom_apply(&inv, [f64::from(b.x1), f64::from(b.y1)])];
-        Warp::none([c[0][0].min(c[1][0]), c[0][1].min(c[1][1]), c[0][0].max(c[1][0]), c[0][1].max(c[1][1])])
-    });
+    let w = sm.warp.clone().unwrap_or_else(|| unwarped(layer, sm));
     let t = crate::smart_cmds::placement(sm);
     let at_src = at.and_then(|a| t.inverse().map(|inv| hom_apply(&inv, a)));
     let out = split_warp(&w, at_src, how).ok_or_else(|| bad(cmd, "nothing to split or remove there"))?;
@@ -384,18 +391,7 @@ fn grid(s: &mut Session, p: &Value) -> Result<Value> {
     let LayerContent::Smart(sm) = &layer.content else {
         return Err(bad(CMD, "pass the warp being edited (`warp`), or select a smart object"));
     };
-    let w = sm.warp.clone().unwrap_or_else(|| {
-        let b = layer.surface().map_or(Rect::EMPTY, Surface::content_bounds);
-        // The layer's pixels back in source space, through the full placement (affine, or
-        // Distort / Perspective).
-        let r = rect_f(b);
-        let c = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]];
-        let c = match crate::smart_cmds::placement(sm).inverse() {
-            Some(inv) => c.map(|p| hom_apply(&inv, p)),
-            None => c,
-        };
-        Warp::none(c.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]))
-    });
+    let w = sm.warp.clone().unwrap_or_else(|| unwarped(layer, sm));
     let out = resize_warp(&w, n);
     s.edit("Warp Grid", |doc, _| {
         if let Some(Layer { content: LayerContent::Smart(sm), .. }) = doc.layer_mut(id) {
@@ -629,6 +625,23 @@ mod tests {
             let st = s.active().unwrap();
             let LayerContent::Smart(sm) = &st.doc.layer(st.active_layer.unwrap()).unwrap().content else { panic!() };
             assert_eq!(sm.warp.as_ref().unwrap().style, WarpStyle::Custom);
+        }
+    }
+
+    #[test]
+    fn split_and_grid_start_a_rotated_smart_object_from_the_same_box() {
+        let mut s = session(8);
+        s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+        let (sin, cos) = std::f64::consts::FRAC_PI_4.sin_cos();
+        let (cx, cy) = (35.0, 25.0);
+        let matrix = [cos, sin, -sin, cos, cx - cos * cx + sin * cy, cy - sin * cx - cos * cy];
+        s.execute("edit.transform", json!({"matrix": matrix})).unwrap();
+        let bounds = |r: Value| serde_json::from_value::<Warp>(r["warp"].clone()).unwrap().bounds;
+        let split = bounds(s.execute("edit.transform.splitWarpCrosswise", json!({})).unwrap());
+        s.undo();
+        let grid = bounds(s.execute("edit.transform.warpGrid", json!({"size": 1})).unwrap());
+        for (a, b) in split.iter().zip(grid) {
+            assert!((a - b).abs() < 1e-9, "split {split:?}, grid {grid:?}");
         }
     }
 
