@@ -257,19 +257,17 @@ pub fn prepare(session: &Session, capture: &Capture, samples: &[Sample], closed:
         closed: matches!(capture.operation, Operation::Create { .. }) && closed,
     };
     let fitted = fitting::fit(&samples, options).map_err(EngineError::Other)?;
+    let base = || edits.as_ref().map(|e| &e[0].shape.path).ok_or_else(|| EngineError::Other("missing captured pencil shape".into()));
     let path = match capture.operation {
         Operation::Create { .. } => fitted,
         Operation::Continue { subpath, at_start, .. } => {
-            let base = &edits.as_ref().ok_or_else(|| EngineError::Other("missing captured pencil shape".into()))?[0].shape.path;
-            fitting::continue_path(base, subpath, at_start, &fitted, closed || close_extension).map_err(EngineError::Other)?
+            fitting::continue_path(base()?, subpath, at_start, &fitted, closed || close_extension).map_err(EngineError::Other)?
         }
         Operation::Sculpt { subpath, first, last, .. } => {
-            let base = &edits.as_ref().ok_or_else(|| EngineError::Other("missing captured pencil shape".into()))?[0].shape.path;
-            fitting::sculpt(base, subpath, first, last, &fitted).map_err(EngineError::Other)?
+            fitting::sculpt(base()?, subpath, first, last, &fitted).map_err(EngineError::Other)?
         }
         Operation::SculptRange { subpath, from, to, .. } => {
-            let base = &edits.as_ref().ok_or_else(|| EngineError::Other("missing captured pencil shape".into()))?[0].shape.path;
-            let (base, first, last) = fitting::sculpt_boundaries(base, subpath, from.tuple(), to.tuple()).map_err(EngineError::Other)?;
+            let (base, first, last) = fitting::sculpt_boundaries(base()?, subpath, from.tuple(), to.tuple()).map_err(EngineError::Other)?;
             fitting::sculpt(&base, subpath, first, last, &fitted).map_err(EngineError::Other)?
         }
     };
