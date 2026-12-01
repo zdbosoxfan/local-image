@@ -8,7 +8,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use toml::{Table, Value};
 
-use super::git::{cat_blobs, prefetch, tree_blobs};
+use super::git::{cat_blobs, is_null_oid, prefetch, tree_blobs};
 use super::pathmap::{PathMap, Route};
 
 /// The workspace manifest. Member manifests are mapped and merge like any other file.
@@ -24,14 +24,14 @@ pub(super) fn needs_help(
     map: &PathMap,
     moved_since: &dyn Fn(&str) -> Result<bool>,
 ) -> Result<Vec<String>> {
-    let blobs = [pre, post].into_iter().filter(|id| !id.bytes().all(|b| b == b'0'));
+    let blobs = [pre, post].into_iter().filter(|id| !is_null_oid(id));
     prefetch(clone, blobs.clone())?;
     let texts = cat_blobs(clone, blobs)?;
     let text = |id: &str| texts.get(id).map(|t| String::from_utf8_lossy(t).into_owned()).unwrap_or_default();
     let ours = std::fs::read_to_string(root.join(ROOT_MANIFEST)).context(ROOT_MANIFEST)?;
     let Sorted { mut help, added } = classify(&text(pre), &text(post), &ours)?;
     if !added.is_empty() {
-        let used = dependencies_of_ours(clone, sha, map, moved_since)?;
+        let used = dependencies_of_ours(clone, sha, map, moved_since, &mut help)?;
         let new = added.iter().filter(|name| used.contains(*name));
         help.extend(new.map(|name| format!("new dependency {name} (never added automatically: add it by hand, then run cargo deny check)")));
     }
@@ -97,14 +97,14 @@ fn changed<'a>(before: Option<&'a Table>, after: Option<&'a Table>) -> BTreeSet<
 /// Sorts the `[workspace.dependencies]` entries the commit changes. One upstream removes needs
 /// nothing of ours.
 fn dependencies(before: Option<&Table>, after: Option<&Table>, ours: Option<&Table>, sorted: &mut Sorted) {
-    let fields = |table: Option<&Table>, name: &str| table.and_then(|t| t.get(name)).map(fields);
+    let entry = |table: Option<&Table>, name: &str| table.and_then(|t| t.get(name)).map(fields);
     for name in changed(before, after) {
-        let Some(asked) = fields(after, name) else { continue };
-        let Some(have) = fields(ours, name) else {
+        let Some(asked) = entry(after, name) else { continue };
+        let Some(have) = entry(ours, name) else {
             sorted.added.push(name.to_string());
             continue;
         };
-        let was = fields(before, name).unwrap_or_default();
+        let was = entry(before, name).unwrap_or_default();
         for field in changed(Some(&was), Some(&asked)) {
             let (asked, have) = (asked.get(field), have.get(field));
             if meets(field, asked, have) {
@@ -177,18 +177,33 @@ fn caret_range(req: &str) -> Option<([u64; 3], [u64; 3])> {
 }
 
 /// Every dependency name used by an upstream member manifest at `sha` that the map places in our
-/// tree, in any dependency table.
-fn dependencies_of_ours(clone: &Path, sha: &str, map: &PathMap, moved_since: &dyn Fn(&str) -> Result<bool>) -> Result<BTreeSet<String>> {
-    let mut ids = Vec::new();
+/// tree, in any dependency table. A member manifest that does not parse is a reason in `help`.
+fn dependencies_of_ours(
+    clone: &Path,
+    sha: &str,
+    map: &PathMap,
+    moved_since: &dyn Fn(&str) -> Result<bool>,
+    help: &mut Vec<String>,
+) -> Result<BTreeSet<String>> {
+    let mut members = Vec::new();
     for (path, id) in tree_blobs(clone, sha, "")? {
         if path.ends_with("/Cargo.toml") && matches!(map.route(&path, moved_since)?, Route::To(_)) {
-            ids.push(id);
+            members.push((path, id));
         }
     }
-    prefetch(clone, ids.iter().map(String::as_str))?;
+    let ids = || members.iter().map(|(_, id)| id.as_str());
+    prefetch(clone, ids())?;
+    let texts = cat_blobs(clone, ids())?;
     let mut names = BTreeSet::new();
-    for text in cat_blobs(clone, ids.iter().map(String::as_str))?.values() {
-        let manifest: Table = String::from_utf8_lossy(text).parse().with_context(|| format!("a member manifest of {sha} does not parse"))?;
+    for (path, id) in &members {
+        let text = texts.get(id).map(|t| String::from_utf8_lossy(t)).unwrap_or_default();
+        let manifest: Table = match text.parse() {
+            Ok(manifest) => manifest,
+            Err(e) => {
+                help.push(format!("the member manifest {path} does not parse: {}", e.message()));
+                continue;
+            }
+        };
         let targets = manifest.get("target").and_then(Value::as_table).into_iter().flat_map(|t| t.values().filter_map(Value::as_table));
         for table in std::iter::once(&manifest).chain(targets) {
             for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {

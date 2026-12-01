@@ -75,4 +75,28 @@ pub(crate) mod test_support {
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     }
+
+    /// Writes `text` to `path` in `repo`, creating its directories.
+    pub fn write_file(repo: &Path, path: &str, text: &str) {
+        let path = repo.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// Commits all of `repo`'s tree and returns the new commit.
+    pub fn commit_all(repo: &Path, message: &str) -> String {
+        git(repo, &["add", "-A"]);
+        git(repo, &["commit", "--quiet", "-m", message]);
+        git(repo, &["rev-parse", "HEAD"])
+    }
+
+    /// Replaces the repository `clone` with a blob-less clone of it, as `li-upstream` holds. The
+    /// original moves to `<dir>/full` and is the new clone's remote.
+    pub fn blob_less_clone(dir: &Path, clone: &Path) {
+        let full = dir.join("full");
+        std::fs::rename(clone, &full).unwrap();
+        git(&full, &["config", "uploadpack.allowFilter", "true"]);
+        let url = format!("file://{}", full.display());
+        git(dir, &["clone", "--quiet", "--no-checkout", "--filter=blob:none", &url, &clone.display().to_string()]);
+    }
 }

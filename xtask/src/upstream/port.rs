@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 
 use super::cargo_gate::{self, ROOT_MANIFEST};
 use super::follow::{Followed, follow_renames};
-use super::git::{git, git_out, is_ancestor, off_main, output_with_stdin, resolve_commit};
+use super::git::{git, git_out, is_ancestor, is_null_oid, off_main, output_with_stdin, resolve_commit};
 use super::pathmap::{PATH_MAP, Route, load_path_maps};
 use super::{Upstream, by_key};
 use crate::attributions;
@@ -268,6 +268,8 @@ fn port_into(
         bail!("git diff-tree {sha}: {}", String::from_utf8_lossy(&touched.stderr).trim());
     }
     let moved_since = |at: &str| is_ancestor(&clone, at, &sha);
+    // A hand port of paths the map cannot place is recorded with the files the caller names.
+    let named = mode == PortMode::Record && !options.files.is_empty();
     let (mut changes, mut dropped, mut refused) = (Vec::new(), Vec::new(), Vec::new());
     // Each entry is `:<modes> <blob before> <blob after> <status>`, then the path.
     let mut fields = touched.stdout.split(|&b| b == 0).filter(|p| !p.is_empty());
@@ -282,6 +284,10 @@ fn port_into(
         // header rewrite matches them literally.
         if raw.iter().any(|&b| !(0x21..0x7f).contains(&b) || b == b'"' || b == b'\\') {
             refused.push(format!("{path}: a path the patch headers cannot carry as it is; port by hand"));
+            continue;
+        }
+        // A port recorded by hand names its own files, so it needs no verdict on the manifest.
+        if path == ROOT_MANIFEST && named {
             continue;
         }
         if path == ROOT_MANIFEST {
@@ -299,8 +305,6 @@ fn port_into(
             Route::Refuse(why) => refused.push(format!("{path}: {why}")),
         }
     }
-    // A hand port of paths the map cannot place is recorded with the files the caller names.
-    let named = mode == PortMode::Record && !options.files.is_empty();
     if !named {
         follow_renames(root, &clone, &sha, map, &moved_since, &mut changes, &mut refused, followed)?;
     }
@@ -367,7 +371,7 @@ fn port_into(
         return Ok(Outcome::Checked { row, failed });
     }
     // Without the upstream preimage blobs, `apply --3way` cannot merge and rejects whole files.
-    for pre in changes.iter().map(|c| &c.pre).filter(|pre| !pre.bytes().all(|b| b == b'0')) {
+    for pre in changes.iter().map(|c| &c.pre).filter(|pre| !is_null_oid(pre)) {
         let blob = git(&clone).args(["cat-file", "blob", pre]).output()?;
         if !blob.status.success() {
             bail!("git cat-file blob {pre}: {}", String::from_utf8_lossy(&blob.stderr).trim());

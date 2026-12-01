@@ -10,6 +10,11 @@ use anyhow::{Context, Result, bail};
 
 use super::Upstream;
 
+/// Whether `id` is git's all-zero object id, which stands for no blob (an added or deleted side).
+pub(super) fn is_null_oid(id: &str) -> bool {
+    id.bytes().all(|b| b == b'0')
+}
+
 pub(super) fn git(dir: &Path) -> Command {
     let mut c = Command::new("git");
     c.arg("-C").arg(dir);
@@ -160,7 +165,7 @@ pub(super) fn prefetch<'a>(clone: &Path, ids: impl IntoIterator<Item = &'a str>)
     let promisors = git(clone).args(["config", "--get-regexp", r"^remote\..*\.promisor$"]).output().context("could not run git")?;
     let promisors = String::from_utf8_lossy(&promisors.stdout);
     let Some(remote) = promisors.lines().find_map(|line| line.strip_prefix("remote.")?.strip_suffix(".promisor true")) else { return Ok(()) };
-    let ids: BTreeSet<&str> = ids.into_iter().filter(|id| !id.bytes().all(|b| b == b'0')).collect();
+    let ids: BTreeSet<&str> = ids.into_iter().filter(|id| !is_null_oid(id)).collect();
     let wanted: String = ids.iter().map(|id| format!("{id}\n")).collect();
     let present =
         output_with_stdin(git(clone).env("GIT_NO_LAZY_FETCH", "1").args(["cat-file", "--batch-check=%(objectname) %(objecttype)"]), wanted.into_bytes())?;

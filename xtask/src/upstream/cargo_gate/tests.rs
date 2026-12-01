@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 
-use super::super::port::{PortMode, PortOptions, PortStatus, Verdict, port};
-use super::super::test_support::{git, temp_dir};
+use super::super::port::{Outcome, PortMode, PortOptions, PortStatus, Verdict, port};
+use super::super::test_support::{blob_less_clone, commit_all, git, temp_dir, write_file};
 use super::*;
 
 const OURS: &str = "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.package]\nversion = \"0.8.0-alpha\"\n\n\
                     [workspace.dependencies]\nimage = { version = \"0.25.0\", default-features = false }\n";
+const OUR_LOCK: &str = "# ours\nversion = 4\n";
 
 fn upstream(package: &str, deps: &str) -> String {
     format!("[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.package]\n{package}\n\n[workspace.dependencies]\n{deps}\n")
@@ -78,6 +79,7 @@ fn caret_requirements_compare_by_the_versions_they_accept() {
 
 /// An upstream clone (`upstream/photocraft`) whose root manifest names `image`, with a crate we
 /// have (`crates/algo`) and one we skip (`crates/raw`), and our repository holding algo's manifest.
+/// Both hold a Cargo.lock, which the map skips.
 struct Fixture {
     dir: PathBuf,
     clone: PathBuf,
@@ -93,37 +95,27 @@ impl Fixture {
             git(repo, &["init", "--quiet"]);
         }
         git(&f.clone, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/main"]);
-        f.write(&f.clone, "Cargo.toml", &upstream("version = \"1.0.0\"", "image = \"0.25\""));
-        f.write(&f.clone, "crates/algo/Cargo.toml", "[package]\nname = \"photocraft-algo\"\n\n[dependencies]\nimage.workspace = true\n");
-        f.write(&f.clone, "crates/raw/Cargo.toml", "[package]\nname = \"photocraft-raw\"\n");
-        f.commit(&f.clone, "base");
-        f.write(&f.ours, "Cargo.toml", OURS);
-        f.write(&f.ours, "crates/pc-algo/Cargo.toml", "[package]\nname = \"photocraft-algo\"\n");
-        f.write(&f.ours, "docs/PORTS.md", "# Ports\n");
-        let map = "[photocraft]\nskip = [\"crates/raw/\"]\n[photocraft.map]\n\"crates/algo/\" = \"crates/pc-algo/\"\n";
-        f.write(&f.ours, "docs/upstream-paths.toml", map);
-        f.commit(&f.ours, "base");
+        write_file(&f.clone, "Cargo.toml", &upstream("version = \"1.0.0\"", "image = \"0.25\""));
+        write_file(&f.clone, "Cargo.lock", "# upstream\nversion = 4\n");
+        write_file(&f.clone, "crates/algo/Cargo.toml", "[package]\nname = \"photocraft-algo\"\n\n[dependencies]\nimage.workspace = true\n");
+        write_file(&f.clone, "crates/raw/Cargo.toml", "[package]\nname = \"photocraft-raw\"\n");
+        commit_all(&f.clone, "base");
+        write_file(&f.ours, "Cargo.toml", OURS);
+        write_file(&f.ours, "Cargo.lock", OUR_LOCK);
+        write_file(&f.ours, "crates/pc-algo/Cargo.toml", "[package]\nname = \"photocraft-algo\"\n");
+        write_file(&f.ours, "docs/PORTS.md", "# Ports\n");
+        let map = "[photocraft]\nskip = [\"crates/raw/\", \"Cargo.lock\"]\n[photocraft.map]\n\"crates/algo/\" = \"crates/pc-algo/\"\n";
+        write_file(&f.ours, "docs/upstream-paths.toml", map);
+        commit_all(&f.ours, "base");
         f
-    }
-
-    fn write(&self, repo: &Path, path: &str, text: &str) {
-        let path = repo.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-
-    fn commit(&self, repo: &Path, message: &str) -> String {
-        git(repo, &["add", "-A"]);
-        git(repo, &["commit", "--quiet", "-m", message]);
-        git(repo, &["rev-parse", "HEAD"])
     }
 
     /// Commits the upstream root manifest with `package` and `deps`, and with it a new file
     /// `crates/algo/src/<file>.rs` that ports cleanly.
     fn commit_manifest(&self, package: &str, deps: &str, file: &str) -> String {
-        self.write(&self.clone, "Cargo.toml", &upstream(package, deps));
-        self.write(&self.clone, &format!("crates/algo/src/{file}.rs"), &format!("fn {file}() {{}}\n"));
-        self.commit(&self.clone, file)
+        write_file(&self.clone, "Cargo.toml", &upstream(package, deps));
+        write_file(&self.clone, &format!("crates/algo/src/{file}.rs"), &format!("fn {file}() {{}}\n"));
+        commit_all(&self.clone, file)
     }
 
     fn verdict(&self, sha: &str, mode: PortMode) -> Verdict {
@@ -139,18 +131,10 @@ impl Fixture {
 
     /// Our root manifest and lock file are as committed: the port wrote neither.
     fn assert_manifests_untouched(&self) {
-        assert_eq!(std::fs::read_to_string(self.ours.join("Cargo.toml")).unwrap(), OURS);
-        assert!(!self.ours.join("Cargo.lock").exists());
+        for (path, text) in [("Cargo.toml", OURS), ("Cargo.lock", OUR_LOCK)] {
+            assert_eq!(std::fs::read_to_string(self.ours.join(path)).unwrap(), text, "{path}");
+        }
         assert_eq!(git(&self.ours, &["status", "--porcelain", "--", "Cargo.toml", "Cargo.lock"]), "");
-    }
-
-    /// Replaces the upstream clone with a blob-less clone of it, as `li-upstream` holds.
-    fn blob_less(&self) {
-        let full = self.dir.join("full");
-        std::fs::rename(&self.clone, &full).unwrap();
-        git(&full, &["config", "uploadpack.allowFilter", "true"]);
-        let (url, clone) = (format!("file://{}", full.display()), self.clone.display().to_string());
-        git(&self.dir, &["clone", "--quiet", "--no-checkout", "--filter=blob:none", &url, &clone]);
     }
 }
 
@@ -164,12 +148,13 @@ impl Drop for Fixture {
 fn port_drops_a_root_manifest_change_that_concerns_no_crate_of_ours_and_never_writes_it() {
     let f = Fixture::new("cargo-gate-drop");
     let release = f.commit_manifest("version = \"1.1.0\"", "image = \"0.25\"", "release");
-    f.write(&f.clone, "crates/raw/Cargo.toml", "[package]\nname = \"photocraft-raw\"\n\n[dependencies]\nzune.workspace = true\n");
+    write_file(&f.clone, "crates/raw/Cargo.toml", "[package]\nname = \"photocraft-raw\"\n\n[dependencies]\nzune.workspace = true\n");
+    write_file(&f.clone, "Cargo.lock", "# upstream\nversion = 4\n\n[[package]]\nname = \"zune\"\n");
     let unknown = f.commit_manifest("version = \"1.1.0\"", "image = \"^0.25.0\"\nzune = \"0.5\"", "zune");
-    f.write(&f.clone, "Cargo.toml", &upstream("version = \"1.2.0\"", "image = \"^0.25.0\"\nzune = \"0.5\""));
-    let only = f.commit(&f.clone, "Release 1.2.0");
+    write_file(&f.clone, "Cargo.toml", &upstream("version = \"1.2.0\"", "image = \"^0.25.0\"\nzune = \"0.5\""));
+    let only = commit_all(&f.clone, "Release 1.2.0");
 
-    for (sha, dropped) in [(&release, &["Cargo.toml"][..]), (&unknown, &["Cargo.toml", "crates/raw/Cargo.toml"])] {
+    for (sha, dropped) in [(&release, &["Cargo.toml"][..]), (&unknown, &["Cargo.lock", "Cargo.toml", "crates/raw/Cargo.toml"])] {
         let verdict = f.verdict(sha, PortMode::DryRun);
         assert_eq!(verdict.status(), PortStatus::Applied, "{:?}", verdict.outcome);
         assert_eq!(verdict.plan.unwrap().dropped, dropped);
@@ -185,17 +170,37 @@ fn port_names_a_new_dependency_of_a_crate_we_have_and_a_bump_of_one_we_have() {
     let f = Fixture::new("cargo-gate-help");
     let bump = f.commit_manifest("version = \"1.0.0\"", "image = \"0.26\"", "bump");
     let target = "[package]\nname = \"photocraft-algo\"\n\n[target.'cfg(unix)'.dependencies]\njiff.workspace = true\n";
-    f.write(&f.clone, "crates/algo/Cargo.toml", target);
+    write_file(&f.clone, "crates/algo/Cargo.toml", target);
     let new = f.commit_manifest("version = \"1.0.0\"", "image = \"0.26\"\njiff = \"0.2\"", "dates");
-    f.blob_less();
+    write_file(&f.clone, "crates/algo/Cargo.toml", "[package");
+    let broken = f.commit_manifest("version = \"1.0.0\"", "image = \"0.26\"\njiff = \"0.2\"\nserde = \"1\"", "serde");
+    blob_less_clone(&f.dir, &f.clone);
 
     assert!(f.refused(&bump).ends_with("\n  Cargo.toml: dependency bump image 0.25 -> 0.26 (ours: 0.25.0)"), "{}", f.refused(&bump));
     let why = f.refused(&new);
     assert!(why.contains("\n  Cargo.toml: new dependency jiff (never added automatically: add it by hand, then run cargo deny check)"), "{why}");
     assert!(!why.contains("bump"), "the bump is the earlier commit's: {why}");
+    let why = f.refused(&broken);
+    assert!(why.contains("\n  Cargo.toml: the member manifest crates/algo/Cargo.toml does not parse: "), "{why}");
     for sha in [&bump, &new] {
         assert!(matches!(f.verdict(sha, PortMode::Apply).status(), PortStatus::Refused(_)));
     }
     assert_eq!(git(&f.ours, &["status", "--porcelain", "--untracked-files=all"]), "");
     f.assert_manifests_untouched();
+}
+
+#[test]
+fn a_port_recorded_by_hand_reads_no_manifest() {
+    let f = Fixture::new("cargo-gate-record");
+    write_file(&f.clone, "crates/algo/Cargo.toml", "[package]\nname = \"photocraft-algo\"\n\n[dependencies]\njiff.workspace = true\n");
+    let new = f.commit_manifest("version = \"1.0.0\"", "image = \"0.25\"\njiff = \"0.2\"", "dates");
+    // A blob-less clone whose remote is gone cannot read the manifest blobs.
+    blob_less_clone(&f.dir, &f.clone);
+    std::fs::remove_dir_all(f.dir.join("full")).unwrap();
+    write_file(&f.ours, "crates/pc-algo/src/dates.rs", "fn dates() {}\n");
+    commit_all(&f.ours, "dates by hand");
+
+    let options = PortOptions { files: vec!["crates/pc-algo/src/dates.rs".into()], ..PortOptions::default() };
+    let verdict = port(&f.ours, "photocraft", &new, &f.dir.join("upstream"), PortMode::Record, &options).unwrap();
+    assert!(matches!(verdict.outcome, Outcome::Recorded { .. }), "{:?}", verdict.outcome);
 }
