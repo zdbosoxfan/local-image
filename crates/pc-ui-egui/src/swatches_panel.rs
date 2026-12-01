@@ -864,10 +864,7 @@ fn panel_menu(app: &mut PhotocraftApp, ui: &mut egui::Ui, s: &mut State, b: &Swa
     ui.menu_button("Export Swatches", |ui| {
         for ext in ["ase", "aco", "gpl", "kpl"] {
             if ui
-                .add_enabled(
-                    palette_picker_available(app) && app.services.write.is_some(),
-                    egui::Button::new(format!("{}…", ext.to_ascii_uppercase())),
-                )
+                .add_enabled(palette_picker_available(app) && app.services.write.is_some(), egui::Button::new(format!("{}…", ext.to_ascii_uppercase())))
                 .on_disabled_hover_text("File saving unavailable")
                 .clicked()
             {

@@ -503,7 +503,9 @@ fn previews_from_different_tools_get_different_display_keys() {
     app.clip_compound_state.preview = None;
     assert_ne!(repeat_key, clip_key, "Repeat and Clip/Compound");
 
-    app.blob_eraser.pointer_with_color(&mut app.session, crate::canvas::ToolEvent::Down { x: 30., y: 30., pressure: 1. }, egui::Modifiers::NONE, [0., 0., 0., 1.]).unwrap();
+    app.blob_eraser
+        .pointer_with_color(&mut app.session, crate::canvas::ToolEvent::Down { x: 30., y: 30., pressure: 1. }, egui::Modifiers::NONE, [0., 0., 0., 1.])
+        .unwrap();
     let blob_key = shown(&mut app);
     app.blob_eraser.cancel();
     (app.affinity_import.preview, app.affinity_import.generation) = (Some(draft.clone()), 1);

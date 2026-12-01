@@ -1,7 +1,7 @@
 //! AVIF encoder (ravif/rav1e, pure Rust): 8-bit RGB(A) as is, 16-bit RGB(A) as 10-bit AV1.
-use crate::{CodecError, EncodeOptions, Format, Image};
 #[cfg(all(feature = "avif", not(target_arch = "wasm32")))]
 use crate::{ChannelLayout, SampleType};
+use crate::{CodecError, EncodeOptions, Format, Image};
 
 fn error(message: impl Into<String>) -> CodecError {
     CodecError::encode(Format::Avif, message.into())
@@ -62,8 +62,6 @@ fn avif_10bit(enc: &ravif::Encoder, w: usize, h: usize, channels: usize, s: &[u1
     let alpha_at = |c: &[u16]| if channels == 4 { c[3] } else { u16::MAX };
     let has_alpha = s.chunks_exact(channels).any(|c| alpha_at(c) != u16::MAX);
     let alpha = has_alpha.then(|| s.chunks_exact(channels).map(move |c| ((alpha_at(c) as u32 * 1023 + 32767) / 65535) as u16));
-    let r = enc
-        .encode_raw_planes_10_bit(w, h, planes, alpha, ravif::PixelRange::Full, ravif::MatrixCoefficients::BT601)
-        .map_err(|e| error(e.to_string()))?;
+    let r = enc.encode_raw_planes_10_bit(w, h, planes, alpha, ravif::PixelRange::Full, ravif::MatrixCoefficients::BT601).map_err(|e| error(e.to_string()))?;
     Ok(r.avif_file)
 }
