@@ -1624,7 +1624,6 @@ pub struct Enhance {
     #[serde(skip_serializing_if = "DenoiseModel::is_auto")]
     pub denoise_model: DenoiseModel,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(deserialize_with = "deserialize_denoise_ref")]
     pub ai: Option<DenoiseRef>,
     pub raw_details: bool,
     pub super_resolution: bool,
@@ -1697,9 +1696,6 @@ impl DenoiseModel {
     pub fn is_auto(&self) -> bool {
         *self == Self::Auto
     }
-}
-fn deserialize_denoise_ref<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<DenoiseRef>, D::Error> {
-    Option::<DenoiseRef>::deserialize(d)
 }
 
 #[cfg(test)]
