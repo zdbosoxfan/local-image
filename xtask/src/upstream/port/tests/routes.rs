@@ -85,4 +85,12 @@ fn new_lineage_files_need_our_directory() {
     let elsewhere = f.commit_upstream("Add glow");
     let why = f.refused(&elsewhere, PortMode::DryRun);
     assert!(why.contains("crates/algo-core/src/fx/glow.rs: a new file we would place in crates/pc-algo/src/fx/, which we do not have"), "{why}");
+
+    // Our extra.rs is our own file, not one the upstream renamed into crates/algo-core/.
+    f.write(&f.ours, "crates/pc-algo/src/extra.rs", "ours\n");
+    f.commit_ours("Add extra.rs");
+    f.write(&f.clone, "crates/algo-core/src/extra.rs", "extra\n");
+    let same_name = f.commit_upstream("Add extra");
+    let why = f.refused(&same_name, PortMode::DryRun);
+    assert!(why.contains("crates/algo-core/src/extra.rs: a new file, and our crates/pc-algo/src/extra.rs is another file"), "{why}");
 }

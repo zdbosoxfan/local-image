@@ -46,7 +46,8 @@ fn parent(path: &str) -> &str {
 /// directory in one step and we have no file at the followed path; else it is refused. Two
 /// candidates are refused, naming both, and so are two changes that land on one file of ours.
 /// A modified or deleted lineage file is always traced, and refused when no earlier name leads to
-/// a file of ours; a new one that follows no move needs the directory its mapped path is in.
+/// a file of ours; a new one that follows no move needs the directory its mapped path is in, and
+/// no file of ours at that path.
 /// Adds each file it places to `followed` as it finds it.
 pub(super) fn follow_renames(
     root: &Path,
@@ -91,8 +92,12 @@ pub(super) fn follow_renames(
     }
     for c in changes.iter_mut().filter(|c| c.status == 'A') {
         let Some(now) = moves.iter().map(|m| &m.now).filter(|now| c.from.starts_with(now.as_str())).max_by_key(|now| now.len()) else {
-            if c.lineage && !has_path(root, "HEAD", parent(&c.ours))? {
-                refused.push(format!("{}: a new file we would place in {}, which we do not have", c.from, parent(&c.ours)));
+            if c.lineage {
+                if !has_path(root, "HEAD", parent(&c.ours))? {
+                    refused.push(format!("{}: a new file we would place in {}, which we do not have", c.from, parent(&c.ours)));
+                } else if local_state(root, &c.ours, "")? != Local::Missing {
+                    refused.push(format!("{}: a new file, and our {} is another file: {PATH_MAP} places it only by its upstream renames", c.from, c.ours));
+                }
             }
             continue;
         };
