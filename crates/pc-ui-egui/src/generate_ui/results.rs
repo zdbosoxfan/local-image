@@ -179,14 +179,8 @@ pub(super) fn entry_action(app: &mut PhotocraftApp, ctx: &egui::Context, e: &Ent
         "recreate" => {
             if let Some(g) = &e.generation {
                 let s = &mut app.ui.ai.generate;
-                match g.get("model").and_then(Value::as_str) {
-                    Some(k) if k.starts_with("custom:") => s.model = k.to_owned(),
-                    Some(k) => {
-                        if let Some(m) = ModelId::from_key(k) {
-                            set_model(s, m);
-                        }
-                    }
-                    None => {}
+                if let Some(k) = g.get("model").and_then(Value::as_str) {
+                    select_model_key(s, k);
                 }
                 if let Some(n) = g.get("negative_prompt").and_then(Value::as_str) {
                     s.negative = n.to_owned();

@@ -537,11 +537,8 @@ fn settings_ui_body(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> panel_control
                 "browse:" => crate::model_browser::open(),
                 "browse-loras:" => browse_loras(&app.ui.ai.generate.model),
                 "import:" => import_workflow(app),
-                k if k.starts_with("custom:") || k.starts_with("cloud:") => app.ui.ai.generate.model = k.to_owned(),
                 k => {
-                    if let Some(m) = ModelId::from_key(k) {
-                        set_model(&mut app.ui.ai.generate, m);
-                    }
+                    select_model_key(&mut app.ui.ai.generate, k);
                 }
             }
         }
@@ -1138,11 +1135,7 @@ fn add_reference(name: String, img: RgbaImage) {
 pub(crate) fn regenerate_layer(app: &mut PhotocraftApp, ctx: &egui::Context, layer: u64, g: &Value, variations: bool) -> Result<(), String> {
     let model = g["model"].as_str().ok_or_else(|| tl!("This layer has no generation model to repeat").to_owned())?;
     let mut s = GenerateState::default();
-    if let Some(m) = ModelId::from_key(model) {
-        set_model(&mut s, m);
-    } else if model.starts_with("custom:") || model.starts_with("cloud:") {
-        s.model = model.to_owned();
-    } else {
+    if !select_model_key(&mut s, model) {
         return Err(tl!("This layer's generation model is unavailable").into());
     }
     s.prompt = g["prompt"].as_str().unwrap_or("").to_owned();

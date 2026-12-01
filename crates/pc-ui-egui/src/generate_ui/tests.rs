@@ -1280,3 +1280,22 @@ fn failed_library_delete_keeps_the_tile_and_reports_the_error() {
         r.library = Arc::new(vec![]);
     });
 }
+
+#[test]
+fn recreate_restores_a_cloud_result_model() {
+    let entry = li_ai::library::Entry {
+        id: "cloud-result".into(),
+        name: "cloud.png".into(),
+        created_at: 0.,
+        width: 1024,
+        height: 1024,
+        generation: Some(json!({"model": "cloud:openai:gpt-image-1", "prompt": "a fox"})),
+        reference_attributions: vec![],
+        sha256: String::new(),
+        upscale: None,
+    };
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    app.ui.ai.generate.model = ModelId::Klein4B.key().into();
+    entry_action(&mut app, &egui::Context::default(), &entry, "recreate");
+    assert_eq!(app.ui.ai.generate.model, "cloud:openai:gpt-image-1");
+}
