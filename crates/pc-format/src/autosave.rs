@@ -84,9 +84,8 @@ impl Autosaver {
         let discarded = discard.clone();
         let completed: CompletedWrites = Arc::new(Mutex::new(Vec::new()));
         let completed2 = completed.clone();
-        // A thread that never started must not look like a working autosave: record the failure
-        // where `last_result`/`flush` report it, so recovery health checks see it (upstream
-        // PhotoCraft 3ef63161).
+        // A thread that never started must not look like a working autosave: record the
+        // failure where `last_result`/`flush` report it, so recovery health checks see it.
         let spawned = std::thread::Builder::new().name(format!("autosave-{key}")).spawn(move || worker(rx, bundle, sidecar, last2, completed2, discarded));
         let handle = match spawned {
             Ok(h) => Some(h),
@@ -451,8 +450,7 @@ fn discard_entry_async(dir: PathBuf, key: String) -> Result<Discard> {
 #[cfg(not(target_arch = "wasm32"))]
 const ORPHAN_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
-/// Best-effort removal of recovery data nothing can ever load or clean up (upstream PhotoCraft
-/// c20b81b2):
+/// Best-effort removal of recovery data nothing can ever load or clean up:
 /// - `<key>.pcraft` bundle folders with no `<key>.json` sidecar and no committed manifest (a
 ///   crash in the middle of a document's first autosave). A sidecar-less bundle whose manifest
 ///   was committed is complete, so it is kept even when this build cannot read it;
@@ -603,9 +601,8 @@ mod tests {
         Arc::new(Document::new(name, photocraft_doc::Size { width: 4, height: 4 }, photocraft_color::ColorMode::Rgb, photocraft_color::SampleType::U8))
     }
 
-    /// Upstream 3ef63161 (#1124): what the spawn-failure arm of `Autosaver::new` records.
-    /// Recovery health checks read this through `last_result`/`flush` instead of seeing a
-    /// working autosave.
+    /// What the spawn-failure arm of `Autosaver::new` records. Recovery health checks read this
+    /// through `last_result`/`flush` instead of seeing a working autosave.
     #[test]
     fn autosave_spawn_failure_is_reported_not_silent() {
         let last = Arc::new(Mutex::new(None));
@@ -626,8 +623,8 @@ mod tests {
         assert!(saver.request_checked(small_doc("k"), 1, None, SaveOptions::default()).is_err());
     }
 
-    /// Upstream 83d5c543 (#1577): a queued snapshot can fail later; callers must observe the
-    /// failure and be able to retry that same revision.
+    /// A queued snapshot can fail later; callers must observe the failure and be able to retry
+    /// that same revision.
     #[test]
     fn autosave_background_outcomes_report_failure_then_recovery() {
         let root = temp("retry-failed-write");
@@ -662,8 +659,8 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// Upstream c20b81b2 (#3489): bundles without a sidecar and other processes' stale temp
-    /// files are swept; complete entries, this process's temp files and unrelated files stay.
+    /// Bundles without a sidecar and other processes' stale temp files are swept; complete
+    /// entries, this process's temp files and unrelated files stay.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn autosave_sweep_removes_orphaned_bundles_and_foreign_temp_files_only() {
@@ -699,8 +696,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Upstream ed7df56a (#4967): a crash after the bundle was committed but before its sidecar
-    /// was published leaves recoverable work that must be listed and survive the sweep.
+    /// A crash after the bundle was committed but before its sidecar was published leaves
+    /// recoverable work that must be listed and survive the sweep.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_committed_bundle_without_a_sidecar_is_listed_and_survives_the_sweep() {
