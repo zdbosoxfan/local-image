@@ -551,27 +551,9 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Warnings logged on the calling thread.
-    struct Warnings;
-    thread_local!(static WARNED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) });
-    impl log::Log for Warnings {
-        fn enabled(&self, m: &log::Metadata<'_>) -> bool {
-            m.level() <= log::Level::Warn
-        }
-        fn log(&self, record: &log::Record<'_>) {
-            if self.enabled(record.metadata()) {
-                WARNED.with(|w| w.borrow_mut().push(record.args().to_string()));
-            }
-        }
-        fn flush(&self) {}
-    }
-
     #[test]
     fn a_transferred_ai_selection_the_model_cannot_redo_is_logged() {
         use lightcraft_develop::{Mask, MaskComponent, MaskOp};
-        static LOGGER: Warnings = Warnings;
-        let _ = log::set_logger(&LOGGER);
-        log::set_max_level(log::LevelFilter::Warn);
         let mut s = Session::with_demo();
         let id = s.active().unwrap();
         s.segmenter.dir = Some(std::env::temp_dir().join(format!("li-quickseg-no-sam-{}", std::process::id())));
@@ -583,9 +565,7 @@ mod tests {
             masks: vec![Mask { components: vec![component(object), component(prompt)], ..Default::default() }],
             ..Default::default()
         };
-        WARNED.with(|w| w.borrow_mut().clear());
-        s.refresh_transferred_masks(id, &mut settings, 0);
-        let warned = WARNED.with(|w| w.take());
+        let warned = crate::test_log::warnings_during(|| s.refresh_transferred_masks(id, &mut settings, 0));
         assert_eq!(warned.iter().filter(|w| w.starts_with(QUICK_LABEL)).count(), 2, "{warned:?}");
         assert!(
             settings.masks[0].components.iter().all(|c| matches!(c.shape, MaskShape::Object { seg: None, .. } | MaskShape::Prompt { seg: None, .. })),
