@@ -106,7 +106,7 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
             egui::ScrollArea::vertical().max_height(300.).show(ui, |ui| {
                 for row in 0..plan.rows.len() {
                     let frame = egui::Frame::group(ui.style());
-                    let (inner, dropped) = ui.dnd_drop_zone::<usize, _>(frame, |ui| {
+                    let (_, dropped) = ui.dnd_drop_zone::<usize, _>(frame, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(format!("{} {}", tl!("Row"), row + 1));
                             for &i in &plan.rows[row].from {
@@ -135,7 +135,6 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
                             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, format!("{} {}", tl!("Assign Row"), row + 1)));
                         });
                     });
-                    let _ = inner;
                     if let Some(color) = dropped {
                         move_color = Some((*color, row));
                     }
