@@ -5,7 +5,7 @@ No copied/translated Rust implementation is used to generate expected values.
 import re,subprocess,sys,json,hashlib
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-if len(sys.argv)!=2:sys.exit('usage: engine_sliders_refvec.py <pinned-darktable-source-dir>')
+if len(sys.argv)<2:sys.exit('usage: engine_sliders_refvec.py <pinned-darktable-source-dir>')
 src=Path(sys.argv[1])
 work=root/'target/refvec/sliders';work.mkdir(parents=True,exist_ok=True)
 fixtures=root/'crates/lc-pipeline/tests/fixtures/sliders';fixtures.mkdir(parents=True,exist_ok=True)
