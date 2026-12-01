@@ -60,16 +60,8 @@ pub fn route(app: &mut PhotocraftApp, ui: &mut Ui, idx: usize, xf: &ViewXform, r
     }
     let ctx = ui.ctx().clone();
     let mut b = bridge(&ctx);
-    let enabled =
-        app.ui.tool == Tool::PathSelection && app.session.prefs().toolbar.persona == photocraft_engine::toolsets::Persona::Vector && app.ui.dialogs.is_empty();
-    let consumed = input(
-        ui,
-        &mut app.session,
-        &mut b.state,
-        rect,
-        View { origin: xf.to_screen(0., 0.), zoom: f64::from(xf.zoom), flip: xf.flip, rotation: xf.rotation },
-        enabled,
-    );
+    let enabled = tool_active(app);
+    let consumed = input(ui, &mut app.session, &mut b.state, rect, view(xf), enabled);
     if consumed {
         ctx.request_repaint();
     }
@@ -77,10 +69,17 @@ pub fn route(app: &mut PhotocraftApp, ui: &mut Ui, idx: usize, xf: &ViewXform, r
     consumed
 }
 pub fn overlay(app: &PhotocraftApp, ui: &mut Ui, xf: &ViewXform) {
-    if app.ui.tool != Tool::PathSelection || app.session.prefs().toolbar.persona != photocraft_engine::toolsets::Persona::Vector || !app.ui.dialogs.is_empty() {
+    if !tool_active(app) {
         return;
     }
-    paint(ui, &app.session, &bridge(ui.ctx()).state, View { origin: xf.to_screen(0., 0.), zoom: f64::from(xf.zoom), flip: xf.flip, rotation: xf.rotation });
+    paint(ui, &app.session, &bridge(ui.ctx()).state, view(xf));
+}
+/// Repeat handles the canvas only for Path Selection in the Vector persona with no dialog open.
+fn tool_active(app: &PhotocraftApp) -> bool {
+    app.ui.tool == Tool::PathSelection && app.session.prefs().toolbar.persona == photocraft_engine::toolsets::Persona::Vector && app.ui.dialogs.is_empty()
+}
+fn view(xf: &ViewXform) -> View {
+    View { origin: xf.to_screen(0., 0.), zoom: f64::from(xf.zoom), flip: xf.flip, rotation: xf.rotation }
 }
 /// Wrap canvas::display_doc before planning GPU or CPU output. Use the original source Arc
 /// and session revision in addition to preview keys: source edits and undo invalidate caches.
