@@ -1,5 +1,5 @@
-//! Parallel u8 image resize. Opaque Lanczos preserves the previous builder's image-rs
-//! arithmetic; alpha-bearing input filters premultiplied colour to avoid fringes.
+//! Parallel u8 image resize. Opaque Lanczos follows image-rs's arithmetic;
+//! alpha-bearing input filters premultiplied colour to avoid fringes.
 //! The intermediate is one source-width float row per worker. Reference: imageops/sample.rs
 //! (MIT OR Apache-2.0, image-rs contributors). Only independent output pixels are parallel.
 use crate::{Filter, par_rows};

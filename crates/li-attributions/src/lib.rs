@@ -100,8 +100,6 @@ pub fn licence_text(path: &str) -> Option<&'static str> {
     LICENCE_TEXTS.iter().find(|(p, _)| *p == path).map(|(_, t)| *t)
 }
 
-// view
-
 /// The page's state, kept in egui's memory under the caller's salt.
 #[derive(Clone, Debug, Default)]
 struct ViewState {
@@ -334,7 +332,7 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn ds_finding_app_only_search_does_not_say_no_matches() {
+fn app_only_search_does_not_say_no_matches() {
     let query = "layered raster editor";
     assert!(data().app.matches(query));
     assert!(!data().entries().any(|(_, e)| e.matches(query)));
