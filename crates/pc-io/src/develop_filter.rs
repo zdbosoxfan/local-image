@@ -963,41 +963,23 @@ pub fn edit_camera_raw(cr: &CameraRaw, base: &DevelopSettings) -> DevelopSetting
             h.lum = old.lum;
         }
     }
-    if cr.grade_shadows.hue == original.grade_shadows.hue {
-        s.grading.shadows.hue = base.grading.shadows.hue;
-    }
-    if cr.grade_shadows.sat == original.grade_shadows.sat {
-        s.grading.shadows.sat = base.grading.shadows.sat;
-    }
-    if cr.grade_shadows.lum == original.grade_shadows.lum {
-        s.grading.shadows.lum = base.grading.shadows.lum;
-    }
-    if cr.grade_midtones.hue == original.grade_midtones.hue {
-        s.grading.midtones.hue = base.grading.midtones.hue;
-    }
-    if cr.grade_midtones.sat == original.grade_midtones.sat {
-        s.grading.midtones.sat = base.grading.midtones.sat;
-    }
-    if cr.grade_midtones.lum == original.grade_midtones.lum {
-        s.grading.midtones.lum = base.grading.midtones.lum;
-    }
-    if cr.grade_highlights.hue == original.grade_highlights.hue {
-        s.grading.highlights.hue = base.grading.highlights.hue;
-    }
-    if cr.grade_highlights.sat == original.grade_highlights.sat {
-        s.grading.highlights.sat = base.grading.highlights.sat;
-    }
-    if cr.grade_highlights.lum == original.grade_highlights.lum {
-        s.grading.highlights.lum = base.grading.highlights.lum;
-    }
-    if cr.grade_global.hue == original.grade_global.hue {
-        s.grading.global.hue = base.grading.global.hue;
-    }
-    if cr.grade_global.sat == original.grade_global.sat {
-        s.grading.global.sat = base.grading.global.sat;
-    }
-    if cr.grade_global.lum == original.grade_global.lum {
-        s.grading.global.lum = base.grading.global.lum;
+    let g = &mut s.grading;
+    let wheels = [
+        (&mut g.shadows, &base.grading.shadows, cr.grade_shadows, original.grade_shadows),
+        (&mut g.midtones, &base.grading.midtones, cr.grade_midtones, original.grade_midtones),
+        (&mut g.highlights, &base.grading.highlights, cr.grade_highlights, original.grade_highlights),
+        (&mut g.global, &base.grading.global, cr.grade_global, original.grade_global),
+    ];
+    for (w, old, edited, before) in wheels {
+        if edited.hue == before.hue {
+            w.hue = old.hue;
+        }
+        if edited.sat == before.sat {
+            w.sat = old.sat;
+        }
+        if edited.lum == before.lum {
+            w.lum = old.lum;
+        }
     }
     keep!(grading.blending, grade_blending);
     keep!(grading.balance, grade_balance);
