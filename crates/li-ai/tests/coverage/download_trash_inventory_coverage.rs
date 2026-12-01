@@ -385,7 +385,7 @@ fn listed_as_model_but_lora_detects_by_name_or_header() {
 
 #[test]
 fn scan_finds_models_and_loras_by_name() {
-    let (models, loras) = scan(&info(), None, li_ai::family::registry());
+    let (models, loras) = scan(&info(), None, &li_ai::family::builtin());
     let fam = |k: &str| models.iter().find(|m| m.key == k).map(|m| m.family.clone());
 
     assert_eq!(fam("ckpt:juggernautXL_v9.safetensors").as_deref(), Some("sdxl"));
@@ -409,7 +409,7 @@ fn scan_skips_loras_in_model_folders() {
         "LoraLoader": {"input": {"required": {"lora_name": [["flux2_klein_realism_lora.safetensors"]]}}}
     }));
 
-    let (models, loras) = scan(&info, Some(dir.path()), li_ai::family::registry());
+    let (models, loras) = scan(&info, Some(dir.path()), &li_ai::family::builtin());
     let keys: Vec<&str> = models.iter().map(|m| m.key.as_str()).collect();
     assert_eq!(keys, vec!["ckpt:juggernautXL_v9.safetensors", "unet:flux2_dev_fp8mixed.safetensors"], "{keys:?}");
 
@@ -417,4 +417,22 @@ fn scan_skips_loras_in_model_folders() {
     assert_eq!(loras[0].family.as_deref(), Some("flux2-klein"));
 
     assert!(listed_as_model_but_lora("flux_ink.safetensors", Some(&lora_p)));
+}
+
+/// The scan tests use the built-in profiles: a user profile in the data folder changes nothing.
+#[test]
+fn scan_tests_ignore_the_profiles_in_the_data_folder() {
+    let data = TempDir::new("user-profiles");
+    let user = data.path().join("families/user");
+    std::fs::create_dir_all(&user).unwrap();
+    let mut sdxl: serde_json::Value = serde_json::from_str(li_ai::family::EMBEDDED.iter().find(|(k, _)| *k == "sdxl").unwrap().1).unwrap();
+    sdxl["kind"] = json!("upscaler");
+    std::fs::write(user.join("sdxl.json"), sdxl.to_string()).unwrap();
+
+    let tests =
+        ["download_trash_inventory_coverage::scan_finds_models_and_loras_by_name", "download_trash_inventory_coverage::scan_skips_loras_in_model_folders"];
+    let out =
+        std::process::Command::new(std::env::current_exe().unwrap()).arg("--exact").args(tests).env("LOCAL_IMAGE_DATA_DIR", data.path()).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && stdout.contains("2 passed"), "{stdout}");
 }
