@@ -26,6 +26,9 @@ fn psd_mode(m: ColorMode) -> u32 {
     }
 }
 
+/// The largest [`import_cost`] of one pattern, and of all of a document's pattern blocks together.
+pub(crate) const MAX_IMPORT_COST: usize = 128 << 20;
+
 /// An estimate of the memory converting `p` takes: a surface padded to 128-pixel tiles plus
 /// per-pixel buffers, each at 32 bytes per pixel.
 pub(crate) fn import_cost(p: &PsdPattern) -> usize {
@@ -41,7 +44,7 @@ pub(crate) fn import_cost(p: &PsdPattern) -> usize {
 /// A PSD pattern as a document pattern (indexed patterns become RGB through their palette).
 pub fn from_psd(p: &PsdPattern) -> Option<Pattern> {
     let (w, h) = (p.width as usize, p.height as usize);
-    if w == 0 || h == 0 || import_cost(p) > 128 << 20 {
+    if w == 0 || h == 0 || import_cost(p) > MAX_IMPORT_COST {
         return None;
     }
     // 1-bit patterns: expand to 8-bit grey.
@@ -131,7 +134,7 @@ pub fn from_global_blocks(doc: &Document) -> Vec<Pattern> {
 /// [`from_global_blocks`] decoding at most `decode_left` bytes of pattern planes.
 fn from_global_blocks_within(doc: &Document, decode_left: u64) -> Vec<Pattern> {
     let mut budget = PatternBudget::with_decoded_limit(decode_left);
-    let mut remaining = 128usize << 20;
+    let mut remaining = MAX_IMPORT_COST;
     let mut out = Vec::new();
     for (_, key, data) in &doc.metadata.psd_global_blocks {
         if !PATTERN_KEYS.contains(key) {
