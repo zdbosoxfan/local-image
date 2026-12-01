@@ -135,11 +135,11 @@ fn date_missing_or_empty() {
 fn file_path_special_contains() {
     let cat = Catalog::new();
     let mut p = photo();
-    p.source = Source::File { path: "D:\\Photos\\Aliah Ira Polanco-Grylls\\2026\\IMG_0042.CR2".into() };
+    p.source = Source::File { path: "D:\\Photos\\Sample Folder Demo-Name\\2026\\IMG_0042.CR2".into() };
     let matches = |v: serde_json::Value| rs(v).matches(&p, &cat);
-    assert!(matches(json!({"rules":[{"field":"filePath","op":"contains","value":"/Aliah Ira Polanco-Grylls/"}]})));
-    assert!(!matches(json!({"rules":[{"field":"filePath","op":"contains","value":"Polanco Grylls"}]})));
-    assert!(!matches(json!({"rules":[{"field":"filePath","op":"contains","value":"/Ira Aliah/"}]})));
+    assert!(matches(json!({"rules":[{"field":"filePath","op":"contains","value":"/Sample Folder Demo-Name/"}]})));
+    assert!(!matches(json!({"rules":[{"field":"filePath","op":"contains","value":"Demo Name"}]})));
+    assert!(!matches(json!({"rules":[{"field":"filePath","op":"contains","value":"/Folder Sample/"}]})));
     assert!(matches(json!({"rules":[{"field":"filePath","op":"notContains","value":""}]})));
     assert!(matches(json!({"rules":[{"field":"filePath","op":"startsWith","value":"d:/photos/"}]})));
     let demo = photo();
