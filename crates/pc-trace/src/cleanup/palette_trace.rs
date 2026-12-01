@@ -190,10 +190,10 @@ pub(super) fn trace(
 }
 
 #[cfg(test)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_pixel_palette_trace_does_not_read_the_unused_continuous_field() {
+    fn pixel_palette_trace_does_not_read_the_unused_continuous_field() {
         let mut pixels = vec![0; 8 * 8 * 4];
         pixels[(3 * 8 + 3) * 4..(3 * 8 + 3) * 4 + 4].copy_from_slice(&[255, 0, 0, 255]);
         let prepared = Prepared { pixels: pixels.clone(), continuous: vec![] };
