@@ -175,18 +175,6 @@ fn extend(p: &mut [f32], w: usize, h: usize, b: usize) {
     }
 }
 
-#[cfg(test)]
-mod review_tests {
-    use super::*;
-
-    #[test]
-    fn ds_finding_narrow_recovery_plane() {
-        let mut n = crate::demosaic::mosaic_from_rgb(&crate::RgbFrame::filled(4, 60, [2.0; 3]), &Cfa::bayer("RGGB").unwrap());
-        let options = SegmentationOptions { recovery: Recovery::Small, strength: 1.0, ..Default::default() };
-        assert!(segmentation(&mut n, [1.0; 3], 0.99, &options) > 0);
-        assert!(n.data.iter().all(|v| v.is_finite()));
-    }
-}
 fn plane_rows<T: Send>(planes: &mut [Vec<T>; 3], w: usize) -> impl IndexedParallelIterator<Item = [&mut [T]; 3]> {
     let [a, b, c] = planes;
     a.par_chunks_mut(w).zip(b.par_chunks_mut(w)).zip(c.par_chunks_mut(w)).map(|((a, b), c)| [a, b, c])
@@ -820,5 +808,13 @@ mod tests {
                 assert!(max < 2e-6, "{pat} {mode} {max}");
             }
         }
+    }
+
+    #[test]
+    fn ds_finding_narrow_recovery_plane() {
+        let mut n = crate::demosaic::mosaic_from_rgb(&crate::RgbFrame::filled(4, 60, [2.0; 3]), &Cfa::bayer("RGGB").unwrap());
+        let options = SegmentationOptions { recovery: Recovery::Small, strength: 1.0, ..Default::default() };
+        assert!(segmentation(&mut n, [1.0; 3], 0.99, &options) > 0);
+        assert!(n.data.iter().all(|v| v.is_finite()));
     }
 }
