@@ -953,7 +953,7 @@ fn soft_round_brushes_take_the_continuous_path_and_others_stamp() {
         ..soft(0.1, 0.5)
     };
     assert!(p.continuous_coverage());
-    // Hard brushes render exactly as before (the stamp path).
+    // Hard brushes take the stamp path: identical to `new_stamped`.
     let h = BrushSettings { hardness: 1.0, ..soft(0.05, 0.3) };
     let (a, b) = (stroke(&h, false), stroke(&h, true));
     for x in (30..370).step_by(7) {
