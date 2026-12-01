@@ -51,7 +51,7 @@ const TAG_PHOTOSHOP: u16 = 34377;
 const TAG_IMAGE_SOURCE_DATA: u16 = 37724;
 
 /// `true` when [`encode`] writes little-endian (`II`) files: the `tiff` encoder writes the
-/// running target's byte order, and every target PhotoCraft builds for is little-endian.
+/// running target's byte order, and every target Local Image builds for is little-endian.
 /// Byte-order-sensitive payloads (Photoshop layer data) must be produced to match.
 pub fn writes_little_endian() -> bool {
     cfg!(target_endian = "little")
@@ -69,7 +69,7 @@ pub fn photoshop_tags(b: &[u8]) -> PhotoshopTags<'_> {
     let Some(entries) = file.entries_at(file.first_ifd) else { return (None, None) };
     let mut resources = None;
     let mut layers = None;
-    // Preserve the existing cap and last-duplicate policy without materializing payloads.
+    // At most 4096 entries; a repeated tag keeps its last value. Payloads are borrowed, not copied.
     for entry in entries.take(4096) {
         if !matches!(entry.tag, TAG_PHOTOSHOP | TAG_IMAGE_SOURCE_DATA) || !matches!(entry.ty, 1 | 2 | 6 | 7) {
             continue;
@@ -1395,8 +1395,6 @@ struct TagSet<'a> {
     reduced: bool,
 }
 
-/// Writes one image directory. (The `tiff` encoder only compresses through `write_data`, which
-/// takes every sample at once.)
 /// Canonical DPI fraction: integer resolutions use n/1; fractional values retain 0.001 dpi.
 fn dpi_rational(dpi: f32) -> Rational {
     let n = (dpi * 1000.0).round() as u32;
@@ -1407,6 +1405,8 @@ fn dpi_rational(dpi: f32) -> Rational {
     Rational { n: n / a, d: 1000 / a }
 }
 
+/// Writes one image directory. (The `tiff` encoder only compresses through `write_data`, which
+/// takes every sample at once.)
 fn write_one<C, K>(enc: &mut TiffEncoder<&mut Cursor<Vec<u8>>, K>, w: u32, h: u32, data: &[C::Inner], tags: &TagSet<'_>) -> tiff::TiffResult<()>
 where
     C: TiffColorType,
