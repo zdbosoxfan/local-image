@@ -33,7 +33,7 @@ RapidRAW (AGPL-3.0) was a design reference only; none of its code was copied.
 | X-Trans Markesteijn demosaic (and its VNG dual) | Built | Port | darktable `src/iop/demosaicing/xtrans.c`, `src/iop/demosaicing/vng.c`, `src/iop/demosaicing/dual.c` | GPL-3.0-or-later | `crates/lc-raw/src/demosaic/markesteijn.rs` |
 | Highlights: Reconstruct | Existing | Existing | LightCraft | MIT OR Apache-2.0 | `crates/lc-raw/src/highlight.rs` |
 | Highlights: Inpaint Opposed | Built | Port | darktable `src/iop/hlreconstruct/opposed.c` | GPL-3.0-or-later | `crates/lc-raw/src/highlight/opposed.rs` |
-| Highlights: Segmentation | Built | Port | darktable `src/iop/hlreconstruct/segbased.c`, `segmentation.c`, `opposed.c`, `src/common/distance_transform.c`, `src/common/box_filters.cc`, `src/develop/noise_generator.h` | GPL-3.0-or-later | `crates/lc-raw/src/highlight/segbased.rs`, `segmentation.rs` |
+| Highlights: Segmentation | Built | Port | darktable `src/iop/hlreconstruct/segbased.c`, `segmentation.c`, `opposed.c`, `src/common/distance_transform.c`, `src/common/box_filters.cc`, `src/develop/noise_generator.h` | GPL-3.0-or-later | `crates/lc-raw/src/highlight/segbased.rs`, `crates/lc-raw/src/highlight/segmentation.rs` |
 | Capture sharpening (auto radius) | Built | Port | darktable `src/iop/demosaicing/capture.c`, radius estimation (originally RawTherapee) | GPL-3.0-or-later | `crates/lc-raw/src/capture.rs` |
 | Capture sharpening (deconvolution) | Built | Port | darktable `src/iop/demosaicing/capture.c`, Richardson–Lucy deconvolution and blend mask | GPL-3.0-or-later | `crates/lc-pipeline/src/capture.rs` |
 
@@ -41,7 +41,7 @@ RapidRAW (AGPL-3.0) was a design reference only; none of its code was copied.
 
 | Tool | Status | How | Source | Licence | Our file |
 |---|---|---|---|---|---|
-| Embedded DNG lens corrections, Upright, manual optics | Existing | Existing | LightCraft | MIT OR Apache-2.0 | `crates/lc-pipeline/src/optics.rs`, `geometry.rs` |
+| Embedded DNG lens corrections, Upright, manual optics | Existing | Existing | LightCraft | MIT OR Apache-2.0 | `crates/lc-pipeline/src/optics.rs`, `crates/lc-pipeline/src/geometry.rs` |
 | Lens profiles: database, lookup, interpolation | Built | Library | [`lensfun`](https://crates.io/crates/lensfun) crate 0.7.0 (pure Rust), with the LensFun database | Code LGPL-3.0-or-later; database CC BY-SA 3.0 | `crates/lc-engine/src/lens_db.rs` |
 | Lens profiles: distortion, TCA, vignetting models | Built | Port | LensFun `libs/lensfun/mod-coord.cpp`, `mod-subpix.cpp`, `mod-color.cpp`, `modifier.cpp` | LGPL-3.0-or-later | `crates/lc-pipeline/src/lensdb.rs` |
 
