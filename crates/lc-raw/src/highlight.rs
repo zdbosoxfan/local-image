@@ -601,30 +601,6 @@ mod tests {
         count
     }
 
-    /// `cargo test --release -p lightcraft-raw --lib -- --ignored bench_reconstruct --nocapture`
-    #[test]
-    #[ignore]
-    fn bench_reconstruct() {
-        let img = RgbFrame::from_fn(6000, 4000, |x, y| {
-            let v = 0.4 + 0.8 * ((x as f32 * 0.003).sin() * (y as f32 * 0.002).cos()).abs();
-            [v.min(1.0), (v * 0.7).min(1.0), (v * 0.5).min(1.0)]
-        });
-        let wb = [2.0, 1.0, 1.5];
-        let time = |f: &dyn Fn(&mut RgbFrame) -> usize| {
-            (0..3)
-                .map(|_| {
-                    let mut i = img.clone();
-                    let t = std::time::Instant::now();
-                    f(&mut i);
-                    t.elapsed().as_secs_f64() * 1e3
-                })
-                .fold(f64::MAX, f64::min)
-        };
-        let new = time(&|i| reconstruct(i, wb, 0.99));
-        let old = time(&|i| reconstruct_ref(i, wb, 0.99));
-        eprintln!("reconstruct 24 MP: {new:.0} ms (full-resolution reference: {old:.0} ms)");
-    }
-
     /// The half-resolution start gives exactly the full-resolution algorithm's result.
     #[test]
     fn matches_the_full_resolution_reference() {

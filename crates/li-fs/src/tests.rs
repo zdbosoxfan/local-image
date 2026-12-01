@@ -38,14 +38,8 @@ fn replacements_keep_the_exact_posix_access_acl() {
         acl.extend(id.to_le_bytes());
     }
     const NAME: &str = "system.posix_acl_access";
-    match rustix::fs::setxattr(&target, NAME, &acl, rustix::fs::XattrFlags::empty()) {
-        Ok(()) => {}
-        Err(rustix::io::Errno::NOTSUP) => {
-            eprintln!("NOT VERIFIED: this filesystem does not support POSIX ACLs");
-            return;
-        }
-        Err(error) => panic!("set access ACL: {error}"),
-    }
+    rustix::fs::setxattr(&target, NAME, &acl, rustix::fs::XattrFlags::empty())
+        .unwrap_or_else(|error| panic!("set access ACL (the temp directory's filesystem must support POSIX ACLs): {error}"));
     for stage in [false, true] {
         let mut before = [0; 1024];
         let n = rustix::fs::getxattr(&target, NAME, &mut before[..]).unwrap();
@@ -79,10 +73,7 @@ fn replacements_keep_a_supplementary_group() {
     let groups = std::process::Command::new("id").arg("-G").output().unwrap();
     assert!(groups.status.success());
     let group = std::str::from_utf8(&groups.stdout).unwrap().split_whitespace().map(|g| g.parse::<u32>().unwrap()).find(|g| *g != primary);
-    let Some(group) = group else {
-        eprintln!("NOT VERIFIED: no supplementary group is available");
-        return;
-    };
+    let group = group.expect("the test user must belong to a supplementary group");
     std::os::unix::fs::chown(&target, None, Some(group)).unwrap();
     for stage in [false, true] {
         if stage {

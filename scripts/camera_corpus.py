@@ -21,13 +21,17 @@ HIGHLIGHT_RENDERS = 20
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--download-only', action='store_true')
 p.add_argument('--audit-only', action='store_true')
+p.add_argument('--refresh-listing', action='store_true', help='download the raw.pixls.us listing again')
 a = p.parse_args()
+listing = root / 'target/camdata-reference/rawpixls-repository.json'
 entries = []
-for row, sample in rawpixls_cc0(root / 'target/camdata-reference/rawpixls-repository.json'):
+for row, sample in rawpixls_cc0(listing, refresh=a.refresh_listing):
     ext = sample['url'].rsplit('.', 1)[-1].lower()
     entries.append({'id': sample['id'], 'make': row[0], 'model': row[1], 'mode': row[2], 'url': sample['url'],
                     'sha256': sample['sha256'], 'file': f'{sample["id"]}.{ext}', 'license': 'CC0-1.0'})
 (work / 'manifest.json').write_text(json.dumps(entries, indent=2)+'\n')
+listed = time.strftime('%Y-%m-%d', time.localtime(listing.stat().st_mtime))
+print(f'raw.pixls.us listing from {listed}: {len(entries)} CC0 samples (--refresh-listing to update)', flush=True)
 
 
 def fetch(e):

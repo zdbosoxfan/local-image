@@ -63,3 +63,16 @@ fn raster_layer_embeds_only_its_content_bounds() {
     assert!(!sizes.is_empty());
     assert!(sizes.iter().all(|s| *s == (8, 4)), "{sizes:?}");
 }
+#[test]
+fn isolated_child_group_does_not_force_outer_pass_through_raster() {
+    let mut child =
+        photocraft_export_common::isolated_group("isolated", vec![Layer::new("multiply", LayerContent::Fill(Fill::Solid(photocraft_doc::Color::WHITE)))]);
+    child.children_mut().unwrap()[0].blend = BlendMode::Multiply;
+    child.blend = BlendMode::PassThrough;
+    assert!(pass_through_matches_isolated(std::slice::from_ref(&child)));
+    let LayerContent::Group(g) = &mut child.content else { panic!("group") };
+    g.isolation = photocraft_doc::GroupIsolation::Auto;
+    assert!(!pass_through_matches_isolated(std::slice::from_ref(&child)));
+    child.fill_opacity = 0.5;
+    assert!(pass_through_matches_isolated(&[child]));
+}

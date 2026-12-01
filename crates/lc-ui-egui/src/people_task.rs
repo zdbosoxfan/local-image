@@ -294,7 +294,9 @@ impl SeedImages {
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.pending.swap_remove(i);
+                    // The worker never started or died before sending: forget the slot so the cover is decoded again.
+                    let (key, _) = self.pending.swap_remove(i);
+                    self.images.remove(&key);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
@@ -337,7 +339,9 @@ impl SeedImages {
                 context.request_repaint();
             };
             #[cfg(not(target_arch = "wasm32"))]
-            let _ = std::thread::Builder::new().name("headshot-cover".into()).spawn(work);
+            if let Err(e) = std::thread::Builder::new().name("headshot-cover".into()).spawn(work) {
+                log::warn!("headshot cover: {e}");
+            }
             #[cfg(target_arch = "wasm32")]
             work();
             self.pending.push((key.clone(), rx));
@@ -459,5 +463,19 @@ mod ds2_tests {
         assert!(!cache.images.contains_key("face-0"));
         assert!(cache.images.contains_key("face-299"));
         assert_eq!(ctx.tex_manager().read().allocated().count(), SeedImages::CAPACITY + baseline);
+    }
+    #[test]
+    fn headshot_cover_is_requested_again_after_its_worker_is_lost() {
+        let ctx = egui::Context::default();
+        let mut cache = SeedImages::default();
+        let (source, rect) = ("/tmp/headshot-cover-never-read", [0., 0., 1., 1.]);
+        let key = format!("{source}:{rect:?}");
+        let (tx, rx) = channel();
+        drop(tx);
+        cache.images.insert(key.clone(), (0, None));
+        cache.pending.push((key.clone(), rx));
+        assert!(cache.request(&ctx, source, rect).is_none());
+        assert_eq!(cache.pending.len(), 1, "a lost decode starts a new one");
+        assert!(cache.images.contains_key(&key));
     }
 }

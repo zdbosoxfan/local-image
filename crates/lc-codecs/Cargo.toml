@@ -35,3 +35,7 @@ tiff.workspace = true
 # Existing benchmark oracle for the shared parallel encoder.
 jpeg-encoder = { workspace = true }
 proptest = { workspace = true }
+
+[[bench]]
+name = "jpeg_24mp"
+harness = false

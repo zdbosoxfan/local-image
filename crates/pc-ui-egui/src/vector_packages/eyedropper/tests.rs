@@ -232,6 +232,7 @@ fn styles38_ui_options_exclusions_escape_stale_selection_and_focus_cancel() {
 }
 #[test]
 fn styles38_gpu_ui_rtx5090_offscreen_pointer_preview_release() {
+    let _gpu_gate = crate::gpu_test_support::lock();
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = if cfg!(target_os = "macos") { eframe::wgpu::Backends::METAL } else { eframe::wgpu::Backends::VULKAN };
     setup.native_adapter_selector = Some(Arc::new(|adapters, _| {

@@ -204,6 +204,9 @@ fn transform_selection(s: &mut Session, p: &Value) -> Result<Value> {
         }
         let selected = s.edit("Transform Selection", |doc, _| {
             if let Some(sel) = &doc.selection {
+                if let Some(out) = warped_bounds(sel.content_bounds(), &|x, y| w.map(x, y)) {
+                    crate::transform_cmds::check_area(out, "selection")?;
+                }
                 doc.selection = Some(warp_mesh_gray(sel, &|x, y| w.map(x, y), interp)).filter(|s| !s.content_bounds().is_empty());
             }
             Ok(doc.selection.is_some())
@@ -214,6 +217,7 @@ fn transform_selection(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(m) = quad(p).and_then(|q| photocraft_algo::transform::QuadMap::new(rect, q)).filter(|m| m.is_folded()) {
         let selected = s.edit("Transform Selection", |doc, _| {
             if let Some(sel) = &doc.selection {
+                crate::transform_cmds::check_budget(sel.content_bounds(), &m, "selection")?;
                 doc.selection = Some(crate::transform_cmds::warp_gray_map(sel, &m, interp)).filter(|s| !s.content_bounds().is_empty());
             }
             Ok(doc.selection.is_some())
@@ -245,6 +249,27 @@ fn transform_selection(s: &mut Session, p: &Value) -> Result<Value> {
         Ok(doc.selection.is_some())
     })?;
     Ok(json!({"changed": true, "selected": selected, "bounds": bounds_json(s)}))
+}
+
+/// The box `f` maps `src` into, sampled on a 33 x 33 grid and clipped to the ±2^20 px the mesh warp
+/// draws in; `None` when a sample is not finite (the warp then draws nothing).
+fn warped_bounds(src: Rect, f: &dyn Fn(f64, f64) -> (f64, f64)) -> Option<Rect> {
+    const N: i32 = 32;
+    let lim = f64::from(1 << 20);
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for j in 0..=N {
+        for i in 0..=N {
+            let x = f64::from(src.x0) + f64::from(src.width()) * f64::from(i) / f64::from(N);
+            let y = f64::from(src.y0) + f64::from(src.height()) * f64::from(j) / f64::from(N);
+            let (u, v) = f(x, y);
+            if !u.is_finite() || !v.is_finite() {
+                return None;
+            }
+            (x0, y0, x1, y1) = (x0.min(u), y0.min(v), x1.max(u), y1.max(v));
+        }
+    }
+    let c = |t: f64| t.clamp(-lim, lim);
+    Some(Rect::new(c(x0).floor() as i32, c(y0).floor() as i32, c(x1).ceil() as i32, c(y1).ceil() as i32))
 }
 
 fn bounds_json(s: &Session) -> Value {
@@ -464,6 +489,22 @@ mod tests {
         assert_eq!(r["changed"], json!(true));
         assert_ne!(sel_bounds(&s), Some(Rect::new(20, 30, 40, 40)));
         assert!(s.execute("select.transformSelection", json!({"scaleX": 0})).is_err());
+    }
+
+    #[test]
+    fn warped_or_folded_selection_past_the_pixel_budget_is_refused() {
+        // A mesh stretching the selection 500000 px square, and a concave quad two million px across.
+        let k = 500_000.0 / 3.0;
+        let points: Vec<[f64; 2]> = (0..4).flat_map(|j| (0..4).map(move |i| [f64::from(i) * k, f64::from(j) * k])).collect();
+        let mesh = json!({"us": [0.0, 1.0], "vs": [0.0, 1.0], "points": points});
+        let folded = json!([[20, 30], [2_000_000, 30], [28, 34], [20, 2_000_000]]);
+        let mut s = rect_sel();
+        for p in [json!({"mesh": mesh}), json!({"rect": [20, 30, 40, 40], "quad": folded})] {
+            let before = s.active().unwrap().doc.clone();
+            let error = s.execute("select.transformSelection", p.clone()).unwrap_err().to_string();
+            assert!(error.contains("not enough memory for transforming pixels"), "{p}: {error}");
+            assert!(std::sync::Arc::ptr_eq(&before, &s.active().unwrap().doc), "{p}: the selection is unchanged");
+        }
     }
 
     #[test]

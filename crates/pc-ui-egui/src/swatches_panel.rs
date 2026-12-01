@@ -810,8 +810,8 @@ fn new_group(s: &mut State, b: &SwatchBook) -> Option<Action> {
 fn assign(w: &Swatch, ts: Vec<PaintTarget>) -> Action {
     if w.global { Action::Assign { targets: ts, swatch: w.id, tint: 100. } } else { Action::AssignPaint { targets: ts, swatch: w.id } }
 }
-/// Move Earlier / Move Later among `members`, then every folder.
-fn move_items(ui: &mut egui::Ui, b: &SwatchBook, id: SwatchId, folder: Option<u64>, members: &[SwatchId], action: &mut Option<Action>) {
+/// Move Earlier / Move Later among `members`, disabled at the ends.
+fn move_order(ui: &mut egui::Ui, id: SwatchId, folder: Option<u64>, members: &[SwatchId], action: &mut Option<Action>) {
     if let Some(at) = members.iter().position(|w| *w == id) {
         if ui.add_enabled(at > 0, egui::Button::new("Move Earlier")).on_disabled_hover_text("Already first in this folder").clicked() {
             *action = Some(Action::Move { id, group: folder, before: Some(members[at - 1]) });
@@ -822,7 +822,9 @@ fn move_items(ui: &mut egui::Ui, b: &SwatchBook, id: SwatchId, folder: Option<u6
             ui.close();
         }
     }
-    ui.separator();
+}
+/// One entry per folder, Ungrouped first.
+fn move_to_folder(ui: &mut egui::Ui, b: &SwatchBook, id: SwatchId, action: &mut Option<Action>) {
     for g in std::iter::once(None).chain(b.groups.iter().map(Some)) {
         if ui.button(g.map_or("Ungrouped", |g| g.name.as_str())).clicked() {
             *action = Some(Action::Move { id, group: g.map(|g| g.id), before: None });
@@ -900,7 +902,9 @@ fn panel_menu(app: &mut PhotocraftApp, ui: &mut egui::Ui, s: &mut State, b: &Swa
             if let Some(id) = s.selected {
                 let folder = b.swatch(id).and_then(|w| w.group);
                 let members: Vec<_> = b.swatches.iter().filter(|w| w.group == folder).map(|w| w.id).collect();
-                move_items(ui, b, id, folder, &members, action);
+                move_order(ui, id, folder, &members, action);
+                ui.separator();
+                move_to_folder(ui, b, id, action);
             }
         });
     })
@@ -956,30 +960,11 @@ fn swatch_menu(
             ui.close();
         }
     }
-    ui.menu_button("Move to Folder", |ui| move_items(ui, b, w.id, gid, &[], action));
-    move_items_order(ui, w.id, gid, members, action);
+    ui.menu_button("Move to Folder", |ui| move_to_folder(ui, b, w.id, action));
+    move_order(ui, w.id, gid, members, action);
     ui.separator();
     if ui.button("Delete Swatch").clicked() {
         *action = Some(Action::Delete { ids: vec![w.id] });
-        ui.close();
-    }
-}
-/// The context menu's Move Earlier / Move Later among the visible (search-filtered) members.
-fn move_items_order(ui: &mut egui::Ui, id: SwatchId, gid: Option<u64>, members: &[SwatchId], action: &mut Option<Action>) {
-    if ui.button("Move Earlier").clicked() {
-        if let Some(i) = members.iter().position(|v| *v == id)
-            && i > 0
-        {
-            *action = Some(Action::Move { id, group: gid, before: Some(members[i - 1]) });
-        }
-        ui.close();
-    }
-    if ui.button("Move Later").clicked() {
-        if let Some(i) = members.iter().position(|v| *v == id)
-            && i + 1 < members.len()
-        {
-            *action = Some(Action::Move { id, group: gid, before: members.get(i + 2).copied() });
-        }
         ui.close();
     }
 }

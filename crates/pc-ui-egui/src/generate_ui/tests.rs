@@ -469,7 +469,7 @@ fn styles_row_opens_the_lora_browser() {
 #[test]
 fn refine_preset_persists_custom_sampler_and_loads_old_defaults() {
     let mut state = GenerateState { refine: true, refine_steps: Some(17), refine_guidance: Some(2.5), ..Default::default() };
-    save_preset(&mut state, "DS refine regression");
+    save_preset(&mut state, "DS refine regression").unwrap();
     let saved = li_ai::presets::all(&preset_path()).into_iter().find(|p| p.name == "DS refine regression").unwrap();
     assert_eq!(saved.refine_steps, Some(17));
     assert_eq!(saved.refine_guidance, Some(2.5));
@@ -479,6 +479,20 @@ fn refine_preset_persists_custom_sampler_and_loads_old_defaults() {
     let old: li_ai::presets::GenPreset = serde_json::from_value(json!({"name":"old","refine_model":"flux2-klein-4b"})).unwrap();
     apply_preset(&mut loaded, &old);
     assert_eq!((loaded.refine_steps, loaded.refine_guidance), (None, None));
+}
+
+#[test]
+fn preset_save_failure_keeps_the_selected_preset() {
+    let path = preset_path();
+    let corrupt = br#"[{"name": "Mine", "template": "#;
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, corrupt).unwrap();
+    let mut state = GenerateState { preset: "Cinematic Photo".into(), ..Default::default() };
+    let err = save_preset(&mut state, "Lost preset").unwrap_err();
+    assert!(format!("{err:#}").contains("not replacing unreadable"), "{err:#}");
+    assert_eq!(state.preset, "Cinematic Photo");
+    assert_eq!(std::fs::read(&path).unwrap(), corrupt);
+    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -890,6 +904,37 @@ mod bg_batch_tests {
     }
 
     #[test]
+    fn bg_batch_reports_progress_in_the_ui_language() {
+        fn process(_: &std::path::Path, dest: &std::path::Path, _: &str, _: &crate::ai_ui::AiOptions, _: &lightcraft_sysmem::JobCtl) -> anyhow::Result<()> {
+            std::fs::write(dest, b"cutout")?;
+            Ok(())
+        }
+        let dir = directory();
+        let input = dir.join("photo.png");
+        std::fs::write(&input, b"original").unwrap();
+        let b = BatchState {
+            files: vec![input],
+            output: Some(dir.join("outputs")),
+            template: "{name}-cutout".into(),
+            format: "png".into(),
+            conflict: "rename".into(),
+            ..Default::default()
+        };
+        let run = {
+            let _ja = li_i18n::language_scope(li_i18n::Lang::Ja);
+            start_batch_with(&b, &Default::default(), &process)
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !run.lock().unwrap().finished {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let saved = li_i18n::fmt(li_i18n::tr(li_i18n::Lang::Ja, "Saved {name}"), &[("name", "photo-cutout.png")]);
+        assert_eq!(run.lock().unwrap().status[0].1, saved);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn bg_batch_overwrite_never_changes_another_input_photo() {
         fn process(_: &std::path::Path, dest: &std::path::Path, _: &str, _: &crate::ai_ui::AiOptions, _: &lightcraft_sysmem::JobCtl) -> anyhow::Result<()> {
             std::fs::write(dest, b"cutout")?;
@@ -1206,4 +1251,33 @@ fn the_picker_does_not_repeat_a_family_already_in_the_model_name() {
     assert_eq!(family_suffix("FLUX.3 Klein Distilled · BF16", "FLUX.3 Klein"), None);
     assert_eq!(family_suffix("Krea 2 Turbo · BF16", "Krea 2"), None);
     assert_eq!(family_suffix("Model", "Other family"), Some("Other family"));
+}
+
+#[test]
+fn failed_library_delete_keeps_the_tile_and_reports_the_error() {
+    let entry = li_ai::library::Entry {
+        id: "not-a-library-id".into(),
+        name: "undeletable.png".into(),
+        created_at: 0.,
+        width: 1,
+        height: 1,
+        generation: None,
+        reference_attributions: vec![],
+        sha256: String::new(),
+        upscale: None,
+    };
+    rt(|r| {
+        r.results = [Tile::Done(entry.clone())].into();
+        r.library = Arc::new(vec![entry.clone()]);
+    });
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    entry_action(&mut app, &egui::Context::default(), &entry, "delete");
+    assert!(app.ui.status_error, "status: {}", app.ui.status);
+    assert!(app.ui.status.contains("invalid library entry"), "{}", app.ui.status);
+    assert_eq!(rt(|r| r.results.len()), 1);
+    assert_eq!(rt(|r| r.library.len()), 1);
+    rt(|r| {
+        r.results.clear();
+        r.library = Arc::new(vec![]);
+    });
 }

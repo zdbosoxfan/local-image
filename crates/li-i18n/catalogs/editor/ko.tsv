@@ -677,7 +677,6 @@
 	Tool Presets	도구 사전 설정
 	Tools	도구
 	About Local Image	Local Image 정보
-	Local Image Website	Local Image 웹사이트
 	Local Image on GitHub	GitHub의 Local Image
 	ArtCraft Website	ArtCraft 웹사이트
 	Join the ArtCraft Discord…	ArtCraft Discord 참여…
@@ -1584,7 +1583,6 @@
 	Pen Tilt	펜 기울기
 	Pen Tool	펜 도구
 	Photo	사진
-	Local Image website	Local Image 웹사이트
 	Picas	파이카
 	Pillow Emboss	쿠션 엠보스
 	Pixel Replacement	픽셀 대체
@@ -2960,6 +2958,7 @@ cameraRaw	Color	색상
 	References · {n}/{max}	참조 이미지 · {n}/{max}
 	Refine	다듬기
 	Refine model: {why}	다듬기 모델: {why}
+	Refine not supported ({reason})	다듬기 지원 안 됨 ({reason})
 	Refine strength	다듬기 강도
 	Refine with	다듬기 모델
 	Refine:	다듬기:
@@ -3053,6 +3052,12 @@ cameraRaw	Color	색상
 	{n} h ago	{n}시간 전
 	{n} images	이미지 {n}개
 	{n} images in {folder}	{folder}의 이미지 {n}개
+	{folder} has no images Local Image can open.	{folder}에 Local Image가 열 수 있는 이미지가 없습니다.
+	Example: {name}	예: {name}
+	Overwrite	덮어쓰기
+	Skip	건너뛰기
+	Use a file name with {name} and/or {counter}, without folders, unknown tokens, reserved names or invalid filename characters.	{name} 및/또는 {counter}를 사용한 파일 이름을 입력하세요. 폴더, 알 수 없는 토큰, 예약된 이름, 잘못된 파일 이름 문자는 사용할 수 없습니다.
+	Choose PNG, TIFF or PSD	PNG, TIFF 또는 PSD를 선택하세요
 	{n} min ago	{n}분 전
 	{n} models	모델 {n}개
 	{n} refs	참조 {n}개

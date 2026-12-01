@@ -176,6 +176,25 @@ pub fn status() -> EngineStatus {
     shared().status.lock().map(|s| s.clone()).unwrap_or_default()
 }
 
+/// The AI settings for code that runs every frame: read again after a save or two seconds
+/// later, not once per card on every frame.
+pub(crate) fn frame_settings() -> AiSettings {
+    thread_local! { static CACHE: std::cell::RefCell<Option<(Instant, u64, AiSettings)>> = const { std::cell::RefCell::new(None) }; }
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let revision = li_ai::settings::revision();
+        if let Some((at, read, settings)) = cache.as_ref()
+            && *read == revision
+            && at.elapsed() < Duration::from_secs(2)
+        {
+            return settings.clone();
+        }
+        let settings = AiSettings::load();
+        *cache = Some((Instant::now(), revision, settings.clone()));
+        settings
+    })
+}
+
 #[cfg(test)]
 pub(crate) static AI_TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -1712,9 +1731,7 @@ mod tests {
         assert_ne!(pid, 0);
         assert!(shutdown_engine(), "the started engine is stopped");
         assert!(!CHILD.is_running().unwrap());
-        // `kill -0` still succeeds on an unreaped zombie, and fails once the pid is reaped.
-        let probe = std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().unwrap();
-        assert!(!probe.success(), "process {pid} is gone (reaped)");
+        assert!(!owned_engine::process_exists(pid).unwrap(), "process {pid} is gone (reaped)");
         assert!(!shutdown_engine(), "nothing to stop the second time (a user-started ComfyUI is never touched)");
     }
 
