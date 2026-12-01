@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used)]
 use super::*;
 #[test]
 fn colour39_ase_recorded_rgb_gray_lab_cmyk_fixture() {
