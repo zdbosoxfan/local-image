@@ -118,7 +118,6 @@ fn failed(what: &str, e: &anyhow::Error) -> NoAnswer {
 pub struct MockModel {
     calls: AtomicUsize,
     gate: Option<Arc<AtomicBool>>,
-    #[allow(clippy::type_complexity)]
     map: Box<dyn Fn(usize, usize) -> Option<Vec<f32>> + Send + Sync>,
 }
 
