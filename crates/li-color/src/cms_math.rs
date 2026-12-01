@@ -69,19 +69,6 @@ fn bradford_with_order(src: [f64; 3], dst: [f64; 3], develop_order: bool) -> cra
     if develop_order { inv.mul(&scale).mul(&m) } else { inv.mul_direct(&scale.mul_direct(&m)) }
 }
 
-/// RGB → XYZ matrix (relative to `white`, Y = 1) for primaries given as chromaticities, or
-/// `None` when the primaries are not independent.
-pub fn rgb_to_xyz_matrix(r: [f64; 2], g: [f64; 2], b: [f64; 2], white: [f64; 3]) -> Option<Mat3> {
-    let m = primary_matrix(r, g, b);
-    let s = apply(&invert(&m)?, white);
-    // ICC preserves the original direct column products.
-    Some([
-        [m[0][0] * s[0], m[0][1] * s[1], m[0][2] * s[2]],
-        [m[1][0] * s[0], m[1][1] * s[1], m[1][2] * s[2]],
-        [m[2][0] * s[0], m[2][1] * s[1], m[2][2] * s[2]],
-    ])
-}
-
 /// Develop's matrix product and degenerate-primary fallback at its existing API.
 pub fn rgb_to_xyz_develop_compat(r: [f64; 2], g: [f64; 2], b: [f64; 2], white: [f64; 3]) -> crate::Mat3 {
     let m = crate::Mat3(primary_matrix(r, g, b));
@@ -180,16 +167,6 @@ pub fn xyz_to_lab(xyz: [f64; 3], white: [f64; 3]) -> [f64; 3] {
 /// CIE L*a*b* → XYZ relative to `white`.
 pub fn lab_to_xyz(lab: [f64; 3], white: [f64; 3]) -> [f64; 3] {
     lab_to_xyz_kernel(lab, white, false)
-}
-
-#[inline]
-pub fn xyz_to_lab_f32(xyz: [f32; 3]) -> [f32; 3] {
-    xyz_to_lab_kernel(xyz, [0.9642, 1.0, 0.8249], false)
-}
-
-#[inline]
-pub fn lab_to_xyz_f32(lab: [f32; 3]) -> [f32; 3] {
-    lab_to_xyz_kernel(lab, [0.9642, 1.0, 0.8249], false)
 }
 
 /// Existing compositor f32 arithmetic, with an explicit caller-supplied white.
