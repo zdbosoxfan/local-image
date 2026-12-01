@@ -12,10 +12,10 @@ mkdir -p "$stage"
 appdir="$stage/LocalImage.AppDir"
 rm -rf -- "$appdir"
 mkdir -p "$appdir/usr/bin"
-# xtask emits exactly one package for this build; avoid reusing older dist files.
+# Take the directory xtask staged, not older files in dist.
 payload="$target/linux-package"
 mapfile -t packages < <(find "$payload" -mindepth 1 -maxdepth 1 -type d)
-[[ ${#packages[@]} == 1 ]]
+[[ ${#packages[@]} == 1 ]] || { echo "Expected one package directory in $payload: run cargo +1.98.1 xtask package linux first" >&2; exit 1; }
 cp -a "${packages[0]}/." "$appdir/usr/bin/"
 cp packaging/linux/AppRun "$appdir/AppRun"
 chmod +x "$appdir/AppRun"
