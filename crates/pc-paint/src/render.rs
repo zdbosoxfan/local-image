@@ -198,6 +198,9 @@ impl BrushContext {
 
     /// Bounding rectangle of a dab (rotated sampled tips need the corner reach).
     pub fn dab_rect(&self, d: &Dab, dual: bool) -> Rect {
+        if !crate::continuous::paintable(d) {
+            return Rect::EMPTY;
+        }
         let sampled = if dual { self.dual_tip.is_some() } else { self.tip.is_some() };
         let hardness = if dual { self.brush.dual_brush.hardness } else { self.brush.hardness };
         let reach = if sampled {
@@ -207,9 +210,6 @@ impl BrushContext {
         } else {
             crate::tip_reach(d.radius, hardness).max(d.radius)
         };
-        if !d.center.x.is_finite() || !d.center.y.is_finite() || !d.radius.is_finite() || d.radius < 0.0 || d.radius > 5000.0 {
-            return Rect::EMPTY;
-        }
         rect_around(d, reach)
     }
 
