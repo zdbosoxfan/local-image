@@ -19,9 +19,7 @@ fn tier(ai: &crate::ai_ui::AiOptions) -> &'static li_seg::ModelSpec {
 fn tooltip(engine: &str) -> String {
     li_seg::estimate::estimate(li_seg::tier_spec(better(engine)).id, 1024 * 1024).label()
 }
-// Shared option metadata follows the model catalogue's dynamic help-text pattern.
-// Reuse translated field names; new explanatory prose keeps the English fallback
-// while the repository's language work is paused.
+// Option label and hover help; both are translated where they are drawn.
 const EDGE_REFINEMENT: (&str, &str) = ("Refine", "Resolve soft hair and fur edges against the original photo. Adds processing time.");
 const COLOUR_CLEANUP: (&str, &str) = ("Color Decontaminate", "Replace background colour spill along the subject edge with nearby foreground colours.");
 
@@ -99,7 +97,7 @@ pub(crate) fn can_remove(app: &PhotocraftApp) -> bool {
         && app.session.active().and_then(|d| d.active_layer.map(|id| d.doc.effective_locks(id))).is_some_and(|locks| !locks.pixels && !locks.all)
 }
 
-/// The existing verified download flow, inline at first use and in Local AI.
+/// The verified model download flow, inline at first use and in Local AI.
 pub(crate) fn tier_download(ui: &mut egui::Ui, spec: &'static li_seg::ModelSpec) {
     // Styled as Local AI's model rows (`ai_ui::model_function_row`).
     let t = crate::theme::Tokens::get(ui.ctx());
