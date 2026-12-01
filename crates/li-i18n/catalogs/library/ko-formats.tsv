@@ -51,6 +51,7 @@
 	Imported {} photo{}	사진 {}장 가져옴{1:.0}
 	Label Set: {name}	레이블 세트: {name}
 	Learned from {n} corrections	보정 {n}개에서 학습함
+	Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.	Local Image는 아직 이 RAW 변형({})을 디코딩할 수 없습니다. 카메라에 내장된 JPEG 미리 보기를 편집하고 있으며, 여기에는 카메라의 사진 스타일(예: 흑백)과 화이트 밸런스가 이미 반영되어 있습니다.
 	Matches: {}	일치: {}
 	Merging… {stage} {:.0}%	병합 중… {stage} {:.0}%
 	Move {what} to Recently Deleted?	{what}을(를) 최근 삭제된 항목으로 이동하시겠습니까?

@@ -514,3 +514,18 @@ fn top_bar_tooltips_translate_with_their_count() {
     let spanish = li_i18n::with_language(Lang::Es, || [filter_tip(1), filter_tip(3)]);
     assert_eq!(spanish, ["Barra de filtros — 1 filtro activo", "Barra de filtros — 3 filtros activos"]);
 }
+
+/// The preview-only raw explanation (Edit and Info notice, grid and loupe hovers) is a sentence in
+/// the UI language with the decoder's variant filled in, not English in every language.
+#[test]
+fn preview_only_explanation_is_translated() {
+    use crate::widgets::preview_only_explanation;
+    let reason = "Nikon Huffman-compressed NEF (no clean-room decoder)";
+    assert!(preview_only_explanation(reason).starts_with("Local Image can't decode this raw variant yet (Nikon Huffman-compressed NEF)."));
+    let german = li_i18n::with_language(Lang::De, || preview_only_explanation(reason));
+    assert!(german.starts_with("Local Image kann diese RAW-Variante noch nicht dekodieren (Nikon Huffman-compressed NEF)."), "{german}");
+    for language in Lang::ALL.into_iter().filter(|language| *language != Lang::En) {
+        let text = li_i18n::with_language(language, || preview_only_explanation(reason));
+        assert!(!text.contains("can't decode") && text.contains("Nikon Huffman-compressed NEF"), "{}: {text}", language.code());
+    }
+}
