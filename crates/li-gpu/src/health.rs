@@ -120,8 +120,7 @@ impl DeviceHealth {
     /// Attach this health (including replacement/backoff history) to a newly created device.
     /// Call once per device. Late callbacks from its predecessor affect only that predecessor.
     pub fn attach(&self, device: &wgpu::Device) {
-        let health = self;
-        let lost = health.clone();
+        let lost = self.clone();
         // Called by wgpu with its own locks held: only record, never call back into wgpu.
         device.set_device_lost_callback(move |reason, message| {
             let detail = match (reason, message.is_empty()) {
@@ -133,7 +132,7 @@ impl DeviceHealth {
             lost.0.device_lost.store(true, Ordering::Release);
             lost.mark(Fault::Lost(detail));
         });
-        let errors = health.clone();
+        let errors = self.clone();
         device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| errors.uncaptured(&e)));
     }
 
@@ -214,7 +213,6 @@ impl DeviceHealth {
         }
         self.0.faulted.store(true, Ordering::Release);
         self.schedule_retry(Instant::now());
-        drop(slot);
     }
 
     fn schedule_retry(&self, now: Instant) {
