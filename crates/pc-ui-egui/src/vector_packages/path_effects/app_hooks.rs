@@ -1,10 +1,11 @@
 //! Exact UI routing hooks; no shared app/state fields or menu edits here.
 use super::*;
 use crate::PhotocraftApp;
+use crate::vector_packages::tool_owner::ToolOwner;
 #[derive(Clone, Default)]
 pub struct Bridge {
     pub state: State,
-    owner: Option<(crate::state::Tool, photocraft_engine::toolsets::Persona, crate::Module)>,
+    owner: Option<ToolOwner>,
 }
 fn key() -> egui::Id {
     egui::Id::new("path-effects-45")
@@ -17,13 +18,13 @@ pub fn store(ctx: &Context, b: Bridge) {
 }
 pub fn frame(app: &mut PhotocraftApp, ctx: &Context) -> bool {
     let mut b = bridge(ctx);
-    let owner = (app.ui.tool, app.session.prefs().toolbar.persona, app.current_module);
+    let owner = ToolOwner::capture(app);
     if b.owner.is_some_and(|o| o != owner) {
         b.state.cancel();
     }
     b.owner = Some(owner);
-    let enabled = owner.1 == photocraft_engine::toolsets::Persona::Vector
-        && owner.2 == crate::Module::Compositing
+    let enabled = app.session.prefs().toolbar.persona == photocraft_engine::toolsets::Persona::Vector
+        && app.current_module == crate::Module::Compositing
         && app.ui.dialogs.is_empty()
         && app.camera_raw.is_none()
         && !app.develop_filter.prompting()

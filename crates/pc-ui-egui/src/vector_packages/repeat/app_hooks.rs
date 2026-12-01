@@ -1,12 +1,13 @@
 //! Production hooks for the canvas/router. State is kept separately from
 //! source documents. Display projection is shared by GPU, CPU fallback, Navigator and export.
 use super::*;
+use crate::vector_packages::tool_owner::ToolOwner;
 use crate::{PhotocraftApp, canvas::ViewXform, state::Tool};
 
 #[derive(Clone, Debug, Default)]
 pub struct Bridge {
     pub state: State,
-    owner: Option<(Tool, photocraft_engine::toolsets::Persona, crate::Module)>,
+    owner: Option<ToolOwner>,
     cache: Option<(u64, u64, u64, Arc<Document>, Arc<Document>)>,
 }
 fn key() -> egui::Id {
@@ -26,7 +27,7 @@ pub fn open(ctx: &egui::Context) {
 }
 pub fn frame(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let mut b = bridge(ctx);
-    let owner = (app.ui.tool, app.session.prefs().toolbar.persona, app.current_module);
+    let owner = ToolOwner::capture(app);
     let keyboard = crate::shortcuts::canvas_keyboard_available(ctx);
     let cancel = ctx.input(|i| {
         !i.focused
