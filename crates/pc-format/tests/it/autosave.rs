@@ -317,7 +317,7 @@ fn sidecars_cannot_point_at_other_bundles() {
 
 /// Once the manifest is committed the save has succeeded: an unreferenced object that cannot be
 /// removed (here a folder squatting on a tile name, like a locked or vanished file) must not turn
-/// the directory save (autosave's path) into a reported failure. Ported from PhotoCraft c20b81b2.
+/// the directory save (autosave's path) into a reported failure.
 #[test]
 fn failed_cleanup_after_commit_does_not_fail_the_save() {
     let dir = temp_dir("cleanup-best-effort").join("doc.pcraft");

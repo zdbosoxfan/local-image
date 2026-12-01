@@ -3,7 +3,7 @@
 
 mod contracts_support;
 #[path = "it/common/mod.rs"]
-mod legacy;
+mod common;
 use contracts_support::*;
 use photocraft_doc::vector_design::{drawing::*, live::*};
 use photocraft_doc::*;
@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 fn compare(d: &Document) {
     // Separate writer/reader lifetimes; cover both ZIP files and directory bundles.
-    let dir = legacy::temp_dir("contracts");
+    let dir = common::temp_dir("contracts");
     let zip = dir.join("document.pcraft");
     PcraftWriter::new().save_path(d, &zip, &SaveOptions::default()).unwrap();
     assert_eq!(load_path(&zip).unwrap(), *d, "ZIP: {}", d.name);
@@ -34,14 +34,14 @@ fn raster_all_modes_depths_and_document_metadata() {
         ColorMode::Multichannel,
     ] {
         for depth in SampleType::ALL {
-            compare(&legacy::rich_doc(mode, depth));
+            compare(&common::rich_doc(mode, depth));
         }
     }
 }
 #[test]
 fn text_runs_paragraphs_warp_path_and_cache() {
-    let mut d = legacy::rich_doc(ColorMode::Rgb, SampleType::U16);
-    let p = legacy::vector_path();
+    let mut d = common::rich_doc(ColorMode::Rgb, SampleType::U16);
+    let p = common::vector_path();
     for l in &mut d.layers {
         if matches!(l.content, LayerContent::Text(_)) {
             l.vector.on_path = Some(photocraft_doc::vector_design::text::PathText {
@@ -97,7 +97,7 @@ fn shape_appearance_corners_width_profiles_and_live_parameters() {
 }
 #[test]
 fn embedded_linked_smart_objects_and_develop_settings() {
-    let mut d = legacy::rich_doc(ColorMode::Rgb, SampleType::F32);
+    let mut d = common::rich_doc(ColorMode::Rgb, SampleType::F32);
     for l in &mut d.layers {
         if let LayerContent::Smart(s) = &mut l.content {
             s.develop = Some(DevelopLink {
@@ -184,7 +184,7 @@ fn live_blend_spine_spacing_orientation() {
     for spacing in [BlendSpacing::SmoothColor, BlendSpacing::Steps(9), BlendSpacing::Distance(2.5)] {
         let mut d = document();
         let mut g = Layer::group("Blend", vec![shape(), shape()]);
-        g.vector.live = Some(LiveGroup::Blend(BlendSpec { spacing, orientation: BlendOrientation::AlignToPath, spine: Some(legacy::vector_path()) }));
+        g.vector.live = Some(LiveGroup::Blend(BlendSpec { spacing, orientation: BlendOrientation::AlignToPath, spine: Some(common::vector_path()) }));
         d.layers.push(g);
         compare(&d);
     }
@@ -208,7 +208,7 @@ fn live_envelope_all_modes() {
     for spec in [
         EnvelopeSpec::Warp { style: "arc".into(), bend: 0.2, horizontal: 0.1, vertical: -0.1 },
         EnvelopeSpec::Mesh { rows: 2, cols: 2, points: vec![[0., 0.], [1., 0.], [0.1, 1.], [1., 1.]] },
-        EnvelopeSpec::TopObject { path: legacy::vector_path() },
+        EnvelopeSpec::TopObject { path: common::vector_path() },
     ] {
         let mut d = document();
         let mut g = Layer::group("Envelope", vec![shape()]);
@@ -280,7 +280,7 @@ fn every_layer_content_variant_has_a_structural_fixture() {
     }
     // The golden document uses fixed layer ids 2-5; mint rich_doc's ids above them.
     ensure_ids_above(5);
-    let mut d = legacy::rich_doc(ColorMode::Rgb, SampleType::U8);
+    let mut d = common::rich_doc(ColorMode::Rgb, SampleType::U8);
     let reference = golden_document();
     d.symbols = reference.symbols;
     d.layers.push(reference.layers[2].clone());

@@ -57,7 +57,7 @@ fn extended_document() -> Document {
     d
 }
 #[test]
-fn vector_foundations_native_roundtrip_and_id_remapping() {
+fn vector_data_and_symbols_round_trip_and_remap_ids() {
     let d = extended_document();
     let bytes = save_to_bytes(&d, &Default::default()).unwrap();
     assert_eq!(load_from_bytes(&bytes).unwrap(), d);
@@ -67,7 +67,7 @@ fn vector_foundations_native_roundtrip_and_id_remapping() {
     assert_eq!(remap.layers[0].vector, d.layers[0].vector);
 }
 #[test]
-fn vector_foundations_directory_storage_keeps_symbol_tiles() {
+fn directory_bundles_keep_symbol_master_tiles() {
     let d = extended_document();
     let dir = crate::common::temp_dir("vector-symbols");
     let mut writer = PcraftWriter::new();
@@ -77,7 +77,7 @@ fn vector_foundations_directory_storage_keeps_symbol_tiles() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
-fn vector_foundations_empty_fields_are_absent_in_output() {
+fn empty_vector_fields_are_left_out_of_the_manifest() {
     let d = load_from_bytes(include_bytes!("../fixtures/vector-basic.pcraft")).unwrap();
     let m = read_manifest(&save_to_bytes(&d, &Default::default()).unwrap()).unwrap();
     let json = serde_json::to_value(m).unwrap();
@@ -87,7 +87,7 @@ fn vector_foundations_empty_fields_are_absent_in_output() {
     assert_eq!(FORMAT_VERSION, 3); // Independent group isolation is guarded by v3.
 }
 #[test]
-fn vector_foundations_symbol_depth_uses_the_existing_limit() {
+fn symbol_layers_obey_the_group_depth_limit() {
     let mut d = extended_document();
     let mut layer = Layer::raster("Deep", d.pixel_format());
     for _ in 0..=MAX_GROUP_DEPTH {
@@ -98,7 +98,7 @@ fn vector_foundations_symbol_depth_uses_the_existing_limit() {
 }
 
 #[test]
-fn vector_integration_repeat_envelope_styles_swatches_frame_native_roundtrip() {
+fn live_groups_styles_swatches_and_frames_round_trip() {
     use photocraft_doc::vector_design::{styles, swatches::*};
     let mut doc = extended_document();
     for spec in [
@@ -143,7 +143,7 @@ fn vector_integration_repeat_envelope_styles_swatches_frame_native_roundtrip() {
     }
 }
 #[test]
-fn vector_integration_native_rejects_duplicate_names_bad_frame_and_mesh() {
+fn save_refuses_duplicate_style_names_bad_frames_and_empty_meshes() {
     let mut doc = extended_document();
     doc.graphic_styles = photocraft_doc::vector_design::styles::starter_library();
     doc.graphic_styles[1].name = doc.graphic_styles[0].name.clone();
