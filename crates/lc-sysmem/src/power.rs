@@ -151,7 +151,7 @@ mod tests {
 mod policy_tests {
     use super::*;
     #[test]
-    fn battery_override_reduced_threads_pause_resume_and_cancel() {
+    fn battery_override_conserves_pauses_resumes_and_cancels() {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
