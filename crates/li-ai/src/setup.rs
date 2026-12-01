@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::settings::{AiSettings, data_root};
+use crate::settings::{AiSettings, data_root, state_dir};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installation {
@@ -111,7 +111,7 @@ pub fn detect(settings: &AiSettings) -> Vec<Installation> {
 
 /// Writes the extra-model-paths file that adds our model folder to ComfyUI.
 pub fn write_model_paths(settings: &AiSettings) -> Result<PathBuf> {
-    let path = data_root().join("state").join("local-image-model-paths.yaml");
+    let path = state_dir().join("local-image-model-paths.yaml");
     let models = settings.model_dir();
     // JSON is valid YAML; ComfyUI reads it as such.
     let v = serde_json::json!({ "local_image": {
