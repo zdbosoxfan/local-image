@@ -717,7 +717,6 @@ pub fn detect_input(input: super::InputJob, size: (u32, u32), tagger: &dyn FaceT
 /// Face-only batches are also usable by UI workers without loading CLIP. Completed records are
 /// saved before progress/cancellation and virtual copies reuse one content-key record.
 pub fn analyze(s: &mut Session, ids: &[PhotoId], cancel: &AtomicBool, progress: &dyn Fn(usize, usize)) -> Result<super::Analysis> {
-    use rayon::prelude::*;
     s.require_faces()?;
     let tagger = s.smart.people.tagger(s.quick_seg_dir.as_deref()).map_err(EngineError::Other)?;
     let model = s.smart.people.ready().map_err(EngineError::Other)?;
@@ -741,48 +740,21 @@ pub fn analyze(s: &mut Session, ids: &[PhotoId], cancel: &AtomicBool, progress: 
             todo.push(*id);
         }
     }
-    // Face indexing: the shared low-priority background pool.
-    for batch in todo.chunks(32) {
-        if !lightcraft_sysmem::power::wait_background(&|| cancel.load(Ordering::Relaxed)) {
-            break;
-        }
-        if cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        let inputs = super::prepare_inputs(s, batch);
-        let prepared: BTreeSet<_> = inputs.iter().map(|j| j.id).collect();
-        for id in batch {
-            if !prepared.contains(id) {
-                result.failed.push((*id, "could not prepare photo".into()));
-            }
-        }
-        let sizes: BTreeMap<_, _> = batch.iter().filter_map(|id| s.catalog.photo(*id).map(|p| (*id, (p.width, p.height)))).collect();
-        let rows: Vec<_> = lightcraft_sysmem::in_background_pool(|| {
-            inputs
-                .into_par_iter()
-                .map(|input| {
-                    let (id, key) = (input.id, input.key.clone());
-                    let faces = if cancel.load(Ordering::Relaxed) {
-                        None
-                    } else {
-                        Some(detect_input(input, sizes.get(&id).copied().unwrap_or((1, 1)), tagger.as_ref()))
-                    };
-                    (id, key, faces)
-                })
-                .collect()
-        });
-        for (id, key, faces) in rows {
-            if let Some(faces) = faces {
-                match faces.and_then(|f| s.smart.people.store.insert(&model, key, f)) {
-                    Ok(()) => result.analysed += 1,
-                    Err(e) => result.failed.push((id, e)),
-                }
-            }
-        }
-        s.smart.people.store.save().map_err(|_| EngineError::Other("could not save face cache".into()))?;
-        progress(result.analysed + result.skipped + result.failed.len(), ids.len());
-    }
-    s.smart.people.store.save().map_err(|_| EngineError::Other("could not save face cache".into()))?;
+    let sizes: BTreeMap<_, _> = todo.iter().filter_map(|id| s.catalog.photo(*id).map(|p| (*id, (p.width, p.height)))).collect();
+    super::analyze_batches(
+        s,
+        &todo,
+        ids.len(),
+        &mut result,
+        cancel,
+        progress,
+        |input| {
+            let size = sizes.get(&input.id).copied().unwrap_or((1, 1));
+            detect_input(input, size, tagger.as_ref())
+        },
+        |s, key, faces| s.smart.people.store.insert(&model, key, faces),
+        |s| s.smart.people.store.save().map_err(|_| EngineError::Other("could not save face cache".into())),
+    )?;
     let mut data = s.smart.people.data.clone();
     refresh(&s.catalog, &s.smart.people, &mut data, false).map_err(EngineError::Other)?;
     s.commit_people("Smart Sort: analyse faces", data)?;
