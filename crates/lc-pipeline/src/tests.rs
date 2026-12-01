@@ -30,7 +30,7 @@ fn grey_ramp_stays_neutral() {
 }
 
 #[test]
-fn every_slider_changes_or_keeps_output_without_panicking() {
+fn every_slider_at_its_limits_renders() {
     let src = scene();
     let base = render(&src, &SourceInfo::default(), &DevelopSettings::default(), &RenderRequest::fit(96, 96)).image;
     for c in controls::CONTROLS {
