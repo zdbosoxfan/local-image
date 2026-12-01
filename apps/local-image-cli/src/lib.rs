@@ -251,27 +251,24 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         }
         _ => {}
     }
-    // `library <action>` names a two-word subcommand.
+    // `library <action>` and `ai <action>` name two-word subcommands.
     let (name, rest) = match (cmd.as_str(), args.get(1)) {
         ("library" | "ai", Some(action)) if !action.starts_with('-') => (format!("{cmd} {action}"), &args[2..]),
         _ => (cmd.clone(), &args[1..]),
     };
-    if name == "ai" {
-        let help = matches!(args.get(1).map(String::as_str), Some("--help" | "-h"));
-        if help {
+    if name == "library" || name == "ai" {
+        if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) {
             let _ = write!(out, "{USAGE}");
             return 0;
         }
-        let _ = writeln!(err, "error: ai needs an action: doctor\n\n{USAGE}");
-        return 2;
-    }
-    if name == "library" {
-        let help = matches!(args.get(1).map(String::as_str), Some("--help" | "-h"));
-        if help {
-            let _ = write!(out, "{USAGE}");
-            return 0;
-        }
-        let _ = writeln!(err, "error: library needs an action: import, develop, export, snapshot, run or commands\n\n{USAGE}");
+        let prefix = format!("{name} ");
+        let actions: Vec<&str> = SUBCOMMANDS.iter().filter_map(|s| s.name.strip_prefix(prefix.as_str())).collect();
+        let actions = match actions.split_last() {
+            Some((last, [])) => (*last).to_owned(),
+            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+            None => String::new(),
+        };
+        let _ = writeln!(err, "error: {name} needs an action: {actions}\n\n{USAGE}");
         return 2;
     }
     let Some(sub) = SUBCOMMANDS.iter().find(|s| s.name == name) else {
