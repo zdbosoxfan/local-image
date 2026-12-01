@@ -540,7 +540,7 @@ fn adam7_idat(data: &[u8], w: usize, h: usize, bpp: usize, level: PngCompression
 /// Images at least this large (bytes) are filtered and deflated on all cores.
 const PARALLEL_MIN_BYTES: usize = 4 << 20;
 /// Bands of a parallel IDAT: a property of the image, never of the thread count, so the file is
-/// byte-identical on every machine and pool size (threading rule 11); enough to keep 64 threads busy.
+/// byte-identical on every machine and pool size; enough to keep 64 threads busy.
 const PARALLEL_BANDS: usize = 64;
 
 /// The zlib stream of a non-interlaced image, built in parallel (`None` below
@@ -562,7 +562,7 @@ fn parallel_idat(data: &[u8], w: usize, h: usize, bpp: usize, level: PngCompress
         PngCompression::Best => flate2::Compression::best(),
         _ => flate2::Compression::default(),
     };
-    // Bands on the shared compute pool (threading rule 2), collected in order.
+    // Bands on the shared compute pool, collected in order.
     use rayon::prelude::*;
     type Band = (Vec<u8>, u32, usize);
     let parts: Option<Vec<Band>> = bands
@@ -844,7 +844,7 @@ mod parallel_tests {
         }
     }
 
-    /// Threading rule 11: the parallel encoder's bands depend on the image, not on the pool, so
+    /// The parallel encoder's bands depend on the image, not on the pool, so
     /// the file is byte-identical on 1 and N threads (pattern: lc-raw `raw_speed.rs`).
     #[test]
     fn parallel_png_bytes_do_not_depend_on_the_thread_count() {
