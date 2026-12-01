@@ -1,5 +1,5 @@
-//! Editor checks of the shared `li_raster` histogram: float bins describe the supplied sample
-//! domain; no colour conversion is performed.
+//! The `li_raster` histogram on editor surfaces: float bins describe the supplied sample domain;
+//! no colour conversion is performed.
 use li_raster::histogram::{BINS, RgbHistogram, clipping};
 
 #[test]
@@ -88,7 +88,7 @@ fn exposure_of_an_eight_bit_gradient_reproduces_the_quantization_comb() {
 }
 
 #[test]
-fn shared_histogram_pc_adapter_luma_goldens() {
+fn primary_colours_fall_in_their_rec709_luma_bins() {
     let pixels = [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]];
     let h = RgbHistogram::from_rgba(&pixels);
     assert_eq!(h.samples, 3);
