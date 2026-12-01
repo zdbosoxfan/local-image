@@ -112,6 +112,15 @@ fn build_output(path: &str) -> bool {
 /// The attribution tables and whether each one is LightCraft's (for `relocated`).
 const TABLES: [(&str, bool); 2] = [("assets/ATTRIBUTION-lightcraft.md", true), ("licenses/photocraft-ATTRIBUTION.md", false)];
 
+/// NUL-separated `git ls-files` output for `root`.
+fn ls_files(root: &Path, args: &[&str]) -> Result<String> {
+    let output = Command::new("git").current_dir(root).arg("ls-files").args(args).arg("-z").output()?;
+    if !output.status.success() {
+        bail!("git ls-files failed");
+    }
+    Ok(String::from_utf8(output.stdout)?)
+}
+
 pub fn run(root: &Path) -> Result<()> {
     let mut patterns = Vec::new();
     for (table, lightcraft) in TABLES {
@@ -136,14 +145,7 @@ pub fn run(root: &Path) -> Result<()> {
     // Git's inventory includes new assets and respects ignored build/reference outputs. Tracked
     // files are always audited; untracked files under a `target/` directory anywhere are build or
     // test output (e.g. UI-test screenshots in `apps/local-image/target/`), not assets.
-    let list = |args: &[&str]| -> Result<String> {
-        let output = Command::new("git").current_dir(root).arg("ls-files").args(args).arg("-z").output()?;
-        if !output.status.success() {
-            bail!("git ls-files failed");
-        }
-        Ok(String::from_utf8(output.stdout)?)
-    };
-    let (tracked, untracked) = (list(&["--cached"])?, list(&["--others", "--exclude-standard"])?);
+    let (tracked, untracked) = (ls_files(root, &["--cached"])?, ls_files(root, &["--others", "--exclude-standard"])?);
     let files = tracked.split('\0').chain(untracked.split('\0').filter(|p| !build_output(p)));
     let mut missing = Vec::new();
     let mut count = 0;
@@ -189,12 +191,9 @@ mod tests {
     /// The ArtCraft brand licence requires derived works to remove the ArtCraft marks.
     #[test]
     fn artcraft_marks_are_not_redistributed() {
-        let output = Command::new("git").current_dir(crate::root()).args(["ls-files", "-z"]).output().expect("git ls-files");
-        let files = String::from_utf8(output.stdout).expect("utf-8 paths");
-        let marks: Vec<_> = files
-            .split('\0')
-            .filter(|p| p.rsplit('/').next().is_some_and(|f| f.starts_with("artcraft-") || f == "LICENSE-brand.txt"))
-            .collect();
+        let files = ls_files(&crate::root(), &["--cached"]).expect("git ls-files");
+        let marks: Vec<_> =
+            files.split('\0').filter(|p| p.rsplit('/').next().is_some_and(|f| f.starts_with("artcraft-") || f == "LICENSE-brand.txt")).collect();
         assert!(marks.is_empty(), "{marks:#?}");
     }
 
