@@ -52,7 +52,9 @@ mod tests {
         assert!(!parse("192.168.1.20:8188", &stats, &q).unwrap().local);
         assert!(local("[::1]:8188"));
         assert!(local("localhost:8188"));
-        assert!(local("127.0.0.2:8188") && local("LOCALHOST") && !local("fe80::1"));
+        assert!(local("127.0.0.2:8188"));
+        assert!(local("LOCALHOST"));
+        assert!(!local("fe80::1"));
         assert!(parse("localhost:8188", &json!({"devices":[{"type":"mps","vram_total":32000,"vram_free":9000}]}), &q).unwrap().unified);
         assert!(parse("localhost:8188", &stats, &json!({})).is_none());
         assert!(parse("localhost:8188", &json!({"devices":[]}), &q).is_none());

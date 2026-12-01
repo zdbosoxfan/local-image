@@ -212,7 +212,7 @@ fn start_install(item: Item, plan: Plan, template: Option<Value>, settings: &AiS
             // is set to it, and model setup prepares the recipe.
             let (Some(ui), None, Some(name)) = (&template, &item.family, &item.template) else { return Ok(None) };
             let host = li_ai::service().client.host().to_owned();
-            let model_dir = (!settings.is_remote() && li_ai::modelsetup::is_local(&host)).then(|| dir.clone());
+            let model_dir = settings.is_local_server(&host).then(|| dir.clone());
             li_ai::modelsetup::fixes::adopt_template(&li_ai::modelsetup::Options::for_host(&host, model_dir), ui, name)
         });
         if let Ok(mut x) = r.lock() {
