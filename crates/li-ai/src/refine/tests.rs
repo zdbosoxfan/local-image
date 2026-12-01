@@ -216,16 +216,6 @@ fn autodetect_cached_templates_work_offline_and_prefer_edit_variants() {
 }
 
 #[test]
-fn autodetect_fallback_order_is_family_template_universal() {
-    let info = mock_info("new-model.safetensors");
-    let u = universal("new-model.safetensors", &info, &BTreeMap::new()).unwrap();
-    let f = Recipe::Family { profile: Box::new(crate::family::registry().family("sdxl").unwrap().clone()), files: Files::new(), denoise: 0.35 };
-    let t = template_recipe("edit", &fixture(), &info, &target_file("new-model.safetensors")).unwrap();
-    let result = fallback_order(Some(f), vec![t], Some(u));
-    assert_eq!(result.iter().map(Recipe::label).collect::<Vec<_>>(), ["family:sdxl", "template:edit", "universal"]);
-}
-
-#[test]
 fn autodetect_verdict_roundtrip_defaults_and_retest_preserves_other_hashes() {
     let dir = Temp::new();
     let recipe = universal("new-model.safetensors", &mock_info("new-model.safetensors"), &BTreeMap::new()).unwrap();

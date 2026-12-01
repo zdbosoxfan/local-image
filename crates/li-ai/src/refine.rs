@@ -398,11 +398,6 @@ pub fn queue_idle(client: &ComfyClient) -> Result<bool> {
     Ok(true)
 }
 
-/// Known recipes always precede edit/img2img templates, then the checkpoint fallback.
-pub fn fallback_order(family: Option<Recipe>, templates: Vec<Recipe>, universal: Option<Recipe>) -> Vec<Recipe> {
-    family.into_iter().chain(templates).chain(universal).collect()
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Verdict {
