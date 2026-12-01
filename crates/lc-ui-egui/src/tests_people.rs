@@ -661,7 +661,7 @@ fn people_ui_minimum_range_and_top_sixty_show_all() {
     assert_eq!(h.app.ui.people.list["people"].as_array().unwrap().len(), 62);
 }
 
-fn ds2_painted_text(h: &Headless) -> String {
+pub(crate) fn ds2_painted_text(h: &Headless) -> String {
     fn text(shape: &egui::Shape, out: &mut String) {
         match shape {
             egui::Shape::Text(t) => {
@@ -742,6 +742,40 @@ fn ds2_imported_people_cache_shares_snapshots_and_empty_filter_remains_actionabl
     h.step();
     assert!(ds2_painted_text(&h).contains("No named people in these photos"));
     assert!(h.app.widgets.iter().any(|(name, _)| name.starts_with("chip:")), "active filter must still offer a removable chip");
+}
+
+/// A person's name is shown as typed even when it matches a catalog entry ("Wedding" is
+/// "Hochzeit" in German).
+#[test]
+fn person_filter_shows_names_untranslated() {
+    let mut s = session();
+    let photo = add(&mut s, &[[255, 0, 0]], true);
+    named(&mut s, photo, "Wedding");
+    let mut h = harness(s);
+    h.app.ui.language = li_i18n::Lang::De;
+    h.app.ui.view = ViewMode::PhotoGrid;
+    h.step();
+    h.step();
+    click(&mut h, "filter:person");
+    let painted = ds2_painted_text(&h);
+    assert!(painted.contains("Wedding"), "{painted}");
+    assert!(!painted.contains("Hochzeit"), "{painted}");
+}
+
+/// The names in a person's "Merge with…" menu keep the `button:` automation ids of the panel's
+/// other buttons.
+#[test]
+fn merge_menu_names_keep_button_ids() {
+    let mut s = session();
+    let red = add(&mut s, &[[255, 0, 0]], true);
+    let green = add(&mut s, &[[0, 255, 0]], true);
+    let ann = named(&mut s, red, "Ann");
+    let bob = named(&mut s, green, "Bob");
+    let mut h = harness(s);
+    click(&mut h, "smartSort:showEveryone");
+    click(&mut h, &format!("smartSort:mergeMenu:{ann}"));
+    click(&mut h, &format!("button:smartSort:merge:{ann}:{bob}"));
+    assert_eq!(h.app.ui.people.merge, Some((ann, bob)));
 }
 
 #[test]

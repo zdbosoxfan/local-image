@@ -705,6 +705,26 @@ fn ds_finding_explicit_preset_destination_exports_without_conflict_dialog() {
     assert!(h.app.last_export_result.as_ref().is_some_and(|r| r["files"].as_array().is_some_and(|files| !files.is_empty())));
 }
 
+/// A saved export preset is listed as named even when the name matches a catalog entry
+/// ("Wedding" is "Hochzeit" in German); built-in presets are still translated.
+#[test]
+fn export_preset_names_show_untranslated() {
+    let mut h = harness([1400., 1000.]);
+    h.app.session.execute("export.savePreset", &json!({"name":"Wedding","params":{"format":"png"}})).unwrap();
+    h.app.ui.language = li_i18n::Lang::De;
+    click(&mut h, "smartSort:analyze");
+    assert!(h.step_until(T, |h| h.app.smart_sort.is_none() && state(h).step == 1));
+    state_mut(&mut h).step = 2;
+    state_mut(&mut h).export_preset = "Wedding".into();
+    h.step();
+    h.step();
+    click(&mut h, "smartSort:exportPreset");
+    let painted = crate::tests_people::ds2_painted_text(&h);
+    assert!(painted.contains("Wedding"), "{painted}");
+    assert!(!painted.contains("Hochzeit"), "{painted}");
+    assert!(painted.contains("Originale kopieren"), "{painted}");
+}
+
 #[test]
 fn ds2_people_folder_switch_survives_back_navigation() {
     let mut h = harness([1400., 1100.]);
