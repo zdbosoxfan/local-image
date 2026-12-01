@@ -414,6 +414,12 @@ impl Cfa {
         }
         c == [1, 2, 1]
     }
+    /// Index of site (`x`, `y`) into a four-entry vendor level table in R/G1/B/G2 order: Bayer greens
+    /// on odd rows are G2. `y` must be a full-sensor row for that parity to hold.
+    pub(crate) fn rgbg_index(&self, x: usize, y: usize) -> usize {
+        let c = self.color_at(x, y) as usize;
+        if c == 1 && self.is_bayer() && y % 2 == 1 { 3 } else { c.min(2) }
+    }
     /// Pattern name like `"RGGB"` for 2×2 patterns.
     pub fn name(&self) -> String {
         self.pattern.iter().map(|&c| ['R', 'G', 'B', '?'][c.min(3) as usize]).collect()
@@ -687,8 +693,7 @@ impl RawImage {
             && self.white.len() == 4
             && let Some(cfa) = &self.cfa
         {
-            let c = cfa.color_at(x, y) as usize;
-            self.white_at(if c == 1 && cfa.is_bayer() && y % 2 == 1 { 3 } else { c.min(2) })
+            self.white_at(cfa.rgbg_index(x, y))
         } else {
             self.white_at(sample)
         }

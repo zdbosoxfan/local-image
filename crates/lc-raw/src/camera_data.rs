@@ -318,14 +318,8 @@ fn phase_levels(raw: &RawImage, values: [f32; 4]) -> BlackLevel {
     let Some(cfa) = &raw.cfa else {
         return BlackLevel::uniform(values[0]);
     };
-    let cfa = cfa.shifted(raw.active_area.x, raw.active_area.y);
-    let values = (0..cfa.height)
-        .flat_map(|y| (0..cfa.width).map(move |x| (x, y)))
-        .map(|(x, y)| {
-            let c = cfa.color_at(x, y) as usize;
-            values[if c == 1 && cfa.is_bayer() && (raw.active_area.y + y) % 2 == 1 { 3 } else { c.min(2) }]
-        })
-        .collect();
+    let a = raw.active_area;
+    let values = (0..cfa.height).flat_map(|y| (0..cfa.width).map(move |x| (x, y))).map(|(x, y)| values[cfa.rgbg_index(a.x + x, a.y + y)]).collect();
     BlackLevel { repeat_rows: cfa.height, repeat_cols: cfa.width, values, delta_h: vec![], delta_v: vec![] }
 }
 fn measured_black(raw: &RawImage, areas: &[Rect]) -> Option<BlackLevel> {
@@ -497,7 +491,6 @@ pub(crate) fn apply(raw: &mut RawImage, mode: Mode) {
         if let Some(mut white) = iso_levels(&ranges["white"], iso).filter(|_| !codec_levels) {
             let factor = scaling(ranges, raw.metadata.f_number.unwrap_or(0.0));
             let max = ranges["white_max"].as_f64().unwrap_or(65535.0) as f32;
-            let stored_max = 2f32.powi(raw.bits.min(16) as i32) - 1.0;
             // RT rawimage.cc shifts each integer white until it fits TIFF bps.
             // This maps the same sensor's 14-bit tables to its 12-bit capture modes.
             white = white.map(|v| {
@@ -521,9 +514,7 @@ pub(crate) fn apply(raw: &mut RawImage, mode: Mode) {
                 let a = raw.active_area;
                 for y in 0..level.repeat_rows {
                     for x in 0..level.repeat_cols {
-                        let c = cfa.color_at(a.x + x, a.y + y) as usize;
-                        let channel = if c == 1 && cfa.is_bayer() && (a.y + y) % 2 == 1 { 3 } else { c.min(2) };
-                        if black[channel] <= 65535.0 {
+                        if black[cfa.rgbg_index(a.x + x, a.y + y)] <= 65535.0 {
                             level.values[y * level.repeat_cols + x] += decoder_black.at(x, y, 0, 1);
                         }
                     }
@@ -809,6 +800,19 @@ mod tests {
         }
         let b = r.develop_binned(2, 0.99).unwrap().unwrap();
         assert!(b.data.iter().flatten().all(|v| (*v - 0.5).abs() < 1e-6));
+    }
+    #[test]
+    fn camdata_four_value_black_puts_g2_on_odd_sensor_rows() {
+        // R/G1/B/G2 table on an RGGB sensor; the active area origin shifts which sites the tile starts on
+        for (dx, dy, expected) in
+            [(0, 0, [10.0, 20.0, 40.0, 30.0]), (1, 0, [20.0, 10.0, 30.0, 40.0]), (0, 1, [40.0, 30.0, 10.0, 20.0]), (1, 1, [30.0, 40.0, 20.0, 10.0])]
+        {
+            let mut r = raw(8, 8);
+            r.active_area = Rect::new(dx, dy, 6, 6);
+            let level = phase_levels(&r, [10.0, 20.0, 30.0, 40.0]);
+            assert_eq!((level.repeat_rows, level.repeat_cols), (2, 2));
+            assert_eq!(level.values, expected, "active area at ({dx}, {dy})");
+        }
     }
     #[test]
     fn camdata_black_measurement_reanchors_and_rejects_hot_pixels() {
