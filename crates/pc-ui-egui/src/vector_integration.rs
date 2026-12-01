@@ -26,7 +26,7 @@ pub struct State {
     owner: Option<(Tool, Persona, crate::Module)>,
     // Derived compatibility view for the Window menu; membership is owned by DockLayout.
     windows: std::collections::BTreeSet<String>,
-    swatches: crate::swatches_doc::State,
+    pub(crate) swatches: crate::swatches_doc::State,
     recolor: crate::recolor::State,
     preview: Option<(u64, u64, Arc<Document>)>,
     projection: Option<(u64, u64, u64, Arc<Document>, Arc<Document>)>,
@@ -1356,7 +1356,11 @@ pub(crate) fn dock_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui, tab: crate:
         }
         "SVG Import" => crate::vector_packages::svg_import::controls(ui, &mut app.svg_import, &mut app.session),
         "Affinity Import" => crate::vector_packages::affinity::controls(ui, &mut app.affinity_import, &mut app.session),
-        "Document Palette" => palette(app, ui),
+        "Document Palette" => {
+            if let Err(e) = crate::swatches_doc::app_tab(app, ui) {
+                report(app, e);
+            }
+        }
         "Graphic Styles" => crate::graphic_styles::panel(app, ui),
         "Frame Composition" => {
             if let Err(e) = crate::frame_compose::panel(ui, &mut app.ui.frame_compose, &mut app.session, &crate::frame_compose::NativeMetadata) {
@@ -1693,18 +1697,11 @@ fn owned_preview(runtime: &mut State, doc: &Document, key: u64) -> Arc<Document>
     }
     runtime.owned_preview.as_ref().map_or_else(|| Arc::new(doc.clone()), |(_, _, doc)| doc.clone())
 }
-/// Native document palette alongside the unchanged application swatches.
-pub fn palette(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
-    // The legacy ASE worker remains outside this task's function ownership.
-    let _ = begin_ase;
-    crate::panels::swatches_panel::panel(app, ui);
-}
-
 type AseResult = (
     photocraft_engine::vector_packages::colours::Capture,
     Result<(photocraft_doc::vector_design::swatches::SwatchBook, Vec<photocraft_doc::vector_design::exchange::VectorWarning>), String>,
 );
-fn begin_ase(app: &mut PhotocraftApp, capture: photocraft_engine::vector_packages::colours::Capture) {
+pub(crate) fn begin_ase(app: &mut PhotocraftApp, capture: photocraft_engine::vector_packages::colours::Capture) {
     let _ = app.ask_file(crate::FileDialogRequest::Open { multiple: false }, move |app, answer| {
         begin_ase_with(app, capture, answer);
         Ok(serde_json::Value::Null)

@@ -156,7 +156,8 @@ fn apply(app: &mut PhotocraftApp, scope: Scope, action: Action) -> Result<(), St
     app.session.edit_prefs(|p| p.user_swatches.palette = b);
     Ok(())
 }
-fn targets(app: &PhotocraftApp, secondary: bool) -> Vec<PaintTarget> {
+/// The selected layers' paint locations: Fill, or Stroke when `secondary`.
+pub(crate) fn targets(app: &PhotocraftApp, secondary: bool) -> Vec<PaintTarget> {
     use photocraft_doc::{LayerContent, vector_design::appearance::AppearanceItem};
     let Some(st) = app.session.active() else { return vec![] };
     st.selected_layers()
@@ -1399,7 +1400,7 @@ fn imported_now(r: Result<serde_json::Value, String>) -> Result<bool, String> {
     }
 }
 /// Export Swatches: asks where to write the `ext` palette `bytes`. Cancelling writes nothing.
-fn export_palette(app: &mut PhotocraftApp, ext: &str, bytes: Vec<u8>, warnings: Vec<String>) -> Result<(), String> {
+pub(crate) fn export_palette(app: &mut PhotocraftApp, ext: &str, bytes: Vec<u8>, warnings: Vec<String>) -> Result<(), String> {
     let write = move |app: &mut PhotocraftApp, path: String| -> Result<serde_json::Value, String> {
         app.services.write.as_mut().ok_or("File writer unavailable")?(&path, &bytes)?;
         app.ui.status = warnings.join("; ");

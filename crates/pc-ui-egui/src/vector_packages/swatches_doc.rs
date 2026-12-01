@@ -1,6 +1,6 @@
 //! Document-palette Swatches tab hook. Original GPL-3.0-or-later egui UI following
-//! Affinity Global Colors and Illustrator Swatches. The host routes returned events through
-//! Session::execute and its existing file dialogs. Previews never mutate Session.
+//! Affinity Global Colors and Illustrator Swatches. `app_tab` routes returned events through
+//! Session::execute and the app's file dialogs. Previews never mutate Session.
 use egui::{Color32, Sense};
 use photocraft_doc::{Color, Fill, GradientStyle};
 use photocraft_engine::vector_packages::colours::{self, Access, Action, Capture, PaintTarget, Preview, Request, Swatch, SwatchBook, SwatchGroup, SwatchId};
@@ -88,6 +88,40 @@ fn edit_color(ui: &mut egui::Ui, c: &mut Color) -> bool {
         true
     } else {
         false
+    }
+}
+/// The Document Palette tab: the active document's swatch book, with live canvas preview;
+/// Apply commits one undoable `swatch.document.edit`.
+pub(crate) fn app_tab(app: &mut crate::PhotocraftApp, ui: &mut egui::Ui) -> std::result::Result<(), String> {
+    use crate::panels::swatches_panel;
+    let Some(st) = app.session.active() else {
+        ui.label(tl!("Open a photo first."));
+        return Ok(());
+    };
+    let stroke = app.ui.fill_stroke_proxy.active == crate::fill_stroke_proxy::ActivePaint::Stroke;
+    let targets = swatches_panel::targets(app, stroke);
+    let paint = targets
+        .first()
+        .and_then(|t| colours::layer(&st.doc, t).and_then(|l| colours::paint(l, &t.paint)).ok())
+        .map_or(Fill::Solid(Color::BLACK), |p| p.into_owned());
+    let event = colours::access().and_then(|access| panel(ui, &app.session, access, &paint, &targets, &mut app.vector_runtime.swatches));
+    match event.map_err(|e| e.to_string())? {
+        Some(Event::Commit(request)) => {
+            app.vector_runtime.swatches.cancel();
+            let result = app.session.execute("swatch.document.edit", serde_json::json!(request)).map(|_| ()).map_err(|e| e.to_string());
+            app.vector_runtime.swatches.error = result.as_ref().err().cloned();
+            result
+        }
+        Some(Event::Recolor) => {
+            crate::vector_integration::menu(app, ui.ctx(), "ui.vector.recolor", &serde_json::Value::Null).unwrap_or(Ok(serde_json::Value::Null)).map(|_| ())
+        }
+        Some(Event::ImportAse(capture)) => {
+            crate::vector_integration::begin_ase(app, capture);
+            Ok(())
+        }
+        Some(Event::ExportAse(book)) => photocraft_doc::vector_design::swatches::export_ase(&book)
+            .and_then(|out| swatches_panel::export_palette(app, "ase", out.bytes, out.warnings.into_iter().map(|w| w.message).collect())),
+        None => Ok(()),
     }
 }
 /// Call only for the Document palette tab in a vector document. `paint` is the current
