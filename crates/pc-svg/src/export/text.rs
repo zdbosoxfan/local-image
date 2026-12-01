@@ -143,7 +143,7 @@ impl Writer<'_, '_, '_> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
     fn font_family_quoted_unless_plain_identifier() {
@@ -169,7 +169,7 @@ mod dsfix_tests {
     }
 
     #[test]
-    fn dsfix_warped_decorations_fail_before_curve_output() {
+    fn warped_decorations_fail_before_curve_output() {
         let mut doc = Document::new("warped text", photocraft_doc::Size::new(128, 128), photocraft_doc::ColorMode::Rgb, photocraft_doc::SampleType::U8);
         let text = photocraft_doc::TextLayer {
             text: "H".into(),

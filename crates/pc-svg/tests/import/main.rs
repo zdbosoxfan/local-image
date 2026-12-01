@@ -444,7 +444,7 @@ fn svg_import_external_maps_and_illustrations_no_panics() {
 }
 
 #[test]
-fn review_additional_svg_gzip_has_separate_input_and_expanded_limits() {
+fn svg_gzip_has_separate_input_and_expanded_limits() {
     use std::io::Write;
     let mut source = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\">");
     // Expanded XML and its single tiled cache share the bounded memory budget.
