@@ -1528,8 +1528,8 @@ mod tests {
     }
 
     /// An encrypted `SR2SubIFD` of `len` bytes at file offset `start` whose first entry is a black level stored at
-    /// `value_pos` (relative), holding `levels`; `other` puts four more levels at position 2510 (where the old
-    /// fixed read looked).
+    /// `value_pos` (relative), holding `levels`; `other` puts four more levels at position 2510, where a fixed-offset
+    /// read would find them.
     fn sr2_block(start: usize, len: usize, tag: u16, value_pos: usize, levels: [u16; 4], other: Option<[u16; 4]>) -> Vec<u8> {
         let mut plain = vec![0u8; len];
         plain[0..2].copy_from_slice(&180u16.to_le_bytes());
@@ -1566,7 +1566,7 @@ mod tests {
                 assert_eq!(sr2_black_in(&block, start, Little), Some(f32::from(level)), "value at {pos}");
             }
         }
-        // the A700's layout holds four other equal values at 2510 (975 each); the old fixed read took those
+        // the A700's layout holds four other equal values at 2510 (975 each); a fixed read at 2510 would take those
         let a700 = sr2_block(start, 62112, BLACK_LEVEL, 1638, [512; 4], Some([975; 4]));
         assert_eq!(sr2_black_in(&a700, start, Little), Some(512.0));
         // not a black-level entry, another type, a value outside the block, before it
