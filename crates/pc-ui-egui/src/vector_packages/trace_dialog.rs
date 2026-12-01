@@ -268,15 +268,13 @@ pub fn controls(ui: &mut Ui, state: &mut State, session: &mut Session, prefs: &m
     });
     ui.horizontal(|ui| {
         ui.label(tl!("Mode"));
-        changed |= ui.selectable_value(&mut state.params.mode, Some(photocraft_engine::vector_packages::trace_output::Mode::Fill), tl!("Fill")).changed();
-        changed |=
-            ui.selectable_value(&mut state.params.mode, Some(photocraft_engine::vector_packages::trace_output::Mode::Centerline), tl!("Centreline")).changed();
+        changed |= ui.selectable_value(&mut state.params.mode, Some(trace_output::Mode::Fill), tl!("Fill")).changed();
+        changed |= ui.selectable_value(&mut state.params.mode, Some(trace_output::Mode::Centerline), tl!("Centreline")).changed();
     });
     ui.horizontal(|ui| {
         ui.label(tl!("Layering"));
-        changed |=
-            ui.selectable_value(&mut state.params.layering, photocraft_engine::vector_packages::trace_output::Layering::Stacked, tl!("Stacked")).changed();
-        changed |= ui.selectable_value(&mut state.params.layering, photocraft_engine::vector_packages::trace_output::Layering::Cutout, tl!("Cutout")).changed();
+        changed |= ui.selectable_value(&mut state.params.layering, trace_output::Layering::Stacked, tl!("Stacked")).changed();
+        changed |= ui.selectable_value(&mut state.params.layering, trace_output::Layering::Cutout, tl!("Cutout")).changed();
     });
     let binary = matches!(state.params.preset, Preset::BlackWhite | Preset::Silhouette);
     changed |= ui.add_enabled(!binary, egui::Checkbox::new(&mut state.auto_colors, tl!("Auto colours"))).changed();
