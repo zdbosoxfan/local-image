@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -100,12 +100,19 @@ pub fn path() -> PathBuf {
     crate::settings::data_root().join("presets.json")
 }
 
-/// The user's presets.
-pub fn load_user(path: &Path) -> Vec<GenPreset> {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+/// The user's presets; none when the file does not exist yet.
+fn load_user(path: &Path) -> Result<Vec<GenPreset>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+    }
 }
 
+/// Writes the user's presets. Refuses to replace a file that exists but cannot be read, so a
+/// damaged presets.json keeps the presets it still holds.
 pub fn save_user(path: &Path, presets: &[GenPreset]) -> Result<()> {
+    load_user(path).with_context(|| format!("not replacing unreadable {}", path.display()))?;
     let user: Vec<&GenPreset> = presets.iter().filter(|p| !p.built_in).collect();
     li_fs::atomic_write(path, &serde_json::to_vec_pretty(&user)?)?;
     Ok(())
@@ -114,7 +121,10 @@ pub fn save_user(path: &Path, presets: &[GenPreset]) -> Result<()> {
 /// Built-in presets followed by the user's.
 pub fn all(path: &Path) -> Vec<GenPreset> {
     let mut v = built_in();
-    v.extend(load_user(path));
+    match load_user(path) {
+        Ok(user) => v.extend(user),
+        Err(e) => log::warn!("Could not read presets {}: {e:#}", path.display()),
+    }
     v
 }
 
@@ -142,6 +152,19 @@ mod tests {
         let back = all(&path);
         assert_eq!(back.last(), Some(&mine));
         assert_eq!(back.iter().filter(|p| p.built_in).count(), built_in().len());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn unreadable_presets_file_is_not_overwritten() {
+        let path = std::env::temp_dir().join(format!("li-presets-{}.json", uuid::Uuid::new_v4().simple()));
+        let corrupt = br#"[{"name": "Mine", "template": "#;
+        std::fs::write(&path, corrupt).unwrap();
+        let mut all_now = all(&path);
+        assert_eq!(all_now.len(), built_in().len());
+        all_now.push(GenPreset { name: "New".into(), ..Default::default() });
+        assert!(save_user(&path, &all_now).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), corrupt);
         let _ = std::fs::remove_file(path);
     }
 }
