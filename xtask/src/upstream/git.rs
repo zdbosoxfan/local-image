@@ -220,6 +220,15 @@ pub(super) fn tree_blobs(repo: &Path, rev: &str, prefix: &str) -> Result<BTreeMa
     Ok(blobs)
 }
 
+/// Writes `contents` into `repo`'s object store as a blob, unreachable until used, and returns its id.
+pub(super) fn write_blob(repo: &Path, contents: Vec<u8>) -> Result<String> {
+    let out = output_with_stdin(git(repo).args(["hash-object", "-w", "--stdin"]), contents)?;
+    if !out.status.success() {
+        bail!("git hash-object in {}: {}", repo.display(), String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 /// The contents of blobs `ids` of `repo`, read through one `git cat-file --batch`.
 pub(super) fn cat_blobs<'a>(repo: &Path, ids: impl Iterator<Item = &'a str>) -> Result<HashMap<String, Vec<u8>>> {
     let input: String = ids.map(|id| format!("{id}\n")).collect();

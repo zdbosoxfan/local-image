@@ -48,6 +48,7 @@ impl PortFixture {
             fixture.moved
         );
         fixture.write(&fixture.ours, "docs/upstream-paths.toml", &map);
+        fixture.write(&fixture.ours, "docs/upstream-idents.toml", "");
         fixture.commit_ours("base");
         fixture
     }
