@@ -80,9 +80,17 @@ pub fn listed_name(fixture: &str) -> String {
     if base.ends_with(".gguf") { base.to_owned() } else { format!("{base}.safetensors") }
 }
 
+/// The built-in profiles as JSON, without the ids in `without`.
+fn embedded_profiles(without: &[&str]) -> BTreeMap<String, Value> {
+    family::EMBEDDED.iter().filter(|(k, _)| !without.contains(k)).map(|(k, t)| ((*k).to_owned(), serde_json::from_str(t).unwrap())).collect()
+}
+
+fn registry_without(without: &[&str]) -> Registry {
+    Registry { families: family::build(&embedded_profiles(without)).unwrap(), ..Default::default() }
+}
+
 pub fn embedded_registry() -> Registry {
-    let raw: BTreeMap<String, Value> = family::EMBEDDED.iter().map(|(k, t)| ((*k).to_owned(), serde_json::from_str(t).unwrap())).collect();
-    Registry { families: family::build(&raw).unwrap(), ..Default::default() }
+    registry_without(&[])
 }
 
 fn identify_fixture(reg: &Registry, name: &str, listed: FileKind) -> Identity {
@@ -205,12 +213,7 @@ fn every_fixture_is_in_the_table() {
 
 /// The registry without the template-only profiles (as a build before they existed saw it).
 fn without_new_profiles() -> Registry {
-    let raw: BTreeMap<String, Value> = family::EMBEDDED
-        .iter()
-        .filter(|(k, _)| !matches!(*k, "flux3-klein" | "krea2" | "moss-image"))
-        .map(|(k, t)| ((*k).to_owned(), serde_json::from_str(t).unwrap()))
-        .collect();
-    Registry { families: family::build(&raw).unwrap(), ..Default::default() }
+    registry_without(&["flux3-klein", "krea2", "moss-image"])
 }
 
 #[test]
@@ -305,8 +308,7 @@ fn gguf_files_are_decided_by_their_tensors() {
 /// override what the weights say.
 #[test]
 fn detection_rules_arrive_as_profile_data() {
-    let mut raw: BTreeMap<String, Value> =
-        family::EMBEDDED.iter().filter(|(k, _)| *k != "flux3-klein").map(|(k, t)| ((*k).to_owned(), serde_json::from_str(t).unwrap())).collect();
+    let mut raw = embedded_profiles(&["flux3-klein"]);
     raw.insert(
         "flux3-test".into(),
         json!({"schema": 2, "id": "flux3-test", "label": "FLUX.3 test", "kind": "template",
