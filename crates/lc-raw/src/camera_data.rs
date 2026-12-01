@@ -882,12 +882,6 @@ mod tests {
         apply(&mut r, Mode::Full);
         assert_eq!(before, r);
     }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod quality_tests {
-    use super::*;
     #[test]
     fn camdata_measured_white_recognizes_clipped_plateau() {
         let mut r = super::tests::raw(64, 64);
@@ -925,12 +919,6 @@ mod quality_tests {
         assert!(old_bias > 0.09, "before +6EV {old_bias}");
         assert!(new_bias.abs() < 1e-8, "after +6EV {new_bias}");
     }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod normalization_tests {
-    use super::*;
     #[test]
     fn camdata_dng_writer_does_not_truncate_channel_whites() {
         let mut raw = super::tests::raw(32, 32);
@@ -972,12 +960,6 @@ mod normalization_tests {
             assert!((a[i] / a[1] - b[i] / b[1]).abs() < 1e-6, "chroma {a:?} -> {b:?}");
         }
     }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod fallback_tests {
-    use super::*;
     #[test]
     fn camdata_nikon_twelve_bit_maps_channel_tables_like_rawtherapee() {
         let mut r = super::tests::raw(32, 32);
@@ -1001,11 +983,6 @@ mod fallback_tests {
         assert_eq!(r.info(), info);
         assert!(r.normalized().unwrap().data.iter().all(|v| (*v - 1.0).abs() < 1e-6));
     }
-}
-
-#[cfg(test)]
-mod pdaf_metric_tests {
-    use super::*;
     #[test]
     fn camdata_pdaf_row_fft_peak_drops_twenty_db() {
         let mut r = super::tests::raw(64, 84);
