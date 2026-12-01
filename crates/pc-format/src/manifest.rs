@@ -394,7 +394,7 @@ pub struct SymbolDefM {
 }
 
 #[cfg(test)]
-mod channel_tests {
+mod tests {
     use super::*;
 
     #[test]
