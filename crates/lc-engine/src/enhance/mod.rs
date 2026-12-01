@@ -277,11 +277,6 @@ impl Enhance {
         job
     }
 
-    /// Discard all work when its Library closes or is replaced.
-    pub fn clear(&mut self) {
-        self.discard();
-    }
-
     /// Jobs not yet picked up (running or finished), oldest first.
     pub fn jobs(&self) -> &[Arc<Job>] {
         &self.jobs

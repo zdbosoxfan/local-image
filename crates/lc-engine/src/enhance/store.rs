@@ -43,12 +43,6 @@ pub struct Raster {
     pub data: Vec<f32>,
 }
 
-impl Raster {
-    pub fn bytes(&self) -> usize {
-        self.data.len() * 4
-    }
-}
-
 const MAGIC: &[u8; 4] = b"LIPX";
 const VERSION: u8 = 1;
 const SQRT16: u8 = 1;
