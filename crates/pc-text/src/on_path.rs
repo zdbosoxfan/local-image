@@ -3,7 +3,7 @@
 //! Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors.
 //! Upstream license: MIT OR Apache-2.0; adaptation/glue: GPL-3.0-or-later.
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! See licenses/vectorcraft-*. Geometry is supplied by V1; shaping stays in pc-text.
+//! See licenses/vectorcraft-*. The caller supplies the path ([`Curve`]); shaping stays in pc-text.
 //! SVG 2 method=align uses the advance midpoint's tangent. All glyphs in a cluster
 //! share a rigid map, preserving marks, ligatures, bidi order and vertical alternates.
 
@@ -20,7 +20,7 @@ use photocraft_raster::Surface;
 use render::PathEl;
 use std::ops::Range;
 
-/// No geometry dependency is introduced in the text crate.
+/// A path to set text along. The caller implements it, so pc-text needs no path geometry.
 pub trait Curve {
     fn length(&self) -> f64;
     fn closed(&self) -> bool;
@@ -47,7 +47,7 @@ pub struct Cluster {
     /// Midpoint on the curve, before baseline alignment.
     pub anchor: Point,
     pub angle: f64,
-    /// Existing text-space positions/outlines -> path text space.
+    /// Maps the cluster's text-space positions and outlines into path text space.
     pub transform: Affine,
     pub visible: bool,
     pub rtl: bool,
@@ -57,7 +57,7 @@ pub struct Cluster {
 pub struct PathLayout {
     pub shaped: TextLayout,
     pub clusters: Vec<Cluster>,
-    /// One cluster index for each existing glyph; no glyph is re-shaped or re-ordered.
+    /// Index into `clusters` for each glyph of `shaped.glyphs`, in the same order.
     pub glyph_clusters: Vec<usize>,
     pub advance: f64,
     pub used: f64,
@@ -286,8 +286,8 @@ pub struct PaintedOutline {
     pub elements: Vec<PathEl>,
 }
 
-/// The shared projection for caches and conversion/export. Uses pc-text's glyph
-/// outline service, including existing faux italic, scaling and baseline shift.
+/// The shared projection for caches and conversion/export: glyph outlines from
+/// [`render::outlines`], with faux bold and italic, scaling and baseline shift.
 pub fn outlines(layout: &PathLayout, transform: &Affine) -> Vec<PaintedOutline> {
     let mut out = Vec::new();
     let mut one = layout.shaped.clone();
@@ -304,7 +304,7 @@ pub fn outlines(layout: &PathLayout, transform: &Affine) -> Vec<PaintedOutline> 
         let radius = f64::from(face.size_px * render::FAUX_BOLD_RADIUS);
         let offsets: &[(f64, f64)] =
             if bold { &[(-1., 0.), (1., 0.), (0., -1.), (0., 1.), (0.7, 0.7), (-0.7, -0.7), (0.7, -0.7), (-0.7, 0.7)] } else { &[(0., 0.)] };
-        // Existing rasterizer dilates in text space, before the post-transform.
+        // Faux bold dilates in text space, before the post-transform, as the rasterizer does.
         for &(x, y) in offsets {
             let map = post.mul(&Affine::translate(x * radius, y * radius));
             for elements in render::outlines(&one, &map, None) {
