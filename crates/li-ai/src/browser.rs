@@ -199,8 +199,6 @@ impl Item {
     }
 }
 
-// families
-
 /// The family a Civitai `baseModel`, a Hugging Face tag or a Manager `base` names.
 pub fn family_for_label(reg: &Registry, label: &str) -> Option<String> {
     let l = label.trim();
@@ -253,9 +251,6 @@ fn is_weights(name: &str) -> bool {
     n.ends_with(".safetensors") || n.ends_with(".gguf")
 }
 
-// parsers
-
-/// `GET {hf}/api/models?…` (a JSON array).
 /// Hugging Face pipeline tags of models the editor can't use (their LoRAs are hidden from the browser).
 const NON_IMAGE_PIPELINES: &[&str] = &[
     "text-generation",
@@ -283,6 +278,7 @@ pub fn lora_file_name(repo_id: &str, path: &str) -> String {
     if flat.to_ascii_lowercase().starts_with(&repo.to_ascii_lowercase()) { clean(&flat) } else { clean(&format!("{repo}-{flat}")) }
 }
 
+/// `GET {hf}/api/models?…` (a JSON array).
 pub fn parse_hf_list(reg: &Registry, hf_base: &str, v: &Value, kind: Kind) -> Vec<Item> {
     let Some(arr) = v.as_array() else { return Vec::new() };
     arr.iter()
@@ -579,8 +575,6 @@ pub fn template_item(reg: &Registry, e: &TemplateEntry, files: Vec<CatalogFile>,
     }
 }
 
-// queries
-
 /// What the browser shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum View {
@@ -726,8 +720,6 @@ pub fn items(reg: &Registry, cfg: &Config, q: &Query, bodies: &[(Source, Value)]
     }
     out
 }
-
-// network & cache
 
 /// HTTP access for the browser (tests and the mock substitute their own).
 pub trait Net {
@@ -925,8 +917,6 @@ impl Cache {
     }
 }
 
-// install plans
-
 /// A verified file to download.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlannedFile {
@@ -948,7 +938,7 @@ pub struct Plan {
     pub gated: bool,
 }
 
-/// Offline curated cards: the embedded restoration policy cannot be replaced by an online list.
+/// A card for a model the user must install themselves (it or one of its files is never downloaded).
 fn external_only_item(item: &Item) -> bool {
     crate::restoration::byo::external_only(&format!("{}/{}/{}", item.id, item.title, item.page_url))
         || item.files.iter().any(|f| crate::restoration::byo::external_only(&format!("{}/{}", f.url, f.name)))
