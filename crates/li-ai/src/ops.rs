@@ -1024,7 +1024,7 @@ pub fn cpu_cutout(image: &RgbaImage, better: bool, dir: &std::path::Path, ctl: &
     ctl.check()?;
     ctl.set_stage(Stage::Preparing);
     let start = std::time::Instant::now();
-    let seg = li_seg::shared_tier(dir, better).context("Install the selected background-removal model in Local AI")?;
+    let seg = li_seg::shared_tier(dir, better)?.context("Install the selected background-removal model in Local AI")?;
     ctl.check()?;
     let p = seg.predict(image.as_raw(), image.width() as usize, image.height() as usize)?.context("No subject found")?;
     ctl.check()?;
