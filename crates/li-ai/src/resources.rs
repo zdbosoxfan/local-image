@@ -2,10 +2,17 @@
 //! and run on the existing AI status worker; disconnected/stale samples expire in lc-sysmem.
 use lightcraft_sysmem::gpu::Sample;
 use serde_json::Value;
-/// A loopback endpoint is local. LAN/Tailscale servers have independent VRAM. For a tunnel,
-/// do not infer locality from its GPU name (two machines can have the same adapter).
+/// Whether `host` (`host:port` or a bare host) is a loopback endpoint. LAN/Tailscale servers have
+/// independent VRAM. For a tunnel, do not infer locality from its GPU name (two machines can have
+/// the same adapter); [`crate::AiSettings::is_remote`] knows the setup mode.
 pub fn local(host: &str) -> bool {
-    host.parse::<std::net::SocketAddr>().is_ok_and(|a| a.ip().is_loopback()) || host.rsplit_once(':').is_some_and(|(h, _)| h.eq_ignore_ascii_case("localhost"))
+    let host = host.trim();
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.parse::<u16>().is_ok() && (name.starts_with('[') || !name.contains(':')) => name,
+        _ => host,
+    };
+    let name = name.trim_start_matches('[').trim_end_matches(']');
+    name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 pub fn accelerator(stats: &Value) -> bool {
     stats.get("devices").and_then(Value::as_array).is_some_and(|d| d.iter().any(|d| d.get("type").and_then(Value::as_str).is_some_and(|kind| kind != "cpu")))
@@ -45,6 +52,7 @@ mod tests {
         assert!(!parse("192.168.1.20:8188", &stats, &q).unwrap().local);
         assert!(local("[::1]:8188"));
         assert!(local("localhost:8188"));
+        assert!(local("127.0.0.2:8188") && local("LOCALHOST") && !local("fe80::1"));
         assert!(parse("localhost:8188", &json!({"devices":[{"type":"mps","vram_total":32000,"vram_free":9000}]}), &q).unwrap().unified);
         assert!(parse("localhost:8188", &stats, &json!({})).is_none());
         assert!(parse("localhost:8188", &json!({"devices":[]}), &q).is_none());
