@@ -98,8 +98,7 @@ fn apply(_class: ThreadClass) -> crate::sys::PriorityResult {
 /// the compute budget's size (the global pool's, once [`crate::init`] built it), its workers in
 /// [`ThreadClass::Background`] (Utility QoS on macOS). Under load the OS
 /// gives the global (interactive) pool most of the CPU; when the machine is idle background work
-/// still gets every core. One pool for the whole process (replacing per-task private pools); `None`
-/// if it couldn't be started.
+/// still gets every core. One pool for the whole process; `None` if it couldn't be started.
 pub fn background_pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
     POOL.get_or_init(|| {
