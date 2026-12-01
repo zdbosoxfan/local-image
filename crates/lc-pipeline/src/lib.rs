@@ -1089,8 +1089,9 @@ pub fn before_settings(s: &DevelopSettings) -> DevelopSettings {
     b
 }
 
+/// Whether the settings render in black & white.
 pub fn is_bw(s: &DevelopSettings) -> bool {
-    s.treatment == Treatment::Bw || s.profile.id == "lc.mono" || s.profile.id.starts_with("lc.bw.")
+    s.treatment == Treatment::Bw || profiles::is_bw_look(&s.profile.id)
 }
 
 /// `LIGHTCRAFT_PROFILE` is set: print per-stage timings to stderr.
