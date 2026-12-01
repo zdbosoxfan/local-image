@@ -348,7 +348,7 @@ fn pool_size_follows_the_compute_budget() {
 }
 
 /// Deferred disk writes go through one writer with a byte budget: a burst of big renders can't queue more than the
-/// budget (each used to start a thread of its own, holding its image;), and what was queued reaches disk.
+/// budget, and what was queued reaches disk.
 #[test]
 fn deferred_writes_are_bounded_and_drain_to_disk() {
     let dir = temp_dir("deferred-budget");
