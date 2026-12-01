@@ -1147,6 +1147,7 @@ fn upstream_check(root: &Path, offline: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use upstream::test_support::{git, temp_dir};
 
     #[test]
     fn the_installer_icons_pass_ice50() {
@@ -1187,7 +1188,7 @@ mod tests {
 
     #[test]
     fn upstream_check_reports_unchecked_rows() {
-        let dir = std::env::temp_dir().join(format!("li-upstream-unchecked-{}", std::process::id()));
+        let dir = temp_dir("upstream-unchecked");
         std::fs::create_dir_all(dir.join("docs")).unwrap();
         std::fs::write(
             dir.join("docs/PORTS.md"),
@@ -1215,31 +1216,20 @@ mod tests {
 
     #[test]
     fn upstream_check_counts_history_and_rejects_failed_fetches() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("li-upstream-history-{}", std::process::id()));
+        let dir = temp_dir("upstream-history");
         let cache = dir.join("target/upstream/darktable");
         std::fs::create_dir_all(dir.join("docs"))?;
         std::fs::create_dir_all(&cache)?;
-        let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .arg("-C")
-                .arg(&cache)
-                .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
-            String::from_utf8(out.stdout).unwrap().trim().to_string()
-        };
-        git(&["init", "--quiet"]);
+        git(&cache, &["init", "--quiet"]);
         std::fs::write(cache.join("changed.c"), "initial")?;
         std::fs::write(cache.join("stable.c"), "stable")?;
-        git(&["add", "."]);
-        git(&["commit", "--quiet", "-m", "Initial source"]);
-        let commit = git(&["rev-parse", "HEAD"]);
+        git(&cache, &["add", "."]);
+        git(&cache, &["commit", "--quiet", "-m", "Initial source"]);
+        let commit = git(&cache, &["rev-parse", "HEAD"]);
         std::fs::write(cache.join("changed.c"), "updated")?;
-        git(&["commit", "--quiet", "-am", "Update source"]);
-        git(&["update-ref", "refs/remotes/origin/HEAD", "HEAD"]);
-        git(&["remote", "add", "origin", dir.join("missing-origin").to_str().unwrap()]);
+        git(&cache, &["commit", "--quiet", "-am", "Update source"]);
+        git(&cache, &["update-ref", "refs/remotes/origin/HEAD", "HEAD"]);
+        git(&cache, &["remote", "add", "origin", dir.join("missing-origin").to_str().unwrap()]);
         let complete = format!(
             "| Our file | Upstream | Upstream path | Commit |\n|---|---|---|---|\n\
 | a.rs | [DaRkTaBlE](https://github.com/darktable-org/darktable) | changed.c | {commit} |\n\
@@ -1269,7 +1259,6 @@ mod tests {
 
     #[test]
     fn upstream_check_counts_commit_rows() -> Result<()> {
-        use upstream::test_support::{git, temp_dir};
         let dir = temp_dir("upstream-commit-rows");
         let cache = dir.join("target/upstream/photocraft");
         std::fs::create_dir_all(dir.join("docs"))?;
@@ -1307,12 +1296,7 @@ mod tests {
 
     #[test]
     fn linux_package_includes_every_referenced_attribution_text() {
-        let stage = std::env::temp_dir().join(format!(
-            "li-package-notices-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        std::fs::create_dir(&stage).unwrap();
+        let stage = temp_dir("package-notices");
         copy_distribution_attributions(&stage).unwrap();
         let a: attributions::Attributions = serde_json::from_slice(&std::fs::read(stage.join(attributions::OUTPUT)).unwrap()).unwrap();
         for rel in attributions::referenced_files(&a) {
@@ -1329,7 +1313,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn linux_package_ships_the_cli_as_a_link_to_the_one_executable() {
-        let dir = std::env::temp_dir().join(format!("li-package-cli-link-{}", std::process::id()));
+        let dir = temp_dir("package-cli-link");
         let stage = dir.join("stage");
         std::fs::create_dir_all(&stage).unwrap();
         std::fs::write(stage.join("local-image"), b"executable").unwrap();
