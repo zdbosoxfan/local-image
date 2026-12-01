@@ -14036,7 +14036,7 @@
           "name": "LightCraft",
           "used_for": "Import: preserve embedded rating, flag and label from file metadata",
           "commit": "2eef428d407a6954bd692466508dca9de622f498",
-          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/import.rs, crates/lc-engine/src/media.rs, crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/tests_import.rs",
+          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -14049,7 +14049,7 @@
           "name": "LightCraft",
           "used_for": "Import: preserve embedded ratings, flags and labels via existing XMP sidecar pipeline",
           "commit": "ffede6c9f78ae4697f6135b4634df9f74a04ec0e",
-          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/import.rs, crates/lc-engine/src/media.rs, crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/tests_import.rs, crates/lc-meta/src/exif.rs",
+          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import.rs, crates/lc-meta/src/exif.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
