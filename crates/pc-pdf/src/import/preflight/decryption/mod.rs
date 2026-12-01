@@ -335,7 +335,8 @@ pub(super) fn normalize(data: &[u8], options: &ImportOptions, cancel: &AtomicBoo
     if data.len() > options.limits.bytes {
         return Err(ImportError::Limit("input byte"));
     }
-    let Some(header) = data[..data.len().min(1029)].windows(5).position(|s| s == b"%PDF-") else {
+    // A bad header falls through so the plaintext check refuses the original bytes.
+    let Some(header) = super::super::header_offset(data) else {
         return Ok(None);
     };
     match lengths::Index::has_encryption(data, header, options, cancel) {
