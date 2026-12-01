@@ -449,7 +449,7 @@ mod tests {
                 mask.put_pixel(x, y, Luma([255]));
             }
         }
-        let out = poisson_blend(&original, &generated, &mask);
+        let out = poisson_blend_frame(&RgbFrame::from_rgb8(&original), &RgbFrame::from_rgb8(&generated), &mask).to_rgb8();
         // Flat area inside is pulled to the surroundings' level.
         assert!((out.get_pixel(20, 20)[1] as i32 - 100).abs() <= 3, "{:?}", out.get_pixel(20, 20));
         // The feature's contrast survives.
@@ -531,7 +531,7 @@ mod poisson_tests {
             let (truth, generated, mask) = case(w, h);
             let original = truth.to_rgb8();
             let old = previous_poisson_blend(&original, &generated, &mask);
-            let new = poisson_blend(&original, &generated, &mask);
+            let new = poisson_blend_frame(&RgbFrame::from_rgb8(&original), &RgbFrame::from_rgb8(&generated), &mask).to_rgb8();
             let diff = old.as_raw().iter().zip(new.as_raw()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
             assert!(diff <= 1, "{w}x{h}: max difference {diff}");
             let differing = old.as_raw().iter().zip(new.as_raw()).filter(|(a, b)| a != b).count();
