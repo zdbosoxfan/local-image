@@ -2101,22 +2101,35 @@ impl PhotocraftApp {
                 "Paste",
                 lock,
                 move |ctx| {
+                    // The first file that failed to read or decode explains an empty result.
+                    let mut failure = None;
                     for path in files.into_iter().take(256) {
                         ctx.check()?;
-                        let Ok(bytes) = photocraft_format::read_file(std::path::Path::new(&path)) else { continue };
+                        let file = std::path::Path::new(&path);
+                        let note = |e: &dyn std::fmt::Display| format!("Couldn't paste {}: {e}", file_open::display_name(&path));
+                        let bytes = match photocraft_format::read_file(file) {
+                            Ok(bytes) => bytes,
+                            Err(e) => {
+                                failure.get_or_insert_with(|| note(&e));
+                                continue;
+                            }
+                        };
                         if photocraft_codecs::detect(&bytes) == Some(photocraft_codecs::Format::Tga)
-                            && !std::path::Path::new(&path).extension().is_some_and(|e| e.eq_ignore_ascii_case("tga"))
+                            && !file.extension().is_some_and(|e| e.eq_ignore_ascii_case("tga"))
                         {
                             continue;
                         }
                         let imported = match photocraft_io::import(&path, &bytes) {
                             Ok(imported) => imported,
-                            Err(_) => continue,
+                            Err(e) => {
+                                failure.get_or_insert_with(|| note(&e));
+                                continue;
+                            }
                         };
                         ctx.check()?;
                         return photocraft_engine::edit_cmds::Clip::from_document_checked(&imported.document, || Ok(ctx.check()?));
                     }
-                    Err(photocraft_engine::EngineError::Other("The copied files contain no readable image".into()))
+                    Err(photocraft_engine::EngineError::Other(failure.unwrap_or_else(|| "The copied files contain no readable image".into())))
                 },
                 move |session, clip| {
                     if clipboard_ui::clipboard(session) != clipboard_before {
