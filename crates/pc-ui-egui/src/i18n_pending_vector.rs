@@ -1,6 +1,6 @@
 // Translations are paused; English keys for the vector features.
 &[
-    // Release hygiene: translations deferred by the owner.
+    // Update checks; English until translations resume.
     "Check for Updates…",
     "Check for updates at startup",
     "Checking GitHub releases…",
@@ -35,7 +35,7 @@
     "All shortcuts reset to defaults.",
     "All modules",
     "Library / Develop",
-    // Recovery workflow labels: English until the explicitly deferred translation pass.
+    // Recovery workflow labels; English until translations resume.
     "Hide Panels",
     "Pixel",
     "The opened document is no longer available",
@@ -128,7 +128,6 @@
     "Convert text and symbols to curves to apply this transform.",
     "Click: corner · Drag: smooth · Click first point: close · {key} or Esc finish",
     "Press Enter or Escape to finish the path.",
-    "Top left", "Top right", "Bottom right", "Bottom left",
     "document was closed",
     "The document was closed; reopen the dialog",
     "The document or layer changed; reopen the dialog",
@@ -267,7 +266,6 @@
     "Blend Mode",
     "Blend Options",
     "Blend Tool",
-    "Blend expansion is unavailable: owner 18 public expander is not integrated",
     "Blend mode",
     "Blend step",
     "Bloat",
@@ -464,7 +462,6 @@
     "Envelope",
     "Envelope Tool",
     "Envelope capture missing",
-    "Envelope expansion is unavailable: owner 20 public expander is not integrated",
     "Envelope kind",
     "Equal spacing guides",
     "Even-Odd Fill",
@@ -1153,7 +1150,6 @@
     "anchor disappeared",
     "appearance stacks",
     "arrowheads",
-    "arrowheads, aligned dashes and stroke gradient expansion require the appearance owner (08)",
     "cache budget overflow",
     "choose an Expand option",
     "clipboard pattern ID collides with different destination paint",
@@ -1179,6 +1175,8 @@
     "envelope target budget exceeded",
     "expand the existing live group first",
     "expanded path-effect caches exceed 512 MiB",
+    "expanding arrowheads, aligned dashes or stroke gradients is not supported",
+    "expanding gradient or pattern stroke paint is not supported",
     "expansion exceeds group depth",
     "grid must contain 1–4096 cells",
     "grid needs nonempty geometry",
@@ -1245,23 +1243,22 @@
     "snapping gesture target is missing",
     "stale envelope: document or revision changed",
     "stale snapping gesture",
-    "stroke gradient/pattern expansion requires paint-coordinate baking (08)",
     "stroke scaling with objects",
     "symbol definitions and instances",
     "symbol returned no layers",
     "text on a path",
-    "this object's public path expander is unavailable (12/42/45)",
+    "this kind of object cannot be expanded",
     "top object requires a closed outline with four distinct ordered boundary corners",
     "unsupported envelope projection",
     "unsupported envelope source",
     "vector brushes",
-    "vector clip projection requires the integrated clip provider (35)",
     "vector clipboard caches exceed 512 MiB",
     "vector clipboard exceeds 64 MiB",
     "vector clipboard is empty",
     "vector clipboard requires vector layers",
     "vector crop controls",
     "vector paste across different canvas/color/type contexts requires the shared projection provider",
+    "vector-clipped layers are not supported",
     "width profiles",
     "{colours} colours · {paths} paths · {nodes} nodes · {time} ms",
     "{format} keeps rendered pixels; editability lost: {losses}.",
@@ -1287,7 +1284,7 @@
     "Select the vector objects you want to edit.",
     "Use the tool's controls in the context bar.",
     "No recent documents yet.",
-    // Swatches panel (c5849aa5): HSB slider names in the Color panel; English until translations resume.
+    // Swatches panel: HSB slider names in the Color panel; English until translations resume.
     "Colour hue",
     "Colour saturation",
     "Colour brightness",
@@ -1335,9 +1332,9 @@
     "This PDF was selected for placement in its captured document",
     "Use image fallback",
     "Image fallback requires system Poppler, bubblewrap, util-linux and a systemd user session.",
-    // Compact editor menu bar (U021); English until translations resume.
+    // Compact editor menu bar; English until translations resume.
     "Menu",
-    // U023/U029 command reasons and captured context actions.
+    // Command reasons and captured context actions.
     "Open a photo first.",
     "Select a layer first.",
     "Make a selection first.",
@@ -1377,7 +1374,7 @@
     "Create Outlines",
     "Generative Fill…",
     "AI Remove…",
-    // Vector studio U028; new English keys appended for later translation.
+    // Vector studio panels; English until translations resume.
     "Master colour",
     "Hex colour",
     "Unlock All",
