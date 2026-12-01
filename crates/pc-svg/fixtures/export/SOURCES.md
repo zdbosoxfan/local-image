@@ -72,25 +72,6 @@ colour-alpha times independent-opacity products require extra ramp subdivisions;
 already normalized SVG stops retain their count. These serialization choices
 are original Local Image code based on the native sampler and SVG interpolation.
 
-## Reproducing disjoint integration checks
-
-`bootstrap.py` writes only `target/svg-export-workspace/`: copied manifests,
-symlinked source, temporary SVG lib/test registrations and UI module registration.
-The real manifests, lock, UI router and catalogs stay owned by package 00.
-Use `--manifest-path target/svg-export-workspace/Cargo.toml`, `--offline`,
-`CARGO_BUILD_JOBS=3`, and Rust 1.98.1. It preserves the pinned lock and default
-features. Optional `SVG_EXPORT_IMPORT_SOURCE=/absolute/path/to/13/src/import.rs`
-copies that real public importer read-only into target/svg-export-workspace/
-svg-import-source and records its source-set SHA256, so a concurrent sibling builder
-cannot change a probe halfway through compilation. Optional importer-only wiring
-includes the already locked simplecss 0.2.2 used by package 13. The snapshot is never
-modified or replaced with an exporter-owned importer. Its public module is
-re-exported from a temporary dependency crate, keeping isolated package-14
-all-target linting separate from package-13 WIP. No lint allowance is introduced;
-the combined shared-crate lint gate remains an integration requirement. Record the exact source
-revision/working-tree status if used, and do not describe a sibling WIP probe as
-merged acceptance.
-
 
 ## Cropped raster-fallback gate (FS007)
 

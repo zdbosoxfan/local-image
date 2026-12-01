@@ -24,15 +24,7 @@ at test time. No brand/proprietary assets are bundled and tests never use networ
   engine resolves fonts; no new font fixture is copied. Actual Save As/dismissal
   clicks and reopened Move (12,8) preview/release. RTX 5090, Vulkan, discrete and
   Rgba32Float are mandatory. Canvas premultiplied max <=1/255; no timings claim.
-- `bootstrap.py`: reproducible serial-00 activation of the exact integration
-  fragments on private source copies/symlinks under `target/psd23-workspace`.
-  Includes IO/importer and CPU/GPU rendering-kind hooks, preserving native type
-  gamma and shape stroke-effect rules after raster fallback. The full-app fixture
-  retains its original outside stroke effect and default text blending gamma.
-  Python is out-of-build registration tooling; all production code remains Rust.
-  Uses package 21's existing manifest fragment because its merged source has no
-  Cargo.toml in this branch. No original shared file, dependency pin or owner file
-  is mutated. All cargo commands are 1.98.1, --offline, CARGO_BUILD_JOBS=3.
+  The stroke effect is an outside stroke and text keeps the default blending gamma.
 
 Established implementation references: `pc-io/src/vector_map.rs` unchanged-model
 raw block guards; `pc-io/tests/it/vector.rs` PSD round-trips and Photoshop corpus;

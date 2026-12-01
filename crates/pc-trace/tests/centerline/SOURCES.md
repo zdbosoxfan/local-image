@@ -40,15 +40,6 @@ which has `complete: false` in those circumstances. A test process success is
 not a passed external quality gate. Current baseline supplies no such manifest,
 licensed scans or centreline competitor sets.
 
-`register.py` creates only a disposable git-archive registration copy beneath
-this worktree's target directory, then symlinks owned implementation/tests. It
-applies package 00's T1 mode/result/module/test fragments plus the small shared
-fitter-angle interface extension. The already documented package-22 PDF root/
-production-dependency registration is also applied in that copy because the
-baseline engine fails to compile without it. No centreline dependency changes
-or shared working-tree edits. All Cargo verification uses --offline and three
-build jobs; the report records precise commands and outcomes.
-
 The diagonal-case T1 fitter produces five anchors at detail 0.8, whereas VC's
 line-snapping test expects at most four. Our adapted test bounds samples of the
 actual cubics against the analytic capsule axis (1.5 px maximum deviation),
