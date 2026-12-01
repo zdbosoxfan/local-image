@@ -225,7 +225,7 @@ fn appearance_mirror_and_scale_with_object_validate_atomically() {
 #[test]
 fn appearance_projection_is_explicit_and_invalid_inputs_are_rejected() {
     let a = Appearance { items: vec![AppearanceItem::Stroke(StrokeItem { profile: Some(WidthProfile::default()), ..Default::default() })] };
-    assert!(render_shape(&shape(), Some(&a), &[], PixelFormat::RGBA8, Rect::new(0, 0, 48, 48)).unwrap_err().contains("package 11 / 17"));
+    assert!(render_shape(&shape(), Some(&a), &[], PixelFormat::RGBA8, Rect::new(0, 0, 48, 48)).unwrap_err().contains("needs an outline projection"));
     struct Fixture;
     impl StrokeProjection for Fixture {
         fn outline(&self, _: &Path, _: &StrokeItem) -> Result<Path, String> {
