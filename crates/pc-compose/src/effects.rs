@@ -1166,11 +1166,15 @@ fn bevel_maps(shape: &Map, b: &Bevel, light: &GlobalLight, tex: &TextureCtx, pat
     let on_bevel = |x: i64, y: i64| {
         hmap.get(x, y) > BEVEL_H_EPS || (reach_past && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dy)| hmap.get(x + dx, y + dy) > BEVEL_H_EPS))
     };
-    // The gloss contour remaps the shading `n · light` before it splits into highlight (above
-    // what it maps a flat face's `sin(altitude)` to) and shadow. Applied to the highlight and shadow amounts
-    // instead, a contour that starts high (Rolling Slope - Descending) lit every pixel the light
-    // missed, so a bevelled glyph's flat face took the full highlight (#7360) where Photoshop
-    // leaves it at the layer's colour. The Linear contour changes nothing either way.
+    // The gloss contour remaps the shading `n · light` before it splits into highlight (above a
+    // flat face's own, unmapped `sin(altitude)`) and shadow (below it). Applied to the highlight
+    // and shadow amounts instead, a contour that starts high (Rolling Slope - Descending) lit
+    // every pixel the light missed (#7360). With the mapped `lut(sin(altitude))` as the neutral,
+    // a high light washed out whole faces: at altitude 69 that contour maps the flat 0.93 to
+    // 0.16, so every slope above 0.16 took the full highlight where Photoshop only glints where
+    // the shading nears 0. A contour that moves the flat shading lights or darkens the flat face
+    // too, as Photoshop does (oracles bevel-inner-gloss-ramp-peak / -double-ring-aa: faces at
+    // the full highlight and a 0.69 shadow). The Linear contour changes nothing either way.
     let gloss = contour_lut(&b.gloss_contour);
     let shade_into = |depth: f32, region_kind: u8| -> (Map, Map) {
         let (mut hi, mut sh) = (Map::new(shape.w, shape.h, 0.0), Map::new(shape.w, shape.h, 0.0));
@@ -1183,7 +1187,7 @@ fn bevel_maps(shape: &Map, b: &Bevel, light: &GlobalLight, tex: &TextureCtx, pat
                 let len = (n[0] * n[0] + n[1] * n[1] + 1.0).sqrt();
                 let shade = (n[0] * light_v[0] + n[1] * light_v[1] + n[2] * light_v[2]) / len;
                 let region = if region_kind == 0 { shape.v[i] } else { f32::from(shape.v[i] < 1.0 - INSIDE_EPS && on_bevel(x, y)) };
-                let k = gloss.as_ref().map_or(shade - se, |l| lut_at(l, shade) - lut_at(l, se));
+                let k = gloss.as_ref().map_or(shade, |l| lut_at(l, shade)) - se;
                 if k > 0.0 {
                     hi.v[i] = (k / (1.0 - se).max(1e-3)).clamp(0.0, 1.0) * region;
                 } else {
@@ -1958,6 +1962,63 @@ mod tests {
         // Nothing outside the shape; the ramp reaches about `size` inside.
         assert_eq!(at(&maps[0], 20, 8), 0.0);
         assert!(at(&maps[0], 20, 15) < 0.05);
+    }
+
+    /// A gloss contour from Photoshop's 0-255 contour editor points.
+    fn gloss_of(points: &[(f32, f32)]) -> Contour {
+        Contour::Custom {
+            name: "gloss".into(),
+            points: points.iter().map(|&(i, o)| photocraft_doc::adjust::CurvePoint { input: i / 255.0, output: o / 255.0 }).collect(),
+        }
+    }
+
+    /// Smooth inner bevel highlight and shadow maps of `shape` with `gloss`, light from `angle` at
+    /// `altitude`.
+    fn gloss_maps(shape: &Map, gloss: Contour, angle: f32, altitude: f32, size: f32, depth: f32) -> Vec<Map> {
+        let mut b = bevel_of(BevelStyle::InnerBevel, BevelTechnique::Smooth);
+        (b.angle, b.altitude, b.size, b.depth, b.gloss_contour) = (angle, altitude, size, depth, gloss);
+        bevel_maps(shape, &b, &GlobalLight::default(), &no_tex(), &PreparedPatterns::new(&[], PREPARED_PATTERN_BYTES)).0
+    }
+
+    /// The gloss contour maps the shading, and the flat face's own unmapped shading
+    /// `sin(altitude)` stays the neutral. Photoshop's composite of a style pack's type (Rolling
+    /// Slope - Descending at altitude 69, 16 px smooth inner bevel at 358 %): the face stays at its
+    /// colour, with white glints only where the shading is within ~0.015 of zero. With the mapped
+    /// `lut(sin 69°)` = 0.16 as the neutral, every slope pixel whose mapped shading came out above
+    /// it took the full highlight, and the type rendered white.
+    #[test]
+    fn high_altitude_descending_gloss_only_glints_where_the_light_misses() {
+        let n = 80;
+        let mut shape = Map::new(n, n, 0.0);
+        for y in 10..70 {
+            for x in 20..60 {
+                shape.v[y * n + x] = 1.0;
+            }
+        }
+        let rolling = gloss_of(&[(2.0, 255.0), (53.0, 100.0), (97.0, 107.0), (179.0, 153.0), (252.0, 0.0)]);
+        // Light from the left: the bar's right slope faces away from it.
+        let maps = gloss_maps(&shape, rolling, 180.0, 69.0, 16.0, 3.58);
+        let row: Vec<f32> = (20..60).map(|x| maps[0].v[40 * n + x]).collect();
+        let lit = row.iter().filter(|v| **v > 0.05).count();
+        assert!(lit <= 8, "only a few glint pixels, not the whole face: {row:?}");
+        assert!(row[..20].iter().all(|v| *v < 0.05), "no highlight on the slope facing the light: {row:?}");
+        assert!(row[20..].iter().any(|v| *v > 0.9), "a full glint where the slope faces away: {row:?}");
+    }
+
+    /// Photoshop 27.11 oracles (12 px smooth inner bevel at altitude 30, Screen white and Multiply
+    /// black at 75 % over (90, 120, 170)): a contour that maps the flat shading 0.5 above or below
+    /// 0.5 lights or darkens the flat face too. Ramp-peak (0,0)(128,255)(255,0) paints the face
+    /// (214, 221, 234), the full highlight; double-ring (..., (128, 40), ...) paints it
+    /// (44, 58, 83), a 0.69 shadow.
+    #[test]
+    fn a_gloss_contour_lights_or_darkens_the_flat_face_around_the_unmapped_neutral() {
+        let shape = square(40, 5, 35);
+        let face = |m: &Map| m.v[20 * 40 + 20];
+        let peak = gloss_maps(&shape, gloss_of(&[(0.0, 0.0), (128.0, 255.0), (255.0, 0.0)]), 120.0, 30.0, 5.0, 1.0);
+        assert!(face(&peak[0]) > 0.99 && face(&peak[1]) == 0.0, "ramp-peak: full highlight, {} / {}", face(&peak[0]), face(&peak[1]));
+        let ring = gloss_maps(&shape, gloss_of(&[(0.0, 0.0), (64.0, 255.0), (128.0, 40.0), (192.0, 255.0), (255.0, 0.0)]), 120.0, 30.0, 5.0, 1.0);
+        // (0.5 - 40/255) / 0.5: 90 x (1 - 0.75 x 0.686) = 43.7.
+        assert!(face(&ring[0]) == 0.0 && (face(&ring[1]) - 0.686).abs() < 0.02, "double-ring: shadow {}", face(&ring[1]));
     }
 
     #[test]
