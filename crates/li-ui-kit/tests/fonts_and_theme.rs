@@ -1,3 +1,4 @@
+//! Font registration, UI font scaling and saved theme names.
 use egui::{Color32, FontData};
 use li_ui_kit::{fonts, theme};
 #[test]

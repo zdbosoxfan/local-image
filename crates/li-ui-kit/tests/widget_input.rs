@@ -1,3 +1,4 @@
+//! Shared widgets respond to real pointer clicks.
 use egui::{Color32, Rect, Vec2, vec2};
 use li_ui_kit::{
     fonts, library, theme,
