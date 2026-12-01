@@ -51,6 +51,11 @@ fn taps(src: u32, dst: u32, filter: Filter) -> Vec<(usize, Vec<f32>)> {
         })
         .collect()
 }
+/// Carries the source's colour space over to `out`.
+fn copy_color_space<P: Pixel<Subpixel = u8>>(out: &mut ImageBuffer<P, Vec<u8>>, source: &ImageBuffer<P, Vec<u8>>) {
+    #[expect(clippy::let_underscore_must_use, reason = "the source's colour space is already RGB, so try_into_rgb cannot fail")]
+    let _ = out.set_color_space(source.color_space());
+}
 pub fn resize_u8<P: Pixel<Subpixel = u8> + Send + Sync + 'static>(
     source: &ImageBuffer<P, Vec<u8>>,
     width: u32,
@@ -71,7 +76,7 @@ pub fn resize_u8<P: Pixel<Subpixel = u8> + Send + Sync + 'static>(
                 ((u64::from(y) * 2 + 1) * u64::from(source.height()) / (u64::from(height) * 2)) as u32,
             )
         });
-        let _ = out.set_color_space(source.color_space());
+        copy_color_space(&mut out, source);
         return out;
     }
     {
@@ -112,7 +117,7 @@ pub fn resize_u8<P: Pixel<Subpixel = u8> + Send + Sync + 'static>(
                 }
             }
         });
-        let _ = out.set_color_space(source.color_space());
+        copy_color_space(&mut out, source);
         out
     }
 }
