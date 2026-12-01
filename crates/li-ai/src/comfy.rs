@@ -219,9 +219,7 @@ impl ObjectInfo {
     /// Choices of a combo input, in both the legacy `[[options]]` and V3 `["COMBO", {options}]`
     /// shapes.
     pub fn choices(&self, class: &str, input: &str) -> Vec<String> {
-        let Some(spec) = self.0.get(class).and_then(|n| n.get("input")) else { return Vec::new() };
-        let field = ["required", "optional"].iter().find_map(|k| spec.get(*k).and_then(|s| s.get(input)));
-        let Some(Value::Array(v)) = field else { return Vec::new() };
+        let Some(Value::Array(v)) = self.input_spec(class, input) else { return Vec::new() };
         let list = match v.first() {
             Some(Value::Array(opts)) => opts.clone(),
             Some(Value::String(s)) if s == "COMBO" => v.get(1).and_then(|o| o.get("options")).and_then(|o| o.as_array()).cloned().unwrap_or_default(),
