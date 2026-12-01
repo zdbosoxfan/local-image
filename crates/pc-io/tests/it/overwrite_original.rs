@@ -153,7 +153,7 @@ fn overwrite_original_psd_psb_stay_native_flattened_with_profile_and_depth() {
 }
 
 #[test]
-fn ds2_overwrite_psd_retains_merged_alpha_and_refuses_damaged_channels() {
+fn overwrite_psd_retains_merged_alpha_and_refuses_damaged_channels() {
     for layout in [ChannelLayout::Rgb, ChannelLayout::Rgba] {
         let image = Image::from_u8(4, 3, layout, vec![100; 12 * layout.channels()]).unwrap();
         let png = photocraft_codecs::encode(&image, Format::Png, &EncodeOptions::default()).unwrap();
