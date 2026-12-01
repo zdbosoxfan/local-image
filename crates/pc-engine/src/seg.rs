@@ -345,7 +345,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn review_probability_cache_uses_captured_artifact_identity() {
+    fn probability_cache_is_keyed_by_the_model_artifact() {
         let doc = Document::with_background(
             "identity",
             photocraft_doc::Size::new(4, 4),
@@ -353,7 +353,7 @@ mod tests {
             photocraft_doc::SampleType::U8,
             photocraft_doc::Color::WHITE,
         );
-        let root = std::env::temp_dir().join(format!("review-probability-{}-{}", std::process::id(), doc.id.0));
+        let root = std::env::temp_dir().join(format!("seg-probability-cache-{}-{}", std::process::id(), doc.id.0));
         let mut models = Vec::new();
         for name in ["first", "second"] {
             let dir = root.join(name);
