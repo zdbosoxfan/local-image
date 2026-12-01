@@ -368,11 +368,41 @@ gap = "block"
     fn committed_path_map_targets_exist() -> Result<()> {
         let root = crate::root();
         let maps = load_path_maps(&root)?;
-        assert_eq!(maps.keys().map(String::as_str).collect::<Vec<_>>(), ["lightcraft", "photocraft", "vectorcraft"]);
+        assert_eq!(maps.keys().map(String::as_str).collect::<Vec<_>>(), ["craft-libs", "lightcraft", "photocraft", "vectorcraft"]);
         for (key, map) in &maps {
             for ours in map.map.values().chain(map.moved.values().map(|m| &m.ours)) {
                 assert!(root.join(ours).is_dir(), "{PATH_MAP} [{key}]: {ours} does not exist");
             }
+            for ours in map.shared.values() {
+                assert!(root.join(ours).is_file(), "{PATH_MAP} [{key}.shared]: {ours} does not exist");
+            }
+        }
+        Ok(())
+    }
+
+    /// Three commits the map refused when PhotoCraft split its engine and LightCraft's color crate
+    /// was merged into li-color now place every path; what rename following and the merge make of
+    /// them needs the clones.
+    #[test]
+    fn committed_path_map_places_the_sample_commits() -> Result<()> {
+        let maps = load_path_maps(&crate::root())?;
+        // Each sample commit descends from every `at` and `since` it meets.
+        let after = |_: &str| -> Result<bool> { Ok(true) };
+        let to = |ours: &str| Route::To(ours.to_string());
+        let samples = [
+            ("photocraft", "1cbd6afd3b1a", "crates/engine-core/src/cmd/extra_cmds.rs", Route::Lineage("crates/pc-engine/src/cmd/extra_cmds.rs".into())),
+            ("photocraft", "1cbd6afd3b1a", "crates/engine/tests/it/main.rs", to("crates/pc-engine/tests/it/main.rs")),
+            ("photocraft", "1cbd6afd3b1a", "crates/engine/tests/it/ungroup_selection.rs", to("crates/pc-engine/tests/it/ungroup_selection.rs")),
+            ("photocraft", "f5ee04545a00", "crates/engine-vector/src/cmd/align_cmds.rs", Route::Lineage("crates/pc-engine/src/cmd/align_cmds.rs".into())),
+            ("photocraft", "f5ee04545a00", "crates/engine/tests/it/auto_blend_layer_kinds.rs", to("crates/pc-engine/tests/it/auto_blend_layer_kinds.rs")),
+            ("lightcraft", "08179b9bc3f7", "crates/color/src/cct.rs", to("crates/li-color/src/cct.rs")),
+            ("lightcraft", "08179b9bc3f7", "crates/develop/src/settings.rs", to("crates/lc-develop/src/settings.rs")),
+            ("lightcraft", "08179b9bc3f7", "crates/gpu/tests/it/equivalence.rs", to("crates/lc-gpu/tests/it/equivalence.rs")),
+            ("lightcraft", "08179b9bc3f7", "crates/pipeline/src/light_v3.rs", to("crates/lc-pipeline/src/light_v3.rs")),
+            ("lightcraft", "08179b9bc3f7", "docs/process-versions.md", Route::Skip),
+        ];
+        for (key, sha, path, route) in samples {
+            assert_eq!(maps[key].route(path, &after)?, route, "{key} {sha} {path}");
         }
         Ok(())
     }
