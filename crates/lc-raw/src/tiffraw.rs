@@ -813,11 +813,11 @@ mod hostile_tile_tests {
 }
 
 #[cfg(test)]
-mod sony_dji_memory_tests {
+mod memory_budget_tests {
     use super::*;
     use lightcraft_tiff::image::Layout;
     #[test]
-    fn sony_dji_chunk_streaming_preserves_rgb_and_scoped_memory_limits() {
+    fn chunk_streaming_preserves_rgb_and_scoped_memory_limits() {
         let words: Vec<u16> = (0..5 * 7 * 3).map(|i| 100 + i as u16 * 3).collect();
         let data: Vec<_> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
         let info = ImageInfo {
