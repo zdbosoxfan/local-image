@@ -67,7 +67,7 @@ pub(crate) fn scan_metadata(b: &[u8]) -> JpegMeta {
     m.end = loop {
         let Some(&byte) = b.get(i) else { break cut(scan_data) };
         if byte != 0xFF {
-            // The Library historically accepted padding between header segments.
+            // Stray bytes between header segments are skipped (some writers pad them).
             if saw_scan {
                 break DataEnd::Unread;
             }
@@ -829,7 +829,7 @@ mod decode_tests {
             encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::R_4_4_4);
             encoder.encode(&source, w as u16, h as u16, color).unwrap();
             let shared = decode(&bytes, &Limits::default()).unwrap();
-            // Reproduce the preceding pc-codecs CMYK/YCCK path for a small quality comparison.
+            // The CMYK inversion and YCCK->CMYK formula, written out independently.
             let mut old = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(&bytes), DecoderOptions::default().set_strict_mode(false));
             old.decode_headers().unwrap();
             let input = old.input_colorspace().unwrap();
