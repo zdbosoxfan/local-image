@@ -35,12 +35,11 @@ fn fast_six_image_benchmark() -> TestResult {
     for (i, variant) in Variant::ALL.into_iter().enumerate() {
         cases.push(case(i, 256, variant)?);
     }
-    // Competitor gates need reference SVGs; each trace must at least beat an
-    // empty white canvas on MS-SSIM.
+    // Competitor gates run in logo_competitor_gates; here each trace must at
+    // least beat an empty white canvas on MS-SSIM.
     let empty = image::RgbImage::from_pixel(256, 256, image::Rgb([255; 3]));
     let controls: Vec<f64> = cases.iter().map(|c| photocraft_testkit::vector::ssim_ms(&c.clean, &empty)).collect::<Result<_, _>>()?;
     for (preset, name) in PRESETS {
-        let mut scores = Vec::new();
         let params = Params::for_preset(preset);
         for (c, &control) in cases.iter().zip(&controls) {
             let start = Instant::now();
@@ -59,11 +58,33 @@ fn fast_six_image_benchmark() -> TestResult {
                     photocraft_testkit::vector::self_intersections(&l.path)
                 );
             }
-            scores.push(score);
         }
-        compare_references(&cases, &scores, name, matches!(preset, Preset::Logo | Preset::BlackWhite))?;
     }
     Ok(())
+}
+/// Logo is the only preset with committed competitor references: logos 0-2 at
+/// 256 px in every variant.
+#[test]
+fn logo_competitor_gates() -> TestResult {
+    let mut cases = Vec::new();
+    for i in 0..3 {
+        for variant in Variant::ALL {
+            cases.push(case(i, 256, variant)?);
+        }
+    }
+    for tool in ["vtracer-alpha4", "vtracer-065"] {
+        let dir = root().join("tests/references").join(tool).join("logo");
+        let missing: Vec<_> = cases.iter().filter(|c| !dir.join(format!("{}.svg", c.id)).is_file()).map(|c| &c.id).collect();
+        assert!(missing.is_empty(), "{tool} Logo references missing: {missing:?}");
+    }
+    let params = Params::for_preset(Preset::Logo);
+    let mut scores = Vec::new();
+    for c in &cases {
+        let start = Instant::now();
+        let out = trace(Image { width: 256, height: 256, rgba: c.input.as_raw() }, &params)?;
+        scores.push(score(c, &out, start.elapsed().as_secs_f64())?);
+    }
+    compare_references(&cases, &scores, "logo", true)
 }
 #[test]
 fn benchmark_gates_reject_regressions() -> TestResult {
