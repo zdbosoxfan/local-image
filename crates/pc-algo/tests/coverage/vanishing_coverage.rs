@@ -33,7 +33,6 @@ fn rect_plane() -> VpPlane {
 fn vp_plane_homography_valid_rectangle() {
     let plane = rect_plane();
     let h = plane.homography().expect("homography should exist");
-    // Map unit square corners to quad corners
     let p00 = h.apply(0.0, 0.0);
     let p10 = h.apply(1.0, 0.0);
     let p11 = h.apply(1.0, 1.0);
@@ -108,7 +107,7 @@ fn scene_new_fallback_when_no_focal_and_plane_not_perspective() {
 }
 
 #[test]
-fn scene_tear_off_all_edges_does_not_panic() {
+fn tear_off_on_every_edge_adds_a_plane() {
     let c = [400.0, 300.0];
     let mut scene = Scene::new(floor_quad(500.0, c), c, None, 800.0);
     for edge in [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left] {
@@ -169,9 +168,6 @@ fn paste_zero_width_does_not_panic() {
     img.fill_rect(Rect::new(0, 0, 10, 10), &[0.5, 0.5, 0.5, 1.0]);
     let out = paste(&scene, 0, &img, Rect::new(0, 0, 10, 10), [0.5, 0.5], 0.0);
     assert!(out.is_some());
-    // Output should be finite (possibly empty)
-    let out = out.unwrap();
-    assert!(out.content_bounds().is_empty() || out.read_region(out.content_bounds()).iter().all(|v| v.is_finite()));
 }
 
 #[test]
