@@ -43,6 +43,7 @@ jobs:
           echo "new=$?" >> "$GITHUB_OUTPUT"
           # Thousands of commits can await a cutoff: the issue lists the oldest 30 per upstream.
           target/debug/xtask upstream-report --rows 30 > report/new-issue.md 2>&1
+          echo "rows=$?" >> "$GITHUB_OUTPUT"
           target/debug/xtask upstream-drift > report/drift.md 2>&1
           echo "drift=$?" >> "$GITHUB_OUTPUT"
       - name: Write the issue body
@@ -50,6 +51,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CHECK: ${{ steps.run.outputs.check }}
           NEW: ${{ steps.run.outputs.new }}
+          ROWS: ${{ steps.run.outputs.rows }}
           DRIFT: ${{ steps.run.outputs.drift }}
         run: |
           # Issue bodies hold 65536 characters; the long, unbounded parts are cut to fit and
@@ -58,7 +60,7 @@ jobs:
           status() { [ "$1" = 0 ] && echo ok || echo "failed (exit $1)"; }
           {
             echo "Weekly report of $(date -u +%F), [run]($RUN_URL); full text in its \`upstream-report\` artifact."
-            echo "Commands: \`upstream-check\` $(status "$CHECK"), \`upstream-report\` $(status "$NEW"), \`upstream-drift\` $(status "$DRIFT")."
+            echo "Commands: \`upstream-check\` $(status "$CHECK"), \`upstream-report\` $(status "$NEW"), \`upstream-report --rows 30\` $(status "$ROWS"), \`upstream-drift\` $(status "$DRIFT")."
             echo
             echo "## Storytold upstreams: commits past the review cutoffs"
             echo
