@@ -360,3 +360,17 @@ fn assisted_culling_dialog_is_translated() {
     }
     li_i18n::set_current(Lang::En);
 }
+
+/// The Library shortcut catalog names its mask-tool entries in the UI language: the Capture One
+/// L gradient is labelled like every other alternate chord and the erase entry is looked up.
+#[test]
+fn shortcut_catalog_mask_tool_labels_are_translated() {
+    li_i18n::set_current(Lang::De);
+    let catalog = crate::shortcuts::catalog::catalog();
+    li_i18n::set_current(Lang::En);
+    let label = |key: &str| catalog.iter().find(|b| b.key == key).map(|b| b.label.as_str()).unwrap_or_else(|| panic!("{key} is in the catalog"));
+    let gradient = li_i18n::library::tr(Lang::De, "Linear Gradient");
+    assert_ne!(gradient, "Linear Gradient", "the German catalog translates the gradient tool");
+    assert_eq!(label("library::alias/tool.linear/L"), li_i18n::library::tr(Lang::De, "{action} (alternate)").replace("{action}", gradient));
+    assert_eq!(label("library::tool.erase"), li_i18n::library::tr(Lang::De, "Erase mask"));
+}
