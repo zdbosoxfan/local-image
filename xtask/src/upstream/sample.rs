@@ -21,7 +21,6 @@ use super::{by_key, is_full_sha};
 pub const SAMPLE: &str = "docs/upstream/sample-69.txt";
 
 /// How one commit of the sample ended.
-#[derive(Debug, PartialEq)]
 struct Row {
     key: String,
     sha: String,
