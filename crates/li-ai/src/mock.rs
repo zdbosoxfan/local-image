@@ -725,8 +725,13 @@ fn png(img: &RgbaImage) -> Vec<u8> {
     crate::imaging::encode_png(img).unwrap_or_default()
 }
 
+/// 32-bit FNV-1a, used to give each prompt a stable stand-in colour.
+pub(crate) fn fnv1a(s: &str) -> u32 {
+    s.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619))
+}
+
 fn hash_color(s: &str) -> [u8; 3] {
-    let h = s.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    let h = fnv1a(s);
     [(h & 0xff) as u8 / 2 + 80, ((h >> 8) & 0xff) as u8 / 2 + 60, ((h >> 16) & 0xff) as u8 / 2 + 70]
 }
 
