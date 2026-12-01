@@ -1,6 +1,5 @@
 //! Multichannel PSDs: the document's resources and global blocks survive an import -> export ->
-//! import round trip (upstream 6547ca0b, without its alpha-channel half), and alpha-type planes
-//! are stored as-is, not as ink (upstream 667a14d9).
+//! import round trip, and alpha-type planes are stored as-is, not as ink.
 
 use photocraft_doc::{Knot, NamedPath, Path, PathOp, Subpath};
 use photocraft_io::*;
