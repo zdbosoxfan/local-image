@@ -14063,6 +14063,20 @@
           "url": "https://github.com/storytold/photocraft/commit/92bfcce4e35b63aca882f8be57fa2134a0b38628"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Use the brush short axis for dab spacing",
+          "commit": "e45cbb106bf601a4c496a60eadefd2ac7accd88a",
+          "ours": "crates/pc-paint/src/brush_spacing_elliptic_tip_tests.rs, crates/pc-paint/src/dynamics.rs, crates/pc-paint/src/lib.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/e45cbb106bf601a4c496a60eadefd2ac7accd88a"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
