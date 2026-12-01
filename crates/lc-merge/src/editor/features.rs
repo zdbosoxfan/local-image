@@ -1,7 +1,7 @@
 //! Editor registration onto the shared MOPS/ANMS and native RANSAC backend, in the editor's
 //! integer-centre coordinates. Binary BRIEF descriptors back the editor panorama's `detect`.
 use super::geom::Homography;
-use super::support::par_map;
+use super::support::{Rng, par_map};
 pub use crate::ransac::Model;
 use li_raster::GrayFrame;
 use lightcraft_geom::Point;
@@ -13,19 +13,6 @@ pub struct Corner {
 }
 pub type Descriptor = [u64; 4];
 pub const PATCH_RADIUS: usize = 15;
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-    fn unit(&mut self) -> f64 {
-        (self.next() >> 11) as f64 / (1u64 << 53) as f64
-    }
-}
 
 fn blur(w: usize, h: usize, v: &[f32], r: usize) -> Vec<f32> {
     let pass = |src: &[f32], horizontal: bool| -> Vec<f32> {
@@ -248,18 +235,13 @@ mod native_adapter_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    struct Rng(u64);
-    impl Rng {
-        fn next(&mut self) -> u64 {
-            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = self.0;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^ (z >> 31)
-        }
-        fn unit(&mut self) -> f64 {
-            (self.next() >> 11) as f64 / (1u64 << 53) as f64
-        }
+
+    #[test]
+    fn brief_pairs_and_rng_stay_fixed() {
+        // SplitMix64 reference output for seed 0.
+        assert_eq!(Rng(0).next(), 0xE220_A839_7B1D_CDAF);
+        let fold = pairs().iter().flatten().fold(0xCBF2_9CE4_8422_2325u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100_0000_01B3));
+        assert_eq!(fold, 0x91FB_B2BA_91FA_AC86);
     }
 
     /// Deterministic textured test image: blobs of varying brightness.
