@@ -5,7 +5,7 @@ Steps, each opt-in: --fetch the samples, --references (LibRaw unpack), --renders
 RawTherapee), --run the comparison, --robustness (fuzz --backends), --timings. Select rows with
 --manifest and --ids; --cache sets the work directory and --threads the decoder workers (default 4).
 """
-import argparse, csv, ctypes, hashlib, json, os, re, resource, shutil, subprocess, urllib.request
+import argparse, csv, hashlib, json, os, re, resource, shutil, subprocess
 from pathlib import Path
 from pinned_fetch import fetch_pinned, sha256_file
 LIBRAW_HARNESS = r'''/* External reference only: compiled under target/, never in Cargo or the shipped app. */
@@ -48,16 +48,15 @@ def run(args, log, env=None, limit=False):
         p=subprocess.run(args,cwd=ROOT,env=env,stdout=f,stderr=subprocess.STDOUT,preexec_fn=cap if limit else None)
     return p.returncode
 
+def pkg_config(*args):
+    return subprocess.run(['pkg-config',*args,'libraw'],check=True,capture_output=True,text=True).stdout.strip()
+
 def libraw_reference(cache, rows):
-    library=ctypes.CDLL('libraw.so.25');library.libraw_version.restype=ctypes.c_char_p
-    version=library.libraw_version().decode();tag=version.split('-')[0]
+    """Build the harness against the installed LibRaw development package (pkg-config libraw); nothing is downloaded."""
+    version=pkg_config('--modversion')
     build=ROOT/'target/refvec/decoder-comparison-libraw';build.mkdir(parents=True,exist_ok=True)
-    header=build/'libraw';header.mkdir(exist_ok=True)
-    for name in ['libraw.h','libraw_types.h','libraw_const.h','libraw_version.h','libraw_datastream.h','libraw_internal.h','libraw_alloc.h']:
-        p=header/name
-        if not p.exists():p.write_bytes(urllib.request.urlopen(f'https://raw.githubusercontent.com/LibRaw/LibRaw/{tag}/libraw/{name}').read())
     (build/'main.c').write_text(LIBRAW_HARNESS)
-    subprocess.run(['cc','-O2','-I',str(build),str(build/'main.c'),'/usr/lib64/libraw.so.25','-o',str(build/'reference')],check=True)
+    subprocess.run(['cc','-O2',str(build/'main.c'),*pkg_config('--cflags','--libs').split(),'-o',str(build/'reference')],check=True)
     schema=hashlib.sha256(LIBRAW_HARNESS.encode()).hexdigest()
     for row in rows:
         prefix=cache/(row['id']+'.libraw')

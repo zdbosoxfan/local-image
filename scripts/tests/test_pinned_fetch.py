@@ -1,14 +1,16 @@
-"""Pinned download and raw.pixls.us listing helpers, exercised with file:// URLs only."""
+"""Reference-fetch helpers, exercised with file:// URLs and stubbed processes only."""
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
-spec = importlib.util.spec_from_file_location('pinned_fetch', Path(__file__).parents[1] / 'pinned_fetch.py')
-pinned_fetch = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(pinned_fetch)
+sys.path.insert(0, str(Path(__file__).parents[1]))
+import pinned_fetch  # noqa: E402
+import raw_decoder_comparison  # noqa: E402
 
 DATA = b'reference sample bytes'
 SHA = hashlib.sha256(DATA).hexdigest()
@@ -101,6 +103,25 @@ class RawPixlsRowTests(unittest.TestCase):
         broken[7] = '<a>no link</a>'
         with self.assertRaisesRegex(RuntimeError, 'unrecognised raw.pixls.us row'):
             self.rows([broken])
+
+
+class LibrawReferenceTests(unittest.TestCase):
+    def test_harness_compiles_against_installed_headers_without_downloading(self):
+        commands = []
+
+        def run(args, **kwargs):
+            commands.append(args)
+            outputs = {'--modversion': '0.21.3\n', '--cflags': '-I/opt/libraw/include -L/opt/libraw/lib -lraw\n'}
+            return subprocess.CompletedProcess(args, 0, stdout=outputs.get(args[1], '') if args[0] == 'pkg-config' else '')
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(raw_decoder_comparison, 'ROOT', Path(tmp)), \
+                mock.patch.object(raw_decoder_comparison.subprocess, 'run', run), \
+                mock.patch('urllib.request.urlopen', side_effect=AssertionError('LibRaw headers were downloaded')):
+            raw_decoder_comparison.libraw_reference(Path(tmp), [])
+            self.assertEqual((Path(tmp) / 'libraw-version.txt').read_text(), '0.21.3\n')
+        [compile_command] = [c for c in commands if c[0] == 'cc']
+        self.assertEqual(compile_command[-5:], ['-I/opt/libraw/include', '-L/opt/libraw/lib', '-lraw', '-o', compile_command[-1]])
 
 
 if __name__ == '__main__':
