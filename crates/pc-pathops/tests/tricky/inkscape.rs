@@ -49,7 +49,6 @@ fn original_corpus_has_sixty_licensed_inputs_and_distinct_cases() -> TestResult 
 }
 
 #[test]
-#[ignore = "requires all 345 real Inkscape 1.4.4 SVGs and sidecars"]
 fn inkscape_goldens_and_shrinking_ratchet() -> TestResult {
     let mut outcomes = Vec::new();
     for case in cases()? {
