@@ -443,8 +443,7 @@ fn options_editor(app: &mut PhotocraftApp, ui: &mut egui::Ui, paragraph: bool, s
                 ui.add_enabled_ui(on, |ui| match kind {
                     "align" => {
                         let mut a = v.as_str().unwrap_or("Left").to_string();
-                        let opts = [tl!("Left"), tl!("Center"), tl!("Right"), "JustifyLeft", "JustifyCenter", "JustifyRight", "JustifyAll"]
-                            .map(|o| (o.to_string(), o));
+                        let opts = ["Left", "Center", "Right", "JustifyLeft", "JustifyCenter", "JustifyRight", "JustifyAll"].map(|o| (o.to_string(), o));
                         let opts: Vec<(String, &str)> = opts.to_vec();
                         if crate::widgets::dropdown(ui, &format!("style-align-{id}"), &mut a, &opts, 110.0) {
                             set = Some(json!({ "align": a }));
@@ -516,7 +515,7 @@ fn family_picker(ui: &mut egui::Ui, salt: &str, current: &mut String) -> bool {
 fn glyph_font(app: &PhotocraftApp) -> (String, String) {
     let p = &app.ui.type_panels;
     if !p.glyph_family.is_empty() {
-        return (p.glyph_family.clone(), if p.glyph_style.is_empty() { tl!("Regular").into() } else { p.glyph_style.clone() });
+        return (p.glyph_family.clone(), if p.glyph_style.is_empty() { "Regular".into() } else { p.glyph_style.clone() });
     }
     let layer = app.ui.text_edit.as_ref().map(|e| photocraft_doc::LayerId(e.layer)).or_else(|| app.session.active().and_then(|s| s.active_layer));
     if let Some(st) = app.session.active()
@@ -525,11 +524,10 @@ fn glyph_font(app: &PhotocraftApp) -> (String, String) {
         && let Some(r) = tl.char_runs().first()
     {
         let fam = if r.style.font_family.is_empty() { photocraft_text::fonts::DEFAULT_FAMILY.to_string() } else { r.style.font_family.clone() };
-        let style =
-            if r.style.font_style.is_empty() { if r.style.italic { tl!("Italic").into() } else { tl!("Regular").into() } } else { r.style.font_style.clone() };
+        let style = if r.style.font_style.is_empty() { if r.style.italic { "Italic".into() } else { "Regular".into() } } else { r.style.font_style.clone() };
         return (fam, style);
     }
-    (photocraft_text::fonts::DEFAULT_FAMILY.into(), tl!("Regular").into())
+    (photocraft_text::fonts::DEFAULT_FAMILY.into(), "Regular".into())
 }
 
 fn char_style_for(family: &str, style: &str) -> photocraft_doc::text::CharStyle {
@@ -596,7 +594,7 @@ pub fn glyphs_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         let mut f = family.clone();
         if family_picker(ui, "glyph-family", &mut f) {
             app.ui.type_panels.glyph_family = f;
-            app.ui.type_panels.glyph_style = tl!("Regular").into();
+            app.ui.type_panels.glyph_style = "Regular".into();
         }
         let styles = crate::type_tool::styles(&family);
         let mut s = style.clone();
@@ -896,6 +894,18 @@ mod tests {
         let st = app.session.active().unwrap();
         let Some(photocraft_doc::LayerContent::Text(t)) = st.active_layer.and_then(|id| st.doc.layer(id)).map(|l| &l.content) else { panic!() };
         assert_eq!(t.text, "ab→€→");
+    }
+
+    #[test]
+    fn glyph_font_style_stays_an_english_key_in_a_translated_ui() {
+        let mut app = app_with_text("ab");
+        app.run("type.create", json!({"x": 10, "y": 100, "text": "cd", "italic": true})).unwrap();
+        let _de = li_i18n::language_scope(li_i18n::Lang::De);
+        let (_, style) = glyph_font(&app);
+        assert_eq!(style, "Italic");
+        assert!(char_style_for(photocraft_text::fonts::DEFAULT_FAMILY, &style).italic, "an italic run previews italic glyphs");
+        app.ui.type_panels.glyph_family = photocraft_text::fonts::DEFAULT_FAMILY.into();
+        assert_eq!(glyph_font(&app).1, "Regular");
     }
 
     #[test]

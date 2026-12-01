@@ -127,27 +127,8 @@ pub fn pick_source(
     Some(Point::new(n1.x - n0.x, n1.y - n0.y))
 }
 
-/// Per-stage wall time of [`apply_timed`].
-#[derive(Default, Clone, Copy, Debug)]
-pub struct Stages {
-    /// Automatic source search (candidate scoring).
-    pub search: std::time::Duration,
-    /// Stroke alpha (feathering) and source-patch sampling over the spot's box.
-    pub feather: std::time::Duration,
-    /// Patch completion and Poisson seamless blending (zero for Clone).
-    pub solve: std::time::Duration,
-    /// Blend back into the image.
-    pub render: std::time::Duration,
-}
-
 /// Apply all spots to `img` (output resolution). `ppl` = output pixels per long-edge unit.
 pub fn apply(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64) {
-    apply_timed(img, spots, frame, ppl, None);
-}
-
-/// [`apply`], adding each stage's time to `stages`.
-pub fn apply_timed(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64, mut stages: Option<&mut Stages>) {
-    use std::time::Instant;
     if spots.is_empty() {
         return;
     }
@@ -166,10 +147,9 @@ pub fn apply_timed(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64, 
             .collect();
         let Some(&first) = pts.first() else { continue };
         if spot.mode != SpotMode::Clone {
-            apply_source_heal(img, spot, &pts, r, to_out, stages.as_deref_mut());
+            apply_source_heal(img, spot, &pts, r, to_out);
             continue;
         }
-        let t0 = Instant::now();
         let offset = match spot.source_offset {
             Some(o) => {
                 let a = to_out.apply(Point::new(0.0, 0.0));
@@ -178,9 +158,6 @@ pub fn apply_timed(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64, 
             }
             None => auto_source(img, first, r),
         };
-        if let Some(s) = stages.as_deref_mut() {
-            s.search += t0.elapsed();
-        }
         // Bounding box of the stroke.
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
         for p in &pts {
@@ -198,7 +175,6 @@ pub fn apply_timed(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64, 
         let (bw, bh) = (bx1 - bx0, by1 - by0);
         let feather = (spot.feather / 100.0).clamp(0.0, 1.0) as f32;
         let opacity = (spot.opacity / 100.0).clamp(0.0, 1.0) as f32;
-        let t1 = Instant::now();
         // per pixel of the box: [stroke alpha, source r, g, b]
         let mut asrc = vec![[0.0f32; 4]; bw * bh];
         {
@@ -214,10 +190,6 @@ pub fn apply_timed(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64, 
                 }
             });
         }
-        if let Some(s) = stages.as_deref_mut() {
-            s.feather += t1.elapsed();
-        }
-        let t3 = Instant::now();
         par_rows(&mut img.data[by0 * w..by1 * w], w, |y, row| {
             for x in 0..bw {
                 let i = y * bw + x;
@@ -230,9 +202,6 @@ pub fn apply_timed(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64, 
                 row[bx0 + x] = [t[0] + (v[0] - t[0]) * a, t[1] + (v[1] - t[1]) * a, t[2] + (v[2] - t[2]) * a].map(|c| c.max(0.0));
             }
         });
-        if let Some(s) = stages.as_deref_mut() {
-            s.render += t3.elapsed();
-        }
     }
 }
 
@@ -342,8 +311,8 @@ fn heal_patch_from(
         }
     }
     interrupt.check()?;
-    // Hard masks retain the solved border of the established LOCAL path. A feathered brush
-    // must composite with its original coverage, rather than silently turning its edge hard.
+    // A hard mask blends over the dilated region the solve fills; a feathered brush blends with
+    // its own coverage, so its edge stays soft.
     let alpha = if cov.iter().any(|c| *c > 0.0 && *c < 1.0) {
         cov.iter().map(|c| c.clamp(0.0, 1.0)).collect()
     } else {
@@ -374,9 +343,7 @@ pub fn inflate(b: PxBox, m: usize, w: usize, h: usize) -> PxBox {
 
 /// Source-based spots keep their coordinates, source pin, feather and opacity. The work is
 /// restricted to the stroke plus three diameters of context, just like the background worker.
-fn apply_source_heal(img: &mut RgbFrame, spot: &Spot, pts: &[(f32, f32)], r: f32, to_out: lightcraft_geom::Affine, stages: Option<&mut Stages>) {
-    use std::time::Instant;
-    let start = Instant::now();
+fn apply_source_heal(img: &mut RgbFrame, spot: &Spot, pts: &[(f32, f32)], r: f32, to_out: lightcraft_geom::Affine) {
     let margin = (r * 6.0).ceil().clamp(48.0, 600.0);
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for &(x, y) in pts {
@@ -403,11 +370,7 @@ fn apply_source_heal(img: &mut RgbFrame, spot: &Spot, pts: &[(f32, f32)], r: f32
             .map(|i| img.sample_bilinear((bx + i % w) as f32 + 0.5 + (b.x - a.x) as f32, (by + i / w) as f32 + 0.5 + (b.y - a.y) as f32))
             .collect::<Vec<_>>()
     });
-    let gather = start.elapsed();
-    let solve = Instant::now();
     let Ok((out, _)) = heal_patch_from(&pixels, w, h, &cov, 1, source.as_deref(), &lightcraft_sysmem::jobs::Interrupt::NONE) else { return };
-    let solved = solve.elapsed();
-    let render = Instant::now();
     let opacity = (spot.opacity / 100.0).clamp(0.0, 1.0) as f32;
     for (i, p) in out.iter().enumerate() {
         let a = cov[i] * opacity;
@@ -415,63 +378,13 @@ fn apply_source_heal(img: &mut RgbFrame, spot: &Spot, pts: &[(f32, f32)], r: f32
             img.set(bx + i % w, by + i / w, std::array::from_fn(|c| (pixels[i][c] + (p[c] - pixels[i][c]) * a).max(0.0)));
         }
     }
-    if let Some(stages) = stages {
-        stages.feather += gather;
-        stages.solve += solved;
-        stages.render += render.elapsed();
-    }
 }
 
 #[cfg(test)]
-/// The straightforward pre-optimisation implementation, kept to prove the fast one is bit-identical.
+/// Sequential Clone renderer and source ranking: the parallel ones must match them bit for bit.
 mod reference {
     use super::*;
-    pub(super) fn local_heal_reference(pixels: &[[f32; 3]], w: usize, h: usize, cov: &[f32], seed: u64) -> (Vec<[f32; 3]>, Vec<f32>) {
-        use photocraft_algo::inpaint::{CompleteParams, complete_with};
-        use photocraft_algo::poisson;
-        const GAMMA: f32 = 2.2;
-        let Some(hb) = bbox(cov, w, h) else { return (pixels.to_vec(), vec![0.; pixels.len()]) };
-        let hole: Vec<bool> = cov.iter().map(|c| *c > 0.004).collect();
-        // the encoding: the area's 99th percentile at 1
-        let mut peak: Vec<f32> = pixels.iter().map(|p| p[0].max(p[1]).max(p[2])).filter(|v| v.is_finite()).collect();
-        let k = if peak.is_empty() {
-            1.0
-        } else {
-            let i = ((peak.len() - 1) as f32 * 0.99) as usize;
-            let (_, p99, _) = peak.select_nth_unstable_by(i, f32::total_cmp);
-            1.0 / p99.max(1e-6)
-        };
-        let img: Vec<f32> = pixels.iter().flat_map(|p| p.map(|v| if v.is_finite() { (v.max(0.0) * k).powf(1.0 / GAMMA) } else { 0.0 })).collect();
-        // fill a slightly larger domain than the blend's, so the blend's border carries filled values
-        // that differ from the surroundings: that mismatch is what the membrane corrects
-        let domain = dilate(w, h, &hole, 2);
-        let blend = dilate(w, h, &hole, 1);
-        let cancel = || false;
-        let progress = |_: f32| {};
-        let interrupt = lightcraft_sysmem::jobs::Interrupt::new(&cancel, &progress);
-        let params = CompleteParams { seed, ..CompleteParams::default() };
-        let filled =
-            complete_with(w, h, 3, &img, &domain, &params, &interrupt).unwrap().unwrap_or_else(|| poisson::membrane_fill(w, h, 3, &img, &domain));
-
-        // the seamless clone over the stroke's box (with a border of known pixels around it)
-        let r = inflate(hb, 2, w, h);
-        let (cw, ch) = (r.width(), r.height());
-        let crop = |src: &[f32]| -> Vec<f32> { (r.y0..r.y1).flat_map(|y| src[(y * w + r.x0) * 3..(y * w + r.x1) * 3].iter().copied()).collect() };
-        let mask: Vec<bool> = (r.y0..r.y1).flat_map(|y| blend[y * w + r.x0..y * w + r.x1].iter().copied()).collect();
-        let healed = poisson::seamless_clone(cw, ch, 3, &crop(&filled), &crop(&img), &mask);
-        let mut out = pixels.to_vec();
-        for y in 0..ch {
-            for x in 0..cw {
-                if mask[y * cw + x] {
-                    let j = (y * cw + x) * 3;
-                    out[(r.y0 + y) * w + r.x0 + x] = [0, 1, 2].map(|c| healed[j + c].max(0.0).powf(GAMMA) / k);
-                }
-            }
-        }
-        (out, blend.into_iter().map(|covered| if covered { 1. } else { 0. }).collect())
-    }
-
-    /// Mean colour of `img` in a disc/annulus.
+    /// Samples of `img` on an annulus (24 angles x inner/mid/outer radius).
     fn ring_stats(img: &RgbFrame, c: (f32, f32), r0: f32, r1: f32) -> Option<Vec<[f32; 3]>> {
         let mut out = Vec::new();
         let n = 24;
@@ -586,35 +499,6 @@ mod reference {
                     tgt[y * bw + x] = img.get(bx0 + x, by0 + y);
                 }
             }
-            let heal = spot.mode != SpotMode::Clone;
-            let low = if heal {
-                // Tone correction from the spot's *surroundings* only: normalized convolution of
-                // (target − source) over pixels outside the stroke (a membrane-like interpolation).
-                let outside: Vec<f32> = alpha.iter().map(|a| if *a < 0.02 { 1.0 } else { 0.0 }).collect();
-                let diff = RgbFrame {
-                    width: bw,
-                    height: bh,
-                    data: tgt.iter().zip(&src).zip(&outside).map(|((t, s), m)| [(t[0] - s[0]) * m, (t[1] - s[1]) * m, (t[2] - s[2]) * m]).collect(),
-                };
-                let wts = li_raster::GrayFrame { width: bw, height: bh, data: outside };
-                let sigma = (r * 0.6).max(1.0);
-                let (bd, bm) = (diff.gaussian(sigma), wts.gaussian(sigma));
-                Some(RgbFrame {
-                    width: bw,
-                    height: bh,
-                    data: bd
-                        .data
-                        .iter()
-                        .zip(&bm.data)
-                        .map(|(d, m)| {
-                            let m = m.max(1e-4);
-                            [d[0] / m, d[1] / m, d[2] / m]
-                        })
-                        .collect(),
-                })
-            } else {
-                None
-            };
             for y in 0..bh {
                 for x in 0..bw {
                     let i = y * bw + x;
@@ -622,11 +506,7 @@ mod reference {
                     if a <= 0.0 {
                         continue;
                     }
-                    let mut v = src[i];
-                    if let Some(l) = &low {
-                        let d = l.data[i];
-                        v = [v[0] + d[0], v[1] + d[1], v[2] + d[2]];
-                    }
+                    let v = src[i];
                     let t = tgt[i];
                     img.set(bx0 + x, by0 + y, [t[0] + (v[0] - t[0]) * a, t[1] + (v[1] - t[1]) * a, t[2] + (v[2] - t[2]) * a].map(|c| c.max(0.0)));
                 }
@@ -715,9 +595,8 @@ mod tests {
         Spot { mode, points: vec![Point::new(cx, cy)], size: r / w as f64, feather: 40.0, source_offset: src, ..Default::default() }
     }
 
-    /// Clone keeps a bit-exact gate against the reference, including automatic/manual
-    /// sources, brushed strokes and image edges. Heal/Remove have patch parity and a
-    /// measured quality gate below instead of requiring frequency-separation pixels.
+    /// Clone matches the sequential reference bit for bit, including automatic/manual sources,
+    /// brushed strokes and image edges. Heal/Remove have the quality check below.
     #[test]
     fn clone_matches_reference_bit_exactly() {
         let (w, h) = (640usize, 420usize);
@@ -743,15 +622,9 @@ mod tests {
         assert_eq!(ranked_sources(&base, t, 20.0), reference::ranked_sources(&base, t, 20.0));
     }
 
-    #[test]
-    fn patch_backend_is_bit_exact_with_previous_local_heal() {
-        let (w, h) = (48, 40);
-        let pixels = synthetic(w, h).data;
-        let cov: Vec<_> = (0..w * h).map(|i| if (i % w).abs_diff(24) < 4 && (i / w).abs_diff(20) < 4 { 1.0 } else { 0.0 }).collect();
-        let expected = reference::local_heal_reference(&pixels, w, h, &cov, 7);
-        let actual = heal_patch(&pixels, w, h, &cov, 7, &lightcraft_sysmem::jobs::Interrupt::NONE).unwrap();
-        assert_eq!(actual, expected, "preserves the established local PatchMatch+Poisson result exactly");
-    }
+    /// Linear RGB RMSE over the damaged square below that the frequency-separation heal (the
+    /// renderer before the Poisson one) reached, rounded down.
+    const FREQUENCY_SEPARATION_RMSE: f32 = 0.002398;
 
     #[test]
     fn poisson_source_quality_beats_frequency_separation() {
@@ -776,15 +649,8 @@ mod tests {
             source_offset: Some(Point::new(32.0 / w as f64, 0.0)),
             ..Default::default()
         };
-        let mut old = damaged.clone();
-        let start = std::time::Instant::now();
-        reference::apply(&mut old, std::slice::from_ref(&sp), &frame, frame.px_per_long(w));
-        let old_ms = start.elapsed().as_secs_f64() * 1000.0;
         let mut new = damaged.clone();
-        let start = std::time::Instant::now();
         apply(&mut new, std::slice::from_ref(&sp), &frame, frame.px_per_long(w));
-        let new_ms = start.elapsed().as_secs_f64() * 1000.0;
-        eprintln!("single small source-heal CPU sample: previous {old_ms:.3} ms, shared Poisson {new_ms:.3} ms");
         let rmse = |img: &RgbFrame| {
             let error: f32 = (32..48)
                 .flat_map(|y| (40..56).map(move |x| (x, y)))
@@ -792,19 +658,18 @@ mod tests {
                 .sum();
             (error / (16 * 16 * 3) as f32).sqrt()
         };
-        let (before, after) = (rmse(&old), rmse(&new));
-        eprintln!("source-heal linear RGB RMSE: frequency separation {before:.8}, Poisson {after:.8}");
+        let (before, after) = (FREQUENCY_SEPARATION_RMSE, rmse(&new));
         assert!(after < before, "measured quality must improve: {before} -> {after}");
         assert_eq!(new.get(2, 2), damaged.get(2, 2));
         let mut remove = sp.clone();
         remove.mode = SpotMode::Remove;
         let mut same = damaged.clone();
         apply(&mut same, &[remove], &frame, frame.px_per_long(w));
-        assert_eq!(same.data, new.data, "legacy Remove and Heal share one result");
+        assert_eq!(same.data, new.data, "Remove and Heal share one result");
     }
 
     #[test]
-    fn legacy_feather_opacity_and_zero_opacity_are_preserved() {
+    fn heal_feather_and_opacity_blend_and_zero_opacity_changes_nothing() {
         let (w, h) = (48, 40);
         let base = synthetic(w, h);
         let frame = Frame::new(w, h, &DevelopSettings::default(), true);

@@ -32,12 +32,7 @@ fn constructive_vector_geometry_matches_cpu() {
         doc.layers.push(Layer::new("Geometry", LayerContent::Shape(sh)));
         let cpu = photocraft_compose::flatten(&doc);
         let gpu = photocraft_gpu::render_to_vec(&mut comp, &device, &queue, &doc, doc.bounds()).unwrap();
-        let worst = cpu
-            .px
-            .iter()
-            .zip(gpu)
-            .map(|(c, g)| (0..4).map(|i| if i == 3 { (c[i] - g[i]).abs() } else { (c[i] * c[3] - g[i] * g[3]).abs() }).fold(0.0, f32::max))
-            .fold(0.0, f32::max);
+        let worst = li_testkit::gpu::max_premultiplied_diff(&cpu.px, &gpu);
         assert!(worst <= 1.0 / 255.0, "max premultiplied difference: {worst}");
     }
 }

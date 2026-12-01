@@ -76,10 +76,10 @@ fn curve_scalar_identity_outside_sigma_positive() {
 }
 
 #[test]
-fn curve_scalar_extreme_inputs_do_not_panic() {
+fn curve_scalar_extreme_inputs_stay_finite() {
     for (x, g, sigma) in [(1e10, 0.5, 0.2), (-1e10, 0.5, 0.2), (0.5, 1e10, 0.2), (0.5, -1e10, 0.2), (0.5, 0.5, 1e-10), (0.5, 0.5, 1e10)] {
         let result = curve_scalar(x, g, sigma, 0.5, 0.5, 0.1);
-        assert!(result.is_finite() || result.is_nan());
+        assert!(result.is_finite(), "x={x}, g={g}, sigma={sigma}: {result}");
     }
 }
 

@@ -199,7 +199,7 @@ mod tests {
     use crate::demosaic::mosaic_from_rgb;
     use li_raster::RgbFrame;
 
-    /// A scene of random-ish soft discs blurred by a Gaussian of `sigma` px (analytic edges).
+    /// Vertical stripes 23 px wide whose step edges are blurred by a Gaussian of `sigma` px (analytic edges).
     fn blurred_scene(w: usize, h: usize, sigma: f32) -> RgbFrame {
         // erf approximation (Abramowitz–Stegun 7.1.26)
         let erf = |x: f32| {
@@ -207,10 +207,9 @@ mod tests {
             let y = 1.0 - (((((1.061_405_4 * t - 1.453_152_1) * t) + 1.421_413_7) * t - 0.284_496_74) * t + 0.254_829_6) * t * (-x * x).exp();
             if x >= 0.0 { y } else { -y }
         };
-        RgbFrame::from_fn(w, h, |x, y| {
-            // vertical stripes 23 px wide: step edges (at the nearest multiple of 23 px, rising
-            // and falling in turn) blurred by σ along x
-            let fx = x as f32 + 0.5 + 0.0 * y as f32;
+        RgbFrame::from_fn(w, h, |x, _| {
+            // step edges at the nearest multiple of 23 px, rising and falling in turn, blurred by σ along x
+            let fx = x as f32 + 0.5;
             let k = (fx / 23.0).round();
             let t = 0.5 * (1.0 + erf((fx - k * 23.0 - 0.3) / (sigma * std::f32::consts::SQRT_2)));
             let t = if (k as i64) % 2 == 0 { t } else { 1.0 - t };

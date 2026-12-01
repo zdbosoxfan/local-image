@@ -32,17 +32,6 @@ impl std::fmt::Display for Version {
     }
 }
 
-/// Where an index came from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum IndexSource {
-    /// The connected ComfyUI (its templates match its nodes).
-    #[default]
-    Server,
-    /// The upstream repository (diagnosis only: a newer ComfyUI ships it).
-    Upstream,
-}
-
 /// One entry of the templates' `index.json`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TemplateEntry {
@@ -58,9 +47,6 @@ pub struct TemplateEntry {
     /// `io.inputs[].nodeId` and `io.outputs[].nodeId` (`io` may be null).
     pub io_inputs: Vec<i64>,
     pub io_outputs: Vec<i64>,
-    /// `requiresCustomNodes`, when an index carries it.
-    pub custom_nodes: Vec<String>,
-    pub source: IndexSource,
 }
 
 fn io_ids(t: &Value, k: &str) -> Vec<i64> {
@@ -94,8 +80,6 @@ pub fn parse_template_index(v: &Value) -> Vec<TemplateEntry> {
                 min_comfyui: t.get("minComfyUIVersion").and_then(Value::as_str).and_then(Version::parse),
                 io_inputs: io_ids(&t, "inputs"),
                 io_outputs: io_ids(&t, "outputs"),
-                custom_nodes: strs("requiresCustomNodes"),
-                source: IndexSource::Server,
             })
         })
         .filter(|t| !t.tags.iter().any(|x| x == "API"))
@@ -115,8 +99,6 @@ pub struct DeclaredFile {
     pub name: String,
     pub url: String,
     pub stem: String,
-    pub node_class: String,
-    pub node_id: String,
 }
 
 impl DeclaredFile {
@@ -153,8 +135,6 @@ pub fn declared_files(name: &str, template: &Value) -> Vec<DeclaredFile> {
                 name: file.to_owned(),
                 url: m.get("url").and_then(Value::as_str).unwrap_or("").to_owned(),
                 stem: crate::stem::stem_key(file).key,
-                node_class: n.get("type").and_then(Value::as_str).unwrap_or("").to_owned(),
-                node_id: n.get("id").map(|v| v.to_string()).unwrap_or_default(),
             });
         }
     }

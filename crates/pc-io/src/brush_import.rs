@@ -39,10 +39,6 @@ impl BrushImport {
 
 pub type SvgTip<'a> = dyn Fn(&[u8]) -> Result<GrayTile, String> + 'a;
 
-pub fn read(bytes: &[u8], extension: &str, group: &str, ctl: &Interrupt<'_>) -> Result<BrushImport, String> {
-    read_with_svg(bytes, extension, group, ctl, &|_| Err("SVG tips require the application SVG renderer".into()))
-}
-
 pub fn read_with_svg(bytes: &[u8], extension: &str, group: &str, ctl: &Interrupt<'_>, svg: &SvgTip<'_>) -> Result<BrushImport, String> {
     if group.len() > 1024 {
         return Err("brush group name exceeds limit".into());

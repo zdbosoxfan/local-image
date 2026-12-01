@@ -4,9 +4,9 @@
 //! prediction restarts at every marker, so bands are entropy-coded independently on all cores and
 //! concatenated. Quantization uses the example tables of T.81 Annex K scaled by the usual 1–100
 //! quality convention; Huffman coding uses the Annex K example tables (interleaved baseline, readable
-//! by every decoder). Supports grayscale and YCbCr 4:4:4 / 4:2:0.
+//! by every decoder). Supports grayscale and YCbCr 4:4:4 / 4:2:2 / 4:2:0.
 
-use crate::ChromaSubsampling;
+use crate::{ChromaSubsampling, CodecError, Format};
 
 /// T.81 Annex K.1 / K.2 example quantization tables (natural order).
 const Q_LUMA: [u16; 64] = [
@@ -250,21 +250,33 @@ fn dht(out: &mut Vec<u8>, class_id: u8, bits: &[u8; 16], vals: &[u8]) {
 }
 
 /// Encode interleaved 8-bit samples (`channels` 1, 3 or 4; alpha is dropped).
-pub fn encode(data: &[u8], width: usize, height: usize, channels: usize, quality: u8, sub: ChromaSubsampling, app_segments: &[(u8, Vec<u8>)]) -> Vec<u8> {
-    // Degenerate images cannot be represented as JPEG; emit an empty codestream instead of panicking on chunks_mut(0).
-    if width == 0 || height == 0 {
-        return vec![0xFF, 0xD8, 0xFF, 0xD9];
+///
+/// Dimensions that are empty, over the JPEG limit of 65535, or larger than `data` are an error.
+pub fn encode(
+    data: &[u8],
+    width: usize,
+    height: usize,
+    channels: usize,
+    quality: u8,
+    sub: ChromaSubsampling,
+    app_segments: &[(u8, Vec<u8>)],
+) -> Result<Vec<u8>, CodecError> {
+    let fits = width.checked_mul(height).and_then(|n| n.checked_mul(channels)).is_some_and(|n| n <= data.len());
+    if !fits || width == 0 || height == 0 || width > 65_535 || height > 65_535 || !matches!(channels, 1 | 3 | 4) {
+        let msg = format!("cannot encode {width}x{height} with {channels} channels from {} bytes", data.len());
+        return Err(CodecError::encode(Format::Jpeg, msg));
     }
     let gray = channels == 1;
     let (hs, vs) = match (gray, sub) {
         (true, _) | (false, ChromaSubsampling::S444) => (1usize, 1usize),
-        (false, _) => (2, 2),
+        (false, ChromaSubsampling::S422) => (2, 1),
+        (false, ChromaSubsampling::S420) => (2, 2),
     };
-    // colour conversion (JFIF YCbCr, full range, level-shifted) in one pass; chroma averaged 2×2 for 4:2:0
+    // colour conversion (JFIF YCbCr, full range, level-shifted) in one pass; chroma averaged 2×1 for 4:2:2, 2×2 for 4:2:0
     let n = width * height;
     #[cfg(not(target_arch = "wasm32"))]
     use rayon::prelude::*;
-    // 4:4:4: Y, Cb, Cr at full resolution in one pass; 4:2:0: Y here, chroma below straight from 2×2 RGB means
+    // 4:4:4: Y, Cb, Cr at full resolution in one pass; 4:2:2 and 4:2:0: Y here, chroma below straight from RGB means
     let ncomp = if gray || hs == 2 { 1 } else { 3 };
     let mut full: Vec<Vec<f32>> = (0..ncomp).map(|_| vec![0f32; n]).collect();
     {
@@ -302,11 +314,11 @@ pub fn encode(data: &[u8], width: usize, height: usize, channels: usize, quality
     let mut planes = vec![Plane { w: width, h: height, data: it.next().unwrap_or_default() }];
     planes.extend(it.map(|c| Plane { w: width, h: height, data: c }));
     if !gray && hs == 2 {
-        // conversion is linear: average RGB over 2×2 first, then convert once
-        let (cw, ch) = (width.div_ceil(2), height.div_ceil(2));
+        // conversion is linear: average RGB over 2×vs first, then convert once
+        let (cw, ch) = (width.div_ceil(2), height.div_ceil(vs));
         let (mut cb, mut cr) = (vec![0f32; cw * ch], vec![0f32; cw * ch]);
         let down = |(cy, (ob, or)): (usize, (&mut [f32], &mut [f32]))| {
-            let (y0, y1) = (2 * cy, (2 * cy + 1).min(height - 1));
+            let (y0, y1) = (vs * cy, (vs * cy + vs - 1).min(height - 1));
             let (r0, r1) = (&data[y0 * width * channels..], &data[y1 * width * channels..]);
             for cx in 0..cw {
                 let (x0, x1) = (2 * cx * channels, (2 * cx + 1).min(width - 1) * channels);
@@ -415,7 +427,7 @@ pub fn encode(data: &[u8], width: usize, height: usize, channels: usize, quality
         }
     }
     out.extend_from_slice(&[0xFF, 0xD9]);
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -463,6 +475,13 @@ mod tests {
     }
 
     #[test]
+    fn dimensions_that_do_not_fit_the_data_or_a_jpeg_are_an_error() {
+        for (w, h, c) in [(1usize << 40, 1usize << 40, 3usize), (0, 8, 3), (8, 0, 1), (70_000, 2, 3), (8, 8, 7), (8, 8, 3)] {
+            assert!(encode(&[0u8; 16], w, h, c, 90, ChromaSubsampling::S444, &[]).is_err(), "{w}x{h}x{c}");
+        }
+    }
+
+    #[test]
     fn huffman_tables_are_consistent() {
         for (bits, n) in [(&AC_LUMA_BITS, AC_LUMA_VALS.len()), (&AC_CHROMA_BITS, AC_CHROMA_VALS.len()), (&DC_LUMA_BITS, 12), (&DC_CHROMA_BITS, 12)] {
             assert_eq!(bits.iter().map(|&b| b as usize).sum::<usize>(), n);
@@ -475,7 +494,7 @@ mod tests {
             [(1, 1, ChromaSubsampling::S444), (37, 23, ChromaSubsampling::S420), (640, 1031, ChromaSubsampling::S420), (803, 600, ChromaSubsampling::S444)]
         {
             let src = test_rgb(w, h);
-            let jpg = encode(&src, w, h, 3, 92, sub, &[]);
+            let jpg = encode(&src, w, h, 3, 92, sub, &[]).unwrap();
             let mut d = jpeg_decoder::Decoder::new(&jpg[..]);
             let px = d.decode().expect("jpeg-decoder");
             let info = d.info().unwrap();
@@ -489,11 +508,24 @@ mod tests {
     }
 
     #[test]
+    fn subsampling_422_writes_2x1_luma_sampling() {
+        let (w, h) = (37, 23);
+        let src = test_rgb(w, h);
+        let jpg = encode(&src, w, h, 3, 92, ChromaSubsampling::S422, &[]).unwrap();
+        let sof = jpg.windows(2).position(|m| m == [0xFF, 0xC0]).expect("SOF0");
+        // SOF0: marker, length, precision, height, width, component count, then (id, HV, table) for Y
+        assert_eq!(jpg[sof + 11], 0x21);
+        let mut d = jpeg_decoder::Decoder::new(&jpg[..]);
+        let px = d.decode().expect("jpeg-decoder");
+        assert!(psnr(&src, &px) > 30.0, "psnr {}", psnr(&src, &px));
+    }
+
+    #[test]
     fn grayscale_and_quality_monotone() {
         let (w, h) = (300, 200);
         let src: Vec<u8> = (0..w * h).map(|i| ((i % w) * 255 / w) as u8 ^ ((i / w) as u8 & 0x10)).collect();
-        let lo = encode(&src, w, h, 1, 30, ChromaSubsampling::S444, &[]);
-        let hi = encode(&src, w, h, 1, 95, ChromaSubsampling::S444, &[]);
+        let lo = encode(&src, w, h, 1, 30, ChromaSubsampling::S444, &[]).unwrap();
+        let hi = encode(&src, w, h, 1, 95, ChromaSubsampling::S444, &[]).unwrap();
         assert!(lo.len() < hi.len());
         let px = jpeg_decoder::Decoder::new(&hi[..]).decode().unwrap();
         assert!(psnr(&src, &px) > 35.0);

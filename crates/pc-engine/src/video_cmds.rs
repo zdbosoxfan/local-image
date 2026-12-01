@@ -261,7 +261,7 @@ fn new_from_file(s: &mut Session, p: &Value) -> Result<Value> {
         .and_then(Value::as_str)
         .ok_or_else(|| EngineError::BadParams { cmd: "layer.videoLayers.newVideoLayerFromFile".into(), msg: "need `path`".into() })?
         .to_string();
-    let fps = p.get("fps").and_then(Value::as_f64).unwrap_or(30.0) as f32;
+    let fps = crate::timeline_cmds::fps_param("layer.videoLayers.newVideoLayerFromFile", p)?.unwrap_or(30.0);
     let fmt = s.active().ok_or(EngineError::NoDocument)?.doc.pixel_format();
     let frames = load_frames(&path, fmt)?;
     let n = frames.len();
@@ -301,10 +301,10 @@ fn replace_footage(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn interpret_footage(s: &mut Session, p: &Value) -> Result<Value> {
-    let fps = p.get("fps").and_then(Value::as_f64);
+    let fps = crate::timeline_cmds::fps_param("layer.videoLayers.interpretFootage", p)?;
     edit_video(s, "Interpret Footage", move |v, _| {
         if let Some(f) = fps {
-            v.fps = f as f32;
+            v.fps = f;
         }
         Ok(())
     })

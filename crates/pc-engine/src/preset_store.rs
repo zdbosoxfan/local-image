@@ -76,7 +76,8 @@ pub trait PresetBackend: Send {
     /// Every file in the store with its size in bytes (the top level plus [`TIPS_DIR`]).
     /// A missing store is empty, not an error.
     fn list(&self) -> Result<Vec<(String, u64)>, String>;
-    /// Read a file, failing when it is larger than `max` bytes.
+    /// Read a file, failing when it is larger than `max` bytes. A missing file fails with
+    /// exactly "{name}: not found".
     fn read(&self, name: &str, max: u64) -> Result<Vec<u8>, String>;
     /// Replace a file atomically (a crash leaves the old or the new file, never half of one).
     fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String>;
@@ -588,9 +589,11 @@ fn load_actions(backend: &dyn PresetBackend, warnings: &mut Vec<String>) -> Opti
     }
 }
 
+/// Only the exact "{name}: not found" from [`PresetBackend::read`]: an OS message such as
+/// "Too many open files (os error 24)" is an unreadable file, and treating it as missing would
+/// let the next save overwrite the user's file.
 fn missing_file(err: &str) -> bool {
-    let lower = err.to_ascii_lowercase();
-    lower.contains("not found") || lower.contains("no such file") || lower.contains("os error 2")
+    err.ends_with(": not found")
 }
 
 /// Read and decode tips, in parallel on native targets.

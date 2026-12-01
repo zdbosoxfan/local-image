@@ -111,25 +111,20 @@ impl State {
         }
         self.map.clone().ok_or_else(|| "paint gesture unavailable".into())
     }
+    /// Object > Live Paint > Make on the targets; the new group becomes the target.
+    pub fn make(&mut self, s: &mut Session) -> Result<(), String> {
+        let ids = self.gesture(s).and_then(|g| g.commit(s, Action::Make { gap: self.gap }).map_err(|e| e.to_string()))?;
+        self.set_targets(ids);
+        Ok(())
+    }
     pub fn display_document(&self, s: &Session) -> Option<(Arc<Document>, u64)> {
         self.drag.as_ref().filter(|d| d.gesture.is_current(s)).and_then(|_| self.preview.clone().map(|p| (p, self.key)))
     }
-    pub fn shortcuts(&mut self, s: &mut Session, ctx: &egui::Context, keymap: Keymap, enabled: bool) {
+    pub fn shortcuts(&mut self, ctx: &egui::Context, keymap: Keymap, enabled: bool) {
         if !enabled || ctx.egui_wants_keyboard_input() {
             return;
         }
         let mods = ctx.input(|i| i.modifiers);
-        let make = ctx.input_mut(|i| i.consume_key(Modifiers::ALT | Modifiers::COMMAND, Key::X));
-        if make {
-            let result = self.gesture(s).and_then(|g| g.commit(s, Action::Make { gap: self.gap }).map_err(|e| e.to_string()));
-            match result {
-                Ok(ids) => {
-                    self.set_targets(ids);
-                    self.set_tool(Some(Tool::Bucket));
-                }
-                Err(e) => self.error = Some(e),
-            }
-        }
         if mods.command || mods.ctrl || mods.alt {
             return;
         }

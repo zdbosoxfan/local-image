@@ -329,6 +329,22 @@ fn workspace_never_replaces_an_original_and_rejects_escapes() {
     assert!(root.join("shots/a.png").is_file());
 }
 
+#[test]
+fn import_refuses_a_path_that_is_not_a_string() {
+    let (_root, mut lib) = workspace("ws-path-type");
+    let e = call_tool(&mut lib, "library_import", &json!({"paths": [1, "shots"]})).unwrap_err();
+    assert!(e.contains("`paths[0]`") && e.contains('1'), "{e}");
+    assert!(lib.session.visible_cloned().is_empty(), "nothing was imported");
+}
+
+#[test]
+fn export_refuses_an_id_that_is_not_a_photo_id() {
+    let (root, mut lib) = workspace("ws-export-id-type");
+    let e = call_tool(&mut lib, "library_export", &json!({"ids": ["x"], "dir": "out"})).unwrap_err();
+    assert!(e.contains("`ids[0]`") && e.contains("\"x\""), "{e}");
+    assert_eq!(std::fs::read_dir(root.join("out")).unwrap().count(), 0, "nothing was exported");
+}
+
 #[cfg(unix)]
 #[test]
 fn workspace_reads_never_follow_a_link_out_of_the_root() {

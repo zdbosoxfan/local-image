@@ -79,6 +79,7 @@
 	An export is already running	Ekspor sedang berjalan
 	Analyse photos before review	Analisis foto sebelum peninjauan
 	Analysis is already running	Analisis sedang berjalan
+	Assisted Culling is already running	Penyortiran Berbantuan sedang berjalan
 	Aperture	Bukaan
 	Application	Aplikasi
 	Applies adjustments to just part of the photo.	Menerapkan penyesuaian hanya pada sebagian foto.
@@ -766,11 +767,9 @@
 	Local Image Help	Bantuan Local Image
 	Local Image Preset	Preset Local Image
 	Local Image Presets	Preset Local Image
-	Local Image Website	Situs Web Local Image
 	Local Image couldn't find where to keep your library.	Local Image tidak dapat menemukan tempat untuk menyimpan perpustakaan Anda.
 	Local Image couldn't open the library at	Local Image tidak dapat membuka perpustakaan di
 	Local Image on GitHub	Local Image di GitHub
-	Local Image website	Situs web Local Image
 	Local Image — Second Window	Local Image — Jendela Kedua
 	Local folders	Folder lokal
 	Local library — no cloud account needed	Perpustakaan lokal — tidak memerlukan akun cloud
@@ -1590,3 +1589,11 @@
 	Export sessions as folders	Ekspor sesi sebagai folder
 	Colour	Warna
 	Monochrome (default)	Monokrom (default)
+	Slideshow · Space pauses · Esc ends	Tayangan Slide · Spasi menjeda · Esc mengakhiri
+	Info Overlay Off	Overlay Info Nonaktif
+	Info Overlay: File	Overlay Info: File
+	Info Overlay: Exposure	Overlay Info: Eksposur
+	Settings pasted	Pengaturan ditempel
+	Edit settings copied	Pengaturan edit disalin
+	Remove this face box (undo with Edit ▸ Undo)	Hapus kotak wajah ini (urungkan dengan Edit ▸ Urungkan)
+	Click to clear these filters	Klik untuk menghapus filter ini

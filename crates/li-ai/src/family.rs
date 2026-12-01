@@ -576,17 +576,23 @@ impl Family {
         if let Some(c) = model.capabilities {
             f.capabilities = c;
         }
-        if let Some(p) = &model.pipeline {
-            let mut base = serde_json::to_value(&f.pipeline).unwrap_or_default();
-            merge(&mut base, p);
-            if let Ok(p) = serde_json::from_value(base) {
-                f.pipeline = p;
-            }
+        // `validate` rejects profiles whose overrides don't read, so this always applies.
+        if let Some(p) = &model.pipeline
+            && let Ok(p) = f.pipeline_with(p)
+        {
+            f.pipeline = p;
         }
         if let Some(v) = model.vram_gb {
             f.vram_gb = v;
         }
         f
+    }
+
+    /// The family pipeline with a model or file override deep-merged into it.
+    fn pipeline_with(&self, over: &Value) -> serde_json::Result<Pipeline> {
+        let mut base = serde_json::to_value(&self.pipeline)?;
+        merge(&mut base, over);
+        serde_json::from_value(base)
     }
 
     pub fn lora_fits(&self, lora_family: &str) -> bool {
@@ -775,6 +781,9 @@ pub fn validate(f: &Family) -> Result<()> {
         if m.key.is_empty() {
             bail!("family {}: a model has no key", f.id);
         }
+        if let Some(p) = &m.pipeline {
+            f.pipeline_with(p).with_context(|| format!("family {}: model {} has an unreadable pipeline override", f.id, m.key))?;
+        }
         for p in &m.presets {
             for file in &p.files {
                 if file.sha256.len() != 64 || !file.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -792,6 +801,11 @@ pub fn validate(f: &Family) -> Result<()> {
                     bail!("{}: {} is not a supported weights file", m.key, file.name);
                 }
             }
+        }
+    }
+    for r in &f.file_overrides {
+        if let Some(p) = &r.pipeline {
+            f.pipeline_with(p).with_context(|| format!("family {}: a file override has an unreadable pipeline", f.id))?;
         }
     }
     Ok(())
@@ -896,6 +910,13 @@ pub fn load(dir: &Path) -> Registry {
     }
     let (families, _) = build_tolerant(&raw);
     sources.retain(|id, _| families.iter().any(|f| &f.id == id));
+    Registry { families, sources, errors }
+}
+
+/// The built-in profiles alone, without cached updates or the user's own.
+pub fn builtin() -> Registry {
+    let (families, errors) = build_tolerant(&embedded_raw());
+    let sources = families.iter().map(|f| (f.id.clone(), "built-in".to_owned())).collect();
     Registry { families, sources, errors }
 }
 
@@ -1086,6 +1107,22 @@ mod tests {
         let mut raw = embedded();
         raw.insert("future".into(), serde_json::json!({"schema": 99, "id": "future", "label": "F"}));
         assert!(build(&raw).unwrap().iter().all(|f| f.id != "future"));
+    }
+
+    #[test]
+    fn unreadable_pipeline_overrides_reject_the_profile() {
+        let sd15: Value = serde_json::from_str(EMBEDDED.iter().find(|(k, _)| *k == "sd15").unwrap().1).unwrap();
+        let bad = serde_json::json!({"loader": "no-such-loader"});
+        let mut by_model = sd15.clone();
+        by_model["models"] = serde_json::json!([{"key": "typo", "pipeline": bad}]);
+        let mut by_file = sd15;
+        by_file["file_overrides"] = serde_json::json!([{"patterns": ["typo"], "pipeline": bad}]);
+        for profile in [by_model, by_file] {
+            let mut raw = embedded();
+            raw.insert("sd15".into(), profile);
+            let err = build(&raw).unwrap_err().to_string();
+            assert!(err.contains("pipeline"), "{err}");
+        }
     }
 
     #[test]

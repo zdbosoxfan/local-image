@@ -105,6 +105,17 @@ fn live_paint42_stale_wrong_document_locked_and_invalid_targets_are_atomic() {
     assert!(Capture::begin(&s, &ids).is_err());
 }
 #[test]
+fn clipped_paint_target_refusal_asks_for_no_clipping_or_masks() {
+    let (mut s, ids) = fixture();
+    s.edit("Clip", |doc, _| {
+        doc.layer_mut(ids[1]).unwrap().clipped = true;
+        Ok(())
+    })
+    .unwrap();
+    let err = Capture::begin(&s, &ids).unwrap_err().to_string();
+    assert!(err.contains("no clipping or masks"), "{err}");
+}
+#[test]
 fn review_regression_live_paint42_queries_are_unjournaled_and_missing_data_fails_closed() {
     let (mut s, ids) = fixture();
     let c = Capture::begin(&s, &ids).unwrap();

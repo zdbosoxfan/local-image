@@ -334,3 +334,21 @@ fn appearance_long_cubic_subpath_is_rejected_before_flatten_allocation() {
     };
     assert!(render_shape(&sh, None, &[], PixelFormat::RGBA8, Rect::new(0, 0, 48, 48)).unwrap_err().contains("flattening"));
 }
+
+#[test]
+fn appearance_point_budget_counts_the_fill_flattening() {
+    let mut p = crate::shapes::ellipse(0., 0., 400., 300.);
+    let wave = Subpath {
+        knots: vec![
+            photocraft_doc::Knot::corner(0., 0.),
+            photocraft_doc::Knot::smooth(photocraft_geom::Point::new(50., 0.), photocraft_geom::Point::new(20., 90.), photocraft_geom::Point::new(80., -90.)),
+            photocraft_doc::Knot::corner(100., 0.),
+        ],
+        closed: false,
+        op: photocraft_doc::PathOp::Combine,
+    };
+    p.subpaths.push(wave);
+    let filled: usize = p.subpaths.iter().map(|s| crate::flatten_subpath(s, DEFAULT_TOLERANCE * 0.1).pts.len()).sum();
+    let counted = geometry::validate_path(&p).unwrap();
+    assert!(counted >= filled, "budget counted {counted} points, fill_rasterizer flattens {filled}");
+}

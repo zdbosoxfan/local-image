@@ -131,7 +131,7 @@ fn layered_32bit_export_reimports_render_equal() {
 #[test]
 fn photoshop_32bit_corpus_round_trip() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/photoshop/adjustments");
-    assert!(root.is_dir(), "{} is missing: run `cargo xtask corpus --all`", root.display());
+    assert!(root.is_dir(), "{} is missing: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", root.display());
     let mut files = Vec::new();
     for dir in ["rgb32", "gray32"] {
         for e in std::fs::read_dir(root.join(dir)).unwrap() {
@@ -164,8 +164,8 @@ fn photoshop_32bit_corpus_round_trip() {
 /// Photoshop saves a transparent 32-bit document with a positive layer count and an `Mt32`
 /// ("Saving Merged Transparency") global block: the merged image's first extra channel is its
 /// transparency, and opening the file doesn't turn it into an alpha channel. Photoshop names that
-/// channel "Transparency", which marks it on its own in a file whose layers sit in `Lr32`
-/// (PhotoCraft cd75fa78e, #4654), so the unmarked file names it otherwise.
+/// channel "Transparency", which marks it on its own in a file whose layers sit in `Lr32`, so the
+/// unmarked file names it otherwise.
 #[test]
 fn mt32_marks_the_merged_transparency() {
     let mut doc = Document::new("transparent", Size::new(2, 1), ColorMode::Rgb, SampleType::F32);

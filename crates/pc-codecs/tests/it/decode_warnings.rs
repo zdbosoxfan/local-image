@@ -234,6 +234,27 @@ fn animated_webp_warns_and_keeps_the_first_frame() {
     }
 }
 
+#[test]
+fn damaged_webp_metadata_is_dropped_with_a_warning() {
+    let mut img = solid(COLOURS[0]);
+    img.meta.xmp = Some("<x:xmpmeta>damaged</x:xmpmeta>".into());
+    let full = encode(&img, Format::WebP, &EncodeOptions::default()).unwrap();
+    let intact = decode(&full).unwrap();
+    assert_eq!(intact.warnings, []);
+    // The XMP chunk is the last one: cut short, or not UTF-8.
+    let cut = &full[..full.len() - 4];
+    let mut not_utf8 = full.clone();
+    let at = not_utf8.windows(7).position(|w| w == b"damaged").unwrap();
+    not_utf8[at] = 0xFF;
+    for (case, bytes) in [("cut short", cut), ("not UTF-8", &not_utf8[..])] {
+        let back = decode(bytes).unwrap();
+        assert_eq!(back.meta.xmp, None, "{case}");
+        let warnings: Vec<String> = back.warnings.iter().map(ToString::to_string).collect();
+        assert_eq!(warnings, ["the WebP file's XMP metadata is damaged and was not imported"], "{case}");
+        assert_eq!(back.to_rgba8(), intact.to_rgba8(), "{case}: pixels");
+    }
+}
+
 /// A TIFF with one IFD per entry: `(NewSubfileType, sample type)`.
 fn tiff(ifds: &[(u32, SampleType)]) -> Vec<u8> {
     use tiff::encoder::{TiffEncoder, colortype};
@@ -289,7 +310,7 @@ fn tiff_thumbnails_and_masks_are_not_pages() {
 fn single_images_carry_no_warnings() {
     for f in rw_formats() {
         let img = synth(9, 7, ChannelLayout::Rgba, SampleType::U8, 5, 0.2);
-        let Ok(bytes) = encode(&img, f, &EncodeOptions::default()) else { continue };
+        let bytes = encode(&img, f, &EncodeOptions::default()).unwrap();
         assert_eq!(decode(&bytes).unwrap().warnings, [], "{f:?}");
     }
 }

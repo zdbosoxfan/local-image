@@ -25,6 +25,34 @@ fn locked_text_rejects_edits_without_history() {
 }
 
 #[test]
+fn locked_text_rejects_every_text_edit_without_history() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 300, "height": 100})).unwrap();
+    let id = s.execute("type.create", json!({"x": 10, "y": 50, "text": "Teh", "size": 12})).unwrap()["layer"].as_u64().unwrap();
+    // A second, unlocked type layer keeps the commands enabled.
+    s.execute("type.create", json!({"x": 10, "y": 90, "text": "zzz", "size": 12})).unwrap();
+    let found = s.execute("edit.findAndReplaceText", json!({"find": "Teh", "action": "find"})).unwrap();
+    assert_eq!(found["found"]["layer"].as_u64(), Some(id));
+    s.execute("layer.setProps", json!({"layer": id, "locked": true})).unwrap();
+    let text = |s: &Session| match &s.active().unwrap().doc.layer(photocraft_doc::LayerId(id)).unwrap().content {
+        photocraft_doc::LayerContent::Text(t) => t.text.clone(),
+        _ => panic!("expected text"),
+    };
+    let history = s.active().unwrap().history.past_len();
+    for (cmd, params) in [
+        ("type.insertText", json!({"layer": id, "text": "b"})),
+        ("edit.checkSpelling", json!({"action": "change", "layer": id, "start": 0, "end": 3, "word": "Teh", "replace": "The"})),
+        ("type.pasteLoremIpsum", json!({"layer": id})),
+        ("edit.findAndReplaceText", json!({"find": "Teh", "replace": "x", "action": "change"})),
+    ] {
+        let result = s.execute(cmd, params);
+        assert!(result.as_ref().is_err_and(|e| e.to_string().contains("locked")), "{cmd}: {result:?}");
+        assert_eq!(text(&s), "Teh", "{cmd}");
+        assert_eq!(s.active().unwrap().history.past_len(), history, "{cmd}");
+    }
+}
+
+#[test]
 fn all_lock_blocks_mask_painting_but_pixel_lock_permits_it() {
     let mut s = session();
     s.execute("layer.new.layer", json!({})).unwrap();

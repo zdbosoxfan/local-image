@@ -22,13 +22,14 @@ pub fn installed() -> Option<li_seg::InUse> {
     li_seg::Group::Subject.in_use(&models_dir())
 }
 
-/// `"engine"`: `auto` (learned when installed), `classic` or `learned` (an error without a model).
-pub fn wanted(p: &Value) -> std::result::Result<bool, String> {
+/// The subject model `"engine"` asks for: `auto` (the installed one, if any), `classic` (none) or
+/// `learned` (an error without a model). Any other value is an error.
+pub fn requested_model(p: &Value) -> std::result::Result<Option<SubjectModel>, String> {
     match p.get("engine").and_then(Value::as_str).unwrap_or("auto") {
-        "classic" => Ok(false),
-        "learned" if SubjectModel::current().is_none() => Err("no selection model is installed (Edit › Preferences › Local AI…)".into()),
-        "learned" => Ok(true),
-        _ => Ok(SubjectModel::current().is_some()),
+        "auto" => Ok(SubjectModel::current()),
+        "classic" => Ok(None),
+        "learned" => SubjectModel::current().map(Some).ok_or_else(|| "no selection model is installed (Edit › Preferences › Local AI…)".into()),
+        other => Err(format!("unknown engine {other:?}: expected auto, classic or learned")),
     }
 }
 
@@ -408,6 +409,11 @@ mod tests {
 
     #[test]
     fn classic_engine_needs_no_model() {
-        assert_eq!(wanted(&serde_json::json!({"engine": "classic"})), Ok(false));
+        assert!(matches!(requested_model(&serde_json::json!({"engine": "classic"})), Ok(None)));
+    }
+
+    #[test]
+    fn unknown_engine_is_refused() {
+        assert!(requested_model(&serde_json::json!({"engine": "learnd"})).is_err());
     }
 }

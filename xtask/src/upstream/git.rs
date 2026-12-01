@@ -71,15 +71,15 @@ pub(super) fn off_main(clone: &Path, upstream: &Upstream, sha: &str) -> Result<O
 }
 
 /// Whether `rev` of `repo` has a file or directory at `path` (`""` is the root). It reads trees
-/// only: `cat-file -e` would download a file's blob in a blob-less clone.
+/// only: `cat-file -e` would download a file's blob in a blob-less clone. A `rev` git cannot
+/// read is an error, not an absent path.
 pub(super) fn has_path(repo: &Path, rev: &str, path: &str) -> Result<bool> {
     let mut ls = vec!["ls-tree", "-z", rev];
     let path = path.trim_end_matches('/');
     if !path.is_empty() {
         ls.extend(["--", path]);
     }
-    let out = git(repo).args(&ls).stderr(Stdio::null()).output().context("could not run git")?;
-    Ok(out.status.success() && !out.stdout.is_empty())
+    Ok(!git_out(repo, &ls)?.is_empty())
 }
 
 /// Whether any parent of `commit` holds `path`.

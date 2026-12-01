@@ -79,6 +79,7 @@
 	An export is already running	내보내기가 이미 실행 중입니다.
 	Analyse photos before review	검토 전에 사진 분석
 	Analysis is already running	분석이 이미 실행 중입니다.
+	Assisted Culling is already running	보조 컬링이 이미 실행 중입니다.
 	Aperture	조리개
 	Application	응용 프로그램
 	Applies adjustments to just part of the photo.	사진의 일부에만 조정을 적용합니다.
@@ -766,11 +767,9 @@
 	Local Image Help	Local Image 도움말
 	Local Image Preset	Local Image 프리셋
 	Local Image Presets	Local Image 프리셋
-	Local Image Website	Local Image 웹사이트
 	Local Image couldn't find where to keep your library.	Local Image에서 라이브러리를 보관할 위치를 찾을 수 없습니다.
 	Local Image couldn't open the library at	Local Image에서 라이브러리를 열 수 없습니다:
 	Local Image on GitHub	GitHub의 Local Image
-	Local Image website	Local Image 웹사이트
 	Local Image — Second Window	Local Image — 보조 창
 	Local folders	로컬 폴더
 	Local library — no cloud account needed	로컬 라이브러리 — 클라우드 계정 불필요
@@ -1590,3 +1589,11 @@
 	Export sessions as folders	세션을 폴더로 내보내기
 	Colour	색상
 	Monochrome (default)	모노크롬 (기본값)
+	Slideshow · Space pauses · Esc ends	슬라이드 쇼 · Space로 일시 정지 · Esc로 종료
+	Info Overlay Off	정보 오버레이 끔
+	Info Overlay: File	정보 오버레이: 파일
+	Info Overlay: Exposure	정보 오버레이: 노출
+	Settings pasted	설정을 붙여넣었습니다
+	Edit settings copied	편집 설정을 복사했습니다
+	Remove this face box (undo with Edit ▸ Undo)	이 얼굴 상자 제거 (편집 ▸ 실행 취소로 되돌리기)
+	Click to clear these filters	클릭하여 이 필터 지우기

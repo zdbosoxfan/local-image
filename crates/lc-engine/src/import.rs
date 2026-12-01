@@ -977,7 +977,7 @@ impl ImportJob {
                 // and names the copy when the file itself has none
                 let raw = info.kind == MediaKind::Raw;
                 let packet = crate::sidecar::find_sidecar_for_import(&stems, self.naming, &path)
-                    .and_then(|f| std::fs::read_to_string(f).ok())
+                    .and_then(|f| crate::sidecar::read_sidecar_text(&f))
                     .or_else(|| info.xmp.clone().filter(|_| raw));
                 let sidecar = packet.and_then(|x| match crate::sidecar::parse_sidecar(&x, raw) {
                     Ok(sc) => Some(sc),

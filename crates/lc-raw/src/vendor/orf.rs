@@ -576,7 +576,7 @@ mod tests {
         // the table without the gap: sizes no longer add up
         let bad = two_field(false);
         assert!(crate::decode(&bad).is_err());
-        // Classification of this native layout; the public entry point now tries rawler too.
+        // The native decoder alone refuses this layout as unsupported.
         let e = decode(&bad, Mode::Full).map(|_| ());
         assert!(matches!(e, Err(RawError::Unsupported(_))), "{e:?}");
     }

@@ -2224,53 +2224,6 @@ mod tests {
         assert_eq!((s.quad[1], s.quad[2]), ([100.0, -10.0], [100.0, 60.0]));
     }
 
-    /// `cargo test --release -p photocraft-ui-egui transform_preview_bench -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn transform_preview_bench() {
-        let (w, h) = (6000, 4000);
-        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
-        app.session.execute("file.new", json!({"width": w, "height": h})).unwrap();
-        app.sync_views();
-        app.session.execute("layer.new.layer", json!({})).unwrap();
-        app.session.execute("filter.render.clouds", json!({})).unwrap();
-        let ctx = gpu_ctx();
-        let t0 = std::time::Instant::now();
-        begin(&mut app, &ctx).unwrap();
-        let begin_ms = t0.elapsed().as_secs_f64() * 1e3;
-        // The same with a linked layer mask applied to the texels (#205).
-        cancel(&mut app);
-        app.session.execute("layer.layerMask.revealAll", json!({})).unwrap();
-        app.session.execute("paint.gradient", json!({"from": [0, 0], "to": [w, 0], "colors": ["#000000", "#ffffff"], "target": "mask"})).unwrap();
-        let t0 = std::time::Instant::now();
-        begin(&mut app, &ctx).unwrap();
-        let masked_ms = t0.elapsed().as_secs_f64() * 1e3;
-        eprintln!("transform preview begin {w}x{h}: {begin_ms:.1} ms, with a linked mask {masked_ms:.1} ms");
-        let size = app.transform_preview.as_ref().unwrap().texture.size();
-        rotate_about_pivot(&mut app, 0.05);
-        let frame = |zoom: f32| {
-            let t0 = std::time::Instant::now();
-            let _ = ctx.run_ui(egui::RawInput { max_texture_side: Some(16384), ..Default::default() }, |ui| {
-                let painter = ui.ctx().layer_painter(egui::LayerId::background());
-                let xf = ViewXform {
-                    rect: egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 1000.0)),
-                    zoom,
-                    center: [3000.0, 2000.0],
-                    flip: false,
-                    rotation: 0.0,
-                };
-                draw_overlay(&app, &painter, &xf);
-            });
-            t0.elapsed().as_secs_f64() * 1e3
-        };
-        let first: Vec<f64> = [1.0, 0.25, 3.0].iter().map(|z| frame(*z)).collect();
-        let n = 50;
-        let steady = (0..n).map(|i| frame([1.0, 0.25, 3.0][i % 3])).sum::<f64>() / n as f64;
-        eprintln!(
-            "transform preview {w}x{h}: texture {size:?}, begin {begin_ms:.1} ms, first frame per level (1x, 0.25x, 3x) {first:.1?} ms, steady frame {steady:.3} ms"
-        );
-    }
-
     #[test]
     fn transform_selection_moves_only_the_outline() {
         let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());

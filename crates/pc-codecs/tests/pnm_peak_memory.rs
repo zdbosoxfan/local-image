@@ -1,10 +1,9 @@
-//! #2938: `Limits::max_alloc` budgets the decoded pixel buffer, so the PNM decoder must not build a
-//! wider scratch copy (it used to collect one `u32` per sample, four times an 8-bit image) next to it.
+//! #2938: `Limits::max_alloc` budgets the decoded pixel buffer, so the PNM decoder must decode
+//! straight into it, with no wider scratch copy (such as one `u32` per sample) beside it.
 //!
 //! This file holds a single test so it runs in its own process: it reads the process's peak RSS
 //! (`VmHWM`, Linux only) and nothing else may allocate meanwhile.
 
-#[cfg(target_os = "linux")]
 fn peak_rss_bytes() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
@@ -12,8 +11,8 @@ fn peak_rss_bytes() -> Option<u64> {
     Some(kib * 1024)
 }
 
-#[cfg(target_os = "linux")]
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads peak RSS from /proc, which only Linux has")]
 fn pnm_decode_peak_memory_stays_near_the_output_size() {
     use photocraft_codecs::*;
 
@@ -21,11 +20,9 @@ fn pnm_decode_peak_memory_stays_near_the_output_size() {
     let out_bytes = (SIDE * SIDE) as u64;
     let mut file = format!("P5\n{SIDE} {SIDE}\n255\n").into_bytes();
     file.extend((0..out_bytes).map(|i| (i % 251) as u8));
-    // Writing 5 resets the peak RSS to the current RSS; skip where the kernel doesn't allow it.
-    if std::fs::write("/proc/self/clear_refs", "5").is_err() {
-        return;
-    }
-    let Some(before) = peak_rss_bytes() else { return };
+    // Writing 5 resets the peak RSS to the current RSS.
+    std::fs::write("/proc/self/clear_refs", "5").expect("reset peak RSS through /proc/self/clear_refs");
+    let before = peak_rss_bytes().expect("read VmHWM from /proc/self/status");
     let img = decode(&file).unwrap();
     let after = peak_rss_bytes().unwrap();
     assert_eq!(img.data().len() as u64, out_bytes);

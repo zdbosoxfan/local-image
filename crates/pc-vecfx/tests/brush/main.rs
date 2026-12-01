@@ -22,7 +22,7 @@ fn bounds(p: &Path) -> (f64, f64, f64, f64) {
     photocraft_pathops::bounds(p).unwrap().unwrap()
 }
 #[test]
-fn brush17_calligraphic_width_has_independent_ellipse_and_flat_nib_oracles() {
+fn calligraphic_width_has_independent_ellipse_and_flat_nib_oracles() {
     for (angle, roundness, expected) in [(0., 0.2, 2.), (90., 0.2, 10.), (45., 0.2, 52_f64.sqrt()), (30., 0., 5.)] {
         let s = stroke(Brush::Calligraphic(Calligraphic { angle, roundness, size: 1. }), 0, 10.);
         let p = project(&line(&[(0., 0.), (100., 0.)]), &s).unwrap();
@@ -33,7 +33,7 @@ fn brush17_calligraphic_width_has_independent_ellipse_and_flat_nib_oracles() {
     }
 }
 #[test]
-fn brush17_pressure_uses_arc_length_and_zero_width_lens_area() {
+fn pressure_uses_arc_length_and_zero_width_lens_area() {
     let samples = [(Point::new(0., 0.), 0.), (Point::new(20., 0.), 1.), (Point::new(100., 0.), 0.)];
     let profile = pressure_profile(&samples, 20.).unwrap();
     assert_eq!(profile.points[1].t, 0.2);
@@ -45,7 +45,7 @@ fn brush17_pressure_uses_arc_length_and_zero_width_lens_area() {
     assert!(!photocraft_pathops::contains(&p[0], Point::new(20., 10.1)).unwrap());
 }
 #[test]
-fn brush17_pattern_straight_spacing_and_fit_modes_are_exact() {
+fn pattern_straight_spacing_and_fit_modes_are_exact() {
     for (fit, length, count, spacing) in
         [(PatternFit::Stretch, 104., 10, 10.4), (PatternFit::AddSpace, 109., 10, 11.), (PatternFit::Approximate, 100., 10, 10.)]
     {
@@ -61,7 +61,7 @@ fn brush17_pattern_straight_spacing_and_fit_modes_are_exact() {
     }
 }
 #[test]
-fn brush17_pattern_corners_and_ends_reserve_tile_lengths() {
+fn pattern_corners_and_ends_reserve_tile_lengths() {
     let p = PatternBrush { side: rect(10., 4.), inner_corner: Some(rect(6., 6.)), outer_corner: Some(rect(6., 6.)), spacing: 0., ..Default::default() };
     let square = Path::new(vec![Subpath::polygon(&[(0., 0.), (100., 0.), (100., 100.), (0., 100.)])]);
     let out = project(&square, &stroke(Brush::Pattern(p), 0, 1.)).unwrap();
@@ -73,7 +73,7 @@ fn brush17_pattern_corners_and_ends_reserve_tile_lengths() {
     assert_eq!(bounds(&out[1]).2, 100.);
 }
 #[test]
-fn brush17_art_stretch_proportions_guides_and_corner_mapping() {
+fn art_stretch_proportions_guides_and_corner_mapping() {
     for (scale, width, height) in [(ArtScale::Stretch, 2., 8.), (ArtScale::Proportional, 1., 80.), (ArtScale::BetweenGuides { start: 0.2, end: 0.8 }, 1., 4.)] {
         let a = ArtBrush { art: rect(10., 4.), scale, width, ..Default::default() };
         let p = project(&line(&[(20., 50.), (220., 50.)]), &stroke(Brush::Art(a), 0, 1.)).unwrap();
@@ -100,7 +100,7 @@ fn art_proportional_grows_with_the_stroke_weight() {
     }
 }
 #[test]
-fn brush17_art_tight_folds_are_finite_bounded_and_normalized() {
+fn art_tight_folds_are_finite_bounded_and_normalized() {
     let a = ArtBrush { art: rect(10., 4.), ..Default::default() };
     for pts in [&[(0., 0.), (20., 0.), (0.1, 0.01)][..], &[(0., 0.), (0., 0.), (10., 0.), (10., 1.), (0., 1.)][..]] {
         let paths = project(&line(pts), &stroke(Brush::Art(a.clone()), 0, 2.)).unwrap();
@@ -112,7 +112,7 @@ fn brush17_art_tight_folds_are_finite_bounded_and_normalized() {
     }
 }
 #[test]
-fn brush17_scatter_is_byte_identical_across_threads_and_seed_changes_it() {
+fn scatter_is_byte_identical_across_threads_and_seed_changes_it() {
     let s = stroke(Brush::Scatter(Scatter { art: rect(4., 4.), ..Default::default() }), 7, 1.);
     let path = line(&[(0., 0.), (300., 0.)]);
     let expected = serde_json::to_vec(&project(&path, &s).unwrap()).unwrap();
@@ -130,7 +130,7 @@ fn brush17_scatter_is_byte_identical_across_threads_and_seed_changes_it() {
     assert_ne!(expected, serde_json::to_vec(&project(&path, &changed).unwrap()).unwrap());
 }
 #[test]
-fn brush17_degenerate_hostile_and_overbudget_inputs_return_errors() {
+fn degenerate_hostile_and_overbudget_inputs_return_errors() {
     let s = stroke(Brush::Calligraphic(Default::default()), 0, 10.);
     assert_eq!(project(&line(&[(1., 1.), (1., 1.)]), &s), Err(Error::Degenerate));
     assert_eq!(project(&line(&[(f64::NAN, 0.), (10., 0.)]), &s), Err(Error::Invalid));
@@ -142,7 +142,7 @@ fn brush17_degenerate_hostile_and_overbudget_inputs_return_errors() {
     assert_eq!(project(&line(&[(0., 0.), (10., 0.)]), &bad), Err(Error::Invalid));
 }
 #[test]
-fn brush17_versioned_native_references_keep_resources_and_reject_unknowns() {
+fn versioned_native_references_keep_resources_and_reject_unknowns() {
     for (_, brush) in presets() {
         let r = Resource { brush, seed: 42 };
         let reference = r.reference().unwrap();

@@ -567,6 +567,21 @@ fn ux_swatches_context_menus_on_swatch_and_group() {
     assert!(user_book(&h).groups.is_empty());
 }
 #[test]
+fn swatch_context_menu_disables_move_past_folder_ends() {
+    let mut h = harness(app());
+    h.run();
+    h.get_by_label("Starter 1").click_secondary();
+    h.run();
+    assert!(disabled(&h, "Move Earlier"), "first in its folder");
+    assert!(!disabled(&h, "Move Later"));
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.get_by_label("Starter 40").click_secondary();
+    h.run();
+    assert!(!disabled(&h, "Move Earlier"));
+    assert!(disabled(&h, "Move Later"), "last in its folder");
+}
+#[test]
 fn ux_swatches_segmented_scope_search_clear_and_hints_in_tooltips() {
     let mut h = harness(app());
     h.run();

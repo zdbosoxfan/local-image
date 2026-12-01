@@ -403,3 +403,41 @@ fn shortcut_catalog_mask_tool_labels_are_translated() {
     assert_eq!(label("library::alias/tool.linear/L"), li_i18n::library::tr(Lang::De, "{action} (alternate)").replace("{action}", gradient));
     assert_eq!(label("library::tool.erase"), li_i18n::library::tr(Lang::De, "Erase mask"));
 }
+
+/// Menu commands toast in the UI language, fixed labels and formatted messages alike; a keyword
+/// the user typed keeps its spelling.
+#[test]
+fn menu_command_toasts_are_translated() {
+    let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+    app.run("app.language.german", serde_json::json!({})).unwrap();
+    let mut toast = |id: &str, params: serde_json::Value| {
+        app.run(id, params).unwrap();
+        app.ui.toast.take().map(|(text, _)| text).unwrap_or_default()
+    };
+    assert_eq!(toast("view.autoAdvance", serde_json::json!({})), "Automatisch weiter ein");
+    assert_eq!(toast("view.infoOverlay", serde_json::json!({"mode": "basic"})), "Info-Overlay: Datei");
+    assert_eq!(
+        toast("tool.keywordPainter", serde_json::json!({"keyword": "Sky"})),
+        "„Sky“ auftragen: Fotos anklicken, um es hinzuzufügen oder zu entfernen · Esc beendet"
+    );
+    li_i18n::set_current(Lang::En);
+}
+
+/// About ▸ Contributors paints its toggles, sort and empty-state text in the UI language, from the
+/// same catalog entries as the Compositing About dialog.
+#[test]
+fn about_contributors_tab_is_translated() {
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+    app.ui.dialog = Some(crate::state::Dialog::About);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("about_tab"), 1u8));
+    let text = painted_text(&ctx, &mut app, Lang::Ja);
+    li_i18n::set_current(Lang::En);
+    let missing: Vec<(&str, &str)> = ["Show", "Sort", "Grab bag", "Table", "Username", "Display name", "Real name", "First commit"]
+        .into_iter()
+        .map(|english| (english, li_i18n::tr(Lang::Ja, english)))
+        .filter(|(english, japanese)| japanese == english || !text.contains(japanese))
+        .collect();
+    assert!(missing.is_empty(), "untranslated in the Contributors tab: {missing:?}\n{text}");
+}

@@ -4,7 +4,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::{build_env, cargo, copy_dir, copy_distribution_attributions, dist, numeric_version, root, run, sha256_hex, target_dir, version};
+use crate::{build_env, cargo, dist, numeric_version, root, run, sha256_hex, stage_notices, target_dir, version};
 
 const ID: &str = "io.github.zdbosoxfan.LocalImage";
 
@@ -51,11 +51,7 @@ pub fn package(skip_build: bool) -> Result<()> {
     crate::link_cli(&bin)?;
     std::fs::write(contents.join("Info.plist"), info_plist(&version))?;
     std::fs::write(contents.join("PkgInfo"), "APPL????")?;
-    for file in ["README.md", "LICENSE"] {
-        std::fs::copy(root().join(file), resources.join(file))?;
-    }
-    copy_dir(&root().join("licenses"), &resources.join("licenses"))?;
-    copy_distribution_attributions(&resources)?;
+    stage_notices(&resources)?;
     make_icon(&stage, &resources)?;
     // Ad-hoc signing makes arm64 code valid locally. Developer ID signing is available to
     // distributors; a Developer ID installer identity can independently sign the .pkg below.

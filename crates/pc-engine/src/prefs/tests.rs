@@ -551,3 +551,12 @@ fn gpu_memory_preference_defaults_for_old_files_and_round_trips() {
     restored.execute("prefs.reset", json!({"path":"performance"})).unwrap();
     assert_eq!(restored.prefs().performance.gpu_memory_mb, 0);
 }
+
+#[test]
+fn colour_preferences_take_only_plain_hex_digits() {
+    for bad in ["#+f+f+f", "##0f0f0f", "#0f0f+f", "#gg0000", "#0f0f0"] {
+        assert_eq!(parse_hex(bad), None, "{bad:?}");
+    }
+    assert_eq!(parse_hex(" #0f80ff "), Some([0x0f, 0x80, 0xff]));
+    assert_eq!(parse_hex("0F80FF"), Some([0x0f, 0x80, 0xff]));
+}

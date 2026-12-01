@@ -7,7 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-# Real-file corpus tests (opt-in; `cargo xtask test-corpus`). Fail when the corpus is missing.
+# Real-file corpus tests (opt-in; `cargo test -p photocraft-codecs --features corpus`). Fail when the corpus is missing.
 corpus = []
 default = ["jxl", "parallel"]
 # AVIF *encode* via ravif (pure Rust). Decoding AVIF needs dav1d (C), so AVIF

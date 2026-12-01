@@ -282,3 +282,34 @@ fn review_regression_path_text_hit_skips_ineligible_foreground_curves() {
     }
     assert_eq!(curve_at(&doc, Point::new(90., 100.), 6.).unwrap().unwrap().0, id);
 }
+
+#[test]
+fn type_menu_spelling_and_style_edits_keep_text_on_its_path() {
+    let (mut s, curve) = session();
+    let mut c = request(&s, curve, "ABC");
+    c.edits[0].style.as_mut().unwrap().font_family = "No Such Family".into();
+    let id = publish(&mut s, &c);
+    let on_path = |s: &Session, step: &str| {
+        let doc = &s.active().unwrap().doc;
+        let l = doc.layer(id).unwrap();
+        let LayerContent::Text(t) = &l.content else { panic!() };
+        let mut expected = t.clone();
+        refresh(doc, &mut expected, l.vector.on_path.as_ref().unwrap()).unwrap();
+        assert!(t.cache == expected.cache, "{step} rendered the layer off its path");
+    };
+    s.execute("type.replaceAllMissingFonts", json!({})).unwrap();
+    on_path(&s, "Replace All Missing Fonts");
+    s.execute("type.insertText", json!({"layer": id.0, "text": "D"})).unwrap();
+    on_path(&s, "Insert Glyph");
+    s.execute("edit.checkSpelling", json!({"action": "change", "layer": id.0, "start": 0, "end": 1, "replace": "X"})).unwrap();
+    on_path(&s, "Check Spelling change");
+    s.execute("edit.checkSpelling", json!({"action": "changeAll", "word": "XBCD", "replace": "Path"})).unwrap();
+    on_path(&s, "Check Spelling change all");
+    s.execute("type.updateAllTextLayers", json!({})).unwrap();
+    on_path(&s, "Update All Text Layers");
+    let style = s.execute("type.characterStyle.new", json!({"attrs": {"size": 30}, "fromSelection": false})).unwrap()["id"].clone();
+    s.execute("type.characterStyle.apply", json!({"id": style, "layer": id.0, "range": [0, 2]})).unwrap();
+    on_path(&s, "Apply Character Style");
+    s.execute("type.characterStyle.delete", json!({"id": style})).unwrap();
+    on_path(&s, "Delete Character Style");
+}

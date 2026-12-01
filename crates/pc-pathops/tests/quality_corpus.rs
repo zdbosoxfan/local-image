@@ -60,7 +60,7 @@ fn tricky_native_corpus_and_shrinking_ratchet() {
             let expected = vector::fill_rasterizer(&oracle.transform(&Affine::scale(4.0)), 0.001).render(Rect::new(0, 0, 256, 256));
             let result = ops::boolean(&a, &b, op);
             let pass = result.as_ref().is_ok_and(|p| {
-                metrics::is_finite(p) && metrics::self_intersections(p).is_empty() && {
+                metrics::self_intersections(p).is_ok_and(|c| c.is_empty()) && {
                     let actual = vector::fill_rasterizer(&p.transform(&Affine::scale(4.0)), 0.001).render(Rect::new(0, 0, 256, 256));
                     metrics::max_abs_diff(&expected, &actual).is_ok_and(|d| d <= 2.0 / 255.0)
                 }

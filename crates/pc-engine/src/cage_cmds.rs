@@ -17,6 +17,10 @@ use crate::{EngineError, Result, Session};
 /// The command (and smart filter) id.
 pub const CAGE: &str = "edit.transform.cage";
 
+/// Most points a cage may have: the self-crossing check is quadratic in the count and the
+/// warp is linear in it per pixel.
+const MAX_CAGE_POINTS: usize = 1024;
+
 fn bad(msg: impl Into<String>) -> EngineError {
     EngineError::BadParams { cmd: CAGE.into(), msg: msg.into() }
 }
@@ -33,6 +37,9 @@ fn enabled(s: &Session) -> std::result::Result<(), String> {
 
 fn points(p: &Value, key: &str) -> Result<Vec<[f64; 2]>> {
     let a = p.get(key).and_then(Value::as_array).ok_or_else(|| bad(format!("needs \"{key}\": [[x, y], …]")))?;
+    if a.len() > MAX_CAGE_POINTS {
+        return Err(bad(format!("\"{key}\" has {} points; at most {MAX_CAGE_POINTS}", a.len())));
+    }
     a.iter()
         .map(|q| {
             let x = q.get(0).and_then(Value::as_f64);
@@ -51,7 +58,7 @@ pub fn params(p: &Value) -> Result<(CageMap, Interp)> {
         Some(c) => CageCoords::parse(c).ok_or_else(|| bad("coordinates: green|meanValue"))?,
     };
     let map = CageMap::new(&cage, &target, coords).map_err(|e| bad(e.to_string()))?;
-    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic"));
+    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(bad)?;
     Ok((map, interp))
 }
 
@@ -67,6 +74,7 @@ fn cage(s: &mut Session, p: &Value) -> Result<Value> {
         let id = p.get("layer").and_then(Value::as_u64).or_else(|| s.active().and_then(|d| d.active_layer).map(|l| l.0));
         return Ok(json!({"layer": id, "changed": false}));
     }
+    let canvas = s.active().ok_or(EngineError::NoDocument)?.doc.bounds();
     crate::distort_cmds::run_on_layer(
         s,
         CAGE,
@@ -74,7 +82,7 @@ fn cage(s: &mut Session, p: &Value) -> Result<Value> {
         p,
         true,
         &|surf, _, _| Ok(cage_warp_surface(surf, &map, interp)),
-        Some(&|m| cage_warp_gray(m, &map, interp)),
+        Some(&|m| cage_warp_gray(m, &map, interp, canvas)),
     )
 }
 
@@ -85,7 +93,7 @@ pub fn specs() -> Vec<CommandSpec> {
         label: "Cage",
         menu: &["Edit", "Transform"],
         shortcut: None,
-        params: r##"{"cage":[[x,y]…] (≥ 3 points, a polygon that doesn't cross itself),"target":[[x,y]…] (where each cage point goes),"coordinates":"green|meanValue"="green","interpolation":"bicubic|bilinear|nearest"="bicubic","layer":id?=active} → {"layer","changed"} (pixels inside the cage follow it; a smart object keeps it as a smart filter)"##,
+        params: r##"{"cage":[[x,y]…] (3 to 1024 points, a polygon that doesn't cross itself),"target":[[x,y]…] (where each cage point goes),"coordinates":"green|meanValue"="green","interpolation":"bicubic|bilinear|nearest"="bicubic","layer":id?=active} → {"layer","changed"} (pixels inside the cage follow it; a smart object keeps it as a smart filter)"##,
         enabled,
         run: cage,
         journal: true,
@@ -146,6 +154,24 @@ mod tests {
         ] {
             assert!(matches!(s.execute(CAGE, p.clone()), Err(EngineError::BadParams { .. })), "{p}");
         }
+    }
+
+    #[test]
+    fn cages_longer_than_the_limit_are_bad_params() {
+        let ring = |n: usize| -> Vec<[f64; 2]> {
+            (0..n)
+                .map(|i| {
+                    let a = std::f64::consts::TAU * i as f64 / n as f64;
+                    [50.0 + 40.0 * a.cos(), 50.0 + 40.0 * a.sin()]
+                })
+                .collect()
+        };
+        let mut s = session();
+        let c = ring(MAX_CAGE_POINTS);
+        assert_eq!(s.execute(CAGE, json!({"cage": c, "target": c})).unwrap()["changed"], json!(false));
+        let c = ring(MAX_CAGE_POINTS + 1);
+        let r = s.execute(CAGE, json!({"cage": c, "target": c}));
+        assert!(matches!(r, Err(EngineError::BadParams { .. })), "{r:?}");
     }
 
     #[test]

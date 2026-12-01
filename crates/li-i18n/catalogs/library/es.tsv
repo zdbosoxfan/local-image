@@ -79,6 +79,7 @@
 	An export is already running	Ya hay una exportación en curso
 	Analyse photos before review	Analizar fotos antes de revisar
 	Analysis is already running	El análisis ya está en curso
+	Assisted Culling is already running	El descarte asistido ya está en curso
 	Aperture	Apertura
 	Application	Aplicación
 	Applies adjustments to just part of the photo.	Aplica ajustes solo a una parte de la foto.
@@ -766,11 +767,9 @@
 	Local Image Help	Ayuda de Local Image
 	Local Image Preset	Ajuste preestablecido de Local Image
 	Local Image Presets	Ajustes preestablecidos de Local Image
-	Local Image Website	Sitio web de Local Image
 	Local Image couldn't find where to keep your library.	Local Image no pudo encontrar dónde guardar tu biblioteca.
 	Local Image couldn't open the library at	Local Image no pudo abrir la biblioteca en
 	Local Image on GitHub	Local Image en GitHub
-	Local Image website	Sitio web de Local Image
 	Local Image — Second Window	Local Image — Segunda ventana
 	Local folders	Carpetas locales
 	Local library — no cloud account needed	Biblioteca local — no se necesita cuenta en la nube
@@ -1590,3 +1589,11 @@
 	Export sessions as folders	Exportar sesiones como carpetas
 	Colour	Color
 	Monochrome (default)	Monocromo (predeterminado)
+	Slideshow · Space pauses · Esc ends	Presentación · Espacio para pausar · Esc para terminar
+	Info Overlay Off	Superposición de información desactivada
+	Info Overlay: File	Superposición de información: archivo
+	Info Overlay: Exposure	Superposición de información: exposición
+	Settings pasted	Ajustes pegados
+	Edit settings copied	Ajustes de edición copiados
+	Remove this face box (undo with Edit ▸ Undo)	Quitar este recuadro de cara (deshacer con Editar ▸ Deshacer)
+	Click to clear these filters	Haz clic para borrar estos filtros

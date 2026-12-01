@@ -51,7 +51,7 @@ fn pad(r: Rect, pad: u32, min: u32, multiple: u32, square: bool, w: u32, h: u32)
     Rect { x0, y0, x1: x0 + nw, y1: y0 + nh }
 }
 
-/// Plans an inpaint of `mask` (white = regenerate) on a `w × h` canvas. `None` when empty.
+/// Plans an inpaint of `mask` (white = regenerate) on a canvas of the mask's size. `None` when empty.
 pub fn plan(mask: &GrayImage) -> Option<Plan> {
     let (w, h) = mask.dimensions();
     let b = bbox(mask, 0)?;
@@ -95,17 +95,13 @@ pub fn noise_mask(mask: &GrayImage, p: &Plan) -> GrayImage {
 /// The compositing mask over the whole canvas: eroded and blurred, zero outside the mask bounds.
 pub fn compositing_mask(mask: &GrayImage, p: &Plan) -> GrayImage {
     let (w, h) = mask.dimensions();
-    let hard = GrayImage::from_fn(w, h, |x, y| {
-        let inside = x >= p.mask_bounds.x0 && x < p.mask_bounds.x1 && y >= p.mask_bounds.y0 && y < p.mask_bounds.y1;
-        Luma([if inside && mask.get_pixel(x, y)[0] > 0 { 255 } else { 0 }])
-    });
+    let b = p.mask_bounds;
+    let inside = |x: u32, y: u32| x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1;
+    let hard = GrayImage::from_fn(w, h, |x, y| Luma([if inside(x, y) && mask.get_pixel(x, y)[0] > 0 { 255 } else { 0 }]));
     // Grow first so the faded edge still covers the whole selection.
     let grown = dilate(&hard, p.grow);
     let m = blur_gray(&erode(&grown, p.blend / 2), p.blend as f32 / 2.0);
-    GrayImage::from_fn(w, h, |x, y| {
-        let inside = x >= p.mask_bounds.x0 && x < p.mask_bounds.x1 && y >= p.mask_bounds.y0 && y < p.mask_bounds.y1;
-        Luma([if inside { m.get_pixel(x, y)[0] } else { 0 }])
-    })
+    GrayImage::from_fn(w, h, |x, y| Luma([if inside(x, y) { m.get_pixel(x, y)[0] } else { 0 }]))
 }
 
 /// Fills the masked area of `img` with a blur of what surrounds it (normalised convolution).

@@ -156,7 +156,7 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
             Ok(finish) => {
                 let task = app.tasks.running.remove(i);
                 if task.job.is_cancelled() {
-                    app.toast(ctx, format!("{} cancelled", li_i18n::library::t(&task.label)));
+                    app.toast(ctx, li_i18n::tr_format!("{task} cancelled", task = li_i18n::library::t(&task.label)));
                 } else {
                     finish(app, ctx);
                 }
@@ -165,7 +165,7 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
             Err(TryRecvError::Disconnected) => {
                 // the worker died (a panic, already logged)
                 let t = app.tasks.running.remove(i);
-                app.toast(ctx, format!("{} failed", t.label));
+                app.toast(ctx, li_i18n::tr_format!("{task} failed", task = li_i18n::library::t(&t.label)));
             }
         }
     }
@@ -361,7 +361,7 @@ pub fn wait(app: &mut LightcraftApp, ctx: &egui::Context, timeout: std::time::Du
 /// unchanged.
 pub fn start_culling(app: &mut LightcraftApp, params: Value) -> Result<Value, String> {
     if app.tasks.is_running(CULLING) {
-        return Err("Assisted Culling is already running".into());
+        return Err(li_i18n::library::t("Assisted Culling is already running").to_string());
     }
     let work = lightcraft_engine::cmd::cull::prepare(&mut app.session, &params).map_err(|e| match e {
         lightcraft_engine::EngineError::BadParams { msg, .. } => format!("invalid parameters for `photo.analyze`: {msg}"),
@@ -376,10 +376,10 @@ pub fn start_culling(app: &mut LightcraftApp, params: Value) -> Result<Value, St
                 Ok(r) if r["discarded"] != true => {
                     app.toast(
                         ctx,
-                        format!(
-                            "Assisted Culling complete: {} scored, {} failed",
-                            r["photos"].as_array().map_or(0, Vec::len),
-                            r["failed"].as_array().map_or(0, Vec::len)
+                        li_i18n::tr_format!(
+                            "Assisted Culling complete: {scored} scored, {failed} failed",
+                            scored = r["photos"].as_array().map_or(0, Vec::len),
+                            failed = r["failed"].as_array().map_or(0, Vec::len)
                         ),
                     );
                 }
@@ -567,5 +567,29 @@ mod jobs_runner_tests {
         assert!(export.is_cancelled(), "the panel, the export and the renderer share one job");
         app.tasks.cancel(Some(CULLING));
         assert!(wait(&mut app, &ctx, std::time::Duration::from_secs(20)));
+    }
+
+    #[test]
+    fn task_toasts_and_culling_messages_follow_the_ui_language() {
+        li_i18n::set_current(li_i18n::Lang::Ja);
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+        let ctx = egui::Context::default();
+        let timeout = std::time::Duration::from_secs(60);
+        let toast = |app: &LightcraftApp| app.ui.toast.as_ref().unwrap().0.clone();
+
+        start_culling(&mut app, json!({})).unwrap();
+        assert_eq!(start_culling(&mut app, json!({})).unwrap_err(), "写真の選別補助はすでに実行中です");
+        app.tasks.cancel(Some(CULLING));
+        assert!(wait(&mut app, &ctx, timeout));
+        assert_eq!(toast(&app), "写真の選別を補助：キャンセルしました");
+
+        start_culling(&mut app, json!({})).unwrap();
+        assert!(wait(&mut app, &ctx, timeout));
+        assert!(toast(&app).starts_with("写真の選別補助が完了しました："), "{}", toast(&app));
+
+        spawn(&mut app, "Find Missing Photos", || panic!("the worker died"), |_, _, ()| {}).unwrap();
+        assert!(wait(&mut app, &ctx, timeout));
+        assert_eq!(toast(&app), "見つからない写真を検索：失敗しました");
+        li_i18n::set_current(li_i18n::Lang::En);
     }
 }

@@ -8,6 +8,9 @@ use crate::serde_defaults::{is_false, is_one, is_true, is_zero, one};
 use crate::{BlendMode, Fill, ShapeStroke};
 use serde::{Deserialize, Serialize};
 
+/// Most items one appearance stack may hold, for editing, saving and loading alike.
+pub const MAX_ITEMS: usize = 128;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Appearance {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

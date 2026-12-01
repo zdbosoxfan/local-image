@@ -1,5 +1,6 @@
-//! Complete output fingerprints from the serial kernels before the speed changes.
-//! Original fingerprints were recorded on x86_64 Linux; worker comparisons run everywhere.
+//! Serial and 8-worker demosaic and highlight segmentation output must be bit-identical and match
+//! whole-output fingerprints recorded on x86_64 Linux. Fingerprints are checked only there; worker
+//! comparisons run everywhere.
 use lightcraft_raw::highlight::{Recovery, SegmentationOptions, segmentation};
 use lightcraft_raw::{Cfa, Method, Normalized};
 use rayon::{ThreadPool, ThreadPoolBuilder};
@@ -10,11 +11,11 @@ fn pool(threads: usize) -> ThreadPool {
 fn fingerprint(values: impl IntoIterator<Item = f32>) -> u64 {
     values.into_iter().fold(0xcbf29ce484222325, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100000001b3))
 }
-fn assert_original_fingerprint(actual: u64, expected: u64, label: &str) {
+fn assert_recorded_fingerprint(actual: u64, expected: u64, label: &str) {
     // Transcendental library functions can round differently on other platforms.
     // Preserve the recorded host's strict baseline and compare worker bits on all hosts.
     if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
-        assert_eq!(actual, expected, "original scalar: {label}");
+        assert_eq!(actual, expected, "recorded fingerprint: {label}");
     }
 }
 fn sensor(w: usize, h: usize, cfa: Cfa, highlights: bool) -> Normalized {
@@ -67,7 +68,7 @@ fn demosaic_serial_bits_and_parallel_workers() {
                 let b = parallel.install(|| lightcraft_raw::demosaic(&n, method));
                 let label = format!("{w}x{h} {pat} {method:?}");
                 same_bits(a.data.iter().flatten().copied(), b.data.iter().flatten().copied(), &label);
-                assert_original_fingerprint(fingerprint(a.data.iter().flatten().copied()), *expected.next().unwrap(), &label);
+                assert_recorded_fingerprint(fingerprint(a.data.iter().flatten().copied()), *expected.next().unwrap(), &label);
             }
         }
     }
@@ -106,7 +107,7 @@ fn segmentation_serial_bits_and_parallel_workers() {
                 let label = format!("{w}x{h} {pat} {recovery:?}");
                 assert_eq!(ac, bc, "{label}");
                 same_bits(a.data.iter().copied(), b.data.iter().copied(), &label);
-                assert_original_fingerprint(fingerprint(a.data.iter().copied()), *expected.next().unwrap(), &label);
+                assert_recorded_fingerprint(fingerprint(a.data.iter().copied()), *expected.next().unwrap(), &label);
             }
         }
     }
@@ -429,12 +430,12 @@ fn check_amaze_cases(cases: &[(usize, usize, &str, u64)]) {
         let b = parallel.install(|| lightcraft_raw::demosaic(&n, Method::Amaze));
         let label = format!("{w}x{h} {pat} AMaZE");
         same_bits(a.data.iter().flatten().copied(), b.data.iter().flatten().copied(), &label);
-        assert_original_fingerprint(fingerprint(a.data.iter().flatten().copied()), expected, &label);
+        assert_recorded_fingerprint(fingerprint(a.data.iter().flatten().copied()), expected, &label);
     }
 }
 
 #[test]
-fn amaze_tall_narrow_and_padding_original_bits() {
+fn amaze_tall_narrow_and_padded_sizes_keep_recorded_bits() {
     check_amaze_cases(&[
         (4, 17, "RGGB", 0x4a43052235f3db4d),
         (4, 17, "BGGR", 0x68334101c5ae98ed),
@@ -473,7 +474,7 @@ fn amaze_tall_narrow_and_padding_original_bits() {
 
 #[test]
 #[ignore = "24 MP full-output comparison; run explicitly with --ignored"]
-fn amaze_24mp_original_bits() {
+fn amaze_24mp_keeps_recorded_bits() {
     check_amaze_cases(&[
         (6000, 4000, "RGGB", 0xceba782ab80ab846),
         (6000, 4000, "BGGR", 0x8a43a2c6650d44be),

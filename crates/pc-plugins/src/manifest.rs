@@ -167,8 +167,8 @@ impl Manifest {
         format!("{{{}}}", parts.join(","))
     }
 
-    /// Validates user `params` against the schema: missing keys take their defaults, numbers are
-    /// clamped into range, unknown keys are dropped; a value of the wrong type is an error.
+    /// Validates user `params` against the schema: missing keys take their defaults, numbers (defaults
+    /// included) are clamped into range, unknown keys are dropped; a value of the wrong type is an error.
     pub fn resolve_params(&self, params: &Value) -> Result<Map<String, Value>> {
         let given = match params {
             Value::Null => &Map::new(),
@@ -181,11 +181,11 @@ impl Manifest {
             let wrong = |what: &str| Error::Params(format!("`{k}` must be {what}"));
             let resolved = match spec {
                 ParamSpec::Number { min, max, default } => match v {
-                    None => json!(default),
+                    None => json!((*default).clamp(*min, *max)),
                     Some(v) => json!(v.as_f64().filter(|f| f.is_finite()).ok_or_else(|| wrong("a number"))?.clamp(*min, *max)),
                 },
                 ParamSpec::Int { min, max, default } => match v {
-                    None => json!(default),
+                    None => json!((*default).clamp(*min, *max)),
                     Some(v) => {
                         let f = v.as_f64().filter(|f| f.is_finite()).ok_or_else(|| wrong("a number"))?;
                         json!((f.round().clamp(*min as f64, *max as f64)) as i64)
@@ -225,10 +225,16 @@ fn ordered_params<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result
         }
         fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> std::result::Result<Self::Value, A::Error> {
             let mut out = Vec::new();
-            while let Some((k, v)) = map.next_entry::<String, ParamSpec>()? {
+            while let Some(k) = map.next_key::<String>()? {
+                // A repeated key would give one value two dialog controls, the last spec winning.
+                // Named before its spec is read or counted, so the error is about the key.
+                if out.iter().any(|(seen, _)| *seen == k) {
+                    return Err(serde::de::Error::custom(format!("parameter {k:?} is declared twice")));
+                }
                 if out.len() >= MAX_PARAMS {
                     return Err(serde::de::Error::custom(format!("too many parameters (limit {MAX_PARAMS})")));
                 }
+                let v = map.next_value::<ParamSpec>()?;
                 out.push((k, v));
             }
             Ok(out)
@@ -288,6 +294,27 @@ mod tests {
     }
 
     #[test]
+    fn out_of_range_defaults_are_clamped() {
+        let m = Manifest::parse(
+            br#"{"id":"org.example.tone","name":"Tone","kind":"filter",
+                "params":{"amount":{"type":"number","min":0,"max":100,"default":1000},
+                          "steps":{"type":"int","min":1,"max":16,"default":1000},
+                          "low":{"type":"number","min":-1,"max":1,"default":-5},
+                          "count":{"type":"int","min":3,"max":9}}}"#,
+        )
+        .unwrap();
+        let resolved = json!({"amount": 100.0, "steps": 16, "low": -1.0, "count": 3});
+        assert_eq!(Value::Object(m.resolve_params(&json!({})).unwrap()), resolved);
+        assert_eq!(Value::Object(m.resolve_params(&Value::Null).unwrap()), resolved);
+        assert_eq!(Value::Object(m.resolve_params(&json!({"amount": null, "steps": null})).unwrap()), resolved);
+        let given = m.resolve_params(&json!({"amount": 500, "steps": 500, "low": 0.5, "count": 5})).unwrap();
+        assert_eq!(Value::Object(given), json!({"amount": 100.0, "steps": 16, "low": 0.5, "count": 5}));
+        // In-range defaults are unchanged.
+        let full = Manifest::parse(FULL.as_bytes()).unwrap();
+        assert_eq!(Value::Object(full.resolve_params(&json!({})).unwrap()), json!({"amount": 50.0, "mode": "hard", "mono": false, "seed": 0}));
+    }
+
+    #[test]
     fn rejects_bad_manifests() {
         for bad in [
             "",
@@ -308,5 +335,24 @@ mod tests {
         }
         assert!(Manifest::parse(&[0xff, 0xfe]).is_err());
         assert!(Manifest::parse(&vec![b' '; MAX_MANIFEST_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn rejects_a_parameter_declared_twice() {
+        // Both entries were kept: two dialog controls for one value, and the last spec won.
+        let twice = br#"{"id":"a","name":"x","kind":"filter",
+            "params":{"n":{"type":"bool"},"n":{"type":"number","min":0,"max":1,"default":0}}}"#;
+        assert!(matches!(Manifest::parse(twice), Err(Error::Manifest(_))));
+        // The error names the key, also when the second spec is broken or past the limit.
+        let broken = br#"{"id":"a","name":"x","kind":"filter","params":{"n":{"type":"bool"},"n":{"type":"nope"}}}"#;
+        let many: Vec<String> = (0..MAX_PARAMS).map(|i| format!(r#""p{i}":{{"type":"bool"}}"#)).collect();
+        let past = format!(r#"{{"id":"a","name":"x","kind":"filter","params":{{{},"p0":{{"type":"bool"}}}}}}"#, many.join(","));
+        for (json, key) in [(&broken[..], "n"), (past.as_bytes(), "p0")] {
+            let e = Manifest::parse(json).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(e.contains(&format!("parameter {key:?} is declared twice")), "{e}");
+        }
+        // Keys differing in case are different parameters.
+        let m = Manifest::parse(br#"{"id":"a","name":"x","kind":"filter","params":{"n":{"type":"bool"},"N":{"type":"bool"}}}"#).unwrap();
+        assert_eq!(m.params_notation(), r#"{"n":bool=false,"N":bool=false}"#);
     }
 }

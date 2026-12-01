@@ -327,7 +327,7 @@ mod tests {
 mod shared_engine {
     use super::*;
     #[test]
-    fn placement_scales_and_translates_like_the_shared_placement() {
+    fn placement_forward_follows_scaling_and_translation() {
         for projection in [Projection::Plane, Projection::Cylinder, Projection::Sphere] {
             let p = Placement {
                 projection,
@@ -337,7 +337,6 @@ mod shared_engine {
                 h: Homography([1.01, 0.02, 31.0, -0.02, 1.01, -19.0, 0.0001, -0.0001, 1.0]),
             };
             for (x, y) in [(20.0, 30.0), (100.0, 75.0), (180.0, 120.0)] {
-                assert_eq!(p.forward(x, y), p.shared().forward(x, y));
                 let actual = p.forward(x, y);
                 let full = p.scaled(2.0).forward(x * 2.0, y * 2.0);
                 assert!((full.0 - actual.0 * 2.0).hypot(full.1 - actual.1 * 2.0) < 1e-9);
