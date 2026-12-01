@@ -715,11 +715,11 @@ pub fn extrema_filter(src: &[f32], w: usize, h: usize, r: usize, maximum: bool) 
 pub mod selection;
 
 #[cfg(test)]
-mod d2_tests {
+mod blur_reference_tests {
     use super::*;
 
     // Independent pre-merge matting/direct-Gaussian definition (left-to-right f32 sums).
-    fn legacy_exact(src: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
+    fn direct_gaussian_f32(src: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
         let r = (3.0 * sigma).ceil() as i64;
         let mut k: Vec<f32> = (-r..=r).map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp()).collect();
         let sum: f32 = k.iter().sum();
@@ -741,10 +741,10 @@ mod d2_tests {
     }
 
     #[test]
-    fn d2_exact_gaussian_byte_parity() {
+    fn sampled_gaussian_matches_a_direct_f32_gaussian_bit_for_bit() {
         let src: Vec<f32> = (0..17 * 9).map(|i| ((i * 37 + 19) % 101) as f32 / 100.0).collect();
         for sigma in [0.3, 0.5, 1.0, 2.0, 4.0] {
-            let expected = legacy_exact(&src, 17, 9, sigma);
+            let expected = direct_gaussian_f32(&src, 17, 9, sigma);
             let mut actual = src.clone();
             gaussian_n(&mut actual, 17, 9, 1, sigma, false);
             assert_eq!(actual.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), expected.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), "sigma {sigma}");
@@ -753,7 +753,7 @@ mod d2_tests {
     }
 
     #[test]
-    fn d2_small_sigma_706_and_variance() {
+    fn half_pixel_sigma_blurs_and_keeps_mass_and_variance() {
         let mut src = vec![0.0; 41];
         src[20] = 1.0;
         let sampled = gaussian(&src, 41, 1, 0.5);
@@ -776,7 +776,7 @@ mod d2_tests {
     }
 
     #[test]
-    fn d2_premultiplied_fringe_and_generic_parity() {
+    fn premultiplied_blur_hides_transparent_colour_and_matches_the_generic_path() {
         let src = [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
         let mut flat = src.into_iter().flatten().collect::<Vec<_>>();
         gaussian_n(&mut flat, 3, 1, 4, 0.5, true);
@@ -795,7 +795,7 @@ mod d2_tests {
     }
 
     #[test]
-    fn d2_box_clipped_and_extrema_boundaries() {
+    fn clipped_box_repeated_box_and_extrema_handle_borders() {
         let src = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
         let clipped = box_mean(&src, 3, 2, 1);
         assert_eq!(clipped, vec![6.75, 10.5, 13.5, 6.75, 10.5, 13.5]);
@@ -808,9 +808,9 @@ mod d2_tests {
     }
 
     #[test]
-    fn d2_large_gaussian_policy_parity() {
+    fn three_box_gaussian_matches_an_f64_running_sum_reference() {
         // Independent previous fxutil three-box definition, preserving f64 running sums.
-        fn old_pass(v: &mut [f32], w: usize, h: usize, r: usize, vertical: bool) {
+        fn f64_box_pass(v: &mut [f32], w: usize, h: usize, r: usize, vertical: bool) {
             if r == 0 {
                 return;
             }
@@ -829,29 +829,29 @@ mod d2_tests {
         }
         let src: Vec<f32> = (0..19 * 11).map(|i| ((i * 43 + 7) % 71) as f32 / 70.0).collect();
         for sigma in [0.5, 1.0, 4.0, 5.0, 12.0] {
-            let mut old = src.clone();
+            let mut reference = src.clone();
             for r in box_radii(sigma) {
-                old_pass(&mut old, 19, 11, r, false);
+                f64_box_pass(&mut reference, 19, 11, r, false);
             }
             for r in box_radii(sigma) {
-                old_pass(&mut old, 19, 11, r, true);
+                f64_box_pass(&mut reference, 19, 11, r, true);
             }
             let mut new = src.clone();
             gaussian_boxes_n(&mut new, 19, 11, 1, sigma);
-            assert_eq!(old, new, "sigma {sigma}");
+            assert_eq!(reference, new, "sigma {sigma}");
             if sigma > EXACT_SIGMA {
                 let mut default = src.clone();
                 gaussian_n(&mut default, 19, 11, 1, sigma, false);
-                assert_eq!(old, default);
+                assert_eq!(reference, default);
             }
         }
     }
 
     #[test]
-    fn final_field_box_precision_against_direct_mean() {
+    fn box_blur_n_beats_f32_running_sums_against_the_direct_f64_mean() {
         let (w, h, r) = (129, 7, 17usize);
         let src: Vec<f32> = (0..w * h).map(|i| ((i * 37 + 19) % 101) as f32 / 100.0).collect();
-        let legacy = |input: &[f32], horizontal: bool| {
+        let f32_box_pass = |input: &[f32], horizontal: bool| {
             let mut output = vec![0.0; input.len()];
             let (lines, len) = if horizontal { (h, w) } else { (w, h) };
             let norm = 1.0 / (2 * r + 1) as f32;
@@ -868,11 +868,11 @@ mod d2_tests {
             }
             output
         };
-        let old = legacy(&legacy(&src, true), false);
+        let f32_sums = f32_box_pass(&f32_box_pass(&src, true), false);
         let mut new = src.clone();
         box_blur_n(&mut new, w, h, 1, r);
-        let mut before = 0.0f64;
-        let mut after = 0.0f64;
+        let mut f32_error = 0.0f64;
+        let mut error = 0.0f64;
         for y in 0..h {
             for x in 0..w {
                 let mut sum = 0.0;
@@ -884,11 +884,11 @@ mod d2_tests {
                     }
                 }
                 let mean = sum / ((2 * r + 1) * (2 * r + 1)) as f64;
-                before = before.max((f64::from(old[y * w + x]) - mean).abs());
-                after = after.max((f64::from(new[y * w + x]) - mean).abs());
+                f32_error = f32_error.max((f64::from(f32_sums[y * w + x]) - mean).abs());
+                error = error.max((f64::from(new[y * w + x]) - mean).abs());
             }
         }
-        eprintln!("D2 field box max absolute error to direct f64 mean: {before:.9e} -> {after:.9e}");
-        assert!(after < before && after < 1e-7);
+        eprintln!("D2 field box max absolute error to direct f64 mean: {f32_error:.9e} -> {error:.9e}");
+        assert!(error < f32_error && error < 1e-7);
     }
 }
