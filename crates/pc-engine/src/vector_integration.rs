@@ -391,7 +391,7 @@ fn save_layer_projection(
     let mut out = layer.clone();
     out.content = LayerContent::Raster(photocraft_compose::flatten_to_surface(&projected, document.pixel_format(), None));
     out.vector = Default::default();
-    out.psd_blocks.retain(|(key, _)| ![b"vmsk", b"vsms", b"vogk", b"vstk", b"vscg", b"SoCo", b"GdFl", b"PtFl"].contains(&key));
+    out.psd_blocks.retain(|(key, _)| !crate::vector_cmds::SHAPE_BLOCKS.contains(&key));
     Ok(Some(out))
 }
 

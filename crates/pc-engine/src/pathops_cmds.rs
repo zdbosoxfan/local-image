@@ -5,7 +5,7 @@
 use crate::{
     EngineError, Result, Session,
     commands::CommandSpec,
-    vector_cmds::{bad, has_doc, refresh_shape},
+    vector_cmds::{SHAPE_BLOCKS, bad, has_doc, refresh_shape},
 };
 use photocraft_doc::{Layer, LayerContent, LayerId, Path, PathOp};
 use photocraft_pathops as ops;
@@ -281,7 +281,7 @@ fn run(s: &mut Session, p: &Value, operation: Operation, cmd: &str, label: &str)
                     });
                 }
             }
-            layer.psd_blocks.retain(|(k, _)| ![b"vmsk", b"vsms", b"vogk", b"vstk", b"vscg", b"SoCo", b"GdFl", b"PtFl"].contains(&k));
+            layer.psd_blocks.retain(|(k, _)| !SHAPE_BLOCKS.contains(&k));
             refresh_shape(&snapshot, sh);
             if first_for.insert(source) {
                 let id = template.id;
@@ -337,7 +337,7 @@ fn outline_layers(s: &mut Session, input: &[Layer], label: &str) -> Result<Value
         layer.vector.live_shape = None;
         layer.vector.corners.clear();
         layer.vector.appearance = None;
-        layer.psd_blocks.retain(|(k, _)| ![b"vmsk", b"vsms", b"vogk", b"vstk", b"vscg", b"SoCo", b"GdFl", b"PtFl"].contains(&k));
+        layer.psd_blocks.retain(|(k, _)| !SHAPE_BLOCKS.contains(&k));
         let ids = if shape.fill.is_some() {
             let mut fill = shape.clone();
             fill.stroke = None;
