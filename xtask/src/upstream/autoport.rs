@@ -3,10 +3,14 @@
 //! the local branch `auto-port/<repo>`, with no LLM, and records every other commit in the ledger.
 //! It reads the clones as they are and never fetches or pushes.
 //!
-//! Kept ports are tested in batches. A failing batch is bisected over its ports, which are linear
-//! on the branch, and the walk resumes after the port that broke it. The last commit whose tests
-//! passed is kept in `refs/auto-port/<repo>`: a run that dies leaves untested ports after it, and
-//! the next run drops them and walks their commits again.
+//! Kept ports are tested in batches, on the packages they touch. A failing batch is bisected over
+//! its ports, which are linear on the branch, and the walk resumes after the port that broke it.
+//! When the last tested commit fails the batch's packages too but the branch start passes them, an
+//! earlier port broke packages it was not tested on: the bisection covers every port since the
+//! start, and one that an earlier run made is dropped with all after it, and the walk starts over.
+//! Packages that fail at the branch start are left alone. The last commit whose tests passed is
+//! kept in `refs/auto-port/<repo>`: a run that dies leaves untested ports after it, and the next
+//! run drops them and walks their commits again.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -170,8 +174,8 @@ fn auto_port(root: &Path, upstream: &'static Upstream, options: &Options, checks
         bail!("the working tree has changes; commit or stash them first");
     }
     let back = git_out(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).or_else(|_| git_out(root, &["rev-parse", "HEAD"]))?;
-    let result = enter_branch(root, upstream).and_then(|tested| {
-        let mut walk = Walk { root, upstream, options, checks, tested, red: BTreeSet::new() };
+    let result = enter_branch(root, upstream).and_then(|(start, tested)| {
+        let mut walk = Walk { root, upstream, options, checks, start, tested, red: BTreeSet::new() };
         let result = walk.run();
         // A tool error drops the ports not yet tested; the next run walks their commits again.
         if let Err(e) = &result {
@@ -185,36 +189,39 @@ fn auto_port(root: &Path, upstream: &'static Upstream, options: &Options, checks
     Ok(summary)
 }
 
-/// Checks out `auto-port/<repo>` and returns its last tested commit. The branch is cut from
-/// `BASE` unless it already descends from it, and one that `BASE` has merged moves up to it.
-/// Ports after the last tested commit are dropped.
-fn enter_branch(root: &Path, upstream: &Upstream) -> Result<String> {
+/// Checks out `auto-port/<repo>` and returns the branch start (the `BASE` commit) and its last
+/// tested commit. The branch is cut from `BASE` unless it already descends from it, and one that
+/// `BASE` has merged moves up to it. Ports after the last tested commit are dropped; without a
+/// tested commit between `BASE` and the tip, every port is.
+fn enter_branch(root: &Path, upstream: &Upstream) -> Result<(String, String)> {
     let key = upstream.key;
     let branch = format!("auto-port/{key}");
     let base = git_out(root, &["rev-parse", "--verify", &format!("{BASE}^{{commit}}")])?;
     let tip = git_out(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).ok();
-    match tip {
+    let tested = match tip {
         Some(tip) if is_ancestor(root, &base, &tip)? => {
             git_out(root, &["checkout", "--quiet", &branch])?;
-            let tested = git_out(root, &["rev-parse", "--verify", "--quiet", &tested_ref(key)]).ok();
-            if let Some(tested) = tested
-                && is_ancestor(root, &tested, "HEAD")?
-            {
-                let made = git_out(root, &["log", "--format=%s", &format!("{tested}..HEAD")])?;
-                let ours = |subject: &str| subject.starts_with(&format!("Port {key} ")) || subject == record_subject(upstream);
-                if let Some(other) = made.lines().find(|s| !ours(s)) {
-                    bail!("{branch} has a commit auto-port did not make after its last tested commit {tested}: {other}");
-                }
-                reset_hard(root, &tested)?;
-                return Ok(tested);
+            let tested = match git_out(root, &["rev-parse", "--verify", "--quiet", &tested_ref(key)]) {
+                Ok(tested) if is_ancestor(root, &base, &tested)? && is_ancestor(root, &tested, "HEAD")? => tested,
+                _ => base.clone(),
+            };
+            let made = git_out(root, &["log", "--format=%s", &format!("{tested}..HEAD")])?;
+            let ours = |subject: &str| subject.starts_with(&format!("Port {key} ")) || subject == record_subject(upstream);
+            if let Some(other) = made.lines().find(|s| !ours(s)) {
+                bail!("{branch} has a commit auto-port did not make after its last tested commit {tested}: {other}");
             }
+            reset_hard(root, &tested)?;
+            tested
         }
-        Some(tip) if !is_ancestor(root, &tip, &base)? => bail!("{branch} has diverged from {BASE}; merge or delete it, then rerun"),
-        _ => drop(git_out(root, &["checkout", "--quiet", "-B", &branch, &base])?),
-    }
-    let head = git_out(root, &["rev-parse", "HEAD"])?;
-    git_out(root, &["update-ref", &tested_ref(key), &head])?;
-    Ok(head)
+        // Its ledger rows and ports live only on the branch; a new one walks their commits again.
+        Some(tip) if !is_ancestor(root, &tip, &base)? => bail!("{branch} has diverged from {BASE}; delete it, then rerun"),
+        _ => {
+            git_out(root, &["checkout", "--quiet", "-B", &branch, &base])?;
+            base.clone()
+        }
+    };
+    git_out(root, &["update-ref", &tested_ref(key), &tested])?;
+    Ok((base, tested))
 }
 
 /// Moves the branch and the tree to `commit`; anything left over is an error.
@@ -293,8 +300,11 @@ enum Tested {
     Passed,
     /// The branch start already fails some of the batch's packages: walk the batch again.
     BaselineRed,
-    /// The batch's port at this position broke the tests, saying this; the branch is just before it.
+    /// The run's kept port at this position broke the tests, saying this; the branch is just
+    /// before it.
     Broke(usize, String),
+    /// A port an earlier run made broke the tests; the branch is just before it.
+    Restart,
 }
 
 struct Walk<'a> {
@@ -302,6 +312,8 @@ struct Walk<'a> {
     upstream: &'static Upstream,
     options: &'a Options,
     checks: &'a mut dyn Checks,
+    /// The branch start: every commit after it is a port or a ledger record.
+    start: String,
     /// The last commit of the branch whose tests passed.
     tested: String,
     /// Packages whose tests fail at the branch start, before any port.
@@ -310,6 +322,16 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     fn run(&mut self) -> Result<(String, bool)> {
+        loop {
+            if let Some(done) = self.walk()? {
+                return Ok(done);
+            }
+        }
+    }
+
+    /// One walk of the range past the cutoff; `None` when a test failure dropped a port an
+    /// earlier run made, so the walk starts over from the branch as it now is.
+    fn walk(&mut self) -> Result<Option<(String, bool)>> {
         let (root, key) = (self.root, self.upstream.key);
         let clone = self.options.upstream_dir.join(key);
         let mut maps = load_path_maps(root)?;
@@ -331,9 +353,10 @@ impl Walk<'_> {
         // Every kept port before this position has passed its tests.
         let (mut tested_at, mut i) = (0, 0);
         loop {
-            let batch: Vec<&Walked> = walked.iter().filter(|w| w.index >= tested_at && matches!(w.fate, Fate::Kept { .. })).collect();
-            if !batch.is_empty() && (batch.len() == BATCH || i == end) {
-                match self.test_batch(&batch)? {
+            let kept: Vec<&Walked> = walked.iter().filter(|w| matches!(w.fate, Fate::Kept { .. })).collect();
+            let from = kept.iter().position(|w| w.index >= tested_at).unwrap_or(kept.len());
+            if from < kept.len() && (kept.len() - from == BATCH || i == end) {
+                match self.test_batch(&kept, from)? {
                     Tested::Passed => tested_at = i,
                     Tested::BaselineRed => {
                         (i, tested_at) = (tested_at, tested_at);
@@ -341,13 +364,14 @@ impl Walk<'_> {
                         open.retain(|(j, _)| *j < i);
                     }
                     Tested::Broke(n, why) => {
-                        let (index, sha, subject) = (batch[n].index, batch[n].sha.clone(), batch[n].subject.clone());
+                        let (index, sha, subject) = (kept[n].index, kept[n].sha.clone(), kept[n].subject.clone());
                         walked.retain(|w| w.index < index);
                         open.retain(|(j, _)| *j < index);
                         open.push((index, Touches::read(&clone, &sha)?));
                         walked.push(Walked { index, sha, subject, fate: Fate::Left(State::FailedTests, "failed-tests", why) });
                         (i, tested_at) = (index + 1, index + 1);
                     }
+                    Tested::Restart => return Ok(None),
                 }
                 continue;
             }
@@ -376,8 +400,10 @@ impl Walk<'_> {
             }
             Fate::Kept { .. } => None,
         });
-        ledger.record(rows)?;
+        // After the cutoff move, which can fail, so that a first run's new ledger file is not left
+        // behind untracked.
         let new_cutoff = self.move_cutoff(&clone, &cutoff, &range, &ported, &skipped, &walked)?;
+        ledger.record(rows)?;
         let ledger_file = format!("docs/upstream/ledger/{key}.tsv");
         let mut add = vec!["add", "--", "docs/PORTS.md"];
         add.extend(Some(ledger_file.as_str()).filter(|f| root.join(f).exists()));
@@ -387,7 +413,7 @@ impl Walk<'_> {
         }
         self.set_tested()?;
         let needs_help = walked.iter().any(|w| matches!(w.fate, Fate::Left(state, ..) if state != State::Skipped));
-        Ok((report(self.upstream, &cutoff, &new_cutoff, &walked)?, needs_help))
+        Ok(Some((report(self.upstream, &cutoff, &new_cutoff, &walked)?, needs_help)))
     }
 
     /// Why `sha` is not ported, or its port, committed.
@@ -463,47 +489,64 @@ impl Walk<'_> {
         })
     }
 
-    /// Tests the kept ports of `batch` together. On a failure it finds the first port that breaks
-    /// them and leaves the branch just before it.
-    fn test_batch(&mut self, batch: &[&Walked]) -> Result<Tested> {
+    /// Tests together the run's kept ports from position `from` of `kept`, which are those after
+    /// the last tested commit. On a failure it finds the first port since the branch start that
+    /// breaks them and leaves the branch just before it.
+    fn test_batch(&mut self, kept: &[&Walked], from: usize) -> Result<Tested> {
         let root = self.root;
-        let commits: Vec<&str> = batch.iter().filter_map(|w| if let Fate::Kept { commit, .. } = &w.fate { Some(commit.as_str()) } else { None }).collect();
+        let commits: Vec<String> = kept.iter().filter_map(|w| if let Fate::Kept { commit, .. } = &w.fate { Some(commit.clone()) } else { None }).collect();
         let packages: BTreeSet<String> =
-            batch.iter().filter_map(|w| if let Fate::Kept { packages, .. } = &w.fate { Some(packages) } else { None }).flatten().cloned().collect();
-        let Some(mut why) = self.checks.test(root, &packages)? else {
+            kept[from..].iter().filter_map(|w| if let Fate::Kept { packages, .. } = &w.fate { Some(packages) } else { None }).flatten().cloned().collect();
+        // Without a package there is nothing to test, and `cargo test` would take the workspace.
+        let failed = if packages.is_empty() { None } else { self.checks.test(root, &packages)? };
+        let Some(why) = failed else {
             self.set_tested()?;
             return Ok(Tested::Passed);
         };
         reset_hard(root, &self.tested)?;
-        if self.checks.test(root, &packages)?.is_some() {
-            let mut red = BTreeSet::new();
-            for package in &packages {
-                if self.checks.test(root, &BTreeSet::from([package.clone()]))?.is_some() {
-                    red.insert(package.clone());
-                }
+        let Some(why_tested) = self.checks.test(root, &packages)? else {
+            let (n, why) = self.bisect(&commits[from..], &packages, why)?;
+            return Ok(Tested::Broke(from + n, why));
+        };
+        if self.tested != self.start {
+            reset_hard(root, &self.start)?;
+            if self.checks.test(root, &packages)?.is_none() {
+                // A port before the batch broke packages it was not tested on.
+                let since = git_out(root, &["rev-list", "--reverse", "--first-parent", &format!("{}..{}", self.start, self.tested)])?;
+                let since: Vec<String> = since.lines().map(str::to_string).collect();
+                let (n, why) = self.bisect(&since, &packages, why_tested)?;
+                return Ok(commits.iter().position(|c| *c == since[n]).map_or(Tested::Restart, |k| Tested::Broke(k, why)));
             }
-            // Packages that fail only together are all held.
-            self.red.extend(if red.is_empty() { packages } else { red });
-            return Ok(Tested::BaselineRed);
         }
-        // The first `n` ports of the batch end at `commits[n - 1]`; the first `good` pass and the
-        // first `bad` fail.
+        let mut red = BTreeSet::new();
+        for package in &packages {
+            if self.checks.test(root, &BTreeSet::from([package.clone()]))?.is_some() {
+                red.insert(package.clone());
+            }
+        }
+        // Packages that fail only together are all held.
+        self.red.extend(if red.is_empty() { packages } else { red });
+        reset_hard(root, &self.tested)?;
+        Ok(Tested::BaselineRed)
+    }
+
+    /// The position in `commits`, a run of the branch whose parent passes the tests of `packages`
+    /// and whose last commit fails them saying `why`, of the first commit that fails them, and
+    /// what it says. Leaves the branch just before it, as the last tested commit.
+    fn bisect(&mut self, commits: &[String], packages: &BTreeSet<String>, mut why: String) -> Result<(usize, String)> {
+        // The first `good` commits pass and the first `bad` fail.
         let (mut good, mut bad) = (0, commits.len());
         while bad - good > 1 {
             let mid = (good + bad) / 2;
-            reset_hard(root, commits[mid - 1])?;
-            match self.checks.test(root, &packages)? {
+            reset_hard(self.root, &commits[mid - 1])?;
+            match self.checks.test(self.root, packages)? {
                 None => good = mid,
                 Some(said) => (bad, why) = (mid, said),
             }
         }
-        if good > 0 {
-            reset_hard(root, commits[good - 1])?;
-            self.set_tested()?;
-        } else {
-            reset_hard(root, &self.tested)?;
-        }
-        Ok(Tested::Broke(bad - 1, why))
+        reset_hard(self.root, &format!("{}^", commits[bad - 1]))?;
+        self.set_tested()?;
+        Ok((bad - 1, why))
     }
 
     fn set_tested(&mut self) -> Result<()> {

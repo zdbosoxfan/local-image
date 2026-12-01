@@ -3,7 +3,15 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use super::super::test_support::{commit_all, git, temp_dir, write_file};
 use super::*;
 
-/// Stands in for cargo: photocraft-algo's tests fail while our sharpen.rs holds `BREAK`.
+/// The package whose tests fail while our file holds `BREAK`, and the test that fails.
+/// photocraft-color also reads blur.rs.
+const BREAKS: [(&str, &str, &str); 3] = [
+    ("photocraft-algo", "crates/pc-algo/src/sharpen.rs", "photocraft-algo::sharpen_keeps_edges"),
+    ("photocraft-color", "crates/pc-color/src/curve.rs", "photocraft-color::curve_rises"),
+    ("photocraft-color", "crates/pc-algo/src/blur.rs", "photocraft-color::blur_feeds_curve"),
+];
+
+/// Stands in for cargo, failing as `BREAKS` says.
 #[derive(Default)]
 struct FakeChecks {
     /// The package sets tested, in order.
@@ -18,8 +26,12 @@ impl Checks for FakeChecks {
             panic!("killed during the batch test");
         }
         self.runs.push(packages.clone());
-        let sharpen = std::fs::read_to_string(root.join("crates/pc-algo/src/sharpen.rs"))?;
-        Ok((packages.contains("photocraft-algo") && sharpen.contains("BREAK")).then(|| "photocraft-algo::sharpen_keeps_edges".to_string()))
+        for (package, file, test) in BREAKS {
+            if packages.contains(package) && std::fs::read_to_string(root.join(file))?.contains("BREAK") {
+                return Ok(Some(test.to_string()));
+            }
+        }
+        Ok(None)
     }
 
     fn fmt(&mut self, _: &Path, _: &[&str]) -> Result<Option<String>> {
@@ -42,8 +54,8 @@ fn lines(prefix: &str, changes: &[(usize, &str)]) -> String {
 const TONE: &str = "fn lift() {\n    a1\n    a2\n    a3\n    a4\n    a5\n    a6\n    a7\n    a8\n    a9\n    a10\n}\n";
 const BRANCH: &str = "auto-port/photocraft";
 
-/// Upstream PhotoCraft (`upstream/photocraft`) with blur.rs and sharpen.rs, and our repository
-/// (`ours`) holding both at their mapped paths, our blur.rs with a local change on line 10,
+/// Upstream PhotoCraft (`upstream/photocraft`) with blur.rs, sharpen.rs and curve.rs, and our
+/// repository (`ours`) holding them at their mapped paths, our blur.rs with a local change on line 10,
 /// reviewed up to the upstream's first commit, with `origin/main` at our head.
 struct Fixture {
     dir: PathBuf,
@@ -65,13 +77,16 @@ impl Fixture {
         }
         write_file(&f.clone, "crates/algo/src/blur.rs", &lines("line", &[]));
         write_file(&f.clone, "crates/algo/src/sharpen.rs", &lines("s", &[]));
+        write_file(&f.clone, "crates/color/src/curve.rs", &lines("c", &[]));
         let base = commit_all(&f.clone, "base");
         write_file(&f.ours, ".gitignore", "target/\n");
         write_file(&f.ours, "assets/attributions.txt", "");
         write_file(&f.ours, "crates/pc-algo/Cargo.toml", "[package]\nname = \"photocraft-algo\"\n");
         write_file(&f.ours, "crates/pc-algo/src/blur.rs", &lines("line", &[(10, "line 10 ours")]));
         write_file(&f.ours, "crates/pc-algo/src/sharpen.rs", &lines("s", &[]));
-        let map = "[photocraft]\nskip = [\"docs/\"]\n[photocraft.map]\n\"crates/algo/\" = \"crates/pc-algo/\"\n\
+        write_file(&f.ours, "crates/pc-color/Cargo.toml", "[package]\nname = \"photocraft-color\"\n");
+        write_file(&f.ours, "crates/pc-color/src/curve.rs", &lines("c", &[]));
+        let map = "[photocraft]\nskip = [\"docs/\"]\n[photocraft.map]\n\"crates/algo/\" = \"crates/pc-algo/\"\n\"crates/color/\" = \"crates/pc-color/\"\n\
                    [photocraft.auto]\nskip_subjects = [\"Release: \"]\nmax_files = 12\nmax_lines = 600\n";
         write_file(&f.ours, "docs/upstream-paths.toml", map);
         write_file(&f.ours, "docs/upstream-idents.toml", "");
@@ -95,7 +110,11 @@ impl Fixture {
     }
 
     fn auto_port(&self, checks: &mut FakeChecks) -> Result<(String, bool)> {
-        let options = Options { repo: None, limit: usize::MAX, retry_needs_help: false, upstream_dir: self.dir.join("upstream"), report: None, gpu: false };
+        self.auto_port_limited(usize::MAX, checks)
+    }
+
+    fn auto_port_limited(&self, limit: usize, checks: &mut FakeChecks) -> Result<(String, bool)> {
+        let options = Options { repo: None, limit, retry_needs_help: false, upstream_dir: self.dir.join("upstream"), report: None, gpu: false };
         auto_port(&self.ours, by_key("photocraft").unwrap(), &options, checks)
     }
 
@@ -167,7 +186,7 @@ fn five_commits_end_with_two_ports_a_conflict_a_test_failure_and_a_blocked_commi
     assert_end_state(&f, &commits);
     assert_eq!(git(&f.ours, &["symbolic-ref", "--short", "HEAD"]), "main", "the run returns to the branch it started on");
     let both = BTreeSet::from(["photocraft-algo".to_string(), "photocraft-guard".to_string()]);
-    assert_eq!(checks.runs, [both.clone(), both.clone(), both.clone(), both.clone()], "the batch, the branch start, then two bisect steps");
+    assert_eq!(checks.runs, [both.clone(), both.clone(), both.clone(), both.clone()], "the batch, the last tested commit, then two bisect steps");
     let [clean, merged, ..] = &commits;
     assert!(
         report.contains(&format!(
@@ -251,4 +270,74 @@ fn a_second_run_is_refused_while_the_first_holds_the_lock() -> Result<()> {
 
     assert!(format!("{:#}", second.expect_err("the lock is held")).contains("another auto-port run holds"));
     Ok(())
+}
+
+fn packages(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn ports_that_need_a_package_failing_at_the_branch_start_are_held() -> Result<()> {
+    let f = Fixture::new("auto-port-red");
+    write_file(&f.ours, "crates/pc-color/src/curve.rs", &lines("c", &[(10, "BREAK")]));
+    commit_all(&f.ours, "Red curve");
+    git(&f.ours, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let sharpen = f.upstream("crates/algo/src/sharpen.rs", &lines("s", &[(2, "s 2 fixed")]), "Fix sharpen start");
+    let curve = f.upstream("crates/color/src/curve.rs", &lines("c", &[(2, "c 2 fixed")]), "Fix curve start");
+    let mut checks = FakeChecks::default();
+    let (report, _) = f.auto_port(&mut checks)?;
+
+    assert!(report.contains("Updated (1)\n") && report.contains(&format!("{} Fix curve start  baseline-red: photocraft-color\n", &curve[..12])), "{report}");
+    assert_eq!(f.ledger(), [format!("{curve}\tneeds-help\tbaseline-red\tphotocraft-color")]);
+    let subjects = git(&f.ours, &["log", "--format=%s", BRANCH]);
+    assert_eq!(subjects, format!("Record PhotoCraft commits auto-port did not port\nPort photocraft {}: Fix sharpen start\nRed curve\ncutoff", &sharpen[..12]));
+    let all = packages(&["photocraft-algo", "photocraft-color", "photocraft-guard"]);
+    assert_eq!(
+        checks.runs,
+        [
+            all.clone(),
+            all,
+            packages(&["photocraft-algo"]),
+            packages(&["photocraft-color"]),
+            packages(&["photocraft-guard"]),
+            packages(&["photocraft-algo", "photocraft-guard"]),
+        ],
+        "the batch, the branch start, each package alone, then the batch walked again"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_port_that_breaks_a_package_it_was_not_tested_on_is_dropped_when_a_later_run_tests_it() -> Result<()> {
+    let f = Fixture::new("auto-port-culprit");
+    // Breaks photocraft-color, which a port of blur.rs alone does not test.
+    let culprit = f.upstream("crates/algo/src/blur.rs", &lines("line", &[(3, "BREAK")]), "Rework blur");
+    f.auto_port_limited(1, &mut FakeChecks::default())?;
+    assert!(f.on_branch("crates/pc-algo/src/blur.rs").contains("BREAK"), "the first run keeps it");
+    // Enough sharpen fixes that the curve fix is tested in a later batch than the culprit.
+    let mut fixes = Vec::new();
+    for n in 1..=BATCH {
+        let fixed: Vec<(usize, String)> = (1..=n).map(|k| (k, format!("s {k} fixed"))).collect();
+        let fixed: Vec<(usize, &str)> = fixed.iter().map(|(k, l)| (*k, l.as_str())).collect();
+        fixes.push(f.upstream("crates/algo/src/sharpen.rs", &lines("s", &fixed), &format!("Fix sharpen line {n}")));
+    }
+    f.upstream("crates/color/src/curve.rs", &lines("c", &[(2, "c 2 fixed")]), "Fix curve start");
+    f.auto_port(&mut FakeChecks::default())?;
+
+    assert_eq!(f.ledger(), [format!("{culprit}\tfailed-tests\tfailed-tests\tphotocraft-color::blur_feeds_curve")]);
+    assert!(!f.on_branch("crates/pc-algo/src/blur.rs").contains("BREAK"));
+    assert_eq!(f.on_branch("crates/pc-color/src/curve.rs"), lines("c", &[(2, "c 2 fixed")]).trim_end());
+    let ported = git(&f.ours, &["log", "--format=%s", BRANCH]).lines().filter(|s| s.starts_with("Port photocraft ")).count();
+    assert_eq!(ported, fixes.len() + 1, "every sharpen fix and the curve fix");
+    Ok(())
+}
+
+#[test]
+fn first_failure_names_the_failing_test_with_its_package_or_the_first_error() {
+    let failed = "running 2 tests\ntest sharpen::keeps_edges ... FAILED\ntest blur::ok ... ok\n";
+    let hint = "error: test failed, to rerun pass `-p photocraft-algo --lib`\n";
+    assert_eq!(first_failure(failed, hint), "photocraft-algo::sharpen::keeps_edges");
+    assert_eq!(first_failure(failed, ""), "sharpen::keeps_edges");
+    assert_eq!(first_failure("", "   Compiling photocraft-algo\nerror[E0425]: cannot find value `x`\n"), "error[E0425]: cannot find value `x`");
+    assert_eq!(first_failure("", ""), "cargo test failed");
 }
