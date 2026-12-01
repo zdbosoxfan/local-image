@@ -944,7 +944,7 @@ pub(crate) mod tests {
         assert!(error(&out, &cpu) < 5e-6, "UV guided {}", error(&out, &cpu));
     }
     #[test]
-    fn native_primary_render_matches_unchanged_cpu() {
+    fn native_primary_render_matches_cpu() {
         let gpu_device = device();
         let g = &*gpu_device;
         let _scope = crate::ctx::RenderScope::new(g);
