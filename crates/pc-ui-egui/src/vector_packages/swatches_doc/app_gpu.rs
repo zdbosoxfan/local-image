@@ -116,11 +116,6 @@ fn colour39_full_app_rtx5090_live_swatch_preview_cancel_release_one_journal() {
     set_view(&mut h);
     let before_doc = h.state().session.active().unwrap().doc.clone();
     let before = canvas(&mut h);
-    eprintln!(
-        "palette status={} swatches={}",
-        h.state().ui.status,
-        (colours::access().unwrap().read)(&h.state().session.active().unwrap().doc).unwrap().swatches.len()
-    );
     let pos = h.get_by_label("Brand").rect().center();
     double_click(&mut h, pos);
     let red = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Swatch Red").rect().center();

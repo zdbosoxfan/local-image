@@ -131,6 +131,17 @@ fn document_palette_tab_edits_the_document_swatches_as_one_undo_step() {
     assert_eq!(h.state().session.journal.len(), 1);
 }
 #[test]
+fn document_palette_tab_without_a_document_reports_no_error() {
+    let mut h = Harness::builder().with_size(egui::vec2(1280., 1400.)).with_step_dt(1. / 60.).build_eframe(|cc| {
+        crate::PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
+        crate::PhotocraftApp::new(Session::new(), Default::default())
+    });
+    h.run_steps(4);
+    crate::vector_integration::set_panel_open(h.state_mut(), "Document Palette", true);
+    h.run_steps(4);
+    assert!(!h.state().ui.status_error, "{}", h.state().ui.status);
+}
+#[test]
 fn colour39_kittest_add_used_and_document_revision_cancels_editor() {
     let mut h = harness();
     h.get_by_label("Add Used Colours").click();
