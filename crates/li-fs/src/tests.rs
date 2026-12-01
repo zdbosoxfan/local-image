@@ -149,6 +149,26 @@ fn golden_all_write_policies_and_stream_lengths() {
 }
 
 #[test]
+fn only_durable_writers_sync() {
+    let dir = Dir::new();
+    let target = dir.target();
+    let before = syncs_on_this_thread();
+    write_atomic_nosync(&target, b"cache").unwrap();
+    write_atomic_nosync(&target, b"cache again").unwrap();
+    assert_eq!(syncs_on_this_thread(), before, "no file or folder sync");
+    assert_eq!(fs::read(&target).unwrap(), b"cache again");
+    write_atomic(&target, b"durable").unwrap();
+    let replaced = syncs_on_this_thread();
+    assert!(replaced > before);
+    write_new(&dir.0.join("new"), b"new").unwrap();
+    let created = syncs_on_this_thread();
+    assert!(created > replaced);
+    write_new_with(&dir.0.join("streamed"), &mut |w| w.write_all(b"streamed"), &mut |_| Ok(())).unwrap();
+    assert!(syncs_on_this_thread() > created);
+    dir.clean();
+}
+
+#[test]
 fn faults_preserve_destination_and_cleanup_across_all_entry_points() {
     let dir = Dir::new();
     let target = dir.target();
@@ -391,6 +411,18 @@ fn invalid_paths_and_parent_creation_contract() {
     atomic_write(&nested, b"new").unwrap();
     assert_eq!(fs::read(&nested).unwrap(), b"new");
     assert!(write_new_unique(&mut std::iter::empty(), b"new").is_err());
+}
+
+#[test]
+fn same_file_sees_through_dot_dot_and_not_equal_bytes() {
+    let dir = Dir::new();
+    let target = dir.target();
+    fs::write(&target, OLD).unwrap();
+    fs::write(dir.0.join("copy"), OLD).unwrap();
+    fs::create_dir(dir.0.join("sub")).unwrap();
+    assert!(same_file(&target, &dir.0.join("sub/../document")));
+    assert!(!same_file(&target, &dir.0.join("copy")), "equal bytes are a different file");
+    assert!(!same_file(&target, &dir.0.join("missing")));
 }
 
 #[cfg(unix)]
