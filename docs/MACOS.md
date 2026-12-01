@@ -91,7 +91,7 @@ Set `MACOS_SIGN_IDENTITY` and `MACOS_INSTALLER_SIGN_IDENTITY` for Developer ID s
 ```sh
 WGPU_BACKEND=metal LOCAL_IMAGE_REQUIRE_GPU=1 cargo test -p photocraft-gpu --test gpu --test vector_geometry
 LC_REQUIRE_GPU=1 cargo test -p lightcraft-gpu --lib ds_finding_native_haze_selection_matches_sorted_quantile -- --ignored --nocapture
-WGPU_BACKEND=metal LOCAL_IMAGE_DENOISE_MODELS="$HOME/Library/Application Support/Local Image/models" cargo test -p lightcraft-gpu --test denoise ai_denoise_real_models_match_tract_on_apple_silicon -- --ignored --exact --nocapture
+WGPU_BACKEND=metal LOCAL_IMAGE_DENOISE_MODELS="$HOME/Library/Application Support/Local Image/models" cargo test -p lightcraft-gpu --test denoise ai_denoise_real_models_match_tract_on_hardware -- --ignored --exact --nocapture
 cargo test -p li-ai
 cargo test -p lightcraft-sysmem -- --nocapture
 cargo test -p li-seg --test threading -- --nocapture
@@ -103,13 +103,13 @@ The macOS workflow builds ARM64, runs portable integration/threading tests and s
 uploads the `.pkg` and checksum. The separate [release workflow](RELEASE.md) also produces a DMG and bundle ZIP and wires optional Developer ID signing/notarization secrets. Standard hosted VMs are not hardware acceleration evidence.
 For full workspace and mandatory Metal parity, manually dispatch it with `metal_runner` enabled
 on a trusted self-hosted Apple Silicon runner labelled `metal` (plus `macOS` and `ARM64`). The
-legacy RTX-named acceptance tests require hardware Metal on macOS and retain their original
-NVIDIA requirements elsewhere; image-accuracy tolerances are unchanged. An adapter skip or
+GPU acceptance tests require a hardware Metal adapter on macOS and a hardware Vulkan adapter
+elsewhere (`li_testkit::gpu`); image-accuracy tolerances are unchanged. An adapter skip or
 software fallback is not proof of acceleration.
 Real generative model acceptance belongs on the remote server, not the Mac. Optional SAM model
 acceptance needs the checkpoint; small synthetic tensor tests can verify Metal without it.
 
-`ai_denoise_real_models_match_tract_on_apple_silicon` requires a hardware Apple adapter on Metal,
+`ai_denoise_real_models_match_tract_on_hardware` requires a hardware adapter (Metal on macOS),
 checks that the denoiser and the shared production device use the same adapter, and compares the
 linear RAW, Bayer RAW and RGB denoise models with tract at the RTX 5090 gate's tolerances. It
 reads the installed pinned models without downloading or changing them.

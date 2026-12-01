@@ -45,6 +45,35 @@ pub fn check_adapter(info: &wgpu::AdapterInfo, pin: Option<&str>) -> Result<(), 
     Ok(())
 }
 
+/// The adapter name fragment [`ADAPTER_PIN_ENV`] requires, if set.
+pub fn adapter_pin() -> Option<String> {
+    std::env::var(ADAPTER_PIN_ENV).ok()
+}
+
+/// Panic unless `info` passes [`check_adapter`] under the environment's pin: for gates whose
+/// adapter another library (egui-wgpu, the app's shared device) already chose.
+pub fn assert_adapter(info: &wgpu::AdapterInfo) {
+    if let Err(e) = check_adapter(info, adapter_pin().as_deref()) {
+        panic!("real GPU required: {e}");
+    }
+}
+
+/// The strict-gate adapter among `adapters`, for egui-wgpu's `native_adapter_selector`: the first
+/// discrete GPU that passes [`check_adapter`] under the environment's pin, else the first
+/// integrated one.
+pub fn select_adapter(adapters: &[wgpu::Adapter]) -> Result<wgpu::Adapter, String> {
+    let infos: Vec<_> = adapters.iter().map(wgpu::Adapter::get_info).collect();
+    pick_adapter(&infos, adapter_pin().as_deref()).map(|i| adapters[i].clone())
+}
+
+fn pick_adapter(infos: &[wgpu::AdapterInfo], pin: Option<&str>) -> Result<usize, String> {
+    let ok = |i: &wgpu::AdapterInfo| check_adapter(i, pin).is_ok();
+    infos.iter().position(|i| i.device_type == wgpu::DeviceType::DiscreteGpu && ok(i)).or_else(|| infos.iter().position(ok)).ok_or_else(|| {
+        let why: Vec<_> = infos.iter().filter_map(|i| check_adapter(i, pin).err()).collect();
+        if why.is_empty() { format!("no {:?} adapter", required_backend()) } else { why.join("; ") }
+    })
+}
+
 /// A validated hardware adapter with its device and queue.
 pub struct HardwareGpu {
     pub adapter: wgpu::Adapter,
@@ -75,8 +104,7 @@ fn request_hardware_device(label: &str, desc: impl FnOnce(&wgpu::Adapter) -> wgp
     }))
     .map_err(|e| format!("no {:?} adapter: {e}", required_backend()))?;
     let info = adapter.get_info();
-    let pin = std::env::var(ADAPTER_PIN_ENV).ok();
-    check_adapter(&info, pin.as_deref())?;
+    check_adapter(&info, adapter_pin().as_deref())?;
     eprintln!("{label} adapter: {info:?}");
     let (device, queue) = pollster::block_on(adapter.request_device(&desc(&adapter))).map_err(|e| format!("request_device: {e}"))?;
     Ok(HardwareGpu { adapter, info, device, queue })
@@ -118,6 +146,21 @@ mod tests {
         // Pinned name still enforced when asked for.
         assert!(check_adapter(&info("NVIDIA GeForce RTX 5090", b, wgpu::DeviceType::DiscreteGpu), Some("RTX 5090")).is_ok());
         assert!(check_adapter(&info("Apple M4 Max", b, wgpu::DeviceType::IntegratedGpu), Some("RTX 5090")).is_err());
+    }
+
+    #[test]
+    fn gpu_gate_picks_a_discrete_gpu_before_an_integrated_one_and_honours_the_pin() {
+        let b = required_backend();
+        let software = info("llvmpipe (LLVM 19)", b, wgpu::DeviceType::Cpu);
+        let integrated = info("AMD Radeon 610M", b, wgpu::DeviceType::IntegratedGpu);
+        let discrete = info("NVIDIA GeForce RTX 5090", b, wgpu::DeviceType::DiscreteGpu);
+        let all = [software.clone(), integrated.clone(), discrete.clone()];
+        assert_eq!(pick_adapter(&all, None), Ok(2));
+        assert_eq!(pick_adapter(&all, Some("Radeon")), Ok(1));
+        assert_eq!(pick_adapter(&[software.clone(), integrated], None), Ok(1));
+        assert!(pick_adapter(std::slice::from_ref(&software), None).is_err());
+        assert!(pick_adapter(&[software, discrete], Some("Apple")).is_err());
+        assert!(pick_adapter(&[], None).is_err());
     }
 
     #[test]

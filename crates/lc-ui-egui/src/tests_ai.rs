@@ -442,7 +442,7 @@ fn ai_denoise_real_app_preview_and_strength_latency() {
         "AI Denoise real app: click {click_ms:.2}ms preview job {preview_s:.3}s strength drags {timings:?} settled render ms {renders:?} adapter {:?}",
         lightcraft_engine::gpu::adapter_name()
     );
-    assert!(lightcraft_engine::gpu::adapter_name().unwrap().contains("5090"));
+    li_testkit::gpu::assert_adapter(&li_gpu::device::current().expect("shared GPU device").adapter.get_info());
 }
 
 /// Actual headless app gestures exercise both automatic tools and patch opacity without an AI host.

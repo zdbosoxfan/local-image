@@ -44,6 +44,8 @@ rayon = { workspace = true }
 
 [dev-dependencies]
 photocraft-cms = { workspace = true }
+li-gpu = { workspace = true }
+li-testkit = { workspace = true, features = ["gpu"] }
 
 [build-dependencies]
 serde_json = { workspace = true }

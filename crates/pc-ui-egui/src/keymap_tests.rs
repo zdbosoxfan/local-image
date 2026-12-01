@@ -175,23 +175,12 @@ fn keys_profiles_editor_tools_globals_and_spring_loaded_keys() {
 fn keys_profiles_gpu_screenshots_all_scopes_dark_light_narrow_normal() {
     let _gate = crate::gpu_test_support::lock();
     use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
-    use eframe::wgpu;
     let mut setup = WgpuSetupCreateNew::without_display_handle();
-    setup.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
+    setup.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
     setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
-        let adapter = adapters
-            .iter()
-            .find(|a| {
-                let info = a.get_info();
-                if cfg!(target_os = "macos") {
-                    info.backend == wgpu::Backend::Metal && info.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    info.device_type == wgpu::DeviceType::DiscreteGpu && info.name.contains("5090")
-                }
-            })
-            .ok_or("hardware Metal (macOS) or RTX 5090 required")?;
+        let adapter = li_testkit::gpu::select_adapter(adapters)?;
         eprintln!("Keyboard editor renderer: {:?}", adapter.get_info());
-        Ok(adapter.clone())
+        Ok(adapter)
     }));
     let renderer = egui_kittest::wgpu::WgpuTestRenderer::from_setup(WgpuSetup::CreateNew(setup));
     let mut h = Harness::builder().with_size(vec2(900., 760.)).renderer(renderer).build_ui_state(draw, state());

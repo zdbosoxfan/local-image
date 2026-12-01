@@ -11,23 +11,13 @@ use std::{sync::Arc, time::Instant};
 type H = Harness<'static, PhotocraftApp>;
 fn harness(count: usize) -> H {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    setup.instance_descriptor.backends = if cfg!(target_os = "macos") { eframe::wgpu::Backends::METAL } else { eframe::wgpu::Backends::VULKAN };
+    setup.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
     setup.native_adapter_selector = Some(Arc::new(|adapters, _| {
-        let adapter = adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == eframe::wgpu::Backend::Metal && i.device_type != eframe::wgpu::DeviceType::Cpu
-                } else {
-                    i.name.contains("RTX 5090") && i.backend == eframe::wgpu::Backend::Vulkan && i.device_type == eframe::wgpu::DeviceType::DiscreteGpu
-                }
-            })
-            .ok_or_else(|| "view37 requires RTX 5090 / Vulkan / discrete adapter".to_string())?;
-        assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(adapter), eframe::wgpu::TextureFormat::Rgba32Float);
-        assert!(crate::gpu_canvas::supports_f16_canvas(adapter));
+        let adapter = li_testkit::gpu::select_adapter(adapters)?;
+        assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(&adapter), eframe::wgpu::TextureFormat::Rgba32Float);
+        assert!(crate::gpu_canvas::supports_f16_canvas(&adapter));
         eprintln!("view37 GPU hardware {:?}", adapter.get_info());
-        Ok(adapter.clone())
+        Ok(adapter)
     }));
     let mut setup = eframe::egui_wgpu::WgpuSetup::CreateNew(setup);
     crate::gpu_canvas::use_adapter_limits_with(&mut setup, |_| {});

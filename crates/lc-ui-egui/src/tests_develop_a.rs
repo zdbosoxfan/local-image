@@ -342,9 +342,9 @@ fn develop_a_layer_drag_interactive_gpu_budget() {
     h.step();
     h.step();
     assert!(lightcraft_engine::gpu::available(), "real hardware GPU required");
-    let adapter = lightcraft_engine::gpu::adapter_name().unwrap();
-    assert!(adapter.contains("RTX 5090") && adapter.contains("Vulkan"), "RTX 5090 / Vulkan required: {adapter}");
-    eprintln!("develop-a interactive adapter: {adapter}");
+    let adapter = li_gpu::device::current().expect("shared GPU device").adapter.get_info();
+    li_testkit::gpu::assert_adapter(&adapter);
+    eprintln!("develop-a interactive adapter: {adapter:?}");
     let wait = |h: &mut Headless| {
         assert!(
             h.step_until(T, |h| h.app.renderer.textures.get(&Slot::Main).is_some_and(|tex| Some(tex.key) == h.app.renderer.wanted(Slot::Main))

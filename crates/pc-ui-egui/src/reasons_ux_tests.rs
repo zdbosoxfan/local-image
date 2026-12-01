@@ -242,12 +242,9 @@ fn renderer() -> egui_kittest::wgpu::WgpuTestRenderer {
     let mut setup = WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = wgpu::Backends::VULKAN;
     setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
-        let adapter = adapters
-            .iter()
-            .find(|a| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu && a.get_info().name.contains("5090"))
-            .ok_or("RTX 5090 required")?;
+        let adapter = li_testkit::gpu::select_adapter(adapters)?;
         eprintln!("reasons UX screenshots: {:?}", adapter.get_info());
-        Ok(adapter.clone())
+        Ok(adapter)
     }));
     egui_kittest::wgpu::WgpuTestRenderer::from_setup(WgpuSetup::CreateNew(setup))
 }

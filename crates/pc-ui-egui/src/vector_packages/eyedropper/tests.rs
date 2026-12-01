@@ -234,30 +234,10 @@ fn styles38_ui_options_exclusions_escape_stale_selection_and_focus_cancel() {
 fn styles38_gpu_ui_rtx5090_offscreen_pointer_preview_release() {
     let _gpu_gate = crate::gpu_test_support::lock();
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    setup.instance_descriptor.backends = if cfg!(target_os = "macos") { eframe::wgpu::Backends::METAL } else { eframe::wgpu::Backends::VULKAN };
-    setup.native_adapter_selector = Some(Arc::new(|adapters, _| {
-        adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == eframe::wgpu::Backend::Metal && i.device_type != eframe::wgpu::DeviceType::Cpu
-                } else {
-                    i.backend == eframe::wgpu::Backend::Vulkan && i.device_type == eframe::wgpu::DeviceType::DiscreteGpu && i.name.contains("5090")
-                }
-            })
-            .cloned()
-            .ok_or_else(|| (if cfg!(target_os = "macos") { "hardware Metal non-CPU adapter required" } else { "RTX 5090 Vulkan required" }).into())
-    }));
+    setup.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
+    setup.native_adapter_selector = Some(Arc::new(|adapters, _| li_testkit::gpu::select_adapter(adapters)));
     let rs = egui_kittest::wgpu::create_render_state(eframe::egui_wgpu::WgpuSetup::CreateNew(setup), eframe::egui_wgpu::RendererOptions::PREDICTABLE);
     let info = rs.adapter.get_info();
-    assert_eq!(info.backend, if cfg!(target_os = "macos") { eframe::wgpu::Backend::Metal } else { eframe::wgpu::Backend::Vulkan });
-    #[cfg(not(target_os = "macos"))]
-    assert_eq!(info.device_type, eframe::wgpu::DeviceType::DiscreteGpu);
-    #[cfg(target_os = "macos")]
-    assert_ne!(info.device_type, eframe::wgpu::DeviceType::Cpu, "hardware Metal adapter required");
-    #[cfg(not(target_os = "macos"))]
-    assert!(info.name.contains("5090"));
     assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(&rs.adapter), eframe::wgpu::TextureFormat::Rgba32Float);
     eprintln!("styles38 UI {info:?}");
     let compositor = photocraft_gpu::Compositor::try_new_with_format(&rs.device, eframe::wgpu::TextureFormat::Rgba32Float).unwrap();

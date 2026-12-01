@@ -910,12 +910,10 @@ fn dsfix_gpu_stack_preserves_background_range_overlay() {
     use std::sync::Arc;
     let _gate = crate::gpu_test_support::lock();
     lightcraft_engine::gpu::set_enabled(true);
-    let adapter = lightcraft_engine::gpu::adapter_name().expect("hardware GPU required");
-    assert!(
-        if cfg!(target_os = "macos") { adapter.contains("Metal") } else { adapter.contains("RTX 5090") && adapter.contains("Vulkan") },
-        "hardware GPU required: {adapter}"
-    );
-    eprintln!("Background overlay adapter: {adapter}");
+    assert!(lightcraft_engine::gpu::available(), "hardware GPU required");
+    let adapter = li_gpu::device::current().expect("shared GPU device").adapter.get_info();
+    li_testkit::gpu::assert_adapter(&adapter);
+    eprintln!("Background overlay adapter: {adapter:?}");
     let source = Arc::new(li_raster::RgbFrame::from_fn(64, 32, |x, _| [0.01 + x as f32 / 128.0; 3]));
     let component = |shape| MaskComponent { shape, name: None, op: Default::default(), invert: false };
     let settings = lightcraft_develop::DevelopSettings {
