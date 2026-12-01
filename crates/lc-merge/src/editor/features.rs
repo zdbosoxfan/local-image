@@ -393,8 +393,6 @@ mod fit_and_mask {
             })
             .collect();
         let actual = fit(Model::Homography, &src, &dst).unwrap();
-        let native = fit(Model::Homography, &src, &dst).unwrap();
-        assert_eq!(actual.0, native.0);
         for p in src {
             let (a, b) = (actual.apply(p[0], p[1]), truth.apply(p[0], p[1]));
             assert!((a.0 - b.0).hypot(a.1 - b.1) < 1e-7);
