@@ -97,10 +97,7 @@ fn read_head(s: &Session, path: &str) -> std::result::Result<Vec<u8>, String> {
 }
 
 fn plan(s: &Session, p: &Value) -> Result<Plan> {
-    let id = match p.get("id") {
-        Some(id) => PhotoId(id.as_u64().ok_or_else(|| bad(C, "`id` must be a photo ID"))?),
-        None => s.active().ok_or_else(|| bad(C, "no photo selected"))?,
-    };
+    let id = super::photo_id(p, C)?.or(s.active()).ok_or_else(|| bad(C, "no photo selected"))?;
     let ph = s.catalog.photo(id).ok_or_else(|| bad(C, "no such photo"))?;
     let Source::File { path } = &ph.source else {
         return Err(bad(C, "a generated demo photo has no original file to save over"));
