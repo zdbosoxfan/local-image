@@ -1,45 +1,15 @@
-# Develop tools: assessment and sources
+# Develop tools: sources
 
-What we assessed for the Library and Develop modules, what we built, and where each tool came from.
-The full design is in [`DEVELOP-DESIGN.md`](DEVELOP-DESIGN.md). [`PORTS.md`](PORTS.md) lists every
-ported file with the upstream commit it came from. Notices are in [`licenses/`](../licenses).
+Where each Library and Develop tool came from. [`DEVELOP-DESIGN.md`](DEVELOP-DESIGN.md) has the
+assessment, the research on other editors, the decisions (§0), what was deferred and the
+follow-ups (§4.1); [`GPU-VALIDATION.md`](GPU-VALIDATION.md) has the GPU checks on real hardware.
+[`PORTS.md`](PORTS.md) lists every ported file with the upstream commit it came from. Notices are
+in [`licenses/`](../licenses).
 
-## 1. The assessment
+Only GPL-3.0-or-later or more permissive code is ported; the whole app is GPL-3.0-or-later.
+RapidRAW (AGPL-3.0) was a design reference only; none of its code was copied.
 
-### What Local Image had before this round
-
-| Area | What was there | The problem |
-|---|---|---|
-| Develop engine | LightCraft's pipeline (`lc-pipeline`): linear Rec.2020, cached by stage, with a GPU path | Good base. RGB only, no alpha |
-| Camera Raw Filter in Compositing | A second, simpler engine on sRGB pixels | No masks, optics, geometry or profiles; results differed from the Library |
-| Local adjustments | Masks with a subset of the tools | No curve, HSL, grading or point colour per mask; not Capture One-style |
-| AI masks in the Library | Subject, Sky and Background were classical heuristics | Weaker than Compositing's Select Subject |
-| Removal in the Library | Clone, Heal and classical Remove, dust finder, red eye | No AI Remove |
-| Library → Compositing | Rendered a 16-bit TIFF copy | TIFF copies, develop baked in, raw opened without its settings or EXIF/XMP |
-
-### What other editors do (research summary)
-
-* **Capture One:** layers are settings plus one mask plus opacity, and most tools work on a layer. No generative removal. Layers never survive a hand-off to Photoshop.
-* **Lightroom:** AI masks (Subject, Sky, Background, Objects, People). Remove is generative, content-aware, heal or clone. Heavy AI results live in a sidecar, not in TIFF copies. "Open as Smart Object" embeds the raw plus its settings.
-* **Photoshop:** the Camera Raw Filter is the same UI minus the raw-only tools, used as a re-editable smart filter.
-* **Affinity Photo, Pixelmator Pro, ON1, Luminar:** a re-developable RAW layer in the layer stack.
-* **darktable** (GPL-3): any module can be masked, and it has the best scene-referred algorithms.
-* **RawTherapee and ART** (GPL-3): the best demosaic and capture sharpening.
-* **vkdt** (BSD-2): GPU local laplacian, OIDN denoise, wavelet highlights.
-* **RapidRAW** (AGPL-3.0): Lightroom-like masks. Used as a design reference only; none of its code was copied.
-* **None of the open-source editors has a raw smart object.** That is new in Local Image.
-
-### Decisions
-
-* **One develop engine everywhere.** Library Develop, Develop layers in Compositing, and the Camera Raw Filter all render through `lc-pipeline`.
-* **darktable: port, don't track.** We don't vendor darktable or pull its updates automatically. It is C/GTK/OpenCL, so its code can't be merged into our Rust code. Porting stays the default:
-  * each algorithm is ported to Rust, and its upstream path and commit are recorded in `PORTS.md`;
-  * `cargo xtask upstream-check` lists upstream changes since the ported commit, so updates are reviewed and re-ported on purpose;
-  * since 2026-11-30 Rust is the base rather than the only language, so depending on a darktable C library is an option when it is clearly better, recorded in [`native-deps.toml`](native-deps.toml) ([Native dependencies](DEVELOPMENT.md#native-dependencies)).
-* **Reuse before writing new code.** We use existing libraries and the app's existing paths where they exist: the `lensfun` crate, PSD smart objects and the Camera Raw Filter mapping, Compositing's AI engines, and the model downloader.
-* **Licences:** only GPL-3.0-or-later or more permissive code is ported. The whole app is GPL-3.0-or-later.
-
-## 2. Each tool and where it came from
+## Each tool and where it came from
 
 **How** says how each tool came in:
 * **Port:** an algorithm re-implemented in Rust from the named source file.
@@ -113,22 +83,8 @@ ported file with the upstream commit it came from. Notices are in [`licenses/`](
 | Develop layers in PSD | Built | Existing | Existing PSD smart-object and Camera Raw Filter export, plus a private `localImage` record | MIT OR Apache-2.0 + ours | `crates/pc-io/src/smart_map.rs` |
 | Layers panel in Library and Develop | Built | Our own | Reads files with the existing PSD and `.pcraft` importers | ours | `crates/lc-ui-egui/src/panels/doc_layers.rs`, `apps/local-image/src/doc_layers.rs` |
 
-## 3. Not built yet, and why
 
-| Tool | Would come from | Why not this round |
-|---|---|---|
-| Diffuse or sharpen | darktable (GPL-3) | Tens of wavelet iterations: too slow on the CPU at preview sizes without a GPU port |
-| EIGF mask for the tone equalizer | darktable (GPL-3) | The existing guided filter gives a similar mask |
-| Colour checker calibration, colour balance rgb, colour equalizer | darktable (GPL-3) | Not on this round's list |
-| OIDN or vkdt `jddcnn` denoise | OIDN (Apache-2.0), vkdt (BSD-2) | Alternatives to RawNIND; not needed now |
+## Open items
 
-## 4. Still to check
-
-* **GPU path** (on the owner's machine): lens profiles with crop and rotate, the tone equalizer's switch to the CPU, the linear colour calibration modes against the CPU, capture-sharpening refresh, depth masks, film looks, and switching demosaic and highlight modes back to Default.
 * **AI Remove in Develop** has run only against a mock engine in tests.
-* **Follow-ups:**
-  * the tone equalizer as a develop-layer tool;
-  * GPU ports of the tone equalizer, non-linear colour calibration and lens-database sampling;
-  * cleanup of unused stored AI results;
-  * AI removals following a rotate;
-  * depth masks in the Camera Raw Filter.
+* Stored AI results that nothing uses any more are not cleaned up.
