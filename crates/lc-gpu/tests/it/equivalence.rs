@@ -1098,7 +1098,7 @@ fn eigf_tone_equalizer_matches_including_mask_preview() {
 }
 
 #[test]
-fn both_hs_candidates_match_cpu_and_do_not_share_cached_gains() {
+fn highlights_shadows_match_cpu_cold_and_cached() {
     let _gpu = crate::support::lock();
     require_gpu();
     let src = Arc::new(RgbFrame::from_fn(127, 93, |x, y| {
@@ -1111,11 +1111,9 @@ fn both_hs_candidates_match_cpu_and_do_not_share_cached_gains() {
     s.light.shadows = 70.;
     let req = RenderRequest::fit(87, 87);
     let cache = StageCache::default();
-    for method in
-        [lightcraft_pipeline::primary::HsMethod::LiTone, lightcraft_pipeline::primary::HsMethod::Eigf, lightcraft_pipeline::primary::HsMethod::LiTone]
-    {
-        let a = lightcraft_pipeline::render_hs_candidate(&src, &info, &s, &req, method).image;
-        let b = lightcraft_gpu::render_hs_candidate(&src, &info, &s, &req, Some(&cache), method).unwrap().image;
+    let a = lightcraft_pipeline::render(&src, &info, &s, &req).image;
+    for pass in ["cold", "cached"] {
+        let b = lightcraft_gpu::render(&src, &info, &s, &req, Some(&cache)).unwrap().image;
         let mut sum = 0u64;
         let mut max = 0u8;
         for (a, b) in a.data.iter().zip(&b.data) {
@@ -1126,7 +1124,7 @@ fn both_hs_candidates_match_cpu_and_do_not_share_cached_gains() {
             }
         }
         let mean = sum as f64 / (a.len() * 3) as f64;
-        assert!(mean < 0.5 && max <= 3, "{method:?}: mean {mean} max {max}");
+        assert!(mean < 0.5 && max <= 3, "{pass}: mean {mean} max {max}");
     }
 }
 

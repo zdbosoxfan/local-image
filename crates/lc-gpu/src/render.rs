@@ -730,7 +730,6 @@ pub(crate) fn profiling() -> bool {
 
 /// Render on `gpu`, reusing `stages` (if given). `None` (or a result the caller discards) when the
 /// render failed: the reason is recorded with [`crate::ctx::fail`].
-#[allow(clippy::too_many_arguments)]
 pub fn render(
     gpu: &Gpu,
     src: &Arc<RgbFrame>,
@@ -739,7 +738,6 @@ pub fn render(
     req: &RenderRequest,
     stages: Option<&GpuStages>,
     fault: Option<crate::Fault>,
-    method: lightcraft_pipeline::primary::HsMethod,
 ) -> Option<Rendered> {
     let mut t = profiling().then(std::time::Instant::now);
     // Each stage is submitted on its own; under `LIGHTCRAFT_PROFILE` also waited for, so the
@@ -783,7 +781,7 @@ pub fn render(
     if stack_settings.is_some() {
         plan.settings = std::borrow::Cow::Owned(lightcraft_pipeline::layers::background(&plan.settings));
     }
-    let stack_base_key = cache_key((lightcraft_pipeline::layers::background_key(&plan, info, req.quality, method), cx.precise_nr));
+    let stack_base_key = cache_key((lightcraft_pipeline::layers::background_key(&plan, info, req.quality), cx.precise_nr));
     if cx.precise_nr {
         plan.lin_key = cache_key((plan.lin_key, "deep NR"));
     }
@@ -834,7 +832,7 @@ pub fn render(
 
     // Native primary compute passes, with independent caches for fields and slider parameters.
     let mut native_primary = cached.as_ref().map(|e| e.native_primary.clone()).unwrap_or_default();
-    let primary_key = lightcraft_pipeline::primary::key_for(&plan, info, method);
+    let primary_key = lightcraft_pipeline::primary::key(&plan, info);
     let primary = if lightcraft_pipeline::primary::active(&plan.settings) {
         match cached.as_ref().and_then(|e| e.primary.clone()).filter(|p| p.0 == primary_key) {
             Some(p) => Some(p),
@@ -894,8 +892,7 @@ pub fn render(
                 } else {
                     None
                 };
-                let image =
-                    crate::primary::process(&mut cx, lin.clone(), proxy, clip.as_deref(), alpha.as_ref(), info, &plan, method, &mut native_primary);
+                let image = crate::primary::process(&mut cx, lin.clone(), proxy, clip.as_deref(), alpha.as_ref(), info, &plan, &mut native_primary);
                 host.lin = None;
                 host.log_l = None;
                 Some((primary_key, image))
@@ -936,8 +933,7 @@ pub fn render(
     lap("planes", &mut t, &mut cx);
     let (stacked, stack, counts) = match &stack_settings {
         Some(original) => {
-            let (result, stack, counts) =
-                render_stack(&mut cx, &prepared_lin, &prep, &plan, original, info, req, method, stack_base_key, stack_cache, fault);
+            let (result, stack, counts) = render_stack(&mut cx, &prepared_lin, &prep, &plan, original, info, req, stack_base_key, stack_cache, fault);
             cx.flush(); // Publish cached buffers only after their commands have been submitted.
             (Some(result), stack, counts)
         }
@@ -2272,7 +2268,6 @@ fn render_stack(
     original: &DevelopSettings,
     info: &SourceInfo,
     req: &RenderRequest,
-    method: lightcraft_pipeline::primary::HsMethod,
     base_key: u64,
     cache: Vec<StackLayer>,
     fault: Option<crate::Fault>,
@@ -2411,7 +2406,7 @@ fn render_stack(
                     } else {
                         None
                     };
-                    q = crate::primary::process(cx, q, proxy, None, None, &li, &lp, method, &mut native);
+                    q = crate::primary::process(cx, q, proxy, None, None, &li, &lp, &mut native);
                     d = lightcraft_pipeline::primary::remaining(&d);
                     lp.settings = std::borrow::Cow::Owned(d);
                 }

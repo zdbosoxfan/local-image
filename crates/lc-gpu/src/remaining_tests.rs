@@ -3,7 +3,6 @@ use super::*;
 use crate::primary::tests::device;
 use lightcraft_develop::{Mask, MaskComponent, MaskShape};
 use lightcraft_geom::Point;
-use lightcraft_pipeline::primary::HsMethod;
 
 fn compare(g: &Gpu, src: &Arc<RgbFrame>, info: &SourceInfo, s: &DevelopSettings, req: &RenderRequest, stages: &GpuStages) -> Rgba8 {
     compare_or_dump(g, src, info, s, req, stages, false)
@@ -19,7 +18,7 @@ fn compare_or_dump(
 ) -> Rgba8 {
     crate::CPU_STAGES.with(|stages| stages.borrow_mut().clear());
     let errors = crate::ctx::ErrorScopes::push(g);
-    let image = render(g, src, info, s, req, Some(stages), None, HsMethod::LiTone).unwrap().image;
+    let image = render(g, src, info, s, req, Some(stages), None).unwrap().image;
     assert!(errors.pop().is_none());
     assert!(crate::ctx::take_failure().is_none());
     assert!(crate::last_cpu_stages().is_empty(), "native render used host stages: {:?}", crate::last_cpu_stages());
@@ -518,7 +517,7 @@ fn hidden_mask_overlay_uses_primary_image() {
     s.masks.push(m);
     req.overlay = lightcraft_pipeline::Overlay::Mask { id: id as u16, view: lightcraft_pipeline::MaskView::Color, color: [255, 0, 0], opacity: 100 };
     let errors = crate::ctx::ErrorScopes::push(g);
-    let gpu = render(g, &src, &info, &s, &req, Some(&GpuStages::default()), None, HsMethod::LiTone).unwrap().image;
+    let gpu = render(g, &src, &info, &s, &req, Some(&GpuStages::default()), None).unwrap().image;
     let cpu = lightcraft_pipeline::render(&src, &info, &s, &req).image;
     let error: u64 = gpu.data.iter().zip(&cpu.data).flat_map(|(a, b)| (0..3).map(move |k| a[k].abs_diff(b[k]) as u64)).sum();
     let max = gpu.data.iter().zip(&cpu.data).flat_map(|(a, b)| (0..3).map(move |k| a[k].abs_diff(b[k]))).max().unwrap();
@@ -772,7 +771,7 @@ fn stacked_full_tool_sets_match_cpu_after_developed_inputs() {
             // The preview above must stay fully native; export keeps its established precision path.
             crate::CPU_STAGES.with(|stages| stages.borrow_mut().clear());
             let errors = crate::ctx::ErrorScopes::push(g);
-            let gpu = render(g, &src, &info, &s, &deep_req, Some(&stages), None, HsMethod::LiTone).unwrap();
+            let gpu = render(g, &src, &info, &s, &deep_req, Some(&stages), None).unwrap();
             assert!(errors.pop().is_none());
             assert!(crate::ctx::take_failure().is_none());
             assert_eq!(crate::last_cpu_stages(), vec!["NR variance transform"]);
@@ -855,7 +854,7 @@ fn camera_profiled_nr_matches_cpu() {
     settings.detail.nr_color = 60.0;
     let req = RenderRequest::fit(96, 64);
     let errors = crate::ctx::ErrorScopes::push(g);
-    let gpu = render(g, &src, &info, &settings, &req, Some(&GpuStages::default()), None, HsMethod::LiTone).unwrap().image;
+    let gpu = render(g, &src, &info, &settings, &req, Some(&GpuStages::default()), None).unwrap().image;
     assert!(errors.pop().is_none());
     assert!(crate::last_cpu_stages().contains(&"profiled camera NR"));
     let cpu = lightcraft_pipeline::render(&src, &info, &settings, &req).image;
