@@ -242,8 +242,6 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     .collect()
 }
 #[cfg(test)]
-#[path = "blend/gpu.rs"]
 mod gpu;
 #[cfg(test)]
-#[path = "blend/tests.rs"]
 mod tests;
