@@ -101,7 +101,9 @@ pub(crate) fn dct_denoise(v: &[f32], w: usize, h: usize, origin: (i32, i32), thr
     acc.iter().zip(&wsum).zip(v).map(|((a, ws), orig)| if *ws > 0.0 { a / ws } else { *orig }).collect()
 }
 
-/// Pixels read beyond an output tile (two box passes per guided filter, plus sharpening).
+/// Pixels read beyond an output tile. The farthest read is chroma: the guided filter's two box
+/// passes (`2 * MAX_CHROMA_R`) over luma that JPEG deblocking (1 px) and the DCT patches
+/// (`DCT_N - 1`) have widened; `2 * MARGIN_R + 6` covers that widening with room to spare.
 pub(crate) fn reach() -> f32 {
     (2 * MARGIN_R + 2 * MAX_CHROMA_R + 6) as f32
 }
