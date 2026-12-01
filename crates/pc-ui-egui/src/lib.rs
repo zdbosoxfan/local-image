@@ -710,6 +710,8 @@ pub struct PhotocraftApp {
     pub(crate) crop: crop_ui::CropState,
     /// Type tool layout cache: ((doc, revision, layer), layout).
     pub(crate) type_layout: Option<((u64, u64, u64), std::sync::Arc<photocraft_text::TextLayout>)>,
+    /// Text-on-path layout cache, keyed like `type_layout`.
+    pub(crate) type_path_layout: Option<((u64, u64, u64), std::sync::Arc<photocraft_text::on_path::PathLayout>)>,
     /// Channel thumbnails for one document snapshot; view-only revisions reuse their pixels.
     channel_thumbs: Option<(DocId, std::sync::Weak<Document>, Vec<egui::TextureHandle>)>,
     /// Channels panel overlays / channel views drawn over the canvas, per document id.
@@ -851,6 +853,7 @@ impl PhotocraftApp {
             channel_thumbs: None,
             channel_views: HashMap::new(),
             type_layout: None,
+            type_path_layout: None,
             guide_drag: None,
             crop: Default::default(),
             hover_doc: None,
