@@ -1,5 +1,5 @@
 //! Reject hostile inputs before usvg's expansion or any image/font allocation.
-use super::{ImportError, Result, cancelled, geometry::MAX_COORD, warn};
+use super::{ImportError, Result, SVG_NS, XLINK_NS, XML_NS, cancelled, geometry::MAX_COORD, warn};
 use photocraft_doc::vector_design::exchange::{ImportOptions, VectorWarning};
 use std::{
     collections::{HashMap, HashSet},
@@ -138,9 +138,6 @@ fn without_external_doctype(mut source: String) -> Result<String> {
 
 /// Most selector tests, estimated, both style matchers may make.
 const MAX_CSS_WORK: usize = 2_000_000;
-const SVG_NS: &str = "http://www.w3.org/2000/svg";
-const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
-const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 
 fn svg_use(node: roxmltree::Node<'_, '_>) -> bool {
     node.tag_name().name() == "use" && matches!(node.tag_name().namespace(), None | Some(SVG_NS))
@@ -348,7 +345,7 @@ pub(super) fn xml<'a>(source: &'a str, options: &ImportOptions, cancel: &AtomicB
     )
     .map_err(|e| ImportError::Invalid(e.to_string()))?;
     let root = xml.root_element();
-    if root.tag_name().name() != "svg" || root.tag_name().namespace() != Some("http://www.w3.org/2000/svg") {
+    if root.tag_name().name() != "svg" || root.tag_name().namespace() != Some(SVG_NS) {
         return Err(ImportError::Invalid("expected an SVG namespace root".into()));
     }
     let mut observed_depth = 0usize;
@@ -567,7 +564,7 @@ pub(super) fn xml<'a>(source: &'a str, options: &ImportOptions, cancel: &AtomicB
         // the raw first binding, rather than the normalized resource map.
         let raw_href = svg_use(node) || (node.tag_name().name() == "tref" && matches!(node.tag_name().namespace(), None | Some(SVG_NS)));
         if raw_href
-            && let Some(href) = node.attribute(("http://www.w3.org/1999/xlink", "href")).or_else(|| node.attribute("href"))
+            && let Some(href) = node.attribute((XLINK_NS, "href")).or_else(|| node.attribute("href"))
             && let Ok(id) = svgtypes::IRI::from_str(href)
         {
             refs.push((id.0, true));
