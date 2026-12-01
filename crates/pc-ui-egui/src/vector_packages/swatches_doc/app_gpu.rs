@@ -64,7 +64,7 @@ fn harness(objects: usize) -> Harness<'static, PhotocraftApp> {
             });
             d.layers.push(l);
         }
-        (colours::access().expect("00 native swatch storage must be installed").write)(&mut d, book).unwrap();
+        (colours::access().expect("native swatch storage must be installed").write)(&mut d, book).unwrap();
         let mut s = Session::new();
         s.add_document(d, None);
         let mut app = PhotocraftApp::new(s, Default::default());

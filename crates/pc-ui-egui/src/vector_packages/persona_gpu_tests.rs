@@ -162,7 +162,7 @@ fn persona_gpu_geometry_click_preserves_canvas_and_undo_restores_targets() {
     h.run_steps(3);
     h.get_by_label("Hand Tool").click();
     h.run_steps(3);
-    assert!(h.state().session.is_enabled("path.boolean"), "V1 integration required");
+    assert!(h.state().session.is_enabled("path.boolean"), "path.boolean must be enabled in the Vector persona");
     let before = canvas(&mut h);
     let doc = h.state().session.active().unwrap().doc.clone();
     let selected = h.state().session.active().unwrap().selected_layers();

@@ -108,7 +108,7 @@ fn view37_full_app_gpu_outline_deterministic_pixels_and_pixel_preview_cpu_parity
     let source = h.state().session.active().unwrap().doc.clone();
     let rev = h.state().session.active().unwrap().revision;
     toggle(&mut h, false);
-    assert_eq!(crate::isolation::bridge(&h.ctx).views.mode, Mode::Outline, "00 shortcut route is required");
+    assert_eq!(crate::isolation::bridge(&h.ctx).views.mode, Mode::Outline, "shortcut must switch the view to Outline");
     let first = canvas_pixels(&mut h);
     h.step();
     let second = canvas_pixels(&mut h);
@@ -177,7 +177,7 @@ fn view37_full_app_gpu_isolate_live_rectangle_cancel_release_escape_and_persona_
     let group = before.layers[0].id;
     let rev = h.state().session.active().unwrap().revision;
     double_click(&mut h, [50., 50.]);
-    assert!(crate::isolation::bridge(&h.ctx).isolation.scope.current().is_some(), "00 double-click route required");
+    assert!(crate::isolation::bridge(&h.ctx).isolation.scope.current().is_some(), "double-click must enter group isolation");
     h.state_mut().ui.tool = Tool::Rectangle;
     h.step();
     pointer(&mut h, [150., 140.], Some(true));

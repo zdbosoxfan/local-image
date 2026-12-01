@@ -69,8 +69,8 @@ fn harness(tool: Tool, nodes: usize) -> H {
     });
     h.run_steps(4);
     assert!(h.state().gpu_active());
-    assert!(bridge(&h.ctx).routed, "00 must wire distort_tools::route into the real canvas");
-    assert!(photocraft_engine::commands::find("object.liquify").is_some(), "00 must register distort_tools::specs");
+    assert!(bridge(&h.ctx).routed, "distort_tools::route must be wired into the real canvas");
+    assert!(photocraft_engine::commands::find("object.liquify").is_some(), "distort_tools::specs must be registered as commands");
     h
 }
 fn event(h: &mut H, at: [f32; 2], pressed: Option<bool>) {

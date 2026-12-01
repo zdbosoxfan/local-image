@@ -118,12 +118,12 @@ fn live_paint42_full_app_gpu_k_drag_live_preview_release_cancel_and_expand() {
     let before = h.state().session.active().unwrap().doc.clone();
     h.key_press(Key::K);
     h.run();
-    assert_eq!(state(&h.ctx).tool, Some(Tool::Bucket), "00 must install production shortcut route");
+    assert_eq!(state(&h.ctx).tool, Some(Tool::Bucket), "K shortcut must select the Bucket tool");
     event(&mut h, 32., 40., None, Modifiers::NONE);
     event(&mut h, 32., 40., Some(true), Modifiers::NONE);
     event(&mut h, 76., 40., None, Modifiers::NONE);
     let preview = state(&h.ctx).display_document(&h.state().session).expect("production live preview route").0;
-    assert!(photocraft_compose::flatten(&preview).get(32, 40)[0] > 0.9, "00 must bind the tool paint to the foreground");
+    assert!(photocraft_compose::flatten(&preview).get(32, 40)[0] > 0.9, "tool paint must use the foreground colour");
     assert_eq!(h.state().session.active().unwrap().doc, before);
     assert!(h.state().session.journal.is_empty());
     canvas_parity(&mut h, &preview);
@@ -162,7 +162,7 @@ fn live_paint42_full_app_release_click_to_paint_latency() {
     let mut h = harness();
     h.key_press(Key::K);
     h.run();
-    assert_eq!(state(&h.ctx).tool, Some(Tool::Bucket), "00 shortcut route required");
+    assert_eq!(state(&h.ctx).tool, Some(Tool::Bucket), "K shortcut must select the Bucket tool");
     let mut elapsed = Vec::new();
     for _ in 0..20 {
         event(&mut h, 32., 40., None, Modifiers::NONE);

@@ -300,7 +300,7 @@ fn toolbar46_gpu_full_app_proxy_keys_icon_upload_and_pixel_parity() {
         h.run_steps(3);
         h.get_by_label("Active fill");
         for (_, name, _) in li_ui_kit::vector_icon_data::ICONS {
-            assert!(li_ui_kit::color_icons::exists(name) && li_ui_kit::mono_tool_icons::exists(name), "00 must register {name} in both runtime loaders");
+            assert!(li_ui_kit::color_icons::exists(name) && li_ui_kit::mono_tool_icons::exists(name), "{name} must be registered in both runtime icon loaders");
         }
         h.state_mut()
             .run("shape.create", serde_json::json!({"kind":"rect","rect":[12,12,40,32],"fill":"#ff0000","stroke":{"color":"#0000ff","width":3.}}))
@@ -338,7 +338,7 @@ fn toolbar46_gpu_full_app_proxy_keys_icon_upload_and_pixel_parity() {
         assert!(original_pigments[0] > 100 && preview_pigments[1] > 100);
         assert!(
             preview_pigments[0] < original_pigments[0] && preview_pigments[1] > original_pigments[1],
-            "red fill must become blue through 00's detached canvas provider"
+            "red fill must become blue through the detached canvas provider"
         );
         h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
         h.run_steps(3);
