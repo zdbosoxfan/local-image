@@ -1,4 +1,4 @@
-//! Menus/task U018–U022/U031: drive the actual title bar, menu tree and tool flyouts.
+//! Drive the actual title bar, menu tree and tool flyouts with pointer and keyboard input.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use super::*;
 use egui_kittest::{

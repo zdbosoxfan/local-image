@@ -1,4 +1,5 @@
-//! Real command, click and offscreen screenshot acceptance for U023/U029.
+//! Disabled-command reasons, readable error notices with the raw error kept in history, and
+//! context menus, driven through real commands, clicks and offscreen screenshots.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{PhotocraftApp, Services, Tool, canvas_tool_menu, command_feedback, menus};
 use egui::{Event, Modifiers, PointerButton, vec2};
@@ -22,7 +23,7 @@ fn fail(app: &mut PhotocraftApp, command: &str, params: serde_json::Value, expec
 }
 
 #[test]
-fn reasons_ux_reproduced_engine_errors_keep_raw_history() {
+fn reproduced_engine_errors_keep_raw_history() {
     let mut empty = PhotocraftApp::new(Session::new(), Services::default());
     fail(&mut empty, "edit.fill", json!({}), "Open a photo first.");
     let raw = empty.session.edit("Test", |_, _| Ok(())).unwrap_err().to_string();
@@ -125,7 +126,7 @@ fn hover_reason(h: &mut Harness<'_, (PhotocraftApp, Surface)>, label: &str, reas
     assert_eq!(h.state().0.session.journal.len(), before, "disabled click invoked {label}");
 }
 #[test]
-fn reasons_ux_disabled_main_panel_context_clicks_and_tooltips() {
+fn disabled_main_panel_context_clicks_and_tooltips() {
     let empty = PhotocraftApp::new(Session::new(), Services::default());
     let mut h = harness(empty, Surface::Main);
     h.get_by_label("Edit").click();
@@ -149,7 +150,7 @@ fn reasons_ux_disabled_main_panel_context_clicks_and_tooltips() {
     hover_reason(&mut h, "Last Filter", "no filter applied yet");
 }
 #[test]
-fn reasons_ux_every_disabled_main_row_has_a_reason_and_profile_labels_match() {
+fn every_disabled_main_row_has_a_reason_and_profile_labels_match() {
     for a in [PhotocraftApp::new(Session::new(), Services::default()), app()] {
         for row in menus::menu_items(&a) {
             if !row.enabled && row.id != "---" {
@@ -177,7 +178,7 @@ fn shape_app() -> (PhotocraftApp, photocraft_doc::LayerId) {
     (a, photocraft_doc::LayerId(id))
 }
 #[test]
-fn reasons_ux_vector_object_menu_real_clicks_group_transform_and_lock() {
+fn vector_object_menu_real_clicks_group_transform_and_lock() {
     let (mut a, shape) = shape_app();
     canvas_tool_menu::open(&mut a, Tool::Move, [20., 20.]);
     let mut h = harness(a, Surface::Vector);
@@ -205,7 +206,7 @@ fn reasons_ux_vector_object_menu_real_clicks_group_transform_and_lock() {
     assert!(h.state().0.session.active().unwrap().doc.layer(shape).unwrap().locks.all);
 }
 #[test]
-fn reasons_ux_stale_context_target_never_invokes_ai() {
+fn stale_context_target_never_invokes_ai() {
     let mut a = app();
     a.ui.tool = Tool::RectMarquee;
     a.run("select.rect", json!({"x":8,"y":8,"width":20,"height":20})).unwrap();
@@ -218,7 +219,7 @@ fn reasons_ux_stale_context_target_never_invokes_ai() {
     assert!(h.state().0.ai_remove.is_none());
 }
 #[test]
-fn reasons_ux_vector_move_picks_geometry_without_layer_pick() {
+fn vector_move_picks_geometry_without_layer_pick() {
     let (mut a, shape) = shape_app();
     a.session
         .edit("Clear raster cache", |doc, _| {
@@ -252,7 +253,7 @@ fn renderer() -> egui_kittest::wgpu::WgpuTestRenderer {
 }
 #[test]
 #[ignore = "real RTX 5090 offscreen screenshots; run explicitly"]
-fn reasons_ux_rtx5090_menu_and_tooltip_screenshots() {
+fn rtx5090_menu_and_tooltip_screenshots() {
     let _gpu_gate = crate::gpu_test_support::lock();
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/reasons-ux");
     std::fs::create_dir_all(&dir).unwrap();
@@ -323,7 +324,7 @@ fn reasons_ux_rtx5090_menu_and_tooltip_screenshots() {
 }
 
 #[test]
-fn reasons_ux_vector_clipping_and_compound_context_actions_make_and_release() {
+fn vector_clipping_and_compound_context_actions_make_and_release() {
     for clipping in [true, false] {
         let (mut a, first) = shape_app();
         let second = a.run("shape.create", json!({"kind":"ellipse","rect":[16,12,20,20],"fill":"#3070c0"})).unwrap()["layer"].as_u64().unwrap();
@@ -350,7 +351,7 @@ fn reasons_ux_vector_clipping_and_compound_context_actions_make_and_release() {
 }
 
 #[test]
-fn reasons_ux_details_history_real_click_reveals_raw_error() {
+fn details_history_real_click_reveals_raw_error() {
     let old: li_ui_kit::notices::Notice = serde_json::from_value(json!({"id":1,"title":"Old error","lines":[],"error":true})).unwrap();
     assert!(!old.status_only, "older saved notices retain the results-row behavior");
     let mut app = PhotocraftApp::new(Session::new(), Services::default());
@@ -376,7 +377,7 @@ fn reasons_ux_details_history_real_click_reveals_raw_error() {
 }
 
 #[test]
-fn reasons_ux_nonactive_clicked_layer_reasons_do_not_change_selection() {
+fn nonactive_clicked_layer_reasons_do_not_change_selection() {
     let mut a = app();
     let locked = a.session.active().unwrap().active_layer.unwrap();
     a.run("layer.setProps", json!({"locked":true})).unwrap();
@@ -417,7 +418,7 @@ fn reasons_ux_nonactive_clicked_layer_reasons_do_not_change_selection() {
 }
 
 #[test]
-fn reasons_ux_inverse_of_select_all_disables_ai_for_empty_mask() {
+fn inverse_of_select_all_disables_ai_for_empty_mask() {
     let mut a = app();
     a.ui.tool = Tool::RectMarquee;
     a.run("select.all", json!({})).unwrap();
@@ -436,7 +437,7 @@ fn reasons_ux_inverse_of_select_all_disables_ai_for_empty_mask() {
 }
 
 #[test]
-fn reasons_ux_eraser_failures_reach_the_shared_sink() {
+fn eraser_failures_reach_the_shared_sink() {
     let mut app = app();
     app.run("layer.setProps", json!({"locked": true})).unwrap();
     let before = app.ui.notice_history.len();
