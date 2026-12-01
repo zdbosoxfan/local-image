@@ -491,11 +491,6 @@ fn uniform_entry(binding: u32, size: u64) -> wgpu::BindGroupLayoutEntry {
 /// The compositor's WGSL source (exposed for validation in tests).
 pub const SHADER: &str = include_str!(concat!(env!("OUT_DIR"), "/compose.wgsl"));
 
-/// The assembled compositor shader, including the shared display helpers.
-pub fn shader_source() -> &'static str {
-    SHADER
-}
-
 /// Pass-level resources resolved for one page cell: resident pages (texture, mask) and effect
 /// maps (view and region) per pass.
 struct Bound {
@@ -2408,13 +2403,4 @@ mod tests {
     fn grid_rounds_out() {
         assert_eq!(tile_grid(Rect::new(0, 0, 300, 256)), Rect::new(0, 0, 512, 256));
     }
-}
-
-#[cfg(test)]
-#[test]
-fn compositor_shared_shader_validates() -> Result<(), Box<dyn std::error::Error>> {
-    let source = shader_source();
-    let module = wgpu::naga::front::wgsl::parse_str(source)?;
-    wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(), wgpu::naga::valid::Capabilities::empty()).validate(&module)?;
-    Ok(())
 }
