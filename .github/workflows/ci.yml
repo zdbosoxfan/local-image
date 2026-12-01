@@ -60,8 +60,7 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
   deny:
-    # Advisories, licenses, bans and sources per deny.toml. The action's pinned image runs
-    # cargo-deny 0.21.0 (the version deny.toml was validated with); it needs Linux.
+    # Advisories, licenses, bans and sources per deny.toml. The action needs Linux.
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
