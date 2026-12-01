@@ -106,6 +106,15 @@ fn worst_diff(cpu: &[[f32; 4]], gpu: &[[f32; 4]]) -> (f32, usize) {
     worst
 }
 
+#[test]
+fn worst_diff_fails_a_nan_pixel() {
+    let cpu = [[0.5, 0.5, 0.5, 1.0]; 3];
+    let mut gpu = cpu;
+    assert_eq!(worst_diff(&cpu, &gpu), (0.0, 0));
+    gpu[1][2] = f32::NAN;
+    assert_eq!(worst_diff(&cpu, &gpu), (9.0, 1));
+}
+
 /// GPU (whole textures, then pages) vs CPU over `rect`: Err with the worst pixel if over the
 /// tolerance, else the stats of the unpaged render.
 fn diff_rect(g: &mut Gpu, doc: &Document, rect: Rect, what: &str) -> Result<photocraft_gpu::Stats, String> {
@@ -1227,14 +1236,9 @@ fn rgba16f_fallback_path_renders() {
     d.layers.push(Layer::new("adj", LayerContent::Adjustment(Adjustment::BrightnessContrast { brightness: 30.0, contrast: 40.0, legacy: false })));
     let cpu = photocraft_compose::flatten(&d);
     let out = render_to_vec(&mut comp, &device, &queue, &d, d.bounds()).expect("16f render");
-    let mut worst = 0.0f32;
-    for (c, o) in cpu.px.iter().zip(&out) {
-        for k in 0..4 {
-            worst = worst.max((c[k] * c[3] - o[k] * o[3]).abs());
-        }
-    }
+    let (worst, at) = worst_diff(&cpu.px, &out);
     // Half-float display precision — looser than the exact 1/255 parity bar, but proves the path works.
-    assert!(worst <= 3.0 / 255.0, "16f fallback max diff {:.2}/255", worst * 255.0);
+    assert!(worst <= 3.0 / 255.0, "16f fallback max diff {:.2}/255 at pixel {at}", worst * 255.0);
 }
 
 #[test]

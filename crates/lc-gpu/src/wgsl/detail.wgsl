@@ -4,11 +4,6 @@
 fn drgb(i:u32)->vec3<f32> {return vec3<f32>(a[i*3u],a[i*3u+1u],a[i*3u+2u]);}
 fn dput(i:u32,v:vec3<f32>) {dst[i*3u]=v.x;dst[i*3u+1u]=v.y;dst[i*3u+2u]=v.z;}
 fn dpow(x:f32,e:f32)->f32 {if(x<=0.0){return 0.0;}return pow(x,e);}
-fn matrix_at(offset:u32,v:vec3<f32>)->vec3<f32> {
-    return vec3<f32>(pf(offset)*v.x+pf(offset+1u)*v.y+pf(offset+2u)*v.z,
-        pf(offset+3u)*v.x+pf(offset+4u)*v.y+pf(offset+5u)*v.z,
-        pf(offset+6u)*v.x+pf(offset+7u)*v.y+pf(offset+8u)*v.z);
-}
 // b: device-resolved VST metadata (a,b,p,bias,wb,to9,from9).
 fn vst_matrix(offset:u32,v:vec3<f32>)->vec3<f32> {
     return vec3<f32>(b[offset]*v.x+b[offset+1u]*v.y+b[offset+2u]*v.z,

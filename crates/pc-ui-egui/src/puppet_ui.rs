@@ -201,20 +201,23 @@ pub fn begin(app: &mut PhotocraftApp, ctx: &egui::Context, command: &str) -> Res
     Ok(())
 }
 
-pub fn commit(app: &mut PhotocraftApp) {
-    let Some(s) = app.distort.puppet.take() else { return };
-    if s.warp.is_identity() {
-        return;
+/// Runs the warp and ends the mode. A refused warp leaves the mode open with its pins.
+pub fn commit(app: &mut PhotocraftApp) -> Result<(), String> {
+    let Some(s) = app.distort.puppet.as_ref() else { return Ok(()) };
+    if !s.warp.is_identity() {
+        let mut p = serde_json::to_value(&s.warp).unwrap_or_default();
+        p["layer"] = json!(s.layer.0);
+        let command = s.command.clone();
+        app.run(&command, p)?;
     }
-    let mut p = serde_json::to_value(&s.warp).unwrap_or_default();
-    p["layer"] = json!(s.layer.0);
-    let _ = app.run(&s.command, p);
+    app.distort.puppet = None;
+    Ok(())
 }
 
 /// Control channel: `edit.puppetWarp {"ui": {...}}` while the mode is active.
 pub fn control(app: &mut PhotocraftApp, ui: &Value) -> Result<Value, String> {
     if ui.get("commit").and_then(Value::as_bool) == Some(true) {
-        commit(app);
+        commit(app)?;
         return Ok(json!({"committed": true}));
     }
     if ui.get("cancel").and_then(Value::as_bool) == Some(true) {
@@ -407,7 +410,9 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             .on_hover_text(li_i18n::fmt(tl!("Commit Puppet Warp ({key})"), &[("key", &crate::shortcuts::pretty("Enter"))]))
             .clicked()
         {
-            commit(app);
+            if let Err(error) = commit(app) {
+                crate::notices::error(app, error);
+            }
         } else if crate::widgets::secondary_button(ui, "⊘", 32.0).on_hover_text(tl!("Cancel (Esc)")).clicked() {
             app.distort.puppet = None;
         }
@@ -509,6 +514,23 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_commit_fails_and_keeps_the_pins() {
+        let ctx = egui::Context::default();
+        let mut app = bar_session(&ctx);
+        let ev = |app: &mut PhotocraftApp, e| crate::distort_ui::pointer(app, e, egui::Modifiers::NONE);
+        ev(&mut app, ToolEvent::Down { x: 25.0, y: 40.0, pressure: 1.0 });
+        ev(&mut app, ToolEvent::Up { x: 25.0, y: 40.0 });
+        ev(&mut app, ToolEvent::Down { x: 75.0, y: 40.0, pressure: 1.0 });
+        ev(&mut app, ToolEvent::Up { x: 75.0, y: 20.0 });
+        // The warped layer is gone, so the engine refuses the command.
+        app.session.execute("layer.delete", json!({})).unwrap();
+        assert!(control(&mut app, &json!({"commit": true})).is_err());
+        let s = app.distort.puppet.as_ref().expect("the session stays open");
+        assert_eq!(s.warp.pins.len(), 2);
+        assert_eq!(s.warp.pins[1].dst, [75.0, 20.0]);
+    }
+
+    #[test]
     fn an_expansion_that_empties_the_mesh_is_refused() {
         // Upstream PhotoCraft 64db46f5 (#951): remeshing to no vertices rebound the pins to a vertex
         // that doesn't exist and panicked. -50 is the options bar's minimum and also empties this
@@ -554,7 +576,7 @@ mod tests {
         ev(&mut app, ToolEvent::Up { x: 85.0, y: 25.0 });
         assert_eq!(app.distort.puppet.as_ref().unwrap().warp.pins[1].dst, [85.0, 25.0]);
         let revision = app.session.active().unwrap().revision;
-        commit(&mut app);
+        commit(&mut app).unwrap();
         assert!(app.session.active().unwrap().revision > revision, "the warp committed");
     }
 }

@@ -603,25 +603,6 @@ mod tests {
         let n = mosaic_from_rgb(&scenes[0].1, &cfa);
         assert_eq!(demosaic_balanced(n.clone(), Method::Rcd, &DemosaicOptions::default(), [2.0, 2.0, 2.0]).data, demosaic(&n, Method::Rcd).data);
     }
-
-    #[test]
-    #[ignore]
-    fn throughput() {
-        let (w, h) = (6000, 4000);
-        let img = smooth_scene(w, h);
-        let cfa = Cfa::bayer("RGGB").unwrap();
-        let n = mosaic_from_rgb(&img, &cfa);
-        for m in ALL {
-            let t = std::time::Instant::now();
-            let _ = demosaic(&n, m);
-            let s = t.elapsed().as_secs_f64();
-            println!("{m:?}: {:.1} MP/s ({:.0} ms for 24 MP)", (w * h) as f64 / 1e6 / s, s * 1e3);
-        }
-        let n = mosaic_from_rgb(&img, &Cfa::xtrans());
-        let t = std::time::Instant::now();
-        let _ = demosaic(&n, Method::Ahd);
-        println!("X-Trans Markesteijn: {:.1} MP/s", (w * h) as f64 / 1e6 / t.elapsed().as_secs_f64());
-    }
 }
 
 #[cfg(test)]

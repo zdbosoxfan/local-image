@@ -14,7 +14,7 @@ use crate::PhotocraftApp;
 use crate::state::DialogKind;
 
 /// View › Show flags (Photoshop defaults).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Show {
     pub layer_edges: bool,
@@ -53,7 +53,7 @@ impl Default for Show {
 }
 
 /// View › Snap To targets (snapping itself is the `view.snap` master switch).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SnapTo {
     pub guides: bool,
@@ -70,7 +70,7 @@ impl Default for SnapTo {
 }
 
 /// View-, window- and type-preference state of the shell.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ViewOptions {
     /// "standard" | "fullScreenWithMenuBar" | "fullScreen" (View › Screen Mode, F cycles).
@@ -423,6 +423,10 @@ fn wraps(id: &str) -> bool {
             | "view.newGuideLayout"
             | "type.warpText"
             | "type.pasteLoremIpsum"
+            | "image.applyImage"
+            | "image.calculations"
+            | "select.saveSelection"
+            | "select.loadSelection"
     )
 }
 
@@ -999,8 +1003,16 @@ fn front(app: &mut PhotocraftApp, id: &str, params: &Value) -> Option<Result<Val
                 "add",
                 "subtract",
             ];
+            // The active layer's transparency, and its mask only when it has one.
+            let layer = st.active_layer.and_then(|l| d.layer(l));
             let mut load = chans.clone();
-            load.extend(["transparency", "mask", "selection"].map(String::from));
+            if layer.is_some() {
+                load.push("transparency".into());
+            }
+            if layer.is_some_and(|l| l.mask.is_some()) {
+                load.push("mask".into());
+            }
+            load.push("selection".into());
             match id {
                 "select.saveSelection" => dialog(
                     app,

@@ -422,43 +422,6 @@ fn live_pencil_matches_the_committed_pencil_and_auto_erases() {
     assert!(LiveStroke::begin_with(&s, "paint.pencil", &json!({"points": "none"})).is_err());
 }
 
-/// Pencil latency on a 24 MP document: the time to start a live stroke, per pointer move, and
-/// to commit. `cargo test -p photocraft-engine --release --lib pencil_latency -- --ignored --nocapture`
-#[test]
-#[ignore]
-fn pencil_latency_24mp() {
-    let mut s = Session::new();
-    s.execute("file.new", json!({"width": 6000, "height": 4000, "background": "white"})).unwrap();
-    for size in [1.0f64, 9.0, 40.0] {
-        let p = json!({"points": [[100.0, 100.0]], "size": size, "smoothing": 0.0});
-        let t = std::time::Instant::now();
-        let mut live = LiveStroke::begin_with(&s, "paint.pencil", &p).unwrap();
-        let begin = t.elapsed().as_secs_f64() * 1000.0;
-        let mut steps = Vec::new();
-        let mut all = vec![[100.0, 100.0]];
-        for i in 1..=300 {
-            let q = [100.0 + i as f64 * 15.0, 100.0 + (i as f64 * 0.07).sin() * 900.0 + 1000.0];
-            all.push(q);
-            let t = std::time::Instant::now();
-            live.push(&[StrokePoint::new(q[0], q[1], 1.0)]).unwrap();
-            steps.push(t.elapsed().as_secs_f64() * 1000.0);
-        }
-        let mut commit = p.clone();
-        commit["points"] = json!(all);
-        commit["seed"] = json!(live.seed);
-        let t = std::time::Instant::now();
-        s.execute("paint.pencil", commit).unwrap();
-        let done = t.elapsed().as_secs_f64() * 1000.0;
-        steps.sort_by(f64::total_cmp);
-        println!(
-            "pencil {size:>4} px: begin {begin:.2} ms, per move p50 {:.3} ms p95 {:.3} ms max {:.3} ms, commit {done:.1} ms",
-            steps[steps.len() / 2],
-            steps[steps.len() * 95 / 100],
-            steps[steps.len() - 1]
-        );
-    }
-}
-
 #[test]
 fn live_stroke_equals_the_commit_at_every_zoom_with_smoothing() {
     // #189: the preview while dragging must be the committed stroke (within 1/255), with a soft
@@ -939,4 +902,17 @@ fn resizing_a_brush_resizes_its_enabled_secondary_tip() {
     let for_stroke = resolve_brush(&s, &json!({"size": 80, "points": [[10, 10]]}), "paint.stroke").unwrap();
     assert_eq!((for_stroke.size, for_stroke.dual_brush.size), (80.0, 18.0));
     assert_eq!((s.tools.brush.size, s.tools.brush.dual_brush.size), (40.0, 9.0));
+}
+
+#[test]
+fn paint_commands_reject_a_colour_too_large_for_32_bits() {
+    for (command, key) in [("paint.stroke", "color"), ("paint.stroke", "background"), ("paint.pencil", "color"), ("paint.mixerBrush", "color")] {
+        let mut s = session(32, 32);
+        let (doc, revision) = (s.active().unwrap().doc.clone(), s.active().unwrap().revision);
+        let mut params = json!({"points": [[4, 16], [28, 16]], "size": 6});
+        params[key] = json!([1e39, 0, 0]);
+        let err = s.execute(command, params).unwrap_err();
+        assert!(matches!(err, EngineError::BadParams { .. }) && err.to_string().contains(key), "{command} {key}: {err}");
+        assert!(std::sync::Arc::ptr_eq(&doc, &s.active().unwrap().doc) && s.active().unwrap().revision == revision, "{command} {key} painted");
+    }
 }

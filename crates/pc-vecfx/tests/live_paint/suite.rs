@@ -214,3 +214,29 @@ fn paint_records_are_atomic_and_every_source_keeps_an_edge() {
     assert!(spec.set_edge(invalid, None).is_err());
     assert_eq!(spec, before);
 }
+
+#[test]
+fn a_closed_map_too_complex_to_sweep_reports_the_refusal() {
+    // Two simple zigzag outlines of 700 long teeth, one upright and one laid across: under the
+    // curve budget, but their half million crossings are past the planar map's limit.
+    let comb = |across: bool| {
+        let teeth: Vec<(f64, f64)> = (0..700)
+            .map(|i| (f64::from(i), if i % 2 == 0 { 0. } else { 1000. }))
+            .chain([(699., -10.), (0., -10.)])
+            .map(|(x, y)| if across { (y, x) } else { (x, y) })
+            .collect();
+        Path::new(vec![Subpath::polygon(&teeth)])
+    };
+    let layers: Vec<Layer> = [false, true]
+        .into_iter()
+        .enumerate()
+        .map(|(i, across)| {
+            let mut layer =
+                Layer::new("Comb", LayerContent::Shape(ShapeLayer { path: comb(across), fill: Some(Fill::Solid(Color::BLACK)), ..Default::default() }));
+            layer.id = LayerId(i as u64 + 1);
+            layer
+        })
+        .collect();
+    let err = Graph::new(&layers, Gap::None).unwrap_err();
+    assert_eq!(err, error(ops::PathOpsError::TooComplex));
+}

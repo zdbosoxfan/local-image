@@ -14,7 +14,7 @@ use photocraft_psd::PsdFile;
 #[cfg(feature = "corpus")]
 fn corpus(rel: &str) -> Vec<u8> {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/psd").join(rel);
-    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}: run `cargo xtask corpus --all`", p.display()))
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", p.display()))
 }
 
 fn to_psd(doc: &Document) -> Vec<u8> {
@@ -75,8 +75,7 @@ fn psd_with_anno(anno: Vec<u8>) -> Vec<u8> {
     file.to_bytes().unwrap()
 }
 
-/// Upstream issue #944: an `Anno` block the reader rejects opened as "no notes" without a word,
-/// and the next save deleted it. It now opens with a warning and is written back byte for byte.
+/// An `Anno` block the reader rejects opens with a warning and is written back byte for byte.
 #[test]
 fn an_unreadable_anno_block_warns_and_survives_a_save() {
     // Two annotations declared, one truncated entry present.

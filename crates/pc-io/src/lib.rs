@@ -32,11 +32,13 @@ pub mod blocks;
 mod channel_map;
 pub mod comps_map;
 pub mod develop_filter;
+pub mod doc_path;
 pub mod effects_map;
 mod flat;
 mod gradient_bake;
 pub mod linked;
 mod multichannel_map;
+mod overwrite;
 pub mod pattern_map;
 mod pixels;
 mod psd_editable;
@@ -56,7 +58,8 @@ use photocraft_doc::Document;
 use photocraft_psd::{PsdError, PsdFile};
 
 pub use adjust_map::ADJUSTMENT_KEYS;
-pub use flat::{document_to_image, export_over_original, import_tiff_page};
+pub use flat::{document_to_image, import_tiff_page};
+pub use overwrite::export_over_original;
 pub use psd_export::{PsdExportOptions, document_to_psd, document_to_psd_with};
 pub use psd_import::{psd_to_document, psd_to_document_with};
 

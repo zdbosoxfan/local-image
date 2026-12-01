@@ -349,7 +349,6 @@ proptest! {
         let a=export::export(&doc,&ExportScope::Document,&options).unwrap(); let b=export::export(&doc,&ExportScope::Document,&options).unwrap(); prop_assert_eq!(&a,&b); let s=String::from_utf8(a.bytes).unwrap(); prop_assert!(roxmltree::Document::parse(&s).is_ok());
     }
 }
-#[cfg(feature = "svg-import-integrated")]
 mod roundtrip;
 
 #[test]

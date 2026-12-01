@@ -422,3 +422,22 @@ fn menu_command_toasts_are_translated() {
     );
     li_i18n::set_current(Lang::En);
 }
+
+/// About ▸ Contributors paints its toggles, sort and empty-state text in the UI language, from the
+/// same catalog entries as the Compositing About dialog.
+#[test]
+fn about_contributors_tab_is_translated() {
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+    app.ui.dialog = Some(crate::state::Dialog::About);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("about_tab"), 1u8));
+    let text = painted_text(&ctx, &mut app, Lang::Ja);
+    li_i18n::set_current(Lang::En);
+    let missing: Vec<(&str, &str)> = ["Show", "Sort", "Grab bag", "Table", "Username", "Display name", "Real name", "First commit"]
+        .into_iter()
+        .map(|english| (english, li_i18n::tr(Lang::Ja, english)))
+        .filter(|(english, japanese)| japanese == english || !text.contains(japanese))
+        .collect();
+    assert!(missing.is_empty(), "untranslated in the Contributors tab: {missing:?}\n{text}");
+}

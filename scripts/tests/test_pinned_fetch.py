@@ -1,14 +1,16 @@
-"""Pinned download and raw.pixls.us listing helpers, exercised with file:// URLs only."""
+"""Reference-fetch helpers, exercised with file:// URLs and stubbed processes only."""
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
-spec = importlib.util.spec_from_file_location('pinned_fetch', Path(__file__).parents[1] / 'pinned_fetch.py')
-pinned_fetch = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(pinned_fetch)
+sys.path.insert(0, str(Path(__file__).parents[1]))
+import pinned_fetch  # noqa: E402
+import raw_decoder_comparison  # noqa: E402
 
 DATA = b'reference sample bytes'
 SHA = hashlib.sha256(DATA).hexdigest()
@@ -96,11 +98,44 @@ class RawPixlsRowTests(unittest.TestCase):
     def test_non_cc0_rows_are_skipped(self):
         self.assertEqual(self.rows([self.row("'", licence='https://creativecommons.org/licenses/by-sa/4.0/')]), [])
 
+    def test_refresh_replaces_a_cached_listing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot = Path(tmp) / 'repository.json'
+            snapshot.write_text(json.dumps({'data': []}))
+            current = Path(tmp) / 'current.json'
+            current.write_text(json.dumps({'data': [self.row("'")]}))
+            with mock.patch.object(pinned_fetch, 'RAWPIXLS_REPOSITORY', current.as_uri()):
+                self.assertEqual(list(pinned_fetch.rawpixls_cc0(snapshot)), [])
+                [(_, sample)] = pinned_fetch.rawpixls_cc0(snapshot, refresh=True)
+            self.assertEqual(sample['id'], '2414')
+            self.assertEqual(snapshot.read_bytes(), current.read_bytes())
+
     def test_unrecognised_cc0_row_is_an_error(self):
         broken = self.row("'")
         broken[7] = '<a>no link</a>'
         with self.assertRaisesRegex(RuntimeError, 'unrecognised raw.pixls.us row'):
             self.rows([broken])
+
+
+class LibrawReferenceTests(unittest.TestCase):
+    def test_harness_compiles_against_installed_headers_without_downloading(self):
+        commands = []
+
+        def run(args, **kwargs):
+            commands.append(args)
+            outputs = {'--modversion': '0.21.3\n', '--variable=libdir': '/opt/libraw/lib\n',
+                       '--cflags': '-I/opt/libraw/include -L/opt/libraw/lib -lraw\n'}
+            return subprocess.CompletedProcess(args, 0, stdout=outputs.get(args[1], '') if args[0] == 'pkg-config' else '')
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(raw_decoder_comparison, 'ROOT', Path(tmp)), \
+                mock.patch.object(raw_decoder_comparison.subprocess, 'run', run), \
+                mock.patch('urllib.request.urlopen', side_effect=AssertionError('LibRaw headers were downloaded')):
+            raw_decoder_comparison.libraw_reference(Path(tmp), [])
+            self.assertEqual((Path(tmp) / 'libraw-version.txt').read_text(), '0.21.3\n')
+        [compile_command] = [c for c in commands if c[0] == 'cc']
+        self.assertEqual(compile_command[-5:], ['-I/opt/libraw/include', '-L/opt/libraw/lib', '-lraw', '-o', compile_command[-1]])
+        self.assertIn('-Wl,-rpath,/opt/libraw/lib', compile_command)
 
 
 if __name__ == '__main__':

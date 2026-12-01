@@ -113,3 +113,12 @@ fn refit_keeps_corner_flags_and_zero_auto_pins_is_empty() {
         assert_eq!(knot.smooth, source.smooth);
     }
 }
+#[test]
+fn singular_solve_is_an_error_not_the_rest_mesh() {
+    let p = bar();
+    let mut rig = Rig::new(std::slice::from_ref(&p), Default::default()).unwrap();
+    // Two vertices 1e-8 apart give a triangle so thin that the Cholesky factorisation breaks down.
+    rig.mesh.verts[1] = rig.mesh.verts[0] + kurbo::Vec2::new(1e-8, 0.);
+    let pins = [Pin::new([20., 30.]), Pin { at: [190., 80.], ..Pin::new([180., 70.]) }];
+    assert_eq!(rig.deform(&pins).unwrap_err(), "Puppet Warp solve failed");
+}

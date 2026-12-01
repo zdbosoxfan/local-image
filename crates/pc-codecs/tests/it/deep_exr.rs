@@ -1,8 +1,8 @@
 //! Deep EXR: a synthetic generator builds deep chunks per the OpenEXR file layout
 //! specification (NONE, RLE and ZIPS × scanline and tile), the oracle tests check the
 //! compositing math against hand-computed values, and malformed inputs must error, never
-//! panic. Real files from `corpus/exr/` (copied in by hand, not pinned) are checked when
-//! they exist.
+//! panic. Real files from `corpus/exr/` (copied in by hand, not pinned) are checked with
+//! feature `corpus`, which fails when they are missing.
 
 use photocraft_codecs::CodecError;
 use photocraft_codecs::f16;
@@ -800,17 +800,15 @@ fn inconsistent_count_table_errors() {
 }
 
 // Real reference files (corpus/exr, copied in by hand from the OpenEXR repository's test
-// images; not pinned by xtask). Skipped with a message when the folder is absent.
+// images; not pinned by xtask). Feature `corpus`; an empty or missing folder fails.
 
+#[cfg(feature = "corpus")]
 #[test]
 fn real_deep_files_decode() {
-    let dir = std::path::Path::new("../../corpus/exr");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/exr");
     let entries: Vec<_> =
-        std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "exr")).collect();
-    if entries.is_empty() {
-        eprintln!("skipped: no files in corpus/exr (copy the *.deep.exr test images there)");
-        return;
-    }
+        std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "exr")).collect();
+    assert!(!entries.is_empty(), "no .exr files in {}: copy the OpenEXR *.deep.exr test images there", dir.display());
     for path in entries {
         let bytes = std::fs::read(&path).expect("read");
         let deep = decode_deep_exr(&bytes, &Limits::none()).unwrap_or_else(|e| panic!("{}: {e}", path.display()));

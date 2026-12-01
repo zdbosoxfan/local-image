@@ -24,7 +24,7 @@ fn decode_jpeg(bytes: &[u8]) -> lightcraft_codecs::Decoded {
 fn encodes_odd_grayscale_sizes() {
     let (w, h) = (13, 17);
     let data = gray(w, h);
-    let bytes = jpeg_par::encode(&data, w, h, 1, 88, ChromaSubsampling::S444, &[]);
+    let bytes = jpeg_par::encode(&data, w, h, 1, 88, ChromaSubsampling::S444, &[]).unwrap();
 
     let d = decode_jpeg(&bytes);
     assert_eq!(d.format, Format::Jpeg);
@@ -36,8 +36,8 @@ fn encodes_odd_grayscale_sizes() {
 fn chroma_420_is_smaller_than_444_for_color() {
     let (w, h) = (64, 64);
     let data = rgb(w, h);
-    let b444 = jpeg_par::encode(&data, w, h, 3, 90, ChromaSubsampling::S444, &[]);
-    let b420 = jpeg_par::encode(&data, w, h, 3, 90, ChromaSubsampling::S420, &[]);
+    let b444 = jpeg_par::encode(&data, w, h, 3, 90, ChromaSubsampling::S444, &[]).unwrap();
+    let b420 = jpeg_par::encode(&data, w, h, 3, 90, ChromaSubsampling::S420, &[]).unwrap();
     assert!(b420.len() < b444.len());
 }
 
@@ -46,7 +46,7 @@ fn app_segment_payload_is_embedded() {
     let (w, h) = (4, 4);
     let data = rgb(w, h);
     let payload = b"custom-app-payload";
-    let bytes = jpeg_par::encode(&data, w, h, 3, 90, ChromaSubsampling::S444, &[(0xE1, payload.to_vec())]);
+    let bytes = jpeg_par::encode(&data, w, h, 3, 90, ChromaSubsampling::S444, &[(0xE1, payload.to_vec())]).unwrap();
     assert!(bytes.windows(payload.len()).any(|win| win == payload));
 }
 
@@ -54,7 +54,7 @@ fn app_segment_payload_is_embedded() {
 fn default_jfif_header_present_without_app_segments() {
     let (w, h) = (4, 4);
     let data = gray(w, h);
-    let bytes = jpeg_par::encode(&data, w, h, 1, 90, ChromaSubsampling::S444, &[]);
+    let bytes = jpeg_par::encode(&data, w, h, 1, 90, ChromaSubsampling::S444, &[]).unwrap();
     assert!(bytes.windows(5).any(|win| win == b"JFIF\0"));
 }
 
@@ -63,7 +63,7 @@ fn custom_e0_segment_replaces_default_jfif() {
     let (w, h) = (4, 4);
     let data = rgb(w, h);
     let payload = b"Apple";
-    let bytes = jpeg_par::encode(&data, w, h, 3, 90, ChromaSubsampling::S444, &[(0xE0, payload.to_vec())]);
+    let bytes = jpeg_par::encode(&data, w, h, 3, 90, ChromaSubsampling::S444, &[(0xE0, payload.to_vec())]).unwrap();
     assert!(bytes.windows(payload.len()).any(|win| win == payload));
     assert!(!bytes.windows(5).any(|win| win == b"JFIF\0"));
 }
@@ -72,8 +72,8 @@ fn custom_e0_segment_replaces_default_jfif() {
 fn encode_is_deterministic() {
     let (w, h) = (20, 20);
     let data = rgb(w, h);
-    let a = jpeg_par::encode(&data, w, h, 3, 90, ChromaSubsampling::S420, &[(0xE1, b"meta".to_vec())]);
-    let b = jpeg_par::encode(&data, w, h, 3, 90, ChromaSubsampling::S420, &[(0xE1, b"meta".to_vec())]);
+    let a = jpeg_par::encode(&data, w, h, 3, 90, ChromaSubsampling::S420, &[(0xE1, b"meta".to_vec())]).unwrap();
+    let b = jpeg_par::encode(&data, w, h, 3, 90, ChromaSubsampling::S420, &[(0xE1, b"meta".to_vec())]).unwrap();
     assert_eq!(a, b);
 }
 
@@ -86,7 +86,7 @@ fn alpha_channel_is_dropped() {
             data.extend_from_slice(&[(x * 255 / w) as u8, (y * 255 / h) as u8, 128, 255]);
         }
     }
-    let bytes = jpeg_par::encode(&data, w, h, 4, 90, ChromaSubsampling::S444, &[]);
+    let bytes = jpeg_par::encode(&data, w, h, 4, 90, ChromaSubsampling::S444, &[]).unwrap();
 
     let d = decode_jpeg(&bytes);
     assert_eq!((d.width as usize, d.height as usize), (w, h));
@@ -95,18 +95,13 @@ fn alpha_channel_is_dropped() {
 }
 
 #[test]
-fn zero_height_does_not_panic() {
-    let bytes = jpeg_par::encode(&[], 1, 0, 1, 90, ChromaSubsampling::S444, &[]);
-    assert_eq!(&bytes[..2], &[0xFF, 0xD8]);
-    assert_eq!(&bytes[bytes.len() - 2..], &[0xFF, 0xD9]);
+fn zero_height_is_an_error() {
+    assert!(jpeg_par::encode(&[], 1, 0, 1, 90, ChromaSubsampling::S444, &[]).is_err());
 }
 
-// Width 0 produces an empty codestream.
 #[test]
-fn zero_width_emits_empty_codestream() {
-    let bytes = jpeg_par::encode(&[], 0, 0, 1, 90, ChromaSubsampling::S444, &[]);
-    assert_eq!(&bytes[..2], &[0xFF, 0xD8]);
-    assert_eq!(&bytes[bytes.len() - 2..], &[0xFF, 0xD9]);
+fn zero_width_is_an_error() {
+    assert!(jpeg_par::encode(&[], 0, 0, 1, 90, ChromaSubsampling::S444, &[]).is_err());
 }
 
 #[test]
@@ -114,7 +109,7 @@ fn large_image_uses_restart_markers() {
     // Height 520 with 8x8 MCU rows -> my = 65 -> more than one band -> DRI + RST markers.
     let (w, h) = (8, 520);
     let data = gray(w, h);
-    let bytes = jpeg_par::encode(&data, w, h, 1, 90, ChromaSubsampling::S444, &[]);
+    let bytes = jpeg_par::encode(&data, w, h, 1, 90, ChromaSubsampling::S444, &[]).unwrap();
 
     assert!(bytes.windows(2).any(|win| win[0] == 0xFF && win[1] == 0xDD));
     assert!(bytes.windows(2).any(|win| win[0] == 0xFF && (0xD0..=0xD7).contains(&win[1])));
@@ -137,7 +132,7 @@ fn decode_roundtrip_various_dimensions() {
 
     for (w, h, ch, sub) in cases {
         let data = if ch == 1 { gray(w, h) } else { rgb(w, h) };
-        let bytes = jpeg_par::encode(&data, w, h, ch, 92, sub, &[]);
+        let bytes = jpeg_par::encode(&data, w, h, ch, 92, sub, &[]).unwrap();
         let d = decode_jpeg(&bytes);
         assert_eq!(d.format, Format::Jpeg);
         assert_eq!((d.width as usize, d.height as usize), (w, h), "dimensions mismatch for {w}x{h} ch={ch} sub={sub:?}");

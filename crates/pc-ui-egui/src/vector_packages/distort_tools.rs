@@ -574,7 +574,7 @@ pub fn context(ui: &mut egui::Ui, state: &mut State) {
         }
     }
 }
-/// Render beside the context bar; the common modal may replace this inline prompt.
+/// Offers Convert to curves after a distort was refused on live shapes or text.
 pub fn conversion_prompt_with(ui: &mut egui::Ui, state: &mut State, s: &mut Session, run: Execute) -> Result<()> {
     let Some(c) = state.conversion.clone() else {
         return Ok(());
@@ -712,8 +712,12 @@ mod app_gpu;
 #[path = "distort_tools/tests.rs"]
 mod tests;
 
-pub fn app_context(_: &mut crate::PhotocraftApp, ui: &mut egui::Ui) {
+pub fn app_context(app: &mut crate::PhotocraftApp, ui: &mut egui::Ui) {
     let mut b = bridge(ui.ctx());
     context(ui, &mut b.state);
+    let prompt = conversion_prompt_with(ui, &mut b.state, &mut app.session, execute);
     ui.ctx().data_mut(|d| d.insert_temp(bridge_key(), b));
+    if let Err(e) = prompt {
+        crate::command_feedback::report(app, e.to_string());
+    }
 }
