@@ -172,12 +172,12 @@ impl<S: Copy + Eq + Hash + Send + 'static, R: Send + 'static> JobPool<S, R> {
 
     /// Queued (not started) jobs.
     pub fn queued(&self) -> usize {
-        self.shared.queue.lock().map(|q| q.queued.len()).unwrap_or(0)
+        self.shared.queue.lock().unwrap_or_else(|e| e.into_inner()).queued.len()
     }
 
     /// Is a job for `slot` queued?
     pub fn is_queued(&self, slot: S) -> bool {
-        self.shared.queue.lock().map(|q| q.queued.iter().any(|e| e.slot == slot)).unwrap_or(false)
+        self.shared.queue.lock().unwrap_or_else(|e| e.into_inner()).queued.iter().any(|e| e.slot == slot)
     }
 
     pub fn try_recv_failure(&self) -> Option<Failure<S>> {
