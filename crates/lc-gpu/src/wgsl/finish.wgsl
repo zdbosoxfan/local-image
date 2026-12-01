@@ -326,11 +326,6 @@ fn grain_noise(x: f32, y: f32, seed: u32) -> f32 {
     return a + (b - a) * v;
 }
 
-// Compatibility adapter: Develop's bytes retain the CPU reference's exact TPDF hash.
-fn enc8(v: f32, x: u32, y: u32, channel: u32) -> u32 {
-    return li_dither8(v, vec2(x, y));
-}
-
 fn working_curve(channel:u32, x:f32)->f32 {
     let q=curve(channel,x);
     if(fu(F_MODE)==1u || fu(F_MODE)==2u){return q+x-clamp(x,0.0,1.0);}
@@ -650,7 +645,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         out[n + 3u*i + 2u] = bitcast<u32>(q.z);
     }
     e = vec3<f32>(out_encode(e.x), out_encode(e.y), out_encode(e.z));
-    out[i] = enc8(e.x, x, y, 0u) | (enc8(e.y, x, y, 1u) << 8u) | (enc8(e.z, x, y, 2u) << 16u) | (255u << 24u);
+    let pixel = vec2(x, y);
+    out[i] = li_dither8(e.x, pixel) | (li_dither8(e.y, pixel) << 8u) | (li_dither8(e.z, pixel) << 16u) | (255u << 24u);
     if (P[F_DEPTH] == 1u) {
         // Match finish_deep: rounded encoded RGB, without the preview's 8-bit dither.
         let q = vec3<u32>(clamp(e, vec3<f32>(0.0), vec3<f32>(1.0)) * 65535.0 + 0.5);
