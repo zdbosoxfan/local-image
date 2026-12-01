@@ -2,9 +2,8 @@
 
 This folder contains 54 matched Logo SVGs from each of vtracer-alpha4 and
 vtracer-065: three synthetic cases, three sizes (256/512/1024), six variants.
-The alpha4 directory also contains one additional unmatched SVG. The explicitly
-scoped 18-case Cutout gate (three cases, 256px, six variants) re-scores these
-raw SVGs; this does not establish the complete B.4
+The explicitly scoped 18-case Cutout gate (three cases, 256px, six variants)
+re-scores these raw SVGs; this does not establish the complete B.4
 population or the other presets. The original generation parameter record and
 `scores.json` were not supplied, so their provenance is not reconstructed.
 Normal tests explicitly print which competitor/preset gates are unavailable.
