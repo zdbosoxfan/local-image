@@ -857,7 +857,7 @@ impl Net for HttpNet {
 
 /// An official template: its editor-format workflow and the model files it declares.
 pub fn fetch_template(cfg: &Config, net: &dyn Net, name: &str) -> Result<(Value, Vec<CatalogFile>)> {
-    if name.contains('/') || name.contains("..") {
+    if !crate::template::index::valid_name(name) {
         bail!("bad template name");
     }
     let body = net.get(&format!("{}/{name}.json", cfg.templates.trim_end_matches('/')))?;
