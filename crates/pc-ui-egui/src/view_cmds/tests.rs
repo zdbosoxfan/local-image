@@ -174,6 +174,18 @@ fn engine_commands_open_their_dialogs() {
 }
 
 #[test]
+fn apply_image_and_calculations_open_dialogs_without_editing() {
+    for id in ["image.applyImage", "image.calculations"] {
+        let (mut app, ctx) = app_with(1);
+        let revision = app.session.active().unwrap().revision;
+        let dialog = menu(&mut app, &ctx, id, json!({})).unwrap()["dialog"].as_u64().unwrap_or_else(|| panic!("{id} did not open a dialog"));
+        let fields = &app.ui.dialog_mut(dialog).unwrap().fields;
+        assert_eq!(fields["__command"], id, "{id} opened the wrong dialog");
+        assert_eq!(app.session.active().unwrap().revision, revision, "{id} edited before confirmation");
+    }
+}
+
+#[test]
 fn order_hint_puts_listed_fields_first_and_the_rest_alphabetically() {
     let f = json!({"zeta": 1, "alpha": 2, "mid": 3, "__order": ["mid", "zeta"], "__form": true});
     assert_eq!(form_keys(f.as_object().unwrap()), ["mid", "zeta", "alpha"]);
