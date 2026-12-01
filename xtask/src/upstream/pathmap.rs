@@ -21,6 +21,8 @@ pub(crate) struct PathMap {
     #[serde(default)]
     lineage: BTreeMap<String, Lineage>,
     #[serde(default)]
+    shared: BTreeMap<String, String>,
+    #[serde(default)]
     pub(super) unmapped: BTreeMap<String, String>,
     #[serde(default)]
     never: BTreeMap<String, String>,
@@ -68,7 +70,7 @@ enum Rule<'a> {
 
 impl PathMap {
     fn rules(&self) -> impl Iterator<Item = (&str, Rule<'_>)> {
-        let map = self.map.iter().map(|(p, ours)| (p.as_str(), Rule::Map(ours)));
+        let map = self.map.iter().chain(&self.shared).map(|(p, ours)| (p.as_str(), Rule::Map(ours)));
         let moved = self.moved.iter().map(|(p, m)| (p.as_str(), Rule::Moved(m)));
         let lineage = self.lineage.iter().map(|(p, l)| (p.as_str(), Rule::Lineage(l)));
         let unmapped = self.unmapped.iter().map(|(p, why)| (p.as_str(), Rule::Unmapped(why)));
@@ -113,12 +115,18 @@ pub(crate) fn load_path_maps(root: &Path) -> Result<BTreeMap<String, PathMap>> {
     parse_path_maps(&std::fs::read_to_string(root.join(PATH_MAP)).context(PATH_MAP)?).context(PATH_MAP)
 }
 
+/// A `map` or `moved` target: our path, the upstream mapping to it, and for `moved` the upstream
+/// it hands the path to.
+type Target<'a> = (&'a str, &'a str, Option<&'a str>);
+
 /// Reads the maps and refuses entries that would send two upstream directories into one of ours
 /// (patches from unrelated histories would merge into the same files) or that glue a path onto a
-/// target without its `/`.
+/// target without its `/`. Two exceptions name their files on purpose: a `shared` file, and a
+/// `moved` directory's target mapped again by the upstream it moved to (the first word of `to`),
+/// which takes over its fixes from `at` on.
 fn parse_path_maps(text: &str) -> Result<BTreeMap<String, PathMap>> {
     let maps: BTreeMap<String, PathMap> = toml::from_str(text)?;
-    let mut targets: Vec<&str> = Vec::new();
+    let mut targets: Vec<Target> = Vec::new();
     for (key, map) in &maps {
         if by_key(key).is_none() {
             bail!("unknown upstream `{key}`");
@@ -128,11 +136,15 @@ fn parse_path_maps(text: &str) -> Result<BTreeMap<String, PathMap>> {
         if let Some(w) = prefixes.windows(2).find(|w| w[0] == w[1]) {
             bail!("[{key}] lists `{}` twice", w[0]);
         }
-        for (from, ours) in map.map.iter().chain(map.moved.iter().map(|(p, m)| (p, &m.ours))) {
+        let moved = map.moved.iter().map(|(p, m)| (p, &m.ours, m.to.split_whitespace().next()));
+        for (from, ours, handed_to) in map.map.iter().map(|(p, ours)| (p, ours, None)).chain(moved) {
             if from.ends_with('/') != ours.ends_with('/') {
                 bail!("[{key}] `{from}` and `{ours}` must both end with `/` or neither");
             }
-            targets.push(ours);
+            targets.push((ours, key, handed_to));
+        }
+        if let Some((from, ours)) = map.shared.iter().find(|(from, ours)| from.ends_with('/') || ours.ends_with('/')) {
+            bail!("[{key}.shared] `{from}` and `{ours}` must both be files");
         }
         for (prefix, Lineage { from, since }) in &map.lineage {
             if !prefix.ends_with('/') || !from.ends_with('/') {
@@ -151,8 +163,10 @@ fn parse_path_maps(text: &str) -> Result<BTreeMap<String, PathMap>> {
         }
     }
     targets.sort_unstable();
-    if let Some(w) = targets.windows(2).find(|w| w[0] == w[1] || (w[0].ends_with('/') && w[1].starts_with(w[0]))) {
-        bail!("`{}` and `{}` overlap: two upstream paths would land in the same files of ours", w[0], w[1]);
+    let handover = |a: &Target, b: &Target| a.0 == b.0 && a.2 == Some(b.1) && b.2.is_none();
+    let overlap = |a: &Target, b: &Target| (a.0 == b.0 || (a.0.ends_with('/') && b.0.starts_with(a.0))) && !handover(a, b) && !handover(b, a);
+    if let Some(w) = targets.windows(2).find(|w| overlap(&w[0], &w[1])) {
+        bail!("`{}` and `{}` overlap: two upstream paths would land in the same files of ours", w[0].0, w[1].0);
     }
     Ok(maps)
 }
@@ -232,6 +246,33 @@ skip = ["docs/"]
                 .contains("overlaps the lineage directory crates/engine/x/")
         );
         assert!(err("\"crates/core/\" = { from = \"crates/engine/\", since = \"b69ad02cc\" }").contains("full commit hash"));
+    }
+
+    #[test]
+    fn shared_files_and_handed_over_directories_may_share_a_target() -> Result<()> {
+        let maps = parse_path_maps(
+            r#"
+[photocraft.shared]
+"crates/color/src/cct.rs" = "crates/li-color/src/cct.rs"
+[lightcraft.shared]
+"crates/color/src/cct.rs" = "crates/li-color/src/cct.rs"
+[lightcraft.unmapped]
+"crates/color/" = "merged into li-color"
+[photocraft.moved]
+"crates/codecs/" = { ours = "crates/pc-codecs/", to = "craft-libs craft-image-codecs", at = "abc1234" }
+[craft-libs.map]
+"crates/image-codecs/" = "crates/pc-codecs/"
+"#,
+        )?;
+        let after = |_: &str| -> Result<bool> { Ok(true) };
+        assert_eq!(maps["lightcraft"].route("crates/color/src/cct.rs", &after)?, Route::To("crates/li-color/src/cct.rs".into()));
+        assert_eq!(maps["lightcraft"].route("crates/color/src/spline.rs", &after)?, Route::Refuse("merged into li-color".into()));
+        let err = |toml: &str| format!("{:#}", parse_path_maps(toml).unwrap_err());
+        let taken = "[photocraft.moved]\n\"crates/codecs/\" = { ours = \"crates/pc-codecs/\", to = \"craft-libs\", at = \"abc1234\" }\n\
+                     [lightcraft.map]\n\"crates/codecs/\" = \"crates/pc-codecs/\"\n";
+        assert!(err(taken).contains("`crates/pc-codecs/` and `crates/pc-codecs/` overlap"));
+        assert!(err("[lightcraft.shared]\n\"crates/color/\" = \"crates/li-color/\"\n").contains("must both be files"));
+        Ok(())
     }
 
     #[test]
