@@ -288,7 +288,7 @@ pub fn shape_alpha_tone(
             sample_seg(Some(seg), &[], 1.0, frame, w, h, None, &mut out);
         }
         MaskShape::Sky { .. } => {
-            // Classical sky heuristic until the segmenter lands (M12): bright, smooth, blue-ish or
+            // Without a stored segmentation, a classical sky heuristic: bright, smooth, blue-ish or
             // unsaturated, and connected to the top of the frame.
             let m = frame.out_to_norm(w, h);
             for (i, v) in out.data.iter_mut().enumerate() {
@@ -315,7 +315,7 @@ pub fn shape_alpha_tone(
         MaskShape::Object { hint, .. } if hint.is_empty() => {}
         MaskShape::Prompt { .. } => {}
         MaskShape::Subject { .. } | MaskShape::Object { .. } | MaskShape::People { .. } => {
-            // Saliency heuristic: centre-weighted local contrast (replaced by the segmenter in M12).
+            // Without a stored segmentation, a saliency heuristic: centre-weighted local contrast.
             let m = frame.out_to_norm(w, h);
             let blur = crate::blur::gaussian(log_l, 0.03 * frame_px(frame, w));
             for (i, v) in out.data.iter_mut().enumerate() {
