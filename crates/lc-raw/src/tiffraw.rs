@@ -222,8 +222,8 @@ fn chunk_working_bytes(c: &Chunk, info: &ImageInfo, packing: Packing, cpp: usize
     estimate().ok_or(RawError::Limit("RAW chunk memory budget"))
 }
 
-/// Plan all chunks before allocating output. A chunk must fit by itself: unlike the
-/// fixed-budget PR, an oversized strip must never silently exceed the scoped allowance.
+/// Plan all chunks before allocating output. A chunk must fit by itself: an oversized strip
+/// never exceeds the scoped allowance.
 fn chunk_batches(chunks: &[Chunk], info: &ImageInfo, packing: Packing, cpp: usize, budget: usize) -> Result<Vec<Range<usize>>> {
     let mut batches = Vec::new();
     let (mut start, mut bytes) = (0, 0usize);
@@ -839,7 +839,7 @@ mod sony_dji_memory_tests {
         };
         let read = || read_image(&data, &info, ByteOrder::Little, Packing::Word16);
         let parallel = read().unwrap();
-        // Output210bytes+one60byte strip fits. Retaining all strips would need420.
+        // 210 output bytes plus one 60-byte strip fit; retaining all strips would need 420.
         let streamed = with_memory_budget(280, read).unwrap();
         assert_eq!(parallel, streamed);
         assert_eq!(streamed, RawData::U16(words));
@@ -853,7 +853,6 @@ mod sony_dji_memory_tests {
 
 #[cfg(test)]
 mod batch_tests {
-    // Ported from PR #13; the batch allowance now comes from the caller scope.
     use super::*;
     use lightcraft_tiff::image::Layout;
 
@@ -883,7 +882,7 @@ mod batch_tests {
         let total = check_image(&[0; 4096], &info).unwrap();
         assert_eq!(total, 300_000_000);
         let output = output_bytes(total, true).unwrap();
-        assert!(output > 1 << 30); // the former combined 1 GiB guard rejected this image
+        assert!(output > 1 << 30); // more than 1 GiB of output
         let chunks = info.chunks(4096);
         let budget = output / 4;
         let batches = chunk_batches(&chunks, &info, Packing::Msb, 3, budget).unwrap();
