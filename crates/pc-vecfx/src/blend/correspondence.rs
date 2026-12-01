@@ -239,8 +239,7 @@ impl PathPair {
                 };
                 matched.push((x.clone(), y));
             }
-            for (j, y) in sb.iter().enumerate().filter(|(j, _)| !used[*j]) {
-                let _ = j;
+            for (_, y) in sb.iter().enumerate().filter(|(j, _)| !used[*j]) {
                 matched.push((collapse(y, center_a), y.clone()));
             }
             for (index, (x, y)) in matched.into_iter().enumerate() {
