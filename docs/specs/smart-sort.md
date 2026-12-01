@@ -534,7 +534,7 @@ cache remains reusable and retired model caches are never read for tagging.
 5. Review the Codex diffs: `git diff Cargo.lock` (no new packages), fmt, clippy, all tests, then install/smoke-test the app.
 
 ## 10. Open product questions for the owner
-1. **Tagging default resolved 2026-10-10:** retain LAION CLIP B-32 after the authorised 330-photo comparison. CLIP is the only shipped tagging model; see the archived comparison and limitations in the tagging evaluation report.
+1. **Tagging default resolved 2026-10-10:** retain LAION CLIP B-32 after the authorised 330-photo comparison. CLIP is the only shipped tagging model; its measurements and limitations are in the tagging evaluation report.
 2. **Ship face recognition at all, and opt-in per library?** It is biometric processing of client photos; everything stays local, but the photographer is responsible for consent. The face models' licences are permissive (MIT / Apache-2.0); their training datasets are research face datasets (industry-normal, but not "clean").
 3. **Overlap default:** a photo in several folders gets a copy in each (proposed) or only the first match?
 4. **Export default:** rendered JPEG (Large) with edits (proposed), or copy the original files?
