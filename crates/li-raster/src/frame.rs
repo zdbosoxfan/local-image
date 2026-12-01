@@ -438,13 +438,6 @@ impl Frame<[f32; 4]> {
     pub fn unpremultiply(&mut self) {
         self.map_in_place(Pixel::straight);
     }
-    /// Composite straight colour over an opaque background.
-    pub fn over(&self, bg: [f32; 3]) -> Frame<[f32; 3]> {
-        self.map(|p| {
-            let a = p[3].clamp(0.0, 1.0);
-            [0, 1, 2].map(|k| p[k].clamp(0.0, 1.0) * a + bg[k] * (1.0 - a))
-        })
-    }
     /// Colour channels only (alpha dropped).
     pub fn rgb(&self) -> Frame<[f32; 3]> {
         self.map(|p| [p[0], p[1], p[2]])
@@ -569,7 +562,7 @@ mod tests {
     }
 
     #[test]
-    fn frame_resize_crop_paste_and_over() {
+    fn frame_resize_crop_and_paste() {
         let f = Frame::from_fn(8, 6, |x, y| [x as f32 / 7.0, y as f32 / 5.0, 0.5, 1.0]);
         let r = f.resize(16, 12, Filter::Lanczos3);
         assert_eq!(r.dimensions(), (16, 12));
@@ -577,8 +570,6 @@ mod tests {
         c.paste(&f.crop(2, 1, 3, 3), 1, 1);
         assert_eq!(c.get(1, 1), f.get(2, 1));
         assert_eq!(c.get(3, 3), f.get(4, 3));
-        let half = Frame::filled(1, 1, [0.2f32, 0.4, 0.6, 0.5]).over([1.0; 3]);
-        assert!(half.get(0, 0).iter().zip([0.6, 0.7, 0.8]).all(|(a, b)| (a - b).abs() < 1e-6));
     }
 
     use lightcraft_geom::Orientation;
