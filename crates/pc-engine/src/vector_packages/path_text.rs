@@ -1,5 +1,5 @@
 //! Atomic path-text edits and detached pc-text projection. Original Local Image code.
-//! V1 owns arc-length/nearest geometry.
+//! Arc-length and nearest-point geometry come from pc-pathops.
 use crate::{EngineError, Result, Session, commands::CommandSpec};
 use photocraft_doc::{
     Document, Fill, Layer, LayerContent, LayerId, Path, ShapeLayer, TextLayer,
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-// V1 curve helpers; the on-path layout itself is pc-text's `on_path`. No second implementation or shaper.
+// Glyph outlines to native curves; the on-path layout itself is pc-text's `on_path`.
 pub mod curves;
 pub use photocraft_text::on_path;
 
