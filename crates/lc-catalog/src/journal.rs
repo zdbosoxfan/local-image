@@ -199,13 +199,15 @@ fn io(e: std::io::Error) -> CatalogError {
     CatalogError::Io(e.to_string())
 }
 
-/// One log line (without the newline) for op number `seq`. An op that can't be written, or whose
-/// JSON wouldn't read back (a NaN is written as `null`), is an error: logged, it would read as a
-/// newer version's change and the next open would refuse the library.
+fn unwritable(e: serde_json::Error) -> CatalogError {
+    CatalogError::Invalid(format!("can't be written: {e}"))
+}
+
+/// One log line (without the newline) for op number `seq`. An op that can't be serialized is an
+/// error, never an empty body: logged, that would read as a newer version's change and the next
+/// open would refuse the library.
 pub fn encode_record(seq: u64, op: &Op) -> Result<String> {
-    let unsaveable = |e: serde_json::Error| CatalogError::Invalid(format!("this change can't be saved: {e}"));
-    let body = serde_json::to_string(op).map_err(unsaveable)?;
-    serde_json::from_str::<Op>(&body).map_err(unsaveable)?;
+    let body = serde_json::to_string(op).map_err(unwritable)?;
     let crc = crc32fast::hash(body.as_bytes());
     Ok(format!("{{\"seq\":{seq},\"crc\":{crc},\"op\":{body}}}"))
 }
@@ -516,7 +518,7 @@ impl Journal {
         // one (a log without a snapshot is refused as the earliest builds' format).
         if fresh && j.write_refusal.is_none() {
             // tiny: written directly, not counted as a compaction
-            let body = serde_json::to_string(&catalog).map_err(|e| CatalogError::Corrupt(e.to_string()))?;
+            let body = serde_json::to_string(&catalog).map_err(unwritable)?;
             let empty = format!("{{\"format\":\"{FORMAT}\",\"version\":{VERSION},\"seq\":0,\"catalog\":{body}}}\n");
             j.store.write_atomic(SNAPSHOT, empty.as_bytes()).map_err(io)?;
         }
