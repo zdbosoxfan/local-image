@@ -915,7 +915,7 @@ fn dsfix_gpu_stack_preserves_background_range_overlay() {
         if cfg!(target_os = "macos") { adapter.contains("Metal") } else { adapter.contains("RTX 5090") && adapter.contains("Vulkan") },
         "hardware GPU required: {adapter}"
     );
-    eprintln!("dsfix Background overlay adapter: {adapter}");
+    eprintln!("Background overlay adapter: {adapter}");
     let source = Arc::new(li_raster::RgbFrame::from_fn(64, 32, |x, _| [0.01 + x as f32 / 128.0; 3]));
     let component = |shape| MaskComponent { shape, name: None, op: Default::default(), invert: false };
     let settings = lightcraft_develop::DevelopSettings {

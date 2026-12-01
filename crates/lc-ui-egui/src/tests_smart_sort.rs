@@ -258,7 +258,7 @@ fn smart_sort_dialog_layout_at_both_sizes_and_no_service_download() {
             let rgba = li_raster::Rgba8 { width: image.size[0], height: image.size[1], data: image.pixels.iter().map(|p| p.to_array()).collect() };
             let png =
                 lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&rgba), &lightcraft_codecs::EncodeMeta::default()).unwrap();
-            let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/smart-sort-p2b/screenshots");
+            let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/smart-sort/screenshots");
             std::fs::create_dir_all(&directory).unwrap();
             std::fs::write(directory.join(format!("{step}-{}.png", size[0] as u32)), png).unwrap();
         }
@@ -403,9 +403,9 @@ fn tagged_harness(size: [f32; 2], times: &[Option<&str>], red_count: usize) -> H
     let mut ids = Vec::new();
     for (index, time) in times.iter().enumerate() {
         let id = h.app.session.catalog.alloc_photo_id();
-        let mut photo = Photo::new(id, Source::Demo { scene: 1 }, &format!("p2b-{index}.jpg"), "JPEG", 64, 48, "2026-10-09");
+        let mut photo = Photo::new(id, Source::Demo { scene: 1 }, &format!("sorted-{index}.jpg"), "JPEG", 64, 48, "2026-10-09");
         photo.captured = time.map(str::to_string);
-        photo.content_hash = Some(format!("p2b-ui-{}", id.0));
+        photo.content_hash = Some(format!("sort-ui-{}", id.0));
         h.app.session.commit("test photo", Op::AddPhoto { photo: Box::new(photo) }).unwrap();
         let key = lightcraft_engine::media::content_key(h.app.session.catalog.photo(id).unwrap());
         let direction = if index < red_count {
@@ -474,7 +474,7 @@ fn smart_sort_sessions_rename_nested_patterns_export_and_filter() {
     // Restore all sessions, so both timed groups and No time are exported.
     click(&mut h, "smartSort:folderSession:0");
     click(&mut h, "smartSort:folderSession:0:all");
-    let dir = std::env::temp_dir().join(format!("smart-sort-p2b-sessions-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("smart-sort-sessions-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     type_into(&mut h, "smartSort:dest", &dir.to_string_lossy());
     state_mut(&mut h).export_params = json!({"format":"png","longEdge":32});
@@ -537,7 +537,7 @@ fn smart_sort_burst_badges_best_all_export_and_library_stack() {
         }
         click(&mut h, "smartSort:libraryStacks");
         let undo = h.app.session.undo.len();
-        let dir = std::env::temp_dir().join(format!("smart-sort-p2b-bursts-{}-{all}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("smart-sort-bursts-{}-{all}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         type_into(&mut h, "smartSort:dest", &dir.to_string_lossy());
         state_mut(&mut h).export_params = json!({"format":"png","longEdge":32});
@@ -641,7 +641,7 @@ fn smart_sort_sessions_bursts_layout_at_both_sizes() {
             let rgba = li_raster::Rgba8 { width: image.size[0], height: image.size[1], data: image.pixels.iter().map(|p| p.to_array()).collect() };
             let png =
                 lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&rgba), &lightcraft_codecs::EncodeMeta::default()).unwrap();
-            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/smart-sort-p2b/screenshots");
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/smart-sort/screenshots");
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join(format!("{step}-features-{}.png", size[0] as u32)), png).unwrap();
         }
@@ -696,7 +696,7 @@ fn explicit_preset_destination_exports_without_conflict_dialog() {
     h.app.services.write_shared = Some(Arc::new(|_, _| Ok(())));
     let result = h.request(
         "ui.menu.invoke",
-        json!({"id":"app.export","params":{"preset":"JPEG (Small)","dir":"target/ds-explicit-export","conflict":"rename","background":true}}),
+        json!({"id":"app.export","params":{"preset":"JPEG (Small)","dir":"target/explicit-export","conflict":"rename","background":true}}),
         T,
     );
     assert_eq!(result["ok"], true, "{result}");

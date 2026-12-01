@@ -653,7 +653,7 @@ fn finder_retains_download_error_and_settings_owns_input() {
 
 #[test]
 fn clear_face_data_failure_is_displayed_in_settings() {
-    let dir = std::env::temp_dir().join(format!("ds2-face-clear-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("face-clear-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("AI/faces-blocked.bin")).unwrap();
     let mut s = Session::new();
     s.smart.people = lightcraft_engine::smart_sort::PeopleEngine::new(Some(&dir));
