@@ -687,26 +687,25 @@ mod tests {
         }
         assert_eq!(c.iter().filter(|x| *x == "ReferenceLatent").count(), 4);
     }
-}
 
-#[cfg(test)]
-#[test]
-fn flux_refine_batch_is_not_squared() {
-    let family = crate::family::registry().family("flux2-klein").unwrap();
-    for task in [Task::Create, Task::Refine { denoise: 1.0 }, Task::Refine { denoise: 0.4 }] {
-        let mut p = Params::create("a cat", 128, 128, 3, 4, 1.0);
-        p.batch = 3;
-        p.task = task;
-        let built = build(family, &Files::default(), &p);
-        let nodes: Vec<_> = built.graph.as_object().unwrap().values().collect();
-        let empty = nodes.iter().find(|n| n["class_type"] == "EmptyFlux2LatentImage");
-        if let Some(empty) = empty {
-            assert_eq!(empty["inputs"]["batch_size"], if task == Task::Create { 3 } else { 1 });
-        }
-        let repeat: Vec<_> = nodes.iter().filter(|n| n["class_type"] == "RepeatLatentBatch").collect();
-        assert_eq!(repeat.len(), usize::from(task != Task::Create));
-        if let Some(repeat) = repeat.first() {
-            assert_eq!(repeat["inputs"]["amount"], 3);
+    #[test]
+    fn flux_refine_batch_is_not_squared() {
+        let family = crate::family::registry().family("flux2-klein").unwrap();
+        for task in [Task::Create, Task::Refine { denoise: 1.0 }, Task::Refine { denoise: 0.4 }] {
+            let mut p = Params::create("a cat", 128, 128, 3, 4, 1.0);
+            p.batch = 3;
+            p.task = task;
+            let built = build(family, &Files::default(), &p);
+            let nodes: Vec<_> = built.graph.as_object().unwrap().values().collect();
+            let empty = nodes.iter().find(|n| n["class_type"] == "EmptyFlux2LatentImage");
+            if let Some(empty) = empty {
+                assert_eq!(empty["inputs"]["batch_size"], if task == Task::Create { 3 } else { 1 });
+            }
+            let repeat: Vec<_> = nodes.iter().filter(|n| n["class_type"] == "RepeatLatentBatch").collect();
+            assert_eq!(repeat.len(), usize::from(task != Task::Create));
+            if let Some(repeat) = repeat.first() {
+                assert_eq!(repeat["inputs"]["amount"], 3);
+            }
         }
     }
 }
