@@ -178,8 +178,9 @@ fn restore_new(captured: &Path, original: &Path) -> io::Result<()> {
 }
 
 /// Restore only recorded captures immediately inside the selected source folder.
-/// Live captures hold a process lock and are skipped. An occupied original name
-/// leaves recovery bytes intact and emits their visible location.
+/// Live captures hold a process lock and are skipped. A damaged record, an unexpected
+/// payload or an occupied original name leaves recovery bytes intact and emits their
+/// visible location.
 pub(super) fn recover_pending(parent: &Path) {
     let Ok(parent) = fs::canonicalize(parent) else { return };
     let Ok(entries) = fs::read_dir(&parent) else { return };
@@ -194,7 +195,7 @@ pub(super) fn recover_pending(parent: &Path) {
             let parent_handle = directory_handle(&parent)?;
             let dir_handle = directory_handle(&dir)?;
             let lock = regular_handle(&dir.join("lock"), 1024)?.as_file().try_clone()?;
-            lock.try_lock().map_err(|e| io::Error::other(e.to_string()))?;
+            lock.try_lock()?;
             let record_handle = regular_handle(&dir.join("recovery.json"), 64 << 10)?;
             let bytes = li_fs::read::file_with_chunk(&dir.join("recovery.json"), 64 << 10, 4096)?;
             let record: Record = serde_json::from_slice(&bytes)?;
@@ -222,7 +223,14 @@ pub(super) fn recover_pending(parent: &Path) {
             capture.validate()?;
             Ok::<_, io::Error>((capture, record))
         })();
-        let Ok((capture, record)) = loaded else { continue };
+        let (capture, record) = match loaded {
+            Ok(loaded) => loaded,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
+            Err(e) => {
+                log::warn!("interrupted Move recovery kept at {}: {e}", dir.display());
+                continue;
+            }
+        };
         match fs::symlink_metadata(&capture.path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => capture.clean(),
             Ok(m) if m.is_file() && !m.file_type().is_symlink() => {
@@ -232,7 +240,7 @@ pub(super) fn recover_pending(parent: &Path) {
                     Err(error) => log::warn!("interrupted Move recovery: {error}"),
                 }
             }
-            _ => {}
+            _ => log::warn!("interrupted Move recovery kept at {}: unexpected payload", dir.display()),
         }
     }
 }
