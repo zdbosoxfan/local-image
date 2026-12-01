@@ -142,21 +142,6 @@ fn is_object_gradient(x: &StrokeGradientMode) -> bool {
     *x == StrokeGradientMode::Object
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn vector_appearance_missing_options_use_editable_defaults() {
-        let s: StrokeItem = serde_json::from_str("{}").unwrap();
-        assert_eq!(s, StrokeItem::default());
-        let f: FillItem = serde_json::from_value(serde_json::json!({"paint": Fill::Solid(crate::Color::BLACK)})).unwrap();
-        assert!(f.visible);
-        assert_eq!(f.opacity, 1.0);
-        let a = Appearance { items: vec![AppearanceItem::Fill(f), AppearanceItem::Stroke(s)] };
-        assert_eq!(a, serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap());
-    }
-}
-
 /// A native editable bicubic gradient mesh in document coordinates.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -191,4 +176,19 @@ pub struct MeshFillItem {
     pub blend: BlendMode,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub visible: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn vector_appearance_missing_options_use_editable_defaults() {
+        let s: StrokeItem = serde_json::from_str("{}").unwrap();
+        assert_eq!(s, StrokeItem::default());
+        let f: FillItem = serde_json::from_value(serde_json::json!({"paint": Fill::Solid(crate::Color::BLACK)})).unwrap();
+        assert!(f.visible);
+        assert_eq!(f.opacity, 1.0);
+        let a = Appearance { items: vec![AppearanceItem::Fill(f), AppearanceItem::Stroke(s)] };
+        assert_eq!(a, serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap());
+    }
 }
