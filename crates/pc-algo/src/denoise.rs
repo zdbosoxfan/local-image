@@ -20,7 +20,7 @@ pub(crate) struct DenoiseSpec {
     pub jpeg: bool,
 }
 
-const MAX_LUMA_R: usize = 5;
+const MARGIN_R: usize = 5;
 const MAX_CHROMA_R: usize = 9;
 
 /// DCT patch size (8×8) and the step between patches (document-anchored, so tiles agree).
@@ -103,7 +103,7 @@ pub(crate) fn dct_denoise(v: &[f32], w: usize, h: usize, origin: (i32, i32), thr
 
 /// Pixels read beyond an output tile (two box passes per guided filter, plus sharpening).
 pub(crate) fn reach() -> f32 {
-    (2 * MAX_LUMA_R + 2 * MAX_CHROMA_R + 6) as f32
+    (2 * MARGIN_R + 2 * MAX_CHROMA_R + 6) as f32
 }
 
 /// Guided filter of `p` with guide `g` (both `w × h`), box radius `r`.
