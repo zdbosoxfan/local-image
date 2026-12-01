@@ -297,7 +297,10 @@ impl Tidy {
     }
 }
 
-/// Keep recovery bounded while allowing ordinary curved artwork beyond 1024 chords.
+/// Most chords the flattened retry of a failed sweep may hold.
+const MAX_FALLBACK_CHORDS: usize = 8192;
+
+/// Flatten `paths` for the retry; refused when they need more than [`MAX_FALLBACK_CHORDS`] chords.
 fn flatten_fallback(paths: &[(BezPath, FillRule)], extent: f64) -> Result<Vec<(BezPath, FillRule)>, PathOpsError> {
     let mut segments = 0usize;
     let flattened: Vec<_> = paths
@@ -308,14 +311,14 @@ fn flatten_fallback(paths: &[(BezPath, FillRule)], extent: f64) -> Result<Vec<(B
                 if matches!(el, kurbo::PathEl::LineTo(_)) {
                     segments += 1;
                 }
-                if segments <= 8192 {
+                if segments <= MAX_FALLBACK_CHORDS {
                     flat.push(el);
                 }
             });
             (flat, *r)
         })
         .collect();
-    if segments > 8192 {
+    if segments > MAX_FALLBACK_CHORDS {
         return Err(PathOpsError::Degenerate);
     }
     Ok(flattened)
