@@ -617,7 +617,8 @@ pub fn input(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, response: &
         return true;
     }
     if matches!(tool, Tool::BlobBrush | Tool::VectorEraser) {
-        if let Err(e) = crate::blob_eraser::canvas_input(&mut app.blob_eraser, &mut app.session, response, xf) {
+        let color = app.session.tools.foreground;
+        if let Err(e) = crate::blob_eraser::canvas_input(&mut app.blob_eraser, &mut app.session, response, xf, app.stylus.pressure(), color) {
             report(app, e);
         }
         return true;
