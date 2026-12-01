@@ -12,7 +12,7 @@ use photocraft_doc::vector::Path;
 use photocraft_doc::{Affine, Document, Fill, Layer, LayerContent, LayerId, ShapeLayer, TextLayer};
 use serde_json::{Value, json};
 
-use crate::commands::{CommandSpec, layer_param};
+use crate::commands::{CommandSpec, check_layer_unlocked, layer_param};
 use crate::type_cmds::{is_auto_named, layer_name, replace_text, style_paragraphs, style_range};
 use crate::vector_integration::refresh_text;
 use crate::{EngineError, Result, Session};
@@ -67,6 +67,7 @@ fn has_defaults(s: &Session) -> std::result::Result<(), String> {
 /// Edits a type layer as one history step and re-renders it.
 fn with_text<R>(s: &mut Session, p: &Value, label: &str, f: impl FnOnce(&mut TextLayer, &Document) -> Result<R>) -> Result<R> {
     let id = layer_param(s, p)?;
+    check_layer_unlocked(&s.active().ok_or(EngineError::NoDocument)?.doc, id, false)?;
     s.edit(label, |doc, _| {
         let snapshot = doc.clone();
         let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;

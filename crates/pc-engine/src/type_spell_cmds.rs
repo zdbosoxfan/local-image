@@ -15,7 +15,7 @@ use photocraft_doc::{Document, Layer, LayerContent, LayerId};
 use photocraft_text::spell::Dictionary;
 use serde_json::{Value, json};
 
-use crate::commands::{CommandSpec, layer_param};
+use crate::commands::{CommandSpec, check_layer_unlocked, layer_param};
 use crate::type_cmds::replace_text;
 use crate::vector_integration::refresh_text;
 use crate::{EngineError, Result, Session};
@@ -95,6 +95,7 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
     let to = p.get("replace").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`change` needs `replace`"))?.to_string();
     let doc = s.active().ok_or(EngineError::NoDocument)?.doc.clone();
     let t = text(&doc, id).ok_or_else(|| bad(cmd, format!("layer {} is not a type layer", id.0)))?;
+    check_layer_unlocked(&doc, id, false)?;
     let (a, b) = (byte_at(t, start), byte_at(t, end.max(start)));
     if let Some(w) = p.get("word").and_then(Value::as_str)
         && &t[a..b] != w
@@ -199,6 +200,7 @@ fn insert_text(s: &mut Session, p: &Value) -> Result<Value> {
     let new = p.get("text").and_then(Value::as_str).filter(|t| !t.is_empty()).ok_or_else(|| bad(cmd, "missing `text`"))?.to_string();
     let doc = s.active().ok_or(EngineError::NoDocument)?.doc.clone();
     let t = text(&doc, id).ok_or_else(|| bad(cmd, format!("layer {} is not a type layer", id.0)))?;
+    check_layer_unlocked(&doc, id, false)?;
     let n = t.chars().count();
     let (a, b) = match (p.get("range").and_then(Value::as_array), p.get("at").and_then(Value::as_u64)) {
         (Some(r), _) if r.len() == 2 => {
