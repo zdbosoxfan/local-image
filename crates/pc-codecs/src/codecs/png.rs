@@ -526,15 +526,18 @@ fn adam7_idat(data: &[u8], w: usize, h: usize, bpp: usize, level: PngCompression
             y += dy;
         }
     }
-    let lvl = match level {
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), deflate_level(level));
+    z.write_all(&raw).map_err(|e| CodecError::encode(F, e))?;
+    z.finish().map_err(|e| CodecError::encode(F, e))
+}
+
+fn deflate_level(level: PngCompression) -> flate2::Compression {
+    match level {
         PngCompression::None => flate2::Compression::none(),
         PngCompression::Fast => flate2::Compression::fast(),
         PngCompression::Default => flate2::Compression::default(),
         PngCompression::Best => flate2::Compression::best(),
-    };
-    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), lvl);
-    z.write_all(&raw).map_err(|e| CodecError::encode(F, e))?;
-    z.finish().map_err(|e| CodecError::encode(F, e))
+    }
 }
 
 /// Images at least this large (bytes) are filtered and deflated on all cores.
@@ -557,11 +560,6 @@ fn parallel_idat(data: &[u8], w: usize, h: usize, bpp: usize, level: PngCompress
     let stride = w * bpp;
     let band_rows = h.div_ceil(PARALLEL_BANDS).max(1);
     let bands: Vec<(usize, usize)> = (0..h).step_by(band_rows).map(|y| (y, (y + band_rows).min(h))).collect();
-    let lvl = match level {
-        PngCompression::Fast => flate2::Compression::fast(),
-        PngCompression::Best => flate2::Compression::best(),
-        _ => flate2::Compression::default(),
-    };
     // Bands on the shared compute pool, collected in order.
     use rayon::prelude::*;
     type Band = (Vec<u8>, u32, usize);
@@ -576,7 +574,7 @@ fn parallel_idat(data: &[u8], w: usize, h: usize, bpp: usize, level: PngCompress
                 filter_row(row, prev, bpp, &mut scratch, &mut filtered);
             }
             let adler = adler32(1, &filtered);
-            let z = deflate_band(&filtered, lvl, y1 == h)?;
+            let z = deflate_band(&filtered, deflate_level(level), y1 == h)?;
             Some((z, adler, filtered.len()))
         })
         .collect();
