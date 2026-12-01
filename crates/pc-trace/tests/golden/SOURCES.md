@@ -22,9 +22,8 @@ at its lexicographically smallest vertex. It calls `calc_sums`, `calc_lon`,
 upstream `trace.c`, compiled with `-O0 -ffp-contract=off` and `curve.c`.
 Unused corner controls are normalized to `[0,0]`.
 
-The default uses the owner's cached archive at
-`~/.local/share/local-image-dev/engine-sources/potrace/potrace-1.16.tar.gz`,
-or downloads the [upstream archive](https://potrace.sourceforge.net/download/1.16/potrace-1.16.tar.gz)
+Without `--archive`, the script uses a local upstream-source cache in the user's data
+directory when present, or downloads the [upstream archive](https://potrace.sourceforge.net/download/1.16/potrace-1.16.tar.gz)
 into `target/refvec/trace-stages/`. `--archive /path/to/potrace-1.16.tar.gz`
 works offline. Every archive is checked against the SHA-256 above before use.
 `python3 scripts/generate-trace-stage-fixtures.py --check` rebuilds the oracle

@@ -1,6 +1,6 @@
-# Width package sources and fixture records
+# Variable-width stroke sources and fixtures
 
-All synthetic geometry and oracle fixtures in this package are original Local Image
+All synthetic geometry and oracle fixtures for variable-width strokes are original Local Image
 code (GPL-3.0-or-later), generated in tests, without external assets or network access.
 
 Implementation references read at the pinned source checkout:
@@ -10,7 +10,7 @@ Implementation references read at the pinned source checkout:
   Local Image stores **absolute** side distances; upstream stores weight factors.
 - Same pin, `crates/effects/src/stroke/width.rs`: y-down left normals, marked corners,
   profile-point insertion, outer joins, inner overshoot detours, caps, closed rings.
-  Local changes: finite and allocation budgets; V1 union cleanup; adaptive round caps;
+  Local changes: finite and allocation budgets; pc-pathops union cleanup; adaptive round caps;
   native constant-profile tessellation; original-distance dash spans; incoming t=1 versus
   outgoing t=0 widths at a closed seam.
 - Same pin, `crates/tools/src/distort/width.rs`, `crates/engine/src/tests_widthtool.rs`:
@@ -29,10 +29,8 @@ unequal 10px+90px segments; collinear cubic x(u)=100u³; tight 70px zigzag with
 Closed-seam oracle: a 400px square perimeter with 1/1px start and 10/2px end widths;
 independent containment samples on both sides of the seam for all three joins.
 Projection tolerance 0.01px, boolean precision 1e-8px. No competitor goldens are bundled.
-GPU fixtures: synthetic 160×120 strokes, real RTX 5090/Vulkan/discrete, Rgba32Float
-compositor capability. GPU tests are integration gates and not executed under the
-2026-10-10 task speed override. No GPU or interactive-speed claim is made.
+GPU fixtures: synthetic 160×120 strokes. GPU tests require an RTX 5090 (Vulkan, discrete
+adapter) with Rgba32Float compositing; missing or software adapters fail.
 
-Tool versions: cargo/rustc 1.98.1; locked kurbo 0.13.1, linesweeper 0.4.0, egui/kittest 0.36.2.
 Retain `licenses/vectorcraft-LICENSE-MIT`, `vectorcraft-LICENSE-APACHE`, `vectorcraft-NOTICE`.
-No proprietary fixtures were supplied or counted as passing gates.
+No proprietary fixtures are used.
