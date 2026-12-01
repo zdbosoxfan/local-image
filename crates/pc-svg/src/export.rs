@@ -738,6 +738,25 @@ impl Writer<'_, '_, '_> {
         }
         fallback
     }
+    /// `rgba` encoded as PNG and then base64 within the output budget; `budget` names the limit
+    /// an oversized image reports.
+    fn png_base64(&self, rgba: &[u8], rect: Rect, budget: &'static str) -> Result<String> {
+        let mut sink = PngSink { bytes: Vec::new(), cancelled: self.cx.cancelled, limit: self.opts.max_bytes, exceeded: false };
+        image::codecs::png::PngEncoder::new(&mut sink).write_image(rgba, rect.width(), rect.height(), image::ExtendedColorType::Rgba8).map_err(|e| {
+            if (self.cx.cancelled)() {
+                ExportError::Cancelled
+            } else if sink.exceeded {
+                ExportError::Budget(budget)
+            } else {
+                invalid(e.to_string())
+            }
+        })?;
+        check_cancel(self.cx)?;
+        if sink.bytes.len().saturating_mul(4).div_ceil(3) > self.opts.max_bytes {
+            return Err(ExportError::Budget(budget));
+        }
+        Ok(base64::engine::general_purpose::STANDARD.encode(sink.bytes))
+    }
     fn raster(&mut self, layers: &[Layer], rect: Rect) -> Result<()> {
         check_pixels(rect, self.opts)?;
         let mut doc = self.doc.clone();
@@ -752,22 +771,7 @@ impl Writer<'_, '_, '_> {
             check_cancel(self.cx)
         })?;
         check_cancel(self.cx)?;
-        let mut sink = PngSink { bytes: Vec::new(), cancelled: self.cx.cancelled, limit: self.opts.max_bytes, exceeded: false };
-        image::codecs::png::PngEncoder::new(&mut sink).write_image(&rgba, rect.width(), rect.height(), image::ExtendedColorType::Rgba8).map_err(|e| {
-            if (self.cx.cancelled)() {
-                ExportError::Cancelled
-            } else if sink.exceeded {
-                ExportError::Budget("embedded PNG bytes")
-            } else {
-                invalid(e.to_string())
-            }
-        })?;
-        check_cancel(self.cx)?;
-        let png = sink.bytes;
-        if png.len().saturating_mul(4).div_ceil(3) > self.opts.max_bytes {
-            return Err(ExportError::Budget("embedded PNG bytes"));
-        }
-        let data = base64::engine::general_purpose::STANDARD.encode(png);
+        let data = self.png_base64(&rgba, rect, "embedded PNG bytes")?;
         self.line(&format!(
             "<image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" xlink:href=\"data:image/png;base64,{data}\"/>",
             rect.x0,
@@ -803,21 +807,7 @@ impl Writer<'_, '_, '_> {
                 pixels.extend([255, 255, 255, (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8]);
             }
         }
-        let mut sink = PngSink { bytes: Vec::new(), cancelled: self.cx.cancelled, limit: self.opts.max_bytes, exceeded: false };
-        image::codecs::png::PngEncoder::new(&mut sink).write_image(&pixels, rect.width(), rect.height(), image::ExtendedColorType::Rgba8).map_err(|e| {
-            if (self.cx.cancelled)() {
-                ExportError::Cancelled
-            } else if sink.exceeded {
-                ExportError::Budget("mask PNG bytes")
-            } else {
-                invalid(e.to_string())
-            }
-        })?;
-        check_cancel(self.cx)?;
-        if sink.bytes.len().saturating_mul(4).div_ceil(3) > self.opts.max_bytes {
-            return Err(ExportError::Budget("mask PNG bytes"));
-        }
-        let data = base64::engine::general_purpose::STANDARD.encode(sink.bytes);
+        let data = self.png_base64(&pixels, rect, "mask PNG bytes")?;
         let id = self.id("alpha");
         let definition = format!(
             "<mask id=\"{id}\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" style=\"mask-type:alpha\"><image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" xlink:href=\"data:image/png;base64,{data}\"/></mask>",
