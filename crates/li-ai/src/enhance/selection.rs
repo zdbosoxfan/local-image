@@ -91,7 +91,8 @@ mod tests {
     fn saved_custom_choice_still_loads_but_is_refused() {
         let dir = std::env::temp_dir().join(format!("enhance-custom-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let custom = Choice::Custom { name: "model.onnx".into(), file: "custom-upscale-faithful.onnx".into(), bytes: 1, sha256: "0".repeat(64), tile: 32, scale: 2 };
+        let custom =
+            Choice::Custom { name: "model.onnx".into(), file: "custom-upscale-faithful.onnx".into(), bytes: 1, sha256: "0".repeat(64), tile: 32, scale: 2 };
         let choices = BTreeMap::from([(Method::Faithful.key(), custom.clone())]);
         std::fs::write(dir.join("enhance-functions.json"), serde_json::to_vec(&choices).unwrap()).unwrap();
         assert_eq!(load(&dir, Method::Faithful), custom);
