@@ -976,12 +976,13 @@ pub fn commit_child(s: &mut Session, index: usize) -> Result<bool> {
     Ok(true)
 }
 
-/// Called before a document closes: an edited Edit Contents document updates its parent.
-pub(crate) fn on_close(s: &mut Session, index: usize, discard: bool) {
-    let Some(st) = s.docs.get(index) else { return };
+/// Called before a document closes: an edited Edit Contents document updates its parent. If that
+/// fails the close is refused, so the edits stay open instead of being lost.
+pub(crate) fn on_close(s: &mut Session, index: usize, discard: bool) -> Result<()> {
+    let Some(st) = s.docs.get(index) else { return Ok(()) };
     let id = st.doc.id;
     if !discard && st.is_dirty() && s.smart_links.iter().any(|l| l.child == id) {
-        let _ = commit_child(s, index);
+        commit_child(s, index)?;
     }
     s.smart_links.retain(|l| l.child != id && l.parent != id);
     // Decoded sources are shared by content hash across documents, so the closing document's
@@ -989,6 +990,7 @@ pub(crate) fn on_close(s: &mut Session, index: usize, discard: bool) {
     if s.docs.get(index).is_some_and(|st| st.doc.walk().iter().any(|(_, _, l)| matches!(l.content, LayerContent::Smart(_)))) {
         purge_source_cache();
     }
+    Ok(())
 }
 
 fn is_smart_child(s: &Session) -> std::result::Result<(), String> {

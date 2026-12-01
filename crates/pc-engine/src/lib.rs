@@ -485,22 +485,25 @@ impl Session {
         i
     }
 
+    /// Closes the document at `index`; None if there is none. Edited Edit Contents that can't
+    /// update their smart object stay open and give None too: [`Self::close_with_discard`] says why.
     pub fn close(&mut self, index: usize) -> Option<DocState> {
-        self.close_with_discard(index, false)
+        self.close_with_discard(index, false).ok().flatten()
     }
 
-    /// An explicit Don't Save decision must not publish a Smart Object child's edits.
-    pub(crate) fn close_with_discard(&mut self, index: usize, discard: bool) -> Option<DocState> {
+    /// An explicit Don't Save decision must not publish a Smart Object child's edits. Without it,
+    /// edited Edit Contents that can't update their smart object refuse the close and stay open.
+    pub fn close_with_discard(&mut self, index: usize, discard: bool) -> Result<Option<DocState>> {
         if index >= self.docs.len() {
-            return None;
+            return Ok(None);
         }
-        smart_cmds::on_close(self, index, discard);
+        smart_cmds::on_close(self, index, discard)?;
         if let Some(id) = self.docs.get(index).map(|d| d.doc.id) {
             self.cancel_jobs_on(id);
         }
         let d = self.docs.remove(index);
         self.active = if self.docs.is_empty() { None } else { Some(index.min(self.docs.len() - 1)) };
-        Some(d)
+        Ok(Some(d))
     }
 
     /// Run a command by id with JSON params. Returns a JSON result.
