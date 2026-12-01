@@ -5,7 +5,7 @@ All tracked fixtures are synthetic Rust geometry authored for Local Image
 proprietary files or external downloaded corpus are embedded. Missing external and
 proprietary corpus counts are separate from passing synthetic tests.
 
-`suite.rs`: circle radii 5→17 and centers 20→100, five intermediates; analytic bounds,
+`main.rs`: circle radii 5→17 and centers 20→100, five intermediates; analytic bounds,
 neutral-axis Oklab L(t)=t ⇒ linear RGB=t³ and standard sRGB transfer; analytic circle area
 with cubic-kappa approximation tolerance; rectangular shapes with opposite winding,
 rotated/explicit starts and extra collinear node; 20×20 outer with 10×10 hole reordered;

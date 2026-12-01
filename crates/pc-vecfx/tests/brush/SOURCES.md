@@ -12,7 +12,7 @@ Root notices are already retained in `licenses/vectorcraft-{LICENSE-MIT,LICENSE-
 | `crates/pc-vecfx/src/brush/track.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/brush/src/track.rs` | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
 | `crates/pc-vecfx/src/brush/calli.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/brush/src/calli.rs` | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
 | `crates/pc-vecfx/src/brush/warp.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/brush/src/warp.rs` | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
-| `crates/pc-vecfx/tests/brush/package17.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/brush/src/tests.rs` (adapted analytic cases plus original independent oracles) | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
+| `crates/pc-vecfx/tests/brush/main.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/brush/src/tests.rs` (adapted analytic cases plus original independent oracles) | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
 
 The above is the exact PORTS append fragment for 00; the shared PORTS/catalog generator
 is intentionally not edited in this package. Engine/UI code is original Local Image code
