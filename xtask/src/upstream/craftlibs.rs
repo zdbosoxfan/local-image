@@ -6,6 +6,8 @@
 //! both fetched beforehand: like the other upstream tools this one never fetches. It never pushes
 //! either. The rebased patches stay on the fork's local branch `local-image-next`, the old pin on
 //! the local tag `li-pin/<short>`, and the report says what to push.
+//!
+//! Exit status: 0 when the pins were bumped or are up to date, 4 when it needs help, 1 on error.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -28,6 +30,9 @@ const NEXT: &str = "local-image-next";
 const BRANCH: &str = "auto-port/craft-libs";
 const BASE: &str = "origin/main";
 const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+/// Members tested with the fork's users although they reach the fork only through another member:
+/// lightcraft-codecs decodes TIFF and HEIF through lightcraft-tiff and photocraft-codecs.
+const ALSO_TESTED: [&str; 1] = ["lightcraft-codecs"];
 
 /// A dependency of the root manifest taken from the fork: its key there and its package name.
 #[derive(Debug, PartialEq)]
@@ -85,7 +90,7 @@ struct Ran {
 type Cargo<'a> = dyn FnMut(&Path, &[String]) -> Result<Ran> + 'a;
 
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
-    const USAGE: &str = "usage: cargo xtask craft-libs-sync [--fork-dir DIR]";
+    const USAGE: &str = "usage: cargo xtask craft-libs-sync [--fork-dir DIR]\nexit status: 0 bumped or up to date, 4 needs help, 1 error";
     let mut fork = root.join("target/upstream/craft-libs-fork");
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -125,10 +130,7 @@ fn real_cargo(fork: PathBuf) -> impl FnMut(&Path, &[String]) -> Result<Ran> {
 }
 
 fn sync(root: &Path, fork: &Path, cargo: &mut Cargo) -> Result<Synced> {
-    let status = git_out(root, &["status", "--porcelain", "--untracked-files=normal"])?;
-    if !status.is_empty() {
-        bail!("the working tree has changes; commit or stash them first:\n{status}");
-    }
+    ensure_clean(root)?;
     let base = local_ref(root, BASE)?;
     let (pins, old) = read_pins(&toml::from_str(&git_out(root, &["show", &format!("{base}:Cargo.toml")])?)?)?;
     let onto = local_ref(fork, UPSTREAM_MAIN)?;
@@ -145,7 +147,7 @@ fn sync(root: &Path, fork: &Path, cargo: &mut Cargo) -> Result<Synced> {
         Err(why) => return Ok(Synced::NeedsHelp(why)),
     };
     let tag = format!("li-pin/{}", &old[..12]);
-    match local_ref(fork, &tag) {
+    match resolve_commit(fork, &tag) {
         Ok(at) if at == old => {}
         Ok(at) => bail!("tag {tag} in {} points at {at}, not the pin {old}", fork.display()),
         Err(_) => {
@@ -160,17 +162,19 @@ fn sync(root: &Path, fork: &Path, cargo: &mut Cargo) -> Result<Synced> {
     })
 }
 
+fn ensure_clean(root: &Path) -> Result<()> {
+    let status = git_out(root, &["status", "--porcelain", "--untracked-files=normal"])?;
+    if !status.is_empty() {
+        bail!("the working tree has changes; commit or stash them first:\n{status}");
+    }
+    Ok(())
+}
+
 /// The commit `name` names in `repo`, without fetching.
 fn local_ref(repo: &Path, name: &str) -> Result<String> {
-    let out = git(repo)
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .args(["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")])
-        .output()
-        .context("could not run git")?;
-    if !out.status.success() {
-        bail!("{} has no {name}; craft-libs-sync needs the fork as `origin` and storytold/craft-libs as `upstream`, both fetched", repo.display());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    resolve_commit(repo, name).with_context(|| {
+        format!("{} has no {name}; craft-libs-sync needs the fork as `origin` and storytold/craft-libs as `upstream`, both fetched", repo.display())
+    })
 }
 
 /// The fork's crates in the root manifest and the one rev they are all pinned to.
@@ -253,14 +257,17 @@ fn first_failure(stdout: &str) -> String {
     failed.map_or_else(|| "see the cargo output above".to_string(), |test| format!("{test} failed"))
 }
 
-/// Runs `f` on our tree checked out at `base` (detached), then puts back the branch or commit
-/// that was checked out. `f` commits what it keeps; anything it leaves uncommitted is discarded.
+/// Runs `f` on our clean tree checked out at `base` (detached), then puts back the branch or
+/// commit that was checked out. `f` commits what it keeps; what it leaves uncommitted in
+/// Cargo.toml and Cargo.lock is discarded. Other edits made meanwhile are carried back by
+/// `git switch`, or make it refuse and stay on `base` with the edits in place.
 fn on_base<T>(root: &Path, base: &str, f: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
+    ensure_clean(root)?;
     let branch = git_out(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok();
     let head = git_out(root, &["rev-parse", "HEAD"])?;
     git_out(root, &["switch", "--quiet", "--detach", base])?;
     let done = f(root);
-    let back = git_out(root, &["reset", "--quiet", "--hard"]).and_then(|_| match &branch {
+    let back = git_out(root, &["restore", "--source=HEAD", "--staged", "--worktree", "--", "Cargo.toml", "Cargo.lock"]).and_then(|_| match &branch {
         Some(branch) => git_out(root, &["switch", "--quiet", branch]),
         None => git_out(root, &["switch", "--quiet", "--detach", &head]),
     });
@@ -297,7 +304,11 @@ fn bump_ours(root: &Path, pins: &[Pin], bump: &Bump, cargo: &mut Cargo) -> Resul
     let users = dependants(root, &toml::from_str(&bumped)?, pins)?;
     let tested = cargo(root, &test_args(users.iter().map(String::as_str)))?;
     if !tested.ok {
-        return Ok(Some(format!("our tests fail with the pins at {}: {}", &next[..12], first_failure(&tested.stdout))));
+        return Ok(Some(format!(
+            "our tests fail with the pins at {}: {} (the fork's {NEXT} and tag {tag} are set; a rerun reuses them)",
+            &next[..12],
+            first_failure(&tested.stdout)
+        )));
     }
     git_out(root, &["add", "Cargo.toml", "Cargo.lock"])?;
     let message = format!(
@@ -337,7 +348,8 @@ fn lock_change(before: &str, after: &str, rev: &str) -> Result<Option<String>> {
     Ok((!stale.is_empty()).then(|| format!("cargo update left {} off {}", stale.join(", "), &rev[..12])))
 }
 
-/// The package names of the workspace members that depend on a fork pin.
+/// The package names of the workspace members that depend on a fork pin, and of the members in
+/// `ALSO_TESTED`.
 fn dependants(root: &Path, manifest: &Table, pins: &[Pin]) -> Result<BTreeSet<String>> {
     let members = manifest.get("workspace").and_then(|w| w.get("members")).and_then(Value::as_array).context("Cargo.toml has no workspace members")?;
     let mut dirs = Vec::new();
@@ -361,8 +373,8 @@ fn dependants(root: &Path, manifest: &Table, pins: &[Pin]) -> Result<BTreeSet<St
             .chain(targets)
             .flat_map(|t| DEPENDENCY_TABLES.iter().filter_map(|k| t.get(*k)?.as_table()))
             .any(|deps| deps.keys().any(|k| keys.contains(k.as_str())));
-        if uses {
-            let name = member.get("package").and_then(|p| p.get("name")).and_then(Value::as_str);
+        let name = member.get("package").and_then(|p| p.get("name")).and_then(Value::as_str);
+        if uses || name.is_some_and(|name| ALSO_TESTED.contains(&name)) {
             users.insert(name.with_context(|| format!("{} has no package name", path.display()))?.to_string());
         }
     }

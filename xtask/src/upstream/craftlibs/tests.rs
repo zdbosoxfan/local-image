@@ -84,6 +84,7 @@ impl Fixture {
             "crates/lc-tiff/Cargo.toml",
             "[package]\nname = \"lightcraft-tiff\"\n\n[target.'cfg(unix)'.dependencies]\ncraft-tiff.workspace = true\n",
         );
+        write_file(&ours, "crates/lc-codecs/Cargo.toml", "[package]\nname = \"lightcraft-codecs\"\n\n[dependencies]\nlightcraft-tiff.workspace = true\n");
         write_file(&ours, "crates/pc-algo/Cargo.toml", "[package]\nname = \"photocraft-algo\"\n\n[dependencies]\nserde.workspace = true\n");
         let base = commit_all(&ours, "base");
         git(&ours, &["update-ref", "refs/remotes/origin/main", &base]);
@@ -98,9 +99,14 @@ impl Fixture {
         sha
     }
 
-    /// Runs the sync with a stand-in cargo; `failing` names the directory whose tests fail. Gives
-    /// the result and each cargo call as `<dir> <args>`, `<dir>` being `fork` or `ours`.
     fn sync(&self, failing: Option<&Path>) -> (Result<Synced>, Vec<String>) {
+        self.sync_with(failing, |_| {})
+    }
+
+    /// Runs the sync with a stand-in cargo; `failing` names the directory whose tests fail, and
+    /// `during_tests` runs inside each test call with its directory. Gives the result and each
+    /// cargo call as `<dir> <args>`, `<dir>` being `fork` or `ours`.
+    fn sync_with(&self, failing: Option<&Path>, mut during_tests: impl FnMut(&Path)) -> (Result<Synced>, Vec<String>) {
         let mut calls = Vec::new();
         let fork_tree = self.ours.join("target/craft-libs-sync/fork");
         let mut cargo = |dir: &Path, args: &[String]| -> Result<Ran> {
@@ -115,6 +121,9 @@ impl Fixture {
             if args[0] == "update" {
                 let (_, rev) = read_pins(&toml::from_str(&std::fs::read_to_string(dir.join("Cargo.toml"))?)?)?;
                 write_file(dir, "Cargo.lock", &lock(&rev));
+            }
+            if args[0] == "test" {
+                during_tests(dir);
             }
             let fails = args[0] == "test" && failing.is_some_and(|f| f == dir);
             Ok(Ran { ok: !fails, stdout: if fails { FAILURE.into() } else { String::new() } })
@@ -184,7 +193,7 @@ fn a_clean_rebase_moves_every_pin_to_the_rebased_tip_on_our_branch() {
         [
             ("fork test --locked --tests".to_string(), fork_crates.clone()),
             ("ours update".to_string(), fork_crates),
-            ("ours test --locked --tests".to_string(), vec!["lightcraft-tiff", "photocraft-io"]),
+            ("ours test --locked --tests".to_string(), vec!["lightcraft-codecs", "lightcraft-tiff", "photocraft-io"]),
         ]
     );
     assert!(!f.ours.join("target/craft-libs-sync").exists());
@@ -229,9 +238,59 @@ fn failing_tests_of_ours_leave_no_branch_and_restore_the_checkout() {
     let (result, _) = f.sync(Some(&f.ours));
 
     let next = git(&f.fork, &["rev-parse", NEXT]);
-    assert_eq!(result.unwrap(), Synced::NeedsHelp(format!("our tests fail with the pins at {}: psd::keeps_ligm failed", &next[..12])));
+    let tag = format!("li-pin/{}", &f.pin[..12]);
+    assert_eq!(
+        result.unwrap(),
+        Synced::NeedsHelp(format!(
+            "our tests fail with the pins at {}: psd::keeps_ligm failed (the fork's {NEXT} and tag {tag} are set; a rerun reuses them)",
+            &next[..12]
+        ))
+    );
     assert_eq!(f.ours_state(), ours, "no {BRANCH}, the same checkout, a clean tree");
     assert_eq!(std::fs::read_to_string(f.ours.join("Cargo.toml")).unwrap(), manifest(&f.pin));
+}
+
+/// Adds a line to a tracked file of ours that the sync never writes.
+fn edit_ours(ours: &Path) {
+    let path = ours.join("crates/pc-algo/Cargo.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, text + "# edited\n").unwrap();
+}
+
+#[test]
+fn an_edit_made_while_our_tests_run_is_kept_out_of_the_bump_and_survives() {
+    let f = Fixture::new("craftlibs-edit-ours");
+    f.upstream_commits(&psd("fast()", ""));
+    let checked_out = git(&f.ours, &["symbolic-ref", "HEAD"]);
+
+    let (result, _) = f.sync_with(None, |dir| {
+        if dir == f.ours {
+            edit_ours(&f.ours);
+        }
+    });
+
+    assert!(matches!(result.unwrap(), Synced::Bumped(_)));
+    assert_eq!(git(&f.ours, &["symbolic-ref", "HEAD"]), checked_out);
+    assert_eq!(git(&f.ours, &["status", "--porcelain"]), "M crates/pc-algo/Cargo.toml");
+    assert!(!git(&f.ours, &["show", &format!("{BRANCH}:crates/pc-algo/Cargo.toml")]).contains("# edited"));
+}
+
+#[test]
+fn an_edit_made_while_the_fork_tests_run_stops_the_sync_before_our_checkout_moves() {
+    let f = Fixture::new("craftlibs-edit-early");
+    f.upstream_commits(&psd("fast()", ""));
+    let checked_out = git(&f.ours, &["symbolic-ref", "HEAD"]);
+
+    let (result, calls) = f.sync_with(None, |dir| {
+        if dir != f.ours {
+            edit_ours(&f.ours);
+        }
+    });
+
+    assert!(result.unwrap_err().to_string().starts_with("the working tree has changes"));
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(git(&f.ours, &["symbolic-ref", "HEAD"]), checked_out);
+    assert_eq!(git(&f.ours, &["status", "--porcelain"]), "M crates/pc-algo/Cargo.toml");
 }
 
 #[test]
@@ -271,6 +330,16 @@ fn the_root_manifest_pins_every_craft_libs_crate_to_one_rev() {
     assert!(is_full_sha(&rev));
     let packages: BTreeSet<&str> = pins.iter().map(|p| p.package.as_str()).collect();
     assert!(packages.is_superset(&BTreeSet::from(["craft-cms", "craft-heif", "craft-psd", "craft-tiff"])), "{packages:?}");
+}
+
+#[test]
+fn our_tests_cover_the_dependants_the_design_names() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let manifest: Table = toml::from_str(include_str!("../../../../Cargo.toml")).unwrap();
+    let (pins, _) = read_pins(&manifest).unwrap();
+    let users = dependants(root, &manifest, &pins).unwrap();
+    let named = BTreeSet::from(["photocraft-io", "lightcraft-tiff", "photocraft-cms", "lightcraft-codecs"].map(String::from));
+    assert!(users.is_superset(&named), "{users:?}");
 }
 
 #[test]
