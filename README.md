@@ -380,7 +380,7 @@ A closer view of the native Generate panel’s controls.
 
 ## Download
 
-Builds are published on [GitHub Releases](https://github.com/zdbosoxfan/local-image/releases). The 0.8.0-alpha downloads will be on the [v0.8.0-alpha release page](https://github.com/zdbosoxfan/local-image/releases/tag/v0.8.0-alpha) once it is published; the 0.x releases listed there today are the earlier Local Image 1 previews.
+Builds are published on [GitHub Releases](https://github.com/zdbosoxfan/local-image/releases). The 0.8.0-alpha downloads are on the [v0.8.0-alpha release page](https://github.com/zdbosoxfan/local-image/releases/tag/v0.8.0-alpha); the older 0.x releases listed there are the earlier Local Image 1 previews.
 
 | Platform | File | Notes |
 | --- | --- | --- |
