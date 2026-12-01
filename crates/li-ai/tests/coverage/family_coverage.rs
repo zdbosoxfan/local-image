@@ -483,8 +483,7 @@ fn a_broken_user_profile_keeps_the_other_updates() {
 fn new_base_and_derived_families_update_together() {
     let tmp = TempDir::new("family-update-batch");
     let dir = tmp.path();
-    let base = sd15_at(1, "New base");
-    let mut base = base;
+    let mut base = sd15_at(1, "New base");
     base["id"] = json!("newbase");
     base["models"] = json!([]);
     let derived = json!({"schema": 1, "version": 1, "id": "newderived", "label": "New derived", "base": "newbase"});
