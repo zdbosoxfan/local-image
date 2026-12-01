@@ -718,7 +718,7 @@ pub mod selection;
 mod blur_reference_tests {
     use super::*;
 
-    // Independent pre-merge matting/direct-Gaussian definition (left-to-right f32 sums).
+    // Independent direct Gaussian: clamped edges, left-to-right f32 sums.
     fn direct_gaussian_f32(src: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
         let r = (3.0 * sigma).ceil() as i64;
         let mut k: Vec<f32> = (-r..=r).map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp()).collect();
@@ -766,13 +766,6 @@ mod blur_reference_tests {
         assert!((mass(&fine) - 1.0).abs() < 1e-6);
         assert!((variance(&fine) - 0.25).abs() < 1e-6);
         assert!((variance(&sampled) - 0.21501267).abs() < 1e-6);
-        eprintln!(
-            "D2 sigma 0.5: before box-only variance 0; sampled variance {}; fine variance {}; masses {}/{}",
-            variance(&sampled),
-            variance(&fine),
-            mass(&sampled),
-            mass(&fine)
-        );
     }
 
     #[test]
@@ -790,8 +783,7 @@ mod blur_reference_tests {
         }
         let mut straight = src.into_iter().flatten().collect::<Vec<_>>();
         gaussian_n(&mut straight, 3, 1, 4, 0.5, false);
-        assert!(straight[6] > 0.8); // Hidden blue dominates the formerly straight-alpha result.
-        eprintln!("D2 hidden-blue fringe at middle pixel: straight={} premultiplied={}", straight[6], flat[6]);
+        assert!(straight[6] > 0.8); // Without premultiplying, the hidden blue dominates.
     }
 
     #[test]
@@ -809,7 +801,7 @@ mod blur_reference_tests {
 
     #[test]
     fn three_box_gaussian_matches_an_f64_running_sum_reference() {
-        // Independent previous fxutil three-box definition, preserving f64 running sums.
+        // Independent three-box reference with f64 running sums.
         fn f64_box_pass(v: &mut [f32], w: usize, h: usize, r: usize, vertical: bool) {
             if r == 0 {
                 return;
@@ -888,7 +880,6 @@ mod blur_reference_tests {
                 error = error.max((f64::from(new[y * w + x]) - mean).abs());
             }
         }
-        eprintln!("D2 field box max absolute error to direct f64 mean: {f32_error:.9e} -> {error:.9e}");
         assert!(error < f32_error && error < 1e-7);
     }
 }
