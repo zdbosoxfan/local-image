@@ -5,6 +5,14 @@ use std::collections::BTreeMap;
 
 pub const DJI_NS: &str = "http://www.dji.com/drone-dji/1.0/";
 
+// Fields DJI firmware spells more than one way: the name written on export first, then the other spellings read.
+const GPS_LATITUDE: &[&str] = &["GpsLatitude", "GPSLatitude"];
+const GPS_LONGITUDE: &[&str] = &["GpsLongitude", "GpsLongtitude", "GPSLongitude", "GPSLongtitude"];
+const SPEED_X: &[&str] = &["FlightXSpeed", "SpeedX"];
+const SPEED_Y: &[&str] = &["FlightYSpeed", "SpeedY"];
+const SPEED_Z: &[&str] = &["FlightZSpeed", "SpeedZ"];
+const ALIASED: [&[&str]; 5] = [GPS_LATITUDE, GPS_LONGITUDE, SPEED_X, SPEED_Y, SPEED_Z];
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DjiMetadata {
@@ -47,11 +55,11 @@ impl DjiMetadata {
             flight_yaw: number(&["FlightYawDegree"]),
             flight_pitch: number(&["FlightPitchDegree"]),
             flight_roll: number(&["FlightRollDegree"]),
-            latitude: number(&["GpsLatitude", "GPSLatitude"]).filter(|v| (-90.0..=90.0).contains(v)),
-            longitude: number(&["GpsLongitude", "GpsLongtitude", "GPSLongitude", "GPSLongtitude"]).filter(|v| (-180.0..=180.0).contains(v)),
-            speed_x: number(&["FlightXSpeed", "SpeedX"]),
-            speed_y: number(&["FlightYSpeed", "SpeedY"]),
-            speed_z: number(&["FlightZSpeed", "SpeedZ"]),
+            latitude: number(GPS_LATITUDE).filter(|v| (-90.0..=90.0).contains(v)),
+            longitude: number(GPS_LONGITUDE).filter(|v| (-180.0..=180.0).contains(v)),
+            speed_x: number(SPEED_X),
+            speed_y: number(SPEED_Y),
+            speed_z: number(SPEED_Z),
             properties: source,
         })
     }
@@ -67,26 +75,20 @@ impl DjiMetadata {
             ("FlightYawDegree", self.flight_yaw),
             ("FlightPitchDegree", self.flight_pitch),
             ("FlightRollDegree", self.flight_roll),
-            ("GpsLatitude", self.latitude),
-            ("GpsLongitude", self.longitude),
-            ("FlightXSpeed", self.speed_x),
-            ("FlightYSpeed", self.speed_y),
-            ("FlightZSpeed", self.speed_z),
+            (GPS_LATITUDE[0], self.latitude),
+            (GPS_LONGITUDE[0], self.longitude),
+            (SPEED_X[0], self.speed_x),
+            (SPEED_Y[0], self.speed_y),
+            (SPEED_Z[0], self.speed_z),
         ] {
             if let Some(v) = value.filter(|v| v.is_finite()) {
                 props.insert(name.to_string(), v.to_string());
             }
         }
         // Preserve the original spelling for source aliases rather than adding duplicate fields.
-        for (canonical, aliases) in [
-            ("GpsLatitude", &["GpsLatitude", "GPSLatitude"][..]),
-            ("GpsLongitude", &["GpsLongitude", "GpsLongtitude", "GPSLongitude", "GPSLongtitude"][..]),
-            ("FlightXSpeed", &["FlightXSpeed", "SpeedX"][..]),
-            ("FlightYSpeed", &["FlightYSpeed", "SpeedY"][..]),
-            ("FlightZSpeed", &["FlightZSpeed", "SpeedZ"][..]),
-        ] {
-            if aliases.iter().any(|alias| self.properties.contains_key(*alias)) {
-                props.remove(canonical);
+        for spellings in ALIASED {
+            if spellings.iter().any(|name| self.properties.contains_key(*name)) {
+                props.remove(spellings[0]);
             }
         }
         props.extend(self.properties.clone());
