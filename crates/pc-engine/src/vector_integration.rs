@@ -399,14 +399,19 @@ fn save_layer_projection(
 mod save_worker;
 pub use save_worker::export_document_background;
 
+/// Formats that keep layers, so vector layers go through the per-layer save projection.
+fn layered_save(name: &str, options: &photocraft_io::ExportOptions) -> bool {
+    let ext = std::path::Path::new(name).extension().and_then(|s| s.to_str()).unwrap_or(name).to_ascii_lowercase();
+    matches!(ext.as_str(), "pcraft" | "psd" | "psb") || matches!(ext.as_str(), "tif" | "tiff") && options.tiff_layers
+}
+
 /// Normal application and headless layered-save bridge, with original editability losses.
 pub fn export_document(
     source: &Document,
     name: &str,
     options: &photocraft_io::ExportOptions,
 ) -> std::result::Result<photocraft_io::ExportResult, photocraft_io::IoError> {
-    let ext = std::path::Path::new(name).extension().and_then(|s| s.to_str()).unwrap_or(name).to_ascii_lowercase();
-    if matches!(ext.as_str(), "pcraft" | "psd" | "psb") || ext == "tif" && options.tiff_layers || ext == "tiff" && options.tiff_layers {
+    if layered_save(name, options) {
         return photocraft_io::export_with_projection(source, name, options, Some(&LayeredSaveProjection));
     }
     let projected = project_for_output(source).map_err(|e| photocraft_io::IoError::Unsupported(e.to_string()))?;
