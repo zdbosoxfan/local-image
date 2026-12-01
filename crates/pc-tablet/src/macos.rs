@@ -1,4 +1,4 @@
-//! AppKit local event monitor for tablet data. The only module in the workspace that allows
+//! AppKit local event monitor for tablet data. The only module in this crate that allows
 //! `unsafe`: three calls into AppKit's Objective-C API that objc2 can't prove sound on its own
 //! (each has a `SAFETY:` comment). Everything the monitor reads goes through the pure, tested
 //! mapping in [`crate::appkit`].
