@@ -283,7 +283,7 @@ pub fn validate(path: &Path) -> Result<(), String> {
         .flat_map(|k| [k.anchor, k.in_ctrl, k.out_ctrl])
         .any(|p| !p.x.is_finite() || !p.y.is_finite() || p.x.abs() > MAX_COORDINATE || p.y.abs() > MAX_COORDINATE)
     {
-        return Err("node coordinates must be finite and at most 1000000 in magnitude".into());
+        return Err(format!("node coordinates must be finite and at most {MAX_COORDINATE} in magnitude"));
     }
     Ok(())
 }
