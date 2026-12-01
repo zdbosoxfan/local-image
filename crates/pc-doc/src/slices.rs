@@ -248,7 +248,7 @@ pub fn auto_slices(canvas: Rect, taken: &[Rect]) -> Vec<Rect> {
 
 /// For each of `rects` (later rects on top), the rectangles of it inside `canvas` that no later
 /// rect covers. Cutting each rect against the rects above it separately is quadratic in the rect
-/// count or worse, so one sweep cuts them all (port of upstream 2163bd45af's `partition`).
+/// count or worse, so one sweep cuts them all.
 ///
 /// The canvas is cut into a grid along every rect edge. Each row band is painted from the topmost
 /// rect down, skipping cells already painted (a next-free-cell index), so every cell is written
