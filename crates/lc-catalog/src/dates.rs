@@ -196,14 +196,26 @@ mod tests {
         }
     }
 
-    /// Sorting, grouping and date rules read with `iso_seconds`, which stays lenient: only the
-    /// write path refuses what it can't fully read.
+    /// Sorting, grouping and date rules read with `iso_seconds`, which ignores what follows the
+    /// time: only `shift_iso`, which writes the time back, refuses it.
     #[test]
-    fn reading_stays_lenient_for_sorting() {
-        let at_ten = iso_seconds("2026-01-01T10:00:00");
-        assert_eq!(iso_seconds("2026-01-01T10:00:00 and more"), at_ten);
-        assert_eq!(iso_seconds("2026-01-01T10:00:xx"), at_ten);
-        assert_eq!(iso_seconds("2026-01-01T10:0"), iso_seconds("2026-01-01"));
+    fn reading_ignores_what_follows_the_time() {
+        assert_eq!(iso_seconds("2026-01-01T10:00:00 and more"), iso_seconds("2026-01-01T10:00:00"));
+    }
+
+    /// A time cut short or with seconds that aren't digits doesn't read, so the catalog refuses
+    /// to store it rather than keep a capture time that sorts as midnight or as `:00`.
+    #[test]
+    fn a_time_cut_short_is_not_stored_as_a_capture_time() {
+        let mut c = Catalog::new();
+        let id = c.alloc_photo_id();
+        let p = Photo::new(id, Source::Demo { scene: 1 }, "a.jpg", "JPEG", 3, 2, "2026-10-01T00:00:00");
+        c.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+        for bad in ["2026-01-01T10:0", "2026-01-01T", "2026-01-01T10", "2026-01-01T10:00:xx", "2026-01-01T10:00:0", "2026-01-01 foo"] {
+            assert_eq!(iso_seconds(bad), None, "{bad}");
+            assert!(c.apply(Op::SetCaptured { id, captured: Some(bad.into()) }).is_err(), "{bad}");
+        }
+        assert_eq!(c.photo(id).unwrap().captured, None);
     }
 
     #[test]

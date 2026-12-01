@@ -34,9 +34,9 @@ pub fn weekday(iso: &str) -> Option<&'static str> {
 /// Shift an ISO time by `secs`, keeping anything after the seconds (fractions, zone) as it was.
 /// A date without a time gets one. `None` if it doesn't parse, or if the result leaves years
 /// 0000–9999 (an ISO date here has four year digits, so it couldn't be read back); `secs` may be
-/// anything, it never overflows. Stricter than [`iso_seconds`], which reads what it can for sorting:
-/// a time cut short, seconds that aren't digits or anything after the zone is `None` here, not
-/// written back as a clean-looking time.
+/// anything, it never overflows. Stricter than [`iso_seconds`], which ignores what follows the time
+/// for sorting: anything after the zone, or a zone or fraction that doesn't read, is `None` here,
+/// not written back as a clean-looking time.
 pub fn shift_iso(iso: &str, secs: i64) -> Option<String> {
     let iso = iso.trim();
     let (t, end) = parse_whole(iso)?;
@@ -65,8 +65,6 @@ fn parse_whole(s: &str) -> Option<(i64, usize)> {
     let digits = |x: &[u8]| x.iter().all(u8::is_ascii_digit);
     let ok = match rest {
         [] => true,
-        // a zone only after a time
-        _ if end == 10 => false,
         [b'Z'] => true,
         [b'+' | b'-', h1, h2, b':', m1, m2] => digits(&[*h1, *h2, *m1, *m2]),
         [b'+' | b'-', hm @ ..] => matches!(hm.len(), 2 | 4) && digits(hm),
@@ -76,9 +74,9 @@ fn parse_whole(s: &str) -> Option<(i64, usize)> {
 }
 
 /// Normalize user input to `YYYY-MM-DDTHH:MM:SS` (accepts a space instead of `T`, missing
-/// seconds or time). `None` if it isn't a valid date or doesn't read in full.
+/// seconds or time). `None` if it isn't a valid date.
 pub fn normalize_iso(s: &str) -> Option<String> {
-    let (t, _) = parse_whole(s.trim())?;
+    let t = iso_seconds(s)?;
     let out = civil(t);
     // reject impossible dates that the arithmetic silently rolls over (2026-02-30)
     if out.get(..10) != s.trim().get(..10) {
@@ -125,8 +123,7 @@ pub fn group_label(key: &str) -> String {
 }
 
 /// Seconds since 1970-01-01 for an ISO 8601 local time (`2026-04-01T10:00:00`, `2026-04-01 10:00`,
-/// `2026-04-01`; fractions and zone suffixes are ignored). It reads what it can, for sorting: a time
-/// cut short is left out and seconds that don't read count as 0. `None` if it doesn't parse.
+/// `2026-04-01`; fractions and zone suffixes are ignored). `None` if it doesn't parse.
 pub fn iso_seconds(s: &str) -> Option<i64> {
     parse_iso(s.trim()).map(|(t, _)| t)
 }
@@ -143,14 +140,11 @@ fn parse_iso(s: &str) -> Option<(i64, usize)> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
-    let (hh, mm, ss, end) = if s.len() < 16 {
+    let (hh, mm, ss, end) = if s.len() == 10 {
         (0, 0, 0, 10)
     } else if at(10, b"T ") && at(13, b":") {
         let (hh, mm) = (num(11, 13)?, num(14, 16)?);
-        match num(17, 19).filter(|_| at(16, b":")) {
-            Some(ss) => (hh, mm, ss, 19),
-            None => (hh, mm, 0, 16),
-        }
+        if at(16, b":") { (hh, mm, num(17, 19)?, 19) } else { (hh, mm, 0, 16) }
     } else {
         return None;
     };

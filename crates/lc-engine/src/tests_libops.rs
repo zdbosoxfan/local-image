@@ -660,6 +660,10 @@ fn capture_time_partly_readable_anchor_is_refused() {
     assert_eq!((r["changed"].as_u64(), r["unreadable"].as_u64()), (Some(1), Some(1)), "{r}");
     assert_eq!(captured(&s, bad).as_deref(), Some(broken), "a shift leaves it as it was");
     assert_eq!(captured(&s, other).as_deref(), Some("2026-01-01T13:00:00"));
+    // past year 9999 the readable photo is the out-of-range refusal; the unreadable one isn't counted there
+    let r = s.execute("photo.setCaptureTime", &json!({"ids": [bad.0, other.0], "hours": 24 * 365 * 9000}));
+    assert!(r.as_ref().is_err_and(|e| e.to_string().contains("1 photo(s) outside")), "{r:?}");
+    assert_eq!(captured(&s, other).as_deref(), Some("2026-01-01T13:00:00"), "refused: unchanged");
     let r = s.execute("photo.setCaptureTime", &json!({"ids": [bad.0], "time": "2026-01-01T11:00:00"})).unwrap();
     assert_eq!((r["changed"].as_u64(), r["unreadable"].as_u64()), (Some(1), Some(0)), "{r}");
     assert_eq!(captured(&s, bad).as_deref(), Some("2026-01-01T11:00:00"), "alone, it gets the time");
