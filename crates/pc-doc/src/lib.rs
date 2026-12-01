@@ -10,8 +10,6 @@
 #![cfg_attr(any(test, target_arch = "aarch64"), expect(clippy::allow_attributes_without_reason, reason = "baseline 2026-10-25: unreviewed"))]
 #![cfg_attr(test, expect(clippy::let_underscore_must_use, reason = "baseline 2026-10-25: unreviewed"))]
 
-extern crate self as photocraft_doc;
-
 pub mod adjust;
 pub mod analysis;
 pub mod blend_if;
