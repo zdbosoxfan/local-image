@@ -222,8 +222,8 @@ fn chunk_working_bytes(c: &Chunk, info: &ImageInfo, packing: Packing, cpp: usize
     estimate().ok_or(RawError::Limit("RAW chunk memory budget"))
 }
 
-/// Plan all chunks before allocating output. A chunk must fit by itself: unlike the
-/// fixed-budget PR, an oversized strip must never silently exceed the scoped allowance.
+/// Plan all chunks before allocating output. A chunk must fit by itself: an oversized strip
+/// never exceeds the scoped allowance.
 fn chunk_batches(chunks: &[Chunk], info: &ImageInfo, packing: Packing, cpp: usize, budget: usize) -> Result<Vec<Range<usize>>> {
     let mut batches = Vec::new();
     let (mut start, mut bytes) = (0, 0usize);
@@ -317,7 +317,7 @@ pub fn read_image(data: &[u8], info: &ImageInfo, order: ByteOrder, packing: Pack
                 for x in 0..copy_w {
                     for s in 0..ccpp {
                         let src = (y * cw + x) * ccpp + s;
-                        let dst_s = if planar { c.plane as usize } else { s };
+                        let dst_s = c.plane as usize;
                         if dst_s >= cpp {
                             continue;
                         }
@@ -399,7 +399,6 @@ fn decode_chunk(data: &[u8], info: &ImageInfo, c: &Chunk, order: ByteOrder, pack
             let row_bytes = packed_row_bytes(cw as u64 * cpp as u64, bits, packing, float);
             let inflate_len = row_bytes.checked_mul(ch as u64).ok_or(RawError::Limit("chunk too large"))?;
             let vw = cw.min(info.width.saturating_sub(c.x) as usize);
-            let vh = ch.min(info.height.saturating_sub(c.y) as usize);
             let last = packed_row_bytes(vw as u64 * cpp as u64, bits, packing, float);
             let visible = row_bytes
                 .checked_mul(vh.saturating_sub(1) as u64)
@@ -676,6 +675,8 @@ mod lossy_tests {
         // the header-only read rejects it too, as the full decode will
         assert!(read_image_in(crate::Mode::Header, &file, &missing, ByteOrder::Little, Packing::Msb).is_err());
         // the second strip starts past the end of the file
+        let past_end = strip_info(comp::NONE, vec![0, 100], vec![8, 8]);
+        assert!(read_image(&file, &past_end, ByteOrder::Little, Packing::Msb).is_err());
     }
 
     /// A lossless-JPEG tile may be coded only as tall as the part inside the image, never shorter.
@@ -710,7 +711,6 @@ mod lossy_tests {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod hostile_tile_tests {
     use super::*;
     use lightcraft_tiff::image::Layout;
@@ -815,11 +815,11 @@ mod hostile_tile_tests {
 }
 
 #[cfg(test)]
-mod sony_dji_memory_tests {
+mod memory_budget_tests {
     use super::*;
     use lightcraft_tiff::image::Layout;
     #[test]
-    fn sony_dji_chunk_streaming_preserves_rgb_and_scoped_memory_limits() {
+    fn chunk_streaming_preserves_rgb_and_scoped_memory_limits() {
         let words: Vec<u16> = (0..5 * 7 * 3).map(|i| 100 + i as u16 * 3).collect();
         let data: Vec<_> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
         let info = ImageInfo {
@@ -839,7 +839,7 @@ mod sony_dji_memory_tests {
         };
         let read = || read_image(&data, &info, ByteOrder::Little, Packing::Word16);
         let parallel = read().unwrap();
-        // Output210bytes+one60byte strip fits. Retaining all strips would need420.
+        // 210 output bytes plus one 60-byte strip fit; retaining all strips would need 420.
         let streamed = with_memory_budget(280, read).unwrap();
         assert_eq!(parallel, streamed);
         assert_eq!(streamed, RawData::U16(words));
@@ -853,7 +853,6 @@ mod sony_dji_memory_tests {
 
 #[cfg(test)]
 mod batch_tests {
-    // Ported from PR #13; the batch allowance now comes from the caller scope.
     use super::*;
     use lightcraft_tiff::image::Layout;
 
@@ -883,7 +882,7 @@ mod batch_tests {
         let total = check_image(&[0; 4096], &info).unwrap();
         assert_eq!(total, 300_000_000);
         let output = output_bytes(total, true).unwrap();
-        assert!(output > 1 << 30); // the former combined 1 GiB guard rejected this image
+        assert!(output > 1 << 30); // more than 1 GiB of output
         let chunks = info.chunks(4096);
         let budget = output / 4;
         let batches = chunk_batches(&chunks, &info, Packing::Msb, 3, budget).unwrap();
