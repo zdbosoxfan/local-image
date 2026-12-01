@@ -5658,7 +5658,6 @@ dependencies = [
  "photocraft-paint",
  "photocraft-raster",
  "photocraft-vector",
- "proptest",
  "rayon",
 ]
 
