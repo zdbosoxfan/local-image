@@ -347,10 +347,20 @@ pub fn dir() -> PathBuf {
     crate::settings::data_root().join("workflows")
 }
 
+/// Saves `w` in `dir`, replacing the saved workflow of the same name. File names keep only
+/// letters, digits, `-` and `_`, so a different workflow already in the file `w` would get
+/// (`a/b` and `a_b`) is kept and `w` takes the next free numbered name.
 pub fn save(w: &CustomWorkflow, dir: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let stem: String = w.name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-    let path = dir.join(format!("{stem}.json"));
+    let mut stem: String = w.name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    if stem.is_empty() {
+        stem = "workflow".into();
+    }
+    let saved_name = |p: &Path| Some(serde_json::from_slice::<CustomWorkflow>(&std::fs::read(p).ok()?).ok()?.name);
+    let path = (1..)
+        .map(|n| dir.join(if n == 1 { format!("{stem}.json") } else { format!("{stem}-{n}.json") }))
+        .find(|p| !p.exists() || saved_name(p).is_some_and(|name| name == w.name))
+        .expect("an unbounded range always has a free name");
     li_fs::atomic_write(&path, &serde_json::to_vec_pretty(w)?)?;
     Ok(path)
 }
@@ -536,5 +546,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains(&*bad.to_string_lossy()), "{warnings:?}");
+    }
+
+    #[test]
+    fn names_with_the_same_file_name_keep_both_workflows() {
+        let dir = std::env::temp_dir().join(format!("li-wf-{}", uuid::Uuid::new_v4().simple()));
+        let slash = from_api("a/b", api()).unwrap();
+        let underscore = from_api("a_b", api()).unwrap();
+        let first = save(&slash, &dir).unwrap();
+        let second = save(&underscore, &dir).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(list(&dir), vec![slash.clone(), underscore]);
+        assert_eq!(save(&slash, &dir).unwrap(), first, "saving the same name again replaces it");
+        assert_eq!(list(&dir).len(), 2);
+        save(&from_api("", api()).unwrap(), &dir).unwrap();
+        assert_eq!(list(&dir).len(), 3, "an empty name is still listed");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
