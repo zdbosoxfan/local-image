@@ -161,7 +161,7 @@ mod tests {
     use lightcraft_tiff::{ByteOrder as Order, directory::File};
 
     #[test]
-    fn shared_directory_orientation_keeps_unknown_first_duplicate_and_patches_later_values() {
+    fn upright_keeps_an_out_of_range_first_entry_and_rewrites_later_duplicates() {
         use lightcraft_tiff::{ByteOrder, IfdBuilder, TiffWriter, Value as TiffValue};
         for order in [Order::Little, Order::Big] {
             for big in [false, true] {
@@ -185,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_directory_orientation_preserves_decode_source_precision_hints() {
+    fn oriented_keeps_source_precision_and_associated_alpha() {
         use crate::image::{ChannelLayout, SampleType};
         let mut image = Image::new(1, 2, ChannelLayout::Rgba, SampleType::U16).expect("image");
         image.source_bit_depth = Some(12);
@@ -205,7 +205,7 @@ mod tests {
         assert_eq!(alloc_zeroed(3).unwrap(), vec![0, 0, 0]);
     }
     #[test]
-    fn shared_metadata_helpers_read_and_reset_orientation() {
+    fn exif_and_xmp_orientation_read_and_reset_to_upright() {
         for value in 1..=8 {
             let exif = lightcraft_tiff::exif::minimal_exif(value);
             assert_eq!(lightcraft_tiff::exif::orientation(&exif), value);
