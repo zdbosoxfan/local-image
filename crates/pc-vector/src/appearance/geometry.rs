@@ -310,6 +310,8 @@ pub(super) fn stroke(path: &Path, s: &StrokeItem) -> Result<(Rasterizer, usize),
         lines.len() as f64
     };
     let radius = style.width / 2.;
+    // Mirrors the private `arc_step` and `circle` vertex count in stroke.rs, which stays
+    // identical to its upstream copy; change both together.
     let step = if radius <= DEFAULT_TOLERANCE {
         std::f64::consts::FRAC_PI_2
     } else {
