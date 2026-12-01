@@ -167,3 +167,20 @@
 	Couldn't open Compositing: {e}	Não foi possível abrir a Composição: {e}
 	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count} fotos têm trabalho de Composição não salvo, que esta exportação deixa de fora. Salve-o primeiro na Composição.
 	{count} files already exist in the destination. What should the export do?	{count} arquivos já existem no destino. O que a exportação deve fazer?
+	Moved; {n} photo(s) relinked	Movida; {n} foto(s) vinculada(s) novamente
+	{op}{label} (inverted)	{op}{label} (invertida)
+	{n} samples	{n} amostras
+	Pet Eye {i} of {n}	Olho de animal {i} de {n}
+	Red Eye {i} of {n}	Olhos vermelhos {i} de {n}
+	Virtual copy “{name}” of {of}	Cópia virtual “{name}” de {of}
+	Focus {score:.0}	Foco {score:.0}
+	{percent:.0}% clipped	{percent:.0}% com recorte de tons
+	{pid} (missing)	{pid} (ausente)
+	GPU: {name}	GPU: {name}
+	{path}  (library default)	{path}  (padrão da biblioteca)
+	Smart previews folder changed; moved {n}	Pasta de pré-visualizações inteligentes alterada; {n} movidas
+	Smart previews folder changed; deleted {n}	Pasta de pré-visualizações inteligentes alterada; {n} excluídas
+	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	Não foi possível gravar 1 alteração no disco: {e}\nSe você sair agora, ela será perdida.
+	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	Não foi possível gravar {n} alterações no disco: {e}\nSe você sair agora, elas serão perdidas.
+	{name} — show their photos	{name} — mostrar as fotos
+	Showing recent results; {n} older notices were removed from this session history.	Mostrando resultados recentes; {n} avisos mais antigos foram removidos do histórico desta sessão.

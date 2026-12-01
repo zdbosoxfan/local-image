@@ -1603,3 +1603,46 @@
 	Pick a skin tone on the photo to enable	在照片上选取肤色以启用
 	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	1 张照片有未保存的合成工作，此次导出不包含这些内容。请先在合成中保存。
 	1 file already exists in the destination. What should the export do?	目标位置已存在 1 个文件。导出应如何处理？
+	Add to Local	添加到本地
+	Move Up	上移
+	Move Down	下移
+	Only while drawing	仅在绘制时
+	Click the object to select it · ⌥-click leaves a part out	单击对象将其选中 · 按 ⌥ 单击可排除一部分
+	1 sample	1 个样本
+	a removed photo	已移除的照片
+	Generated demo photo	生成的演示照片
+	best of its burst	连拍中的最佳照片
+	in a burst	属于连拍
+	Smart preview available	有智能预览
+	Click to restore · double-click to rename	单击以恢复 · 双击以重命名
+	all	全部
+	any	任一
+	hours	小时
+	days	天
+	weeks	周
+	months	个月
+	years	年
+	true	是
+	false	否
+	Pick Flag	留用旗标
+	Color Label	颜色标签
+	File Type	文件类型
+	Has Edits	有编辑
+	Person	人物
+	Any Searchable Text	任何可搜索文本
+	Filename	文件名
+	File Format	文件格式
+	Edit Date	编辑日期
+	ISO Speed	ISO 感光度
+	Focal Length	焦距
+	Has GPS	有 GPS
+	Focus (assisted culling)	对焦（辅助筛选）
+	Best of Similar Shots	相似照片中的最佳照片
+	starting…	正在启动…
+	Smart previews folder changed	智能预览文件夹已更改
+	Your photos and edits in it are untouched. You can try again (e.g. after closing another program that has it open or reconnecting its drive), open a different library or create a new one, or continue without a library — then nothing you do is saved.	其中的照片和编辑均未受影响。你可以重试（例如关闭正在打开它的其他程序或重新连接其驱动器之后），打开其他图库或新建一个，或在没有图库的情况下继续——此时你所做的一切都不会保存。
+	Try Saving Again	重新尝试保存
+	Quit Anyway	仍然退出
+	Quit with unsaved changes?	有未保存的更改，仍要退出吗？
+	Settings file problem	设置文件出现问题
+	1 photo	1 张照片

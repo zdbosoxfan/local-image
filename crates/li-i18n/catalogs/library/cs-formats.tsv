@@ -167,3 +167,20 @@
 	Couldn't open Compositing: {e}	Skládání se nepodařilo otevřít: {e}
 	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	Fotografie s neuloženou prací ve Skládání, kterou tento export vynechá: {count}. Nejprve ji uložte ve Skládání.
 	{count} files already exist in the destination. What should the export do?	Soubory, které už v cílovém umístění existují: {count}. Co má export provést?
+	Moved; {n} photo(s) relinked	Přesunuto; znovu propojené fotografie: {n}
+	{op}{label} (inverted)	{op}{label} (invertováno)
+	{n} samples	Vzorky: {n}
+	Pet Eye {i} of {n}	Oko zvířete {i} z {n}
+	Red Eye {i} of {n}	Červené oči {i} z {n}
+	Virtual copy “{name}” of {of}	Virtuální kopie „{name}“ – originál: {of}
+	Focus {score:.0}	Ostrost {score:.0}
+	{percent:.0}% clipped	{percent:.0} % ořezáno
+	{pid} (missing)	{pid} (chybí)
+	GPU: {name}	GPU: {name}
+	{path}  (library default)	{path}  (výchozí pro knihovnu)
+	Smart previews folder changed; moved {n}	Složka inteligentních náhledů změněna; přesunuto: {n}
+	Smart previews folder changed; deleted {n}	Složka inteligentních náhledů změněna; smazáno: {n}
+	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	1 změnu se nepodařilo zapsat na disk: {e}\nPokud nyní aplikaci ukončíte, bude ztracena.
+	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	Nepodařilo se zapsat na disk změny ({n}): {e}\nPokud nyní aplikaci ukončíte, budou ztraceny.
+	{name} — show their photos	{name} — zobrazit fotografie
+	Showing recent results; {n} older notices were removed from this session history.	Zobrazeny jsou nedávné výsledky; starší oznámení odebraná z historie této relace: {n}.

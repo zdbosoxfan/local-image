@@ -167,3 +167,20 @@
 	Couldn't open Compositing: {e}	無法開啟合成：{e}
 	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count} 張照片有未儲存的合成工作，此次匯出不包含這些內容。請先在合成中儲存。
 	{count} files already exist in the destination. What should the export do?	目的地中已存在 {count} 個檔案。匯出應該如何處理？
+	Moved; {n} photo(s) relinked	已移動；已重新連結 {n} 張照片
+	{op}{label} (inverted)	{op}{label}（反轉）
+	{n} samples	{n} 個樣本
+	Pet Eye {i} of {n}	寵物眼睛 {i}/{n}
+	Red Eye {i} of {n}	紅眼 {i}/{n}
+	Virtual copy “{name}” of {of}	{of} 的虛擬副本「{name}」
+	Focus {score:.0}	對焦 {score:.0}
+	{percent:.0}% clipped	{percent:.0}% 剪裁
+	{pid} (missing)	{pid}（遺失）
+	GPU: {name}	GPU：{name}
+	{path}  (library default)	{path}（照片庫預設）
+	Smart previews folder changed; moved {n}	智慧型預覽資料夾已變更；已移動 {n} 個
+	Smart previews folder changed; deleted {n}	智慧型預覽資料夾已變更；已刪除 {n} 個
+	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	有 1 項變更無法寫入磁碟：{e}\n如果現在結束，它將會遺失。
+	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	有 {n} 項變更無法寫入磁碟：{e}\n如果現在結束，它們將會遺失。
+	{name} — show their photos	{name} — 顯示其照片
+	Showing recent results; {n} older notices were removed from this session history.	顯示最近的結果；已從本次工作階段記錄中移除 {n} 則較早的通知。

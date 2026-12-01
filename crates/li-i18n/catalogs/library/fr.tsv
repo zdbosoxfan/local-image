@@ -1603,3 +1603,46 @@
 	Pick a skin tone on the photo to enable	Choisissez une teinte de peau sur la photo pour activer
 	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	1 photo comporte un travail de compositing non enregistré, que cette exportation laisse de côté. Enregistrez-le d'abord dans le compositing.
 	1 file already exists in the destination. What should the export do?	1 fichier existe déjà dans la destination. Que doit faire l'exportation ?
+	Add to Local	Ajouter à Local
+	Move Up	Monter
+	Move Down	Descendre
+	Only while drawing	Uniquement pendant le dessin
+	Click the object to select it · ⌥-click leaves a part out	Cliquez sur l'objet pour le sélectionner · ⌥-clic exclut une partie
+	1 sample	1 échantillon
+	a removed photo	une photo supprimée
+	Generated demo photo	Photo de démonstration générée
+	best of its burst	meilleure de sa rafale
+	in a burst	dans une rafale
+	Smart preview available	Aperçu intelligent disponible
+	Click to restore · double-click to rename	Cliquez pour restaurer · double-cliquez pour renommer
+	all	toutes
+	any	n'importe laquelle
+	hours	heures
+	days	jours
+	weeks	semaines
+	months	mois
+	years	ans
+	true	oui
+	false	non
+	Pick Flag	Drapeau de sélection
+	Color Label	Étiquette de couleur
+	File Type	Type de fichier
+	Has Edits	Avec modifications
+	Person	Personne
+	Any Searchable Text	Tout texte interrogeable
+	Filename	Nom du fichier
+	File Format	Format de fichier
+	Edit Date	Date de modification
+	ISO Speed	Sensibilité ISO
+	Focal Length	Focale
+	Has GPS	Avec GPS
+	Focus (assisted culling)	Netteté (sélection assistée)
+	Best of Similar Shots	Meilleure des photos similaires
+	starting…	démarrage…
+	Smart previews folder changed	Dossier des aperçus intelligents modifié
+	Your photos and edits in it are untouched. You can try again (e.g. after closing another program that has it open or reconnecting its drive), open a different library or create a new one, or continue without a library — then nothing you do is saved.	Vos photos et les modifications qu'elle contient sont intactes. Vous pouvez réessayer (par ex. après avoir fermé un autre programme qui l'a ouverte ou rebranché son disque), ouvrir une autre bibliothèque ou en créer une nouvelle, ou continuer sans bibliothèque — rien de ce que vous faites n'est alors enregistré.
+	Try Saving Again	Réessayer d'enregistrer
+	Quit Anyway	Quitter quand même
+	Quit with unsaved changes?	Quitter avec des modifications non enregistrées ?
+	Settings file problem	Problème de fichier de réglages
+	1 photo	1 photo
