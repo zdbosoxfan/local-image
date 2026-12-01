@@ -19,6 +19,7 @@ use image::{GrayImage, Luma, RgbaImage};
 use serde_json::{Value, json};
 
 use crate::comfy::JobControl;
+use crate::imaging::encode_png;
 use crate::multipart::Multipart;
 use crate::settings::AiSettings;
 
@@ -400,14 +401,6 @@ fn unb64(s: &str) -> Result<Vec<u8>> {
     Ok(base64::engine::general_purpose::STANDARD.decode(s.trim())?)
 }
 
-fn png(img: &RgbaImage) -> Result<Vec<u8>> {
-    crate::imaging::encode_png(img)
-}
-
-fn png_gray(img: &GrayImage) -> Result<Vec<u8>> {
-    crate::imaging::encode_png(img)
-}
-
 // sizes
 
 /// The nearest of `ratios` (`"W:H"`) to `w × h`.
@@ -497,16 +490,16 @@ fn openai(req: &CloudRequest, key: &str, ctl: &JobControl) -> Result<Vec<RgbaIma
         let (w, h) = src.as_ref().map(|s| s.dimensions()).unwrap_or((req.width, req.height));
         f.text("size", openai_size(w, h));
         if let Some(s) = &src {
-            f.png("image[]", "image.png", &png(s)?);
+            f.png("image[]", "image.png", &encode_png(s)?);
         }
         for (i, r) in req.refs.iter().enumerate() {
-            f.png("image[]", &format!("ref{i}.png"), &png(&shrink(r, 2048))?);
+            f.png("image[]", &format!("ref{i}.png"), &encode_png(&shrink(r, 2048))?);
         }
         if let (CloudMode::Fill, Some(m), Some(s)) = (req.mode, &req.mask, &src) {
             // OpenAI's mask: transparent where to edit, the same size as the image.
             let m = shrink_gray(m, s.width(), s.height());
             let mask = RgbaImage::from_fn(s.width(), s.height(), |x, y| image::Rgba([0, 0, 0, 255 - m.get_pixel(x, y)[0]]));
-            f.png("mask", "mask.png", &png(&mask)?);
+            f.png("mask", "mask.png", &encode_png(&mask)?);
         }
         ctl.check()?;
         post_multipart(Provider::OpenAi, &format!("{base}/v1/images/edits"), &auth, f, ctl)?
@@ -531,10 +524,10 @@ fn google(req: &CloudRequest, key: &str, ctl: &JobControl) -> Result<Vec<RgbaIma
     let auth = [("x-goog-api-key", key.to_owned())];
     let mut parts = Vec::new();
     if let Some(s) = prepared_source(req, 2048, req.mode == CloudMode::Fill) {
-        parts.push(json!({ "inline_data": { "mime_type": "image/png", "data": b64(&png(&s)?) } }));
+        parts.push(json!({ "inline_data": { "mime_type": "image/png", "data": b64(&encode_png(&s)?) } }));
     }
     for r in &req.refs {
-        parts.push(json!({ "inline_data": { "mime_type": "image/png", "data": b64(&png(&shrink(r, 2048))?) } }));
+        parts.push(json!({ "inline_data": { "mime_type": "image/png", "data": b64(&encode_png(&shrink(r, 2048))?) } }));
     }
     parts.push(json!({ "text": prompt_for(req, true) }));
     let (w, h) = req.source.as_ref().map(|s| s.dimensions()).unwrap_or((req.width, req.height));
@@ -581,8 +574,8 @@ fn stability(req: &CloudRequest, key: &str, ctl: &JobControl) -> Result<Vec<Rgba
             ("inpaint", _) => {
                 let s = prepared_source(req, 2048, false).context("Open an image first.")?;
                 let m = shrink_gray(req.mask.as_ref().context("Make a selection to fill.")?, s.width(), s.height());
-                f.png("image", "image.png", &png(&s)?);
-                f.png("mask", "mask.png", &png_gray(&m)?);
+                f.png("image", "image.png", &encode_png(&s)?);
+                f.png("mask", "mask.png", &encode_png(&m)?);
                 format!("{base}/v2beta/stable-image/edit/inpaint")
             }
             ("sd3.5-large", mode) => {
@@ -591,7 +584,7 @@ fn stability(req: &CloudRequest, key: &str, ctl: &JobControl) -> Result<Vec<Rgba
                     let s = prepared_source(req, 2048, false).context("Open an image first.")?;
                     f.text("mode", "image-to-image");
                     f.text("strength", &format!("{:.2}", req.strength.clamp(0.05, 1.0)));
-                    f.png("image", "image.png", &png(&s)?);
+                    f.png("image", "image.png", &encode_png(&s)?);
                 } else {
                     f.text("aspect_ratio", nearest_ratio(req.width, req.height, STABILITY_RATIOS));
                 }
