@@ -884,10 +884,11 @@ fn invert_smart_filter_reads_and_writes_like_photoshop() {
     assert_eq!(back.get("Nm  "), Some(&Value::Text(UnicodeString::new_nul("Invert"))));
 }
 
-/// A filter PhotoCraft doesn't model, or a known one with settings it doesn't, is kept verbatim; only its visibility and blend change.
+/// A Sharpen entry without `Fltr` opens as Sharpen; Hue/Saturation with an unnumbered range
+/// fails to write, and Dust & Scratches missing a setting opens as unsupported.
 #[test]
 fn photoshop_sharpen_without_fltr_imports_as_sharpen() {
-    // #6267: Photoshop's Sharpen item holds only its name, blending and `filterID`.
+    // Photoshop's Sharpen item holds only its name, blending and `filterID`.
     let item = Descriptor::new("filterFX")
         .with("Nm  ", Value::Text(UnicodeString::new_nul("Sharpen")))
         .with("blendOptions", Value::Descriptor(Descriptor::new("blendOptions").with("Opct", unit(b"#Prc", 100.0)).with("Md  ", enumv("BlnM", "normal"))))
