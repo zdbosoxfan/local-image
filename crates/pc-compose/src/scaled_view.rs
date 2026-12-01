@@ -324,7 +324,6 @@ pub struct ProjectionCache {
     entries: HashMap<LayerId, Entry>,
     context: Option<(DocId, Size, photocraft_color::ColorMode, photocraft_color::SampleType)>,
     pub rebuilds: u64,
-    pub hits: u64,
 }
 struct Entry {
     source: Layer,
@@ -337,12 +336,6 @@ impl ProjectionCache {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.context = None;
-    }
-    pub fn project(&mut self, doc: &Document, request: &ViewRequest, projector: Projector) -> Result<Document, ViewError> {
-        if doc.id != request.document {
-            return Err(ViewError("stale document view request".into()));
-        }
-        self.project_at(doc, request.visible, request.scale()?, &request.dependencies, projector)
     }
     pub fn project_at(&mut self, doc: &Document, visible: Rect, scale: f64, deps: &HashMap<LayerId, u64>, projector: Projector) -> Result<Document, ViewError> {
         let context = (doc.id, doc.size, doc.mode, doc.depth);
@@ -414,7 +407,6 @@ impl ProjectionCache {
                     && e.clip == clip
                     && e.generation == generation
                 {
-                    self.hits += 1;
                     return Ok(e.layer.clone());
                 }
                 let mut l = source.clone();
