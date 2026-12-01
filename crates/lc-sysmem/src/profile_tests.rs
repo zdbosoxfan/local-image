@@ -25,8 +25,8 @@ fn as_refs(v: &[(String, String)]) -> Vec<(&str, &str)> {
 }
 
 #[test]
-fn pool_size_for_the_test_matrix_machine_classes() {
-    // (class, logical, physical, expected C) from the review's §6 test matrix.
+fn pool_size_reserves_one_core_from_four_up_and_never_drops_below_two() {
+    // (class, logical, physical, expected C)
     let matrix = [
         ("small laptop 2c/4t", 4, 2, 2),
         ("4-core no SMT", 4, 4, 3),
