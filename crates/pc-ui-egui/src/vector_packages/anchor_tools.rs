@@ -4,6 +4,7 @@
 //! Notices: licenses/vectorcraft-{LICENSE-MIT,LICENSE-APACHE,NOTICE}.
 //! Router, tool and icon wiring live outside this module.
 
+use crate::vector_packages::tool_owner::ToolOwner;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect};
 use photocraft_doc::{Document, Fill, LayerContent, ShapeStroke};
 use photocraft_engine::{
@@ -858,9 +859,7 @@ pub struct AppBridge {
     pub tool: Option<Tool>,
     pub state: State,
     pub routed: bool,
-    owner: Option<crate::state::Tool>,
-    persona: Option<photocraft_engine::toolsets::Persona>,
-    module: Option<crate::Module>,
+    owner: Option<ToolOwner>,
 }
 fn bridge_key() -> egui::Id {
     egui::Id::new("vector-anchor-tools-33")
@@ -878,17 +877,12 @@ pub fn activate(app: &crate::PhotocraftApp, ctx: &egui::Context, tool: Option<To
     if let Some(tool) = tool {
         b.state.options.tool = tool;
     }
-    b.owner = Some(app.ui.tool);
-    b.persona = Some(app.session.prefs().toolbar.persona);
-    b.module = Some(app.current_module);
+    b.owner = Some(ToolOwner::capture(app));
     ctx.data_mut(|d| d.insert_temp(bridge_key(), b));
 }
 pub fn frame(app: &crate::PhotocraftApp, ctx: &egui::Context) {
     let mut b = bridge(ctx);
-    if b.owner.is_some_and(|t| t != app.ui.tool)
-        || b.persona.is_some_and(|p| p != app.session.prefs().toolbar.persona)
-        || b.module.is_some_and(|m| m != app.current_module)
-    {
+    if b.owner.is_some_and(|o| !o.is_current(app)) {
         b.tool = None;
     }
     let enabled = b.tool.is_some() && app.ui.dialogs.is_empty() && ctx.input(|i| i.focused);
@@ -962,7 +956,7 @@ pub fn display_doc(app: &crate::PhotocraftApp, idx: usize, ctx: &egui::Context) 
         return None;
     }
     let b = bridge(ctx);
-    if b.tool.is_none() || b.owner != Some(app.ui.tool) || b.persona != Some(app.session.prefs().toolbar.persona) || b.module != Some(app.current_module) {
+    if b.tool.is_none() || b.owner.is_none_or(|o| !o.is_current(app)) {
         return None;
     }
     b.state.display_doc(&app.session)

@@ -1,5 +1,23 @@
 //! Which app tool, persona and module activated a vector canvas tool bridge.
 
+/// Captured when a bridge activates. Each bridge decides what leaving its owner cancels.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ToolOwner {
+    tool: crate::state::Tool,
+    persona: photocraft_engine::toolsets::Persona,
+    module: crate::Module,
+}
+
+impl ToolOwner {
+    pub(crate) fn capture(app: &crate::PhotocraftApp) -> Self {
+        Self { tool: app.ui.tool, persona: app.session.prefs().toolbar.persona, module: app.current_module }
+    }
+
+    pub(crate) fn is_current(self, app: &crate::PhotocraftApp) -> bool {
+        self == Self::capture(app)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::state::Tool as AppTool;
