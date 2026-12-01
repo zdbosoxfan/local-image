@@ -579,7 +579,7 @@ pub fn parse_vendor_id(vendor_id: u32) -> &'static str {
 }
 
 #[test]
-fn local_image_display_surface_negotiation() {
+fn framebuffer_format_prefers_first_supported_requested_format() {
     use wgpu::TextureFormat::{Bgra8Unorm, Rgb10a2Unorm};
     let mut config = WgpuConfiguration { preferred_formats: vec![Rgb10a2Unorm], ..Default::default() };
     assert_eq!(config.framebuffer_format(&[Bgra8Unorm, Rgb10a2Unorm]).unwrap(), Rgb10a2Unorm);
