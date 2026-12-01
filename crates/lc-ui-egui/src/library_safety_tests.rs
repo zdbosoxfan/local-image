@@ -172,7 +172,7 @@ fn safety_proof_sheet_real_clicks_export_background_pdf() {
     assert!(opts.landscape);
     assert_eq!(opts.watermark, "CLIENT PROOF");
     click(&mut h, "button:dialogOk");
-    assert!(h.step_until(WAIT, |h| h.app.proof.is_none()));
+    assert!(h.step_until(WAIT, |h| !h.app.tasks.is_running(crate::proof_sheet::TASK)));
     let bytes = std::fs::read(root.join("Proof Sheet.pdf")).unwrap();
     assert!(bytes.starts_with(b"%PDF-"));
     let destination = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/library-safety");
@@ -250,7 +250,7 @@ fn safety_proof_sheet_gpu_quality_and_interactive_timing() {
     let start = std::time::Instant::now();
     click(&mut h, "button:dialogOk");
     let click_ms = start.elapsed().as_secs_f64() * 1000.;
-    assert!(h.step_until(WAIT, |h| h.app.proof.is_none()));
+    assert!(h.step_until(WAIT, |h| !h.app.tasks.is_running(crate::proof_sheet::TASK)));
     let finish_ms = start.elapsed().as_secs_f64() * 1000.;
     let evidence = format!(
         "adapter={adapter}\nRGB mean abs difference={mean:.6} LSB\nRGB maximum abs difference={max} LSB\nUI confirm returned={click_ms:.3} ms\nPDF complete={finish_ms:.3} ms\n"
@@ -292,12 +292,16 @@ fn safety_proof_cancel_real_click_keeps_output_unpublished() {
     }
     click(&mut h, "button:dialogOk");
     ready.recv_timeout(WAIT).unwrap();
+    const CANCEL: &str = "button:taskCancel:Export Proof Sheet";
+    assert!(h.step_until(WAIT, |h| h.app.widgets.iter().any(|(id, _)| id == CANCEL)), "the proof sheet shows in the task panel");
+    // the panel settles its size on the frame after it appears
     h.step();
-    click(&mut h, "button:proofCancel");
+    click(&mut h, CANCEL);
+    assert!(h.app.tasks.job(crate::proof_sheet::TASK).is_some_and(lightcraft_sysmem::JobCtl::is_cancelled), "the panel's Cancel reached the worker");
     let (lock, wake) = &*gate;
     *lock.lock().unwrap() = true;
     wake.notify_all();
-    assert!(h.step_until(WAIT, |h| h.app.proof.is_none()));
+    assert!(h.step_until(WAIT, |h| !h.app.tasks.is_running(crate::proof_sheet::TASK)));
     assert!(!root.join("cancelled.pdf").exists());
     drop(h);
     std::fs::remove_dir_all(root).unwrap();
@@ -331,7 +335,7 @@ fn proof_sheet_toasts_count_pages_and_show_errors_in_the_ui_language() {
             h.step();
         }
         click(h, "button:dialogOk");
-        assert!(h.step_until(WAIT, |h| h.app.proof.is_none()));
+        assert!(h.step_until(WAIT, |h| !h.app.tasks.is_running(crate::proof_sheet::TASK)));
         h.app.ui.toast.clone().unwrap().0
     };
     let ja = |text| li_i18n::library::tr(li_i18n::Lang::Ja, text);

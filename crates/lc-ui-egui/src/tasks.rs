@@ -6,9 +6,9 @@
 //! cancelled and dropped when the library changes.
 //!
 //! Used for commands whose file-system work can take long on a slow or offline drive (Find
-//! Missing Photos, listing the auto-import folder…) and Assisted Culling. Export, Smart Sort and
-//! face analysis stream their results through their own tasks, but on the same `JobCtl`, and all
-//! of them show in one task panel ([`progress`], the shared `li_ui_kit::progress` widget).
+//! Missing Photos, listing the auto-import folder…), Assisted Culling and the proof sheet PDF.
+//! Export, Smart Sort and face analysis stream their results through their own tasks, but on the
+//! same `JobCtl`, and all of them show in one task panel ([`progress`], the shared `li_ui_kit::progress` widget).
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -286,8 +286,8 @@ fn rows(app: &LightcraftApp, now: f64) -> Vec<Row> {
     rows
 }
 
-/// The Library's task panel: one row per running background task (culling, export, Smart Sort,
-/// faces, slow file-system tasks) with its progress and Cancel, drawn with the shared
+/// The Library's task panel: one row per running background task (culling, proof sheet, export,
+/// Smart Sort, faces, slow file-system tasks) with its progress and Cancel, drawn with the shared
 /// `li_ui_kit::progress` widget. Results are collected by the polls, not here.
 pub fn progress(app: &mut LightcraftApp, ctx: &egui::Context) {
     let rows = rows(app, ctx.input(|i| i.time));

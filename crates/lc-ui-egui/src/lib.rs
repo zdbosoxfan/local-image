@@ -268,7 +268,6 @@ pub struct LightcraftApp {
     pub scan: Option<import::ScanTask>,
     /// A background export in progress.
     pub export: Option<export_task::ExportTask>,
-    pub proof: Option<proof_sheet::ProofTask>,
     pub smart_sort: Option<smart_sort_task::SmartSortTask>,
     pub people_task: Option<people_task::PeopleTask>,
     pub people_images: people_task::SeedImages,
@@ -375,7 +374,6 @@ impl LightcraftApp {
             import_preview_queue: Default::default(),
             scan: None,
             export: None,
-            proof: None,
             smart_sort: None,
             people_task: None,
             people_images: Default::default(),
@@ -414,7 +412,6 @@ impl LightcraftApp {
         tasks::poll(self, ctx);
         panels::enhance::poll(self, ctx);
         export_task::poll(self, ctx);
-        proof_sheet::poll(self, ctx);
         smart_sort_task::poll(self, ctx);
         people_task::poll(self, ctx);
         self.session.persist_if_dirty();
@@ -856,7 +853,6 @@ impl LightcraftApp {
         tasks::poll(self, ctx);
         panels::enhance::poll(self, ctx);
         export_task::poll(self, ctx);
-        proof_sheet::poll(self, ctx);
         people_task::poll(self, ctx);
         self.preview_build_status(ctx);
         self.save_status(ctx);
@@ -1034,7 +1030,6 @@ impl LightcraftApp {
             self.ai_mask_detail(&ctx);
         }
         panels::develop_tools::upright_poll(self, &ctx);
-        proof_sheet::progress(self, &ctx);
         if self.ui.fullscreen {
             // full-screen preview: the photo alone on black
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(ui, |ui| panels::detail::show(self, ui));

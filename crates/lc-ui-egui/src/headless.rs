@@ -210,7 +210,6 @@ impl Headless {
             || self.app.import.is_some()
             || !self.app.import_preview_queue.is_empty()
             || self.app.export.is_some()
-            || self.app.proof.is_some()
             || self.app.smart_sort.is_some()
             || self.app.people_task.is_some()
             || !self.app.tasks.is_empty()
