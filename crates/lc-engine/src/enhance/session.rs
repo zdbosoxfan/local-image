@@ -61,7 +61,7 @@ impl Session {
             }
             let source_matches = match &outcome {
                 Outcome::Remove(r) => self.catalog.photo(photo).is_some_and(|p| super::source_hash(p) == r.source),
-                Outcome::Denoise(r) => self.catalog.photo(photo).is_some_and(|p| super::denoise::source_hash(p) == r.source),
+                Outcome::Denoise(r) => self.catalog.photo(photo).is_some_and(|p| super::source_hash(p) == r.source),
                 Outcome::DenoiseExport(_) | Outcome::Masks(_) => true,
             };
             if !source_matches || job.ctl.is_cancelled() {
@@ -95,7 +95,7 @@ impl Session {
                 let key = lightcraft_develop::AiKey::parse(&r.key).ok_or_else(|| crate::EngineError::Other("invalid denoise key".into()))?;
                 let source = lightcraft_develop::AiKey::parse(&r.source).ok_or_else(|| crate::EngineError::Other("invalid denoise source".into()))?;
                 // A reloaded/replaced photo must never receive the old worker's result.
-                if self.catalog.photo(photo).is_none_or(|p| super::denoise::source_hash(p) != r.source) {
+                if self.catalog.photo(photo).is_none_or(|p| super::source_hash(p) != r.source) {
                     return Ok(false);
                 }
                 let first_result = d.enhance.ai.is_none();

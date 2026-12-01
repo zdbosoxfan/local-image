@@ -1,14 +1,13 @@
 //! AI denoise at the source stage, before Develop geometry/tone/detail. Model loading, decoding,
 //! inference and result writing run in Enhance workers. Strength mixes the cached source result.
 use super::store::{self, Kind};
-use super::{CANCELLED, Job, JobCtl, JobKind, Outcome};
+use super::{CANCELLED, Job, JobCtl, JobKind, Outcome, source_hash};
 use crate::{Session, media::SourceLevel};
 use li_raster::RgbFrame;
 use li_raster::resample::Filter;
 use li_seg::denoise::Variant;
 use lightcraft_catalog::{PhotoId, Source};
 use lightcraft_develop::DenoiseModel;
-use lightcraft_preview::Hasher128;
 use std::sync::{Arc, Mutex, Weak};
 
 pub const PREVIEW_EDGE: usize = 2560;
@@ -43,9 +42,6 @@ pub struct DenoiseDone {
 }
 pub fn model_tag() -> String {
     format!("{}@df957efa", li_seg::denoise::DENOISE_ID)
-}
-pub fn source_hash(p: &lightcraft_catalog::Photo) -> String {
-    Hasher128::new().str(&crate::media::content_key(p)).finish().to_string()
 }
 pub fn result_key(source: &str, model: &str) -> String {
     store::key_of(&["denoise-v2", source, model])
