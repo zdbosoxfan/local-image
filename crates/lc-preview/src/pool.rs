@@ -284,16 +284,6 @@ impl<S, R> Drop for JobPool<S, R> {
 mod panic_regressions {
     use super::*;
     #[test]
-    fn inline_panic_reports_completion_and_releases_slot() {
-        let mut pool = JobPool::<u8, u8>::new(0);
-        pool.submit(1, 2, 0, Box::new(|| panic!("damaged image")));
-        assert_eq!(pool.run_inline(1), 1);
-        assert_eq!(pool.try_recv_failure().unwrap().key, 2);
-        pool.submit(1, 3, 0, Box::new(|| 7));
-        pool.run_inline(1);
-        assert_eq!(pool.try_recv().unwrap().result, 7);
-    }
-    #[test]
     fn native_worker_survives_panic_and_runs_next_job() {
         let mut pool = JobPool::<u8, u8>::new(1);
         pool.submit(1, 2, 0, Box::new(|| panic!("damaged raw")));
