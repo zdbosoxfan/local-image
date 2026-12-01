@@ -214,6 +214,32 @@ fn split_carries_visibility_changes_to_moved_and_kept_items() {
 }
 
 #[test]
+fn split_takes_visibility_changes_outside_the_cut() {
+    let f = PortFixture::new("adopt-split-outside");
+    both(&f, &[("x.rs", "mod q;\n\nfn a() {}\n\nfn b() {}\n"), ("q.rs", "\n"), ("o.rs", "fn o() {}\n"), ("gone.rs", "fn g() {}\n")]);
+    git(&f.ours, &["rm", "-q", "crates/pc-algo/src/gone.rs"]);
+    f.commit_ours("drop gone.rs");
+    upstream(&f, "x.rs", "pub(crate) mod q;\nmod p;\n\nfn b() {}\n");
+    upstream(&f, "x/p.rs", "fn a() {}\n");
+    upstream(&f, "o.rs", "pub(crate) fn o() {}\n");
+    upstream(&f, "gone.rs", "fn g() {}\n\n\n");
+    let sha = f.commit_upstream("split x.rs, open o and q");
+
+    let (lines, _) = split(&f, &sha).unwrap();
+    assert_eq!(lines, ["M crates/pc-algo/src/o.rs", "A crates/pc-algo/src/x/p.rs: 1 item(s) from crates/pc-algo/src/x.rs", "M crates/pc-algo/src/x.rs"]);
+    assert_eq!(f.read("crates/pc-algo/src/o.rs"), "pub(crate) fn o() {}\n");
+    assert_eq!(f.read("crates/pc-algo/src/x.rs"), "pub(crate) mod q;\nmod p;\n\nfn b() {}\n");
+    f.commit_ours("adopt the split");
+
+    upstream(&f, "gone.rs", "pub fn g() {}\n");
+    upstream(&f, "x/p.rs", "mod deeper;\n");
+    upstream(&f, "x/p/deeper.rs", "fn a() {}\n");
+    let sha = f.commit_upstream("split x/p.rs, open g");
+    let why = refusal(&f, split(&f, &sha));
+    assert!(why.contains("crates/algo/src/gone.rs: we have no crates/pc-algo/src/gone.rs"), "{why}");
+}
+
+#[test]
 fn split_refuses_an_item_in_two_files_or_in_none_and_any_edit() {
     let f = PortFixture::new("adopt-split-refused");
     let y = "pub struct A;\n\nimpl A {\n    fn f() {}\n    fn g() {}\n}\n\nfn h() {}\n";

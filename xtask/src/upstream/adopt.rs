@@ -226,11 +226,13 @@ impl Source {
 /// a new file, in the upstream's order and under the new file's own header lines; or it stays.
 /// Each takes the visibility changes the commit made to it and inside it. Items the upstream never
 /// had stay. The module declarations the commit added to or removed from the files it changed are
-/// added to or removed from ours. Refuses the whole commit if it changes anything else (a file
-/// that is not Rust, a file's header lines, or an item it adds, drops or edits beyond its
+/// added to or removed from ours. The visibility changes it made to declarations, and in changed
+/// files that it does not cut, are taken too. Refuses the whole commit if it changes anything else
+/// (a file that is not Rust, a file's header lines, or an item it adds, drops or edits beyond its
 /// visibility), if a new file has no donor or two, if an item of ours would land in two files or
 /// in none, if a visibility change has no single place in ours, if we have none of a new file's
-/// items, or if a new file's path is taken in our tree.
+/// items, if a new file's path is taken in our tree, or if we lack a file it cuts or changes a
+/// visibility in.
 fn adopt_split(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result<(Vec<String>, String)> {
     let commit = checked(root, key, rev, upstream_dir)?;
     let Commit { clone, sha, map, .. } = &commit;
@@ -297,11 +299,14 @@ fn adopt_split(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result
             (before.decls().map(|i| i.key.as_str()).collect(), after.decls().map(|i| i.key.as_str()).collect());
         let added: Vec<&Item> = after.decls().filter(|i| !before_decls.contains(i.key.as_str())).collect();
         let removed: BTreeSet<&str> = before_decls.difference(&after_decls).copied().collect();
-        if added.is_empty() && removed.is_empty() && group.is_empty() {
-            continue;
-        }
+        // Whether the commit cuts this file or changes its module declarations.
+        let reshaped = !(added.is_empty() && removed.is_empty() && group.is_empty());
         if local_state(root, ours, "")? == Local::Missing {
-            problems.push(format!("{}: we have no {ours}", after.path));
+            // A file we lack can stay lacking only if the commit changes no visibility in it.
+            let upstream = place_items(before, before, after, &group).and_then(|homes| carried(before, before, after, &group, &homes));
+            if reshaped || upstream.map_or(true, |texts| touched(before, &texts)) {
+                problems.push(format!("{}: we have no {ours}", after.path));
+            }
             continue;
         }
         let text = std::fs::read_to_string(root.join(ours)).with_context(|| ours.clone())?;
@@ -310,6 +315,7 @@ fn adopt_split(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result
         let decls: Vec<&str> = added.iter().filter(|i| !my_keys.contains(i.key.as_str())).map(|i| &after.text[i.start..i.end]).collect();
         let placed = place_items(&mine, before, after, &group).and_then(|homes| Ok((carried(&mine, before, after, &group, &homes)?, homes)));
         match placed {
+            Ok((texts, _)) if !reshaped && !touched(&mine, &texts) => {}
             Ok((texts, homes)) => {
                 for (n, (path, new)) in group.iter().enumerate() {
                     writes.push((path.clone(), new_file(&mine, &texts, new, &homes, n + 1)));
@@ -422,8 +428,9 @@ fn place_items(mine: &Source, before: &Source, after: &Source, group: &[(String,
     if problems.is_empty() { Ok(homes) } else { Err(problems) }
 }
 
-/// The text of each item of `mine` with the visibility changes the commit made to it and inside
-/// it on its way from the upstream's donor `before` to its home: `after` or a file of `group`.
+/// The text of each item of `mine`, declarations too, with the visibility changes the commit made
+/// to it and inside it on its way from the upstream's donor `before` to its home: `after` or a
+/// file of `group`.
 fn carried(mine: &Source, before: &Source, after: &Source, group: &[(String, Source)], homes: &[usize]) -> Result<Vec<String>, Vec<String>> {
     let mut problems = Vec::new();
     let mut texts = Vec::new();
@@ -432,8 +439,8 @@ fn carried(mine: &Source, before: &Source, after: &Source, group: &[(String, Sou
         let to = if home == 0 { after } else { &group[home - 1].1 };
         let (was, now) = (before.texts(&item.key), to.texts(&item.key));
         let text = match (was.as_slice(), now.as_slice()) {
-            _ if item.decl || was.is_empty() => Ok(ours.to_string()),
             ([was], [now]) => carry_vis(was, now, ours),
+            _ if item.decl || was.is_empty() => Ok(ours.to_string()),
             // Several items of one name: taken only if the commit moved them as they were.
             (was, now) => {
                 let (mut was, mut now) = (was.to_vec(), now.to_vec());
@@ -448,6 +455,11 @@ fn carried(mine: &Source, before: &Source, after: &Source, group: &[(String, Sou
         }
     }
     if problems.is_empty() { Ok(texts) } else { Err(problems) }
+}
+
+/// Whether any of `texts` differs from the text of its item of `mine`.
+fn touched(mine: &Source, texts: &[String]) -> bool {
+    mine.layout.items.iter().zip(texts).any(|(item, text)| mine.text[item.start..item.end] != *text)
 }
 
 /// `mine` with each item's text from `kept`, without the items `kept` has none for, and with
