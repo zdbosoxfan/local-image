@@ -1,6 +1,7 @@
 //! HEIC photos (#355) open as documents: through the same `import` File › Open uses, upright,
 //! with their EXIF and XMP, and an export never turns them a second time. Features `corpus` and
-//! `heif` (`cargo xtask test-corpus`); the files come from `corpus/heif` (`cargo xtask corpus --heif`).
+//! `heif` (`cargo test -p photocraft-io --features corpus,heif`); the files come from `corpus/heif`
+//! (copied in by hand).
 
 #![cfg(all(feature = "corpus", feature = "heif"))]
 
@@ -12,7 +13,7 @@ use photocraft_io::{ExportOptions, export, import};
 /// A file of `corpus/heif/`; a missing corpus fails.
 fn corpus(rel: &str) -> Vec<u8> {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/heif").join(rel);
-    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}: run `cargo xtask corpus --all`", p.display()))
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", p.display()))
 }
 
 fn strips() -> Vec<u8> {

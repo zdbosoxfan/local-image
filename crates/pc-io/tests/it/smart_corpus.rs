@@ -1,5 +1,5 @@
 //! Smart objects and smart filters through PSD export, over every corpus file that has them
-//! (feature `corpus`; run with `cargo xtask test-corpus`).
+//! (feature `corpus`; `cargo test -p photocraft-io --features corpus`).
 //!
 //! For each file: import → export → import must give back, layer for layer, a live smart object
 //! (not pixels) with the same embedded file (byte-identical), transform, filter list, filter
@@ -132,7 +132,7 @@ fn re_embed(doc: &mut Document) -> bool {
 #[test]
 fn smart_objects_round_trip_through_psd() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
-    assert!(root.join("photoshop").is_dir(), "{} is missing: run `cargo xtask corpus --all`", root.display());
+    assert!(root.join("photoshop").is_dir(), "{} is missing: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", root.display());
     let mut files = Vec::new();
     for d in ["psd", "psd-tools", "photoshop"] {
         crate::common::collect_psd_files(&root.join(d), &mut files);
