@@ -1,6 +1,8 @@
 //! Local segmentation on the CPU: InSPyReNet (Fast) or BiRefNet lite (Better Quality) for the subject,
-//! PP-MobileSeg for the sky, Depth Anything V2 Small for depth, run with `tract` (pure Rust, no
-//! GPU, no external runtime), or a custom `.onnx` file the user picks for a function. Powers
+//! PP-MobileSeg for the sky, Depth Anything V2 Small for depth, run with `tract` (pure Rust), or a
+//! custom `.onnx` file the user picks for a function. Where an ONNX Runtime library is installed,
+//! these models, LaMa and Restore run on it instead (on the GPU when it can), with
+//! tract as the fallback (`src/ort.rs`). Powers
 //! Select › Subject and Sky, Remove Background (Fast / Better Quality), the Object Selection tool's click mode,
 //! and the Library's Subject / Sky / Background / Depth masks — small, quick models that need no
 //! AI server. Smart Sort uses a paired CLIP image/text bundle through [`Clip`].
@@ -33,6 +35,7 @@ pub mod estimate;
 mod external_data;
 pub mod faces;
 pub mod lama;
+mod ort;
 pub mod restoration;
 pub mod restoration_graph;
 
@@ -651,9 +654,10 @@ fn in_f32(model: TypedModel) -> Result<TypedModel> {
 pub struct Segmenter {
     cfg: Config,
     run: Arc<Runner>,
-    /// The model takes any input size and keeps the photo's aspect ratio ([`depth_input`]): its
-    /// plans by input size.
-    flexible: Option<Arc<Plans>>,
+    /// The model takes any input size and keeps the photo's aspect ratio ([`depth_input`]).
+    flexible: bool,
+    /// tract's plans of a flexible model, by input size.
+    plans: Option<Arc<Plans>>,
 }
 
 /// Depth Anything V2's patch: its flexible export takes sides that are multiples of it.
@@ -722,15 +726,31 @@ impl Segmenter {
         Self::load_cfg(Config::of_spec(spec), path)
     }
 
+    /// On ONNX Runtime when it is there and opens the model, else on tract.
     fn load_cfg(cfg: Config, path: &Path) -> Result<Self> {
-        Self::load_cfg_with(cfg, |onnx| onnx.model_for_path(path).with_context(|| format!("Could not read the segmentation model {}", path.display())))
+        admit(&cfg)?;
+        match ort::session(path.to_owned(), &cfg.id) {
+            Some(session) => Ok(Self::on_ort(cfg, session)),
+            None => Self::on_tract(cfg, |onnx| onnx.model_for_path(path).with_context(|| format!("Could not read the segmentation model {}", path.display()))),
+        }
     }
 
     fn load_cfg_with(cfg: Config, load: impl FnOnce(tract_onnx::Onnx) -> Result<InferenceModel>) -> Result<Self> {
-        if matches!(cfg.task, Task::ImageText | Task::FaceDetect | Task::FaceEmbed | Task::Upscale | Task::Inpaint | Task::Denoise { .. }) {
-            bail!("use the dedicated embedding or face inference API");
-        }
-        estimate::estimate(&cfg.id, (cfg.size as u64).saturating_mul(cfg.size as u64)).check()?;
+        admit(&cfg)?;
+        Self::on_tract(cfg, load)
+    }
+
+    fn on_ort(cfg: Config, session: ort::Session) -> Self {
+        let flexible = cfg.keeps_aspect && session.input_dims(0).get(2..4).is_some_and(|hw| hw.iter().all(|d| *d < 0));
+        let run = move |t: Tensor, stop: &dyn Fn() -> bool| -> TractResult<TVec<TValue>> {
+            let shape: Vec<i64> = t.shape().iter().map(|d| *d as i64).collect();
+            let out = session.run(&[ort::Input { data: t.try_as_plain_ram()?.as_slice::<f32>()?, shape: &shape }], stop)?;
+            Ok(tvec!(Tensor::from_shape(&out.shape, &out.data)?.into()))
+        };
+        Self { cfg, run: Arc::new(run), flexible, plans: None }
+    }
+
+    fn on_tract(cfg: Config, load: impl FnOnce(tract_onnx::Onnx) -> Result<InferenceModel>) -> Result<Self> {
         init_executor();
         let s = cfg.size;
         // the dynamic-shape depth export declares symbolic intermediate shapes that conflict
@@ -742,7 +762,12 @@ impl Segmenter {
         let flexible = cfg.keeps_aspect && [2, 3].iter().all(|i| fact.shape.dim(*i).and_then(|d| d.concretize()).and_then(|d| d.to_i64().ok()).is_none());
         if !flexible {
             let plan = plan_at(model, input, s, s)?;
-            return Ok(Self { cfg, run: Arc::new(move |t: Tensor, stop: &dyn Fn() -> bool| run_checked(&plan, tvec!(t.into()), stop)), flexible: None });
+            return Ok(Self {
+                cfg,
+                run: Arc::new(move |t: Tensor, stop: &dyn Fn() -> bool| run_checked(&plan, tvec!(t.into()), stop)),
+                flexible: false,
+                plans: None,
+            });
         }
         let plans = Arc::new(Plans { model, input, built: Default::default() });
         let at = plans.clone();
@@ -750,12 +775,12 @@ impl Segmenter {
             let size = (t.shape().get(2).copied().unwrap_or(s), t.shape().get(3).copied().unwrap_or(s));
             run_checked(&at.at(size)?, tvec!(t.into()), stop)
         };
-        Ok(Self { cfg, run: Arc::new(run), flexible: Some(plans) })
+        Ok(Self { cfg, run: Arc::new(run), flexible: true, plans: Some(plans) })
     }
 
     /// The input (height, width) this model gets for a `w × h` photo.
     fn input_size(&self, w: usize, h: usize) -> (usize, usize) {
-        if self.flexible.is_some() { depth_input(self.cfg.size, w, h) } else { (self.cfg.size, self.cfg.size) }
+        if self.flexible { depth_input(self.cfg.size, w, h) } else { (self.cfg.size, self.cfg.size) }
     }
 
     /// The model's id (an official id, or `custom:<file>`).
@@ -890,9 +915,11 @@ impl Segmenter {
         let size = self.input_size(w, h);
         let units = (size.0 * size.1) as u64;
         // planned before the run: the CPU estimate calibrates on inference alone
-        if let Some(plans) = &self.flexible {
+        if self.flexible {
             estimate::estimate(&self.cfg.id, units).check()?;
-            plans.at(size)?;
+            if let Some(plans) = &self.plans {
+                plans.at(size)?;
+            }
             check(stop)?;
         }
         let input = self.input_at(rgba, w, h, false, size)?;
@@ -915,6 +942,14 @@ impl Segmenter {
         let norm: Vec<f32> = vals.iter().map(|v| if v.is_finite() { (v - lo) / (hi - lo) } else { 0.0 }).collect();
         Ok(upscale(&norm, ow, oh, w, h))
     }
+}
+
+/// Refuses what [`Segmenter`] does not run, and what would take too long on this CPU.
+fn admit(cfg: &Config) -> Result<()> {
+    if matches!(cfg.task, Task::ImageText | Task::FaceDetect | Task::FaceEmbed | Task::Upscale | Task::Inpaint | Task::Denoise { .. }) {
+        bail!("use the dedicated embedding or face inference API");
+    }
+    estimate::estimate(&cfg.id, (cfg.size as u64).saturating_mul(cfg.size as u64)).check()
 }
 
 /// Area-filtered, premultiplied (transparent reads as black) resize to `tw × th`, values 0–1.

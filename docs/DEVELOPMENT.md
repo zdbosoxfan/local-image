@@ -50,6 +50,29 @@ approved crate that moves to `cmake` or `bindgen` fails until its entry is revie
 cannot see system libraries linked through `pkg-config` or `links`, or libraries opened at run
 time; record those in the same file by hand.
 
+### ONNX Runtime
+
+The on-device mask models (subject, sky, depth, custom masks), LaMa and Restore run on
+ONNX Runtime when a library is installed, and on tract otherwise (`crates/li-seg/src/ort.rs`).
+Nothing is linked or downloaded: the library is opened the first time a model loads, from
+`LOCAL_IMAGE_ORT_DYLIB` (a path; `off` keeps everything on tract), beside the executable
+(`Contents/Frameworks` in the macOS bundle), or a system library directory (`/opt/homebrew/lib`,
+`/usr/local/lib`, `/usr/lib64`, `/usr/lib`). Any release from 1.12 works; Core ML is used from 1.20
+on (fixed-shape models, GPU and CPU), CUDA when the Linux library carries it, the CPU otherwise. A
+provider that fails a model moves it to the CPU; a library that will not load or open a model
+leaves it on tract. The log says which library loaded and how long each model took on which
+provider. CLIP and the face models stay on tract, and Raw Denoise on the GPU path.
+
+Unit tests load the library the app would; `LOCAL_IMAGE_ORT_DYLIB=off` keeps them on tract.
+The ignored `onnx_runtime_masks_match_tract` test (listed in `docs/GPU-VALIDATION.md`) compares the
+two runtimes on every provider (BiRefNet lite and any other official mask model in
+`LI_SEG_TEST_MODELS`, within 1/255):
+
+```sh
+LOCAL_IMAGE_ORT_DYLIB=/path/to/libonnxruntime.dylib LI_SEG_TEST_MODELS=/path/to/models \
+  cargo test -p li-seg --lib --locked -- --ignored onnx_runtime_masks_match_tract --nocapture
+```
+
 ## Crypto provider exception
 
 TLS uses rustls with the ring provider because the pure-Rust rustls-rustcrypto provider carried

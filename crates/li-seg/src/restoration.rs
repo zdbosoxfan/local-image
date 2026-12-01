@@ -1,4 +1,4 @@
-//! On-device Restore, FP32 ONNX through tract. No Python or external runtime in the app.
+//! On-device Restore, FP32 ONNX through ONNX Runtime when installed, else tract. No Python in the app.
 //!
 //! DDColor preprocessing follows piddnad/DDColor `ddcolor/pipeline.py` at
 //! 2adb63f2656ac41cbdf7b894cddd94121a3faf13 (Apache-2.0): resize RGB, Lab L to neutral
@@ -128,21 +128,36 @@ fn model(pin: Pin, dir: &Path, w: usize, h: usize) -> Result<Arc<Model>> {
     *cache = None;
     let channels = if pin.kind == Kind::Colourise { 3 } else { 1 };
     let out_channels = if pin.kind == Kind::Colourise { 2 } else { 1 };
-    crate::init_executor();
-    let plan = tract_onnx::onnx()
-        .model_for_path(&path)?
-        .with_input_fact(0, InferenceFact::dt_shape(f32::datum_type(), tvec!(1, channels, h, w)))?
-        .into_optimized()?
-        .into_runnable()?;
+    let id = if pin.kind == Kind::Colourise { "ddcolor-tiny" } else { "microsoft-scratches" };
+    let infer: Box<Run> = match crate::ort::session(path.clone(), id) {
+        Some(session) => Box::new(move |input| {
+            let shape = [1, channels, h, w].map(|d| d as i64);
+            let out = session.run(&[crate::ort::Input { data: &input, shape: &shape }], &|| false)?;
+            ensure!(out.shape == [1, out_channels, h, w], "invalid Restore output");
+            Ok(out.data)
+        }),
+        None => {
+            crate::init_executor();
+            let plan = tract_onnx::onnx()
+                .model_for_path(&path)?
+                .with_input_fact(0, InferenceFact::dt_shape(f32::datum_type(), tvec!(1, channels, h, w)))?
+                .into_optimized()?
+                .into_runnable()?;
+            Box::new(move |input| {
+                let t = tract_ndarray::Array4::from_shape_vec((1, channels, h, w), input)?.into_tensor();
+                let output = plan.run(tvec!(t.into()))?;
+                let a = output.first().context("Restore model returned nothing")?.to_plain_array_view::<f32>()?;
+                ensure!(a.shape() == [1, out_channels, h, w], "invalid Restore output");
+                Ok(a.iter().copied().collect())
+            })
+        }
+    };
     let m = Arc::new(Model {
         run: Box::new(move |input| {
             ensure!(input.len() == channels * w * h && input.iter().all(|v| v.is_finite()), "invalid Restore input");
-            let t = tract_ndarray::Array4::from_shape_vec((1, channels, h, w), input)?.into_tensor();
-            let id = if pin.kind == Kind::Colourise { "ddcolor-tiny" } else { "microsoft-scratches" };
-            let output = crate::estimate::run(id, (w * h) as u64, || plan.run(tvec!(t.into())))?;
-            let a = output.first().context("Restore model returned nothing")?.to_plain_array_view::<f32>()?;
-            ensure!(a.shape() == [1, out_channels, h, w] && a.iter().all(|v| v.is_finite()), "invalid Restore output");
-            Ok(a.iter().copied().collect())
+            let output = crate::estimate::run(id, (w * h) as u64, || infer(input))?;
+            ensure!(output.iter().all(|v| v.is_finite()), "invalid Restore output");
+            Ok(output)
         }),
     });
     *cache = Some((path, w, h, m.clone()));

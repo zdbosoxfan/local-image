@@ -3922,6 +3922,7 @@ dependencies = [
  "li-fs",
  "li-matte",
  "li-raster",
+ "libloading",
  "lightcraft-sysmem",
  "log",
  "miniz_oxide 0.8.9",

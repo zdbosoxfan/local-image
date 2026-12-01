@@ -86,3 +86,12 @@ licence = "(MIT OR Apache-2.0) AND NCSA"
 platforms = "fuzzing builds only"
 shipping = "static, cfg(fuzzing) builds only"
 fallback = "not built in normal builds"
+
+[[native]]
+crate = "li-seg"
+build-tools = []
+reason = "ONNX Runtime runs the on-device models (subject, sky, depth, LaMa, Restore) on Core ML or CUDA and covers every ONNX op; Greycard measured 5 to 18 times tract's speed on shared models. The owner approved it as the first native dependency under this list (2026-11-30)."
+licence = "MIT"
+platforms = "macOS arm64 (Core ML from ONNX Runtime 1.20, else CPU), Linux x86-64 and arm64 (CUDA when the library carries it, else CPU); any library from 1.12 on"
+shipping = "dynamic library opened at run time through libloading (crates/li-seg/src/ort.rs) from LOCAL_IMAGE_ORT_DYLIB, beside the executable, or a system library directory; not linked and not bundled yet; nothing downloaded at build or run time"
+fallback = "tract runs every model when no library is found, one will not load, or it cannot open a model; LOCAL_IMAGE_ORT_DYLIB=off keeps every model on tract"
