@@ -624,14 +624,7 @@ pub fn gaussian_n(buf: &mut [f32], w: usize, h: usize, n: usize, sigma: f32, alp
     assert_eq!(buf.len(), w * h * n);
     premultiply(buf, n, alpha);
     if sigma > EXACT_SIGMA {
-        let mut scratch = Vec::with_capacity(w.max(h) * n);
-        let radii = box_radii(sigma);
-        for r in radii {
-            box_rows_n(buf, w, n, r, &mut scratch);
-        }
-        for r in radii {
-            box_cols_n(buf, w, h, n, r, &mut scratch);
-        }
+        gaussian_boxes_n(buf, w, h, n, sigma);
     } else {
         let k = gaussian_kernel(sigma);
         let r = k.len() / 2;
