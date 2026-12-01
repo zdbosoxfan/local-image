@@ -550,7 +550,7 @@ fn commands_listing() {
 }
 
 #[test]
-fn in_process_run_matches_binary() {
+fn in_process_run_lists_filtered_commands() {
     let mut out = Vec::new();
     let mut err = Vec::new();
     let code = photocraft_cli::run(&["commands".into(), "--filter".into(), "file.new".into()], &mut out, &mut err);
