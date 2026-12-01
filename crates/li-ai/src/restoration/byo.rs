@@ -632,29 +632,36 @@ mod tests {
 
     #[test]
     fn restoration_byo_mock_run_is_gated_before_submission() {
-        let server = crate::mock::MockComfy::start().unwrap();
-        let client = ComfyClient::new(server.host());
-        let dir = temp().with_extension("");
-        std::fs::create_dir_all(dir.join("upscale_models")).unwrap();
-        std::fs::write(dir.join("upscale_models/LED_model.safetensors"), b"mock user-installed weights").unwrap();
-        server.set_model_dir(&dir);
-        let mut settings = crate::AiSettings::load();
-        settings.model_directory = dir.to_string_lossy().into();
-        let info = client.object_info().unwrap();
-        let model = detect(&info, &inventory(&client, &settings)).remove(0);
-        let source = RgbaImage::from_pixel(20, 13, image::Rgba([30, 60, 90, 123]));
-        let acks = Acknowledgements::default();
-        assert!(restore(&client, &settings, &model, &acks, &source, "", &JobControl::new()).unwrap_err().to_string().contains("Acknowledge"));
-        assert!(server.prompts().is_empty());
-        let mut acks = acks;
-        let path = temp();
-        acks.acknowledge(&model, client.host(), &path).unwrap();
-        let output = restore(&client, &settings, &model, &acks, &source, "", &JobControl::new()).unwrap();
-        assert_eq!(output.dimensions(), source.dimensions());
-        assert!(output.pixels().zip(source.pixels()).all(|(a, b)| a[3] == b[3]));
-        assert_eq!(server.prompts().len(), 1);
-        std::fs::remove_file(path).unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
+        // A store that refuses use keeps the developer's saved preferences out of the run.
+        let refuse = crate::settings::StoreBackend {
+            load: std::sync::Arc::new(|| panic!("the mock run read saved preferences")),
+            save: std::sync::Arc::new(|_| panic!("the mock run saved preferences")),
+        };
+        crate::settings::with_store_backend(refuse, || {
+            let server = crate::mock::MockComfy::start().unwrap();
+            let client = ComfyClient::new(server.host());
+            let dir = temp().with_extension("");
+            std::fs::create_dir_all(dir.join("upscale_models")).unwrap();
+            std::fs::write(dir.join("upscale_models/LED_model.safetensors"), b"mock user-installed weights").unwrap();
+            server.set_model_dir(&dir);
+            let mut settings = crate::AiSettings::default();
+            settings.model_directory = dir.to_string_lossy().into();
+            let info = client.object_info().unwrap();
+            let model = detect(&info, &inventory(&client, &settings)).remove(0);
+            let source = RgbaImage::from_pixel(20, 13, image::Rgba([30, 60, 90, 123]));
+            let acks = Acknowledgements::default();
+            assert!(restore(&client, &settings, &model, &acks, &source, "", &JobControl::new()).unwrap_err().to_string().contains("Acknowledge"));
+            assert!(server.prompts().is_empty());
+            let mut acks = acks;
+            let path = temp();
+            acks.acknowledge(&model, client.host(), &path).unwrap();
+            let output = restore(&client, &settings, &model, &acks, &source, "", &JobControl::new()).unwrap();
+            assert_eq!(output.dimensions(), source.dimensions());
+            assert!(output.pixels().zip(source.pixels()).all(|(a, b)| a[3] == b[3]));
+            assert_eq!(server.prompts().len(), 1);
+            std::fs::remove_file(path).unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+        });
     }
 
     #[test]
