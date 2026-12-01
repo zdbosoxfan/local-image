@@ -714,7 +714,6 @@ pub(super) fn warnings(xml: &roxmltree::Document<'_>, warnings: &mut Vec<VectorW
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod hostile_svg_tests {
     use super::*;
     #[test]
