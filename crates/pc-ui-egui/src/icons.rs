@@ -9,10 +9,6 @@
 use crate::state::Tool;
 use crate::theme::Tokens;
 use egui::{Color32, Rect, Response, Sense, Vec2};
-#[cfg(test)]
-use li_ui_kit::icon_data::ICONS;
-#[cfg(test)]
-use li_ui_kit::icons::exists;
 use li_ui_kit::icons::image;
 /// Paint an icon centred in `rect`.
 pub fn paint(ui: &egui::Ui, rect: Rect, name: &str, size: f32, tint: Color32) {
@@ -270,6 +266,8 @@ pub fn tool_button(ui: &mut egui::Ui, name: &str, box_size: f32, selected: bool,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use li_ui_kit::icon_data::ICONS;
+    use li_ui_kit::icons::exists;
 
     #[test]
     fn cursor_hotspot_artwork_remains_separate_from_tool_artwork() {
@@ -335,34 +333,33 @@ mod tests {
             assert!(!s.contains("currentColor"), "{name}");
         }
     }
-}
 
-#[cfg(test)]
-#[test]
-fn editor_icon_controls_keep_accessible_clicks_and_disabled_behavior() {
-    use egui_kittest::kittest::Queryable;
-    for kind in crate::theme::ThemeKind::ALL {
-        for colored in [false, true] {
-            let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(240., 100.)).build_ui_state(
-                |ui, clicked: &mut [usize; 3]| {
-                    crate::theme::apply(ui.ctx(), kind);
-                    li_ui_kit::color_icons::set_enabled(ui.ctx(), colored);
-                    ui.horizontal(|ui| {
-                        clicked[0] += usize::from(button(ui, "crop", 40., false, "Crop").clicked());
-                        clicked[1] += usize::from(tool_button(ui, "brush", 40., false, "Brush Tool").clicked());
-                        ui.add_enabled_ui(false, |ui| {
-                            clicked[2] += usize::from(tool_button(ui, "crop", 40., false, "Disabled tool").clicked());
+    #[test]
+    fn editor_icon_controls_keep_accessible_clicks_and_disabled_behavior() {
+        use egui_kittest::kittest::Queryable;
+        for kind in crate::theme::ThemeKind::ALL {
+            for colored in [false, true] {
+                let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(240., 100.)).build_ui_state(
+                    |ui, clicked: &mut [usize; 3]| {
+                        crate::theme::apply(ui.ctx(), kind);
+                        li_ui_kit::color_icons::set_enabled(ui.ctx(), colored);
+                        ui.horizontal(|ui| {
+                            clicked[0] += usize::from(button(ui, "crop", 40., false, "Crop").clicked());
+                            clicked[1] += usize::from(tool_button(ui, "brush", 40., false, "Brush Tool").clicked());
+                            ui.add_enabled_ui(false, |ui| {
+                                clicked[2] += usize::from(tool_button(ui, "crop", 40., false, "Disabled tool").clicked());
+                            });
                         });
-                    });
-                },
-                [0usize; 3],
-            );
-            h.run_steps(3);
-            for label in ["Crop", "Brush Tool", "Disabled tool"] {
-                h.get_by_label(label).click();
-                h.run_steps(2);
+                    },
+                    [0usize; 3],
+                );
+                h.run_steps(3);
+                for label in ["Crop", "Brush Tool", "Disabled tool"] {
+                    h.get_by_label(label).click();
+                    h.run_steps(2);
+                }
+                assert_eq!(*h.state(), [1, 1, 0], "{kind:?}/{colored}");
             }
-            assert_eq!(*h.state(), [1, 1, 0], "{kind:?}/{colored}");
         }
     }
 }
