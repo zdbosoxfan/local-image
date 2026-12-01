@@ -14077,6 +14077,20 @@
           "url": "https://github.com/storytold/photocraft/commit/b84eb0fc744c88e8546aa353b95294118af539ad"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Invalidate group effect maps when a child changes type",
+          "commit": "d2dec04f01e1c8732b8fa099bdddd719356dcc6b",
+          "ours": "crates/pc-compose/src/lib.rs, crates/pc-compose/src/tests.rs, crates/pc-gpu/src/fx.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/d2dec04f01e1c8732b8fa099bdddd719356dcc6b"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",

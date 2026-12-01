@@ -1684,6 +1684,9 @@ fn layer_identity(layer: &Layer, h: &mut std::collections::hash_map::DefaultHash
         h.finish()
     }
     layer.id.0.hash(h);
+    // The same display surface blends differently as Text than as Raster (`text_gamma`), so
+    // rasterizing a text child must not reuse its group's maps.
+    std::mem::discriminant(&layer.content).hash(h);
     layer.visible.hash(h);
     layer.clipped.hash(h);
     layer.blend.psd_key().hash(h);
