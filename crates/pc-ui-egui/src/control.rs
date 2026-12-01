@@ -112,6 +112,186 @@ fn wrap(r: Result<Value, String>) -> Outcome {
     }
 }
 
+/// A `ui.set` field's value; absent and `null` both leave the setting alone.
+fn field<'a>(p: &'a Value, key: &str) -> Option<&'a Value> {
+    p.get(key).filter(|v| !v.is_null())
+}
+
+fn bool_field(p: &Value, key: &str) -> Result<Option<bool>, String> {
+    field(p, key).map(|v| v.as_bool().ok_or_else(|| format!("{key} must be a boolean"))).transpose()
+}
+
+/// Whole-number floats (`12.0`, as UIs send them) count as integers.
+fn uint_field(p: &Value, key: &str) -> Result<Option<u64>, String> {
+    field(p, key)
+        .map(|v| {
+            v.as_u64()
+                .or_else(|| v.as_f64().filter(|f| f.fract() == 0.0 && *f >= 0.0).map(|f| f as u64))
+                .ok_or_else(|| format!("{key} must be a non-negative integer"))
+        })
+        .transpose()
+}
+
+/// The view stores these as `f32`: a finite f64 like 1e39 would become inf there and silently
+/// reset the zoom or center.
+fn f32_field(p: &Value, key: &str) -> Result<Option<f32>, String> {
+    field(p, key)
+        .map(|v| v.as_f64().filter(|n| f32_range(*n)).map(|n| n as f32).ok_or_else(|| format!("{key} must be a finite number within f32 range")))
+        .transpose()
+}
+
+/// Rejects a non-object value or a key `current` does not serialize, so a nested typo can't
+/// reply ok while changing nothing.
+fn check_object_keys<T: serde::Serialize>(current: &T, v: &Value, key: &str) -> Result<(), String> {
+    let Some(patch) = v.as_object() else { return Err(format!("{key} must be an object")) };
+    let cur = serde_json::to_value(current).map_err(|e| e.to_string())?;
+    match patch.keys().find(|k| cur.get(k.as_str()).is_none()) {
+        Some(k) => Err(format!("unknown {key} field `{k}`")),
+        None => Ok(()),
+    }
+}
+
+/// An object field merged into the current state (`panels`, `dockTabs`).
+fn merged_object<T: serde::Serialize + serde::de::DeserializeOwned>(current: &T, p: &Value, key: &str) -> Result<Option<T>, String> {
+    let Some(patch) = field(p, key) else { return Ok(None) };
+    check_object_keys(current, patch, key)?;
+    let mut cur = serde_json::to_value(current).map_err(|e| e.to_string())?;
+    if let (Some(c), Some(n)) = (cur.as_object_mut(), patch.as_object()) {
+        c.extend(n.clone());
+    }
+    serde_json::from_value(cur).map(Some).map_err(|e| format!("{key}: {e}"))
+}
+
+/// `ui.set`: every field is parsed and checked before the first one is applied, so a rejected
+/// call changes nothing (upstream 5ecc860ac, #820).
+fn ui_set(app: &mut PhotocraftApp, ctx: &egui::Context, p: &Value) -> Result<Value, String> {
+    if let Some(unknown) = p.as_object().and_then(|o| o.keys().find(|k| !UI_SET_FIELDS.contains(&k.as_str()))) {
+        return Err(format!("unknown field `{unknown}` (fields: {})", UI_SET_FIELDS.join(", ")));
+    }
+    let s = |k: &str| p.get(k).and_then(Value::as_str);
+    let tool = s("tool").map(|t| Tool::from_name(t).ok_or_else(|| format!("unknown tool `{t}`"))).transpose()?;
+    let gradient_blend = field(p, "gradientBlendMode")
+        .map(|value| {
+            let name = value.as_str().ok_or("gradientBlendMode must be a blend mode name")?;
+            photocraft_engine::commands::blend_from_str(name)
+                .filter(|m| photocraft_color::BlendMode::LAYER_MODES.contains(m))
+                .ok_or_else(|| format!("unknown gradient blend mode `{name}`"))
+        })
+        .transpose()?;
+    let gradient_classic = bool_field(p, "gradientClassic")?;
+    let panels = merged_object(&app.ui.panels, p, "panels")?;
+    let mask_target = bool_field(p, "maskTarget")?;
+    let vector_mask_target = bool_field(p, "vectorMaskTarget")?;
+    let selection_mode = uint_field(p, "selectionMode")?;
+    let dock_tabs = merged_object(&app.ui.dock_tabs, p, "dockTabs")?;
+    // Replaced whole. Its empty maps and lists are not serialized, so `check_object_keys` would
+    // refuse them: serde alone checks the value.
+    let dock = field(p, "dock").map(|d| serde_json::from_value(d.clone()).map_err(|e| format!("dock: {e}"))).transpose()?;
+    let color_panel = match field(p, "colorPanel") {
+        Some(c) => {
+            check_object_keys(&app.ui.color_panel, c, "colorPanel")?;
+            Some(serde_json::from_value(c.clone()).map_err(|e| format!("colorPanel: {e}"))?)
+        }
+        None => None,
+    };
+    let dock_width = f32_field(p, "dockWidth")?;
+    let zoom = f32_field(p, "zoom")?;
+    let center = match field(p, "center") {
+        None => None,
+        Some(v) => match v.as_array().map(|a| a.iter().map(Value::as_f64).collect::<Vec<_>>()).as_deref() {
+            Some(&[Some(x), Some(y)]) if f32_range(x) && f32_range(y) => Some([x as f32, y as f32]),
+            _ => return Err("center must be [x, y] of two finite numbers within f32 range".into()),
+        },
+    };
+    let fit = bool_field(p, "fit")? == Some(true);
+    let theme = s("theme")
+        .map(|name| {
+            crate::theme::ThemeKind::from_name(name).ok_or_else(|| {
+                let names: Vec<_> = crate::theme::ThemeKind::ALL.iter().map(|k| k.id()).collect();
+                format!("unknown theme `{name}` ({})", names.join(", "))
+            })
+        })
+        .transpose()?;
+    let brush_section = uint_field(p, "brushSection")?;
+    let brush_tab = uint_field(p, "brushTab")?;
+    let brushes_view = field(p, "brushesView").map(|v| serde_json::from_value(v.clone()).map_err(|e| format!("brushesView: {e} (list, grid)"))).transpose()?;
+
+    // The journaled brush command is the one step that can still fail, so it runs before
+    // anything else changes. A non-numeric size is the API's historical silent no-op.
+    if let Some(size) = p.get("brushSize").and_then(Value::as_f64) {
+        app.run("tools.setBrush", json!({"brush": {"size": size}}))?;
+    }
+    if let Some(t) = tool {
+        app.ui.tool = t;
+    }
+    let gradient_before = app.ui.tool_options.clone();
+    if let Some(mode) = gradient_blend {
+        app.ui.tool_options.gradient_blend_mode = mode;
+    }
+    if let Some(classic) = gradient_classic {
+        app.ui.tool_options.gradient_classic = classic;
+    }
+    if gradient_blend.is_some() {
+        crate::gradient_ui::options_changed(app, &gradient_before);
+    }
+    if let Some(v) = panels {
+        app.ui.panels = v;
+    }
+    if let Some(m) = mask_target {
+        app.ui.mask_target = m;
+        app.ui.vector_mask_target &= !m;
+    }
+    if let Some(m) = vector_mask_target {
+        app.ui.vector_mask_target = m;
+        app.ui.mask_target &= !m;
+    }
+    // Selection tools' options-bar mode: 0 New, 1 Add, 2 Subtract, 3 Intersect.
+    if let Some(m) = selection_mode {
+        app.ui.selection_mode = m.min(3) as u8;
+    }
+    if let Some(v) = dock_tabs {
+        app.ui.dock_tabs = v;
+    }
+    // Dock group order, heights and collapsed groups (see `dock::DockLayout`).
+    if let Some(v) = dock {
+        app.ui.dock = v;
+    }
+    // Which chip the Color panel edits.
+    if let Some(v) = color_panel {
+        app.ui.color_panel = v;
+    }
+    // Right dock width in points (clamped to the dock's 250..=520 range), applied next frame.
+    if let Some(w) = dock_width {
+        crate::panels::request_dock_width(ctx, w);
+    }
+    if let Some(i) = app.session.active_index() {
+        if let Some(z) = zoom {
+            app.ui.views[i].zoom = z.clamp(0.01, 64.0);
+            app.ui.views[i].fit_pending = false;
+        }
+        if let Some(c) = center {
+            app.ui.views[i].center = c;
+            app.ui.views[i].fit_pending = false;
+        }
+        if fit {
+            app.ui.views[i].fit_pending = true;
+        }
+    }
+    if let Some(k) = theme {
+        app.set_theme(ctx, k);
+    }
+    if let Some(i) = brush_section {
+        app.ui.brush_section = (i as usize).min(crate::brush_panel::SECTIONS.len() - 1);
+    }
+    if let Some(i) = brush_tab {
+        app.ui.brush_tab = (i as usize).min(1);
+    }
+    if let Some(v) = brushes_view {
+        app.ui.brushes_panel.view = v;
+    }
+    Ok(Value::Null)
+}
+
 /// Run a command the way automation does (script events off). Long commands may run as
 /// background jobs: by default the reply waits for the job's result (backward compatible); with
 /// `wait` false it is `{job, pending: true}` at once.
@@ -241,152 +421,7 @@ fn dispatch(app: &mut PhotocraftApp, ctx: &egui::Context, req: &ControlRequest) 
         }
         "ui.menu.list" => ok(serde_json::to_value(crate::menus::menu_items(app)).unwrap_or_default()),
         "ui.inspect" => ok(inspect(app, ctx)),
-        "ui.set" => {
-            if let Some(field) = p.as_object().and_then(|o| o.keys().find(|k| !UI_SET_FIELDS.contains(&k.as_str()))) {
-                return err(format!("unknown field `{field}` (fields: {})", UI_SET_FIELDS.join(", ")));
-            }
-            // The view stores these as `f32`: a finite f64 like 1e39 would become inf there and
-            // silently reset the zoom or center. Checked before anything changes.
-            let f32_field = |key: &str| match p.get(key) {
-                None | Some(Value::Null) => Ok(None),
-                Some(v) => v.as_f64().filter(|n| f32_range(*n)).map(|n| Some(n as f32)).ok_or(format!("{key} must be a finite number within f32 range")),
-            };
-            let (dock_width, zoom) = match (f32_field("dockWidth"), f32_field("zoom")) {
-                (Ok(w), Ok(z)) => (w, z),
-                (Err(e), _) | (_, Err(e)) => return err(e),
-            };
-            let center = match p.get("center") {
-                None | Some(Value::Null) => None,
-                Some(v) => match v.as_array().map(|a| a.iter().map(Value::as_f64).collect::<Vec<_>>()).as_deref() {
-                    Some(&[Some(x), Some(y)]) if f32_range(x) && f32_range(y) => Some([x as f32, y as f32]),
-                    _ => return err("center must be [x, y] of two finite numbers within f32 range"),
-                },
-            };
-            let gradient_blend = if let Some(value) = p.get("gradientBlendMode") {
-                let Some(name) = value.as_str() else { return err("gradientBlendMode must be a blend mode name") };
-                let Some(mode) = photocraft_engine::commands::blend_from_str(name).filter(|m| photocraft_color::BlendMode::LAYER_MODES.contains(m)) else {
-                    return err(format!("unknown gradient blend mode `{name}`"));
-                };
-                Some(mode)
-            } else {
-                None
-            };
-            if let Some(value) = p.get("gradientClassic")
-                && !value.is_boolean()
-            {
-                return err("gradientClassic must be a boolean");
-            }
-            if let Some(t) = s("tool") {
-                match Tool::from_name(t) {
-                    Some(t) => app.ui.tool = t,
-                    None => return err(format!("unknown tool `{t}`")),
-                }
-            }
-            let gradient_before = app.ui.tool_options.clone();
-            if let Some(mode) = gradient_blend {
-                app.ui.tool_options.gradient_blend_mode = mode;
-            }
-            if let Some(classic) = p.get("gradientClassic").and_then(Value::as_bool) {
-                app.ui.tool_options.gradient_classic = classic;
-            }
-            if gradient_blend.is_some() {
-                crate::gradient_ui::options_changed(app, &gradient_before);
-            }
-            if let Some(panels) = p.get("panels") {
-                let mut cur = serde_json::to_value(&app.ui.panels).unwrap_or_default();
-                if let (Some(c), Some(n)) = (cur.as_object_mut(), panels.as_object()) {
-                    for (k, v) in n {
-                        c.insert(k.clone(), v.clone());
-                    }
-                }
-                match serde_json::from_value(cur) {
-                    Ok(v) => app.ui.panels = v,
-                    Err(e) => return err(e),
-                }
-            }
-            if let Some(m) = p.get("maskTarget").and_then(Value::as_bool) {
-                app.ui.mask_target = m;
-                app.ui.vector_mask_target &= !m;
-            }
-            if let Some(m) = p.get("vectorMaskTarget").and_then(Value::as_bool) {
-                app.ui.vector_mask_target = m;
-                app.ui.mask_target &= !m;
-            }
-            // Selection tools' options-bar mode: 0 New, 1 Add, 2 Subtract, 3 Intersect.
-            if let Some(m) = p.get("selectionMode").and_then(Value::as_u64) {
-                app.ui.selection_mode = m.min(3) as u8;
-            }
-            if let Some(tabs) = p.get("dockTabs") {
-                let mut cur = serde_json::to_value(app.ui.dock_tabs).unwrap_or_default();
-                if let (Some(c), Some(n)) = (cur.as_object_mut(), tabs.as_object()) {
-                    for (k, v) in n {
-                        c.insert(k.clone(), v.clone());
-                    }
-                }
-                match serde_json::from_value(cur) {
-                    Ok(v) => app.ui.dock_tabs = v,
-                    Err(e) => return err(e),
-                }
-            }
-            // Dock group order, heights and collapsed groups (see `dock::DockLayout`).
-            if let Some(d) = p.get("dock") {
-                match serde_json::from_value(d.clone()) {
-                    Ok(v) => app.ui.dock = v,
-                    Err(e) => return err(e),
-                }
-            }
-            // Which chip the Color panel edits.
-            if let Some(c) = p.get("colorPanel") {
-                match serde_json::from_value(c.clone()) {
-                    Ok(v) => app.ui.color_panel = v,
-                    Err(e) => return err(e),
-                }
-            }
-            // Right dock width in points (clamped to the dock's 250..=520 range), applied next frame.
-            if let Some(w) = dock_width {
-                crate::panels::request_dock_width(ctx, w);
-            }
-            if let Some(i) = app.session.active_index() {
-                if let Some(z) = zoom {
-                    app.ui.views[i].zoom = z.clamp(0.01, 64.0);
-                    app.ui.views[i].fit_pending = false;
-                }
-                if let Some(c) = center {
-                    app.ui.views[i].center = c;
-                    app.ui.views[i].fit_pending = false;
-                }
-                if p.get("fit").and_then(Value::as_bool) == Some(true) {
-                    app.ui.views[i].fit_pending = true;
-                }
-            }
-            if let Some(name) = s("theme") {
-                match crate::theme::ThemeKind::from_name(name) {
-                    Some(k) => app.set_theme(ctx, k),
-                    None => {
-                        let names: Vec<_> = crate::theme::ThemeKind::ALL.iter().map(|k| k.id()).collect();
-                        return err(format!("unknown theme `{name}` ({})", names.join(", ")));
-                    }
-                }
-            }
-            if let Some(i) = u("brushSection") {
-                app.ui.brush_section = (i as usize).min(crate::brush_panel::SECTIONS.len() - 1);
-            }
-            if let Some(i) = u("brushTab") {
-                app.ui.brush_tab = (i as usize).min(1);
-            }
-            if let Some(v) = p.get("brushesView").cloned() {
-                match serde_json::from_value(v) {
-                    Ok(v) => app.ui.brushes_panel.view = v,
-                    Err(e) => return err(format!("brushesView: {e} (list, grid)")),
-                }
-            }
-            if let Some(size) = p.get("brushSize").and_then(Value::as_f64)
-                && let Err(e) = app.run("tools.setBrush", json!({"brush": {"size": size}}))
-            {
-                return err(e);
-            }
-            ok(Value::Null)
-        }
+        "ui.set" => wrap(ui_set(app, ctx, p)),
         "ui.dialog.open" => {
             let kind = match s("kind").unwrap_or("") {
                 "newDocument" | "NewDocument" => DialogKind::NewDocument,
@@ -833,6 +868,41 @@ mod tests {
             assert!(!r.to_string().contains("unknown field"), "{field}: {r}");
         }
         assert_eq!(call(&mut app, &ctx, "ui.set", Value::Null)["ok"], true);
+    }
+
+    #[test]
+    fn ui_set_applies_all_fields_or_none() {
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        let ctx = egui::Context::default();
+        app.ui.tool = Tool::Brush;
+        let classic = app.ui.tool_options.gradient_classic;
+        let panels = app.ui.panels.clone();
+        let journal_len = app.session.journal.len();
+        // Each bad field rides along with valid ones; a bad type or an unknown nested key is an
+        // error too, not a silent no-op that replies ok.
+        for bad in [
+            json!({"panels": {"layers": "x"}}),
+            json!({"panels": "x"}),
+            json!({"panels": {"nope": true}}),
+            json!({"dockTabs": {"nope": 1}}),
+            json!({"dock": {"order": "x"}}),
+            json!({"colorPanel": {"background": "yes"}}),
+            json!({"colorPanel": "x"}),
+            json!({"maskTarget": 1}),
+            json!({"selectionMode": "add"}),
+            json!({"theme": "nope"}),
+            json!({"brushesView": "nope"}),
+            json!({"brushSize": 1e300}),
+        ] {
+            let mut params = json!({"tool": "move", "gradientClassic": !classic});
+            params.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            let r = call(&mut app, &ctx, "ui.set", params.clone());
+            assert_eq!(r["ok"], false, "{params}: {r}");
+            assert_eq!(app.ui.tool, Tool::Brush, "{params}: a rejected call applies none of its fields");
+            assert_eq!(app.ui.tool_options.gradient_classic, classic, "{params}");
+            assert_eq!(app.ui.panels, panels, "{params}");
+            assert_eq!(app.session.journal.len(), journal_len, "{params}");
+        }
     }
 
     #[test]
