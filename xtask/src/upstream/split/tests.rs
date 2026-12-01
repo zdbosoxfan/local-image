@@ -157,7 +157,7 @@ fn port_places_two_split_files_of_one_commit_in_one_file_of_ours() {
 }
 
 #[test]
-fn port_places_an_edit_to_a_split_file_in_a_blob_less_clone_reading_only_the_blobs_it_needs() {
+fn port_places_an_edit_to_a_split_file_in_a_blob_less_clone_leaving_older_blobs_on_the_remote() {
     let f = SplitFixture::new("split-blob-less", &ours_a());
     f.write(&f.clone, A, &upstream_a().replace("let alpha1 = 1;", "let alpha1 = 10;"));
     f.commit_upstream("alpha: a change undone later");
@@ -253,6 +253,32 @@ fn port_refuses_a_split_hunk_on_the_split_files_use_lines() {
 
     let why = f.refused(&sha);
     assert!(why.contains(&format!("split: {X} hunk 1 not placed in our {OURS}: it changes only the split file's own `use` and `mod` lines")), "{why}");
+}
+
+#[test]
+fn port_refuses_a_split_file_and_its_donor_changed_in_one_commit() {
+    let f = SplitFixture::new("split-and-donor", &ours_a());
+    f.split();
+    f.write(&f.clone, A, &f.upstream(A).replace("let alpha4 = 4;", "let alpha4 = 40;"));
+    f.write(&f.clone, X, &f.upstream(X).replace("let beta4 = 4;", "let beta4 = 40;"));
+    let sha = f.commit_upstream("fix: alpha4 and beta4");
+
+    let why = f.refused(&sha);
+    assert!(why.contains(&format!("{A} and {X} both land on our {OURS}")), "{why}");
+}
+
+#[test]
+fn port_refuses_split_hunks_that_overlap_in_ours() {
+    let f = SplitFixture::new("split-overlap", &ours_a());
+    // Upstream, `epsilon` sits between `beta` and `gamma`, which are neighbours in ours.
+    f.write(&f.clone, A, &format!("mod x;\n\n{}", function("alpha")));
+    f.write(&f.clone, X, &format!("use super::*;\n\n{}", functions(&["beta", "epsilon", "gamma"])));
+    f.commit_upstream("refactor: split a.rs");
+    f.write(&f.clone, X, &f.upstream(X).replace("let beta8 = 8;", "let beta8 = 80;").replace("let gamma1 = 1;", "let gamma1 = 10;"));
+    let sha = f.commit_upstream("fix: beta8 and gamma1");
+
+    let why = f.refused(&sha);
+    assert!(why.contains(&format!("{X}: split: two hunks overlap at line")), "{why}");
 }
 
 #[test]
