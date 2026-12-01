@@ -57,7 +57,7 @@ impl State {
     pub fn display_doc(&self, session: &Session) -> Option<(Arc<Document>, u64)> {
         let p = self.preview.as_ref()?;
         p.capture.validate(session).ok()?;
-        Some((p.document.clone(), self.generation | (1_u64 << 61)))
+        Some((p.document.clone(), (1 << 50) | self.generation))
     }
     pub fn pointer(&mut self, session: &mut Session, event: ToolEvent) -> Result<()> {
         let result = self.pointer_inner(session, event);
