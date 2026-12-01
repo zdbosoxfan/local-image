@@ -143,3 +143,21 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	Для умной сортировки нужна однократная загрузка {size} МБ. Она работает на этом компьютере; ваши фотографии никуда не отправляются.
+	Painting “{k}”: click photos to add or remove it · Esc stops	Назначение «{k}»: щёлкайте по фото, чтобы добавить или снять его · Esc — завершить
+	Couldn't open the editor: {e}	Не удалось открыть редактор: {e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name} открыт для редактирования без несохранённой работы в композитинге и объединён в стопку с оригиналом
+	{name} opened for editing; it is stacked with the original	{name} открыт для редактирования и объединён в стопку с оригиналом
+	 ({unsure} with several look-alike files: use Locate)	 (из них с несколькими похожими файлами: {unsure} — используйте «Найти фото»)
+	Found {n} missing photo{}; {left} still missing{unsure}	Найдено отсутствующих фото: {n}{:.0}; всё ещё отсутствует: {left}{unsure}
+	Tagged {n} photo{} from the tracklog	Привязано по треку фото: {n}{:.0}
+	; {outside} outside its time range	; вне временного диапазона трека: {outside}
+	; {kept} already had a location	; уже имели местоположение: {kept}
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	Импортировано профилей: {profiles}{:.0} (Обозреватель профилей ▸ их группы)
+	+{} more	+{} ещё
+	Filtered: {label}	Отфильтровано: {label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	Пакет HDR: добавлено {completed} · с ошибкой {failed} · фото вне групп: {skipped}
+	HDR batch cancelled: {completed} added	Пакет HDR отменён: добавлено {completed}
+	HDR batch failed: {e}	Ошибка пакета HDR: {e}
+	{} HDR merges added	Добавлено объединений HDR: {}
+	{} photos · exposures {} EV	Фото: {} · экспозиции {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	Серии брекетинга: {groups} · фото вне групп: {skipped}
