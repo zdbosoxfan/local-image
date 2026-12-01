@@ -82,7 +82,7 @@ fn wide_mesh_triangles_empty() {
 }
 
 #[test]
-fn camera_arc_identical_points_short() {
+fn arc_between_identical_points_stays_on_that_point() {
     let cam = sample_camera(WideModel::Perspective, 100.0, [0.0, 0.0], [100.0, 100.0]);
     let p = [50.0, 50.0];
     let arc = cam.arc(p, p, 5);

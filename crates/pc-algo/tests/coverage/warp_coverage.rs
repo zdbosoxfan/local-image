@@ -147,7 +147,7 @@ fn bilinear_interpolation_is_used() {
 }
 
 #[test]
-fn premultiplied_alpha_is_applied() {
+fn identity_warp_keeps_the_straight_colour_of_a_half_transparent_pixel() {
     let mut src = Surface::new(PixelFormat::new(ColorMode::Rgb, SampleType::F32, true));
     // A single pixel with color 1.0, alpha 0.5.
     src.write_pixel(0, 0, &[1.0, 0.0, 0.0, 0.5]);

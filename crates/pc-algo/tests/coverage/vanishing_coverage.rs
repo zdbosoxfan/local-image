@@ -108,7 +108,7 @@ fn scene_new_fallback_when_no_focal_and_plane_not_perspective() {
 }
 
 #[test]
-fn scene_tear_off_all_edges_does_not_panic() {
+fn tear_off_on_every_edge_adds_a_plane() {
     let c = [400.0, 300.0];
     let mut scene = Scene::new(floor_quad(500.0, c), c, None, 800.0);
     for edge in [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left] {

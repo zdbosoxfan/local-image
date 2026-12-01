@@ -112,7 +112,7 @@ fn grid_cut_empty_image_returns_empty() {
 }
 
 #[test]
-fn components_empty_mask_returns_empty() {
+fn components_of_an_empty_mask_have_no_labels_and_only_the_background_size() {
     let (labels, sizes) = components(&[], 0, 0);
     assert!(labels.is_empty());
     assert_eq!(sizes, vec![0]);
