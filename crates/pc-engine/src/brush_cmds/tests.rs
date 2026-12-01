@@ -185,6 +185,25 @@ fn presets_save_load_delete_round_trip() {
 }
 
 #[test]
+fn preset_names_longer_than_rename_allows_are_refused() {
+    let mut s = session(40, 40);
+    s.edit("setup", |doc, active| {
+        doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap().fill_rect(Rect::new(10, 12, 16, 16), &[0.0, 0.0, 0.0, 1.0]);
+        Ok(())
+    })
+    .unwrap();
+    s.execute("select.rect", json!({"x": 5, "y": 5, "width": 20, "height": 20})).unwrap();
+    let before = s.tools.presets.clone();
+    let long = "x".repeat(crate::brush_preset_cmds::MAX_NAME + 1);
+    assert!(s.execute("brush.presets.save", json!({"name": long})).is_err());
+    assert!(s.execute("brush.defineFromSelection", json!({"name": long})).is_err());
+    assert_eq!(s.tools.presets, before);
+    let longest = "x".repeat(crate::brush_preset_cmds::MAX_NAME);
+    s.execute("brush.presets.save", json!({"name": longest})).unwrap();
+    s.execute("brush.presets.rename", json!({"name": longest, "newName": "Short"})).unwrap();
+}
+
+#[test]
 fn set_brush_merges_fields() {
     let mut s = session(10, 10);
     s.execute("tools.setBrush", json!({"size": 55, "shapeDynamics": {"enabled": true, "size": {"jitter": 0.5}}})).unwrap();

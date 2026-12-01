@@ -737,7 +737,7 @@ fn presets_list(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn name_param(p: &Value, cmd: &str) -> Result<String> {
-    p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).ok_or_else(|| bad(cmd, "missing `name`"))
+    crate::brush_preset_cmds::text(p, "name", cmd)
 }
 
 fn upsert(s: &mut Session, preset: BrushPreset) {
