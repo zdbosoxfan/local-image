@@ -747,11 +747,10 @@ pub fn publish(server: &ServerState, info: &ObjectInfo) -> bool {
         if !m.status.usable() || m.engine != "template" {
             continue;
         }
-        let (_, _, folders) = main_role(key);
         let listed = ["UNETLoader", "UnetLoaderGGUF", "CheckpointLoaderSimple"]
             .iter()
             .any(|c| info.find_file(c, if *c == "CheckpointLoaderSimple" { "ckpt_name" } else { "unet_name" }, &m.file).is_some());
-        if !listed || folders.is_empty() {
+        if !listed {
             continue;
         }
         let mut family = template_family(m, recipe);
