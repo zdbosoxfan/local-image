@@ -1,6 +1,6 @@
 //! Shared widgets respond to real pointer clicks.
 use egui::{Color32, Rect, Vec2, vec2};
-use li_ui_kit::{
+use crate::{
     fonts, library, theme,
     widgets::{self, Profile, SelectionStyle},
 };
@@ -9,10 +9,10 @@ fn paint_arrow(ui: &egui::Ui, rect: Rect, color: Color32) {
     let side = rect.width().min(rect.height());
     let ppp = ui.ctx().pixels_per_point();
     let px = (side * ppp).round().clamp(1.0, 512.0) as u32;
-    if let Some(tex) = li_ui_kit::icons::texture(
+    if let Some(tex) = crate::icons::texture(
         ui.ctx(),
-        li_ui_kit::library_icons::svg(li_ui_kit::library_icons::Icon::ChevronDown),
-        li_ui_kit::icons::StrokeStyle::Interface,
+        crate::library_icons::svg(crate::library_icons::Icon::ChevronDown),
+        crate::icons::StrokeStyle::Interface,
         px,
         Color32::WHITE,
         false,
