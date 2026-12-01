@@ -314,8 +314,7 @@ pub fn handle(app: &mut PhotocraftApp, ctx: &egui::Context) {
         if !mods.command && !mods.ctrl && !mods.shift && !mods.alt && ctx.input_mut(|i| i.consume_key(mods, Key::Backspace) || i.consume_key(mods, Key::Delete))
         {
             if let Err(e) = app.run("path.delete", json!({"name": "work"})) {
-                app.ui.status = e;
-                app.ui.status_error = true;
+                crate::command_feedback::report(app, e);
             }
             return;
         }
