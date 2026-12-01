@@ -41,7 +41,7 @@ fn map_image(v: [f32; 4]) -> Arc<Image> {
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
-fn new_filters() -> Vec<FilterParams> {
+fn pixelate_to_video_filters() -> Vec<FilterParams> {
     vec![
         FilterParams::ColorHalftone { max_radius: 4.0, angles: [108.0, 162.0, 90.0, 45.0] },
         FilterParams::Crystallize { cell_size: 6.0, seed: 1 },
@@ -120,9 +120,9 @@ fn mean_diff(a: &[f32], b: &[f32]) -> f32 {
 }
 
 #[test]
-fn new_filters_are_tile_independent() {
+fn pixelate_to_video_filters_are_tile_independent() {
     let s = pattern(SampleType::U8, R);
-    for p in new_filters() {
+    for p in pixelate_to_video_filters() {
         let area = output_area(&p, s.content_bounds(), R, None);
         let a = apply_tiled(&s, &p, area, R, None, 256, None);
         let b = apply_tiled(&s, &p, area, R, None, 7, None);
@@ -134,10 +134,10 @@ fn new_filters_are_tile_independent() {
 }
 
 #[test]
-fn new_filters_change_pixels_and_respect_empty_selection() {
+fn pixelate_to_video_filters_change_pixels_and_respect_empty_selection() {
     let s = pattern(SampleType::U16, R);
     let none = Surface::new(PixelFormat::GRAY8);
-    for p in new_filters() {
+    for p in pixelate_to_video_filters() {
         let out = run(&s, &p);
         assert!(out != s, "{} did nothing", p.label());
         let area = output_area(&p, s.content_bounds(), R, None);
@@ -147,7 +147,7 @@ fn new_filters_change_pixels_and_respect_empty_selection() {
 }
 
 #[test]
-fn new_filters_agree_across_bit_depths() {
+fn pixelate_to_video_filters_agree_across_bit_depths() {
     // Threshold-type filters flip where quantized inputs straddle a threshold; compare them on average only.
     let thresholdy = |p: &FilterParams| {
         matches!(
@@ -162,7 +162,7 @@ fn new_filters_agree_across_bit_depths() {
                 | FilterParams::Wind { .. }
         ) || matches!(p, FilterParams::Extrude { level_based: true, .. })
     };
-    for p in new_filters() {
+    for p in pixelate_to_video_filters() {
         let outs: Vec<Vec<f32>> = [SampleType::U8, SampleType::U16, SampleType::F32]
             .iter()
             .map(|&st| {
@@ -183,7 +183,7 @@ fn new_filters_agree_across_bit_depths() {
 }
 
 #[test]
-fn new_filters_work_in_other_colour_modes() {
+fn pixelate_to_video_filters_work_in_other_colour_modes() {
     for mode in [ColorMode::Grayscale, ColorMode::Cmyk, ColorMode::Lab] {
         let f = PixelFormat::new(mode, SampleType::U8, true);
         let mut s = Surface::new(f);
@@ -194,7 +194,7 @@ fn new_filters_work_in_other_colour_modes() {
                 s.write_pixel(x, y, &px);
             }
         }
-        for p in new_filters() {
+        for p in pixelate_to_video_filters() {
             let out = run(&s, &p);
             assert_eq!(out.format(), f);
             assert!(out.read_region(R).iter().all(|v| v.is_finite()), "{} {mode:?}", p.label());
@@ -203,8 +203,8 @@ fn new_filters_work_in_other_colour_modes() {
 }
 
 #[test]
-fn new_params_serde_roundtrip() {
-    for p in new_filters() {
+fn pixelate_to_video_params_serde_roundtrip() {
+    for p in pixelate_to_video_filters() {
         let j = serde_json::to_string(&p).unwrap();
         let back: FilterParams = serde_json::from_str(&j).unwrap();
         // Caller-supplied maps are not serialized.
