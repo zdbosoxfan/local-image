@@ -471,18 +471,14 @@ pub(super) fn convert(
         state.affine(m)?;
         let mut nodes = state.nodes(&s.nodes, m, 1, &native, s, &mut std::collections::HashSet::new())?;
         state.charge_layers(1)?;
+        let x = m.m[4] + s.bounds.x0 * scale;
+        let outline = Path::new(vec![Subpath::polygon(&[(x, 0.), (x + w, 0.), (x + w, h), (x, h)])]);
         if !s.transparent {
             state.charge_layers(1)?;
-            let path = Path::new(vec![Subpath::polygon(&[
-                (m.m[4] + s.bounds.x0 * scale, 0.),
-                (m.m[4] + s.bounds.x0 * scale + w, 0.),
-                (m.m[4] + s.bounds.x0 * scale + w, h),
-                (m.m[4] + s.bounds.x0 * scale, h),
-            ])]);
             nodes.insert(
                 0,
                 state.shape(
-                    path,
+                    outline.clone(),
                     &[crate::paint::Paint::Solid(crate::paint::Color::Rgb { r: 1., g: 1., b: 1., a: 1. })],
                     &[],
                     Affine::IDENTITY,
@@ -493,11 +489,9 @@ pub(super) fn convert(
             state.supported = state.supported.saturating_sub(1);
         }
         // Each spread retains its original page clipping after placement into a larger canvas.
-        let x = m.m[4] + s.bounds.x0 * scale;
-        let clip = Path::new(vec![Subpath::polygon(&[(x, 0.), (x + w, 0.), (x + w, h), (x, h)])]);
         let mut page = Layer::group("Affinity page", nodes);
-        page.vector.clip = Some(clip.clone());
-        page.vector_mask = Some(VectorMask::new(clip));
+        page.vector.clip = Some(outline.clone());
+        page.vector_mask = Some(VectorMask::new(outline));
         layers.push(page);
     }
     fn tree_depth(layers: &[Layer], depth: usize) -> usize {
