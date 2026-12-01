@@ -146,7 +146,7 @@ mod tests {
     }
 
     #[test]
-    fn enhance_function_choices_default_custom_validation_and_shared_execution() {
+    fn enhance_choices_default_to_curated_and_refuse_cpu_or_escaped_files() {
         let dir = std::env::temp_dir().join(format!("enhance-choice-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for method in Method::ALL {
