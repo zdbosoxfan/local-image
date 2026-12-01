@@ -445,4 +445,28 @@ mod tests {
         bad.error_patterns[0].code = "Mystery".into();
         assert!(validate_runtime(&bad).is_err());
     }
+
+    /// A cached runtime.json replaces the built-in copy only when it is newer, in a known format
+    /// and valid.
+    #[test]
+    fn cached_runtime_is_used_only_when_newer_known_and_valid() {
+        let builtin = embedded();
+        let dir = std::env::temp_dir().join(format!("li-runtime-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = |r: &Runtime| std::fs::write(dir.join("runtime.json"), serde_json::to_vec(r).unwrap()).unwrap();
+        let newer = Runtime { version: builtin.version + 1, ..builtin.clone() };
+        cache(&newer);
+        assert_eq!(load(&dir), newer);
+        cache(&Runtime { schema: 2, ..newer.clone() });
+        assert_eq!(load(&dir), builtin, "a newer format");
+        let mut invalid = newer;
+        invalid.error_patterns[0].code = "Mystery".into();
+        cache(&invalid);
+        assert_eq!(load(&dir), builtin, "invalid data");
+        cache(&Runtime { upsampler: "required".into(), ..builtin.clone() });
+        assert_eq!(load(&dir), builtin, "not newer");
+        std::fs::write(dir.join("runtime.json"), b"not json").unwrap();
+        assert_eq!(load(&dir), builtin, "not JSON");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
