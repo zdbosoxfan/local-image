@@ -569,14 +569,17 @@ fn scan_listed(mut input: ScanInput, files: Vec<String>, progress: &ScanProgress
     // a browsed file that was replaced since is not the one its record describes: it is read again like a new file
     // (the record's stored content, kept from the browse, would give the wrong answer against the library), and
     // its candidate still names the record and says it was only browsed, unless the library has that content
-    let mut replaced: HashMap<PathBuf, PhotoId> = HashMap::new();
-    input.by_path.retain(|path, (id, c, _)| {
-        let changed = c.local && local_file_changed(&path.to_string_lossy(), c.file_size);
-        if changed {
-            replaced.insert(path.clone(), *id);
-        }
-        !changed
-    });
+    // (only the files being scanned are checked: the catalog's other records are never looked up)
+    let replaced: HashMap<PathBuf, PhotoId> = files
+        .iter()
+        .filter_map(|f| {
+            let (id, c, _) = input.by_path.get(Path::new(f))?;
+            (c.local && local_file_changed(f, c.file_size)).then(|| (PathBuf::from(f), *id))
+        })
+        .collect();
+    for path in replaced.keys() {
+        input.by_path.remove(path);
+    }
     let todo: Vec<String> = files.iter().filter(|f| !input.by_path.contains_key(Path::new(f))).cloned().collect();
     progress.total.store(todo.len(), Relaxed);
     // Reuse only files with the same size and timestamp as the preceding probe.
