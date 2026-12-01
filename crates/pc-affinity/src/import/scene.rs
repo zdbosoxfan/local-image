@@ -158,6 +158,27 @@ impl<'a, 'b> State<'a, 'b> {
         self.supported += 1;
         Ok(layer)
     }
+    /// Charges, parses and builds the transform from an image's CMYK profile to sRGB.
+    fn cmyk_transform(&mut self, image: &model::Image) -> Result<photocraft_cms::Transform, Error> {
+        self.bytes = self.bytes.saturating_add(8 << 20).saturating_add(image.profile.as_ref().map_or(0, |p| (p.len() as u64).saturating_mul(8)));
+        if self.bytes > self.options.limits.decompressed_bytes {
+            return Err(Error::Limit("CMYK transform bytes"));
+        }
+        let profile = if let Some(bytes) = &image.profile {
+            let profile = photocraft_cms::Profile::parse(bytes).map_err(|_| Error::Malformed("invalid CMYK profile"))?;
+            if profile.color_space == photocraft_cms::ColorSpace::Cmyk {
+                profile
+            } else {
+                self.warn("colour-profile", "Affinity document", "The embedded profile is not CMYK; CMYK pixels use the built-in coated CMYK profile.");
+                photocraft_cms::Builtin::CoatedCmyk.profile().clone()
+            }
+        } else {
+            self.warn("colour-profile", "Affinity document", "CMYK pixels use the built-in coated CMYK profile because no source profile is embedded.");
+            photocraft_cms::Builtin::CoatedCmyk.profile().clone()
+        };
+        photocraft_cms::Transform::new(&profile, photocraft_cms::Builtin::Srgb.profile(), photocraft_cms::Intent::RelativeColorimetric, true)
+            .map_err(|_| Error::Malformed("CMYK source transform"))
+    }
     pub(super) fn image(&mut self, image: &model::Image, m: Affine) -> Result<Surface, Error> {
         let count = u64::from(image.width) * u64::from(image.height);
         if count == 0 || count > crate::raster::MAX_PIXELS || count > self.options.limits.pixels {
@@ -181,33 +202,7 @@ impl<'a, 'b> State<'a, 'b> {
                 }
                 let key = image.profile.as_ref().map_or(0, |p| std::sync::Arc::as_ptr(p) as usize);
                 if !self.cmyk.contains_key(&key) {
-                    self.bytes = self.bytes.saturating_add(8 << 20).saturating_add(image.profile.as_ref().map_or(0, |p| (p.len() as u64).saturating_mul(8)));
-                    if self.bytes > self.options.limits.decompressed_bytes {
-                        return Err(Error::Limit("CMYK transform bytes"));
-                    }
-                    let profile = if let Some(bytes) = &image.profile {
-                        let profile = photocraft_cms::Profile::parse(bytes).map_err(|_| Error::Malformed("invalid CMYK profile"))?;
-                        if profile.color_space == photocraft_cms::ColorSpace::Cmyk {
-                            profile
-                        } else {
-                            self.warn(
-                                "colour-profile",
-                                "Affinity document",
-                                "The embedded profile is not CMYK; CMYK pixels use the built-in coated CMYK profile.",
-                            );
-                            photocraft_cms::Builtin::CoatedCmyk.profile().clone()
-                        }
-                    } else {
-                        self.warn(
-                            "colour-profile",
-                            "Affinity document",
-                            "CMYK pixels use the built-in coated CMYK profile because no source profile is embedded.",
-                        );
-                        photocraft_cms::Builtin::CoatedCmyk.profile().clone()
-                    };
-                    let transform =
-                        photocraft_cms::Transform::new(&profile, photocraft_cms::Builtin::Srgb.profile(), photocraft_cms::Intent::RelativeColorimetric, true)
-                            .map_err(|_| Error::Malformed("CMYK source transform"))?;
+                    let transform = self.cmyk_transform(image)?;
                     self.cmyk.insert(key, transform);
                 }
                 let transform = self.cmyk.get(&key).ok_or(Error::Malformed("CMYK transform"))?;
