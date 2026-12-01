@@ -69,6 +69,11 @@ impl DevelopSettings {
     }
 
     pub fn from_json(v: &Value) -> Result<DevelopSettings, serde_json::Error> {
+        // serde reads a struct from an array too, so `[]` would load as defaults and a preset of
+        // `[]` would reset every edit.
+        if !v.is_object() {
+            return Err(<serde_json::Error as serde::de::Error>::custom("develop settings must be a JSON object"));
+        }
         let settings: Self = serde_json::from_value(v.clone())?;
         if !settings.color_cal.valid_illuminant() {
             return Err(<serde_json::Error as serde::de::Error>::custom(
