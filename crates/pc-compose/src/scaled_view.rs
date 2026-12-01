@@ -415,9 +415,9 @@ impl ProjectionCache {
                     && let Some((x0, y0, x1, y1)) = sh.path.control_bounds()
                     && (super::effects::has_effects(source) || layers[index + 1..].iter().take_while(|l| l.clipped).any(|l| l.visible))
                 {
-                    // The established shape splitter renders its whole compiled bounds for
-                    // clipped bases/effects. Until 08 adds a visible-region split API, never
-                    // let that downstream path allocate a document-size magnified buffer.
+                    // The shape splitter renders the whole compiled bounds of a clipping base or
+                    // a shape with effects, so refuse a stroked shape whose magnified bounds
+                    // exceed the view budget instead of allocating a document-size buffer.
                     let reach = f64::from(st.width) * f64::from(st.miter_limit.max(1.0)) * scale + 4.0;
                     let pixels = ((x1 - x0) * scale + 2.0 * reach) * ((y1 - y0) * scale + 2.0 * reach);
                     if !pixels.is_finite() || pixels > MAX_VIEW_PIXELS as f64 {
