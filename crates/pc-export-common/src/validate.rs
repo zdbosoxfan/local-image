@@ -10,9 +10,14 @@ pub enum Preflight {
     Svg,
     Pdf,
 }
-const MAX: f64 = 1_000_000.0;
+/// Largest magnitude of any numeric input or outline coordinate an export accepts.
+pub(crate) const MAX_MAGNITUDE: f64 = 1_000_000.0;
+/// Most path or text outline segments an export walks.
+pub(crate) const MAX_SEGMENTS: usize = 1_000_000;
+/// Most glyphs one text layer may lay out for an export.
+pub(crate) const MAX_TEXT_GLYPHS: usize = 100_000;
 fn bounded(n: f64) -> Result<()> {
-    if n.is_finite() && n.abs() <= MAX { Ok(()) } else { Err(invalid("numeric input must be finite and bounded")) }
+    if n.is_finite() && n.abs() <= MAX_MAGNITUDE { Ok(()) } else { Err(invalid("numeric input must be finite and bounded")) }
 }
 fn unit(n: f32) -> Result<()> {
     if (0.0..=1.0).contains(&n) { Ok(()) } else { Err(invalid("opacity/position must be in 0..=1")) }
@@ -26,7 +31,7 @@ fn color(c: &photocraft_doc::Color) -> Result<()> {
 fn path(p: &Path, segments: &mut usize) -> Result<()> {
     for s in &p.subpaths {
         *segments = segments.saturating_add(s.knots.len());
-        if *segments > 1_000_000 {
+        if *segments > MAX_SEGMENTS {
             return Err(Error::Budget("segments"));
         }
         for k in &s.knots {
@@ -35,6 +40,14 @@ fn path(p: &Path, segments: &mut usize) -> Result<()> {
                 bounded(p.y)?;
             }
         }
+    }
+    Ok(())
+}
+fn mask(density: f32, feather: f32) -> Result<()> {
+    unit(density)?;
+    bounded(f64::from(feather))?;
+    if feather < 0.0 {
+        return Err(invalid("negative mask feather"));
     }
     Ok(())
 }
@@ -123,11 +136,7 @@ pub fn document(doc: &Document, max_pixels: u64, max_bytes: usize, preflight: Pr
                 bounded(y)?;
             }
             if let Some(m) = &l.mask {
-                unit(m.density)?;
-                bounded(f64::from(m.feather))?;
-                if m.feather < 0.0 {
-                    return Err(invalid("negative mask feather"));
-                }
+                mask(m.density, m.feather)?;
             }
             // Effects are serde values. Null is legal only for optional bevel contour/texture;
             // serde's nonfinite-float-to-null conversion must never conceal a bad number.
@@ -162,11 +171,7 @@ pub fn document(doc: &Document, max_pixels: u64, max_bytes: usize, preflight: Pr
             }
             if let Some(m) = &l.vector_mask {
                 path(&m.path, segments)?;
-                unit(m.density)?;
-                bounded(f64::from(m.feather))?;
-                if m.feather < 0.0 {
-                    return Err(invalid("negative mask feather"));
-                }
+                mask(m.density, m.feather)?;
             }
             if let Some(a) = &l.vector.appearance {
                 if pdf {
