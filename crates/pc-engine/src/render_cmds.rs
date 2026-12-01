@@ -49,13 +49,18 @@ fn spec_from<T: serde::de::DeserializeOwned>(m: Map<String, Value>) -> Result<T>
     serde_json::from_value(Value::Object(m)).map_err(|e| EngineError::Other(format!("invalid parameters: {e}")))
 }
 
+fn unknown_name(cmd: &str, k: &str, n: &str) -> EngineError {
+    EngineError::BadParams { cmd: cmd.into(), msg: format!("unknown {k} {n:?}") }
+}
+
 /// Accepts a 1-based number or a name (camelCase) for an enumerated option.
-fn index_param(m: &mut Map<String, Value>, k: &str, names: &[&str]) {
+fn index_param(m: &mut Map<String, Value>, cmd: &str, k: &str, names: &[&str]) -> Result<()> {
     if let Some(Value::String(n)) = m.get(k) {
         let lower = n.to_ascii_lowercase().replace([' ', '-', '_'], "");
-        let i = names.iter().position(|s| s.to_ascii_lowercase().replace([' ', '-', '_'], "") == lower).map_or(1, |i| i + 1);
-        m.insert(k.to_string(), json!(i));
+        let i = names.iter().position(|s| s.to_ascii_lowercase().replace([' ', '-', '_'], "") == lower).ok_or_else(|| unknown_name(cmd, k, n))?;
+        m.insert(k.to_string(), json!(i + 1));
     }
+    Ok(())
 }
 
 /// Flattened polylines of the path Flame follows: `path` (a saved path name, `"work"`), else the
@@ -135,7 +140,7 @@ fn run_flame(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(Value::Number(q)) = m.get("quality").cloned() {
         m.insert("quality".into(), json!(q.as_f64().unwrap_or(2.0).clamp(0.0, 4.0) as u32));
     } else if let Some(Value::String(q)) = m.get("quality").cloned() {
-        let i = ["draft", "low", "medium", "high", "fine"].iter().position(|n| *n == q).unwrap_or(2);
+        let i = ["draft", "low", "medium", "high", "fine"].iter().position(|n| *n == q).ok_or_else(|| unknown_name("filter.render.flame", "quality", &q))?;
         m.insert("quality".into(), json!(i));
     }
     let spec: FlameSpec = spec_from(m)?;
@@ -155,7 +160,7 @@ fn run_flame(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn run_tree(s: &mut Session, p: &Value) -> Result<Value> {
     let mut m = normalized(p, &["leavesColor", "branchesColor"]);
-    index_param(&mut m, "baseTreeType", &render2::tree_type_names());
+    index_param(&mut m, "filter.render.tree", "baseTreeType", &render2::tree_type_names())?;
     if m.contains_key("leavesColor") && !m.contains_key("defaultLeaves") {
         m.insert("defaultLeaves".into(), json!(false));
     }
@@ -170,7 +175,7 @@ fn run_tree(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn run_frame(s: &mut Session, p: &Value) -> Result<Value> {
     let mut m = normalized(p, &["vineColor", "flowerColor", "leafColor"]);
-    index_param(&mut m, "frame", &render2::FRAME_STYLES);
+    index_param(&mut m, "filter.render.pictureFrame", "frame", &render2::FRAME_STYLES)?;
     let spec: FrameSpec = spec_from(m)?;
     let prims = render2::picture_frame(&spec, canvas(s)?);
     let name = render2::FRAME_STYLES[(spec.frame.clamp(1, render2::FRAME_STYLES.len() as u32) - 1) as usize];
@@ -297,6 +302,20 @@ mod tests {
         let right = px.as_chunks::<4>().0.iter().enumerate().filter(|(i, p)| i % 160 >= 81 && p[3] > 0.0).count();
         assert_eq!(right, 0, "nothing drawn outside the selection");
         assert!(opaque(&s) > 50);
+    }
+
+    #[test]
+    fn unknown_option_names_are_refused() {
+        for (id, p) in [
+            ("filter.render.pictureFrame", json!({"frame": "rosess"})),
+            ("filter.render.tree", json!({"baseTreeType": "palmTreee"})),
+            ("filter.render.flame", json!({"quality": "ultra"})),
+        ] {
+            let mut s = session("8");
+            let e = s.execute(id, p).expect_err(id);
+            assert!(matches!(e, EngineError::BadParams { .. }), "{id}: {e}");
+            assert_eq!(opaque(&s), 0, "{id} drew nothing");
+        }
     }
 
     #[test]
