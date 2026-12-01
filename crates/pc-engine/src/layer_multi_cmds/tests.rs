@@ -769,6 +769,48 @@ fn selection_pruned_after_delete_and_undo() {
     assert!(sel(&s).iter().all(|id| doc(&s).layer(*id).is_some()));
 }
 
+fn copies(r: &Value) -> Vec<LayerId> {
+    r["layers"].as_array().unwrap().iter().map(|v| LayerId(v.as_u64().unwrap())).collect()
+}
+
+/// The copies of sibling layers keep their originals' order and sit as one block above the
+/// topmost selected original, instead of each copy directly above its own original.
+#[test]
+fn duplicating_several_layers_stacks_the_copies_above_the_originals() {
+    let mut s = session(8);
+    let background = doc(&s).layers[0].id;
+    let lower = rect_layer(&mut s, Rect::new(0, 0, 5, 5));
+    let upper = rect_layer(&mut s, Rect::new(0, 0, 5, 5));
+    select_all(&mut s, &[background, lower]);
+    let copies = copies(&s.execute("layer.duplicate", json!({})).unwrap());
+    assert_eq!(copies.len(), 2);
+    let stack: Vec<LayerId> = doc(&s).layers.iter().map(|l| l.id).collect();
+    assert_eq!(stack, vec![background, lower, copies[0], copies[1], upper], "the copies are a block above the originals");
+    assert_eq!(sel(&s).len(), 2);
+    assert!(sel(&s).iter().all(|id| copies.contains(id)));
+    assert!(s.undo());
+    assert_eq!(doc(&s).layers.iter().map(|l| l.id).collect::<Vec<_>>(), vec![background, lower, upper]);
+}
+
+/// Only siblings get one block of copies: a selected layer inside a group keeps its copy in that
+/// group, directly above the original, even with a top-level layer selected too.
+#[test]
+fn duplicating_layers_from_different_parents_keeps_each_copy_in_its_group() {
+    let mut s = session(8);
+    let background = doc(&s).layers[0].id;
+    let inner = rect_layer(&mut s, Rect::new(0, 0, 5, 5));
+    let gid = LayerId(s.execute("layer.groupLayers", json!({"layer": inner.0})).unwrap()["layer"].as_u64().unwrap());
+    let outer = rect_layer(&mut s, Rect::new(0, 0, 5, 5));
+    select_all(&mut s, &[inner, outer]);
+    let copies = copies(&s.execute("layer.duplicate", json!({})).unwrap());
+    assert_eq!(copies.len(), 2);
+    let children: Vec<LayerId> = doc(&s).layer(gid).unwrap().children().unwrap().iter().map(|l| l.id).collect();
+    assert_eq!(children, vec![inner, copies[0]], "the grouped layer's copy stays in the group");
+    let stack: Vec<LayerId> = doc(&s).layers.iter().map(|l| l.id).collect();
+    assert_eq!(stack, vec![background, gid, outer, copies[1]], "the top-level layer's copy stays at the root");
+    assert!(sel(&s).iter().all(|id| copies.contains(id)));
+}
+
 #[test]
 fn duplicate_hide_lock_and_reverse_selected() {
     let mut s = session(8);
