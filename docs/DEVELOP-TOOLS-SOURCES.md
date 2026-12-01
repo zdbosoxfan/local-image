@@ -4,8 +4,6 @@ What we assessed for the Library and Develop modules, what we built, and where e
 The full design is in [`DEVELOP-DESIGN.md`](DEVELOP-DESIGN.md). [`PORTS.md`](PORTS.md) lists every
 ported file with the upstream commit it came from. Notices are in [`licenses/`](../licenses).
 
-Status as of 2026-10-09.
-
 ## 1. The assessment
 
 ### What Local Image had before this round
@@ -57,8 +55,15 @@ Status as of 2026-10-09.
 | AHD, PPG, bilinear, X-Trans demosaic | Existing | Existing | LightCraft | MIT OR Apache-2.0 | `crates/lc-raw/src/demosaic/` |
 | RCD demosaic | Built | Port | darktable `src/iop/demosaicing/rcd.c` (credits RawTherapee / Luis Sanz Rodríguez) | GPL-3.0-or-later | `crates/lc-raw/src/demosaic/rcd.rs` |
 | Dual demosaic (RCD + bilinear) | Built | Port | darktable `src/iop/demosaicing/dual.c`, `src/develop/masks/detail.c` | GPL-3.0-or-later | `crates/lc-raw/src/demosaic/dual.rs` |
+| VNG4 demosaic | Built | Port | darktable `src/iop/demosaicing/vng.c`, `src/iop/demosaicing/basics.c` | GPL-3.0-or-later | `crates/lc-raw/src/demosaic/vng.rs` |
+| AMaZE demosaic | Built | Port | darktable `src/iop/demosaicing/amaze.cc` (originally RawTherapee) | GPL-3.0-or-later | `crates/lc-raw/src/demosaic/amaze.rs` |
+| Dual demosaic (RCD or AMaZE + VNG4) | Built | Port | darktable `src/iop/demosaicing/vng.c`, `src/iop/demosaicing/dual.c` | GPL-3.0-or-later | `crates/lc-raw/src/demosaic/dual.rs` |
+| LMMSE demosaic | Built | Port | darktable `src/iop/demosaicing/lmmse.c` | GPL-3.0-or-later | `crates/lc-raw/src/demosaic/lmmse.rs` |
+| DCB demosaic | Built | Port | RawTherapee `rtengine/demosaic_algos.cc` | BSD-3-Clause AND GPL-3.0-or-later | `crates/lc-raw/src/demosaic/dcb.rs` |
+| X-Trans Markesteijn demosaic (and its VNG dual) | Built | Port | darktable `src/iop/demosaicing/xtrans.c`, `src/iop/demosaicing/vng.c`, `src/iop/demosaicing/dual.c` | GPL-3.0-or-later | `crates/lc-raw/src/demosaic/markesteijn.rs` |
 | Highlights: Reconstruct | Existing | Existing | LightCraft | MIT OR Apache-2.0 | `crates/lc-raw/src/highlight.rs` |
 | Highlights: Inpaint Opposed | Built | Port | darktable `src/iop/hlreconstruct/opposed.c` | GPL-3.0-or-later | `crates/lc-raw/src/highlight/opposed.rs` |
+| Highlights: Segmentation | Built | Port | darktable `src/iop/hlreconstruct/segbased.c`, `segmentation.c`, `opposed.c`, `src/common/distance_transform.c`, `src/common/box_filters.cc`, `src/develop/noise_generator.h` | GPL-3.0-or-later | `crates/lc-raw/src/highlight/segbased.rs`, `segmentation.rs` |
 | Capture sharpening (auto radius) | Built | Port | darktable `src/iop/demosaicing/capture.c`, radius estimation (originally RawTherapee) | GPL-3.0-or-later | `crates/lc-raw/src/capture.rs` |
 | Capture sharpening (deconvolution) | Built | Port | darktable `src/iop/demosaicing/capture.c`, Richardson–Lucy deconvolution and blend mask | GPL-3.0-or-later | `crates/lc-pipeline/src/capture.rs` |
 
@@ -97,6 +102,7 @@ Status as of 2026-10-09.
 |---|---|---|---|---|---|
 | Clone, Heal, Remove (classical), dust finder, red eye | Existing | Existing | LightCraft | MIT OR Apache-2.0 | `crates/lc-pipeline/src/spots.rs` |
 | AI Remove in Develop | Built | Our own + Concept | Reuses Compositing's AI Remove engines (FLUX.2 Klein via ComfyUI, or on-device LaMa). The patch store follows Lightroom's idea of keeping AI results beside the catalog instead of in TIFF copies | ours | `crates/lc-engine/src/enhance/`, `crates/lc-pipeline/src/patches.rs` |
+| On-device AI Remove engine | Built | Model | big-LaMa, FP32 ONNX export by Carve ([details](LAMA-MODELS.md)) | Apache-2.0 | `crates/li-seg/src/lama.rs`, `crates/li-ai/src/ops.rs` |
 
 ### Develop ↔ Compositing
 
@@ -111,13 +117,9 @@ Status as of 2026-10-09.
 
 | Tool | Would come from | Why not this round |
 |---|---|---|
-| AMaZE demosaic | RawTherapee / ART (GPL-3) | About 1,500 lines of tightly coupled C. Its gain over RCD is small and only on the finest periodic detail. Not measured |
-| Segmentation-based highlights | darktable `segbased` (GPL-3) | Works on the raw mosaic before demosaic, so binned previews wouldn't match the full-size result. Inpaint Opposed covers the common case |
 | Diffuse or sharpen | darktable (GPL-3) | Tens of wavelet iterations: too slow on the CPU at preview sizes without a GPU port |
-| VNG4 inside dual demosaic | darktable / RawTherapee (GPL-3) | Small visual difference in flat areas; bilinear is used |
 | EIGF mask for the tone equalizer | darktable (GPL-3) | The existing guided filter gives a similar mask |
 | Colour checker calibration, colour balance rgb, colour equalizer | darktable (GPL-3) | Not on this round's list |
-| LaMa inpainting as a local AI Remove engine | LaMa (Apache-2.0) | Later; AI Remove uses Compositing's engines for now |
 | OIDN or vkdt `jddcnn` denoise | OIDN (Apache-2.0), vkdt (BSD-2) | Alternatives to RawNIND; not needed now |
 
 ## 4. Still to check
