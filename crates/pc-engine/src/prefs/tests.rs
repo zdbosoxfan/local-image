@@ -7,7 +7,7 @@ fn session() -> Session {
 }
 
 #[test]
-fn bugfix_save_o046_bad_enum_keeps_valid_nested_preferences() {
+fn bad_enum_keeps_valid_nested_preferences() {
     let mut s = session();
     let r = s.load_prefs_json(r##"{"interface":{"theme":"retired-theme","uiFontSize":"large"},"general":{"beepWhenDone":true},"colorSettings":{"workingRgb":"removed-profile","blendTextGamma":1.25}}"##);
     assert!(r.is_err(), "report the repaired field");
@@ -358,7 +358,7 @@ fn ds_finding_repeated_toolbar_edits_and_unique_bindings() {
 }
 
 #[test]
-fn review_regression_vector_toolbar_defaults_are_addressable_by_preferences_api() {
+fn vector_toolbar_defaults_are_addressable_by_preferences_api() {
     let mut s = session();
     for (key, value) in [
         ("toolbar.persona", json!("vector")),
@@ -372,7 +372,7 @@ fn review_regression_vector_toolbar_defaults_are_addressable_by_preferences_api(
     }
 }
 #[test]
-fn review_regression_edit_toolbar_uses_and_resets_current_persona_set() {
+fn edit_toolbar_uses_and_resets_current_persona_set() {
     let mut s = session();
     let pixel = s.prefs().toolbar.active_set.clone();
     s.edit_prefs(|p| p.toolbar.persona = crate::toolsets::Persona::Vector);
