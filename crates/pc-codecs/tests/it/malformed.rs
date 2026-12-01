@@ -64,7 +64,7 @@ fn truncated_files_mostly_error() {
             let r = decode_as_with(f, &bytes[..bytes.len() / 2], &tight());
             assert!(r.is_err(), "{f:?} decoded half a file");
         }
-        // JPEG decodes leniently (the missing part grey) but never silently (#518).
+        // JPEG decodes leniently (the missing part grey) but never silently.
         if f == Format::Jpeg {
             match decode_as_with(f, &bytes[..bytes.len() / 2], &tight()) {
                 Ok(img) => assert_eq!(img.warnings, [DecodeWarning::Truncated { format: f }]),
@@ -260,8 +260,8 @@ fn tiff_fixture_decodes() {
     assert_eq!((img.width(), img.height()), (1, 1));
 }
 
-/// Regression: an empty SampleFormat tag made the tiff 0.10 decoder index an empty list
-/// (`index out of bounds: the len is 0`). Found by mutation fuzzing; fixed by tiff 0.11.
+/// An empty SampleFormat tag is an error, not an index into an empty list
+/// (`index out of bounds: the len is 0`).
 #[test]
 fn tiff_empty_sample_format_is_an_error() {
     let bytes = tiny_tiff(&[(339, 3, 0, 0)]);
