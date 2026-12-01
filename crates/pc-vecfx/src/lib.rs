@@ -16,7 +16,7 @@ pub mod live_paint;
 pub mod path_effects;
 pub mod puppet;
 
-/// The authoritative advanced-stroke provider used by display and exchange adapters.
+/// Stroke projection that outlines brushed strokes with `brush` and all others with `width`.
 pub struct Projection;
 impl photocraft_vector::appearance::StrokeProjection for Projection {
     fn outline(&self, path: &photocraft_doc::Path, stroke: &photocraft_doc::vector_design::appearance::StrokeItem) -> Result<photocraft_doc::Path, String> {

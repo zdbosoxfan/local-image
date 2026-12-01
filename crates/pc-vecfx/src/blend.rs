@@ -299,8 +299,7 @@ fn place(layer: &mut Layer, centers: &[Point], i: usize, t: f64, rail: Option<&s
     }
     Ok(())
 }
-/// Shared display/export projection. Generated IDs are deterministic and cannot collide with
-/// source IDs. Bounds-limited caches are prepared in two passes before any document publishes.
+/// Largest layer, symbol or document ID in `doc`.
 pub fn max_document_id(doc: &Document) -> u64 {
     let mut max = doc.id.0;
     let mut stack: Vec<_> = doc.layers.iter().collect();
@@ -317,6 +316,8 @@ pub fn max_document_id(doc: &Document) -> u64 {
     max
 }
 
+/// Shared display/export projection. Generated IDs are deterministic and cannot collide with
+/// source IDs. Bounds-limited caches are prepared in two passes before any document publishes.
 pub fn project_document(source: &Document) -> Result<Document> {
     let mut doc = source.clone();
     let mut next = max_document_id(source);
