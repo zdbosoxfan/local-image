@@ -14133,6 +14133,20 @@
           "url": "https://github.com/storytold/photocraft/commit/311ae8f46a43a4bb3a6461927bdf4107c31f1e5e"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Make brush Noise a light seeded grain (adapted: upstream's render/reference.rs has no counterpart here)",
+          "commit": "6b728336b20703968b477fbe25622588040a0308",
+          "ours": "crates/pc-paint/src/render.rs, crates/pc-paint/src/brush_tests.rs, crates/pc-paint/src/brush_noise_strength_tests.rs, crates/pc-paint/src/lib.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/6b728336b20703968b477fbe25622588040a0308"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
