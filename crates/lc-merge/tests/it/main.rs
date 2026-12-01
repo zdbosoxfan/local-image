@@ -3,3 +3,4 @@ mod hdr;
 mod hdr_features_coverage;
 mod pano;
 mod pano_coverage;
+mod ransac_coverage;

@@ -2,7 +2,6 @@ use lightcraft_merge::ransac::{Model, Rng, dlt, fit_model, ransac};
 
 #[test]
 fn rng_new_zero_seed_equals_seed_one() {
-    // Rng::new clamps seed 0 to 1.
     let mut a = Rng::new(0);
     let mut b = Rng::new(1);
     for _ in 0..10 {
@@ -37,7 +36,6 @@ fn rng_different_seeds_produce_different_sequences() {
 
 #[test]
 fn rng_below_zero_returns_zero() {
-    // below(0) uses n.max(1) internally and returns 0.
     let mut rng = Rng::new(7);
     for _ in 0..10 {
         assert_eq!(rng.below(0), 0);
