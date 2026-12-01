@@ -358,10 +358,6 @@ fn lut(cx: &mut Cx<'_>, s: &DevelopSettings) -> Buf {
     data.extend((-4096..=4096).map(|i| (1. / (1. + (-60. * 0.5 * i as f64 / 4096.).exp())) as f32));
     cx.gpu.upload(&data.into_iter().map(f).collect::<Vec<_>>())
 }
-#[cfg(test)]
-fn uv_guided(cx: &mut Cx<'_>, uv: &Buf, target: &Buf, w: usize, h: usize, sigma: f32, eps: f32, brightness: bool) -> Buf {
-    uv_guided_cached(cx, uv, target, w, h, sigma, eps, brightness, &mut Cache::default(), 0, "test")
-}
 #[allow(clippy::too_many_arguments)]
 fn uv_guided_cached(
     cx: &mut Cx<'_>,
@@ -942,7 +938,7 @@ pub(crate) mod tests {
             .flat_map(|i| [0.03 * (0.13 * (i % w) as f32).sin() + if i % w > 18 { 0.01 } else { 0. }, 0.04 * (0.17 * (i / w) as f32).cos()])
             .collect();
         let ub = g.upload(&uv.iter().copied().map(f).collect::<Vec<_>>());
-        let out = uv_guided(&mut cx, &ub, &ub, w, h, 7.3, 1e-5, false);
+        let out = uv_guided_cached(&mut cx, &ub, &ub, w, h, 7.3, 1e-5, false, &mut Cache::default(), 0, "test");
         let out: Vec<f32> = cx.read(&out, w * h * 2);
         let cpu = lightcraft_pipeline::colorequal::guided_uv(&uv, &uv, w, h, 7.3, 1e-5, false);
         assert!(error(&out, &cpu) < 5e-6, "UV guided {}", error(&out, &cpu));
@@ -992,9 +988,7 @@ pub(crate) mod tests {
         for method in [HsMethod::LiTone, HsMethod::Eigf] {
             for (name, s) in &cases {
                 let cpu = lightcraft_pipeline::render_hs_candidate(&src, &info, s, &req, method);
-                let out = crate::render::render(g, &src, &info, s, &req, Some(&stages), None, method);
-                assert!(out.is_some(), "native render {name}");
-                let Some(out) = out else { return };
+                let Some(out) = crate::render::render(g, &src, &info, s, &req, Some(&stages), None, method) else { panic!("native render {name}") };
                 let differences: Vec<_> =
                     out.image.data.iter().zip(&cpu.image.data).flat_map(|(a, b)| (0..3).map(move |c| a[c].abs_diff(b[c]) as f32)).collect();
                 let max = differences.iter().copied().fold(0., f32::max);
@@ -1078,9 +1072,7 @@ pub(crate) mod tests {
         cache: &crate::render::GpuStages,
     ) -> li_raster::Rgba8 {
         let cpu = lightcraft_pipeline::render_hs_candidate(src, info, s, req, method);
-        let out = crate::render::render(g, src, info, s, req, Some(cache), None, method);
-        assert!(out.is_some());
-        let Some(out) = out else { return cpu.image };
+        let out = crate::render::render(g, src, info, s, req, Some(cache), None, method).expect("native render");
         let mut max = 0u8;
         let mut sum = 0usize;
         for (a, b) in out.image.data.iter().zip(&cpu.image.data) {
