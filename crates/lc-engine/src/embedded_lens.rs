@@ -165,7 +165,7 @@ mod tests {
     use lightcraft_pipeline::optics::Warp;
 
     #[test]
-    fn lenscorr_fuji_real_calibration_knots_reduce_inverse_error() {
+    fn fuji_real_calibration_knots_reduce_inverse_error() {
         // CC0 raw.pixls.us 2783, X-T3 XF35/2. Independent piecewise
         // source-radius equation, including the calibration's change in slope.
         let knots: Vec<f64> = [502.0, 710.0, 870.0, 1004.0, 1123.0, 1230.0, 1328.0, 1420.0, 1506.0].map(|v| v / 1420.0).to_vec();
@@ -218,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_dng_preserves_crop_offcenter_tangential_and_orientation() {
+    fn dng_preserves_crop_offcenter_tangential_and_orientation() {
         let coeff = [1.0, -0.03, 0.01, 0.0, 0.001, -0.002];
         let raw = lightcraft_raw::RawInfo {
             format: lightcraft_raw::RawFormat::Dng,
@@ -270,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_panasonic_converged_inverse_is_subpixel_on_real_coefficients() {
+    fn panasonic_converged_inverse_is_subpixel_on_real_coefficients() {
         // CC0 raw.pixls.us ID 1136, Panasonic LX100. Independent forward
         // equation verifies the inverse, including the post-autoscale table.
         let coefficients = [6174.0, 1806.0, -1703.0].map(|v| v / 32768.0);
@@ -295,7 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_sony_flat_frame_and_channel_positions_follow_metadata() {
+    fn sony_flat_frame_and_channel_positions_follow_metadata() {
         let data = VendorLens::Sony {
             // CC0 raw.pixls.us 1971, Sony A6000 E18-55.
             distortion: vec![9.0, 7.0, 14.0, 34.0, 63.0, 102.0, 155.0, 221.0, 304.0, 406.0, 528.0],
@@ -326,7 +326,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_fuji_source_knots_and_invalid_profiles() {
+    fn fuji_source_knots_and_invalid_profiles() {
         let data = VendorLens::Fuji {
             knots: vec![0.1, 0.5, 1.0],
             distortion: vec![0.0, -1.0, -3.0],
