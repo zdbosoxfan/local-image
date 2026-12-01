@@ -174,7 +174,7 @@ fn cloud_image(prompt: &str, source: Option<image::RgbaImage>, w: u32, h: u32) -
             s
         }
         None => {
-            let hsh = prompt.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+            let hsh = crate::mock::fnv1a(prompt);
             let c = [(hsh & 0xff) as u8, ((hsh >> 8) & 0xff) as u8, ((hsh >> 16) & 0xff) as u8];
             image::RgbaImage::from_fn(w, h, |x, _| {
                 let t = x as f32 / w.max(1) as f32;
