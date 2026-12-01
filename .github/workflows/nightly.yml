@@ -92,8 +92,14 @@ jobs:
           # The runner keeps corpora between nights so coverage accumulates.
           FUZZ_CORPUS_ROOT: ${{ runner.tool_cache }}/local-image-fuzz-corpus/${{ matrix.crate }}
         run: |
+          # A bare assignment stops the step when `fuzz list` fails; a for-loop word list would not.
+          targets=$(cargo +nightly fuzz list)
+          if [ -z "$targets" ]; then
+            echo "::error::no fuzz targets found in ${{ matrix.crate }}"
+            exit 1
+          fi
           status=0
-          for target in $(cargo +nightly fuzz list); do
+          for target in $targets; do
             mkdir -p "$FUZZ_CORPUS_ROOT/$target"
             echo "::group::fuzz $target"
             if ! cargo +nightly fuzz run "$target" "$FUZZ_CORPUS_ROOT/$target" -- -max_total_time=60 -timeout=10; then
