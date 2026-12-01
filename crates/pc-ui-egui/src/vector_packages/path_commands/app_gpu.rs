@@ -6,7 +6,6 @@ use crate::PhotocraftApp;
 use egui::{Event, PointerButton, Pos2};
 use egui_kittest::{Harness, kittest::Queryable};
 type H = Harness<'static, PhotocraftApp>;
-static GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn harness(four_paints: bool) -> H {
     use eframe::{
         egui_wgpu::{WgpuSetup, WgpuSetupCreateNew},
@@ -124,7 +123,6 @@ fn open(h: &mut H, label: &str) {
 #[test]
 fn object36_full_app_gpu_simplify_slider_live_cancel_release_one_undo() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(false);
     let before = h.state().session.active().unwrap().doc.clone();
     parity(&mut h, &before);
@@ -157,7 +155,6 @@ fn object36_full_app_gpu_simplify_slider_live_cancel_release_one_undo() {
 #[test]
 fn object36_full_app_gpu_expand_appearance_pixel_parity_menu_undo() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(true);
     let before = h.state().session.active().unwrap().doc.clone();
     let a = parity(&mut h, &before);

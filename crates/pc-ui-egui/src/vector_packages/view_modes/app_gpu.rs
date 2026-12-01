@@ -9,7 +9,6 @@ use photocraft_doc::{Color, ColorMode, Fill, SampleType, ShapeLayer, Size};
 use photocraft_engine::{Session, toolsets::Persona};
 use std::{sync::Arc, time::Instant};
 type H = Harness<'static, PhotocraftApp>;
-static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn harness(count: usize) -> H {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = if cfg!(target_os = "macos") { eframe::wgpu::Backends::METAL } else { eframe::wgpu::Backends::VULKAN };
@@ -103,7 +102,6 @@ fn canvas_pixels(h: &mut H) -> image::RgbaImage {
 #[test]
 fn view37_full_app_gpu_outline_deterministic_pixels_and_pixel_preview_cpu_parity() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(2);
     let source = h.state().session.active().unwrap().doc.clone();
     let rev = h.state().session.active().unwrap().revision;
@@ -169,7 +167,6 @@ fn view37_full_app_gpu_outline_deterministic_pixels_and_pixel_preview_cpu_parity
 #[test]
 fn view37_full_app_gpu_isolate_live_rectangle_cancel_release_escape_and_persona_switch() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(2);
     h.state_mut().ui.tool = Tool::PathSelection;
     h.step();
@@ -223,7 +220,6 @@ fn view37_full_app_gpu_isolate_live_rectangle_cancel_release_escape_and_persona_
 fn view37_full_app_gpu_5000_paths_warm_pointer_frames_under_16ms_release() {
     let _gpu_gate = crate::gpu_test_support::lock();
     assert!(!cfg!(debug_assertions), "performance gate requires release profile");
-    let _lock = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(5000);
     toggle(&mut h, false);
     assert_eq!(crate::isolation::bridge(&h.ctx).views.mode, Mode::Outline);

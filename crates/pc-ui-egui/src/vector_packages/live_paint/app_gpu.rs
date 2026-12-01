@@ -9,7 +9,6 @@ use photocraft_doc::{Color, ColorMode, Layer, LayerContent, SampleType, ShapeLay
 use photocraft_engine::toolsets::Persona;
 use std::time::Instant;
 type H = Harness<'static, PhotocraftApp>;
-static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn harness() -> H {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = if cfg!(target_os = "macos") { eframe::wgpu::Backends::METAL } else { eframe::wgpu::Backends::VULKAN };
@@ -113,7 +112,6 @@ fn canvas_parity(h: &mut H, doc: &Document) {
 #[test]
 fn live_paint42_full_app_gpu_k_drag_live_preview_release_cancel_and_expand() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness();
     let before = h.state().session.active().unwrap().doc.clone();
     h.key_press(Key::K);
@@ -158,7 +156,6 @@ fn live_paint42_full_app_gpu_k_drag_live_preview_release_cancel_and_expand() {
 fn live_paint42_full_app_release_click_to_paint_latency() {
     let _gpu_gate = crate::gpu_test_support::lock();
     assert!(!cfg!(debug_assertions), "release build required for latency claims");
-    let _guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness();
     h.key_press(Key::K);
     h.run();

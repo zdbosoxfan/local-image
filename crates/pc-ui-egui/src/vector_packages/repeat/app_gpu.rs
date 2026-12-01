@@ -7,7 +7,6 @@ use egui::{Event, Modifiers, PointerButton};
 use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::json;
 type H = Harness<'static, PhotocraftApp>;
-static GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn harness() -> H {
     use eframe::{
         egui_wgpu::{WgpuSetup, WgpuSetupCreateNew},
@@ -93,7 +92,6 @@ fn parity(h: &mut H) {
 #[test]
 fn repeat19_full_app_gpu_live_preview_cancel_release_expand_undo_source_edit_rtx5090() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness();
     // This click requires frame() to be installed in the production app. No substitute host.
     h.get_by_label("Grid Repeat").click();
