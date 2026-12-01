@@ -54,19 +54,27 @@
              wgpu_setup,
              on_surface_status: _,
          } = self;
-@@ -373,6 +383,11 @@
+@@ -373,6 +383,19 @@
  }
  
  impl WgpuConfiguration {
 +    /// Select from actual surface capabilities, preserving the upstream fallback.
-+    pub fn framebuffer_format(&self, formats: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat, WgpuError> {
-+        self.preferred_formats.iter().copied().find(|f| formats.contains(f))
-+            .map(Ok).unwrap_or_else(|| preferred_framebuffer_format(formats))
++    fn framebuffer_format(
++        &self,
++        formats: &[wgpu::TextureFormat],
++    ) -> Result<wgpu::TextureFormat, WgpuError> {
++        self.preferred_formats
++            .iter()
++            .copied()
++            .find(|f| formats.contains(f))
++            .map(Ok)
++            .unwrap_or_else(|| preferred_framebuffer_format(formats))
 +    }
++
      #[inline]
      pub fn with_surface_config(mut self, surface_config: SurfaceConfig) -> Self {
          self.surface = surface_config;
-@@ -384,6 +399,7 @@
+@@ -384,6 +407,7 @@
      fn default() -> Self {
          Self {
              surface: SurfaceConfig::HIGH_THROUGHPUT,
@@ -74,13 +82,13 @@
  
              // No display handle available at this point — callers should replace this with
              // `WgpuSetup::from_display_handle(...)` before creating the instance if one is available.
-@@ -553,3 +569,14 @@
+@@ -553,3 +577,14 @@
          _ => "Unknown",
      }
  }
 +
 +#[test]
-+fn local_image_display_surface_negotiation() {
++fn framebuffer_format_prefers_first_supported_requested_format() {
 +    use wgpu::TextureFormat::{Bgra8Unorm, Rgb10a2Unorm};
 +    let mut config = WgpuConfiguration { preferred_formats: vec![Rgb10a2Unorm], ..Default::default() };
 +    assert_eq!(config.framebuffer_format(&[Bgra8Unorm, Rgb10a2Unorm]).unwrap(), Rgb10a2Unorm);
