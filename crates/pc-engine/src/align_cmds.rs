@@ -209,8 +209,29 @@ fn auto_blend(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let top = *ids.last().ok_or_else(|| EngineError::Other("Auto-Blend needs two or more layers".into()))?;
     let label = "Auto-Blend Layers";
+    // The Background can't have a mask. In a two-layer panorama Photoshop leaves it the
+    // Background, unmasked under the other layer, which shows only where the Background has no
+    // pixels; otherwise (not measured) it becomes a normal layer first, as when adding a mask.
+    let background = doc.layers.first().filter(|l| ids.contains(&l.id) && crate::extra_cmds::is_background(l)).map(|l| l.id);
+    let keep_background = background.filter(|_| method == "panorama" && ids.len() == 2);
+    let mut weights = weights;
+    if let Some(bg_alpha) = keep_background.and_then(|bg| ids.iter().position(|id| *id == bg)).map(|i| &alpha[i]) {
+        for (id, wt) in ids.iter().zip(weights.iter_mut()) {
+            if Some(*id) != keep_background {
+                for (v, a) in wt.iter_mut().zip(bg_alpha) {
+                    *v *= 1.0 - a;
+                }
+            }
+        }
+    }
     let new_layer = s.edit(label, |doc, active| {
         for (id, wt) in ids.iter().zip(&weights) {
+            if Some(*id) == background {
+                if keep_background.is_some() {
+                    continue;
+                }
+                crate::extra_cmds::background_to_layer(doc, *id);
+            }
             let l = doc.layer_mut(*id).ok_or(EngineError::NoLayer(*id))?;
             let mut mask = LayerMask::hide_all();
             mask.surface.write_region(area, wt);
@@ -364,6 +385,10 @@ fn publish_vector_moves(s: &mut Session, capture: &crate::vector_packages::layou
         Ok(())
     })
 }
+
+#[cfg(test)]
+#[path = "align_cmds/auto_blend_background_tests.rs"]
+mod auto_blend_background_tests;
 
 #[cfg(test)]
 mod tests {
