@@ -4,7 +4,7 @@
 //! prediction restarts at every marker, so bands are entropy-coded independently on all cores and
 //! concatenated. Quantization uses the example tables of T.81 Annex K scaled by the usual 1–100
 //! quality convention; Huffman coding uses the Annex K example tables (interleaved baseline, readable
-//! by every decoder). Supports grayscale and YCbCr 4:4:4 / 4:2:0.
+//! by every decoder). Supports grayscale and YCbCr 4:4:4 / 4:2:2 / 4:2:0.
 
 use crate::ChromaSubsampling;
 
@@ -258,13 +258,14 @@ pub fn encode(data: &[u8], width: usize, height: usize, channels: usize, quality
     let gray = channels == 1;
     let (hs, vs) = match (gray, sub) {
         (true, _) | (false, ChromaSubsampling::S444) => (1usize, 1usize),
-        (false, _) => (2, 2),
+        (false, ChromaSubsampling::S422) => (2, 1),
+        (false, ChromaSubsampling::S420) => (2, 2),
     };
-    // colour conversion (JFIF YCbCr, full range, level-shifted) in one pass; chroma averaged 2×2 for 4:2:0
+    // colour conversion (JFIF YCbCr, full range, level-shifted) in one pass; chroma averaged 2×1 for 4:2:2, 2×2 for 4:2:0
     let n = width * height;
     #[cfg(not(target_arch = "wasm32"))]
     use rayon::prelude::*;
-    // 4:4:4: Y, Cb, Cr at full resolution in one pass; 4:2:0: Y here, chroma below straight from 2×2 RGB means
+    // 4:4:4: Y, Cb, Cr at full resolution in one pass; 4:2:2 and 4:2:0: Y here, chroma below straight from RGB means
     let ncomp = if gray || hs == 2 { 1 } else { 3 };
     let mut full: Vec<Vec<f32>> = (0..ncomp).map(|_| vec![0f32; n]).collect();
     {
@@ -302,11 +303,11 @@ pub fn encode(data: &[u8], width: usize, height: usize, channels: usize, quality
     let mut planes = vec![Plane { w: width, h: height, data: it.next().unwrap_or_default() }];
     planes.extend(it.map(|c| Plane { w: width, h: height, data: c }));
     if !gray && hs == 2 {
-        // conversion is linear: average RGB over 2×2 first, then convert once
-        let (cw, ch) = (width.div_ceil(2), height.div_ceil(2));
+        // conversion is linear: average RGB over 2×vs first, then convert once
+        let (cw, ch) = (width.div_ceil(2), height.div_ceil(vs));
         let (mut cb, mut cr) = (vec![0f32; cw * ch], vec![0f32; cw * ch]);
         let down = |(cy, (ob, or)): (usize, (&mut [f32], &mut [f32]))| {
-            let (y0, y1) = (2 * cy, (2 * cy + 1).min(height - 1));
+            let (y0, y1) = (vs * cy, (vs * cy + vs - 1).min(height - 1));
             let (r0, r1) = (&data[y0 * width * channels..], &data[y1 * width * channels..]);
             for cx in 0..cw {
                 let (x0, x1) = (2 * cx * channels, (2 * cx + 1).min(width - 1) * channels);
@@ -486,6 +487,19 @@ mod tests {
             let z = zune_jpeg::JpegDecoder::new(zune_core::bytestream::ZCursor::new(&jpg[..])).decode().expect("zune-jpeg");
             assert_eq!(z.len(), px.len());
         }
+    }
+
+    #[test]
+    fn subsampling_422_writes_2x1_luma_sampling() {
+        let (w, h) = (37, 23);
+        let src = test_rgb(w, h);
+        let jpg = encode(&src, w, h, 3, 92, ChromaSubsampling::S422, &[]);
+        let sof = jpg.windows(2).position(|m| m == [0xFF, 0xC0]).expect("SOF0");
+        // SOF0: marker, length, precision, height, width, component count, then (id, HV, table) for Y
+        assert_eq!(jpg[sof + 11], 0x21);
+        let mut d = jpeg_decoder::Decoder::new(&jpg[..]);
+        let px = d.decode().expect("jpeg-decoder");
+        assert!(psnr(&src, &px) > 30.0, "psnr {}", psnr(&src, &px));
     }
 
     #[test]
