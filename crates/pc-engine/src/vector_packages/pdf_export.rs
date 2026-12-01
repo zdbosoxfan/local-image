@@ -112,9 +112,6 @@ pub fn start<T: Send + 'static>(
     })
 }
 
-fn enabled(s: &Session) -> std::result::Result<(), String> {
-    s.active().map(|_| ()).ok_or_else(|| "no document open".into())
-}
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let (params, base64) = vector_export_job::request(p)?;
     let r: Request = serde_json::from_value(params).map_err(|e| error(format!("file.pdf.export: {e}")))?;
@@ -147,7 +144,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         menu: &[],
         shortcut: None,
         params: "{encoding?:array|base64,document:u64,revision:u64,scope:{kind:document|selection|artboard,layers?:[id],layer?:id},options?:{textAsCurves?:bool,artboards?:[id],compress?:bool}}",
-        enabled,
+        enabled: crate::vector_cmds::has_doc,
         run,
         journal: false,
     }]
