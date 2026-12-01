@@ -1,21 +1,39 @@
 //! The host's UTC offset from the system TZif database (RFC 9636) or a POSIX `TZ` rule, without
 //! libc or a new dependency. Native only; a host whose zone cannot be read gets UTC.
 use std::path::Path;
+use std::sync::OnceLock;
 
 /// The host's offset from UTC in seconds at the instant `seconds` (Unix time): the one in force
 /// *then*, so a July instant keeps summer time when it is read in January. Honours `TZ`.
 pub fn local_offset(seconds: i64) -> i32 {
-    offset_in(std::env::var("TZ").ok().as_deref(), seconds)
+    // The session clock and the date rules ask per frame and per photo, so the zone file is read
+    // once per process; a `TZ` changed since then is read afresh.
+    static HOST: OnceLock<(Option<String>, Option<Vec<u8>>)> = OnceLock::new();
+    let tz = std::env::var("TZ").ok();
+    let (first_tz, file) = HOST.get_or_init(|| (tz.clone(), zone_file(tz.as_deref())));
+    if *first_tz == tz { offset_of(tz.as_deref(), file.as_deref(), seconds) } else { offset_in(tz.as_deref(), seconds) }
 }
 
 /// [`local_offset`] for a `TZ` value (`None`: `/etc/localtime`).
 fn offset_in(zone: Option<&str>, seconds: i64) -> i32 {
-    if zone == Some("") {
-        return 0;
-    }
-    let name = zone.unwrap_or("/etc/localtime").trim_start_matches(':');
+    offset_of(zone, zone_file(zone).as_deref(), seconds)
+}
+
+/// The zone file's name or path for a `TZ` value; `None` for an empty `TZ`, which is UTC.
+fn zone_name(zone: Option<&str>) -> Option<&str> {
+    (zone != Some("")).then(|| zone.unwrap_or("/etc/localtime").trim_start_matches(':'))
+}
+
+fn zone_file(zone: Option<&str>) -> Option<Vec<u8>> {
+    let name = zone_name(zone)?;
     let path = if Path::new(name).is_absolute() { name.into() } else { Path::new("/usr/share/zoneinfo").join(name) };
-    std::fs::read(path).ok().and_then(|data| tzif_offset(&data, seconds)).or_else(|| posix_offset(name, seconds)).unwrap_or(0)
+    std::fs::read(path).ok()
+}
+
+/// The offset from a zone's TZif `file`, else from its POSIX rule, else UTC.
+fn offset_of(zone: Option<&str>, file: Option<&[u8]>, seconds: i64) -> i32 {
+    let Some(name) = zone_name(zone) else { return 0 };
+    file.and_then(|data| tzif_offset(data, seconds)).or_else(|| posix_offset(name, seconds)).unwrap_or(0)
 }
 
 fn counts(header: &[u8]) -> Option<[usize; 6]> {
@@ -263,8 +281,8 @@ mod tests {
         assert_eq!(tzif_offset(&data, days(2045, 1, 1) * 86400), Some(-18000));
     }
     /// Upstream lightcraft #2284: an instant reads as the civil time of the zone, with the offset
-    /// in force then. The report: a file modified 2026-10-18 20:15 in UTC-5 was dated 01:15 the
-    /// next day. A zone-explicit rule, so a host on UTC checks it too.
+    /// in force then, so an evening import in US Eastern time stays on its own day (summer and
+    /// winter time). A zone-explicit rule, so a host on UTC checks it too.
     #[test]
     fn an_evening_in_eastern_time_stays_that_evening() {
         let eastern = Some("EST5EDT,M3.2.0,M11.1.0");
