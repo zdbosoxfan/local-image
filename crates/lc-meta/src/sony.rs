@@ -500,12 +500,7 @@ mod tests {
             assert!(m.sony.as_ref().is_none_or(|m| m.shutter_count.is_none() && m.pixel_shift.is_none()));
         }
     }
-}
 
-#[cfg(test)]
-mod lens_tests {
-    use super::*;
-    use lightcraft_tiff::{IfdBuilder, TiffWriter, Value};
     #[test]
     fn sony_subifd_lens_curves_validate_counts_signed_values_and_handoff() {
         let mut raw = IfdBuilder::new();

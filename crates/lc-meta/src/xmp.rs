@@ -1310,11 +1310,7 @@ mod tests {
         assert!(t.elapsed() < std::time::Duration::from_secs(5), "took {:?}", t.elapsed());
         assert_eq!(unescape_attr("&lt;a&gt; &#x10FFFF; C&#0000000097;non &unknownreference;"), "<a> \u{10FFFF} Canon &unknownreference;");
     }
-}
 
-#[cfg(test)]
-mod sony_dji_tests {
-    use super::*;
     #[test]
     fn dji_namespace_aliases_telemetry_and_verbatim_export_roundtrip() {
         let x = r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:d="http://www.dji.com/drone-dji/1.0/" d:AbsoluteAltitude="+100.0" d:RelativeAltitude="+12.500" d:GimbalYawDegree="-45.25" d:FlightYawDegree="+98.1" d:GpsLatitude="43.5" d:GpsLongtitude="-110.4" d:FlightXSpeed="1.2" d:FlightYSpeed="-2.3" d:FlightZSpeed="0.5" d:RtkStdLat="0.012"><d:GimbalPitchDegree>-90</d:GimbalPitchDegree><d:GimbalRollDegree>0</d:GimbalRollDegree><d:CustomValue>a &amp; b</d:CustomValue></rdf:Description>"#;
@@ -1384,10 +1380,7 @@ mod sony_dji_tests {
         assert_eq!(parsed.metadata.make.as_deref(), Some("Camera"));
         assert!(parsed.property_keys_truncated, "the parse result reports omitted flattened properties");
     }
-}
 
-#[cfg(test)]
-mod dji_gps_tests {
     #[test]
     fn dji_coordinates_fill_missing_gps_without_changing_standard_position_or_altitude() {
         use lightcraft_tiff::{IfdBuilder, TiffWriter, Value, tags};
