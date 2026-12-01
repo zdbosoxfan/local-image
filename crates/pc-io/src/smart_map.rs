@@ -233,10 +233,7 @@ fn develop_import(item: &Descriptor, legacy: J) -> (&'static str, J) {
     // for `resolve_develop_layers`, which turns the filter back into the layer's link
     if let (Some(r), Some(m)) = (record.as_ref().filter(|r| r.get("command").and_then(J::as_str) == Some(DEVELOP_LAYER_RECORD)), params.as_object_mut()) {
         let link_settings = if untouched { r.get("settings").cloned().unwrap_or(J::Null) } else { serde_json::to_value(&settings).unwrap_or(J::Null) };
-        m.insert(
-            DEVELOP_LAYER_MARKER.into(),
-            json!({"settings": link_settings, "photo": r.get("photo"), "library": r.get("library"), "source": r.get("source"), "libraryBaseline": r.get("libraryBaseline")}),
-        );
+        m.insert(DEVELOP_LAYER_MARKER.into(), J::Object(link_json(link_settings, r)));
     }
     (dev::COMMAND, params)
 }
@@ -277,8 +274,10 @@ fn develop_export(f: &SmartFilter) -> Result<Descriptor, String> {
         .or_else(|_| camera_raw::export_item(&params(&neutral, None)).map(|d| (d, &neutral)))?;
     // local-image: a Develop layer's filter: our full link, always
     if let Some(link) = f.params.get(DEVELOP_LAYER_MARKER) {
-        let record = json!({"command": DEVELOP_LAYER_RECORD, "settings": link.get("settings"), "photo": link.get("photo"), "library": link.get("library"), "source": link.get("source"), "libraryBaseline": link.get("libraryBaseline"), "fltr": fltr_hash(&d)});
-        set(&mut d, camera_raw::PRIVATE_KEY, Value::Text(UnicodeString::new_nul(&record.to_string())));
+        let mut record = link_json(link.get("settings").cloned().unwrap_or(J::Null), link);
+        record.insert("command".into(), DEVELOP_LAYER_RECORD.into());
+        record.insert("fltr".into(), fltr_hash(&d).into());
+        set(&mut d, camera_raw::PRIVATE_KEY, Value::Text(UnicodeString::new_nul(&J::Object(record).to_string())));
         return Ok(d);
     }
     // what reading the descriptor alone would give back
@@ -293,15 +292,29 @@ fn develop_export(f: &SmartFilter) -> Result<Descriptor, String> {
 //
 // A Develop layer (a smart object with a `develop` link) is written to PSD as the smart object it
 // is, with its develop as a Camera Raw Filter at the bottom of its smart-filter stack (what
-// Photoshop shows), marked with our private record `{"command": "developLayer", "settings",
-// "photo"}` in the filter item. On import the marked filter is taken out of the stack and becomes
-// the layer's link again (Photoshop's edits to the filter apply over our settings).
+// Photoshop shows), marked with our private record (`{"command": "developLayer", "settings"}`
+// plus the `LINK_FIELDS`) in the filter item. On import the marked filter is taken out of the
+// stack and becomes the layer's link again (Photoshop's edits to the filter apply over our
+// settings).
 
 /// `command` of a Develop layer's private record.
 pub const DEVELOP_LAYER_RECORD: &str = "developLayer";
-/// Params key of the Camera Raw Filter that carries a Develop layer's link
-/// (`{"settings", "photo"}`); develop-settings parsing ignores `__` keys.
+/// Params key of the Camera Raw Filter that carries a Develop layer's link (`settings` plus the
+/// `LINK_FIELDS`); develop-settings parsing ignores `__` keys.
 pub const DEVELOP_LAYER_MARKER: &str = "__developLayer";
+/// The fields of a Develop layer's link besides `settings`, as its private record and its filter
+/// marker name them; `develop_layer_filter` and `resolve_develop_layers` map them to `DevelopLink`.
+const LINK_FIELDS: [&str; 4] = ["photo", "library", "source", "libraryBaseline"];
+
+/// A Develop layer's link as JSON: `settings` and the [`LINK_FIELDS`] of `from` (a private record
+/// or a marker), null where `from` lacks one.
+fn link_json(settings: J, from: &J) -> Map<String, J> {
+    let mut link = Map::from_iter([("settings".to_string(), settings)]);
+    for key in LINK_FIELDS {
+        link.insert(key.into(), from.get(key).cloned().unwrap_or(J::Null));
+    }
+    link
+}
 
 /// The Camera Raw Filter a Develop layer is written as.
 pub fn develop_layer_filter(link: &photocraft_doc::DevelopLink) -> SmartFilter {
