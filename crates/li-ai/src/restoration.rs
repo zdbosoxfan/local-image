@@ -324,10 +324,12 @@ fn execute_checked(client: &ComfyClient, task: Task, source: &RgbaImage, ctl: &J
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use image::Rgba;
 
     #[test]
-    fn ds2_probe_honours_timeout_and_cancellation() {
-        const CHILD: &str = "LI_DS2_PROBE_CHILD";
+    fn probe_honours_timeout_and_cancellation() {
+        const CHILD: &str = "LI_RESTORATION_PROBE_CHILD";
         if std::env::var_os(CHILD).is_some() {
             std::thread::sleep(std::time::Duration::from_secs(20));
             return;
@@ -338,7 +340,7 @@ mod tests {
                 ctl.cancel();
             }
             let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-            command.args(["--exact", "restoration::tests::ds2_probe_honours_timeout_and_cancellation"]).env(CHILD, "1");
+            command.args(["--exact", "restoration::tests::probe_honours_timeout_and_cancellation"]).env(CHILD, "1");
             let error = probe_output(&mut command, &ctl, std::time::Duration::from_millis(75)).unwrap_err();
             if cancelled {
                 assert!(error.is::<lightcraft_sysmem::jobs::Cancelled>());
@@ -349,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn ds2_admission_rejects_changed_models_before_submission() {
+    fn admission_rejects_changed_models_before_submission() {
         let server = crate::mock::MockComfy::start().unwrap();
         let client = ComfyClient::new(server.host());
         let image = RgbaImage::new(8, 8);
@@ -357,9 +359,6 @@ mod tests {
         assert!(error.to_string().contains("model changed"));
         assert!(server.prompts().is_empty());
     }
-
-    use super::*;
-    use image::Rgba;
 
     fn info() -> ObjectInfo {
         ObjectInfo(crate::mock::object_info())

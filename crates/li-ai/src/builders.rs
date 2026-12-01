@@ -691,7 +691,7 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn ds_finding_flux_refine_batch_is_not_squared() {
+fn flux_refine_batch_is_not_squared() {
     let family = crate::family::registry().family("flux2-klein").unwrap();
     for task in [Task::Create, Task::Refine { denoise: 1.0 }, Task::Refine { denoise: 0.4 }] {
         let mut p = Params::create("a cat", 128, 128, 3, 4, 1.0);

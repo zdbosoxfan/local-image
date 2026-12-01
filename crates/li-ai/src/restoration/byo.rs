@@ -62,7 +62,7 @@ pub fn excluded(text: &str) -> bool {
 }
 
 /// Conservative name recognition: generic Epoch99/last.ckpt files need a named folder/node.
-/// LEDNet and earlier GFPGAN/RestoreFormer versions are not the owner-approved BYO models.
+/// LEDNet, GFPGAN before v1.4 and RestoreFormer before ++ are not recognised.
 pub fn recognise(text: &str) -> Option<Kind> {
     if excluded(text) {
         return None;
@@ -656,16 +656,15 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
-}
 
-#[cfg(test)]
-#[test]
-fn ds2_byo_same_name_in_different_folders_remains_visible() {
-    let files = [
-        InstalledFile { folder: "folder-a".into(), name: "CodeFormer.pth".into() },
-        InstalledFile { folder: "folder-b".into(), name: "CodeFormer.pth".into() },
-    ];
-    let models = detect(&ObjectInfo::default(), &files);
-    assert_eq!(models.len(), 2);
-    assert_ne!(models[0].identity("host"), models[1].identity("host"));
+    #[test]
+    fn same_name_in_different_folders_remains_visible() {
+        let files = [
+            InstalledFile { folder: "folder-a".into(), name: "CodeFormer.pth".into() },
+            InstalledFile { folder: "folder-b".into(), name: "CodeFormer.pth".into() },
+        ];
+        let models = detect(&ObjectInfo::default(), &files);
+        assert_eq!(models.len(), 2);
+        assert_ne!(models[0].identity("host"), models[1].identity("host"));
+    }
 }

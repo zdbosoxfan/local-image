@@ -468,7 +468,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn review_upscaler_download_pins_are_exact_and_immutable() {
+    fn upscaler_download_pins_are_exact_and_immutable() {
         for key in ["bsrgan-2x", "bsrgan-4x", "realplksr-2x", "realplksr-4x"] {
             let file = &crate::catalog::preset(crate::ModelId::intern(key), "default").unwrap().files[0];
             validate_pinned_weights(file).unwrap();
@@ -618,26 +618,25 @@ mod tests {
         assert!(!dir.join("loras/sub/style.safetensors").exists() && dir.join("secret.txt").exists());
         std::fs::remove_dir_all(dir).ok();
     }
-}
 
-#[cfg(test)]
-#[test]
-fn ds2_verified_external_preset_can_already_be_installed() {
-    use sha2::Digest;
-    let dir = std::env::temp_dir().join(format!("ds2-installed-{}", uuid::Uuid::new_v4()));
-    let mut preset = crate::catalog::preset(crate::ModelId::SeedVr2, "fp16").unwrap().clone();
-    preset.files.truncate(1);
-    let file = &mut preset.files[0];
-    file.name = "CodeFormer.pth".into();
-    file.folder = "upscale_models".into();
-    file.url = "https://example.invalid/CodeFormer.pth".into();
-    file.bytes = 7;
-    file.sha256 = format!("{:x}", sha2::Sha256::digest(b"weights"));
-    let path = target_path(&dir, file);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, b"weights").unwrap();
-    download_preset(&dir, &preset, &JobControl::new(), &|_| {}).unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(download_preset(&dir, &preset, &JobControl::new(), &|_| {}).unwrap_err().to_string().contains("user-installed only"));
-    std::fs::remove_dir_all(dir).unwrap();
+    #[test]
+    fn verified_external_preset_is_accepted_only_when_already_installed() {
+        use sha2::Digest;
+        let dir = std::env::temp_dir().join(format!("li-installed-{}", uuid::Uuid::new_v4()));
+        let mut preset = crate::catalog::preset(crate::ModelId::SeedVr2, "fp16").unwrap().clone();
+        preset.files.truncate(1);
+        let file = &mut preset.files[0];
+        file.name = "CodeFormer.pth".into();
+        file.folder = "upscale_models".into();
+        file.url = "https://example.invalid/CodeFormer.pth".into();
+        file.bytes = 7;
+        file.sha256 = format!("{:x}", sha2::Sha256::digest(b"weights"));
+        let path = target_path(&dir, file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"weights").unwrap();
+        download_preset(&dir, &preset, &JobControl::new(), &|_| {}).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(download_preset(&dir, &preset, &JobControl::new(), &|_| {}).unwrap_err().to_string().contains("user-installed only"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
