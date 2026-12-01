@@ -20,7 +20,7 @@ fn profile() -> LcpCorrection {
     }
 }
 #[test]
-fn lenscorr_merge_selects_embedded_then_lensfun_then_lcp_without_stacking() {
+fn lens_providers_prefer_embedded_then_lensfun_then_lcp_without_stacking() {
     let src = RgbFrame::filled(120, 80, [0.2; 3]);
     let db = LensCorrection {
         diag_norm: 2.0,
@@ -75,7 +75,7 @@ fn lenscorr_merge_selects_embedded_then_lensfun_then_lcp_without_stacking() {
     assert!(frame_for(&src, &info, &s, false).warp.is_none());
 }
 #[test]
-fn lenscorr_merge_sony_handoff_and_baked_dng_do_not_receive_fallbacks() {
+fn sony_lens_data_and_baked_dng_get_no_fallback_provider() {
     let src = RgbFrame::filled(120, 80, [0.2; 3]);
     let sony =
         SonyLensData { distortion: vec![0, -100, -200], ca_red: vec![0, 500, 1000], ca_blue: vec![0, -500, -1000], vignetting: vec![0, 1000, 2000] };
