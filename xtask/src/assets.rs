@@ -112,9 +112,12 @@ fn build_output(path: &str) -> bool {
     path.split('/').rev().skip(1).any(|c| c == "target")
 }
 
+/// The attribution tables and whether each one is LightCraft's (for `relocated`).
+const TABLES: [(&str, bool); 2] = [("assets/ATTRIBUTION-lightcraft.md", true), ("licenses/photocraft-ATTRIBUTION.md", false)];
+
 pub fn run(root: &Path) -> Result<()> {
     let mut patterns = Vec::new();
-    for (table, lightcraft) in [("assets/ATTRIBUTION-lightcraft.md", true), ("licenses/photocraft-ATTRIBUTION.md", false)] {
+    for (table, lightcraft) in TABLES {
         let contents = std::fs::read_to_string(root.join(table)).with_context(|| table.to_string())?;
         for row in contents.lines().filter(|l| l.starts_with('|')) {
             let columns: Vec<_> = row.split('|').collect();
@@ -167,6 +170,23 @@ mod tests {
     #[test]
     fn repository_assets_have_attribution_coverage() {
         run(&crate::root()).expect("every tracked asset must have provenance and licence coverage");
+    }
+
+    #[test]
+    fn app_icon_has_one_row_with_its_gpl_licence() {
+        let icon = "assets/app-icon/local-image-1024.png";
+        let mut rows = Vec::new();
+        for (table, _) in TABLES {
+            let contents = std::fs::read_to_string(crate::root().join(table)).expect(table);
+            for row in contents.lines().filter(|l| l.starts_with('|')) {
+                let columns: Vec<_> = row.split('|').collect();
+                if columns.len() >= 7 && code_spans(columns[1]).any(|p| matches(p, icon)) {
+                    rows.push(format!("{table}: {row}"));
+                    assert!(columns[5].contains("GPL-3.0-or-later") && !columns[5].contains("MIT"), "{table}: {row}");
+                }
+            }
+        }
+        assert_eq!(rows.len(), 1, "{rows:#?}");
     }
 
     #[test]
