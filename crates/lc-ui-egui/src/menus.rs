@@ -235,7 +235,6 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     ("dialog.cull", "Assisted Culling…", None, "Photo"),
     ("app.help", "Local Image Help", Some("F1"), "Help"),
     ("app.feedback", "Send Feedback…", None, "Help"),
-    ("app.website", "Local Image Website", None, "Help"),
     ("app.github", "Local Image on GitHub", None, "Help"),
     ("app.artcraft", "ArtCraft Website", None, "Help"),
     ("app.shortcuts", "Keyboard Shortcuts", Some("Cmd+/"), "Help"),
@@ -1437,7 +1436,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             crate::control::export_active(app, p)
         }
         "app.showInFinder" => show_in_finder(app),
-        "app.website" | "app.github" | "app.artcraft" | "app.help" | "app.feedback" => {
+        "app.github" | "app.artcraft" | "app.help" | "app.feedback" => {
             let url = crate::links::url_of(id).unwrap_or(crate::links::WEBSITE);
             crate::links::open(app, url)
         }
