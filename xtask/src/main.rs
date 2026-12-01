@@ -1214,6 +1214,34 @@ mod tests {
         assert!(error.contains("0 checked, 2 unchecked"), "{error}");
     }
 
+    /// Jobs run every crate's build scripts after checkout, so no workflow may fall back to the
+    /// repository's default token scope or leave the token in .git/config.
+    #[test]
+    fn workflows_scope_the_token_and_drop_checkout_credentials() -> Result<()> {
+        let indent = |line: &str| line.len() - line.trim_start().len();
+        let mut failures = Vec::new();
+        for entry in std::fs::read_dir(root().join(".github/workflows"))? {
+            let path = entry?.path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path)?;
+            let lines: Vec<&str> = text.lines().collect();
+            if !lines.iter().any(|line| line.starts_with("permissions:")) {
+                failures.push(format!("{name}: no top-level permissions"));
+            }
+            for (i, line) in lines.iter().enumerate() {
+                if !line.trim_start().starts_with("- uses: actions/checkout@") {
+                    continue;
+                }
+                let mut step = lines[i + 1..].iter().take_while(|next| next.trim().is_empty() || indent(next) > indent(line));
+                if !step.any(|next| next.trim() == "persist-credentials: false") {
+                    failures.push(format!("{name}:{}: checkout keeps credentials", i + 1));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+        Ok(())
+    }
+
     #[test]
     fn recorded_upstream_projects_are_supported() -> Result<()> {
         let ports = parse_ports(&std::fs::read_to_string(root().join("docs/PORTS.md"))?);

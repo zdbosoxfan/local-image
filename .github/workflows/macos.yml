@@ -6,6 +6,8 @@ on:
         description: 'Run full hardware acceptance on a trusted self-hosted Mac labelled metal'
         type: boolean
         default: false
+permissions:
+  contents: read
 concurrency:
   group: macos-${{ github.ref }}
   cancel-in-progress: true
@@ -28,6 +30,8 @@ jobs:
     runs-on: ${{ inputs.metal_runner && fromJSON('["self-hosted", "macOS", "ARM64", "metal"]') || 'macos-15' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Verify native Apple Silicon host
         run: test "$(uname -m)" = arm64
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
