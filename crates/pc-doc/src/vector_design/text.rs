@@ -1,7 +1,8 @@
-//! V6 path text data, following SVG 2 textPath's path/offset/side model.
+//! Path text data, following SVG 2 textPath's path/offset/side model.
 //! Offsets here are fractions of total arc length; importers convert absolute SVG lengths.
 //! Text stays owned by the existing TextLayer; its transform maps this text-space path.
 use crate::Path;
+use crate::serde_defaults::{is_false, is_one, is_zero, one};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PathText {
@@ -22,18 +23,6 @@ pub enum PathTextAlign {
     Ascender,
     Center,
     Descender,
-}
-fn one() -> f64 {
-    1.0
-}
-fn is_zero(v: &f64) -> bool {
-    *v == 0.0
-}
-fn is_one(v: &f64) -> bool {
-    *v == 1.0
-}
-fn is_false(v: &bool) -> bool {
-    !*v
 }
 fn is_baseline(v: &PathTextAlign) -> bool {
     *v == PathTextAlign::Baseline
