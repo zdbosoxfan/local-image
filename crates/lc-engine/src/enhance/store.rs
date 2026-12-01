@@ -1,11 +1,12 @@
-//! The content-addressed store of AI Remove patches beside the catalog.
+//! The content-addressed store of AI results beside the catalog.
 //! Generated pixels stay re-editable and undoable without TIFF copies of photos.
-//! `<library>/Patches/remove/<key>.lip` stores a removal's linear RGBA patch.
+//! `<library>/Patches/remove/<key>.lip` stores an AI removal's linear RGBA patch and
+//! `<library>/Patches/denoise/<key>.lip` an AI Denoise result (RGB).
 //!
 //! Keys are 32 hex digits naming the inputs (source photo content, stroke / model, engine, seed),
-//! so a key always names the same pixels. Files are written durably (an AI result can't always be
-//! made again the same way). Without a library on disk (demo, tests, the web) results live in
-//! memory for the session.
+//! so a key always names the same pixels; a denoise preview's key adds `-<edge>`. Files are
+//! written durably (an AI result can't always be made again the same way). Without a library on
+//! disk (demo, tests, the web) results live in memory for the session.
 //!
 //! `.lip` files: `LIPX`, format version, channels (3 or 4), encoding, two reserved bytes, width
 //! and height (u32 LE), then zlib-deflated u16 LE samples, interleaved. Encoding 1 stores colour
@@ -111,7 +112,8 @@ pub fn key_of(parts: &[&str]) -> String {
     h.finish().to_string()
 }
 
-/// A key is 32 lowercase hex digits (anything else never names a file).
+/// Whether `key` can name a file: 32 to 40 lowercase hex digits and dashes (a [`key_of`] key, or
+/// a denoise preview's `<key>-<edge>`). Anything else never names a file.
 pub fn valid_key(key: &str) -> bool {
     (32..=40).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b) || b == b'-')
 }
