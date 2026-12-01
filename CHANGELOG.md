@@ -55,6 +55,12 @@ All notable changes to Local Image are recorded here. The format follows
   a curve is picked; photos set to Sigmoid or Camera keep them. Soft Film chosen from now on is
   kept. The Settings > Import default look keeps the value it is set to.
 
+### Fixed
+
+- Develop, Camera look: a DNG with its own camera profile (DJI drone DNGs, Lightroom-converted
+  DNGs) follows that profile's tone curve under the Automatic profile when the camera's JPEG gives
+  no curve, instead of a generic or maker curve. An identity curve still falls back to the maker's.
+
 ### Security
 
 - HEIF decoding bounds metadata parsing, extent-record allocations, item reconstruction,

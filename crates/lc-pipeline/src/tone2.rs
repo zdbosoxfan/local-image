@@ -360,7 +360,8 @@ fn profile_picked(s: &lightcraft_develop::DevelopSettings) -> bool {
 /// curve (`ProfileToneCurve`) of a picked camera profile at its own samples, else Soft Film's. An
 /// identity curve counts as none: most bundled profiles carry one in place of a rendition of their
 /// own. The Camera look uses a picked profile's curve, else the camera's curve (fitted to its JPEG,
-/// else the maker's), else the DNG profile's. Soft Film and Sigmoid always use their own curves.
+/// else a DNG's own profile curve, else the maker's), else the DNG profile's. Soft Film and Sigmoid
+/// always use their own curves.
 pub fn base_curve(s: &lightcraft_develop::DevelopSettings, info: &crate::SourceInfo) -> BaseCurve {
     use lightcraft_develop::Look;
     match s.look {
@@ -368,7 +369,7 @@ pub fn base_curve(s: &lightcraft_develop::DevelopSettings, info: &crate::SourceI
             .camera_profile
             .as_ref()
             .and_then(|p| p.tone_curve.as_ref())
-            .filter(|c| profile_picked(s) && !c.points.iter().all(|p| p[0] == p[1]))
+            .filter(|c| profile_picked(s) && !c.is_identity())
             .map_or(BaseCurve::Adobe, |c| BaseCurve::Profile(c.clone())),
         Look::Sigmoid => BaseCurve::Sigmoid(Sigmoid::default_curve()),
         Look::Camera => {
