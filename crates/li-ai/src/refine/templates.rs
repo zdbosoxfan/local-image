@@ -22,9 +22,7 @@ pub fn template_matches(template: &Value, name: &str, bytes: u64, sha256: &str, 
         .flatten()
         .chain(template["definitions"]["subgraphs"].as_array().into_iter().flatten().flat_map(|g| g["nodes"].as_array().into_iter().flatten()));
     for model in nodes.flat_map(|n| n["properties"]["models"].as_array().into_iter().flatten()) {
-        let folder = model["directory"].as_str().unwrap_or("");
-        let role_matches = if checkpoint { folder == "checkpoints" } else { matches!(folder, "diffusion_models" | "unet" | "unet_gguf") };
-        if !role_matches || !model["name"].as_str().is_some_and(|n| normalized_name(n) == normalized_name(name)) {
+        if !declares_main(model, name, checkpoint) {
             continue;
         }
         found = true;
@@ -45,6 +43,13 @@ pub fn template_matches(template: &Value, name: &str, bytes: u64, sha256: &str, 
         }
     }
     found
+}
+
+/// Whether a template model entry names `name` in the folder its role loads from.
+fn declares_main(model: &Value, name: &str, checkpoint: bool) -> bool {
+    let folder = model["directory"].as_str().unwrap_or("");
+    let role_matches = if checkpoint { folder == "checkpoints" } else { matches!(folder, "diffusion_models" | "unet" | "unet_gguf") };
+    role_matches && model["name"].as_str().is_some_and(|n| normalized_name(n) == normalized_name(name))
 }
 
 fn mark(w: &mut CustomWorkflow, kind: FieldKind, node: &str, input: &str) {
@@ -121,11 +126,7 @@ fn activate_template_branch(template: &Value, installed: &InstalledModel) -> Val
         if depth > 16 {
             return false;
         }
-        let direct = node["properties"]["models"].as_array().into_iter().flatten().any(|m| {
-            let folder = m["directory"].as_str().unwrap_or("");
-            let fits = if role == Role::Checkpoint { folder == "checkpoints" } else { matches!(folder, "diffusion_models" | "unet" | "unet_gguf") };
-            fits && m["name"].as_str().is_some_and(|n| normalized_name(n) == normalized_name(main))
-        });
+        let direct = node["properties"]["models"].as_array().into_iter().flatten().any(|m| declares_main(m, main, role == Role::Checkpoint));
         direct
             || node["type"]
                 .as_str()

@@ -43,17 +43,17 @@ use crate::comfy::{ComfyClient, JobControl};
 use crate::ops::{Ai, GenerateMode, GenerateRequest};
 
 pub const CREATE_PROMPT: &str = "A single bright red ball in the centre of a plain white background, studio product photo, no other objects.";
-pub const EDIT_PROMPT: &str = "Make the ball blue. Keep everything else exactly the same.";
-pub const FILL_PROMPT: &str = "a red ball";
+const EDIT_PROMPT: &str = "Make the ball blue. Keep everything else exactly the same.";
+const FILL_PROMPT: &str = "a red ball";
 /// The fill test's selection (fractions of the test picture: around its sun).
-pub const MASK_BOX: (f32, f32, f32, f32) = (0.70, 0.12, 0.86, 0.34);
+const MASK_BOX: (f32, f32, f32, f32) = (0.70, 0.12, 0.86, 0.34);
 /// Longest a single test render may take.
-pub const RENDER_TIMEOUT: Duration = Duration::from_secs(600);
+const RENDER_TIMEOUT: Duration = Duration::from_secs(600);
 /// How long to wait for someone else's queue before giving up (nothing is recorded).
 pub const BUSY_WAIT: Duration = Duration::from_secs(120);
 /// How long a test prompt may wait in ComfyUI's queue while nothing runs before ComfyUI's prompt
 /// worker is taken to have stopped (seen on 0.42.5 after `/free` followed failed runs).
-pub const STALL_LIMIT: Duration = Duration::from_secs(60);
+const STALL_LIMIT: Duration = Duration::from_secs(60);
 /// A verification lock whose holder hasn't confirmed it for this long is taken over.
 const LOCK_STALE: Duration = Duration::from_secs(120);
 const LOCK_HEARTBEAT: Duration = Duration::from_secs(20);
@@ -101,7 +101,7 @@ fn in_centre(x: u32, y: u32, w: u32, h: u32) -> bool {
 }
 
 /// Measures an image (downsampled to 128 px), against `source` for the ring difference.
-pub fn metrics(img: &RgbImage, source: Option<&RgbImage>) -> Metrics {
+fn metrics(img: &RgbImage, source: Option<&RgbImage>) -> Metrics {
     let s = small(img);
     let (w, h) = s.dimensions();
     let n = f64::from(w * h).max(1.0);
@@ -166,7 +166,7 @@ pub fn metrics(img: &RgbImage, source: Option<&RgbImage>) -> Metrics {
 }
 
 /// The hard image failure, if any: `black`, `white`, `flat` or `noise`.
-pub fn image_failure(m: &Metrics) -> Option<&'static str> {
+fn image_failure(m: &Metrics) -> Option<&'static str> {
     if m.luma_mean < BLACK_LUMA {
         Some("black")
     } else if m.luma_mean > WHITE_LUMA && m.luma_std < FLAT_STD {
@@ -180,11 +180,11 @@ pub fn image_failure(m: &Metrics) -> Option<&'static str> {
     }
 }
 
-pub fn create_warnings(m: &Metrics) -> Vec<String> {
+fn create_warnings(m: &Metrics) -> Vec<String> {
     if m.red_centre < PROMPT_RED || m.ring_luma < PROMPT_RING_LUMA { vec!["VerifyWarning:prompt".into()] } else { Vec::new() }
 }
 
-pub fn edit_warnings(m: &Metrics) -> Vec<String> {
+fn edit_warnings(m: &Metrics) -> Vec<String> {
     if m.blue_centre < EDIT_BLUE || m.ring_diff > EDIT_RING_DIFF { vec!["VerifyWarning:edit".into()] } else { Vec::new() }
 }
 
@@ -198,7 +198,7 @@ pub fn fill_mask(w: u32, h: u32) -> GrayImage {
 }
 
 /// Mean absolute difference inside and outside `mask`.
-pub fn masked_difference(a: &RgbImage, b: &RgbImage, mask: &GrayImage) -> (f64, f64) {
+fn masked_difference(a: &RgbImage, b: &RgbImage, mask: &GrayImage) -> (f64, f64) {
     let b = if b.dimensions() == a.dimensions() { b.clone() } else { image::imageops::resize(b, a.width(), a.height(), image::imageops::FilterType::Triangle) };
     let (mut inside, mut ni, mut outside, mut no) = (0.0, 0.0, 0.0, 0.0);
     for (x, y, p) in a.enumerate_pixels() {
@@ -230,7 +230,7 @@ fn fill_box(w: u32, h: u32, inset: f32) -> (u32, u32, u32, u32) {
 /// replaces almost entirely) must not be black or noise, and the rest of the picture must be
 /// unchanged. A selection with no red in it gets a warning: the fill didn't paint the red ball
 /// asked for.
-pub fn judge_fill(picture: &RgbImage, mask: &GrayImage, out: &RgbImage, r: &mut CapabilityResult) {
+fn judge_fill(picture: &RgbImage, mask: &GrayImage, out: &RgbImage, r: &mut CapabilityResult) {
     let (w, h) = picture.dimensions();
     let out = if out.dimensions() == (w, h) { out.clone() } else { image::imageops::resize(out, w, h, image::imageops::FilterType::Triangle) };
     let (inside, outside) = masked_difference(picture, &out, mask);
@@ -311,8 +311,7 @@ pub struct Stalled;
 
 impl std::fmt::Display for Stalled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let text = super::issue::CATALOGUE.iter().find(|(c, _, _)| *c == "Stalled").map(|(_, _, t)| *t);
-        f.write_str(text.unwrap_or("ComfyUI stopped processing prompts. Restart it, then verify again."))
+        f.write_str(&super::issue::Issue::new("Stalled", None, &[]).english())
     }
 }
 
@@ -380,7 +379,7 @@ impl Watch {
 }
 
 /// Waits for ComfyUI's queue to be empty (up to [`BUSY_WAIT`]).
-pub fn wait_idle(client: &ComfyClient, ctl: &JobControl) -> Result<bool> {
+fn wait_idle(client: &ComfyClient, ctl: &JobControl) -> Result<bool> {
     let start = Instant::now();
     loop {
         ctl.check()?;
