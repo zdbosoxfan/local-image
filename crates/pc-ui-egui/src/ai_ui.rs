@@ -176,6 +176,25 @@ pub fn status() -> EngineStatus {
     shared().status.lock().map(|s| s.clone()).unwrap_or_default()
 }
 
+/// The AI settings for code that runs every frame: read again after a save or two seconds
+/// later, not once per card on every frame.
+pub(crate) fn frame_settings() -> AiSettings {
+    thread_local! { static CACHE: std::cell::RefCell<Option<(Instant, u64, AiSettings)>> = const { std::cell::RefCell::new(None) }; }
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let revision = li_ai::settings::revision();
+        if let Some((at, read, settings)) = cache.as_ref()
+            && *read == revision
+            && at.elapsed() < Duration::from_secs(2)
+        {
+            return settings.clone();
+        }
+        let settings = AiSettings::load();
+        *cache = Some((Instant::now(), revision, settings.clone()));
+        settings
+    })
+}
+
 #[cfg(test)]
 pub(crate) static AI_TEST_LOCK: Mutex<()> = Mutex::new(());
 
