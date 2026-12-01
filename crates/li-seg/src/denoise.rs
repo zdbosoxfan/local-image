@@ -387,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn blend_weights_never_vanish_and_feather_inner_edges() {
+    fn inner_tile_edges_feather_and_image_borders_keep_full_weight() {
         // an inner edge starts at zero and ramps up; the image border keeps full weight
         assert_eq!(axis_weight(0, 256, 32, true, true), 0.0);
         assert!(axis_weight(20, 256, 32, true, true) > 0.0 && axis_weight(20, 256, 32, true, true) < 1.0);
