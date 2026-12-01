@@ -9,21 +9,21 @@ mod routes;
 
 /// An upstream clone (`upstream/photocraft`: a base commit, then `moved`, the commit that moved
 /// crates/cms away) and our repository (`ours`) holding the base's blur.rs at its mapped path.
-struct PortFixture {
-    dir: PathBuf,
-    clone: PathBuf,
-    ours: PathBuf,
+pub(in crate::upstream) struct PortFixture {
+    pub(in crate::upstream) dir: PathBuf,
+    pub(in crate::upstream) clone: PathBuf,
+    pub(in crate::upstream) ours: PathBuf,
     moved: String,
 }
 
-const PORTS_INTRO: &str = "# Ports\n\nIntro.\n";
+pub(in crate::upstream) const PORTS_INTRO: &str = "# Ports\n\nIntro.\n";
 
 fn blur(changes: &[(usize, &str)]) -> String {
     (1..=20).map(|i| changes.iter().find(|(n, _)| *n == i).map_or(format!("line {i}\n"), |(_, l)| format!("{l}\n"))).collect()
 }
 
 impl PortFixture {
-    fn new(name: &str) -> Self {
+    pub(in crate::upstream) fn new(name: &str) -> Self {
         let dir = temp_dir(name);
         let (clone, ours) = (dir.join("upstream/photocraft"), dir.join("ours"));
         let mut fixture = PortFixture { dir, clone, ours, moved: String::new() };
@@ -53,21 +53,21 @@ impl PortFixture {
         fixture
     }
 
-    fn write(&self, repo: &Path, path: &str, text: &str) {
+    pub(in crate::upstream) fn write(&self, repo: &Path, path: &str, text: &str) {
         write_file(repo, path, text);
     }
 
-    fn rename_upstream(&self, from: &str, to: &str) {
+    pub(in crate::upstream) fn rename_upstream(&self, from: &str, to: &str) {
         let to = self.clone.join(to);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         std::fs::rename(self.clone.join(from), to).unwrap();
     }
 
-    fn commit_upstream(&self, message: &str) -> String {
+    pub(in crate::upstream) fn commit_upstream(&self, message: &str) -> String {
         commit_all(&self.clone, message)
     }
 
-    fn commit_ours(&self, message: &str) {
+    pub(in crate::upstream) fn commit_ours(&self, message: &str) {
         commit_all(&self.ours, message);
     }
 
@@ -90,16 +90,16 @@ impl PortFixture {
         }
     }
 
-    fn read(&self, path: &str) -> String {
+    pub(in crate::upstream) fn read(&self, path: &str) -> String {
         std::fs::read_to_string(self.ours.join(path)).unwrap()
     }
 
-    fn blob_less(&self) {
+    pub(in crate::upstream) fn blob_less(&self) {
         blob_less_clone(&self.dir, &self.clone);
     }
 
     /// Whether the upstream clone holds `blob`, without fetching it.
-    fn has_blob(&self, blob: &str) -> bool {
+    pub(in crate::upstream) fn has_blob(&self, blob: &str) -> bool {
         Command::new("git").env("GIT_NO_LAZY_FETCH", "1").arg("-C").arg(&self.clone).args(["cat-file", "-e", blob]).status().unwrap().success()
     }
 
