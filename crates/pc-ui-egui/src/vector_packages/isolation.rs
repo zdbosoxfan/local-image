@@ -152,7 +152,7 @@ pub fn bar(ui: &mut Ui, session: &mut Session, state: &mut State, text: impl Fn(
     }
     Ok(false)
 }
-/// All selection routes (Layers click/range, canvas, Select All, automation) use this query.
+/// Selects `ids` when all of them lie inside the isolation scope, and refuses otherwise.
 /// It changes only session selection fields, so view actions never alter doc revision.
 pub fn select(session: &mut Session, state: &State, ids: &[LayerId]) -> Result<()> {
     let st = session.active_mut().ok_or(EngineError::NoDocument)?;
@@ -180,7 +180,7 @@ pub struct Bridge {
     scope_generation: Option<u64>,
 }
 fn key() -> egui::Id {
-    egui::Id::new("vector-view-isolation-37")
+    egui::Id::new("vector-view-isolation")
 }
 pub fn bridge(ctx: &Context) -> Bridge {
     ctx.data(|d| d.get_temp(key())).unwrap_or_default()
