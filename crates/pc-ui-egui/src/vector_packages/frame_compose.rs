@@ -25,7 +25,7 @@ impl Metadata for NativeOnly {
         Ok(Options::default())
     }
     fn store(&self, _: &mut Document, _: LayerId, options: Options) -> Result<()> {
-        if options == Options::default() { Ok(()) } else { Err(error("frame composer metadata requires package 00 integration")) }
+        if options == Options::default() { Ok(()) } else { Err(error("non-default frame composer metadata cannot be saved in this document")) }
     }
 }
 #[derive(Clone, Debug, PartialEq)]
