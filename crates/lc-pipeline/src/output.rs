@@ -333,52 +333,6 @@ mod tests {
     }
 
     #[test]
-    fn proof_old_matrix_quality_comparison() {
-        use photocraft_cms::{Builtin, Intent, Transform};
-        let proof = Proof::default();
-        let params = proof.params(OutputSpace::Srgb).unwrap();
-        let matrix = OutputSpace::Srgb.from_working();
-        let lab = Transform::new(Builtin::Srgb.profile(), Builtin::LabD50.profile(), Intent::RelativeColorimetric, false).unwrap();
-        let mut max_delta_e = 0.0f32;
-        let mut sum_delta_e = 0.0;
-        let mut count = 0;
-        let mut old_time = std::time::Duration::ZERO;
-        let mut cms_time = std::time::Duration::ZERO;
-        // Small fixed chart: neutrals, primaries, secondaries and intermediate patches.
-        for r in [0.02, 0.18, 0.5, 0.9] {
-            for g in [0.02, 0.18, 0.5, 0.9] {
-                for b in [0.02, 0.18, 0.5, 0.9] {
-                    let rgb = [r, g, b];
-                    let old_start = std::time::Instant::now();
-                    let old_linear = matrix.map(|row| row.into_iter().zip(rgb).map(|(a, b)| a * b).sum());
-                    let old = crate::finish::gamut_map(old_linear, OutputSpace::Srgb.luma()).0.map(li_color::transfer::linear_to_srgb);
-                    old_time += old_start.elapsed();
-                    let cms_start = std::time::Instant::now();
-                    let new = params.apply(rgb);
-                    cms_time += cms_start.elapsed();
-                    let (mut a, mut z) = ([0.0; 3], [0.0; 3]);
-                    lab.eval(&old, &mut a).unwrap();
-                    lab.eval(&new, &mut z).unwrap();
-                    let de = ((a[0] - z[0]) * 100.0).hypot((a[1] - z[1]) * 255.0).hypot((a[2] - z[2]) * 255.0);
-                    max_delta_e = max_delta_e.max(de);
-                    sum_delta_e += de;
-                    count += 1;
-                }
-            }
-        }
-        println!(
-            "old matrix vs shared CMS reference: {count} chart patches, mean DeltaE76 {}, max {max_delta_e}; new exact-reference error 0",
-            sum_delta_e / count as f32
-        );
-        println!(
-            "64-patch scalar evaluation (not interactive): legacy matrix {} us; precise CMS {} us",
-            old_time.as_secs_f64() * 1e6,
-            cms_time.as_secs_f64() * 1e6
-        );
-        assert!(max_delta_e > 1.0, "chart detects the replaced mapping policy");
-    }
-
-    #[test]
     fn proof_profiles_roundtrip_cache_and_keys() {
         let old: Proof = serde_json::from_str(r#"{"space":"displayP3","destWarning":true}"#).unwrap();
         assert!(old.bpc && old.profile.is_none());
