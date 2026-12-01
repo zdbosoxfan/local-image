@@ -49,6 +49,11 @@
 //!     row). --dry-run prints the mapping, the row and `git apply --check`. --record only appends
 //!     the row, after a port finished by hand and committed; --files names our files when the map
 //!     cannot place the commit's paths. Unknown arguments are an error.
+//! cargo xtask port-sample [--upstream-dir DIR] [--list FILE]
+//!     a real `port` of each commit of FILE (default docs/upstream/sample-69.txt, `<repo> <sha>`
+//!     per line) on a throwaway worktree of HEAD, printed as a table: clean, merged (three-way),
+//!     conflict, refused or error, and files placed by following renames. Run it after each change
+//!     to `port` and compare with the file. Writes nothing to our branch or the clones; never fetches.
 //! cargo xtask upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV]
 //!     a markdown table of how each mapped directory of our committed tree differs from the
 //!     upstream at REV (default: its review cutoff): identical, changed and one-sided files, and
@@ -612,6 +617,7 @@ const USAGE: &str = "usage: cargo xtask <task>
   upstream-check [--offline]
   upstream-reviewed <repo> <sha> [--upstream-dir DIR]
   port <repo> <sha> [--upstream-dir DIR] [--dry-run | --allow-delete | --record [--files A,B]]
+  port-sample [--upstream-dir DIR] [--list FILE]
   upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV]
   upstream-report [--upstream-dir DIR] [--rows N]
   assets
@@ -662,6 +668,11 @@ fn main() -> Result<()> {
             }
             Err(e) => bail!("{e}\n{USAGE}"),
         },
+        Some("port-sample") => {
+            let list = value("--list").map_or_else(|| root().join(upstream::SAMPLE), PathBuf::from);
+            print!("{}", upstream::port_sample(&root(), &upstream_dir(), &list)?);
+            Ok(())
+        }
         Some("auto-port") => upstream::autoport::run(&root(), &args[1..]),
         Some(task @ ("adopt-move" | "adopt-split")) => upstream::adopt::run(task, &root(), &args[1..]),
         Some("upstream-status") => upstream::ledger::run(&root(), &args[1..]),
