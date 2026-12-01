@@ -11,8 +11,7 @@ darktable (GPL-3+), digiKam (GPL-2+) and the permissive projects (PhotoCraft and
 MIT/Apache-2.0, Compositor/OmaPhoto/PaintFE/Pinta MIT, Graphite Apache-2.0) may be ported, with
 notices kept in `licenses/`. Photopea is proprietary: behaviour only.
 
-**Status key:** ✅ shipped in this branch · 🔧 improved in this branch · 📋 planned (next) ·
-— not planned.
+**Status key:** ✅ shipped · 🔧 improved over PhotoCraft · 📋 planned (next) · — not planned.
 
 ## Headline findings
 
@@ -34,7 +33,7 @@ notices kept in `licenses/`. Photopea is proprietary: behaviour only.
 | --- | --- | --- |
 | Marquee, Lasso, Polygonal, Magnetic Lasso | PhotoCraft (audit: work well) | ✅ |
 | Magic Wand | PhotoCraft + Photoshop/Compositor **Sample Size** (point to 101×101 average) | 🔧 |
-| Quick Selection | PhotoCraft graph cut + **highlight-aware edges**: specular highlights (dichromatic model: body colour + white) enclosed by the painted colours are filled from their surroundings before the cut, so it no longer stops at them, while a real hole showing the background stays out; **Subject Assist** adds the installed U²-Net/IS-Net map as a weak prior | ✅ |
+| Quick Selection | PhotoCraft graph cut + **highlight-aware edges**: specular highlights (dichromatic model: body colour + white) enclosed by the painted colours are filled from their surroundings before the cut, so it does not stop at them, while a real hole showing the background stays out; **Subject Assist** adds the installed U²-Net/IS-Net map as a weak prior | ✅ |
 | Object Selection | PhotoCraft rectangle mode (excellent) + **click mode** from the local segmentation model (OmaPhoto's flood of the 320² probability map) | 🔧 |
 | Select › Subject | **Local U²-Net / IS-Net** on the CPU (`li-seg`, tract, pure Rust) when installed, PhotoCraft heuristic otherwise | 🔧 |
 | Select and Mask | PhotoCraft guided-filter refine + **Refine: Matting** (closed-form, He et al. 2010 matrix-free CG; Germer 2020 foreground colours) | 🔧 |
@@ -45,10 +44,10 @@ notices kept in `licenses/`. Photopea is proprietary: behaviour only.
 | Tool | Implementation | Status |
 | --- | --- | --- |
 | **AI Remove brush** (R) | FLUX.2 Klein + object-removal LoRA via ComfyUI, or on-device LaMa; red-outline input, Poisson blend; repair on its own layer | ✅ |
-| Content-Aware Fill | PhotoCraft PatchMatch/EM, **fixed**: full EM up to 400 px holes (was 96), re-synthesis from the upsampled match field each level, sharp final vote (low-cost quantile + spatial falloff), **Poisson seam correction**. Audit showed blurry fills with hard seams before | 🔧 |
-| Spot Healing | Same engine; **sampling context widened** to 3× brush (was brush + 8 px, which pasted unrelated texture) | 🔧 |
+| Content-Aware Fill | PhotoCraft PatchMatch/EM with full EM up to 400 px holes, re-synthesis from the upsampled match field each level, sharp final vote (low-cost quantile + spatial falloff) and **Poisson seam correction** | 🔧 |
+| Spot Healing | Same engine; **sampling context** of 3× brush, so it does not paste unrelated texture | 🔧 |
 | Healing Brush, Patch | PhotoCraft (audit: seamless) | ✅ |
-| Content-Aware Move | PhotoCraft; the audit's grey halo doesn't reproduce: regression tests cover opaque, feathered and transparent layers | ✅ |
+| Content-Aware Move | PhotoCraft; regression tests cover opaque, feathered and transparent layers (no grey halo) | ✅ |
 | Clone Stamp | PhotoCraft: Aligned, Sample (current / current & below / all layers), Clone Source panel with five sources, offset, scale and rotation — Photoshop parity (GIMP's Registered/Fixed modes not needed) | ✅ |
 | **Red Eye tool** (J group) | Red-pupil region grown from the click (GEGL / Pinta redness rule), holes filled, fitted and feathered; Pupil Size and Darken Amount | ✅ |
 | Seamless paste/clone | **Edit › Paste Special › Paste Seamless** and Clone Stamp **Seamless**: mean-value-coordinate cloning from Farbman et al. 2009 (adaptive boundary sampling, holes and separate parts; not GEGL's weights) | ✅ |
@@ -60,9 +59,9 @@ notices kept in `licenses/`. Photopea is proprietary: behaviour only.
 | Brush engine | PhotoCraft (Photoshop dynamics) + **centripetal Catmull–Rom stroke path** (Compositor/Krita) so fast curves stay round | 🔧 |
 | Soft round brushes | **Continuous coverage** (Compositor's idea): the dab density per unit length at the brush's spacing is integrated along the stroke (Gauss–Legendre, or a cumulative line-integral table for constant segments), so the mean density matches stamping at that spacing with no beading; hard, textured and dynamic brushes still stamp | ✅ |
 | Smudge | **Step ≤ max(1 px, 0.5 % of diameter)** (Compositor) to remove ribbing | 🔧 |
-| Airbrush build-up | Was a dead button and the UI never sent point times, so Airbrush presets never built up: strokes now carry timestamps and a held airbrush keeps depositing | ✅ |
-| Smoothing options | Was a dead button: Pulled String, Stroke Catch-up, Catch-up on Stroke End, Adjust for Zoom (the engine had them) | ✅ |
-| Symmetry | Was a dead button: Vertical, Horizontal, Diagonal and along the work path; Dual Axis, Radial and Mandala need multi-copy compositing | 🔧 |
+| Airbrush build-up | Strokes carry point timestamps, so a held airbrush keeps depositing | ✅ |
+| Smoothing options | Pulled String, Stroke Catch-up, Catch-up on Stroke End, Adjust for Zoom (the engine had them) | ✅ |
+| Symmetry | Vertical, Horizontal, Diagonal and along the work path; Dual Axis, Radial and Mandala need multi-copy compositing | 🔧 |
 | Stabilizer | Photoshop Smoothing (amount, Pulled String, catch-up, zoom-adjusted): covers Krita's stabilizer use | ✅ |
 | Pen pressure curve | Preferences › Tools › **Pen pressure curve**: Soft / Linear / Firm presets or an edited monotone curve (Krita's global tablet curve), applied to every pen sample | ✅ |
 | Blur tool | Photoshop behaviour (brush size and strength) kept; Compositor's separate radius not adopted | ✅ |
@@ -73,11 +72,11 @@ notices kept in `licenses/`. Photopea is proprietary: behaviour only.
 | Tool | Implementation | Status |
 | --- | --- | --- |
 | Free Transform, Warp, Perspective Warp, Puppet Warp | PhotoCraft | ✅ |
-| Liquify | PhotoCraft, **rim seam bug fixed** (strength now eases to 0 at the brush edge; was 0.5 at default density) | 🔧 |
+| Liquify | PhotoCraft; strength eases to 0 at the brush edge, so there is no rim seam | 🔧 |
 | Distort with folded/concave corners | Compositor's **two-triangle fallback**: a concave or self-crossing quad draws as two affine triangles (preview and result) instead of wrapping through the horizon; smart objects keep it as a fitted warp | ✅ |
 | Cage transform | **Edit › Transform › Cage**: draw a cage, ↩ to deform, drag its points, ↩ to commit; Green coordinates (Lipman et al. 2008) or mean value coordinates; pixel layers, linked masks, smart objects (as a smart filter) | ✅ |
 | Crop straighten | Options-bar angle, tilted frame preview with thirds; rotate + crop in one undo step | 🔧 |
-| Crop overlays | Was a dead button: Rule of Thirds, Grid, Diagonal, Triangle, Golden Ratio, None | ✅ |
+| Crop overlays | Rule of Thirds, Grid, Diagonal, Triangle, Golden Ratio, None | ✅ |
 | Perspective Crop | PhotoCraft homography + PaintFE's UI: drag a frame, drag its corners, ↩ straightens | ✅ |
 
 ### Filters and adjustments
@@ -85,11 +84,11 @@ notices kept in `licenses/`. Photopea is proprietary: behaviour only.
 | Item | Implementation | Status |
 | --- | --- | --- |
 | Blurs, distortions, Filter Gallery, 16 adjustment layers, layer styles | PhotoCraft (audit: work well) | ✅ |
-| Unsharp Mask / High Pass / Smart Sharpen | **Fast Gaussian path** (running-sum boxes; was a direct O(r) kernel, 129 s vs 4 s on 24 MP) | 🔧 |
+| Unsharp Mask / High Pass / Smart Sharpen | **Fast Gaussian path** (running-sum boxes: 4 s on 24 MP versus 129 s for a direct O(r) kernel) | 🔧 |
 | Reduce Noise | Luminance by **sliding 8×8 DCT shrinkage** (Yu & Sapiro 2011, GEGL `denoise-dct`) with sparsity-weighted aggregation; guided-filter chroma kept. NL-means next | 🔧 |
 | Frequency separation | GIMP Wavelet Decompose idea: Filter › Other › Frequency Separation makes Low + High (Linear Light) layers | ✅ |
 | Median / Dust & Scratches | **Sliding histogram** per row with a running median pointer (Huang, as Pinta), O(r) per pixel instead of an O(r²) gather and sort; exact path kept for r ≤ 2 and HDR values | ✅ |
-| Image Size Bicubic Smoother/Sharper/Automatic | Mitchell–Netravali (Smoother), Keys a = −0.75 (Sharper), Automatic picks by direction (they used to fall through to plain bicubic) | 🔧 |
+| Image Size Bicubic Smoother/Sharper/Automatic | Mitchell–Netravali (Smoother), Keys a = −0.75 (Sharper), Automatic picks by direction | 🔧 |
 | Camera raw | **LightCraft pipeline** for raw files (DNG matrices/profiles, colour fitted to the embedded JPEG for ARW/NEF/RW2, highlight reconstruction) → 16-bit ProPhoto document | ✅ |
 
 ### AI generation and AI compositing
@@ -112,17 +111,15 @@ notices kept in `licenses/`. Photopea is proprietary: behaviour only.
 
 ## Cataloguing
 
-**Shipped in this branch:** the Library mode. One window, two modes switched from the title bar
-(**Library | Editor**). The Library is LightCraft's UI and catalog (`~/Pictures/Local Image Library`,
-or `LOCAL_IMAGE_LIBRARY`); it keeps importing, exporting and saving while the editor is shown.
-**Edit in Local Image** renders a 16-bit TIFF stacked with the original and opens it in the editor
-in-process; switching back reloads the edit. The app reopens in the mode it was closed in.
+One window, three modules switched from the title bar: **Library | Develop | Compositing**
+([UI-DESIGN.md](UI-DESIGN.md)). The Library is LightCraft's UI and catalog (`~/Pictures/Local Image
+Library`, or `LOCAL_IMAGE_LIBRARY`); it keeps importing, exporting and saving while another module is
+shown.
 
-LightCraft already implements nearly all of Lightroom's Library module (import, grid/loupe/compare/
-survey, ratings/flags/labels, hierarchical keywords, metadata, filter bar, albums, smart albums,
-stacks, virtual copies, sync, batch rename, export presets, XMP sidecars, Edit-in round trip). Local
-Image hosts it as the **Library** mode next to the PhotoCraft **Edit** mode, with a shared filmstrip
-in the editor. Planned improvements (from darktable/digiKam): incremental queries off the UI thread
+LightCraft implements nearly all of Lightroom's Library module (import, grid/loupe/compare/survey,
+ratings/flags/labels, hierarchical keywords, metadata, filter bar, collections, smart collections,
+stacks, virtual copies, sync, batch rename, export presets, XMP sidecars, Edit in External Editor).
+Planned improvements (from darktable/digiKam): incremental queries off the UI thread
 (50k-photo responsiveness), a catalogued Folders panel with Synchronize, a similarity/duplicate
 index, darktable-style collections browser, sidecar change detection.
 
@@ -152,12 +149,4 @@ What the open model system takes from each source (notices in `licenses/model-sy
 | safetensors / GGUF headers | Apache-2.0 / MIT formats | Tensor names, shapes and ModelSpec metadata identify the family of installed files | `arch.rs` |
 | SwarmUI, InvokeAI | MIT, Apache-2.0 | Ideas only: model manager layout, architectures as data | `model_browser.rs` |
 | This repository | GPL-3.0 | Family profile updates, fetched by *Update Model Profiles* | `family.rs` |
-
-## Dead controls found and fixed
-
-PhotoCraft looked complete but several controls drew without doing anything. An audit for buttons
-whose clicks were ignored found eight, all now working: the airbrush, smoothing options and
-symmetry buttons (brush options bar), the crop overlay button, the tool-preset button (opens Tool
-Presets), and the History panel's Delete Current State, New Snapshot and New Document from Current
-State (snapshots are listed above the states; click restores, right-click deletes).
 
