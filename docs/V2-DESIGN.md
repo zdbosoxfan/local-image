@@ -1,8 +1,8 @@
 # Local Image 2 — product and interface design
 
-Status: design for the `v2` branch (October 2026). This document is the plan the V2 code follows:
-what the app is, how it is laid out, every user flow and how it was tested, and how the code is put
-together so that fixes from PhotoCraft and LightCraft flow in.
+Status: historical. This was the October 2026 design for Local Image 2: what the app is, how it is
+laid out, every user flow and how it was tested. It is kept for its flows and rationale; for the
+current crate layout see [DEVELOPMENT.md](DEVELOPMENT.md#layout).
 
 ## 1. What Local Image 2 is
 
@@ -287,15 +287,7 @@ the PhotoCraft Pro theme (one dark window, no extra chrome).
 
 ## 7. Architecture
 
-```
-apps/local-image          the desktop binary (window, services, raw import, branding)
-apps/local-image-cli      command-line automation
-crates/pc-*               PhotoCraft (engine, compositor, PSD, CMS, paint, egui UI), now in-tree
-crates/lc-*               LightCraft (raw, develop, pipeline, catalog, codecs, export), now in-tree
-crates/li-ai              ComfyUI client, family profiles, detection, workflow builders, custom
-                          workflows, presets, model browser data, downloads, library, setup, mock
-crates/li-seg             the local segmentation model (Quick selection and backgrounds on CPU)
-```
+The crate layout is in [DEVELOPMENT.md](DEVELOPMENT.md#layout).
 
 * `li-ai` modules: `family` (profiles and updates), `catalog` (models and presets from the
   profiles plus what is installed), `arch` (header detection), `inventory` (installed models and
@@ -303,7 +295,7 @@ crates/li-seg             the local segmentation model (Quick selection and back
   (workflow import), `presets`, `browser` (catalogues, cards, install plans), `download`
   (verified downloads), `ops` (every AI operation), `mock` and `mock_hub` (the test server).
 * AI features enter the editor through one engine module (`ai_cmds.rs`) and UI modules
-  (`ai_ui.rs`, `generate_ui.rs`, `model_browser.rs`, `filmstrip_ui.rs`, `lc_export_ui.rs`), plus
+  (`ai_ui.rs`, `generate_ui.rs`, `model_browser.rs`, `filmstrip_ui.rs`), plus
   small marked hooks (`// local-image:`) in the tool enum, toolbar groups, dock groups, menu catalog,
   preferences and branding.
 * Jobs: AI commands snapshot the document (`Arc` copy-on-write), run `li-ai` on a worker thread,
@@ -318,7 +310,6 @@ crates/li-seg             the local segmentation model (Quick selection and back
   redirect, unverified and gated refusals, the offline cache).
 * `cargo run -p li-ai --example mock_comfy -- 8199 <model folder>` serves ComfyUI and every model
   source for demos and screenshots (see the example's header for the environment variables).
-* The vendored test suites (PhotoCraft engine/UI, LightCraft raw/pipeline) still pass.
 * Integration tests drive the real app headlessly through PhotoCraft's control channel against the
   mock ComfyUI: each flow in §6 is a test.
 * Screenshots of every flow are captured offscreen with the snapshot tool and reviewed at 1440×900
