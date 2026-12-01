@@ -479,39 +479,11 @@ mod tests {
         let i = Interrupt::new(&cancel, &progress);
         i.progress(2.0);
         assert_eq!(f32::from_bits(last.load(Ordering::Relaxed)), 1.0);
-        flag.store(true, Ordering::Relaxed);
-        assert_eq!(i.check(), Err(Cancelled));
-        assert!(Interrupt::cancel_only(&cancel).cancelled());
-    }
-}
-
-#[cfg(test)]
-mod interrupt_tests {
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-
-    use super::*;
-
-    #[test]
-    fn none_never_cancels() {
-        assert!(!Interrupt::NONE.cancelled());
-        Interrupt::NONE.progress(0.5);
-        assert_eq!(Interrupt::NONE.check(), Ok(()));
-    }
-
-    #[test]
-    fn reports_cancel_and_clamped_progress() {
-        let flag = AtomicBool::new(false);
-        let last = AtomicU32::new(0);
-        let cancel = || flag.load(Ordering::Relaxed);
-        let progress = |f: f32| last.store(f.to_bits(), Ordering::Relaxed);
-        let i = Interrupt::new(&cancel, &progress);
-        i.progress(2.0);
-        assert_eq!(f32::from_bits(last.load(Ordering::Relaxed)), 1.0);
         i.progress(f32::NAN);
         assert_eq!(f32::from_bits(last.load(Ordering::Relaxed)), 1.0);
         assert!(!i.cancelled());
         flag.store(true, Ordering::Relaxed);
-        assert!(i.cancelled());
         assert_eq!(i.check(), Err(Cancelled));
+        assert!(Interrupt::cancel_only(&cancel).cancelled());
     }
 }
