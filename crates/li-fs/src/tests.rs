@@ -336,7 +336,6 @@ fn post_publication_sync_failure_never_claims_unchanged() {
     let dir = Dir::new();
     let target = dir.target();
     let fs = FaultFs { sync_error: true, ..Default::default() };
-    // FaultFs uses Cell for retry tests; the staging seam requires Send + Sync instead.
     atomic_write_with(&fs, RenameRetry { attempts: 0, first_delay_ms: 0 }, &target, b"new").unwrap();
     assert_eq!(fs::read(&target).unwrap(), b"new");
     dir.clean();
