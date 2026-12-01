@@ -1026,7 +1026,13 @@ fn profile_mismatch(s: &mut Session, p: &Value) -> Result<Value> {
         "convert" | "convertToWorking" => {
             let dst = s.color.working(mode);
             let (intent, bpc) = (s.color.settings.intent(), s.color.settings.bpc);
-            s.edit("Convert to Working RGB", |doc, _| convert_document(doc, &dst, intent, bpc))?;
+            let label = match mode_space(mode) {
+                ColorSpace::Cmyk => "Convert to Working CMYK",
+                ColorSpace::Gray => "Convert to Working Gray",
+                ColorSpace::Lab => "Convert to Working Lab",
+                _ => "Convert to Working RGB",
+            };
+            s.edit(label, |doc, _| convert_document(doc, &dst, intent, bpc))?;
             Ok(json!({"action": "converted", "profile": dst.description}))
         }
         "discard" | "off" => {
@@ -1519,6 +1525,16 @@ mod settings_tests {
         s.execute("color.profileMismatch", json!({"action": "discard"})).unwrap();
         assert!(s.active().unwrap().doc.icc_profile.is_none());
         assert!(s.execute("color.profileMismatch", json!({"action": "explode"})).is_err());
+    }
+
+    #[test]
+    fn mismatch_convert_names_the_working_space_of_the_document_mode() {
+        let mut s = Session::new();
+        for (mode, label) in [("rgb", "Convert to Working RGB"), ("cmyk", "Convert to Working CMYK"), ("gray", "Convert to Working Gray")] {
+            s.execute("file.new", json!({"width": 4, "height": 4, "mode": mode})).unwrap();
+            s.execute("color.profileMismatch", json!({"action": "convert"})).unwrap();
+            assert_eq!(s.active().unwrap().history.undo_label(), Some(label), "{mode}");
+        }
     }
 }
 
