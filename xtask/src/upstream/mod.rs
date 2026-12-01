@@ -23,7 +23,7 @@ mod split;
 
 pub use drift::upstream_drift;
 pub use markers::{commits_since_markers, review_markers, upstream_reviewed};
-pub use pathmap::PATH_MAP;
+pub(crate) use pathmap::{PathMap, Route, load_path_maps};
 pub use port::{Outcome, PortArgs, Verdict, port};
 
 /// A storytold upstream: `key` is its repository name and the folder of its clone.
