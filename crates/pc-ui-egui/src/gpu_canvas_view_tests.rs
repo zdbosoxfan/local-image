@@ -4,7 +4,6 @@ use crate::PhotocraftApp;
 use egui_kittest::Harness;
 use photocraft_doc::{Color, ColorMode, Document, Fill, Layer, LayerContent, Path, SampleType, ShapeLayer, Size, Subpath};
 type H = Harness<'static, PhotocraftApp>;
-static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn harness(ppp: f32) -> H {
     let mut setup = wgpu_setup();
     use_adapter_limits_with(&mut setup, |a| {
@@ -182,7 +181,6 @@ fn assert_live_view_texels(h: &H, expected: &Document, scale: f64) {
 #[ignore = "required physical GPU acceptance: run explicitly on RTX 5090 Vulkan with --ignored --exact --nocapture"]
 fn scaled_full_app_rtx5090_parity_2_4_8x_hidpi_flip_and_warm_cache() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for (ppp, zoom, flip) in [(1.0, 2.0, false), (1.0, 4.0, false), (1.0, 8.0, false), (2.0, 2.0, true), (1.0, 1.7, false), (2.0, 1.7, true)] {
         let mut h = harness(ppp);
         let doc = fixture();
@@ -225,7 +223,6 @@ fn scaled_full_app_rtx5090_parity_2_4_8x_hidpi_flip_and_warm_cache() {
 #[ignore = "required physical GPU acceptance: run explicitly on RTX 5090 Vulkan with --ignored --exact --nocapture"]
 fn scaled_full_app_actual_pan_zoom_pointer_events() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(1.0);
     let doc = fixture();
     add(&mut h, doc.clone(), 4.0);
@@ -255,7 +252,6 @@ fn scaled_full_app_actual_pan_zoom_pointer_events() {
 #[ignore = "required physical GPU acceptance: run explicitly on RTX 5090 Vulkan with --ignored --exact --nocapture"]
 fn scaled_full_app_node_drag_preview_release_and_cancel_rtx5090() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(1.0);
     let d = fixture();
     let id = d.layers[1].id;
@@ -318,7 +314,6 @@ fn scaled_release_6000x4000_500_shapes_node_pointer_frames_rtx5090() {
     let _gpu_gate = crate::gpu_test_support::lock();
     use std::time::Instant;
     assert!(!cfg!(debug_assertions), "run the acceptance benchmark with --release --ignored");
-    let _lock = GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(1.0);
     let mut doc = Document::new("scaled node benchmark", Size::new(6000, 4000), ColorMode::Rgb, SampleType::U8);
     let mut selected = None;
@@ -404,7 +399,6 @@ fn scaled_release_6000x4000_500_shapes_node_pointer_frames_rtx5090() {
 #[ignore = "required physical GPU acceptance: run explicitly on RTX 5090 Vulkan with --ignored --exact --nocapture"]
 fn scaled_full_app_display_p3_and_float_hdr_texture_rtx5090() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(2.0);
     let mut doc = fixture();
     if let LayerContent::Shape(s) = &mut doc.layers[1].content {
@@ -474,7 +468,6 @@ fn scaled_full_app_display_p3_and_float_hdr_texture_rtx5090() {
 #[ignore = "required physical GPU acceptance: run explicitly on RTX 5090 Vulkan with --ignored --exact --nocapture"]
 fn scaled_compositor_reuses_pipelines_across_zoom_buckets() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(1.0);
     let doc = fixture();
     add(&mut h, doc.clone(), 2.0);
@@ -527,7 +520,6 @@ fn prepare_scaled_test(h: &H, callback: &CanvasCallback) -> (f64, u64, u64) {
 #[ignore = "required physical GPU acceptance: run explicitly on Metal or RTX 5090 Vulkan"]
 fn closed_secondary_views_release_scaled_resources_and_restore_budget() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(1.0);
     add(&mut h, fixture(), 2.0);
     h.render().unwrap();
@@ -596,7 +588,6 @@ fn closed_secondary_views_release_scaled_resources_and_restore_budget() {
 #[ignore = "required physical GPU acceptance: run explicitly on RTX 5090 Vulkan with --ignored --exact --nocapture"]
 fn scaled_compositor_reuses_pipelines_across_viewport_aprons() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(1.0);
     let mut doc = fixture();
     doc.size = Size::new(640, 480);
@@ -616,7 +607,6 @@ fn scaled_compositor_reuses_pipelines_across_viewport_aprons() {
 #[ignore = "required physical GPU acceptance: run explicitly on RTX 5090 Vulkan with --ignored --exact --nocapture"]
 fn scaled_projection_refusal_is_memoized_only_for_exact_source_and_view() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(1.0);
     let doc = fixture();
     add(&mut h, doc.clone(), 2.0);
@@ -652,7 +642,6 @@ fn scaled_projection_refusal_is_memoized_only_for_exact_source_and_view() {
 #[ignore = "required physical GPU acceptance: run explicitly on RTX 5090 Vulkan with --ignored --exact --nocapture"]
 fn scaled_pipeline_refusal_keeps_correct_cpu_rendering_without_repeated_construction() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(1.0);
     let doc = fixture();
     add(&mut h, doc.clone(), 2.0);
@@ -695,7 +684,6 @@ fn rotation_color(x: f64, y: f64) -> [u8; 4] {
 #[ignore = "required physical GPU acceptance: run explicitly on RTX 5090 Vulkan with --ignored --exact --nocapture"]
 fn rotated_presentation_rtx5090_raster_proxy_and_live_move_keep_pixels_and_coverage() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for (degrees, flip, ppp, path) in [
         (0.0_f32, true, 1.25, RotationPath::Raster),
         (37.0, false, 1.25, RotationPath::Raster),
@@ -851,7 +839,6 @@ fn rotated_presentation_rtx5090_raster_proxy_and_live_move_keep_pixels_and_cover
 #[ignore = "required physical GPU acceptance: run explicitly on RTX 5090 Vulkan with --ignored --exact --nocapture"]
 fn rotated_scaled_projection_covers_inverse_viewport_corners() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(1.0);
     let mut doc = fixture();
     doc.size = Size::new(1200, 900);
@@ -881,7 +868,6 @@ fn rotated_scaled_projection_covers_inverse_viewport_corners() {
 #[ignore = "required physical GPU acceptance: run explicitly on RTX 5090 Vulkan with --ignored --exact --nocapture"]
 fn rotated_shadow_rtx5090_preserves_interior_and_screen_down_light() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut setup = wgpu_setup();
     use_adapter_limits_with(&mut setup, |adapter| {
         let info = adapter.get_info();
@@ -1030,7 +1016,6 @@ fn rotated_shadow_rtx5090_preserves_interior_and_screen_down_light() {
 fn rotate_view_full_app_rtx5090_pointer_angle_pixels_and_reset() {
     use egui_kittest::kittest::Queryable;
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(1.25);
     let doc = fixture();
     add(&mut h, doc.clone(), 2.0);
