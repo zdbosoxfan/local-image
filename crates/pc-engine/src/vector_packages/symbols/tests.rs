@@ -478,3 +478,24 @@ fn dsfix_v199_minimal_symbol_render_matches_full_document_compositor() {
     }
     assert!(full.layers[0].children().is_some());
 }
+
+#[test]
+fn symbol_update_copies_position_locked_source_art() {
+    let mut s = fixture();
+    let (master, _) = make_symbol(&mut s);
+    let mut source = shape(40., 40.);
+    source.locks.position = true;
+    let id = source.id;
+    s.edit("source", |doc, _| {
+        doc.layers.push(source);
+        Ok(())
+    })
+    .unwrap();
+    let before = s.active().unwrap().doc.layer(id).cloned().unwrap();
+    call(&mut s, "symbol.update", json!({"symbol":master.0,"layers":[id.0]}));
+    let doc = &s.active().unwrap().doc;
+    assert_eq!(doc.layer(id), Some(&before));
+    let def = doc.symbols.iter().find(|d| d.id == master).unwrap();
+    let LayerContent::Shape(sh) = &def.layers[0].content else { panic!("master art is not a shape") };
+    assert_eq!(sh.path, photocraft_vector::shapes::rect(40., 40., 12., 10.));
+}
