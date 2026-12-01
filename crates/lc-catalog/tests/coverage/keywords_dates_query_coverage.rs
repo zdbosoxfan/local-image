@@ -230,7 +230,6 @@ fn filter_deleted_and_local() {
     let id2 = add_photo(&mut c, "b.jpg", "", "2026-01-01T00:00:00", 0, &[]);
     let id3 = add_photo(&mut c, "c.jpg", "", "2026-01-01T00:00:00", 0, &[]);
 
-    // Mark id2 as deleted, id3 as local
     c.apply(Op::SetDeleted { id: id2, deleted: true, deleted_at: None }).unwrap();
     c.apply(Op::SetLocal { id: id3, local: true }).unwrap();
 
@@ -241,9 +240,6 @@ fn filter_deleted_and_local() {
     assert_eq!(c.query(&f, &Sort::default()), vec![id2]);
 
     let f = Filter { folder: Some("/some/dir".to_string()), ..Default::default() };
-    // id3 is local but folder set; should not appear in folder view? Actually local photos
-    // only show in folder views when they are in that folder. We'll just test that default
-    // filter excludes local.
     assert!(!c.query(&f, &Sort::default()).contains(&id3));
 }
 
