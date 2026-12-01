@@ -10,12 +10,11 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-# The shared cancellation/progress type (`Interrupt`); no new registry dependencies.
 lightcraft-sysmem.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-# Already locked and in the build tree: safe renameat2/renameatx_np wrappers.
+# Safe renameat2/renameatx_np wrappers for no-replace rename.
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"] }

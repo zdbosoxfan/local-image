@@ -10,7 +10,7 @@
 //! prefers atomic no-replace rename, then hard links. Volumes supporting neither use exclusive
 //! final-name creation and a synced, verified streaming copy: readers may briefly see partial
 //! new content, but existing files are never overwritten. Owned files are cleaned on failures.
-//! [`AtomicFs`] retains the editor's injectable filesystem seam and supports capability adapters.
+//! [`AtomicFs`] is the injectable filesystem seam; capability adapters override its defaults.
 #![expect(clippy::let_underscore_must_use, clippy::map_err_ignore, reason = "baseline 2026-10-25: unreviewed")]
 #![cfg_attr(test, expect(clippy::allow_attributes_without_reason, reason = "baseline 2026-10-25: unreviewed"))]
 
@@ -98,7 +98,7 @@ fn sync_file(file: &File) -> io::Result<()> {
     SYNCS.with(|n| n.set(n.get() + 1));
     file.sync_all()
 }
-/// Thread-local fault injection shared by every compatibility API.
+/// Thread-local fault injection: file writes by this crate on this thread fail after `bytes` bytes.
 #[doc(hidden)]
 pub fn fail_writes_after(bytes: u64) -> FaultGuard {
     FaultGuard(FAIL_AFTER.with(|limit| limit.replace(Some(bytes))))
@@ -158,7 +158,7 @@ impl<W: Write> Write for Limited<W> {
     }
 }
 
-/// Filesystem operations for shared staging and publication. Legacy implementations remain valid.
+/// Filesystem operations for shared staging and publication. Optional operations have defaults.
 pub trait AtomicFs {
     fn write_new(&self, tmp: &Path, bytes: &[u8]) -> io::Result<()>;
     fn write_new_interrupted(&self, tmp: &Path, bytes: &[u8], interrupt: &Interrupt<'_>) -> io::Result<()> {
@@ -166,7 +166,7 @@ pub trait AtomicFs {
         self.write_new(tmp, bytes)?;
         check_interrupt(interrupt)
     }
-    /// Publish a second name without replacement. Unsupported by legacy adapters unless overridden.
+    /// Publish a second name without replacement; Unsupported unless overridden.
     fn link_new(&self, _from: &Path, _to: &Path) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "filesystem does not support exclusive hard-link publication"))
     }
@@ -181,7 +181,7 @@ pub trait AtomicFs {
     }
     /// As [`Self::copy_new_verified`], returning the original exclusive-create handle.
     /// Reopening the published path is not sufficient: it may already name another file.
-    /// Legacy adapters need not support receipts for ordinary new-file publication.
+    /// Optional: only receipt-returning new-file publication calls it.
     fn copy_new_verified_handle(&self, _from: &Path, _to: &Path, _interrupt: &Interrupt<'_>) -> io::Result<File> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "exclusive verified copy receipts are unavailable"))
     }
@@ -206,11 +206,11 @@ pub trait AtomicFs {
         }
         Ok(())
     }
-    /// Explicit installation permissions; unsupported by legacy/custom adapters unless overridden.
+    /// Explicit installation permissions; Unsupported unless overridden.
     fn set_permissions(&self, _tmp: &Path, _permissions: fs::Permissions, _policy: Policy) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "filesystem does not support explicit installation permissions"))
     }
-    /// Flush permission changes after the content was staged. Legacy fake filesystems may ignore it.
+    /// Flush permission changes after the content was staged. The default does nothing.
     fn sync_temp(&self, _tmp: &Path) -> io::Result<()> {
         Ok(())
     }
@@ -457,7 +457,7 @@ pub fn refuse_read_only(path: &Path) -> io::Result<()> {
     }
     Ok(())
 }
-/// Editor-compatible writer, including automatic parent creation.
+/// Durable replacement that creates missing parent directories.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     atomic_write_with(&RealFs, RenameRetry::platform(), path, bytes)
 }
@@ -553,7 +553,7 @@ pub fn stage_write_with(
     Ok(StagedWrite { fs, retry, target, requested: path.to_path_buf(), tmp: Some(tmp), policy: Policy::Durable, length: bytes.len() as u64 })
 }
 
-/// Catalog-compatible durable replacement; the parent must already exist.
+/// Durable replacement; the parent must already exist.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_atomic_with(path, &mut |w| w.write_all(bytes)).map(|_| ())
 }
@@ -690,7 +690,7 @@ pub fn write_new(path: &Path, data: &[u8]) -> io::Result<()> {
     write_new_unique(&mut std::iter::once(path.to_path_buf()), data).map(|_| ())
 }
 pub fn write_new_with(path: &Path, fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>, verify: &mut dyn FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
-    write_new_with_interrupted(path, fill, verify, &Interrupt::NONE)
+    write_new_with_inner(path, fill, verify, &Interrupt::NONE, false).map(|_| ())
 }
 /// Publish a verified new file and retain the file actually created by this write.
 /// The read/write handle is held across rename/link publication, or is the original
@@ -704,15 +704,6 @@ pub fn write_new_with_receipt(
 ) -> io::Result<File> {
     write_new_with_inner(path, fill, verify, &Interrupt::NONE, true)?.ok_or_else(|| io::Error::other("publication did not retain its file handle"))
 }
-/// Verified new-file write with cancellation during fallback publication as well as before commit.
-pub fn write_new_with_interrupted(
-    path: &Path,
-    fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
-    verify: &mut dyn FnMut(&Path) -> io::Result<()>,
-    interrupt: &Interrupt<'_>,
-) -> io::Result<()> {
-    write_new_with_inner(path, fill, verify, interrupt, false).map(|_| ())
-}
 fn write_new_with_inner(
     path: &Path,
     fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
@@ -723,7 +714,7 @@ fn write_new_with_inner(
     check_interrupt(interrupt)?;
     let (tmp, _, staged) = stream_temp_held(path, Policy::Durable, fill, receipt)?;
     let mut cleanup = Temp { fs: &RealFs, path: Some(tmp.clone()) };
-    // Legacy callers close before verification, preserving their existing sharing behavior.
+    // Without a receipt, the staging handle is closed before `verify` opens the file.
     let held = if receipt {
         Some(staged)
     } else {
