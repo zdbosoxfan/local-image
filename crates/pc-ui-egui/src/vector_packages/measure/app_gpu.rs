@@ -96,7 +96,7 @@ fn measure44_full_app_rtx_overlay_live_release_hover_and_no_layer_render() {
     pointer(&mut h, [19., 19.], Some(true));
     pointer(&mut h, [121., 71.], None);
     let b = measure::bridge(&h.ctx);
-    assert!(b.state.captured(), "00 must wire real canvas route");
+    assert!(b.state.captured(), "measure route must capture the pointer on the real canvas");
     assert_eq!(b.state.line.as_ref().unwrap().b, [120., 70.]);
     let live = h.render().unwrap();
     assert_ne!(before.as_raw(), live.as_raw(), "measure overlay must reach GPU paint");

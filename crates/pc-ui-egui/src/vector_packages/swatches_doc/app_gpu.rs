@@ -67,7 +67,7 @@ fn harness(objects: usize) -> Harness<'static, PhotocraftApp> {
         }
         // Session::new installs the native swatch storage.
         let mut s = Session::new();
-        (colours::access().expect("00 native swatch storage must be installed").write)(&mut d, book).unwrap();
+        (colours::access().expect("native swatch storage must be installed").write)(&mut d, book).unwrap();
         s.add_document(d, None);
         let mut app = PhotocraftApp::new(s, Default::default());
         app.set_wgpu(cc.wgpu_render_state.as_ref().expect("real GPU renderer").clone());

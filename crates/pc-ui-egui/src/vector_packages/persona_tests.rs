@@ -297,7 +297,7 @@ fn persona_geometry_actual_add_and_undo_restore_both_shapes() {
     two_shapes(h.state_mut());
     h.get_by_label("Vector persona").click();
     h.run_steps(3);
-    assert!(h.state().session.is_enabled("path.boolean"), "V1 must be integrated; absence is not a passing gate");
+    assert!(h.state().session.is_enabled("path.boolean"), "path.boolean must be enabled in the Vector persona");
     let st = h.state().session.active().unwrap();
     let doc = st.doc.clone();
     let selected = st.selected_layers();
@@ -308,7 +308,7 @@ fn persona_geometry_actual_add_and_undo_restore_both_shapes() {
     assert_eq!(st.doc.layers.len(), 2);
     assert_eq!(st.history.past_len(), history + 1);
     let LayerContent::Shape(shape) = &st.doc.layer(st.active_layer.unwrap()).unwrap().content else { panic!("union shape") };
-    let bounds = shape.cache.as_ref().expect("V1 prepares a shape cache").content_bounds();
+    let bounds = shape.cache.as_ref().expect("union shape must carry a prepared cache").content_bounds();
     assert_eq!((bounds.x0, bounds.y0, bounds.x1, bounds.y1), (20, 20, 140, 80));
     // Independent rectangle-union oracle: 80*60 + 80*60 - 40*60 = 7200 covered pixels.
     let pixels = photocraft_compose::flatten(&st.doc);

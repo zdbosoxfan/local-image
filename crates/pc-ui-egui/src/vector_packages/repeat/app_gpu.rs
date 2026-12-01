@@ -104,7 +104,7 @@ fn repeat19_full_app_gpu_live_preview_cancel_release_expand_undo_source_edit_rtx
     pointer(&mut h, p, Some(true));
     pointer(&mut h, Point::new(56., 35.), None);
     h.run_steps(2);
-    assert!(app_hooks::bridge(&h.ctx).state.preview.is_some(), "00 repeat canvas route is required");
+    assert!(app_hooks::bridge(&h.ctx).state.preview.is_some(), "repeat canvas route must produce a preview");
     assert_eq!(h.state().session.active().unwrap().doc, live);
     assert_eq!(h.state().session.active().unwrap().revision, rev);
     assert_eq!(h.state().session.journal.len(), j);

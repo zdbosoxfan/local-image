@@ -132,7 +132,7 @@ fn object36_full_app_gpu_simplify_slider_live_cancel_release_one_undo() {
     let to = Pos2::new(rect.left() + 20., rect.center().y);
     pointer(&mut h, from, Some(true));
     pointer(&mut h, to, None);
-    let preview = app_hooks::bridge(&h.ctx).state.display_document(&h.state().session).expect("00 live preview display hook required").0;
+    let preview = app_hooks::bridge(&h.ctx).state.display_document(&h.state().session).expect("live preview display hook must be installed").0;
     assert_eq!(h.state().session.active().unwrap().doc, before);
     assert!(h.state().session.journal.is_empty());
     parity(&mut h, &preview);

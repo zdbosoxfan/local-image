@@ -107,7 +107,7 @@ fn path_effects45_full_app_rtx5090_preview_pointer_release_cancel_and_expand() {
     h.step();
     h.event(egui::Event::PointerMoved(to));
     h.step();
-    let preview = app_hooks::bridge(&h.ctx).state.display_document(&h.state().session).expect("00 canvas preview hook required").0;
+    let preview = app_hooks::bridge(&h.ctx).state.display_document(&h.state().session).expect("canvas preview hook must be installed").0;
     assert_eq!(h.state().session.active().unwrap().doc, before);
     assert!(h.state().session.journal.is_empty());
     parity(&mut h, &preview);
