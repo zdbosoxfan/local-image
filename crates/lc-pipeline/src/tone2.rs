@@ -828,7 +828,7 @@ mod reference_vectors {
 #[cfg(test)]
 mod ds_review_tests {
     #[test]
-    fn ds_finding_display_tone_preserves_white_without_positive_whites() {
+    fn display_tone_keeps_white_without_positive_whites() {
         for contrast in [-100.0, 10.0, 100.0] {
             assert!((super::display_tone(1.0, contrast, 0.0, 0.0) - 1.0).abs() < 1e-6);
         }
