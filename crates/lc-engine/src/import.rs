@@ -933,13 +933,12 @@ impl ImportJob {
                     }
                     // a library photo with the same content comes first, and a file promoted earlier
                     // (here or in a previous batch) counts as the library's from then on
-                    if let Some(h) = &hash {
-                        if let Some(existing) = self.by_hash.get(h) {
-                            out.items.push(PreparedItem::Duplicate { path: f, existing: *existing, reason: "content", hash });
-                            self.done.fetch_add(1, Relaxed);
-                            continue;
-                        }
-                        self.by_hash.insert(h.clone(), Some(id));
+                    if let Some(h) = &hash
+                        && let Some(existing) = self.by_hash.get(h)
+                    {
+                        out.items.push(PreparedItem::Duplicate { path: f, existing: *existing, reason: "content", hash });
+                        self.done.fetch_add(1, Relaxed);
+                        continue;
                     }
                     // a file that was only browsed (Local) joins the library when it is imported for real
                     if let Some(folder) = &opts.second_copy
@@ -948,6 +947,9 @@ impl ImportJob {
                         out.items.push(PreparedItem::Failed(f, format!("second copy: {error}")));
                         self.done.fetch_add(1, Relaxed);
                         continue;
+                    }
+                    if let Some(h) = &hash {
+                        self.by_hash.insert(h.clone(), Some(id));
                     }
                     self.by_path.insert(f, (id, false, hash));
                     out.items.push(PreparedItem::Promote(id, None));

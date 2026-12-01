@@ -1881,6 +1881,27 @@ fn local_twin_promotion_counts_across_background_import_batches() {
     let _ = std::fs::remove_dir_all(src);
 }
 
+/// A browsed file whose second copy fails stays browsed, so its content does not make a twin a duplicate.
+#[test]
+fn a_browsed_file_that_fails_its_second_copy_does_not_block_its_twin() {
+    let root = temp_dir("local-twin-second-copy");
+    let second = root.join("second");
+    std::fs::create_dir(&second).unwrap();
+    // a sits inside the second-copy folder, so its second copy is refused
+    let (a, b) = (second.join("a.png"), root.join("b.png"));
+    write_png(&a, 76);
+    std::fs::copy(&a, &b).unwrap();
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [a], "local": true})).unwrap();
+    let r = s.execute("library.import", &json!({"paths": [a, b], "secondCopy": second})).unwrap();
+    assert_eq!(ids(&r, "failed"), 1, "{r}");
+    assert_eq!(ids(&r, "imported"), 1, "{r}");
+    assert_eq!(ids(&r, "duplicates"), 0, "{r}");
+    assert_eq!(s.catalog.photos().filter(|p| p.local).count(), 1);
+    assert_eq!(s.catalog.photos().filter(|p| p.in_library()).count(), 1);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A browsed file that another application replaced since (it has another size) is not what its record says: the scan
 /// reads it again, so the content stored at the browse (the old file's, which the library also has) doesn't make it a
 /// duplicate, and importing it brings the record up to date as it joins the library.
