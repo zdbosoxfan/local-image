@@ -3,8 +3,8 @@
 //!
 //! Behaviour follows the 0.7 Python client (`local_comfy_client.py`): submit once, poll
 //! `/history/{id}` (0.15 s for 10 s, then 0.5 s, then 1 s, 20 min deadline), use the WebSocket for
-//! progress only, and cancel only our own prompt (explicit Stop signals local controls as well as the job-specific API:
-//! [`ComfyClient::interrupt_ours`]).
+//! progress only, and cancel only our own prompt: Stop cancels the run's [`JobControl`], and the
+//! run then cancels its prompt through [`ComfyClient::cancel`].
 
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -558,7 +558,7 @@ impl ComfyClient {
             let elapsed = started.elapsed();
             if elapsed > deadline {
                 let _ = self.cancel(&prompt_id);
-                bail!("ComfyUI did not finish within 20 minutes");
+                bail!("ComfyUI did not finish within {} minutes", deadline.as_secs() / 60);
             }
             if ctl.is_cancelled() && !cancel_sent && last_cancel_attempt.elapsed() >= Duration::from_secs(1) {
                 last_cancel_attempt = Instant::now();
@@ -654,7 +654,7 @@ impl ComfyClient {
     }
 }
 
-/// Prompts this process queued and still waits for, as `(host, prompt id)`.
+/// A prompt this process queued and still owns, with the job control and reservations it holds.
 struct OwnedPrompt {
     host: String,
     client_id: String,
