@@ -12,7 +12,7 @@ Every detected BYO model shows its licence name/link and this note:
 
 > Non-commercial licence: the authors restrict commercial use of the model; check the licence before using results in paid work
 
-Before Preview, acknowledge the terms once for that model and ComfyUI server. The acknowledgement is saved in Local Image's state directory (`restoration-byo-acknowledgements.json`). It is specific to the model filename, folder, licence policy and server; another model or server needs its own acknowledgement. An acknowledgement records that you read the notice; it does not grant commercial rights. Existing settings and documents need no migration.
+Before Preview, acknowledge the terms once for that model and ComfyUI server. The acknowledgement is saved in Local Image's state directory (`restoration-byo-acknowledgements.json`). It is specific to the model filename, folder, licence policy and server; another model or server needs its own acknowledgement. An acknowledgement records that you read the notice; it does not grant commercial rights.
 
 ## Licence review (owner review, 2026-10-10)
 
@@ -47,4 +47,4 @@ The [facerestore adapter](https://github.com/comfyorg/comfyui-facerestore/blob/m
 
 The [StableSR adapter](https://github.com/gameltb/Comfyui-StableSR/blob/main/nodes.py) uses installed `ApplyStableSRUpscaler` and core checkpoint/VAE/conditioning/sampler nodes. Select your installed compatible SD 2.1 diffusion checkpoint. Sampling and conditioning follow the plugin's [non-turbo example](https://github.com/gameltb/Comfyui-StableSR/blob/main/examples/stablesr_w_color_fix.json): 20 Euler steps, normal schedule, CFG 8, denoise 1 and its quality/negative conditioning. Local Image uses seed 0 and original-resolution input, fitting output back to the document. These are not benchmark results, and the separate turbo workflow is not selected automatically. No checkpoint is downloaded. Community plugins remain code installed and managed by the user.
 
-Preview uses the existing ComfyUI queue/cancellation path. Apply adds a new layer in one undo step. Output is fitted back to the document size and its original alpha is restored. The original root layers are hidden in the same edit to avoid doubling transparency.
+Preview uses the shared ComfyUI queue/cancellation path. Apply adds a new layer in one undo step. Output is fitted back to the document size and its original alpha is restored. The original root layers are hidden in the same edit to avoid doubling transparency.
