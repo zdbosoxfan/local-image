@@ -88,12 +88,12 @@ The GPU tests print the adapter (`toolset.rs`); no test skipped.
 | `lightcraft-gpu` `equivalence.rs` (incl. layer opacity, masks, overlays, output spaces) | 10 passed, worst max 1 LSB (2 LSB on the point-colour overlay) |
 | `lightcraft-gpu` `fallback.rs` (incl. `layers_need_cpu`, new absurd-size case) | 3 passed |
 | `lightcraft-gpu` `memory.rs` | 1 passed |
-| `lightcraft-gpu` `toolset.rs` (new) | 12 passed, 1 ignored (`bench_toolset_24mp`); 187 comparisons, all max ≤ 1 LSB |
+| `lightcraft-gpu` `it/toolset.rs` (new) | 12 passed, 1 ignored (`bench_toolset_24mp`); 187 comparisons, all max ≤ 1 LSB |
 | `photocraft-gpu` | 45 passed (after the Normal-blend fix below) |
 | `lightcraft-engine` (incl. new `tests_gpu.rs`, golden hashes) | all passed |
 | `lightcraft-pipeline` (golden hashes `tests_toolset`, `tests_layers`) | all passed, CPU output unchanged |
 
-New GPU ↔ CPU equivalence coverage (`lightcraft-gpu/tests/toolset.rs`, bounds as `equivalence.rs`):
+New GPU ↔ CPU equivalence coverage (`lc-gpu/tests/it/toolset.rs`, bounds as `equivalence.rs`):
 
 - **Lens profiles** (lens database): poly3 / poly5 / ptlens distortion, linear and poly3 TCA,
   vignetting, off-centre axis; each part and all together at 0 %, 100 %, 200 %; with crop,
@@ -150,7 +150,7 @@ sharpening, RCD + Opposed, Dual + Clip, two film looks — 36 of 36 within max 1
 
 ## CPU fallbacks and timings at 24 MP
 
-`cargo test --release -p lightcraft-gpu --test toolset -- --ignored --nocapture`, 6000 × 4000
+`cargo test --release -p lightcraft-gpu --test it toolset::bench_toolset_24mp -- --ignored --nocapture`, 6000 × 4000
 full-size render of a synthetic scene with a typical edit on top, warm device:
 
 | Tool | GPU path | CPU only | Renderer |
@@ -198,7 +198,7 @@ Not automatable here (no display automation was used on the photos):
 
 ## Detail tools (2026-10-09; RTX validation pending)
 
-`lc-gpu/tests/toolset.rs` adds four tests for pixel-scale log USM/halo clamping,
+`lc-gpu/tests/it/toolset.rs` adds four tests for pixel-scale log USM/halo clamping,
 Alt Masking preview, Y0U0V0 wavelet NR's six sliders, RGB-guided dark-channel dehaze
 with both signs, and cached slider/sensor-scale changes. Odd dimensions, HDR values,
 strong colour edges, full size and two preview sizes are covered. Each comparison
