@@ -68,6 +68,12 @@ fn open(store: &Flaky, seed: bool) -> Session {
 }
 
 #[test]
+fn not_saved_error_names_this_app() {
+    let msg = EngineError::NotSaved("disk full".into()).to_string();
+    assert_eq!(msg, "saved in memory but not written to disk: disk full; Local Image will retry");
+}
+
+#[test]
 fn failed_append_fails_the_command_and_is_retried() {
     let store = Flaky::default();
     let mut s = open(&store, true);
@@ -79,7 +85,7 @@ fn failed_append_fails_the_command_and_is_retried() {
     assert!(matches!(e, EngineError::NotSaved(_)), "{e:?}");
     let msg = e.to_string();
     assert!(
-        msg.starts_with("saved in memory but not written to disk: ") && msg.contains("disk full") && msg.ends_with("LightCraft will retry"),
+        msg.starts_with("saved in memory but not written to disk: ") && msg.contains("disk full") && msg.ends_with("Local Image will retry"),
         "{msg}"
     );
     // applied in memory, undoable, queued
