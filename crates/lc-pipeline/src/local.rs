@@ -51,16 +51,9 @@ pub fn wb_matrix_for(info: &SourceInfo, s: &DevelopSettings) -> Option<[[f32; 3]
     }
     let m = match info.camera_color {
         Some(camera) => camera.change(temp_tint_to_xy(t, tint)),
-        None => {
-            let set = wb_matrix(&REC2020, temp_tint_to_xy(t, tint));
-            let shot = wb_matrix(&REC2020, temp_tint_to_xy(info.as_shot_temp, info.as_shot_tint));
-            set.mul(&shot.inverse().unwrap_or(li_color::Mat3::IDENTITY))
-        }
+        None => white_change((info.as_shot_temp, info.as_shot_tint), (t, tint)),
     };
-    // Normalize so neutral luminance is preserved (WB shouldn't change exposure).
-    let g = m.apply([1.0, 1.0, 1.0]);
-    let y = li_color::luminance_2020_f64(g);
-    Some(m.mul(&li_color::Mat3::diag(1.0 / y, 1.0 / y, 1.0 / y)).to_f32())
+    Some(keep_neutral_luminance(m))
 }
 
 /// With colour calibration: undo the as-shot white balance, then (when it is linear) the
@@ -70,9 +63,7 @@ fn colorcal_matrix(info: &SourceInfo, cc: &crate::colorcal::ColorCal) -> [[f32; 
     let shot = wb_matrix(&REC2020, temp_tint_to_xy(info.as_shot_temp, info.as_shot_tint));
     let undo = shot.inverse().unwrap_or(li_color::Mat3::IDENTITY);
     let m = if cc.is_linear() { li_color::Mat3(cc.matrix.map(|r| r.map(f64::from))).mul(&undo) } else { undo };
-    let g = m.apply([1.0, 1.0, 1.0]);
-    let y = li_color::luminance_2020_f64(g);
-    m.mul(&li_color::Mat3::diag(1.0 / y, 1.0 / y, 1.0 / y)).to_f32()
+    keep_neutral_luminance(m)
 }
 
 /// The white-balance change from white `from` to white `to` (temperature K, tint), as
@@ -81,12 +72,20 @@ pub fn wb_change(from: (f64, f64), to: (f64, f64)) -> Option<[[f32; 3]; 3]> {
     if (from.0 - to.0).abs() < 1e-6 && (from.1 - to.1).abs() < 1e-6 {
         return None;
     }
+    Some(keep_neutral_luminance(white_change(from, to)))
+}
+
+/// The plain Rec.2020 white-balance change from white `from` to white `to` (temperature K, tint).
+fn white_change(from: (f64, f64), to: (f64, f64)) -> li_color::Mat3 {
     let set = wb_matrix(&REC2020, temp_tint_to_xy(to.0, to.1));
     let shot = wb_matrix(&REC2020, temp_tint_to_xy(from.0, from.1));
-    let m = set.mul(&shot.inverse().unwrap_or(li_color::Mat3::IDENTITY));
-    let g = m.apply([1.0, 1.0, 1.0]);
-    let y = li_color::luminance_2020_f64(g);
-    Some(m.mul(&li_color::Mat3::diag(1.0 / y, 1.0 / y, 1.0 / y)).to_f32())
+    set.mul(&shot.inverse().unwrap_or(li_color::Mat3::IDENTITY))
+}
+
+/// `m` scaled so neutral luminance is preserved (white balance does not change exposure).
+fn keep_neutral_luminance(m: li_color::Mat3) -> [[f32; 3]; 3] {
+    let y = li_color::luminance_2020_f64(m.apply([1.0, 1.0, 1.0]));
+    m.mul(&li_color::Mat3::diag(1.0 / y, 1.0 / y, 1.0 / y)).to_f32()
 }
 
 fn wb_gain(img: &mut RgbFrame, info: &SourceInfo, s: &DevelopSettings, gain: f32) {
