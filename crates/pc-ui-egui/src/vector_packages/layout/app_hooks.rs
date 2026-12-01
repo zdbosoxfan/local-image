@@ -105,7 +105,7 @@ pub fn preview(app: &PhotocraftApp, idx: usize) -> Option<(Arc<Document>, u64)> 
     if doc.id != st.doc.id {
         return None;
     }
-    Some((doc.clone(), (1 << 46) | state.generation))
+    Some((doc.clone(), crate::preview_key::Kind::Layout.key(state.generation)))
 }
 /// Wrap the result of the existing display_doc function, so Move/gradient/effect previews
 /// retain their normal precedence. Clipping is projected identically for GPU and CPU fallback.

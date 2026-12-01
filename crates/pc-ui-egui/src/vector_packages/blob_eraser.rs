@@ -65,7 +65,7 @@ impl State {
     pub fn display_doc(&self, s: &Session) -> Option<(Arc<Document>, u64)> {
         let p = self.preview.as_ref()?;
         p.capture().validate(s).ok()?;
-        Some((p.document.clone(), self.generation | (1 << 60)))
+        Some((p.document.clone(), crate::preview_key::Kind::BlobEraser.key(self.generation)))
     }
     pub fn pointer(&mut self, s: &mut Session, event: ToolEvent, mods: egui::Modifiers) -> Result<()> {
         let color = s.tools.foreground;

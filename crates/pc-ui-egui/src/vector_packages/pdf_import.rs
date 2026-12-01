@@ -798,7 +798,7 @@ pub fn display_doc(app: &crate::PhotocraftApp, idx: usize) -> Option<(Arc<Docume
     if app.session.active_index() != Some(idx) {
         return None;
     }
-    app.pdf_import.preview.as_ref().map(|d| (d.clone(), (1_u64 << 49) | app.pdf_import.generation))
+    app.pdf_import.preview.as_ref().map(|d| (d.clone(), crate::preview_key::Kind::PdfImport.key(app.pdf_import.generation)))
 }
 pub fn canvas_input(app: &mut crate::PhotocraftApp, response: &egui::Response, xf: &crate::canvas::ViewXform) -> bool {
     let captured = app.pdf_import.pending();

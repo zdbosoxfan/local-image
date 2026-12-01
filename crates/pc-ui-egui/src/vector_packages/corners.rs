@@ -84,7 +84,7 @@ impl Default for State {
             drag: None,
             capture: None,
             preview: None,
-            preview_key: 1 << 57,
+            preview_key: 0,
             controls_dirty: false,
             controls_epoch: 0,
             controls_capture: None,
@@ -138,7 +138,7 @@ impl State {
         if !d.gesture.is_current(session) {
             return None;
         }
-        Some((self.preview.clone()?, self.preview_key))
+        Some((self.preview.clone()?, crate::preview_key::Kind::Corners.key(self.preview_key)))
     }
     /// Revision-keyed projection for the actual app's CPU/GPU canvas and Navigator. Called
     /// from canvas::display_doc before its ordinary committed-document fallback.
@@ -268,7 +268,7 @@ impl State {
         }
         drag.gesture.set(layer, corners).map_err(|e| e.to_string())?;
         self.preview = Some(Arc::new(drag.gesture.preview_document().map_err(|e| e.to_string())?));
-        self.preview_key = self.preview_key.wrapping_add(1) | (1 << 57);
+        self.preview_key = self.preview_key.wrapping_add(1);
         self.radius = radius;
         Ok(())
     }

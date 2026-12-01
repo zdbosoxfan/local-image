@@ -158,7 +158,7 @@ impl State {
     pub fn display_doc(&self, s: &Session) -> Option<(Arc<Document>, u64)> {
         let p = self.preview.as_ref()?;
         p.capture.validate(s).ok()?;
-        Some((p.document.clone(), self.generation))
+        Some((p.document.clone(), crate::preview_key::Kind::DistortTools.key(self.generation)))
     }
     fn show(&mut self, p: engine::Prepared) {
         self.preview = Some(p);

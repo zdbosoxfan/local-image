@@ -381,7 +381,7 @@ pub fn pointer(app: &mut PhotocraftApp, ev: ToolEvent, mods: Modifiers) -> bool 
                                     *preview = node::path(&shown.doc, t).ok().cloned();
                                 }
                                 let next = app.ui.direct_selection.preview_doc.as_ref().map_or(1, |(_, k)| k.wrapping_add(1));
-                                app.ui.direct_selection.preview_doc = Some((Arc::new(shown.doc), next | (1 << 55)));
+                                app.ui.direct_selection.preview_doc = Some((Arc::new(shown.doc), crate::preview_key::Kind::DirectSelect.key(next)));
                             }
                             Err(_) => {
                                 *preview = None;

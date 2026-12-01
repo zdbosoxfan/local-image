@@ -206,6 +206,7 @@ pub mod point_curve;
 pub mod prefs_ui;
 pub mod preset_files_ui;
 pub mod preset_panels;
+mod preview_key;
 mod save_worker;
 // local-image: Preferences › Tools › Pen pressure curve.
 pub mod keymaps;
