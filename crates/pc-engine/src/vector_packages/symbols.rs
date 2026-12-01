@@ -297,7 +297,7 @@ fn edit_master(s: &mut Session, p: &Value) -> Result<Value> {
             crate::type_cmds::replace_text(t, 0, len, text);
         }
     }
-    update_master(s, c, symbol(p)?, draft.layers)?;
+    update_master(s, c, id, draft.layers)?;
     Ok(json!({"symbol":id.0}))
 }
 fn rename(s: &mut Session, p: &Value) -> Result<Value> {
