@@ -155,9 +155,10 @@ impl Mapping {
 }
 
 /// Matrix taking destination offsets to source offsets for a slot's W/H, rotation and flips.
+/// A negative W or H flips that axis, like the flip buttons.
 pub fn transform_matrix(scale: [f64; 2], rotation_deg: f64, flip_h: bool, flip_v: bool) -> [f64; 4] {
-    let sx = (scale[0] / 100.0).max(1e-3) * if flip_h { -1.0 } else { 1.0 };
-    let sy = (scale[1] / 100.0).max(1e-3) * if flip_v { -1.0 } else { 1.0 };
+    let factor = |v: f64, flip: bool| (v.abs() / 100.0).max(1e-3).copysign(v) * if flip { -1.0 } else { 1.0 };
+    let (sx, sy) = (factor(scale[0], flip_h), factor(scale[1], flip_v));
     // Forward (source → destination): rotate after scaling. Rotation is counter-clockwise on
     // screen, which is clockwise in y-down maths.
     let (s, c) = (-rotation_deg.to_radians()).sin_cos();
@@ -338,9 +339,7 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(h) = num("height") {
         slot.scale[1] = h;
     }
-    if slot.scale.iter().any(|v| !(1.0..=1000.0).contains(&v.abs())) {
-        slot.scale = slot.scale.map(|v| v.clamp(1.0, 1000.0));
-    }
+    slot.scale = slot.scale.map(|v| v.abs().clamp(1.0, 1000.0).copysign(v));
     if let Some(r) = num("rotation") {
         slot.rotation = (r + 180.0).rem_euclid(360.0) - 180.0;
     }

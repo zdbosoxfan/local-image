@@ -477,6 +477,20 @@ fn clone_source_flip_scale_rotation() {
 }
 
 #[test]
+fn clone_source_negative_width_flips() {
+    let mut s = clone_doc(16);
+    let slot = s.execute("cloneSource.set", json!({"source": [20, 20], "width": -100})).unwrap();
+    assert_eq!(slot["width"], json!(-100.0));
+    s.execute("paint.cloneStamp", json!({"points": [[40, 24]], "size": 21, "hardness": 100})).unwrap();
+    // Same as Flip Horizontal: 2 px right of the anchor samples 2 px left of the source.
+    let px = layer_px(&s, 42, 24);
+    assert!((px[0] - 18.0 / 63.0).abs() < 0.02, "{px:?}");
+    // An out-of-range value clamps its magnitude and keeps the sign of both values.
+    let slot = s.execute("cloneSource.set", json!({"width": -50, "height": -5000})).unwrap();
+    assert_eq!((slot["width"].clone(), slot["height"].clone()), (json!(-50.0), json!(-1000.0)));
+}
+
+#[test]
 fn clone_source_errors_and_overlay() {
     let mut s = clone_doc(8);
     assert!(s.execute("paint.cloneStamp", json!({"points": [[4, 4]]})).is_err());
