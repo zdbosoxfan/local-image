@@ -26,7 +26,8 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
             let base = std::path::Path::new(top).parent().unwrap_or(std::path::Path::new(""));
             let rel = std::path::Path::new(&f).parent().and_then(|d| d.strip_prefix(base).ok()).map(|d| d.to_string_lossy().to_string());
             let dir_group = rel.filter(|_| from_dir).and_then(|d| group_from_dir(&d));
-            let parsed = std::fs::read(&f).map_err(|e| e.to_string()).and_then(|b| read_presets(&f, &b, dir_group));
+            let read = li_fs::read::file(std::path::Path::new(&f), li_fs::read::MAX_FILE_BYTES, &lightcraft_sysmem::jobs::Interrupt::NONE);
+            let parsed = read.map_err(|e| e.to_string()).and_then(|b| read_presets(&f, &b, dir_group));
             match parsed {
                 Ok(list) => {
                     for mut it in list {

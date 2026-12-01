@@ -624,6 +624,21 @@ mod tests {
     }
 
     #[test]
+    fn a_preset_file_past_the_size_cap_is_refused() {
+        let d = dir("too-large");
+        let mut s = Session::with_demo();
+        s.execute("preset.create", &json!({"name": "Padded"})).unwrap();
+        let file = d.join("padded.lcpreset");
+        s.execute("preset.export", &json!({"path": file.to_string_lossy()})).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&file).unwrap().set_len(li_fs::read::MAX_FILE_BYTES + 1).unwrap();
+        let r = Session::new().execute("preset.import", &json!({"paths": [d.to_string_lossy()]})).unwrap();
+        assert_eq!(r["imported"], json!([]), "{}", r["imported"]);
+        assert_eq!(r["failed"][0][0], file.to_string_lossy().as_ref());
+        assert!(r["failed"][0][1].as_str().unwrap().contains("memory limit"), "{}", r["failed"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_preset_created_after_a_delete_gets_its_own_id() {
         let mut s = Session::with_demo();
         let create = |s: &mut Session, name: &str| s.execute("preset.create", &json!({"name": name})).unwrap()["id"].as_str().unwrap().to_string();
