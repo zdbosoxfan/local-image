@@ -750,7 +750,7 @@ fn unavailable_templates_keep_a_valid_previously_tested_recipe() {
             std::fs::create_dir_all(&empty).unwrap();
             std::fs::write(empty.join("index.json"), b"[]").unwrap();
         }
-        let scan = modelsetup::scan(&opts);
+        let scan = modelsetup::scan_with(&opts, &family::builtin());
         let model = &scan.server.models[FLUX3_KEY];
         assert_eq!(model.status, Status::NeedsReverify, "{model:?}");
         assert_eq!(model.recipe.as_ref(), Some(&recipe));
@@ -761,7 +761,7 @@ fn unavailable_templates_keep_a_valid_previously_tested_recipe() {
     let mut info = object_info(&s.dir.0);
     info.as_object_mut().unwrap().remove("KSampler");
     s.mock.set_object_info(info);
-    let scan = modelsetup::scan(&opts);
+    let scan = modelsetup::scan_with(&opts, &family::builtin());
     assert!(!scan.server.models[FLUX3_KEY].status.usable(), "a removed server node still blocks the stored recipe");
 }
 
