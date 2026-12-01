@@ -499,35 +499,6 @@ mod reference {
                     tgt[y * bw + x] = img.get(bx0 + x, by0 + y);
                 }
             }
-            let heal = spot.mode != SpotMode::Clone;
-            let low = if heal {
-                // Tone correction from the spot's *surroundings* only: normalized convolution of
-                // (target − source) over pixels outside the stroke (a membrane-like interpolation).
-                let outside: Vec<f32> = alpha.iter().map(|a| if *a < 0.02 { 1.0 } else { 0.0 }).collect();
-                let diff = RgbFrame {
-                    width: bw,
-                    height: bh,
-                    data: tgt.iter().zip(&src).zip(&outside).map(|((t, s), m)| [(t[0] - s[0]) * m, (t[1] - s[1]) * m, (t[2] - s[2]) * m]).collect(),
-                };
-                let wts = li_raster::GrayFrame { width: bw, height: bh, data: outside };
-                let sigma = (r * 0.6).max(1.0);
-                let (bd, bm) = (diff.gaussian(sigma), wts.gaussian(sigma));
-                Some(RgbFrame {
-                    width: bw,
-                    height: bh,
-                    data: bd
-                        .data
-                        .iter()
-                        .zip(&bm.data)
-                        .map(|(d, m)| {
-                            let m = m.max(1e-4);
-                            [d[0] / m, d[1] / m, d[2] / m]
-                        })
-                        .collect(),
-                })
-            } else {
-                None
-            };
             for y in 0..bh {
                 for x in 0..bw {
                     let i = y * bw + x;
@@ -535,11 +506,7 @@ mod reference {
                     if a <= 0.0 {
                         continue;
                     }
-                    let mut v = src[i];
-                    if let Some(l) = &low {
-                        let d = l.data[i];
-                        v = [v[0] + d[0], v[1] + d[1], v[2] + d[2]];
-                    }
+                    let v = src[i];
                     let t = tgt[i];
                     img.set(bx0 + x, by0 + y, [t[0] + (v[0] - t[0]) * a, t[1] + (v[1] - t[1]) * a, t[2] + (v[2] - t[2]) * a].map(|c| c.max(0.0)));
                 }
@@ -656,6 +623,10 @@ mod tests {
         assert_eq!(ranked_sources(&base, t, 20.0), reference::ranked_sources(&base, t, 20.0));
     }
 
+    /// Linear RGB RMSE over the damaged square below that the frequency-separation heal (the
+    /// renderer before the Poisson one) reached, rounded down.
+    const FREQUENCY_SEPARATION_RMSE: f32 = 0.002398;
+
     #[test]
     fn poisson_source_quality_beats_frequency_separation() {
         let (w, h) = (96, 80);
@@ -679,15 +650,8 @@ mod tests {
             source_offset: Some(Point::new(32.0 / w as f64, 0.0)),
             ..Default::default()
         };
-        let mut old = damaged.clone();
-        let start = std::time::Instant::now();
-        reference::apply(&mut old, std::slice::from_ref(&sp), &frame, frame.px_per_long(w));
-        let old_ms = start.elapsed().as_secs_f64() * 1000.0;
         let mut new = damaged.clone();
-        let start = std::time::Instant::now();
         apply(&mut new, std::slice::from_ref(&sp), &frame, frame.px_per_long(w));
-        let new_ms = start.elapsed().as_secs_f64() * 1000.0;
-        eprintln!("single small source-heal CPU sample: previous {old_ms:.3} ms, shared Poisson {new_ms:.3} ms");
         let rmse = |img: &RgbFrame| {
             let error: f32 = (32..48)
                 .flat_map(|y| (40..56).map(move |x| (x, y)))
@@ -695,8 +659,7 @@ mod tests {
                 .sum();
             (error / (16 * 16 * 3) as f32).sqrt()
         };
-        let (before, after) = (rmse(&old), rmse(&new));
-        eprintln!("source-heal linear RGB RMSE: frequency separation {before:.8}, Poisson {after:.8}");
+        let (before, after) = (FREQUENCY_SEPARATION_RMSE, rmse(&new));
         assert!(after < before, "measured quality must improve: {before} -> {after}");
         assert_eq!(new.get(2, 2), damaged.get(2, 2));
         let mut remove = sp.clone();
