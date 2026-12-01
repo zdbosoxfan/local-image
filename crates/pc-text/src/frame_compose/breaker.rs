@@ -170,7 +170,6 @@ impl Item {
 
 const INF: f64 = 10000.0;
 
-/// Does the glyph force a line end after it?
 /// A line may break between `a` and `b` in CJK text (any break next to an ideograph, kana or
 /// hangul), except where kinsoku forbids it: no line starts with closing punctuation, small
 /// kana or the prolonged sound mark, and none ends with opening brackets.
@@ -210,6 +209,7 @@ fn cjk_break(a: &Glyph, b: &Glyph, sp: &Spacing) -> bool {
     cjk_pair(a, b, sp.korean_char_breaks) && kinsoku_allows(a.ch, b.ch)
 }
 
+/// Does the glyph force a line end after it?
 pub fn is_forced(c: char) -> bool {
     matches!(c, '\u{3}' | '\n' | '\r')
 }
@@ -417,7 +417,8 @@ fn kp_pass(items: &[Item], ig: &[usize], glyphs: &[Glyph], sp: &Spacing, width: 
     let mut active: Vec<usize> = vec![0];
     let mut best: Vec<Option<(f64, usize)>> = vec![None; 4 * states];
     let mut keep = Vec::new();
-    // Local Image interactive resource limit: fall back to the same port's greedy breaker.
+    // Past 1,048,576 node visits or 65,536 nodes the pass gives up (None) and `knuth_plass`
+    // falls back to the greedy breaker, which keeps interactive editing bounded.
     let mut work = 0usize;
     for b in 0..m {
         let it = items[b];
