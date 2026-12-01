@@ -1,11 +1,20 @@
 use image::{Rgb, RgbImage, RgbaImage};
-use pc_trace::{ColorPath, Trace};
+use pc_trace::{ColorPath, Preset, Trace};
 use photocraft_doc::{Path, PathOp, Subpath};
 use photocraft_geom::{Affine, Rect};
 use photocraft_testkit::vector as metrics;
 use photocraft_vector::{path_coverage, shapes};
 use std::path::Path as FsPath;
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+/// Each preset with its directory name under tests/references.
+pub const PRESETS: [(Preset, &str); 6] = [
+    (Preset::Logo, "logo"),
+    (Preset::BlackWhite, "black_white"),
+    (Preset::FewColors, "few_colors"),
+    (Preset::Silhouette, "silhouette"),
+    (Preset::Photo, "photo"),
+    (Preset::PixelArt, "pixel_art"),
+];
 #[derive(Clone, Copy, Debug)]
 pub enum Variant {
     Clean,

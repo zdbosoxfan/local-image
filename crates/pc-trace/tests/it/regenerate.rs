@@ -55,14 +55,7 @@ fn regenerate_competitor_references() -> TestResult {
     }
     let fast = std::env::var_os("TRACE_REF_FAST").is_some();
     let mut manifest = serde_json::Map::new();
-    for (preset, name) in [
-        (Preset::Logo, "logo"),
-        (Preset::BlackWhite, "black_white"),
-        (Preset::FewColors, "few_colors"),
-        (Preset::Silhouette, "silhouette"),
-        (Preset::Photo, "photo"),
-        (Preset::PixelArt, "pixel_art"),
-    ] {
+    for (preset, name) in PRESETS {
         let p = Params::for_preset(preset);
         let mut scores = serde_json::Map::new();
         let mut list = Vec::new();
