@@ -55,8 +55,8 @@ fn fast_six_image_benchmark() -> TestResult {
     }
     Ok(())
 }
-/// Logo is the only preset with committed competitor references: logos 0-2 at
-/// 256 px in every variant.
+/// Logo is the only preset with committed competitor references (logos 0-2 in
+/// every variant at 256, 512 and 1024 px); this gate uses the 256 px set.
 #[test]
 fn logo_competitor_gates() -> TestResult {
     let mut cases = Vec::new();
@@ -92,7 +92,8 @@ fn competitor_gate_fails_when_references_are_missing() -> TestResult {
     // No reference is committed at 32 px, so the gate cannot run and must say so.
     let c = case(0, 32, Variant::Clean)?;
     let ours = score(&c, &c.truth, 0.)?;
-    assert!(compare_references(std::slice::from_ref(&c), &[ours], "logo", true).is_err());
+    let err = compare_references(std::slice::from_ref(&c), &[ours], "logo", true).unwrap_err();
+    assert!(err.to_string().contains("references missing"), "{err}");
     Ok(())
 }
 #[test]
@@ -116,28 +117,34 @@ fn full_quality_benchmark() -> TestResult {
     }
     let mut report = serde_json::Map::new();
     let mut failed = Vec::new();
+    if external_cases()?.is_empty() {
+        failed.push("no external corpus entries (tests/corpus/inputs.json): supply it first, see tests/corpus/SOURCES.md".to_string());
+    }
     let dir = root().join("../../target/trace-bench");
     std::fs::create_dir_all(&dir)?;
     for (preset, name) in PRESETS {
         let mut cases = Vec::new();
         let mut scores = Vec::new();
         let mut alternate = Vec::new();
-        // Score the preset's own fitter and, except for pixel art, the other fitter.
-        let mut measure = |c: Case| -> TestResult {
+        // Score the preset's own fitter and, except for pixel art, the other fitter;
+        // return the preset fitter's trace and fidelity.
+        let mut measure = |c: Case| -> TestResult<(pc_trace::Trace, f64)> {
             let image = Image { width: c.input.width(), height: c.input.height(), rgba: c.input.as_raw() };
             let params = Params::for_preset(preset);
             let start = Instant::now();
             let out = trace(image, &params)?;
-            scores.push(score(&c, &out, start.elapsed().as_secs_f64())?);
+            let ours = score(&c, &out, start.elapsed().as_secs_f64())?;
+            let fidelity = ours.fidelity;
+            scores.push(ours);
             if preset != Preset::PixelArt {
                 let mut params = params;
                 params.fitter = if params.fitter == Fitter::Potrace { Fitter::Spline } else { Fitter::Potrace };
                 let start = Instant::now();
-                let out = trace(image, &params)?;
-                alternate.push(score(&c, &out, start.elapsed().as_secs_f64())?);
+                let alt = trace(image, &params)?;
+                alternate.push(score(&c, &alt, start.elapsed().as_secs_f64())?);
             }
             cases.push(c);
-            Ok(())
+            Ok((out, fidelity))
         };
         for i in 0..30 {
             if matches!(preset, Preset::BlackWhite | Preset::Silhouette) && i >= 6 {
@@ -150,7 +157,13 @@ fn full_quality_benchmark() -> TestResult {
             }
         }
         for c in external_cases_for(preset)? {
-            measure(c)?;
+            let id = c.id.clone();
+            let (out, fidelity) = measure(c)?;
+            assert!(fidelity.is_finite(), "{name}/{id} fidelity {fidelity}");
+            for l in &out.layers {
+                assert!(photocraft_testkit::vector::is_finite(&l.path), "{name}/{id} has a non-finite path");
+                assert!(photocraft_testkit::vector::self_intersections(&l.path).is_empty(), "{name}/{id} {:?} crosses itself", l.color);
+            }
         }
         let summarize = |scores: &[Score]| {
             serde_json::json!({
@@ -189,25 +202,6 @@ fn release_performance_gates() -> TestResult {
         let seconds = start.elapsed().as_secs_f64();
         eprintln!("{preset:?} {size}px trace {seconds:.6}s, budget {budget}s");
         assert!(seconds < budget, "{preset:?} exceeds {budget}s");
-    }
-    Ok(())
-}
-#[test]
-#[ignore = "needs the licensed external corpus (tests/corpus/inputs.json), which is not committed; see tests/corpus/SOURCES.md"]
-fn external_corpus() -> TestResult {
-    let cases = external_cases()?;
-    if cases.is_empty() {
-        return Err("tests/corpus/inputs.json is missing: supply the external corpus first".into());
-    }
-    for c in cases {
-        let start = Instant::now();
-        let out = trace(Image { width: c.input.width(), height: c.input.height(), rgba: c.input.as_raw() }, &Params::default())?;
-        let result = score(&c, &out, start.elapsed().as_secs_f64())?;
-        assert!(result.fidelity.is_finite());
-        for l in &out.layers {
-            assert!(photocraft_testkit::vector::is_finite(&l.path));
-            assert!(photocraft_testkit::vector::self_intersections(&l.path).is_empty());
-        }
     }
     Ok(())
 }

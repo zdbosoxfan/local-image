@@ -8,7 +8,8 @@ population or the other presets. The original generation parameter record and
 `scores.json` were not supplied, so their provenance is not reconstructed.
 A gate fails when any reference it needs is missing, so partial files never
 silently change the image population. The ignored full benchmark measures every
-preset first, then fails naming each preset whose references are incomplete.
+preset first, then fails naming each preset whose references are incomplete
+and whether the external corpus is missing.
 
 Expected layout: `<vtracer-alpha4|vtracer-065|potrace-116>/<preset>/<case-id>.svg`.
 Presets: logo, black_white, few_colors, silhouette, photo, pixel_art. Potrace uses
