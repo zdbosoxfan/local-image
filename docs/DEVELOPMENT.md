@@ -41,9 +41,9 @@ allowed when it is clearly the better option, and only with an entry in
 * **fallback:** how the app behaves without it: a Cargo feature or a graceful fallback where
   reasonable, or why there is none.
 
-`cargo xtask deps-native` (also `deps-pure`, the old name) enforces the list over the `cargo tree`
-of every platform: a crate that is native itself (ring, openssl-sys, openssl-src, aws-lc-sys,
-aws-lc-rs) or that build-depends on `cc`, `cmake` or `bindgen` must have an entry, and every
+`cargo xtask deps-native` enforces the list over the `cargo tree` of every platform: a crate
+that is native itself (ring, openssl-sys, openssl-src, aws-lc-sys, aws-lc-rs) or that
+build-depends on `cc`, `cmake` or `bindgen` must have an entry, and every
 entry must have all five fields. An entry's `only-under` limits which dependents may pull the crate
 in, and its `build-tools` (default `["cc"]`) lists the build tools it may build-depend on: an
 approved crate that moves to `cmake` or `bindgen` fails until its entry is reviewed. The check
@@ -56,9 +56,7 @@ TLS uses rustls with the ring provider because the pure-Rust rustls-rustcrypto p
 unfixed RustSec advisories. Under the 2026-10-25 TLS security decision, ring (`Apache-2.0 AND ISC`)
 is the C/assembly dependency added for TLS, and only under rustls (directly or via
 rustls-webpki). Its entry in `docs/native-deps.toml` enforces this with
-`only-under = ["rustls", "rustls-webpki"]`. The crates xtask once listed in `CC_KNOWN` moved to the
-same file unchanged: blake3's unused `cc`, tract-linalg's assembly kernels (used by li-seg's ONNX
-inference), wayland-backend's log shim, and platform-only crates.
+`only-under = ["rustls", "rustls-webpki"]`.
 
 ## Build and run
 
@@ -105,7 +103,7 @@ During development, run focused regressions first (for example,
 `cargo test -p photocraft-engine --lib prefs::tests`), then affected suites at a stable integration
 boundary. Run the workspace suite and strict lint for the final candidate. Keep one Cargo build
 lane per target directory, retain its cache, and avoid routine `cargo clean` or overlapping full
-suites. The launcher and fast CI use four build jobs; do not override the launcher’s concurrency.
+suites.
 See [RELEASE.md](RELEASE.md) for the full nightly and mandatory hardware GPU lanes.
 
 ### The mock ComfyUI
@@ -230,7 +228,7 @@ Packaging is Rust too (`xtask/`, run through the `cargo xtask` alias):
   `sudo /usr/local/bin/local-image --uninstall --system` to remove a system install.
 * **Windows:** `cargo xtask package windows --arch x64` builds with a static CRT, checks the PE
   headers, and writes an MSI (WiX v5: `dotnet tool install -g wix`) and a portable zip
-  (`portable.txt` keeps settings in `LocalImageData\` beside the exe). Both are signed when
+  (`portable.txt` keeps settings and AI data in `LocalImageData\` beside the exe). Both are signed when
   `WINDOWS_CERTIFICATE` or the Azure Trusted Signing variables are set (`cargo xtask sign`).
 * `cargo xtask check-icons` checks the MSI's shortcut icons (ICE50) without building.
 * `cargo xtask deps-native` rejects native-code crates across all platforms unless

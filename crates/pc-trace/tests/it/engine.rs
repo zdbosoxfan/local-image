@@ -81,19 +81,35 @@ fn presets_serde_defaults_and_exact_pixels() -> TestResult {
     Ok(())
 }
 proptest! {
- #![proptest_config(ProptestConfig::with_cases(256))]
- #[test]
- fn binary_outputs_are_finite_closed_and_simple((w,h,values) in (1usize..13,1usize..13).prop_flat_map(|(w,h)|(Just(w),Just(h),prop::collection::vec(any::<bool>(),w*h)))) {
-  let rgba:Vec<u8>=values.into_iter().flat_map(|b|if b{[0,0,0,255]}else{[255;4]}).collect();
-  let p=Params{speckle:0,..Params::for_preset(Preset::BlackWhite)};
-  let out=trace(Image{width:w as u32,height:h as u32,rgba:&rgba},&p).map_err(|e|TestCaseError::fail(e.to_string()))?;
-  for l in &out.layers {prop_assert!(metrics::is_finite(&l.path));prop_assert!(l.path.subpaths.iter().all(|s|s.closed));prop_assert!(metrics::self_intersections(&l.path).is_empty(),"intersections: {:?}",metrics::self_intersections(&l.path));}
- }
- #[test]
- fn deterministic_color_and_thread_counts((w,h,values) in (1usize..9,1usize..9).prop_flat_map(|(w,h)|(Just(w),Just(h),prop::collection::vec(0u8..4,w*h)))) {
-  let rgba:Vec<u8>=values.into_iter().flat_map(|v|[[0,0,0,255],[255;4],[200,20,40,255],[10,60,190,0]][v as usize]).collect();let p=Params{speckle:0,max_colors:3,..Default::default()};let image=Image{width:w as u32,height:h as u32,rgba:&rgba};let a=trace(image,&p).map_err(|e|TestCaseError::fail(e.to_string()))?;let b=trace(image,&p).map_err(|e|TestCaseError::fail(e.to_string()))?;prop_assert_eq!(serde_json::to_vec(&a).map_err(|e|TestCaseError::fail(e.to_string()))?,serde_json::to_vec(&b).map_err(|e|TestCaseError::fail(e.to_string()))?);
-  for l in &a.layers {prop_assert!(metrics::is_finite(&l.path));prop_assert!(metrics::self_intersections(&l.path).is_empty());}
- }
+    #![proptest_config(ProptestConfig::with_cases(256))]
+    #[test]
+    fn binary_outputs_are_finite_closed_and_simple(
+        (w, h, values) in (1usize..13, 1usize..13).prop_flat_map(|(w, h)| (Just(w), Just(h), prop::collection::vec(any::<bool>(), w * h)))
+    ) {
+        let rgba: Vec<u8> = values.into_iter().flat_map(|b| if b { [0, 0, 0, 255] } else { [255; 4] }).collect();
+        let p = Params { speckle: 0, ..Params::for_preset(Preset::BlackWhite) };
+        let out = trace(Image { width: w as u32, height: h as u32, rgba: &rgba }, &p)?;
+        for l in &out.layers {
+            prop_assert!(metrics::is_finite(&l.path));
+            prop_assert!(l.path.subpaths.iter().all(|s| s.closed));
+            prop_assert!(metrics::self_intersections(&l.path).is_empty(), "intersections: {:?}", metrics::self_intersections(&l.path));
+        }
+    }
+    #[test]
+    fn deterministic_color_and_thread_counts(
+        (w, h, values) in (1usize..9, 1usize..9).prop_flat_map(|(w, h)| (Just(w), Just(h), prop::collection::vec(0u8..4, w * h)))
+    ) {
+        let rgba: Vec<u8> = values.into_iter().flat_map(|v| [[0, 0, 0, 255], [255; 4], [200, 20, 40, 255], [10, 60, 190, 0]][v as usize]).collect();
+        let p = Params { speckle: 0, max_colors: 3, ..Default::default() };
+        let image = Image { width: w as u32, height: h as u32, rgba: &rgba };
+        let a = trace(image, &p)?;
+        let b = trace(image, &p)?;
+        prop_assert_eq!(serde_json::to_vec(&a)?, serde_json::to_vec(&b)?);
+        for l in &a.layers {
+            prop_assert!(metrics::is_finite(&l.path));
+            prop_assert!(metrics::self_intersections(&l.path).is_empty());
+        }
+    }
 }
 #[test]
 fn adaptive_scan_and_worker_threads() -> TestResult {

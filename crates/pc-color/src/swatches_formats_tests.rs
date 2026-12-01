@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{ColorMode, aco, ase, gpl, kpl};
 const ACO: &[u8] = include_bytes!("swatches_fixtures/fixture.aco");
 const GPL: &[u8] = include_bytes!("swatches_fixtures/fixture.gpl");
@@ -122,4 +121,34 @@ fn swatches_formats_kpl_profile_inventory_callback_entities_and_limits() {
     let result = kpl::read_xml(xml).unwrap();
     assert_eq!(result.palette.swatches[0].color, crate::Color::rgb(0.25, 0.5, 0.75));
     assert_eq!(result.warnings.len(), 1);
+}
+
+#[test]
+fn swatch_writers_refuse_translucent_nonfinite_and_out_of_range_colours() {
+    let palette = |color| ase::Palette { swatches: vec![ase::Swatch { name: "S".into(), color, global: false, spot: false }], groups: vec![] };
+    let writers: [(&str, fn(&ase::Palette) -> Result<Vec<u8>, String>); 3] = [("ACO", aco::write), ("ASE", ase::write), ("GPL", gpl::write)];
+    for (format, write) in writers {
+        assert!(write(&palette(crate::Color::rgb(0., 1., 0.))).is_ok(), "{format} bounds are inclusive");
+        for color in [
+            crate::Color::rgba(0.5, 0.5, 0.5, 0.5),
+            crate::Color::rgb(f32::NAN, 0., 0.),
+            crate::Color::rgb(0., f32::INFINITY, 0.),
+            crate::Color::rgb(0., 0., 1.5),
+            crate::Color::rgb(-0.1, 0., 0.),
+        ] {
+            assert!(write(&palette(color)).is_err(), "{format} wrote {color:?}");
+        }
+    }
+}
+
+#[test]
+fn ase_reader_refuses_one_entry_over_the_budget() {
+    let w = ase::Swatch { name: "S".into(), color: crate::Color::BLACK, global: false, spot: false };
+    let full = ase::write(&ase::Palette { swatches: vec![w; ase::MAX_ENTRIES], groups: vec![] }).unwrap();
+    assert_eq!(ase::read(&full).unwrap().palette.swatches.len(), ase::MAX_ENTRIES);
+    let block = (full.len() - 12) / ase::MAX_ENTRIES;
+    let mut over = full.clone();
+    over[8..12].copy_from_slice(&(ase::MAX_ENTRIES as u32 + 1).to_be_bytes());
+    over.extend_from_slice(&full[12..12 + block]);
+    assert!(ase::read(&over).is_err());
 }

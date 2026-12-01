@@ -166,7 +166,7 @@ pub fn adjustment_program(adj: &Adjustment, transfer: Transfer, depth: photocraf
             }
             (15, p, Some(vec![row]))
         }
-        // Upstream 5049a1d0: a stored size is untrusted; `lut3d_len` is the checked n³ × 3.
+        // A stored size is untrusted; `lut3d_len` is the checked n³ × 3.
         Adjustment::ColorLookup { lut: Some(table), size, tetrahedral, dither, domain, .. }
             if adjust::lut3d_len(*size).is_some_and(|len| table.len() >= len) =>
         {

@@ -682,21 +682,20 @@ mod tests {
         img.data[i] = 0.5 / 255.0;
         assert!(surface_8bit(&img, out, &ctx, 4, 0.1, 26).is_none());
     }
-}
 
-#[cfg(test)]
-#[test]
-fn d2_streamed_blur_preserves_cancel_and_transparent_empty() {
-    let rect = Rect::new(-3, -2, 7, 5);
-    let cancel = || true;
-    let ctl = Interrupt::cancel_only(&cancel);
-    let read = |r: Rect, buf: &mut Vec<f32>| {
-        buf.clear();
-        buf.resize(r.width() as usize, 0.75);
-    };
-    assert!(box_blur(rect, &read, rect, 1, false, &[11], &ctl).is_none());
-    let empty = box_blur(Rect::new(100, 100, 101, 101), &read, rect, 1, false, &[11], &Interrupt::NONE).unwrap();
-    assert!(empty.iter().all(|(_, data)| data.iter().all(|v| *v == 0.0)));
-    let full = box_blur(rect, &read, rect, 1, false, &[11], &Interrupt::NONE).unwrap();
-    assert!(full.iter().all(|(_, data)| data.iter().all(|v| (*v - 0.75).abs() < 1e-6)));
+    #[test]
+    fn streamed_box_blur_stops_when_cancelled_and_reads_an_empty_source_as_transparent() {
+        let rect = Rect::new(-3, -2, 7, 5);
+        let cancel = || true;
+        let ctl = Interrupt::cancel_only(&cancel);
+        let read = |r: Rect, buf: &mut Vec<f32>| {
+            buf.clear();
+            buf.resize(r.width() as usize, 0.75);
+        };
+        assert!(box_blur(rect, &read, rect, 1, false, &[11], &ctl).is_none());
+        let empty = box_blur(Rect::new(100, 100, 101, 101), &read, rect, 1, false, &[11], &Interrupt::NONE).unwrap();
+        assert!(empty.iter().all(|(_, data)| data.iter().all(|v| *v == 0.0)));
+        let full = box_blur(rect, &read, rect, 1, false, &[11], &Interrupt::NONE).unwrap();
+        assert!(full.iter().all(|(_, data)| data.iter().all(|v| (*v - 0.75).abs() < 1e-6)));
+    }
 }

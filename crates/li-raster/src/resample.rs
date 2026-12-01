@@ -825,7 +825,6 @@ impl<S: Sample> Source for Dense<'_, S> {
 /// alpha, edges repeated (never faded), streamed in bounded reads, so the source is never copied
 /// to float. Returns interleaved `0..1` floats. Preserve Details' enlargement sharpening is the
 /// caller's (it is a filter, see `photocraft_algo::resample`).
-#[allow(clippy::too_many_arguments)]
 pub fn resize_interleaved<S: Sample>(data: &[S], width: usize, height: usize, channels: usize, alpha: bool, w: usize, h: usize, filter: Resample) -> Vec<f32> {
     let (w, h, n) = (w.max(1), h.max(1), channels.max(1));
     let mut out = vec![0.0f32; w * h * n];

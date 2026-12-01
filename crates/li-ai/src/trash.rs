@@ -326,120 +326,117 @@ mod tests {
         assert!(!trash.join("info").join("missing.bin.trashinfo").exists());
         let _ = std::fs::remove_dir_all(root);
     }
-}
 
-#[cfg(all(test, unix))]
-#[test]
-fn ds_finding_trash_preserves_non_utf8_names_and_symlinks() {
-    // This helper implements the freedesktop Trash, which is unavailable on macOS.
-    if !available() {
-        return;
-    }
-    use std::os::unix::ffi::{OsStrExt, OsStringExt};
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target").join(format!("ds-trash-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
-    let name = std::ffi::OsString::from_vec(b"model-\xff.onnx".to_vec());
-    let file = root.join(&name);
-    std::fs::write(&file, b"model").unwrap();
-    let trash = root.join("Trash");
-    let dest = trash_into(&file, &trash).unwrap();
-    assert_eq!(dest.file_name().unwrap().as_bytes(), name.as_bytes());
-    let mut info = name.clone();
-    info.push(".trashinfo");
-    let record = std::fs::read_to_string(trash.join("info").join(info)).unwrap();
-    assert!(record.contains("model-%FF.onnx"), "{record}");
-    let link = root.join("missing-link");
-    std::os::unix::fs::symlink("no-such-target", &link).unwrap();
-    assert_eq!(mount_top(&link).unwrap(), mount_top(&dest).unwrap());
-    let moved = trash_into(&link, &trash).unwrap();
-    assert_eq!(std::fs::read_link(moved).unwrap(), Path::new("no-such-target"));
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[cfg(test)]
-#[test]
-fn ds_finding_deletion_date_uses_process_local_timezone() {
-    const CHILD: &str = "LI_DS_TRASH_TZ_CHILD";
-    let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_760_000_000);
-    if let Ok(expected) = std::env::var(CHILD) {
-        assert_eq!(deletion_date(t), expected);
-        return;
-    }
-    for (zone, expected) in [("UTC0", "2025-10-09T08:53:20"), ("EST5EDT,M3.2.0,M11.1.0", "2025-10-09T04:53:20"), ("JST-9", "2025-10-09T17:53:20")] {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "trash::ds_finding_deletion_date_uses_process_local_timezone"])
-            .env("TZ", zone)
-            .env(CHILD, expected)
-            .output()
-            .unwrap();
-        assert!(status.status.success(), "{zone}: {}", String::from_utf8_lossy(&status.stderr));
-    }
-}
-
-#[cfg(all(test, unix))]
-#[test]
-fn ds2_copy_to_trash_keeps_dangling_symlinks() {
-    let root = std::env::temp_dir().join(format!("ds2-copy-link-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
-    let link = root.join("link");
-    std::os::unix::fs::symlink("missing-target", &link).unwrap();
-    let copy = copy_to_trash_in(&link, &root.join("Trash")).unwrap();
-    assert_eq!(std::fs::read_link(&copy).unwrap(), Path::new("missing-target"));
-    assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("missing-target"));
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[cfg(test)]
-#[test]
-fn trash_copy_is_verified_atomic_and_preserves_source_and_modes() {
-    let root = std::env::temp_dir().join(format!("trash-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("original.png");
-    let bytes = vec![0x5a; (1 << 20) + 31];
-    std::fs::write(&path, &bytes).unwrap();
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    #[test]
+    fn trash_preserves_non_utf8_names_and_symlinks() {
+        // This helper implements the freedesktop Trash, which is unavailable on macOS.
+        if !available() {
+            return;
+        }
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let root = std::env::temp_dir().join(format!("li-trash-names-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let name = std::ffi::OsString::from_vec(b"model-\xff.onnx".to_vec());
+        let file = root.join(&name);
+        std::fs::write(&file, b"model").unwrap();
+        let trash = root.join("Trash");
+        let dest = trash_into(&file, &trash).unwrap();
+        assert_eq!(dest.file_name().unwrap().as_bytes(), name.as_bytes());
+        let mut info = name.clone();
+        info.push(".trashinfo");
+        let record = std::fs::read_to_string(trash.join("info").join(info)).unwrap();
+        assert!(record.contains("model-%FF.onnx"), "{record}");
+        let link = root.join("missing-link");
+        std::os::unix::fs::symlink("no-such-target", &link).unwrap();
+        assert_eq!(mount_top(&link).unwrap(), mount_top(&dest).unwrap());
+        let moved = trash_into(&link, &trash).unwrap();
+        assert_eq!(std::fs::read_link(moved).unwrap(), Path::new("no-such-target"));
+        std::fs::remove_dir_all(root).unwrap();
     }
-    let trash = root.join("Trash");
-    {
-        let _fault = li_fs::fail_writes_after(3);
-        assert!(copy_to_trash_in(&path, &trash).is_err());
-    }
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    assert_eq!(std::fs::read_dir(trash.join("files")).unwrap().count(), 0);
-    assert_eq!(std::fs::read_dir(trash.join("info")).unwrap().count(), 0);
-    let dest = copy_to_trash_in(&path, &trash).unwrap();
-    assert_eq!(std::fs::read(&dest).unwrap(), bytes);
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(dest).unwrap().permissions().mode() & 0o777, 0o640);
-    }
-    assert_eq!(std::fs::read_dir(trash.join("files")).unwrap().count(), 1);
-    assert_eq!(std::fs::read_dir(trash.join("info")).unwrap().count(), 1);
-    std::fs::remove_dir_all(root).unwrap();
-}
 
-#[cfg(test)]
-#[test]
-fn published_cleanup_error_keeps_trash_recovery_record_with_its_complete_payload() {
-    let root = std::env::temp_dir().join(format!("trash-published-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
-    let source = root.join("original.png");
-    std::fs::write(&source, b"original photograph bytes").unwrap();
-    let trash = root.join("Trash");
-    let error = {
-        let _fault = li_fs::fail_published_cleanup();
-        copy_to_trash_in(&source, &trash).unwrap_err()
-    };
-    assert!(li_fs::was_published(&error));
-    assert_eq!(std::fs::read(&source).unwrap(), b"original photograph bytes");
-    assert_eq!(std::fs::read(trash.join("files/original.png")).unwrap(), b"original photograph bytes");
-    let record = std::fs::read_to_string(trash.join("info/original.png.trashinfo")).unwrap();
-    assert!(record.contains(&format!("Path={}\n", encode_path(&source))));
-    assert_eq!(std::fs::read_dir(trash.join("info")).unwrap().count(), 1);
-    std::fs::remove_dir_all(root).unwrap();
+    #[test]
+    fn deletion_date_uses_process_local_timezone() {
+        const CHILD: &str = "LI_TRASH_TZ_CHILD";
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_760_000_000);
+        if let Ok(expected) = std::env::var(CHILD) {
+            assert_eq!(deletion_date(t), expected);
+            return;
+        }
+        for (zone, expected) in [("UTC0", "2025-10-09T08:53:20"), ("EST5EDT,M3.2.0,M11.1.0", "2025-10-09T04:53:20"), ("JST-9", "2025-10-09T17:53:20")] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "trash::tests::deletion_date_uses_process_local_timezone"])
+                .env("TZ", zone)
+                .env(CHILD, expected)
+                .output()
+                .unwrap();
+            assert!(status.status.success(), "{zone}: {}", String::from_utf8_lossy(&status.stderr));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_to_trash_keeps_dangling_symlinks() {
+        let root = std::env::temp_dir().join(format!("li-trash-link-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let link = root.join("link");
+        std::os::unix::fs::symlink("missing-target", &link).unwrap();
+        let copy = copy_to_trash_in(&link, &root.join("Trash")).unwrap();
+        assert_eq!(std::fs::read_link(&copy).unwrap(), Path::new("missing-target"));
+        assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("missing-target"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn trash_copy_is_verified_atomic_and_preserves_source_and_modes() {
+        let root = std::env::temp_dir().join(format!("trash-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("original.png");
+        let bytes = vec![0x5a; (1 << 20) + 31];
+        std::fs::write(&path, &bytes).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        }
+        let trash = root.join("Trash");
+        {
+            let _fault = li_fs::fail_writes_after(3);
+            assert!(copy_to_trash_in(&path, &trash).is_err());
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(std::fs::read_dir(trash.join("files")).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(trash.join("info")).unwrap().count(), 0);
+        let dest = copy_to_trash_in(&path, &trash).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), bytes);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(dest).unwrap().permissions().mode() & 0o777, 0o640);
+        }
+        assert_eq!(std::fs::read_dir(trash.join("files")).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(trash.join("info")).unwrap().count(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn published_cleanup_error_keeps_trash_recovery_record_with_its_complete_payload() {
+        let root = std::env::temp_dir().join(format!("trash-published-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("original.png");
+        std::fs::write(&source, b"original photograph bytes").unwrap();
+        let trash = root.join("Trash");
+        let error = {
+            let _fault = li_fs::fail_published_cleanup();
+            copy_to_trash_in(&source, &trash).unwrap_err()
+        };
+        assert!(li_fs::was_published(&error));
+        assert_eq!(std::fs::read(&source).unwrap(), b"original photograph bytes");
+        assert_eq!(std::fs::read(trash.join("files/original.png")).unwrap(), b"original photograph bytes");
+        let record = std::fs::read_to_string(trash.join("info/original.png.trashinfo")).unwrap();
+        assert!(record.contains(&format!("Path={}\n", encode_path(&source))));
+        assert_eq!(std::fs::read_dir(trash.join("info")).unwrap().count(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

@@ -538,8 +538,7 @@ impl BrushSettings {
         let safe_size = |size: f32| {
             if size.is_finite() { size.clamp(0.5, MAX_BRUSH_SIZE) } else { 0.5 }
         };
-        // NaN scatters nothing (as before: it never passed the `> 0` check); infinity is the maximum
-        // (upstream 7fec6e94, #977).
+        // NaN scatters nothing, as a zero amount does; infinity is the maximum (upstream 7fec6e94, #977).
         let safe_scatter = |amount: f32| if amount.is_nan() { 0.0 } else { amount.clamp(0.0, MAX_SCATTER) };
         let mut brush = self.clone();
         brush.size = safe_size(brush.size);

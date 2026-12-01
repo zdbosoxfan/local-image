@@ -100,7 +100,7 @@ fn is_default_orientation(v: &BlendOrientation) -> bool {
 }
 
 #[cfg(test)]
-mod integration_tests {
+mod tests {
     use super::*;
     #[test]
     fn live_group_tags_roundtrip_and_refuse_untagged_flat_specs() {

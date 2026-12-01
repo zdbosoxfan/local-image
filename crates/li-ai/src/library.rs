@@ -169,6 +169,7 @@ impl Library {
         Ok(image::load_from_memory(&bytes)?.to_rgba8())
     }
 
+    /// Removes each entry's folder; returns how many existed. Stops at the first that can't be removed.
     pub fn delete(&self, ids: &[String]) -> Result<usize> {
         for id in ids {
             if !valid_id(id) {
@@ -177,27 +178,31 @@ impl Library {
         }
         let mut n = 0;
         for id in ids {
-            let dir = self.root.join(id);
-            for f in ["image.png", "thumbnail.png", "entry.json"] {
-                let _ = std::fs::remove_file(dir.join(f));
-            }
-            if std::fs::remove_dir(&dir).is_ok() {
-                n += 1;
+            match std::fs::remove_dir_all(self.root.join(id)) {
+                Ok(()) => n += 1,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e).context("Couldn't delete the library image"),
             }
         }
         Ok(n)
     }
 
-    /// Total bytes on disk.
+    /// Total bytes of the files under the library folder; symlinks are not followed.
     pub fn size(&self) -> u64 {
         walk_size(&self.root)
     }
 }
 
 fn walk_size(p: &Path) -> u64 {
-    std::fs::read_dir(p)
-        .map(|rd| rd.flatten().map(|e| if e.path().is_dir() { walk_size(&e.path()) } else { e.metadata().map(|m| m.len()).unwrap_or(0) }).sum())
-        .unwrap_or(0)
+    let Ok(entries) = std::fs::read_dir(p) else { return 0 };
+    entries
+        .flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => walk_size(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map_or(0, |m| m.len()),
+            _ => 0,
+        })
+        .sum()
 }
 
 #[cfg(test)]
@@ -249,6 +254,17 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn size_counts_files_once_and_does_not_follow_symlinks() {
+        let root = std::env::temp_dir().join(format!("li-lib-size-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("entry")).unwrap();
+        std::fs::write(root.join("entry/image.png"), [0u8; 100]).unwrap();
+        std::os::unix::fs::symlink(&root, root.join("entry/loop")).unwrap();
+        assert_eq!(Library::open(&root).size(), 100);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn add_list_load_delete() {
         let root = std::env::temp_dir().join(format!("li-lib-{}", uuid::Uuid::new_v4()));
@@ -267,5 +283,29 @@ mod tests {
         assert_eq!(lib.list().len(), 1);
         assert!(lib.delete(&["../x".into()]).is_err());
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn delete_removes_the_whole_entry_or_reports_why_not() {
+        let root = std::env::temp_dir().join(format!("li-lib-delete-{}", uuid::Uuid::new_v4()));
+        let lib = Library::open(&root);
+        let img = RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255]));
+        let a = lib.add(&img, "stray", None, None).unwrap();
+        std::fs::write(root.join(&a.id).join("notes.txt"), b"left by another tool").unwrap();
+        assert_eq!(lib.delete(std::slice::from_ref(&a.id)).unwrap(), 1);
+        assert!(!root.join(&a.id).exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let b = lib.add(&img, "locked", None, None).unwrap();
+            let dir = root.join(&b.id);
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let locked = lib.delete(std::slice::from_ref(&b.id));
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(locked.is_err());
+            assert_eq!(lib.list(), vec![b.clone()]);
+            assert_eq!(lib.load(&b).unwrap(), img);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

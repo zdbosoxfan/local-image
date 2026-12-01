@@ -1,5 +1,4 @@
 //! Shared tracing preprocessing, segmentation and palette assignment.
-//! No clustering, threshold, palette or fitter algorithm is copied or changed.
 use crate::colorfit::ColorFitter;
 use crate::frontend::{Frontend, Threshold};
 use crate::{Error, Image, Params, Preset};

@@ -8,9 +8,8 @@
 //! # Catalogs
 //! Each language has two catalogs, one per half of the app ([`Domain`]): `catalogs/editor`
 //! (Compositing and the shared shell: menus, Preferences, dialogs) and `catalogs/library`
-//! (Library and Develop). They are kept apart so every string reads exactly as it did before the
-//! two engines were merged; folding them into one catalog per language (one translation per
-//! shared string) is translation work for the next translation pass.
+//! (Library and Develop). They are kept apart, so a string used in both halves keeps the
+//! translation its own half's catalog gives it.
 //!
 //! # Adding a language
 //! 1. Add a variant to [`Lang`] and one row to `LANGUAGES` (code, native name, script, plural

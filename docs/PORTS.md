@@ -4,6 +4,10 @@ Code in this repository that is a port (a re-implementation, usually in Rust) of
 another project. Each ported file also names its source in its own module documentation, and each
 upstream project has a notice in [`licenses/`](../licenses).
 
+PSD moved to craft-libs (2026-11-30): `crates/pc-psd` is gone and `photocraft-psd` is an alias for `craft-psd`
+from the fork `zdbosoxfan/craft-libs` (rev `229a3faa2`), which already has every upstream PSD commit listed in this
+file, so no row lists pc-psd files any more.
+
 ## Upstream review cutoffs
 
 Every commit up to and including this one has been triaged; newer ones have not.
@@ -153,8 +157,6 @@ See [RawTherapee notice](../licenses/rawtherapee-NOTICE.md).
 The upstream numerical fixtures and complete extraction/regeneration recipes are in
 [raw fixtures](../crates/lc-raw/tests/fixtures/README.md) and
 [pipeline fixtures](../crates/lc-pipeline/tests/fixtures/README.md).
-Tolerances, measured discrepancies, intentional host differences, synthetic quality metrics,
-timings and remaining reference limitations were recorded in a wip report that now lives only in git history.
 
 Detail XMP import (`lc-engine/src/crs.rs`): Sharpness → Amount (0–150),
 SharpenRadius → Radius (0.5–3 original pixels), SharpenDetail → Detail,
@@ -170,7 +172,7 @@ ProcessVersion metadata does not select a Local Image renderer.
 ## Primary sliders (2026-10-09)
 
 All darktable references below are pinned to `733bd69f32cac7ff5e41025115942772add1f088`
-(GPL-3.0-or-later). They continue the previous builder's UCS/local-Laplacian work.
+(GPL-3.0-or-later).
 
 | Rust stage | Upstream kernels | Integration / deliberate extensions |
 |---|---|---|
@@ -206,9 +208,9 @@ The faithful tone equalizer has a CPU spatial/finish stage after GPU geometry/WB
 The initial Local Image import (`c18d18cf613422fe08d31001e1f803cf8ef7dd68`)
 already included #865 (Direct Selection) and #747 (saturated pixel bounds), including their
 upstream tests. Those rows document existing ports audited during V0. #1321 was missing and is
-ported here, with its vector tests and compositor parity test. The previous builder's #1495
-sample-depth port is retained on the current translation-aware, bounded split cache.
-The retained crash checkpoint (`bc6d7e28`) also contains upstream #1807 (issue #992),
+ported here, with its vector tests and compositor parity test. #1495 (sample depth) is ported
+on the translation-aware, bounded split cache.
+Commit `bc6d7e28` also contains upstream #1807 (issue #992),
 which bakes feather/density into a rasterized vector mask. Its two rows use that newer
 revision, which retains the #865 and #747 changes. These are pinned changes, rather than
 claims that entire files match each revision.
@@ -334,7 +336,7 @@ The inherited PhotoCraft licence notices remain in `licenses/photocraft-*`.
 | `crates/pc-trace/src/cutout/compose.rs` | [vtracer](https://github.com/visioncortex/vtracer) | `crates/vtracer/src/mosaic/compose.rs` | `ef9496f7926a85ae25761cd7d00e6f6d6364e562` | MIT OR Apache-2.0 | 2026-10-10 |
 | `crates/pc-trace/src/cutout/merge.rs` | [vtracer](https://github.com/visioncortex/vtracer) | `crates/vtracer/src/mosaic.rs` | `ef9496f7926a85ae25761cd7d00e6f6d6364e562` | MIT OR Apache-2.0 | 2026-10-10 |
 | `crates/pc-text/src/frame_compose/breaker.rs` | [DesignCraft](https://github.com/storytold/designcraft) | `crates/compose/src/breaker.rs` | `66c7ce7e96ec286a091878cc2541ee8369aa79d6` | MIT OR Apache-2.0 | 2026-10-10 |
-| `crates/pc-engine/src/vector_packages/selection.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/engine/src/cmd/select.rs`, `crates/engine/src/cmd/wand.rs`, `crates/tools/src/xform/wand.rs` (attribute queries, conjunction, polygon enclosure; Oklab is the task's change) | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
+| `crates/pc-engine/src/vector_packages/selection.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/engine/src/cmd/select.rs`, `crates/engine/src/cmd/wand.rs`, `crates/tools/src/xform/wand.rs` (attribute queries, conjunction, polygon enclosure; Oklab is our change) | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
 | `crates/pc-ui-egui/src/vector_packages/selection.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/tools/src/select.rs`, `crates/tools/src/xform/wand.rs` (gesture/modifier behavior) | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
 | `crates/pc-vector/src/curvature_fit.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/tools/src/draw2.rs::catmull_rom` | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
 | `crates/pc-engine/src/vector_packages/anchor_tools.rs` | [VectorCraft](https://github.com/storytold/vectorcraft) | `crates/tools/src/draw2/{anchor,curvature}.rs` (interaction contracts; native transactions are local) | `d522c1d7be4035bd4f4a84cd6ebfca44f5155092` | MIT OR Apache-2.0 | 2026-10-10 |
@@ -403,13 +405,7 @@ reference-search work/cancel checks. No panic-based cancellation.
 
 ## PhotoCraft and LightCraft upstream fixes (2026-10-13)
 
-PSD moved to craft-libs (2026-11-30): `crates/pc-psd` is gone and `photocraft-psd` is an alias for `craft-psd`
-from the fork `zdbosoxfan/craft-libs` (rev `229a3faa2`), which already has every upstream PSD commit listed in this
-file, so no row lists pc-psd files any more.
-
-Fixes ported by hand from PhotoCraft (after `e5e3e397`) and LightCraft (after `b8df5f4`) in the
-up-raw, up-formats, up-engine, up-library and up-linux batches and their fu-core follow-ups
-(per-item notes were kept in wip reports that now live only in git history). Each row is
+Fixes ported by hand from PhotoCraft (after `e5e3e397`) and LightCraft (after `b8df5f4`). Each row is
 one upstream file of one fix commit and the file of ours that carries it; most rows are partial
 ports of that commit (our code had diverged), not claims that the files match. LightCraft's
 `crates/fetch` is Apache-2.0 only; the rest of both projects is MIT OR Apache-2.0 (notices in
@@ -470,8 +466,6 @@ ports of that commit (our code had diverged), not claims that the files match. L
 | `crates/pc-codecs/src/codecs/png.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/codecs/src/codecs/png.rs` | `7fd610741bc207b4dcc6b4dbdd78a4c23235f2ba` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-codecs/src/options.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/codecs/src/options.rs` | `7fd610741bc207b4dcc6b4dbdd78a4c23235f2ba` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-codecs/tests/it/limits.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/codecs/tests/limits.rs` | `7fd610741bc207b4dcc6b4dbdd78a4c23235f2ba` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/src/sensor.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/src/sensor.rs` | `308ef6329471259e096e1ede1a92ab91f0f8d6e1` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/tests/it/hostile.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/tests/hostile.rs` | `308ef6329471259e096e1ede1a92ab91f0f8d6e1` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/psd_export.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/psd_export.rs` | `3f72158f0af959674651bfb8086ee000bf8f5157` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/tests/it/roundtrip.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/tests/roundtrip.rs` | `3f72158f0af959674651bfb8086ee000bf8f5157` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/lib.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/lib.rs` | `fd351918e52f31df3f692a063c5db959bc5c9365` | MIT OR Apache-2.0 | 2026-10-13 |
@@ -490,21 +484,7 @@ ports of that commit (our code had diverged), not claims that the files match. L
 | `crates/pc-format/src/convert.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/format/src/convert.rs` | `fd21e734111ef0af3f26b77e3e59d3d651c50f91` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-format/tests/it/corruption.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/format/tests/corruption.rs` | `fd21e734111ef0af3f26b77e3e59d3d651c50f91` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-format/src/convert.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/format/src/convert.rs` | `0050f29a85745642ba88afc80143674e92a55b4b` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/src/cr2.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/src/cr2.rs` | `86a629939a14f3886c042954c28729a20a79e1e2` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/src/dng.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/src/dng.rs` | `86a629939a14f3886c042954c28729a20a79e1e2` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/src/orf.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/src/orf.rs` | `86a629939a14f3886c042954c28729a20a79e1e2` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/src/rw2.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/src/rw2.rs` | `86a629939a14f3886c042954c28729a20a79e1e2` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/src/tiff.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/src/tiff.rs` | `86a629939a14f3886c042954c28729a20a79e1e2` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/src/tiffep.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/src/tiffep.rs` | `86a629939a14f3886c042954c28729a20a79e1e2` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/tests/it/dng.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/tests/dng.rs` | `86a629939a14f3886c042954c28729a20a79e1e2` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/src/orf.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/src/orf.rs` | `9d9e512d40a25a29dc51eebec4396e80220019a1` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/tests/it/vendor_codecs.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/tests/vendor_codecs.rs` | `9d9e512d40a25a29dc51eebec4396e80220019a1` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/src/dng.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/src/dng.rs` | `0bb46df63859714cf1c0ea90fd6f2e990da63d2a` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/src/testgen.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/src/testgen.rs` | `0bb46df63859714cf1c0ea90fd6f2e990da63d2a` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/tests/it/dng.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/tests/dng.rs` | `0bb46df63859714cf1c0ea90fd6f2e990da63d2a` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/src/lib.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/src/lib.rs` | `88f84aab59b2bf4b2acd959129600bedddbb1a77` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/src/saturation.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/src/saturation.rs` | `88f84aab59b2bf4b2acd959129600bedddbb1a77` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-raw/tests/it/dng.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/tests/dng.rs` | `88f84aab59b2bf4b2acd959129600bedddbb1a77` | MIT OR Apache-2.0 | 2026-10-13 |
+| `crates/lc-raw/src/testgen.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/raw/src/testgen.rs` | `0bb46df63859714cf1c0ea90fd6f2e990da63d2a` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/annotations_map.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/annotations_map.rs` | `4f33c8152485cc940785a74db81fbd6b54ac9a08` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/src/psd_import.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/src/psd_import.rs` | `4f33c8152485cc940785a74db81fbd6b54ac9a08` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/tests/it/annotations.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/tests/annotations.rs` | `4f33c8152485cc940785a74db81fbd6b54ac9a08` | MIT OR Apache-2.0 | 2026-10-13 |
@@ -661,7 +641,7 @@ ports of that commit (our code had diverged), not claims that the files match. L
 | `crates/pc-ui-egui/src/puppet_ui.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/ui-egui/src/puppet_ui.rs` | `64db46f5abab516ed01ccd2efff009049274e450` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-ui-egui/src/puppet_ui.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/algo/src/puppet.rs` | `3f7d8afc7886b4732a48667959d9f291e5928ac4` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-text/src/tests.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/text/src/tests.rs` | `6f1c4481bfe158eccd5ed9b0bae344145f74e165` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-text/tests/coverage/ds_psd_coverage.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/text/src/tests.rs` | `6f1c4481bfe158eccd5ed9b0bae344145f74e165` | MIT OR Apache-2.0 | 2026-10-13 |
+| `crates/pc-text/tests/coverage/psd_coverage.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/text/src/tests.rs` | `6f1c4481bfe158eccd5ed9b0bae344145f74e165` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-io/tests/it/psd_type_bounds.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/io/tests/psd_type_bounds.rs` | `6f1c4481bfe158eccd5ed9b0bae344145f74e165` | MIT OR Apache-2.0 | 2026-10-13 |
 
 ## Unmodified RAW engine dependency
@@ -711,7 +691,7 @@ The reference-only Poisson-Gaussian harness reads darktable's whole, unmodified
 `scripts/demosaic_profiles.py` retains and verifies that JSON under `target/refvec/demosaic/`
 and extracts eight D750 ISO entries into a reference TSV. It is not runtime camera data.
 Updating it requires reviewing the source pin/hash and rerunning the profile curves at a
-coordinator-approved benchmark milestone. The ten-file CC0 camera corpus is pinned separately
+owner-approved benchmark milestone. The ten-file CC0 camera corpus is pinned separately
 in `crates/lc-raw/tests/fixtures/demosaic-corpus.tsv`; `scripts/demosaic_samples.py` verifies every
 source SHA-256 and stores files under `target/demosaic-corpus/`.
 ## User camera/lens profile imports (2026-10-14)
@@ -728,9 +708,6 @@ vectors are produced externally under target/refvec; no SDK source is compiled i
 CIE data update instructions are [with the whole pinned data](../crates/lc-raw/data/color/README.md).
 
 ## PhotoCraft upstream port (2026-10-17)
-
-PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
-longer list pc-psd files.
 
 Hand ports from [PhotoCraft](https://github.com/storytold/photocraft) `72b499a2..efa1edd0`, triaged MUST/SHOULD. One row per upstream commit with the files it changed here.
 
@@ -816,12 +793,9 @@ Hand ports from [PhotoCraft](https://github.com/storytold/photocraft) `72b499a2.
 | [`58f855a40f67`](https://github.com/storytold/photocraft/commit/58f855a40f67a9b6a7e9168ea03c261226845705) | Save As on Linux: the file type picked sets the extension (#6121, #4328, #4394) (#6151) | `apps/local-image/src/services.rs`<br>`apps/local-image/src/services/portal_save.rs`<br>`apps/local-image/src/services/save_dialog.rs`<br>`apps/local-image/src/services/save_dialog/tests.rs` | MIT OR Apache-2.0 |
 | [`fbcb70b31733`](https://github.com/storytold/photocraft/commit/fbcb70b317337d17614c94db08250de280793a34) | Save: ask before overwriting a file another app changed (#6596) (#6652) | `apps/local-image/src/services.rs`<br>`crates/li-i18n/catalogs/editor/cs.tsv`<br>`crates/li-i18n/catalogs/editor/de.tsv`<br>`crates/li-i18n/catalogs/editor/es.tsv`<br>`crates/li-i18n/catalogs/editor/fr.tsv`<br>`crates/li-i18n/catalogs/editor/id.tsv`<br>`crates/li-i18n/catalogs/editor/it.tsv`<br>`crates/li-i18n/catalogs/editor/ja.tsv`<br>+12 more | MIT OR Apache-2.0 |
 
-## PhotoCraft upstream port, Codex batch (2026-10-18)
+## PhotoCraft upstream port, continued (2026-10-18)
 
-PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
-longer list pc-psd files.
-
-Ported by OpenAI Codex (gpt-6-astra) and reviewed, corrected and verified by Claude before merge. Same range as the section above.
+Same range as the section above.
 
 Colour management moved to craft-libs (2026-11-30): `crates/pc-cms` now re-exports `craft-cms` from the fork
 `zdbosoxfan/craft-libs` (rev `229a3faa2`), which already has `4062d400` (`Builtin::DotGain20Compat`), so that row no
@@ -911,9 +885,6 @@ longer lists pc-cms files.
 
 ## PhotoCraft and LightCraft hardening fixes (2026-10-22)
 
-PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
-longer list pc-psd files.
-
 | Upstream commit | Subject | Our files | Licence |
 |---|---|---|---|
 | [`035d572ac81a`](https://github.com/storytold/lightcraft/commit/035d572ac81ae8bfa87817bb189fb014e7a6018c) | Refuse catalog snapshots with an out-of-range seq | `crates/lc-catalog/src/journal.rs`<br>`crates/lc-catalog/src/tests_journal.rs` | MIT OR Apache-2.0 |
@@ -972,9 +943,6 @@ polls through `DeviceHealth`; its lost-device regression tests need a real GPU a
 ported.
 
 ## PhotoCraft editor file safety (2026-10-23)
-
-PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
-longer list pc-psd files.
 
 | Upstream commit | Subject | Our files | Licence |
 |---|---|---|---|
@@ -1451,9 +1419,6 @@ Adapted ports: `fe632e05` adds no `PanoResult::native_megapixels`; its test chec
 
 ## Upstream commit ports (2026-11-15)
 
-PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
-longer list pc-psd files.
-
 The `c6a71929` row (CLUT budget in `crates/pc-cms`) is removed: colour management moved to `craft-cms` from the
 craft-libs fork (2026-11-30), which charges CLUT values and curve samples against per-profile budgets (`b59aeeb1`).
 
@@ -1671,7 +1636,7 @@ HEIC colour changes (VUI range and matrix, Apple chroma upsampling); its CICP ta
 not, as there is no CICP or HDR conversion path here. `a4a797e2`'s second budget in `bound_candidates`, on the total
 length of validated ranges, is not ported: candidates stay borrowed slices and only the largest is copied. Not ported
 here: `0352b420`'s decode side (the lone or incoherent ICC chunk refusal in `crates/pc-codecs/src/codecs/jpeg.rs`
-and the IccUnsupported origin for an invalid profile), left to the package that owns pc-codecs. `0133e139` opens the preview only when
+and the IccUnsupported origin for an invalid profile). `0133e139` opens the preview only when
 the raw decoder itself reports `RawError::Corrupt`, narrower than upstream's `Malformed`: a raw cut short inside its
 TIFF structure (`RawError::Tiff`) still fails, and an editor load that fails while the raw decodes stays an error.
 Local extension of
@@ -1704,9 +1669,6 @@ its own container builder.
 | [`6c2ff558d90a`](https://github.com/storytold/lightcraft/commit/6c2ff558d90a9ab6e314f9ce4f19bd1d542fee6b) | #2284: read the Exif and XMP items of HEIF files | `crates/lc-meta/src/heif.rs`<br>`crates/lc-meta/src/container.rs`<br>`crates/lc-meta/src/cr3.rs`<br>`crates/lc-meta/src/lib.rs`<br>`crates/lc-meta/tests/robust.rs` | MIT OR Apache-2.0 |
 
 ## Adopted PhotoCraft behaviour changes (2026-11-16)
-
-PSD moved to craft-libs (2026-11-30; see PhotoCraft and LightCraft upstream fixes, 2026-10-13): rows here no
-longer list pc-psd files.
 
 Each of these changes an existing test exactly as upstream changed its counterpart (owner decision 2026-11-15).
 
@@ -2116,7 +2078,7 @@ Not ported: storytold/photocraft@`157d1b3db3` (Alt-drag a segment to duplicate a
 
 Not ported: storytold/photocraft@`8112948602` (Editable toolbar grouping, #14459). Not chosen for this round under the owner's delegation.
 
-Not ported: storytold/lightcraft@`399b55eb61` (import Lightroom catalog backup zips directly, #2592). It plugs into upstream's Lightroom Classic catalog import (`4a427894` and its follow-ups), which is not here, and adds a dependency (sqlite-core) the task did not name.
+Not ported: storytold/lightcraft@`399b55eb61` (import Lightroom catalog backup zips directly, #2592). It plugs into upstream's Lightroom Classic catalog import (`4a427894` and its follow-ups), which is not here, and adds a dependency (sqlite-core).
 
 Not ported: storytold/lightcraft@`d2d78f1ab0` (harden the backup extraction, #2592). Same bundle as `399b55eb61`; the files it edits do not exist here.
 

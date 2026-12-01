@@ -132,7 +132,7 @@
         },
         {
           "name": "darktable-ai",
-          "used_for": "AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai, run on the CPU with tract, using the tiler shared with WGSL GPU execution.",
+          "used_for": "AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai.",
           "upstream": "models/rawdenoise-nind/demo.py",
           "commit": "f1a46e2d3feebc917a94f14705d128316fcf8114",
           "ours": "crates/li-seg/src/denoise.rs",
@@ -2725,7 +2725,7 @@
         },
         {
           "name": "VectorCraft",
-          "used_for": "Unit tests on synthetic inputs; tests/real_files.rs covers public Affinity documents.",
+          "used_for": "Unit tests on synthetic inputs; affinity_import_licensed_real_files in tests/import.rs covers public Affinity documents.",
           "upstream": "crates/affinity/src/tests.rs",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-affinity/src/tests.rs",
@@ -2922,7 +2922,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Vector selection, adapted from VectorCraft engine/cmd/{select,wand}.rs and tools/xform/wand.rs at d522c1d7be4035bd4f4a84cd6ebfca44f5155092 (MIT OR Apache-2.0).",
-          "upstream": "crates/engine/src/cmd/select.rs, crates/engine/src/cmd/wand.rs, crates/tools/src/xform/wand.rs (attribute queries, conjunction, polygon enclosure; Oklab is the task's change)",
+          "upstream": "crates/engine/src/cmd/select.rs, crates/engine/src/cmd/wand.rs, crates/tools/src/xform/wand.rs (attribute queries, conjunction, polygon enclosure; Oklab is our change)",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-engine/src/vector_packages/selection.rs",
           "licence": "MIT OR Apache-2.0",
@@ -3187,7 +3187,7 @@
         },
         {
           "name": "VectorCraft",
-          "used_for": "Vector Puppet Warp using VectorCraft's two-stage ARAP mesh, with checked inputs and V1 refit.",
+          "used_for": "Vector Puppet Warp using VectorCraft's two-stage ARAP mesh, with checked inputs and a photocraft-pathops refit.",
           "upstream": "crates/tools/src/distort/puppet.rs",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-vecfx/src/puppet/mod.rs",
@@ -4151,34 +4151,6 @@
         },
         {
           "name": "PhotoCraft",
-          "upstream": "crates/raw/src/sensor.rs",
-          "commit": "308ef6329471259e096e1ede1a92ab91f0f8d6e1",
-          "ours": "crates/pc-raw/src/sensor.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/308ef6329471259e096e1ede1a92ab91f0f8d6e1/crates/raw/src/sensor.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/raw/tests/hostile.rs",
-          "commit": "308ef6329471259e096e1ede1a92ab91f0f8d6e1",
-          "ours": "crates/pc-raw/tests/it/hostile.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/308ef6329471259e096e1ede1a92ab91f0f8d6e1/crates/raw/tests/hostile.rs"
-        },
-        {
-          "name": "PhotoCraft",
           "used_for": "[Document] → PSD/PSB.",
           "upstream": "crates/io/src/psd_export.rs",
           "commit": "3f72158f0af959674651bfb8086ee000bf8f5157",
@@ -4449,149 +4421,10 @@
         },
         {
           "name": "PhotoCraft",
-          "upstream": "crates/raw/src/cr2.rs",
-          "commit": "86a629939a14f3886c042954c28729a20a79e1e2",
-          "ours": "crates/pc-raw/src/cr2.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/86a629939a14f3886c042954c28729a20a79e1e2/crates/raw/src/cr2.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/raw/src/dng.rs",
-          "commit": "86a629939a14f3886c042954c28729a20a79e1e2",
-          "ours": "crates/pc-raw/src/dng.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/86a629939a14f3886c042954c28729a20a79e1e2/crates/raw/src/dng.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/raw/src/orf.rs",
-          "commit": "86a629939a14f3886c042954c28729a20a79e1e2",
-          "ours": "crates/pc-raw/src/orf.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/86a629939a14f3886c042954c28729a20a79e1e2/crates/raw/src/orf.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/raw/src/rw2.rs",
-          "commit": "86a629939a14f3886c042954c28729a20a79e1e2",
-          "ours": "crates/pc-raw/src/rw2.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/86a629939a14f3886c042954c28729a20a79e1e2/crates/raw/src/rw2.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/raw/src/tiff.rs",
-          "commit": "86a629939a14f3886c042954c28729a20a79e1e2",
-          "ours": "crates/pc-raw/src/tiff.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/86a629939a14f3886c042954c28729a20a79e1e2/crates/raw/src/tiff.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/raw/src/tiffep.rs",
-          "commit": "86a629939a14f3886c042954c28729a20a79e1e2",
-          "ours": "crates/pc-raw/src/tiffep.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/86a629939a14f3886c042954c28729a20a79e1e2/crates/raw/src/tiffep.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/raw/tests/dng.rs",
-          "commit": "86a629939a14f3886c042954c28729a20a79e1e2",
-          "ours": "crates/pc-raw/tests/it/dng.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/86a629939a14f3886c042954c28729a20a79e1e2/crates/raw/tests/dng.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/raw/src/orf.rs",
-          "commit": "9d9e512d40a25a29dc51eebec4396e80220019a1",
-          "ours": "crates/pc-raw/src/orf.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/9d9e512d40a25a29dc51eebec4396e80220019a1/crates/raw/src/orf.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/raw/tests/vendor_codecs.rs",
-          "commit": "9d9e512d40a25a29dc51eebec4396e80220019a1",
-          "ours": "crates/pc-raw/tests/it/vendor_codecs.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/9d9e512d40a25a29dc51eebec4396e80220019a1/crates/raw/tests/vendor_codecs.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/raw/src/dng.rs",
-          "commit": "0bb46df63859714cf1c0ea90fd6f2e990da63d2a",
-          "ours": "crates/pc-raw/src/dng.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/0bb46df63859714cf1c0ea90fd6f2e990da63d2a/crates/raw/src/dng.rs"
-        },
-        {
-          "name": "PhotoCraft",
+          "used_for": "Synthetic raw-file generators for tests and fuzz seeds: a lossless-JPEG (T.81 process 14) encoder, a small TIFF writer, and DNG / CR2 / TIFF-EP builders.",
           "upstream": "crates/raw/src/testgen.rs",
           "commit": "0bb46df63859714cf1c0ea90fd6f2e990da63d2a",
-          "ours": "crates/pc-raw/src/testgen.rs",
+          "ours": "crates/lc-raw/src/testgen.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",
@@ -4600,62 +4433,6 @@
             "licenses/photocraft-NOTICE"
           ],
           "url": "https://github.com/storytold/photocraft/blob/0bb46df63859714cf1c0ea90fd6f2e990da63d2a/crates/raw/src/testgen.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/raw/tests/dng.rs",
-          "commit": "0bb46df63859714cf1c0ea90fd6f2e990da63d2a",
-          "ours": "crates/pc-raw/tests/it/dng.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/0bb46df63859714cf1c0ea90fd6f2e990da63d2a/crates/raw/tests/dng.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/raw/src/lib.rs",
-          "commit": "88f84aab59b2bf4b2acd959129600bedddbb1a77",
-          "ours": "crates/pc-raw/src/lib.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/88f84aab59b2bf4b2acd959129600bedddbb1a77/crates/raw/src/lib.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/raw/src/saturation.rs",
-          "commit": "88f84aab59b2bf4b2acd959129600bedddbb1a77",
-          "ours": "crates/pc-raw/src/saturation.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/88f84aab59b2bf4b2acd959129600bedddbb1a77/crates/raw/src/saturation.rs"
-        },
-        {
-          "name": "PhotoCraft",
-          "upstream": "crates/raw/tests/dng.rs",
-          "commit": "88f84aab59b2bf4b2acd959129600bedddbb1a77",
-          "ours": "crates/pc-raw/tests/it/dng.rs",
-          "licence": "MIT OR Apache-2.0",
-          "licence_files": [
-            "licenses/photocraft-ATTRIBUTION.md",
-            "licenses/photocraft-LICENSE-APACHE",
-            "licenses/photocraft-LICENSE-MIT",
-            "licenses/photocraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/photocraft/blob/88f84aab59b2bf4b2acd959129600bedddbb1a77/crates/raw/tests/dng.rs"
         },
         {
           "name": "PhotoCraft",
@@ -5796,7 +5573,7 @@
         },
         {
           "name": "LightCraft",
-          "used_for": "The LightCraft library (catalog).",
+          "used_for": "The Local Image library (catalog).",
           "upstream": "crates/catalog/src/lib.rs",
           "commit": "0a474cc06e98778f1f7cfeb7d36ab41d1bb66a18",
           "ours": "crates/lc-catalog/src/lib.rs",
@@ -6941,7 +6718,7 @@
           "name": "PhotoCraft",
           "upstream": "crates/text/src/tests.rs",
           "commit": "6f1c4481bfe158eccd5ed9b0bae344145f74e165",
-          "ours": "crates/pc-text/tests/coverage/ds_psd_coverage.rs",
+          "ours": "crates/pc-text/tests/coverage/psd_coverage.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",

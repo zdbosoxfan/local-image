@@ -336,7 +336,6 @@ fn post_publication_sync_failure_never_claims_unchanged() {
     let dir = Dir::new();
     let target = dir.target();
     let fs = FaultFs { sync_error: true, ..Default::default() };
-    // FaultFs uses Cell for retry tests; the staging seam requires Send + Sync instead.
     atomic_write_with(&fs, RenameRetry { attempts: 0, first_delay_ms: 0 }, &target, b"new").unwrap();
     assert_eq!(fs::read(&target).unwrap(), b"new");
     dir.clean();
@@ -548,6 +547,20 @@ fn published_cleanup_error_keeps_complete_new_file_and_marks_its_outcome() {
     assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
     assert!(!was_published(&error));
     assert_eq!(fs::read(target).unwrap(), b"verified complete file");
+}
+
+#[test]
+fn failed_unlink_of_linked_staging_name_is_reported_as_published() {
+    let dir = Dir::new();
+    let target = dir.target();
+    fs::write(&target, b"verified complete file").unwrap();
+    // A directory cannot be removed as a file, so the staging unlink fails on every platform.
+    let staging = dir.0.join(temp_name("document"));
+    fs::create_dir(&staging).unwrap();
+    let error = finish_new_publication(&staging, &target, Publication::Linked).unwrap_err();
+    assert!(was_published(&error));
+    assert!(staging.exists());
+    assert_eq!(fs::read(&target).unwrap(), b"verified complete file");
 }
 
 #[test]

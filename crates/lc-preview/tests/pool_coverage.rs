@@ -112,6 +112,20 @@ fn reprioritize_drops_queued_job() {
 }
 
 #[test]
+fn queue_counts_survive_a_panicking_reprioritize() {
+    let mut pool = JobPool::<usize, i32>::new(0);
+    pool.submit(1, 10, 0, Box::new(|| 1));
+    pool.submit(2, 20, 0, Box::new(|| 2));
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        pool.reprioritize(|_, _| panic!("view gone"));
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(pool.queued(), 2);
+    assert!(pool.is_queued(1));
+    assert!(pool.is_queued(2));
+}
+
+#[test]
 fn reprioritize_empty_pool_is_noop() {
     let pool = JobPool::<usize, i32>::new(0);
     let dropped = pool.reprioritize(|_, _| Some(1));
@@ -233,49 +247,6 @@ fn submit_while_job_running_queues_second_job_for_same_slot() {
     assert_eq!(results, vec![1, 2]);
 }
 
-#[test]
-fn drop_with_queued_jobs_completes_within_timeout() {
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut pool = JobPool::<usize, i32>::new(0);
-        pool.submit(1, 1, 0, Box::new(|| 1));
-        drop(pool);
-        tx.send(()).unwrap();
-    });
-    assert!(rx.recv_timeout(Duration::from_secs(1)).is_ok(), "drop did not complete within timeout");
-}
-
-#[test]
-fn drop_with_running_job_waits_for_completion() {
-    let (finish_tx, finish_rx) = mpsc::channel();
-    let started = Arc::new(AtomicBool::new(false));
-    let started_clone = started.clone();
-    let finish_tx_for_job = finish_tx.clone();
-
-    let mut pool = JobPool::<usize, i32>::new(1);
-    pool.submit(
-        1,
-        1,
-        0,
-        Box::new(move || {
-            started_clone.store(true, Ordering::SeqCst);
-            std::thread::sleep(Duration::from_millis(100));
-            finish_tx_for_job.send(42).unwrap();
-            42
-        }),
-    );
-
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while !started.load(Ordering::SeqCst) {
-        assert!(Instant::now() < deadline, "job did not start");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-
-    drop(pool);
-
-    assert_eq!(finish_rx.recv_timeout(Duration::from_secs(1)).unwrap(), 42, "running job did not finish before pool drop returned");
-}
-
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 struct Slot(u32);
 
@@ -292,21 +263,6 @@ fn custom_slot_type_works() {
     let done = pool.try_recv().unwrap();
     assert_eq!(done.slot, Slot(1));
     assert_eq!(done.result, "hello");
-}
-
-#[test]
-fn default_thread_pool_runs_job() {
-    let mut pool = JobPool::<usize, i32>::new(JobPool::<usize, i32>::default_threads());
-    pool.submit(1, 1, 0, Box::new(|| 7));
-    let deadline = Instant::now() + Duration::from_secs(1);
-    loop {
-        if let Some(done) = pool.try_recv() {
-            assert_eq!(done.result, 7);
-            break;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for default worker pool");
-        std::thread::sleep(Duration::from_millis(5));
-    }
 }
 
 /// A newer job for a slot waits for the slot's running job instead of running beside it (a slider

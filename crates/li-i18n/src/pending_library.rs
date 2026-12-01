@@ -275,6 +275,7 @@ pub const PENDING_LIBRARY_UX_TRANSLATIONS: &[&str] = &[
     "Open Keyboard Shortcuts or Preferences from the same menu.",
     "Previous grid row",
     "Next grid row",
+    "Erase mask",
     "Export folder",
     "AI Denoise model ready",
     "Retry AI Denoise download",

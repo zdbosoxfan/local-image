@@ -624,4 +624,4 @@ mod tests {
 }
 
 #[cfg(test)]
-mod tests_new;
+mod tests_pinned;

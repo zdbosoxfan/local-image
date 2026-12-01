@@ -1,5 +1,5 @@
 //! Native paint mirrors. Affinity gradient geometry outside Fill's model produces a warning.
-use super::scene::State;
+use super::scene::{self, State};
 use crate::{
     Error,
     paint::{self, Paint},
@@ -52,8 +52,7 @@ pub(super) fn gradient(
     if g.stops.iter().any(|stop| matches!(stop.color, paint::Color::Cmyk { .. })) {
         state.warn("colour-profile", name, "CMYK gradient colours were converted without the source profile.");
     }
-    let [a, b, c, d, e, f] = g.transform.0;
-    let transform = m.mul(&Affine { m: [a, b, c, d, e, f] });
+    let transform = m.mul(&scene::affine(g.transform));
     state.affine(transform)?;
     let start = transform.apply(photocraft_geom::Point::new(0., 0.));
     let end = transform.apply(photocraft_geom::Point::new(1., 0.));

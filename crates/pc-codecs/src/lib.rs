@@ -23,7 +23,6 @@ mod format;
 mod image;
 pub mod jpeg_par;
 mod options;
-pub use options::{DESKTOP_PHOTO_BYTES, DESKTOP_PHOTO_PIXELS};
 pub mod orientation;
 pub mod web;
 
@@ -43,14 +42,11 @@ pub use crate::format::{
     raw_from_extension, readable_extensions, writable_extensions,
 };
 pub use crate::image::{ChannelLayout, ColorHint, DecodeWarning, DeepChannel, DeepImage, Image, Metadata, SampleType, convert_samples};
-pub use crate::options::{DecodeOptions, EncodeOptions, ExrCompression, Limits, PngCompression, TIFF_PYRAMID_MIN, TiffCompression};
+pub use crate::options::{
+    ChromaSubsampling, DESKTOP_PHOTO_BYTES, DESKTOP_PHOTO_PIXELS, DecodeOptions, EncodeOptions, ExrCompression, Limits, PngCompression, TIFF_PYRAMID_MIN,
+    TiffCompression,
+};
 pub use half::f16;
-
-/// Decode TIFF device samples for a colour-managed caller, keeping associated alpha
-/// until that caller removes the transfer curve. The ordinary decoder stays straight.
-fn decode_tiff_for_color(bytes: &[u8], limits: &Limits) -> Result<Image, CodecError> {
-    crate::codecs::tiff::decode_for_color(bytes, limits)
-}
 
 use crate::codecs::{exr, heif, jpeg, png, pnm, tiff, via_image, webp};
 
@@ -72,8 +68,7 @@ pub fn decode_as(format: Format, bytes: &[u8]) -> Result<Image, CodecError> {
 
 /// Decode as a specific format.
 pub fn decode_as_with(format: Format, bytes: &[u8], opts: &DecodeOptions) -> Result<Image, CodecError> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_as_inner(format, bytes, opts)))
-        .unwrap_or_else(|_| Err(CodecError::InvalidImage("Image decoder rejected malformed data".into())))
+    guard(|| decode_as_inner(format, bytes, opts))
 }
 fn decode_as_inner(format: Format, bytes: &[u8], opts: &DecodeOptions) -> Result<Image, CodecError> {
     // HEIF without the `heif` feature: its decoder stub says what is missing from this build.
@@ -124,20 +119,18 @@ pub fn decode_png_rows<E: From<CodecError>>(
     begin: &mut dyn FnMut(&PngHeader) -> Result<bool, E>,
     rows: &mut PngRowSink<'_, E>,
 ) -> Result<Option<PngExtras>, E> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| png::decode_rows(bytes, &opts.limits, group, begin, rows)))
-        .unwrap_or_else(|_| Err(CodecError::InvalidImage("Image decoder rejected malformed data".into()).into()))
+    guard(|| png::decode_rows(bytes, &opts.limits, group, begin, rows))
 }
 
 /// Decode stored samples for the Library's colour interpreter. The same bounded decoders
 /// retain associated samples until TRC/ICC conversion; HEIF applies its container transform.
 pub fn decode_as_for_color(format: Format, bytes: &[u8], limits: &Limits) -> Result<Image, CodecError> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match format {
-        Format::Tiff => decode_tiff_for_color(bytes, limits),
+    guard(|| match format {
+        Format::Tiff => tiff::decode_for_color(bytes, limits),
         #[cfg(feature = "jxl")]
         Format::Jxl => codecs::jxl::decode_for_color(bytes, limits),
         _ => decode_as_inner(format, bytes, &DecodeOptions { limits: *limits, keep_orientation: format != Format::Heif }),
-    }))
-    .unwrap_or_else(|_| Err(CodecError::InvalidImage("Image decoder rejected malformed data".into())))
+    })
 }
 
 /// Stored dimensions without decoding pixels. Used to report a rejected source's dimensions.
@@ -176,8 +169,7 @@ pub fn tiff_info(bytes: &[u8]) -> Result<TiffInfo, CodecError> {
 /// Decodes page `page` (an index into [`tiff_info`]'s `pages`) of a TIFF or BigTIFF file,
 /// applying that page's orientation unless `opts.keep_orientation`.
 pub fn decode_tiff_page(bytes: &[u8], page: usize, opts: &DecodeOptions) -> Result<Image, CodecError> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_tiff_page_inner(bytes, page, opts)))
-        .unwrap_or_else(|_| Err(CodecError::InvalidImage("Image decoder rejected malformed data".into())))
+    guard(|| decode_tiff_page_inner(bytes, page, opts))
 }
 fn decode_tiff_page_inner(bytes: &[u8], page: usize, opts: &DecodeOptions) -> Result<Image, CodecError> {
     let img = tiff::decode_page(bytes, Some(page), &opts.limits)?;
@@ -195,6 +187,12 @@ pub fn tiff_orientation(bytes: &[u8]) -> u16 {
 /// absent, malformed or out of range, or the page does not exist.
 pub fn tiff_page_orientation(bytes: &[u8], page: usize) -> u16 {
     tiff::orientation(bytes, Some(page))
+}
+
+/// Runs a decoder so that a panic on malformed input comes back as an error.
+fn guard<T, E: From<CodecError>>(decode: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(decode))
+        .unwrap_or_else(|_| Err(CodecError::InvalidImage("Image decoder rejected malformed data".into()).into()))
 }
 
 /// The limits check and the orientation, shared by every decoder.
@@ -265,5 +263,3 @@ pub fn encode_jpeg_with_sampling(image: &Image, opts: &EncodeOptions, sampling: 
     }
     jpeg::encode_with_sampling(image, fidelity::plan(image, Format::Jpeg, opts), opts, sampling)
 }
-
-pub use options::ChromaSubsampling;

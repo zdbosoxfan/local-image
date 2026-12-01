@@ -34,7 +34,7 @@ impl<'a> Histogram<'a> {
     }
 }
 
-/// Shared editor histogram shell. Uses exact RGB ribbons and retains its inherited scope style.
+/// Shared editor histogram shell: exact RGB ribbons in the editor scope style.
 pub fn editor(ui: &mut egui::Ui, h: Histogram<'_>, height: f32, label: &str) -> egui::Response {
     let t = Tokens::get(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width().max(1.0), height.max(1.0)), egui::Sense::hover());
@@ -45,16 +45,16 @@ pub fn editor(ui: &mut egui::Ui, h: Histogram<'_>, height: f32, label: &str) -> 
     response
 }
 
-pub const EDITOR_INSET: f32 = 4.0;
-pub const LIBRARY_HEIGHT: f32 = 118.0;
-pub const LIBRARY_PLOT_TOP: f32 = 6.0;
-pub const LIBRARY_METADATA_HEIGHT: f32 = 26.0;
-pub const CLIP_INDICATOR_INSET: f32 = 12.0;
-pub const CLIP_INDICATOR_TOP: f32 = 10.0;
-pub const CLIP_INDICATOR_SIZE: egui::Vec2 = egui::vec2(14.0, 12.0);
-pub const CLIP_INDICATOR_RADIUS: f32 = 2.0;
-pub const CLIP_THRESHOLD: f32 = 0.003;
-pub const LIBRARY_LINE_WIDTH: f32 = 1.5;
+const EDITOR_INSET: f32 = 4.0;
+const LIBRARY_HEIGHT: f32 = 118.0;
+const LIBRARY_PLOT_TOP: f32 = 6.0;
+const LIBRARY_METADATA_HEIGHT: f32 = 26.0;
+const CLIP_INDICATOR_INSET: f32 = 12.0;
+const CLIP_INDICATOR_TOP: f32 = 10.0;
+const CLIP_INDICATOR_SIZE: egui::Vec2 = egui::vec2(14.0, 12.0);
+const CLIP_INDICATOR_RADIUS: f32 = 2.0;
+const CLIP_THRESHOLD: f32 = 0.003;
+const LIBRARY_LINE_WIDTH: f32 = 1.5;
 
 /// Library histogram shell, including the accessible clipping toggle. The caller retains metadata
 /// and clipping semantics; preview histograms still use display-bin endpoint counts.
@@ -114,7 +114,7 @@ fn smooth(bins: Bins<'_>) -> [f32; BINS] {
     })
 }
 
-/// Library profile: inherited square-root display scale, luma fill and neutral greyscale trace.
+/// Library profile: square-root display scale, luma fill and neutral greyscale trace.
 /// Only display curves are filtered. Histogram/clipping statistics are never changed.
 pub fn paint_library(p: &egui::Painter, plot: Rect, h: Histogram<'_>, t: &Tokens) {
     if !plot.is_finite() || !plot.is_positive() || !plot.size().is_finite() {

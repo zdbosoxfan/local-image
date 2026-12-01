@@ -14,17 +14,6 @@ pub const CAPTURE_ONE: &[(&str, &str)] = &[
     // Disable Lightroom's competing overlay/gradient defaults in this context.
     ("view.lightsOut", ""),
 ];
-pub const GLOBAL_CHORDS: &[&str] = &[
-    crate::GLOBAL_SHORTCUTS[0].2,
-    crate::GLOBAL_SHORTCUTS[1].2,
-    crate::GLOBAL_SHORTCUTS[2].2,
-    crate::GLOBAL_SHORTCUTS[3].2,
-    crate::GLOBAL_SHORTCUTS[6].2,
-    crate::GLOBAL_SHORTCUTS[7].2,
-    crate::GLOBAL_SHORTCUTS[8].2,
-    crate::GLOBAL_SHORTCUTS[5].2,
-    crate::GLOBAL_SHORTCUTS[4].2,
-];
 pub fn library_default<'a>(parent: &str, id: &str, edit: bool, base: Option<&'a str>) -> Option<&'a str> {
     let id = id.strip_prefix("library::").unwrap_or(id);
     if parent == "Capture One" && edit {

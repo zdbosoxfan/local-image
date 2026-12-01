@@ -1,5 +1,6 @@
 """Exercise macOS secret gating/failure handling without a Mac or real credentials."""
 import base64
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -25,7 +26,6 @@ elif name == 'ditto':
     if '-k' in args: pathlib.Path(args[-1]).write_text('fixture')
     else: pathlib.Path(args[-1]).mkdir(parents=True)
 elif name == 'hdiutil': pathlib.Path(args[-1]).write_text('fixture')
-elif name == 'notarytool' and os.environ.get('FAIL_NOTARY'): sys.exit(42)
 elif name == 'xcrun' and args[0] == 'notarytool' and os.environ.get('FAIL_NOTARY'): sys.exit(42)
 '''
 
@@ -45,7 +45,6 @@ class MacReleaseTests(unittest.TestCase):
         env.update(PATH=f"{tools}:{env['PATH']}", RUNNER_TEMP=str(root), CALL_LOG=str(root / "calls.jsonl"))
         env.update(secrets or {})
         result = subprocess.run(["bash", str(SCRIPT)], cwd=root, env=env, capture_output=True, text=True)
-        import json
         calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
         return root, result, calls
 

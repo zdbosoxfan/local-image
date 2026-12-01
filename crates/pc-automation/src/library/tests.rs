@@ -47,8 +47,6 @@ fn mean_of(reply: &LibraryReply) -> (f64, u32, u32) {
     (sum as f64 / (3 * rgba.data.len()) as f64, d.width, d.height)
 }
 
-// Re-targeted lightcraft-mcp tests
-
 #[test]
 fn tool_definitions_are_valid_mcp_tools() {
     let defs = tool_definitions();
@@ -133,8 +131,7 @@ fn crop_needs_a_rect_angle_or_reset() {
     ok(call_tool(&mut lib, "library_crop", &json!({"id": first.0, "reset": true})));
 }
 
-/// M0.9 acceptance (was `lc-mcp/tests/e2e.rs`): set exposure through the tools and look at the
-/// rendered result.
+/// Set exposure through the tools and look at the rendered result.
 #[test]
 fn set_exposure_and_render() {
     let mut lib = demo();

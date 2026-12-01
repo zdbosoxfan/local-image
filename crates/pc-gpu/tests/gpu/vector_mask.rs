@@ -1,29 +1,10 @@
 //! Vector masks on the GPU: the planner samples the layer's combined mask (pixel mask × the
 //! rasterised path, `compose::masks::combined_mask`); results must match the CPU compositor.
 
+use super::parity::{check, gpu};
 use photocraft_color::{BlendMode, Color, ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{Adjustment, Document, Effect, Layer, LayerContent, LayerMask, Path, Size, Subpath, VectorMask};
 use photocraft_geom::Rect;
-
-fn gpu() -> (wgpu::Device, wgpu::Queue, photocraft_gpu::Compositor) {
-    let li_testkit::gpu::HardwareGpu { adapter, device, queue, .. } = li_testkit::gpu::hardware_device("photocraft-gpu vector masks");
-    // Exact comparison needs 32-bit float targets (see parity.rs).
-    assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(&adapter), wgpu::TextureFormat::Rgba32Float, "hardware adapter can't render Rgba32Float");
-    let comp = photocraft_gpu::Compositor::try_new_with_format(&device, wgpu::TextureFormat::Rgba32Float).expect("compositor pipelines");
-    (device, queue, comp)
-}
-
-fn check(g: &mut (wgpu::Device, wgpu::Queue, photocraft_gpu::Compositor), d: &Document, what: &str) {
-    let cpu = photocraft_compose::flatten(d);
-    let out = photocraft_gpu::render_to_vec(&mut g.2, &g.0, &g.1, d, d.bounds()).unwrap_or_else(|e| panic!("{what}: {e}"));
-    let worst = cpu
-        .px
-        .iter()
-        .zip(&out)
-        .map(|(c, o)| (0..4).map(|k| if k == 3 { (c[3] - o[3]).abs() } else { (c[k] * c[3] - o[k] * o[3]).abs() }).fold(0.0f32, f32::max))
-        .fold(0.0f32, f32::max);
-    assert!(worst <= 1.0 / 255.0, "{what}: max diff {:.2}/255", worst * 255.0);
-}
 
 fn tri(inverted: bool, density: f32) -> VectorMask {
     let mut p = Path::new(vec![Subpath::polygon(&[(3.5, 2.0), (40.0, 6.3), (12.0, 30.7)])]);
@@ -41,7 +22,6 @@ fn painted(name: &str, fmt: PixelFormat, rgba: [f32; 4]) -> Layer {
 
 #[test]
 fn vector_masks_match_the_cpu() {
-    let _lock = li_testkit::gpu::lock();
     let mut g = gpu();
     for depth in [SampleType::U8, SampleType::U16] {
         for (inverted, density) in [(false, 1.0), (true, 1.0), (false, 0.6)] {

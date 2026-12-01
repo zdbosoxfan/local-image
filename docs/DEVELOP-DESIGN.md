@@ -1,6 +1,6 @@
 # Develop everywhere: one engine, develop layers, AI in the Library
 
-Status: **in progress** (October 2026). Decisions taken with the owner are in §0. Answers: how Lightroom-style develop, Capture One-style layers,
+Decisions taken with the owner are in §0. Answers: how Lightroom-style develop, Capture One-style layers,
 AI masks and AI Remove work in the Library *and* the Editor, without TIFF round-trips, with settings
 and metadata kept re-editable, and with a Camera Raw Filter that has the same tools.
 
@@ -82,8 +82,8 @@ recovered by later layers. Output-space conversion, proofing and encoding occur 
 Imported `Mask.adjust` values keep their established behavior in Background, including summed
 local exposure and their existing processing order. They are neither migrated nor applied twice.
 New `tools` values use sequential stacking even when a mask also has imported `adjust` values.
-No-layer renders use the historical CPU/GPU paths bit-for-bit; the six golden hashes are unchanged.
-Layer documents intentionally change appearance.
+A render without layers takes the plain CPU/GPU develop path bit-for-bit, pinned by the pipeline
+golden hashes. Layers change appearance by design.
 
 CPU and GPU cache completed prefixes per view/output size. A top-layer edit reuses Background
 and all lower layers; a mask/opacity/order edit invalidates the changed suffix. Background edits
@@ -134,7 +134,7 @@ restore the earlier displayed image, including when caches are warm.
 * Coming back from Library Develop to compositing needs no warning in the live case: the develop *is* a smart filter/Develop layer that stays editable in the Layers panel. Only the "merge visible" choice gets the note "Your develop settings apply to a merged copy; changes to the layers below won't show until you merge again."
 * **Layer viewer in the Library:** for a layered document in Develop, a collapsible Layers list (visibility, which layer develop targets, open in Editor). Hidden for single-layer photos.
 
-**Built (October 2026, #31):**
+**Built:**
 * **PSD:** a Develop layer is written as the smart object it is (source embedded, as for any
   smart object) with its develop as the existing Camera Raw Filter smart filter at the bottom of
   its stack (`filter.develop` → Photoshop's Camera Raw Filter, §3.5), carrying our private
@@ -221,7 +221,7 @@ Every tool is off by default, or at the behaviour photos had before. A new setti
 out of the JSON while it is at its defaults, so older settings and catalogues serialize, hash and
 render bit-identically. Golden hashes guard this:
 
-* `lc-pipeline` `tests_toolset`: 14 renders recorded before the tools were wired in;
+* `lc-pipeline` `tests_toolset`: 14 renders of settings that predate the tools;
 * `lc-engine` `tests_toolset`: the raw loader at a binned, a bilinear and a full size.
 
 Ports are listed in `docs/PORTS.md`, with notices in `licenses/darktable-NOTICE.md`,
@@ -272,9 +272,9 @@ Ports are listed in `docs/PORTS.md`, with notices in `licenses/darktable-NOTICE.
     PSNR is 62.81 / 47.71 / 41.84 / 38.31 dB at bin factors 2 / 4 / 6 / 8;
     previews are approximations.
   * Raw decoding and CFA reconstruction run on CPU before both CPU and GPU rendering;
-    these options do not change the shader boundary. Existing default render goldens pass.
-    The upstream reference suite also found and corrected an X-Trans capture-radius
-    row offset; capture sharpening enabled on X-Trans can therefore improve/change.
+    these options do not change the shader boundary, and default renders match the render
+    goldens. X-Trans capture sharpening uses the capture-radius row offset checked against
+    the upstream reference suite.
 * **Lens profiles** (`DevelopSettings.lens_db`, Optics; for cameras without embedded lens data).
   * The `lensfun` crate supplies the database, lookup and interpolation; it is used only in
     `lc-engine` (`lens_db`).
@@ -306,11 +306,11 @@ Ports are listed in `docs/PORTS.md`, with notices in `licenses/darktable-NOTICE.
 
 * **Diffuse or sharpen.** This is an iterative multi-scale anisotropic diffusion with tens of
   iterations of wavelet passes. It is far too slow on the CPU at interactive preview sizes without
-  the GPU port, and the WGSL work is out of scope for this round.
+  a GPU (WGSL) port, which is not planned yet.
 * **EIGF mask in the tone equalizer.** The existing fast guided filter (on log luminance) is used.
   EIGF would be a second filter implementation for a similar mask.
-* **Colour checker calibration, colour balance rgb, colour equalizer.** These were not in this
-  round's approved list.
+* **Colour checker calibration, colour balance rgb, colour equalizer.** Not approved for porting
+  yet.
 
 **Follow-ups:**
 
@@ -320,8 +320,6 @@ Ports are listed in `docs/PORTS.md`, with notices in `licenses/darktable-NOTICE.
 * `lensDb.*` commands for MCP and scripting (detect, search, pick).
 * Depth masks in the Camera Raw Filter.
 * `pc-io` develop layers decoding with the photo's raw options (`files::load_bytes_with`).
-* The other `Frame::with_lens` sites in the UI should use the lens database: the neighbour
-  prefetch in `panels/detail.rs` and `compare.rs`.
 
 ## 5. Plan
 

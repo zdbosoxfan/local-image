@@ -97,10 +97,7 @@ fn read_head(s: &Session, path: &str) -> std::result::Result<Vec<u8>, String> {
 }
 
 fn plan(s: &Session, p: &Value) -> Result<Plan> {
-    let id = match p.get("id") {
-        Some(id) => PhotoId(id.as_u64().ok_or_else(|| bad(C, "`id` must be a photo ID"))?),
-        None => s.active().ok_or_else(|| bad(C, "no photo selected"))?,
-    };
+    let id = super::photo_id(p, C)?.or(s.active()).ok_or_else(|| bad(C, "no photo selected"))?;
     let ph = s.catalog.photo(id).ok_or_else(|| bad(C, "no such photo"))?;
     let Source::File { path } = &ph.source else {
         return Err(bad(C, "a generated demo photo has no original file to save over"));
@@ -261,7 +258,7 @@ fn touches(op: &Op, id: PhotoId) -> bool {
 }
 
 fn overwrite(s: &mut Session, pl: &Plan, format: ExportFormat) -> Result<Value> {
-    let _ = s.end_interaction();
+    s.end_interaction()?;
     let original = read_original(s, &pl.path).map_err(|e| bad(C, e))?;
     let opts = options_like(&original, format)?;
     s.media.forget(pl.id);
@@ -328,7 +325,7 @@ fn overwrite(s: &mut Session, pl: &Plan, format: ExportFormat) -> Result<Value> 
 /// Write the render beside the original (`<name>.<ext>`, a free name), optionally added to the
 /// library stacked on top of the original.
 fn beside(s: &mut Session, pl: &Plan, p: &Value) -> Result<Value> {
-    let _ = s.end_interaction();
+    s.end_interaction()?;
     let opts = match pl.format {
         Some(f) => options_like(&read_original(s, &pl.path).map_err(|e| bad(C, e))?, f)?,
         // a raw (or a format we can't write): a high-quality sRGB JPEG

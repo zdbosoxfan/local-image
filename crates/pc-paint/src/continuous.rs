@@ -62,14 +62,22 @@ impl Tip {
     }
 }
 
+/// Largest dab radius that paints.
+const MAX_DAB_RADIUS: f32 = 5000.0;
+
+/// Whether a dab can touch any pixel: a finite centre and a radius in `0..=MAX_DAB_RADIUS`.
+pub(crate) fn paintable(d: &Dab) -> bool {
+    d.center.x.is_finite() && d.center.y.is_finite() && (0.0..=MAX_DAB_RADIUS).contains(&d.radius)
+}
+
 /// Pixel rectangle a dab can touch, at any hardness (a soft tip paints past its radius, and a
 /// tiny hard one a little further than a soft one: see [`crate::tip_reach`]).
 pub fn dab_reach(d: &Dab) -> Rect {
-    let rr = ((0..=10).map(|h| crate::tip_reach(d.radius, h as f32 / 10.0)).fold(d.radius, f32::max).ceil() as i32).saturating_add(1);
-    let (cx, cy) = (d.center.x.floor() as i32, d.center.y.floor() as i32);
-    if !d.center.x.is_finite() || !d.center.y.is_finite() || !d.radius.is_finite() || d.radius < 0.0 || d.radius > 5000.0 {
+    if !paintable(d) {
         return Rect::EMPTY;
     }
+    let rr = ((0..=10).map(|h| crate::tip_reach(d.radius, h as f32 / 10.0)).fold(d.radius, f32::max).ceil() as i32).saturating_add(1);
+    let (cx, cy) = (d.center.x.floor() as i32, d.center.y.floor() as i32);
     Rect::new(cx.saturating_sub(rr), cy.saturating_sub(rr), cx.saturating_add(rr).saturating_add(1), cy.saturating_add(rr).saturating_add(1))
 }
 
@@ -344,7 +352,6 @@ impl LineTable {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod hostile_dab_tests {
     use super::*;
     #[test]

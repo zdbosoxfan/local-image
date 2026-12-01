@@ -3,6 +3,7 @@
 //! pass before constructing a PDF. Fake headers inside streams cannot qualify.
 use super::{ImportError, ImportOptions, Lexer, Result, Token, Value, cancelled, invalid, white};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     sync::atomic::AtomicBool,
 };
@@ -26,125 +27,108 @@ fn uint(w: &[u8]) -> Result<u64> {
     }
     std::str::from_utf8(w).ok().and_then(|s| s.parse().ok()).ok_or_else(|| invalid("xref integer"))
 }
+/// Builds the xref lexers, metered when the caller tracks decryption allocation.
+fn lexer<'a>(bytes: &'a [u8], options: &'a ImportOptions, cancel: &'a AtomicBool, allocation: Option<&'a Cell<u64>>) -> Lexer<'a> {
+    match allocation {
+        Some(a) => Lexer::metered(bytes, options, cancel, a),
+        None => Lexer::new(bytes, options, cancel),
+    }
+}
+/// Finds the classic xref named by the terminal startxref. Returns its offset,
+/// the origin its entries are relative to and a lexer just past `xref`.
+fn locate<'a>(
+    data: &'a [u8],
+    header: usize,
+    options: &'a ImportOptions,
+    cancel: &'a AtomicBool,
+    allocation: Option<&'a Cell<u64>>,
+) -> Result<(usize, usize, Lexer<'a>)> {
+    cancelled(cancel)?;
+    // Only the terminal startxref declaration is examined, never arbitrary
+    // object-like bytes or endstream delimiters inside binary payloads.
+    let tail = data.get(data.len().saturating_sub(1024)..).unwrap_or(data);
+    let end = tail.iter().rposition(|b| !white(*b)).map(|n| n + 1).ok_or_else(|| invalid("PDF trailer"))?;
+    let tail = tail[..end].strip_suffix(b"%%EOF").ok_or_else(|| invalid("PDF EOF for indirect length"))?;
+    let at = tail.windows(9).rposition(|w| w == b"startxref").ok_or(ImportError::Unsupported("forward stream length requires classic xref"))?;
+    let mut pointer = lexer(&tail[at + 9..], options, cancel, allocation);
+    let raw = usize::try_from(uint(&word(&mut pointer)?)?).map_err(|_| ImportError::Limit("xref offset"))?;
+    if pointer.next()?.is_some() {
+        return Err(invalid("terminal startxref"));
+    }
+    let mut origin = 0;
+    let xref = if data.get(raw..).is_some_and(|s| s.starts_with(b"xref")) {
+        raw
+    } else {
+        origin = header;
+        raw.checked_add(header)
+            .filter(|&at| data.get(at..).is_some_and(|s| s.starts_with(b"xref")))
+            .ok_or(ImportError::Unsupported("forward stream length requires classic xref"))?
+    };
+    let mut l = lexer(&data[xref..], options, cancel, allocation);
+    if word(&mut l)? != b"xref" {
+        return Err(invalid("classic xref"));
+    }
+    Ok((xref, origin, l))
+}
+/// Walks the xref subsections up to `trailer`, passing each in-use entry's
+/// object number, generation and checked absolute offset to `entry`.
+fn walk(
+    l: &mut Lexer<'_>,
+    data: &[u8],
+    origin: usize,
+    options: &ImportOptions,
+    mut entry: impl FnMut(&Lexer<'_>, u64, u16, usize) -> Result<()>,
+) -> Result<()> {
+    let mut rows = 0u64;
+    loop {
+        let first = word(l)?;
+        if first == b"trailer" {
+            return Ok(());
+        }
+        let first = uint(&first)?;
+        let count = uint(&word(l)?)?;
+        rows = rows.checked_add(count).ok_or(ImportError::Limit("xref object"))?;
+        if rows > (options.limits.objects as u64).saturating_add(1)
+            || first.checked_add(count).is_none_or(|n| n > (options.limits.objects as u64).saturating_add(1))
+        {
+            return Err(ImportError::Limit("xref object"));
+        }
+        for id in first..first + count {
+            let offset = uint(&word(l)?)?;
+            let generation = u16::try_from(uint(&word(l)?)?).map_err(|_| invalid("xref generation"))?;
+            let kind = word(l)?;
+            if kind == b"n" {
+                let offset = usize::try_from(offset)
+                    .ok()
+                    .and_then(|n| n.checked_add(origin))
+                    .filter(|&n| n < data.len())
+                    .ok_or_else(|| invalid("xref object offset"))?;
+                entry(l, id, generation, offset)?;
+            } else if kind != b"f" {
+                return Err(invalid("xref entry type"));
+            }
+        }
+    }
+}
 impl Index {
     pub(super) fn read(data: &[u8], header: usize, options: &ImportOptions, cancel: &AtomicBool) -> Result<Self> {
-        Self::read_impl(data, header, options, cancel, None, false)
+        Self::read_with(data, header, options, cancel, None)
     }
-    pub(super) fn read_metered(data: &[u8], header: usize, options: &ImportOptions, cancel: &AtomicBool, allocation: &std::cell::Cell<u64>) -> Result<Self> {
-        Self::read_impl(data, header, options, cancel, Some(allocation), false)
+    pub(super) fn read_metered(data: &[u8], header: usize, options: &ImportOptions, cancel: &AtomicBool, allocation: &Cell<u64>) -> Result<Self> {
+        Self::read_with(data, header, options, cancel, Some(allocation))
     }
-    pub(super) fn has_encryption(data: &[u8], header: usize, options: &ImportOptions, cancel: &AtomicBool) -> Result<bool> {
-        Ok(Self::read_impl(data, header, options, cancel, None, true)?.trailer.get(b"Encrypt").is_some())
-    }
-    fn read_impl(
-        data: &[u8],
-        header: usize,
-        options: &ImportOptions,
-        cancel: &AtomicBool,
-        allocation: Option<&std::cell::Cell<u64>>,
-        probe: bool,
-    ) -> Result<Self> {
-        cancelled(cancel)?;
-        // Only the terminal startxref declaration is examined, never arbitrary
-        // object-like bytes or endstream delimiters inside binary payloads.
-        let tail = data.get(data.len().saturating_sub(1024)..).unwrap_or(data);
-        let end = tail.iter().rposition(|b| !white(*b)).map(|n| n + 1).ok_or_else(|| invalid("PDF trailer"))?;
-        let tail = tail[..end].strip_suffix(b"%%EOF").ok_or_else(|| invalid("PDF EOF for indirect length"))?;
-        let at = tail.windows(9).rposition(|w| w == b"startxref").ok_or(ImportError::Unsupported("forward stream length requires classic xref"))?;
-        let mut pointer = match allocation {
-            Some(a) => Lexer::metered(&tail[at + 9..], options, cancel, a),
-            None => Lexer::new(&tail[at + 9..], options, cancel),
-        };
-        let raw = usize::try_from(uint(&word(&mut pointer)?)?).map_err(|_| ImportError::Limit("xref offset"))?;
-        if pointer.next()?.is_some() {
-            return Err(invalid("terminal startxref"));
-        }
-        let mut origin = 0;
-        let xref = if data.get(raw..).is_some_and(|s| s.starts_with(b"xref")) {
-            raw
-        } else {
-            origin = header;
-            raw.checked_add(header)
-                .filter(|&at| data.get(at..).is_some_and(|s| s.starts_with(b"xref")))
-                .ok_or(ImportError::Unsupported("forward stream length requires classic xref"))?
-        };
-        let mut l = match allocation {
-            Some(a) => Lexer::metered(&data[xref..], options, cancel, a),
-            None => Lexer::new(&data[xref..], options, cancel),
-        };
-        if word(&mut l)? != b"xref" {
-            return Err(invalid("classic xref"));
-        }
+    fn read_with(data: &[u8], header: usize, options: &ImportOptions, cancel: &AtomicBool, allocation: Option<&Cell<u64>>) -> Result<Self> {
+        let (xref, origin, mut l) = locate(data, header, options, cancel, allocation)?;
         let mut offsets = BTreeMap::new();
-        let mut rows = 0u64;
-        loop {
-            let first = word(&mut l)?;
-            if first == b"trailer" {
-                break;
+        walk(&mut l, data, origin, options, |l, id, generation, offset| {
+            l.allocate(64)?;
+            if offsets.insert((u32::try_from(id).map_err(|_| ImportError::Limit("object number"))?, generation), offset).is_some() {
+                return Err(invalid("duplicate xref identity"));
             }
-            let first = uint(&first)?;
-            let count = uint(&word(&mut l)?)?;
-            rows = rows.checked_add(count).ok_or(ImportError::Limit("xref object"))?;
-            if rows > (options.limits.objects as u64).saturating_add(1)
-                || first.checked_add(count).is_none_or(|n| n > (options.limits.objects as u64).saturating_add(1))
-            {
-                return Err(ImportError::Limit("xref object"));
-            }
-            for id in first..first + count {
-                let offset = uint(&word(&mut l)?)?;
-                let generation = u16::try_from(uint(&word(&mut l)?)?).map_err(|_| invalid("xref generation"))?;
-                let kind = word(&mut l)?;
-                if kind == b"n" {
-                    let offset = usize::try_from(offset)
-                        .ok()
-                        .and_then(|n| n.checked_add(origin))
-                        .filter(|&n| n < data.len())
-                        .ok_or_else(|| invalid("xref object offset"))?;
-                    if !probe {
-                        l.allocate(64)?;
-                        if offsets.insert((u32::try_from(id).map_err(|_| ImportError::Limit("object number"))?, generation), offset).is_some() {
-                            return Err(invalid("duplicate xref identity"));
-                        }
-                    }
-                } else if kind != b"f" {
-                    return Err(invalid("xref entry type"));
-                }
-            }
-        }
+            Ok(())
+        })?;
         let token = l.next()?.ok_or_else(|| invalid("xref trailer dictionary"))?;
         let trailer_start = xref + l.start;
-        if probe {
-            if !matches!(token, Token::OpenDict) {
-                return Err(invalid("xref trailer dictionary"));
-            }
-            loop {
-                match l.next()?.ok_or_else(|| invalid("xref trailer dictionary end"))? {
-                    Token::CloseDict => {
-                        return Ok(Self {
-                            offsets,
-                            used: BTreeMap::new(),
-                            xref,
-                            trailer: Value::Dict(BTreeMap::new()),
-                            trailer_span: trailer_start..xref + l.at,
-                        });
-                    }
-                    Token::Name(key) => {
-                        if key == b"Encrypt" {
-                            return Ok(Self {
-                                offsets,
-                                used: BTreeMap::new(),
-                                xref,
-                                trailer: Value::Dict(BTreeMap::from([(key, Value::Null)])),
-                                trailer_span: trailer_start..xref + l.at,
-                            });
-                        }
-                        let first = l.next()?.ok_or_else(|| invalid("trailer value"))?;
-                        l.skip_value(first, 0)?;
-                    }
-                    _ => return Err(invalid("xref trailer key")),
-                }
-            }
-        }
         let trailer = l.value(token, 0)?;
         let trailer_span = trailer_start..xref + l.at;
         if !matches!(trailer, Value::Dict(_)) {
@@ -154,6 +138,26 @@ impl Index {
             return Err(ImportError::Unsupported("forward lengths in incremental or hybrid xref"));
         }
         Ok(Self { offsets, used: BTreeMap::new(), xref, trailer, trailer_span })
+    }
+    /// Cheap unmetered probe: walks the xref without storing offsets and scans
+    /// the trailer keys only until `/Encrypt`.
+    pub(super) fn has_encryption(data: &[u8], header: usize, options: &ImportOptions, cancel: &AtomicBool) -> Result<bool> {
+        let (_, origin, mut l) = locate(data, header, options, cancel, None)?;
+        walk(&mut l, data, origin, options, |_, _, _, _| Ok(()))?;
+        if !matches!(l.next()?.ok_or_else(|| invalid("xref trailer dictionary"))?, Token::OpenDict) {
+            return Err(invalid("xref trailer dictionary"));
+        }
+        loop {
+            match l.next()?.ok_or_else(|| invalid("xref trailer dictionary end"))? {
+                Token::CloseDict => return Ok(false),
+                Token::Name(key) if key == b"Encrypt" => return Ok(true),
+                Token::Name(_) => {
+                    let first = l.next()?.ok_or_else(|| invalid("trailer value"))?;
+                    l.skip_value(first, 0)?;
+                }
+                _ => return Err(invalid("xref trailer key")),
+            }
+        }
     }
     pub(super) fn trailer(&self) -> &Value {
         &self.trailer

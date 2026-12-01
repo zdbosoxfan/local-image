@@ -254,8 +254,7 @@ impl Enhance {
         let run = {
             let job = job.clone();
             move || {
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&job.ctl)))
-                    .unwrap_or_else(|_| Err("the AI job failed unexpectedly".to_string()));
+                let r = crate::guard::catch("the AI job", || work(&job.ctl)).unwrap_or_else(Err);
                 let r = if job.ctl.is_cancelled() { Err(CANCELLED.to_string()) } else { r };
                 job.finish(r);
             }
@@ -424,6 +423,6 @@ mod tests {
         assert!(p.finished());
         let got = e.take_finished();
         assert_eq!(got[0].1, Err(CANCELLED.to_string()));
-        assert_eq!(got[1].1, Err("the AI job failed unexpectedly".to_string()));
+        assert_eq!(got[1].1, Err("the AI job failed unexpectedly: boom".to_string()));
     }
 }

@@ -1,6 +1,7 @@
 //! The platform helper crate: the compute profile (cores, RAM, the one compute budget and rayon's
 //! global pool, [`profile`]), heavy-job permits by memory ([`permits`]), thread priority classes ([`priority`]), the one
-//! cancel + progress primitive for long jobs ([`jobs`]: [`JobCtl`], [`Interrupt`], [`Cancelled`]) and giving memory the system
+//! cancel + progress primitive for long jobs ([`jobs`]: [`JobCtl`], [`Interrupt`], [`Cancelled`]), the per-user data
+//! directory ([`app_dirs`]), shared GPU memory pressure ([`gpu`]), battery policy ([`power`]) and giving memory the system
 //! allocator keeps after frees back to the operating system ([`release_free_memory`]).
 //!
 //! macOS's allocator keeps freed large blocks mapped as "reusable": they no longer count in the

@@ -1,6 +1,6 @@
-//! Encoders: JPEG (`jpeg-encoder`), PNG (`png`), TIFF (`tiff`), lossless WebP (`image-webp`) and,
-//! on native targets with the `avif` feature, AVIF (`ravif`/`rav1e`). Metadata (ICC/EXIF/XMP) is
-//! embedded where the format allows.
+//! Encoders for JPEG, PNG, TIFF, lossless WebP and, on native targets with the `avif` feature,
+//! AVIF. Each delegates to the shared `photocraft-codecs` encoder for its format. Metadata
+//! (ICC/EXIF/XMP) is embedded where the format allows.
 
 use crate::{Error, Result};
 use li_raster::Rgba8;
@@ -95,8 +95,8 @@ fn shared_image(img: &EncodeImage, meta: &EncodeMeta) -> Result<photocraft_codec
     out.meta.dpi = meta.ppi.filter(|p| *p > 0).map(|p| (p as f32, p as f32));
     Ok(out)
 }
-// The historical borrowed Library API receives samples in stored camera order. Its callers
-// decide when to orient pixels (export normalizes metadata before calling us).
+// Callers pass samples in stored camera order and decide when to orient pixels (export normalizes
+// metadata before calling us), so the shared encoder keeps the metadata orientation as given.
 fn shared_options() -> photocraft_codecs::EncodeOptions {
     photocraft_codecs::EncodeOptions { keep_orientation: true, ..Default::default() }
 }

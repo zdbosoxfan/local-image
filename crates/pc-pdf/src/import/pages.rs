@@ -42,7 +42,7 @@ fn box_rect(page: &Page<'_>, which: PageBox) -> Result<Rect> {
     }
     Ok(Rect::new(r.x0, r.y0, r.x1, r.y1))
 }
-pub(super) fn info(pdf: &preflight::Admitted, options: &ImportOptions, cancel: &AtomicBool) -> Result<PdfInfo> {
+pub(super) fn info(pdf: &preflight::Admitted, cancel: &AtomicBool) -> Result<PdfInfo> {
     let mut pages = Vec::new();
     for p in pdf.pages().iter() {
         cancelled(cancel)?;
@@ -58,9 +58,6 @@ pub(super) fn info(pdf: &preflight::Admitted, options: &ImportOptions, cancel: &
                 Rotation::FlippedHorizontal => 270,
             },
         });
-    }
-    if pages.len() > options.limits.objects {
-        return Err(ImportError::Limit("page"));
     }
     Ok(PdfInfo { pages })
 }

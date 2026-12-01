@@ -59,9 +59,10 @@ pub(crate) fn decode(f: Format, bytes: &[u8], limits: &Limits) -> Result<Image, 
     limits.check_bytes(w, h, bpp)?;
     // `DynamicImage::from_decoder` allocates the whole image before reading a pixel, so a
     // header-only file must not be able to ask for hundreds of megabytes. GIF's LZW tops out
-    // near 11000:1 of RGBA output and TGA's and QOI's runs far below; AVIF has already decoded
-    // by now. Radiance HDR's old-style RLE repeat markers multiply their counts by 256 each in a
-    // row, so no ratio bounds a valid file: only the allocation limit above applies to it.
+    // near 11000:1 of RGBA output and TGA's and QOI's runs far below. AVIF never gets here: the
+    // image crate is built without its AVIF decoder, so `into_decoder` above refuses it.
+    // Radiance HDR's old-style RLE repeat markers multiply their counts by 256 each in a row, so
+    // no ratio bounds a valid file: only the allocation limit above applies to it.
     let declared = u64::from(w).saturating_mul(u64::from(h)).saturating_mul(bpp);
     match f {
         Format::Avif | Format::Hdr => {}

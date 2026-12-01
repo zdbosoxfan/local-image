@@ -3,8 +3,8 @@
 //!
 //! Behaviour follows the 0.7 Python client (`local_comfy_client.py`): submit once, poll
 //! `/history/{id}` (0.15 s for 10 s, then 0.5 s, then 1 s, 20 min deadline), use the WebSocket for
-//! progress only, and cancel only our own prompt (explicit Stop signals local controls as well as the job-specific API:
-//! [`ComfyClient::interrupt_ours`]).
+//! progress only, and cancel only our own prompt: Stop cancels the run's [`JobControl`], and the
+//! run then cancels its prompt through [`ComfyClient::cancel`].
 
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -16,6 +16,7 @@ use lightcraft_sysmem::jobs::Cancelled;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::browser::urlencode;
 use crate::multipart::Multipart;
 
 /// Upload subfolder inside ComfyUI's input directory.
@@ -218,9 +219,7 @@ impl ObjectInfo {
     /// Choices of a combo input, in both the legacy `[[options]]` and V3 `["COMBO", {options}]`
     /// shapes.
     pub fn choices(&self, class: &str, input: &str) -> Vec<String> {
-        let Some(spec) = self.0.get(class).and_then(|n| n.get("input")) else { return Vec::new() };
-        let field = ["required", "optional"].iter().find_map(|k| spec.get(*k).and_then(|s| s.get(input)));
-        let Some(Value::Array(v)) = field else { return Vec::new() };
+        let Some(Value::Array(v)) = self.input_spec(class, input) else { return Vec::new() };
         let list = match v.first() {
             Some(Value::Array(opts)) => opts.clone(),
             Some(Value::String(s)) if s == "COMBO" => v.get(1).and_then(|o| o.get("options")).and_then(|o| o.as_array()).cloned().unwrap_or_default(),
@@ -310,7 +309,8 @@ impl ComfyClient {
 
     /// A file of the server's template package (`index.json`, `<template>.json`), at most 16 MiB.
     pub fn template_file(&self, file: &str) -> Result<Vec<u8>> {
-        let mut r = self.agent.get(&self.url(&format!("/templates/{}", enc(file)))).call().with_context(|| format!("Cannot reach ComfyUI at {}", self.host))?;
+        let mut r =
+            self.agent.get(&self.url(&format!("/templates/{}", urlencode(file)))).call().with_context(|| format!("Cannot reach ComfyUI at {}", self.host))?;
         if !r.status().is_success() {
             bail!("ComfyUI answered {} for /templates/{file}", r.status());
         }
@@ -376,7 +376,7 @@ impl ComfyClient {
     }
 
     pub fn view(&self, filename: &str, subfolder: &str, kind: &str) -> Result<Vec<u8>> {
-        let q = format!("/view?filename={}&subfolder={}&type={}", enc(filename), enc(subfolder), enc(kind));
+        let q = format!("/view?filename={}&subfolder={}&type={}", urlencode(filename), urlencode(subfolder), urlencode(kind));
         let mut r = self.agent.get(&self.url(&q)).call()?;
         if !r.status().is_success() {
             bail!("ComfyUI could not return the result image ({})", r.status());
@@ -451,7 +451,7 @@ impl ComfyClient {
         for id in ours.iter().filter(|id| running.is_some_and(|items| items.iter().any(|i| item_has(i, id)))) {
             // ComfyUI's job endpoint checks and interrupts under the queue lock. A stale
             // snapshot can only become a harmless no-op, never an interrupt of another job.
-            let mut response = self.quick.post(&self.url(&format!("/api/jobs/{}/cancel", enc(id)))).send_json(json!({}))?;
+            let mut response = self.quick.post(&self.url(&format!("/api/jobs/{}/cancel", urlencode(id)))).send_json(json!({}))?;
             if !response.status().is_success() {
                 bail!("This ComfyUI version cannot stop a single running job. Update ComfyUI, or wait for it to finish.");
             }
@@ -545,6 +545,10 @@ impl ComfyClient {
         if let Some(s) = &socket {
             s.set_prompt(&prompt_id, &graph);
         }
+        let cancelled = || {
+            ctl.set_stage(Stage::Cancelled);
+            Err(anyhow!(Cancelled))
+        };
         let started = Instant::now();
         let mut cancel_sent = false;
         let mut last_cancel_attempt = started - Duration::from_secs(1);
@@ -555,7 +559,7 @@ impl ComfyClient {
             let elapsed = started.elapsed();
             if elapsed > deadline {
                 let _ = self.cancel(&prompt_id);
-                bail!("ComfyUI did not finish within 20 minutes");
+                bail!("ComfyUI did not finish within {} minutes", deadline.as_secs() / 60);
             }
             if ctl.is_cancelled() && !cancel_sent && last_cancel_attempt.elapsed() >= Duration::from_secs(1) {
                 last_cancel_attempt = Instant::now();
@@ -575,8 +579,7 @@ impl ComfyClient {
                     if let Some(err) = errors::from_history(&entry) {
                         ours.terminal = true;
                         if ctl.is_cancelled() {
-                            ctl.set_stage(Stage::Cancelled);
-                            return Err(anyhow!(Cancelled));
+                            return cancelled();
                         }
                         let version = self.system_stats().ok().and_then(|s| s["system"]["comfyui_version"].as_str().map(str::to_owned));
                         let friendly = translate(&err, &RunContext { graph: Some(&graph), comfyui_version: version, ..Default::default() });
@@ -586,14 +589,12 @@ impl ComfyClient {
                     if let Some((file, sub, kind)) = first_output_image(&entry) {
                         ours.terminal = true;
                         if ctl.is_cancelled() {
-                            ctl.set_stage(Stage::Cancelled);
-                            return Err(anyhow!(Cancelled));
+                            return cancelled();
                         }
                         ctl.set_stage(Stage::Finishing);
                         let bytes = self.view(&file, &sub, &kind)?;
                         if ctl.is_cancelled() {
-                            ctl.set_stage(Stage::Cancelled);
-                            return Err(anyhow!(Cancelled));
+                            return cancelled();
                         }
                         ctl.set_stage(Stage::Done);
                         return Ok(bytes);
@@ -601,8 +602,7 @@ impl ComfyClient {
                     if entry.get("status").and_then(|s| s.get("completed")).and_then(Value::as_bool) == Some(true) {
                         ours.terminal = true;
                         if ctl.is_cancelled() {
-                            ctl.set_stage(Stage::Cancelled);
-                            return Err(anyhow!(Cancelled));
+                            return cancelled();
                         }
                         bail!("ComfyUI finished without an output image");
                     }
@@ -616,8 +616,7 @@ impl ComfyClient {
                                 Ok(None) => {
                                     if ctl.is_cancelled() {
                                         ours.terminal = true;
-                                        ctl.set_stage(Stage::Cancelled);
-                                        return Err(anyhow!(Cancelled));
+                                        return cancelled();
                                     }
                                     last_poll_error = "The job is no longer in ComfyUI's queue or history. The server may have restarted; try again.".into();
                                     unhealthy_since.get_or_insert_with(Instant::now);
@@ -656,7 +655,7 @@ impl ComfyClient {
     }
 }
 
-/// Prompts this process queued and still waits for, as `(host, prompt id)`.
+/// A prompt this process queued and still owns, with the job control and reservations it holds.
 struct OwnedPrompt {
     host: String,
     client_id: String,
@@ -909,18 +908,6 @@ fn queue_contains(queue: &Value, id: &str) -> Result<bool> {
     Ok(listed)
 }
 
-fn enc(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
 fn item_has(item: &Value, prompt_id: &str) -> bool {
     item.as_array().is_some_and(|a| a.iter().any(|x| x.as_str() == Some(prompt_id)))
 }
@@ -971,7 +958,7 @@ pub fn first_output_image(entry: &Value) -> Option<(String, String, String)> {
     let mut fallback = None;
     for k in keys {
         for img in outputs[k].get("images").and_then(Value::as_array).into_iter().flatten() {
-            let f = img.get("filename").and_then(Value::as_str)?.to_owned();
+            let Some(f) = img.get("filename").and_then(Value::as_str).map(str::to_owned) else { continue };
             let s = img.get("subfolder").and_then(Value::as_str).unwrap_or("").to_owned();
             let t = img.get("type").and_then(Value::as_str).unwrap_or("output").to_owned();
             if t == "output" {
@@ -1207,7 +1194,7 @@ mod tests {
     }
 
     #[test]
-    fn bugfix_develop_lost_comfy_prompt_fails_before_deadline() {
+    fn a_prompt_missing_from_queue_and_history_fails_before_the_deadline() {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let host = server.server_addr().to_string();
         let stop = Arc::new(AtomicBool::new(false));

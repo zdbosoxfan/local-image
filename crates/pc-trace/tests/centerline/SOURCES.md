@@ -9,7 +9,7 @@ The VectorCraft source was read at
   `5de3ba88202d46d0f7735fa51bbf0849c36096c212081b193a85f3d3b2d79693`.
 - Both: Copyright (c) 2026 ArtCraft Team and VectorCraft contributors,
   MIT OR Apache-2.0; existing `licenses/vectorcraft-*` retained. No brand assets.
-- T1 `frontend/binary.rs`, pinned vtracer
+- `src/frontend/binary.rs`, pinned vtracer
   `928ed0a6f654408e28fb741b6133d4c456bd0160`, SHA-256
   `18cce3369cbf39b7767b6c2fd555c2335573c4f64afde5fc9765a1d759df5d52`.
   Its Bradley–Roth rule is retained in cancellable mask admission.
@@ -22,7 +22,7 @@ Original analytic strips, T/cross graphs, diamond rings, varying-width strips,
 transparent/single-pixel fixtures and synthetic benchmark inputs are generated
 in Rust, dedicated to CC0-1.0. Code remains GPL-3.0-or-later. The diagonal capsule
 and circular-ring behavioural cases are adapted from the pinned VC tests above,
-with our open-loop convention and existing T1 fitter. No binary artwork or
+with our open-loop convention and the existing `spline` fitter. No binary artwork or
 external/proprietary scan is fabricated.
 
 Parameters: algorithm tests use LineArt, fixed threshold 128, speckle 0, detail
@@ -34,12 +34,12 @@ Rust 1.98.1, pc-vector/testkit/kurbo/resvg/wgpu at workspace lock pins.
 `benchmark.rs` reads the `tests/corpus/inputs.json` local
 filename/licence/URL schema; non-SVG inputs are input-only scan comparisons.
 Absent files, fewer than five scans, unsupported width projection and unmeasured
-competitor gates are listed in `target/trace-bench/centerline25-scores.json`,
+competitor gates are listed in `target/trace-bench/centerline-scores.json`,
 which has `complete: false` in those circumstances. A test process success is
 not a passed external quality gate. The repository has no such manifest,
 licensed scans or centreline competitor sets.
 
-The diagonal-case T1 fitter produces five anchors at detail 0.8, whereas VC's
+On the diagonal case the `spline` fitter produces five anchors at detail 0.8, whereas VC's
 line-snapping test expects at most four. Our adapted test bounds samples of the
 actual cubics against the analytic capsule axis (1.5 px maximum deviation),
 retains the endpoint/width checks, and permits up to eight anchors. This

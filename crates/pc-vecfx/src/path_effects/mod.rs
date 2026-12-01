@@ -3,6 +3,7 @@
 //! Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors.
 //! See licenses/vectorcraft-{LICENSE-MIT,LICENSE-APACHE,NOTICE}.
 //! Ordinary paths are transient. Copies remain distinct paint operations, preserving opacity.
+use crate::envelope::cubic;
 use kurbo::{CubicBez, ParamCurve, Point, Rect};
 pub use photocraft_doc::vector_design::effects::*;
 use photocraft_doc::{
@@ -106,15 +107,6 @@ fn bounds<'a>(paths: impl Iterator<Item = &'a Path>) -> Result<Option<Rect>> {
         }
     }
     Ok(out)
-}
-fn cubic(a: &Knot, b: &Knot) -> CubicBez {
-    let p = |p: photocraft_geom::Point| Point::new(p.x, p.y);
-    let (p0, p3) = (p(a.anchor), p(b.anchor));
-    if a.out_ctrl == a.anchor && b.in_ctrl == b.anchor {
-        CubicBez::new(p0, p0.lerp(p3, 1. / 3.), p0.lerp(p3, 2. / 3.), p3)
-    } else {
-        CubicBez::new(p0, p(a.out_ctrl), p(b.in_ctrl), p3)
-    }
 }
 fn doc_point(p: Point) -> photocraft_geom::Point {
     photocraft_geom::Point::new(p.x, p.y)

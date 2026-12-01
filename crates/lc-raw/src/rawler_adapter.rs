@@ -1,8 +1,10 @@
 //! The sole boundary to the unmodified crates.io rawler engine (see docs/RAW-DECODERS.md).
 //!
-//! Called only after a native decoder reports `Unsupported`. Container preflight bounds allocations
-//! before rawler parses untrusted counts; rawler's public decode API contains codec panics. Our sensor
-//! origin stays unchanged: CFA is sensor-relative, black levels and crop are active-area-relative.
+//! Primary decoder for formats where `native_first_for` is false (the native decoder is then the
+//! fallback), and the fallback when a native decoder reports `Unsupported` for the others.
+//! Container preflight bounds allocations before rawler parses untrusted counts; rawler's public
+//! decode API contains codec panics. Our sensor origin stays unchanged: CFA is sensor-relative,
+//! black levels and crop are active-area-relative.
 use crate::{BlackLevel, Cfa, ColorData, Mat3, Mode, OpcodeLists, RawData, RawError, RawFormat, RawImage, Rect, Result};
 use lightcraft_tiff::{ByteOrder, tags};
 use rawler::{decoders::RawDecodeParams, imgop::xyz::Illuminant, rawimage::RawPhotometricInterpretation, rawsource::RawSource};

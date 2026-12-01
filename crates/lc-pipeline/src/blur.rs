@@ -1,6 +1,4 @@
-//! Develop's pinned plain-Gaussian policy, shared by its CPU consumers and GPU planner.
-//! Raster/editor callers retain their sampled default. This selects the existing box
-//! engine; it does not copy kernels or change the separate fine/eigen-guided filters.
+//! Develop's plain-Gaussian policy (box engine), shared by its CPU stages and the GPU planner.
 use li_raster::Frame;
 use li_raster::blur::{GaussianPlan, GaussianPolicy};
 use li_raster::resample::Pixel;

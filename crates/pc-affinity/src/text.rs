@@ -387,14 +387,13 @@ fn push_run(
         }
         return;
     }
-    // Keep the newer capacity-growth accounting without charging each run twice.
+    // One charge covers the run's storage and its capacity growth.
     if !r.charge_owned(std::mem::size_of::<TextRun>().saturating_mul(2).saturating_add(text.len())) {
         return;
     }
     let run = match attrs {
         Some(attrs) if attribute_budget.is_some() => TextRun { paragraph, ..run_attrs(r, attrs, text, world, attribute_budget) },
         _ => {
-            // This is a recovery policy, not an assertion about unspecified Affinity attributes.
             if attrs.is_none() {
                 r.warn("text without character attributes (characters preserved with default attributes)");
             }

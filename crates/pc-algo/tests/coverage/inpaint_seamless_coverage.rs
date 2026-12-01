@@ -1,11 +1,7 @@
 //! Integration coverage for the public `inpaint` and `seamless` APIs.
-//!
-//! The tests exercise edge cases, deterministic behaviour, invariants,
-//! error paths, including arbitrary channel counts and malformed dimensions.
 
 use photocraft_algo::inpaint::{self, CompleteParams};
 use photocraft_algo::seamless;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn disc_mask(w: usize, h: usize, cx: f64, cy: f64, r: f64) -> Vec<bool> {
     (0..w * h).map(|i| ((i % w) as f64 - cx).hypot((i / w) as f64 - cy) <= r).collect()
@@ -272,6 +268,5 @@ fn seamless_blend_truncated_input_does_not_panic() {
     let src = vec![0.5; 10]; // much shorter than w*h*n
     let dst = vec![0.5; 10];
     let mask = vec![true; w * h];
-    let result = catch_unwind(AssertUnwindSafe(|| seamless::seamless_blend(w, h, n, 3, &src, &dst, &mask)));
-    assert!(result.is_ok(), "expected no panic for malformed input, got: {result:?}");
+    seamless::seamless_blend(w, h, n, 3, &src, &dst, &mask);
 }

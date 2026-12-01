@@ -2,6 +2,7 @@
 
 use std::sync::OnceLock;
 
+use crate::convert::mat3_mul;
 use crate::{Mat3, REC2020};
 
 const XYZ_TO_LMS: Mat3 = Mat3([
@@ -36,15 +37,6 @@ fn mats() -> &'static OkMats {
     })
 }
 
-#[inline]
-fn mul(m: &[[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
-    [
-        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
-        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
-        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
-    ]
-}
-
 /// The f32 matrices [`oklab_from_2020`] and [`oklab_to_2020`] use (row-major): Rec.2020 → LMS,
 /// LMS → Rec.2020, cube-rooted LMS → Lab, Lab → cube-rooted LMS. GPU kernels embed these.
 pub fn oklab_matrices() -> [[[f32; 3]; 3]; 4] {
@@ -56,16 +48,16 @@ pub fn oklab_matrices() -> [[[f32; 3]; 3]; 4] {
 #[inline]
 pub fn oklab_from_2020(rgb: [f32; 3]) -> [f32; 3] {
     let m = mats();
-    let lms = mul(&m.to_lms, rgb).map(f32::cbrt);
-    mul(&m.to_lab, lms)
+    let lms = mat3_mul(&m.to_lms, rgb).map(f32::cbrt);
+    mat3_mul(&m.to_lab, lms)
 }
 
 /// OkLab → linear Rec.2020.
 #[inline]
 pub fn oklab_to_2020(lab: [f32; 3]) -> [f32; 3] {
     let m = mats();
-    let lms = mul(&m.from_lab, lab).map(|v| v * v * v);
-    mul(&m.from_lms, lms)
+    let lms = mat3_mul(&m.from_lab, lab).map(|v| v * v * v);
+    mat3_mul(&m.from_lms, lms)
 }
 
 /// OkLab → OkLCh (hue in radians, −π..π).

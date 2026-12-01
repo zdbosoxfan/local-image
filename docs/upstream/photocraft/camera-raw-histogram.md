@@ -2,7 +2,7 @@
 
 A clean-room implementation of Camera Raw's SDR histogram interaction and vectorscope,
 based on Adobe's public documentation. It does not claim numerical identity with Adobe's
-develop pipeline. Automation fields are in [control-protocol.md](control-protocol.md).
+develop pipeline. Automation fields are in PhotoCraft's `docs/control-protocol.md`.
 
 | Behaviour | Implementation |
 |---|---|

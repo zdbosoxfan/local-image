@@ -470,9 +470,8 @@ impl PuppetSolver {
                 [0.5 * cot(a, b, c), 0.5 * cot(b, c, a), 0.5 * cot(c, a, b)]
             })
             .collect();
-        // Upstream 64db46f5 (#951): without vertices there is nothing to bind a pin to (`locate`
-        // would fall back to a vertex 0 that doesn't exist); every pin loop zips `bound`, so the
-        // pins are then ignored.
+        // Without vertices there is nothing to bind a pin to (`locate` would fall back to a vertex 0
+        // that doesn't exist); every pin loop zips `bound`, so the pins are then ignored.
         let bound: Vec<Bound> = if nv == 0 { Vec::new() } else { pin_src.iter().map(|p| locate(&mesh, *p)).collect() };
         // Connected components (union-find over triangle edges).
         let mut parent: Vec<usize> = (0..nv).collect();
@@ -769,7 +768,7 @@ pub fn render(src: &Surface, bounds: Rect, mesh: &PuppetMesh, deformed: &[[f64; 
 
 /// The largest area (px) a puppet warp's result may span: 2³⁰, about 16000 tiles. A pin dragged
 /// absurdly far stretches the mesh over far more, and the renderer allocates bookkeeping for
-/// every tile of it before drawing (upstream 3f7d8afc, #1019).
+/// every tile of it before drawing.
 pub const MAX_WARP_PIXELS: f64 = (1u64 << 30) as f64;
 
 /// Applies a puppet warp to `src` (content inside `bounds`). `None` when the deformed mesh would
@@ -782,7 +781,7 @@ pub fn puppet_warp(src: &Surface, bounds: Rect, w: &PuppetWarp, interp: Interp) 
 pub fn puppet_warp_with_mask(src: &Surface, bounds: Rect, w: &PuppetWarp, interp: Interp, mask: Option<&Surface>) -> Option<(Surface, Option<Surface>)> {
     let (solver, v, order) = deform(src, bounds, w, ITERATIONS);
     // No triangles (an expansion that shrinks every pixel away): nothing to warp. Rendering the
-    // empty mesh would drop every pixel of the layer (upstream 64db46f5).
+    // empty mesh would drop every pixel of the layer.
     if solver.mesh.tris.is_empty() {
         return Some((src.clone(), mask.cloned()));
     }
@@ -951,8 +950,8 @@ mod tests {
 
     #[test]
     fn an_expansion_that_empties_the_mesh_warps_nothing() {
-        // Upstream 64db46f5 (#951): with pins and no vertices, `locate` fell back to vertex 0 and
-        // the solver indexed its empty union-find.
+        // With pins and no vertices there is no vertex to bind a pin to, and the solver must not
+        // index its empty union-find.
         let solver = PuppetSolver::new(PuppetMesh::default(), &[[10.0, 10.0]], &[true]);
         assert!(solver.mesh.verts.is_empty());
         let s = blob(SampleType::U8);
@@ -971,8 +970,8 @@ mod tests {
 
     #[test]
     fn a_pin_dragged_absurdly_far_is_refused_before_rendering() {
-        // Upstream 3f7d8afc (#1019): the renderer sized its tile bookkeeping by the deformed mesh,
-        // so one far pin allocated hundreds of MB before drawing a pixel.
+        // The renderer sizes its tile bookkeeping by the deformed mesh, so one far pin must be
+        // refused before it allocates hundreds of MB.
         let s = blob(SampleType::U8);
         let b = s.content_bounds();
         let pin = |dst: [f64; 2]| PuppetWarp {

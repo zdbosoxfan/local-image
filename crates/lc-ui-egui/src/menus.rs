@@ -332,7 +332,8 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
         li_i18n::set_current(app.ui.language);
         return Some(Ok(json!(app.ui.language)));
     }
-    let ctx = egui::Context::default();
+    // The app's own context: a toast ends by its clock, and a fresh context's clock starts at 0.
+    let ctx = app.tasks.repaint.clone().unwrap_or_default();
     if let Some(result) = reference::run(app, id, p) {
         return Some(result);
     }
@@ -505,7 +506,8 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
         "app.settings" => {
             let tab = p.get("tab").and_then(Value::as_str).unwrap_or("general");
             if !crate::panels::settings::TABS.iter().any(|(id, _)| *id == tab) {
-                return Some(Err(format!("unknown settings tab `{tab}` (general|import|performance|interface)")));
+                let tabs: Vec<&str> = crate::panels::settings::TABS.iter().map(|(id, _)| *id).collect();
+                return Some(Err(format!("unknown settings tab `{tab}` ({})", tabs.join("|"))));
             }
             if app.hosted_menus {
                 app.open_shared_preferences = Some(tab.into());
@@ -1214,7 +1216,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
                 if kept > 0 {
                     msg += &format!("; {kept} already had a location");
                 }
-                app.toast(&egui::Context::default(), msg);
+                app.toast(&ctx, msg);
             }
             r
         }
@@ -1759,3 +1761,5 @@ mod bugfix_save_tests {
 #[cfg(test)]
 #[path = "library_ux_tests.rs"]
 mod library_ux_tests;
+#[cfg(test)]
+mod toast_tests;

@@ -2,8 +2,9 @@
 """Original contract fixtures (GPL-3.0-or-later), frozen 2026-10-11; native reference
 moved to format version 3 on 2026-10-14 (v2 reads only the current format).
 When FORMAT_VERSION changes, re-freeze the native reference at the new version.
-The manifest extends the repository's existing vector-basic fixture; catalog legacy
-records freeze src/tests_format_version.rs::legacy_parts and versionless cases.
+The manifest extends the repository's existing vector-basic fixture. The catalog
+fixtures are a current v2 snapshot and two older libraries that must be refused:
+a v1 snapshot with its log, and a versionless log-only journal.
 No application code or tests are executed to generate these bytes.
 """
 import copy

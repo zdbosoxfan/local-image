@@ -15,6 +15,9 @@ pub const GLOBAL_SHORTCUTS: &[(&str, &str, &str)] = &[
     ("host.editor", "Compositing module", "Cmd+Alt+3"),
 ];
 
+/// Built-in profile names of both workspaces; no custom profile may take one.
+const BUILT_IN_PROFILES: [&str; 4] = ["Lightroom", "Capture One", "Photoshop", "Affinity Photo"];
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShortcutWorkspace {
@@ -47,7 +50,7 @@ impl ShortcutWorkspace {
         self.custom.get(&self.active).map_or(self.active.as_str(), |p| p.parent.as_str())
     }
     pub fn duplicate(&mut self, name: &str) -> std::result::Result<(), String> {
-        if name.trim().is_empty() || self.custom.contains_key(name) || ["Lightroom", "Capture One", "Photoshop", "Affinity Photo"].contains(&name) {
+        if name.trim().is_empty() || self.custom.contains_key(name) || BUILT_IN_PROFILES.contains(&name) {
             return Err("Choose a unique profile name".into());
         }
         let profile =
@@ -60,7 +63,7 @@ impl ShortcutWorkspace {
         if name == self.active {
             return Ok(());
         }
-        if name.trim().is_empty() || self.custom.contains_key(name) || ["Lightroom", "Capture One", "Photoshop", "Affinity Photo"].contains(&name) {
+        if name.trim().is_empty() || self.custom.contains_key(name) || BUILT_IN_PROFILES.contains(&name) {
             return Err("Choose a unique profile name".into());
         }
         let profile = self.custom.remove(&self.active).ok_or("Duplicate a built-in before editing it")?;
@@ -134,7 +137,7 @@ impl ShortcutProfiles {
                 return Err("Unknown active shortcut profile".into());
             }
             for (name, profile) in &workspace.custom {
-                if name.trim().is_empty() || builtins.contains(&name.as_str()) || !builtins.contains(&profile.parent.as_str()) {
+                if name.trim().is_empty() || BUILT_IN_PROFILES.contains(&name.as_str()) || !builtins.contains(&profile.parent.as_str()) {
                     return Err("Invalid shortcut profile name or parent".into());
                 }
                 for (id, chord) in &profile.overrides {

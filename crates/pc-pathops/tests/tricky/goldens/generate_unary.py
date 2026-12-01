@@ -1,8 +1,8 @@
 # Original Local Image external-oracle recipe. SPDX-License-Identifier: GPL-3.0-or-later
 import os,json,pathlib,subprocess,xml.etree.ElementTree as E,math,re,numpy as np
-from reference_profile import prepare
+from reference_profile import inkscape_env,prepare
 prepare()
-root=pathlib.Path('crates/pc-pathops/tests/tricky');out=root/'goldens';m=json.loads((root/'manifest.json').read_text());g=json.loads((out/'generation.json').read_text());env=dict(os.environ,DISPLAY='',INKSCAPE_PROFILE_DIR='/tmp/vector-inkscape-profile')
+root=pathlib.Path('crates/pc-pathops/tests/tricky');out=root/'goldens';m=json.loads((root/'manifest.json').read_text());g=json.loads((out/'generation.json').read_text());env=inkscape_env()
 # Independent adaptive cubic flattening, with convex-hull distance bounds.
 def flatten(d):
  t=re.findall(r'[A-Za-z]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?',d);i=0;cmd='';p=np.array([0.,0.]);start=p.copy();pts=[]

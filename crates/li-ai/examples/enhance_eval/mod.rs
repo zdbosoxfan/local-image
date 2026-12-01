@@ -255,7 +255,7 @@ pub fn run(ai: &Ai, models: &Path, backend: Backend) -> Result<()> {
 mod tests {
 
     #[test]
-    fn ds2_metrics_reject_small_mismatched_images_and_huge_border() {
+    fn metrics_reject_small_mismatched_images_and_huge_border() {
         let image = RgbaImage::new(8, 8);
         assert!(metrics(&image, &image, 2).is_err());
         assert!(metrics(&image, &image, u32::MAX).is_err());

@@ -170,7 +170,6 @@ impl Item {
 
 const INF: f64 = 10000.0;
 
-/// Does the glyph force a line end after it?
 /// A line may break between `a` and `b` in CJK text (any break next to an ideograph, kana or
 /// hangul), except where kinsoku forbids it: no line starts with closing punctuation, small
 /// kana or the prolonged sound mark, and none ends with opening brackets.
@@ -210,6 +209,7 @@ fn cjk_break(a: &Glyph, b: &Glyph, sp: &Spacing) -> bool {
     cjk_pair(a, b, sp.korean_char_breaks) && kinsoku_allows(a.ch, b.ch)
 }
 
+/// Does the glyph force a line end after it?
 pub fn is_forced(c: char) -> bool {
     matches!(c, '\u{3}' | '\n' | '\r')
 }
@@ -245,12 +245,6 @@ fn hang_right(g: &Glyph) -> f64 {
     hang(g.ch).1 * g.adv
 }
 
-/// Advance of the hyphen glyph that would follow `g` (cached per face).
-fn hyphen_width(g: &Glyph, cache: &mut Vec<(u32, f64)>) -> f64 {
-    let _ = cache;
-    g.hyphen_width
-}
-
 /// Push a break inside a word. Ragged text gets the line-end stretch around it
 /// (`penalty(∞) glue(0, s) penalty glue(0, −s)`), so hyphenated ragged lines are measured like
 /// lines broken at spaces.
@@ -272,7 +266,6 @@ fn items(glyphs: &[Glyph], hyph_after: &[bool], sp: &Spacing) -> (Vec<Item>, Vec
     let mut it: Vec<Item> = Vec::with_capacity(glyphs.len() * 2 + 2);
     let mut ig = Vec::with_capacity(glyphs.len() * 2 + 2);
     let n = glyphs.len();
-    let mut hy_cache = Vec::new();
     let mut last_space = NONE;
     let mut previous_visible = None;
     for (i, g) in glyphs.iter().enumerate() {
@@ -315,7 +308,7 @@ fn items(glyphs: &[Glyph], hyph_after: &[bool], sp: &Spacing) -> (Vec<Item>, Vec
             continue;
         }
         if g.ch == SOFT_HYPHEN {
-            let hw = previous.map_or(g.size * 0.33, |p| hyphen_width(p, &mut hy_cache));
+            let hw = previous.map_or(g.size * 0.33, |p| p.hyphen_width);
             let mut p = Item::penalty(hw, sp.hyphen_penalty, true);
             p.auto = true;
             p.zone_from = last_space;
@@ -343,7 +336,7 @@ fn items(glyphs: &[Glyph], hyph_after: &[bool], sp: &Spacing) -> (Vec<Item>, Vec
                 p.hang = right_hang(g, sp);
                 push_inword(&mut it, &mut ig, p, i + 1, sp);
             } else if hyph_after.get(i).copied().unwrap_or(false) {
-                let hw = hyphen_width(g, &mut hy_cache);
+                let hw = g.hyphen_width;
                 let mut p = Item::penalty(hw, sp.hyphen_penalty, true);
                 p.auto = true;
                 p.zone_from = last_space;
@@ -424,7 +417,8 @@ fn kp_pass(items: &[Item], ig: &[usize], glyphs: &[Glyph], sp: &Spacing, width: 
     let mut active: Vec<usize> = vec![0];
     let mut best: Vec<Option<(f64, usize)>> = vec![None; 4 * states];
     let mut keep = Vec::new();
-    // Local Image interactive resource limit: fall back to the same port's greedy breaker.
+    // Past 1,048,576 node visits or 65,536 nodes the pass gives up (None) and `knuth_plass`
+    // falls back to the greedy breaker, which keeps interactive editing bounded.
     let mut work = 0usize;
     for b in 0..m {
         let it = items[b];
@@ -634,7 +628,6 @@ pub fn greedy(glyphs: &[Glyph], hyph_after: &[bool], sp: &Spacing, width: &dyn F
     let mut start = 0;
     let mut line = 0;
     let mut hyphens = 0u32;
-    let mut hy_cache = Vec::new();
     if n == 0 {
         return vec![Break { start: 0, end: 0, next: 0, hyphen: false, forced: true }];
     }
@@ -687,7 +680,7 @@ pub fn greedy(glyphs: &[Glyph], hyph_after: &[bool], sp: &Spacing, width: &dyn F
                 if matches!(g.ch, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}' | '/') || g.break_after.unwrap_or_else(|| cjk_break(g, &glyphs[i + 1], sp)) {
                     last_ok = Some((i + 1, false));
                 } else if hyph_after.get(i).copied().unwrap_or(false) && may_hyphenate(hyphens) {
-                    let hy = hyphen_width(g, &mut hy_cache) * if sp.optical { 1.0 - hang('-').1 } else { 1.0 };
+                    let hy = g.hyphen_width * if sp.optical { 1.0 - hang('-').1 } else { 1.0 };
                     if x + hy <= w + shrink {
                         last_ok = Some((i + 1, true));
                     }

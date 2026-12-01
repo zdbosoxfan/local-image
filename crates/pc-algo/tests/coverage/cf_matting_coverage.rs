@@ -1,7 +1,6 @@
 use li_matte::cf_matting::{MattingParams, trimap_from_mask};
 use photocraft_algo::cf_matting::{closed_form_matting, closed_form_matting_tiled, estimate_foreground};
 use photocraft_algo::segment::RgbImage;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn solid_image(w: usize, h: usize, color: [f32; 3]) -> RgbImage {
     RgbImage { w, h, px: vec![color; w * h] }
@@ -47,9 +46,7 @@ fn closed_form_matting_tiny_image_no_panic() {
     for &(w, h) in &sizes {
         let img = solid_image(w, h, [0.5, 0.5, 0.5]);
         let trimap = vec![0.5; w * h]; // unknown, but early return for w<4 or h<4
-        let result = catch_unwind(AssertUnwindSafe(|| closed_form_matting(&img, &trimap, &MattingParams::default())));
-        assert!(result.is_ok(), "panic for size {}x{}", w, h);
-        let alpha = result.unwrap();
+        let alpha = closed_form_matting(&img, &trimap, &MattingParams::default());
         assert_eq!(alpha.len(), w * h);
         // For tiny images with unknown trimap values, early return maps to binary threshold
         for &a in &alpha {
@@ -140,8 +137,7 @@ fn closed_form_matting_nan_in_trimap_no_panic() {
     let img = solid_image(w, h, [0.5, 0.5, 0.5]);
     let mut trimap = vec![0.5; w * h];
     trimap[0] = f32::NAN;
-    let result = catch_unwind(AssertUnwindSafe(|| closed_form_matting(&img, &trimap, &MattingParams::default())));
-    assert!(result.is_ok(), "function should not panic on NaN trimap");
+    closed_form_matting(&img, &trimap, &MattingParams::default());
 }
 
 #[test]
@@ -151,8 +147,7 @@ fn closed_form_matting_inf_in_trimap_no_panic() {
     let img = solid_image(w, h, [0.5, 0.5, 0.5]);
     let mut trimap = vec![0.5; w * h];
     trimap[0] = f32::INFINITY;
-    let result = catch_unwind(AssertUnwindSafe(|| closed_form_matting(&img, &trimap, &MattingParams::default())));
-    assert!(result.is_ok(), "function should not panic on infinite trimap");
+    closed_form_matting(&img, &trimap, &MattingParams::default());
 }
 
 #[test]
@@ -162,17 +157,14 @@ fn closed_form_matting_nan_in_image_no_panic() {
     let mut img = solid_image(w, h, [0.5, 0.5, 0.5]);
     img.px[0][0] = f32::NAN;
     let trimap = vec![0.5; w * h];
-    let result = catch_unwind(AssertUnwindSafe(|| closed_form_matting(&img, &trimap, &MattingParams::default())));
-    assert!(result.is_ok(), "function should not panic on NaN image");
+    closed_form_matting(&img, &trimap, &MattingParams::default());
 }
 
 #[test]
 fn closed_form_matting_empty_no_panic() {
     let img = RgbImage { w: 0, h: 0, px: vec![] };
     let trimap: Vec<f32> = vec![];
-    let result = catch_unwind(AssertUnwindSafe(|| closed_form_matting(&img, &trimap, &MattingParams::default())));
-    assert!(result.is_ok());
-    let alpha = result.unwrap();
+    let alpha = closed_form_matting(&img, &trimap, &MattingParams::default());
     assert!(alpha.is_empty());
 }
 
@@ -251,9 +243,7 @@ fn estimate_foreground_small_input_no_panic() {
     for &(w, h) in &sizes {
         let img = solid_image(w, h, [0.5, 0.5, 0.5]);
         let alpha = (0..w * h).map(|i| if i % 2 == 0 { 0.0 } else { 1.0 }).collect::<Vec<_>>();
-        let result = catch_unwind(AssertUnwindSafe(|| estimate_foreground(&img, &alpha)));
-        assert!(result.is_ok(), "panic for size {}x{}", w, h);
-        let fg = result.unwrap();
+        let fg = estimate_foreground(&img, &alpha);
         assert_eq!(fg.w, w);
         assert_eq!(fg.h, h);
     }
@@ -295,9 +285,7 @@ fn closed_form_matting_tiled_min_tile_and_margin_no_panic() {
     let h = 8;
     let img = gradient_image(w, h);
     let trimap = (0..w * h).map(|i| if i % 2 == 0 { 0.0 } else { 1.0 }).collect::<Vec<_>>();
-    // tile=32 (enforced min), margin=0
-    let result = catch_unwind(AssertUnwindSafe(|| closed_form_matting_tiled(&img, &trimap, &MattingParams::default(), 32, 0)));
-    assert!(result.is_ok());
-    let alpha = result.unwrap();
+    // tile=32 (the smallest tile), margin=0
+    let alpha = closed_form_matting_tiled(&img, &trimap, &MattingParams::default(), 32, 0);
     assert_eq!(alpha.len(), w * h);
 }

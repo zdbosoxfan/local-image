@@ -50,28 +50,11 @@ fn command() -> Command {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn portable_core_packages_exist_in_the_workspace() -> anyhow::Result<()> {
-        let root = crate::root();
-        let mut manifests = vec![root.join("xtask/Cargo.toml")];
-        for directory in ["crates", "apps"] {
-            for entry in std::fs::read_dir(root.join(directory))? {
-                let manifest = entry?.path().join("Cargo.toml");
-                if manifest.is_file() {
-                    manifests.push(manifest);
-                }
-            }
-        }
-        let mut packages = std::collections::BTreeSet::new();
-        for manifest in manifests {
-            let value: toml::Value = toml::from_str(&std::fs::read_to_string(manifest)?)?;
-            if let Some(name) = value.get("package").and_then(|p| p.get("name")).and_then(toml::Value::as_str) {
-                packages.insert(name.to_owned());
-            }
-        }
+    fn portable_core_packages_exist_in_the_workspace() {
+        let packages = crate::attributions::member_manifests(&crate::root());
         for package in super::CORE {
-            assert!(packages.contains(*package), "portable core lane refers to missing package {package}");
+            assert!(packages.contains_key(*package), "portable core lane refers to missing package {package}");
         }
-        Ok(())
     }
 
     #[test]
@@ -83,5 +66,30 @@ mod tests {
             assert!(!name.contains("gpu"));
         }
         assert!(command.get_envs().next().is_none(), "inherit the owner's build concurrency");
+    }
+
+    /// The fuzz crates are standalone workspaces, so the root lockfile, `--locked` and Dependabot
+    /// do not reach them: each needs its own tracked lockfile that the nightly fuzz job enforces.
+    #[test]
+    fn fuzz_crates_build_from_tracked_lockfiles() {
+        let root = crate::root();
+        let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let nightly = read(".github/workflows/nightly.yml");
+        let dependabot = read(".github/dependabot.yml");
+        assert!(nightly.contains("cargo +nightly fetch --locked --manifest-path fuzz/Cargo.toml"), "the nightly fuzz job must fetch with --locked");
+        let mut fuzz_dirs: Vec<_> = std::fs::read_dir(root.join("crates"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path().join("fuzz"))
+            .filter(|dir| dir.join("Cargo.toml").is_file())
+            .collect();
+        fuzz_dirs.sort();
+        assert!(!fuzz_dirs.is_empty());
+        for dir in fuzz_dirs {
+            let rel = dir.strip_prefix(&root).unwrap().display().to_string();
+            assert!(dir.join("Cargo.lock").is_file(), "{rel}/Cargo.lock is missing");
+            let ignored = std::fs::read_to_string(dir.join(".gitignore")).unwrap_or_default();
+            assert!(!ignored.lines().any(|line| line.trim() == "Cargo.lock"), "{rel}/.gitignore hides its lockfile");
+            assert!(dependabot.contains(&format!("- /{rel}\n")), "dependabot.yml does not watch /{rel}");
+        }
     }
 }

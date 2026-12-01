@@ -133,10 +133,11 @@ pub fn load_custom(dir: &Path, choice: &Choice) -> Result<li_seg::enhance::Upsca
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
-    fn review_custom_cpu_import_never_changes_production_choice_or_files() {
-        let dir = std::env::temp_dir().join(format!("review-enhance-import-{}", uuid::Uuid::new_v4()));
+    fn custom_cpu_import_never_changes_production_choice_or_files() {
+        let dir = std::env::temp_dir().join(format!("enhance-import-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let source = dir.join("nearest.onnx");
         let bytes = include_bytes!("../../../li-seg/tests/fixtures/nearest_2x_32.onnx");
@@ -176,8 +177,8 @@ mod tests {
     }
 
     #[test]
-    fn ds2_choices_preserve_concurrent_updates_and_corrupt_files() {
-        let dir = std::env::temp_dir().join(format!("ds2-choices-{}", uuid::Uuid::new_v4()));
+    fn choices_preserve_concurrent_updates_and_corrupt_files() {
+        let dir = std::env::temp_dir().join(format!("enhance-choices-concurrent-{}", uuid::Uuid::new_v4()));
         std::thread::scope(|scope| {
             for method in [Method::Faithful, Method::Rescue] {
                 let dir = &dir;
@@ -197,7 +198,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    use super::*;
     #[test]
     fn enhance_function_choices_default_custom_validation_and_shared_execution() {
         let dir = std::env::temp_dir().join(format!("enhance-choice-{}", std::process::id()));
@@ -215,8 +215,8 @@ mod tests {
         assert!(save(&dir, Method::Faithful, Some(custom.clone())).is_err());
         assert!(matches!(&custom, Choice::Custom { scale: 2, tile: 32, .. }));
         let input = image::RgbaImage::from_pixel(17, 13, image::Rgba([30, 100, 200, 255]));
-        // Model import/validation retains its independent CPU reference test. The app route
-        // follows the owner's GPU/NPU-only policy and must refuse a legacy CPU selection.
+        // The imported model still runs on the CPU reference path; the app route is GPU/NPU
+        // only and must refuse a CPU backend.
         let reference_model = load_custom(&dir, &custom).unwrap();
         let rgb = image::DynamicImage::ImageRgba8(input.clone()).to_rgb8();
         let out = reference_model.run(&rgb, &|| Ok(()), &|_, _| {}).unwrap();

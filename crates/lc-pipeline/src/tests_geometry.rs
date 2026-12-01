@@ -539,7 +539,7 @@ fn level_degrees_sign_matches_crop_angle() {
 }
 
 #[test]
-fn bugfix_develop_rotation_preserves_manual_and_upright_perspective() {
+fn rotation_preserves_manual_and_upright_perspective() {
     use lightcraft_geom::{Homography, Point};
     for clockwise in [true, false] {
         let mut settings = DevelopSettings::default();

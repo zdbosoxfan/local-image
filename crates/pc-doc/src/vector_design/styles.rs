@@ -134,7 +134,7 @@ pub fn starter_library() -> Vec<GraphicStyle> {
 mod tests {
     use super::*;
     #[test]
-    fn styles38_data_old_options_and_starter_roundtrip() {
+    fn missing_attributes_default_to_all_and_starter_library_roundtrips() {
         assert_eq!(serde_json::from_str::<Attributes>("{}").unwrap(), Attributes::ALL);
         let library = starter_library();
         assert_eq!(library.len(), 3);

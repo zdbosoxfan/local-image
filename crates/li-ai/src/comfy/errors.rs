@@ -96,7 +96,7 @@ fn text_encoders(graph: Option<&Value>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for n in g.values() {
         let class = n.get("class_type").and_then(Value::as_str).unwrap_or("");
-        if !class.starts_with("CLIPLoader") && !class.starts_with("DualCLIPLoader") && !class.starts_with("TripleCLIPLoader") {
+        if !["CLIPLoader", "DualCLIPLoader", "TripleCLIPLoader", "QuadrupleCLIPLoader"].iter().any(|loader| class.starts_with(loader)) {
             continue;
         }
         for (k, v) in n["inputs"].as_object().into_iter().flatten() {
@@ -290,6 +290,21 @@ mod tests {
         assert!(generic.message.contains("qwen3vl_4b_bf16.safetensors, flux2-vae.safetensors"), "{}", generic.message);
         // A recipe run explains the same error with its template's files.
         assert_eq!(generic.with_recipe(ctx.declared.clone(), None).message, te.message);
+    }
+
+    #[test]
+    fn a_four_encoder_mismatch_names_its_text_encoders() {
+        let g = json!({
+            "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "hidream_i1_dev_bf16.safetensors"}},
+            "2": {"class_type": "QuadrupleCLIPLoader", "inputs": {"clip_name1": "clip_l_hidream.safetensors", "clip_name2": "clip_g_hidream.safetensors",
+                  "clip_name3": "t5xxl_fp8_e4m3fn_scaled.safetensors", "clip_name4": "llama_3.1_8b_instruct_fp8_scaled.safetensors"}},
+            "3": {"class_type": "KSampler", "inputs": {}}
+        });
+        let declared = [("clip".to_owned(), "clip_g_hidream.safetensors".to_owned())];
+        let ctx = RunContext { graph: Some(&g), declared: declared.into(), ..Default::default() };
+        let f = translate(&exec("KSampler", "3", "mat1 and mat2 shapes cannot be multiplied (77x4096 and 2048x3072)"), &ctx);
+        assert_eq!(f.code, "ComponentMismatch:te");
+        assert!(f.message.starts_with("The text encoder clip_g_hidream.safetensors doesn't fit hidream_i1_dev_bf16.safetensors."), "{}", f.message);
     }
 
     #[test]

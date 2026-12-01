@@ -6,16 +6,16 @@ set -euo pipefail
 : "${APPIMAGE_RUNTIME:?set APPIMAGE_RUNTIME to the verified type-2 runtime}"
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$repo"
-cargo +1.98.1 xtask package linux --skip-build
-stage="${CARGO_TARGET_DIR:-$repo/target}/appimage"
+target="${CARGO_TARGET_DIR:-$repo/target}"
+stage="$target/appimage"
 mkdir -p "$stage"
 appdir="$stage/LocalImage.AppDir"
 rm -rf -- "$appdir"
 mkdir -p "$appdir/usr/bin"
-# xtask emits exactly one package for this build; avoid reusing older dist files.
-payload="${CARGO_TARGET_DIR:-$repo/target}/linux-package"
+# Take the directory xtask staged, not older files in dist.
+payload="$target/linux-package"
 mapfile -t packages < <(find "$payload" -mindepth 1 -maxdepth 1 -type d)
-[[ ${#packages[@]} == 1 ]]
+[[ ${#packages[@]} == 1 ]] || { echo "Expected one package directory in $payload: run cargo +1.98.1 xtask package linux first" >&2; exit 1; }
 cp -a "${packages[0]}/." "$appdir/usr/bin/"
 cp packaging/linux/AppRun "$appdir/AppRun"
 chmod +x "$appdir/AppRun"

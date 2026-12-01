@@ -1,22 +1,16 @@
-//! Integration tests for the public blur and artistic filter APIs.
-//!
-//! Synthetic images only; no files, no network. All tests are fast and use
-//! small surfaces.
+//! Blur and Filter Gallery behaviour through the public `apply` entry points, on small
+//! synthetic RGBA images.
 
 use photocraft_algo::{FilterParams, GalleryEffect, GalleryFilter, RadialMethod, apply, apply_in, apply_tiled};
 use photocraft_color::{ColorMode, PixelFormat, SampleType};
 use photocraft_geom::Rect;
 use photocraft_raster::Surface;
 
-fn rgba_surface(w: i32, h: i32, sample: SampleType, data: &[f32]) -> Surface {
-    let fmt = PixelFormat::new(ColorMode::Rgb, sample, true);
+fn rgba_surface(w: i32, h: i32, data: &[f32]) -> Surface {
+    let fmt = PixelFormat::new(ColorMode::Rgb, SampleType::F32, true);
     let mut s = Surface::new(fmt);
     s.write_region(Rect::new(0, 0, w, h), data);
     s
-}
-
-fn read_region(s: &Surface, r: Rect) -> Vec<f32> {
-    s.read_region(r)
 }
 
 fn bounds(w: i32, h: i32) -> Rect {
@@ -36,126 +30,138 @@ fn gradient_rgba(w: i32, h: i32) -> Vec<f32> {
     v
 }
 
-fn assert_approx_eq(a: &[f32], b: &[f32], tol: f32) {
-    assert_eq!(a.len(), b.len());
+fn const_rgba(w: i32, h: i32, c: [f32; 4]) -> Surface {
+    let data: Vec<f32> = (0..w * h).flat_map(|_| c).collect();
+    rgba_surface(w, h, &data)
+}
+
+/// Filters the whole surface with `apply`: pixels beyond the bounds read as transparent.
+fn filtered(s: &Surface, p: &FilterParams, w: i32, h: i32) -> Vec<f32> {
+    apply(s, p, bounds(w, h), bounds(w, h), None).read_region(bounds(w, h))
+}
+
+/// Filters the whole surface with `apply_in`: edge pixels repeat beyond the bounds.
+fn filtered_in(s: &Surface, p: &FilterParams, w: i32, h: i32) -> Vec<f32> {
+    apply_in(s, p, bounds(w, h), bounds(w, h), None, bounds(w, h)).read_region(bounds(w, h))
+}
+
+fn gallery(filter: GalleryFilter) -> FilterParams {
+    FilterParams::FilterGallery { effects: vec![GalleryEffect::new(filter)] }
+}
+
+fn flat_texturizer() -> FilterParams {
+    let mut effect = GalleryEffect::new(GalleryFilter::Texturizer);
+    effect.set("relief", 0.0);
+    FilterParams::FilterGallery { effects: vec![effect] }
+}
+
+fn assert_approx_eq(p: &FilterParams, a: &[f32], b: &[f32], tol: f32) {
+    assert_eq!(a.len(), b.len(), "{p:?}");
     for (x, y) in a.iter().zip(b) {
-        assert!((x - y).abs() <= tol, "mismatch: {x} vs {y}");
+        assert!((x - y).abs() <= tol, "{p:?}: {x} vs {y}");
     }
 }
 
 #[test]
-fn gaussian_radius_zero_is_identity() {
+fn zero_strength_is_identity() {
     let (w, h) = (16, 12);
     let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::GaussianBlur { radius: 0.0 };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    assert_approx_eq(&read_region(&out, bounds(w, h)), &data, 0.0);
-}
-
-#[test]
-fn box_radius_zero_is_identity() {
-    let (w, h) = (16, 12);
-    let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::BoxBlur { radius: 0.0 };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    assert_approx_eq(&read_region(&out, bounds(w, h)), &data, 0.0);
-}
-
-#[test]
-fn motion_distance_zero_is_identity() {
-    let (w, h) = (16, 12);
-    let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::MotionBlur { angle: 30.0, distance: 0.0 };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    assert_approx_eq(&read_region(&out, bounds(w, h)), &data, 0.0);
-}
-
-#[test]
-fn radial_amount_zero_is_identity() {
-    let (w, h) = (16, 12);
-    let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    for method in [RadialMethod::Spin, RadialMethod::Zoom] {
-        let p = FilterParams::RadialBlur { amount: 0.0, method, center_x: 0.5, center_y: 0.5 };
-        let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-        assert_approx_eq(&read_region(&out, bounds(w, h)), &data, 0.0);
+    let s = rgba_surface(w, h, &data);
+    for p in [
+        FilterParams::GaussianBlur { radius: 0.0 },
+        FilterParams::BoxBlur { radius: 0.0 },
+        FilterParams::MotionBlur { angle: 30.0, distance: 0.0 },
+        FilterParams::RadialBlur { amount: 0.0, method: RadialMethod::Spin, center_x: 0.5, center_y: 0.5 },
+        FilterParams::RadialBlur { amount: 0.0, method: RadialMethod::Zoom, center_x: 0.5, center_y: 0.5 },
+        FilterParams::SurfaceBlur { radius: 0.0, threshold: 20.0 },
+        FilterParams::FilterGallery { effects: vec![] },
+    ] {
+        assert_approx_eq(&p, &filtered(&s, &p, w, h), &data, 0.0);
     }
 }
 
 #[test]
-fn surface_radius_zero_is_identity() {
-    let (w, h) = (16, 12);
-    let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::SurfaceBlur { radius: 0.0, threshold: 20.0 };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    assert_approx_eq(&read_region(&out, bounds(w, h)), &data, 0.0);
-}
-
-#[test]
-fn gaussian_constant_image_stays_constant() {
+fn constant_image_stays_constant() {
+    type Filter = fn(&Surface, &FilterParams, i32, i32) -> Vec<f32>;
     let (w, h) = (15, 15);
-    let c = [0.2, 0.3, 0.4, 1.0];
-    let data: Vec<f32> = (0..w * h).flat_map(|_| c).collect();
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::GaussianBlur { radius: 4.0 };
-    let out = apply_in(&s, &p, bounds(w, h), bounds(w, h), None, bounds(w, h));
-    let got = read_region(&out, bounds(w, h));
-    for px in got.as_chunks::<4>().0 {
-        assert_approx_eq(px, &c, 1e-6);
-    }
-}
-
-#[test]
-fn box_constant_image_stays_constant() {
-    let (w, h) = (15, 15);
-    let c = [0.6, 0.1, 0.9, 1.0];
-    let data: Vec<f32> = (0..w * h).flat_map(|_| c).collect();
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::BoxBlur { radius: 5.0 };
-    let out = apply_in(&s, &p, bounds(w, h), bounds(w, h), None, bounds(w, h));
-    let got = read_region(&out, bounds(w, h));
-    for px in got.as_chunks::<4>().0 {
-        assert_approx_eq(px, &c, 1e-6);
-    }
-}
-
-#[test]
-fn motion_constant_image_stays_constant() {
-    let (w, h) = (15, 15);
-    let c = [0.15, 0.65, 0.35, 1.0];
-    let data: Vec<f32> = (0..w * h).flat_map(|_| c).collect();
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::MotionBlur { angle: 45.0, distance: 12.0 };
-    let out = apply_in(&s, &p, bounds(w, h), bounds(w, h), None, bounds(w, h));
-    let got = read_region(&out, bounds(w, h));
-    for px in got.as_chunks::<4>().0 {
-        assert_approx_eq(px, &c, 1e-6);
-    }
-}
-
-#[test]
-fn radial_constant_image_stays_constant() {
-    let (w, h) = (15, 15);
-    let c = [0.75, 0.25, 0.55, 1.0];
-    let data: Vec<f32> = (0..w * h).flat_map(|_| c).collect();
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    for method in [RadialMethod::Spin, RadialMethod::Zoom] {
-        let p = FilterParams::RadialBlur { amount: 40.0, method, center_x: 0.5, center_y: 0.5 };
-        let out = apply_in(&s, &p, bounds(w, h), bounds(w, h), None, bounds(w, h));
-        let got = read_region(&out, bounds(w, h));
-        for px in got.as_chunks::<4>().0 {
-            assert_approx_eq(px, &c, 1e-6);
+    let cases: [(FilterParams, [f32; 4], Filter); 7] = [
+        (FilterParams::GaussianBlur { radius: 4.0 }, [0.2, 0.3, 0.4, 1.0], filtered_in),
+        (FilterParams::BoxBlur { radius: 5.0 }, [0.6, 0.1, 0.9, 1.0], filtered_in),
+        (FilterParams::MotionBlur { angle: 45.0, distance: 12.0 }, [0.15, 0.65, 0.35, 1.0], filtered_in),
+        (FilterParams::RadialBlur { amount: 40.0, method: RadialMethod::Spin, center_x: 0.5, center_y: 0.5 }, [0.75, 0.25, 0.55, 1.0], filtered_in),
+        (FilterParams::RadialBlur { amount: 40.0, method: RadialMethod::Zoom, center_x: 0.5, center_y: 0.5 }, [0.75, 0.25, 0.55, 1.0], filtered_in),
+        (FilterParams::SurfaceBlur { radius: 3.0, threshold: 50.0 }, [0.45, 0.55, 0.65, 1.0], filtered),
+        (flat_texturizer(), [0.35, 0.55, 0.75, 1.0], filtered),
+    ];
+    for (p, c, filter) in cases {
+        let s = const_rgba(w, h, c);
+        for px in filter(&s, &p, w, h).as_chunks::<4>().0 {
+            assert_approx_eq(&p, px, &c, 1e-6);
         }
     }
 }
 
-fn const_rgba(w: i32, h: i32, c: [f32; 4]) -> Surface {
-    let data: Vec<f32> = (0..w * h).flat_map(|_| c).collect();
-    rgba_surface(w, h, SampleType::F32, &data)
+#[test]
+fn output_is_finite_and_in_range() {
+    let (w, h) = (20, 16);
+    let s = rgba_surface(w, h, &gradient_rgba(w, h));
+    let blurs = [
+        FilterParams::GaussianBlur { radius: 6.0 },
+        FilterParams::BoxBlur { radius: 8.0 },
+        FilterParams::MotionBlur { angle: 0.0, distance: 10.0 },
+        FilterParams::SurfaceBlur { radius: 4.0, threshold: 40.0 },
+    ];
+    let gallery_effects = [
+        GalleryFilter::ColoredPencil,
+        GalleryFilter::Cutout,
+        GalleryFilter::NeonGlow,
+        GalleryFilter::AccentedEdges,
+        GalleryFilter::Glass,
+        GalleryFilter::HalftonePattern,
+    ]
+    .map(gallery);
+    for p in blurs.iter().chain(&gallery_effects) {
+        let got = filtered(&s, p, w, h);
+        assert!(got.iter().all(|v| v.is_finite()), "{p:?} produced non-finite");
+        assert!(got.iter().all(|v| (0.0..=1.0).contains(v)), "{p:?} out of range");
+    }
+}
+
+#[test]
+fn mirror_symmetric_input_gives_mirror_symmetric_output() {
+    let (w, h) = (21, 13);
+    let mut data = Vec::new();
+    for _y in 0..h {
+        for x in 0..w {
+            let v = (x as f32 - 10.0).abs() / 10.0;
+            data.extend_from_slice(&[v, 1.0 - v, 0.5, 1.0]);
+        }
+    }
+    let s = rgba_surface(w, h, &data);
+    for p in [FilterParams::GaussianBlur { radius: 3.0 }, FilterParams::BoxBlur { radius: 4.0 }, FilterParams::MotionBlur { angle: 0.0, distance: 7.0 }] {
+        let got = filtered(&s, &p, w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let xm = w - 1 - x;
+                let i = (y * w + x) as usize * 4;
+                let j = (y * w + xm) as usize * 4;
+                for c in 0..4 {
+                    assert!((got[i + c] - got[j + c]).abs() < 1e-6, "{p:?} at ({x}, {y})");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn tiling_does_not_change_the_result() {
+    let (w, h) = (48, 32);
+    let s = rgba_surface(w, h, &gradient_rgba(w, h));
+    for p in [FilterParams::GaussianBlur { radius: 5.0 }, gallery(GalleryFilter::Cutout)] {
+        let a = apply_tiled(&s, &p, bounds(w, h), bounds(w, h), None, 256, Some(bounds(w, h)));
+        let b = apply_tiled(&s, &p, bounds(w, h), bounds(w, h), None, 16, Some(bounds(w, h)));
+        assert_approx_eq(&p, &a.read_region(bounds(w, h)), &b.read_region(bounds(w, h)), 1e-6);
+    }
 }
 
 #[test]
@@ -167,15 +173,13 @@ fn radial_constant_image_any_centre_size_and_amount() {
             for (cx, cy) in [(0.5, 0.5), (0.0, 0.0), (1.0, 1.0), (0.1, 0.9), (-1.0, 0.5), (2.5, -0.7)] {
                 for amount in [1.0, 40.0, 100.0] {
                     let p = FilterParams::RadialBlur { amount, method, center_x: cx, center_y: cy };
-                    let out = apply_in(&s, &p, bounds(w, h), bounds(w, h), None, bounds(w, h));
-                    for px in read_region(&out, bounds(w, h)).as_chunks::<4>().0 {
+                    for px in filtered_in(&s, &p, w, h).as_chunks::<4>().0 {
                         assert!(px.iter().all(|v| v.is_finite()));
-                        assert_approx_eq(px, &c, 1e-5);
+                        assert_approx_eq(&p, px, &c, 1e-5);
                     }
                     // The plain (no extent) entry point also repeats the bounds edge.
-                    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-                    for px in read_region(&out, bounds(w, h)).as_chunks::<4>().0 {
-                        assert_approx_eq(px, &c, 1e-5);
+                    for px in filtered(&s, &p, w, h).as_chunks::<4>().0 {
+                        assert_approx_eq(&p, px, &c, 1e-5);
                     }
                 }
             }
@@ -194,11 +198,10 @@ fn radial_keeps_interior_transparency() {
             data.extend_from_slice(&if x < w / 2 { [0.5, 0.5, 0.5, 1.0] } else { [0.0, 0.0, 0.0, 0.0] });
         }
     }
-    let s = rgba_surface(w, h, SampleType::F32, &data);
+    let s = rgba_surface(w, h, &data);
     for method in [RadialMethod::Spin, RadialMethod::Zoom] {
         let p = FilterParams::RadialBlur { amount: 10.0, method, center_x: 0.5, center_y: 0.5 };
-        let out = apply_in(&s, &p, bounds(w, h), bounds(w, h), None, bounds(w, h));
-        let got = read_region(&out, bounds(w, h));
+        let got = filtered_in(&s, &p, w, h);
         assert!(got.iter().all(|v| v.is_finite()));
         let at = |x: i32, y: i32| got[((y * w + x) * 4) as usize + 3];
         assert!(at(30, 10) < 0.05, "transparent side picked up alpha: {}", at(30, 10));
@@ -214,149 +217,8 @@ fn motion_constant_image_stays_constant_at_edges() {
         let s = const_rgba(w, h, c);
         for angle in [0.0, 45.0, 90.0, 135.0] {
             let p = FilterParams::MotionBlur { angle, distance: 20.0 };
-            let out = apply_in(&s, &p, bounds(w, h), bounds(w, h), None, bounds(w, h));
-            for px in read_region(&out, bounds(w, h)).as_chunks::<4>().0 {
-                assert_approx_eq(px, &c, 1e-5);
-            }
-        }
-    }
-}
-
-#[test]
-fn surface_constant_image_stays_constant() {
-    let (w, h) = (15, 15);
-    let c = [0.45, 0.55, 0.65, 1.0];
-    let data: Vec<f32> = (0..w * h).flat_map(|_| c).collect();
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::SurfaceBlur { radius: 3.0, threshold: 50.0 };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    let got = read_region(&out, bounds(w, h));
-    for px in got.as_chunks::<4>().0 {
-        assert_approx_eq(px, &c, 1e-6);
-    }
-}
-
-#[test]
-fn gaussian_output_finite_and_in_range() {
-    let (w, h) = (20, 16);
-    let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::GaussianBlur { radius: 6.0 };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    let got = read_region(&out, bounds(w, h));
-    assert!(got.iter().all(|v| v.is_finite()));
-    assert!(got.iter().all(|v| (0.0..=1.0).contains(v)));
-}
-
-#[test]
-fn box_output_finite_and_in_range() {
-    let (w, h) = (20, 16);
-    let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::BoxBlur { radius: 8.0 };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    let got = read_region(&out, bounds(w, h));
-    assert!(got.iter().all(|v| v.is_finite()));
-    assert!(got.iter().all(|v| (0.0..=1.0).contains(v)));
-}
-
-#[test]
-fn motion_output_finite_and_in_range() {
-    let (w, h) = (20, 16);
-    let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::MotionBlur { angle: 0.0, distance: 10.0 };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    let got = read_region(&out, bounds(w, h));
-    assert!(got.iter().all(|v| v.is_finite()));
-    assert!(got.iter().all(|v| (0.0..=1.0).contains(v)));
-}
-
-#[test]
-fn surface_output_finite_and_in_range() {
-    let (w, h) = (20, 16);
-    let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::SurfaceBlur { radius: 4.0, threshold: 40.0 };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    let got = read_region(&out, bounds(w, h));
-    assert!(got.iter().all(|v| v.is_finite()));
-    assert!(got.iter().all(|v| (0.0..=1.0).contains(v)));
-}
-
-#[test]
-fn gaussian_symmetric_input_symmetric_output() {
-    let (w, h) = (21, 13);
-    let mut data = Vec::new();
-    for _y in 0..h {
-        for x in 0..w {
-            let v = (x as f32 - 10.0).abs() / 10.0;
-            data.extend_from_slice(&[v, 1.0 - v, 0.5, 1.0]);
-        }
-    }
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::GaussianBlur { radius: 3.0 };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    let got = read_region(&out, bounds(w, h));
-    for y in 0..h {
-        for x in 0..w {
-            let xm = w - 1 - x;
-            let i = (y * w + x) as usize * 4;
-            let j = (y * w + xm) as usize * 4;
-            for c in 0..4 {
-                assert!((got[i + c] - got[j + c]).abs() < 1e-6);
-            }
-        }
-    }
-}
-
-#[test]
-fn box_symmetric_input_symmetric_output() {
-    let (w, h) = (21, 13);
-    let mut data = Vec::new();
-    for _y in 0..h {
-        for x in 0..w {
-            let v = (x as f32 - 10.0).abs() / 10.0;
-            data.extend_from_slice(&[v, 1.0 - v, 0.5, 1.0]);
-        }
-    }
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::BoxBlur { radius: 4.0 };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    let got = read_region(&out, bounds(w, h));
-    for y in 0..h {
-        for x in 0..w {
-            let xm = w - 1 - x;
-            let i = (y * w + x) as usize * 4;
-            let j = (y * w + xm) as usize * 4;
-            for c in 0..4 {
-                assert!((got[i + c] - got[j + c]).abs() < 1e-6);
-            }
-        }
-    }
-}
-
-#[test]
-fn motion_symmetric_input_symmetric_output() {
-    let (w, h) = (21, 13);
-    let mut data = Vec::new();
-    for _y in 0..h {
-        for x in 0..w {
-            let v = (x as f32 - 10.0).abs() / 10.0;
-            data.extend_from_slice(&[v, 1.0 - v, 0.5, 1.0]);
-        }
-    }
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::MotionBlur { angle: 0.0, distance: 7.0 };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    let got = read_region(&out, bounds(w, h));
-    for y in 0..h {
-        for x in 0..w {
-            let xm = w - 1 - x;
-            let i = (y * w + x) as usize * 4;
-            let j = (y * w + xm) as usize * 4;
-            for c in 0..4 {
-                assert!((got[i + c] - got[j + c]).abs() < 1e-6);
+            for px in filtered_in(&s, &p, w, h).as_chunks::<4>().0 {
+                assert_approx_eq(&p, px, &c, 1e-5);
             }
         }
     }
@@ -375,10 +237,9 @@ fn radial_symmetric_input_symmetric_output() {
             data.extend_from_slice(&[v, 0.5, 1.0 - v, 1.0]);
         }
     }
-    let s = rgba_surface(w, h, SampleType::F32, &data);
+    let s = rgba_surface(w, h, &data);
     let p = FilterParams::RadialBlur { amount: 30.0, method: RadialMethod::Spin, center_x: 0.5, center_y: 0.5 };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    let got = read_region(&out, bounds(w, h));
+    let got = filtered(&s, &p, w, h);
     for y in 0..h {
         for x in 0..w {
             let i = (y * w + x) as usize * 4;
@@ -393,17 +254,6 @@ fn radial_symmetric_input_symmetric_output() {
 }
 
 #[test]
-fn gaussian_tile_independence() {
-    let (w, h) = (48, 32);
-    let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::GaussianBlur { radius: 5.0 };
-    let a = apply_tiled(&s, &p, bounds(w, h), bounds(w, h), None, 256, Some(bounds(w, h)));
-    let b = apply_tiled(&s, &p, bounds(w, h), bounds(w, h), None, 16, Some(bounds(w, h)));
-    assert_approx_eq(&read_region(&a, bounds(w, h)), &read_region(&b, bounds(w, h)), 1e-6);
-}
-
-#[test]
 fn gaussian_alpha_zero_stays_zero() {
     let (w, h) = (16, 8);
     let data: Vec<f32> = (0..w * h)
@@ -412,12 +262,11 @@ fn gaussian_alpha_zero_stays_zero() {
             [x, 0.5, 1.0 - x, 0.0]
         })
         .collect();
-    let s = rgba_surface(w, h, SampleType::F32, &data);
+    let s = rgba_surface(w, h, &data);
     let p = FilterParams::GaussianBlur { radius: 3.0 };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    let got = read_region(&out, bounds(w, h));
+    let got = filtered(&s, &p, w, h);
     for px in got.as_chunks::<4>().0 {
-        assert_approx_eq(px, &[0.0, 0.0, 0.0, 0.0], 1e-6);
+        assert_approx_eq(&p, px, &[0.0, 0.0, 0.0, 0.0], 1e-6);
     }
 }
 
@@ -425,10 +274,9 @@ fn gaussian_alpha_zero_stays_zero() {
 fn gaussian_opaque_alpha_stays_one() {
     let (w, h) = (16, 8);
     let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
+    let s = rgba_surface(w, h, &data);
     let p = FilterParams::GaussianBlur { radius: 2.5 };
-    let out = apply_in(&s, &p, bounds(w, h), bounds(w, h), None, bounds(w, h));
-    let got = read_region(&out, bounds(w, h));
+    let got = filtered_in(&s, &p, w, h);
     for px in got.as_chunks::<4>().0 {
         assert!((px[3] - 1.0).abs() < 1e-6);
     }
@@ -445,12 +293,11 @@ fn gaussian_radius_monotonic_difference() {
             [v, v, v, 1.0]
         })
         .collect();
-    let s = rgba_surface(w, h, SampleType::F32, &data);
+    let s = rgba_surface(w, h, &data);
     let orig = data.clone();
     let diff = |radius: f32| {
         let p = FilterParams::GaussianBlur { radius };
-        let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-        let got = read_region(&out, bounds(w, h));
+        let got = filtered(&s, &p, w, h);
         got.iter().zip(&orig).map(|(a, b)| (a - b).powi(2)).sum::<f32>()
     };
     let d1 = diff(1.0);
@@ -460,25 +307,12 @@ fn gaussian_radius_monotonic_difference() {
 }
 
 #[test]
-fn gallery_empty_stack_is_identity() {
-    let (w, h) = (16, 12);
-    let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let p = FilterParams::FilterGallery { effects: vec![] };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    assert_approx_eq(&read_region(&out, bounds(w, h)), &data, 0.0);
-}
-
-#[test]
 fn gallery_texturizer_relief_zero_is_identity() {
     let (w, h) = (16, 12);
     let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let mut effect = GalleryEffect::new(GalleryFilter::Texturizer);
-    effect.set("relief", 0.0);
-    let p = FilterParams::FilterGallery { effects: vec![effect] };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    assert_approx_eq(&read_region(&out, bounds(w, h)), &data, 1e-6);
+    let s = rgba_surface(w, h, &data);
+    let p = flat_texturizer();
+    assert_approx_eq(&p, &filtered(&s, &p, w, h), &data, 1e-6);
 }
 
 #[test]
@@ -489,65 +323,14 @@ fn gallery_alpha_preserved() {
     for px in data.as_chunks_mut::<4>().0 {
         px[3] = 0.3 + 0.5 * ((px[0] * 10.0) as usize % 5) as f32 / 4.0;
     }
-    let s = rgba_surface(w, h, SampleType::F32, &data);
+    let s = rgba_surface(w, h, &data);
     let mut effect = GalleryEffect::new(GalleryFilter::ColoredPencil);
     effect.set("pencilWidth", 5.0);
     let p = FilterParams::FilterGallery { effects: vec![effect] };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    let got = read_region(&out, bounds(w, h));
+    let got = filtered(&s, &p, w, h);
     for (i, px) in got.as_chunks::<4>().0.iter().enumerate() {
         let orig_alpha = data[i * 4 + 3];
         assert!((px[3] - orig_alpha).abs() < 1e-6, "alpha changed at {i}");
-    }
-}
-
-#[test]
-fn gallery_output_finite_and_in_range() {
-    let (w, h) = (20, 16);
-    let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    for filter in [
-        GalleryFilter::ColoredPencil,
-        GalleryFilter::Cutout,
-        GalleryFilter::NeonGlow,
-        GalleryFilter::AccentedEdges,
-        GalleryFilter::Glass,
-        GalleryFilter::HalftonePattern,
-    ] {
-        let effect = GalleryEffect::new(filter);
-        let p = FilterParams::FilterGallery { effects: vec![effect] };
-        let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-        let got = read_region(&out, bounds(w, h));
-        assert!(got.iter().all(|v| v.is_finite()), "{filter:?} produced non-finite");
-        assert!(got.iter().all(|v| (0.0..=1.0).contains(v)), "{filter:?} out of range");
-    }
-}
-
-#[test]
-fn gallery_tile_independence() {
-    let (w, h) = (48, 32);
-    let data = gradient_rgba(w, h);
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let effect = GalleryEffect::new(GalleryFilter::Cutout);
-    let p = FilterParams::FilterGallery { effects: vec![effect] };
-    let a = apply_tiled(&s, &p, bounds(w, h), bounds(w, h), None, 256, Some(bounds(w, h)));
-    let b = apply_tiled(&s, &p, bounds(w, h), bounds(w, h), None, 16, Some(bounds(w, h)));
-    assert_approx_eq(&read_region(&a, bounds(w, h)), &read_region(&b, bounds(w, h)), 1e-6);
-}
-
-#[test]
-fn gallery_constant_color_stays_constant_for_zero_relief() {
-    let (w, h) = (15, 15);
-    let c = [0.35, 0.55, 0.75, 1.0];
-    let data: Vec<f32> = (0..w * h).flat_map(|_| c).collect();
-    let s = rgba_surface(w, h, SampleType::F32, &data);
-    let mut effect = GalleryEffect::new(GalleryFilter::Texturizer);
-    effect.set("relief", 0.0);
-    let p = FilterParams::FilterGallery { effects: vec![effect] };
-    let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-    let got = read_region(&out, bounds(w, h));
-    for px in got.as_chunks::<4>().0 {
-        assert_approx_eq(px, &c, 1e-6);
     }
 }
 
@@ -556,7 +339,7 @@ fn blur_small_sizes_never_panic() {
     let sizes = [(1, 1), (1, 5), (5, 1), (2, 2), (3, 3)];
     for (w, h) in sizes {
         let data = gradient_rgba(w, h);
-        let s = rgba_surface(w, h, SampleType::F32, &data);
+        let s = rgba_surface(w, h, &data);
         for p in [
             FilterParams::GaussianBlur { radius: 2.0 },
             FilterParams::BoxBlur { radius: 2.0 },
@@ -564,8 +347,7 @@ fn blur_small_sizes_never_panic() {
             FilterParams::RadialBlur { amount: 20.0, method: RadialMethod::Spin, center_x: 0.5, center_y: 0.5 },
             FilterParams::SurfaceBlur { radius: 1.0, threshold: 20.0 },
         ] {
-            let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-            let got = read_region(&out, bounds(w, h));
+            let got = filtered(&s, &p, w, h);
             assert_eq!(got.len(), (w * h * 4) as usize);
             assert!(got.iter().all(|v| v.is_finite()));
         }
@@ -577,11 +359,9 @@ fn gallery_small_sizes_never_panic() {
     let sizes = [(1, 1), (1, 5), (5, 1), (2, 2)];
     for (w, h) in sizes {
         let data = gradient_rgba(w, h);
-        let s = rgba_surface(w, h, SampleType::F32, &data);
-        let effect = GalleryEffect::new(GalleryFilter::Cutout);
-        let p = FilterParams::FilterGallery { effects: vec![effect] };
-        let out = apply(&s, &p, bounds(w, h), bounds(w, h), None);
-        let got = read_region(&out, bounds(w, h));
+        let s = rgba_surface(w, h, &data);
+        let p = gallery(GalleryFilter::Cutout);
+        let got = filtered(&s, &p, w, h);
         assert_eq!(got.len(), (w * h * 4) as usize);
         assert!(got.iter().all(|v| v.is_finite()));
     }

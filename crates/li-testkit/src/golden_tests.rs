@@ -1,7 +1,6 @@
-//! Golden pin for the moved rasteriser: a fixed scene exercising fractional edges, vertex-colour
-//! gradients, translucent overlap, linear/nearest texture sampling, clip rects and HiDPI scale must
-//! hash to the value `lc-ui-egui`'s `softpaint` produced before the move.
-#![allow(clippy::unwrap_used)]
+//! Golden pin for `softpaint`: a fixed scene exercising fractional edges, vertex-colour gradients,
+//! translucent overlap, linear/nearest texture sampling, clip rects and HiDPI scale must render
+//! deterministically and hash to `GOLDEN`.
 use std::sync::Arc;
 
 use egui::epaint::{ClippedPrimitive, Mesh, Primitive, Vertex};
@@ -51,7 +50,7 @@ fn scene() -> (Vec<ClippedPrimitive>, TextureStore) {
 }
 
 #[test]
-fn testkit_softpaint_golden_unchanged_by_move() {
+fn reference_scene_matches_golden_hash() {
     let (prims, store) = scene();
     let img = paint(&prims, &store, [64, 64], 1.5, Color32::from_rgb(18, 18, 18));
     let again = paint(&prims, &store, [64, 64], 1.5, Color32::from_rgb(18, 18, 18));

@@ -81,8 +81,7 @@ impl Timeline {
     }
 
     /// Move the playhead `delta` frames, stopping at the first and last frame. Saturating, so it's
-    /// safe on any stored timeline, even one loaded with `duration` 0 or `usize::MAX` (upstream
-    /// e1a874d9, #1009).
+    /// safe on any stored timeline, even one loaded with `duration` 0 or `usize::MAX`.
     pub fn step(&mut self, delta: i64) {
         let n = usize::try_from(delta.unsigned_abs()).unwrap_or(usize::MAX);
         let moved = if delta < 0 { self.current.saturating_sub(n) } else { self.current.saturating_add(n) };
@@ -95,7 +94,7 @@ impl Timeline {
     }
 }
 
-/// A usable frame rate: positive and finite, else the 30 fps default (upstream e1a874d9).
+/// A usable frame rate: positive and finite, else the 30 fps default.
 fn valid_fps(fps: f32) -> f32 {
     if fps.is_finite() && fps > 0.0 { fps } else { 30.0 }
 }
@@ -104,7 +103,7 @@ fn valid_fps(fps: f32) -> f32 {
 mod tests {
     use super::*;
 
-    /// #1009: stepping never panics or leaves the timeline, whatever was stored; a non-finite
+    /// Stepping never panics or leaves the timeline, whatever was stored; a non-finite
     /// stored frame rate falls back to 30 like a non-positive one.
     #[test]
     fn step_saturates_and_non_finite_fps_is_30() {

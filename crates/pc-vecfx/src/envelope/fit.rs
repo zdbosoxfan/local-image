@@ -143,10 +143,10 @@ pub(super) fn path(path: &Path, map: &Map, tol: f64, budget: &mut usize, work: &
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_coordinate_failure_is_distinct_from_work_budget() {
+    fn coordinate_failure_is_distinct_from_work_budget() {
         let map = Map { bounds: Rect::new(0., 0., 1., 1.), surface: super::super::Surface::Affine(kurbo::Affine::scale(1e12)) };
         let source = Mapped { source: CubicBez::new((0., 0.), (0., 1.), (1., 0.), (1., 1.)), map: &map, failure: Cell::new(None), work: Cell::new(0) };
         assert_eq!(fit(&source, 0.0..1.0, 0.01, 0, &mut 100, &mut Vec::new()), Err(Error::Coordinate));

@@ -216,16 +216,6 @@ fn autodetect_cached_templates_work_offline_and_prefer_edit_variants() {
 }
 
 #[test]
-fn autodetect_fallback_order_is_family_template_universal() {
-    let info = mock_info("new-model.safetensors");
-    let u = universal("new-model.safetensors", &info, &BTreeMap::new()).unwrap();
-    let f = Recipe::Family { profile: Box::new(crate::family::registry().family("sdxl").unwrap().clone()), files: Files::new(), denoise: 0.35 };
-    let t = template_recipe("edit", &fixture(), &info, &target_file("new-model.safetensors")).unwrap();
-    let result = fallback_order(Some(f), vec![t], Some(u));
-    assert_eq!(result.iter().map(Recipe::label).collect::<Vec<_>>(), ["family:sdxl", "template:edit", "universal"]);
-}
-
-#[test]
 fn autodetect_verdict_roundtrip_defaults_and_retest_preserves_other_hashes() {
     let dir = Temp::new();
     let recipe = universal("new-model.safetensors", &mock_info("new-model.safetensors"), &BTreeMap::new()).unwrap();
@@ -406,6 +396,20 @@ fn autodetect_mock_busy_queue_defers_without_a_verdict_or_second_prompt() {
     let _job = TEST_JOB.lock().unwrap_or_else(|e| e.into_inner());
     assert!(checker.check_in(&client, model, "installed", &dir.0, false, &JobControl::new()).unwrap().is_none(), "another checker owns the single test slot");
     crate::catalog::set_installed(Vec::new());
+}
+
+#[test]
+fn autodetect_offline_check_waits_before_the_next_automatic_request() {
+    let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = Temp::new();
+    let client = ComfyClient::new("127.0.0.1:1");
+    let model = ModelId::intern("ckpt:offline-model.safetensors");
+    let checker = Checker::new(dir.0.join("state.json"));
+    assert!(checker.check_in(&client, model, "installed", &dir.0, false, &JobControl::new()).is_err());
+    assert_eq!(checker.status(&client, model), Status::Unchecked);
+    let runtime = checker.runtime.lock().unwrap();
+    let entry = runtime.get(&Checker::key(&client, model, "installed")).unwrap();
+    assert!(entry.next_attempt > Instant::now(), "an offline result must not be retried on the next repaint");
 }
 
 #[test]

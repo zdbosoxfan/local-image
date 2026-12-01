@@ -7,7 +7,7 @@
 //! without a kernel run on the CPU inside the same render (per-stage hybrid).
 //!
 //! Which backends wgpu may load (DX12 only on Windows; `LOCAL_IMAGE_GPU_BACKEND`, `WGPU_BACKEND`) is
-//! decided by the shared [`li_gpu::backend`] (issue #136).
+//! decided by the shared [`li_gpu::backend`].
 //!
 //! Use [`render`]: it returns `None` when the GPU is unavailable, disabled (`LIGHTCRAFT_GPU=0`,
 //! `LOCAL_IMAGE_GPU_BACKEND=off` or [`set_enabled`]), the render does not fit the device, or the device reported an error, ran out
@@ -298,7 +298,7 @@ impl Drop for TestGpu {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn device() -> Option<Arc<ctx::Gpu>> {
-    // turned off (preference, environment): don't even load the driver (issue #136)
+    // turned off (preference, environment): don't load the driver at all, a broken one can crash the process
     if env_disabled() || !ENABLED.load(Ordering::Relaxed) || !li_gpu::device::compute_allowed() {
         return existing_device();
     }

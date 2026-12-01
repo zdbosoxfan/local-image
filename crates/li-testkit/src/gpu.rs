@@ -1,7 +1,7 @@
 //! The one strict real-GPU test prelude.
 //!
 //! GPU parity gates must run on real hardware and fail (never skip, never fall back to a software
-//! adapter) when it is missing. This replaces the per-test "request an RTX 5090" preludes:
+//! adapter) when it is missing. Every gate gets the same rules:
 //! - backend: Vulkan, or Metal on macOS;
 //! - adapter: a hardware GPU (discrete or integrated, so Apple Silicon passes); CPU/software
 //!   adapters (llvmpipe, WARP, SwiftShader) and virtual/unknown devices fail;
@@ -26,10 +26,6 @@ pub const ADAPTER_PIN_ENV: &str = "LI_GPU_TEST_ADAPTER";
 /// The backend a strict gate runs on: Metal on macOS, Vulkan elsewhere.
 pub fn required_backend() -> wgpu::Backend {
     if cfg!(target_os = "macos") { wgpu::Backend::Metal } else { wgpu::Backend::Vulkan }
-}
-
-fn required_backends() -> wgpu::Backends {
-    if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN }
 }
 
 /// Why `info` is not an acceptable strict-gate adapter, or `Ok` when it is. `pin` is the
@@ -61,22 +57,17 @@ pub struct HardwareGpu {
 /// message when the machine has none (a gate failure, not a skip). `label` names the gate in the
 /// adapter line printed to stderr. Does not take [`lock`]; callers hold it.
 pub fn hardware_device(label: &str) -> HardwareGpu {
-    try_hardware_device(label).unwrap_or_else(|e| panic!("{label}: real GPU required: {e}"))
-}
-
-/// [`hardware_device`] returning the failure instead of panicking.
-pub fn try_hardware_device(label: &str) -> Result<HardwareGpu, String> {
-    try_hardware_device_with(label, |_| wgpu::DeviceDescriptor::default())
+    hardware_device_with(label, |_| wgpu::DeviceDescriptor::default())
 }
 
 /// [`hardware_device`] with a caller-built device descriptor (e.g. the adapter's full limits).
 pub fn hardware_device_with(label: &str, desc: impl FnOnce(&wgpu::Adapter) -> wgpu::DeviceDescriptor<'static>) -> HardwareGpu {
-    try_hardware_device_with(label, desc).unwrap_or_else(|e| panic!("{label}: real GPU required: {e}"))
+    request_hardware_device(label, desc).unwrap_or_else(|e| panic!("{label}: real GPU required: {e}"))
 }
 
-/// [`hardware_device_with`] returning the failure instead of panicking.
-pub fn try_hardware_device_with(label: &str, desc: impl FnOnce(&wgpu::Adapter) -> wgpu::DeviceDescriptor<'static>) -> Result<HardwareGpu, String> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: required_backends(), ..wgpu::InstanceDescriptor::new_without_display_handle() });
+fn request_hardware_device(label: &str, desc: impl FnOnce(&wgpu::Adapter) -> wgpu::DeviceDescriptor<'static>) -> Result<HardwareGpu, String> {
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor { backends: required_backend().into(), ..wgpu::InstanceDescriptor::new_without_display_handle() });
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         force_fallback_adapter: false,
@@ -100,7 +91,7 @@ mod tests {
     }
 
     #[test]
-    fn testkit_gpu_gate_accepts_any_hardware_gpu_incl_apple_metal() {
+    fn gpu_gate_accepts_any_hardware_gpu_incl_apple_metal() {
         let b = required_backend();
         assert!(check_adapter(&info("NVIDIA GeForce RTX 5090", b, wgpu::DeviceType::DiscreteGpu), None).is_ok());
         assert!(check_adapter(&info("Apple M4 Max", b, wgpu::DeviceType::IntegratedGpu), None).is_ok());
@@ -111,7 +102,7 @@ mod tests {
     }
 
     #[test]
-    fn testkit_gpu_gate_rejects_software_and_wrong_backend() {
+    fn gpu_gate_rejects_software_and_wrong_backend() {
         let b = required_backend();
         assert!(check_adapter(&info("llvmpipe (LLVM 19)", b, wgpu::DeviceType::Cpu), None).is_err());
         assert!(check_adapter(&info("virtio", b, wgpu::DeviceType::VirtualGpu), None).is_err());

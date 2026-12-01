@@ -133,7 +133,7 @@ mod tests {
     use super::*;
     use crate::{BrushStroke, Mask, MaskComponent, MaskOp, RedEye};
     #[test]
-    fn bugfix_develop_rotation_maps_selections_and_red_eye() {
+    fn rotate_content_turns_selections_and_red_eye() {
         let mut settings = DevelopSettings::default();
         let seg = SegMask::from_logits_in(2, &[1., 2., 3., 4.], [0.1, 0.2, 0.7, 0.8]);
         let shapes = vec![

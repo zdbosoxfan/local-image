@@ -3,7 +3,6 @@
 //! Theory of Computing 8 (2012), Algorithm 1 (https://cs.brown.edu/people/pfelzens/papers/dt-final.pdf).
 use kurbo::{BezPath, ParamCurve, ParamCurveNearest, Shape};
 use photocraft_doc::{FillRule, Path};
-use photocraft_geom::Rect;
 
 /// Exact Green integral of simple, nonintersecting nested cubic contours.
 /// Resolve component booleans before calling: arbitrary intersecting contours require topology,
@@ -60,14 +59,9 @@ pub fn area(path: &Path, rule: FillRule) -> Result<f64, String> {
     Ok(total)
 }
 
-/// Native independent coverage oracle, with coordinates in document pixels.
-pub fn coverage(path: &Path, rect: Rect) -> Vec<f32> {
-    photocraft_vector::path_coverage(path, rect)
-}
-
 /// Exact squared Euclidean distance to the nearest true pixel center (in grid units).
 /// An empty feature set produces infinity. No chamfer approximation or geometry engine.
-pub fn euclidean_distance_transform(mask: &[bool], width: usize, height: usize) -> Result<Vec<f64>, String> {
+fn euclidean_distance_transform(mask: &[bool], width: usize, height: usize) -> Result<Vec<f64>, String> {
     if width == 0 || height == 0 || width.checked_mul(height) != Some(mask.len()) {
         return Err("invalid distance-transform dimensions".into());
     }
@@ -139,7 +133,6 @@ pub fn offset_mask(mask: &[f32], width: usize, height: usize, delta: f64, scale:
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     #[test]

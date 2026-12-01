@@ -17,8 +17,8 @@ fn archive_with_rle_block(size: u32) -> Vec<u8> {
 fn affinity_decoder_enforces_block_bound_despite_accepted_container_sizes() {
     let valid = archive_with_rle_block(128);
     assert_eq!(Archive::open(&valid, Limits::default()).unwrap().read("doc.dat").unwrap(), vec![b'X'; 128]);
-    // The declared 2KiB entry fits every app budget, but exceeds this frame's1KiB window.
-    // The old decoder accepted this tiny fixture; the patched decoder rejects the block.
+    // The declared 2KiB entry fits every app budget, but exceeds this frame's 1KiB window.
+    // The decoder must refuse a block larger than its frame window.
     let invalid = archive_with_rle_block(2048);
     let error = Archive::open(&invalid, Limits::default()).unwrap().read("doc.dat").unwrap_err();
     assert!(error.to_string().contains("compressed"), "{error}");

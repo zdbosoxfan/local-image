@@ -1,4 +1,4 @@
-//! The compositor on a lost device (#243): renders return `Unsupported` (so callers use the CPU
+//! The compositor on a lost device: renders return `Unsupported` (so callers use the CPU
 //! compositor) instead of panicking with "Buffer 'pc_compose_uniforms' is invalid". Fails without a
 //! hardware GPU (`li_testkit::gpu`).
 

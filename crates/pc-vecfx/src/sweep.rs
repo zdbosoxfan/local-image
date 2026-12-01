@@ -1,7 +1,7 @@
 //! Filled swept tips for Blob Brush and vector Eraser. Original GPL-3.0-or-later code.
 //! A segment sweeps a homothetic ellipse with linearly interpolated diameter: its
 //! region is the convex hull of the endpoint tips, including stationary pressure changes.
-//! A 96-sided tip has <0.072% relative area error; V1 resolves overlaps/loops.
+//! A 96-sided tip has <0.072% relative area error; photocraft-pathops resolves overlaps/loops.
 use photocraft_doc::{Path, Subpath};
 use photocraft_geom::Point;
 use photocraft_pathops::{self as ops, BoolOp};

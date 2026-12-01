@@ -214,11 +214,8 @@ fn picked_over_applies_locks_and_smoothing() {
 
     let picked = new_brush.picked_over(&current);
 
-    // Smoothing always copied from current.
     assert_eq!(picked.smoothing, current.smoothing);
-    // Locks copied from current.
     assert_eq!(picked.locks, current.locks);
-    // Each locked section copied from current.
     assert_eq!(picked.shape_dynamics, current.shape_dynamics);
     assert_eq!(picked.scattering, current.scattering);
     assert_eq!(picked.texture, current.texture);
@@ -249,7 +246,6 @@ fn picked_over_no_locks_keeps_new_sections() {
         build_up: true,
         build_up_rate: 50.0,
         protect_texture: true,
-        // Locks default (all false)
         ..Default::default()
     };
 
@@ -270,15 +266,11 @@ fn picked_over_no_locks_keeps_new_sections() {
         ..Default::default()
     };
 
-    // Clone before moving so we can compare against original settings later.
     let original_new_brush = new_brush.clone();
     let picked = new_brush.picked_over(&current);
 
-    // Smoothing still copied.
     assert_eq!(picked.smoothing, current.smoothing);
-    // Locks copied (all false).
     assert_eq!(picked.locks, current.locks);
-    // Sections remain new_brush's.
     assert_eq!(picked.shape_dynamics, original_new_brush.shape_dynamics);
     assert_eq!(picked.scattering, original_new_brush.scattering);
     assert_eq!(picked.texture, original_new_brush.texture);

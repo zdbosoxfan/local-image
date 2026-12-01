@@ -290,19 +290,37 @@ impl Detector {
 }
 
 /// The instances of `out` scoring above `threshold` (sigmoid(logit) × sigmoid(presence)),
-/// merged into one mask (the per-pixel maximum of their probabilities, as logits).
-pub fn merge(out: &Output, threshold: f32) -> Option<Prediction> {
+/// merged into one mask (the per-pixel maximum of their probabilities, as logits); `None` when
+/// none scores above it.
+pub fn merge(out: &Output, threshold: f32) -> Result<Option<Prediction>> {
     let s = |x: f32| 1.0 / (1.0 + (-x).exp());
     let presence = s(out.presence);
     let keep: Vec<(usize, f32)> = out.logits.iter().enumerate().map(|(i, l)| (i, s(*l) * presence)).filter(|(_, p)| *p > threshold).collect();
     let best = keep.iter().map(|k| k.1).fold(0f32, f32::max);
     let mut merged: Option<Vec<f32>> = None;
     for (i, _) in &keep {
-        let m = out.masks.i(*i).ok().and_then(|t| to_vec(&t).ok())?;
+        let m = to_vec(&out.masks.i(*i)?)?;
         merged = Some(match merged {
             None => m,
             Some(acc) => acc.iter().zip(&m).map(|(a, b)| a.max(*b)).collect(),
         });
     }
-    merged.map(|logits| Prediction { logits, score: best })
+    Ok(merged.map(|logits| Prediction { logits, score: best }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn output(masks: Tensor, logits: Vec<f32>) -> Output {
+        let text = Tensor::zeros((1, 1, 1), candle_core::DType::F32, &Device::Cpu).unwrap();
+        Output { masks, logits, presence: 10.0, boxes: Vec::new(), text }
+    }
+
+    /// A kept instance whose mask can't be read is an error, not "nothing matches".
+    #[test]
+    fn merge_reports_an_unreadable_mask() {
+        let masks = Tensor::zeros((1, 4), candle_core::DType::F32, &Device::Cpu).unwrap();
+        assert!(merge(&output(masks, vec![5.0, 5.0]), 0.5).is_err());
+    }
 }

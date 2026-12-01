@@ -1,10 +1,12 @@
 # photocraft-codecs
 
-Codecs for flat raster image formats, written in pure Rust. The crate is standalone: it depends on no other
-workspace crate and defines its own `Image` type. It also builds for `wasm32-unknown-unknown` and
-does no I/O: decoders take `&[u8]` and encoders return `Vec<u8>`.
+Codecs for flat raster image formats, written in pure Rust. The crate defines its own `Image`
+type. Its workspace dependencies are `lightcraft-meta`, `lightcraft-tiff` and `li-color`, plus
+`photocraft-psd` and the optional `photocraft-heif` from craft-libs. It also builds for
+`wasm32-unknown-unknown` and does no I/O: decoders take `&[u8]` and encoders return `Vec<u8>`.
 
-It follows the "avoid GIMP's hole" rules in `plan/architecture.md` §1.1:
+It follows the "Avoiding GIMP's hole" rules in
+[`docs/upstream/photocraft/architecture.md`](../../docs/upstream/photocraft/architecture.md) §1.1:
 
 * **Symmetric.** Every format we write, we can also read. The only exceptions are listed in
   `ASYMMETRIC_EXCEPTIONS`, each with a reason. The test suite checks this.
@@ -44,7 +46,9 @@ let out = encode(&img, Format::Tiff, &EncodeOptions::default())?;
 | QOI | yes | yes | U8 | RGB, RGBA | yes | no | no | no | no | no | no | `image` |
 | OpenEXR | yes | yes | F16, F32 | Y, YA, RGB, RGBA | yes | no | no | no | no | no | no | `exr` |
 | Radiance HDR | yes | yes | F32 | RGB | no | no | no | no | no | no | yes (RGBE) | `image` |
-| AVIF | **no** | only with feature `avif` | U8 | RGB, RGBA | yes | no | no | no | no | no | yes | `image` + `ravif` |
+| JPEG XL | yes (feature `jxl`, on by default) | **no** | U8, U16, F32 | Gray, GrayA, RGB, RGBA | yes | yes | yes | yes | no | no | n/a | `jxl-oxide` |
+| PSD/PSB | yes (merged image) | **no** | U8, U16, F32 | Gray, GrayA, RGB, RGBA | yes | yes | no | no | no | no | n/a | `photocraft-psd` |
+| AVIF | **no** | only with feature `avif` | U8, U16 (U16 is written as 10-bit) | RGB, RGBA | yes | no | yes | no | no | no | yes | `image` + `ravif` |
 | HEIF/HEIC | with feature `heif` | **no** | U8, U16 (10/12-bit decodes to U16) | RGB, RGBA | yes (auxiliary alpha) | yes (`colr` prof) | yes | yes | no | no | n/a | `heic-rs` |
 
 "Native" means the data is stored and read back without conversion. Anything else is converted by
@@ -81,6 +85,10 @@ the same.
   needs `dav1d`, which is C. AVIF is therefore read-unsupported, and write support is gated
   behind the non-default `avif` feature. In a default build it is neither readable nor writable,
   so the symmetric guarantee holds. It is listed in `ASYMMETRIC_EXCEPTIONS`.
+* **JPEG XL (read-only).** `jxl-oxide` decodes it; there is no JPEG XL encoder, so it is listed in
+  `ASYMMETRIC_EXCEPTIONS`.
+* **PSD/PSB (read-only here).** Only the merged image is decoded. Layered PSD/PSB writing lives in
+  `photocraft-psd`, so the format is listed in `ASYMMETRIC_EXCEPTIONS`.
 * **Lossy WebP.** There is no pure-Rust lossy WebP encoder. We always write lossless WebP, and
   `webp_lossless: false` returns `CodecError::Unsupported`. We can read both lossy and lossless
   files.
@@ -91,8 +99,8 @@ the same.
   states it (frames and TIFF directories are counted without decoding them; reduced-resolution
   TIFF directories and transparency masks are not pages). Any TIFF page can still be opened
   with `decode_tiff_page` (and `photocraft_io::import_tiff_page`).
-* **EXIF in TIFF** is stored as a sub-IFD rather than a blob, so it is not preserved yet.
-  `caps.exif = false` for TIFF, and a warning is raised.
+* **EXIF in TIFF** is written as the file's own Exif and GPS directories (tags 34665 and 34853)
+  and read back from them.
 * **Orientation** (EXIF tag 274 in JPEG, PNG `eXIf` and WebP; the decoded page's tag in TIFF and
   BigTIFF) is applied on
   decode, like Photoshop: the pixels come back upright and the EXIF/XMP orientation is rewritten
@@ -118,7 +126,7 @@ the same.
   * Classic TIFF and BigTIFF (version 43, 8-byte offsets), both byte orders, strips or tiles,
     planar configuration 1 or 2.
   * Supports 1, 2 and 4-bit gray, 8/16/32/64-bit integers (32 and 64-bit are reduced to U16),
-    F16, F32 and F64 (converted to F32), WhiteIsZero (#691: the tones are no longer inverted),
+    F16, F32 and F64 (converted to F32), WhiteIsZero (tones kept, not inverted),
     palette images (opened as RGB), associated alpha (made straight) and extra samples (dropped
     unless the first is alpha).
   * Every directory is reachable: `tiff_info` lists the main IFD chain and its SubIFDs (tag 330)
@@ -131,14 +139,21 @@ the same.
     ms in release). Image data cut off by the end of the file decodes with
     `DecodeWarning::Truncated`; a file far too small for its declared size (more than any
     compression could expand) is refused before allocating.
-  * YCbCr, CIE Lab, signed integers and compressions that the `tiff` crate lacks (CCITT,
-    JPEG-in-TIFF) return `Unsupported`.
+  * YCbCr with three 8- or 16-bit samples decodes to RGB. YCbCr with other sample counts or
+    bit depths returns `Unsupported`. JPEG-compressed YCbCr uses the full-range JFIF conversion.
+  * 8/16-bit CIELab and ICCLab decode to the Lab channel layout.
+  * Signed integer samples and unsupported compression methods return `Unsupported`.
 * **TIFF encode** writes classic TIFF, or BigTIFF when `EncodeOptions::tiff_bigtiff` is set or
   the file could pass 4 GiB.
 * **EXR**
   * Reads the first valid layer at full resolution, from its data window.
   * Channel names are matched by suffix, so `layer.R` counts as `R`.
-  * Subsampled channels and deep data are unsupported.
+  * Subsampled channels are unsupported.
+  * Deep data (scanlines or single-level tiles, compressed NONE, RLE or ZIPS) opens as a flat
+    image: each pixel's samples are composited into one, with
+    `DecodeWarning::DeepFlattened` because per-pixel depth is not kept. `decode_deep_exr`
+    returns the per-pixel samples instead. Deep ZIP (16-line blocks) and deep mip-map or
+    rip-map tiles return `Unsupported`.
   * Only lossless compressions are offered for writing: None, RLE, ZIP1, ZIP16 and PIZ.
 * **Netpbm writing** picks the subtype from the image: float gives PFM, gray gives P5, RGB gives
   P6, and anything with alpha or CMYK gives P7 (PAM). Writing a `.pbm` file therefore produces
@@ -167,5 +182,6 @@ defaults are 262144 px per side, 2^30 pixels and 8 GiB (2 GiB on 32-bit targets 
 * Adam7 PNG against progressive PNG and against the `image` crate as an oracle;
 * limit enforcement.
 
-If `corpus/pngsuite/*.png` exists at the repo root, every file in it is compared against the
-`image` crate's decoder. Without it, that test is skipped.
+With `--features corpus`, every PNG in `corpus/pngsuite/` at the repo root is compared against
+the `image` crate's decoder. The test fails when that folder is missing or yields 100 or fewer
+comparisons.

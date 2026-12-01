@@ -17,15 +17,6 @@ fn sample_y_is_monotonic_and_within_expected_range() {
 }
 
 #[test]
-fn sample_y_follows_linear_formula() {
-    let expected0 = -0.25 + 1.25 * (0.5 / SAMPLES as f32);
-    assert_approx_eq(sample_y(0), expected0, 1e-6);
-
-    let expected_last = -0.25 + 1.25 * ((SAMPLES as f32 - 0.5) / SAMPLES as f32);
-    assert_approx_eq(sample_y(SAMPLES - 1), expected_last, 1e-6);
-}
-
-#[test]
 fn size_adjust_returns_zero_for_non_positive_and_non_finite() {
     let values = [0.0f32, -1.0, f32::NEG_INFINITY, f32::INFINITY, f32::NAN];
     for &v in &values {

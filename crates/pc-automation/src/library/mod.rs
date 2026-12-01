@@ -35,9 +35,6 @@ use serde_json::{Value, json};
 use crate::AuthorizedWorkspace;
 use crate::workspace::relative_path;
 
-/// File extensions recognised as photos when expanding folders.
-pub use lightcraft_codecs::PHOTO_EXTENSIONS;
-
 /// Default long edge of a Library export when no size parameter is given (as the desktop app's
 /// Export Now); `longEdge: 0` exports full size.
 pub const DEFAULT_EXPORT_LONG_EDGE: u32 = 3000;

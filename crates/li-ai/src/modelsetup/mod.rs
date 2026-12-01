@@ -43,9 +43,7 @@ pub struct Busy;
 
 impl std::fmt::Display for Busy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let template = issue::CATALOGUE.iter().find(|(c, _, _)| *c == "Busy").map(|(_, _, t)| *t).unwrap_or("ComfyUI is busy.");
-        let args = [("minutes".to_owned(), (verify::BUSY_WAIT.as_secs() / 60).to_string())].into();
-        f.write_str(&issue::fill(template, &args))
+        f.write_str(&Issue::new("Busy", None, &[("minutes", (verify::BUSY_WAIT.as_secs() / 60).to_string())]).english())
     }
 }
 
@@ -749,11 +747,10 @@ pub fn publish(server: &ServerState, info: &ObjectInfo) -> bool {
         if !m.status.usable() || m.engine != "template" {
             continue;
         }
-        let (_, _, folders) = main_role(key);
         let listed = ["UNETLoader", "UnetLoaderGGUF", "CheckpointLoaderSimple"]
             .iter()
             .any(|c| info.find_file(c, if *c == "CheckpointLoaderSimple" { "ckpt_name" } else { "unet_name" }, &m.file).is_some());
-        if !listed || folders.is_empty() {
+        if !listed {
             continue;
         }
         let mut family = template_family(m, recipe);
@@ -909,23 +906,13 @@ pub fn verify_models(
     Ok(out)
 }
 
-/// `Fill`, `Style references`, `Edit`.
-fn tool_label(capability: &str) -> String {
-    match capability {
-        "inpaint" => "Fill".to_owned(),
-        "style" => "Style references".to_owned(),
-        "prompt_enhancer" => "Prompt enhancer".to_owned(),
-        c => format!("{}{}", c[..1].to_ascii_uppercase(), &c[1..]),
-    }
-}
-
 /// The issues a verification found (failures and warnings, with the files involved, and the
 /// tools a template model's failures turn off).
 fn verification_issues(key: &str, m: &ModelState, t: &verify::Target, v: &state::Verified) -> Vec<Issue> {
     let mut out = Vec::new();
     for (cap, r) in &v.capabilities {
         let args = [
-            ("capability", tool_label(cap)),
+            ("capability", report::capability_title(cap).to_owned()),
             ("model", m.label.clone()),
             ("quant", t.quant.clone()),
             (
@@ -946,7 +933,7 @@ fn verification_issues(key: &str, m: &ModelState, t: &verify::Target, v: &state:
         out.extend(r.failure.iter().chain(&r.warnings).map(|code| Issue::new(code, Some(key), &args)));
     }
     if m.engine == "template" && status_after(v) == Status::PartiallyVerified {
-        out.extend(turned_off(v).map(|tool| Issue::new("VerifyTurnedOff", Some(key), &[("capability", tool_label(tool))])));
+        out.extend(turned_off(v).map(|tool| Issue::new("VerifyTurnedOff", Some(key), &[("capability", report::capability_title(tool).to_owned())])));
     }
     out
 }

@@ -38,8 +38,7 @@ pub fn windows(scale: f32) -> (usize, usize) {
 fn max_filter(p: &GrayFrame, r: usize) -> GrayFrame {
     p.map(|v| -v).min_filter(r).map(|v| -v)
 }
-// Rust's selection partitions around the selected element, including repeated minima.
-// The upstream-derived hand partition could swap its pivot into the unsorted interior.
+// A full selection, not upstream's hand partition, so repeated minima cannot move the pivot.
 fn quantile(mut v: Vec<f32>, p: f32) -> f32 {
     if v.is_empty() {
         return 0.0;
@@ -248,9 +247,9 @@ pub fn dehaze_px(c: [f32; 3], strength: f32, dark: f32, air: [f32; 3], distance:
 }
 
 #[cfg(test)]
-mod ds_review_tests {
+mod quantile_tests {
     #[test]
-    fn ds_finding_quantile_keeps_pivot_outside_partition() {
+    fn quantile_matches_sorted_order_statistic() {
         assert_eq!(super::quantile(vec![1.0, 4.0, 3.0, 2.0], 0.95), 4.0);
         for len in 1..100 {
             let values: Vec<_> = (0..len).map(|i| ((i * 37 + len * 13) % 17) as f32).collect();

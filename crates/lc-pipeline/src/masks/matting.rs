@@ -2,8 +2,8 @@
 //! while what it depends on (the photo as sampled for this view and the model mask's coverage)
 //! stays the same as Develop sliders are dragged: exposure, tone and colour act after it.
 
-use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Mutex, PoisonError};
 
 use rayon::prelude::*;
 
@@ -12,7 +12,7 @@ use rayon::prelude::*;
 const KEEP: usize = 4;
 const KEEP_BYTES: usize = 256 << 20;
 
-struct Results(Mutex<Vec<(u64, Arc<Vec<f32>>)>>);
+struct Results(Mutex<Vec<(u64, Vec<f32>)>>);
 
 impl Results {
     const fn new() -> Self {
@@ -23,12 +23,12 @@ impl Results {
     fn get_or_solve(&self, key: u64, solve: impl FnOnce() -> Vec<f32>) -> Vec<f32> {
         let list = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, hit)) = list().iter().find(|(k, _)| *k == key) {
-            return hit.to_vec();
+            return hit.clone();
         }
         let out = solve();
         let mut kept = list();
         kept.retain(|(k, _)| *k != key);
-        kept.insert(0, (key, Arc::new(out.clone())));
+        kept.insert(0, (key, out.clone()));
         let mut bytes = 0;
         kept.retain(|(_, r)| {
             bytes += r.len() * size_of::<f32>();
@@ -49,31 +49,27 @@ pub(super) fn subject_alpha(w: usize, h: usize, rgb: &[[f32; 3]], mask: &[f32], 
 
 /// Hash every ordered sample: row summaries can alias different edges and coverage patterns.
 fn fingerprint(w: usize, h: usize, rgb: &[[f32; 3]], mask: &[f32], band: f32) -> u64 {
-    let image: Vec<u64> = rgb
-        .par_chunks(w.max(1))
+    let image = row_hashes(rgb.as_flattened(), 3 * w.max(1));
+    let coverage = row_hashes(mask, w.max(1));
+    let mut hasher = DefaultHasher::new();
+    (w, h, rgb.len(), mask.len(), band.to_bits()).hash(&mut hasher);
+    image.hash(&mut hasher);
+    coverage.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The hash of every `row_len` samples, rows hashed in parallel.
+fn row_hashes(samples: &[f32], row_len: usize) -> Vec<u64> {
+    samples
+        .par_chunks(row_len)
         .map(|row| {
-            let mut hasher = std::hash::DefaultHasher::new();
-            for v in row.iter().flatten() {
-                v.to_bits().hash(&mut hasher);
-            }
-            hasher.finish()
-        })
-        .collect();
-    let coverage: Vec<u64> = mask
-        .par_chunks(w.max(1))
-        .map(|row| {
-            let mut hasher = std::hash::DefaultHasher::new();
+            let mut hasher = DefaultHasher::new();
             for v in row {
                 v.to_bits().hash(&mut hasher);
             }
             hasher.finish()
         })
-        .collect();
-    let mut hasher = std::hash::DefaultHasher::new();
-    (w, h, rgb.len(), mask.len(), band.to_bits()).hash(&mut hasher);
-    image.hash(&mut hasher);
-    coverage.hash(&mut hasher);
-    hasher.finish()
+        .collect()
 }
 
 #[cfg(test)]

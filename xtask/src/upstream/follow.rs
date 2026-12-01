@@ -242,12 +242,7 @@ fn moved_into_since(clone: &Path, at: &str, sha: &str, now: &str) -> Result<Opti
             entries.push('\n');
         }
     }
-    let out = output_with_stdin(git(clone).args(["mktree", "--missing", "--batch"]), entries.into_bytes())?;
-    if !out.status.success() {
-        bail!("git mktree: {}", String::from_utf8_lossy(&out.stderr).trim());
-    }
-    let trees = String::from_utf8_lossy(&out.stdout);
-    let trees: Vec<&str> = trees.lines().collect();
+    let trees = mktrees(clone, entries)?;
     if trees.len() != 2 * similar.len() {
         bail!("git mktree made {} trees for {} pairs", trees.len(), similar.len());
     }
@@ -269,6 +264,16 @@ fn moved_into_since(clone: &Path, at: &str, sha: &str, now: &str) -> Result<Opti
         return Ok(Some((commit.to_string(), name.to_string())));
     }
     Ok(None)
+}
+
+/// The trees `git mktree --batch` makes from `entries`, one per blank-line-separated group of
+/// `<mode> <type> <object>\t<name>` lines, in order. Objects the clone lacks are allowed.
+fn mktrees(clone: &Path, entries: String) -> Result<Vec<String>> {
+    let out = output_with_stdin(git(clone).args(["mktree", "--missing", "--batch"]), entries.into_bytes())?;
+    if !out.status.success() {
+        bail!("git mktree: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect())
 }
 
 /// Whether `at` renamed every file under `before` to the same name under `now`.
@@ -389,12 +394,7 @@ fn near_twin(clone: &Path, changes: &[(String, String, String, String)], old: &s
     for source in [pre].into_iter().chain(rivals.iter().map(|&(_, blob)| blob)) {
         entries.push_str(&format!("100644 blob {source}\to\n\n100644 blob {post}\tn\n\n"));
     }
-    let out = output_with_stdin(git(clone).args(["mktree", "--missing", "--batch"]), entries.into_bytes())?;
-    if !out.status.success() {
-        bail!("git mktree: {}", String::from_utf8_lossy(&out.stderr).trim());
-    }
-    let trees = String::from_utf8_lossy(&out.stdout);
-    let pairs: String = trees.lines().collect::<Vec<_>>().chunks(2).map(|pair| format!("{}\n", pair.join(" "))).collect();
+    let pairs: String = mktrees(clone, entries)?.chunks(2).map(|pair| format!("{}\n", pair.join(" "))).collect();
     let diff = diff_tree_stdin(clone, &["-M", "--name-status"], pairs)?;
     // Per pair `<tree> <tree>\n`, then `R<score>\0o\0n\0`, or `D\0o\0A\0n\0` below 50%.
     let mut scores: Vec<u32> = Vec::new();
@@ -455,15 +455,9 @@ fn replaced(clone: &Path, commit: &str, parent: Option<&str>, path: &str) -> Res
         .collect();
     // Neutral names, so that git pairs by content alone.
     let rivals: String = others.iter().enumerate().map(|(i, (_, blob))| format!("100644 blob {blob}\tother{i}\n")).collect();
-    let tree = |entries: String| -> Result<String> {
-        let out = output_with_stdin(git(clone).args(["mktree", "--missing"]), entries.into_bytes())?;
-        if !out.status.success() {
-            bail!("git mktree: {}", String::from_utf8_lossy(&out.stderr).trim());
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-    };
-    let (old, new) = (tree(format!("100644 blob {pre}\told\n{rivals}"))?, tree(format!("100644 blob {post}\tnew\n"))?);
-    let pairing = git_out(clone, &["diff-tree", "-z", "-M", "--name-status", &old, &new])?;
+    let trees = mktrees(clone, format!("100644 blob {pre}\told\n{rivals}\n100644 blob {post}\tnew\n"))?;
+    let [old, new] = trees.as_slice() else { bail!("git mktree made {} trees for 2", trees.len()) };
+    let pairing = git_out(clone, &["diff-tree", "-z", "-M", "--name-status", old, new])?;
     let fields: Vec<&str> = pairing.split('\0').collect();
     let source = fields.windows(3).find(|w| w[0].starts_with('R') && w[2] == "new").map(|w| w[1]);
     Ok(match source {
@@ -624,20 +618,19 @@ fn follow_log(clone: &Path, renames: &str, pre: &str, path: &str) -> Result<Stri
 
 /// The earlier upstream names of `path` before `sha` whose mapped file we have, with that file, or
 /// why those names cannot be trusted. Exact renames are followed first; similar ones only when
-/// exact renames find nothing. The walk (`follow_log`) follows a name, not a file, and also
-/// reports copies: the
-/// walk stops at the file's creation (`A`) and at a copy (`C`), since what precedes either is
-/// another file's history. It also stops at a commit that does not come before the one that
-/// renamed the current name away: `--follow` keeps one name across all lines, so there it walks
-/// into another line's file of that name, and where the file took the name is unknown, which is
-/// refused. A name the upstream still has at `sha^` is skipped: our file under it is that file's
-/// copy. A name that held another file before this one took it, or that the
-/// upstream touched again after renaming it away, is refused: our file under it may be a copy of
-/// that other file, not of this one's past. So is a name another line also renamed or deleted:
-/// a merge may keep two files of it. So is a name reached only past a doubtful step: the
-/// upstream overwrote the file with another one, rewrote it or changed its type, in `sha` or
-/// before it, or renamed it in a commit that git, pairing the whole commit, does not see as that
-/// rename, or a merge put another file at one of its names (see `merge_doubt`).
+/// exact renames find nothing. The walk (`follow_log`) follows a name, not a file, and also reports
+/// copies: the walk stops at the file's creation (`A`) and at a copy (`C`), since what precedes
+/// either is another file's history. It also stops at a commit that does not come before the one
+/// that renamed the current name away: `--follow` keeps one name across all lines, so there it
+/// walks into another line's file of that name, and where the file took the name is unknown, which
+/// is refused. A name the upstream still has at `sha^` is skipped: our file under it is that file's
+/// copy. A name that held another file before this one took it, or that the upstream touched again
+/// after renaming it away, is refused: our file under it may be a copy of that other file, not of
+/// this one's past. So is a name another line also renamed or deleted: a merge may keep two files
+/// of it. So is a name reached only past a doubtful step: the upstream overwrote the file with
+/// another one, rewrote it or changed its type, in `sha` or before it, or renamed it in a commit
+/// that git, pairing the whole commit, does not see as that rename, or a merge put another file at
+/// one of its names (see `merge_doubt`).
 fn earlier_names(
     root: &Path,
     clone: &Path,

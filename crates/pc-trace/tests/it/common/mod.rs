@@ -1,12 +1,20 @@
-#![allow(dead_code)]
 use image::{Rgb, RgbImage, RgbaImage};
-use pc_trace::{ColorPath, Trace};
+use pc_trace::{ColorPath, Preset, Trace};
 use photocraft_doc::{Path, PathOp, Subpath};
 use photocraft_geom::{Affine, Rect};
 use photocraft_testkit::vector as metrics;
 use photocraft_vector::{path_coverage, shapes};
 use std::path::Path as FsPath;
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+/// Each preset with its directory name under tests/references.
+pub const PRESETS: [(Preset, &str); 6] = [
+    (Preset::Logo, "logo"),
+    (Preset::BlackWhite, "black_white"),
+    (Preset::FewColors, "few_colors"),
+    (Preset::Silhouette, "silhouette"),
+    (Preset::Photo, "photo"),
+    (Preset::PixelArt, "pixel_art"),
+];
 #[derive(Clone, Copy, Debug)]
 pub enum Variant {
     Clean,
@@ -41,25 +49,25 @@ struct Outline {
     scale: f64,
     x: f64,
 }
+impl Outline {
+    /// Font units grow upward; the canvas grows downward from this baseline.
+    const BASELINE: f64 = 172.;
+    fn at(&self, x: f32, y: f32) -> (f64, f64) {
+        (self.x + f64::from(x) * self.scale, Self::BASELINE - f64::from(y) * self.scale)
+    }
+}
 impl ttf_parser::OutlineBuilder for Outline {
     fn move_to(&mut self, x: f32, y: f32) {
-        self.path.move_to((self.x + f64::from(x) * self.scale, 172. - f64::from(y) * self.scale));
+        self.path.move_to(self.at(x, y));
     }
     fn line_to(&mut self, x: f32, y: f32) {
-        self.path.line_to((self.x + f64::from(x) * self.scale, 172. - f64::from(y) * self.scale));
+        self.path.line_to(self.at(x, y));
     }
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        self.path.quad_to(
-            (self.x + f64::from(x1) * self.scale, 172. - f64::from(y1) * self.scale),
-            (self.x + f64::from(x) * self.scale, 172. - f64::from(y) * self.scale),
-        );
+        self.path.quad_to(self.at(x1, y1), self.at(x, y));
     }
     fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-        self.path.curve_to(
-            (self.x + f64::from(x1) * self.scale, 172. - f64::from(y1) * self.scale),
-            (self.x + f64::from(x2) * self.scale, 172. - f64::from(y2) * self.scale),
-            (self.x + f64::from(x) * self.scale, 172. - f64::from(y) * self.scale),
-        );
+        self.path.curve_to(self.at(x1, y1), self.at(x2, y2), self.at(x, y));
     }
     fn close(&mut self) {
         self.path.close_path();
@@ -198,12 +206,13 @@ pub fn case(index: usize, size: u32, variant: Variant) -> TestResult<Case> {
     let input = degrade(&clean, variant)?;
     Ok(Case { id: format!("logo-{index:02}-{size}-{}", variant.name()), clean, input, truth })
 }
-pub fn render_svg(path: &FsPath) -> TestResult<RgbImage> {
-    let data = std::fs::read(path)?;
-    let tree = resvg::usvg::Tree::from_data(&data, &resvg::usvg::Options::default())?;
+fn load_svg(path: &FsPath) -> TestResult<resvg::usvg::Tree> {
+    Ok(resvg::usvg::Tree::from_data(&std::fs::read(path)?, &resvg::usvg::Options::default())?)
+}
+fn render_svg(tree: &resvg::usvg::Tree) -> TestResult<RgbImage> {
     let size = tree.size().to_int_size();
     let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height()).ok_or("SVG raster allocation")?;
-    resvg::render(&tree, resvg::tiny_skia::Transform::default(), &mut pixmap.as_mut());
+    resvg::render(tree, resvg::tiny_skia::Transform::default(), &mut pixmap.as_mut());
     let mut rgb = RgbImage::new(size.width(), size.height());
     for (p, v) in rgb.pixels_mut().zip(pixmap.pixels()) {
         let a = u16::from(v.alpha());
@@ -246,14 +255,12 @@ fn geometry_scores(case: &Case, trace: &Trace) -> TestResult<(Vec<f64>, Vec<f64>
     let rect = Rect::new(0, 0, trace.width as i32, trace.height as i32);
     let mut iou = Vec::new();
     let mut hausdorff = Vec::new();
+    let rgb = |c: [u8; 4]| [c[0], c[1], c[2]];
     for l in &case.truth.layers {
         if l.color == [255; 4] {
             continue;
         }
-        let nearest = trace.layers.iter().min_by(|a, b| {
-            metrics::delta_e(a.color[..3].try_into().unwrap_or([0; 3]), l.color[..3].try_into().unwrap_or([0; 3]))
-                .total_cmp(&metrics::delta_e(b.color[..3].try_into().unwrap_or([0; 3]), l.color[..3].try_into().unwrap_or([0; 3])))
-        });
+        let nearest = trace.layers.iter().min_by(|a, b| metrics::delta_e(rgb(a.color), rgb(l.color)).total_cmp(&metrics::delta_e(rgb(b.color), rgb(l.color))));
         if let Some(n) = nearest {
             iou.push(metrics::iou(&path_coverage(&l.path, rect), &path_coverage(&n.path, rect), 0.5)?);
             hausdorff.push(metrics::hausdorff(&l.path, &n.path, 16)?);
@@ -307,11 +314,10 @@ pub fn gates(ours: &[Score], competitors: &[Vec<Score>], strict: bool) -> TestRe
     Ok(())
 }
 pub fn reference_score(case: &Case, path: &FsPath) -> TestResult<Score> {
-    let render = render_svg(path)?;
+    let tree = load_svg(path)?;
+    let render = render_svg(&tree)?;
     let f = metrics::fidelity(&case.clean, &render)?;
     let (delta_mean, delta_p95) = metrics::delta_e_ok(&case.clean, &render)?;
-    let data = std::fs::read(path)?;
-    let tree = resvg::usvg::Tree::from_data(&data, &resvg::usvg::Options::default())?;
     fn nodes(g: &resvg::usvg::Group) -> usize {
         g.children()
             .iter()
@@ -348,7 +354,7 @@ pub fn reference_score(case: &Case, path: &FsPath) -> TestResult<Score> {
             .sum()
     }
     let nodes = nodes(tree.root());
-    let (iou, hausdorff) = geometry_scores(case, &svg_truth(path)?)?;
+    let (iou, hausdorff) = geometry_scores(case, &svg_truth(&tree)?)?;
     Ok(Score {
         id: case.id.clone(),
         fidelity: f.fidelity,
@@ -384,10 +390,15 @@ pub fn external_cases() -> TestResult<Vec<Case>> {
         }
         let path = root.join(&e.file);
         let is_svg = path.extension().is_some_and(|s| s == "svg");
-        let clean = if is_svg { render_svg(&path)? } else { image::open(&path)?.to_rgb8() };
+        let (clean, truth) = if is_svg {
+            let tree = load_svg(&path)?;
+            (render_svg(&tree)?, svg_truth(&tree)?)
+        } else {
+            let clean = image::open(&path)?.to_rgb8();
+            let truth = Trace { strokes: Vec::new(), width: clean.width(), height: clean.height(), layers: Vec::new(), nodes: 0 };
+            (clean, truth)
+        };
         let input = image::DynamicImage::ImageRgb8(clean.clone()).into_rgba8();
-        let truth =
-            if is_svg { svg_truth(&path)? } else { Trace { strokes: Vec::new(), width: clean.width(), height: clean.height(), layers: Vec::new(), nodes: 0 } };
         let stem = path.file_stem().and_then(|s| s.to_str()).ok_or("invalid case name")?;
         cases.push(Case { id: format!("external-{stem}"), clean, input, truth });
     }
@@ -402,9 +413,7 @@ pub fn external_cases_for(preset: pc_trace::Preset) -> TestResult<Vec<Case>> {
     }
     Ok(cases)
 }
-fn svg_truth(path: &FsPath) -> TestResult<Trace> {
-    let data = std::fs::read(path)?;
-    let tree = resvg::usvg::Tree::from_data(&data, &resvg::usvg::Options::default())?;
+fn svg_truth(tree: &resvg::usvg::Tree) -> TestResult<Trace> {
     let size = tree.size().to_int_size();
     let mut layers = Vec::new();
     fn visit(g: &resvg::usvg::Group, layers: &mut Vec<ColorPath>) -> TestResult {

@@ -346,7 +346,7 @@ fn read_text_metadata(bytes: &[u8], mut remaining: usize, meta: &mut Metadata) -
             _ => international.push((keyword, text)),
         }
     }
-    // Preserve the previous decoder's grouping of text entries by chunk type.
+    // Text entries are grouped by chunk type: tEXt, then zTXt, then iTXt.
     meta.text.extend(plain);
     meta.text.extend(compressed);
     meta.text.extend(international);
@@ -526,21 +526,24 @@ fn adam7_idat(data: &[u8], w: usize, h: usize, bpp: usize, level: PngCompression
             y += dy;
         }
     }
-    let lvl = match level {
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), deflate_level(level));
+    z.write_all(&raw).map_err(|e| CodecError::encode(F, e))?;
+    z.finish().map_err(|e| CodecError::encode(F, e))
+}
+
+fn deflate_level(level: PngCompression) -> flate2::Compression {
+    match level {
         PngCompression::None => flate2::Compression::none(),
         PngCompression::Fast => flate2::Compression::fast(),
         PngCompression::Default => flate2::Compression::default(),
         PngCompression::Best => flate2::Compression::best(),
-    };
-    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), lvl);
-    z.write_all(&raw).map_err(|e| CodecError::encode(F, e))?;
-    z.finish().map_err(|e| CodecError::encode(F, e))
+    }
 }
 
 /// Images at least this large (bytes) are filtered and deflated on all cores.
 const PARALLEL_MIN_BYTES: usize = 4 << 20;
 /// Bands of a parallel IDAT: a property of the image, never of the thread count, so the file is
-/// byte-identical on every machine and pool size (threading rule 11); enough to keep 64 threads busy.
+/// byte-identical on every machine and pool size; enough to keep 64 threads busy.
 const PARALLEL_BANDS: usize = 64;
 
 /// The zlib stream of a non-interlaced image, built in parallel (`None` below
@@ -557,12 +560,7 @@ fn parallel_idat(data: &[u8], w: usize, h: usize, bpp: usize, level: PngCompress
     let stride = w * bpp;
     let band_rows = h.div_ceil(PARALLEL_BANDS).max(1);
     let bands: Vec<(usize, usize)> = (0..h).step_by(band_rows).map(|y| (y, (y + band_rows).min(h))).collect();
-    let lvl = match level {
-        PngCompression::Fast => flate2::Compression::fast(),
-        PngCompression::Best => flate2::Compression::best(),
-        _ => flate2::Compression::default(),
-    };
-    // Bands on the shared compute pool (threading rule 2), collected in order.
+    // Bands on the shared compute pool, collected in order.
     use rayon::prelude::*;
     type Band = (Vec<u8>, u32, usize);
     let parts: Option<Vec<Band>> = bands
@@ -576,7 +574,7 @@ fn parallel_idat(data: &[u8], w: usize, h: usize, bpp: usize, level: PngCompress
                 filter_row(row, prev, bpp, &mut scratch, &mut filtered);
             }
             let adler = adler32(1, &filtered);
-            let z = deflate_band(&filtered, lvl, y1 == h)?;
+            let z = deflate_band(&filtered, deflate_level(level), y1 == h)?;
             Some((z, adler, filtered.len()))
         })
         .collect();
@@ -630,17 +628,20 @@ fn filter_row(row: &[u8], prev: Option<&[u8]>, bpp: usize, scratch: &mut [u8], o
             c
         }
     };
+    let filtered = |kind: u8, i: usize| {
+        let x = row[i];
+        match kind {
+            1 => x.wrapping_sub(left(i)),
+            2 => x.wrapping_sub(up(i)),
+            3 => x.wrapping_sub(((u16::from(left(i)) + u16::from(up(i))) / 2) as u8),
+            _ => x.wrapping_sub(paeth(left(i), up(i), ul(i))),
+        }
+    };
     let cost = |v: &[u8]| v.iter().map(|&b| u64::from((b as i8).unsigned_abs())).sum::<u64>();
     let mut best = (cost(row), 0u8);
     for kind in 1u8..=4 {
-        for i in 0..n {
-            let x = row[i];
-            scratch[i] = match kind {
-                1 => x.wrapping_sub(left(i)),
-                2 => x.wrapping_sub(up(i)),
-                3 => x.wrapping_sub(((u16::from(left(i)) + u16::from(up(i))) / 2) as u8),
-                _ => x.wrapping_sub(paeth(left(i), up(i), ul(i))),
-            };
+        for (i, s) in scratch[..n].iter_mut().enumerate() {
+            *s = filtered(kind, i);
         }
         let c = cost(&scratch[..n]);
         if c < best.0 {
@@ -652,16 +653,7 @@ fn filter_row(row: &[u8], prev: Option<&[u8]>, bpp: usize, scratch: &mut [u8], o
         out.extend_from_slice(row);
         return;
     }
-    for i in 0..n {
-        let x = row[i];
-        scratch[i] = match best.1 {
-            1 => x.wrapping_sub(left(i)),
-            2 => x.wrapping_sub(up(i)),
-            3 => x.wrapping_sub(((u16::from(left(i)) + u16::from(up(i))) / 2) as u8),
-            _ => x.wrapping_sub(paeth(left(i), up(i), ul(i))),
-        };
-    }
-    out.extend_from_slice(&scratch[..n]);
+    out.extend((0..n).map(|i| filtered(best.1, i)));
 }
 
 const ADLER_MOD: u32 = 65_521;
@@ -822,7 +814,7 @@ mod parallel_tests {
     #[test]
     fn bands_that_end_just_past_a_block_keep_all_their_data() {
         // Deflate output ~0.6 of the input, cut just past one of miniz_oxide's block
-        // boundaries: a sync flush that fills the output buffer there used to lose the
+        // boundaries: a sync flush that fills the output buffer there would lose the
         // last lookahead bytes, corrupting every band after it.
         for (k, len) in [(20u32, 136_916usize), (20, 345_044), (24, 195_796), (28, 189_142)] {
             let mut x = 0x9E37_79B9u32 ^ k;
@@ -844,7 +836,7 @@ mod parallel_tests {
         }
     }
 
-    /// Threading rule 11: the parallel encoder's bands depend on the image, not on the pool, so
+    /// The parallel encoder's bands depend on the image, not on the pool, so
     /// the file is byte-identical on 1 and N threads (pattern: lc-raw `raw_speed.rs`).
     #[test]
     fn parallel_png_bytes_do_not_depend_on_the_thread_count() {

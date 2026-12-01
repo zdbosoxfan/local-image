@@ -1,5 +1,6 @@
 //! Synthetic files only: no camera media, library, or user folder is touched.
 use super::*;
+use crate::test_log::warnings_during;
 
 struct Fixture(PathBuf);
 impl Fixture {
@@ -132,6 +133,23 @@ fn recovery_refuses_malformed_records_and_replaced_handles() {
     replace(&captured.parent().unwrap().join("lock"), b"");
     assert!(capture.restore(&p.src).is_err());
     assert_eq!(fs::read(captured).unwrap(), b"ORIGINAL");
+}
+
+#[test]
+fn damaged_recovery_record_is_reported_but_live_capture_is_not() {
+    let f = Fixture::new();
+    let p = f.place(Fault::NoLink);
+    let damaged = recovery::Capture::take(&p.src, None, None).unwrap();
+    let dir = damaged.path.parent().unwrap().to_path_buf();
+    drop(damaged);
+    fs::write(dir.join("recovery.json"), b"{damaged").unwrap();
+    let other = p.src.with_file_name("other.jpg");
+    fs::write(&other, b"OTHER").unwrap();
+    let _live = recovery::Capture::take(&other, None, None).unwrap();
+    let warnings = warnings_during(|| recover_pending(p.src.parent().unwrap()));
+    assert_eq!(fs::read(dir.join("payload")).unwrap(), b"ORIGINAL");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains(&*dir.to_string_lossy()), "{warnings:?}");
 }
 
 #[cfg(unix)]

@@ -393,6 +393,36 @@ fn paste_selected_settings_pastes_only_chosen_copied_groups() {
     assert_eq!(s.develop_of(ids[1]).unwrap().color.vibrance, 30.0);
 }
 
+#[test]
+fn malformed_settings_groups_are_refused_without_changes() {
+    let mut s = demo();
+    let ids: Vec<_> = s.visible().iter().copied().take(2).collect();
+    let (a, b) = (ids[0], ids[1]);
+    s.execute("library.select", &json!({"ids": [a.0]})).unwrap();
+    s.execute("develop.set", &json!({"values": {"light.exposure": 1.0, "color.vibrance": 30}})).unwrap();
+    s.execute("develop.copy", &json!({"groups": ["light"]})).unwrap();
+    let pid = s.execute("preset.create", &json!({"name": "Mine", "groups": ["light"]})).unwrap()["id"].as_str().unwrap().to_string();
+    // b is active and a is the previous photo, so every command has something to change
+    s.execute("library.select", &json!({"ids": [a.0, b.0], "active": b.0})).unwrap();
+    let state = |s: &Session| {
+        let photo = |id| (s.develop_of(id).unwrap(), s.catalog.photo(id).unwrap().history.len());
+        (photo(a), photo(b), s.copy_groups.clone(), s.clipboard.clone(), s.presets.clone())
+    };
+    let before = state(&s);
+    let commands = ["develop.copy", "develop.pastePrevious", "develop.paste", "develop.sync", "preset.create", "preset.update"];
+    for cmd in commands {
+        for groups in [json!(["lihgt"]), json!("light"), json!([1]), json!(["light", null])] {
+            let err = s.execute(cmd, &json!({"id": pid, "name": "Typo", "groups": groups})).unwrap_err();
+            assert!(matches!(&err, crate::EngineError::BadParams { cmd: c, .. } if c == cmd), "{cmd} {groups}: {err}");
+            assert!(state(&s) == before, "{cmd} {groups} changed something");
+        }
+    }
+    // null means the same as leaving `groups` out: paste every copied group
+    s.execute("develop.paste", &json!({"ids": [b.0], "groups": null})).unwrap();
+    assert_eq!(s.develop_of(b).unwrap().light.exposure, 1.0);
+    assert_ne!(s.develop_of(b).unwrap().color.vibrance, 30.0, "color was not copied");
+}
+
 /// Store a crop as a sidecar can, without `crop.set`'s minimum size, kept inside the turned photo.
 fn set_crop_unchecked(s: &mut Session, [x0, y0, x1, y1]: [f64; 4], angle: f64) {
     let id = s.active().unwrap();

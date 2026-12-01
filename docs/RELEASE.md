@@ -1,24 +1,23 @@
 # Release and test lanes
 
 Local Image V2's supported release targets are Linux x86_64 (Vulkan) and Apple Silicon
-macOS 13+ (Metal). Windows source and packaging code remain experimental: the owner does
-not validate Windows releases. Intel macOS is not a packaged target. No CUDA dependency is
+macOS 13+ (Metal). Windows source and packaging code remain experimental and Windows
+releases are not validated. Intel macOS is not a packaged target. No CUDA dependency is
 needed to edit photos; CPU fallbacks adapt to the machine. ComfyUI has separate requirements.
 
 ## Fast feedback
 
-Use Rust 1.98.1, the pinned fonts from [DEVELOPMENT.md](DEVELOPMENT.md), and the existing target
-cache. Do not override the launcher’s `CARGO_BUILD_JOBS=4` or delete the cache.
+Use Rust 1.98.1 and the pinned fonts from [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ```sh
-PATH="$HOME/.cargo/bin:$PATH" cargo +1.98.1 xtask test-fast
+cargo +1.98.1 xtask test-fast
 ```
 
 This portable smoke lane runs the complete library suites of both geometry and colour crates,
-metadata, catalog/document data, document formats and xtask, then the new update service and UI
+metadata, catalog/document data, document formats and xtask, then the update service and UI
 interaction tests in both UI crates and li-ai. Qualified module filters keep hardware tests
-out of this portable lane; the offscreen GPU screenshot test is run separately. It fails on any failure,
-uses `--offline --locked`, and adds no dependencies. Its target is under five minutes with an
+out of this portable lane; the offscreen GPU screenshot test is run separately. It fails on any failure
+and uses `--offline --locked`. Its target is under five minutes with an
 incremental cache; a cold build of the app's UI/dependency graph is outside that target. The
 printed duration includes incremental compilation. It does not replace affected-crate tests,
 full nightly validation, lint or hardware acceptance. `.github/workflows/ci.yml` runs it on
@@ -29,18 +28,14 @@ then builds/tests offline. Font inputs are pinned to an audited commit.
 
 `.github/workflows/nightly.yml` runs an unfiltered `cargo test --workspace --no-fail-fast`,
 strict lint, native compositor parity, Develop numerical conformance, and an asset audit after
-screenshots exist. No failing test may be allow-listed. The installed landing list
-`land-known-failures.txt` is empty as of 2026-10-13; it is external coordinator state and is not
-edited by this job. Historical failure reports describe past failures, not exceptions.
+screenshots exist. No failing test may be allow-listed.
 
 Nightly machines must explicitly opt in through the `local-image-nightly` label in addition
 to `vulkan` (Linux X64) or `metal` (macOS ARM64). Only trusted branches may dispatch there.
 Install the same prerequisites, independent rendering oracles (Inkscape and Poppler), pinned
 fonts and licensed fixtures described in [GPU-VALIDATION.md](GPU-VALIDATION.md) and
 [MACOS.md](MACOS.md). A headless hardware render is sufficient; do not open app windows.
-Reserve the hardware through the owner’s queue before acceptance, keep one Cargo build per
-job, and avoid concurrent interactive ComfyUI work. These workflows are supplied as files;
-no runner is installed or workflow dispatched by this task.
+Keep one Cargo build per machine and avoid concurrent interactive ComfyUI work.
 
 `LOCAL_IMAGE_REQUIRE_GPU=1` and `LC_REQUIRE_GPU=1` make missing adapters fail. Hardware runs
 must report the actual native adapter; software Vulkan/llvmpipe and adapter skips do not count.

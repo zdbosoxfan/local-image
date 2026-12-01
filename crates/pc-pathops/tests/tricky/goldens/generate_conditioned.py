@@ -2,8 +2,8 @@
 # Two analytical equivalences avoid Inkscape's short-dash inner-miter clipping and
 # large concave Offset LPE approximation. Inkscape itself converts and unions all
 # primitives; no Local Image operation, library or generated path is used.
-import pathlib,json,math,re,os,subprocess,xml.etree.ElementTree as E
-from reference_profile import prepare
+import pathlib,json,math,re,subprocess,xml.etree.ElementTree as E
+from reference_profile import inkscape_env,prepare
 prepare()
 root=pathlib.Path('crates/pc-pathops/tests/tricky');out=root/'goldens';manifest=json.loads((root/'manifest.json').read_text());record=json.loads((out/'generation.json').read_text());factor=4096
 E.register_namespace('','http://www.w3.org/2000/svg');ns='{http://www.w3.org/2000/svg}'
@@ -39,6 +39,6 @@ for ident in ['offset-star-round-20','stroke-butt-miter-dashed']:
      u=((b[0]-a[0])/math.dist(a,b),(b[1]-a[1])/math.dist(a,b));v=((c[0]-b[0])/math.dist(b,c),(c[1]-b[1])/math.dist(b,c));cross=u[0]*v[1]-u[1]*v[0];side=-1 if cross>0 else 1;n=(-u[1]*half*side,u[0]*half*side);m=(-v[1]*half*side,v[0]*half*side);p=(b[0]+n[0],b[1]+n[1]);q=(b[0]+m[0],b[1]+m[1]);t=((q[0]-p[0])*v[1]-(q[1]-p[1])*v[0])/cross;tip=(p[0]+t*u[0],p[1]+t*u[1]);assert math.dist(tip,b)<=params['miter']*half;polygon(svg,[b,p,tip,q])
    start=end;slot=(slot+1)%len(pattern);remaining=pattern[slot]
   reason='Independent SVG straight-stroke identity: exact arc-length dash intervals, butt-capped segment rectangles and bounded outer miter wedges, unioned by Inkscape. Avoids Inkscape clipping the inner miter beyond a short dash endpoint; source and all manifest dash/join parameters are unchanged.'
- effective=E.tostring(svg,encoding='unicode');inp=pathlib.Path('/tmp/vector-analytical-inkscape-input.svg');inp.write_text(effective);operation=case['operation'];dest=out/ident/f'{operation}.svg';actions='select-all:all;object-to-path;path-union;export-do';result=subprocess.run(['/usr/bin/inkscape','--batch-process','--export-type=svg','--export-plain-svg','--export-area-page',f'--export-filename={dest}',f'--actions={actions}',str(inp)],env=dict(os.environ,DISPLAY='',INKSCAPE_PROFILE_DIR='/tmp/vector-inkscape-profile'),capture_output=True,text=True)
+ effective=E.tostring(svg,encoding='unicode');inp=pathlib.Path('/tmp/vector-analytical-inkscape-input.svg');inp.write_text(effective);operation=case['operation'];dest=out/ident/f'{operation}.svg';actions='select-all:all;object-to-path;path-union;export-do';result=subprocess.run(['/usr/bin/inkscape','--batch-process','--export-type=svg','--export-plain-svg','--export-area-page',f'--export-filename={dest}',f'--actions={actions}',str(inp)],env=inkscape_env(),capture_output=True,text=True)
  if result.returncode:raise RuntimeError(result.stderr)
  raw=dest.read_text();svg=E.fromstring(raw);svg.set('width','96');svg.set('height','96');dest.write_text('<!-- Original Local Image synthetic output. SPDX-License-Identifier: CC0-1.0 -->\n'+E.tostring(svg,encoding='unicode')+'\n');key=ident+'/'+operation;record['actions'][key]=actions;record['settings'][key]={'viewport':[96,96],'profile':'isolated profile; SVG numericprecision=16, minimumexponent=-16','effective_input_svg':effective,'raw_output_svg':raw,'similarity':{'factor':factor,'translation':[0,0]},'output_normalization':'Only root width/height reset to 96; path data/styles unchanged.','analytical_equivalence':True,'reason':reason};(out/'generation.json').write_text(json.dumps(record,indent=2)+'\n');print(ident,flush=True)

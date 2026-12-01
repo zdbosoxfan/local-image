@@ -16,7 +16,7 @@ pub fn set_enabled(ctx: &Context, enabled: bool) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::new((env!("CARGO_PKG_NAME"), "colour-tool-icons")), enabled));
 }
 
-/// Monochrome is the default (owner decision 2026-10-13); preferences switch colour on.
+/// Monochrome is the default; preferences switch colour on.
 pub fn enabled(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(egui::Id::new((env!("CARGO_PKG_NAME"), "colour-tool-icons")))).unwrap_or(false)
 }
@@ -75,7 +75,7 @@ mod tests {
                 let image = raster(name, size, false).unwrap();
                 assert_eq!(image.size, [size as usize; 2]);
                 // 1/20 of the box, as the vector table's check: a 2 px line icon such as Line (a single
-                // diagonal) or More (three dots) covers ~6%, the retired filled glyphs 1/12 or more.
+                // diagonal) or More (three dots) covers ~6%.
                 assert!(image.pixels.iter().filter(|p| p.a() > 100).count() > (size * size / 20) as usize, "empty icon: {name}/{size}");
                 let disabled = raster(name, size, true).unwrap();
                 assert!(disabled.pixels.iter().all(|p| p.r() == p.g() && p.g() == p.b() && p.a() <= 115), "{name}");
@@ -133,7 +133,7 @@ mod tests {
                 assert_eq!(mono.size, colour.size, "{name}");
                 // RGB is the only difference: antialiased alpha, holes and optical padding agree.
                 assert!(mono.pixels.iter().zip(&colour.pixels).all(|(a, b)| a.a().abs_diff(b.a()) <= 1), "style geometry differs: {name}/{size}");
-                // Line icons: 1/20 of the box (see the colour check above); the filled Glossy glyphs used 1/12.
+                // Line icons: 1/20 of the box (see the colour check above).
                 assert!(mono.pixels.iter().filter(|p| p.a() > 100).count() > (size * size / 20) as usize, "empty monochrome tool: {name}/{size}");
                 // Embedded SVG images need an explicit white base before egui multiplies the tint.
                 assert!(mono.pixels.iter().all(|p| p.r() == p.a() && p.g() == p.a() && p.b() == p.a()), "mono tint base is not white: {name}");

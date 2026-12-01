@@ -219,9 +219,4 @@ fn refresh_template_fixtures() {
     stats["system"]["argv"] = json!(["main.py"]);
     stats["system"]["python_version"] = json!("3.12");
     std::fs::write(out.join("system_stats.json"), serde_json::to_string_pretty(&stats).unwrap() + "\n").unwrap();
-    let mut old = stats.clone();
-    old["system"]["comfyui_version"] = json!("0.38.0");
-    old["system"]["installed_templates_version"] = json!("0.10.50");
-    old["system"]["required_templates_version"] = json!("0.10.50");
-    std::fs::write(out.join("system_stats-0.38.0.json"), serde_json::to_string_pretty(&old).unwrap() + "\n").unwrap();
 }

@@ -11,7 +11,7 @@ pub fn set_full_speed(on: bool) {
 }
 #[cfg(test)]
 thread_local! { static TEST_SOURCE: std::cell::Cell<Option<(bool, bool)>> = const { std::cell::Cell::new(None) }; }
-pub fn on_battery() -> bool {
+fn on_battery() -> bool {
     #[cfg(test)]
     if let Some((battery, _)) = TEST_SOURCE.with(|s| s.get()) {
         return battery;
@@ -24,9 +24,6 @@ pub fn conserving() -> bool {
         return battery && !full;
     }
     on_battery() && !FULL_SPEED.load(Ordering::Acquire)
-}
-pub fn threads(normal: usize) -> usize {
-    if conserving() { normal.div_ceil(2).max(1) } else { normal }
 }
 /// Run CPU work on the reduced shared battery pool, or the caller's existing pool on AC.
 /// Rayon cannot resize its global pool; this one lazily allocated economy pool is the runtime
@@ -82,7 +79,7 @@ pub fn init() {
 fn probe() -> Option<bool> {
     linux_power(std::path::Path::new("/sys/class/power_supply"))
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn linux_power(root: &std::path::Path) -> Option<bool> {
     let mut battery = false;
     let mut discharging = false;
@@ -90,6 +87,10 @@ fn linux_power(root: &std::path::Path) -> Option<bool> {
     let mut online = false;
     for entry in std::fs::read_dir(root).ok()?.flatten() {
         let read = |name| std::fs::read_to_string(entry.path().join(name)).ok();
+        // Peripherals (wireless mice, keyboards) report scope "Device"; they do not power the system.
+        if read("scope").is_some_and(|v| v.trim() == "Device") {
+            continue;
+        }
         if read("type").is_some_and(|v| v.trim() == "Battery") {
             if read("present").is_some_and(|v| v.trim() == "0") {
                 continue;
@@ -125,7 +126,7 @@ fn parse_pmset(text: &str) -> Option<bool> {
 fn probe() -> Option<bool> {
     None
 }
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -148,13 +149,24 @@ mod tests {
         assert_eq!(linux_power(&root), Some(false));
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn peripheral_battery_on_a_desktop_does_not_conserve() {
+        let root = std::env::temp_dir().join(format!("li-power-hid-{}", std::process::id()));
+        let mouse = root.join("hid-00:11:22:33:44:55-battery");
+        std::fs::create_dir_all(&mouse).unwrap();
+        std::fs::write(mouse.join("type"), "Battery\n").unwrap();
+        std::fs::write(mouse.join("scope"), "Device\n").unwrap();
+        std::fs::write(mouse.join("status"), "Discharging\n").unwrap();
+        assert_eq!(linux_power(&root), Some(false));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[cfg(test)]
 mod policy_tests {
     use super::*;
     #[test]
-    fn battery_override_reduced_threads_pause_resume_and_cancel() {
+    fn battery_override_conserves_pauses_resumes_and_cancels() {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
@@ -163,8 +175,7 @@ mod policy_tests {
         }
         let _reset = Reset;
         TEST_SOURCE.with(|s| s.set(Some((true, false))));
-        assert_eq!(threads(7), 4);
-        assert_eq!(threads(1), 1);
+        assert!(conserving(), "battery without override conserves");
         assert!(!wait_background(&|| true), "cancel while paused must finish");
         let iterations = std::cell::Cell::new(0);
         assert!(wait_background(&|| {
@@ -172,9 +183,9 @@ mod policy_tests {
             TEST_SOURCE.with(|s| s.set(Some((false, false))));
             false
         }));
-        assert_eq!(threads(7), 7);
+        assert!(!conserving(), "AC power does not conserve");
         TEST_SOURCE.with(|s| s.set(Some((true, true))));
-        assert_eq!(threads(7), 7);
+        assert!(!conserving(), "override keeps full speed on battery");
         assert!(wait_background(&|| false), "override resumes on battery");
     }
     #[test]

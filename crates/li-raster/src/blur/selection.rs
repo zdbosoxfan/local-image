@@ -595,7 +595,7 @@ mod tests {
         }
     }
 
-    /// The previous direct implementations, kept as the oracle.
+    /// Direct implementations, kept as the oracle.
     mod oracle {
         pub fn box_blur(m: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
             if r == 0 {
@@ -801,11 +801,11 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn d2_sparse_selection_transparent_edges() {
+fn sparse_selection_transparent_edges() {
     let (w, h) = (13, 7);
     let src: Vec<f32> = (0..w * h).map(|i| if i % 7 == 0 { 1.0 } else { 0.0 }).collect();
     let actual = feather(&src, w, h, 1.0);
-    // Distinct transparent edge semantics must survive the migration.
+    // Feathering fades to transparent past the edge; the clamped Gaussian does not.
     let clamp = super::gaussian(&src, w, h, 0.5);
     assert!(actual[0] < clamp[0]);
     let full = vec![1.0; w * h];

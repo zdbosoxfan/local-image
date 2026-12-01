@@ -135,10 +135,11 @@ pub fn specs() -> Vec<CommandSpec> {
             has_selection,
             |s, p| {
                 let targets = s.targets(p)?;
-                let top = p
-                    .get("top")
-                    .and_then(Value::as_u64)
-                    .map(PhotoId)
+                let top = match p.get("top") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => Some(v.as_u64().map(PhotoId).ok_or_else(|| bad("stack.group", "`top` must be a photo id (a whole number)"))?),
+                };
+                let top = top
                     .or(s.selection.active.filter(|a| targets.contains(a)))
                     .or(targets.first().copied())
                     .ok_or_else(|| bad("stack.group", "no photos"))?;

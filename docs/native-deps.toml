@@ -27,7 +27,7 @@
 crate = "ring"
 only-under = ["rustls", "rustls-webpki"]
 build-tools = ["cc"]
-reason = "TLS crypto provider for rustls: the Rust rustls-rustcrypto provider carried unfixed RustSec advisories (2026-10-25 TLS security decision, docs/DEVELOPMENT.md#crypto-provider-exception)."
+reason = "TLS crypto provider for rustls: the Rust rustls-rustcrypto provider carried unfixed RustSec advisories (owner's TLS security decision, 2026-10-25, docs/DEVELOPMENT.md#crypto-provider-exception)."
 licence = "Apache-2.0 AND ISC"
 platforms = "all"
 shipping = "static: ring's C and assembly compiled by its cc build dependency into the binary"
@@ -36,7 +36,7 @@ fallback = "none: every HTTPS client (crates/li-ai/src/tls.rs, xtask) uses it; t
 [[native]]
 crate = "blake3"
 build-tools = ["cc"]
-reason = "Content hashing for the catalog and previews; carried over from the CC_KNOWN list."
+reason = "Content hashing for the catalog and previews. The `pure` feature builds no native code; only its unused cc build dependency needs the entry. Kept when the owner adopted this list (2026-11-30)."
 licence = "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"
 platforms = "all"
 shipping = "none: cc is an unused build dependency, the `pure` feature compiles no C"
@@ -45,7 +45,7 @@ fallback = "not needed: no native code is built"
 [[native]]
 crate = "tract-linalg"
 build-tools = ["cc"]
-reason = "Matrix kernels of tract, the ONNX runtime li-seg uses for local segmentation and depth; carried over from the CC_KNOWN list (a known leftover to remove)."
+reason = "Matrix kernels of tract, the Rust ONNX runtime li-seg uses for local segmentation and depth. tract builds its x86_64 and aarch64 assembly kernels unconditionally; there is no build without them. Kept when the owner adopted this list (2026-11-30)."
 licence = "MIT OR Apache-2.0"
 platforms = "x86_64 and aarch64 assembly kernels"
 shipping = "static: assembly compiled by its cc build dependency into the binary"
@@ -54,7 +54,7 @@ fallback = "none: tract always uses its kernels"
 [[native]]
 crate = "wayland-backend"
 build-tools = ["cc"]
-reason = "Wayland client used by winit, rfd and smithay-client-toolkit; carried over from the CC_KNOWN list (a known leftover to remove)."
+reason = "Wayland client used by winit, rfd and smithay-client-toolkit. Its only C is a small log shim. Kept when the owner adopted this list (2026-11-30)."
 licence = "MIT"
 platforms = "Linux (Wayland)"
 shipping = "static: a small C log shim compiled by cc when its `log` feature is on"
@@ -63,7 +63,7 @@ fallback = "the app enables both winit backends; without a Wayland session it ru
 [[native]]
 crate = "android-activity"
 build-tools = ["cc"]
-reason = "winit's Android glue; carried over from the CC_KNOWN list (platform-only)."
+reason = "winit's Android glue, never built on a shipped platform. Kept when the owner adopted this list (2026-11-30)."
 licence = "MIT OR Apache-2.0"
 platforms = "Android only (not a shipped platform)"
 shipping = "static, Android builds only"
@@ -72,7 +72,7 @@ fallback = "not built on shipped platforms"
 [[native]]
 crate = "iana-time-zone-haiku"
 build-tools = ["cc"]
-reason = "chrono's time zone lookup on Haiku; carried over from the CC_KNOWN list (platform-only)."
+reason = "chrono's time zone lookup on Haiku, never built on a shipped platform. Kept when the owner adopted this list (2026-11-30)."
 licence = "MIT OR Apache-2.0"
 platforms = "Haiku only (not a shipped platform)"
 shipping = "static, Haiku builds only"
@@ -81,7 +81,7 @@ fallback = "not built on shipped platforms"
 [[native]]
 crate = "libfuzzer-sys"
 build-tools = ["cc"]
-reason = "rav1e's fuzzing harness, a cfg(fuzzing) dependency; carried over from the CC_KNOWN list (platform-only)."
+reason = "rav1e's fuzzing harness, a cfg(fuzzing) dependency never built in normal builds. Kept when the owner adopted this list (2026-11-30)."
 licence = "(MIT OR Apache-2.0) AND NCSA"
 platforms = "fuzzing builds only"
 shipping = "static, cfg(fuzzing) builds only"

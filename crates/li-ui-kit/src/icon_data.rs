@@ -2,7 +2,8 @@
 //! same file as tool_icon_data.rs; provenance is in assets/icons/SOURCES.md.
 
 pub static ICONS: &[(&str, &[u8])] = &[
-    // The original cursor glyph retains its established hotspot.
+    // The eyedropper cursor uses its own artwork, not tools/pipette.svg: callers put the hotspot at
+    // its tip, (2, 22) of the 24-unit box.
     ("cursor-pipette", include_bytes!("../../../assets/icons/pipette.svg")),
     ("align-center", include_bytes!("../../../assets/icons/align-center.svg")),
     ("align-justify", include_bytes!("../../../assets/icons/align-justify.svg")),

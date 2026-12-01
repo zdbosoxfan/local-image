@@ -174,7 +174,7 @@ fn cloud_image(prompt: &str, source: Option<image::RgbaImage>, w: u32, h: u32) -
             s
         }
         None => {
-            let hsh = prompt.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+            let hsh = crate::mock::fnv1a(prompt);
             let c = [(hsh & 0xff) as u8, ((hsh >> 8) & 0xff) as u8, ((hsh >> 16) & 0xff) as u8];
             image::RgbaImage::from_fn(w, h, |x, _| {
                 let t = x as f32 / w.max(1) as f32;
@@ -278,8 +278,10 @@ pub fn handle(host: &str, url: &str) -> Option<Reply> {
         return Some(Reply::Json(manager_list(host)));
     }
     if let Some(rest) = path.strip_prefix("/templates/") {
-        let file = fixtures_dir().join(rest.replace("..", ""));
-        let Ok(bytes) = std::fs::read(&file) else { return Some(Reply::NotFound) };
+        if rest.contains("..") || rest.contains(['/', '\\']) {
+            return Some(Reply::NotFound);
+        }
+        let Ok(bytes) = std::fs::read(fixtures_dir().join(rest)) else { return Some(Reply::NotFound) };
         if rest.ends_with(".webp") {
             return Some(Reply::Bytes(bytes, "image/webp"));
         }
@@ -353,5 +355,13 @@ mod tests {
         let h = crate::arch::parse_safetensors_json(&b[8..8 + u64::from_le_bytes(b[..8].try_into().unwrap()) as usize]);
         assert!(h.is_ok());
         assert!(known_files().iter().any(|(r, p)| r == "Comfy-Org/Qwen-Image_ComfyUI" && p.ends_with("qwen_image_vae.safetensors")));
+    }
+
+    #[test]
+    fn templates_serves_only_plain_fixture_names() {
+        assert!(matches!(handle("h", "/templates/hidream_i1_dev-1.webp"), Some(Reply::Bytes(_, "image/webp"))));
+        let outside = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        assert!(matches!(handle("h", &format!("/templates/{outside}")), Some(Reply::NotFound)));
+        assert!(matches!(handle("h", "/templates/../../Cargo.toml"), Some(Reply::NotFound)));
     }
 }

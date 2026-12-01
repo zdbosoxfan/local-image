@@ -49,9 +49,10 @@ const TAG_XMP: u16 = 700;
 const TAG_PHOTOSHOP: u16 = 34377;
 /// Photoshop `ImageSourceData`: the layers of a layered TIFF.
 const TAG_IMAGE_SOURCE_DATA: u16 = 37724;
+const TAG_PREDICTOR: u16 = 317;
 
 /// `true` when [`encode`] writes little-endian (`II`) files: the `tiff` encoder writes the
-/// running target's byte order, and every target PhotoCraft builds for is little-endian.
+/// running target's byte order, and every target Local Image builds for is little-endian.
 /// Byte-order-sensitive payloads (Photoshop layer data) must be produced to match.
 pub fn writes_little_endian() -> bool {
     cfg!(target_endian = "little")
@@ -69,7 +70,7 @@ pub fn photoshop_tags(b: &[u8]) -> PhotoshopTags<'_> {
     let Some(entries) = file.entries_at(file.first_ifd) else { return (None, None) };
     let mut resources = None;
     let mut layers = None;
-    // Preserve the existing cap and last-duplicate policy without materializing payloads.
+    // At most 4096 entries; a repeated tag keeps its last value. Payloads are borrowed, not copied.
     for entry in entries.take(4096) {
         if !matches!(entry.tag, TAG_PHOTOSHOP | TAG_IMAGE_SOURCE_DATA) || !matches!(entry.ty, 1 | 2 | 6 | 7) {
             continue;
@@ -684,7 +685,7 @@ fn prepare(f: &File<'_>, dir: &Ifd, limits: &Limits, keep_associated: bool, whol
     // The largest frame a JPEG chunk declares, in decoded bytes: the `tiff` crate decodes each
     // chunk into a whole JPEG image of that size, with no limits, before taking its bytes.
     let mut jpeg_frame_bytes = 0u64;
-    if f.tag_uint(dir, 259) == Some(7) {
+    if f.tag_uint(dir, ifd::TAG_COMPRESSION) == Some(7) {
         let mut steps = (f.b.len() as u64).saturating_add(expected.saturating_mul(JPEG_HEADER_STEPS_PER_CHUNK));
         for i in 0..expected {
             let offset = dir.get(offsets_tag).and_then(|e| f.uint(e, i)).ok_or_else(|| err("JPEG chunk offset"))?;
@@ -885,7 +886,7 @@ fn prepare(f: &File<'_>, dir: &Ifd, limits: &Limits, keep_associated: bool, whol
     // The floating-point predictor makes the `tiff` crate read each row of a tile at its full
     // stored width (TileWidth, not clipped to the image) into a buffer of its own, outside the
     // scratch buffer: that row must fit the same cap.
-    if f.tag_uint(dir, 317) == Some(3) {
+    if f.tag_uint(dir, TAG_PREDICTOR) == Some(3) {
         let stored_row = cw.checked_mul(chunk_spp).and_then(|n| n.checked_mul(src.bytes()));
         if stored_row.is_none_or(|n| n > scratch_cap) {
             return Err(CodecError::LimitExceeded(format!("a {cw} sample wide predicted tile row")));
@@ -1395,8 +1396,6 @@ struct TagSet<'a> {
     reduced: bool,
 }
 
-/// Writes one image directory. (The `tiff` encoder only compresses through `write_data`, which
-/// takes every sample at once.)
 /// Canonical DPI fraction: integer resolutions use n/1; fractional values retain 0.001 dpi.
 fn dpi_rational(dpi: f32) -> Rational {
     let n = (dpi * 1000.0).round() as u32;
@@ -1407,6 +1406,8 @@ fn dpi_rational(dpi: f32) -> Rational {
     Rational { n: n / a, d: 1000 / a }
 }
 
+/// Writes one image directory. (The `tiff` encoder only compresses through `write_data`, which
+/// takes every sample at once.)
 fn write_one<C, K>(enc: &mut TiffEncoder<&mut Cursor<Vec<u8>>, K>, w: u32, h: u32, data: &[C::Inner], tags: &TagSet<'_>) -> tiff::TiffResult<()>
 where
     C: TiffColorType,

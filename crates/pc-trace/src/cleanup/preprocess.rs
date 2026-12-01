@@ -1,5 +1,5 @@
 //! Bilateral filtering follows Tomasi–Manduchi (ICCV 1998), a bounded 5×5 kernel.
-//! Palette assignment reuses the pinned vtracer Oklab implementation already in T1.
+//! Palette assignment reuses the pinned vtracer Oklab implementation in `colorfit::oklab`.
 //! Resampling weights bilinear taps by colour proximity to the nearest source sample;
 //! alpha is interpolated separately, and invisible RGB never contributes to visible colour.
 use super::{Options, Stats, check};
@@ -150,7 +150,7 @@ fn palette(pixels: &mut [u8], w: usize, h: usize, params: &Params, stats: &mut S
             }
         }
     }
-    // Tiny/no-core images retain T1's palette rather than inventing a background colour.
+    // Tiny/no-core images keep the base trace palette rather than inventing a background colour.
     if chosen.is_empty() {
         return Ok(());
     }
@@ -222,9 +222,10 @@ fn holes(pixels: &mut [u8], w: usize, h: usize, max_area: usize, stats: &mut Sta
         }
         visited[start] = true;
         let value: [u8; 4] = [pixels[start * 4], pixels[start * 4 + 1], pixels[start * 4 + 2], pixels[start * 4 + 3]];
+        // Transparent counters are always preserved.
         if value[3] != 255 {
             continue;
-        } // Transparent counters are always preserved.
+        }
         queue.clear();
         queue.push(start);
         let (mut head, mut edge, mut boundary, mut uniform) = (0, false, None, true);

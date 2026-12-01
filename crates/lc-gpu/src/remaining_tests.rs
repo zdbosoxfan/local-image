@@ -509,7 +509,7 @@ fn native_calibration_negative_hdr_and_zero_luminance_match() {
 }
 
 #[test]
-fn ds_finding_hidden_overlay_uses_primary_image() {
+fn hidden_mask_overlay_uses_primary_image() {
     let gpu_device = crate::test_device().unwrap_or_else(device);
     let g = &*gpu_device;
     let _scope = crate::ctx::RenderScope::new(g);
@@ -537,7 +537,7 @@ fn ds_finding_hidden_overlay_uses_primary_image() {
 }
 
 #[test]
-fn ds_finding_zero_skin_hue_range_is_finite_on_gpu() {
+fn zero_skin_hue_range_is_finite_on_gpu() {
     let gpu_device = crate::test_device().unwrap_or_else(device);
     let g = &*gpu_device;
     let _scope = crate::ctx::RenderScope::new(g);
@@ -554,11 +554,11 @@ fn ds_finding_zero_skin_hue_range_is_finite_on_gpu() {
 }
 
 #[test]
-fn develop_c_full_scalar_opacity_mixed_masks_and_skin_overlay_match() {
+fn full_scalar_opacity_mixed_masks_and_skin_overlay_match() {
     use lightcraft_develop::{Effects, LayerTools, Light, MaskOp, SkinTone};
     let gpu_device = device();
     let g = &*gpu_device;
-    eprintln!("develop-c GPU: {} {:?}", g.info.name, g.info.device_type);
+    eprintln!("mask GPU: {} {:?}", g.info.name, g.info.device_type);
     let _scope = crate::ctx::RenderScope::new(g);
     let src = input(47, 33);
     let info = SourceInfo::default();

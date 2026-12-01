@@ -653,10 +653,7 @@ fn parse_xmp_within(s: &str, flattened_key_bytes: usize) -> Result<XmpData, XmpE
         label: first("xmp:Label"),
         ..Default::default()
     };
-    m.iso = num("exif:ISOSpeedRatings").or_else(|| num("exifEX:PhotographicSensitivity")).filter(|v| *v > 0.0).map(|v| v as u32);
-    if let Some(v) = props.get("exif:ISOSpeedRatings").and_then(|v| v.first()).and_then(|s| parse_number(s)) {
-        m.iso = Some(v as u32);
-    }
+    m.iso = [num("exif:ISOSpeedRatings"), num("exifEX:PhotographicSensitivity")].into_iter().flatten().find(|v| *v > 0.0).map(|v| v as u32);
     if let Some(spec) = props.get("exifEX:LensSpecification").filter(|v| v.len() == 4) {
         let v: Vec<f64> = spec.iter().filter_map(|s| parse_number(s)).collect();
         if v.len() == 4 {
@@ -1017,6 +1014,24 @@ mod tests {
         assert_eq!(read("True").copyright_url.as_deref(), Some("https://example.org/c"));
     }
 
+    /// A zero or negative `exif:ISOSpeedRatings` is "no ISO" (as in the EXIF reader), not `Some(0)`, and
+    /// must not hide a valid `exifEX:PhotographicSensitivity`.
+    #[test]
+    fn non_positive_iso_is_ignored() {
+        let read = |attrs: &str| {
+            let x = format!(
+                r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+                <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:exifEX="http://cipa.jp/exif/1.0/" {attrs}/>
+                </rdf:RDF></x:xmpmeta>"#
+            );
+            parse_xmp(&x).unwrap().metadata.iso
+        };
+        assert_eq!(read(r#"exif:ISOSpeedRatings="0" exifEX:PhotographicSensitivity="400""#), Some(400));
+        assert_eq!(read(r#"exif:ISOSpeedRatings="-100""#), None);
+        assert_eq!(read(r#"exif:ISOSpeedRatings="0""#), None);
+        assert_eq!(read(r#"exif:ISOSpeedRatings="200""#), Some(200));
+    }
+
     #[test]
     fn malformed_inputs() {
         assert!(parse_xmp("<a><b></a>").is_ok() || parse_xmp("<a><b></a>").is_err());
@@ -1310,11 +1325,7 @@ mod tests {
         assert!(t.elapsed() < std::time::Duration::from_secs(5), "took {:?}", t.elapsed());
         assert_eq!(unescape_attr("&lt;a&gt; &#x10FFFF; C&#0000000097;non &unknownreference;"), "<a> \u{10FFFF} Canon &unknownreference;");
     }
-}
 
-#[cfg(test)]
-mod sony_dji_tests {
-    use super::*;
     #[test]
     fn dji_namespace_aliases_telemetry_and_verbatim_export_roundtrip() {
         let x = r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:d="http://www.dji.com/drone-dji/1.0/" d:AbsoluteAltitude="+100.0" d:RelativeAltitude="+12.500" d:GimbalYawDegree="-45.25" d:FlightYawDegree="+98.1" d:GpsLatitude="43.5" d:GpsLongtitude="-110.4" d:FlightXSpeed="1.2" d:FlightYSpeed="-2.3" d:FlightZSpeed="0.5" d:RtkStdLat="0.012"><d:GimbalPitchDegree>-90</d:GimbalPitchDegree><d:GimbalRollDegree>0</d:GimbalRollDegree><d:CustomValue>a &amp; b</d:CustomValue></rdf:Description>"#;
@@ -1384,10 +1395,7 @@ mod sony_dji_tests {
         assert_eq!(parsed.metadata.make.as_deref(), Some("Camera"));
         assert!(parsed.property_keys_truncated, "the parse result reports omitted flattened properties");
     }
-}
 
-#[cfg(test)]
-mod dji_gps_tests {
     #[test]
     fn dji_coordinates_fill_missing_gps_without_changing_standard_position_or_altitude() {
         use lightcraft_tiff::{IfdBuilder, TiffWriter, Value, tags};

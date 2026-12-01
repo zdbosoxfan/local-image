@@ -1,5 +1,5 @@
 //! Affinity model -> ordinary native layers. All caches are bounds-limited and detached.
-use super::{cancelled, paint};
+use super::{MAX_COORDINATE, cancelled, paint};
 use crate::{Error, model};
 use photocraft_doc::{
     Affine, BlendMode, DesignUnits, FillRule, Knot, Layer, LayerContent, Path, PathOp, PixelFormat, Rect, ShapeLayer, Size, Subpath, Surface, VectorMask,
@@ -82,7 +82,7 @@ impl<'a, 'b> State<'a, 'b> {
         Ok(())
     }
     pub(super) fn affine(&self, m: Affine) -> Result<(), Error> {
-        if m.m.iter().all(|v| v.is_finite() && v.abs() <= 1_000_000.) { Ok(()) } else { Err(Error::Limit("transform coordinates")) }
+        if m.m.iter().all(|&v| in_range(v)) { Ok(()) } else { Err(Error::Limit("transform coordinates")) }
     }
     pub(super) fn path(&mut self, p: &model::Path, m: Affine, even: bool) -> Result<Path, Error> {
         let n = p.subpaths.iter().map(|p| p.segments.len() + 1).sum::<usize>();
@@ -110,11 +110,7 @@ impl<'a, 'b> State<'a, 'b> {
             {
                 knots[0].in_ctrl = last.in_ctrl;
             }
-            if knots
-                .iter()
-                .flat_map(|k| [k.anchor, k.in_ctrl, k.out_ctrl])
-                .any(|p| !p.x.is_finite() || !p.y.is_finite() || p.x.abs() > 1_000_000. || p.y.abs() > 1_000_000.)
-            {
+            if knots.iter().flat_map(|k| [k.anchor, k.in_ctrl, k.out_ctrl]).any(|p| !in_range(p.x) || !in_range(p.y)) {
                 return Err(Error::Limit("path coordinates"));
             }
             subpaths.push(Subpath { closed: s.closed, knots, op: if subpaths.is_empty() { PathOp::Combine } else { PathOp::Join } });
@@ -162,6 +158,27 @@ impl<'a, 'b> State<'a, 'b> {
         self.supported += 1;
         Ok(layer)
     }
+    /// Charges, parses and builds the transform from an image's CMYK profile to sRGB.
+    fn cmyk_transform(&mut self, image: &model::Image) -> Result<photocraft_cms::Transform, Error> {
+        self.bytes = self.bytes.saturating_add(8 << 20).saturating_add(image.profile.as_ref().map_or(0, |p| (p.len() as u64).saturating_mul(8)));
+        if self.bytes > self.options.limits.decompressed_bytes {
+            return Err(Error::Limit("CMYK transform bytes"));
+        }
+        let profile = if let Some(bytes) = &image.profile {
+            let profile = photocraft_cms::Profile::parse(bytes).map_err(|_| Error::Malformed("invalid CMYK profile"))?;
+            if profile.color_space == photocraft_cms::ColorSpace::Cmyk {
+                profile
+            } else {
+                self.warn("colour-profile", "Affinity document", "The embedded profile is not CMYK; CMYK pixels use the built-in coated CMYK profile.");
+                photocraft_cms::Builtin::CoatedCmyk.profile().clone()
+            }
+        } else {
+            self.warn("colour-profile", "Affinity document", "CMYK pixels use the built-in coated CMYK profile because no source profile is embedded.");
+            photocraft_cms::Builtin::CoatedCmyk.profile().clone()
+        };
+        photocraft_cms::Transform::new(&profile, photocraft_cms::Builtin::Srgb.profile(), photocraft_cms::Intent::RelativeColorimetric, true)
+            .map_err(|_| Error::Malformed("CMYK source transform"))
+    }
     pub(super) fn image(&mut self, image: &model::Image, m: Affine) -> Result<Surface, Error> {
         let count = u64::from(image.width) * u64::from(image.height);
         if count == 0 || count > crate::raster::MAX_PIXELS || count > self.options.limits.pixels {
@@ -184,37 +201,13 @@ impl<'a, 'b> State<'a, 'b> {
                     return Err(Error::Malformed("CMYK length"));
                 }
                 let key = image.profile.as_ref().map_or(0, |p| std::sync::Arc::as_ptr(p) as usize);
-                if !self.cmyk.contains_key(&key) {
-                    self.bytes = self.bytes.saturating_add(8 << 20).saturating_add(image.profile.as_ref().map_or(0, |p| (p.len() as u64).saturating_mul(8)));
-                    if self.bytes > self.options.limits.decompressed_bytes {
-                        return Err(Error::Limit("CMYK transform bytes"));
+                let transform: &photocraft_cms::Transform = match self.cmyk.get(&key) {
+                    Some(transform) => transform,
+                    None => {
+                        let transform = self.cmyk_transform(image)?;
+                        self.cmyk.entry(key).or_insert(transform)
                     }
-                    let profile = if let Some(bytes) = &image.profile {
-                        let profile = photocraft_cms::Profile::parse(bytes).map_err(|_| Error::Malformed("invalid CMYK profile"))?;
-                        if profile.color_space == photocraft_cms::ColorSpace::Cmyk {
-                            profile
-                        } else {
-                            self.warn(
-                                "colour-profile",
-                                "Affinity document",
-                                "The embedded profile is not CMYK; CMYK pixels use the built-in coated CMYK profile.",
-                            );
-                            photocraft_cms::Builtin::CoatedCmyk.profile().clone()
-                        }
-                    } else {
-                        self.warn(
-                            "colour-profile",
-                            "Affinity document",
-                            "CMYK pixels use the built-in coated CMYK profile because no source profile is embedded.",
-                        );
-                        photocraft_cms::Builtin::CoatedCmyk.profile().clone()
-                    };
-                    let transform =
-                        photocraft_cms::Transform::new(&profile, photocraft_cms::Builtin::Srgb.profile(), photocraft_cms::Intent::RelativeColorimetric, true)
-                            .map_err(|_| Error::Malformed("CMYK source transform"))?;
-                    self.cmyk.insert(key, transform);
-                }
-                let transform = self.cmyk.get(&key).ok_or(Error::Malformed("CMYK transform"))?;
+                };
                 let mut out = vec![0f32; count as usize * 4];
                 for (index, (input, output)) in v.as_chunks::<5>().0.iter().zip(out.as_chunks_mut::<4>().0.iter_mut()).enumerate() {
                     if index % 65536 == 0 {
@@ -465,7 +458,7 @@ pub(super) fn convert(
         width += w;
         height = height.max(h);
     }
-    if width > 1_000_000. || height > 1_000_000. || width.ceil() * height.ceil() > options.limits.pixels as f64 {
+    if width > MAX_COORDINATE || height > MAX_COORDINATE || width.ceil() * height.ceil() > options.limits.pixels as f64 {
         return Err(Error::Limit("canvas pixels"));
     }
     let size = Size::new(width.ceil() as u32, height.ceil() as u32);
@@ -475,18 +468,14 @@ pub(super) fn convert(
         state.affine(m)?;
         let mut nodes = state.nodes(&s.nodes, m, 1, &native, s, &mut std::collections::HashSet::new())?;
         state.charge_layers(1)?;
+        let x = m.m[4] + s.bounds.x0 * scale;
+        let outline = Path::new(vec![Subpath::polygon(&[(x, 0.), (x + w, 0.), (x + w, h), (x, h)])]);
         if !s.transparent {
             state.charge_layers(1)?;
-            let path = Path::new(vec![Subpath::polygon(&[
-                (m.m[4] + s.bounds.x0 * scale, 0.),
-                (m.m[4] + s.bounds.x0 * scale + w, 0.),
-                (m.m[4] + s.bounds.x0 * scale + w, h),
-                (m.m[4] + s.bounds.x0 * scale, h),
-            ])]);
             nodes.insert(
                 0,
                 state.shape(
-                    path,
+                    outline.clone(),
                     &[crate::paint::Paint::Solid(crate::paint::Color::Rgb { r: 1., g: 1., b: 1., a: 1. })],
                     &[],
                     Affine::IDENTITY,
@@ -497,11 +486,9 @@ pub(super) fn convert(
             state.supported = state.supported.saturating_sub(1);
         }
         // Each spread retains its original page clipping after placement into a larger canvas.
-        let x = m.m[4] + s.bounds.x0 * scale;
-        let clip = Path::new(vec![Subpath::polygon(&[(x, 0.), (x + w, 0.), (x + w, h), (x, h)])]);
         let mut page = Layer::group("Affinity page", nodes);
-        page.vector.clip = Some(clip.clone());
-        page.vector_mask = Some(VectorMask::new(clip));
+        page.vector.clip = Some(outline.clone());
+        page.vector_mask = Some(VectorMask::new(outline));
         layers.push(page);
     }
     fn tree_depth(layers: &[Layer], depth: usize) -> usize {
@@ -520,11 +507,14 @@ pub(super) fn convert(
     }
     Ok(ImportedScene { size, resolution_dpi: options.dpi, units: DesignUnits::Pixels, layers, symbols: vec![], warnings: state.warnings })
 }
-fn affine(m: model::Affine) -> Affine {
+pub(super) fn affine(m: model::Affine) -> Affine {
     Affine { m: m.0 }
 }
+fn in_range(v: f64) -> bool {
+    v.is_finite() && v.abs() <= MAX_COORDINATE
+}
 fn rect_of(points: &[Point]) -> Result<Rect, Error> {
-    if points.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || p.x.abs() > 1_000_000. || p.y.abs() > 1_000_000.) {
+    if points.iter().any(|p| !in_range(p.x) || !in_range(p.y)) {
         return Err(Error::Limit("pixel bounds"));
     }
     let x0 = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min).floor();

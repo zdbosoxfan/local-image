@@ -916,8 +916,8 @@ fn parse_limits(v: &str) -> Option<(u64, u64)> {
         }
         n => {
             let mb: u64 = n.trim_end_matches("mib").trim_end_matches("mb").trim().parse().ok()?;
-            let b = mb.max(1) << 20;
-            Some((b, 2 * b))
+            let b = mb.max(1).checked_mul(1 << 20)?;
+            Some((b, b.checked_mul(2)?))
         }
     }
 }
@@ -1048,6 +1048,15 @@ mod tests {
         assert_eq!(super::parse_limits("512MiB"), Some((512 << 20, 1024 << 20)));
         assert_eq!(super::parse_limits(""), None);
         assert_eq!(super::parse_limits("lots"), None);
+    }
+
+    /// A size whose byte counts do not fit in u64 is no override, not a wrapped (zero) limit.
+    #[test]
+    fn limits_override_refuses_a_size_that_overflows() {
+        let largest = (1u64 << 43) - 1;
+        assert_eq!(super::parse_limits(&largest.to_string()), Some((largest << 20, largest << 21)));
+        assert_eq!(super::parse_limits(&(1u64 << 43).to_string()), None);
+        assert_eq!(super::parse_limits(&(1u64 << 44).to_string()), None);
     }
 
     /// An upload that runs out of device memory fails the render instead of panicking: it went

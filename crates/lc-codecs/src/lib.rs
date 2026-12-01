@@ -26,7 +26,7 @@ pub use encode::{
     ChromaSubsampling, EncodeImage, EncodeMeta, Samples, TiffCompression, encode_avif, encode_jpeg, encode_png, encode_tiff, encode_webp_lossless,
 };
 pub use sniff::{Format, sniff};
-pub use sniff::{PHOTO_EXTENSIONS, RAW_EXTENSIONS, is_readable_extension, raw_from_extension, readable_extensions, writable_extensions};
+pub use sniff::{PHOTO_EXTENSIONS, RAW_EXTENSIONS, is_readable_extension, readable_extensions};
 pub use space::{NamedSpace, SourceSpace, SpaceOrigin, Trc};
 
 use li_raster::{GrayFrame, RgbFrame, Rgba8};

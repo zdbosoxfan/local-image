@@ -33,6 +33,7 @@ use lightcraft_develop::{Hsl, VignetteStyle, WbMode, Wheel as LcWheel};
 use lightcraft_geom::Point;
 use photocraft_algo::camera_raw::{CameraRaw, Wheel};
 use photocraft_algo::lens::LensCorrection;
+use photocraft_cms::builtin::linear_rec2020;
 use photocraft_cms::{ColorSpace, Curve, Profile, Transform, TransformOptions};
 use photocraft_geom::Rect;
 use photocraft_raster::{Surface, from_rgba_into};
@@ -101,11 +102,6 @@ pub fn identity_json() -> Value {
 pub const HIDDEN_SECTIONS: [&str; 4] = ["calibration", "crop", "geometry", "lensProfile"];
 
 // Colour
-
-/// Linear Rec.2020 (the develop engine's working space) as an ICC profile.
-pub fn linear_rec2020() -> &'static Profile {
-    photocraft_cms::builtin::linear_rec2020()
-}
 
 /// Converts between a document's RGB profile and linear Rec.2020.
 pub enum Conv {

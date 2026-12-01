@@ -1,15 +1,9 @@
 use li_ai::comfy::ObjectInfo;
 use li_ai::custom::{CustomWorkflow, Field, FieldKind, Inputs, basic_fields, from_api, import, list, prepare, save, ui_to_api};
 use serde_json::{Value, json};
-use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let mut p = std::env::temp_dir();
-    p.push(format!("li-ai-custom-{}-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos(), tag));
-    std::fs::create_dir_all(&p).unwrap();
-    p
-}
+use crate::support::TempDir;
 
 fn minimal_api() -> Value {
     json!({
@@ -259,22 +253,20 @@ fn prepare_output_keeps_only_selected_image_saver() {
 
 #[test]
 fn list_ignores_non_json_files_and_sorts_case_insensitively() {
-    let dir = temp_dir("list-ignore");
+    let dir = TempDir::new("custom-list-ignore");
     let a = from_api("A", minimal_api()).unwrap();
     let b = from_api("b", minimal_api()).unwrap();
-    save(&a, &dir).unwrap();
-    save(&b, &dir).unwrap();
-    std::fs::write(dir.join("notes.txt"), b"not json").unwrap();
-    std::fs::create_dir(dir.join("subdir")).unwrap();
-    let got = list(&dir);
+    save(&a, dir.path()).unwrap();
+    save(&b, dir.path()).unwrap();
+    std::fs::write(dir.path().join("notes.txt"), b"not json").unwrap();
+    std::fs::create_dir(dir.path().join("subdir")).unwrap();
+    let got = list(dir.path());
     assert_eq!(got, vec![a, b]);
 
     let missing =
         std::env::temp_dir().join(format!("li-ai-custom-missing-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
     let _ = std::fs::remove_dir_all(&missing);
     assert!(list(&missing).is_empty());
-
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

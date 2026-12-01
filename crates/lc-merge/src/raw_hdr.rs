@@ -451,7 +451,6 @@ pub fn merge_raw_hdr(raws: &[RawImage], options: &HdrOptions, progress: &Progres
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use crate::frame::FrameColor;
@@ -553,7 +552,7 @@ mod tests {
         (sum / count as f64).sqrt()
     }
 
-    fn old_frames(raws: &[RawImage]) -> Vec<Frame> {
+    fn demosaic_first_frames(raws: &[RawImage]) -> Vec<Frame> {
         raws.iter()
             .map(|raw| Frame {
                 image: raw.develop(lightcraft_raw::Method::Auto).unwrap(),
@@ -573,13 +572,13 @@ mod tests {
         let raws: Vec<_> = [0.125, 1.0, 8.0].into_iter().map(|e| capture(192, 128, e, window_scene, (0.0, 0.0))).collect();
         let options = HdrOptions { align: false, deghost: Deghost::None };
         let merged = merge_raw_hdr(&raws, &options, &crate::no_progress).unwrap();
-        let old = hdr::merge_hdr(old_frames(&raws), &options, &crate::no_progress).unwrap();
-        let (new_rmse, old_rmse) = (cfa_rmse(&merged, window_scene, 8), cfa_rmse(&old, window_scene, 8));
-        eprintln!("CFA window RMSE new={new_rmse:.9} old={old_rmse:.9}");
+        let demosaic_first = hdr::merge_hdr(demosaic_first_frames(&raws), &options, &crate::no_progress).unwrap();
+        let (sensor_fusion_rmse, demosaic_first_rmse) = (cfa_rmse(&merged, window_scene, 8), cfa_rmse(&demosaic_first, window_scene, 8));
+        eprintln!("CFA window RMSE sensor_fusion={sensor_fusion_rmse:.9} demosaic_first={demosaic_first_rmse:.9}");
         assert_eq!(merged.reference, 1);
         assert!(merged.radiance.get(120, 60)[1] > 3.99);
-        assert!(new_rmse < 2e-6, "CFA radiance error {new_rmse}");
-        assert!(new_rmse <= old_rmse + 2e-6, "sensor fusion {new_rmse} vs demosaic-first {old_rmse}");
+        assert!(sensor_fusion_rmse < 2e-6, "CFA radiance error {sensor_fusion_rmse}");
+        assert!(sensor_fusion_rmse <= demosaic_first_rmse + 2e-6, "sensor fusion {sensor_fusion_rmse} vs demosaic-first {demosaic_first_rmse}");
         assert_eq!(merged.baseline_exposure, 0.25);
         assert!(matches!(&merged.color, FrameColor::Camera(_)));
         if let FrameColor::Camera(color) = &merged.color {
@@ -787,7 +786,7 @@ mod tests {
         assert!(matches!(merge_raw_hdr(&raws, &HdrOptions::default(), &crate::no_progress), Err(MergeError::Mismatch(_))));
     }
 
-    /// Owner originals and all derivatives stay outside versioned fixtures.
+    /// Reads a local bracket from `LOCAL_IMAGE_OWNER_SHOTS`; no originals or crops are committed.
     /// Full decoding is sequential; only three 128×128 normalized CFA crops are
     /// retained. This is a real sensor smoke/parity sample, not a calibrated
     /// quality measurement (there is no independent scene radiance ground truth).
@@ -880,7 +879,7 @@ mod tests {
         let start = std::time::Instant::now();
         let result = merge_raw_hdr(&crops, &options, &crate::no_progress).unwrap();
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-        let old = hdr::merge_hdr(old_frames(&crops), &options, &crate::no_progress).unwrap();
+        let demosaic_first = hdr::merge_hdr(demosaic_first_frames(&crops), &options, &crate::no_progress).unwrap();
         assert!(result.radiance.data.iter().flatten().all(|v| v.is_finite()));
         assert_eq!((result.radiance.width, result.radiance.height), (128, 128));
         let reference = &crops[result.reference];
@@ -890,7 +889,7 @@ mod tests {
             for x in 8..120 {
                 for sample in 0..reference.cpp {
                     let c = reference.cfa.as_ref().map_or(sample, |cfa| cfa.color_at(x, y) as usize);
-                    difference += f64::from(result.radiance.get(x, y)[c] - old.radiance.get(x, y)[c]).powi(2);
+                    difference += f64::from(result.radiance.get(x, y)[c] - demosaic_first.radiance.get(x, y)[c]).powi(2);
                     observations += 1;
                 }
             }
@@ -898,7 +897,7 @@ mod tests {
         let difference = (difference / observations as f64).sqrt();
         let max_radiance = result.radiance.data.iter().flatten().copied().fold(f32::NEG_INFINITY, f32::max);
         eprintln!(
-            "owner 3x128px sensor crop: fusion_ms={elapsed:.3} sensor_old_difference_RMSE={difference:.9} max_linear={max_radiance:.6} EV={:?}",
+            "owner 3x128px sensor crop: fusion_ms={elapsed:.3} sensor_vs_demosaic_first_RMSE={difference:.9} max_linear={max_radiance:.6} EV={:?}",
             result.ev
         );
         assert!(max_radiance > 0.0);

@@ -45,28 +45,22 @@ pub(crate) fn parse(bytes: &[u8]) -> Option<Embedded> {
 }
 
 fn parse_resources(bytes: &[u8]) -> Option<Embedded> {
-    let mut reader = Reader { bytes, offset: 0 };
+    let mut records = ResourceRecords { rest: bytes };
     let (mut exif, mut xmp) = (None, None);
-    while reader.offset < bytes.len() {
-        if reader.take(4)? != b"8BIM" {
+    for record in records.by_ref() {
+        if record.signature != b"8BIM" {
             return None;
         }
-        let id = reader.u16()?;
-        let name_length = usize::from(*reader.take(1)?.first()?);
-        let pascal_length = 1usize.checked_add(name_length)?.checked_add(1)? & !1;
-        reader.take(pascal_length.checked_sub(1)?)?;
-        let data_length = usize::try_from(reader.u32()?).ok()?;
-        let data = reader.take(data_length)?;
-        if !data_length.is_multiple_of(2) {
-            reader.take(1)?;
-        }
-        match id {
+        match record.id {
             1058 if exif.is_some() => return None,
-            1058 => exif = Some(data),
+            1058 => exif = Some(record.data),
             1060 if xmp.is_some() => return None,
-            1060 => xmp = Some(std::str::from_utf8(data).ok()?),
+            1060 => xmp = Some(std::str::from_utf8(record.data).ok()?),
             _ => {}
         }
+    }
+    if !records.rest.is_empty() {
+        return None;
     }
 
     Some(Embedded {
@@ -74,6 +68,44 @@ fn parse_resources(bytes: &[u8]) -> Option<Embedded> {
         xmp: xmp.map(|text| text.trim_end_matches('\0').to_string()),
         ..Default::default()
     })
+}
+
+/// One Photoshop image-resource record: signature, id, a Pascal name padded to even length,
+/// a 32-bit data length and the data padded to even length.
+pub(crate) struct ResourceRecord<'a> {
+    pub(crate) signature: &'a [u8],
+    pub(crate) id: u16,
+    pub(crate) data: &'a [u8],
+    /// The whole record, padding included.
+    pub(crate) raw: &'a [u8],
+}
+
+/// Walks a resource stream. `MIB8` records are little-endian. Walking stops at a record that is
+/// cut short or has an unknown signature, leaving it and everything after it in `rest`.
+pub(crate) struct ResourceRecords<'a> {
+    pub(crate) rest: &'a [u8],
+}
+
+impl<'a> Iterator for ResourceRecords<'a> {
+    type Item = ResourceRecord<'a>;
+
+    fn next(&mut self) -> Option<ResourceRecord<'a>> {
+        let bytes = self.rest;
+        let signature = bytes.get(..4)?;
+        let little = signature == b"MIB8";
+        if !little && !matches!(signature, b"8BIM" | b"MeSa" | b"AgHg" | b"PHUT" | b"DCSR") {
+            return None;
+        }
+        let id = bytes.get(4..6)?.try_into().ok().map(if little { u16::from_le_bytes } else { u16::from_be_bytes })?;
+        let size_at = 6 + (1 + usize::from(*bytes.get(6)?)).next_multiple_of(2);
+        let size = bytes.get(size_at..size_at + 4)?.try_into().ok().map(if little { u32::from_le_bytes } else { u32::from_be_bytes })?;
+        let size = usize::try_from(size).ok()?;
+        let data_at = size_at + 4;
+        let data_end = data_at.checked_add(size)?;
+        let end = data_end.checked_add(size % 2).filter(|end| *end <= bytes.len())?;
+        self.rest = &bytes[end..];
+        Some(ResourceRecord { signature, id, data: &bytes[data_at..data_end], raw: &bytes[..end] })
+    }
 }
 
 #[cfg(test)]
@@ -288,6 +320,18 @@ mod tests {
         truncated_record.pop();
         assert_eq!(embedded(&truncated_record), Embedded::default());
     }
+
+    #[test]
+    fn psd_rejects_resource_records_with_another_signature() {
+        let exif = crate::write_exif(&dated_metadata());
+        for signature in [b"MeSa", b"MIB8", b"XXXX"] {
+            let mut foreign = resource(4000, b"", &[1, 2]);
+            foreign[..4].copy_from_slice(signature);
+            let resources = [resource(1058, b"", &exif), foreign].concat();
+            assert_eq!(embedded(&image(1, &[], &resources)), Embedded::default(), "{signature:?}");
+        }
+    }
+
     #[test]
     fn strict_extraction_rejects_forgiving_xmp_syntax() {
         for attrs in

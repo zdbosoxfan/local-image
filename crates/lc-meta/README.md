@@ -16,16 +16,30 @@ Photo metadata: EXIF, XMP (read + write), IPTC-IIM, and the containers that carr
 | `write_xmp(&Metadata, Option<&str>) -> String` | Complete `<?xpacket?>` packet; the second argument is LightCraft's full develop settings JSON. |
 | `parse_iptc(&[u8]) -> Metadata` | IIM record 2: title (2:5), keywords (2:25), by-line (2:80), copyright (2:116), caption (2:120), date/time created (2:55/2:60). |
 | `extract(&[u8]) -> Metadata` | Everything for a whole file. Precedence: EXIF → IPTC fills gaps → XMP overrides user fields (rating, label, title, caption, artist, copyright, keywords, GPS) and fills the rest. |
+| `write_xmp_lc(&Metadata, &[(&str, &str)]) -> String` | `write_xmp` with any number of simple `lc:<name>` properties. |
+| `merge_xmp(existing, fresh, MergeRules)` | Merges a freshly written packet into an existing sidecar, keeping everything the writer does not own byte for byte. `normalize_xmp_geometry` rewrites only the pixel-geometry values of a packet for upright replacement pixels. |
+| `upright_xmp(&str) -> Cow<str>` | Sets TIFF orientation in a packet to 1 and leaves every other byte alone. |
+| `read_file_info` / `try_write_file_info` / `copyright_xmp` | File Info for the Library and editor: read, apply a partial edit without losing unedited properties, and build Save for Web's privacy-limited packet. |
+| `write_exif(&Metadata) -> Vec<u8>` | A TIFF-structured Exif block (IFD0, Exif IFD, GPS IFD). `exif_ifd` is its Exif IFD alone, for writers such as DNG that build their own IFD0. |
+| `preserve_tiff_metadata(original, encoded)` | Carries the original EXIF/GPS, IPTC and private metadata into an already encoded flat TIFF. |
+| `tag_rows(&Tiff)` / `file_tag_rows(&[u8])` | Every EXIF / TIFF / GPS tag as readable rows (the Info panel's "All Metadata"). |
+| `parse_gpx(&str) -> Result<Tracklog>` | GPX 1.0 / 1.1 track logs; `Tracklog` gives the position at a capture time for geotagging. |
+| `cr3` | The Canon CR3 container: metadata blocks, XMP, and the JPEG and raw tracks. |
 
 `Metadata` carries camera (make, model, serial, software), lens (make, model, serial, specification), capture
 (date-time with UTC offset and milliseconds, exposure time, f-number, ISO incl. extended ISO, focal length and
 35 mm equivalent, flash, exposure bias, program, metering, white balance), orientation, GPS, dimensions and the
 user fields (artist, copyright, title, caption, keywords, hierarchical keywords, rating −1…5, colour label).
+Sony maker notes (`SonyMetadata`) and DJI's XMP namespace (`DjiMetadata`) are read into `Metadata::sony` and
+`Metadata::dji`.
 
 ## XMP namespaces
 
-Written: `dc`, `xmp`, `photoshop`, `exif`, `exifEX`, `tiff`, `lr` (`hierarchicalSubject`) and ours,
-`lc` = `http://ns.lightcraft.app/lc/1.0/` (`lc:settings`, an opaque JSON string). Reading canonicalises
+Written: `dc`, `xmp`, `xmpRights`, `photoshop`, `exif`, `exifEX`, `tiff`, `Iptc4xmpCore`, `lr`
+(`hierarchicalSubject`), `drone-dji` (DJI telemetry read from the source) and ours,
+`lc` = `http://ns.lightcraft.app/lc/1.0/` (`lc:settings`, an opaque JSON string, and other `lc:` flags). The
+packet also declares `aux`, `mwg-rs`, `stArea` and `stDim`. Read only: `crs` (other raw developers' settings)
+and `Iptc4xmpExt` (location structures, for privacy checks). Reading canonicalises
 prefixes by namespace URI, handles attribute and element forms, `rdf:Seq`/`Bag`/`Alt` (x-default first),
 `rdf:parseType="Resource"` and nested-description structs, predefined and numeric entities. Nesting depth
 and node count are limited.
@@ -41,4 +55,6 @@ CIPA DC-008 (Exif 2.32), TIFF 6.0, Adobe DNG 1.7 (tag numbers), ISO 16684-1 / Ad
 Parts 1–3 (packet, RDF serialisation, standard schemas, JPEG extended XMP), IPTC-IIM 4.2 and the IPTC Photo
 Metadata Standard, ITU-T T.81 (JPEG markers), ICC.1 (APP2 embedding), PNG Specification 3rd ed. (`eXIf`,
 `iTXt`), the WebP RIFF container specification, Adobe Photoshop File Format Specification (image resource
-blocks). XML parsing: `quick-xml` (MIT). No third-party metadata code was consulted.
+blocks). XML parsing: `quick-xml` (MIT). The Sony maker-note layouts and DJI namespace semantics were
+implemented independently with ExifTool as a reference; [`docs/PORTS.md`](../../docs/PORTS.md) records the version
+and licence.

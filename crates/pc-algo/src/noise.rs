@@ -49,16 +49,14 @@ pub(crate) fn add(src: &Image, out: Rect, ctx: &Ctx, amount: f32, dist: Distribu
     res
 }
 
-/// Median over a disc of `radius`; with `threshold`, a pixel is replaced only
-/// when it differs from the median by more than `threshold` levels.
-/// Median (and Dust & Scratches with a `threshold`) over a circular window of `radius`.
+/// Median over a circular window of `radius`. With a `threshold` (Dust & Scratches), a pixel is
+/// replaced only when it differs from the median by more than `threshold` levels.
 ///
 /// Radii above 2 use a sliding histogram per row (Huang's algorithm, as Pinta does): moving one
 /// pixel right removes the window's left edge and adds its right edge, one sample per window row,
 /// and a running pointer tracks the median bin, so the cost is O(r) per pixel instead of the
-/// O(r²) gather and selection (a 100 px Median on 24 MP went from minutes to seconds). Values
-/// are binned at 1/4095, finer than an 8-bit step and invisible at 16 bits; images with values
-/// outside 0–1 (32-bit HDR) keep the exact path.
+/// O(r²) gather and selection. Values are binned at 1/4095, finer than an 8-bit step and
+/// invisible at 16 bits; images with values outside 0–1 (32-bit HDR) keep the exact path.
 pub(crate) fn median(src: &Image, out: Rect, radius: f32, threshold: Option<f32>) -> Vec<f32> {
     let r = radius.max(0.0).round() as i32;
     if r == 0 {

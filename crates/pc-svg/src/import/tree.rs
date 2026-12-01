@@ -546,10 +546,10 @@ fn blend(b: usvg::BlendMode) -> BlendMode {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_names_use_labels_and_stroked_paths_are_charged_once() {
+    fn names_use_labels_and_stroked_paths_are_charged_once() {
         let source = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><path id="named" data-name="Label" d="M1 5L10 5" fill="none" stroke="black"/><path d="M1 10L10 10" fill="none" stroke="black"/></svg>"#;
         let mut options = ImportOptions::default();
         let normalized = usvg::Tree::from_data(source, &usvg::Options::default()).unwrap();

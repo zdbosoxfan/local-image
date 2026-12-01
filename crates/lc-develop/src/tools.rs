@@ -1,7 +1,7 @@
 //! Settings of the toolset upgrades: raw processing (demosaic, highlight reconstruction, capture
 //! sharpening), lens profiles from the lens database, the tone equalizer and colour calibration.
 //! Default sections remain omitted from JSON, so older settings still load. Explicit saved
-//! methods retain their meaning; Automatic now selects by sensor noise and may render differently.
+//! methods keep their meaning; Automatic selects by sensor noise.
 
 use serde::{Deserialize, Serialize};
 

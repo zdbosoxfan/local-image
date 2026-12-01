@@ -218,7 +218,7 @@ pub fn prepare(doc: &Document, projection: Option<&dyn Projection>) -> Result<Do
         }
         if layer.vector.live.is_some() || layer.vector.clip.is_some() {
             out = projection
-                .ok_or_else(|| IoError::Unsupported("PSD live/crop export requires the common feature projection (18–20 / vector crop)".into()))?
+                .ok_or_else(|| IoError::Unsupported("PSD live/crop export requires the common feature projection".into()))?
                 .layer(source, layer)
                 .map_err(IoError::Unsupported)?
                 .ok_or_else(|| IoError::Unsupported("common projection did not evaluate the requested PSD fallback".into()))?;

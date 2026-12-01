@@ -108,9 +108,6 @@ impl Warp {
         self.lensdb_dist = (l.distortion / 100.0).clamp(0.0, 2.0);
         self.lensdb_tca = (l.tca / 100.0).clamp(0.0, 2.0);
         self.lensdb_vig = (l.vignetting / 100.0).clamp(0.0, 2.0);
-        self.lens = None;
-        self.lens_dist = 0.0;
-        self.lens_vig = 0.0;
     }
 
     /// Imported LCP is the final fallback: embedded data, then lensfun, then LCP.
@@ -125,8 +122,6 @@ impl Warp {
         self.lcp = Some(crate::lcp::LcpMap { correction, orientation: o, source_w: src_w, source_h: src_h });
         self.lcp_dist = (s.optics.profile_distortion / 100.0).clamp(0.0, 2.0);
         self.lcp_vig = (s.optics.profile_vignetting / 100.0).clamp(0.0, 2.0);
-        self.lens = None;
-        self.lensdb = None;
     }
 
     /// The lens part of the warp from the settings (optics section) and optional embedded lens data.
@@ -444,7 +439,8 @@ pub fn sony_embedded_lens(data: &lightcraft_develop::SonyLensData, w: f64, h: f6
     Some(EmbeddedLens { radial: Some(radial), ..Default::default() })
 }
 
-/// Legacy raw-data adapters and the current metadata handoff share this evaluator.
+/// Sony radial lens tables (distortion, red and blue CA, vignetting; 2 to 16 knots each, all the same length)
+/// as an embedded radial map for a `w × h` image. `None` when the table lengths differ or are out of range.
 pub fn sony_radial(distortion: &[f64], ca_red: &[f64], ca_blue: &[f64], vignetting: &[f64], w: f64, h: f64) -> Option<EmbeddedRadial> {
     let mut out = EmbeddedRadial {
         center: Point::new(0.5, 0.5),
@@ -828,7 +824,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lenscorr_embedded_precedes_database_and_master_disables_both() {
+    fn embedded_precedes_database_and_master_disables_both() {
         use crate::lensdb::{Distortion, LensCorrection};
         let mut s = DevelopSettings::default();
         s.lens_db.enabled = true;
@@ -850,7 +846,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_radial_block_bounds_include_knots_and_reorient_correctly() {
+    fn radial_block_bounds_include_knots_and_reorient_correctly() {
         let mut radial = EmbeddedRadial { count: 4, vig_count: 3, center: Point::new(0.45, 0.53), radius: 0.7, ..Default::default() };
         radial.knots[..4].copy_from_slice(&[0.0, 0.12, 0.4, 0.8]);
         radial.scales[0][..4].copy_from_slice(&[1.01, 0.93, 1.02, 0.97]);
@@ -894,7 +890,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_camera_plane_ca_precedes_colour_mixing_without_double_estimation() {
+    fn camera_plane_ca_precedes_colour_mixing_without_double_estimation() {
         let (w, h) = (301usize, 201usize);
         let c = Point::new(w as f64 / 2.0, h as f64 / 2.0);
         let matrix = li_color::Mat3([[1.4, -0.3, -0.1], [-0.2, 1.3, -0.1], [0.1, -0.4, 1.3]]);
@@ -935,12 +931,11 @@ mod tests {
                 }
             }
         }
-        println!("Camera-plane CA independent linear-scene max residual {max}");
         assert!(max < 2e-6, "camera-space CA residual {max}");
     }
 
     #[test]
-    fn lenscorr_metadata_keeps_scalar_facts_under_gain_and_ca() {
+    fn metadata_keeps_scalar_facts_under_gain_and_ca() {
         let mut s = DevelopSettings::default();
         s.optics.lens_profile = true;
         s.optics.vignetting = 100.0;
@@ -961,7 +956,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_fisheye_exact_opcode_map_center_and_interval_bounds() {
+    fn fisheye_exact_opcode_map_center_and_interval_bounds() {
         let coeff = [1.01, -0.04, 0.008, -0.001, 0.0, 0.0];
         let lens = EmbeddedLens {
             warp: Some(EmbeddedWarp { fisheye: true, planes: [coeff; 3], center: Point::new(0.43, 0.57), radius: 0.7 }),
@@ -1055,11 +1050,10 @@ mod tests {
 
     /// FNV-1a over the bits of the f64 warp results (`Affine::apply`, `Homography::apply`, `to_corrected`,
     /// `from_corrected`, `corrected_to_source`, `to_source`, `embedded_warp`) for pseudo-random warps and points.
-    /// The expected value was captured before these formulas became generic over `Real`: the f64 path must keep
-    /// the same operations in the same order, bit for bit. To recompute it after changing the inputs, run this
-    /// test (printing `hash`) on a scratch copy of 419261c (thumb-split, pre-generic formulas) and paste it here.
+    /// The recorded value pins the f64 path to the same operations in the same order, bit for bit. After an
+    /// intended change to these formulas or to the inputs, print `hash` from this test and paste the new value here.
     #[test]
-    fn warp_f64_results_are_bit_identical_to_the_pre_generic_formulas() {
+    fn warp_f64_results_match_their_recorded_hash() {
         let mut hash = 0xCBF2_9CE4_8422_2325u64;
         let mut eat = |p: Point| {
             for v in [p.x, p.y] {

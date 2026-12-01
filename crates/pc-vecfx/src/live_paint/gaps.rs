@@ -80,10 +80,10 @@ pub fn close(input: &[ops::Shape], gap: Gap) -> Result<Vec<ops::Shape>> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_curve_bridge_marks_coincident_endpoint_used() {
+    fn curve_bridge_marks_coincident_endpoint_used() {
         let input = [
             ops::Shape::new(Path::new(vec![Subpath::polyline(&[(0., 0.), (10., 0.)])]), 1),
             ops::Shape::new(Path::new(vec![Subpath::polyline(&[(11., 0.), (21., 0.)])]), 2),
@@ -93,7 +93,7 @@ mod dsfix_tests {
     }
 
     #[test]
-    fn bugfix_vector_gap_endpoint_curve_ties_reserve_both_ends() {
+    fn gap_endpoint_curve_ties_reserve_both_ends() {
         for reversed in [false, true] {
             let mut input = vec![
                 ops::Shape::new(Path::new(vec![Subpath::polyline(&[(-20., 0.), (0., 0.)])]), 1),

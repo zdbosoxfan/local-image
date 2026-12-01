@@ -414,6 +414,12 @@ impl Cfa {
         }
         c == [1, 2, 1]
     }
+    /// Index of site (`x`, `y`) into a four-entry vendor level table in R/G1/B/G2 order: Bayer greens
+    /// on odd rows are G2. `y` must be a full-sensor row for that parity to hold.
+    pub(crate) fn rgbg_index(&self, x: usize, y: usize) -> usize {
+        let c = self.color_at(x, y) as usize;
+        if c == 1 && self.is_bayer() && y % 2 == 1 { 3 } else { c.min(2) }
+    }
     /// Pattern name like `"RGGB"` for 2×2 patterns.
     pub fn name(&self) -> String {
         self.pattern.iter().map(|&c| ['R', 'G', 'B', '?'][c.min(3) as usize]).collect()
@@ -591,8 +597,10 @@ impl NormalizedSamples<'_> {
         } else {
             let a = self.raw.active_area;
             let i = ((a.y + y) * self.raw.width + a.x + x) * self.cpp + sample;
-            (self.raw.data.get(i) - self.raw.black.at(x, y, sample, self.cpp))
-                * self.raw.normalization_scale(x, y, sample).unwrap_or(self.scale[sample])
+            let n = (self.raw.data.get(i) - self.raw.black.at(x, y, sample, self.cpp))
+                * self.raw.normalization_scale(x, y, sample).unwrap_or(self.scale[sample]);
+            // non-finite reads as black, as in `RawImage::normalized`
+            if n.is_finite() { n } else { 0.0 }
         }
     }
 }
@@ -687,8 +695,7 @@ impl RawImage {
             && self.white.len() == 4
             && let Some(cfa) = &self.cfa
         {
-            let c = cfa.color_at(x, y) as usize;
-            self.white_at(if c == 1 && cfa.is_bayer() && y % 2 == 1 { 3 } else { c.min(2) })
+            self.white_at(cfa.rgbg_index(x, y))
         } else {
             self.white_at(sample)
         }
@@ -905,6 +912,45 @@ mod tests {
         assert!(raw.normalized().is_err());
         raw.active_area = Rect::new(0, 0, w + 1, h);
         assert!(raw.validate().is_err(), "one past the last column is outside too");
+    }
+
+    /// The per-sample reader that merges use must read a NaN or infinite sample as black, like
+    /// the full-buffer `normalized` does.
+    #[test]
+    fn normalized_samples_read_non_finite_samples_as_black() {
+        let (w, h) = (4usize, 2usize);
+        let mut data = vec![600.0f32; w * h];
+        data[1] = f32::NAN;
+        data[2] = f32::INFINITY;
+        data[5] = f32::NEG_INFINITY;
+        let raw = RawImage {
+            format: RawFormat::Dng,
+            width: w,
+            height: h,
+            cpp: 1,
+            data: RawData::F32(data),
+            cfa: Cfa::bayer("RGGB"),
+            bits: 16,
+            black: BlackLevel::uniform(64.0),
+            white: vec![1023.0],
+            active_area: Rect::new(0, 0, w, h),
+            crop: Rect::default(),
+            orientation: Orientation::Normal,
+            color: ColorData::default(),
+            wb_multipliers: None,
+            linearized: false,
+            opcodes: OpcodeLists::default(),
+            vendor_lens: None,
+            metadata: Metadata::default(),
+        };
+        let full = raw.normalized().unwrap();
+        let samples = raw.normalized_samples().unwrap();
+        for y in 0..h {
+            for x in 0..w {
+                assert_eq!(samples.get(x, y, 0), full.data[y * w + x], "sample ({x}, {y})");
+            }
+        }
+        assert_eq!(samples.get(1, 0, 0), 0.0);
     }
 }
 

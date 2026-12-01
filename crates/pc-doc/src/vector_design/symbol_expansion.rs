@@ -56,19 +56,8 @@ fn project(
 pub fn expand(doc: &Document, layers: &[Layer]) -> Result<Expansion> {
     validation::document(doc)?;
     validation::validate_selection(&doc.symbols, layers)?;
-    project_validated(&doc.symbols, layers)
-}
-/// File adapters use the exchange DTO directly, without an engine/UI dependency.
-pub fn expand_scene(scene: &crate::vector_design::exchange::ImportedScene) -> Result<Expansion> {
-    expand_layers(&scene.symbols, &scene.layers)
-}
-pub fn expand_layers(symbols: &[SymbolDef], layers: &[Layer]) -> Result<Expansion> {
-    validation::validate(symbols, layers)?;
-    project_validated(symbols, layers)
-}
-fn project_validated(symbols: &[SymbolDef], layers: &[Layer]) -> Result<Expansion> {
     let mut transforms = BTreeMap::new();
-    let defs = symbols.iter().map(|s| (s.id.0, s)).collect();
+    let defs = doc.symbols.iter().map(|s| (s.id.0, s)).collect();
     let layers = project(layers, &defs, Affine::IDENTITY, false, &mut transforms)?;
     Ok(Expansion { layers, transforms })
 }

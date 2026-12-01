@@ -1,6 +1,7 @@
-//! V8 symbols and constraints. Definitions own ordinary layers, in paint order. Symbol
+//! Symbols and constraints. Definitions own ordinary layers, in paint order. Symbol
 //! instances are the `Symbol` content variant.
 //! Constraints follow Affinity's edge pins and fixed-size choices in parent coordinates.
+use crate::serde_defaults::is_false;
 use crate::{Affine, Layer, Surface};
 use serde::{Deserialize, Serialize};
 
@@ -45,9 +46,6 @@ impl DesignUnits {
     pub fn is_pixels(&self) -> bool {
         *self == Self::Pixels
     }
-}
-fn is_false(v: &bool) -> bool {
-    !*v
 }
 
 /// Optional drawing scale, where factor=100 represents 1:100.

@@ -31,8 +31,9 @@ fn cache() -> &'static Mutex<(HashMap<u64, Entry>, u64)> {
     C.get_or_init(|| Mutex::new((HashMap::new(), 0)))
 }
 
-/// Keep the previous capacity fix: a cyclic scan of more shapes than the capacity must not
-/// evict every shape before the next plan rebuild (the layout benchmark has 33 stroked shapes).
+/// Entries kept (least recently used dropped first). Plan rebuilds look up every stroked shape in
+/// turn, so fewer entries than a document's stroked shapes would miss on all of them (LRU under a
+/// cyclic scan; the layout benchmark has 33 stroked shapes).
 const CAPACITY: usize = 1024;
 /// Pixel memory the cached parts may hold together (the most recent entry is always kept).
 const BUDGET_BYTES: usize = 512 << 20;
@@ -377,8 +378,8 @@ mod tests {
     use photocraft_doc::vector::{Path, ShapeStroke, Subpath};
     use photocraft_doc::{Fill, LayerContent};
 
-    /// More stroked shapes than the old 32 entries: the second pass over them (the next plan
-    /// rebuild) must rasterise none of them again.
+    /// A cyclic scan over 48 stroked shapes: the second pass over them (the next plan rebuild)
+    /// must rasterise none of them again.
     #[test]
     fn many_stroked_shapes_stay_cached_across_rebuilds() {
         let canvas = Rect::new(0, 0, 600, 400);

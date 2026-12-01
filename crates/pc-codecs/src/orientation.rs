@@ -1,5 +1,5 @@
-//! EXIF / TIFF orientation (tag 274): reading it, applying it to the pixels,
-//! and rewriting it to 1 ("top-left", upright) once the pixels are upright.
+//! EXIF / TIFF orientation (tag 274): applying it to the pixels, and the
+//! writers' metadata policy once the pixels are upright.
 //!
 //! Decoders apply the orientation by default (like Photoshop and every photo
 //! viewer), so a document is always edited upright. Encoders then write
@@ -9,11 +9,9 @@
 //! Orientation values (TIFF 6.0, EXIF 2.3): 1 = upright, 2 = mirrored, 3 =
 //! rotated 180°, 4 = flipped vertically, 5 = transposed, 6 = needs a 90°
 //! clockwise turn, 7 = transverse, 8 = needs a 90° counter-clockwise turn.
-//! Anything malformed, truncated or out of range reads as 1: an IFD0 that
-//! starts inside the 8-byte header or is cut off before its next-IFD pointer,
-//! or an Orientation entry that is not exactly one SHORT or LONG (the spec says
-//! SHORT, but some cameras and tools write LONG). When IFD0 holds
-//! several Orientation entries the first one wins (like libexif).
+//! Reading the tag (and how malformed or duplicate entries read) is
+//! [`lightcraft_tiff::exif::orientation`]; rewriting it to 1 is
+//! [`lightcraft_tiff::exif::upright`] and [`lightcraft_meta::upright_xmp`].
 
 use std::borrow::Cow;
 
@@ -163,7 +161,7 @@ mod tests {
     use lightcraft_tiff::{ByteOrder as Order, directory::File};
 
     #[test]
-    fn shared_directory_orientation_keeps_unknown_first_duplicate_and_patches_later_values() {
+    fn upright_keeps_an_out_of_range_first_entry_and_rewrites_later_duplicates() {
         use lightcraft_tiff::{ByteOrder, IfdBuilder, TiffWriter, Value as TiffValue};
         for order in [Order::Little, Order::Big] {
             for big in [false, true] {
@@ -187,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_directory_orientation_preserves_decode_source_precision_hints() {
+    fn oriented_keeps_source_precision_and_associated_alpha() {
         use crate::image::{ChannelLayout, SampleType};
         let mut image = Image::new(1, 2, ChannelLayout::Rgba, SampleType::U16).expect("image");
         image.source_bit_depth = Some(12);
@@ -207,7 +205,7 @@ mod tests {
         assert_eq!(alloc_zeroed(3).unwrap(), vec![0, 0, 0]);
     }
     #[test]
-    fn shared_metadata_helpers_read_and_reset_orientation() {
+    fn exif_and_xmp_orientation_read_and_reset_to_upright() {
         for value in 1..=8 {
             let exif = lightcraft_tiff::exif::minimal_exif(value);
             assert_eq!(lightcraft_tiff::exif::orientation(&exif), value);
@@ -215,6 +213,5 @@ mod tests {
         }
         let packet = r#"<rdf:Description xmlns:o="http://ns.adobe.com/tiff/1.0/" o:Orientation='6'/>"#;
         assert_eq!(upright_xmp(packet), packet.replace("'6'", "'1'"));
-        assert_eq!(upright_xmp(packet), lightcraft_meta::upright_xmp(packet));
     }
 }

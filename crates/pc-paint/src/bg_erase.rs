@@ -17,6 +17,9 @@ use crate::retouch::{Region, StrokeTooLarge, alpha_index, apply_dab_stroke};
 #[serde(default, rename_all = "camelCase")]
 pub struct BgEraseSettings {
     pub sampling: Sampling,
+    /// Which matching pixels are erased. [`Limits::FindEdges`] grades the erase over the Tolerance
+    /// like [`Limits::Contiguous`] in this tool (#11904), unlike Color Replacement, where it turns
+    /// the soft falloff off.
     pub limits: Limits,
     /// 0..1: how far from the sampled colour a colour is still partly erased. The distance is the
     /// largest increase plus the largest decrease over the colour channels (`dist`); an exact
@@ -101,8 +104,6 @@ pub fn apply_background_eraser(target: &mut Surface, stroke: &Stroke, bs: &BgEra
     let fg: Vec<f32> = native(bs.foreground).into_iter().map(|v| at_sample_precision(fmt.sample, v)).collect();
     let float = fmt.sample == SampleType::F32;
     let mut once: Option<Option<Vec<f32>>> = None;
-    // Find Edges grades soft edges like Contiguous does instead of cutting them hard (#11904):
-    // the reference application keeps at least as much of a blurred transition with it.
     let match_w = |d: f32| -> f32 { graded_weight(d, tol) };
     let mut stroke = stroke.clone();
     stroke.brush.opacity = 1.0;

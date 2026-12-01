@@ -1,4 +1,4 @@
-//! Unit tests on synthetic inputs; `tests/real_files.rs` covers public Affinity documents.
+//! Unit tests on synthetic inputs; `affinity_import_licensed_real_files` in `tests/import.rs` covers public Affinity documents.
 
 //! Adapted from VectorCraft crates/affinity/src/tests.rs at
 //! d522c1d7be4035bd4f4a84cd6ebfca44f5155092. MIT OR Apache-2.0.
@@ -502,6 +502,17 @@ mod bounds {
         let bytes = document(vec![curve, F::Ref(7)]);
         let result = crate::read(&bytes, Limits { max_segments: 1500, ..Limits::default() });
         assert!(matches!(result, Err(Error::Limit("compound outlines exceeding the geometry work limit"))), "{:?}", result.as_ref().err());
+    }
+
+    #[test]
+    fn compound_nesting_error_does_not_claim_a_fixed_depth() {
+        // Native import caps nesting at 100 levels, below the outline reader's own 128.
+        let chain = (1..=101u32).map(|id| {
+            let operands = if id == 1 { Vec::new() } else { vec![F::Ref(id - 1)] };
+            F::Def(id, vec![tag(b"Comp")], vec![(tag(b"Chld"), F::Shared(operands))])
+        });
+        let result = crate::read(&document(chain.collect()), Limits { max_depth: 100, ..Limits::default() });
+        assert!(matches!(result, Err(Error::Limit("compound outlines nested too deeply"))), "{:?}", result.as_ref().err());
     }
 
     #[test]

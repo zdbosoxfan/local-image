@@ -502,7 +502,7 @@ mod fallback_input_tests {
 
 #[cfg(test)]
 #[test]
-fn ds_finding_snapshot_skips_structure_key_but_make_mut_invalidates() {
+fn snapshot_skips_structure_key_but_make_mut_invalidates() {
     use photocraft_color::{Color, ColorMode, SampleType};
     use photocraft_doc::Size;
     let mut doc = Arc::new(Document::with_background("snapshot", Size::new(8, 8), ColorMode::Rgb, SampleType::U8, Color::rgb(0.1, 0.2, 0.3)));

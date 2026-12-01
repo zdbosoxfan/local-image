@@ -35,6 +35,15 @@ fn profile_json_golden_and_editing() {
 }
 
 #[test]
+fn validate_refuses_a_custom_profile_named_after_any_built_in() {
+    let defaults = ShortcutProfiles::default();
+    let custom = ShortcutProfile { parent: "Lightroom".into(), overrides: Default::default() };
+    let mut profiles = defaults.clone();
+    profiles.library.custom.insert("Photoshop".into(), custom);
+    assert!(profiles.validate(&defaults).is_err(), "duplicate and rename refuse this name too");
+}
+
+#[test]
 fn profile_tables_golden() {
     assert_eq!(
         keymaps::CAPTURE_ONE,

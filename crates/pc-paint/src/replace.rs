@@ -40,7 +40,7 @@ pub enum Limits {
     /// Matching pixels connected to the brush centre.
     #[default]
     Contiguous,
-    /// Contiguous, and stop at edges (no soft tolerance falloff).
+    /// Contiguous; Color Replacement also turns its soft tolerance falloff off.
     FindEdges,
 }
 

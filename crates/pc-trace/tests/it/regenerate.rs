@@ -1,6 +1,7 @@
 //! Maintainer-only CLI harness for regenerating external-tracer references. No external tracer runs in normal tests.
 use crate::common;
 use common::*;
+use image::Rgba;
 use pc_trace::{Params, Preset};
 use std::{
     path::{Path, PathBuf},
@@ -20,11 +21,14 @@ fn version(tool: &str) -> TestResult<String> {
     }
     Ok(String::from_utf8(result.stdout)?.trim().to_owned())
 }
+/// The binarization both monochrome inputs use: opaque and darker than the threshold.
+fn is_ink(px: &Rgba<u8>, threshold: u8) -> bool {
+    px[3] >= 128 && (u32::from(px[0]) + u32::from(px[1]) + u32::from(px[2])) / 3 < u32::from(threshold)
+}
 fn pbm(path: &Path, c: &Case, p: &Params) -> TestResult {
     let mut out = format!("P1\n{} {}\n", c.input.width(), c.input.height());
     for pixel in c.input.pixels() {
-        let intensity = (u32::from(pixel[0]) + u32::from(pixel[1]) + u32::from(pixel[2])) / 3;
-        out.push_str(if pixel[3] >= 128 && intensity < u32::from(p.threshold) { "1 " } else { "0 " });
+        out.push_str(if is_ink(pixel, p.threshold) { "1 " } else { "0 " });
     }
     std::fs::write(path, out)?;
     Ok(())
@@ -55,14 +59,7 @@ fn regenerate_competitor_references() -> TestResult {
     }
     let fast = std::env::var_os("TRACE_REF_FAST").is_some();
     let mut manifest = serde_json::Map::new();
-    for (preset, name) in [
-        (Preset::Logo, "logo"),
-        (Preset::BlackWhite, "black_white"),
-        (Preset::FewColors, "few_colors"),
-        (Preset::Silhouette, "silhouette"),
-        (Preset::Photo, "photo"),
-        (Preset::PixelArt, "pixel_art"),
-    ] {
+    for (preset, name) in PRESETS {
         let p = Params::for_preset(preset);
         let mut scores = serde_json::Map::new();
         let mut list = Vec::new();
@@ -86,7 +83,7 @@ fn regenerate_competitor_references() -> TestResult {
             if matches!(preset, Preset::BlackWhite | Preset::Silhouette) {
                 let mut binary = c.input.clone();
                 for px in binary.pixels_mut() {
-                    let v = if px[3] >= 128 && (u32::from(px[0]) + u32::from(px[1]) + u32::from(px[2])) / 3 < u32::from(p.threshold) { 0 } else { 255 };
+                    let v = if is_ink(px, p.threshold) { 0 } else { 255 };
                     px.0 = [v, v, v, 255];
                 }
                 binary.save(&input)?;
@@ -119,23 +116,13 @@ fn regenerate_competitor_references() -> TestResult {
                         .arg(&raw)
                         .arg(input);
                 } else {
-                    cmd.arg("--input")
-                        .arg(&input)
-                        .arg("--output")
-                        .arg(&raw)
-                        .args(["--mode", if preset == Preset::PixelArt { "pixel" } else { "spline" }])
-                        .arg("--filter_speckle")
-                        .arg((p.speckle as f64).sqrt().ceil().to_string());
+                    let binary = matches!(preset, Preset::BlackWhite | Preset::Silhouette);
+                    let speckle = (p.speckle as f64).sqrt().ceil().to_string();
+                    cmd.arg("--input").arg(&input).arg("--output").arg(&raw).args(["--mode", if preset == Preset::PixelArt { "pixel" } else { "spline" }]);
                     if label == "vtracer-alpha4" {
                         // clap converts these modern long names to kebab case.
-                        cmd = Command::new(tool);
-                        cmd.arg("--input")
-                            .arg(&input)
-                            .arg("--output")
-                            .arg(&raw)
-                            .args(["--mode", if preset == Preset::PixelArt { "pixel" } else { "spline" }])
-                            .arg("--filter-speckle")
-                            .arg((p.speckle as f64).sqrt().ceil().to_string())
+                        cmd.arg("--filter-speckle")
+                            .arg(speckle)
                             .arg("--color-precision")
                             .arg((8 - p.color_precision_loss).to_string())
                             .arg("--gradient-step")
@@ -148,17 +135,17 @@ fn regenerate_competitor_references() -> TestResult {
                                 "--clustering",
                                 if preset == Preset::Photo {
                                     "watershed"
-                                } else if matches!(preset, Preset::BlackWhite | Preset::Silhouette) {
+                                } else if binary {
                                     "bw"
                                 } else {
                                     "color-cluster"
                                 },
                             ]);
-                        if matches!(preset, Preset::BlackWhite | Preset::Silhouette) {
+                        if binary {
                             cmd.arg("--threshold").arg(p.threshold.to_string());
                         }
                     } else {
-                        cmd.args(["--colormode", if matches!(preset, Preset::BlackWhite | Preset::Silhouette) { "binary" } else { "color" }]);
+                        cmd.arg("--filter_speckle").arg(speckle).args(["--colormode", if binary { "binary" } else { "color" }]);
                     }
                 }
                 run(&mut cmd)?;

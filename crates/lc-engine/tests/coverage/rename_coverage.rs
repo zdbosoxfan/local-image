@@ -245,23 +245,21 @@ fn rename_photos_includes_each_file_once() {
 }
 
 #[test]
-fn move_file_rollback_when_sidecar_missing_does_not_lose_photo() {
-    // Real filesystem: sidecar removal should be fine; but we can simulate a failure by making a
-    // sidecar read-only? Not reliable. Instead test a partial move: if the target sidecar cannot be
-    // created because its parent is missing, the photo should be moved back.
-    let dir = unique_dir("move-rollback");
+fn move_into_a_missing_folder_fails_and_leaves_photo_and_sidecar() {
+    let dir = unique_dir("move-missing-folder");
     let _cleanup = Cleanup(dir.clone());
     let photo = dir.join("photo.jpg");
     let sidecar = dir.join("photo.xmp");
     write_file(&photo, b"photo");
     write_file(&sidecar, b"sidecar");
 
-    // Make the target directory non-existent to force a failure when moving sidecar.
+    // the photo itself cannot move, so the sidecar is never touched (no rollback involved)
     let dst_dir = dir.join("nonexistent");
     let dst = dst_dir.join("renamed.jpg");
     let err = move_file(photo.to_str().unwrap(), dst.to_str().unwrap()).unwrap_err();
-    assert!(err.to_string().contains("rename /") || err.to_string().contains("rename "), "{err}");
-    // The original photo and sidecar must still be present.
+    assert!(err.message.starts_with(&format!("rename {}: ", photo.display())), "{err}");
+    assert!(!err.moved, "{err}");
+    assert!(!dst_dir.exists());
     assert!(photo.exists());
     assert!(sidecar.exists());
     assert_eq!(fs::read(&photo).unwrap(), b"photo");

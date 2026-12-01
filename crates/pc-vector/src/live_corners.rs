@@ -658,10 +658,10 @@ pub fn remap_metadata(corners: &[KnotCorner], old_to_new: &[Vec<Option<CornerKey
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_edge_sampling_consumes_shared_budget_before_allocation() {
+    fn edge_sampling_consumes_shared_budget_before_allocation() {
         let sub = Subpath::polyline(&[(0., 0.), (1., 0.), (2., 0.)]);
         let mut budget = 3;
         assert!(matches!(edges(&sub, &mut budget), Err(CornerError::Limit)));

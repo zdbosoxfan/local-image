@@ -1,4 +1,4 @@
-//! Vector Puppet Warp using VectorCraft's two-stage ARAP mesh, with checked inputs and V1 refit.
+//! Vector Puppet Warp using VectorCraft's two-stage ARAP mesh, with checked inputs and a photocraft-pathops refit.
 //! Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors.
 //! SPDX-License-Identifier: MIT OR Apache-2.0; see arap.rs and licenses/vectorcraft-NOTICE.
 pub mod arap;
