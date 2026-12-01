@@ -69,7 +69,7 @@ pub struct DevelopSettings {
     /// Colour calibration (chromatic adaptation, gamut compression).
     #[serde(skip_serializing_if = "crate::tools::ColorCal::is_default")]
     pub color_cal: crate::tools::ColorCal,
-    /// Section on/off toggles (the "eye" buttons on panel headers): section id → enabled.
+    /// Ids of the sections switched off with the "eye" buttons on panel headers.
     pub disabled_sections: Vec<String>,
 }
 
@@ -1005,7 +1005,7 @@ pub struct LocalAdjustments {
     /// Colour overlay (hue degrees, saturation 0..100); sat 0 = none.
     pub color_hue: f64,
     pub color_sat: f64,
-    /// Local vignette/grain are not in Lightroom; we keep the struct extensible.
+    /// The mask's strength, 0..200 % (100 = as drawn), scaled by the layer opacity.
     pub amount: f64,
 }
 
