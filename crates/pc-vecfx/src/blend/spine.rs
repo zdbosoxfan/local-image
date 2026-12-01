@@ -1,7 +1,7 @@
 //! Spine arc-length placement adapted from VectorCraft doc/blend.rs at
 //! d522c1d7be4035bd4f4a84cd6ebfca44f5155092 (MIT OR Apache-2.0).
 //! Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors.
-//! Uses V1's curve-length metric and native exact curve tangents; lookup is bounded.
+//! Uses photocraft-pathops curve lengths and exact curve tangents; lookup is bounded.
 use super::{Result, correspondence::section, error, validate_path};
 use photocraft_doc::Path;
 use photocraft_geom::Point;
@@ -92,10 +92,10 @@ impl Spine {
 }
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_spine_inverse_length_matches_curved_metric_and_tangent() {
+    fn spine_inverse_length_matches_curved_metric_and_tangent() {
         let path = Path::new(vec![photocraft_doc::Subpath {
             closed: false,
             op: Default::default(),

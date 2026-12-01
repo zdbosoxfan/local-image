@@ -461,7 +461,7 @@ fn dab_on(path: &mut PathData, di: usize, d: Dab, prev: Point, prm: &LiquifyPara
     changed
 }
 
-/// A path under a growing stroke: the dabs applied so far (Simplify comes at [`Self::finish`]).
+/// A path under a growing stroke: the dabs applied so far ([`super::Stroke::path`] simplifies it).
 /// Applying a stroke's dabs in any number of steps gives the same path as applying them at once.
 #[derive(Clone, Debug)]
 pub struct PathStroke {
@@ -470,7 +470,7 @@ pub struct PathStroke {
     salt: u64,
     /// Dabs applied.
     applied: usize,
-    /// Where dabs moved something (Simplify works there), None while nothing moved.
+    /// Where dabs moved something, None while nothing moved.
     region: Option<Rect>,
 }
 
@@ -492,8 +492,7 @@ impl PathStroke {
         self.applied = self.applied.max(dabs.len());
     }
 
-    /// The path after the stroke (`dabs`, all applied, then `tail`), simplified; None when
-    /// nothing moved.
+    /// The path after the stroke (`dabs`, all applied, then `tail`); None when nothing moved.
     pub fn finish(&self, dabs: &[Dab], tail: Option<Dab>, prm: &LiquifyParams) -> Option<PathData> {
         let mut region = self.region;
         let mut out = None;
@@ -505,10 +504,8 @@ impl PathStroke {
             }
             out = Some(p);
         }
-        let region = region?;
-        let path = out.unwrap_or_else(|| self.path.clone());
-        let _ = region;
-        Some(path)
+        region?;
+        Some(out.unwrap_or_else(|| self.path.clone()))
     }
 }
 
@@ -520,10 +517,10 @@ fn sp_bounds(sp: &SubPath) -> Option<Rect> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_degenerate_subpath_bounds_are_culled_by_distance() {
+    fn degenerate_subpath_bounds_are_culled_by_distance() {
         let bb = Rect::new(-5., -5., 5., 5.);
         for points in [[Point::new(100., 100.), Point::new(200., 100.)], [Point::new(100., 100.), Point::new(100., 200.)]] {
             assert!(!touches(&SubPath::polyline(&points, false), bb));

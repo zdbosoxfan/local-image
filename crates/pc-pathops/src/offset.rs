@@ -244,7 +244,7 @@ mod tests {
     }
     #[test]
     #[allow(clippy::unwrap_used)]
-    fn review_additional_negative_offset_retains_open_bands_and_closed_insets() {
+    fn negative_offset_retains_open_bands_and_closed_insets() {
         let mut path = crate::geom::shapes::rectangle(kurbo::Rect::new(0., 0., 20., 20.));
         path.subpaths.extend(crate::geom::shapes::line((5., 10.).into(), (15., 10.).into()).subpaths);
         let output = try_offset_path(&path, -1., Join::Miter, 4.).unwrap();
@@ -253,14 +253,9 @@ mod tests {
         let output = try_offset_path(&line, -2., Join::Miter, 4.).unwrap();
         assert!((crate::kernel::area(&output, FillRule::NonZero) - 40.).abs() < 1e-6);
     }
-}
 
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
-    use super::*;
     #[test]
-    fn dsfix_inset_ignores_open_internal_line() {
+    fn inset_ignores_open_internal_line() {
         let closed = crate::geom::shapes::rectangle(kurbo::Rect::new(0., 0., 100., 100.));
         let mut mixed = closed.clone();
         mixed.subpaths.extend(crate::geom::shapes::line(kurbo::Point::new(10., 50.), kurbo::Point::new(90., 50.)).subpaths);

@@ -656,10 +656,10 @@ fn spread_pins(mesh: &Mesh, out: &mut Vec<Point>, count: usize) {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_zero_auto_pins_respects_requested_count() {
+    fn zero_auto_pins_respects_requested_count() {
         let mut path = kurbo::BezPath::new();
         path.move_to((0., 0.));
         path.line_to((100., 0.));

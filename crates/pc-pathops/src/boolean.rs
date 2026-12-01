@@ -297,7 +297,10 @@ impl Tidy {
     }
 }
 
-/// Keep recovery bounded while allowing ordinary curved artwork beyond 1024 chords.
+/// Most chords the flattened retry of a failed sweep may hold.
+const MAX_FALLBACK_CHORDS: usize = 8192;
+
+/// Flatten `paths` for the retry; refused when they need more than [`MAX_FALLBACK_CHORDS`] chords.
 fn flatten_fallback(paths: &[(BezPath, FillRule)], extent: f64) -> Result<Vec<(BezPath, FillRule)>, PathOpsError> {
     let mut segments = 0usize;
     let flattened: Vec<_> = paths
@@ -308,14 +311,14 @@ fn flatten_fallback(paths: &[(BezPath, FillRule)], extent: f64) -> Result<Vec<(B
                 if matches!(el, kurbo::PathEl::LineTo(_)) {
                     segments += 1;
                 }
-                if segments <= 8192 {
+                if segments <= MAX_FALLBACK_CHORDS {
                     flat.push(el);
                 }
             });
             (flat, *r)
         })
         .collect();
-    if segments > 8192 {
+    if segments > MAX_FALLBACK_CHORDS {
         return Err(PathOpsError::Degenerate);
     }
     Ok(flattened)
@@ -908,7 +911,7 @@ pub fn area(path: &PathData, rule: FillRule) -> f64 {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
 
     fn square(x: f64, y: f64, size: f64) -> PathData {
@@ -934,7 +937,7 @@ mod dsfix_tests {
         }
     }
     #[test]
-    fn dsfix_fallback_accepts_more_than_1024_chords_and_keeps_a_finite_cap() {
+    fn flatten_fallback_keeps_dense_rings_and_refuses_past_its_cap() {
         let ring = |n| {
             let points: Vec<_> = (0..n)
                 .map(|i| {

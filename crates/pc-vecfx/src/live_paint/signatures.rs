@@ -79,10 +79,10 @@ pub fn disambiguate_edges(edges: &mut [Edge], inputs: &[ops::Shape]) -> Result<(
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_coincident_edges_retain_the_requested_source() {
+    fn coincident_edges_retain_the_requested_source() {
         let path = Path::new(vec![photocraft_doc::Subpath::polyline(&[(0., 0.), (10., 0.)])]);
         let inputs = [ops::Shape::new(path.clone(), 1), ops::Shape::new(path.clone(), 2)];
         let signature = edge(&path, 2, &inputs).unwrap();
