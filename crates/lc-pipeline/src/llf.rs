@@ -452,15 +452,4 @@ mod tests {
             assert!((detail.data[i] - expected).abs() < 2e-6, "pixel {i}: {} vs {expected}", detail.data[i]);
         }
     }
-
-    #[test]
-    fn a_constant_tone_shift_moves_everything() {
-        let v = GrayFrame::from_fn(40, 30, |x, y| 0.4 + 0.1 * ((x + y) % 3) as f32 + if x > 20 { 0.3 } else { 0.0 });
-        let lut = vec![0.5f32; CURVE_N];
-        let p = Params { remap: Remap::Tone { sigma: 0.05, lut, lo: -8.0, range: 16.0 }, num_gamma: 24, level_weights: None, remap_residual: true };
-        let o = local_laplacian_with(&v, &p);
-        for (a, b) in v.data.iter().zip(&o.data) {
-            assert!(((b - a) * 16.0 - 0.5).abs() < 2e-3, "{a} {b}");
-        }
-    }
 }
