@@ -5,3 +5,5 @@ mod bench;
 mod corpus;
 mod fuzz;
 mod roundtrip;
+mod shared_decode;
+mod shared_export;
