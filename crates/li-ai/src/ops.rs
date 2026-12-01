@@ -367,21 +367,17 @@ impl Ai {
             let progress = |done: usize, total: usize| ctl.set_step(done as u32, total as u32);
             if patch { model.run_patch_frame(image, &mask, &|| ctl.check(), &progress) } else { model.run_frame(image, &mask, &|| ctl.check(), &progress) }
         };
-        if let RemoveEngine::Lama { models_dir } = engine {
-            return local(models_dir);
-        }
-        let info = match self.inventory() {
-            Ok(info) => info,
-            Err(_) if matches!(engine, RemoveEngine::Auto { .. }) => {
-                let RemoveEngine::Auto { models_dir } = engine else { unreachable!() };
-                return local(models_dir);
-            }
-            Err(error) => return Err(error),
+        let fallback = match engine {
+            RemoveEngine::Lama { models_dir } => return local(models_dir),
+            RemoveEngine::Auto { models_dir } => Some(models_dir),
+            RemoveEngine::Klein => None,
         };
-        match engine {
-            RemoveEngine::Lama { .. } => unreachable!(),
-            RemoveEngine::Auto { .. } | RemoveEngine::Klein => self.remove_klein(image, &mask, seed, &info, ctl),
-        }
+        let info = match (self.inventory(), fallback) {
+            (Ok(info), _) => info,
+            (Err(_), Some(models_dir)) => return local(models_dir),
+            (Err(error), None) => return Err(error),
+        };
+        self.remove_klein(image, &mask, seed, &info, ctl)
     }
 
     fn remove_klein(&self, image: &RgbFrame, mask: &GrayImage, seed: u64, info: &ObjectInfo, ctl: &JobControl) -> Result<RgbFrame> {
