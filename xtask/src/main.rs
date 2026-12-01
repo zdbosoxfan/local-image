@@ -36,6 +36,11 @@
 //!     Reports checked and unchecked rows; any unchecked row makes the command fail. Rows of the
 //!     commit tables count as checked when their commit is in the clone; then, for each review
 //!     cutoff in PORTS.md, the number of upstream commits since it.
+//! cargo xtask pins-check [--offline]
+//!     the sources pinned in docs/upstream-pins.toml (camera data, vendored crates, icons, fonts,
+//!     dictionary, palettes, DCP profiles): our files still have their pinned bytes, and which
+//!     upstreams have a newer file or release tag. Clones are shared with upstream-check. Writes
+//!     nothing; any unchecked or mismatched pin makes the command fail.
 //! cargo xtask upstream-reviewed <repo> <sha> [--upstream-dir DIR]
 //!     moves a storytold upstream's review cutoff in docs/PORTS.md forward to <sha>: every commit up
 //!     to it has been triaged. DIR holds the clones as DIR/<repo> (default target/upstream).
@@ -610,6 +615,7 @@ const USAGE: &str = "usage: cargo xtask <task>
   check-icons [file.wxs]
   deps-native (alias: deps-pure)
   upstream-check [--offline]
+  pins-check [--offline]
   upstream-reviewed <repo> <sha> [--upstream-dir DIR]
   port <repo> <sha> [--upstream-dir DIR] [--dry-run | --allow-delete | --record [--files A,B]]
   upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV]
@@ -1054,6 +1060,36 @@ fn parse_ports(md: &str) -> Vec<Port> {
     out
 }
 
+/// Blob-less clones under `target/upstream/`: each is cloned or fetched once per run; offline,
+/// whatever is cached counts.
+struct Fetcher {
+    offline: bool,
+    fetched: std::collections::HashMap<PathBuf, bool>,
+}
+
+impl Fetcher {
+    fn new(offline: bool) -> Self {
+        Self { offline, fetched: std::collections::HashMap::new() }
+    }
+
+    /// Whether `dir` holds an up-to-date clone of `url` (offline: whatever is there).
+    fn fetch(&mut self, url: &str, dir: &Path) -> Result<bool> {
+        if self.offline {
+            return Ok(true);
+        }
+        if let Some(&ok) = self.fetched.get(dir) {
+            return Ok(ok);
+        }
+        let ok = if dir.join(".git").is_dir() {
+            Command::new("git").args(["-C"]).arg(dir).args(["fetch", "--quiet", "--filter=blob:none", "origin"]).status()?.success()
+        } else {
+            Command::new("git").args(["clone", "--quiet", "--filter=blob:none", "--no-checkout", url]).arg(dir).status()?.success()
+        };
+        self.fetched.insert(dir.to_path_buf(), ok);
+        Ok(ok)
+    }
+}
+
 fn upstream_check(root: &Path, offline: bool) -> Result<()> {
     let md = std::fs::read_to_string(root.join("docs").join("PORTS.md")).context("docs/PORTS.md")?;
     let ports = parse_ports(&md);
@@ -1064,23 +1100,7 @@ fn upstream_check(root: &Path, offline: bool) -> Result<()> {
     }
     let cache = root.join("target").join("upstream");
     std::fs::create_dir_all(&cache)?;
-    let mut fetched = std::collections::HashMap::new();
-    // Clones or fetches each upstream once; offline, whatever is cached counts.
-    let mut fetch = |url: &str, dir: &Path| -> Result<bool> {
-        if offline {
-            return Ok(true);
-        }
-        if let Some(&ok) = fetched.get(dir) {
-            return Ok(ok);
-        }
-        let ok = if dir.join(".git").is_dir() {
-            Command::new("git").args(["-C"]).arg(dir).args(["fetch", "--quiet", "--filter=blob:none", "origin"]).status()?.success()
-        } else {
-            Command::new("git").args(["clone", "--quiet", "--filter=blob:none", "--no-checkout", url]).arg(dir).status()?.success()
-        };
-        fetched.insert(dir.to_path_buf(), ok);
-        Ok(ok)
-    };
+    let mut fetcher = Fetcher::new(offline);
     let mut checked = 0;
     let mut behind = 0;
     for p in &ports {
@@ -1090,7 +1110,7 @@ fn upstream_check(root: &Path, offline: bool) -> Result<()> {
         };
         let name = url.rsplit('/').next().expect("fixed upstream URLs have a repository name");
         let dir = cache.join(name.to_ascii_lowercase());
-        if !fetch(url, &dir)? {
+        if !fetcher.fetch(url, &dir)? {
             println!("! {}: could not fetch {url}", p.project);
             continue;
         }
@@ -1128,7 +1148,7 @@ fn upstream_check(root: &Path, offline: bool) -> Result<()> {
     // commits are covered by the review cutoffs.
     for c in &commit_ports {
         let dir = cache.join(c.upstream.key);
-        if !fetch(c.upstream.url, &dir)? {
+        if !fetcher.fetch(c.upstream.url, &dir)? {
             println!("! {}: could not fetch {}", c.upstream.name, c.upstream.url);
             continue;
         }

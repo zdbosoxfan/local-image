@@ -1,0 +1,96 @@
+# Pinned sources that are neither storytold upstreams (PhotoCraft, LightCraft, VectorCraft,
+# craft-libs: see upstream-paths.toml and the review cutoffs in PORTS.md) nor only PORTS.md rows
+# with a commit (checked by `cargo xtask upstream-check`). Checked by `cargo xtask pins-check
+# [--offline]`, which writes nothing.
+#
+# kind = "file-hash": `manifest` lists whole upstream files (file, repository, revision, path,
+#   sha256). Our bytes must match the hash and the file at the revision; a newer file at the
+#   upstream tip is reported with its sha256. Clones are shared with upstream-check
+#   (target/upstream/<repository name>).
+# kind = "tag": a release `tag` of GitHub `repository`, recorded in `pinned_in` (which must mention
+#   it). Newer release tags are reported.
+# kind = "static": no upstream to watch. Files in `manifest` (rows with file and sha256) or in
+#   `files` (path = sha256) must still match. `note` says where the source came from.
+#
+# Only crates.io dependencies and GitHub Actions are left out: Dependabot and `cargo deny` cover them.
+
+[[pin]]
+name = "Camera data"
+kind = "file-hash"
+manifest = "crates/lc-raw/data/cameras/manifest.json"
+
+[[pin]]
+name = "egui-wgpu"
+kind = "tag"
+repository = "emilk/egui"
+tag = "0.36.2"
+pinned_in = "vendor/egui-wgpu/LOCAL-IMAGE.md"
+note = "vendored with local-image.patch; rebase per LOCAL-IMAGE.md"
+
+[[pin]]
+name = "Lucide icons"
+kind = "tag"
+repository = "lucide-icons/lucide"
+tag = "0.468.0"
+pinned_in = "assets/icons/source-manifest.json"
+
+[[pin]]
+name = "Tabler icons"
+kind = "tag"
+repository = "tabler/tabler-icons"
+tag = "v3.44.0"
+pinned_in = "assets/icons/source-manifest.json"
+
+[[pin]]
+name = "LibRaw"
+kind = "tag"
+repository = "LibRaw/LibRaw"
+tag = "0.22.2"
+pinned_in = "docs/PORTS.md"
+
+[[pin]]
+name = "ExifTool"
+kind = "tag"
+repository = "exiftool/exiftool"
+tag = "13.59"
+pinned_in = "docs/PORTS.md"
+
+[[pin]]
+name = "DCP profiles"
+kind = "static"
+manifest = "crates/lc-raw/data/dcp/manifest.json"
+note = "CC0 and public-domain profiles chosen by embedded rights (scripts/engine_colour_data.py); upstream history is checked by upstream-check through the PORTS.md row (RawTherapee rtdata/dcpprofiles at 5f486d36); per-file upstream paths are not recorded"
+
+[[pin]]
+name = "CIE 1931 colour-matching data"
+kind = "static"
+note = "CIE 018:2019 Table 6, DOI 10.25039/CIE.DS.xvudnb9b; crates/lc-raw/data/color/README.md"
+files = { "crates/lc-raw/data/color/CIE_xyz_1931_2deg.csv" = "fa663e3535a7e0763a745993a1f0a192eb0275ac46ad2d1befd7626841e713c1", "crates/lc-raw/data/color/CIE_xyz_1931_2deg.csv_metadata.json" = "03abcaecf4e63d77045ef57c4514b52c8bb1a46dd18e1f93a50044a0f4f481c8" }
+
+[[pin]]
+name = "Spelling dictionary"
+kind = "static"
+note = "SCOWL 2020.12.07, size 50, en_US; assets/dict/LICENSE-SCOWL.txt"
+files = { "assets/dict/en_US-scowl-50.txt.gz" = "e96762435fc49ac1746b68a5073ccca3a9c77cb812f815d11c3439eadc9b51bc" }
+
+[[pin]]
+name = "Fonts"
+kind = "static"
+note = "Inter 4.001 and JetBrains Mono 2.305 per licenses/photocraft-ATTRIBUTION.md; release tags not recorded"
+files = { "assets/fonts/Inter-Regular.ttf" = "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82", "assets/fonts/Inter-Medium.ttf" = "97ad806f526e41546d46365bb3a393145f75b7b1568913db74549ad8b8dba872", "assets/fonts/Inter-SemiBold.ttf" = "78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3", "assets/fonts/JetBrainsMono-Regular.ttf" = "e6fd0d7e91550b3ed2b735d4312474362c4716edc4fc0577a0f61ed782d5aed1" }
+
+[[pin]]
+name = "Palette sources"
+kind = "static"
+note = "source commits in assets/palettes/README.md; not yet confirmed byte-identical to upstream"
+files = { "assets/palettes/open-color-source.json" = "fdf2f910ba6dc9c907a46274ea74668813e65d6a5707f03167368bd3a671eb98", "assets/palettes/color-name-source.js" = "8567ef2590b5e8a2fa23262a5d3a963e538d91faf0f87365aa74e6eb86f02e97", "assets/palettes/tailwind-source.js" = "28907aa147f4ca19fb3c07bd21e88aac459df8a533e629530eb8b384bcae760d" }
+
+[[pin]]
+name = "potrace"
+kind = "static"
+note = "potrace-1.16.tar.gz from potrace.sourceforge.net, no git upstream; tarball sha256 in PORTS.md"
+
+[[pin]]
+name = "Oklab"
+kind = "static"
+note = "published conversion matrices (bottosson.github.io/posts/oklab, 2021-01-25), no git upstream"
