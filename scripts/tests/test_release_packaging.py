@@ -25,7 +25,6 @@ elif name == 'ditto':
     if '-k' in args: pathlib.Path(args[-1]).write_text('fixture')
     else: pathlib.Path(args[-1]).mkdir(parents=True)
 elif name == 'hdiutil': pathlib.Path(args[-1]).write_text('fixture')
-elif name == 'notarytool' and os.environ.get('FAIL_NOTARY'): sys.exit(42)
 elif name == 'xcrun' and args[0] == 'notarytool' and os.environ.get('FAIL_NOTARY'): sys.exit(42)
 '''
 
