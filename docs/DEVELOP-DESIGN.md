@@ -320,8 +320,6 @@ Ports are listed in `docs/PORTS.md`, with notices in `licenses/darktable-NOTICE.
 * `lensDb.*` commands for MCP and scripting (detect, search, pick).
 * Depth masks in the Camera Raw Filter.
 * `pc-io` develop layers decoding with the photo's raw options (`files::load_bytes_with`).
-* The other `Frame::with_lens` sites in the UI should use the lens database: the neighbour
-  prefetch in `panels/detail.rs` and `compare.rs`.
 
 ## 5. Plan
 
