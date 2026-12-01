@@ -103,17 +103,16 @@ fn ranked_sources_empty_near_boundary() {
 }
 
 #[test]
-fn ranked_sources_returns_sorted_candidates() {
+fn auto_source_is_the_first_ranked_candidate() {
     let img = synthetic(200, 200);
     let target = (100.0f32, 100.0f32);
     let r = 20.0f32;
     let ranked = spots::ranked_sources(&img, target, r);
     assert!(!ranked.is_empty());
     assert!(ranked.len() <= 48);
-    // Ensure deterministic order and that first is different from second
+    // The first two candidates are distinct.
     let first = ranked[0];
     assert_ne!(first, ranked[1]);
-    // auto_source should return the first candidate
     let auto = spots::auto_source(&img, target, r);
     assert_eq!(auto, first);
 }
