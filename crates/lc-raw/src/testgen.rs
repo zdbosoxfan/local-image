@@ -5,8 +5,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
-// lossless JPEG
-
 /// Huffman code lengths assigned to categories in decreasing frequency
 /// order. Kraft sum < 1 and no code is all ones.
 const LENGTHS: [u8; 17] = [2, 3, 3, 3, 4, 4, 5, 5, 6, 6, 7, 8, 9, 10, 11, 12, 13];
@@ -176,8 +174,6 @@ pub fn lj92_encode(
     out.extend_from_slice(&[0xFF, 0xD9]);
     out
 }
-
-// TIFF writer
 
 /// A TIFF entry value.
 #[derive(Debug, Clone)]
@@ -368,8 +364,6 @@ fn srat(v: f64) -> (i32, i32) {
 fn urat(v: f64) -> (u32, u32) {
     ((v * 10000.0).round() as u32, 10000)
 }
-
-// DNG
 
 /// How the DNG stores its raw data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -632,8 +626,6 @@ impl DngSpec {
     }
 }
 
-// CR2
-
 /// A synthetic CR2: one lossless JPEG with `components` components, cut into
 /// vertical slices, plus a Canon maker note with SensorInfo and ColorData.
 #[derive(Debug, Clone)]
@@ -720,8 +712,6 @@ impl Cr2Spec {
     }
 }
 
-// TIFF/EP
-
 /// A synthetic uncompressed TIFF/EP raw (NEF / ARW-like): IFD0 with Make, the
 /// CFA image in a SubIFD with 16-bit samples.
 pub fn tiff_ep(make: &str, width: usize, height: usize, data: &[u16], cfa: [u8; 4], bits: u16, extra_raw_tags: Vec<(u16, Val)>) -> Vec<u8> {
@@ -759,8 +749,6 @@ pub fn tiff_ep(make: &str, width: usize, height: usize, data: &[u16], cfa: [u8; 
     t.chain = vec![ifd0];
     t.build()
 }
-
-// Panasonic RW2
 
 /// Page size and split point of the RW2 stream (see `rw2.rs`).
 const RW2_PAGE: usize = 0x4000;
@@ -825,8 +813,6 @@ pub fn rw2(width: usize, height: usize, data: &[u16], bits: u32) -> Vec<u8> {
     b[2..4].copy_from_slice(b"U\0");
     b
 }
-
-// Olympus ORF
 
 /// A little-endian IFD whose value offsets are relative to `base` (the IFD
 /// itself sits at `base_offset` from that base). Entries: (tag, type, count,
@@ -920,8 +906,6 @@ pub fn orf(width: usize, height: usize, data: &[u16]) -> Vec<u8> {
     b[2..4].copy_from_slice(b"RO");
     b
 }
-
-// scenes
 
 /// A smooth, colourful synthetic scene as linear RGB in 0..1.
 pub fn scene(width: usize, height: usize) -> Vec<[f32; 3]> {
