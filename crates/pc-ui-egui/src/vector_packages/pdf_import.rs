@@ -12,6 +12,13 @@ use photocraft_engine::{
 use photocraft_pdf::{PageBox, PdfInfo};
 use std::sync::{Arc, atomic::AtomicBool};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Open,
+    Preview,
+    Place,
+}
+
 #[derive(Clone)]
 struct Placement {
     target: Place,
@@ -26,7 +33,7 @@ pub struct State {
     pending_source: Option<(String, Vec<u8>, Option<Placement>)>,
     placement: Option<Placement>,
     defer_publication: bool,
-    deferred_action: Option<u8>,
+    deferred_action: Option<Action>,
     route_finished: Option<(u64, u64, photocraft_doc::LayerId)>,
     raster_service: Option<crate::pdf_raster::Service>,
     fallback_reason: Option<photocraft_pdf::import::RasterFallbackReason>,
@@ -49,7 +56,7 @@ pub struct State {
     request: Option<Place>,
     worker: Option<crate::import_worker::Task<(Option<Place>, std::result::Result<ImportedScene, photocraft_pdf::ImportError>)>>,
     ready_result: Option<Result<(Option<Place>, std::result::Result<ImportedScene, photocraft_pdf::ImportError>)>>,
-    worker_action: u8,
+    worker_action: Action,
     scene: Option<ImportedScene>,
     drag: Option<(Pos2, [i32; 2])>,
     context: Option<(crate::state::Tool, crate::Module)>,
@@ -87,7 +94,7 @@ impl Default for State {
             request: None,
             worker: None,
             ready_result: None,
-            worker_action: 0,
+            worker_action: Action::Preview,
             scene: None,
             drag: None,
             context: None,
@@ -281,15 +288,15 @@ impl State {
         )
         .map_err(|e| EngineError::Other(e.to_string()))
     }
-    fn begin_worker(&mut self, session: &Session, action: u8) -> Result<()> {
-        if !self.embedding_allowed() || action == 3 && self.placement.is_some() {
+    fn begin_worker(&mut self, session: &Session, action: Action) -> Result<()> {
+        if !self.embedding_allowed() || action == Action::Open && self.placement.is_some() {
             return Err(EngineError::Other("Confirm embedded placement before importing this PDF".into()));
         }
         if let Some(placement) = &self.placement {
             pdf_import::check(session, &placement.target)?;
         }
         self.cancel();
-        let mut request = if action == 3 {
+        let mut request = if action == Action::Open {
             None
         } else if let Some(placement) = &self.placement {
             Some(placement.target.clone())
@@ -302,7 +309,7 @@ impl State {
             r.ignore_rotation = !self.apply_rotation;
         }
         let extra = photocraft_pdf::PdfOptions { page_box: self.page_box, ignore_rotation: !self.apply_rotation };
-        let dpi = if action == 3 { self.dpi } else { session.active().ok_or(EngineError::NoDocument)?.doc.resolution_dpi };
+        let dpi = if action == Action::Open { self.dpi } else { session.active().ok_or(EngineError::NoDocument)?.doc.resolution_dpi };
         let options = ImportOptions { dpi, pages: self.options().pages, ..Default::default() };
         let bytes = self.source.clone();
         let image = self.image_mode;
@@ -364,7 +371,7 @@ impl State {
         })?;
         self.warnings = scene.warnings.clone();
         self.warning_targets = warning_targets(&scene);
-        if self.worker_action == 3 {
+        if self.worker_action == Action::Open {
             let (doc, warnings) = pdf_import::document(scene, &self.name);
             self.warning_document = Some(doc.id.0);
             session.add_document(doc, None);
@@ -374,7 +381,7 @@ impl State {
         let request = request.ok_or_else(|| EngineError::Other("Missing import destination".into()))?;
         pdf_import::check(session, &request)?;
         self.warning_document = Some(request.document);
-        if self.worker_action != 0 {
+        if self.worker_action == Action::Place {
             pdf_import::publish(session, &request, &scene)?;
             if self.placement.take().is_some() {
                 self.dialog_open = false;
@@ -460,21 +467,14 @@ impl State {
         if let Some(action) = self.deferred_action.take() {
             let result = if !self.background && !self.image_mode {
                 match action {
-                    0 => self.open(session),
-                    1 => self.stage(session),
-                    _ => self.place(session),
+                    Action::Open => self.open(session),
+                    Action::Preview => self.stage(session),
+                    Action::Place => self.place(session),
                 }
-            } else if action == 2 && self.request.is_some() {
+            } else if action == Action::Place && self.request.is_some() {
                 self.place(session)
             } else {
-                self.begin_worker(
-                    session,
-                    match action {
-                        0 => 3,
-                        1 => 0,
-                        _ => 1,
-                    },
-                )
+                self.begin_worker(session, action)
             };
             if let Err(error) = result {
                 self.error = Some(error.to_string());
@@ -622,7 +622,7 @@ pub fn controls(ui: &mut Ui, state: &mut State, session: &mut Session) {
             DialogButton::new(ButtonRole::Cancel, tl!("Cancel"), 0.0),
         ],
     ) {
-        Some(ButtonRole::Default) => action = Some(0),
+        Some(ButtonRole::Default) => action = Some(Action::Open),
         Some(ButtonRole::Cancel) => {
             state.cancel_interaction();
             state.dialog_open = false;
@@ -632,12 +632,12 @@ pub fn controls(ui: &mut Ui, state: &mut State, session: &mut Session) {
     if crate::widgets::dialog_buttons(ui, &[DialogButton::new(ButtonRole::Alternate, preview, 0.0).enabled(ready && session.active().is_some())])
         == Some(ButtonRole::Alternate)
     {
-        action = Some(1);
+        action = Some(Action::Preview);
     }
     if crate::widgets::dialog_buttons(ui, &[DialogButton::new(ButtonRole::Apply, place, 0.0).enabled(ready && session.active().is_some())])
         == Some(ButtonRole::Apply)
     {
-        action = Some(2);
+        action = Some(Action::Place);
     }
     if action.is_some() {
         state.deferred_action = action;
@@ -1015,12 +1015,12 @@ mod tests {
         session.execute("file.new", serde_json::json!({"width":128,"height":128})).unwrap();
         let before = session.active().unwrap().doc.layer_count();
         let mut state = State { source: fixture::pages(), background: true, ..Default::default() };
-        state.begin_worker(&session, 1).unwrap();
+        state.begin_worker(&session, Action::Place).unwrap();
         assert_eq!(session.active().unwrap().doc.layer_count(), before);
         state.cancel();
         state.poll_worker(&mut session).unwrap();
         assert_eq!(session.active().unwrap().doc.layer_count(), before);
-        state.begin_worker(&session, 1).unwrap();
+        state.begin_worker(&session, Action::Place).unwrap();
         session.execute("layer.new.layer", serde_json::json!({"name":"New"})).unwrap();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
@@ -1179,11 +1179,11 @@ mod tests {
         state.set_source(unsupported_pdf()).unwrap();
         state.choose_image().unwrap();
         finish_info(&mut state);
-        state.begin_worker(&session, 3).unwrap();
+        state.begin_worker(&session, Action::Open).unwrap();
         finish_render(&mut state, &mut session).unwrap();
         assert_eq!(session.documents().len(), 1);
         assert!(session.active().unwrap().doc.walk().iter().any(|(_, _, l)| matches!(l.content, photocraft_doc::LayerContent::Raster(_))));
-        state.begin_worker(&session, 1).unwrap();
+        state.begin_worker(&session, Action::Place).unwrap();
         session.execute("layer.new.layer", serde_json::json!({"name":"changed"})).unwrap();
         let before = session.active().unwrap().doc.clone();
         assert!(finish_render(&mut state, &mut session).is_err());
@@ -1198,7 +1198,7 @@ mod tests {
             stopped_tx.send(()).unwrap();
             Err(crate::pdf_raster::Error::Cancelled)
         }));
-        state.begin_worker(&session, 1).unwrap();
+        state.begin_worker(&session, Action::Place).unwrap();
         started_rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
         state.cancel();
         stopped_rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
@@ -1280,7 +1280,7 @@ mod tests {
             assert_eq!(app.session.active().unwrap().doc, before);
             assert_eq!(app.session.active().unwrap().selected_layers, selected);
             if linked {
-                assert!(app.pdf_import.begin_worker(&app.session, 1).is_err());
+                assert!(app.pdf_import.begin_worker(&app.session, Action::Place).is_err());
             }
             let mut h = Harness::builder().with_size(egui::vec2(900.0, 650.0)).build_ui_state(
                 |ui, app: &mut crate::PhotocraftApp| {
@@ -1503,7 +1503,7 @@ mod tests {
             crate::menus::invoke(&mut app, &Context::default(), "file.placeEmbedded", serde_json::json!({})).unwrap();
             app.pdf_import.choose_image().unwrap();
             finish_info(&mut app.pdf_import);
-            app.pdf_import.begin_worker(&app.session, 1).unwrap();
+            app.pdf_import.begin_worker(&app.session, Action::Place).unwrap();
             queue_ready(&mut app.pdf_import);
             match change {
                 "source" => {
@@ -1581,7 +1581,7 @@ mod tests {
         h.run_steps(2);
         {
             let app = &mut h.state_mut().0;
-            app.pdf_import.begin_worker(&app.session, 1).unwrap();
+            app.pdf_import.begin_worker(&app.session, Action::Place).unwrap();
             queue_ready(&mut app.pdf_import);
         }
         h.run_steps(1);
@@ -1614,7 +1614,7 @@ mod tests {
         h.run_steps(2);
         {
             let app = h.state_mut();
-            app.pdf_import.begin_worker(&app.session, 1).unwrap();
+            app.pdf_import.begin_worker(&app.session, Action::Place).unwrap();
             queue_ready(&mut app.pdf_import);
         }
         assert!(h.ctx.memory(|m| m.top_modal_layer().is_none()));
@@ -1691,7 +1691,7 @@ mod tests {
         assert!(!app_modal_open(h.state(), &h.ctx));
         {
             let app = h.state_mut();
-            app.pdf_import.begin_worker(&app.session, 1).unwrap();
+            app.pdf_import.begin_worker(&app.session, Action::Place).unwrap();
             queue_ready(&mut app.pdf_import);
         }
         assert!(h.ctx.memory(|m| m.top_modal_layer().is_none()));
