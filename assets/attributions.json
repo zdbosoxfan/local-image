@@ -1122,7 +1122,7 @@
         {
           "name": "LightCraft",
           "used_for": "Encoders for JPEG, PNG, TIFF, lossless WebP and, on native targets with the avif feature, AVIF.",
-          "upstream": "crates/codecs/src/encode.rs (local deviation: the module doc names the shared photocraft-codecs encoders)",
+          "upstream": "crates/codecs/src/encode.rs (adapted; local deviation: the module doc names the shared photocraft-codecs encoders)",
           "commit": "fa59a060dc5d7fbeae24920c38b205bcb84c5545",
           "ours": "crates/lc-codecs/src/encode.rs",
           "licence": "MIT OR Apache-2.0",
@@ -1164,7 +1164,7 @@
         {
           "name": "LightCraft",
           "used_for": "Source colour descriptions, using the shared colour formulas and named spaces.",
-          "upstream": "crates/codecs/src/space.rs (local deviation: the SourceSpace::is_working doc says true means the pixels are already in the working space; upstream's text is inverted)",
+          "upstream": "crates/codecs/src/space.rs (adapted; local deviation: the SourceSpace::is_working doc says true means the pixels are already in the working space; upstream's text is inverted)",
           "commit": "304180a500d1b3f87c8c841f269d305161d6c8b9",
           "ours": "crates/lc-codecs/src/space.rs",
           "licence": "MIT OR Apache-2.0",
@@ -1178,8 +1178,8 @@
         {
           "name": "LightCraft",
           "used_for": "Benchmark-ish, ignored by default.",
-          "upstream": "crates/codecs/tests/it/bench.rs (local deviation: the JPEG encode timing names photocraft-codecs)",
-          "commit": "f3bb7a9f3068e6b3e6136a1e864f7a3ae5dfc796",
+          "upstream": "crates/codecs/tests/bench.rs (local deviation: the JPEG encode timing names photocraft-codecs)",
+          "commit": "fa59a060dc5d7fbeae24920c38b205bcb84c5545",
           "ours": "crates/lc-codecs/tests/it/bench.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -1187,13 +1187,13 @@
             "licenses/lightcraft-LICENSE-MIT",
             "licenses/lightcraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/lightcraft/blob/f3bb7a9f3068e6b3e6136a1e864f7a3ae5dfc796/crates/codecs/tests/it/bench.rs"
+          "url": "https://github.com/storytold/lightcraft/blob/fa59a060dc5d7fbeae24920c38b205bcb84c5545/crates/codecs/tests/bench.rs"
         },
         {
           "name": "LightCraft",
           "used_for": "Corpus tests over corpus/images/, corpus/pngsuite/ and corpus/raw/ (git-ignored; fetched with cargo xtask corpus --download).",
-          "upstream": "crates/codecs/tests/it/corpus.rs (local deviation: eprintln! in place of lightcraft_testkit::skip!; the CMYK TIFF fixture uses tiff::encoder::TiffEncoder; corrupt PNGSuite x.png files must be refused by sniff or decode_unguarded)",
-          "commit": "f3bb7a9f3068e6b3e6136a1e864f7a3ae5dfc796",
+          "upstream": "crates/codecs/tests/corpus.rs (local deviation: eprintln! in place of lightcraft_testkit::skip!; the CMYK TIFF fixture uses tiff::encoder::TiffEncoder; the corrupt PNGSuite files, whose names start with x, must be refused by sniff or decode_unguarded)",
+          "commit": "fa59a060dc5d7fbeae24920c38b205bcb84c5545",
           "ours": "crates/lc-codecs/tests/it/corpus.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -1201,7 +1201,7 @@
             "licenses/lightcraft-LICENSE-MIT",
             "licenses/lightcraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/lightcraft/blob/f3bb7a9f3068e6b3e6136a1e864f7a3ae5dfc796/crates/codecs/tests/it/corpus.rs"
+          "url": "https://github.com/storytold/lightcraft/blob/fa59a060dc5d7fbeae24920c38b205bcb84c5545/crates/codecs/tests/corpus.rs"
         },
         {
           "name": "LightCraft",
@@ -1220,7 +1220,7 @@
         {
           "name": "LightCraft",
           "used_for": "The non-destructive edit model of LightCraft.",
-          "upstream": "crates/develop/src/lib.rs (local deviation: DevelopSettings::from_json refuses a value that is not a JSON object)",
+          "upstream": "crates/develop/src/lib.rs (adapted; local deviation: DevelopSettings::from_json refuses a value that is not a JSON object)",
           "commit": "6468bfc06bf96ad3a62578e549da927512f987a1",
           "ours": "crates/lc-develop/src/lib.rs",
           "licence": "MIT OR Apache-2.0",
@@ -1277,7 +1277,7 @@
           "name": "LightCraft",
           "used_for": "Tone-curve commands: reset a channel or the whole curve; point-curve presets (built-in Linear / Medium / Strong Contrast plus the user's, saved with the library preferences, imported and exported as small JSON files).",
           "upstream": "crates/engine/src/cmd/curves.rs (local deviation: curve.importPresets reads each file through li_fs::read::file under a 16 MiB cap)",
-          "commit": "e347d5fd8a1f5c67af58cafe28ff27842549b46d",
+          "commit": "966db71295684d43044605f46efa5b613ec1c475",
           "ours": "crates/lc-engine/src/cmd/curves.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -1285,7 +1285,7 @@
             "licenses/lightcraft-LICENSE-MIT",
             "licenses/lightcraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/lightcraft/blob/e347d5fd8a1f5c67af58cafe28ff27842549b46d/crates/engine/src/cmd/curves.rs"
+          "url": "https://github.com/storytold/lightcraft/blob/966db71295684d43044605f46efa5b613ec1c475/crates/engine/src/cmd/curves.rs"
         },
         {
           "name": "LightCraft",
@@ -1458,7 +1458,7 @@
         {
           "name": "LightCraft",
           "used_for": "The LightCraft develop pipeline on the GPU (wgpu compute, WGSL kernels).",
-          "upstream": "crates/gpu/src/lib.rs (local deviation: the module doc and the device() comment cite no upstream issue)",
+          "upstream": "crates/gpu/src/lib.rs (adapted; local deviation: the module doc and the device() comment cite no upstream issue)",
           "commit": "05618b2ad45df4944879added9abcc641ba34440",
           "ours": "crates/lc-gpu/src/lib.rs",
           "licence": "MIT OR Apache-2.0",
@@ -1472,7 +1472,7 @@
         {
           "name": "LightCraft",
           "used_for": "The GPU renderer: the CPU pipeline's stages, evaluated on the device where a kernel exists and on the CPU otherwise (per-stage hybrid).",
-          "upstream": "crates/gpu/src/render.rs (local deviation: render() and the local Develop layer stack share one finish pass, overlay helper, stack plan builder and stage-cache put)",
+          "upstream": "crates/gpu/src/render.rs (adapted; local deviation: render() and the local Develop layer stack share one finish pass, overlay helper, stack plan builder and stage-cache put)",
           "commit": "2218ca5a4c571eb3a76634ced202030d7bcfb312",
           "ours": "crates/lc-gpu/src/render.rs",
           "licence": "MIT OR Apache-2.0",
@@ -1592,6 +1592,20 @@
             "licenses/craft-libs-NOTICE"
           ],
           "url": "https://github.com/storytold/craft-libs/blob/3540cf0a7f753608fe65f9eabfdf3d216922b37a/crates/metadata/src/xmp.rs"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "Parametric tone curve shared by rendering and direct manipulation of its graph.",
+          "upstream": "crates/pipeline/src/curve.rs (adapted: a smaller model sampled into li-color's Lut1, without upstream's drag-inversion helpers; local tests ordered_finite_tables_match_the_raised_cosine_region_formula and hostile_splits_and_amounts_stay_finite_and_monotone)",
+          "commit": "9c7b4f221927e4ae1822ed1e6e6e1dd4f9429b81",
+          "ours": "crates/lc-pipeline/src/curve.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/blob/9c7b4f221927e4ae1822ed1e6e6e1dd4f9429b81/crates/pipeline/src/curve.rs"
         },
         {
           "name": "LightCraft",
@@ -1748,7 +1762,21 @@
         {
           "name": "LightCraft",
           "used_for": "Seed files for the malformed-input robustness tests: a small DNG and one sample per vendor raw layout.",
-          "upstream": "crates/raw/tests/vendor_robust.rs, crates/raw/tests/robust.rs (upstream's sample() and vendor sample builders, moved here unchanged and shared with src/decoder_comparison.rs)",
+          "upstream": "crates/raw/tests/robust.rs (its sample() builder, moved here unchanged and shared with src/decoder_comparison.rs)",
+          "commit": "05450c791c99be006bb6233375d305a72ba2ac1b",
+          "ours": "crates/lc-raw/tests/it/raw_seeds.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/blob/05450c791c99be006bb6233375d305a72ba2ac1b/crates/raw/tests/robust.rs"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "Seed files for the malformed-input robustness tests: a small DNG and one sample per vendor raw layout.",
+          "upstream": "crates/raw/tests/vendor_robust.rs (its vendor sample builders, moved here unchanged and shared with src/decoder_comparison.rs)",
           "commit": "6bd64e4ad47bca44f9019cb8f242a6628662bc02",
           "ours": "crates/lc-raw/tests/it/raw_seeds.rs",
           "licence": "MIT OR Apache-2.0",
@@ -1777,7 +1805,7 @@
           "name": "LightCraft",
           "used_for": "Malformed vendor raw files (NEF, ARW, PEF, ORF, RW2 of every raw format, CR2, RAF) must decode to an error, never panic.",
           "upstream": "crates/raw/tests/vendor_robust.rs (local deviation: W, H and the vendor sample builders are in raw_seeds.rs)",
-          "commit": "b42ca767772c796820b02322ba0f51d978725677",
+          "commit": "6bd64e4ad47bca44f9019cb8f242a6628662bc02",
           "ours": "crates/lc-raw/tests/it/vendor_robust.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -1785,7 +1813,7 @@
             "licenses/lightcraft-LICENSE-MIT",
             "licenses/lightcraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/lightcraft/blob/b42ca767772c796820b02322ba0f51d978725677/crates/raw/tests/vendor_robust.rs"
+          "url": "https://github.com/storytold/lightcraft/blob/6bd64e4ad47bca44f9019cb8f242a6628662bc02/crates/raw/tests/vendor_robust.rs"
         },
         {
           "name": "LightCraft",
@@ -1804,8 +1832,8 @@
         {
           "name": "LightCraft",
           "used_for": "Downloading the SAM 3 model, only when the user asked for it.",
-          "upstream": "crates/segment/src/fetch.rs (local deviation: the no-mirror message names model.safetensors, vocab.json and merges.txt)",
-          "commit": "bb7289ced47e3775d43aa6dee84ec1952c0e75ea",
+          "upstream": "crates/segment/src/fetch/mod.rs (local deviation: the no-mirror message names model.safetensors, vocab.json and merges.txt)",
+          "commit": "7fa7506db46d69d609e85e39b338f33786ed0293",
           "ours": "crates/lc-segment/src/fetch/mod.rs",
           "licence": "Apache-2.0",
           "licence_files": [
@@ -1813,7 +1841,7 @@
             "licenses/lightcraft-LICENSE-MIT",
             "licenses/lightcraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/lightcraft/blob/bb7289ced47e3775d43aa6dee84ec1952c0e75ea/crates/segment/src/fetch.rs"
+          "url": "https://github.com/storytold/lightcraft/blob/7fa7506db46d69d609e85e39b338f33786ed0293/crates/segment/src/fetch/mod.rs"
         },
         {
           "name": "LightCraft",
@@ -1945,8 +1973,8 @@
         {
           "name": "PhotoCraft",
           "used_for": "Camera Raw PSD interchange descriptor and validation.",
-          "upstream": "crates/algo/src/camera_raw.rs (local deviation: local descriptor-defaults test)",
-          "commit": "976919707a294f2a8d80f112988118d3485bf81a",
+          "upstream": "crates/algo/src/camera_raw.rs (adapted: the descriptor and its validation only, since processing goes through photocraft_io::develop_filter; local descriptor-defaults test)",
+          "commit": "cc5de414dc5a436702ddec52b391135243b10fb5",
           "ours": "crates/pc-algo/src/camera_raw.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -1955,12 +1983,12 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/976919707a294f2a8d80f112988118d3485bf81a/crates/algo/src/camera_raw.rs"
+          "url": "https://github.com/storytold/photocraft/blob/cc5de414dc5a436702ddec52b391135243b10fb5/crates/algo/src/camera_raw.rs"
         },
         {
           "name": "PhotoCraft",
           "used_for": "Reduce Noise: edge-preserving luminance smoothing, chroma smoothing guided by the luminance, and optional detail sharpening.",
-          "upstream": "crates/algo/src/denoise.rs (local deviation: 2 MAX_LUMA_R + 6 is one LUMA_MARGIN constant)",
+          "upstream": "crates/algo/src/denoise.rs (adapted: adds a local DCT patch denoise for luma; the luma tile margin is one LUMA_MARGIN constant)",
           "commit": "536a7346fbd66bd5da5bf2a4ab187bca72a102ac",
           "ours": "crates/pc-algo/src/denoise.rs",
           "licence": "MIT OR Apache-2.0",
@@ -1975,8 +2003,8 @@
         {
           "name": "PhotoCraft",
           "used_for": "The camera settings the photography commands use, read through the shared EXIF reader (exposure, aperture, ISO, focal length, camera and lens names).",
-          "upstream": "crates/algo/src/exif.rs (local deviation: the module doc cites no EXIF tag numbers, since lightcraft_meta reads and writes them; the camera reader test prints nothing)",
-          "commit": "1d2074889e2b540d5d0cb91019051dbeea3d00d2",
+          "upstream": "crates/algo/src/exif.rs (adapted; local deviation: the module doc cites no EXIF tag numbers, since lightcraft_meta reads and writes them; the camera reader test prints nothing)",
+          "commit": "aa87012aab6d710b1e1d2ff1654a45e58c09d955",
           "ours": "crates/pc-algo/src/exif.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -1985,7 +2013,7 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/1d2074889e2b540d5d0cb91019051dbeea3d00d2/crates/algo/src/exif.rs"
+          "url": "https://github.com/storytold/photocraft/blob/aa87012aab6d710b1e1d2ff1654a45e58c09d955/crates/algo/src/exif.rs"
         },
         {
           "name": "PhotoCraft",
@@ -2050,8 +2078,8 @@
         {
           "name": "PhotoCraft",
           "used_for": "Photo editor layer placement over the shared merge backend, in the editor's Homography.",
-          "upstream": "crates/algo/src/panorama.rs (local deviation: local adapter tests shared_engine and numeric_goldens)",
-          "commit": "4d07ccded0f16ac948bed0d5b77a8c1965173737",
+          "upstream": "crates/algo/src/panorama.rs (adapted; local deviation: local adapter tests shared_engine and numeric_goldens)",
+          "commit": "6dffa0894c739c0fc77148854f3a0feabe132066",
           "ours": "crates/pc-algo/src/panorama.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -2060,7 +2088,7 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/4d07ccded0f16ac948bed0d5b77a8c1965173737/crates/algo/src/panorama.rs"
+          "url": "https://github.com/storytold/photocraft/blob/6dffa0894c739c0fc77148854f3a0feabe132066/crates/algo/src/panorama.rs"
         },
         {
           "name": "PhotoCraft",
@@ -2095,7 +2123,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "Tests for the FilterParams variants declared from its Pixelate section through its Video section in lib.rs.",
-          "upstream": "crates/algo/src/tests_ext.rs (local deviation: new_filters and the new_ tests are named pixelate_to_video_)",
+          "upstream": "crates/algo/src/tests_ext.rs (local deviation: upstream's new_filters helper and its tests are named with the pixelate_to_video prefix)",
           "commit": "b70bf524eae0c23670250864b52b3264033bdb0e",
           "ours": "crates/pc-algo/src/tests_ext.rs",
           "licence": "MIT OR Apache-2.0",
@@ -2126,7 +2154,7 @@
           "name": "PhotoCraft",
           "used_for": "#14723: HDR Toning's Local Adaptation stretches an ordinary image to the full range (white stays white, dark tones are lifted) instead of compressing it towards its mean, and keeps the order of the tones for every Radius and Strength.",
           "upstream": "crates/algo/src/tone/hdr_toning_range_tests.rs (local deviation: the overflow test builds px directly, since the checked_hdr replay is not ported)",
-          "commit": "063f21b0b5dc7aaa37dae64176415435d724c78f",
+          "commit": "79aaba8a6c1c2840a72e419201452a890870c318",
           "ours": "crates/pc-algo/src/tone/hdr_toning_range_tests.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -2135,7 +2163,7 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/063f21b0b5dc7aaa37dae64176415435d724c78f/crates/algo/src/tone/hdr_toning_range_tests.rs"
+          "url": "https://github.com/storytold/photocraft/blob/79aaba8a6c1c2840a72e419201452a890870c318/crates/algo/src/tone/hdr_toning_range_tests.rs"
         },
         {
           "name": "PhotoCraft",
@@ -2156,7 +2184,7 @@
           "name": "PhotoCraft",
           "used_for": "Mesh warps (Edit › Transform › Warp, smart-object warps): resampling a surface through any forward map, such as a [photocraft_geom::warp::Warp] (bicubic Bezier patches or a preset).",
           "upstream": "crates/algo/src/warp.rs (local deviation: mesh warps keep signed and HDR float colours; upstream clamps them to 0..1)",
-          "commit": "6c4d4e9dc99dcb43bf7ea6b2bdb7213a66b9b2e3",
+          "commit": "5856866f89a69298476818daa26b8c2697c8d074",
           "ours": "crates/pc-algo/src/warp.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -2165,7 +2193,7 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/6c4d4e9dc99dcb43bf7ea6b2bdb7213a66b9b2e3/crates/algo/src/warp.rs"
+          "url": "https://github.com/storytold/photocraft/blob/5856866f89a69298476818daa26b8c2697c8d074/crates/algo/src/warp.rs"
         },
         {
           "name": "PhotoCraft",
@@ -2186,7 +2214,7 @@
           "name": "PhotoCraft",
           "used_for": "The MCP server (rmcp).",
           "upstream": "crates/automation/src/server.rs (local deviation: the MCP server identifies as local-image)",
-          "commit": "b44cad8747fede45e58f2c8d72902c130fb95484",
+          "commit": "735bb09a98e1deebcd039f98695ba8f148564a47",
           "ours": "crates/pc-automation/src/server.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -2195,7 +2223,7 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/b44cad8747fede45e58f2c8d72902c130fb95484/crates/automation/src/server.rs"
+          "url": "https://github.com/storytold/photocraft/blob/735bb09a98e1deebcd039f98695ba8f148564a47/crates/automation/src/server.rs"
         },
         {
           "name": "PhotoCraft",
@@ -2244,7 +2272,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "JPEG: decode via zune-jpeg (gray, YCbCr, CMYK, YCCK), encode via jpeg-encoder (gray, RGB, CMYK).",
-          "upstream": "crates/codecs/src/codecs/jpeg.rs (local deviation: no JpegMeta.adobe_transform, which only craft_jpeg reads and craft_jpeg is not used; the JPEG density and APP segments are built once for both encoders; passes on the Result of jpeg_par::encode)",
+          "upstream": "crates/codecs/src/codecs/jpeg.rs (adapted; local deviation: no JpegMeta.adobe_transform, which only craft_jpeg reads and craft_jpeg is not used; the JPEG density and APP segments are built once for both encoders; passes on the Result of jpeg_par::encode)",
           "commit": "bd632e7eb33c601fbeee7aa19c77b1859f02a7e7",
           "ours": "crates/pc-codecs/src/codecs/jpeg.rs",
           "licence": "MIT OR Apache-2.0",
@@ -2392,8 +2420,8 @@
         {
           "name": "PhotoCraft",
           "used_for": "Decode warnings: a file that holds more than was decoded (animations, multi-page TIFF) or less than it should (truncated JPEG) says so; complete single images don't.",
-          "upstream": "crates/codecs/tests/it/decode_warnings.rs (local deviation: comments cite no upstream issues)",
-          "commit": "a6428d3dfbf86d3275fcbeac94099070a6793a6d",
+          "upstream": "crates/codecs/tests/decode_warnings.rs (local deviation: comments cite no upstream issues)",
+          "commit": "8a8371395b0120a7ab4fe243ec89959ceadd4c4f",
           "ours": "crates/pc-codecs/tests/it/decode_warnings.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -2402,13 +2430,13 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/a6428d3dfbf86d3275fcbeac94099070a6793a6d/crates/codecs/tests/it/decode_warnings.rs"
+          "url": "https://github.com/storytold/photocraft/blob/8a8371395b0120a7ab4fe243ec89959ceadd4c4f/crates/codecs/tests/decode_warnings.rs"
         },
         {
           "name": "PhotoCraft",
           "used_for": "Deep EXR: a synthetic generator builds deep chunks per the OpenEXR file layout specification (NONE, RLE and ZIPS × scanline and tile), the oracle tests check the compositing math against hand-computed values, and malformed inputs must error, never panic.",
-          "upstream": "crates/codecs/tests/it/deep_exr.rs (local deviation: test comments cite no upstream issue)",
-          "commit": "a6428d3dfbf86d3275fcbeac94099070a6793a6d",
+          "upstream": "crates/codecs/tests/deep_exr.rs (local deviation: test comments cite no upstream issue)",
+          "commit": "e4b2868a02c99afb30ed5c61022e03b13574e873",
           "ours": "crates/pc-codecs/tests/it/deep_exr.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -2417,13 +2445,13 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/a6428d3dfbf86d3275fcbeac94099070a6793a6d/crates/codecs/tests/it/deep_exr.rs"
+          "url": "https://github.com/storytold/photocraft/blob/e4b2868a02c99afb30ed5c61022e03b13574e873/crates/codecs/tests/deep_exr.rs"
         },
         {
           "name": "PhotoCraft",
           "used_for": "Malformed input must produce errors, never panics or huge allocations.",
-          "upstream": "crates/codecs/tests/it/malformed.rs (local deviation: comments cite no upstream issue or tiff version history)",
-          "commit": "a6428d3dfbf86d3275fcbeac94099070a6793a6d",
+          "upstream": "crates/codecs/tests/malformed.rs (local deviation: comments cite no upstream issue or tiff version history)",
+          "commit": "47f9306fd06d5dee11acb84b108606f4c867222a",
           "ours": "crates/pc-codecs/tests/it/malformed.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -2432,7 +2460,7 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/a6428d3dfbf86d3275fcbeac94099070a6793a6d/crates/codecs/tests/it/malformed.rs"
+          "url": "https://github.com/storytold/photocraft/blob/47f9306fd06d5dee11acb84b108606f4c867222a/crates/codecs/tests/malformed.rs"
         },
         {
           "name": "PhotoCraft",
@@ -2542,7 +2570,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "local-image: Perspective Crop (Photoshop's tool, C group): four corners drawn on the image become the edges of the new canvas, so a document, sign or façade photographed at an angle comes out square.",
-          "upstream": "crates/engine/src/perspective_crop_cmds.rs (local deviation: checks the interpolation name with Interp::parse)",
+          "upstream": "crates/engine/src/perspective_crop_cmds.rs (adapted; local deviation: checks the interpolation name with Interp::parse)",
           "commit": "017d1aea1c7917c6a5a58c1dc27df70971caebae",
           "ours": "crates/pc-engine/src/perspective_crop_cmds.rs",
           "licence": "MIT OR Apache-2.0",
@@ -2647,7 +2675,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "GPU compositor.",
-          "upstream": "crates/gpu/src/lib.rs, crates/gpu/src/setup.rs (local deviation: the crate doc has no architecture section; local hunks: set_texture_limit calls forget_all, compute admission once per render or encode)",
+          "upstream": "crates/gpu/src/lib.rs (local deviation: the crate doc has no architecture section; local hunks: set_texture_limit calls forget_all, compute admission once per render or encode)",
           "commit": "7c6a78b05abd32ce6363be4cdfb2856220ed1897",
           "ours": "crates/pc-gpu/src/lib.rs",
           "licence": "MIT OR Apache-2.0",
@@ -2676,8 +2704,8 @@
         {
           "name": "PhotoCraft",
           "used_for": "The compositor on a lost device: renders return Unsupported (so callers use the CPU compositor) instead of panicking with \"Buffer 'pc_compose_uniforms' is invalid\".",
-          "upstream": "crates/gpu/tests/it/device_loss.rs",
-          "commit": "2e716f93b2e2135944e07d821be4eb38fce13ec9",
+          "upstream": "crates/gpu/tests/device_loss.rs",
+          "commit": "7c6a78b05abd32ce6363be4cdfb2856220ed1897",
           "ours": "crates/pc-gpu/tests/gpu/device_loss.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -2686,12 +2714,12 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/2e716f93b2e2135944e07d821be4eb38fce13ec9/crates/gpu/tests/it/device_loss.rs"
+          "url": "https://github.com/storytold/photocraft/blob/7c6a78b05abd32ce6363be4cdfb2856220ed1897/crates/gpu/tests/device_loss.rs"
         },
         {
           "name": "PhotoCraft",
-          "upstream": "crates/gpu/tests/it/parity.rs",
-          "commit": "d387f52f1f2f5681b2c7d1c517aa5b5992c7bc88",
+          "upstream": "crates/gpu/tests/it/parity.rs (adapted)",
+          "commit": "255ecc81d07b2f52f3a865e56cc091d195213e7a",
           "ours": "crates/pc-gpu/tests/gpu/parity/residency.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -2700,13 +2728,13 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/d387f52f1f2f5681b2c7d1c517aa5b5992c7bc88/crates/gpu/tests/it/parity.rs"
+          "url": "https://github.com/storytold/photocraft/blob/255ecc81d07b2f52f3a865e56cc091d195213e7a/crates/gpu/tests/it/parity.rs"
         },
         {
           "name": "PhotoCraft",
           "used_for": "Vector masks on the GPU: the planner samples the layer's combined mask (pixel mask × the rasterised path, compose::masks::combined_mask); results must match the CPU compositor.",
-          "upstream": "crates/gpu/tests/it/vector_mask.rs (local deviation: uses the parity binary's shared check and GPU)",
-          "commit": "a6428d3dfbf86d3275fcbeac94099070a6793a6d",
+          "upstream": "crates/gpu/tests/vector_mask.rs (local deviation: uses the parity binary's shared check and GPU)",
+          "commit": "aa87012aab6d710b1e1d2ff1654a45e58c09d955",
           "ours": "crates/pc-gpu/tests/gpu/vector_mask.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -2715,7 +2743,7 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/a6428d3dfbf86d3275fcbeac94099070a6793a6d/crates/gpu/tests/it/vector_mask.rs"
+          "url": "https://github.com/storytold/photocraft/blob/aa87012aab6d710b1e1d2ff1654a45e58c09d955/crates/gpu/tests/vector_mask.rs"
         },
         {
           "name": "PhotoCraft",
@@ -2748,8 +2776,8 @@
         },
         {
           "name": "PhotoCraft",
-          "upstream": "crates/io/src/smart_map/tests.rs",
-          "commit": "9cfb3cc5b0ccb6bd760b97f4ee367125f521f74c",
+          "upstream": "crates/io/src/smart_map.rs (its tests module)",
+          "commit": "2b0deddec2fa5b29463e0e0a43b7fae4102fb923",
           "ours": "crates/pc-io/src/smart_filter_tests.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -2758,7 +2786,7 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/9cfb3cc5b0ccb6bd760b97f4ee367125f521f74c/crates/io/src/smart_map/tests.rs"
+          "url": "https://github.com/storytold/photocraft/blob/2b0deddec2fa5b29463e0e0a43b7fae4102fb923/crates/io/src/smart_map.rs"
         },
         {
           "name": "PhotoCraft",
@@ -2778,8 +2806,8 @@
         {
           "name": "PhotoCraft",
           "used_for": "PSD/PSB required-pixel admission: malformed channels fail before a document can be saved.",
-          "upstream": "crates/io/tests/it/large_psb.rs (partial: the run-command doc line; the rest is the local craft-psd admission tests)",
-          "commit": "ffa400c754138b7c6af873222eeaa8fe88e07a9b",
+          "upstream": "crates/io/tests/large_psb.rs (partial: the run-command doc line; the rest is the local craft-psd admission tests)",
+          "commit": "8948511eeb754f40885831e8eddc3e14ac380850",
           "ours": "crates/pc-io/tests/it/large_psb.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -2788,7 +2816,7 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/ffa400c754138b7c6af873222eeaa8fe88e07a9b/crates/io/tests/it/large_psb.rs"
+          "url": "https://github.com/storytold/photocraft/blob/8948511eeb754f40885831e8eddc3e14ac380850/crates/io/tests/large_psb.rs"
         },
         {
           "name": "PhotoCraft",
@@ -2823,7 +2851,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "TIFF Options: Save Transparency on, off and unset, flat and layered, and Save Image Pyramid.",
-          "upstream": "crates/io/tests/it/tiff_save_options.rs",
+          "upstream": "crates/io/tests/it/tiff_save_options.rs (adapted)",
           "commit": "e3a84b628dc7bb6b9cd821ee089fa3775f9ad67b",
           "ours": "crates/pc-io/tests/it/tiff_save_options.rs",
           "licence": "MIT OR Apache-2.0",
@@ -2928,7 +2956,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "Shaping and layout of a text layer's model into positioned glyphs (text-space pixels, y down, first baseline of point text at y = 0).",
-          "upstream": "crates/text/src/layout.rs, crates/text/src/layout/shaping.rs (partial port of 9800f56dfbdf2dc287f025ee8ecda13aa775dec4: the running_starts helper and the line_edge lookup through line_index; upstream's file split and rposition caret change are not ported)",
+          "upstream": "crates/text/src/layout.rs",
           "commit": "2baa95d684bdb61467480f7580c5287c2a56afbc",
           "ours": "crates/pc-text/src/layout.rs",
           "licence": "MIT OR Apache-2.0",
@@ -5292,7 +5320,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Captured Live Paint / Vector Flood Fill transactions.",
-          "upstream": "crates/engine/src/cmd/buildcmds.rs",
+          "upstream": "crates/engine/src/cmd/buildcmds.rs (adapted)",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-engine/src/vector_packages/live_paint.rs",
           "licence": "MIT OR Apache-2.0",
@@ -5306,7 +5334,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Adapted from VectorCraft crates/brush/src/calli.rs at d522c1d7be4035bd4f4a84cd6ebfca44f5155092.",
-          "upstream": "crates/brush/src/calli.rs",
+          "upstream": "crates/brush/src/calli.rs (adapted)",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-vecfx/src/brush/calli.rs",
           "licence": "MIT OR Apache-2.0",
@@ -5320,7 +5348,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Adapted from VectorCraft crates/brush/src/lib.rs and doc/src/appearance.rs at d522c1d7be4035bd4f4a84cd6ebfca44f5155092 (MIT OR Apache-2.0).",
-          "upstream": "crates/brush/src/lib.rs, crates/doc/src/appearance.rs",
+          "upstream": "crates/brush/src/lib.rs, crates/doc/src/appearance.rs (adapted)",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-vecfx/src/brush/mod.rs",
           "licence": "MIT OR Apache-2.0",
@@ -5348,7 +5376,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Adapted from VectorCraft crates/brush/src/warp.rs at d522c1d7be4035bd4f4a84cd6ebfca44f5155092.",
-          "upstream": "crates/brush/src/warp.rs (local deviation: adds local tests)",
+          "upstream": "crates/brush/src/warp.rs (adapted; local deviation: adds local tests)",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-vecfx/src/brush/warp.rs",
           "licence": "MIT OR Apache-2.0",
@@ -5362,7 +5390,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Region painting on pc-pathops' fallible planar arrangement.",
-          "upstream": "crates/engine/src/cmd/buildcmds.rs",
+          "upstream": "crates/engine/src/cmd/buildcmds.rs (adapted)",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-vecfx/src/live_paint/mod.rs",
           "licence": "MIT OR Apache-2.0",
@@ -13907,6 +13935,34 @@
             "licenses/photocraft-NOTICE"
           ],
           "url": "https://github.com/storytold/photocraft/commit/96042b8e7a7fcaf5d3d37997aaac824022a7def5"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Refactor text for strict Clippy checks (partial: the running_starts helper; the file split is not ported)",
+          "commit": "9800f56dfbdf2dc287f025ee8ecda13aa775dec4",
+          "ours": "crates/pc-text/src/layout.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/9800f56dfbdf2dc287f025ee8ecda13aa775dec4"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "fix(type): use the correct line at soft-wrap caret boundaries (#3174) (partial: the line_edge line lookup through line_index)",
+          "commit": "27856994641cb45fd26e5989e440d763b9a04196",
+          "ours": "crates/pc-text/src/layout.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/27856994641cb45fd26e5989e440d763b9a04196"
         },
         {
           "name": "PhotoCraft",
