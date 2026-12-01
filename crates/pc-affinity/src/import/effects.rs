@@ -16,15 +16,15 @@ impl State<'_, '_> {
                 continue;
             }
             let cmyk = match effect {
-                model::Effect::DropShadow { color, .. }
-                | model::Effect::InnerShadow { color, .. }
-                | model::Effect::OuterGlow { color, .. }
-                | model::Effect::Outline { color, .. }
-                | model::Effect::ColorOverlay { color, .. } => matches!(color, crate::paint::Color::Cmyk { .. }),
-                model::Effect::Bevel { highlight, shadow, .. } => {
+                E::DropShadow { color, .. }
+                | E::InnerShadow { color, .. }
+                | E::OuterGlow { color, .. }
+                | E::Outline { color, .. }
+                | E::ColorOverlay { color, .. } => matches!(color, crate::paint::Color::Cmyk { .. }),
+                E::Bevel { highlight, shadow, .. } => {
                     matches!(highlight, crate::paint::Color::Cmyk { .. }) || matches!(shadow, crate::paint::Color::Cmyk { .. })
                 }
-                model::Effect::GradientOverlay { .. } => false,
+                E::GradientOverlay { .. } => false,
             };
             if cmyk {
                 self.warn("colour-profile", name, "CMYK effect colours were converted without the source profile.");
