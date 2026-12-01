@@ -65,19 +65,21 @@ pub fn native_blend(mode: BlendMode) -> bool {
     )
 }
 
+/// True when `layer` or any layer inside it is one of `targets`.
+fn selected_descendant(layer: &Layer, targets: &[LayerId]) -> bool {
+    targets.contains(&layer.id) || layer.children().is_some_and(|children| children.iter().any(|l| selected_descendant(l, targets)))
+}
+
 pub fn partial_backdrop_dependency(doc: &Document, scope: &ExportScope) -> bool {
     let ids = match scope {
         ExportScope::Document => return false,
         ExportScope::Selection(ids) => ids.clone(),
         ExportScope::Artboard(id) => vec![*id],
     };
-    fn selected(layer: &Layer, ids: &[LayerId]) -> bool {
-        ids.contains(&layer.id) || layer.children().is_some_and(|kids| kids.iter().any(|l| selected(l, ids)))
-    }
     fn walk(layers: &[Layer], ids: &[LayerId], inside: bool) -> bool {
         layers.iter().any(|layer| {
             let included = inside || ids.contains(&layer.id);
-            matches!(&layer.content,LayerContent::Group(g) if g.isolation==photocraft_doc::GroupIsolation::NonIsolated && (included||selected(layer,ids)))
+            matches!(&layer.content,LayerContent::Group(g) if g.isolation==photocraft_doc::GroupIsolation::NonIsolated && (included||selected_descendant(layer,ids)))
                 || layer.children().is_some_and(|kids| walk(kids, ids, included))
         })
     }
@@ -91,9 +93,6 @@ pub fn scoped_document(doc: &Document, scope: &ExportScope) -> Result<Document> 
         ExportScope::Selection(ids) => ids.as_slice(),
         ExportScope::Artboard(id) => std::slice::from_ref(id),
     };
-    fn selected_descendant(layer: &Layer, targets: &[LayerId]) -> bool {
-        targets.contains(&layer.id) || layer.children().is_some_and(|children| children.iter().any(|l| selected_descendant(l, targets)))
-    }
     fn check_clipped(layers: &[Layer], targets: &[LayerId], inherited: bool) -> bool {
         let mut i = 0;
         while i < layers.len() {
