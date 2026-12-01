@@ -388,7 +388,7 @@ fn parse_inks(cmd: &str, v: &Value, n: usize) -> Result<Vec<DuotoneInk>> {
         if let Some(name) = ink.get("name").and_then(Value::as_str) {
             d.name = name.to_string();
         }
-        if let Some(c) = ink.get("color") {
+        if let Some(c) = ink.get("color").filter(|c| !c.is_null()) {
             d.color = rgb8(c).ok_or_else(|| bad(cmd, format!("ink {i}: bad colour {c}")))?.map(|v| f32::from(v) / 255.0);
         }
         if let Some(pts) = ink.get("curve").and_then(Value::as_array) {

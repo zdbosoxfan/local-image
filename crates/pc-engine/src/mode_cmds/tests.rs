@@ -207,6 +207,14 @@ fn table_and_ink_colours_outside_0_to_1_are_refused() {
 }
 
 #[test]
+fn a_null_ink_colour_keeps_the_default_ink() {
+    let mut s = session(4, 4, 8, "gray");
+    s.execute("image.mode.duotone", json!({"type": "duotone", "inks": [{"name": "Black"}, {"name": "Brown", "color": null}]})).unwrap();
+    let inks = &doc(&s).duotone.as_ref().unwrap().inks;
+    assert_eq!(inks[1].color, [0.62, 0.38, 0.18]);
+}
+
+#[test]
 fn bitmap_methods_need_grayscale() {
     let mut s = session(32, 32, 16, "rgb");
     assert!(!s.is_enabled("image.mode.bitmap"));
