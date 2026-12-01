@@ -1,7 +1,7 @@
 //! JPEG: decode via `zune-jpeg` (gray, YCbCr, CMYK, YCCK), encode via
 //! `jpeg-encoder` (gray, RGB, CMYK). Metadata (APP0 JFIF density, APP1
-//! EXIF/XMP, APP2 multi-segment ICC, APP14 Adobe) is parsed by our own marker
-//! scanner so behaviour does not depend on decoder internals.
+//! EXIF/XMP, APP2 multi-segment ICC) is parsed by our own marker scanner so
+//! behaviour does not depend on decoder internals.
 
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
@@ -29,7 +29,6 @@ pub(crate) struct JpegMeta {
     pub exif: Option<Vec<u8>>,
     pub xmp: Option<String>,
     pub dpi: Option<(f32, f32)>,
-    pub adobe_transform: Option<u8>,
     /// (width, height, components) from the first SOFn.
     pub frame: Option<(u32, u32, u8)>,
     precision: u8,
@@ -128,7 +127,6 @@ pub(crate) fn scan_metadata(b: &[u8]) -> JpegMeta {
                     m.precision = seg[0];
                     m.sof = marker;
                 }
-                0xEE if seg.len() >= 12 && seg.starts_with(b"Adobe") => m.adobe_transform = Some(seg[11]),
                 _ => {}
             }
         }
