@@ -431,8 +431,7 @@ impl<E, V: FnMut(OutlineEvent) -> Result<(), E>> skrifa::outline::OutlinePen for
 /// The pinned skrifa pen is infallible: after a visitor error, limit or cancel,
 /// its current glyph draw finishes internally, but no further coordinates are
 /// mapped, callbacks invoked or path elements retained, and no next glyph starts.
-/// The caller must discard its temporary output on error. Existing collecting
-/// [`outlines`] / [`painted_outlines`] APIs retain their behavior.
+/// On error, `visit` has already seen a partial outline, which the caller discards.
 pub fn visit_outlines<E>(
     layout: &TextLayout,
     transform: &Affine,
@@ -504,7 +503,8 @@ pub enum PaintedOutlineEvent {
 
 /// Stream glyphs and decorations in the same order as [`paint_runs`], sharing one cumulative
 /// segment budget. Unlike [`painted_outlines`], no full-layout outline collection is allocated.
-/// Nonlinear warped decorations require the existing raster fallback.
+/// A warped layout with decorations is refused (`InvalidOutline`): the warp bends decoration
+/// rectangles, which these straight elements cannot follow, so such text must be rasterized.
 pub fn visit_painted_outlines<E>(
     layout: &TextLayout,
     transform: &Affine,
@@ -557,7 +557,8 @@ pub fn visit_painted_outlines<E>(
 pub fn outlines(layout: &TextLayout, transform: &Affine, warp: Option<&Warp>) -> Vec<Vec<PathEl>> {
     painted_outlines(layout, transform, warp).into_iter().map(|(_, outline)| outline).collect()
 }
-/// Preserve source glyph paints without relying on output count after missing outlines.
+/// [`outlines`] paired with each glyph's paint colour. Glyphs without a drawable, non-empty
+/// outline are skipped, so the result may be shorter than `layout.glyphs`.
 pub fn painted_outlines(layout: &TextLayout, transform: &Affine, warp: Option<&Warp>) -> Vec<(photocraft_doc::Color, Vec<PathEl>)> {
     let mut glyphs = Vec::new();
     for g in &layout.glyphs {
