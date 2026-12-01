@@ -2,6 +2,7 @@
 //! Prepared exports share the normal rendering pipeline. Names are portable, and deterministic duplicates get a suffix.
 
 use super::SortPreset;
+use super::tokens::{self, TokenValues};
 use lightcraft_catalog::{Catalog, PhotoId, Rule, RuleSet};
 use serde::{Deserialize, Serialize};
 
@@ -323,51 +324,43 @@ pub fn plan_preset(cat: &Catalog, ids: &[PhotoId], preset: &SortPreset) -> Resul
 pub fn resolve_tokens(cat: &Catalog, folders: &[Folder], preset: &SortPreset, sessions: &super::sessions::Sessions) -> Result<Vec<Folder>, String> {
     Ok(resolve_groups(cat, folders, preset, sessions)?.into_iter().map(|(folder, _)| folder).collect())
 }
-fn resolve_groups(
+fn resolve_groups<'a>(
     cat: &Catalog,
-    folders: &[Folder],
+    folders: &'a [Folder],
     preset: &SortPreset,
     sessions: &super::sessions::Sessions,
-) -> Result<Vec<(Folder, String)>, String> {
+) -> Result<Vec<(Folder, &'a str)>, String> {
     let sessions = sessions.index();
-    use super::tokens::{self, TokenValues};
     let pattern = if preset.folder_pattern.is_empty() { "{folder}" } else { &preset.folder_pattern };
-    let mut groups = Vec::<(String, std::path::PathBuf, Vec<PhotoId>)>::new();
-    for (index, folder) in folders.iter().enumerate() {
+    let mut groups = Vec::<(&str, std::path::PathBuf, Vec<PhotoId>)>::new();
+    for folder in folders {
         let mut paths = std::collections::BTreeMap::<std::path::PathBuf, Vec<PhotoId>>::new();
         for id in &folder.ids {
             let photo = cat.photo(*id).ok_or("unknown export photo")?;
-            let values = TokenValues {
-                event: preset.event_name.clone(),
-                folder: folder.name.clone(),
-                session: preset.sessions.enabled.then(|| sessions.name_of(*id).to_string()),
-                captured: photo.captured.clone(),
-                camera: Some(photo.meta.camera.clone()),
-                person: photo
-                    .meta
-                    .regions
-                    .iter()
-                    .filter(|r| matches!(r.kind, lightcraft_meta::RegionKind::Face))
-                    .filter_map(|r| r.name.clone())
-                    .next(),
-                ..Default::default()
-            };
-            let path = tokens::expand_folder(pattern, &values)?;
+            let path = tokens::expand_folder(pattern, &photo_tokens(photo, preset, &folder.name, &sessions))?;
             let path = if path.as_os_str().is_empty() { "Untitled".into() } else { path };
             paths.entry(path).or_default().push(*id);
         }
         for (path, ids) in paths {
-            groups.push((index.to_string(), path, ids));
+            groups.push((&folder.name, path, ids));
         }
     }
-    let paths = tokens::dedupe_paths(groups.iter().map(|(key, path, _)| (key.clone(), path.clone())).collect());
-    Ok(paths
-        .into_iter()
-        .zip(groups)
-        .map(|((key, path), (_, _, ids))| {
-            (Folder { name: path.to_string_lossy().into_owned(), ids }, folders[key.parse::<usize>().unwrap()].name.clone())
-        })
-        .collect())
+    // dedupe_paths keeps input order, so zipping with groups pairs each path with its folder.
+    let paths = tokens::dedupe_paths(groups.iter().map(|(_, path, _)| (String::new(), path.clone())).collect());
+    Ok(paths.into_iter().zip(groups).map(|((_, path), (name, _, ids))| (Folder { name: path.to_string_lossy().into_owned(), ids }, name)).collect())
+}
+
+/// The token values shared by folder and file patterns; `original` and `seq` are file-only.
+fn photo_tokens(photo: &lightcraft_catalog::Photo, preset: &SortPreset, folder: &str, sessions: &super::sessions::SessionIndex<'_>) -> TokenValues {
+    TokenValues {
+        event: preset.event_name.clone(),
+        folder: folder.to_string(),
+        session: preset.sessions.enabled.then(|| sessions.name_of(photo.id).to_string()),
+        captured: photo.captured.clone(),
+        camera: Some(photo.meta.camera.clone()),
+        person: photo.meta.regions.iter().filter(|r| matches!(r.kind, lightcraft_meta::RegionKind::Face)).find_map(|r| r.name.clone()),
+        ..Default::default()
+    }
 }
 
 pub fn prepare_preset(
@@ -387,23 +380,12 @@ pub fn prepare_preset(
         if !preset.file_pattern.is_empty() {
             for (index, item) in items.iter_mut().enumerate() {
                 let photo = session.catalog.photo(item.photo).ok_or("unknown export photo")?;
-                let values = super::tokens::TokenValues {
-                    event: preset.event_name.clone(),
-                    folder: original_name.clone(),
-                    session: preset.sessions.enabled.then(|| sessions.name_of(item.photo).into()),
-                    captured: photo.captured.clone(),
-                    camera: Some(photo.meta.camera.clone()),
-                    person: photo
-                        .meta
-                        .regions
-                        .iter()
-                        .filter(|r| matches!(r.kind, lightcraft_meta::RegionKind::Face))
-                        .filter_map(|r| r.name.clone())
-                        .next(),
+                let values = TokenValues {
                     original: Some(std::path::Path::new(&photo.file_name).file_stem().unwrap_or_default().to_string_lossy().into_owned()),
                     seq: Some(options.start_number.saturating_add(index as u32)),
+                    ..photo_tokens(photo, preset, original_name, &sessions)
                 };
-                let stem = super::tokens::expand_file(&preset.file_pattern, &values)?;
+                let stem = tokens::expand_file(&preset.file_pattern, &values)?;
                 let ext = std::path::Path::new(&item.file_name).extension().unwrap_or_default().to_string_lossy();
                 item.file_name = format!("{}.{}", if stem.is_empty() { "Untitled" } else { &stem }, ext);
             }
