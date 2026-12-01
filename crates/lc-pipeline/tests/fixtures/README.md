@@ -124,7 +124,7 @@ write('toneeq',body,main)
 Regenerate from the pinned offline source archive:
 
 ```sh
-python3 crates/lc-pipeline/tests/fixtures/regenerate_detail.py --sources /home/zdavidson/.local/share/local-image-dev/engine-sources/dt-src
+python3 crates/lc-pipeline/tests/fixtures/regenerate_detail.py --sources /path/to/pinned/dt-src
 PATH="$HOME/.cargo/bin:$PATH" cargo +1.98.1 test --offline -p lightcraft-pipeline tests_detail_refvec -- --nocapture
 ```
 
@@ -155,7 +155,7 @@ unchanged: its percentile rank error is intentionally not reproduced by Local
 Image. Regenerate the corrected fixture without touching the NR vectors:
 
 ```sh
-python3 crates/lc-pipeline/tests/fixtures/regenerate_detail.py --only-haze --sorted-haze-quantiles
+python3 crates/lc-pipeline/tests/fixtures/regenerate_detail.py --sources /path/to/pinned/dt-src --only-haze --sorted-haze-quantiles
 ```
 
 The generated C++ harness and executable remain under `target/refvec/haze-sorted`;
