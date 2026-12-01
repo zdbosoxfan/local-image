@@ -415,8 +415,9 @@ fn start_profile_update(spawn: Spawn) -> Slot<Result<li_ai::family::UpdateReport
     let slot = Arc::new(Mutex::new(None));
     let out = slot.clone();
     let work = move || {
-        let net = HttpNet::new(config());
-        let base = std::env::var("LOCAL_IMAGE_FAMILIES_BASE").unwrap_or_else(|_| li_ai::family::REMOTE_BASE.to_owned());
+        let cfg = config();
+        let base = cfg.families.clone();
+        let net = HttpNet::new(cfg);
         let r = li_ai::family::update_from(&|u| net.get(u), &base, &li_ai::family::cache_dir()).map_err(|e| first_line(&format!("{e:#}")));
         if matches!(&r, Ok(v) if !v.updated.is_empty() || !v.kept_user.is_empty()) {
             li_ai::family::reload();

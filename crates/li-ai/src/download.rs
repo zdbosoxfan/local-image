@@ -57,13 +57,14 @@ pub fn allow_test_host(authority: &str) {
 }
 
 /// Whether a download may come from `url`: HTTPS to an allow-listed host, or plain HTTP to the
-/// exact `host:port` of a mock server (in-process, or named in `LOCAL_IMAGE_TEST_DOWNLOAD_HOST`
-/// for demos against `examples/mock_comfy`).
+/// exact `host:port` of a mock server (in-process, or, in debug builds only, named in
+/// `LOCAL_IMAGE_TEST_DOWNLOAD_HOST` for demos against `examples/mock_comfy`).
 pub fn host_allowed(url: &str) -> bool {
     let Some(authority) = host_of(url) else { return false };
     if url.starts_with("http://") {
         return TEST_HOSTS.lock().is_ok_and(|v| v.contains(&authority))
-            || std::env::var("LOCAL_IMAGE_TEST_DOWNLOAD_HOST").is_ok_and(|t| !t.is_empty() && t.eq_ignore_ascii_case(&authority));
+            || (cfg!(debug_assertions)
+                && std::env::var("LOCAL_IMAGE_TEST_DOWNLOAD_HOST").is_ok_and(|t| !t.is_empty() && t.eq_ignore_ascii_case(&authority)));
     }
     let host = authority.split(':').next().unwrap_or("");
     ALLOWED_HOSTS.contains(&host) || ALLOWED_SUFFIXES.iter().any(|s| host.ends_with(s))
@@ -525,6 +526,24 @@ mod tests {
         // li-seg's sky models (Settings › Local AI) are served from here
         assert!(host_allowed("https://raw.githubusercontent.com/kisakutanaka/SkySegmentation/4f1715a/models/x.onnx"));
         assert!(!host_allowed("https://raw.githubusercontent.com.evil.com/x"));
+    }
+
+    /// Debug builds take plain-HTTP model files from the demo host named in the environment;
+    /// release builds ignore it. Runs itself again with the variable set.
+    #[test]
+    fn env_download_host_is_honoured_only_by_debug_builds() {
+        const HOST: &str = "192.0.2.7:8199";
+        if std::env::var_os("LOCAL_IMAGE_TEST_DOWNLOAD_HOST").is_some() {
+            assert_eq!(host_allowed(&format!("http://{HOST}/model.safetensors")), cfg!(debug_assertions));
+            return;
+        }
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "download::tests::env_download_host_is_honoured_only_by_debug_builds"])
+            .env("LOCAL_IMAGE_TEST_DOWNLOAD_HOST", HOST)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success() && stdout.contains("1 passed"), "{stdout}{}", String::from_utf8_lossy(&child.stderr));
     }
 
     #[test]
