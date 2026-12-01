@@ -317,7 +317,7 @@ pub fn read_image(data: &[u8], info: &ImageInfo, order: ByteOrder, packing: Pack
                 for x in 0..copy_w {
                     for s in 0..ccpp {
                         let src = (y * cw + x) * ccpp + s;
-                        let dst_s = if planar { c.plane as usize } else { s };
+                        let dst_s = c.plane as usize;
                         if dst_s >= cpp {
                             continue;
                         }
@@ -399,7 +399,6 @@ fn decode_chunk(data: &[u8], info: &ImageInfo, c: &Chunk, order: ByteOrder, pack
             let row_bytes = packed_row_bytes(cw as u64 * cpp as u64, bits, packing, float);
             let inflate_len = row_bytes.checked_mul(ch as u64).ok_or(RawError::Limit("chunk too large"))?;
             let vw = cw.min(info.width.saturating_sub(c.x) as usize);
-            let vh = ch.min(info.height.saturating_sub(c.y) as usize);
             let last = packed_row_bytes(vw as u64 * cpp as u64, bits, packing, float);
             let visible = row_bytes
                 .checked_mul(vh.saturating_sub(1) as u64)
