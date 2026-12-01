@@ -18,7 +18,7 @@ li-i18n.workspace = true
 li-ui-kit.workspace = true
 li-color.workspace = true
 half.workspace = true
-photocraft-svg = { workspace = true, features = ["svg-import-integrated"] }
+photocraft-svg.workspace = true
 photocraft-pdf.workspace = true
 photocraft-affinity.workspace = true
 # local-image: AI services and image buffers.
@@ -37,7 +37,7 @@ photocraft-raster = { workspace = true }
 photocraft-doc = { workspace = true }
 photocraft-compose = { workspace = true }
 photocraft-gpu = { workspace = true }
-photocraft-engine = { workspace = true, features = ["svg-import-integrated", "pdf-import-integrated"] }
+photocraft-engine = { workspace = true }
 photocraft-io = { workspace = true }
 photocraft-plugins = { workspace = true }
 photocraft-algo = { workspace = true }
@@ -85,5 +85,3 @@ toml = "1"
 [features]
 # Synthetic scenes used only by the offscreen snapshot example.
 snapshot-fixtures = []
-default = ["pdf-import-integrated"]
-pdf-import-integrated = ["photocraft-engine/pdf-import-integrated"]
