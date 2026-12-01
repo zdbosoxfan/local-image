@@ -256,10 +256,10 @@ fn container_profile(icc: Option<&[u8]>, hint: Option<&codecs::ColorHint>, gray:
 }
 
 #[cfg(test)]
-mod shared_decode_color_tests {
+mod container_profile_tests {
     use super::*;
     #[test]
-    fn shared_decode_document_retains_container_encoding_and_original_icc() {
+    fn decoded_documents_keep_the_container_encoding_and_an_embedded_icc() {
         let mut img = Image::from_f32(1, 1, ChannelLayout::Rgb, &[0.18, 0.4, 1.2]).unwrap();
         img.color_hint = Some(codecs::ColorHint::linear_rec2020());
         let result = image_to_document("JXL", &img).unwrap();
