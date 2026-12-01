@@ -391,12 +391,6 @@ mod tests {
         assert_eq!(export_warnings(&book, false)[0].feature, "spot-colours");
         assert!(export_warnings(&book, true).is_empty());
     }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
-    use super::*;
     #[test]
     fn dsfix_duplicate_maximum_utf16_name_stays_valid() {
         for name in ["a".repeat(1024), "😀".repeat(512), format!("a{}", "😀".repeat(511))] {
@@ -408,12 +402,6 @@ mod dsfix_tests {
             book.validate().unwrap();
         }
     }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod shared_swatches_tests {
-    use super::*;
     #[test]
     fn shared_swatches_reorder_keeps_ids_links_and_native_serialization() {
         let p = photocraft_color::gpl::read(b"GIMP Palette\nName: Test\n1 2 3 One\n4 5 6 Two\n7 8 9 Three\n").unwrap().palette;
