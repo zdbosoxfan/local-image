@@ -35,13 +35,6 @@ pub fn camera_color(color: &ColorData) -> li_color::camera::CameraColor {
     }
 }
 
-pub use li_color::camera::illuminant_temperature;
-
-/// Weight of calibration 1 for legacy dual-profile callers.
-pub fn illuminant_weight(color: &ColorData, white: Xy) -> f64 {
-    li_color::camera::illuminant_weight(&camera_color(color), white)
-}
-
 /// DNG single/dual/triple calibration weights, shared by matrices and hue/saturation maps.
 pub fn illuminant_weights(color: &ColorData, white: Xy) -> [f64; 3] {
     li_color::camera::illuminant_weights(&camera_color(color), white)
@@ -50,16 +43,6 @@ pub fn illuminant_weights(color: &ColorData, white: Xy) -> [f64; 3] {
 /// Whether a usable primary colour matrix is available.
 pub fn has_matrix(color: &ColorData) -> bool {
     li_color::camera::has_matrix(&camera_color(color))
-}
-
-/// `AnalogBalance · CameraCalibration · ColorMatrix` for the chosen white.
-pub fn xyz_to_camera(color: &ColorData, white: Xy) -> Mat3 {
-    li_color::camera::xyz_to_camera(&camera_color(color), white)
-}
-
-/// Camera neutral for the chosen white, normalized to max 1.
-pub fn camera_neutral(color: &ColorData, white: Xy) -> [f64; 3] {
-    li_color::camera::camera_neutral(&camera_color(color), white)
 }
 
 /// White-balance multipliers, minimum 1.
@@ -162,34 +145,10 @@ pub fn camera_transform(raw: &RawImage, wb_xy: Xy) -> CameraTransform {
     CameraTransform { matrix, wb: wb.map(|v| v as f32), white_xy: wb_xy, matrix_is_fallback: fallback, baseline_exposure: color.baseline_exposure }
 }
 
-/// `(matrix, multipliers)` with `rec2020 = matrix · (multipliers ⊙ camera)`, linear Rec.2020 D65.
-pub fn camera_to_rec2020(raw: &RawImage, wb_xy: Xy) -> (Mat3, [f32; 3]) {
-    let t = camera_transform(raw, wb_xy);
-    (t.matrix, t.wb)
-}
-
-/// Grey-world white balance estimate (multipliers, min 1) from camera RGB, ignoring clipped and very dark pixels.
-pub fn grey_world(img: &li_raster::RgbFrame) -> [f32; 3] {
-    let mut s = [0f64; 3];
-    let step = (img.data.len() / 200_000).max(1);
-    for p in img.data.iter().step_by(step) {
-        if p.iter().all(|&v| v > 0.02 && v < 0.95) {
-            for c in 0..3 {
-                s[c] += p[c] as f64;
-            }
-        }
-    }
-    if s.iter().any(|&v| v <= 0.0) {
-        return [1.0; 3];
-    }
-    let m = [s[1] / s[0], 1.0, s[1] / s[2]];
-    let mn = m.iter().cloned().fold(f64::MAX, f64::min);
-    m.map(|v| (v / mn) as f32)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use li_color::camera::{camera_neutral, illuminant_temperature, illuminant_weight, xyz_to_camera};
     use li_color::{SRGB, cct};
 
     /// A plausible camera: XYZ → camera matrix (rows sum to something sensible), invertible.
@@ -255,14 +214,14 @@ mod tests {
     #[test]
     fn dual_illuminant_interpolation() {
         let color = ColorData { illuminant: [17, 21], color_matrix: [Some(cam_a()), Some(cam_b())], ..Default::default() };
-        assert!((illuminant_weight(&color, cct::temp_tint_to_xy(2856.0, 0.0)) - 1.0).abs() < 0.01);
-        assert!(illuminant_weight(&color, cct::temp_tint_to_xy(6504.0, 0.0)) < 0.01);
-        assert_eq!(illuminant_weight(&color, cct::temp_tint_to_xy(10000.0, 0.0)), 0.0);
+        assert!((illuminant_weight(&camera_color(&color), cct::temp_tint_to_xy(2856.0, 0.0)) - 1.0).abs() < 0.01);
+        assert!(illuminant_weight(&camera_color(&color), cct::temp_tint_to_xy(6504.0, 0.0)) < 0.01);
+        assert_eq!(illuminant_weight(&camera_color(&color), cct::temp_tint_to_xy(10000.0, 0.0)), 0.0);
         let mid = cct::temp_tint_to_xy(4000.0, 0.0);
-        let g = illuminant_weight(&color, mid);
+        let g = illuminant_weight(&camera_color(&color), mid);
         let expect = (1.0 / 4000.0 - 1.0 / 6504.0) / (1.0 / 2856.0 - 1.0 / 6504.0);
         assert!((g - expect).abs() < 0.02, "{g} vs {expect}");
-        let m = xyz_to_camera(&color, mid);
+        let m = xyz_to_camera(&camera_color(&color), mid);
         let l = Mat3(std::array::from_fn(|i| std::array::from_fn(|j| g * cam_a().0[i][j] + (1.0 - g) * cam_b().0[i][j])));
         assert!(close(m.0[0], l.0[0], 1e-12));
     }
@@ -278,13 +237,13 @@ mod tests {
         for t in [2600.0, 3200.0, 4500.0, 5500.0, 7000.0, 9000.0] {
             for tint in [-10.0, 0.0, 15.0] {
                 let xy = cct::temp_tint_to_xy(t, tint);
-                let n = camera_neutral(&color, xy);
+                let n = camera_neutral(&camera_color(&color), xy);
                 let back = neutral_to_xy(&color, n);
                 assert!((back.x - xy.x).abs() < 1e-6 && (back.y - xy.y).abs() < 1e-6, "{t} {tint}: {back:?} vs {xy:?}");
             }
         }
         let mut raw = raw_with(color.clone());
-        raw.color.as_shot_neutral = Some(camera_neutral(&color, cct::temp_tint_to_xy(3300.0, 5.0)));
+        raw.color.as_shot_neutral = Some(camera_neutral(&camera_color(&color), cct::temp_tint_to_xy(3300.0, 5.0)));
         let xy = as_shot_white_xy(&raw);
         let (t, tint) = cct::xy_to_temp_tint(xy);
         assert!((t - 3300.0).abs() < 5.0 && (tint - 5.0).abs() < 0.5, "{t} {tint}");
@@ -315,9 +274,9 @@ mod tests {
     fn camera_calibration_and_analog_balance_are_respected() {
         // AB · CC scales channels: the neutral must scale accordingly
         let mut c = color_single(cam_a(), 21);
-        let base = camera_neutral(&c, D65);
+        let base = camera_neutral(&camera_color(&c), D65);
         c.camera_calibration = [Some(Mat3::diag(1.0, 0.5, 1.0)), None];
-        let n = camera_neutral(&c, D65);
+        let n = camera_neutral(&camera_color(&c), D65);
         assert!((n[1] / n[0] - 0.5 * base[1] / base[0]).abs() < 1e-9);
     }
 
@@ -334,7 +293,7 @@ mod tests {
         for i in 0..3 {
             assert!(close(t.matrix.0[i], expect.0[i], 1e-6));
         }
-        assert_eq!(camera_to_rec2020(&raw, D65).1, [1.0, 1.0, 1.0]);
+        assert_eq!(t.wb, [1.0, 1.0, 1.0]);
     }
 
     #[test]
@@ -343,15 +302,5 @@ mod tests {
         assert_eq!(illuminant_temperature(17), Some(2856.0));
         assert_eq!(illuminant_temperature(0), None);
         assert_eq!(illuminant_temperature(255), None);
-    }
-
-    #[test]
-    fn grey_world_balances() {
-        let img = li_raster::RgbFrame::from_fn(20, 20, |x, _| {
-            let v = 0.2 + 0.02 * x as f32;
-            [v * 0.5, v, v * 0.8]
-        });
-        let m = grey_world(&img);
-        assert!((m[0] - 2.0).abs() < 1e-3 && (m[1] - 1.0).abs() < 1e-6 && (m[2] - 1.25).abs() < 1e-3, "{m:?}");
     }
 }
