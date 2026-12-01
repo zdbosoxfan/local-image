@@ -638,15 +638,14 @@ fn droplet(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
     if errors.is_empty() { Ok(()) } else { Err(format!("{} file(s) failed", errors.len())) }
 }
 
-fn commands(a: &Args, out: &mut dyn Write) -> R {
-    let h = Headless::new();
-    let list = h.command_list();
+/// `commands` and `library commands`: one line per command (id, label, menu path), or the
+/// entries as JSON; `--filter` keeps those whose id or label contains the text, ignoring case.
+fn print_command_list(list: &Value, a: &Args, out: &mut dyn Write) -> R {
     let needle = a.get("--filter").map(str::to_lowercase);
     let items: Vec<&Value> = list
         .as_array()
-        .map(|v| v.iter().collect::<Vec<_>>())
-        .unwrap_or_default()
         .into_iter()
+        .flatten()
         .filter(|c| {
             needle.as_ref().is_none_or(|n| format!("{} {}", c["id"].as_str().unwrap_or(""), c["label"].as_str().unwrap_or("")).to_lowercase().contains(n))
         })
@@ -659,6 +658,10 @@ fn commands(a: &Args, out: &mut dyn Write) -> R {
         writeln!(out, "{:<44} {:<32} {}", c["id"].as_str().unwrap_or(""), c["label"].as_str().unwrap_or(""), menu).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+fn commands(a: &Args, out: &mut dyn Write) -> R {
+    print_command_list(&Headless::new().command_list(), a, out)
 }
 
 fn serve(a: &Args, err: &mut dyn Write) -> R {
@@ -883,25 +886,7 @@ fn library_run(a: &Args, out: &mut dyn Write) -> R {
 }
 
 fn library_commands(a: &Args, out: &mut dyn Write) -> R {
-    let lib = LibraryHeadless::trusted_local();
-    let list = lib.command_list();
-    let needle = a.get("--filter").map(str::to_lowercase);
-    let items: Vec<&Value> = list
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|c| {
-            needle.as_ref().is_none_or(|n| format!("{} {}", c["id"].as_str().unwrap_or(""), c["label"].as_str().unwrap_or("")).to_lowercase().contains(n))
-        })
-        .collect();
-    if a.has("--json") {
-        return print_json(out, &Value::Array(items.into_iter().cloned().collect()), false);
-    }
-    for c in items {
-        let menu = c["menu"].as_array().map(|m| m.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" > ")).unwrap_or_default();
-        writeln!(out, "{:<44} {:<32} {}", c["id"].as_str().unwrap_or(""), c["label"].as_str().unwrap_or(""), menu).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    print_command_list(&LibraryHeadless::trusted_local().command_list(), a, out)
 }
 
 #[cfg(test)]
