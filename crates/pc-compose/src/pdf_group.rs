@@ -218,7 +218,6 @@ pub(super) fn prepare(layer: &Layer, group: &Group, backdrop: &Buffer, cx: &Ctx)
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     use photocraft_doc::{BlendMode, Color, ColorMode, Document, Fill, GroupIsolation, LayerContent, LayerMask, PixelFormat, Rect, SampleType, Size, Surface};
