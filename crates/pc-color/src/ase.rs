@@ -149,9 +149,6 @@ pub fn read(bytes: &[u8]) -> Result<ReadResult, String> {
         if !body.0.is_empty() {
             return Err("trailing data in known ASE block".into());
         }
-        if entries > MAX_ENTRIES {
-            return Err("ASE entry budget exceeded".into());
-        }
     }
     if !r.0.is_empty() {
         return Err("trailing ASE bytes".into());
