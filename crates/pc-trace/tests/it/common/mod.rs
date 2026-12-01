@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use image::{Rgb, RgbImage, RgbaImage};
 use pc_trace::{ColorPath, Trace};
 use photocraft_doc::{Path, PathOp, Subpath};

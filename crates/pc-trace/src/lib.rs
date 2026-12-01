@@ -19,6 +19,7 @@ mod potrace;
 mod spline;
 #[cfg(test)]
 #[path = "../tests/it/common/mod.rs"]
+#[allow(dead_code, reason = "unit tests use only part of the integration-test helpers")]
 mod test_common;
 mod topology;
 mod vc;
