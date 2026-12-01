@@ -45,8 +45,6 @@ pub struct State {
     pub layout: layout::State,
     pub snapping: photocraft_engine::vector_packages::snapping::query::Settings,
     pub snap_result: Option<photocraft_engine::vector_packages::snapping::query::SnapResult>,
-    /// Host supplies edited-object/work-path exclusions before pointer capture.
-    pub snap_exclusions: photocraft_engine::vector_packages::snapping::query::Exclusions,
     /// Physical display scale for pointer-only hosts; raw egui input refreshes it automatically.
     pub pixels_per_point: Option<f64>,
     snap_cache: Option<photocraft_engine::vector_packages::snapping::query::Cache>,
@@ -133,13 +131,16 @@ impl State {
             crate::command_feedback::report(app, e.to_string());
         }
         if self.pen.gesture.is_none() {
-            self.capture = None;
-            self.mapping = None;
-            self.snap_cache = None;
-            self.snap_result = None;
-            app.session.vector_insertion = None;
+            self.release_capture(app);
         }
         true
+    }
+    fn release_capture(&mut self, app: &mut PhotocraftApp) {
+        self.capture = None;
+        self.mapping = None;
+        self.snap_cache = None;
+        self.snap_result = None;
+        app.session.vector_insertion = None;
     }
     pub fn activate(&mut self, app: &mut PhotocraftApp, id: &str, persona: Persona) -> bool {
         let id = photocraft_engine::toolsets::canonical_tool(id).filter(|id| registry::resolve(id, persona).is_some());
@@ -175,8 +176,8 @@ impl State {
             }
             self.capture = Capture::new(&app.session);
             if let Some(st) = app.session.active() {
-                use photocraft_engine::vector_packages::snapping::query::{Cache, installed_geometry};
-                let cache = Cache::build(&st.doc, st.revision, self.snap_exclusions.clone(), installed_geometry());
+                use photocraft_engine::vector_packages::snapping::query::{Cache, Exclusions, installed_geometry};
+                let cache = Cache::build(&st.doc, st.revision, Exclusions::default(), installed_geometry());
                 match cache {
                     Ok(cache) => self.snap_cache = Some(cache),
                     Err(e) => {
@@ -192,11 +193,7 @@ impl State {
         } else {
             self.last = Some((at, mods));
             if matches!(ev, ToolEvent::Up { .. }) && self.pen.gesture.is_none() && self.path_text.draft.is_none() {
-                self.capture = None;
-                app.session.vector_insertion = None;
-                self.mapping = None;
-                self.snap_cache = None;
-                self.snap_result = None;
+                self.release_capture(app);
             }
         }
         result.map(|()| true)
