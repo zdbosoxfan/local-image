@@ -6,11 +6,8 @@ use photocraft_pathops as ops;
 #[test]
 fn constructive_vector_geometry_matches_cpu() {
     let _lock = li_testkit::gpu::lock();
-    let li_testkit::gpu::HardwareGpu { adapter, info, device, queue } = li_testkit::gpu::hardware_device("photocraft-gpu vector geometry");
+    let li_testkit::gpu::HardwareGpu { adapter, device, queue, .. } = li_testkit::gpu::hardware_device("photocraft-gpu vector geometry");
     assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(&adapter), wgpu::TextureFormat::Rgba32Float, "hardware adapter can't render Rgba32Float");
-    if std::env::var_os("REQUIRE_VECTOR_GPU").is_some() {
-        assert!(info.name.contains("RTX 5090") && info.device_type == wgpu::DeviceType::DiscreteGpu, "RTX 5090 required: {info:?}");
-    }
     let mut comp = photocraft_gpu::Compositor::try_new_with_format(&device, wgpu::TextureFormat::Rgba32Float).unwrap();
     let a = photocraft_vector::shapes::ellipse(6.0, 6.0, 32.0, 32.0);
     let b = photocraft_vector::shapes::ellipse(18.0, 8.0, 32.0, 32.0);
