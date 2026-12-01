@@ -164,8 +164,7 @@ fn a_strong_local_contrast_at_a_low_gamma_stays_finite() {
     // A bright pixel between dark ones with Detail 300 and Gamma 0.1 tones far past f32 before the
     // shadow and highlight curve; the result is still a colour.
     let p = HdrToning { radius: 100.0, strength: 0.1, gamma: 0.1, detail: 300.0, saturation: 0.0, ..Default::default() };
-    let input = vec![[0.01, 0.01, 0.01, 1.0], [0.9, 0.9, 0.9, 1.0], [0.01, 0.01, 0.01, 1.0]];
-    let mut px = input.clone();
+    let mut px = vec![[0.01, 0.01, 0.01, 1.0], [0.9, 0.9, 0.9, 1.0], [0.01, 0.01, 0.01, 1.0]];
     hdr_toning(&mut px, 3, 1, &p);
     assert!(px.iter().all(|q| q.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v))), "{px:?}");
 }
