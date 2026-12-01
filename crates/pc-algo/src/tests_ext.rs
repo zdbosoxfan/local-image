@@ -1,4 +1,5 @@
-//! Tests for the second filter batch (pixelate, stylize, render, blur gallery, video…).
+//! Tests for the Pixelate, Stylize, Render, Blur Gallery and Video filters, and for further
+//! Distort, Noise, Blur and Other filters.
 
 use super::*;
 use photocraft_color::{PixelFormat, SampleType};
@@ -525,7 +526,8 @@ fn shaped_blurs_spread_a_point_into_the_shape() {
             depth_map: None,
         },
     );
-    // A triangle iris pointing up: the bokeh reaches farther below the point than above it... and specular boost brightens.
+    // A triangle iris pointing up with specular boost: the highlight blooms, and the bokeh differs
+    // above and below the point.
     let sum: f32 = lb.read_region(R).as_chunks::<4>().0.iter().map(|p| p[0]).sum();
     assert!(sum > 1.5, "highlight bloomed: {sum}");
     assert!(lb.pixel(20, 15 + 5)[0] != lb.pixel(20, 15 - 5)[0], "triangular, not circular");
