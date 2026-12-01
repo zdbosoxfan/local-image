@@ -113,7 +113,7 @@ fn ai_denoise_settings_roundtrip_and_copies_keep_only_controls() {
 }
 
 #[test]
-fn final_review_mask_transfer_strips_segmentation_and_detail_only() {
+fn copied_masks_drop_segmentation_and_detail_but_keep_their_shape() {
     use crate::{Mask, MaskComponent, MaskShape, SegMask};
     use lightcraft_geom::Point;
     let seg = SegMask::from_logits(2, &[4.0; 4]);
@@ -149,7 +149,7 @@ fn final_review_mask_transfer_strips_segmentation_and_detail_only() {
 }
 
 #[test]
-fn final_review_reapplying_adaptive_preset_keeps_the_target_mask_once() {
+fn reapplying_an_adaptive_preset_keeps_the_target_mask_once() {
     use crate::{Mask, MaskComponent, MaskShape, SegMask};
     let mut mask = Mask {
         id: 1,
