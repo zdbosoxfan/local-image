@@ -137,7 +137,6 @@ mod tests {
     }
 }
 
-#[allow(clippy::unwrap_used)]
 mod streaming_tests {
     use super::*;
     use std::{fs, io};
