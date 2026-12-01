@@ -1,4 +1,4 @@
-//! PSD/PSB merged pixels from the existing hardened `photocraft-psd` backend.
+//! PSD/PSB merged pixels, parsed by `photocraft-psd` (craft-psd from craft-libs).
 //! Adobe Photoshop File Formats: planar, big-endian samples; CMYK ink is inverted.
 use crate::{ChannelLayout as L, CodecError, Format, Image, Limits, SampleType as S};
 use photocraft_psd::{ColorMode, PsdFile};
