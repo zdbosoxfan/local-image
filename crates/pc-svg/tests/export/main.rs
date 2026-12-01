@@ -22,6 +22,12 @@ fn svg(doc: &Document) -> String {
 fn xml(s: &str) -> roxmltree::Document<'_> {
     roxmltree::Document::parse(s).unwrap()
 }
+/// Decodes the PNG data URI of an exported `<image>` element.
+fn embedded_png(image: roxmltree::Node<'_, '_>) -> image::RgbaImage {
+    let href = image.attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
+    let png = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
+    image::load_from_memory(&png).unwrap().into_rgba8()
+}
 fn render(s: &str) -> Vec<[u8; 4]> {
     let opts = resvg::usvg::Options { dpi: 96.0, ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(s, &opts).unwrap();
@@ -267,9 +273,7 @@ fn svg_export_png_fallback_preserves_pixels_and_aggregates_warnings() {
     let p = xml(&s);
     let imgs = p.descendants().filter(|n| n.has_tag_name("image")).collect::<Vec<_>>();
     assert_eq!(imgs.len(), 2);
-    let href = imgs[0].attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
-    let png = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
-    let decoded = image::load_from_memory(&png).unwrap().into_rgba8();
+    let decoded = embedded_png(imgs[0]);
     let original = photocraft_compose::flatten(&scene(
         photocraft_vector::shapes::rect(10., 10., 220., 220.),
         Fill::gradient(vec![(0., Color::BLACK), (1., Color::WHITE)], 20., 1., GradientStyle::Angle, false),
@@ -543,9 +547,7 @@ fn svg_cropped_fallback_scales_with_small_effect_layers_and_preserves_oracle() {
         let h = image.attribute("height").unwrap().parse::<u64>().unwrap();
         assert!(w < 128 && h < 128, "small icon fallback must not allocate canvas-sized PNG");
         area += w * h;
-        let href = image.attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
-        let bytes = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
-        let decoded = image::load_from_memory(&bytes).unwrap();
+        let decoded = image::DynamicImage::from(embedded_png(image));
         assert_eq!((decoded.width() as u64, decoded.height() as u64), (w, h));
         let x: i32 = image.attribute("x").unwrap().parse().unwrap();
         let y: i32 = image.attribute("y").unwrap().parse().unwrap();
@@ -608,9 +610,7 @@ fn svg_cropped_fallback_preserves_canvas_relative_gradient_frame() {
         let (x, y, w, h) = (coordinate("x"), coordinate("y"), coordinate("width"), coordinate("height"));
         assert!(w < 128 && h < 128, "gradient fallback must remain cropped");
         let crop = photocraft_doc::Rect::new(x, y, x + w, y + h);
-        let href = image.attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
-        let png = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
-        let pixels = image::load_from_memory(&png).unwrap().into_rgba8();
+        let pixels = embedded_png(image);
         let expected = photocraft_compose::render(&doc, crop).to_rgba8();
         assert_eq!(pixels.as_raw(), &expected.pixels, "align={align}: cropped PNG retains original canvas paint frame");
         if !align {
@@ -655,9 +655,7 @@ fn svg_cropped_fallback_preserves_rotated_warped_text() {
     let crop = photocraft_doc::Rect::new(x, y, x + w, y + h);
     assert_eq!(crop, warped.intersect(&doc.bounds()), "crop must include rotated and warped ink");
     assert!(w > 0 && h > 0 && w < 512 && h < 512, "small text must not embed the full canvas");
-    let href = image.attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
-    let png = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
-    let pixels = image::load_from_memory(&png).unwrap().into_rgba8();
+    let pixels = embedded_png(image);
     assert_eq!(pixels.dimensions(), (w as u32, h as u32));
     assert!(pixels.pixels().any(|pixel| pixel[3] > 0));
     assert_eq!(pixels.as_raw(), &photocraft_compose::render(&doc, crop).to_rgba8().pixels);
