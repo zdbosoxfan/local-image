@@ -119,6 +119,5 @@ mod tests {
         assert_eq!(back.exposure_time, Some(1.0 / 64.0));
         assert_eq!(back.f_number, Some(8.0));
         assert_eq!(read(&[0; 8]), CameraInfo::default());
-        println!("camera quality: ISO 128000, APEX shutter 1/64, aperture f/8, 35mm equivalent 52 all retained");
     }
 }
