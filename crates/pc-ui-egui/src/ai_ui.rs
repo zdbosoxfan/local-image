@@ -153,10 +153,27 @@ fn shared() -> &'static Arc<Shared> {
             ctx: Mutex::new(None),
         });
         let w = s.clone();
-        let _ = std::thread::Builder::new().name("ai-status".into()).spawn(move || poll_loop(w));
+        if let Err(e) = spawn_worker("ai-status", move || poll_loop(w))
+            && let Ok(mut st) = s.status.lock()
+        {
+            st.checked = true;
+            st.error = format!("Could not start the AI status check: {e}");
+        }
         s
     })
 }
+
+/// Starts a named background thread; spawning fails only when the system is out of threads or memory.
+fn spawn_worker(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    #[cfg(test)]
+    if TEST_SPAWN_FAILS.get() {
+        return Err(std::io::Error::other("no threads left"));
+    }
+    std::thread::Builder::new().name(name.into()).spawn(f).map(drop)
+}
+
+#[cfg(test)]
+thread_local! { static TEST_SPAWN_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
 /// The current engine status (cheap).
 pub fn status() -> EngineStatus {
@@ -567,7 +584,7 @@ fn start_custom(dir: std::path::PathBuf, group: li_seg::Group, src: std::path::P
     // the drawing language is per thread: translate the reason in the UI's language
     let lang = li_i18n::current();
     let job_dir = dir.clone();
-    let started = std::thread::Builder::new().name("seg-custom".into()).spawn(move || {
+    let started = spawn_worker("seg-custom", move || {
         // a model file is untrusted: a panic while testing it fails the test, it doesn't hang it
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| li_seg::add_custom(&dir, group, &src, opts, &dispose)));
         let job = match result {
@@ -939,7 +956,9 @@ fn remove_now(ask: RemoveAsk) {
         v.push(key.clone());
     }
     let lang = li_i18n::current();
-    let _ = std::thread::Builder::new().name("model-remove".into()).spawn(move || {
+    let what = ask.what.clone();
+    let job_key = key.clone();
+    let started = spawn_worker("model-remove", move || {
         li_i18n::set_current(lang);
         let model_dir = AiSettings::load().model_dir();
         let r: anyhow::Result<(u64, Vec<String>)> = match &ask.target {
@@ -967,22 +986,34 @@ fn remove_now(ask: RemoveAsk) {
                 }
                 (m, false)
             }
-            Err(e) => (li_i18n::fmt(tl!("Couldn't remove {name}: {error}"), &[("name", &ask.what), ("error", &format!("{e:#}"))]), true),
+            Err(e) => removal_failed(&ask.what, &e),
         };
-        if let Ok(mut n) = REMOVE_NOTE.lock() {
-            *n = Some(note);
-        }
         if let Ok(mut d) = shared().downloads.lock() {
-            d.remove(&key);
+            d.remove(&job_key);
         }
-        if let Ok(mut v) = REMOVING.lock() {
-            v.retain(|k| *k != key);
-        }
-        refresh();
-        if let Some(ctx) = shared().ctx.lock().ok().and_then(|c| c.clone()) {
-            ctx.request_repaint();
-        }
+        finish_removal(&job_key, note);
     });
+    if let Err(e) = started {
+        finish_removal(&key, removal_failed(&what, &e.into()));
+    }
+}
+
+fn removal_failed(what: &str, e: &anyhow::Error) -> (String, bool) {
+    (li_i18n::fmt(tl!("Couldn't remove {name}: {error}"), &[("name", what), ("error", &format!("{e:#}"))]), true)
+}
+
+/// Publishes a removal's outcome to the status bar and lets the row be removed again.
+fn finish_removal(key: &str, note: (String, bool)) {
+    if let Ok(mut n) = REMOVE_NOTE.lock() {
+        *n = Some(note);
+    }
+    if let Ok(mut v) = REMOVING.lock() {
+        v.retain(|k| k != key);
+    }
+    refresh();
+    if let Some(ctx) = shared().ctx.lock().ok().and_then(|c| c.clone()) {
+        ctx.request_repaint();
+    }
 }
 
 /// The removal confirmation (states what it frees, and whether it goes to the Trash).
@@ -2194,6 +2225,50 @@ mod tests {
         h.run_steps(2);
         let node = h.get_by_label("Unload AI models from GPU memory (the AI engine is off)");
         assert!(node.accesskit_node().is_disabled());
+    }
+
+    /// When no worker thread can start, a download, a removal and an unload each report the
+    /// error instead of staying in progress and refusing a retry.
+    #[test]
+    fn worker_spawn_failure_reports_instead_of_hanging() {
+        // Full-app tests consume REMOVE_NOTE: run in a child process so the outcome stays observable.
+        if std::env::var_os("PC_AI_SPAWN_FAIL_TEST_CHILD").is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "ai_ui::tests::worker_spawn_failure_reports_instead_of_hanging", "--nocapture"])
+                .env("PC_AI_SPAWN_FAIL_TEST_CHILD", "1")
+                .output()
+                .unwrap();
+            eprint!("{}", String::from_utf8_lossy(&output.stderr));
+            assert!(output.status.success(), "spawn failure child failed: {}", String::from_utf8_lossy(&output.stdout));
+            return;
+        }
+        let _lock = AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = shared();
+        TEST_SPAWN_FAILS.set(true);
+        let spec = li_seg::spec("clip-b32-laion").unwrap();
+        let key = format!("seg:{}", spec.id);
+
+        start_seg_download(spec);
+        let d = downloads().remove(&key).expect("the download is listed");
+        assert!(d.finished, "a download that never started must not stay in progress");
+        assert!(d.error.is_some_and(|e| e.contains("no threads left")));
+
+        remove_now(RemoveAsk { what: "CLIP".into(), bytes: 0, kept: Vec::new(), target: RemoveTarget::Seg(spec) });
+        assert!(!removing(&key), "a removal that never started must not block the next one");
+        let (msg, err) = REMOVE_NOTE.lock().unwrap().take().expect("the removal reports its outcome");
+        assert!(err && msg.contains("no threads left"), "{msg}");
+
+        let app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        let connected = EngineStatus { checked: true, connected: true, ..Default::default() };
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(400.0, 40.0))
+            .build_ui_state(move |ui, app: &mut PhotocraftApp| status_controls_with(app, ui, &connected), app);
+        PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::Studio);
+        h.run_steps(2);
+        h.get_by_label("Unload AI models from GPU memory").click();
+        h.run_steps(2);
+        assert!(h.state().ui.status_error, "status: {}", h.state().ui.status);
+        assert!(h.state().ui.status.contains("no threads left"), "status: {}", h.state().ui.status);
     }
 }
 

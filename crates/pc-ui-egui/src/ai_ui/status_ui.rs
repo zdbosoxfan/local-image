@@ -100,7 +100,7 @@ pub(crate) fn status_controls_with(app: &mut PhotocraftApp, ui: &mut egui::Ui, s
         app.ui.status_error = false;
         let lang = li_i18n::current();
         let ctx = ui.ctx().clone();
-        let _ = std::thread::Builder::new().name("ai-unload".into()).spawn(move || {
+        let started = spawn_worker("ai-unload", move || {
             li_i18n::set_current(lang);
             let note = match li_ai::service().client.free_memory() {
                 Ok(()) => (tl!("Models unloaded.").to_owned(), false),
@@ -112,6 +112,10 @@ pub(crate) fn status_controls_with(app: &mut PhotocraftApp, ui: &mut egui::Ui, s
             refresh();
             ctx.request_repaint();
         });
+        if let Err(e) = started {
+            app.ui.status = e.to_string();
+            app.ui.status_error = true;
+        }
     }
 }
 
