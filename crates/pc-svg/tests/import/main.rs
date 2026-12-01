@@ -892,7 +892,6 @@ fn svg_nested_fractional_text_opacity_preserves_grouped_overlap_and_hidden_runs(
 /// quickly, imported or refused.
 #[test]
 fn svg_deep_nesting_and_backtracking_selectors_finish_quickly() {
-    use photocraft_doc::vector_design::exchange::ImportOptions;
     let start = std::time::Instant::now();
     for n in [40, 100_000] {
         let svg = format!(
