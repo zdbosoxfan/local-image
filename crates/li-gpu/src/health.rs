@@ -1,13 +1,13 @@
 //! Device health (#243): notices a lost wgpu device or uncaptured wgpu errors so callers stop
 //! issuing GPU work and fall back to the CPU compositor instead of panicking.
 //!
-//! A device loss requires a replacement device. Retry/backoff lives on the same health object
-//! as strike/decay; it never makes a lost device usable again. An uncaptured error (a validation or internal error, out of memory)
-//! is not on its own: it is logged and counted, the operation that raised it is redone on the
-//! CPU by its caller (compare [`DeviceHealth::errors`] before and after), and only errors in
-//! [`STRIKE_LIMIT`] separate frames (see [`DeviceHealth::tick`]) without [`DECAY_FRAMES`] clean
-//! frames in between close the circuit breaker until retry backoff expires. Only genuine
-//! device loss requires a replacement device.
+//! Only genuine device loss requires a replacement device. Retry/backoff lives on the same
+//! health object as strike/decay; it never makes a lost device usable again. An uncaptured
+//! error (a validation or internal error, out of memory) is not on its own: it is logged and
+//! counted, the operation that raised it is redone on the CPU by its caller (compare
+//! [`DeviceHealth::errors`] before and after), and only errors in [`STRIKE_LIMIT`] separate
+//! frames (see [`DeviceHealth::tick`]) without [`DECAY_FRAMES`] clean frames in between close
+//! the circuit breaker until retry backoff expires.
 //!
 //! wgpu's default uncaptured-error handler panics ("Buffer 'pc_compose_uniforms' is invalid"
 //! after the OS killed a huge submission), and `Device::poll` panics on a lost device whatever
