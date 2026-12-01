@@ -153,7 +153,7 @@ fn overwrite_original_psd_psb_stay_native_flattened_with_profile_and_depth() {
 }
 
 #[test]
-fn ds2_overwrite_psd_retains_merged_alpha_and_refuses_damaged_channels() {
+fn overwrite_psd_retains_merged_alpha_and_refuses_damaged_channels() {
     for layout in [ChannelLayout::Rgb, ChannelLayout::Rgba] {
         let image = Image::from_u8(4, 3, layout, vec![100; 12 * layout.channels()]).unwrap();
         let png = photocraft_codecs::encode(&image, Format::Png, &EncodeOptions::default()).unwrap();
@@ -169,8 +169,8 @@ fn ds2_overwrite_psd_retains_merged_alpha_and_refuses_damaged_channels() {
         channel.compression = Some(photocraft_psd::Compression::Raw);
         channel.data.clear();
         let bytes = damaged.to_bytes().unwrap();
-        // Required pixels now fail at admission, before a partial document can
-        // reach Save. Overwrite must independently reject the damaged original.
+        // Required pixels fail at admission, before a partial document can reach
+        // Save. Overwrite must independently reject the damaged original.
         let error = photocraft_io::import("damaged", &bytes).unwrap_err().to_string();
         assert!(error.contains(&format!("channel {channel_id} could not be decoded")), "{error}");
         assert!(error.contains("no document was opened"), "{error}");

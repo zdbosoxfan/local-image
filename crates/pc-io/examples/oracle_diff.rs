@@ -267,6 +267,14 @@ fn main() {
         // prefix_ours.f32, prefix_ps.f32, prefix_L<i>.f32 (each top-level layer's own pixels,
         // masks not applied) and prefix.txt (width, height, layer names).
         let out = std::env::args().nth(4).expect("prefix");
+        // Every layer is expanded to a full-canvas RGBA f32 plane (16 bytes per pixel).
+        const MAX_DUMP_BYTES: u128 = 16 << 30;
+        let planes = doc.layers.len() as u128 + 2;
+        let total = planes * doc.size.width as u128 * doc.size.height as u128 * 16;
+        if total > MAX_DUMP_BYTES {
+            eprintln!("dump would write {total} bytes (limit {MAX_DUMP_BYTES}); refusing");
+            return;
+        }
         let wr = |name: String, px: &[[f32; 4]]| {
             let bytes: Vec<u8> = px.iter().flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes())).collect();
             std::fs::write(name, bytes).unwrap();
@@ -437,19 +445,23 @@ fn main() {
     }
 }
 
-/// The corpus oracle table (as `tests/corpus.rs`), files in parallel, without a test build.
-fn corpus_summary(root: &std::path::Path) {
-    fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                collect(&p, out);
-            } else if p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("psd") || e.eq_ignore_ascii_case("psb")) {
-                out.push(p);
-            }
+/// Every .psd / .psb file below `dir`.
+fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        // file_type() does not follow symlinks: a directory alias would repeat its subtree.
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_dir() {
+            collect(&p, out);
+        } else if p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("psd") || e.eq_ignore_ascii_case("psb")) {
+            out.push(p);
         }
     }
+}
+
+/// The corpus oracle table (as `tests/corpus.rs`), files in parallel, without a test build.
+fn corpus_summary(root: &std::path::Path) {
     let mut files = Vec::new();
     collect(root, &mut files);
     files.sort();
@@ -511,4 +523,20 @@ fn corpus_summary(root: &std::path::Path) {
         }
     }
     println!("{} files: {pass} pass, {diff} differ, {skip} skipped/errors", rows.len());
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #[test]
+    fn corpus_walk_lists_each_file_once_despite_a_directory_symlink_loop() {
+        let root = std::env::temp_dir().join(format!("oracle_diff_symlink_loop_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub/a.psd"), b"").unwrap();
+        std::os::unix::fs::symlink("..", root.join("sub/loop")).unwrap();
+        let mut files = Vec::new();
+        super::collect(&root, &mut files);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(files, [root.join("sub/a.psd")]);
+    }
 }

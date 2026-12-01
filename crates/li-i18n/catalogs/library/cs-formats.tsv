@@ -143,3 +143,24 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	Chytré třídění vyžaduje jednorázové stažení {size} MB. Běží na tomto počítači; vaše fotografie se nikdy neodesílají.
+	Painting “{k}”: click photos to add or remove it · Esc stops	Přiřazování „{k}“: klepnutím na fotografie je přidáte nebo odeberete · Esc ukončí
+	Couldn't open the editor: {e}	Editor se nepodařilo otevřít: {e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name} otevřen k úpravám bez neuložené práce na fotografii v modulu Kompozice; je v sadě s originálem
+	{name} opened for editing; it is stacked with the original	{name} otevřen k úpravám; je v sadě s originálem
+	 ({unsure} with several look-alike files: use Locate)	 ({unsure} s několika podobnými soubory: použijte Najít fotografii)
+	Found {n} missing photo{}; {left} still missing{unsure}	Nalezeno chybějících fotografií: {n}{:.0}; stále chybí: {left}{unsure}
+	Tagged {n} photo{} from the tracklog	Podle záznamu trasy označeno fotografií: {n}{:.0}
+	; {outside} outside its time range	; mimo jeho časový rozsah: {outside}
+	; {kept} already had a location	; polohu již mělo: {kept}
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	Importováno profilů: {profiles}{:.0} (Prohlížeč profilů ▸ jejich skupiny)
+	+{} more	+{} další
+	Filtered: {label}	Filtrováno: {label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	Dávka HDR: přidáno {completed} · selhalo {failed} · nezařazené fotografie: {skipped}
+	HDR batch cancelled: {completed} added	Dávka HDR zrušena: přidáno {completed}
+	HDR batch failed: {e}	Dávka HDR selhala: {e}
+	{} HDR merges added	Přidaná sloučení HDR: {}
+	{} photos · exposures {} EV	Fotografie: {} · expozice {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	Sady bracketingu: {groups} · nezařazené fotografie: {skipped}
+	{task} cancelled	{task}: zrušeno
+	{task} failed	{task}: selhalo
+	Assisted Culling complete: {scored} scored, {failed} failed	Asistované třídění dokončeno: ohodnoceno {scored}, selhalo {failed}

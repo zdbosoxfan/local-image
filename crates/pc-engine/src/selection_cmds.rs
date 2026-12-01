@@ -105,15 +105,15 @@ fn magic_wand(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "selected": selected }))
 }
 
-fn parse_color(p: &Value) -> [f32; 3] {
-    match p.get("color") {
-        Some(Value::Array(a)) if a.len() >= 3 => [0, 1, 2].map(|i| a[i].as_f64().unwrap_or(0.0) as f32),
-        Some(Value::String(h)) => {
-            let h = h.trim_start_matches('#');
-            let c = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).map_or(0.0, |v| f32::from(v) / 255.0);
-            [c(0), c(2), c(4)]
+/// A colour given as `"#rrggbb"` or `[r, g, b]` (0..1); anything else is refused, not read as black.
+fn parse_color(c: &Value) -> Option<[f32; 3]> {
+    match c {
+        Value::Array(a) if a.len() >= 3 => {
+            let v = |i: usize| a[i].as_f64().map(|x| x as f32);
+            Some([v(0)?, v(1)?, v(2)?])
         }
-        _ => [0.0; 3],
+        Value::String(h) => li_color::Rgb8::from_hex(h).map(|li_color::Rgb8(r, g, b)| [r, g, b].map(|v| f32::from(v) / 255.0)),
+        _ => None,
     }
 }
 
@@ -158,17 +158,16 @@ fn color_range(s: &mut Session, p: &Value) -> Result<Value> {
             if let Some(cs) = p.get("colors") {
                 let cs = cs.as_array().ok_or_else(|| bad("`colors` must be a list of colours".into()))?;
                 for c in cs {
-                    samples.push(sel::RangeSample { color: parse_color(&json!({ "color": c })), at: None });
+                    let color = parse_color(c).ok_or_else(|| bad(format!("bad colour in `colors`: {c}")))?;
+                    samples.push(sel::RangeSample { color, at: None });
                 }
             }
-            if p.get("color").is_some() || samples.is_empty() {
-                let color = if p.get("color").is_some() {
-                    parse_color(p)
-                } else {
-                    let [r, g, b, _] = s.tools.foreground;
-                    [r, g, b]
-                };
+            if let Some(c) = p.get("color") {
+                let color = parse_color(c).ok_or_else(|| bad(format!("bad `color`: {c}")))?;
                 samples.push(sel::RangeSample { color, at: None });
+            } else if samples.is_empty() {
+                let [r, g, b, _] = s.tools.foreground;
+                samples.push(sel::RangeSample { color: [r, g, b], at: None });
             }
             // Localized Color Clusters: Range is a percentage of the canvas's longer side.
             let localized = if b(p, "localized", false) {
@@ -251,16 +250,18 @@ const MAX_MODIFY_PIXELS: u64 = 1 << 30;
 
 fn modify(s: &mut Session, p: &Value, op: &str) -> Result<Value> {
     // The dialogs' ranges (Photoshop's limits); anything else is refused, never clamped silently.
-    let max = match op {
-        "border" => 200.0,
-        "feather" => 1000.0,
-        _ => 500.0,
+    let (min, max): (f32, f32) = match op {
+        "border" => (1.0, 200.0),
+        "feather" => (0.1, 1000.0),
+        _ => (1.0, 500.0),
     };
     let r = f(p, "radius", 1.0);
-    if !r.is_finite() || r > max {
-        return Err(EngineError::BadParams { cmd: format!("select.modify.{op}"), msg: format!("radius must be a number in 0..{max}") });
+    // Below the dialog's minimum (a negative or zero radius) or above its maximum is refused: a
+    // clamp to 0 left the selection alone (Expand, Contract) or cleared it (Border) while
+    // reporting success.
+    if !(min..=max).contains(&r) {
+        return Err(EngineError::BadParams { cmd: format!("select.modify.{op}"), msg: format!("radius must be a number in {min}..{max}") });
     }
-    let r = r.max(0.0);
     let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
     let area = doc.bounds();
     if area.size().area() > MAX_MODIFY_PIXELS {
@@ -620,6 +621,19 @@ mod tests {
     }
 
     #[test]
+    fn color_range_rejects_malformed_colours() {
+        let mut s = session_colours();
+        for c in [json!("#zzzzzz"), json!("#ff"), json!("#+f+f+f"), json!("##ff0000"), json!(["red", 0, 0]), json!([1, 0]), json!(3)] {
+            for p in [json!({"color": c}), json!({"colors": [c]})] {
+                assert!(s.execute("select.colorRange", p.clone()).is_err(), "{p}");
+            }
+        }
+        assert!(s.active().unwrap().doc.selection.is_none());
+        s.execute("select.colorRange", json!({"color": "0000ff", "fuzziness": 10})).unwrap();
+        assert_eq!(coverage(&s, 10, 24), 1.0);
+    }
+
+    #[test]
     fn modify_commands() {
         let mut s = session();
         s.execute("select.rect", json!({"x": 10, "y": 10, "width": 10, "height": 10})).unwrap();
@@ -644,6 +658,37 @@ mod tests {
             }
         }
         assert!(s.active().unwrap().doc.selection.is_some());
+    }
+
+    #[test]
+    fn modify_refuses_radii_below_the_minimum() {
+        let mut s = session();
+        s.execute("select.rect", json!({"x": 10, "y": 10, "width": 10, "height": 10})).unwrap();
+        // Below each dialog's minimum (1 px, Feather 0.1 px) is refused, not clamped to 0: a
+        // negative Border radius cleared the selection and reported success.
+        let below = [
+            ("border", -5.0),
+            ("border", 0.5),
+            ("smooth", -5.0),
+            ("smooth", 0.0),
+            ("expand", -5.0),
+            ("expand", 0.0),
+            ("contract", -5.0),
+            ("contract", 0.9),
+            ("feather", -5.0),
+            ("feather", 0.0),
+            ("feather", 0.05),
+        ];
+        let before = current_mask(&s.active().unwrap().doc).1;
+        for (op, r) in below {
+            let err = s.execute(&format!("select.modify.{op}"), json!({"radius": r})).unwrap_err();
+            assert!(matches!(err, EngineError::BadParams { .. }), "{op} {r}: {err}");
+            assert!(current_mask(&s.active().unwrap().doc).1 == before, "{op} {r}: the selection changed");
+        }
+        // The minimum itself is still accepted.
+        s.execute("select.modify.feather", json!({"radius": 0.1})).unwrap();
+        s.execute("select.modify.expand", json!({"radius": 1})).unwrap();
+        assert_eq!(coverage(&s, 9, 15), 1.0);
     }
 
     #[test]

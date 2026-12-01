@@ -50,7 +50,7 @@ fn label_for_strips_path_and_extension_and_normalizes_separators() {
 
 #[test]
 fn resolve_components_returns_no_duplicate_roles() {
-    let reg = li_ai::family::registry();
+    let reg = li_ai::family::builtin();
     let hidream = reg.family("hidream").expect("hidream family");
     let comps = resolve_components(hidream, &info());
 
@@ -63,7 +63,7 @@ fn resolve_components_returns_no_duplicate_roles() {
 
 #[test]
 fn resolve_components_empty_info_is_empty() {
-    let reg = li_ai::family::registry();
+    let reg = li_ai::family::builtin();
     let hidream = reg.family("hidream").expect("hidream family");
     let empty = ObjectInfo(json!({}));
     let comps = resolve_components(hidream, &empty);
@@ -73,7 +73,7 @@ fn resolve_components_empty_info_is_empty() {
 
 #[test]
 fn identify_file_returns_none_for_missing_file() {
-    assert!(identify_file(Path::new("/definitely/not/here/model.safetensors"), FileKind::Checkpoint, li_ai::family::registry()).is_none());
+    assert!(identify_file(Path::new("/definitely/not/here/model.safetensors"), FileKind::Checkpoint, &li_ai::family::builtin()).is_none());
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn identify_file_returns_none_for_empty_file() {
     let p = tmp.path().join("empty.safetensors");
     std::fs::write(&p, b"").unwrap();
 
-    assert!(identify_file(&p, FileKind::Checkpoint, li_ai::family::registry()).is_none());
+    assert!(identify_file(&p, FileKind::Checkpoint, &li_ai::family::builtin()).is_none());
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn loras_for_filters_by_family_and_includes_unknown() {
     }));
     refresh(&info, None);
 
-    let reg = li_ai::family::registry();
+    let reg = li_ai::family::builtin();
     let klein = reg.family("flux2-klein").expect("flux2-klein family");
     let matches = loras_for(klein);
 

@@ -113,13 +113,20 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
         Ok(result) => {
             app.proof = None;
             match result {
-                Ok(pages) => app.toast(ctx, format!("{}: {pages} {}", li_i18n::library::t("Proof sheet exported"), li_i18n::library::t("Pages"))),
-                Err(e) => app.toast_error(ctx, e),
+                Ok(pages) => app.toast(
+                    ctx,
+                    format!(
+                        "{}: {pages} {}",
+                        li_i18n::library::t("Proof sheet exported"),
+                        li_i18n::library::t(if pages == 1 { "Page" } else { "Pages" })
+                    ),
+                ),
+                Err(e) => app.toast_error(ctx, li_i18n::library::t(&e)),
             }
         }
         Err(std::sync::mpsc::TryRecvError::Disconnected) => {
             app.proof = None;
-            app.toast_error(ctx, "Proof sheet worker stopped");
+            app.toast_error(ctx, li_i18n::library::t("Proof sheet worker stopped"));
         }
         Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(50)),
     }

@@ -143,3 +143,24 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	智能分类需要一次性下载 {size} MB。它在此计算机上运行；您的照片不会上传。
+	Painting “{k}”: click photos to add or remove it · Esc stops	正在应用“{k}”：单击照片以添加或移除 · 按 Esc 停止
+	Couldn't open the editor: {e}	无法打开编辑器：{e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	已打开 {name} 进行编辑，不含照片在合成中未保存的工作；它已与原始照片堆叠在一起
+	{name} opened for editing; it is stacked with the original	已打开 {name} 进行编辑；它已与原始照片堆叠在一起
+	 ({unsure} with several look-alike files: use Locate)	（其中 {unsure} 张有多个相似文件：请使用“定位照片”）
+	Found {n} missing photo{}; {left} still missing{unsure}	已找到 {n} 张缺失的照片{0:.0}；仍有 {left} 张缺失{unsure}
+	Tagged {n} photo{} from the tracklog	已根据轨迹日志标记 {n} 张照片{0:.0}
+	; {outside} outside its time range	；{outside} 张不在其时间范围内
+	; {kept} already had a location	；{kept} 张已有位置信息
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	已导入 {profiles} 个配置文件{0:.0}（配置文件浏览器 ▸ 各自的分组）
+	+{} more	+{} 个
+	Filtered: {label}	已筛选：{label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	HDR 批处理：已添加 {completed} 个 · {failed} 个失败 · {skipped} 张照片未分组
+	HDR batch cancelled: {completed} added	HDR 批处理已取消：已添加 {completed} 个
+	HDR batch failed: {e}	HDR 批处理失败：{e}
+	{} HDR merges added	已添加 {} 个 HDR 合并
+	{} photos · exposures {} EV	{} 张照片 · 曝光 {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	{groups} 组包围曝光 · {skipped} 张照片未分组
+	{task} cancelled	{task}已取消
+	{task} failed	{task}失败
+	Assisted Culling complete: {scored} scored, {failed} failed	辅助筛选完成：已评分 {scored} 张，{failed} 张失败

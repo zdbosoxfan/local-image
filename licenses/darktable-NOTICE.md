@@ -79,8 +79,9 @@ compression (lists.gnu.org/archive/html/openexr-devel/2005-03/msg00009.html).
 ### Develop toolset upgrades (2026-10-09)
 
 All of these are off by default (or at the behaviour photos had before), so earlier edits render
-as before by default; the X-Trans capture-radius row offset was deliberately corrected. Each file's module documentation lists the upstream functions it follows and
-how it differs from them. Several of the algorithms started in **RawTherapee** (GPL-3.0-or-later,
+as before by default; the X-Trans capture-radius row offset was deliberately corrected. Each
+file's module documentation lists the upstream functions it follows and how it differs from them.
+Several of the algorithms started in **RawTherapee** (GPL-3.0-or-later,
 <https://github.com/RawTherapee/RawTherapee>) and **ART** (GPL-3.0-or-later). The ports here were
 made from darktable's versions. The authors named in the upstream headers are credited above and
 in the module documentation.
@@ -106,8 +107,6 @@ in the module documentation.
   ported. All seven recovery modes are available in the raw API. WB is temporarily applied and
   undone; host GUI diagnostic masks/chroma caches are omitted. Bayer preview reductions keep
   the four CFA phases and clipped maxima before the CFA hook. X-Trans runs the full CFA hook.
-  Segmentation preview/full discrepancies and reference tolerances were recorded in
-  a wip report that now lives only in git history.
 * **`opposed.c` → inpaint-opposed highlights** (`HighlightMode::Opposed`). This is the linear
   (demosaiced) variant, by Hanno Schwalm with @garagecoder and @Iain (G'MIC). Differences: it runs
   on camera RGB before white balance; the clipped test reads each channel; the superpixel grid
@@ -143,8 +142,8 @@ Sigmoid: `commit_params`, `_generalized_loglogistic_sigmoid`, negative desaturat
 ordering and `_preserve_hue_and_energy` are faithful scalar ports. With upstream default
 primaries (work profile, zero attenuation/rotation/purity), the extra primary transforms are
 identity. Those optional darktable controls are not exposed. The runtime curve is log-sampled
-for matching CPU/GPU interpolation; exposure is +0.7 EV, chosen hue preservation defaults to
-75% (owner decision), and the absolute black endpoint is extended continuously to zero.
+for matching CPU/GPU interpolation; exposure is +0.7 EV, hue preservation defaults to 75%,
+and the absolute black endpoint is extended continuously to zero.
 
 Base curves: all 31 active monotone camera/maker presets and the upstream monotone Hermite
 polynomial are retained. Above 90% display luminance a C1 asymptotic shoulder replaces the
@@ -213,7 +212,6 @@ Independent extracted C/C++ fixtures and complete regeneration instructions are
 in `crates/lc-pipeline/tests/fixtures/README.md`. Cargo compiles only Rust/WGSL;
 no C/C++, neural weights or additional dependency are linked or shipped.
 
-
 ## Primary sliders
 
 The UCS/local-Laplacian work and the primary slider integration use these additional
@@ -245,7 +243,9 @@ per-camera contributors recorded in each file. Noise profile handling follows
 White-balance data originated in `src/external/wb_presets.c` (GPL-2.0-or-later); the distributed JSON
 retains all names and measurements. Local Image is GPL-3.0-or-later. See the data manifest and
 `docs/CAMERA-DATA.md` for exact hashes, precedence and the whole-file refresh procedure.
+
 ### Demosaic extension (2026-10-13)
+
 `lc-raw/src/demosaic/markesteijn.rs` ports Frank Markesteijn's X-Trans three-pass algorithm
 from darktable `xtrans.c`; `markesteijn.rs`/`dual.rs` use the X-Trans VNG-linear/dual branch.
 `lc-raw/src/demosaic/lmmse.rs` ports `lmmse.c`: L. Zhang and X. Wu's directional LMMSE,

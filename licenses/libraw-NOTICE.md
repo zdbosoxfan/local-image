@@ -16,6 +16,4 @@ new C/-sys dependency in the application. External reference builds stay in
 Update: pin a new upstream commit in `docs/PORTS.md`, inspect the entire Sony
 codec file/table changes, update the Rust implementation and this notice,
 compare normal/HQ CC0 sensor buffers after black subtraction to that pinned
-independent reference, run only the new focused codec/guard tests and strict
-clippy under the owner's current testing rule, then regenerate attributions.
-Never change a reference golden merely to accept a disagreement.
+independent reference, then regenerate attributions.

@@ -52,15 +52,17 @@ fn read(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn prefs(s: &mut Session, p: &Value) -> Result<Value> {
+    let naming = match str_param(p, "naming") {
+        None => None,
+        Some("stem") => Some(SidecarNaming::Stem),
+        Some("full") => Some(SidecarNaming::Full),
+        Some(other) => return Err(bad("library.xmpPreferences", format!("unknown naming `{other}` (stem|full)"))),
+    };
     if let Some(a) = p.get("autoWrite").and_then(Value::as_bool) {
         s.xmp.auto_write = a;
     }
-    if let Some(n) = str_param(p, "naming") {
-        s.xmp.naming = match n {
-            "stem" => SidecarNaming::Stem,
-            "full" => SidecarNaming::Full,
-            other => return Err(bad("library.xmpPreferences", format!("unknown naming `{other}` (stem|full)"))),
-        };
+    if let Some(n) = naming {
+        s.xmp.naming = n;
     }
     if p.as_object().is_some_and(|o| !o.is_empty()) {
         s.save_prefs()?;

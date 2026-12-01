@@ -658,7 +658,13 @@ fn link_layers(s: &mut Session) -> Result<Value> {
 fn lock_layers(s: &mut Session, p: &Value) -> Result<Value> {
     let sel = selected(s);
     let keys = ["transparency", "pixels", "position", "artboard", "all"];
-    let given: Vec<(&str, bool)> = keys.iter().filter_map(|k| Some((*k, p.get(*k)?.as_bool()?))).collect();
+    let mut given: Vec<(&str, bool)> = Vec::new();
+    for k in keys {
+        match p.get(k) {
+            None | Some(Value::Null) => {}
+            Some(v) => given.push((k, v.as_bool().ok_or_else(|| bad("layer.lockLayers", format!("`{k}` must be true or false")))?)),
+        }
+    }
     s.edit("Lock Layers", |doc, _| {
         // No explicit locks: toggle "lock all" (on unless every selected layer is already locked).
         let all_locked = sel.iter().all(|id| doc.layer(*id).is_some_and(|l| l.locks.all));
@@ -725,9 +731,10 @@ pub fn group_layers(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(EngineError::Other("no layer selected".into()));
     }
     let name = p.get("name").and_then(Value::as_str).map(str::to_string);
+    let missing = ids[0];
     let gid = s.edit("Group Layers", |doc, active| {
         let ids = top_level(doc, &ids);
-        let top = *ids.last().ok_or(EngineError::NoLayer(LayerId(0)))?;
+        let top = *ids.last().ok_or(EngineError::NoLayer(missing))?;
         let name = name.unwrap_or_else(|| doc.next_layer_name("Group"));
         let gid = doc.insert_above(Some(top), Layer::group(name, vec![]));
         let mut children = Vec::with_capacity(ids.len());
@@ -1330,6 +1337,13 @@ mod tests {
     }
 
     #[test]
+    fn grouping_an_unknown_layer_names_that_layer() {
+        let mut s = session(8);
+        let err = s.execute("layer.groupLayers", json!({"layer": 999_999})).unwrap_err();
+        assert!(matches!(err, EngineError::NoLayer(LayerId(999_999))), "{err}");
+    }
+
+    #[test]
     fn grouping_is_capped_at_the_document_nesting_limit() {
         let mut s = session(8);
         let a = rect_layer(&mut s, Rect::new(0, 0, 5, 5));
@@ -1727,6 +1741,17 @@ mod tests {
         s.execute("layer.arrange.reverse", json!({})).unwrap();
         assert_eq!(doc(&s).layers.iter().skip(1).map(|l| l.id).collect::<Vec<_>>(), vec![c, b, a]);
         assert_eq!(s.active().unwrap().history.entries().last().map(|e| e.as_str()), Some("Reverse"));
+    }
+
+    #[test]
+    fn lock_layers_refuses_a_lock_that_is_not_a_bool() {
+        let mut s = session(8);
+        let a = rect_layer(&mut s, Rect::new(0, 0, 5, 5));
+        select_all(&mut s, &[a]);
+        let before = doc(&s).layer(a).unwrap().locks;
+        let err = s.execute("layer.lockLayers", json!({"position": "yes"})).unwrap_err();
+        assert!(matches!(err, EngineError::BadParams { .. }), "{err}");
+        assert_eq!(doc(&s).layer(a).unwrap().locks, before, "no lock changes");
     }
 
     #[test]

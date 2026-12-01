@@ -291,8 +291,8 @@ fn no_mirrors_is_a_clear_error_and_mirror_lists_are_parsed() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Upstream LightCraft 4b57d5d: a bearer token goes only to https and only when the caller names
-/// its variable (li-ai keeps it to the first host, never a redirect's).
+/// A bearer token goes only to https and only when the caller names its variable (li-ai keeps it
+/// to the first host, never a redirect's).
 #[test]
 fn a_token_is_sent_only_over_https() {
     assert_eq!(bearer(Some(" hf_abc \n"), "https://huggingface.co/x/model.bin"), Some("hf_abc"));
@@ -301,4 +301,54 @@ fn a_token_is_sent_only_over_https() {
     assert_eq!(bearer(Some("  "), "https://huggingface.co/x"), None);
     // a caller that names no variable sends nothing, whatever the environment holds
     assert!(Options::default().token_env.is_none());
+}
+
+thread_local! {
+    static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+struct WarningLog;
+impl log::Log for WarningLog {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Warn
+    }
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            WARNINGS.with(|w| w.borrow_mut().push(record.args().to_string()));
+        }
+    }
+    fn flush(&self) {}
+}
+
+/// Warnings logged on this thread while `f` runs.
+fn warnings_during(f: impl FnOnce()) -> Vec<String> {
+    static LOG: WarningLog = WarningLog;
+    let _ = log::set_logger(&LOG);
+    log::set_max_level(log::LevelFilter::Warn);
+    WARNINGS.with(|w| w.borrow_mut().clear());
+    f();
+    WARNINGS.with(|w| w.take())
+}
+
+#[test]
+fn an_oversized_or_non_utf8_mirrors_file_is_reported_once_and_a_missing_one_is_not() {
+    let defaults = ["https://a.example/x"];
+    for (name, body) in [("big", vec![b'#'; 64 * 1024]), ("binary", vec![0xff, 0xfe, b'\n'])] {
+        let file = std::env::temp_dir().join(format!("lc-sam3-mirrors-{name}-{}.txt", std::process::id()));
+        std::fs::write(&file, body).unwrap();
+        let mut m = Vec::new();
+        let warnings = warnings_during(|| m = mirrors(None, Some(&file), &defaults));
+        assert_eq!(m, defaults, "{name}");
+        assert_eq!(warnings.len(), 1, "{name}: {warnings:?}");
+        assert!(warnings[0].contains(&file.display().to_string()), "{name}: {warnings:?}");
+        // the UI asks again on every repaint: the same problem is not logged again
+        let again = warnings_during(|| m = mirrors(None, Some(&file), &defaults));
+        assert_eq!(m, defaults, "{name}");
+        assert!(again.is_empty(), "{name}: {again:?}");
+        let _ = std::fs::remove_file(&file);
+    }
+    let warnings = warnings_during(|| {
+        mirrors(None, Some(Path::new("/nonexistent/mirrors.txt")), &defaults);
+    });
+    assert!(warnings.is_empty(), "{warnings:?}");
 }

@@ -51,22 +51,22 @@ pub(crate) fn extract(bytes: &[u8], format: RawFormat, metadata: &crate::Metadat
 }
 
 fn extract_raf(bytes: &[u8]) -> Option<VendorLens> {
-    let preview = raf_exif(bytes);
+    let preview_note = raf_exif(bytes).and_then(|preview| {
+        let tiff = Tiff::parse(preview).ok()?;
+        let e = tiff.exif()?.get(tags::MAKER_NOTE)?;
+        makernote::parse_makernote(preview, e.offset, e.count() as u64, tiff.order, "FUJIFILM")
+    });
     // In RAF the raw-data TIFF's proprietary RawIFD carries these tags directly.
     // Some metadata round trips instead retain them in the JPEG maker note.
-    let mut lens = raf_slice(bytes, 100).and_then(|raw| crate::vendor::raf::raw_ifd(raw).ok()).and_then(|ifd| fuji(&ifd)).or_else(|| {
-        let tiff = Tiff::parse(preview?).ok()?;
-        let e = tiff.exif()?.get(tags::MAKER_NOTE)?;
-        let mn = makernote::parse_makernote(preview?, e.offset, e.count() as u64, tiff.order, "FUJIFILM")?;
-        fuji(&mn.ifd)
-    })?;
-    if let Some(preview) = preview
-        && let Ok(tiff) = Tiff::parse(preview)
-        && let Some(e) = tiff.exif().and_then(|ifd| ifd.get(tags::MAKER_NOTE))
-        && let Some(mn) = makernote::parse_makernote(preview, e.offset, e.count() as u64, tiff.order, "FUJIFILM")
+    let mut lens = raf_slice(bytes, 100)
+        .and_then(|raw| crate::vendor::raf::raw_ifd(raw).ok())
+        .and_then(|ifd| fuji(&ifd))
+        .or_else(|| fuji(&preview_note.as_ref()?.ifd))?;
+    // The preview's crop mode takes precedence over the raw IFD's.
+    if let Some(mn) = &preview_note
         && let VendorLens::Fuji { crop_factor, .. } = &mut lens
     {
-        *crop_factor = if matches!(mn.ifd.u16(0x104d), Some(2 | 4)) { 1.25 } else { 1.0 };
+        *crop_factor = fuji_crop_factor(&mn.ifd);
     }
     Some(lens)
 }
@@ -148,13 +148,7 @@ fn fuji(ifd: &Ifd) -> Option<VendorLens> {
         if knots[i] != ca_knot || knots[i] != v[i + 1] {
             return None;
         }
-        ca_red.push(if modern {
-            c[i + 10]
-        } else if i == 0 {
-            0.0
-        } else {
-            c[i + 10]
-        });
+        ca_red.push(if !modern && i == 0 { 0.0 } else { c[i + 10] });
         ca_blue.push(if modern {
             c[i + 19]
         } else if i == 0 {
@@ -169,8 +163,13 @@ fn fuji(ifd: &Ifd) -> Option<VendorLens> {
         ca_red,
         ca_blue,
         vignetting: v[n + 1..].to_vec(),
-        crop_factor: if matches!(ifd.u16(0x104d), Some(2 | 4)) { 1.25 } else { 1.0 },
+        crop_factor: fuji_crop_factor(ifd),
     })
+}
+
+/// FujiFilm CropMode (0x104d): 2 (Sports Finder) and 4 (electronic-shutter crop) are 1.25x crops.
+fn fuji_crop_factor(ifd: &Ifd) -> f64 {
+    if matches!(ifd.u16(0x104d), Some(2 | 4)) { 1.25 } else { 1.0 }
 }
 
 fn olympus(ifd: &Ifd) -> Option<VendorLens> {
@@ -224,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_merge_sony_adapter_consumes_metadata_without_reparsing_bytes() {
+    fn sony_adapter_consumes_metadata_without_reparsing_bytes() {
         let metadata = crate::Metadata {
             sony: Some(lightcraft_meta::SonyMetadata {
                 lens_correction: Some(lightcraft_meta::SonyLensCorrection {

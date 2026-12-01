@@ -147,3 +147,16 @@ fn review_followup_recolor_farthest_seeding_handles_many_distinct_groups() {
     assert_eq!(plan.rows.len(), 1024);
     assert!(plan.rows.iter().all(|row| row.from.len() == 1));
 }
+
+#[test]
+fn recolor_reduce_command_refuses_malformed_seed() {
+    let (mut s, ids) = fixture();
+    let plan = begin(&s, test_access(), &ids).unwrap();
+    for seed in [json!("abc"), json!(-3), json!(2.5)] {
+        let err = reduce(&mut s, &json!({"plan": plan, "count": 3, "seed": seed})).unwrap_err();
+        assert!(err.to_string().contains("seed"), "{seed}: {err}");
+    }
+    let seeded = reduce(&mut s, &json!({"plan": plan, "count": 3, "seed": 1})).unwrap();
+    assert_eq!(reduce(&mut s, &json!({"plan": plan, "count": 3})).unwrap(), seeded);
+    assert_eq!(reduce(&mut s, &json!({"plan": plan, "count": 3, "seed": null})).unwrap(), seeded);
+}

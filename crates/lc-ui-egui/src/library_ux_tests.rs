@@ -429,3 +429,11 @@ fn sony_dji_metadata_disclosures_click_to_reveal_capture_fields() {
     click(&mut h, "infoCameraMetadata");
     assert!(!h.app.widgets.iter().any(|(id, _)| id == "metadata:Shutter Count"));
 }
+#[test]
+fn unknown_settings_tab_error_names_every_tab() {
+    let mut app = LightcraftApp::new(Session::new(), Services::default());
+    let err = app.run("app.settings", json!({"tab": "nope"})).unwrap_err();
+    for (id, _) in crate::panels::settings::TABS {
+        assert!(err.contains(id), "`{err}` must name the `{id}` tab");
+    }
+}

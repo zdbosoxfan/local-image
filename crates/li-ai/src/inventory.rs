@@ -158,8 +158,7 @@ pub fn local_path(model_dir: Option<&Path>, folders: &[&str], name: &str) -> Opt
 /// A readable label from a file name (`juggernautXL_v9Rdphoto2Lightning.safetensors` →
 /// `juggernautXL v9Rdphoto2Lightning`).
 pub fn label_for(name: &str) -> String {
-    let base = name.replace('\\', "/");
-    let base = base.rsplit('/').next().unwrap_or(&base);
+    let base = crate::stem::basename(name);
     let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
     stem.replace(['_', '-'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }

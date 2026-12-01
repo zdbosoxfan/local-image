@@ -143,3 +143,24 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	Le tri intelligent nécessite un téléchargement unique de {size} Mo. Il fonctionne sur cet ordinateur ; vos photos ne sont jamais envoyées.
+	Painting “{k}”: click photos to add or remove it · Esc stops	Application de « {k} » : cliquez sur les photos pour l’ajouter ou le retirer · Échap pour arrêter
+	Couldn't open the editor: {e}	Impossible d’ouvrir l’éditeur : {e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name} ouvert pour modification sans le travail Compositing non enregistré de la photo ; il est empilé avec l’original
+	{name} opened for editing; it is stacked with the original	{name} ouvert pour modification ; il est empilé avec l’original
+	 ({unsure} with several look-alike files: use Locate)	 ({unsure} avec plusieurs fichiers similaires : utilisez Localiser la photo)
+	Found {n} missing photo{}; {left} still missing{unsure}	{n} photo{} manquante(s) retrouvée(s) ; {left} toujours manquante(s){unsure}
+	Tagged {n} photo{} from the tracklog	{n} photo{} géolocalisée(s) à partir du journal de trajet
+	; {outside} outside its time range	 ; {outside} hors de leur plage horaire
+	; {kept} already had a location	 ; {kept} possédaient déjà un emplacement
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	{profiles} profil{} importé(s) (Navigateur de profils ▸ leurs groupes)
+	+{} more	+{} de plus
+	Filtered: {label}	Filtré : {label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	Lot HDR : {completed} ajoutée(s) · {failed} en échec · {skipped} photo(s) non groupée(s)
+	HDR batch cancelled: {completed} added	Lot HDR annulé : {completed} ajoutée(s)
+	HDR batch failed: {e}	Échec du lot HDR : {e}
+	{} HDR merges added	{} fusion(s) HDR ajoutée(s)
+	{} photos · exposures {} EV	{} photos · expositions {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	{groups} série(s) de bracketing · {skipped} photo(s) non groupée(s)
+	{task} cancelled	{task} : annulé
+	{task} failed	{task} : échec
+	Assisted Culling complete: {scored} scored, {failed} failed	Sélection assistée terminée : {scored} notée(s), {failed} en échec

@@ -42,10 +42,13 @@ pub(crate) fn flatten_cmyk(doc: &Document, rect: Rect, fmt: PixelFormat, paper: 
         let count = (band.width() as usize).checked_mul(band.height() as usize)?;
         let mut accum = vec![[0.; 5]; count];
         for &(surface, opacity) in &layers {
-            if opacity <= 0. || (surface.content_bounds().intersect(&band).is_empty() && surface.default_pixel().iter().all(|v| *v == 0.)) {
+            let sf = surface.format();
+            // Nothing to draw only where the surface is transparent: without an alpha
+            // channel its default pixel is opaque (no ink is blank paper, not nothing).
+            let clear = sf.alpha && surface.default_pixel().last().is_some_and(|a| *a <= 0.);
+            if opacity <= 0. || (clear && surface.content_bounds().intersect(&band).is_empty()) {
                 continue;
             }
-            let sf = surface.format();
             let pixels = surface.read_region(band);
             for (d, s) in accum.iter_mut().zip(pixels.chunks_exact(sf.channels())) {
                 let alpha = if sf.alpha { s[4] } else { 1. } * opacity;
@@ -103,5 +106,19 @@ mod tests {
             doc.layers[1].blend = BlendMode::Multiply;
             assert!(flatten_cmyk(&doc, doc.bounds(), fmt, false).is_none());
         }
+    }
+
+    /// A CMYK layer without an alpha channel is opaque everywhere, its untouched pixels blank
+    /// paper (no ink), so it covers the ink below rather than being skipped as empty.
+    #[test]
+    fn blank_cmyk_layer_without_alpha_covers_lower_ink() {
+        let mut doc = Document::new("paper", Size::new(2, 1), ColorMode::Cmyk, SampleType::U8);
+        let fmt = doc.pixel_format();
+        let mut lower = Layer::raster("ink", fmt);
+        lower.surface_mut().unwrap().fill_rect(doc.bounds(), &[0.1, 0.2, 0.3, 0.8, 1.]);
+        doc.layers.push(lower);
+        doc.layers.push(Layer::raster("paper", PixelFormat::new(ColorMode::Cmyk, SampleType::U8, false)));
+        let flat = flatten_cmyk(&doc, doc.bounds(), fmt, false).unwrap();
+        assert_eq!(flat.pixel(1, 0), [0., 0., 0., 0., 1.]);
     }
 }

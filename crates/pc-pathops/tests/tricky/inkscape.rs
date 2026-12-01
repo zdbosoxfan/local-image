@@ -14,7 +14,7 @@ fn text<'a>(value: &'a Value, name: &str) -> Result<&'a str, String> {
     value[name].as_str().ok_or_else(|| format!("missing string {name}"))
 }
 fn cases() -> Result<Vec<Value>, Box<dyn std::error::Error>> {
-    let manifest: Value = serde_json::from_str(include_str!("../tricky/manifest.json"))?;
+    let manifest: Value = serde_json::from_str(include_str!("manifest.json"))?;
     Ok(manifest["cases"].as_array().ok_or("missing corpus cases")?.clone())
 }
 fn input(case: &Value, which: &str) -> Result<Path, Box<dyn std::error::Error>> {
@@ -28,7 +28,7 @@ fn input(case: &Value, which: &str) -> Result<Path, Box<dyn std::error::Error>> 
 }
 
 #[test]
-fn geometry31_original_corpus_has_sixty_licensed_inputs_and_distinct_cases() -> TestResult {
+fn original_corpus_has_sixty_licensed_inputs_and_distinct_cases() -> TestResult {
     let cases = cases()?;
     assert_eq!(cases.len(), 60);
     let mut ids = BTreeSet::new();
@@ -49,8 +49,7 @@ fn geometry31_original_corpus_has_sixty_licensed_inputs_and_distinct_cases() -> 
 }
 
 #[test]
-#[ignore = "requires all 345 real Inkscape 1.4.4 SVGs and sidecars"]
-fn geometry31_inkscape_goldens_and_shrinking_ratchet() -> TestResult {
+fn inkscape_goldens_and_shrinking_ratchet() -> TestResult {
     let mut outcomes = Vec::new();
     for case in cases()? {
         let id = text(&case, "id")?;
@@ -108,10 +107,10 @@ fn geometry31_inkscape_goldens_and_shrinking_ratchet() -> TestResult {
                     match compare_regions(&normalized, &reference, Affine::scale(8.), Rect::new(0, 0, 768, 768)) {
                         Ok(scores) if scores.passes(Thresholds { hausdorff: 0.05 / scale, ..Default::default() }) => Outcome::Passed,
                         scores => {
-                            let dir = root().join("../../../../target/refvec/geometry31");
+                            let dir = root().join("../../../../target/refvec/pathops-inkscape");
                             std::fs::create_dir_all(&dir)?;
                             std::fs::write(dir.join(format!("{id}-{operation}.json")), serde_json::to_vec_pretty(&normalized)?)?;
-                            eprintln!("{key} crossings: {:?}", normalized.iter().flat_map(photocraft_testkit::vector::self_intersections).collect::<Vec<_>>());
+                            eprintln!("{key} crossings: {:?}", normalized.iter().map(photocraft_testkit::vector::self_intersections).collect::<Vec<_>>());
                             Outcome::Failed(format!("{scores:?}"))
                         }
                     }
@@ -121,7 +120,7 @@ fn geometry31_inkscape_goldens_and_shrinking_ratchet() -> TestResult {
             outcomes.push((key, outcome));
         }
     }
-    let manifest: Value = serde_json::from_str(include_str!("../tricky/manifest.json"))?;
+    let manifest: Value = serde_json::from_str(include_str!("manifest.json"))?;
     for case in manifest["unary_cases"].as_array().ok_or("missing unary cases")? {
         let id = text(case, "id")?;
         let operation = text(case, "operation")?;
@@ -161,11 +160,11 @@ fn geometry31_inkscape_goldens_and_shrinking_ratchet() -> TestResult {
             let outcome = match result {
                 Ok(actual) => {
                     // Simplify implementations can choose different curves within the same
-                    // error budget. A.2 gates deviation from the source, not cubic equality.
+                    // error budget. This gate checks deviation from the source, not cubic equality.
                     let error = photocraft_testkit::vector::hausdorff(&path, &actual, 64)?;
                     let nodes = photocraft_testkit::vector::node_count(&actual);
                     let budget = photocraft_testkit::vector::node_count(&reference[0]) as f64 * 1.5;
-                    if error <= number("tolerance")? && nodes as f64 <= budget && photocraft_testkit::vector::self_intersections(&actual).is_empty() {
+                    if error <= number("tolerance")? && nodes as f64 <= budget && photocraft_testkit::vector::self_intersections(&actual)?.is_empty() {
                         Outcome::Passed
                     } else {
                         Outcome::Failed(format!("simplify source deviation {error}, nodes {nodes}, reference budget {budget}"))
@@ -206,7 +205,7 @@ fn geometry31_inkscape_goldens_and_shrinking_ratchet() -> TestResult {
                 Ok(path) => match compare_regions(std::slice::from_ref(&path), &reference, Affine::scale(8.), Rect::new(0, 0, 768, 768)) {
                     Ok(scores) if scores.passes(Thresholds::default()) => Outcome::Passed,
                     scores => {
-                        let dir = root().join("../../../../target/refvec/geometry31");
+                        let dir = root().join("../../../../target/refvec/pathops-inkscape");
                         std::fs::create_dir_all(&dir)?;
                         std::fs::write(dir.join(format!("{id}-{operation}.json")), serde_json::to_vec_pretty(&[path])?)?;
                         Outcome::Failed(format!("{scores:?}"))
@@ -216,7 +215,7 @@ fn geometry31_inkscape_goldens_and_shrinking_ratchet() -> TestResult {
             },
         ));
     }
-    let raw: Vec<Value> = serde_json::from_str(include_str!("../tricky/goldens/ratchet.json"))?;
+    let raw: Vec<Value> = serde_json::from_str(include_str!("goldens/ratchet.json"))?;
     let ratchet: Result<Vec<_>, String> = raw.iter().map(|v| Ok((text(v, "case")?.to_owned(), text(v, "reason")?.to_owned()))).collect();
     for (id, outcome) in &outcomes {
         if !matches!(outcome, Outcome::Passed) {
@@ -234,22 +233,17 @@ fn reference_regions(golden: &Value) -> Result<Vec<Path>, Box<dyn std::error::Er
     // Corrupt or unresolved references are invalid external evidence, not ratchetable failures.
     for path in &paths {
         let area = photocraft_testkit::vector::area(path, path.fill_rule)?;
-        if !area.is_finite() || area < 0. || !photocraft_testkit::vector::self_intersections(path).is_empty() {
-            return Err(format!(
-                "invalid external reference geometry: {}/{} area={area}, crossings={:?}",
-                golden["case"],
-                golden["operation"],
-                photocraft_testkit::vector::self_intersections(path)
-            )
-            .into());
+        let crossings = photocraft_testkit::vector::self_intersections(path)?;
+        if !area.is_finite() || area < 0. || !crossings.is_empty() {
+            return Err(format!("invalid external reference geometry: {}/{} area={area}, crossings={crossings:?}", golden["case"], golden["operation"]).into());
         }
     }
     Ok(paths)
 }
 
 #[test]
-fn geometry31_unary_oracle_inputs_record_offsets_stroke_units_and_simplify_options() -> TestResult {
-    let manifest: Value = serde_json::from_str(include_str!("../tricky/manifest.json"))?;
+fn unary_oracle_inputs_record_offsets_stroke_units_and_simplify_options() -> TestResult {
+    let manifest: Value = serde_json::from_str(include_str!("manifest.json"))?;
     let cases = manifest["unary_cases"].as_array().ok_or("missing unary cases")?;
     assert_eq!(cases.len(), 45);
     let mut ids = BTreeSet::new();

@@ -18,6 +18,8 @@ pub const FAUX_ITALIC_DEG: f32 = 12.0;
 pub const FAUX_BOLD_RADIUS: f32 = 0.018;
 /// Largest raster we produce (pixels), as a guard against absurd sizes.
 const MAX_PIXELS: u64 = 256 * 1024 * 1024;
+/// Coverage pixels all paint runs of one render may cover together.
+const MAX_PASS_PIXELS: u64 = MAX_PIXELS * 4;
 /// Most bytes one render may hold at once: its accumulator and the output surface's tiles.
 const MAX_RASTER_BYTES: u64 = if cfg!(target_pointer_width = "64") { 4 << 30 } else { 1 << 30 };
 
@@ -239,28 +241,43 @@ pub fn rasterize_warped(layout: &TextLayout, transform: &Affine, format: PixelFo
     // Premultiplied accumulation.
     let mut acc = vec![0.0f32; w * h * stride];
     let xf = Xform([1.0, 0.0, 0.0, 1.0, -rect.x0 as f64, -rect.y0 as f64]).mul(&Xform(transform.m));
+    let whole = Rect::new(0, 0, w as i32, h as i32);
+    let mut pass_pixels = 0;
     let mut part = layout.clone();
     for (color, glyphs, decorations) in paint_runs(layout) {
         let c = &color;
         part.glyphs = glyphs;
         part.decorations = decorations;
-        let mut cov = Coverage::new(w, h);
-        draw(&part, &xf, &mut cov, Some(c), warp);
-        let cov = cov.finish();
+        // Each run's coverage spans only its own ink; outside it the coverage is zero.
+        let mut ink = Bounds::default();
+        draw(&part, &xf, &mut ink, Some(c), warp);
+        let sub = ink.rect.map(rect_from_bounds).unwrap_or(Rect::EMPTY).intersect(&whole);
+        if sub.is_empty() {
+            continue;
+        }
+        let (sw, sh) = (sub.width() as usize, sub.height() as usize);
+        pass_pixels += sw as u64 * sh as u64;
+        if pass_pixels > MAX_PASS_PIXELS {
+            return Rendered { surface, rect: Rect::new(0, 0, 0, 0) };
+        }
+        let mut cov = Coverage::new(sw, sh);
+        draw(&part, &Xform([1.0, 0.0, 0.0, 1.0, -sub.x0 as f64, -sub.y0 as f64]).mul(&xf), &mut cov, Some(c), warp);
         let comps = color_in(&format, c);
         let a = c.alpha.clamp(0.0, 1.0);
-        for (i, &cv) in cov.iter().enumerate() {
-            let cv = if antialias == AntiAlias::None { if cv >= 0.5 { 1.0 } else { 0.0 } } else { cv };
-            let s = cv * a;
-            if s <= 0.0 {
-                continue;
+        for (row, cov) in cov.finish().chunks_exact(sw).enumerate() {
+            let start = ((sub.y0 as usize + row) * w + sub.x0 as usize) * stride;
+            for (px, &cv) in acc[start..start + sw * stride].chunks_exact_mut(stride).zip(cov) {
+                let cv = if antialias == AntiAlias::None { if cv >= 0.5 { 1.0 } else { 0.0 } } else { cv };
+                let s = cv * a;
+                if s <= 0.0 {
+                    continue;
+                }
+                let keep = 1.0 - s;
+                for j in 0..n {
+                    px[j] = comps[j] * s + px[j] * keep;
+                }
+                px[n] = s + px[n] * keep;
             }
-            let px = &mut acc[i * stride..(i + 1) * stride];
-            let keep = 1.0 - s;
-            for j in 0..n {
-                px[j] = comps[j] * s + px[j] * keep;
-            }
-            px[n] = s + px[n] * keep;
         }
     }
     // Unpremultiply.

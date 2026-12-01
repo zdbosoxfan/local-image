@@ -71,6 +71,11 @@ fn has_effects(s: &Session) -> Enabled {
     if l.effects.items.iter().any(Effect::enabled) { Ok(()) } else { Err("the layer has no layer effects".into()) }
 }
 
+fn has_shown_effects(s: &Session) -> Enabled {
+    has_effects(s)?;
+    if active_layer(s)?.effects.enabled { Ok(()) } else { Err("the layer's effects are hidden".into()) }
+}
+
 fn has_content_options(s: &Session) -> Enabled {
     let l = active_layer(s)?;
     match l.content {
@@ -583,8 +588,11 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
         let fmt = doc.pixel_format();
         let l = doc.layer(id).ok_or(EngineError::NoLayer(id))?.clone();
         let effects: Vec<Effect> = l.effects.items.iter().filter(|e| e.enabled()).cloned().collect();
-        if effects.is_empty() || !l.effects.enabled {
+        if effects.is_empty() {
             return Err(other("the layer has no layer effects"));
+        }
+        if !l.effects.enabled {
+            return Err(other("the layer's effects are hidden"));
         }
         let area = l.surface().map_or(canvas, |s| s.content_bounds().union(&canvas)).inflate(256);
         let light = doc.global_light;
@@ -804,7 +812,7 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             global_light
         ),
-        spec!("layer.layerStyle.createLayer", "Create Layer", ["Layer", "Layer Style"], r##"{"layer":id?}"##, has_effects, create_layer),
+        spec!("layer.layerStyle.createLayer", "Create Layer", ["Layer", "Layer Style"], r##"{"layer":id?}"##, has_shown_effects, create_layer),
         spec!("layer.layerStyle.scaleEffects", "Scale Effects…", ["Layer", "Layer Style"], r##"{"scale":1..1000=100}"##, has_effects, scale_effects),
         CommandSpec {
             id: "layer.layerContentOptions",

@@ -99,11 +99,11 @@ fn camera_raw_surface_identity_and_non_identity() {
 
     let identity = raw_params(RAW, &json!({})).unwrap();
     let srgb = photocraft_cms::Builtin::Srgb.profile();
-    let out_id = camera_raw_surface_in(&surf, bounds, &identity, srgb).unwrap_or_else(|_| surf.clone());
+    let out_id = camera_raw_surface_in(&surf, bounds, &identity, srgb).expect("identity camera raw");
     assert_eq!(out_id, surf, "identity should return clone");
 
     let non_id = raw_params(RAW, &json!({"exposure": 1.0, "vibrance": 30})).unwrap();
-    let out_non = camera_raw_surface_in(&surf, bounds, &non_id, srgb).unwrap_or_else(|_| surf.clone());
+    let out_non = camera_raw_surface_in(&surf, bounds, &non_id, srgb).expect("camera raw");
     assert_ne!(out_non, surf, "non-identity should change surface");
 
     for (x, y) in [(0, 0), (10, 10), (20, 20), (39, 29)] {
@@ -120,10 +120,10 @@ fn apply_to_surface_known_and_unknown_ids() {
     let s = make_session(8);
     let (_, surf, bounds) = active_surface(&s);
 
-    assert!(apply_to_surface(LENS, &json!({}), &surf, bounds).is_some());
-    assert!(apply_to_surface(WIDE, &json!({"constraints": []}), &surf, bounds).is_some());
-    assert!(apply_to_surface(RAW, &json!({}), &surf, bounds).is_some());
-    assert!(apply_to_surface("filter.unknown", &json!({}), &surf, bounds).is_none());
+    assert!(matches!(apply_to_surface(LENS, &json!({}), &surf, bounds), Ok(Some(_))));
+    assert!(matches!(apply_to_surface(WIDE, &json!({"constraints": []}), &surf, bounds), Ok(Some(_))));
+    assert!(matches!(apply_to_surface(RAW, &json!({}), &surf, bounds), Ok(Some(_))));
+    assert!(matches!(apply_to_surface("filter.unknown", &json!({}), &surf, bounds), Ok(None)));
 }
 
 #[test]

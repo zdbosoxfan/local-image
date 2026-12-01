@@ -8,7 +8,7 @@ use photocraft_doc::{LayerContent, Size};
 use photocraft_geom::Rect;
 use serde_json::{Value, json};
 
-use crate::commands::CommandSpec;
+use crate::commands::{CommandSpec, MAX_NEW_DIMENSION};
 use crate::{EngineError, Result, Session};
 
 const CMD: &str = "image.perspectiveCrop";
@@ -51,17 +51,27 @@ pub fn output_size(q: &[[f64; 2]; 4], doc: Size) -> (u32, u32) {
 
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let q = quad(p)?;
-    let (aw, ah) = output_size(&q, s.active().ok_or(EngineError::NoDocument)?.doc.size);
-    let int = |k: &str| p.get(k).and_then(Value::as_u64).filter(|v| (1..=300_000).contains(v)).map(|v| v as u32);
-    let (w, h) = (int("width").unwrap_or(aw), int("height").unwrap_or(ah));
-    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic"));
+    let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
+    let (aw, ah) = output_size(&q, doc.size);
+    let side = |k: &str, auto: u32| match p.get(k) {
+        None if auto <= MAX_NEW_DIMENSION => Ok(auto),
+        None => Err(bad(format!("the corners give a {k} over {MAX_NEW_DIMENSION} px; set `width` and `height`"))),
+        Some(v) => v
+            .as_f64()
+            .filter(|v| v.fract() == 0.0 && (1.0..=f64::from(MAX_NEW_DIMENSION)).contains(v))
+            .map(|v| v as u32)
+            .ok_or_else(|| bad(format!("`{k}` must be a whole number of pixels from 1 to {MAX_NEW_DIMENSION}"))),
+    };
+    let (w, h) = (side("width", aw)?, side("height", ah)?);
+    let canvas = Rect::new(0, 0, w as i32, h as i32);
+    crate::allocation::check_dense(canvas, doc.pixel_format().bytes_per_pixel() as u64, "Perspective Crop")?;
+    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(bad)?;
     // Output rectangle → quad, inverted: the image's quad onto the new canvas.
     let to_quad = Homography::rect_to_quad([0.0, 0.0, f64::from(w), f64::from(h)], q).ok_or_else(|| bad("the corners don't make a usable shape"))?;
     let hm = to_quad.inverse().ok_or_else(|| bad("the corners don't make a usable shape"))?;
     let bg = s.tools.background;
     s.edit("Perspective Crop", |doc, _| {
         doc.size = Size::new(w, h);
-        let canvas = Rect::new(0, 0, w as i32, h as i32);
         let fmt = doc.pixel_format();
         for l in doc.layers.iter_mut() {
             let background = l.name == "Background" && l.locks.position && matches!(l.content, LayerContent::Raster(_));
@@ -69,8 +79,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
                 let src = surf.content_bounds();
                 let warped = photocraft_algo::transform::warp_surface_clipped(surf, src, &hm, interp, canvas);
                 let mut base = photocraft_raster::Surface::new(fmt);
-                let fill = photocraft_raster::from_rgba(&fmt, bg);
-                base.write_region(canvas, &fill.repeat(canvas.width() as usize * canvas.height() as usize));
+                base.fill_rect(canvas, &photocraft_raster::from_rgba(&fmt, bg));
                 crate::transform_cmds::composite_over(&mut base, &warped)?;
                 base.prune();
                 *surf = base;
@@ -159,5 +168,26 @@ mod tests {
         s.execute(CMD, json!({"quad": [[40, 70], [60, 70], [90, 95], [10, 95]], "width": 50, "height": 39})).unwrap();
         let px = s.active().unwrap().doc.layers[0].surface().unwrap().rgba(25, 20);
         assert_eq!(px, [1.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// A size that is not a whole number of pixels within the canvas limit, or one past the dense
+    /// working-memory budget (given or worked out from the corners), is refused before the document
+    /// changes.
+    #[test]
+    fn oversized_or_invalid_output_sizes_are_refused_without_changing_the_document() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 200, "height": 160, "background": "white"})).unwrap();
+        let rev = s.active().unwrap().revision;
+        let q = json!([[40, 30], [160, 50], [150, 140], [50, 120]]);
+        for (k, v) in [("width", json!(300_001)), ("height", json!(0)), ("width", json!(64.5)), ("width", json!("64"))] {
+            assert!(s.execute(CMD, json!({"quad": q, k: v})).is_err(), "{k}: {v}");
+        }
+        let err = s.execute(CMD, json!({"quad": q, "width": 300_000, "height": 300_000})).unwrap_err().to_string();
+        assert!(err.contains("working memory"), "{err}");
+        let wide = json!([[-900_000, -10], [900_000, -10], [900_000, 10], [-900_000, 10]]);
+        let err = s.execute(CMD, json!({"quad": wide})).unwrap_err().to_string();
+        assert!(err.contains("the corners give a width over"), "{err}");
+        assert_eq!(s.active().unwrap().revision, rev);
+        assert_eq!(s.active().unwrap().doc.size, Size::new(200, 160));
     }
 }

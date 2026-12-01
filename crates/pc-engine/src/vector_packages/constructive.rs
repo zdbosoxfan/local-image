@@ -11,7 +11,7 @@ use photocraft_pathops::{
     self as ops,
     geom::{ParamCurve, Shape as _},
 };
-use photocraft_vector::appearance::{CompiledAppearance, NoProjection, StrokeProjection};
+use photocraft_vector::appearance::{CompiledAppearance, StrokeProjection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -330,11 +330,8 @@ impl Gesture {
         Request { document: self.document, revision: self.revision, layers: self.ids(), action }
     }
     pub fn preview(&self, action: &Action) -> Result<Prepared> {
-        self.preview_with_projection(action, &NoProjection)
-    }
-    pub fn preview_with_projection(&self, action: &Action, projection: &dyn StrokeProjection) -> Result<Prepared> {
         let plan = self.plan(action)?;
-        self.prepare(plan, projection)
+        self.prepare(plan, &super::styles::Projection)
     }
     pub fn commit(&self, s: &mut Session, action: Action) -> Result<Value> {
         if !self.is_current(s) {

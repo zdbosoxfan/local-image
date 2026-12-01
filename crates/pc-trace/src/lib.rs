@@ -170,6 +170,9 @@ impl Params {
         {
             return Err(Error::InvalidParams("clustering/threshold parameters"));
         }
+        if self.speckle > PIXEL_BUDGET || self.watershed_detail > 16000 {
+            return Err(Error::InvalidParams("noise or watershed detail out of range"));
+        }
         Ok(())
     }
 }

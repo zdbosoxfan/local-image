@@ -1,4 +1,4 @@
-//! Native remaining-stage numerics use the same test-only device as primary tests.
+//! GPU-versus-CPU numerics for the stages after the primary layers, on the primary tests' device.
 use super::*;
 use crate::primary::tests::device;
 use lightcraft_develop::{Mask, MaskComponent, MaskShape};
@@ -157,40 +157,30 @@ fn native_toneeq_filter_extremes_and_cached_overlay_match() {
         let mut m = mask();
         m.adjust.exposure = 0.7;
         s.masks.push(m);
+        let original = s.clone();
         let first = compare(g, &src, &info, &s, &req, &stages);
         s.tone_eq.size = 50.0;
         s.tone_eq.refine = 100.0;
         s.tone_eq.smoothing = -2.33;
         compare(g, &src, &info, &s, &req, &stages);
         compare(g, &src, &info, &s, &RenderRequest { overlay: lightcraft_pipeline::Overlay::ToneEqMask, ..req.clone() }, &stages);
-        s.tone_eq.size = 10.0; // Restore via complete settings below for cache equality.
-        let mut original = DevelopSettings::default();
-        original.tone_eq.enabled = true;
-        original.tone_eq.ev4 = 2.0;
-        original.tone_eq.ev6 = -2.0;
-        original.tone_eq.mask_contrast = 0.7;
-        original.tone_eq.mask_exposure = -0.3;
-        original.light.exposure = 0.8;
-        let mut m = mask();
-        m.adjust.exposure = 0.7;
-        original.masks.push(m);
         assert_eq!(first, compare(g, &src, &info, &original, &req, &stages));
     }
 }
 
 #[test]
-fn native_toneeq_5090_extreme_fixture_matches() {
-    toneeq_5090_fixture(false);
+fn native_toneeq_extreme_depth_mask_fixture_matches() {
+    toneeq_extreme_fixture(false);
 }
 
 #[test]
-#[ignore = "5090 diagnostic: prints final differences, inputs, bin decisions and intermediate float words"]
-fn native_toneeq_5090_dump() {
+#[ignore = "diagnostic: prints final differences, inputs, bin decisions and intermediate float words"]
+fn native_toneeq_extreme_fixture_dump() {
     let _trace = crate::primary::trace::Scope::new();
-    toneeq_5090_fixture(true);
+    toneeq_extreme_fixture(true);
 }
 
-fn toneeq_5090_fixture(dump: bool) {
+fn toneeq_extreme_fixture(dump: bool) {
     let gpu_device = crate::test_device().unwrap_or_else(device);
     let g = &*gpu_device;
     eprintln!("toneeq fixture adapter: {:?}", g.info);
@@ -493,7 +483,7 @@ fn native_calibration_negative_hdr_and_zero_luminance_match() {
     for cat in [Cat::Cat16, Cat::LinearBradford, Cat::FullBradford, Cat::Xyz] {
         for gamut in [0.0, 0.1, 12.0] {
             for clip in [false, true] {
-                let cal = ColorCal::new(cat, Standard::F11.xy(), gamut, clip);
+                let cal = ColorCal::try_new(cat, Standard::F11.xy(), gamut, clip).expect("a valid standard illuminant");
                 let out = g.buffer(samples.len() * 3);
                 map(&mut cx, "colour_cal", samples.len(), &cal.gpu_words(), [Some(&img), None, None], &out);
                 let gpu = cx.read_rgb(&out, samples.len(), 1);
@@ -612,7 +602,7 @@ fn full_scalar_opacity_mixed_masks_and_skin_overlay_match() {
 }
 
 #[test]
-fn sequential_stack_owner_order_composition_and_prefix_cache() {
+fn sequential_stack_order_composition_and_prefix_cache() {
     use lightcraft_develop::{LayerTools, Light, Mixer, ToneCurve};
     let gpu_device = crate::test_device().expect("stack acceptance requires physical GPU");
     let g = &*gpu_device;
@@ -847,11 +837,11 @@ fn stacked_hidden_and_imported_mask_overlays_match_warm_cpu() {
 }
 
 #[test]
-fn camdata_profiled_nr_real_gpu_matches_cpu() {
+fn camera_profiled_nr_matches_cpu() {
     let gpu_device = device();
     let g = &*gpu_device;
     let _scope = crate::ctx::RenderScope::new(g);
-    let src = Arc::new(input(96, 64));
+    let src = input(96, 64);
     let info = SourceInfo {
         camera_noise: Some(lightcraft_pipeline::detail::nr::NoiseCalibration {
             a: [0.001, 0.002, 0.003],

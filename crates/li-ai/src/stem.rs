@@ -85,10 +85,14 @@ fn alnum_key(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
 }
 
+/// The last component of a listed file name; ComfyUI lists subfolders with either separator.
+pub(crate) fn basename(name: &str) -> &str {
+    name.rsplit(['/', '\\']).next().unwrap_or(name)
+}
+
 /// The precision-independent key of a file name (a path is reduced to its basename).
 pub fn stem_key(file_name: &str) -> StemKey {
-    let path = file_name.replace('\\', "/");
-    let base = path.rsplit('/').next().unwrap_or(&path);
+    let base = basename(file_name);
     let (stem, ext) = match base.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() && EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()) => (s, e.to_ascii_lowercase()),
         _ => (base, String::new()),

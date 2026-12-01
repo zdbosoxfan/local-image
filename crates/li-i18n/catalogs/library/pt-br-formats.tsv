@@ -143,3 +143,24 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	A classificação inteligente requer um download único de {size} MB. Ela é executada neste computador; suas fotos nunca são enviadas.
+	Painting “{k}”: click photos to add or remove it · Esc stops	Aplicando “{k}”: clique nas fotos para adicionar ou remover · Esc encerra
+	Couldn't open the editor: {e}	Não foi possível abrir o editor: {e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name} aberta para edição sem o trabalho de Composição não salvo da foto; está empilhada com o original
+	{name} opened for editing; it is stacked with the original	{name} aberta para edição; está empilhada com o original
+	 ({unsure} with several look-alike files: use Locate)	 ({unsure} com vários arquivos parecidos: use Localizar foto)
+	Found {n} missing photo{}; {left} still missing{unsure}	{n} foto{0} ausente{0} encontrada{0}; {left} ainda ausente(s){unsure}
+	Tagged {n} photo{} from the tracklog	{n} foto{0} marcada{0} pelo tracklog
+	; {outside} outside its time range	; {outside} fora do intervalo de tempo
+	; {kept} already had a location	; {kept} já tinham localização
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	{profiles} perfil(is) importado(s){:.0} (Navegador de perfis ▸ seus grupos)
+	+{} more	+{} a mais
+	Filtered: {label}	Filtrado: {label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	Lote HDR: {completed} adicionadas · {failed} com falha · {skipped} fotos não agrupadas
+	HDR batch cancelled: {completed} added	Lote HDR cancelado: {completed} adicionadas
+	HDR batch failed: {e}	Falha no lote HDR: {e}
+	{} HDR merges added	{} mesclagens HDR adicionadas
+	{} photos · exposures {} EV	{} fotos · exposições {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	{groups} conjuntos de bracketing · {skipped} fotos não agrupadas
+	{task} cancelled	{task}: cancelado
+	{task} failed	{task}: falhou
+	Assisted Culling complete: {scored} scored, {failed} failed	Seleção assistida concluída: {scored} avaliadas, {failed} com falha

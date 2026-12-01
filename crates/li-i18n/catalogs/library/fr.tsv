@@ -79,6 +79,7 @@
 	An export is already running	Une exportation est déjà en cours
 	Analyse photos before review	Analyser les photos avant l’examen
 	Analysis is already running	L’analyse est déjà en cours
+	Assisted Culling is already running	La sélection assistée est déjà en cours
 	Aperture	Ouverture
 	Application	Application
 	Applies adjustments to just part of the photo.	Applique des réglages à une partie seulement de la photo.
@@ -766,11 +767,9 @@
 	Local Image Help	Aide de Local Image
 	Local Image Preset	Préréglage Local Image
 	Local Image Presets	Préréglages Local Image
-	Local Image Website	Site Web de Local Image
 	Local Image couldn't find where to keep your library.	Local Image n'a pas trouvé où conserver votre bibliothèque.
 	Local Image couldn't open the library at	Local Image n'a pas pu ouvrir la bibliothèque à
 	Local Image on GitHub	Local Image sur GitHub
-	Local Image website	Site Web de Local Image
 	Local Image — Second Window	Local Image — Seconde fenêtre
 	Local folders	Dossiers locaux
 	Local library — no cloud account needed	Bibliothèque locale — aucun compte cloud nécessaire
@@ -1244,7 +1243,7 @@
 	Select by	Sélectionner par
 	Select by Flag, Rating or Label	Sélectionner par drapeau, note ou étiquette
 	Select photos, then choose View → Survey (N)	Sélectionnez des photos, puis choisissez Affichage → Vue d’ensemble (N)
-	Select two photos, then choose View → Compare (Shift+C)	Sélectionnez deux photos, puis choisissez Affichage → Comparer (Shift+C)
+	Select two photos, then choose View → Compare (C)	Sélectionnez deux photos, puis choisissez Affichage → Comparer (C)
 	Selected	Sélectionné
 	Selected photos	Photos sélectionnées
 	Selenium Tone	Tons sélénium
@@ -1565,7 +1564,7 @@
 	−8 EV	−8 EV
 	日本語	Japonais
 	繁體中文（台灣）	Chinois traditionnel (Taïwan)
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	Cette version n’a pas encore d’emplacement de téléchargement pour le modèle : placez vous-même les fichiers dans le dossier ci-dessus (voir docs/ai-masks.md).
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Cette version ne peut pas encore télécharger le modèle. Pour l'installer à la main, placez model.safetensors, vocab.json et merges.txt de facebook/sam3 (Meta) dans le dossier ci-dessus : Objet et Décrire fonctionnent dès qu'ils s'y trouvent.
 	This can't be undone: the backup is the way back.	Cette opération est irréversible : la sauvegarde est le moyen de revenir en arrière.
 	This folder is not available (drive disconnected?). Smart previews are not built or used until it is back or you choose another folder.	Ce dossier n’est pas disponible (lecteur déconnecté ?). Les aperçus dynamiques ne sont ni créés ni utilisés jusqu’à ce qu’il soit de nouveau disponible ou que vous choisissiez un autre dossier.
 	This photo can't be opened	Impossible d’ouvrir cette photo
@@ -1590,3 +1589,11 @@
 	Export sessions as folders	Exporter les sessions en tant que dossiers
 	Colour	Couleur
 	Monochrome (default)	Monochrome (par défaut)
+	Slideshow · Space pauses · Esc ends	Diaporama · Espace pour mettre en pause · Échap pour terminer
+	Info Overlay Off	Superposition d'informations désactivée
+	Info Overlay: File	Superposition d'informations : fichier
+	Info Overlay: Exposure	Superposition d'informations : exposition
+	Settings pasted	Réglages collés
+	Edit settings copied	Réglages de modification copiés
+	Remove this face box (undo with Edit ▸ Undo)	Retirer ce cadre de visage (annuler avec Modifier ▸ Annuler)
+	Click to clear these filters	Cliquez pour effacer ces filtres

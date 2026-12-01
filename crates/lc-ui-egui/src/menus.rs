@@ -235,7 +235,6 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     ("dialog.cull", "Assisted Culling…", None, "Photo"),
     ("app.help", "Local Image Help", Some("F1"), "Help"),
     ("app.feedback", "Send Feedback…", None, "Help"),
-    ("app.website", "Local Image Website", None, "Help"),
     ("app.github", "Local Image on GitHub", None, "Help"),
     ("app.artcraft", "ArtCraft Website", None, "Help"),
     ("app.shortcuts", "Keyboard Shortcuts", Some("Cmd+/"), "Help"),
@@ -332,7 +331,8 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
         li_i18n::set_current(app.ui.language);
         return Some(Ok(json!(app.ui.language)));
     }
-    let ctx = egui::Context::default();
+    // The app's own context: a toast ends by its clock, and a fresh context's clock starts at 0.
+    let ctx = app.tasks.repaint.clone().unwrap_or_default();
     if let Some(result) = reference::run(app, id, p) {
         return Some(result);
     }
@@ -367,7 +367,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
                 app.ui.view = ViewMode::PhotoGrid;
             }
             if let Some(k) = app.ui.keyword_painter.clone() {
-                app.toast(&ctx, format!("Painting “{k}”: click photos to add or remove it · Esc stops"));
+                app.toast(&ctx, li_i18n::tr_format!("Painting “{k}”: click photos to add or remove it · Esc stops", k = k));
             }
             Ok(json!({"keyword": app.ui.keyword_painter}))
         }
@@ -420,7 +420,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
         "compare.makeSelect" => crate::panels::compare::make_select(app),
         "view.autoAdvance" => {
             app.ui.auto_advance = !app.ui.auto_advance;
-            app.toast(&ctx, if app.ui.auto_advance { "Auto Advance On" } else { "Auto Advance Off" });
+            app.toast(&ctx, li_i18n::library::t(if app.ui.auto_advance { "Auto Advance On" } else { "Auto Advance Off" }));
             Ok(json!({"autoAdvance": app.ui.auto_advance}))
         }
         "view.back" => {
@@ -461,7 +461,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             app.ui.zoom = Zoom::Fit;
             app.ui.tool.clear();
             let _ = app.session.end_interaction();
-            app.toast(&ctx, "Slideshow · Space pauses · Esc ends");
+            app.toast(&ctx, li_i18n::library::t("Slideshow · Space pauses · Esc ends"));
             Ok(json!({"interval": interval}))
         }
         "view.fullScreenPreview" => {
@@ -495,7 +495,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
                 crate::state::InfoOverlay::Basic => "Info Overlay: File",
                 crate::state::InfoOverlay::Exposure => "Info Overlay: Exposure",
             };
-            app.toast(&ctx, label);
+            app.toast(&ctx, li_i18n::library::t(label));
             Ok(json!({"infoOverlay": app.ui.info_overlay}))
         }
         "view.navigator" => {
@@ -505,7 +505,8 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
         "app.settings" => {
             let tab = p.get("tab").and_then(Value::as_str).unwrap_or("general");
             if !crate::panels::settings::TABS.iter().any(|(id, _)| *id == tab) {
-                return Some(Err(format!("unknown settings tab `{tab}` (general|import|performance|interface)")));
+                let tabs: Vec<&str> = crate::panels::settings::TABS.iter().map(|(id, _)| *id).collect();
+                return Some(Err(format!("unknown settings tab `{tab}` ({})", tabs.join("|"))));
             }
             if app.hosted_menus {
                 app.open_shared_preferences = Some(tab.into());
@@ -1042,13 +1043,19 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             if let Some(f) = app.services.open_with.as_mut()
                 && let Err(e) = f(&path, &editor)
             {
-                app.toast(&ctx, format!("Couldn't open the editor: {e}"));
+                app.toast(&ctx, li_i18n::tr_format!("Couldn't open the editor: {e}", e = e));
             }
             let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             if unsaved {
-                app.toast(&ctx, format!("{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original"));
+                app.toast(
+                    &ctx,
+                    li_i18n::tr_format!(
+                        "{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original",
+                        name = name
+                    ),
+                );
             } else {
-                app.toast(&ctx, format!("{name} opened for editing; it is stacked with the original"));
+                app.toast(&ctx, li_i18n::tr_format!("{name} opened for editing; it is stacked with the original", name = name));
             }
             Ok(r)
         }
@@ -1161,8 +1168,21 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
                         let n = v["found"].as_array().map_or(0, Vec::len);
                         let left = v["missing"].as_u64().unwrap_or(0);
                         let unsure = v["ambiguous"].as_array().map_or(0, Vec::len);
-                        let unsure = if unsure > 0 { format!(" ({unsure} with several look-alike files: use Locate)") } else { String::new() };
-                        app.toast(ctx, format!("Found {n} missing photo{}; {left} still missing{unsure}", if n == 1 { "" } else { "s" }));
+                        let unsure = if unsure > 0 {
+                            li_i18n::tr_format!(" ({unsure} with several look-alike files: use Locate)", unsure = unsure)
+                        } else {
+                            String::new()
+                        };
+                        app.toast(
+                            ctx,
+                            li_i18n::tr_format!(
+                                "Found {n} missing photo{}; {left} still missing{unsure}",
+                                if n == 1 { "" } else { "s" },
+                                n = n,
+                                left = left,
+                                unsure = unsure
+                            ),
+                        );
                         app.ui.last_find_missing = Some(v);
                     }
                     Err(e) => app.toast(ctx, e),
@@ -1205,16 +1225,16 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             if let Ok(v) = &r {
                 let n = v["tagged"].as_u64().unwrap_or(0);
                 let sk = &v["skipped"];
-                let mut msg = format!("Tagged {n} photo{} from the tracklog", if n == 1 { "" } else { "s" });
+                let mut msg = li_i18n::tr_format!("Tagged {n} photo{} from the tracklog", if n == 1 { "" } else { "s" }, n = n);
                 let outside = sk["outside"].as_u64().unwrap_or(0);
                 if outside > 0 {
-                    msg += &format!("; {outside} outside its time range");
+                    msg += &li_i18n::tr_format!("; {outside} outside its time range", outside = outside);
                 }
                 let kept = sk["hasGps"].as_u64().unwrap_or(0);
                 if kept > 0 {
-                    msg += &format!("; {kept} already had a location");
+                    msg += &li_i18n::tr_format!("; {kept} already had a location", kept = kept);
                 }
-                app.toast(&egui::Context::default(), msg);
+                app.toast(&ctx, msg);
             }
             r
         }
@@ -1287,7 +1307,14 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
                 app.session.execute("preset.import", &json!({"paths": preset_paths})).map_err(|e| e.to_string())
             };
             if profiles > 0 {
-                app.toast(&ctx, format!("Imported {profiles} profile{} (Profile browser ▸ their groups)", if profiles == 1 { "" } else { "s" }));
+                app.toast(
+                    &ctx,
+                    li_i18n::tr_format!(
+                        "Imported {profiles} profile{} (Profile browser ▸ their groups)",
+                        if profiles == 1 { "" } else { "s" },
+                        profiles = profiles
+                    ),
+                );
             }
             if let Ok(v) = &r {
                 let n = v["imported"].as_array().map_or(0, Vec::len);
@@ -1409,7 +1436,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             crate::control::export_active(app, p)
         }
         "app.showInFinder" => show_in_finder(app),
-        "app.website" | "app.github" | "app.artcraft" | "app.help" | "app.feedback" => {
+        "app.github" | "app.artcraft" | "app.help" | "app.feedback" => {
             let url = crate::links::url_of(id).unwrap_or(crate::links::WEBSITE);
             crate::links::open(app, url)
         }
@@ -1753,6 +1780,49 @@ mod bugfix_save_tests {
         assert!(!can_delete_from_disk(&app, &[100, 101]));
         assert!(remove_photos(&mut app, &[100], true).is_err());
         assert!(app.session.catalog.photo(PhotoId(100)).is_some());
+    }
+
+    /// A menu command's toast is timed by the app's clock, so it still shows after the app has
+    /// run for longer than the toast lasts.
+    #[test]
+    fn menu_command_toasts_show_after_a_while() {
+        let dir = std::env::temp_dir().join(format!("lc-menu-toast-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gpx = dir.join("walk.gpx");
+        std::fs::write(
+            &gpx,
+            r#"<?xml version="1.0"?><gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="46.0" lon="7.0"><time>2026-05-01T10:00:00Z</time></trkpt></trkseg></trk></gpx>"#,
+        )
+        .unwrap();
+        let services = crate::Services { png: None, ..Default::default() };
+        let app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), services);
+        let mut h = crate::headless::Headless::new(app, [1000.0, 700.0], 1.0);
+        for _ in 0..600 {
+            h.step();
+        }
+        let timeout = std::time::Duration::from_secs(10);
+        let tracklog = json!({"path": gpx.to_string_lossy(), "offset": 0});
+        for (command, params, prefix) in [("view.autoAdvance", json!({}), "Auto Advance"), ("photo.tagFromTracklog", tracklog, "Tagged")] {
+            let r = h.request("engine.execute", json!({"command": command, "params": params}), timeout);
+            assert_eq!(r["ok"], true, "{command}: {r}");
+            h.step();
+            h.step();
+            assert!(h.app.ui.toast.as_ref().is_some_and(|t| t.0.starts_with(prefix)), "{command}: {:?}", h.app.ui.toast);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Help ▸ What's New describes Local Image: no environment variable or command-line tool
+    /// that only another app has.
+    #[test]
+    fn whats_new_names_only_local_image_variables_and_tools() {
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+        let r = run_ui_command(&mut app, "app.whatsNew", &json!({})).unwrap().unwrap();
+        let text = r["text"].as_str().unwrap();
+        assert!(text.starts_with("# What's new in Local Image"));
+        for foreign in ["LIGHTCRAFT_", "lightcraft-cli"] {
+            assert!(!text.contains(foreign), "What's New names {foreign}");
+        }
     }
 }
 

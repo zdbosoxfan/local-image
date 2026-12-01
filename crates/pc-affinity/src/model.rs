@@ -884,9 +884,10 @@ impl<'s, 'a, 'b> Reader<'s, 'a, 'b> {
             b"EmbN" => {
                 let embedded = match self.embedded_document(id, world) {
                     Ok(nodes) => nodes,
-                    // Cancellation, exhausted shared budgets and failed integrity checks cannot
-                    // be recovered by consuming more input for a cached picture.
-                    Err(error @ (Error::Cancelled | Error::Limit(_) | Error::Malformed("archive entry checksum mismatch"))) => return Err(error),
+                    // Cancellation, exhausted shared budgets and damaged archive data cannot be
+                    // recovered by consuming more input for a cached picture.
+                    Err(error @ (Error::Cancelled | Error::Limit(_))) => return Err(error),
+                    Err(error) if crate::container::is_damaged_entry(&error) => return Err(error),
                     Err(error) => {
                         self.warn(format!("embedded documents that could not be read ({error}); cached picture used when available"));
                         None

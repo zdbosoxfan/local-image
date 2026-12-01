@@ -10,7 +10,8 @@
 //! - [`color`] implements the DNG colour model (dual-illuminant interpolation, forward matrices, white balance)
 //!   and produces camera → linear Rec.2020 D65 matrices; [`profile`] reads and applies a DNG's own profile
 //!   look tables and tone curve.
-//! - [`highlight`] rebuilds clipped channels (our own fill, or darktable's "inpaint opposed");
+//! - [`highlight`] rebuilds clipped channels (our own fill, or darktable's "inpaint opposed" or
+//!   segmentation);
 //!   [`capture`] estimates the capture-sharpening radius from the mosaic.
 //!
 //! Formats: DNG (uncompressed, lossless JPEG, lossy JPEG (Smart Previews), Deflate incl. floating point, tiled/stripped, CFA and LinearRaw),
@@ -778,12 +779,7 @@ impl RawImage {
     /// (not white balanced, sensor white = 1.0; `OpcodeList3` gains can lift values above it), not
     /// oriented.
     pub fn develop(&self, method: Method) -> Result<RgbFrame> {
-        self.develop_with(method, &DemosaicOptions::default())
-    }
-
-    /// [`Self::develop`] with the demosaic methods' parameters.
-    pub fn develop_with(&self, method: Method, opts: &DemosaicOptions) -> Result<RgbFrame> {
-        self.develop_with_cfa(method, opts, |_| {})
+        self.develop_with_cfa(method, &DemosaicOptions::default(), |_| {})
     }
 
     /// Develop with a CFA-stage operation after normalization/opcodes 1/2 and before demosaic.

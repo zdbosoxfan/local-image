@@ -92,7 +92,7 @@ fn save(app: &mut PhotocraftApp, prompt: Prompt) -> Result<(), String> {
         overwritten: true,
         source_reset: None,
     });
-    app.ui.status = format!("Overwrote {}; previous version kept in Trash", prompt.path);
+    app.ui.status = li_i18n::fmt(tl!("Overwrote {path}; previous version kept in Trash"), &[("path", prompt.path.as_str())]);
     app.ui.status_error = !warnings.is_empty();
     Ok(())
 }
@@ -103,7 +103,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let (mut confirm, mut cancel) = (false, false);
     let modal = egui::Modal::new(egui::Id::new("overwrite-original-confirm")).show(ctx, |ui| {
         ui.set_max_width(440.0);
-        ui.heading(format!("Overwrite {name}?"));
+        ui.heading(li_i18n::fmt(tl!("Overwrite {name}?"), &[("name", &*name)]));
         ui.label(tl!("This replaces the original file. The previous version goes to the system Trash, not the Library's originals-backup folder, so you can recover it from there."));
         if std::path::Path::new(&p.path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("psd") || ext.eq_ignore_ascii_case("psb")) {
             ui.label(tl!("This replaces the original Photoshop document with flattened pixels. Its layers will be lost."));
@@ -127,7 +127,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
     } else if confirm {
         let Some(prompt) = app.overwrite_prompt.take() else { return };
         if let Err(e) = save(app, prompt) {
-            app.ui.status = format!("Couldn't overwrite the original: {e}");
+            app.ui.status = li_i18n::fmt(tl!("Couldn't overwrite the original: {error}"), &[("error", &e)]);
             app.ui.status_error = true;
             crate::notices::post(app, app.ui.status.clone(), vec![], true, None);
         }

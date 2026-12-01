@@ -807,9 +807,8 @@ fn unlink_published_temp_inner(tmp: &Path, published: &Path) -> io::Result<()> {
             return removed.and(restored);
         }
     }
-    let _ = fs::remove_file(tmp);
     let _ = published;
-    Ok(())
+    fs::remove_file(tmp)
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Publication {

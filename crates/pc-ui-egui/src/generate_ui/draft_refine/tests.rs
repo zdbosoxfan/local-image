@@ -286,17 +286,7 @@ fn draft_refine_mock_comfy_uses_source_and_library_results_can_be_used_or_opened
         assert!(output.status.success(), "Mock refinement child failed: {}", String::from_utf8_lossy(&output.stdout));
         return;
     }
-    let server = match li_ai::mock::MockComfy::start() {
-        Ok(server) => server,
-        Err(e)
-            if e.kind() == std::io::ErrorKind::PermissionDenied
-                || e.get_ref().and_then(|e| e.downcast_ref::<std::io::Error>()).is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) =>
-        {
-            eprintln!("skipped: sandbox denies mock sockets");
-            return;
-        }
-        Err(e) => panic!("{e}"),
-    };
+    let server = li_ai::mock::MockComfy::start().expect("mock ComfyUI server");
     // Use the same Klein family with a mock-only filename. Built-in filenames can
     // resolve to the user's multi-GB weights during refine discovery and hashing.
     let name = format!("flux2-klein-9b-fp8-draft-refine-{}.safetensors", server.host().replace(':', "-"));

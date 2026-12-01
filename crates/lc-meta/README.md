@@ -38,8 +38,8 @@ Sony maker notes (`SonyMetadata`) and DJI's XMP namespace (`DjiMetadata`) are re
 Written: `dc`, `xmp`, `xmpRights`, `photoshop`, `exif`, `exifEX`, `tiff`, `Iptc4xmpCore`, `lr`
 (`hierarchicalSubject`), `drone-dji` (DJI telemetry read from the source) and ours,
 `lc` = `http://ns.lightcraft.app/lc/1.0/` (`lc:settings`, an opaque JSON string, and other `lc:` flags). The
-packet also declares `aux`, `mwg-rs`, `stArea` and `stDim`. Read only: `crs` (other raw developers' settings)
-and `Iptc4xmpExt` (location structures, for privacy checks). Reading canonicalises
+packet also declares `aux`, `mwg-rs`, `stArea` and `stDim`. Read only: `crs` (other raw developers' settings),
+`Iptc4xmpExt` (location structures, for privacy checks) and `xmpNote` (the Extended XMP link). Reading canonicalises
 prefixes by namespace URI, handles attribute and element forms, `rdf:Seq`/`Bag`/`Alt` (x-default first),
 `rdf:parseType="Resource"` and nested-description structs, predefined and numeric entities. Nesting depth
 and node count are limited.

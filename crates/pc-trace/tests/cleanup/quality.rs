@@ -39,7 +39,7 @@ fn cleanup_logo_same_input_quality_and_every_toggle() -> TestResult {
             measurements.push(serde_json::json!({"case":case.id,"toggle":name,"baseline_nodes":baseline.nodes,"nodes":result.trace.nodes,"fidelity_loss":loss,"stats":result.stats}));
             for l in &result.trace.layers {
                 assert!(metrics::is_finite(&l.path));
-                let crossings = metrics::self_intersections(&l.path);
+                let crossings = metrics::self_intersections(&l.path)?;
                 if !crossings.is_empty() {
                     // The base trace topology guard has a known tiny-cusp limit. A toggle
                     // may inherit its exact unchanged path, but never introduce a crossing.

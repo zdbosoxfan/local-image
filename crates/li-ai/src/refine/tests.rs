@@ -399,6 +399,20 @@ fn autodetect_mock_busy_queue_defers_without_a_verdict_or_second_prompt() {
 }
 
 #[test]
+fn autodetect_offline_check_waits_before_the_next_automatic_request() {
+    let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = Temp::new();
+    let client = ComfyClient::new("127.0.0.1:1");
+    let model = ModelId::intern("ckpt:offline-model.safetensors");
+    let checker = Checker::new(dir.0.join("state.json"));
+    assert!(checker.check_in(&client, model, "installed", &dir.0, false, &JobControl::new()).is_err());
+    assert_eq!(checker.status(&client, model), Status::Unchecked);
+    let runtime = checker.runtime.lock().unwrap();
+    let entry = runtime.get(&Checker::key(&client, model, "installed")).unwrap();
+    assert!(entry.next_attempt > Instant::now(), "an offline result must not be retried on the next repaint");
+}
+
+#[test]
 fn autodetect_mock_unknown_split_weights_require_a_template_without_universal_guessing() {
     let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Temp::new();
@@ -467,7 +481,7 @@ fn autodetect_cached_template_rebinds_only_its_main_model_after_rename() {
 }
 
 #[test]
-fn final_review_checker_rejects_model_swap_after_submission() {
+fn checker_rejects_model_swap_after_submission() {
     let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Temp::new();
     let file = dir.file("review-swap.safetensors");
@@ -497,7 +511,7 @@ fn final_review_checker_rejects_model_swap_after_submission() {
 }
 
 #[test]
-fn final_review_recipes_never_silently_drop_styles() {
+fn recipes_never_silently_drop_styles() {
     let info = mock_info("new-model.safetensors");
     let template = template_recipe("edit", &fixture(), &info, &target_file("new-model.safetensors")).unwrap();
     let universal = universal("new-model.safetensors", &info, &BTreeMap::new()).unwrap();
@@ -511,7 +525,7 @@ fn final_review_recipes_never_silently_drop_styles() {
 }
 
 #[test]
-fn final_review_refine_keeps_explicit_values_equal_to_nominal_defaults() {
+fn refine_keeps_explicit_values_equal_to_nominal_defaults() {
     let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Temp::new();
     // Deliberately no local weights: cached recipes for remote servers are session-only.
@@ -550,7 +564,7 @@ fn final_review_refine_keeps_explicit_values_equal_to_nominal_defaults() {
 }
 
 #[test]
-fn final_review_checker_rejects_model_swap_before_cached_publication() {
+fn checker_rejects_model_swap_before_cached_publication() {
     let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Temp::new();
     let file = dir.file("review-before-swap.safetensors");
@@ -583,7 +597,7 @@ fn final_review_checker_rejects_model_swap_before_cached_publication() {
 }
 
 #[test]
-fn final_review_checker_rejects_inventory_change_after_submission() {
+fn checker_rejects_inventory_change_after_submission() {
     let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Temp::new();
     dir.file("review-inventory.safetensors");
@@ -609,7 +623,7 @@ fn final_review_checker_rejects_inventory_change_after_submission() {
 }
 
 #[test]
-fn final_review_family_styles_are_preserved_or_rejected_explicitly() {
+fn family_styles_are_preserved_or_rejected_explicitly() {
     let profile = crate::family::registry().family("sdxl").unwrap().clone();
     let recipe = Recipe::Family { profile: Box::new(profile), files: [(Role::Checkpoint, "sdxl.safetensors".into())].into(), denoise: 0.35 };
     for (name, compatible) in [("sdxl_style.safetensors", true), ("unidentified.safetensors", true), ("flux2_klein_style.safetensors", false)] {
@@ -628,7 +642,7 @@ fn final_review_family_styles_are_preserved_or_rejected_explicitly() {
 }
 
 #[test]
-fn final_review_service_rejects_unsupported_styles_for_both_refine_routes() {
+fn service_rejects_unsupported_styles_for_both_refine_routes() {
     let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Temp::new();
     let name = "review-style-remote.safetensors";
@@ -675,7 +689,7 @@ fn final_review_service_rejects_unsupported_styles_for_both_refine_routes() {
 
 #[cfg(unix)]
 #[test]
-fn final_review_hash_detects_same_size_rewrite_with_restored_mtime() {
+fn hash_detects_same_size_rewrite_with_restored_mtime() {
     let dir = Temp::new();
     let file = dir.file("review-rewrite.safetensors");
     let checker = Checker::new(dir.0.join("state.json"));
@@ -690,7 +704,7 @@ fn final_review_hash_detects_same_size_rewrite_with_restored_mtime() {
 }
 
 #[test]
-fn final_review_effective_metadata_resolves_saved_defaults_and_honours_explicit_values() {
+fn effective_metadata_resolves_saved_defaults_and_honours_explicit_values() {
     let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Temp::new();
     let name = "review-metadata-remote.safetensors";
@@ -742,7 +756,7 @@ fn final_review_effective_metadata_resolves_saved_defaults_and_honours_explicit_
 }
 
 #[test]
-fn final_review_second_pass_metadata_uses_resolved_strength_and_explicit_options() {
+fn second_pass_metadata_uses_resolved_strength_and_explicit_options() {
     let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Temp::new();
     let name = "review-second-pass-remote.safetensors";
@@ -791,7 +805,7 @@ fn final_review_second_pass_metadata_uses_resolved_strength_and_explicit_options
 }
 
 #[test]
-fn final_review_checker_accepts_unchanged_inventory_refresh_after_submission() {
+fn checker_accepts_unchanged_inventory_refresh_after_submission() {
     let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Temp::new();
     dir.file("review-initial-refresh.safetensors");
@@ -817,7 +831,7 @@ fn final_review_checker_accepts_unchanged_inventory_refresh_after_submission() {
 }
 
 #[test]
-fn final_review_inventory_identity_ignores_uploaded_images_and_retains_weights() {
+fn inventory_identity_ignores_uploaded_images_and_retains_weights() {
     let mut before = mock_info("review-signature.safetensors");
     before.0["LoadImage"]["input"]["required"]["image"] = json!([["existing.png"], {"image_upload":true}]);
     let mut uploaded = before.clone();

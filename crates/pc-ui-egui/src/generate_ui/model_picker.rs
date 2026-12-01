@@ -363,8 +363,8 @@ pub(super) fn readiness(st: &crate::ai_ui::EngineStatus, m: ModelId, variant: &s
 pub(super) fn refine_readiness(st: &crate::ai_ui::EngineStatus, m: ModelId, variant: &str) -> Result<(), String> {
     readiness(st, m, variant)?;
     match li_ai::refine::checker().status_for_variant(&st.host, m, variant) {
-        li_ai::refine::Status::Failed(reason) => Err(format!("Refine not supported ({reason})")),
-        li_ai::refine::Status::Testing => Err("testing…".into()),
+        li_ai::refine::Status::Failed(reason) => Err(li_i18n::fmt(tl!("Refine not supported ({reason})"), &[("reason", &reason)])),
+        li_ai::refine::Status::Testing => Err(tl!("testing…").into()),
         _ => Ok(()),
     }
 }
@@ -559,8 +559,8 @@ pub(super) fn model_picker(
                         ui.label(tl!("testing…"));
                     }
                     li_ai::refine::Status::Failed(reason) => {
-                        ui.add(egui::Label::new(RichText::new(format!("Refine not supported ({reason})")).size(10.5).color(t.warning)).truncate())
-                            .on_hover_text(reason);
+                        let text = li_i18n::fmt(tl!("Refine not supported ({reason})"), &[("reason", reason)]);
+                        ui.add(egui::Label::new(RichText::new(text).size(10.5).color(t.warning)).truncate()).on_hover_text(reason);
                     }
                     _ => {}
                 }

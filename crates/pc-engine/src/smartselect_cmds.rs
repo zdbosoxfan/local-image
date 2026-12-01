@@ -273,7 +273,7 @@ fn select_subject(s: &mut Session, p: &Value) -> Result<Value> {
     // The selected layer's pixels; the composite only when no pixel layer is selected.
     let all = b(p, "sampleAllLayers", false);
     // local-image: the learned model when one is installed (`"engine": "auto|classic|learned"`).
-    let model = if crate::seg::wanted(p).map_err(|m| bad("select.subject", &m))? { crate::seg::SubjectModel::current() } else { None };
+    let model = crate::seg::requested_model(p).map_err(|m| bad("select.subject", &m))?;
     let m = mode(p, "replace");
     let (doc, layer) = snapshot(s)?;
     crate::jobs::run(

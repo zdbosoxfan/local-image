@@ -402,7 +402,7 @@ mod tests {
             .with("filterID", Value::Integer(FILTER_ID))
     }
 
-    /// The item read as the original engine's filter (what the importer did before `filter.develop`).
+    /// The item read as a filter of the original Camera Raw engine (`filter.cameraRaw`).
     fn legacy(item: &Descriptor) -> SmartFilter {
         let f = filter_from_item(item);
         assert_eq!(f.command, crate::develop_filter::COMMAND);

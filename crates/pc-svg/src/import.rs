@@ -25,6 +25,10 @@ pub enum ImportError {
 }
 pub type Result<T> = std::result::Result<T, ImportError>;
 
+const SVG_NS: &str = "http://www.w3.org/2000/svg";
+const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
+const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
+
 /// Open, Place and Paste all consume this same detached exchange scene. Only bundled
 /// fonts are used by default. Neither this function nor usvg may read linked files.
 pub fn import(bytes: &[u8], options: &ImportOptions) -> Result<ImportedScene> {

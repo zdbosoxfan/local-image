@@ -28,10 +28,19 @@ fn path_blur_negative_entry_speed_does_not_panic() {
     assert!(r.is_ok(), "huge negative entry speed must clamp, got error: {r:?}");
 }
 
+fn row(s: &mut Session) -> Vec<Vec<f32>> {
+    (0..16).map(|x| serde_json::from_value(s.execute("document.pixel", json!({"x": x, "y": 8})).unwrap()).unwrap()).collect()
+}
+
 #[test]
 fn path_blur_normal_entry_speed_still_blurs() {
-    // Control: a documented in-range speed keeps working.
+    // A vertical edge across the horizontal path: a working blur smears it.
     let mut s = Session::new();
-    s.execute("file.new", json!({"width": 16, "height": 16, "background": "#808080"})).unwrap();
+    s.execute("file.new", json!({"width": 16, "height": 16, "background": "#202020"})).unwrap();
+    s.execute("select.rect", json!({"x": 8, "y": 0, "width": 8, "height": 16})).unwrap();
+    s.execute("edit.fill", json!({"contents": "color", "color": "#e0e0e0"})).unwrap();
+    s.execute("select.deselect", json!({})).unwrap();
+    let before = row(&mut s);
     s.execute("filter.blurGallery.pathBlur", json!({"paths": [{"points": [[0.2, 0.5], [0.8, 0.5]], "speed": 120.0}]})).expect("in-range speed must succeed");
+    assert_ne!(row(&mut s), before, "an in-range entry speed must blur the edge");
 }

@@ -44,5 +44,4 @@ The lens calibration database (the XML files under the crate's `data/db/`, snaps
 and is licensed under the **Creative Commons Attribution-ShareAlike 3.0 Unported** licence
 (<https://creativecommons.org/licenses/by-sa/3.0/>). Local Image reads the database and does not
 modify it. If you modify the database files and redistribute them, you must release them under
-the same licence. The application's About dialog credits the database:
-"Lens data: LensFun database (CC BY-SA 3.0, lensfun.github.io)".
+the same licence. The application's About dialog credits the database and the lensfun crate.

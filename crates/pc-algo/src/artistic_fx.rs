@@ -1323,26 +1323,4 @@ mod tests {
         }
         println!("{:>18}: {total:>7.0} ms", "total");
     }
-
-    /// Visual check: `GALLERY_RAW=src.raw GALLERY_W=480 GALLERY_H=322 cargo test -p photocraft-algo --release gallery_sheet -- --ignored`
-    /// writes `<key>.raw` (RGB8) beside the input for every filter.
-    #[test]
-    #[ignore]
-    fn gallery_sheet() {
-        let Ok(path) = std::env::var("GALLERY_RAW") else { return };
-        let w: i32 = std::env::var("GALLERY_W").unwrap().parse().unwrap();
-        let h: i32 = std::env::var("GALLERY_H").unwrap().parse().unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        let mut s = Surface::new(PixelFormat::new(ColorMode::Rgb, SampleType::U8, true));
-        let data: Vec<f32> = bytes.chunks(3).flat_map(|c| [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 1.0]).collect();
-        let b = Rect::new(0, 0, w, h);
-        s.write_region(b, &data);
-        let dir = std::path::Path::new(&path).parent().unwrap().to_path_buf();
-        for f in crate::GalleryFilter::ALL {
-            let fp = FilterParams::FilterGallery { effects: vec![GalleryEffect::new(*f)] };
-            let out = crate::apply_in(&s, &fp, b, b, None, b).read_region(b);
-            let raw: Vec<u8> = out.chunks(4).flat_map(|p| [p[0], p[1], p[2]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
-            std::fs::write(dir.join(format!("{}.raw", f.key())), raw).unwrap();
-        }
-    }
 }

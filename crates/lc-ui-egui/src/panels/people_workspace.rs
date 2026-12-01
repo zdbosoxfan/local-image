@@ -150,7 +150,7 @@ fn command(app: &mut LightcraftApp, s: &mut PeopleUi, id: &str, p: Value) -> Opt
 }
 pub fn face_options(app: &mut LightcraftApp, ui: &mut Ui) {
     let mut enabled = app.session.smart.prefs.faces_enabled;
-    let status = app.session.execute("smartSort.status", &json!({})).unwrap_or_default();
+    let status = super::smart_sort::status(app, ui.ctx());
     let installed = status["faces"]["installed"] == true;
     let busy = app.smart_sort.is_some() || app.people_task.is_some();
     let r = ui.add_enabled(!busy && installed, egui::Checkbox::new(&mut enabled, li_i18n::library::t("Also sort by person (face recognition)")));

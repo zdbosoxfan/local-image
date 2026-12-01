@@ -114,15 +114,16 @@ pub fn catalog() -> Vec<Binding> {
     out.push(Binding {
         key: format!("{PREFIX}tool.erase"),
         command: "tool.erase".into(),
-        label: "Erase mask".into(),
+        label: li_i18n::library::t("Erase mask").into(),
         menu: vec!["Library & Develop".into(), "Tools".into()],
         default: None,
         params: None,
     });
+    let gradient = out.iter().find(|b| b.command == "tool.linear").map(|b| b.label.clone()).unwrap_or_default();
     out.push(Binding {
         key: format!("{PREFIX}alias/tool.linear/L"),
         command: "tool.linear".into(),
-        label: "Linear Gradient (current Capture One)".into(),
+        label: li_i18n::library::t("{action} (alternate)").replace("{action}", &gradient),
         menu: vec!["Library & Develop".into(), "Tools".into()],
         default: None,
         params: Some(serde_json::json!({})),

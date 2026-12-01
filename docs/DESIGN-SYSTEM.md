@@ -4,19 +4,18 @@ Local Image 2 is an all-Rust egui 0.36 app. **Our design system is the one we in
 we forked, and we keep it:** the editor (Compositing) follows **PhotoCraft's** system, Library and Develop
 follow **LightCraft's**. The owner likes how the app looks, so do not invent a new style. The current code
 is the ground truth; this page records what it is, where it came from and where we deliberately differ.
-(The retired Fluent/React web app had another system; none of it applies.) Line numbers are at the time of
-writing; search for the names if they have drifted.
+(The retired Fluent/React web app had another system; none of it applies.)
 
 ## 1. Provenance and principles
 
 | Part | Follows | Source document |
 | --- | --- | --- |
 | Editor tokens, themes, widgets, Photoshop layout grammar, icons, fonts, "verify visually" | PhotoCraft | `docs/upstream/photocraft/ui-design.md` (latest: `docs/ui-design.md` in the upstream repo), UI rules 5 and 6 in its `AGENTS.md` |
-| Library/Develop tokens, sliders, panel look, asset and icon rules | LightCraft | no UI design doc exists upstream; the code is the spec: `crates/ui-egui/src/theme.rs` header (dark values measured from the reference app), `docs/upstream/lightcraft/AGENTS.md` (asset rules, "look at the result"), `docs/ui-parity.md` |
+| Library/Develop tokens, sliders, panel look, asset and icon rules | LightCraft | no UI design doc exists upstream; the code is the spec: `crates/ui-egui/src/theme.rs` header (dark values measured from the reference app), `docs/upstream/lightcraft/AGENTS.md` (asset rules, "look at the result"), `docs/upstream/lightcraft/parity.md` |
 | Adobe-asset ban, attribution, `cargo xtask assets` | both | the two `AGENTS.md` files |
 
 Crates: `pc-ui-egui` (editor; upstream `photocraft-ui-egui`) and `lc-ui-egui` (library; upstream
-`lightcraft-ui-egui`). Each has `theme.rs`, `widgets.rs`, `icons.rs`. `apps/local-image/src/library_host.rs:49`
+`lightcraft-ui-egui`). Each has `theme.rs`, `widgets.rs`, `icons.rs`. `apps/local-image/src/library_host.rs`
 (`library_palette`) maps the editor's active theme onto the library's `Tokens`, so one theme choice
 recolours both. Use your own crate's module; do not reach across.
 
@@ -24,7 +23,7 @@ recolours both. Use your own crate's module; do not reach across.
 
 - **Themes.** Upstream PhotoCraft ships 14 (Pro, Pro Medium, Pro Light Gray, Pro Light, Studio, Studio Light,
   Classic, Adwaita, Adwaita Dark, Solarized Dark, Breeze Light/Dark, Soft Dark/Light) and LightCraft four
-  (Charcoal, Midnight, Silver, Paper). We ship the editor's five (`ThemeKind`, `pc theme.rs:17`: Pro,
+  (Charcoal, Midnight, Silver, Paper). We ship the editor's five (`ThemeKind`: Pro,
   Pro Medium (default), Studio, Studio Light, Classic) and the library takes its palette from the host.
 - **New shared widgets** added here to replace one-off painting: editor `icon_action`, `color_tile`; library
   `color_swatch`, `range_strip`, `disclosure`, `image_badge`, `icon_button_as`, and the `overlay_bg`/`overlay_fg`
@@ -42,8 +41,8 @@ recolours both. Use your own crate's module; do not reach across.
 3. **No one-off UI.** A screen that paints its own control drifts and misses focus, disabled,
    accessibility and theme behaviour. See rule 8.
 4. **The photo is the hero.** Chrome is flat and neutral; colour on screen should be the image's.
-5. **Photoshop layout grammar (editor, from PhotoCraft).** Essentials dock order (`pc dock.rs:76`); options-bar
-   labels end with a colon (`pc panels.rs:1205`); document tabs read `name @ 12.5% (RGB/8)` (`pc canvas.rs:1417`);
+5. **Photoshop layout grammar (editor, from PhotoCraft).** Essentials dock order (`pc dock.rs`); options-bar
+   labels end with a colon (`pc panels/options_bar.rs`); document tabs read `name @ 12.5% (RGB/8)` (`pc canvas/tabs.rs`);
    tool groups carry a corner triangle.
 
 ## 2. Tokens
@@ -58,8 +57,8 @@ Both style applicators live in the kit. The host's `library_palette` delegates t
 `lc-ui-egui::theme::host_palette`, which calls the kit's Library profile and contrast mapping.
 Continue using your UI crate's facade while widgets migrate to the shared backend.
 
-**Themes.** `ThemeKind` (`pc theme.rs:17`): `Pro` (darkest), `ProMedium` (default, Photoshop mid-grey),
-`Studio`, `StudioLight`, `Classic` (bevelled, square). `Tokens::dark()` (`:328`) tells dark from light.
+**Themes.** `ThemeKind` (`li-ui-kit::theme`): `Pro` (darkest), `ProMedium` (default, Photoshop mid-grey),
+`Studio`, `StudioLight`, `Classic` (bevelled, square). `Tokens::dark()` tells dark from light.
 `Tokens::pro` / `bevel` switch Photoshop-style tab strips and Classic bevels. The library has one dark
 default and a light palette supplied by the host (`Tokens.dark`).
 
@@ -92,8 +91,8 @@ remain distinct. `text_secondary_on_fill` is `#c5c5c5` in Pro and `#60606a` in S
 use it for secondary metadata on selected rows, hover and pressed fills, and tabs. Studio Light
 also needs it on the darker canvas and dock surfaces. Choose the foreground when choosing the
 surface; changing only a galley's fallback colour does not replace its baked text colour.
-Other themes retain their existing faint values for this role. Disabled controls retain their
-separate semantics; neither opacity reductions nor arbitrary image pixels belong to this envelope.
+In the other themes it equals `text_faint`. Disabled controls are not part of this role;
+neither opacity reductions nor arbitrary image pixels belong to this envelope.
 
 Studio Light status foregrounds are `accent #5d4fc7`, `warning #82590e`, `danger #b23333`.
 The 37-pair neutral envelope in `theme::tests::secondary_and_status_text_meet_neutral_surface_contrast`
@@ -101,23 +100,22 @@ checks the assigned secondary foreground over Pro's nine and Studio Light's seve
 plus each of the three light status roles over seven surfaces, at an unrounded 4.5:1 minimum.
 This is a foreground/surface contract, not a claim that every widget state is accessible.
 Image preview glyphs use `LibraryRoles::overlay_caution` (exposed by the Library facade),
-which preserves their existing foreground independently of the darker neutral `caution` mapping.
-The existing translucent image-badge backings and text remain unchanged.
+a foreground independent of the darker neutral `caution` mapping.
 
 **Shape.** Radii: `radius_sm` / `radius` / `radius_lg` = Pro 3/4/6, Studio 6/8/12, Classic 0/0/0
-(`pc theme.rs:100`). Library: buttons and rows 4, windows and menus 6, swatch tile 3 (`SWATCH_RADIUS`),
-badge 6 (`BADGE_RADIUS`). Chrome strokes use the existing shared metrics, typically 1 pt;
+(`li-ui-kit::theme`). Library: buttons and rows 4, windows and menus 6, swatch tile 3 (`SWATCH_RADIUS`),
+badge 6 (`BADGE_RADIUS`). Chrome strokes use the shared metrics, typically 1 pt;
 keyboard focus uses `li-ui-kit::widget_style::FOCUS_STROKE` and `FOCUS_OUTSET` (both 2 pt).
 Spacing: editor `item_spacing` 8x6, `button_padding` 10x4, `interact_size` 24, `ROW_GAP` 4 between stacked
-panel rows (`pc theme.rs:547`), `TOOLTIP_DELAY` 0.35 s (`:543`). Library: item spacing 6x4, button padding
-8x3, interact height 22 (`lc theme.rs:201`), metrics `panel_w` 270, `section_h` 57, `slider_row_h` 45.
+panel rows, `TOOLTIP_DELAY` 0.35 s (both `li-ui-kit::theme`). Library: item spacing 6x4, button padding
+8x3, interact height 22 (`li-ui-kit::library`), metrics `panel_w` 270, `section_h` 57, `slider_row_h` 45.
 
 **Type scale.** Faces: Inter (UI), Inter SemiBold (`theme::semibold`/`Tokens::semibold`), Inter Medium
 (editor `medium`), JetBrains Mono for numbers (`mono`). CJK fallbacks load from craft-fonts
-(`pc theme.rs:334`, `lc theme.rs:142`). Sizes are one fixed scale: 10.5, 11, 11.5, 12, 12.5, 13, 14 pt
+(`pc cjk_fonts.rs`, `lc theme.rs`). Sizes are one fixed scale: 10.5, 11, 11.5, 12, 12.5, 13, 14 pt
 (headings 15 editor / 16 library). Pass them through the helpers (`t.font(12.0)`, `theme::semibold(12.5)`),
 never `FontId::new(..)` by hand. Preferences > Interface > UI Font Size scales every face at once
-(`pc theme.rs:414`), so do not multiply sizes yourself.
+(`li-ui-kit::fonts`), so do not multiply sizes yourself.
 The committed `li-ui-kit::fonts::font_scale` choices are Tiny (10/12), Small (1, default),
 Medium (14/12) and Large (16/12). Large is about 133%; the 150% and 200% text-only review targets
 in section 7 exceed these choices. UI Scale, canvas zoom and pixels-per-point are separate controls
@@ -126,14 +124,15 @@ and do not establish text-only scaling support.
 **Add a token.** Add common/editor roles to `li-ui-kit::theme::Tokens` and its theme constructors.
 Library-only roles belong in `LibraryRoles`, layout in `Metrics`; update the shared Library profile
 mapping and the flattened compatibility conversions when a Library role is exposed to old callers.
-Use the role and check contrast in light and dark. The kit's frozen pre-merge goldens guard every
-existing value, style and font metric. Do not add a token for a one-off; first try an existing role.
-Debug builds still support `PHOTOCRAFT_THEME_FILE` through the editor facade.
+Use the role and check contrast in light and dark. Contrast tests in `li-ui-kit::theme::tests` check
+the secondary and status foregrounds; no test pins every token value. Do not add a token for a
+one-off; first try an existing role.
+Debug builds support `PHOTOCRAFT_THEME_FILE` through the editor facade.
 
-**Font backend.** `li-ui-kit::fonts` builds both inherited fallback profiles from the existing
+**Font backend.** `li-ui-kit::fonts` builds both inherited fallback profiles from the
 `pc-text::fonts` statics; no UI crate embeds another copy of the Latin fonts. The shared scaling
-plugin retains the saved-size first-frame fix. Locale-specific craft-font ordering and the editor's
-lazy system CJK source selection remain in their existing UI adapters.
+plugin applies the saved UI font size from the first frame. Locale-specific craft-font ordering and the
+editor's lazy system CJK source selection stay in each UI adapter.
 
 ## 3. Widget catalogue
 
@@ -146,74 +145,77 @@ file `crates/pc-ui-egui/src/widgets.rs` (`pc`), library file `crates/lc-ui-egui/
 
 The Library and editor command menu rows share `li-commands::widgets`: themed icon gutter,
 button enablement, accessible checked state and row rendering. Each shell supplies translated
-labels, effective shortcut text and its existing monochrome icon painter. The editor's
-`widgets::menu_row_*` and `command_menu_item` remain compatibility adapters; menu navigation,
-scrolling and saved menu tints stay with their established surfaces.
+labels, effective shortcut text and its own monochrome icon painter. The editor's
+`widgets::menu_row_*` and `command_menu_item` are adapters over it; menu navigation,
+scrolling and saved menu tints stay with each shell.
 
 ### Editor (`pc`)
 
-| Widget | Purpose and usage | Line |
-| --- | --- | --- |
-| `card` / `card_ex` | Dock card with pill-tab header, collapsible; `card(ui, id, &tabs, &mut sel, \|ui, i\| ..)` | 37 / 59 |
-| `module_switcher` | Shared title-bar module picker; the first control in the right-to-left group in every module/persona | widgets.rs |
-| `preferences_tab` | Shared accessible Preferences navigation for application, Library/Develop and AI pages | widgets.rs |
-| `pill_tab` (`_translated`) | One tab in a strip or a two-way switch: `pill_tab(ui, "Layers", on)` | 141 |
-| `surface` | Flat or Classic-bevelled box behind custom content | 22 |
-| `drop_line` | Accent insertion line while dragging onto a row | 10 |
-| `slider` / `slider_row` (`_translated`) | Thin slider; labelled row with value field and optional gradient track | 251 / 312 |
-| `value_field` (`_with_precision`) | Monospace number field with unit suffix, drag to scrub | 168 / 174 |
-| `toggle` | Switch for an immediate on/off setting | 346 |
-| `cpu_estimate` / `cpu_batch_estimate` | Shared CPU-AI preflight notices; hardware/tensor-sized estimate, theme warning/caution, interactive refusal vs cancellable batch warning | widgets.rs |
-| `checkbox` | The only checkbox: `widgets::checkbox(ui, &mut on, "Label")` | 705 |
-| `primary_button` / `secondary_button` (`_translated`) | Filled main action / outlined action, `(ui, label, min_width)`; the `_translated` aliases take text already translated by the caller | widgets.rs / li-ui-kit::widgets |
-| `dialog_buttons`, `DialogButton`, `ButtonRole` | Every modal's button row, in the platform's order (Default, Alternate, Cancel, Apply) | 435 / 414 / 387 |
-| `dropdown` | Compact choice list: `dropdown(ui, id, &mut cur, &[(v, "Label")], width)` | 570 |
-| `dropdown_with_tooltips` | Same, each option with a hint | 637 |
-| `dropdown_menu` | Dropdown shell for grouped or custom rows | 585 |
-| `command_menu_item` | Canvas/panel command row with the shared check gutter, active-profile shortcut text and viewport-wrapped `disabled_reason_tooltip`; caller passes translated text | widgets.rs |
-| `menu_scroll` | Body of a context menu that scrolls instead of running off screen | 594 |
-| `swatch_popup` | Colour picker popup anchored to a swatch | 612 |
-| `icon_action` | Square footer/header icon button with accessible label and disabled-with-reason: `icon_action(ui, "plus", 24.0, "New Swatch", tip, None)` | 660 |
-| `nav_row` (new) | Full-width master-detail navigation row, minimum 26 pt high, growing to label height + 6 pt; 8 pt side insets, 16 pt icon box with 6 pt gap, 12.5 pt medium label and 11 pt trailing metadata. Neutral selected/hover fill, accent-border focus outline, focus on activation, optional icon tint, elision tooltip and accessible selection. Model Browser and Set Up Models share it; text is already translated | widgets/navigation.rs |
-| `status_chip` / `tag_chip` / `overlay_chip`, `status_icon`, `Tone` | Shared 16 pt minimum / 10.5 pt chip family, growing with font metrics and eliding with a tooltip. Preview badges use overlay roles; `Tone::ink` supplies the shared status tones (`Neutral`, `Good` accent, `Warning`, `Danger`). Status icons and chips have accessible names. Used by Set Up Models, Model Browser and the Generate model picker: `status_chip(ui, "circle-dashed", "Not tested", Tone::Neutral)` | widgets/status.rs |
-| `color_control` | Named colour value; both the tile and label open the shared colour picker popup, with one combined anchor and accessibility labels | 699 |
-| `color_tile` | Paint a colour value (checkerboard under alpha, `radius_sm`, outline). Paint only; owner supplies click and name | 679 |
-| `checker` | Transparency checkerboard | 690 |
-| `section_label` (`_translated`) | Small-caps section heading in a panel | 534 |
-| `hairline` / `vline` | Horizontal / vertical separators | 545 / 552 |
-| `rgb_histogram` | Histogram plot on scope tokens | 523 |
-| `hue_stops` | Hue spectrum stops for colour sliders | 559 |
-| `chevron_icon` | Dropdown chevron (do not use egui's triangle) | 735 |
-| `fmt_num`, `fmt_num2`, `parse_num` | Number display and typed-arithmetic parsing | 744 / 750 / 758 |
+| Widget | Purpose and usage |
+| --- | --- |
+| `card` / `card_ex` | Dock card with pill-tab header, collapsible; `card(ui, id, &tabs, &mut sel, \|ui, i\| ..)` |
+| `module_switcher` | Shared title-bar module picker; the first control in the right-to-left group in every module/persona |
+| `preferences_tab` | Shared accessible Preferences navigation for application, Library/Develop and AI pages; sized by `PREFERENCES_TAB_HEIGHT`, `PREFERENCES_TAB_INSET`, `PREFERENCES_TAB_TEXT_MARGIN` |
+| `pill_tab` (`_translated`) | One tab in a strip or a two-way switch: `pill_tab(ui, "Layers", on)`; sized by `PILL_TAB_FONT_SIZE`, `PILL_TAB_PADDING`, `PILL_TAB_HEIGHT` |
+| `surface` | Flat or Classic-bevelled box behind custom content |
+| `drop_line` | Accent insertion line while dragging onto a row |
+| `slider` / `slider_row` (`_translated`) | Thin slider; labelled row with value field and optional gradient track |
+| `value_field` (`_with_precision`) | Monospace number field with unit suffix, drag to scrub |
+| `toggle` | Switch for an immediate on/off setting |
+| `cpu_estimate` / `cpu_batch_estimate` | Shared CPU-AI preflight notices; hardware/tensor-sized estimate, theme warning/caution, interactive refusal vs cancellable batch warning |
+| `checkbox` | The only checkbox: `widgets::checkbox(ui, &mut on, "Label")` |
+| `primary_button` / `secondary_button` (`_translated`) | Filled main action / outlined action, `(ui, label, min_width)`; the `_translated` aliases (from `li-ui-kit::widgets`) take text already translated by the caller |
+| `dialog_buttons`, `DialogButton`, `ButtonRole` | Every modal's button row, in the platform's order (Default, Alternate, Cancel, Apply) |
+| `dropdown` | Compact choice list: `dropdown(ui, id, &mut cur, &[(v, "Label")], width)` |
+| `dropdown_with_tooltips` | Same, each option with a hint |
+| `dropdown_menu` | Dropdown shell for grouped or custom rows |
+| `command_menu_item` | Canvas/panel command row with the shared check gutter, active-profile shortcut text and viewport-wrapped `disabled_reason_tooltip`; caller passes translated text |
+| `menu_scroll` | Body of a context menu that scrolls instead of running off screen |
+| `swatch_popup` | Colour picker popup anchored to a swatch |
+| `icon_action` | Square footer/header icon button with accessible label and disabled-with-reason: `icon_action(ui, "plus", 24.0, "New Swatch", tip, None)` |
+| `nav_row` (new) | Full-width master-detail navigation row, minimum 26 pt high, growing to label height + 6 pt; 8 pt side insets, 16 pt icon box with 6 pt gap, 12.5 pt medium label and 11 pt trailing metadata. Neutral selected/hover fill, accent-border focus outline, focus on activation, optional icon tint, elision tooltip and accessible selection. Model Browser and Set Up Models share it; text is already translated (`widgets/navigation.rs`) |
+| `status_chip` / `tag_chip` / `overlay_chip`, `status_icon`, `Tone` | Shared 16 pt minimum / 10.5 pt chip family, growing with font metrics and eliding with a tooltip. Preview badges use overlay roles; `Tone::ink` supplies the shared status tones (`Neutral`, `Good` accent, `Warning`, `Danger`). Status icons and chips have accessible names. Used by Set Up Models, Model Browser and the Generate model picker: `status_chip(ui, "circle-dashed", "Not tested", Tone::Neutral)` (`widgets/status.rs`) |
+| `color_control` | Named colour value; both the tile and label open the shared colour picker popup, with one combined anchor and accessibility labels |
+| `color_tile` | Paint a colour value (checkerboard under alpha, `radius_sm`, outline). Paint only; owner supplies click and name |
+| `checker` | Transparency checkerboard |
+| `section_label` (`_translated`) | Small-caps section heading in a panel |
+| `hairline` / `vline` | Horizontal / vertical separators |
+| `rgb_histogram` | Histogram plot on scope tokens |
+| `hue_stops` | Hue spectrum stops for colour sliders |
+| `chevron_icon` | Dropdown chevron (do not use egui's triangle) |
+| `fmt_num`, `fmt_num2`, `parse_num` | Number display and typed-arithmetic parsing |
 
-Also in `pc-ui-egui/src/icons.rs`: `icons::button` (`:235`, square icon button), `rail_button` (`:249`),
-`tool_button` (`:290`, tool images), and `button_chrome` (`:217`, the shared hover/selected fill).
+Also in `pc-ui-egui/src/icons.rs`: `icons::button` (square icon button), `rail_button`,
+`tool_button` (tool images), and `button_chrome` (the shared hover/selected fill).
 
 ### Library (`lc`)
 
-| Widget | Purpose and usage | Line |
-| --- | --- | --- |
-| `slider` / `numeric_slider` | Lightroom slider row: label, value, ring thumb; double-click resets, Shift fine | 147 / 162 |
-| `section_header` | Collapsible 52 pt panel section: `section_header(ui, id, "Basic", open, enabled)` | 355 |
-| `disclosure` | One-line chevron + title for a fold inside a panel; `DISCLOSURE_H` 24 | 548 |
-| `flyout_row` | Inset row with icon tile that opens a sub-editor (Curve, Color Mixer) | 396 |
-| `text_button` | Small bordered text button (Auto, B&W) | 421 |
-| `segmented` | Equal-width segmented control, `per_row` wraps | 445 |
-| `icon_button` / `icon_button_as` | Icon-only button; `_as` keeps a legacy automation id like `button:layerNew` | 480 / 486 |
-| `tool_button` | Tool-strip button with tool image | 490 |
-| `modal` | Shared Preferences fallback with a stable top anchor and egui modal focus/backdrop | widgets.rs |
-| `panel_content` | Standard inset for Develop section content and Add tool actions (`theme::PANEL_CONTENT_MARGIN`) | widgets.rs |
-| `checkbox`, `choice_menu` | Shared Preferences checkbox and dropdown shell; callers retain legacy automation IDs | widgets.rs |
-| `dropdown` | Borderless text + chevron button that opens a menu | 710 |
-| `color_swatch` | Colour sample tile, optionally a selectable choice; `SWATCH_RADIUS` 3 | 587 |
-| `range_strip` | Caption over a colour strip with selected window(s) outlined; `RANGE_STRIP_H` 14 | 620 |
-| `image_badge` | Badge over photo pixels (`overlay_bg`/`overlay_fg`); `BADGE_H` 24, `BADGE_RADIUS` 6 | 654 |
-| `stars` | Five-star rating row | 685 |
-| `divider` | Thin divider between groups | 388 |
-| `cpu_estimate` / `cpu_batch_estimate` | Shared CPU-AI preflight notices, styled with `text_dim` / `caution`; mask and Smart Sort controls | widgets.rs |
-| `preview_only_notice` | Amber panel notice for a raw shown from its embedded preview | 45 |
-| `register` / `take_registry` | Record a widget's automation id and rect for the control protocol and tests | 17 / 22 |
-| `hex`, `lerp`, `BAND_COLORS`, `nudged` | Colour and value helpers | 70 / 75 / 82 / 348 |
+| Widget | Purpose and usage |
+| --- | --- |
+| `slider` / `numeric_slider` | Lightroom slider row: label, value, ring thumb; double-click resets, Shift fine |
+| `section_header` | Collapsible 52 pt panel section: `section_header(ui, id, "Basic", open, enabled)` |
+| `disclosure` | One-line chevron + title for a fold inside a panel; `DISCLOSURE_H` 24 |
+| `flyout_row` | Inset row with icon tile that opens a sub-editor (Curve, Color Mixer) |
+| `text_button` | Small bordered text button (Auto, B&W) |
+| `segmented` | Equal-width segmented control, `per_row` wraps |
+| `icon_button` / `icon_button_as` | Icon-only button; `_as` keeps a legacy automation id like `button:layerNew` |
+| `tool_button` | Tool-strip button with tool image |
+| `modal` | Shared Preferences fallback with a stable top anchor and egui modal focus/backdrop |
+| `panel_content` | Standard inset for Develop section content and Add tool actions (`theme::PANEL_CONTENT_MARGIN`) |
+| `develop_body` | Inset body of a Develop section (`theme::DEVELOP_INSET`) |
+| `panel_note` | Small dim note in a panel (token type and `text_dim`), e.g. profile availability |
+| `checkbox`, `choice_menu` | Shared Preferences checkbox and dropdown shell; callers keep their automation IDs; rows share `PREFERENCES_BODY_WIDTH`, choices use `BUTTON_FONT_SIZE`, `CONTROL_FONT_SIZE` and `DROPDOWN_ARROW_SPACE` |
+| `dropdown` | Borderless text + chevron button that opens a menu; elides its label to the available width, so use it instead of a fixed-width `ComboBox` |
+| `profile_choice` | Camera/lens profile picker: labelled, width-bounded combo on theme text and panel inset tokens; choices carry group headings and automation ids (`combo:<id>` / `choice:<id>:<profile>`). Used in Develop and the profile browser |
+| `color_swatch` | Colour sample tile, optionally a selectable choice; `SWATCH_RADIUS` 3 |
+| `range_strip` | Caption over a colour strip with selected window(s) outlined; `RANGE_STRIP_H` 14 |
+| `image_badge` | Badge over photo pixels (`overlay_bg`/`overlay_fg`); `BADGE_H` 24, `BADGE_RADIUS` 6 |
+| `stars` | Five-star rating row |
+| `divider` | Thin divider between groups |
+| `cpu_estimate` / `cpu_batch_estimate` | Shared CPU-AI preflight notices, styled with `text_dim` / `caution`; mask and Smart Sort controls |
+| `preview_only_notice` | Amber panel notice for a raw shown from its embedded preview |
+| `register` / `take_registry` | Record a widget's automation id and rect for the control protocol and tests |
+| `hex`, `lerp`, `BAND_COLORS`, `nudged` | Colour and value helpers |
 
 Library also provides `checkbox(ui, id, value, label)`, `choice(ui, id, value, options)` and
 `text_field(ui, id, value, label)` and `field_with_action` in `widgets.rs`. Import safety, catalog backup preferences and
@@ -225,20 +227,19 @@ accessible labels, register automation IDs, and text fields adapt to the availab
 `li-ui-kit::widgets` owns the paired icon action, colour tile/swatch, choice shell, selection/tab,
 separator, heading, text button and checkbox controls, plus the automation registry and disabled
 reason tooltip. `Profile::Editor` and `Profile::Library` select the inherited theme vocabulary and
-layout; both old `widgets.rs` modules are compatibility adapters for these pairs. Callers retain
+layout; both `widgets.rs` modules are adapters for these pairs. Callers retain
 translation, tool-icon selection, numeric edit ownership, and document/session state.
 
 `li-ui-kit::widget_style` holds the inherited reusable geometry and type tokens. Colours come from
-`theme::Tokens`; both palettes keep their established appearance. Transparent Library colour tiles
-now use the same transparency checker as Editor tiles. Selection controls and section-enable controls
+`theme::Tokens`. Library and Editor colour tiles share one transparency checker. Selection controls and section-enable controls
 also expose their selected/checked state and keyboard focus.
 
 `li-ui-kit::slider` owns range mapping, drag/release/fine-motion accumulation, nudge quantization,
-and gradient/track painting. Editor and hollow Library thumbs retain their profiles; Library numeric
-owner/draft guards remain in the Library adapter. Library tracks use continuous gradients instead of
-48 sampled rectangles; this reaches both gradient endpoints exactly.
+and gradient/track painting. Editor and hollow Library thumbs have separate profiles; Library numeric
+owner/draft guards stay in the Library adapter. Library tracks paint continuous gradients that reach
+both endpoints exactly.
 
-`li-ui-kit::histogram` borrows existing 256-bin histograms (`u32`/`u64`) with Editor ribbon and Library
+`li-ui-kit::histogram` borrows the caller's 256-bin histograms (`u32`/`u64`) with Editor ribbon and Library
 sqrt/luma profiles. Scope colour roles live in `Tokens`. Clipping responds to click and keyboard.
 Domain statistics and cached metadata stay in their callers.
 
@@ -248,12 +249,12 @@ persistent Details / History. History never enters saved settings and dismissal 
 
 ## 4. Icons
 
-Backend: `li-ui-kit::icons` interns the existing registries by SVG content, prepares white SVGs
-lazily, rasterizes through the existing egui_extras/resvg implementation, and shares one per-context
+Backend: `li-ui-kit::icons` interns the icon registries by SVG content, prepares white SVGs
+lazily, rasterizes through egui_extras/resvg, and shares one per-context
 texture cache across image widgets, Library painters and colour tools. The normal resident limits
 are 1024 entries and 8 MiB; textures used in the current frame remain alive until they can be retired.
 Keys use physical pixels, stroke profile, tint, disabled state and texture options. Interface strokes
-retain 1.75 px; tools retain their sourced 2 px (or 1.5 px) geometry. Public IDs and artwork are unchanged.
+are 1.75 px; tools keep their sourced 2 px (or 1.5 px) geometry.
 
 Owner decision 2026-10-13: industry-standard **monochrome line icons**, the set PhotoCraft and VectorCraft
 ship. The hand-drawn Glossy Duotone tool icons and LightCraft's code-painted glyphs are retired.
@@ -276,7 +277,7 @@ ship. The hand-drawn Glossy Duotone tool icons and LightCraft's code-painted gly
   light themes). Selection tools are blue, retouch green, paint orange, shapes cyan, transform/crop
   purple, measure slate, samplers yellow, Liquify pink; navigation and panels stay neutral.
 - **Size.** Draw at about half the button box (`box_size * 0.52`); tool buttons draw 20 to 24 px
-  (`(box_size * 0.62).clamp(20, 24)`). Rasterize at the physical pixel size (both renderers already do).
+  (`(box_size * 0.62).clamp(20, 24)`). Rasterize at the physical pixel size (both renderers do).
 - **Use.** Editor: `icons::button(ui, "name", box, selected, "Tooltip")`, `icons::tool_button`, or
   `widgets::icon_action`; tool images via `icons::tool_icon` / `icons::paint_tool`. Library/Develop:
   `widgets::icon_button(ui, id, Icon::X, size, active, enabled, "Tooltip")` and `icons::paint_tool`;
@@ -299,21 +300,21 @@ ship. The hand-drawn Glossy Duotone tool icons and LightCraft's code-painted gly
 
 ## 5. Layout rules
 
-- **Panel inset.** Develop panels indent content `Margin { left: 24, right: 22 }` (see
-  `lc panels/masking.rs:77`, `layer_bar.rs:43`, `develop_tools.rs:16`). A row that skips the inset sits
-  flush against the panel edge; this has been a real bug. Use the same inset for new Develop rows.
-- **Dock widths.** Editor dock: 250 to 520 pt, default 290/300 (`pc panels.rs:1332`). Library right panel:
-  250 to 520, default 270; left sidebar 200 to 480 (`lc state.rs:238`). Everything must work at **250 pt
+- **Panel inset.** Develop panels indent content `Margin { left: 24, right: 22 }`; use
+  `widgets::develop_body` (`theme::DEVELOP_INSET`) for new rows. A row that skips the inset sits
+  flush against the panel edge; this has been a real bug.
+- **Dock widths.** Editor dock: 250 to 520 pt, default 290/300 (`pc panels/docks.rs`). Library right panel:
+  250 to 520, default 270; left sidebar 200 to 480 (`lc state.rs`). Everything must work at **250 pt
   (narrow)** and **400 pt (normal)**: no clipped labels or horizontal scrollbar. Essential labels,
   instructions and errors wrap; rows grow vertically and buttons that do not fit wrap to their own row.
   Compact metadata and paths may elide with "..." only if the full value is available through a
   keyboard-accessible detail view, expansion or focus-accessible tooltip. Hover alone is insufficient;
   expose the full value to AccessKit too. Check recovery with a long synthetic path and translation
   at 250 pt and 200% text (section 7).
-- **HiDPI.** Test at 1.0 and 1.5 pixels-per-point (examples: `pc menu_nav_tests.rs:10`). Size in points,
+- **HiDPI.** Test at 1.0 and 1.5 pixels-per-point (examples: `pc menu_nav_tests.rs`). Size in points,
   never pixels; icons are rasterised at the exact on-screen size so they stay crisp.
 - **Scrolling.** A column that can overflow is wrapped in a vertical `ScrollArea`; context menus use
-  `widgets::menu_scroll`. A dock group never grows with its content; taller content scrolls inside it (`pc dock.rs:4`).
+  `widgets::menu_scroll`. A dock group never grows with its content; taller content scrolls inside it (`pc dock.rs`).
 - **Rows.** Stack panel rows with `ROW_GAP`; align labels, fields and sliders on one left edge.
 
 **Bidirectional layout review.** Treat chrome alignment and insets as leading/trailing when reviewing
@@ -478,19 +479,3 @@ In practice: no `Color32::from_rgb` or `from_gray` in chrome, no `rect_filled` f
 `ui.checkbox`/`ComboBox`/`ui.button` where `widgets::` has one, no private copy of a widget in a panel file.
 A new widget goes in `widgets.rs` with a doc comment saying what it is for and where it is used, themes
 through tokens, names itself for accessibility, and replaces every ad hoc copy in the same change.
-
-Optics uses `lc-ui-egui::widgets::checkbox` (registered accessibility/test ID),
-`develop_body` (theme `DEVELOP_INSET`) and `panel_note` (token small type/dim text).
-These shared helpers style the profile master, lens-database switch and profile
-availability note in both themes. Dropdowns elide labels to the available width.
-The RAW Look row uses the same eliding dropdown and parameter slider widgets;
-it keeps their widths within the available panel body instead of fixed ComboBox
-minimum widths. The headless lens test verifies declared panel/window bounds.
-Shared navigation metrics retain the existing pill typography/padding/height as
-`PILL_TAB_FONT_SIZE`, `PILL_TAB_PADDING`, `PILL_TAB_HEIGHT`. Preferences navigation uses
-`PREFERENCES_TAB_HEIGHT`, `PREFERENCES_TAB_INSET`, `PREFERENCES_TAB_TEXT_MARGIN`.
-Library Preferences rows share `PREFERENCES_BODY_WIDTH`; choices use `BUTTON_FONT_SIZE`,
-`CONTROL_FONT_SIZE` and `DROPDOWN_ARROW_SPACE`. These metrics preserve the existing visual sizes.
-`widgets::profile_choice` is the shared camera/lens profile picker: a labelled, width-bounded
-combo using theme text and panel inset tokens. Its choices carry group headings and automation
-ids (`combo:<id>` / `choice:<id>:<profile>`), and it is used in Develop and the profile browser.

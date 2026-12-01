@@ -505,6 +505,17 @@ mod bounds {
     }
 
     #[test]
+    fn compound_nesting_error_does_not_claim_a_fixed_depth() {
+        // Native import caps nesting at 100 levels, below the outline reader's own 128.
+        let chain = (1..=101u32).map(|id| {
+            let operands = if id == 1 { Vec::new() } else { vec![F::Ref(id - 1)] };
+            F::Def(id, vec![tag(b"Comp")], vec![(tag(b"Chld"), F::Shared(operands))])
+        });
+        let result = crate::read(&document(chain.collect()), Limits { max_depth: 100, ..Limits::default() });
+        assert!(matches!(result, Err(Error::Limit("compound outlines nested too deeply"))), "{:?}", result.as_ref().err());
+    }
+
+    #[test]
     fn zero_width_records_are_rejected_before_expansion() {
         let bytes = synth::stream(&[(tag(b"Data"), F::Records(0, vec![Vec::new(); 1024]))]);
         assert_eq!(crate::stream::parse(&bytes).unwrap_err(), Error::Malformed("array longer than its data"));
@@ -587,6 +598,67 @@ mod bounds {
                 assert_eq!(strokes[0].dash.as_ref().unwrap().0, vec![1.; 64]);
             }
         }
+    }
+}
+
+mod embedded {
+    use crate::container::Archive;
+    use crate::synth::{self, F, Method, tag};
+    use crate::{Error, Limits};
+
+    fn document(children: Vec<F>, entries: &[(&str, &[u8], Method)]) -> Vec<u8> {
+        let data = synth::stream(&[(
+            tag(b"DocR"),
+            F::Obj(tag(b"DocN"), vec![(tag(b"Chld"), F::Objs(tag(b"Sprd"), vec![vec![(tag(b"Chld"), F::Shared(children))]]))]),
+        )]);
+        let mut all = vec![("doc.dat", data.as_slice(), Method::Zlib)];
+        all.extend_from_slice(entries);
+        synth::container(&all, None)
+    }
+
+    /// An outer document whose only node embeds `inner`, a whole nested Affinity file.
+    fn embedding(inner: &[u8]) -> Vec<u8> {
+        let mut data = b"EmDc\0\0\0\0".to_vec();
+        data.extend(inner);
+        let content = F::Obj(tag(b"EmCn"), vec![(tag(b"EmbC"), F::Entry("inner".into()))]);
+        let node = F::Def(1000, vec![tag(b"EmbN")], vec![(tag(b"Bitm"), F::Obj(tag(b"EmBm"), vec![(tag(b"EmCn"), content)]))]);
+        document(vec![node], &[("inner", &data, Method::Stored)])
+    }
+
+    #[test]
+    fn damaged_nested_archive_data_fails_the_import() {
+        let inner = document(vec![], &[]);
+        // The first entry's data block starts after the 72-byte header; its table record
+        // follows the 59-byte table header at `fat`.
+        let fat = u64::from_le_bytes(inner[16..24].try_into().unwrap()) as usize;
+        let record = fat + 59;
+        let mut checksum = inner.clone();
+        checksum[record + 29] ^= 1;
+        let mut size = inner.clone();
+        size[record + 13..record + 21].copy_from_slice(&1u64.to_le_bytes());
+        let mut compressed = inner.clone();
+        compressed[76] = 0;
+        let mut no_block = inner.clone();
+        no_block[72..76].copy_from_slice(b"#Bad");
+        for (damaged, reason) in [
+            (checksum, "archive entry checksum mismatch"),
+            (size, "archive entry size mismatch"),
+            (compressed, "corrupt compressed entry"),
+            (no_block, "archive entry has no data block"),
+        ] {
+            let mut archive = Archive::open(&damaged, Limits::default()).unwrap();
+            assert_eq!(archive.read("doc.dat").unwrap_err(), Error::Malformed(reason));
+            assert_eq!(crate::read(&embedding(&damaged), Limits::default()).err(), Some(Error::Malformed(reason)));
+        }
+    }
+
+    #[test]
+    fn a_nested_document_without_pages_is_left_out_with_a_warning() {
+        let pageless = synth::stream(&[(tag(b"DocR"), F::Obj(tag(b"DocN"), vec![]))]);
+        let inner = synth::container(&[("doc.dat", &pageless, Method::Zlib)], None);
+        let doc = crate::read(&embedding(&inner), Limits::default()).unwrap();
+        assert!(matches!(doc.spreads[0].nodes[0].kind, crate::model::Kind::Unsupported));
+        assert!(doc.warnings.iter().any(|w| w.contains("could not be read") && w.contains("document has no pages")));
     }
 }
 

@@ -144,7 +144,7 @@ fn cleanup_axes_collinear_right_angles_use_independent_oracles() -> TestResult {
     {
         let out = cleanup::clean_geometry(&original, &option, || false)?;
         assert!(metrics::hausdorff(&original.layers[0].path, &out.trace.layers[0].path, 256)? <= option.tolerance);
-        assert!(metrics::self_intersections(&out.trace.layers[0].path).is_empty());
+        assert!(metrics::self_intersections(&out.trace.layers[0].path)?.is_empty());
         if option.collinear {
             assert_eq!(out.stats.collinear_nodes, 1);
             assert_eq!(out.trace.nodes, 4);
@@ -190,7 +190,7 @@ fn cleanup_circle_ellipse_preserves_area_winding_small_circle_and_counter() -> T
         assert_eq!(if circle { out.stats.circles } else { out.stats.ellipses }, 2);
         assert!((metrics::area(p, p.fill_rule)? - std::f64::consts::PI * rx * ry * 0.75).abs() <= 0.003 * std::f64::consts::PI * rx * ry);
         assert!(metrics::hausdorff(&original.layers[0].path, p, 256)? <= 0.2);
-        assert!(metrics::self_intersections(p).is_empty());
+        assert!(metrics::self_intersections(p)?.is_empty());
         if rx > 2. {
             assert!(coverage(&out.trace, 64, 64) < 0.01);
         }
@@ -316,7 +316,7 @@ proptest::proptest! {
         for l in a.trace.layers {
             proptest::prop_assert!(metrics::is_finite(&l.path));
             proptest::prop_assert!(l.path.subpaths.iter().all(|s|s.closed));
-            proptest::prop_assert!(metrics::self_intersections(&l.path).is_empty());
+            proptest::prop_assert_eq!(metrics::self_intersections(&l.path), Ok(vec![]));
         }
     }
 }

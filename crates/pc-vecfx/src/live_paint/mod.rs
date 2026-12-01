@@ -196,10 +196,9 @@ impl Graph {
         let arrangement = if inputs.iter().flat_map(|s| &s.path.subpaths).any(|s| !s.closed) {
             ops::shape_builder(&inputs, true).map_err(error)?
         } else {
-            // Shape Builder's closed-only mode intentionally excludes unfilled holes.
-            // Use pc-pathops' full Live Paint map for those inputs. It returns
-            // empty on sweep failure: explicitly reject that outcome, so it
-            // can never become a successful destructive empty edit.
+            // Shape Builder's closed-only mode excludes unfilled holes, so closed inputs use
+            // pc-pathops' full Live Paint map. An empty map must never become a successful
+            // destructive empty edit.
             let native = inputs
                 .iter()
                 .enumerate()
@@ -208,7 +207,7 @@ impl Graph {
                     Ok(ops::kernel::Shape::new(ops::to_geometry(&path), ops::geom::FillRule::NonZero, i as u64))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let (faces, edges) = ops::kernel::live_paint(&native);
+            let (faces, edges) = ops::kernel::try_live_paint(&native).map_err(error)?;
             if faces.is_empty() && edges.is_empty() {
                 return Err(error("closed Live Paint planar sweep produced no usable map"));
             }

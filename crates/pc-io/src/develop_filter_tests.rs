@@ -118,9 +118,7 @@ fn lens_correction_matches_develops_render() {
     let src = smooth(w, h);
     let profile = linear_rec2020();
     let manual = LensCorrection::default();
-    let t0 = std::time::Instant::now();
     let editor = lens_correction_surface(&src, frame, &manual, Some(&db), profile).unwrap();
-    let editor_ms = t0.elapsed().as_secs_f64() * 1e3;
     // Develop's own CPU render of the same pixels with the lensfun profile.
     let mut s = identity().clone();
     s.optics.lens_profile = true;
@@ -136,13 +134,11 @@ fn lens_correction_matches_develops_render() {
     let lightcraft_pipeline::DeepSamples::F32(v) = out.samples else { panic!("float output") };
     let develop = v.as_chunks::<3>().0.to_vec();
     let (mean, worst) = diff(&rgb(&editor, frame), &develop, w as usize, h as usize);
-    eprintln!("lens: editor vs Develop render: mean {:.3} max {:.3} levels/255; editor {editor_ms:.1} ms", mean * 255.0, worst * 255.0);
     assert!(mean < 0.75 / 255.0 && worst < 3.0 / 255.0, "editor vs Develop: mean {mean} max {worst}");
-    // The old behaviour: "auto" on this EXIF used the editor's generic 24 mm-equivalent profile, for comparison.
+    // The database profile is over 4x closer to Develop than the generic 24 mm-equivalent profile.
     let generic = photocraft_algo::lens::LensCorrection { profile: Some(photocraft_algo::lens::generic_profile(24.0)), ..Default::default() };
     let old = photocraft_algo::lens::correct(&src, frame, &generic);
-    let (old_mean, old_worst) = diff(&rgb(&old, frame), &develop, w as usize, h as usize);
-    eprintln!("lens: old generic 'auto' vs Develop render: mean {:.3} max {:.3} levels/255", old_mean * 255.0, old_worst * 255.0);
+    let (old_mean, _) = diff(&rgb(&old, frame), &develop, w as usize, h as usize);
     assert!(old_mean > 4.0 * mean);
     // Every part can be switched off.
     let off = LensCorrection { correct_distortion: false, correct_ca: false, correct_vignette: false, ..Default::default() };
@@ -190,8 +186,7 @@ fn paint(sc: &Scene) -> Surface {
                 // a little shading towards the rim, as flash pupils have
                 let k = 1.0 - 0.25 * (d / sc.pupil_r).powi(2);
                 sc.pupil.map(|v| v * k)
-            } else if let Some((r, c)) = sc.iris.filter(|(r, _)| d < *r) {
-                let _ = r;
+            } else if let Some((_, c)) = sc.iris.filter(|(r, _)| d < *r) {
                 c
             } else {
                 sc.skin
@@ -205,13 +200,13 @@ fn paint(sc: &Scene) -> Surface {
     s
 }
 
-/// Pupil residual red, pupil brightness, and the mean / max change of everything 2 px past the
-/// pupil (iris, catchlight-free skin), display-encoded.
-fn score(sc: &Scene, before: &Surface, after: &Surface) -> (f32, f32, f32, f32) {
+/// Pupil residual red, pupil brightness, and the mean change of everything 2 px past the pupil
+/// (iris, catchlight-free skin), display-encoded.
+fn score(sc: &Scene, before: &Surface, after: &Surface) -> (f32, f32, f32) {
     let area = Rect::new(0, 0, sc.w, sc.h);
     let (a, b) = (before.read_region(area), after.read_region(area));
     let (mut red, mut lum, mut n) = (0.0f32, 0.0f32, 0usize);
-    let (mut col_sum, mut col_n, mut col_max) = (0.0f32, 0usize, 0.0f32);
+    let (mut col_sum, mut col_n) = (0.0f32, 0usize);
     for (i, (p, q)) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0).enumerate() {
         let (x, y) = ((i as i32 % sc.w) as f32 + 0.5, (i as i32 / sc.w) as f32 + 0.5);
         let d = (x - sc.eye.0).hypot(y - sc.eye.1);
@@ -224,10 +219,9 @@ fn score(sc: &Scene, before: &Surface, after: &Surface) -> (f32, f32, f32, f32) 
             let ch = (0..3).map(|c| (p[c] - q[c]).abs()).fold(0.0f32, f32::max);
             col_sum += ch;
             col_n += 1;
-            col_max = col_max.max(ch);
         }
     }
-    (red / n.max(1) as f32, lum / n.max(1) as f32, col_sum / col_n.max(1) as f32, col_max)
+    (red / n.max(1) as f32, lum / n.max(1) as f32, col_sum / col_n.max(1) as f32)
 }
 
 fn fix(sc: &Scene, click: (f32, f32), radius: f64, pet: bool) -> Option<Surface> {
@@ -272,14 +266,8 @@ fn scenes() -> Vec<(&'static str, Scene, (f32, f32), f64)> {
 fn red_eye_through_develop_fixes_pupils_and_leaves_the_rest() {
     for (name, sc, click, radius) in scenes() {
         let before = paint(&sc);
-        let t0 = std::time::Instant::now();
         let after = fix(&sc, click, radius, false).unwrap_or_else(|| panic!("{name}: pupil not found"));
-        let ms = t0.elapsed().as_secs_f64() * 1e3;
-        let (red, lum, col_mean, col_max) = score(&sc, &before, &after);
-        let (red0, lum0, ..) = score(&sc, &before, &before);
-        eprintln!(
-            "red eye {name}: pupil red {red0:.3}→{red:.3}, pupil level {lum0:.3}→{lum:.3}, outside change mean {col_mean:.4} max {col_max:.3}, {ms:.1} ms"
-        );
+        let (red, lum, col_mean) = score(&sc, &before, &after);
         assert!(red < 0.02, "{name}: red left {red}");
         assert!(lum < 0.2, "{name}: pupil not dark {lum}");
         assert!(col_mean < 0.004, "{name}: collateral {col_mean}");
@@ -302,8 +290,6 @@ fn red_eye_through_develop_fixes_pupils_and_leaves_the_rest() {
     assert!(fix(&pet, (122.5, 81.5), 13.0, false).is_none());
     let before = paint(&pet);
     let after = fix(&pet, (122.5, 81.5), 13.0, true).expect("pet eye glow found");
-    let (_, lum, col_mean, _) = score(&pet, &before, &after);
-    let (_, lum0, ..) = score(&pet, &before, &before);
-    eprintln!("pet eye: pupil level {lum0:.3}→{lum:.3}, outside change mean {col_mean:.4}");
+    let (_, lum, col_mean) = score(&pet, &before, &after);
     assert!(lum < 0.2 && col_mean < 0.004, "pet: {lum} {col_mean}");
 }

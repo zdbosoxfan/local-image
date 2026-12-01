@@ -1,4 +1,6 @@
-//! Permanent ignored head-to-head harness. Only decoder_compare_* tests are run by the driver.
+//! Head-to-head comparison of the native decoder with rawler. The ignored tests need the CC0 samples
+//! that scripts/raw_decoder_comparison.py downloads, or run in the isolated processes it starts; the
+//! metric and routing contract tests run in the normal suite.
 //! Samples, external decoder outputs, timing/robustness ledgers stay under target/raw-comparison.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{BlackLevel, Cfa, Mode, RawData, RawFormat, RawImage, Rect};

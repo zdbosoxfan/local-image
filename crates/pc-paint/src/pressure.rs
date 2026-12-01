@@ -29,13 +29,12 @@ pub fn preset_of(points: &[[f32; 2]]) -> Option<&'static str> {
 }
 
 /// A usable curve from any input: finite points clamped to `0..=1`, sorted by input, inputs at
-/// least 0.01 apart, at most [`MAX_POINTS`], with points at input 0 and 1. Fewer than two points
-/// give [`LINEAR`].
+/// least 0.01 apart, with points at input 0 and 1, and at most [`MAX_POINTS`] (a longer curve
+/// keeps both ends and an even sample of the points between). No finite point gives [`LINEAR`].
 pub fn sanitize(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
     let mut p: Vec<[f32; 2]> = points.iter().filter(|q| q[0].is_finite() && q[1].is_finite()).map(|q| [q[0].clamp(0.0, 1.0), q[1].clamp(0.0, 1.0)]).collect();
     p.sort_by(|a, b| a[0].total_cmp(&b[0]));
     p.dedup_by(|b, a| (b[0] - a[0]).abs() < 0.01);
-    p.truncate(MAX_POINTS);
     if p.is_empty() {
         return LINEAR.to_vec();
     }
@@ -47,7 +46,11 @@ pub fn sanitize(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
     {
         p.push([1.0, last[1]]);
     }
-    if p.len() < 2 { LINEAR.to_vec() } else { p }
+    if p.len() > MAX_POINTS {
+        let last = p.len() - 1;
+        p = (0..MAX_POINTS).map(|k| p[k * last / (MAX_POINTS - 1)]).collect();
+    }
+    p
 }
 
 const LUT: usize = 1024;
@@ -185,5 +188,20 @@ mod tests {
         let c = PressureCurve::new(&[[0.0, 0.0], [0.5, 0.9], [0.55, 0.9], [1.0, 1.0]]);
         assert!((c.map(0.5) - 0.9).abs() < 1e-3);
         assert!((0..=100).all(|i| c.map(i as f32 / 100.0) <= 1.0));
+    }
+
+    #[test]
+    fn long_curves_keep_their_whole_range_within_max_points() {
+        let inner: Vec<[f32; 2]> = (1..=40).map(|i| [i as f32 / 41.0, i as f32 / 41.0]).collect();
+        let full: Vec<[f32; 2]> = (0..40).map(|i| [i as f32 / 39.0, i as f32 / 39.0]).collect();
+        for points in [inner, full] {
+            let p = sanitize(&points);
+            assert!(p.len() <= MAX_POINTS, "{} points", p.len());
+            assert_eq!(p[0][0], 0.0);
+            assert_eq!(p[p.len() - 1][0], 1.0);
+            assert!(p.iter().any(|q| q[0] > 0.5 && q[0] < 1.0), "upper range dropped: {p:?}");
+            let c = PressureCurve::new(&points);
+            assert!((c.map(0.75) - 0.75).abs() < 0.02, "map(0.75) = {}", c.map(0.75));
+        }
     }
 }

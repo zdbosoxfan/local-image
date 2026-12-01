@@ -182,6 +182,21 @@ fn port_ignores_diffs_quoted_in_the_commit_message() {
 }
 
 #[test]
+fn port_drops_a_submodule_under_a_mapped_directory() {
+    let f = PortFixture::new("port-submodule");
+    f.write(&f.clone, "crates/algo/src/blur.rs", &blur(&[(2, "upstream 2")]));
+    git(&f.clone, &["add", "-A"]);
+    git(&f.clone, &["update-index", "--add", "--cacheinfo", &format!("160000,{},crates/algo/vendor", f.moved)]);
+    git(&f.clone, &["commit", "--quiet", "-m", "fix(blur): line 2, add vendor"]);
+    let sha = git(&f.clone, &["rev-parse", "HEAD"]);
+
+    assert_eq!(f.port(&sha, PortMode::Apply), PortStatus::Applied);
+    assert_eq!(git(&f.ours, &["diff", "--cached", "--name-only"]), "crates/pc-algo/src/blur.rs");
+    assert_eq!(git(&f.ours, &["show", ":crates/pc-algo/src/blur.rs"]), blur(&[(2, "upstream 2")]).trim_end());
+    assert!(f.read("docs/PORTS.md").ends_with(&PortFixture::row(&sha, "fix(blur): line 2, add vendor")));
+}
+
+#[test]
 fn port_leaves_three_way_conflicts_unrecorded() {
     let f = PortFixture::new("port-conflict");
     let existing = format!(
@@ -328,6 +343,18 @@ fn port_places_a_new_file_in_a_renamed_directory_beside_ours() {
     assert_eq!(f.port(&sha, PortMode::Apply), PortStatus::Applied);
     assert_eq!(git(&f.ours, &["diff", "--cached", "--name-only"]), "crates/pc-algo/src/blur.rs\ncrates/pc-algo/src/blur/edge_tests.rs");
     assert_eq!(f.read("crates/pc-algo/src/blur/edge_tests.rs"), "edges\n");
+}
+
+#[test]
+fn has_path_fails_on_a_revision_git_cannot_read() {
+    use super::super::git::has_path;
+    let f = PortFixture::new("has-path-bad-rev");
+    assert!(has_path(&f.clone, "HEAD", "crates/algo/").unwrap());
+    assert!(!has_path(&f.clone, "HEAD", "crates/gone").unwrap());
+    // A rename check that cannot read the tree must not answer "absent" and skip its refusal.
+    let root = git(&f.clone, &["rev-list", "--max-parents=0", "HEAD"]);
+    let err = has_path(&f.clone, &format!("{root}^"), "crates/algo").unwrap_err();
+    assert!(format!("{err:#}").contains("ls-tree"), "{err:#}");
 }
 
 #[test]

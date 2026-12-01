@@ -109,12 +109,7 @@ pub(crate) fn unpremul_px(px: &mut [f32], alpha: bool) {
     }
 }
 
-pub(crate) use li_raster::blur::{box_blur_n, box_radii as gauss_box_radii};
-
-/// Shared running-sum field Gaussian; its halo is derived from the three box radii.
-pub(crate) fn gauss_blur_n(buf: &mut [f32], w: usize, h: usize, n: usize, sigma: f32) {
-    li_raster::blur::gaussian_boxes_n(buf, w, h, n, sigma);
-}
+pub(crate) use li_raster::blur::{box_blur_n, box_radii as gauss_box_radii, gaussian_boxes_n as gauss_blur_n};
 
 /// Jittered feature point of grid cell `(cx, cy)` (cells of `cell` px anchored at `origin`).
 #[inline]

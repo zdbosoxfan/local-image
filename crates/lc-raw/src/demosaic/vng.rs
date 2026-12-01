@@ -264,24 +264,16 @@ mod tests {
     }
     #[test]
     fn upstream_vectors() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vng");
         for pat in ["RGGB", "BGGR", "GRBG", "GBRG"] {
             let cfa = crate::Cfa::bayer(pat).unwrap();
-            let data: Vec<f32> = (0u32..4096).map(|i| ((i.wrapping_mul(1664525).wrapping_add(1013904223) >> 8) & 65535) as f32 / 65536.0).collect();
+            let data: Vec<f32> = (0..4096).map(crate::test_vectors::noise).collect();
             let m = Mosaic { w: 64, h: 64, data: &data, cfa: &cfa };
             for mode in 0..3 {
                 let mut out = vng(&m, mode != 0);
                 if mode == 2 {
                     color_smoothing(&mut out, 2);
                 }
-                let bytes = std::fs::read(root.join(format!("{pat}-{mode}.f32"))).unwrap();
-                assert_eq!(bytes.len(), 64 * 64 * 3 * 4);
-                let mut max = 0.0f32;
-                for (a, b) in out.data.iter().flatten().zip(bytes.as_chunks::<4>().0.iter()) {
-                    max = max.max((a - f32::from_le_bytes(*b)).abs());
-                }
-                eprintln!("VNG {pat} mode {mode}: max abs {max:.9}");
-                assert!(max <= 2e-7, "{pat} mode {mode}: {max}");
+                crate::test_vectors::compare(&format!("vng/{pat}-{mode}.f32"), out.data.as_flattened(), 2e-7);
             }
         }
     }

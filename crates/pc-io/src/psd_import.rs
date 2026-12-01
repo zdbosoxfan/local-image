@@ -475,7 +475,7 @@ impl Ctx<'_> {
             self.apply_vector_mask(&mut l, rec);
         }
         let canvas = Rect::new(0, 0, self.file.header.width as i32, self.file.header.height as i32);
-        if let Err(warning) = crate::psd_editable::restore(&mut l, rec, self.fmt, canvas, &mut self.remaining) {
+        if let Err(warning) = crate::psd_editable::restore(&mut l, rec, self.file.header.version, self.fmt, canvas, &mut self.remaining) {
             self.warn(warning);
         }
         l

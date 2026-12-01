@@ -66,20 +66,19 @@ fn sizes_defaults_are_expected() {
 #[test]
 fn role_loader_and_folder_are_correct() {
     let expectations = [
-        (Role::Unet, ("UNETLoader", "diffusion_models")),
-        (Role::Checkpoint, ("CheckpointLoaderSimple", "checkpoints")),
-        (Role::Clip, ("CLIPLoader", "text_encoders")),
-        (Role::Clip2, ("CLIPLoader", "text_encoders")),
-        (Role::Clip3, ("CLIPLoader", "text_encoders")),
-        (Role::Clip4, ("CLIPLoader", "text_encoders")),
-        (Role::Vae, ("VAELoader", "vae")),
-        (Role::Lora, ("LoraLoaderModelOnly", "loras")),
-        (Role::Upscaler, ("UpscaleModelLoader", "upscale_models")),
+        (Role::Unet, ("UNETLoader", "unet_name"), "diffusion_models"),
+        (Role::Checkpoint, ("CheckpointLoaderSimple", "ckpt_name"), "checkpoints"),
+        (Role::Clip, ("CLIPLoader", "clip_name"), "text_encoders"),
+        (Role::Clip2, ("CLIPLoader", "clip_name"), "text_encoders"),
+        (Role::Clip3, ("CLIPLoader", "clip_name"), "text_encoders"),
+        (Role::Clip4, ("CLIPLoader", "clip_name"), "text_encoders"),
+        (Role::Vae, ("VAELoader", "vae_name"), "vae"),
+        (Role::Lora, ("LoraLoaderModelOnly", "lora_name"), "loras"),
+        (Role::Upscaler, ("UpscaleModelLoader", "model_name"), "upscale_models"),
     ];
-    for (role, (loader, folder)) in expectations {
-        assert_eq!(role.loader(), (loader, role.loader().1), "loader mismatch for {role:?}");
+    for (role, loader, folder) in expectations {
+        assert_eq!(role.loader(), loader, "loader mismatch for {role:?}");
         assert_eq!(role.folder(), folder, "folder mismatch for {role:?}");
-        assert_eq!(role.loader().1, role.loader().1); // input name present
     }
 }
 
