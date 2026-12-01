@@ -14049,6 +14049,20 @@
           "url": "https://github.com/storytold/photocraft/commit/1cbd6afd3b1a07a4eaadf1d2e98706fc0f49d40e"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Canvas Size: truncate the half-pixel offset of a centred anchor (#14536)",
+          "commit": "d044a83b077c09003b4f04e3595282f09e6d2f60",
+          "ours": "crates/pc-engine/src/image_cmds.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/d044a83b077c09003b4f04e3595282f09e6d2f60"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",

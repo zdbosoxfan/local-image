@@ -383,8 +383,9 @@ fn canvas_size(s: &mut Session, p: &Value) -> Result<Value> {
     let (nw, nh) = if relative { (ow + w, oh + h) } else { (w, h) };
     let (nw, nh) = (nw.round().clamp(1.0, 300_000.0) as u32, nh.round().clamp(1.0, 300_000.0) as u32);
     let (ax, ay) = anchor_factors(p.get("anchor").and_then(Value::as_str).unwrap_or("center"));
-    let dx = ((nw as f64 - ow) * ax).round() as i32;
-    let dy = ((nh as f64 - oh) * ay).round() as i32;
+    // An odd change on a centred axis drops the half pixel toward zero, as Photoshop does.
+    let dx = ((nw as f64 - ow) * ax).trunc() as i32;
+    let dy = ((nh as f64 - oh) * ay).trunc() as i32;
     let ext = extension_color(s, p)?;
     s.edit("Canvas Size", |doc, _| {
         translate_doc(doc, "image.canvasSize", dx, dy)?;
@@ -1004,6 +1005,18 @@ mod tests {
         let mut s = session();
         s.execute("image.canvasSize", json!({"width": 20, "height": 10, "relative": true, "anchor": "center"})).unwrap();
         assert_eq!(doc(&s).layers[1].surface().unwrap().content_bounds(), Rect::new(20, 10, 30, 20));
+    }
+
+    /// An odd size change on a centred anchor drops the half pixel toward zero, both growing
+    /// and shrinking, so the layers stay where they were.
+    #[test]
+    fn canvas_size_centred_odd_change_truncates_the_half_pixel() {
+        for (w, h) in [(41, 21), (39, 19)] {
+            let mut s = session();
+            let r = s.execute("image.canvasSize", json!({"width": w, "height": h, "anchor": "center"})).unwrap();
+            assert_eq!(doc(&s).size, Size::new(w, h));
+            assert_eq!(doc(&s).layers[1].surface().unwrap().content_bounds(), Rect::new(10, 5, 20, 15), "{w}x{h}: {r}");
+        }
     }
 
     /// As in Photoshop: a Canvas Size that changes the size drops the selection inside its one
