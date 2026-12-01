@@ -1,7 +1,4 @@
 //! Integration tests for the public API of `photocraft_algo::poisson`.
-//!
-//! Covers edge cases, invariants, determinism, and the reference solver.
-//! Synthetic data only; no I/O, no network.
 
 use lightcraft_sysmem::jobs::Interrupt;
 use photocraft_algo::poisson;

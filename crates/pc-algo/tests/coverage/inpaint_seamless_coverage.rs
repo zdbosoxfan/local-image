@@ -1,7 +1,4 @@
 //! Integration coverage for the public `inpaint` and `seamless` APIs.
-//!
-//! The tests exercise edge cases, deterministic behaviour, invariants,
-//! error paths, including arbitrary channel counts and malformed dimensions.
 
 use photocraft_algo::inpaint::{self, CompleteParams};
 use photocraft_algo::seamless;

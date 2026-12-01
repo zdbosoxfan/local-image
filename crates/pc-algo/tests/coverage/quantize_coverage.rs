@@ -1,8 +1,4 @@
 //! Integration tests for the public `quantize` API of `photocraft-algo`.
-//!
-//! These tests pin real behaviour: palette construction, dithering,
-//! bitmap conversion, boundary values, edge cases, determinism and
-//! error paths, using only synthetic in-memory data.
 
 use photocraft_algo::quantize::{BitmapMethod, Dither, Forced, HalftoneShape, PaletteKind, bayer8, build_palette, quantize, to_bitmap, uniform_palette};
 
