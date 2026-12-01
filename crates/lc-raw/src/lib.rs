@@ -10,7 +10,8 @@
 //! - [`color`] implements the DNG colour model (dual-illuminant interpolation, forward matrices, white balance)
 //!   and produces camera → linear Rec.2020 D65 matrices; [`profile`] reads and applies a DNG's own profile
 //!   look tables and tone curve.
-//! - [`highlight`] rebuilds clipped channels (our own fill, or darktable's "inpaint opposed");
+//! - [`highlight`] rebuilds clipped channels (our own fill, or darktable's "inpaint opposed" or
+//!   segmentation);
 //!   [`capture`] estimates the capture-sharpening radius from the mosaic.
 //!
 //! Formats: DNG (uncompressed, lossless JPEG, lossy JPEG (Smart Previews), Deflate incl. floating point, tiled/stripped, CFA and LinearRaw),
