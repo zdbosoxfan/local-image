@@ -9,14 +9,13 @@ pub mod signatures;
 pub use projection::{project_document, read_spec, write_spec};
 
 use photocraft_doc::vector_design::appearance::{Appearance, AppearanceItem, FillItem, StrokeItem};
+pub use photocraft_doc::vector_design::live::paint_data::{Boundary, EdgePaint, FacePaint, Gap, LivePaintSpec, Signature};
 use photocraft_doc::{Fill, Layer, LayerContent, LayerId, Path, ShapeLayer, ShapeStroke};
 use photocraft_geom::Point;
 use photocraft_pathops::{
     self as ops,
     geom::{ParamCurve, Shape as _},
 };
-pub mod data;
-pub use data::{Boundary, EdgePaint, FacePaint, Gap, LivePaintSpec, Signature};
 use std::collections::{BTreeSet, HashSet};
 
 pub const MAX_SOURCES: usize = 128;
@@ -36,61 +35,59 @@ pub fn point(p: Point) -> Result<()> {
     if [p.x, p.y].iter().all(|v| v.is_finite() && v.abs() <= MAX_COORD) { Ok(()) } else { Err(error("paint coordinates must be finite and bounded")) }
 }
 
-impl LivePaintSpec {
-    pub fn validate(&self) -> Result<()> {
-        if self.faces.len() > MAX_REGIONS * 2 || self.edges.len() > MAX_SEGMENTS * 2 {
-            return Err(error("live paint record budget exceeded"));
-        }
-        let mut seen = HashSet::new();
-        for f in &self.faces {
-            f.signature.validate()?;
-            if !seen.insert(&f.signature) {
-                return Err(error("duplicate face paint signature"));
-            }
-            if let Some(p) = &f.paint {
-                validate_fill(p)?;
-            }
-        }
-        seen.clear();
-        for e in &self.edges {
-            e.signature.validate()?;
-            if !seen.insert(&e.signature) {
-                return Err(error("duplicate edge paint signature"));
-            }
-            if let Some(s) = &e.stroke {
-                photocraft_vector::appearance::validate(&Appearance {
-                    items: vec![AppearanceItem::Stroke(StrokeItem { base: s.clone(), ..Default::default() })],
-                })
-                .map_err(error)?;
-            }
-        }
-        Ok(())
+pub fn validate_spec(spec: &LivePaintSpec) -> Result<()> {
+    if spec.faces.len() > MAX_REGIONS * 2 || spec.edges.len() > MAX_SEGMENTS * 2 {
+        return Err(error("live paint record budget exceeded"));
     }
-    pub fn set_face(&mut self, signature: Signature, paint: Option<Fill>) -> Result<()> {
-        if let Some(p) = &paint {
+    let mut seen = HashSet::new();
+    for f in &spec.faces {
+        signatures::validate(&f.signature)?;
+        if !seen.insert(&f.signature) {
+            return Err(error("duplicate face paint signature"));
+        }
+        if let Some(p) = &f.paint {
             validate_fill(p)?;
         }
-        let mut candidate = self.clone();
-        if let Some(record) = candidate.faces.iter_mut().find(|f| f.signature == signature) {
-            record.paint = paint;
-        } else {
-            candidate.faces.push(FacePaint { signature, paint });
-        }
-        candidate.validate()?;
-        *self = candidate;
-        Ok(())
     }
-    pub fn set_edge(&mut self, signature: Signature, stroke: Option<ShapeStroke>) -> Result<()> {
-        let mut candidate = self.clone();
-        if let Some(record) = candidate.edges.iter_mut().find(|e| e.signature == signature) {
-            record.stroke = stroke;
-        } else {
-            candidate.edges.push(EdgePaint { signature, stroke });
+    seen.clear();
+    for e in &spec.edges {
+        signatures::validate(&e.signature)?;
+        if !seen.insert(&e.signature) {
+            return Err(error("duplicate edge paint signature"));
         }
-        candidate.validate()?;
-        *self = candidate;
-        Ok(())
+        if let Some(s) = &e.stroke {
+            photocraft_vector::appearance::validate(&Appearance { items: vec![AppearanceItem::Stroke(StrokeItem { base: s.clone(), ..Default::default() })] })
+                .map_err(error)?;
+        }
     }
+    Ok(())
+}
+/// Sets or clears one face's paint; the spec is unchanged when the result would be invalid.
+pub fn set_face(spec: &mut LivePaintSpec, signature: Signature, paint: Option<Fill>) -> Result<()> {
+    if let Some(p) = &paint {
+        validate_fill(p)?;
+    }
+    let mut candidate = spec.clone();
+    if let Some(record) = candidate.faces.iter_mut().find(|f| f.signature == signature) {
+        record.paint = paint;
+    } else {
+        candidate.faces.push(FacePaint { signature, paint });
+    }
+    validate_spec(&candidate)?;
+    *spec = candidate;
+    Ok(())
+}
+/// Sets or clears one edge's stroke; the spec is unchanged when the result would be invalid.
+pub fn set_edge(spec: &mut LivePaintSpec, signature: Signature, stroke: Option<ShapeStroke>) -> Result<()> {
+    let mut candidate = spec.clone();
+    if let Some(record) = candidate.edges.iter_mut().find(|e| e.signature == signature) {
+        record.stroke = stroke;
+    } else {
+        candidate.edges.push(EdgePaint { signature, stroke });
+    }
+    validate_spec(&candidate)?;
+    *spec = candidate;
+    Ok(())
 }
 pub fn validate_fill(paint: &Fill) -> Result<()> {
     photocraft_vector::appearance::validate(&Appearance { items: vec![AppearanceItem::Fill(FillItem::new(paint.clone()))] }).map_err(error)
@@ -372,7 +369,7 @@ impl Graph {
     }
     /// Plain fill/edge paths, the only representation consumed by display and exporters.
     pub fn expand(&self, sources: &[Layer], spec: &LivePaintSpec) -> Result<Vec<Layer>> {
-        spec.validate()?;
+        validate_spec(spec)?;
         let mut layers = Vec::new();
         for (i, f) in self.faces.iter().enumerate() {
             if let Some(paint) = self.face_paint(i, sources, spec)? {
