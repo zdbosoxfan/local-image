@@ -14007,6 +14007,20 @@
           "url": "https://github.com/storytold/photocraft/commit/96f4256ced260f0466f09f8d11eb84d3209db8d0"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Mixer Brush: a load lasts for a length of stroke, not a number of dabs (#11943) (adapted: the distance travelled is kept in locals of apply_mixer_stroke, which runs the whole stroke in one closure, not in MixerState; upstream's mixer_live_tests.rs and mixer/reference_tests.rs have no counterpart here)",
+          "commit": "8d1a37a6f81d28a52eaf302f61ece229abe35dc1",
+          "ours": "crates/pc-paint/src/mixer.rs, crates/pc-paint/src/mixer_load_supply_tests.rs, crates/pc-paint/src/lib.rs, crates/pc-engine/src/brush_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/8d1a37a6f81d28a52eaf302f61ece229abe35dc1"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
