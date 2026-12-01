@@ -115,11 +115,14 @@ pub fn export_with(doc: &Document, scope: &ExportScope, opts: &ExportOptions, cx
         DesignUnits::Millimeters => ("mm", 25.4 / f64::from(scene.resolution_dpi)),
         DesignUnits::Inches => ("in", 1.0 / f64::from(scene.resolution_dpi)),
     };
+    let width = number(f64::from(rect.width()) * factor, opts.precision);
+    let height = number(f64::from(rect.height()) * factor, opts.precision);
+    if width == "0" || height == "0" {
+        return Err(invalid("precision rounds physical size to zero; use more decimal places"));
+    }
     let nl = if opts.minify { "" } else { "\n" };
     let mut out = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{}{unit}\" height=\"{}{unit}\" viewBox=\"{} {} {} {}\">{nl}",
-        number(f64::from(rect.width()) * factor, opts.precision),
-        number(f64::from(rect.height()) * factor, opts.precision),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{width}{unit}\" height=\"{height}{unit}\" viewBox=\"{} {} {} {}\">{nl}",
         rect.x0,
         rect.y0,
         rect.width(),
@@ -131,9 +134,6 @@ pub fn export_with(doc: &Document, scope: &ExportScope, opts: &ExportOptions, cx
     out.push_str(&w.body);
     out.push_str("</svg>");
     out.push_str(nl);
-    if number(f64::from(rect.width()) * factor, opts.precision) == "0" || number(f64::from(rect.height()) * factor, opts.precision) == "0" {
-        return Err(invalid("precision rounds physical size to zero; use more decimal places"));
-    }
     if out.len() > opts.max_bytes {
         return Err(ExportError::Budget("output bytes"));
     }
