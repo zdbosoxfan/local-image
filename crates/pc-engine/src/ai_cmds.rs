@@ -982,15 +982,6 @@ mod deep_document_tests {
             let before = surface_from(&doc, rect, &RgbFrame::from_rgb8(&composite_frame(&doc, rect).unwrap().to_rgb8()), |_, _| 1.0).unwrap().read_region(rect);
             let after = surface_from(&doc, rect, &composite_frame(&doc, rect).unwrap(), |_, _| 1.0).unwrap().read_region(rect);
             let err = |v: &[f32]| v.iter().zip(&source).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max) * 65535.0;
-            let levels = |v: &[f32]| v.as_chunks::<4>().0.iter().map(|p| (p[0] * 65535.0).round() as u32).collect::<std::collections::BTreeSet<_>>().len();
-            eprintln!(
-                "editor AI boundary {sample:?}: max error before {:.1}, after {:.2} 16-bit levels; distinct red levels before {}, after {} (source {})",
-                err(&before),
-                err(&after),
-                levels(&before),
-                levels(&after),
-                levels(&source)
-            );
             assert!(err(&after) <= 1.0, "{sample:?}: no 8-bit step remains ({})", err(&after));
             assert!(err(&before) > 50.0);
         }
