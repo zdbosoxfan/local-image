@@ -70,14 +70,23 @@ struct Retry {
     epoch: u64,
 }
 
+/// Strike bookkeeping; error recording and [`DeviceHealth::tick`] update it under one lock.
+#[derive(Default)]
+struct StrikeState {
+    /// Frames advanced by [`DeviceHealth::tick`].
+    frame: u64,
+    /// Frames with errors since the last decay.
+    strikes: u64,
+    /// The last frame with an error, plus one; 0 when none is remembered.
+    last_error_frame: u64,
+}
+
 #[derive(Default)]
 struct Inner {
     faulted: AtomicBool,
     fault: Mutex<Option<Fault>>,
     errors: AtomicU64,
-    /// Frame counter advanced by [`DeviceHealth::tick`].
-    /// (current frame, strikes since decay, last error frame + 1).
-    strike_state: Mutex<(u64, u64, u64)>,
+    strike_state: Mutex<StrikeState>,
     last_error: Mutex<Option<String>>,
     retry: Mutex<Retry>,
     /// wgpu itself reported the device lost (see [`DeviceHealth::device_lost`]).
@@ -159,11 +168,11 @@ impl DeviceHealth {
         // One strike per frame, however many errors the frame raised (an invalid object makes
         // every later use of it an error too).
         let mut state = self.0.strike_state.lock().unwrap_or_else(PoisonError::into_inner);
-        let frame = state.0.saturating_add(1);
-        if state.2 != frame {
-            state.2 = frame;
-            state.1 = state.1.saturating_add(1);
-            let strikes = state.1;
+        let frame = state.frame.saturating_add(1);
+        if state.last_error_frame != frame {
+            state.last_error_frame = frame;
+            state.strikes = state.strikes.saturating_add(1);
+            let strikes = state.strikes;
             drop(state);
             if strikes >= STRIKE_LIMIT {
                 self.mark(Fault::Error(format!("{line} (errors in {strikes} frames)")));
@@ -176,16 +185,16 @@ impl DeviceHealth {
     /// Advance a UI frame; strike recording and decay share one state transition.
     pub fn tick(&self) {
         let mut state = self.0.strike_state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.0 = state.0.saturating_add(1);
-        if state.2 != 0 && state.0.saturating_add(1).saturating_sub(state.2) >= DECAY_FRAMES {
-            state.1 = 0;
-            state.2 = 0;
+        state.frame = state.frame.saturating_add(1);
+        if state.last_error_frame != 0 && state.frame.saturating_add(1).saturating_sub(state.last_error_frame) >= DECAY_FRAMES {
+            state.strikes = 0;
+            state.last_error_frame = 0;
         }
     }
 
     /// Frames with errors not yet forgotten (see [`STRIKE_LIMIT`]).
     pub fn strikes(&self) -> u64 {
-        self.0.strike_state.lock().unwrap_or_else(PoisonError::into_inner).1
+        self.0.strike_state.lock().unwrap_or_else(PoisonError::into_inner).strikes
     }
 
     /// The last uncaptured error's first line.
@@ -272,8 +281,8 @@ impl DeviceHealth {
         }
         if fault.take().is_some() {
             let mut state = self.0.strike_state.lock().unwrap_or_else(PoisonError::into_inner);
-            state.1 = 0;
-            state.2 = 0;
+            state.strikes = 0;
+            state.last_error_frame = 0;
             self.0.faulted.store(false, Ordering::Release);
         }
         retry.until = None;
