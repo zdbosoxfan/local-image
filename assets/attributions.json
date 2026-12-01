@@ -145,7 +145,7 @@
         {
           "name": "vkdt",
           "used_for": "Primary Develop tools.",
-          "upstream": "src/pipe/modules/llap/reduce.comp, assemble.comp",
+          "upstream": "src/pipe/modules/llap/reduce.comp, assemble.comp (local deviation: LI Tone is the only highlights/shadows method; the unshipped multi-scale EIGF alternative (HsMethod, eigf_tone, key_for, the p_lum and p_eigf_gain kernels and the tg helper) is removed, and clips uses ClipConfidence::is_valid; the local-Laplacian code is unchanged)",
           "commit": "afc34256fb22bcaf6dcf6503d19d5f9a6f477af5",
           "ours": "crates/lc-pipeline/src/primary.rs, crates/lc-gpu/src/wgsl/primary.wgsl",
           "licence": "BSD-2-Clause",
@@ -190,7 +190,7 @@
         {
           "name": "darktable",
           "used_for": "darktable src/iop/denoiseprofile.c (wavelets, Y0U0V0, new VST), src/common/eaw.c (eaw_dn_decompose, accumulate) and src/common/math.h (fast_mexp2f), at 733bd69f32cac7ff5e41025115942772add1f088.",
-          "upstream": "src/iop/denoiseprofile.c",
+          "upstream": "src/iop/denoiseprofile.c (local deviation: the uncalled matrix_at helper is removed from detail.wgsl; no ported kernel changed)",
           "commit": "733bd69f32cac7ff5e41025115942772add1f088",
           "ours": "crates/lc-pipeline/src/detail/nr.rs, crates/lc-gpu/src/wgsl/detail.wgsl",
           "licence": "GPL-3.0-or-later",
@@ -503,7 +503,7 @@
         {
           "name": "darktable",
           "used_for": "Capture sharpening: Richardson–Lucy deconvolution of the luminance with a Gaussian point spread function (the sensor's and the lens's blur), applied only where the image has structure (a variance mask keeps flat, noisy areas and clipped highlights as they were), the colour following the luminance ratio.",
-          "upstream": "src/iop/demosaicing/capture.c (deconvolution, blend mask)",
+          "upstream": "src/iop/demosaicing/capture.c (deconvolution, blend mask; local deviation: sensor_clipped checks the clip-confidence plane with ClipConfidence::is_valid; the ported deconvolution and blend mask are unchanged)",
           "commit": "733bd69f32cac7ff5e41025115942772add1f088",
           "ours": "crates/lc-pipeline/src/capture.rs, crates/lc-gpu/src/capture.rs, crates/lc-gpu/src/wgsl/capture.wgsl",
           "licence": "GPL-3.0-or-later",
@@ -551,7 +551,7 @@
         {
           "name": "darktable",
           "used_for": "Vendor metadata adapter for the shared Develop lens model.",
-          "upstream": "src/iop/lens.cc (_init_coeffs_md_v2, _process_md; Sony/Fuji/Olympus/Panasonic radial models)",
+          "upstream": "src/iop/lens.cc (_init_coeffs_md_v2, _process_md; Sony/Fuji/Olympus/Panasonic radial models; local deviation: the lc-engine tests drop their lenscorr_ prefix and the module-level unwrap_used allow; bodies and assertions unchanged)",
           "commit": "733bd69f32cac7ff5e41025115942772add1f088",
           "ours": "crates/lc-engine/src/embedded_lens.rs, crates/lc-pipeline/src/optics.rs, crates/lc-gpu/src/wgsl/geom.wgsl",
           "licence": "GPL-3.0-or-later",
@@ -3177,7 +3177,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "photocraft-codecs: symmetric, depth- and metadata-preserving codecs for flat raster image formats.",
-          "upstream": "crates/codecs/src/lib.rs (local deviation: one private guard for the decoder panic boundary; calls tiff::decode_for_color directly)",
+          "upstream": "crates/codecs/src/lib.rs (local deviation: one private guard for the decoder panic boundary; calls tiff::decode_for_color directly; declares the Local Image avif encoder module, which upstream does not have, and no longer the removed avif_input module)",
           "commit": "ec7302f4b3d1f1c530ac39e744ccb17301d4ccda",
           "ours": "crates/pc-codecs/src/lib.rs",
           "licence": "MIT OR Apache-2.0",
@@ -4910,7 +4910,7 @@
         {
           "name": "DDColor",
           "used_for": "Neutral Lab input, original luminance + predicted chroma, nearest chroma resize.",
-          "upstream": "ddcolor/pipeline.py",
+          "upstream": "ddcolor/pipeline.py (local deviation: a cancelled model install, colourise or scratch run returns lightcraft_sysmem's Cancelled, which li_seg::is_cancelled recognises, instead of a plain \"cancelled\" error; the Lab pipeline is unchanged)",
           "commit": "2adb63f2656ac41cbdf7b894cddd94121a3faf13",
           "ours": "crates/li-seg/src/restoration.rs",
           "licence": "Apache-2.0",
@@ -6674,7 +6674,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Document palette and link data informed by VectorCraft color/src/swatch.rs and doc/src/swatches.rs, d522c1d7be4035bd4f4a84cd6ebfca44f5155092 (MIT OR Apache-2.0).",
-          "upstream": "crates/doc/src/swatches.rs",
+          "upstream": "crates/doc/src/swatches.rs (local deviation: the uncalled local export_warnings helper, which upstream does not have, is deleted and its ASE test, renamed ase_roundtrip_keeps_groups_and_global_spot_flags, keeps only the round-trip assertion)",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-doc/src/vector_design/swatches.rs",
           "licence": "MIT OR Apache-2.0",
@@ -10057,7 +10057,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "Photocraft desktop app.",
-          "upstream": "apps/photocraft/src/main.rs (local deviation: a control token, token file or automation workspace that cannot be configured exits with status 2, as a malformed control port does, instead of returning success)",
+          "upstream": "apps/photocraft/src/main.rs (local deviation: a control token, token file or automation workspace that cannot be configured exits with status 2, as a malformed control port does, instead of returning success; the inline-jobs variable is the INLINE_JOBS_ENV constant, and a test checks that docs/control-protocol.md names it)",
           "commit": "b3993e89b351b4dda9276de9eb16a3bf6bbf5580",
           "ours": "apps/local-image/src/main.rs",
           "licence": "MIT OR Apache-2.0",
@@ -10456,7 +10456,7 @@
         {
           "name": "rawler",
           "used_for": "Unmodified crates.io 0.8.0 dependency for Canon CR3 RAW/C-RAW/dual-pixel, compressed Fujifilm RAF and Olympus/OM ORF; fallback for any native Unsupported variant, and runtime camera calibration missing from our first-choice table.",
-          "upstream": "rawler/Cargo.toml",
+          "upstream": "rawler/Cargo.toml (local deviation: the Sony MRI preflight no longer runs a constant geometry(3880, 2608) check that could never fail; the asymmetric CFA test is renamed rawler_contract_preserves_asymmetric_cfa_rows_and_columns)",
           "commit": "ae01bcb2d0f8a74f9dfbb9f7b5c7e315c8e668b7",
           "ours": "crates/lc-raw/src/rawler_adapter.rs",
           "licence": "LGPL-2.1-only",
