@@ -60,7 +60,7 @@ pub fn register(id: &str, lut: Lut3d) {
 
 /// The LUT registered for profile `id`.
 pub fn get(id: &str) -> Option<Arc<Lut3d>> {
-    if !id.starts_with("lut:") {
+    if !is_lut_profile(id) {
         return None;
     }
     registry().read().unwrap_or_else(|e| e.into_inner()).get(id).cloned()
