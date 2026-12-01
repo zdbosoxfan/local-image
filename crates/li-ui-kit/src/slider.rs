@@ -273,7 +273,7 @@ fn paint_gradient(ui: &Ui, track: Rect, colors: Option<&[Color32]>) -> bool {
     }
 }
 
-/// Inherited hollow-thumb profile, with all palette roles supplied by theme tokens.
+/// Hollow-thumb slider colours; every palette role comes from theme tokens.
 #[derive(Clone, Copy)]
 pub struct HollowStyle {
     pub track: Color32,

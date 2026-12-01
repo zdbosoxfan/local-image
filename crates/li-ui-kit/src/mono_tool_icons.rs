@@ -1,4 +1,4 @@
-//! Monochrome tools retain their original two-pixel line geometry.
+//! Monochrome tool icons, drawn with the 2 px tool stroke.
 use egui::{Color32, Image};
 pub fn svg(name: &str) -> Option<&'static [u8]> {
     crate::icons::tool_svg(name)
