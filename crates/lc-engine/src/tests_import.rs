@@ -608,24 +608,6 @@ fn cube_luts_become_profiles() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
-/// LUT files (in a folder or picked) and zips that are missing or not a LUT are listed under
-/// `failed` with the reason.
-#[test]
-fn unreadable_luts_are_reported() {
-    let (src, lib) = (temp_dir("cubeunread"), temp_dir("cubeunreadlib"));
-    std::fs::create_dir_all(src.join("Looks")).unwrap();
-    std::fs::write(src.join("Looks/Bad.cube"), [0xff, 0xfe, 0x00]).unwrap(); // not a LUT
-    let mut s = Session::new().with_fs();
-    s.open_library(&lib, true).unwrap();
-    let paths = ["Looks", "Gone.cube", "Gone Bundle.zip"].map(|p| src.join(p).to_string_lossy().to_string());
-    let r = s.execute("profile.import", &json!({"paths": paths})).unwrap();
-    let mut failed: Vec<(&str, &str)> = r["failed"].as_array().unwrap().iter().map(|f| (f[0].as_str().unwrap(), f[1].as_str().unwrap())).collect();
-    failed.sort_unstable();
-    assert_eq!(failed.iter().map(|f| f.0).collect::<Vec<_>>(), ["Bad", "Gone", "Gone Bundle"], "{r}");
-    assert!(ids(&r, "imported") == 0 && failed.iter().all(|f| !f.1.is_empty()), "{r}");
-    let _ = (std::fs::remove_dir_all(&src), std::fs::remove_dir_all(&lib));
-}
-
 /// Profile import names every input it can't use in `failed` (a file that doesn't parse, a
 /// corrupt zip, a FIFO) instead of dropping it or waiting on it, still reads a named file without
 /// a LUT extension as .cube, and without a library on disk the imported LUT lives only in the
