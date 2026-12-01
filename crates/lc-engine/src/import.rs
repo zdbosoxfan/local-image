@@ -521,7 +521,10 @@ impl ScanInput {
                     local: p.local && !p.deleted,
                     ..Default::default()
                 };
-                by_path.insert(PathBuf::from(path), (p.id, c, p.content_hash.clone()));
+                // a virtual copy shares its original's file: the path is the original's
+                if p.copy_of.is_none() || !by_path.contains_key(Path::new(path)) {
+                    by_path.insert(PathBuf::from(path), (p.id, c, p.content_hash.clone()));
+                }
             }
             if !p.local
                 && let Some(h) = &p.content_hash
@@ -857,7 +860,10 @@ impl ImportJob {
         let mut by_hash = HashMap::new();
         for p in s.catalog.photos() {
             if let Source::File { path } = &p.source {
-                by_path.insert(path.clone(), (p.id, p.local, p.content_hash.clone()));
+                // a virtual copy shares its original's file: the path is the original's
+                if p.copy_of.is_none() || !by_path.contains_key(path.as_str()) {
+                    by_path.insert(path.clone(), (p.id, p.local, p.content_hash.clone()));
+                }
                 if p.local {
                     local_sizes.insert(path.clone(), p.file_size);
                 }
@@ -1651,8 +1657,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
             PreparedItem::Promote(id, fresh) => {
                 // the file was replaced since it was browsed: the record takes what it is now before it joins the library
                 if let Some(info) = &fresh {
-                    crate::cmd::convert::reload_ops(&s.catalog, id, info, &mut ops);
-                    stale.push(id);
+                    crate::cmd::convert::reload_ops(&s.catalog, id, info, &mut ops, &mut stale);
                 }
                 if s.catalog.photo(id).is_some_and(|p| p.local) {
                     ops.push(Op::SetLocal { id, local: false });

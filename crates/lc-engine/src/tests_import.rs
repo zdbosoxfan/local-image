@@ -1934,6 +1934,32 @@ fn a_browsed_file_replaced_since_is_read_again_before_it_joins_the_library() {
     let _ = std::fs::remove_dir_all(src);
 }
 
+/// A virtual copy of a browsed photo shares its file: when the replaced file joins the library, the copy's cached
+/// sources go too, and it renders what the file is now.
+#[test]
+fn a_virtual_copy_of_a_replaced_browsed_file_renders_the_new_file() {
+    let src = temp_dir("browsed-replaced-copy");
+    let a = src.join("a.png");
+    write_png(&a, 75);
+    let mut s = Session::new().with_fs();
+    let r = s.execute("library.import", &json!({"paths": [a], "local": true})).unwrap();
+    let id = lightcraft_catalog::PhotoId(r["imported"][0].as_u64().unwrap());
+    let r = s.execute("photo.virtualCopy", &json!({"ids": [id.0]})).unwrap();
+    let copy = lightcraft_catalog::PhotoId(r["ids"][0].as_u64().unwrap());
+    for p in [id, copy] {
+        let img = s.render_now(p, 64, 64).unwrap().image;
+        assert_eq!((img.width, img.height), (64, 43), "the browsed file, 48x32");
+    }
+    write_png_sized(&a, 9, 64, 40);
+    let r = s.execute("library.import", &json!({"paths": [a]})).unwrap();
+    assert_eq!(r["imported"], json!([id.0]), "the original joins the library, not its copy: {r}");
+    for p in [id, copy] {
+        let img = s.render_now(p, 64, 64).unwrap().image;
+        assert_eq!((img.width, img.height), (64, 40), "photo {} renders the file it has now", p.0);
+    }
+    let _ = std::fs::remove_dir_all(src);
+}
+
 /// A browsed file replaced by a copy of a photo the library has is a duplicate of that photo, and its record stays
 /// browsed.
 #[test]
