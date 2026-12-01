@@ -74,8 +74,8 @@ fn encode(value: &Value) -> Result<(Vec<u8>, usize), String> {
     Ok((writer.bytes, cost))
 }
 
-/// Check before raster projection or returning replacement bytes. The adapter's older
-/// infallible model-only API still returns an explicit warning on inadmissible fields.
+/// Check before raster projection or returning replacement bytes. `document_to_psd_with` cannot
+/// fail, so it reports inadmissible generation data as a warning (from `attach`).
 pub(crate) fn admit(doc: &Document) -> Result<(), crate::IoError> {
     let mut remaining = DOCUMENT_BYTES;
     for (_, _, layer) in doc.walk() {
