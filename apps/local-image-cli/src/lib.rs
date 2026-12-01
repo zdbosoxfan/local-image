@@ -920,6 +920,23 @@ mod tests {
         }
     }
 
+    /// `library` and `ai` without an action are usage errors naming the actions they take;
+    /// with `--help` they print the usage.
+    #[test]
+    fn a_command_group_without_an_action_lists_its_actions() {
+        let (code, _, err) = cli(&["library"]);
+        assert_eq!(code, 2);
+        assert!(err.starts_with("error: library needs an action: import, develop, export, snapshot, run or commands\n\n"), "{err}");
+        let (code, _, err) = cli(&["ai", "--json"]);
+        assert_eq!(code, 2);
+        assert!(err.starts_with("error: ai needs an action: doctor\n\n"), "{err}");
+        for group in ["library", "ai"] {
+            let (code, out, _) = cli(&[group, "-h"]);
+            assert_eq!(code, 0);
+            assert_eq!(out, USAGE);
+        }
+    }
+
     /// The Library is reachable from the CLI — import into a library folder, develop, export
     /// and snapshot, by file and by id.
     #[test]
