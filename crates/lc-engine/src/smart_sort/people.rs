@@ -254,8 +254,7 @@ impl PeopleEngine {
         self.store.ensure(&model)?;
         for person in &mut self.data.people {
             if person.centroid.is_empty() {
-                let keys: Vec<_> = person.seed_faces.iter().chain(&person.confirmed_faces).cloned().collect();
-                person.centroid = centroid(if keys.is_empty() { &person.cluster_faces } else { &keys }, &self.store, &model);
+                person.centroid = person_centroid(person, &self.store, &model);
             }
         }
         self.data.model = model.clone();
@@ -325,10 +324,14 @@ fn centroid(keys: &[FaceKey], store: &FacesStore, model: &str) -> Vec<f32> {
     }
     super::store::normalized(sum, DIM).unwrap_or_default()
 }
+/// Seed and confirmed faces define a person; an unnamed cluster falls back to its prototype faces.
+fn person_centroid(person: &Person, store: &FacesStore, model: &str) -> Vec<f32> {
+    let keys: Vec<_> = person.seed_faces.iter().chain(&person.confirmed_faces).cloned().collect();
+    centroid(if keys.is_empty() { &person.cluster_faces } else { &keys }, store, model)
+}
 fn refresh_centroids(data: &mut PeopleData, store: &FacesStore, model: &str) {
     for person in &mut data.people {
-        let keys: Vec<_> = person.seed_faces.iter().chain(&person.confirmed_faces).cloned().collect();
-        person.centroid = centroid(if keys.is_empty() { &person.cluster_faces } else { &keys }, store, model);
+        person.centroid = person_centroid(person, store, model);
     }
 }
 
