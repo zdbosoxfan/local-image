@@ -17416,6 +17416,19 @@
           "url": "https://github.com/storytold/craft-libs/commit/a2722537fc060aacdd8b2bd461f78bbd5f6cb6e5"
         },
         {
+          "name": "craft-libs",
+          "used_for": "fix(image-codecs): read the JPEGs zune-jpeg panics on with craft-jpeg (adapted: those files fall back to jpeg-decoder, as craft-jpeg is not in our tree)",
+          "commit": "159d7134d0c7cb45903864172122263353310401",
+          "ours": "crates/pc-codecs/src/codecs/jpeg.rs, crates/pc-codecs/tests/it/png_jpeg.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/craft-libs-LICENSE-APACHE",
+            "licenses/craft-libs-LICENSE-MIT",
+            "licenses/craft-libs-NOTICE"
+          ],
+          "url": "https://github.com/storytold/craft-libs/commit/159d7134d0c7cb45903864172122263353310401"
+        },
+        {
           "name": "vkdt",
           "author": "Johannes Hanika",
           "used_for": "The local-Laplacian reduce/assemble stencils and sampled construction in LI Tone, with Local Image's exposure remapping and rectangular pyramid extensions.",

@@ -203,7 +203,12 @@ fn decode_jpeg_scaled_inner(bytes: &[u8], limits: &Limits, max_size: Option<(u32
     let mut img = if scale.is_some() || meta.precision > 8 || non_interleaved {
         decode_jpeg_decoder(bytes, limits, meta.precision, scale.map(|(mw, mh)| scaled_request(w, h, mw, mh)))?
     } else {
-        decode_zune(bytes, limits)?
+        // zune-jpeg 0.5 asserts on some subsampled four-component frames whose first component
+        // isn't the largest (its upsampler's scratch row is sized from that component).
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_zune(bytes, limits))) {
+            Ok(img) => img?,
+            Err(_) => decode_jpeg_decoder(bytes, limits, meta.precision, None)?,
+        }
     };
     img.source_bit_depth = Some(meta.precision);
     img.source_float = Some(false);
