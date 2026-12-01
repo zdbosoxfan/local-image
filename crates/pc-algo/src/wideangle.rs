@@ -98,7 +98,7 @@ pub struct Camera {
 
 impl Camera {
     /// Resolves `Auto` and the focal length: 35 mm-equivalent `focal_mm × crop` over a 36 mm
-    /// long side; `0` picks a default (fisheye 8 mm-ish, perspective 24 mm).
+    /// long side; `0` picks a default (fisheye 12 mm, perspective 24 mm).
     pub fn new(p: &WideAngle, frame: Rect) -> Camera {
         let (w, h) = (frame.width().max(1) as f64, frame.height().max(1) as f64);
         let f35 = p.focal_length * p.crop_factor.max(0.1);
