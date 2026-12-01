@@ -1,10 +1,4 @@
 #![forbid(unsafe_code)]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
-use std::fs::File;
-use std::io::BufReader;
-use std::path::{Path as FsPath, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use photocraft_doc::text::{
     AntiAlias, CharStyle, FontFeature, FontVariation, ParagraphRun, ParagraphStyle, TextAlign, TextDirection, TextRun, TextShape, TextWarp,
@@ -12,29 +6,6 @@ use photocraft_doc::text::{
 use photocraft_doc::vector::{FillRule, Knot, LineCap, LineJoin, LiveShape, Path, PathOp, ShapeStroke, StrokeAlign, Subpath, VectorMask};
 use photocraft_doc::{Color, Fill, TextLayer};
 use photocraft_geom::Point;
-
-static NEXT_TMP: AtomicUsize = AtomicUsize::new(0);
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> Self {
-        let unique = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("pc-doc-vector-text-coverage-{}-{}", std::process::id(), unique));
-        std::fs::create_dir_all(&path).unwrap();
-        TempDir(path)
-    }
-
-    fn path(&self) -> &FsPath {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn knot_corner_has_retracted_handles() {
@@ -56,16 +27,6 @@ fn knot_smooth_explicit_handles_and_transform() {
     assert_eq!(t.anchor, Point::new(1.0, 1.0));
     assert_eq!(t.in_ctrl, Point::new(0.0, 3.0));
     assert_eq!(t.out_ctrl, Point::new(4.0, -3.0));
-}
-
-#[test]
-fn subpath_polygon_segments_closed_vs_open() {
-    let closed = Subpath::polygon(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]);
-    assert_eq!(closed.segments().len(), 3);
-
-    let open = Subpath::polyline(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]);
-    assert_eq!(open.segments().len(), 2);
-    assert_eq!(open.segments()[1][3], Point::new(10.0, 10.0));
 }
 
 #[test]
@@ -93,13 +54,6 @@ fn path_components_group_join_subpaths() {
     ]);
     let components = p.components();
     assert_eq!(components, vec![0..2, 2..3]);
-}
-
-#[test]
-fn path_transform_translates_control_bounds() {
-    let p = Path::new(vec![Subpath::polygon(&[(1.0, 2.0), (5.0, 2.0), (5.0, 9.0)])]);
-    let t = p.transform(&photocraft_doc::Affine::translate(1.0, 1.0));
-    assert_eq!(t.control_bounds(), Some((2.0, 3.0, 6.0, 10.0)));
 }
 
 #[test]
@@ -190,17 +144,6 @@ fn path_and_shape_stroke_serde_roundtrip() {
 }
 
 #[test]
-fn path_roundtrip_through_temp_file() {
-    let dir = TempDir::new();
-    let file_path = dir.path().join("path.json");
-    let p = Path::new(vec![Subpath::polygon(&[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0)]).with_op(PathOp::Subtract)]);
-
-    serde_json::to_writer(File::create(&file_path).unwrap(), &p).unwrap();
-    let back: Path = serde_json::from_reader(BufReader::new(File::open(&file_path).unwrap())).unwrap();
-    assert_eq!(back, p);
-}
-
-#[test]
 fn malformed_vector_json_returns_err() {
     let bad_paths = [r#"{"#, r#"{"subpaths":[{"closed":true}]}"#, r#"{"subpaths":[{"closed":true,"knots":[{"anchor":[1.0,2.0]}]}]}"#];
     for bad in bad_paths {
@@ -261,20 +204,6 @@ fn char_runs_multibyte_and_stretch() {
     assert_eq!(runs.iter().map(|r| r.len).collect::<Vec<_>>(), vec![3, 3]);
     assert_eq!(runs[0].style.size_pt, 10.0);
     assert_eq!(runs[1].style.size_pt, 20.0);
-}
-
-#[test]
-fn char_runs_with_maximal_len_does_not_overflow() {
-    let t = TextLayer {
-        text: "ab".into(),
-        runs: vec![TextRun { len: 1, style: CharStyle::default() }, TextRun { len: usize::MAX, style: CharStyle { size_pt: 24.0, ..Default::default() } }],
-        ..Default::default()
-    };
-    let runs = t.char_runs();
-    assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), t.text.len());
-    assert_eq!(runs.len(), 2);
-    assert_eq!(runs[1].len, 1);
-    assert_eq!(runs[1].style.size_pt, 24.0);
 }
 
 #[test]

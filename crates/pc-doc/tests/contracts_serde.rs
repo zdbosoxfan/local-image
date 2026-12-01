@@ -334,12 +334,6 @@ fn every_document_serde_enum_has_unique_discriminants() {
     assert_eq!(discriminant_errors(&models()), Vec::<String>::new());
 }
 #[test]
-fn unrelated_nested_tag_scopes_and_non_live_newtypes_are_unique() {
-    let errors: Vec<_> =
-        nesting_errors(&models()).into_iter().filter(|e| !e.contains("::LiveGroup::Repeat ") && !e.contains("::LiveGroup::Envelope ")).collect();
-    assert!(errors.is_empty(), "{}", errors.join("\n"));
-}
-#[test]
 fn all_nested_tag_keys_are_unique_in_each_json_object() {
     let errors = nesting_errors(&models());
     assert!(errors.is_empty(), "{}", errors.join("\n"));
