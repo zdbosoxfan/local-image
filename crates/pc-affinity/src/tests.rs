@@ -505,6 +505,17 @@ mod bounds {
     }
 
     #[test]
+    fn compound_nesting_error_does_not_claim_a_fixed_depth() {
+        // Native import caps nesting at 100 levels, below the outline reader's own 128.
+        let chain = (1..=101u32).map(|id| {
+            let operands = if id == 1 { Vec::new() } else { vec![F::Ref(id - 1)] };
+            F::Def(id, vec![tag(b"Comp")], vec![(tag(b"Chld"), F::Shared(operands))])
+        });
+        let result = crate::read(&document(chain.collect()), Limits { max_depth: 100, ..Limits::default() });
+        assert!(matches!(result, Err(Error::Limit("compound outlines nested too deeply"))), "{:?}", result.as_ref().err());
+    }
+
+    #[test]
     fn zero_width_records_are_rejected_before_expansion() {
         let bytes = synth::stream(&[(tag(b"Data"), F::Records(0, vec![Vec::new(); 1024]))]);
         assert_eq!(crate::stream::parse(&bytes).unwrap_err(), Error::Malformed("array longer than its data"));
