@@ -119,10 +119,6 @@ fn system() -> Vec<PathBuf> {
 
 fn probe() -> Result<PathBuf, Unavailable> {
     let env = std::env::var_os(ENV);
-    // Unit tests run on tract on every machine unless a library is named.
-    if cfg!(test) && env.is_none() {
-        return Err(Unavailable::Off);
-    }
     // Followed through links: the library sits beside the file, not beside a link to it.
     let exe = std::env::current_exe().ok().map(|e| if cfg!(unix) { std::fs::canonicalize(&e).unwrap_or(e) } else { e });
     decide(env.as_deref(), exe.as_deref(), &system(), Path::is_file)
@@ -642,13 +638,6 @@ mod tests {
         assert_eq!(decide(Some(OsStr::new("")), Some(exe), &system, everywhere), Ok(beside.clone()));
         assert_eq!(decide(None, Some(exe), &system, |p| p == system[0]), Ok(system[0].clone()));
         assert_eq!(decide(None, Some(exe), &system, |_| false), Err(Unavailable::NotFound(vec![beside, system[0].clone()])));
-    }
-
-    #[test]
-    fn unit_tests_stay_on_tract_unless_a_library_is_named() {
-        if std::env::var_os(ENV).is_none() {
-            assert_eq!(probe(), Err(Unavailable::Off));
-        }
     }
 
     #[test]

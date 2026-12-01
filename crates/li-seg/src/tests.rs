@@ -1038,8 +1038,8 @@ fn flexible_depth_models_keep_the_photos_aspect_ratio() {
     // a fixed one stays square
     let dir = temp_models();
     let depth = ModelSpec { size: 28, ..*Group::Depth.official() };
-    let flexible = Segmenter::load(&depth, &picked(&dir, "flex.onnx", None, Out::Map)).unwrap();
-    let fixed = Segmenter::load(&depth, &picked(&dir, "fixed.onnx", Some((28, 28)), Out::Map)).unwrap();
+    let flexible = on_tract(&depth, &picked(&dir, "flex.onnx", None, Out::Map));
+    let fixed = on_tract(&depth, &picked(&dir, "fixed.onnx", Some((28, 28)), Out::Map));
     let planned = || flexible.plans.as_ref().unwrap().built.lock().unwrap().iter().map(|(at, _)| *at).collect::<Vec<_>>();
     assert_eq!(planned(), [], "nothing is planned before a photo comes");
     let (w, h) = (90, 60);
@@ -1368,13 +1368,18 @@ fn conv_onnx(s: u64, channels: u64, layers: usize) -> Vec<u8> {
     })
 }
 
-/// A Fast-tier style segmenter (probability output) over the conv net.
+/// `spec`'s model at `path` on tract, whether or not ONNX Runtime is installed.
+fn on_tract(spec: &ModelSpec, path: &Path) -> Segmenter {
+    Segmenter::load_cfg_with(Config::of_spec(spec), |onnx| onnx.model_for_path(path)).unwrap()
+}
+
+/// A Fast-tier style segmenter (probability output) over the conv net, on tract.
 fn conv_segmenter(dir: &Path, s: u64, channels: u64, layers: usize) -> Segmenter {
     let p = dir.join("picked").join(format!("conv-{s}-{channels}-{layers}.onnx"));
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(&p, conv_onnx(s, channels, layers)).unwrap();
     let model = ModelSpec { size: s as usize, ..*tier_spec(false) };
-    Segmenter::load(&model, &p).unwrap()
+    on_tract(&model, &p)
 }
 
 fn test_photo(w: usize, h: usize) -> Vec<u8> {
@@ -1431,7 +1436,7 @@ fn cancel_stops_predict_at_the_next_model_stage() {
     let sky_spec = ModelSpec { size: 32, ..*spec("sky-mobileseg").unwrap() };
     let Task::Sky { classes, .. } = sky_spec.task else { panic!("sky-mobileseg is a sky model") };
     let sky_path = picked(&dir, "sky.onnx", Some((32, 32)), Out::Classes(classes));
-    let sky = Segmenter::load(&sky_spec, &sky_path).unwrap();
+    let sky = on_tract(&sky_spec, &sky_path);
     sky.predict_sky(&photo, 40, 40).unwrap();
     assert!(is_cancelled(&sky.predict_sky_with_cancel(&photo, 40, 40, &cancelled).unwrap_err()));
     let _ = std::fs::remove_dir_all(dir);

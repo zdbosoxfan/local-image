@@ -63,8 +63,10 @@ provider that fails a model moves it to the CPU; a library that will not load or
 leaves it on tract. The log says which library loaded and how long each model took on which
 provider. CLIP and the face models stay on tract, and Raw Denoise on the GPU path.
 
-The li-seg unit tests run on tract unless `LOCAL_IMAGE_ORT_DYLIB` names a library; they never look
-beside the test binary or in the system directories. The ignored `onnx_runtime_masks_match_tract` test (listed in `docs/GPU-VALIDATION.md`) compares the
+Tests find the library as the app does, so on a machine with one installed the li-seg, li-ai and
+app tests run their models on it; `LOCAL_IMAGE_ORT_DYLIB=off` keeps them on tract. The li-seg
+tests of tract's own behaviour (plans per shape, a cancel check per stage, thread counts) build
+their models on tract either way. The ignored `onnx_runtime_masks_match_tract` test (listed in `docs/GPU-VALIDATION.md`) compares the
 two runtimes on every provider (BiRefNet lite and any other official mask model in
 `LI_SEG_TEST_MODELS`, within 1/255):
 
