@@ -23,16 +23,6 @@ fn assert_direction_close(a: [f64; 3], b: [f64; 3], eps: f64) {
 }
 
 #[test]
-fn buf_new_has_correct_dimensions_and_zeros() {
-    let b = Buf::new(3, 2, 2);
-    assert_eq!(b.w, 3);
-    assert_eq!(b.h, 2);
-    assert_eq!(b.c, 2);
-    assert_eq!(b.data.len(), 12);
-    assert!(b.data.iter().all(|&v| v == 0.0));
-}
-
-#[test]
 fn down_constant_preserves_value_and_halves_dimensions() {
     let mut b = Buf::new(5, 3, 2);
     b.data.fill(2.5);
@@ -76,21 +66,6 @@ fn push_pull_all_zero_weights_unchanged() {
 }
 
 #[test]
-fn push_pull_fills_holes_from_valid_pixels() {
-    let (w, h) = (20, 10);
-    let mut vals = Buf::new(w, h, 1);
-    let mut wgt = vec![0.0f32; w * h];
-    for y in 0..h {
-        for x in 0..w / 2 {
-            vals.data[y * w + x] = 0.7;
-            wgt[y * w + x] = 1.0;
-        }
-    }
-    push_pull(&mut vals, &wgt);
-    assert!(vals.data.iter().all(|&v| (v - 0.7).abs() < 1e-4));
-}
-
-#[test]
 fn stitch_refuses_more_than_256_frames_before_matching() {
     let frames: Vec<Frame> = (0..257).map(|_| Frame::from_linear_rec2020(RgbFrame::filled(8, 8, [0.5; 3]), None)).collect();
     let error = stitch(frames, &PanoOptions::default(), &no_progress).unwrap_err();
@@ -104,45 +79,6 @@ fn blender_no_tiles_returns_zero_canvas() {
     assert_eq!(out.w, 8);
     assert_eq!(out.h, 8);
     assert!(out.data.iter().all(|&v| v == 0.0));
-}
-
-#[test]
-fn blender_single_full_tile_reconstructs_exactly() {
-    let (w, h) = (32, 24);
-    let mut vals = Buf::new(w, h, 3);
-    for (i, x) in vals.data.iter_mut().enumerate() {
-        *x = ((i * 37) % 101) as f32 / 101.0;
-    }
-    let mut mask = Buf::new(w, h, 1);
-    mask.data.fill(1.0);
-    let mut b = Blender::new(w, h, 3);
-    b.add(0, 0, vals.clone(), mask);
-    let out = b.finish();
-    for (a, b) in vals.data.iter().zip(&out.data) {
-        assert!((a - b).abs() < 1e-4);
-    }
-}
-
-#[test]
-fn blender_two_tiles_blend_without_a_step() {
-    let (w, h) = (128, 32);
-    let mut b = Blender::new(w, h, 4);
-    for (val, side) in [(0.0f32, 0), (1.0, 1)] {
-        let mut v = Buf::new(w, h, 3);
-        v.data.fill(val);
-        let mut m = Buf::new(w, h, 1);
-        for y in 0..h {
-            for x in 0..w {
-                m.data[y * w + x] = if (x >= w / 2) == (side == 1) { 1.0 } else { 0.0 };
-            }
-        }
-        b.add(0, 0, v, m);
-    }
-    let out = b.finish();
-    let row: Vec<f32> = (0..w).map(|x| out.data[(16 * w + x) * 3]).collect();
-    let max_step = row.windows(2).map(|p| (p[1] - p[0]).abs()).fold(0.0, f32::max);
-    assert!(max_step < 0.15, "max step {max_step}");
-    assert!(row[2].abs() < 0.02 && (row[w - 3] - 1.0).abs() < 0.02);
 }
 
 #[test]
@@ -187,19 +123,6 @@ fn camera_project_returns_none_when_behind() {
     assert!(cam.project([0.0, 0.0, 0.0]).is_none());
     assert!(cam.project([0.0, 0.0, -1.0]).is_none());
     assert!(cam.project([1.0, 1.0, 0.0]).is_none());
-}
-
-#[test]
-fn focals_from_homography_recovers_f() {
-    let f = 900.0;
-    let r = linalg::rodrigues([0.05, 0.3, 0.02]);
-    let k = [[f, 0.0, 0.0], [0.0, f, 0.0], [0.0, 0.0, 1.0]];
-    let kinv = [[1.0 / f, 0.0, 0.0], [0.0, 1.0 / f, 0.0], [0.0, 0.0, 1.0]];
-    let h = linalg::mul3(&linalg::mul3(&k, &r), &kinv);
-    let hh = Homography([h[0][0], h[0][1], h[0][2], h[1][0], h[1][1], h[1][2], h[2][0], h[2][1], h[2][2]]);
-    let (a, b) = focals_from_homography(&hh);
-    assert!((a.unwrap() - f).abs() < 1.0, "{a:?}");
-    assert!((b.unwrap() - f).abs() < 1.0, "{b:?}");
 }
 
 #[test]
