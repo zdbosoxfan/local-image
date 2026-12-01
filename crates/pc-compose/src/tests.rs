@@ -599,6 +599,39 @@ fn effect_maps_are_cached_and_invalidated_by_pixel_changes() {
 }
 
 #[test]
+fn group_effect_maps_track_child_blend_if_and_document_mode() {
+    use photocraft_doc::{BlendIf, BlendRange};
+    // The child's red (255) is above the Red "This Layer" white point, so Blend If hides it and
+    // the group's drop shadow has no shape.
+    let mut hiding = BlendIf::default();
+    hiding.set(1, [BlendRange { black: [0, 0], white: [100, 100] }, BlendRange::FULL]);
+    let mut child = solid_layer("child", Rect::new(10, 10, 30, 30), [1.0, 0.0, 0.0, 1.0]);
+    child.blend_if = hiding;
+    let mut group = Layer::group("g", vec![child]);
+    group.effects.items = vec![Effect::DropShadow(shadow(5.0, 90.0))];
+    let mut d = doc_white(40, 40);
+    d.layers.push(group);
+    let hidden = flatten(&d);
+    // A copy with a new group id cannot hit a cache entry made for the original.
+    let fresh = |d: &Document| {
+        let mut cold = d.clone();
+        cold.layers[1].id = Layer::raster("uncached", cold.pixel_format()).id;
+        flatten(&cold)
+    };
+
+    let mut shown = d.clone();
+    shown.layers[1].children_mut().unwrap()[0].blend_if = BlendIf::default();
+    let warm = flatten(&shown);
+    assert_ne!(warm.px, hidden.px, "showing the child must change the render");
+    assert!(warm.px == fresh(&shown).px, "a child's Blend If edit must invalidate the group's cached effects");
+
+    // Lab documents ignore Blend If, so the child and its shadow show again.
+    let mut lab = d.clone();
+    lab.mode = ColorMode::Lab;
+    assert!(flatten(&lab).px == fresh(&lab).px, "a document mode change must invalidate the group's cached effects");
+}
+
+#[test]
 fn channel_restrictions_keep_the_backdrop() {
     // Blue left out (Photoshop's Advanced Blending › Channels: R, G only).
     let mut d = doc_white(8, 8);
