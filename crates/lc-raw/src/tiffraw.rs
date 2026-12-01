@@ -710,7 +710,6 @@ mod lossy_tests {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod hostile_tile_tests {
     use super::*;
     use lightcraft_tiff::image::Layout;
