@@ -2,7 +2,6 @@
 //! The bridge fails explicitly rather than guessing. It never
 //! stores paint in names, caches, a global map or an unrelated live-group variant.
 use super::{Graph, LivePaintSpec, Result, error};
-use photocraft_doc::vector_design::exchange::ImportedScene;
 use photocraft_doc::{Document, Layer, LayerContent, LayerId};
 
 pub fn read_spec(layer: &Layer) -> Result<Option<LivePaintSpec>> {
@@ -20,7 +19,7 @@ pub fn write_spec(layer: &mut Layer, spec: &LivePaintSpec) -> Result<()> {
     spec.validate()?;
     let mut value = serde_json::to_value(spec).map_err(error)?;
     value.as_object_mut().ok_or_else(|| error("invalid live paint metadata"))?.insert("kind".into(), "live_paint".into());
-    layer.vector.live = Some(serde_json::from_value(value).map_err(|e| error(format!("00 LiveGroup::LivePaint data integration required: {e}")))?);
+    layer.vector.live = Some(serde_json::from_value(value).map_err(|e| error(format!("live paint data does not match the document schema: {e}")))?);
     Ok(())
 }
 pub fn project_document(source: &Document) -> Result<Document> {
@@ -52,19 +51,6 @@ pub fn project_document(source: &Document) -> Result<Document> {
         Ok(())
     }
     walk(&mut out.layers, 0, &mut next, &mut count)?;
-    // Established bounds-limited two-pass appearance cache preparation.
     crate::blend::prepare_caches(&mut out).map_err(error)?;
-    Ok(out)
-}
-pub fn project_scene(scene: &ImportedScene, format: photocraft_color::PixelFormat, patterns: &[photocraft_doc::Pattern]) -> Result<ImportedScene> {
-    let mut document = Document::new("Live Paint projection", scene.size, format.mode, format.sample);
-    document.id = photocraft_doc::DocId(0);
-    document.layers = scene.layers.clone();
-    document.symbols = scene.symbols.clone();
-    document.patterns = patterns.to_vec();
-    document.resolution_dpi = scene.resolution_dpi;
-    document.design_units = scene.units;
-    let mut out = scene.clone();
-    out.layers = project_document(&document)?.layers;
     Ok(out)
 }
