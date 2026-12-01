@@ -39,6 +39,7 @@ pub mod bounds;
 mod fx;
 pub mod plan;
 pub mod plan_cache;
+pub mod scaled_view;
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -2408,8 +2409,6 @@ mod tests {
         assert_eq!(tile_grid(Rect::new(0, 0, 300, 256)), Rect::new(0, 0, 512, 256));
     }
 }
-
-pub mod scaled_view;
 
 #[cfg(test)]
 #[test]
