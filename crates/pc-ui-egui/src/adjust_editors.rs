@@ -1009,15 +1009,12 @@ fn black_white(ui: &mut egui::Ui, v: &mut Value) -> Edit {
 /// of `e`.
 pub fn apply_auto(app: &mut PhotocraftApp, v: &mut Value, layer: Option<LayerId>, e: &mut Edit) {
     let p = layer.map_or(json!({}), |id| json!({"layer": id.0}));
-    match app.run("image.adjustments.blackWhite.auto", p) {
-        Ok(Value::Object(w)) => {
-            for (k, x) in w {
-                v[k] = x;
-            }
-            e.add(Edit::discrete(true));
+    // `run` reports a failure in the status bar.
+    if let Ok(Value::Object(w)) = app.run("image.adjustments.blackWhite.auto", p) {
+        for (k, x) in w {
+            v[k] = x;
         }
-        Ok(_) => {}
-        Err(err) => app.ui.status = err,
+        e.add(Edit::discrete(true));
     }
 }
 
@@ -1303,9 +1300,8 @@ pub fn layer_editor(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: LayerId, adj
             let rev = app.session.active().map(|s| s.revision);
             let mut p = values;
             p["layer"] = json!(id.0);
-            if let Err(err) = app.run("layer.setAdjustment", p) {
-                app.ui.status = err;
-            }
+            // `run` reports a failure in the status bar.
+            let _ = app.run("layer.setAdjustment", p);
             tone::keep_after_commit(app, id, rev);
         }
         app.live_adjust = None;
@@ -1375,6 +1371,18 @@ mod tests {
         h[200] = 1000;
         assert_eq!(auto_levels(&h), (10.0, 200.0));
         assert_eq!(auto_levels(&[0; 256]), (253.0, 255.0), "an empty histogram is no panic");
+    }
+
+    /// A failed Auto keeps the plain status `run` reported, not the raw engine text.
+    #[test]
+    fn black_white_auto_failure_keeps_the_plain_status() {
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        let (mut v, mut e) = (json!({}), Edit::default());
+        apply_auto(&mut app, &mut v, None, &mut e);
+        assert_eq!(app.ui.status, tl!("Open a photo first."));
+        assert!(app.ui.status_error);
+        assert_eq!(v, json!({}));
+        assert!(!e.changed);
     }
 }
 
