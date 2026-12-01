@@ -981,7 +981,7 @@ fn card(ui: &mut egui::Ui, s: &mut State, t: &Tokens, item: &Item, w: f32, names
         None if installed => {
             ui.label(RichText::new(tl!("Installed")).size(11.5).color(t.accent));
             if let Some(target) = removal_for(item) {
-                let tip = if li_ai::trash::available() { tl!("Remove (moves the files to the Trash)") } else { tl!("Remove (deletes the files)") };
+                let tip = if li_fs::trash::available() { tl!("Remove (moves the files to the Trash)") } else { tl!("Remove (deletes the files)") };
                 let r = crate::icons::button(ui, "trash", 22.0, false, tip);
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Remove")));
                 if r.clicked() {

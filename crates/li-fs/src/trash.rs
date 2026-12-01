@@ -144,7 +144,7 @@ fn record_into(path: &Path, trash: &Path, copy: bool) -> io::Result<PathBuf> {
                 let mut source = std::fs::File::open(path)?;
                 let permissions = source.metadata()?.permissions();
                 let copied = std::cell::RefCell::new(sha2::Sha256::default());
-                let result = li_fs::write_new_with(
+                let result = crate::write_new_with(
                     &dest,
                     &mut |out| {
                         use sha2::Digest;
@@ -181,7 +181,7 @@ fn record_into(path: &Path, trash: &Path, copy: bool) -> io::Result<PathBuf> {
                     },
                 );
                 if let Err(error) = result {
-                    retained_published_copy = li_fs::was_published(&error);
+                    retained_published_copy = crate::was_published(&error);
                     return Err(error);
                 }
                 created_copy = true;
@@ -401,7 +401,7 @@ mod tests {
         }
         let trash = root.join("Trash");
         {
-            let _fault = li_fs::fail_writes_after(3);
+            let _fault = crate::fail_writes_after(3);
             assert!(copy_to_trash_in(&path, &trash).is_err());
         }
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
@@ -428,10 +428,10 @@ mod tests {
         std::fs::write(&source, b"original photograph bytes").unwrap();
         let trash = root.join("Trash");
         let error = {
-            let _fault = li_fs::fail_published_cleanup();
+            let _fault = crate::fail_published_cleanup();
             copy_to_trash_in(&source, &trash).unwrap_err()
         };
-        assert!(li_fs::was_published(&error));
+        assert!(crate::was_published(&error));
         assert_eq!(std::fs::read(&source).unwrap(), b"original photograph bytes");
         assert_eq!(std::fs::read(trash.join("files/original.png")).unwrap(), b"original photograph bytes");
         let record = std::fs::read_to_string(trash.join("info/original.png.trashinfo")).unwrap();
