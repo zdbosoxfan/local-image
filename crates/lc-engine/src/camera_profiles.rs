@@ -87,13 +87,9 @@ pub fn file_name(model: &str) -> String {
     format!("{name}.json")
 }
 
-/// Read and validate a profile file.
+/// Read and validate a profile file (a regular file of at most [`MAX_FILE`] bytes).
 pub fn load(path: &Path) -> Result<CameraProfile, String> {
-    let size = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len();
-    if size > MAX_FILE {
-        return Err(format!("{}: {size} bytes is too large for a camera profile", path.display()));
-    }
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let bytes = li_fs::read::file(path, MAX_FILE, &lightcraft_sysmem::jobs::Interrupt::NONE).map_err(|e| format!("{}: {e}", path.display()))?;
     parse(&bytes, &path.display().to_string())
 }
 
