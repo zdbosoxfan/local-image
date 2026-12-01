@@ -298,11 +298,11 @@ pub fn mvc_membrane(w: usize, h: usize, mask: &[bool], diff: &[f32], ch: usize) 
     if len == 0 {
         return Vec::new();
     }
+    let mut out = vec![0.0f32; len];
+    if mask.len() < pixels || diff.len() < len {
+        return out;
+    }
     if ch > 8 {
-        let mut out = vec![0.0f32; len];
-        if mask.len() < pixels || diff.len() < len {
-            return out;
-        }
         for c0 in (0..ch).step_by(8) {
             let n = (ch - c0).min(8);
             let part: Vec<f32> = (0..w * h).flat_map(|i| diff[i * ch + c0..i * ch + c0 + n].iter().copied()).collect();
@@ -311,10 +311,6 @@ pub fn mvc_membrane(w: usize, h: usize, mask: &[bool], diff: &[f32], ch: usize) 
                 out[i * ch + c0..i * ch + c0 + n].copy_from_slice(&m[i * n..(i + 1) * n]);
             }
         }
-        return out;
-    }
-    let mut out = vec![0.0f32; len];
-    if mask.len() < pixels || diff.len() < len {
         return out;
     }
     let (lab, count) = components4(mask, w, h);
