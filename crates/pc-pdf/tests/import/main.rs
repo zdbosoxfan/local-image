@@ -207,7 +207,7 @@ fn pdf_import_tiling_and_mesh_have_safe_raster_fallback_warnings() {
     assert_eq!(p[3], 1.0);
 }
 #[test]
-fn pdf_import_export21_public_api_roundtrip_and_embedded_font_curves() {
+fn pdf_import_reads_back_an_export_and_its_embedded_font_curves() {
     use photocraft_doc::vector_design::exchange::ExportScope;
     use photocraft_doc::{Color, Fill, Layer, ShapeLayer, TextLayer};
     use photocraft_pdf::export::{ExportOptions, export};
@@ -222,7 +222,7 @@ fn pdf_import_export21_public_api_roundtrip_and_embedded_font_curves() {
         let before = photocraft_compose::flatten(&original);
         let after = photocraft_compose::flatten(&decoded);
         let max = before.px.iter().zip(&after.px).flat_map(|(a, b)| (0..4).map(move |i| (a[i] - b[i]).abs())).fold(0.0_f32, f32::max);
-        assert!(max <= 1.0 / 255.0, "21→22 render max {max}");
+        assert!(max <= 1.0 / 255.0, "export then import render max {max}");
     }
     let mut text = TextLayer {
         text: "PDF".into(),
