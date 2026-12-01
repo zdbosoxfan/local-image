@@ -64,6 +64,29 @@ downloads. The separately existing `ai_denoise_real_models_match_tract_on_5090` 
 original pinned-model prerequisite and opt-in schedule; it is not included by a broad
 `--ignored` command here.
 
+## Linux PDF-raster containment gates
+
+The system PDF renderer (`apps/local-image/src/services/pdf_raster.rs`: Poppler in a per-job
+systemd scope and a private bubblewrap namespace, with no unconfined retry) is covered only by
+the two ignored tests below. Hosted CI has no systemd user session or namespace entitlement, so
+run them on a Linux desktop with a systemd user session, bubblewrap, prlimit, ldd and Poppler
+(`pdfinfo`, `pdftoppm`) before a release candidate ships. Each command must report exactly one
+test passed.
+
+```sh
+cargo test --locked -p local-image --bin local-image \
+  services::pdf_raster::tests::pdf_raster_linux_runtime_geometry_calculator_cancel_and_output_limit \
+  -- --ignored --exact --nocapture --test-threads=1
+cargo test --locked -p local-image --bin local-image \
+  services::pdf_raster::tests::pdf_raster_parent_crash_reaps_namespace_descendants \
+  -- --ignored --exact --nocapture --test-threads=1
+```
+
+The first checks page geometry and pixels against independent oracles, cancellation and the
+output cap. The second kills the process that started a contained job and checks that every
+process in its scope exits; it starts `pdf_raster_owned_crash_child` itself, so do not run that
+child alone.
+
 ## Historical hardware results
 
 The develop GPU renderer (`lightcraft-gpu`) and the compositing GPU renderer (`photocraft-gpu`)
