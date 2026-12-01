@@ -7,7 +7,8 @@
 //! its ports, which are linear on the branch, and the walk resumes after the port that broke it.
 //! When the last tested commit fails the batch's packages too but the branch start passes them, an
 //! earlier port broke packages it was not tested on: the bisection covers every port since the
-//! start, and one that an earlier run made is dropped with all after it, and the walk starts over.
+//! start, and one that an earlier run made is dropped with all after it and the walk starts over,
+//! leaving its commit failed-tests rather than porting it again.
 //! Packages that fail at the branch start are left alone. The last commit whose tests passed is
 //! kept in `refs/auto-port/<repo>`: a run that dies leaves untested ports after it, and the next
 //! run drops them and walks their commits again.
@@ -175,7 +176,7 @@ fn auto_port(root: &Path, upstream: &'static Upstream, options: &Options, checks
     }
     let back = git_out(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).or_else(|_| git_out(root, &["rev-parse", "HEAD"]))?;
     let result = enter_branch(root, upstream).and_then(|(start, tested)| {
-        let mut walk = Walk { root, upstream, options, checks, start, tested, red: BTreeSet::new() };
+        let mut walk = Walk { root, upstream, options, checks, start, tested, red: BTreeSet::new(), failed: BTreeMap::new() };
         let result = walk.run();
         // A tool error drops the ports not yet tested; the next run walks their commits again.
         if let Err(e) = &result {
@@ -303,7 +304,8 @@ enum Tested {
     /// The run's kept port at this position broke the tests, saying this; the branch is just
     /// before it.
     Broke(usize, String),
-    /// A port an earlier run made broke the tests; the branch is just before it.
+    /// A port an earlier run made broke the tests; the branch is just before it, and its upstream
+    /// commit is in `Walk::failed`.
     Restart,
 }
 
@@ -318,6 +320,9 @@ struct Walk<'a> {
     tested: String,
     /// Packages whose tests fail at the branch start, before any port.
     red: BTreeSet<String>,
+    /// Upstream commits whose ports by an earlier run broke the tests and were dropped, with what
+    /// failed.
+    failed: BTreeMap<String, String>,
 }
 
 impl Walk<'_> {
@@ -382,7 +387,10 @@ impl Walk<'_> {
             if to_walk.contains(sha.as_str()) {
                 let subject = git_out(&clone, &["show", "-s", "--no-show-signature", "--format=%s", sha])?;
                 let touches = Touches::read(&clone, sha)?;
-                let fate = self.fate(sha, &subject, &map, auto, &clone, &touches, &open)?;
+                let fate = match self.failed.get(sha) {
+                    Some(why) => Fate::Left(State::FailedTests, "failed-tests", why.clone()),
+                    None => self.fate(sha, &subject, &map, auto, &clone, &touches, &open)?,
+                };
                 if matches!(fate, Fate::Left(state, ..) if state != State::Skipped) {
                     open.push((i, touches));
                 }
@@ -515,7 +523,16 @@ impl Walk<'_> {
                 let since = git_out(root, &["rev-list", "--reverse", "--first-parent", &format!("{}..{}", self.start, self.tested)])?;
                 let since: Vec<String> = since.lines().map(str::to_string).collect();
                 let (n, why) = self.bisect(&since, &packages, why_tested)?;
-                return Ok(commits.iter().position(|c| *c == since[n]).map_or(Tested::Restart, |k| Tested::Broke(k, why)));
+                if let Some(k) = commits.iter().position(|c| *c == since[n]) {
+                    return Ok(Tested::Broke(k, why));
+                }
+                let message = git_out(root, &["log", "-1", "--format=%B", &since[n]])?;
+                let sha = message
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Upstream commit "))
+                    .with_context(|| format!("{} is not a port but broke the tests: {why}", since[n]))?;
+                self.failed.insert(sha.to_string(), why);
+                return Ok(Tested::Restart);
             }
         }
         let mut red = BTreeSet::new();
@@ -594,8 +611,9 @@ fn report(upstream: &Upstream, cutoff: &str, new_cutoff: &str, walked: &[Walked]
     for w in kept {
         let Fate::Kept { ours, packages, merged, untested, .. } = &w.fate else { continue };
         let tests: Vec<String> = packages.iter().map(|p| format!("-p {p}")).collect();
+        let tests = if tests.is_empty() { "none".to_string() } else { format!("{} passed", tests.join(" ")) };
         let how = if *merged { "merged" } else { "clean" };
-        writeln!(out, "  {} {}  {}  {how}  tests: {} passed", &w.sha[..12], w.subject, ours.join(", "), tests.join(" "))?;
+        writeln!(out, "  {} {}  {}  {how}  tests: {tests}", &w.sha[..12], w.subject, ours.join(", "))?;
         for path in untested {
             writeln!(out, "    ported without upstream test {path}")?;
         }

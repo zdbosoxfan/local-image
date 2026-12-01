@@ -322,13 +322,34 @@ fn a_port_that_breaks_a_package_it_was_not_tested_on_is_dropped_when_a_later_run
         fixes.push(f.upstream("crates/algo/src/sharpen.rs", &lines("s", &fixed), &format!("Fix sharpen line {n}")));
     }
     f.upstream("crates/color/src/curve.rs", &lines("c", &[(2, "c 2 fixed")]), "Fix curve start");
-    f.auto_port(&mut FakeChecks::default())?;
+    let row = format!("{culprit}\tfailed-tests\tfailed-tests\tphotocraft-color::blur_feeds_curve");
+    // The walk after the drop reaches the culprit and the sharpen fixes but not the curve fix.
+    let limit = BATCH + 1;
+    f.auto_port_limited(limit, &mut FakeChecks::default())?;
+    assert_eq!(f.ledger(), std::slice::from_ref(&row), "the drop records the culprit");
+    assert!(!f.on_branch("crates/pc-algo/src/blur.rs").contains("BREAK"));
+    f.auto_port_limited(limit, &mut FakeChecks::default())?;
 
-    assert_eq!(f.ledger(), [format!("{culprit}\tfailed-tests\tfailed-tests\tphotocraft-color::blur_feeds_curve")]);
+    assert_eq!(f.ledger(), [row]);
     assert!(!f.on_branch("crates/pc-algo/src/blur.rs").contains("BREAK"));
     assert_eq!(f.on_branch("crates/pc-color/src/curve.rs"), lines("c", &[(2, "c 2 fixed")]).trim_end());
     let ported = git(&f.ours, &["log", "--format=%s", BRANCH]).lines().filter(|s| s.starts_with("Port photocraft ")).count();
     assert_eq!(ported, fixes.len() + 1, "every sharpen fix and the curve fix");
+    Ok(())
+}
+
+#[test]
+fn a_port_outside_every_package_is_reported_untested() -> Result<()> {
+    let f = Fixture::new("auto-port-no-package");
+    let map = std::fs::read_to_string(f.ours.join("docs/upstream-paths.toml"))?.replace("[photocraft.map]\n", "[photocraft.map]\n\"notes/\" = \"notes/\"\n");
+    write_file(&f.ours, "docs/upstream-paths.toml", &map);
+    f.set_cutoff(&git(&f.clone, &["rev-parse", "HEAD"]));
+    let note = f.upstream("notes/blur.txt", "blur notes\n", "Add blur notes");
+    let mut checks = FakeChecks::default();
+    let (report, _) = f.auto_port(&mut checks)?;
+
+    assert!(report.contains(&format!("  {} Add blur notes  notes/blur.txt  clean  tests: none\n", &note[..12])), "{report}");
+    assert_eq!(checks.runs, Vec::<BTreeSet<String>>::new());
     Ok(())
 }
 
