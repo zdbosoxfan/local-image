@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn shared_matte_host_dispatch_contract() {
+fn subject_matting_runs_only_for_refined_subject_masks() {
     use lightcraft_develop::{Mask, MaskComponent, MaskOp, MaskShape, SegMask};
     let mut mask = Mask {
         refine: 100.0,
