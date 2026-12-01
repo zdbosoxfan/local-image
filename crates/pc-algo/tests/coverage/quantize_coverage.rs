@@ -189,8 +189,8 @@ fn palette_kind_from_id_round_trips() {
     ];
     for (id, kind) in cases {
         assert_eq!(PaletteKind::from_id(id), Some(kind));
-        assert_eq!(PaletteKind::from_id("bogus"), None);
     }
+    assert_eq!(PaletteKind::from_id("bogus"), None);
 }
 
 #[test]
