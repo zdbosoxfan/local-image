@@ -175,8 +175,8 @@ pub fn apply_filter_to_surface_in(
     if id == crate::develop_filter_cmds::DEVELOP {
         return crate::develop_filter_cmds::apply_to_surface(id, params, surf, canvas, profile);
     }
-    // Liquify / Puppet Warp / Perspective Warp smart filters (distort_cmds).
-    if let Some(out) = crate::distort_cmds::apply_to_surface(id, params, surf, canvas) {
+    // Liquify / Puppet Warp / Perspective Warp / Cage smart filters (distort_cmds).
+    if let Some(out) = crate::distort_cmds::apply_to_surface(id, params, surf, canvas)? {
         return Ok(Some(out));
     }
     // Lens Correction / Adaptive Wide Angle / Camera Raw smart filters (lens_cmds).
