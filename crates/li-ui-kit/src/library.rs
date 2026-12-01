@@ -1,4 +1,4 @@
-//! Library profile of the canonical token union; standalone defaults retain LightCraft's look.
+//! Library profile of the shared tokens; standalone defaults give LightCraft's look.
 use crate::theme::{LibraryRoles, Tokens};
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, Visuals};
 
@@ -44,11 +44,11 @@ pub(crate) fn map_roles(t: &mut Tokens) {
     t.library.pick = text;
     t.library.reject = readable_text(palette.danger, palette.chrome);
     t.library.caution = readable_text(palette.warning, palette.chrome);
-    // Image badges keep their existing amber when the light chrome warning darkens.
+    // Image badges stay amber when the light chrome warning darkens.
     t.library.overlay_caution =
         if palette.kind == crate::theme::ThemeKind::StudioLight { readable_text(Color32::from_rgb(190, 130, 20), palette.chrome) } else { t.library.caution };
 }
-/// The hosted Library profile retains metrics and all pre-existing contrast adjustments.
+/// Library tokens hosted in a themed app: the theme palette with Library metrics and contrast-adjusted text.
 pub fn for_kind(kind: crate::theme::ThemeKind) -> Tokens {
     let mut t = Tokens::for_kind(kind);
     let palette = t;
@@ -146,12 +146,12 @@ pub fn curve_color(t: &Tokens, channel: &str) -> Color32 {
 /// Standard Develop section content inset.
 pub const PANEL_CONTENT_MARGIN: egui::Margin = egui::Margin { left: 24, right: 22, top: 4, bottom: 4 };
 
-/// Existing Library Preferences body width, shared by standalone and hosted rows.
+/// Library Preferences body width, shared by standalone and hosted rows.
 pub const PREFERENCES_BODY_WIDTH: f32 = 560.0;
 pub const CONTROL_FONT_SIZE: f32 = 13.0;
 pub const BUTTON_FONT_SIZE: f32 = 11.5;
 pub const DROPDOWN_ARROW_SPACE: f32 = 20.0;
 
 pub const FONT_SEMIBOLD: &str = "semibold";
-/// Shared inset for controls in a Develop section, matching the inherited panel grammar.
+/// Inset for controls in a Develop section; the same margin as [`PANEL_CONTENT_MARGIN`].
 pub const DEVELOP_INSET: egui::Margin = PANEL_CONTENT_MARGIN;

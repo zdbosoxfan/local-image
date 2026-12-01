@@ -34,7 +34,7 @@ impl<'a> Histogram<'a> {
     }
 }
 
-/// Shared editor histogram shell. Uses exact RGB ribbons and retains its inherited scope style.
+/// Shared editor histogram shell: exact RGB ribbons in the editor scope style.
 pub fn editor(ui: &mut egui::Ui, h: Histogram<'_>, height: f32, label: &str) -> egui::Response {
     let t = Tokens::get(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width().max(1.0), height.max(1.0)), egui::Sense::hover());
@@ -114,7 +114,7 @@ fn smooth(bins: Bins<'_>) -> [f32; BINS] {
     })
 }
 
-/// Library profile: inherited square-root display scale, luma fill and neutral greyscale trace.
+/// Library profile: square-root display scale, luma fill and neutral greyscale trace.
 /// Only display curves are filtered. Histogram/clipping statistics are never changed.
 pub fn paint_library(p: &egui::Painter, plot: Rect, h: Histogram<'_>, t: &Tokens) {
     if !plot.is_finite() || !plot.is_positive() || !plot.size().is_finite() {

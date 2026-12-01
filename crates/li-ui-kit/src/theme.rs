@@ -326,7 +326,7 @@ impl Tokens {
         self.histogram_color(mask).gamma_multiply(0.3)
     }
 
-    /// Library scopes preserve the inherited display hues, independent of chrome/accent.
+    /// Library scope hues, fixed regardless of chrome and accent.
     pub fn histogram_library_color(&self, channel: usize) -> Color32 {
         match channel {
             0 => Color32::from_rgb(0xdf, 0x39, 0x39),
@@ -653,7 +653,7 @@ pub mod live {
     }
 }
 
-/// Inherited pill-tab metrics, shared by dock tabs and the module picker.
+/// Pill-tab metrics, shared by dock tabs and the module picker.
 pub const PILL_TAB_FONT_SIZE: f32 = 12.5;
 pub const PREFERENCES_TAB_HEIGHT: f32 = 22.0;
 pub const PREFERENCES_TAB_INSET: f32 = 8.0;
@@ -690,11 +690,11 @@ pub struct LibraryRoles {
     pub overlay_reject: Color32,
     /// Unselected Upright guides, paired with an overlay_bg outline over photo pixels.
     pub overlay_guide: Color32,
-    /// Preview warning glyphs over imagery retain their pre-chrome-adjustment foreground.
+    /// Warning glyphs over preview imagery. They stay amber on light chrome, where `caution` darkens.
     pub overlay_caution: Color32,
     pub metrics: Metrics,
 }
-/// Inherited Library/Develop layout in points, independent of the active palette.
+/// Library/Develop layout in points, independent of the active palette.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub top_bar_h: f32,
@@ -756,7 +756,7 @@ impl Default for LibraryRoles {
     }
 }
 
-/// Inherited editor slider and Classic bevel roles, shared by reusable controls.
+/// Editor slider and Classic bevel colours, shared by reusable controls.
 #[derive(Clone, Copy, Debug)]
 pub struct SliderColors {
     pub knob: Color32,

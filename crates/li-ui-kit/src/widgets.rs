@@ -1,10 +1,10 @@
-//! Shared widget backend with the inherited Editor and Library visual profiles.
+//! Shared widget backend with the Editor and Library visual profiles.
 //! Callers translate labels and retain domain state; geometry, painting and interaction live here.
 use crate::theme::{self, Tokens};
 use crate::widget_style as m;
 use egui::{Align2, Color32, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
-/// Existing application profiles; a profile selects presentation, never persisted document data.
+/// Application visual profile; it selects presentation, never persisted document data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Profile {
     Editor,
@@ -300,7 +300,7 @@ pub fn icon_button(ui: &mut Ui, size: Vec2, selected: bool, enabled: bool, label
     resp
 }
 
-/// Shared checkbox policy, with native Library and inherited Spectrum presentations.
+/// Shared checkbox policy: egui's native checkbox for Library, the Spectrum-style box for Editor.
 pub fn checkbox(ui: &mut Ui, on: &mut bool, label: &str, profile: Profile) -> Response {
     if profile == Profile::Library {
         return ui.add(egui::Checkbox::new(on, label));

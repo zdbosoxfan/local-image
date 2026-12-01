@@ -1,5 +1,4 @@
-//! Colour tool-icon mode, shared by both app shells: a subtle family tint on the same monochrome
-//! line icons (owner decision 2026-10-13; the Glossy Duotone colour artwork is retired).
+//! Colour tool-icon mode, shared by both app shells: a subtle family tint on the same monochrome line icons.
 //! Families group tools the way Photoshop and Lightroom users scan a toolbar: selection, retouch,
 //! paint, shapes, transform, measure, colour sampling and Liquify. `grey` keeps the theme icon colour.
 
@@ -177,8 +176,7 @@ pub static TOOL_FAMILIES: &[(&str, &str)] = &[
     ("zoom-in", "grey"),
 ];
 
-/// The family hue drawn on dark and on light themes (a lighter and a deeper shade of one hue,
-/// carried over from the retired Glossy Duotone families so tools keep their colour coding).
+/// The family hue drawn on dark and on light themes (a lighter and a deeper shade of one hue).
 /// `None` for neutral families, which stay in the theme's icon colour.
 pub fn family_hue(family: &str) -> Option<(Color32, Color32)> {
     let (dark, light) = match family {
@@ -199,7 +197,7 @@ pub fn family(name: &str) -> Option<&'static str> {
     TOOL_FAMILIES.iter().find(|(n, _)| *n == name).map(|(_, f)| *f)
 }
 
-/// Develop's string-valued tool controls, shared with the cross-app coverage audit.
+/// Develop's string-valued tool controls and their icon names. The icon coverage tests read it too.
 pub static DEVELOP_TOOL_ICONS: &[(&str, &str)] = &[
     ("presets", "presets"),
     ("edit", "develop-edit"),
