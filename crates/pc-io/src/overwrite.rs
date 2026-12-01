@@ -97,8 +97,10 @@ pub fn export_over_original(doc: &Document, original: &[u8], jpeg_quality: u8) -
     }
     img.icc = source.icc;
     img.meta = source.meta;
+    // IFD1 describes the old thumbnail. Camera/EXIF/GPS entries keep their original offsets;
+    // only that directory is unlinked, so fast thumbnail loaders decode the replacement pixels.
     if let Some(exif) = &mut img.meta.exif {
-        drop_exif_thumbnail(exif);
+        lightcraft_tiff::exif::drop_thumbnail(exif);
     }
     // The replacement is flattened: stale private layer data must not override the new pixels.
     img.meta.photoshop_layers = None;
@@ -137,12 +139,6 @@ fn admit_overwrite_size(size: u64) -> Result<(), IoError> {
         ));
     }
     Ok(())
-}
-
-/// IFD1 describes the old thumbnail. Leave camera/EXIF/GPS entries and their original offsets
-/// intact, but unlink that directory so fast thumbnail loaders decode the replacement pixels.
-fn drop_exif_thumbnail(exif: &mut [u8]) {
-    lightcraft_tiff::exif::drop_thumbnail(exif);
 }
 
 /// Patch dimensions in the original Exif allocation. Rebuilding its TIFF tree would
@@ -333,7 +329,7 @@ fn preserve_jpeg_metadata(original: &[u8], encoded: &[u8], (width, height): (u32
             let upright = lightcraft_tiff::exif::upright(&segment[10..]);
             let mut payload = upright.into_owned();
             update_exif_dimensions(&mut payload, width, height)?;
-            drop_exif_thumbnail(&mut payload);
+            lightcraft_tiff::exif::drop_thumbnail(&mut payload);
             segment[10..].copy_from_slice(&payload);
         } else if segment[1] == 0xe1 && segment[4..].starts_with(JPEG_XMP) {
             let begin = 4 + JPEG_XMP.len();
