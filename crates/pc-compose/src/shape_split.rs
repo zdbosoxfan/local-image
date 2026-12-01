@@ -295,13 +295,7 @@ pub fn split(sh: &ShapeLayer, canvas: Rect, depth: SampleType) -> Option<(Surfac
     let (fb, sb) = if scoped { (fb.intersect(&canvas), sb.intersect(&canvas)) } else { (fb, sb) };
     let mut parts = (fill.render(fmt, fb), stroke.render(fmt, sb));
     if let Some(cache) = &sh.cache {
-        let region = if cb.is_empty() {
-            sb
-        } else if sb.is_empty() {
-            cb
-        } else {
-            cb.union(&sb)
-        };
+        let region = cb.union(&sb);
         fit_stroke(&parts.0, &mut parts.1, cache, if scoped { region.intersect(&canvas) } else { region });
     }
     let bounds = (crate::bounds::content_bounds(&parts.0), crate::bounds::content_bounds(&parts.1));
