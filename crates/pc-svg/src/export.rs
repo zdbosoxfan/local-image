@@ -317,6 +317,13 @@ fn layer_bounds(layers: &[Layer], doc: &Document, cx: &mut ExportContext<'_>, ra
     Ok(rect)
 }
 
+/// A pixel mask, or a vector mask that only an alpha image can carry (density, feather, or an
+/// inverted empty path), is written as an SVG soft mask.
+fn soft_mask_needed(layer: &Layer) -> bool {
+    layer.mask.as_ref().is_some_and(|m| m.enabled)
+        || layer.vector_mask.as_ref().is_some_and(|m| m.enabled && (m.density != 1.0 || m.feather != 0.0 || m.path.is_empty() && m.path.inverted))
+}
+
 /// Bound compressed allocation and observe cancellation during encoder writes.
 struct PngSink<'a> {
     bytes: Vec<u8>,
@@ -580,8 +587,7 @@ impl Writer<'_, '_, '_> {
                 self.label = None;
                 continue;
             }
-            let soft_mask = layer.mask.as_ref().is_some_and(|m| m.enabled)
-                || layer.vector_mask.as_ref().is_some_and(|m| m.enabled && (m.density != 1.0 || m.feather != 0.0 || m.path.is_empty() && m.path.inverted));
+            let soft_mask = soft_mask_needed(layer);
             if soft_mask {
                 let mask = self.soft_mask(layer)?;
                 attrs.push_str(&format!(" mask=\"url(#{mask})\""));
@@ -680,9 +686,7 @@ impl Writer<'_, '_, '_> {
         Ok(())
     }
     fn raster_reason(&mut self, l: &Layer) -> bool {
-        let mask = l.mask.as_ref().is_some_and(|m| m.enabled)
-            || l.vector_mask.as_ref().is_some_and(|m| m.enabled && (m.density != 1.0 || m.feather != 0.0 || m.path.is_empty() && m.path.inverted));
-        if mask {
+        if soft_mask_needed(l) {
             self.warn("masks", "Soft alpha masks were embedded as PNG; their artwork remains native where supported.");
         }
         let mut fallback =
