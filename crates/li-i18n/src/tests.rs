@@ -494,3 +494,18 @@ fn one_registry_resolves_both_engines_codes() {
     let scripts: Vec<&str> = Lang::ALL.into_iter().map(Lang::script).collect();
     assert_eq!(scripts, ["Latn", "Jpan", "Hans", "Hant", "Latn", "Cyrl", "Latn", "Latn", "Latn", "Kore", "Latn", "Latn", "Latn"]);
 }
+
+/// ISO times are read by their separators, not by fixed offsets alone: a minute-precision time
+/// keeps its zone suffix intact and a truncated or misplaced time is rejected.
+#[test]
+fn iso_times_are_read_by_their_separators() {
+    use crate::calendar::{iso_seconds, normalize_iso, shift_iso};
+    assert_eq!(iso_seconds("2026-04-01T10:00+02:00"), iso_seconds("2026-04-01T10:00:00"));
+    assert_eq!(shift_iso("2026-04-01T10:00+02:00", 60).as_deref(), Some("2026-04-01T10:01:00+02:00"));
+    assert_eq!(normalize_iso("2026-04-01T99"), None);
+    assert_eq!(normalize_iso("2026-04-01T10:00:0"), None);
+    assert_eq!(iso_seconds("2026/04/01"), None);
+    assert_eq!(iso_seconds("2026-04-01T10-00-00"), None);
+    assert_eq!(normalize_iso("2026-04-01").as_deref(), Some("2026-04-01T00:00:00"));
+    assert_eq!(normalize_iso(" 2026-04-01 10:05 ").as_deref(), Some("2026-04-01T10:05:00"));
+}
