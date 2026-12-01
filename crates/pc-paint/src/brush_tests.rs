@@ -953,7 +953,7 @@ fn soft_round_brushes_take_the_continuous_path_and_others_stamp() {
         ..soft(0.1, 0.5)
     };
     assert!(p.continuous_coverage());
-    // Hard brushes render exactly as before (the stamp path).
+    // Hard brushes take the stamp path: identical to `new_stamped`.
     let h = BrushSettings { hardness: 1.0, ..soft(0.05, 0.3) };
     let (a, b) = (stroke(&h, false), stroke(&h, true));
     for x in (30..370).step_by(7) {
@@ -1021,21 +1021,6 @@ fn continuous_click_is_one_dab_and_chunking_is_invariant() {
     }
     let end = inc.coverage_at(275, 60 + ((49.0f64 * 0.2).sin() * 20.0) as i32);
     assert!(tail.is_some_and(|t| (t - end).abs() < 1e-6), "{tail:?} vs {end}");
-}
-
-#[test]
-#[ignore = "timing"]
-fn continuous_timing() {
-    for (size, spacing) in [(500.0, 0.25), (500.0, 0.01), (60.0, 0.25)] {
-        let b = BrushSettings { size, hardness: 0.0, spacing, flow: 0.3, ..brush() };
-        for stamped in [false, true] {
-            let t = std::time::Instant::now();
-            let mut r = if stamped { StrokeRenderer::new_stamped(&b, None, 1.0) } else { StrokeRenderer::new(&b, None, 1.0) };
-            r.push(&line(0.0, 2000.0, 300.0));
-            r.finish();
-            eprintln!("TIMING size {size} spacing {spacing} stamped {stamped}: {:?}", t.elapsed());
-        }
-    }
 }
 
 /// Primary and Dual Brush dabs of a stroke (the generator, as the renderer drives it).
