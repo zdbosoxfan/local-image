@@ -86,8 +86,7 @@ impl State {
         self.cancel(session);
         self.open = true;
         self.first_frame = true;
-        let preset = if available(prefs.last_preset) { prefs.last_preset } else { Preset::Logo };
-        self.set_preset(preset);
+        self.set_preset(prefs.last_preset);
         self.zoom = 1.;
         self.pan = Vec2::ZERO;
         self.error = None;
@@ -240,9 +239,6 @@ impl State {
         self.apply_job
     }
 }
-fn available(_: Preset) -> bool {
-    true
-}
 fn preset_label(preset: Preset) -> &'static str {
     match preset {
         Preset::Logo => tl!("Logo"),
@@ -263,10 +259,7 @@ pub fn controls(ui: &mut Ui, state: &mut State, session: &mut Session, prefs: &m
     let mut changed = false;
     egui::ComboBox::from_label(tl!("Preset")).selected_text(preset_label(state.params.preset)).show_ui(ui, |ui| {
         for preset in PRESETS {
-            let r = ui
-                .add_enabled(available(preset), egui::Button::selectable(state.params.preset == preset, preset_label(preset)))
-                .on_disabled_hover_text(tl!("Centreline tracing is not available yet"));
-            if r.clicked() {
+            if ui.add(egui::Button::selectable(state.params.preset == preset, preset_label(preset))).clicked() {
                 state.set_preset(preset);
                 prefs.last_preset = preset;
                 changed = true;
