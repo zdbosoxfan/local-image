@@ -127,8 +127,9 @@ fn place(
     moved_since: &dyn Fn(&str) -> Result<bool>,
     from: &str,
 ) -> Result<Result<(String, Vec<Landed>), String>> {
-    let Some((split, name)) = origin(clone, sha, from)? else {
-        return Ok(Err(format!("could not find where upstream's {from} began")));
+    let (split, name) = match origin(clone, sha, from)? {
+        Ok(origin) => origin,
+        Err(why) => return Ok(Err(why)),
     };
     let donor = match donor(clone, &split, &name)? {
         Ok(donor) => donor,
@@ -160,19 +161,21 @@ fn place(
 }
 
 /// The commit where the history of `path` before `sha` began, following exact renames, and the
-/// name the file had there.
-fn origin(clone: &Path, sha: &str, path: &str) -> Result<Option<(String, String)>> {
+/// name the file had there, or why not. A copy is refused: the history before it is that of the
+/// file copied, not this one's.
+fn origin(clone: &Path, sha: &str, path: &str) -> Result<Result<(String, String), String>> {
     let log = follow_log(clone, "-M100%", &format!("{sha}^"), path)?;
-    // A commit id on its own line, then `<status>\t<path>` lines.
+    // A commit id on its own line, then `<status>\t<path>` lines; `R|C<score>\t<old>\t<new>` at a rename or copy.
     let mut commit = "";
     for line in log.lines().filter(|l| !l.is_empty()) {
-        match line.strip_prefix("A\t") {
-            Some(name) => return Ok(Some((commit.to_string(), name.to_string()))),
-            None if !line.contains('\t') => commit = line,
-            None => {}
+        match line.split('\t').collect::<Vec<_>>()[..] {
+            [id] => commit = id,
+            ["A", name] => return Ok(Ok((commit.to_string(), name.to_string()))),
+            [status, old, _] if status.starts_with('C') => return Ok(Err(format!("upstream copied it from {old} in {commit}"))),
+            _ => {}
         }
     }
-    Ok(None)
+    Ok(Err(format!("could not find where upstream's {path} began")))
 }
 
 /// The one file `split` modified or deleted that lost at least `DONOR_SHARE` percent of the

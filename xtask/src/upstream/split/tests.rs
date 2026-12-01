@@ -210,6 +210,20 @@ fn port_refuses_a_split_file_with_two_donors() {
 }
 
 #[test]
+fn port_refuses_an_edit_to_a_copy_of_a_split_file() {
+    let f = SplitFixture::new("split-copy", &ours_a());
+    f.split();
+    let z = "crates/algo/src/a/z.rs";
+    f.write(&f.clone, z, &f.upstream(X));
+    f.commit_upstream("z.rs starts as a copy of x.rs");
+    f.write(&f.clone, z, &f.upstream(X).replace("let beta4 = 4;", "let beta4 = 40;"));
+    let sha = f.commit_upstream("fix(z): beta4");
+
+    let why = f.refused(&sha);
+    assert!(why.contains(&format!("{z}: we have no crates/pc-algo/src/a/z.rs; upstream copied it from {X} in")), "{why}");
+}
+
+#[test]
 fn land_rests_a_pure_addition_on_one_unique_side_only() {
     let hunk = |lines: &[(u8, &str)]| Hunk { label: String::new(), lines: lines.iter().map(|(p, l)| (*p, format!("{l}\n").into_bytes())).collect() };
     let addition = hunk(&[(b' ', "a"), (b' ', "b"), (b' ', "c"), (b'+', "new"), (b' ', "x"), (b' ', "y"), (b' ', "z")]);
