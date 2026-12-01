@@ -1765,7 +1765,7 @@ mod open_recent_tests {
         // Re-open via the recent entry.
         invoke(&mut app, &ctx, "file.openRecent.0", json!({})).unwrap();
         assert_eq!(app.session.documents().len(), 1);
-        app.session.close(0);
+        app.session.close(0).unwrap();
         invoke(&mut app, &ctx, "file.openRecent.0", json!({})).unwrap();
         assert_eq!(app.session.documents().len(), 1);
         let _ = std::fs::remove_file(&path);

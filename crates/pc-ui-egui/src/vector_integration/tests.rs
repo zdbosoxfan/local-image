@@ -279,7 +279,7 @@ fn closed_document_releases_vector_view_cache() {
     let weak = Arc::downgrade(&source);
     views::display(&mut app, 0, source.clone(), source.clone(), 0).unwrap();
     drop(source);
-    app.session.close(0);
+    app.session.close(0).unwrap();
     crate::canvas::retain_gpu_documents(&mut app);
     assert!(weak.upgrade().is_none());
 }

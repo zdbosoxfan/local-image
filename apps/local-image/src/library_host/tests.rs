@@ -2303,7 +2303,7 @@ fn roundtrip_single_layer_edits_are_previewed_and_closing_drops_the_preview() {
     assert_eq!(h.host.editor.session.active().unwrap().doc.layers.len(), 1);
     assert!(matches!(h.host.round_trip_notice, Some(RoundTripNotice::Unsaved { .. })));
     h.click("button:roundTripEdit");
-    h.host.editor.session.close(0);
+    h.host.editor.session.close(0).unwrap();
     h.key(egui::Key::Num1, egui::Modifiers::COMMAND | egui::Modifiers::ALT);
     assert!(h.host.library.as_ref().unwrap().host_composites.is_empty());
     assert!(h.host.round_trip_notice.is_none());

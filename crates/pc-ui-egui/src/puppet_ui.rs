@@ -450,7 +450,7 @@ mod tests {
         crate::distort_ui::menu(&mut app, &ctx, "edit.puppetWarp", &json!({})).unwrap().unwrap();
         crate::distort_ui::drop_foreign(&mut app);
         assert!(app.distort.puppet.is_some());
-        assert!(app.session.close(0).is_some());
+        assert!(app.session.close(0).unwrap().is_some());
         crate::distort_ui::drop_foreign(&mut app);
         assert!(app.distort.puppet.is_none());
     }

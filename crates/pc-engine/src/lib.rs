@@ -486,9 +486,9 @@ impl Session {
     }
 
     /// Closes the document at `index`; None if there is none. Edited Edit Contents that can't
-    /// update their smart object stay open and give None too: [`Self::close_with_discard`] says why.
-    pub fn close(&mut self, index: usize) -> Option<DocState> {
-        self.close_with_discard(index, false).ok().flatten()
+    /// update their smart object refuse the close with that error and stay open.
+    pub fn close(&mut self, index: usize) -> Result<Option<DocState>> {
+        self.close_with_discard(index, false)
     }
 
     /// An explicit Don't Save decision must not publish a Smart Object child's edits. Without it,

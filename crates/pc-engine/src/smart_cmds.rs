@@ -973,13 +973,22 @@ pub fn commit_child(s: &mut Session, index: usize) -> Result<bool> {
     Ok(true)
 }
 
+/// An edited Edit Contents document updates its parent; afterwards it is clean, so closing it
+/// can't be refused. Commands that close several documents call this on each first.
+pub(crate) fn commit_if_edited(s: &mut Session, index: usize) -> Result<()> {
+    let Some(st) = s.docs.get(index) else { return Ok(()) };
+    if st.is_dirty() && s.smart_links.iter().any(|l| l.child == st.doc.id) {
+        commit_child(s, index)?;
+    }
+    Ok(())
+}
+
 /// Called before a document closes: an edited Edit Contents document updates its parent. If that
 /// fails the close is refused, so the edits stay open instead of being lost.
 pub(crate) fn on_close(s: &mut Session, index: usize, discard: bool) -> Result<()> {
-    let Some(st) = s.docs.get(index) else { return Ok(()) };
-    let id = st.doc.id;
-    if !discard && st.is_dirty() && s.smart_links.iter().any(|l| l.child == id) {
-        commit_child(s, index)?;
+    let Some(id) = s.docs.get(index).map(|st| st.doc.id) else { return Ok(()) };
+    if !discard {
+        commit_if_edited(s, index)?;
     }
     s.smart_links.retain(|l| l.child != id && l.parent != id);
     // Decoded sources are shared by content hash across documents, so the closing document's
