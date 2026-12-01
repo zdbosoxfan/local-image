@@ -622,7 +622,10 @@ const USAGE: &str = "usage: cargo xtask <task>
   sign <files…>";
 
 fn main() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    dispatch(&std::env::args().skip(1).collect::<Vec<_>>())
+}
+
+fn dispatch(args: &[String]) -> Result<()> {
     let flag = |f: &str| args.iter().any(|a| a == f);
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     let positional = |i: usize| args.get(i).filter(|a| !a.starts_with("--"));
@@ -675,10 +678,11 @@ fn main() -> Result<()> {
         Some("attributions") => attributions::run(&root(), flag("--fetch")),
         Some("slop-check") => slop_check::run(&root(), &args[1..]),
         Some("sign") if args.len() > 1 => sign(&args[1..].iter().map(PathBuf::from).collect::<Vec<_>>()),
-        _ => {
+        None | Some("--help" | "-h") => {
             println!("{USAGE}");
             Ok(())
         }
+        _ => bail!("{USAGE}"),
     }
 }
 
@@ -1158,6 +1162,17 @@ fn upstream_check(root: &Path, offline: bool) -> Result<()> {
 mod tests {
     use super::*;
     use upstream::test_support::{git, temp_dir};
+
+    #[test]
+    fn a_misspelt_or_incomplete_task_fails() {
+        for args in [&["deps-natve"][..], &["sign"], &["--dry-run"]] {
+            let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+            let err = dispatch(&args).expect_err(&format!("{args:?} must fail"));
+            assert!(err.to_string().contains("usage: cargo xtask"), "{err}");
+        }
+        dispatch(&[]).unwrap();
+        dispatch(&["--help".to_owned()]).unwrap();
+    }
 
     #[test]
     fn the_installer_icons_pass_ice50() {
