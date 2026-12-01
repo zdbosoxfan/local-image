@@ -471,8 +471,9 @@ impl Guard<'_> {
                                     at += 2;
                                 }
                                 Some(last) => {
-                                    let last = last.number().filter(|&n| n >= first && n <= 65535).ok_or(ImportError::Limit("CID width range"))?;
-                                    let _ = last;
+                                    if last.number().is_none_or(|n| n < first || n > 65535) {
+                                        return Err(ImportError::Limit("CID width range"));
+                                    }
                                     if !matches!(a.get(at + 2), Some(Value::Number(_))) {
                                         return Err(invalid("CID width value"));
                                     }
@@ -835,8 +836,6 @@ fn check_plain(bytes: &[u8], options: &ImportOptions, cancel: &AtomicBool) -> Re
                 }
                 let value_end = l.at;
                 let next = l.next()?;
-                let work = 0;
-                let calls = vec![];
                 if matches!(&next,Some(Token::Word(w)) if w==b"stream") {
                     stream_ids.insert(id);
                     if l.data.get(l.at) == Some(&b'\r') {
@@ -917,7 +916,7 @@ fn check_plain(bytes: &[u8], options: &ImportOptions, cancel: &AtomicBool) -> Re
                     return Err(invalid("object terminator"));
                 }
                 bodies.entry(id).or_insert_with(|| bytes[body_start..value_end].to_vec());
-                g.record(id, value, work, calls)?;
+                g.record(id, value, 0, vec![])?;
                 words.clear();
             }
             Token::Word(w) => {
