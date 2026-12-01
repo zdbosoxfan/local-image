@@ -347,7 +347,8 @@ pub fn warp_triangles(src: &Surface, src_rect: Rect, verts: &[([f64; 2], [f64; 2
             any = true;
             let b = o * n;
             for c in 0..a {
-                outp[b + c] = (acc[c] / al).clamp(0.0, 1.0) as f32;
+                // Integer storage clips on write; float colours retain their signed/HDR range.
+                outp[b + c] = (acc[c] / al) as f32;
             }
             outp[b + a] = al as f32;
         }
@@ -499,6 +500,14 @@ mod tests {
         let e = arc.pixel(ex.floor() as i32, ey.floor() as i32);
         assert!(e[3] > 0.2, "a point near the top-left corner lands at its mapped position: {e:?}");
         assert!(arc.content_bounds().y1 > r.y1 + 2, "ends drop below the original box");
+    }
+
+    #[test]
+    fn float_colours_keep_their_signed_and_hdr_range() {
+        let mut src = Surface::new(PixelFormat::new(ColorMode::Rgb, SampleType::F32, true));
+        src.fill_rect(Rect::new(0, 0, 8, 8), &[2.5, -0.25, 0.5, 1.0]);
+        let out = warp_mesh_surface(&src, Rect::new(0, 0, 8, 8), &|x, y| (x + 3.0, y), Interp::Nearest);
+        assert_eq!(out.pixel(6, 4), vec![2.5, -0.25, 0.5, 1.0]);
     }
 
     #[test]
