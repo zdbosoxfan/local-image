@@ -938,10 +938,13 @@ fn removing(key: &str) -> bool {
 }
 
 /// Puts a file out of the way: into the system Trash where there is one, else deletes it (the
-/// confirmation says which).
+/// confirmation says which). The unit-test build always deletes: tests must not fill the real Trash.
 pub fn dispose(path: &std::path::Path) -> std::io::Result<()> {
-    // tests delete: they must not fill the real Trash
-    if !cfg!(test) && li_fs::trash::available() { li_fs::trash::move_to_trash(path).map(|_| ()) } else { std::fs::remove_file(path) }
+    #[cfg(not(test))]
+    if li_fs::trash::available() {
+        return li_fs::trash::move_to_trash(path).map(|_| ());
+    }
+    std::fs::remove_file(path)
 }
 
 /// What removing `target` would free and keep (cheap: sizes only, no hashing).
@@ -1661,19 +1664,12 @@ pub fn on_job_event(app: &mut PhotocraftApp, e: &JobEvent) -> bool {
 }
 
 #[cfg(test)]
+mod remove_options_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use egui_kittest::kittest::{NodeT, Queryable};
-
-    #[test]
-    fn remove_confirm_default_preserves_explicit_saved_immediate_choice() {
-        // Owner decision: brush, adjust, then confirm. Apply-on-release is an opt-in.
-        assert!(!AiOptions::default().remove_immediately);
-        assert!(!serde_json::from_value::<AiOptions>(json!({})).unwrap().remove_immediately);
-        let immediate: AiOptions = serde_json::from_value(json!({"remove_immediately": true})).unwrap();
-        assert!(immediate.remove_immediately);
-        assert!(serde_json::from_value::<AiOptions>(serde_json::to_value(immediate).unwrap()).unwrap().remove_immediately);
-    }
 
     #[test]
     fn enhance_dialog_clicks_method_scale_and_backend() {

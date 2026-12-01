@@ -973,7 +973,7 @@ mod tests {
     use super::*;
     use egui_kittest::{Harness, kittest::Queryable};
     #[allow(dead_code)]
-    mod fixture {
+    pub(super) mod fixture {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../pc-pdf/fixtures/import/source.rs"));
     }
     fn fonts_ready(ctx: &Context) -> bool {
@@ -1231,24 +1231,7 @@ mod tests {
             std::fs::remove_file(path).unwrap();
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn synchronous_place_by_path_names_the_source_by_file_name() {
-        let _serial = crate::import_worker::test_serial();
-        let mut app = route_app(None);
-        let path = std::env::temp_dir().join(format!(
-            "li-pdf-place-name-{}-{}.pdf",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        std::fs::write(&path, fixture::artwork()).unwrap();
-        let placed = offer_place_path(&mut app, path.to_str().unwrap());
-        std::fs::remove_file(&path).unwrap();
-        assert!(placed.unwrap());
-        assert_eq!(app.pdf_import.name, path.file_name().unwrap().to_str().unwrap());
-        app.pdf_import.cancel();
-    }
-    fn route_app(pick: Option<(String, Vec<u8>)>) -> crate::PhotocraftApp {
+    pub(super) fn route_app(pick: Option<(String, Vec<u8>)>) -> crate::PhotocraftApp {
         let mut session = Session::new();
         session.execute("file.new", serde_json::json!({"width":128,"height":128,"background":"transparent"})).unwrap();
         let mut pick = pick;
@@ -1715,6 +1698,10 @@ mod tests {
         assert_eq!(h.state().session.active().unwrap().doc.layer_count(), before.layer_count() + 2);
     }
 }
+
+#[cfg(test)]
+#[path = "pdf_import_place_tests.rs"]
+mod place_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../../../apps/local-image/src/services/pdf_raster.rs"]

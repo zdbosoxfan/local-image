@@ -108,6 +108,15 @@ cargo +1.98.1 test --offline --frozen --release -p photocraft-ui-egui --lib \
   -- --ignored --exact --nocapture --test-threads=1
 ```
 
+The editor's tool-icon gate uploads the SVG tool icons through egui-wgpu at 1x and 2x, switches
+icon styles and clicks the real tool buttons. Run it in the same environment:
+
+```sh
+cargo +1.98.1 test --offline --frozen -p photocraft-ui-egui --lib \
+  tool_icon_tests::gpu_tool_icons_upload_and_switch_styles_on_hardware \
+  -- --ignored --exact --nocapture --test-threads=1
+```
+
 ## Linux PDF-raster containment gates
 
 The system PDF renderer (`apps/local-image/src/services/pdf_raster.rs`: Poppler in a per-job
