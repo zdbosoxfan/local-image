@@ -199,7 +199,10 @@ impl PathPair {
         }
         let (ga, gb) = (photocraft_pathops::to_geometry(a), photocraft_pathops::to_geometry(b));
         let (ca, cb) = (a.components(), b.components());
-        let (center_a, center_b) = (ga.bounds().map_or(geom::Point::ZERO, |b| b.center()), gb.bounds().map_or(geom::Point::ZERO, |b| b.center()));
+        // Spatial contour correspondence, normalized to each key's whole-path bounds.
+        let (ba, bb) = (ga.bounds().unwrap_or(geom::Rect::ZERO), gb.bounds().unwrap_or(geom::Rect::ZERO));
+        let (center_a, center_b) = (ba.center(), bb.center());
+        let norm_center = |s: &geom::SubPath, frame: geom::Rect| (bounds(s).center() - frame.center()) / frame.width().max(frame.height()).max(1e-9);
         let mut pairs = Vec::new();
         let mut knots = 0;
         for component in 0..ca.len().max(cb.len()) {
@@ -216,9 +219,6 @@ impl PathPair {
             let mut matched = Vec::new();
             for (i, x) in sa.iter().enumerate() {
                 let role = depth(sa, i);
-                // Spatial contour correspondence, normalized to each key's whole-path bounds.
-                let (ba, bb) = (ga.bounds().unwrap_or(geom::Rect::ZERO), gb.bounds().unwrap_or(geom::Rect::ZERO));
-                let norm_center = |s: &geom::SubPath, frame: geom::Rect| (bounds(s).center() - frame.center()) / frame.width().max(frame.height()).max(1e-9);
                 let j = sb
                     .iter()
                     .enumerate()
