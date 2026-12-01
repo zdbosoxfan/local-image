@@ -38,7 +38,7 @@ fn crossing(p: &Path) -> bool {
     false
 }
 #[test]
-fn width_package_lens_area_and_absolute_asymmetric_sides() {
+fn lens_area_and_absolute_asymmetric_sides() {
     let p = preset("lens", 10.0).unwrap();
     let out = outline(&line(), &stroke(p)).unwrap();
     // Two triangles, each 100 * 10 / 2; no renderer or geometry algorithm in this oracle.
@@ -51,7 +51,7 @@ fn width_package_lens_area_and_absolute_asymmetric_sides() {
     assert!(!crossing(&out));
 }
 #[test]
-fn width_package_constant_profile_native_coverage_oracle() {
+fn constant_profile_matches_native_stroke_coverage() {
     let rect = Rect::new(0, 0, 144, 120);
     let paths = [
         line(),
@@ -85,7 +85,7 @@ fn width_package_constant_profile_native_coverage_oracle() {
     }
 }
 #[test]
-fn width_package_arc_length_and_reverse_left_right() {
+fn arc_length_sampling_and_reversed_left_right() {
     let p = Path::new(vec![Subpath::polyline(&[(0.0, 0.0), (10.0, 0.0), (10.0, 90.0)])]);
     let metric = Metric::new(&p).unwrap();
     let q = metric.sample(0, 0.5).unwrap();
@@ -106,7 +106,7 @@ fn width_package_arc_length_and_reverse_left_right() {
     assert_eq!((q.normal.x, q.normal.y), (0.0, 1.0));
 }
 #[test]
-fn width_package_tight_bends_corners_and_closed_ring_union_without_crossings() {
+fn tight_bends_corners_and_closed_ring_union_without_crossings() {
     for join in [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel] {
         let mut st = stroke(preset("wave", 15.0).unwrap());
         st.base.join = join;
@@ -123,7 +123,7 @@ fn width_package_tight_bends_corners_and_closed_ring_union_without_crossings() {
     }
 }
 #[test]
-fn width_package_dashes_read_original_profile_span_and_alignment() {
+fn dashes_read_original_profile_span_and_alignment() {
     let mut st = stroke(preset("taperStart", 10.0).unwrap());
     st.base.width = 10.0;
     st.base.dashes = vec![2.0, 2.0];
@@ -138,7 +138,7 @@ fn width_package_dashes_read_original_profile_span_and_alignment() {
     assert!(!photocraft_pathops::contains(&out, photocraft_geom::Point::new(50.0, 19.0)).unwrap());
 }
 #[test]
-fn width_package_profiles_mutation_validation_and_saved_roundtrip() {
+fn profile_mutation_validation_and_saved_roundtrip() {
     let mut p = uniform(5.0);
     let index = set_point(&mut p, None, WidthPoint { t: 0.25, left: 12.0, right: 4.0 }).unwrap();
     assert_eq!(index, 1);
@@ -157,7 +157,7 @@ fn width_package_profiles_mutation_validation_and_saved_roundtrip() {
 }
 
 #[test]
-fn width_package_closed_profile_seam_preserves_incoming_and_outgoing_widths() {
+fn closed_profile_seam_preserves_incoming_and_outgoing_widths() {
     let path = Path::new(vec![Subpath::polygon(&[(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)])]);
     let profile = WidthProfile { points: vec![WidthPoint { t: 0.0, left: 1.0, right: 1.0 }, WidthPoint { t: 1.0, left: 10.0, right: 2.0 }] };
     for join in [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel] {
@@ -178,7 +178,7 @@ fn width_package_closed_profile_seam_preserves_incoming_and_outgoing_widths() {
 }
 
 #[test]
-fn review_width_zero_gaps_form_continuous_spans() {
+fn zero_dash_gaps_form_continuous_spans() {
     assert_eq!(super::dash_spans(40., &[10., 0.], 0.), vec![(0., 40.)]);
     assert_eq!(super::dash_spans(40., &[10., 0.], 3.), vec![(0., 40.)]);
     assert_eq!(super::dash_spans(25., &[10., 5.], 0.), vec![(0., 10.), (15., 25.)]);
