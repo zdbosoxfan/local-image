@@ -511,9 +511,8 @@ mod tests {
 
     #[test]
     fn unrepresentable_comp_offsets_are_dropped_not_wrapped() {
-        // The layer origin plus a file-supplied offset left i32 range and panicked on import
-        // (wrapped in release builds). The position is dropped with a warning; the visibility of
-        // the same entry is kept.
+        // A file-supplied offset that takes the layer origin out of i32 range is dropped with a
+        // warning, never wrapped; the visibility of the same entry is kept.
         for (h, v) in [(i32::MAX, 0), (0, i32::MAX)] {
             let (d, lid, res) = doc_with_cmls_offset((Value::Integer(h), Value::Integer(v)));
             let (comps, _, _, warnings) = decode_comps(Some(&res), &d);
@@ -537,8 +536,8 @@ mod tests {
 
     #[test]
     fn unrepresentable_comp_positions_are_written_without_offset() {
-        // A stored position minus the layer origin left i32 range and panicked on export. The
-        // offset is omitted (the comp then records no position for that layer).
+        // A stored position whose offset from the layer origin leaves i32 range is written
+        // without an offset (the comp then records no position for that layer).
         let mut l = Layer::raster("A", PixelFormat::RGBA8);
         l.surface_mut().unwrap().fill_rect(Rect::new(4, 4, 8, 8), &[1.0, 0.0, 0.0, 1.0]);
         let comp = |position| LayerComp {
@@ -607,9 +606,9 @@ mod tests {
 
     #[test]
     fn many_unmatched_comp_ids_do_not_stall_the_import() {
-        // The comp list and each layer's comp ids both come from the file. Searching the comps for
-        // every id is quadratic, and the PSD import can't be cancelled inside it: 200,000 comps and
-        // a layer listing as many unknown ids took far longer than the watchdog allows.
+        // The comp list and each layer's comp ids both come from the file, and the PSD import
+        // can't be cancelled inside the match: ids are looked up through an index, so 200,000
+        // comps and a layer listing as many unknown ids finish well inside the timeout.
         let n = 200_000u32;
         let comps = (1..=n).map(|id| visibility_comp(id, "c")).collect();
         let ids: Vec<u32> = (n + 1..=2 * n).chain([1]).collect();
