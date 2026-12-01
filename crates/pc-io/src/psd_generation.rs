@@ -1,6 +1,7 @@
 //! Local Image generation provenance, independent of standard PSD pixels and byte order.
 //! This data is not authentication and never executes commands during import. Like native
 //! Layer::generation it survives pixel edits; the current field replaces the owned block.
+use crate::psd_editable::{frame, unframe};
 use photocraft_doc::{Document, Layer};
 use photocraft_psd::{LayerRecord, TaggedBlock};
 use serde_json::Value;
@@ -9,6 +10,8 @@ use std::io::{self, Write};
 pub(crate) const KEY: [u8; 4] = *b"liGM";
 const MAGIC: &[u8; 8] = b"LIGEN001";
 const MAX_BYTES: usize = 256 * 1024;
+/// Trailing zero bytes `restore` accepts after the JSON.
+const MAX_PAD: usize = 1;
 // Serialized bytes plus conservative owned Value/map-entry overhead. Separate from pixels.
 pub(crate) const DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_VALUES: usize = 16 * 1024;
@@ -97,14 +100,7 @@ pub(crate) fn attach(layer: &Layer, record: &mut LayerRecord, remaining: &mut us
     let Some(value) = &layer.generation else { return Ok(()) };
     let (bytes, cost) = encode(value)?;
     let after = remaining.checked_sub(cost).ok_or_else(invalid)?;
-    let mut payload = Vec::with_capacity(bytes.len() + 13);
-    payload.extend_from_slice(MAGIC);
-    payload.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
-    payload.extend_from_slice(&bytes);
-    if !payload.len().is_multiple_of(2) {
-        payload.push(0);
-    }
-    record.blocks.push(TaggedBlock::new(KEY, payload));
+    record.blocks.push(TaggedBlock::new(KEY, frame(MAGIC, &bytes)));
     *remaining = after;
     Ok(())
 }
@@ -112,16 +108,12 @@ pub(crate) fn attach(layer: &Layer, record: &mut LayerRecord, remaining: &mut us
 pub(crate) fn restore(record: &LayerRecord, remaining: &mut usize) -> Result<Option<Value>, String> {
     let mut blocks = record.blocks.iter().filter(|block| block.key == KEY);
     let Some(block) = blocks.next() else { return Ok(None) };
-    if blocks.next().is_some() || block.data.len() < 12 || block.data.len() > MAX_BYTES + 13 || !block.data.starts_with(MAGIC) {
+    if blocks.next().is_some() || block.data.len() > MAX_BYTES + 13 {
         return Err(invalid());
     }
-    let len = u32::from_be_bytes([block.data[8], block.data[9], block.data[10], block.data[11]]) as usize;
+    let bytes = unframe(&block.data, MAGIC, MAX_PAD).ok_or_else(invalid)?;
+    let len = bytes.len();
     if len > MAX_BYTES || len > *remaining {
-        return Err(invalid());
-    }
-    let end = 12usize.checked_add(len).ok_or_else(invalid)?;
-    let bytes = block.data.get(12..end).ok_or_else(invalid)?;
-    if block.data.len() - end > 1 || block.data[end..].iter().any(|byte| *byte != 0) {
         return Err(invalid());
     }
     // Wire bytes are bounded before parsing; serde_json's recursion limit remains

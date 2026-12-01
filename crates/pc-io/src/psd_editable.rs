@@ -7,6 +7,36 @@ use serde_json::{Value, json};
 pub(crate) const KEY: [u8; 4] = *b"liED";
 const MAGIC: &[u8; 8] = b"LIEDIT01";
 const MAX_BYTES: usize = 1 << 20;
+/// Trailing zero bytes `restore` accepts after the JSON.
+const MAX_PAD: usize = 3;
+
+/// A private Local Image layer block (`liED`, `liGM`): the magic, the JSON's length (u32 BE), the
+/// JSON, and a zero byte when needed to make the length even.
+pub(crate) fn frame(magic: &[u8; 8], json: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(json.len() + 13);
+    payload.extend_from_slice(magic);
+    payload.extend_from_slice(&(json.len() as u32).to_be_bytes());
+    payload.extend_from_slice(json);
+    if !payload.len().is_multiple_of(2) {
+        payload.push(0);
+    }
+    payload
+}
+
+/// The JSON of a block written by [`frame`], or `None` when the magic or length is wrong or more
+/// than `max_pad` bytes, or any non-zero byte, follow the JSON.
+pub(crate) fn unframe<'a>(data: &'a [u8], magic: &[u8; 8], max_pad: usize) -> Option<&'a [u8]> {
+    if !data.starts_with(magic) || data.len() < 12 {
+        return None;
+    }
+    let len = u32::from_be_bytes([data[8], data[9], data[10], data[11]]) as usize;
+    let end = 12usize.checked_add(len)?;
+    let json = data.get(12..end)?;
+    if data.len() - end > max_pad || data[end..].iter().any(|byte| *byte != 0) {
+        return None;
+    }
+    Some(json)
+}
 
 fn fingerprint(record: &LayerRecord) -> String {
     let mut hash = blake3::Hasher::new();
@@ -43,13 +73,7 @@ pub(crate) fn attach(layer: &Layer, record: &mut LayerRecord) -> Result<(), Stri
     if bytes.len() > MAX_BYTES {
         return Err("native editable PSD record exceeds 1 MiB".into());
     }
-    let mut payload = MAGIC.to_vec();
-    payload.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
-    payload.extend_from_slice(&bytes);
-    if payload.len() % 2 == 1 {
-        payload.push(0);
-    }
-    record.blocks.push(TaggedBlock::new(KEY, payload));
+    record.blocks.push(TaggedBlock::new(KEY, frame(MAGIC, &bytes)));
     Ok(())
 }
 
@@ -146,15 +170,10 @@ fn shape_geometry_cost(shape: &ShapeLayer, mask: &photocraft_doc::VectorMask) ->
 pub(crate) fn restore(layer: &mut Layer, record: &LayerRecord, format: PixelFormat, canvas: Rect, remaining: &mut usize) -> Result<(), String> {
     let Some(block) = record.block(&KEY) else { return Ok(()) };
     let bad = || "invalid native editable PSD record; standard layer retained".to_string();
-    if !block.data.starts_with(MAGIC) || block.data.len() < 12 || block.data.len() > MAX_BYTES + 15 {
+    if block.data.len() > MAX_BYTES + 15 {
         return Err(bad());
     }
-    let len = u32::from_be_bytes([block.data[8], block.data[9], block.data[10], block.data[11]]) as usize;
-    let end = 12usize.checked_add(len).ok_or_else(bad)?;
-    let bytes = block.data.get(12..end).ok_or_else(bad)?;
-    if block.data.len() - end > 3 || block.data[end..].iter().any(|byte| *byte != 0) {
-        return Err(bad());
-    }
+    let bytes = unframe(&block.data, MAGIC, MAX_PAD).ok_or_else(bad)?;
     let value: Value = serde_json::from_slice(bytes).map_err(|_| bad())?;
     if value["version"].as_u64() != Some(1) {
         return Err(bad());
