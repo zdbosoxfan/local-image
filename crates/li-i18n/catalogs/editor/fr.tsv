@@ -2801,6 +2801,7 @@ cameraRaw	Blending	Fusion
 	References · {n}/{max}	Références · {n}/{max}
 	Refine	Affiner
 	Refine model: {why}	Modèle d'affinage : {why}
+	Refine not supported ({reason})	Affinage non pris en charge ({reason})
 	Refine strength	Intensité de l'affinage
 	Refine with	Affiner avec
 	Refine:	Affiner :
@@ -2894,6 +2895,12 @@ cameraRaw	Blending	Fusion
 	{n} h ago	il y a {n} h
 	{n} images	{n} images
 	{n} images in {folder}	{n} images dans {folder}
+	{folder} has no images Local Image can open.	{folder} ne contient aucune image que Local Image puisse ouvrir.
+	Example: {name}	Exemple : {name}
+	Overwrite	Écraser
+	Skip	Ignorer
+	Use a file name with {name} and/or {counter}, without folders, unknown tokens, reserved names or invalid filename characters.	Utilisez un nom de fichier avec {name} et/ou {counter}, sans dossier, jeton inconnu, nom réservé ni caractère interdit.
+	Choose PNG, TIFF or PSD	Choisissez PNG, TIFF ou PSD
 	{n} min ago	il y a {n} min
 	{n} models	{n} modèles
 	{n} refs	{n} réf.
