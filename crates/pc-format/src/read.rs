@@ -14,7 +14,7 @@ use lightcraft_sysmem::jobs::Interrupt;
 use std::io::{self, Read};
 use std::path::Path;
 
-/// Largest single read: big enough that a 5 GB file takes under a hundred reads.
+/// Read size asked of `li_fs::read`, which caps each read at 1 MiB.
 pub const READ_CHUNK: usize = 64 << 20;
 
 /// Input bytes retained by one import.
