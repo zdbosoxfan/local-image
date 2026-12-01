@@ -296,17 +296,13 @@ pub fn source_image_in_profile(file_name: &str, bytes: &[u8], fmt: PixelFormat, 
     }
     let doc = decode_source(file_name, bytes)?;
     let projected = crate::vector_integration::project_for_output(&doc)?;
-    let surface = plain_image_surface(&projected, fmt, target)?;
-    let surface = match surface {
-        Some(surface) => surface,
-        None => flattened_surface(&projected, fmt, target)?,
-    };
+    let surface = source_surface(&projected, fmt, target)?;
     let image = SourceImage { surface: Arc::new(surface), bounds: doc.bounds() };
     cache_put(key, image.clone());
     Ok(image)
 }
 
-pub fn developed_image_in_profile(file_name: &str, bytes: &[u8], fmt: PixelFormat, settings: &Value, target: &Profile) -> Result<SourceImage> {
+fn developed_image_in_profile(file_name: &str, bytes: &[u8], fmt: PixelFormat, settings: &Value, target: &Profile) -> Result<SourceImage> {
     let mut hash = blake3::Hasher::new();
     hash.update(bytes);
     hash.update(b"\0develop\0");
@@ -316,14 +312,15 @@ pub fn developed_image_in_profile(file_name: &str, bytes: &[u8], fmt: PixelForma
         return Ok(image);
     }
     let doc = crate::develop_layer_cmds::developed_doc(file_name, bytes, settings)?;
-    let surface = plain_image_surface(&doc, fmt, target)?;
-    let surface = match surface {
-        Some(surface) => surface,
-        None => flattened_surface(&doc, fmt, target)?,
-    };
+    let surface = source_surface(&doc, fmt, target)?;
     let image = SourceImage { surface: Arc::new(surface), bounds: doc.bounds() };
     cache_put(key, image.clone());
     Ok(image)
+}
+
+/// A plain raster crosses directly into `target`; anything else is flattened first.
+fn source_surface(doc: &Document, fmt: PixelFormat, target: &Profile) -> Result<Surface> {
+    plain_image_surface(doc, fmt, target)?.map_or_else(|| flattened_surface(doc, fmt, target), Ok)
 }
 
 /// A plain raster can cross directly between device profiles. Going through an
@@ -449,7 +446,7 @@ fn blend_surfaces(base: &Surface, top: &Surface, mode: BlendMode, opacity: f32) 
 /// Runs the smart filter stack on the placed (unfiltered) content in a document whose RGB profile
 /// is `profile` (the Camera Raw Filter converts through it; `None` = sRGB). `Err` when the
 /// requesting session's gate denies a stored filter (see [`crate::filters::apply_filter_to_surface_in`]).
-pub fn apply_smart_filters_in(placed: &Surface, sm: &SmartObject, canvas: Rect, profile: Option<&photocraft_cms::Profile>) -> Result<Surface> {
+fn apply_smart_filters_in(placed: &Surface, sm: &SmartObject, canvas: Rect, profile: Option<&photocraft_cms::Profile>) -> Result<Surface> {
     if !sm.filters_enabled || !sm.smart_filters.iter().any(|f| f.visible) {
         return Ok(placed.clone());
     }
@@ -1363,8 +1360,7 @@ mod unpack;
 mod tests;
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod untrusted_link_regressions {
+mod link_approval_tests {
     use super::*;
     #[test]
     fn loaded_link_needs_explicit_relink_before_reading() {
