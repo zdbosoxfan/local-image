@@ -1073,3 +1073,16 @@ fn lama_local_validation_and_cancellation_never_need_comfy() {
     ctl.cancel();
     assert!(ai.remove_patch(&rgb, &mask, &engine, 0, &ctl).unwrap_err().is::<lightcraft_sysmem::jobs::Cancelled>());
 }
+
+#[cfg(test)]
+#[test]
+fn auto_remove_uses_on_device_lama_only_when_comfy_is_unreachable() {
+    let ai = Ai::new("http://127.0.0.1:1");
+    let rgb = RgbImage::new(8, 8);
+    let mask = GrayImage::from_pixel(8, 8, Luma([255]));
+    let ctl = JobControl::new();
+    let auto = RemoveEngine::Auto { models_dir: std::path::PathBuf::from("/nonexistent-lama") };
+    assert!(ai.remove_objects(&rgb, &mask, &auto, 0, &ctl).unwrap_err().to_string().contains("Download AI Remove"));
+    let klein = ai.remove_objects(&rgb, &mask, &RemoveEngine::Klein, 0, &ctl).unwrap_err().to_string();
+    assert!(klein.contains("Cannot reach ComfyUI"), "{klein}");
+}
