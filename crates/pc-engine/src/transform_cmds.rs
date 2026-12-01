@@ -628,7 +628,7 @@ fn transform(s: &mut Session, p: &Value) -> Result<Value> {
     let m = h.0;
     let affine =
         (m[6].abs() < 1e-12 && m[7].abs() < 1e-12).then(|| Affine { m: [m[0] / m[8], m[3] / m[8], m[1] / m[8], m[4] / m[8], m[2] / m[8], m[5] / m[8]] });
-    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic"));
+    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(bad)?;
     let lone = lone.is_some();
     let moved = s.edit("Free Transform", |doc, _| {
         let sel = doc.selection.clone();
@@ -678,7 +678,7 @@ fn transform(s: &mut Session, p: &Value) -> Result<Value> {
 /// channels and the selection warp through the two triangles; a smart object takes it as a
 /// custom warp (a fine mesh fitted to the two-triangle map, which keeps it re-renderable).
 fn transform_folded(s: &mut Session, p: &Value, id: Option<LayerId>, rect: [f64; 4], m: QuadMap) -> Result<Value> {
-    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic"));
+    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(bad)?;
     let st = s.active().ok_or(EngineError::NoDocument)?;
     if let Some(LayerContent::Smart(sm)) = id.and_then(|id| st.doc.layer(id)).map(|l| &l.content) {
         if sm.warp.is_some() {
@@ -927,6 +927,17 @@ mod tests {
         assert_eq!(result["rect"], json!([10.0, 10.0, 70.0, 20.0]));
         assert_eq!(s.active().unwrap().doc.layer(a).unwrap().surface().unwrap().content_bounds(), Rect::new(10, 10, 50, 20));
         assert_eq!(s.active().unwrap().doc.layer(b).unwrap().surface().unwrap().content_bounds(), Rect::new(90, 10, 130, 20));
+    }
+
+    #[test]
+    fn unknown_interpolation_name_is_refused() {
+        let mut s = session();
+        let before = s.active().unwrap().doc.clone();
+        for name in ["Bilinear", "lanczos"] {
+            let result = s.execute("edit.transform", json!({"matrix": [1, 0, 0, 1, 5, 0], "interpolation": name}));
+            assert!(result.is_err(), "{name}: {result:?}");
+            assert_eq!(*s.active().unwrap().doc, *before);
+        }
     }
 
     #[test]
