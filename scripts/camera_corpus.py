@@ -5,16 +5,11 @@ Run after building camdata_audit with --features testgen. --download-only skips 
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import hashlib
-import html
 import json
 from pathlib import Path
-import re
-import shutil
 import subprocess
 import time
-import urllib.parse
-import urllib.request
+from pinned_fetch import fetch_pinned, rawpixls_cc0, sha256_file
 
 root = Path(__file__).resolve().parents[1]
 work = root / 'target/camdata-corpus'
@@ -24,51 +19,27 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--download-only', action='store_true')
 p.add_argument('--audit-only', action='store_true')
 a = p.parse_args()
-snapshot = root / 'target/camdata-reference/rawpixls-repository.json'
-if not snapshot.exists():
-    snapshot.parent.mkdir(parents=True, exist_ok=True)
-    snapshot.write_bytes(urllib.request.urlopen('https://raw.pixls.us/json/getrepository.php', timeout=60).read())
 entries = []
-for row in json.loads(snapshot.read_text())['data']:
-    if 'publicdomain/zero/1.0/' not in row[5]:
-        continue
-    url = html.unescape(re.search(r"href='([^']+)'", row[7])[1])
-    file_id = re.search(r'getfile.php/(\d+)/', url)[1]
-    sha256 = re.search(r'title=[\'"]sha256 Checksum[\'"]>([0-9a-f]{64})', row[7])[1]
-    ext = url.rsplit('.', 1)[-1].lower()
-    entries.append({'id': file_id, 'make': row[0], 'model': row[1], 'mode': row[2], 'url': url,
-                    'sha256': sha256, 'file': f'{file_id}.{ext}', 'license': 'CC0-1.0'})
+for row, sample in rawpixls_cc0(root / 'target/camdata-reference/rawpixls-repository.json'):
+    ext = sample['url'].rsplit('.', 1)[-1].lower()
+    entries.append({'id': sample['id'], 'make': row[0], 'model': row[1], 'mode': row[2], 'url': sample['url'],
+                    'sha256': sample['sha256'], 'file': f'{sample["id"]}.{ext}', 'license': 'CC0-1.0'})
 (work / 'manifest.json').write_text(json.dumps(entries, indent=2)+'\n')
-
-
-def digest(path):
-    with path.open('rb') as f:
-        return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
 def fetch(e):
     dest = raw / e['file']
-    if dest.exists() and digest(dest) == e['sha256']:
-        return e, None
-    old = root / 'target/rawdecode' / e['file']
-    if not old.exists():
-        old = root / 'target/rawdecode' / e['file'].upper()
-    if old.exists() and digest(old) == e['sha256']:
-        shutil.copyfile(old, dest)
-        return e, None
+    if dest.exists():
+        if sha256_file(dest) == e['sha256']:
+            return e, None
+        dest.unlink()
+    reuse = root / 'target/rawdecode' / e['file']
+    if not reuse.exists():
+        reuse = reuse.with_name(e['file'].upper())
     error = None
     for attempt in range(3):
         try:
-            request = urllib.request.Request(urllib.parse.quote(e['url'], safe=':/'), headers={'User-Agent': 'LocalImage-camera-calibration-audit'})
-            sha = hashlib.sha256()
-            part = dest.with_suffix(dest.suffix+'.part')
-            with urllib.request.urlopen(request, timeout=120) as response, part.open('wb') as out:
-                while chunk := response.read(1024*1024):
-                    sha.update(chunk)
-                    out.write(chunk)
-            if sha.hexdigest() != e['sha256']:
-                raise RuntimeError('source hash mismatch')
-            part.replace(dest)
+            fetch_pinned(e['url'], dest, e['sha256'], reuse=reuse)
             return e, None
         except Exception as exc:
             error = str(exc)
