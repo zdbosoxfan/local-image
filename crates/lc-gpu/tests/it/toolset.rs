@@ -936,12 +936,6 @@ fn bench_toolset_24mp() {
             s.light.shadows = 100.;
             s
         }),
-        ("primary EIGF candidate B", info.clone(), {
-            let mut s = DevelopSettings::default();
-            s.light.highlights = -100.;
-            s.light.shadows = 100.;
-            s
-        }),
         ("primary clarity/texture/structure", info.clone(), {
             let mut s = DevelopSettings::default();
             s.effects.clarity = 50.;
@@ -1042,20 +1036,15 @@ fn bench_toolset_24mp() {
         if !name.starts_with("detail ") && !name.starts_with("primary ") {
             typical(&mut s);
         }
-        let method = if name == "primary EIGF candidate B" {
-            lightcraft_pipeline::primary::HsMethod::Eigf
-        } else {
-            lightcraft_pipeline::primary::DEFAULT_HS_METHOD
-        };
         // warm-up (device, kernels, patch cache), then the timed renders
         if has_gpu {
-            let _ = lightcraft_gpu::render_hs_candidate(&src, &info, &s, &req, None, method);
+            let _ = lightcraft_gpu::render(&src, &info, &s, &req, None);
         }
         let t = std::time::Instant::now();
-        let on_gpu = lightcraft_gpu::render_hs_candidate(&src, &info, &s, &req, None, method).is_some();
+        let on_gpu = lightcraft_gpu::render(&src, &info, &s, &req, None).is_some();
         let gpu_ms = if on_gpu { ms(t) } else { f64::NAN };
         let t = std::time::Instant::now();
-        let _ = lightcraft_pipeline::render_hs_candidate(&src, &info, &s, &req, method);
+        let _ = lightcraft_pipeline::render(&src, &info, &s, &req);
         let cpu_ms = ms(t);
         // Report the stages actually executed, including device-limit preparation paths.
         let cpu_parts = lightcraft_gpu::last_cpu_stages();
@@ -1078,18 +1067,18 @@ fn bench_toolset_24mp() {
         }
         if has_gpu && name.starts_with("primary ") && name != "primary identity" {
             let cache = StageCache::default();
-            let _ = lightcraft_gpu::render_hs_candidate(&src, &info, &s, &req, Some(&cache), method);
+            let _ = lightcraft_gpu::render(&src, &info, &s, &req, Some(&cache));
             let mut times = Vec::new();
             for value in [10., 30., 60., 90., -30.] {
                 match name {
-                    "primary highlights/shadows" | "primary EIGF candidate B" => s.light.highlights = value,
+                    "primary highlights/shadows" => s.light.highlights = value,
                     "primary clarity/texture/structure" => s.effects.clarity = value,
                     "primary UCS colour" => s.mixer.orange.lum = value,
                     "primary skin uniformity" => s.skin_tone.uniformity = value.abs(),
                     _ => {}
                 }
                 let t = std::time::Instant::now();
-                assert!(lightcraft_gpu::render_hs_candidate(&src, &info, &s, &req, Some(&cache), method).is_some());
+                assert!(lightcraft_gpu::render(&src, &info, &s, &req, Some(&cache)).is_some());
                 times.push(ms(t));
             }
             times.sort_by(f64::total_cmp);
