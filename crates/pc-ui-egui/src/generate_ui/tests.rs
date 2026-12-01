@@ -469,7 +469,7 @@ fn styles_row_opens_the_lora_browser() {
 #[test]
 fn refine_preset_persists_custom_sampler_and_loads_old_defaults() {
     let mut state = GenerateState { refine: true, refine_steps: Some(17), refine_guidance: Some(2.5), ..Default::default() };
-    save_preset(&mut state, "DS refine regression");
+    save_preset(&mut state, "DS refine regression").unwrap();
     let saved = li_ai::presets::all(&preset_path()).into_iter().find(|p| p.name == "DS refine regression").unwrap();
     assert_eq!(saved.refine_steps, Some(17));
     assert_eq!(saved.refine_guidance, Some(2.5));
@@ -479,6 +479,20 @@ fn refine_preset_persists_custom_sampler_and_loads_old_defaults() {
     let old: li_ai::presets::GenPreset = serde_json::from_value(json!({"name":"old","refine_model":"flux2-klein-4b"})).unwrap();
     apply_preset(&mut loaded, &old);
     assert_eq!((loaded.refine_steps, loaded.refine_guidance), (None, None));
+}
+
+#[test]
+fn preset_save_failure_keeps_the_selected_preset() {
+    let path = preset_path();
+    let corrupt = br#"[{"name": "Mine", "template": "#;
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, corrupt).unwrap();
+    let mut state = GenerateState { preset: "Cinematic Photo".into(), ..Default::default() };
+    let err = save_preset(&mut state, "Lost preset").unwrap_err();
+    assert!(format!("{err:#}").contains("not replacing unreadable"), "{err:#}");
+    assert_eq!(state.preset, "Cinematic Photo");
+    assert_eq!(std::fs::read(&path).unwrap(), corrupt);
+    let _ = std::fs::remove_file(path);
 }
 
 #[test]
