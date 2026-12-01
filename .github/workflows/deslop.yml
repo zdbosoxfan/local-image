@@ -1,0 +1,89 @@
+name: De-slop
+# Two checks every pull request needs before it merges (docs/DEVELOPMENT.md#de-slop-gate):
+#   slop-check     `cargo xtask slop-check` on the lines the pull request adds: mechanical slop
+#                  patterns from the No-Slop policy. It finds leads; it is not the review.
+#   deslop-review  an independent de-slop review of the current head: the `deslop-reviewed` label,
+#                  added after the head commit arrived and after a review comment. Every push makes
+#                  the label stale; it counts again only when re-applied after a fresh review.
+# Label events re-run both jobs, so the newest result for the head commit is the one that stands.
+# These are separate from ci.yml because its "result" job cannot wait on jobs of another workflow,
+# and re-running the build lanes on every label change would waste them.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+permissions: {}
+concurrency:
+  group: deslop-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  slop-check:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # With a SHA ref the action cannot infer the toolchain from the ref name: pass it.
+      - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
+        with:
+          toolchain: 1.98.1
+      # Online build of xtask alone; the `cargo xtask` alias is --offline and would need the
+      # whole workspace fetched first.
+      - name: Build xtask
+        run: cargo +1.98.1 build --locked --quiet -p xtask
+      - name: Slop check of the lines this pull request adds
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: target/debug/xtask slop-check "$BASE" "$HEAD"
+  deslop-review:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Require a de-slop review of the current head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          LABEL: deslop-reviewed
+        run: |
+          set -euo pipefail
+          # Byte order for sort, awk and [[ > ]]: the timestamps compare as ISO 8601 UTC strings.
+          export LC_ALL=C
+          # When the head commit arrived: the latest of its committer date, the first workflow run
+          # for it (a committer date can be set to anything) and the latest force push.
+          committed="$(gh api "repos/$REPO/commits/$SHA" --jq .commit.committer.date)"
+          first_run="$(gh api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" --jq '.workflow_runs[].created_at' | sort | head -n 1)"
+          # Timeline events in order, as: event, time, label name.
+          events="$(gh api --paginate "repos/$REPO/issues/$PR/timeline?per_page=100" \
+            --jq '.[] | [.event, (.created_at // .submitted_at // ""), (.label.name // "")] | @tsv')"
+          forced="$(printf '%s\n' "$events" | awk -F'\t' '$1 == "head_ref_force_pushed" { t = $2 } END { print t }')"
+          arrived="$(printf '%s\n' "$committed" "$first_run" "$forced" | sort | tail -n 1)"
+          # The label's latest event, which must be an addition after the head arrived.
+          last="$(printf '%s\n' "$events" | awk -F'\t' -v l="$LABEL" '($1 == "labeled" || $1 == "unlabeled") && $3 == l { e = $1; t = $2 } END { print e, t }')"
+          read -r action labeled_at <<< "$last"
+          # The reviewer's report: a comment or review posted after the head arrived, before the label.
+          report="$(printf '%s\n' "$events" | awk -F'\t' -v a="$arrived" -v l="${labeled_at:-}" '($1 == "commented" || $1 == "reviewed") && $2 > a && $2 <= l { t = $2 } END { print t }')"
+          echo "Head $SHA arrived $arrived. Label $LABEL: ${action:-never added} ${labeled_at:-}. Review comment since: ${report:-none}."
+          if [ "${action:-}" != labeled ]; then
+            echo "::error::No $LABEL label. A reviewer other than the writer runs the deslop skill in review mode on this pull request, posts the report as a comment, then adds the label (AGENTS.md section 2)."
+            exit 1
+          fi
+          if [[ ! "$labeled_at" > "$arrived" ]]; then
+            echo "::error::The $LABEL label predates the head commit ($SHA). Review the new commits, post the report, then remove and re-add the label."
+            exit 1
+          fi
+          if [ -z "$report" ]; then
+            echo "::error::No review comment between the head commit and the $LABEL label. Post the de-slop report as a comment, then remove and re-add the label."
+            exit 1
+          fi
