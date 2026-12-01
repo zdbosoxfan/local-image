@@ -66,15 +66,16 @@ fn index(style: StrokeStyle) -> usize {
         StrokeStyle::Tool => 1,
     }
 }
+fn recoloured(bytes: &[u8], colour: &str, style: StrokeStyle) -> String {
+    let svg = String::from_utf8_lossy(bytes).replace("currentColor", colour);
+    match style {
+        StrokeStyle::Interface => svg.replace("stroke-width=\"2\"", "stroke-width=\"1.75\""),
+        StrokeStyle::Tool => svg,
+    }
+}
 fn white(id: usize, style: StrokeStyle) -> Arc<[u8]> {
     let asset = &registry().assets[id];
-    asset.white[index(style)]
-        .get_or_init(|| {
-            let svg = String::from_utf8_lossy(asset.bytes).replace("currentColor", "#ffffff");
-            let svg = if style == StrokeStyle::Interface { svg.replace("stroke-width=\"2\"", "stroke-width=\"1.75\"") } else { svg };
-            Arc::from(svg.into_bytes())
-        })
-        .clone()
+    asset.white[index(style)].get_or_init(|| Arc::from(recoloured(asset.bytes, "#ffffff", style).into_bytes())).clone()
 }
 pub fn prepared(bytes: &'static [u8], style: StrokeStyle) -> Arc<[u8]> {
     white(source_id(bytes), style)
@@ -108,15 +109,11 @@ pub fn image(name: &str, size: f32, tint: Color32) -> Image<'static> {
 /// Existing resvg rasterization, including the colour-mode disabled transformation.
 pub fn raster(bytes: &'static [u8], style: StrokeStyle, pixels: u32, colour: Color32, disabled: bool) -> Result<ColorImage, String> {
     let white = prepared(bytes, style);
-    let hex = format!("#{:02x}{:02x}{:02x}", colour.r(), colour.g(), colour.b());
-    let mut tinted;
+    let tinted;
     let svg = if colour == Color32::WHITE {
         white.as_ref()
     } else {
-        tinted = String::from_utf8_lossy(bytes).replace("currentColor", &hex);
-        if style == StrokeStyle::Interface {
-            tinted = tinted.replace("stroke-width=\"2\"", "stroke-width=\"1.75\"");
-        }
+        tinted = recoloured(bytes, &format!("#{:02x}{:02x}{:02x}", colour.r(), colour.g(), colour.b()), style);
         tinted.as_bytes()
     };
     let mut image = egui_extras::image::load_svg_bytes_with_size(svg, SizeHint::Width(pixels), &Default::default())?;
