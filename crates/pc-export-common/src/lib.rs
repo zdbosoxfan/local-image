@@ -236,6 +236,55 @@ pub(crate) fn clipping_child_native(layer: &Layer) -> bool {
         _ => true,
     }
 }
+/// An Auto-isolation pass-through group composites against the backdrop, so neither writer
+/// can express it natively, when it fades, masks, clips or adds effects to children that would
+/// not composite the same inside an isolated group.
+pub fn pass_through_needs_backdrop(layer: &Layer) -> bool {
+    let LayerContent::Group(group) = &layer.content else {
+        return false;
+    };
+    group.isolation == photocraft_doc::GroupIsolation::Auto
+        && layer.blend == BlendMode::PassThrough
+        && !closed_isolated_group(layer)
+        && (layer.opacity != 1.0
+            || layer.mask.as_ref().is_some_and(|m| m.enabled)
+            || layer.vector_mask.as_ref().is_some_and(|m| m.enabled)
+            || layer.vector.clip.is_some()
+            || photocraft_compose::effects::has_effects(layer))
+        && !pass_through_matches_isolated(&group.children)
+}
+
+// A pass-through group paints its children straight onto the backdrop and then fades /
+// masks / clips that result against the same backdrop. When every visible descendant
+// composites with plain Normal (no blend modes, adjustments, effects, Blend If, channel
+// limits or text gamma), that equals an isolated group with the same opacity, mask and
+// clip, so it stays native (e.g. a Make Clipping Mask group keeps its clip path).
+fn pass_through_matches_isolated(children: &[Layer]) -> bool {
+    children.iter().filter(|l| l.visible).all(|l| {
+        l.excluded_channels == 0
+            && l.blend_if.is_default()
+            && !photocraft_compose::effects::has_effects(l)
+            && photocraft_compose::text_gamma(l) == 1.0
+            && match &l.content {
+                LayerContent::Adjustment(_) => false,
+                LayerContent::Group(g) => {
+                    g.isolation != photocraft_doc::GroupIsolation::NonIsolated
+                        && match l.blend {
+                            BlendMode::Normal => true,
+                            BlendMode::PassThrough
+                                if g.isolation == photocraft_doc::GroupIsolation::Isolated
+                                    || (g.isolation == photocraft_doc::GroupIsolation::Auto && l.fill_opacity < 1.0) =>
+                            {
+                                true
+                            }
+                            BlendMode::PassThrough => pass_through_matches_isolated(&g.children),
+                            _ => false,
+                        }
+                }
+                _ => l.blend == BlendMode::Normal,
+            }
+    })
+}
 pub fn isolated_group(name: &str, children: Vec<Layer>) -> Layer {
     let mut layer = Layer::group(name, children);
     layer.blend = BlendMode::Normal;
@@ -290,6 +339,14 @@ pub fn path_error(layer: &Layer, error: photocraft_pathops::PathOpsError) -> Err
         other => invalid(other.to_string()),
     }
 }
+pub fn rect_path(r: Rect) -> Path {
+    Path::new(vec![photocraft_doc::Subpath::polygon(&[
+        (r.x0 as f64, r.y0 as f64),
+        (r.x1 as f64, r.y0 as f64),
+        (r.x1 as f64, r.y1 as f64),
+        (r.x0 as f64, r.y1 as f64),
+    ])])
+}
 pub fn normalized_fill(layer: &Layer, path: &Path, rect: Rect) -> Result<Path> {
     if !path.inverted && path.components().len() <= 1 {
         return Ok(path.clone());
@@ -337,5 +394,23 @@ mod mask_halo_tests {
         mask.feather = 1.;
         layer.mask = Some(mask);
         assert!(soft_mask_sampling_canvas(&layer, Rect::new(i32::MIN, 0, 0, 10), Rect::new(0, 0, 20, 20)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod pass_through_tests {
+    use super::*;
+    use photocraft_doc::Fill;
+    #[test]
+    fn isolated_child_group_does_not_force_outer_pass_through_raster() {
+        let mut child = isolated_group("isolated", vec![Layer::new("multiply", LayerContent::Fill(Fill::Solid(photocraft_doc::Color::WHITE)))]);
+        child.children_mut().unwrap()[0].blend = BlendMode::Multiply;
+        child.blend = BlendMode::PassThrough;
+        assert!(pass_through_matches_isolated(std::slice::from_ref(&child)));
+        let LayerContent::Group(g) = &mut child.content else { panic!("group") };
+        g.isolation = photocraft_doc::GroupIsolation::Auto;
+        assert!(!pass_through_matches_isolated(std::slice::from_ref(&child)));
+        child.fill_opacity = 0.5;
+        assert!(pass_through_matches_isolated(&[child]));
     }
 }

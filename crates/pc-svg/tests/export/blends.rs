@@ -98,3 +98,24 @@ fn pass_through_masked_group_of_normal_children_keeps_native_clip_path() {
     g.children[1].blend = BlendMode::Multiply;
     assert_fallback(&doc, "pass-through-clip-multiply");
 }
+
+#[test]
+fn pass_through_group_with_a_disabled_mask_stays_native() {
+    // A disabled mask and switched-off effects change nothing, so a pass-through group carrying
+    // them composites its Multiply child straight onto the backdrop, as a plain group does.
+    let mut doc = fixture(BlendMode::Normal);
+    let mut top = doc.layers.pop().unwrap();
+    top.blend = BlendMode::Multiply;
+    let mut group = Layer::group("Group", vec![top]);
+    assert_eq!(group.blend, BlendMode::PassThrough);
+    let mut mask = photocraft_doc::LayerMask::reveal_all();
+    mask.enabled = false;
+    group.mask = Some(mask);
+    doc.layers.push(group);
+    let out = result(&doc);
+    assert!(!out.warnings.iter().any(|w| w.feature == "compositing"), "{:?}", out.warnings);
+    let source = String::from_utf8(out.bytes).unwrap();
+    assert!(!source.contains("<image"));
+    assert!(source.contains("mix-blend-mode:multiply"));
+    assert_raster_oracle_svg(&doc, &source, "pass-through-disabled-mask");
+}
