@@ -1071,7 +1071,7 @@ fn escape(s: &str) -> String {
 }
 
 #[test]
-fn dsfix_isolated_child_does_not_force_outer_passthrough_raster() {
+fn isolated_child_does_not_force_outer_passthrough_raster() {
     let mut child =
         photocraft_export_common::isolated_group("isolated", vec![Layer::new("multiply", LayerContent::Fill(Fill::Solid(photocraft_doc::Color::WHITE)))]);
     child.children_mut().unwrap()[0].blend = BlendMode::Multiply;
