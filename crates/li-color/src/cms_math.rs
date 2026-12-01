@@ -4,7 +4,6 @@
 //! and the Bradford cone response matrix published by Lam (1985).
 
 /// Nominal ICC PCS D50: X = 0.9642, Y = 1.0, Z = 0.8249.
-/// [`d50_quantized`] applies the s15Fixed16 rounding used by an ICC header.
 pub const D50: [f64; 3] = [0.9642, 1.0, 0.8249];
 
 /// CIE D65 white point as XYZ (Y = 1), from the chromaticity (0.3127, 0.3290) used by sRGB,
@@ -22,10 +21,6 @@ pub fn mul(a: &Mat3, b: &Mat3) -> Mat3 {
 
 pub fn apply(m: &Mat3, v: [f64; 3]) -> [f64; 3] {
     crate::Mat3(*m).apply(v)
-}
-
-pub fn det(m: &Mat3) -> f64 {
-    crate::Mat3(*m).determinant()
 }
 
 /// Inverse, or `None` when nonfinite or nearly singular under ICC's tolerance.
@@ -189,22 +184,12 @@ pub fn lab_to_xyz(lab: [f64; 3], white: [f64; 3]) -> [f64; 3] {
 
 #[inline]
 pub fn xyz_to_lab_f32(xyz: [f32; 3]) -> [f32; 3] {
-    xyz_to_lab_f32_with_white(xyz, [0.9642, 1.0, 0.8249])
-}
-
-#[inline]
-pub fn xyz_to_lab_f32_with_white(xyz: [f32; 3], white: [f32; 3]) -> [f32; 3] {
-    xyz_to_lab_kernel(xyz, white, false)
+    xyz_to_lab_kernel(xyz, [0.9642, 1.0, 0.8249], false)
 }
 
 #[inline]
 pub fn lab_to_xyz_f32(lab: [f32; 3]) -> [f32; 3] {
-    lab_to_xyz_f32_with_white(lab, [0.9642, 1.0, 0.8249])
-}
-
-#[inline]
-pub fn lab_to_xyz_f32_with_white(lab: [f32; 3], white: [f32; 3]) -> [f32; 3] {
-    lab_to_xyz_kernel(lab, white, false)
+    lab_to_xyz_kernel(lab, [0.9642, 1.0, 0.8249], false)
 }
 
 /// Existing compositor f32 arithmetic, with an explicit caller-supplied white.
@@ -216,21 +201,6 @@ pub fn xyz_to_lab_f32_compat(xyz: [f32; 3], white: [f32; 3]) -> [f32; 3] {
 #[inline]
 pub fn lab_to_xyz_f32_compat(lab: [f32; 3], white: [f32; 3]) -> [f32; 3] {
     lab_to_xyz_kernel(lab, white, true)
-}
-
-/// CIE 1976 colour difference.
-pub fn delta_e76(a: [f64; 3], b: [f64; 3]) -> f64 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-}
-
-/// Quantizes to ICC s15Fixed16Number and back (what a profile can actually store).
-pub fn s15f16_round(v: f64) -> f64 {
-    (v * 65536.0).round() / 65536.0
-}
-
-/// The D50 illuminant exactly as an ICC header stores it (s15Fixed16).
-pub fn d50_quantized() -> [f64; 3] {
-    [s15f16_round(D50[0]), s15f16_round(D50[1]), s15f16_round(D50[2])]
 }
 
 #[cfg(test)]
