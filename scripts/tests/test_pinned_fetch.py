@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location('pinned_fetch', Path(__file__).parents[1] / 'pinned_fetch.py')
 pinned_fetch = importlib.util.module_from_spec(spec)
@@ -95,6 +96,18 @@ class RawPixlsRowTests(unittest.TestCase):
 
     def test_non_cc0_rows_are_skipped(self):
         self.assertEqual(self.rows([self.row("'", licence='https://creativecommons.org/licenses/by-sa/4.0/')]), [])
+
+    def test_refresh_replaces_a_cached_listing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot = Path(tmp) / 'repository.json'
+            snapshot.write_text(json.dumps({'data': []}))
+            current = Path(tmp) / 'current.json'
+            current.write_text(json.dumps({'data': [self.row("'")]}))
+            with mock.patch.object(pinned_fetch, 'RAWPIXLS_REPOSITORY', current.as_uri()):
+                self.assertEqual(list(pinned_fetch.rawpixls_cc0(snapshot)), [])
+                [(_, sample)] = pinned_fetch.rawpixls_cc0(snapshot, refresh=True)
+            self.assertEqual(sample['id'], '2414')
+            self.assertEqual(snapshot.read_bytes(), current.read_bytes())
 
     def test_unrecognised_cc0_row_is_an_error(self):
         broken = self.row("'")
