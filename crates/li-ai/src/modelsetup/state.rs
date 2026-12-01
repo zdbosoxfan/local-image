@@ -176,7 +176,6 @@ pub struct GpuState {
 pub struct ServerState {
     pub comfyui_version: String,
     pub templates_version: String,
-    pub object_info_sig: String,
     pub gpu: Option<GpuState>,
     pub models: BTreeMap<String, ModelState>,
 }
