@@ -106,7 +106,7 @@ struct Args {
 }
 
 /// A subcommand: the flags it reads (taking a value, or given bare) and what it runs. A flag
-/// outside these is a usage error, so a typo such as `--fromat` can't be silently ignored (#423).
+/// outside these is a usage error, so a typo such as `--fromat` can't be silently ignored.
 struct Subcommand {
     name: &'static str,
     values: &'static [&'static str],
@@ -441,7 +441,7 @@ fn run_cmds(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
 
 /// Parse an actions file: the steps of a recorded action or a droplet (`[id, params]` pairs,
 /// `{"command": id, "params": {…}}` objects or bare ids; `"id"` is accepted for `"command"`), as a
-/// list or wrapped in `{"actions": […]}`, `{"steps": […]}` or a droplet (#489).
+/// list or wrapped in `{"actions": […]}`, `{"steps": […]}` or a droplet.
 pub fn parse_actions(text: &str) -> Result<Vec<(String, Value)>, String> {
     let v: Value = serde_json::from_str(text).map_err(|e| format!("actions JSON: {e}"))?;
     photocraft_engine::automate_cmds::parse_action(v.get("actions").unwrap_or(&v), "batch --actions").map_err(|e| e.to_string())
@@ -478,7 +478,7 @@ fn batch(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
     let date = photocraft_engine::batch::Date::today();
     let stop_on_error = a.has("--stop-on-error");
     // Results are saved as `<out>/<stem>.<ext>` by default, so an `--out` that is the `--in`
-    // folder would replace the originals (#492).
+    // folder would replace the originals.
     if !a.has("--in-place") && same_dir(&in_dir, &out_dir) {
         return Err(format!(
             "--out {} is the --in folder, so the results would replace the originals: choose another --out folder, or pass --in-place to overwrite them",
@@ -505,7 +505,7 @@ fn batch(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
     let mut failures = Vec::new();
     let mut skipped = 0;
     let mut written = photocraft_engine::file_cmds::OutputClaims::default();
-    // `--format .jpg` names outputs `<stem>.jpg`, as `--format jpg` does (#490).
+    // `--format .jpg` names outputs `<stem>.jpg`, as `--format jpg` does.
     let format = a.get("--format").map(|f| f.strip_prefix('.').unwrap_or(f));
     for (i, (input, sub)) in inputs.iter().enumerate() {
         let ext = format.map(str::to_owned).unwrap_or_else(|| {
