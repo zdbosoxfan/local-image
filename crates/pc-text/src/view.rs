@@ -2,8 +2,14 @@
 //! Drawing semantics adapted from pc-text/src/render.rs in Local Image's PhotoCraft
 //! import c18d18cf613422fe08d31001e1f803cf8ef7dd68 (MIT OR Apache-2.0).
 //! Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors.
+use super::layout::TextLayout;
+use super::raster::{Coverage, LineSink, Xform};
+use super::render::{color_in, draw};
+use super::warp::Warp;
+use photocraft_color::Color;
 use photocraft_color::PixelFormat;
 use photocraft_doc::TextLayer;
+use photocraft_doc::text::AntiAlias;
 use photocraft_geom::{Affine, Rect};
 use photocraft_raster::Surface;
 
@@ -64,12 +70,6 @@ pub fn render_layout_view(layout: &super::TextLayout, layer: &TextLayer, format:
 
 // Drawing is shared with this crate's render.rs: the existing skrifa outlines and
 // exact-area Coverage; no new shaping or vector rasterizer.
-use super::layout::TextLayout;
-use super::raster::{Coverage, LineSink, Xform};
-use super::render::{color_in, draw};
-use super::warp::Warp;
-use photocraft_color::Color;
-use photocraft_doc::text::AntiAlias;
 #[derive(Clone, Copy)]
 struct ProjectedLine {
     a: (f64, f64),
