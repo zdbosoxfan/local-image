@@ -1014,3 +1014,27 @@ fn ds_finding_people_shared_pass_preserves_margins_and_rejections() {
     assert!(!shared[&alice].iter().any(|r| r.photo == b && r.sure));
     assert!(shared[&alice].iter().any(|r| r.photo == a && r.sure));
 }
+
+#[test]
+fn parameter_errors_name_the_command_that_ran() {
+    let mut s = session();
+    let photo = add(&mut s, &[[0, 0, 255]]);
+    let person = pick(&mut s, photo, "Blue");
+    run(&mut s, "smartSort.rejectFace", json!({"person":person,"photo":photo,"face":0}));
+    let builtin = crate::smart_sort::tagsets::builtins()[0].name.clone();
+    for (id, p) in [
+        ("smartSort.sessions", json!({"ids":"all"})),
+        ("smartSort.saveTagSet", json!({"tags":[]})),
+        ("smartSort.saveTagSet", json!({"name":builtin,"tags":[]})),
+        ("smartSort.renameTagSet", json!({"name":"Mine"})),
+        ("smartSort.deleteTagSet", json!({})),
+        ("smartSort.namePerson", json!({"person":person})),
+        ("smartSort.peoplePin", json!({})),
+        ("smartSort.splitPerson", json!({"person":person,"faces":[{"photo":photo,"face":9}]})),
+        ("smartSort.confirmFace", json!({"person":person,"photo":photo.0 + 100,"face":0})),
+        ("smartSort.findPerson", json!({"person":person,"faces":[{"photo":photo,"face":0}]})),
+    ] {
+        let err = s.execute(id, &p).unwrap_err();
+        assert!(matches!(&err, crate::EngineError::BadParams { cmd, .. } if cmd == id), "{id}: {err}");
+    }
+}
