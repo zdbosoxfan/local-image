@@ -12,25 +12,15 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-#[path = "preflight/ccitt/mod.rs"]
 mod ccitt;
-#[path = "preflight/ccitt_admission.rs"]
 mod ccitt_admission;
-#[path = "preflight/decryption/mod.rs"]
 mod decryption;
-#[path = "preflight/filters.rs"]
 mod filters;
-#[path = "preflight/groups.rs"]
 pub(super) mod groups;
-#[path = "preflight/inline.rs"]
 mod inline;
-#[path = "preflight/lengths.rs"]
 mod lengths;
-#[path = "preflight/lzw.rs"]
 mod lzw;
-#[path = "preflight/predictors.rs"]
 mod predictors;
-#[path = "preflight/roles.rs"]
 mod roles;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +99,29 @@ fn delim(b: u8) -> bool {
 fn invalid(s: &str) -> ImportError {
     ImportError::Invalid(s.into())
 }
+/// Step budget shared by the bounded preflight passes.
+fn work_limit(options: &ImportOptions) -> usize {
+    options.limits.segments.saturating_mul(16).min(16_000_000)
+}
+/// Nesting budget shared by the preflight parsers.
+fn depth_limit(options: &ImportOptions) -> usize {
+    options.limits.depth.min(64)
+}
+fn hex_byte(b: u8) -> [u8; 2] {
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    [DIGITS[usize::from(b >> 4)], DIGITS[usize::from(b & 15)]]
+}
+/// Uppercase hex of `src` in blocks of at most 8192 digits, so callers can charge each block.
+fn hex_blocks(src: &[u8], mut emit: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+    for chunk in src.chunks(4096) {
+        let mut block = [0u8; 8192];
+        for (pair, &b) in block.as_chunks_mut::<2>().0.iter_mut().zip(chunk) {
+            *pair = hex_byte(b);
+        }
+        emit(&block[..chunk.len() * 2])?;
+    }
+    Ok(())
+}
 impl<'a> Lexer<'a> {
     fn new(data: &'a [u8], options: &'a ImportOptions, cancel: &'a AtomicBool) -> Self {
         Self { data, at: 0, start: 0, tokens: 0, options, cancel, allocation: None }
@@ -141,7 +154,7 @@ impl<'a> Lexer<'a> {
         }
         let Some(&b) = self.data.get(self.at) else { return Ok(None) };
         self.tokens = self.tokens.saturating_add(1);
-        if self.tokens > self.options.limits.segments.saturating_mul(16).min(16_000_000) {
+        if self.tokens > work_limit(self.options) {
             return Err(ImportError::Limit("syntax token"));
         }
         self.start = self.at;
@@ -172,7 +185,7 @@ impl<'a> Lexer<'a> {
                         b')' => depth -= 1,
                         _ => {}
                     };
-                    if depth > self.options.limits.depth.min(64) {
+                    if depth > depth_limit(self.options) {
                         return Err(ImportError::Limit("string depth"));
                     }
                 }
@@ -224,7 +237,7 @@ impl<'a> Lexer<'a> {
     // Structural lookahead without allocating a retained Value tree. Used only
     // to decide whether a trailer needs the bounded decryption path.
     fn skip_value(&mut self, first: Token, depth: usize) -> Result<()> {
-        if depth > self.options.limits.depth.min(64) {
+        if depth > depth_limit(self.options) {
             return Err(ImportError::Limit("dictionary depth"));
         }
         match first {
@@ -263,7 +276,7 @@ impl<'a> Lexer<'a> {
     fn value(&mut self, first: Token, depth: usize) -> Result<Value> {
         // Optional shared crypto-bootstrap accounting, before container growth.
         self.allocate(128)?;
-        if depth > self.options.limits.depth.min(64) {
+        if depth > depth_limit(self.options) {
             return Err(ImportError::Limit("dictionary depth"));
         }
         Ok(match first {
@@ -458,8 +471,9 @@ impl Guard<'_> {
                                     at += 2;
                                 }
                                 Some(last) => {
-                                    let last = last.number().filter(|&n| n >= first && n <= 65535).ok_or(ImportError::Limit("CID width range"))?;
-                                    let _ = last;
+                                    if last.number().is_none_or(|n| n < first || n > 65535) {
+                                        return Err(ImportError::Limit("CID width range"));
+                                    }
                                     if !matches!(a.get(at + 2), Some(Value::Number(_))) {
                                         return Err(invalid("CID width value"));
                                     }
@@ -503,7 +517,7 @@ impl Guard<'_> {
             Some(Value::Array(a)) => a.iter().map(|v| v.name().ok_or(ImportError::Unsupported("indirect filters"))).collect::<Result<Vec<_>>>()?,
             _ => return Err(ImportError::Unsupported("indirect filters")),
         };
-        if filters.len() > self.options.limits.depth.min(64) {
+        if filters.len() > depth_limit(self.options) {
             return Err(ImportError::Limit("filter chain"));
         }
         let params = predictors::parameters(value, matches!(value.get(b"Filter"), Some(Value::Array(_))), filters.len())?;
@@ -555,7 +569,7 @@ impl Guard<'_> {
                         return Err(invalid("LZW EarlyChange must be 0 or 1"));
                     }
                     let room = self.options.limits.decompressed_bytes.saturating_sub(self.bytes);
-                    let (decoded, cost) = lzw::decode(&data, early == 1, room, self.options.limits.segments.saturating_mul(16).min(16_000_000), self.cancel)?;
+                    let (decoded, cost) = lzw::decode(&data, early == 1, room, work_limit(self.options), self.cancel)?;
                     self.charge(cost)?;
                     decoded_charged = true;
                     decoded
@@ -675,7 +689,7 @@ impl Guard<'_> {
             named: &BTreeMap<Vec<u8>, Vec<(u32, u16)>>,
             depth: usize,
         ) -> Result<(usize, usize)> {
-            if depth > g.options.limits.depth.min(64) {
+            if depth > depth_limit(g.options) {
                 return Err(ImportError::Limit("reference depth"));
             }
             if active.contains(&id) {
@@ -735,6 +749,37 @@ pub(super) fn check(bytes: &[u8], options: &ImportOptions, cancel: &AtomicBool) 
     }
     check_plain(bytes, options, cancel)
 }
+/// The canonical layout handed to hayro: header, bodies in id order, one xref
+/// section and a trailer of `/Size` plus `trailer`. `next_object` runs before
+/// each body and `append` writes every piece, so each caller keeps its own
+/// cancel and charge rules.
+fn canonical_pdf(
+    objects: &BTreeMap<(u32, u16), Vec<u8>>,
+    trailer: &[u8],
+    mut next_object: impl FnMut() -> Result<()>,
+    mut append: impl FnMut(&mut Vec<u8>, &[u8]) -> Result<()>,
+) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    append(&mut out, b"%PDF-1.7\n")?;
+    let mut offsets = BTreeMap::new();
+    for (id, body) in objects {
+        next_object()?;
+        offsets.insert(*id, out.len());
+        append(&mut out, format!("{} {} obj\n", id.0, id.1).as_bytes())?;
+        append(&mut out, body)?;
+        append(&mut out, b"\nendobj\n")?;
+    }
+    let xref = out.len();
+    append(&mut out, b"xref\n0 1\n0000000000 65535 f \n")?;
+    for (id, offset) in offsets {
+        append(&mut out, format!("{} 1\n{offset:010} {:05} n \n", id.0, id.1).as_bytes())?;
+    }
+    let size = objects.keys().map(|id| id.0).max().unwrap_or(0).saturating_add(1);
+    append(&mut out, format!("trailer\n<< /Size {size} ").as_bytes())?;
+    append(&mut out, trailer)?;
+    append(&mut out, format!(" >>\nstartxref\n{xref}\n%%EOF\n").as_bytes())?;
+    Ok(out)
+}
 fn check_plain(bytes: &[u8], options: &ImportOptions, cancel: &AtomicBool) -> Result<Admitted> {
     cancelled(cancel)?;
     if bytes.len() > options.limits.bytes {
@@ -791,8 +836,6 @@ fn check_plain(bytes: &[u8], options: &ImportOptions, cancel: &AtomicBool) -> Re
                 }
                 let value_end = l.at;
                 let next = l.next()?;
-                let work = 0;
-                let calls = vec![];
                 if matches!(&next,Some(Token::Word(w)) if w==b"stream") {
                     stream_ids.insert(id);
                     if l.data.get(l.at) == Some(&b'\r') {
@@ -873,7 +916,7 @@ fn check_plain(bytes: &[u8], options: &ImportOptions, cancel: &AtomicBool) -> Re
                     return Err(invalid("object terminator"));
                 }
                 bodies.entry(id).or_insert_with(|| bytes[body_start..value_end].to_vec());
-                g.record(id, value, work, calls)?;
+                g.record(id, value, 0, vec![])?;
                 words.clear();
             }
             Token::Word(w) => {
@@ -910,7 +953,7 @@ fn check_plain(bytes: &[u8], options: &ImportOptions, cancel: &AtomicBool) -> Re
             if opaque_ids.contains(&id) {
                 // XML/CMap syntax is not PDF drawing syntax. Retain its bytes,
                 // decoded-byte charge and conservative byte-based work charge.
-                if data.len() > g.options.limits.segments.saturating_mul(16).min(16_000_000) {
+                if data.len() > work_limit(g.options) {
                     return Err(ImportError::Limit("opaque resource work"));
                 }
                 if let Some(r) = g.objects.get_mut(&id) {
@@ -960,22 +1003,16 @@ fn check_plain(bytes: &[u8], options: &ImportOptions, cancel: &AtomicBool) -> Re
     // Supply a canonical table pointing only at the exact bodies admitted above.
     // This also removes repair-parser discrepancies and hidden-object offsets.
     let root = root.filter(|id| g.objects.contains_key(id)).ok_or_else(|| invalid("PDF root was not admitted by preflight"))?;
-    let mut admitted = b"%PDF-1.7\n".to_vec();
-    let mut offsets = BTreeMap::new();
-    for (id, body) in &bodies {
-        cancelled(cancel)?;
-        offsets.insert(*id, admitted.len());
-        admitted.extend_from_slice(format!("{} {} obj\n", id.0, id.1).as_bytes());
-        admitted.extend_from_slice(body);
-        admitted.extend_from_slice(b"\nendobj\n");
-    }
-    let xref = admitted.len();
-    admitted.extend_from_slice(b"xref\n0 1\n0000000000 65535 f \n");
-    for (id, offset) in offsets {
-        admitted.extend_from_slice(format!("{} 1\n{offset:010} {:05} n \n", id.0, id.1).as_bytes());
-    }
-    let size = bodies.keys().map(|id| id.0).max().unwrap_or(0).saturating_add(1);
-    admitted.extend_from_slice(format!("trailer\n<< /Size {size} /Root {} {} R >>\nstartxref\n{xref}\n%%EOF\n", root.0, root.1).as_bytes());
+    let trailer = format!("/Root {} {} R", root.0, root.1);
+    let admitted = canonical_pdf(
+        &bodies,
+        trailer.as_bytes(),
+        || cancelled(cancel),
+        |out, bytes| {
+            out.extend_from_slice(bytes);
+            Ok(())
+        },
+    )?;
     let pdf = hayro_syntax::Pdf::new(admitted).map_err(|e| invalid(&format!("{e:?}")))?;
     if pdf.len() > options.limits.objects {
         return Err(ImportError::Limit("xref object"));

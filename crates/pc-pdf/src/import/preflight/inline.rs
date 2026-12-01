@@ -1,6 +1,9 @@
 //! Exact inline-image admission plus marker-safe canonical content. Pinned hayro
 //! guesses EI boundaries, so raw binary never reaches that heuristic after admission.
-use super::{Guard, ImportError, Lexer, Result, Token, Value, cancelled, ccitt_admission, filters, invalid, lzw, predictors, white};
+use super::{
+    Guard, ImportError, Lexer, Result, Token, Value, cancelled, ccitt_admission, depth_limit, filters, hex_blocks, hex_byte, invalid, lzw, predictors, white,
+    work_limit,
+};
 use std::collections::BTreeMap;
 
 pub(super) struct Edit {
@@ -70,11 +73,11 @@ fn fragment(g: &mut Guard<'_>, raw: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 fn name(g: &mut Guard<'_>, out: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     append(g, out, b"/")?;
     for &b in bytes {
         if super::delim(b) || b == b'#' || b == b'I' || !b.is_ascii_graphic() {
-            append(g, out, &[b'#', HEX[usize::from(b >> 4)], HEX[usize::from(b & 15)]])?;
+            let [high, low] = hex_byte(b);
+            append(g, out, &[b'#', high, low])?;
         } else {
             append(g, out, &[b])?;
         }
@@ -296,7 +299,7 @@ fn image(g: &mut Guard<'_>, l: &mut Lexer<'_>) -> Result<Vec<u8>> {
         Some(Value::Array(a)) => a.iter().map(|v| v.name().ok_or(ImportError::Unsupported("inline image filters"))).collect::<Result<Vec<_>>>()?,
         _ => return Err(ImportError::Unsupported("inline image filters")),
     };
-    if names.len() + 1 > g.options.limits.depth.min(64) {
+    if names.len() + 1 > depth_limit(g.options) {
         return Err(ImportError::Limit("inline filter chain"));
     }
     if names.iter().enumerate().any(|(i, n)| matches!(*n, b"DCTDecode" | b"DCT" | b"CCITTFaxDecode" | b"CCF") && i + 1 != names.len()) {
@@ -317,7 +320,7 @@ fn image(g: &mut Guard<'_>, l: &mut Lexer<'_>) -> Result<Vec<u8>> {
             if early > 1 {
                 return Err(invalid("inline LZW EarlyChange"));
             }
-            let (_, cost, n) = lzw::prefix(tail, early == 1, room, g.options.limits.segments.saturating_mul(16).min(16_000_000), g.cancel)?;
+            let (_, cost, n) = lzw::prefix(tail, early == 1, room, work_limit(g.options), g.cancel)?;
             g.charge(cost)?;
             n
         }
@@ -374,19 +377,13 @@ fn image(g: &mut Guard<'_>, l: &mut Lexer<'_>) -> Result<Vec<u8>> {
         }
     }
     append(g, &mut out, b"] ID ")?;
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    for chunk in l.data[start..end].chunks(4096) {
+    hex_blocks(&l.data[start..end], |block| {
         cancelled(g.cancel)?;
-        let mut encoded = [0u8; 8192];
-        for (i, b) in chunk.iter().enumerate() {
-            encoded[2 * i] = HEX[usize::from(b >> 4)];
-            encoded[2 * i + 1] = HEX[usize::from(b & 15)];
-        }
-        append(g, &mut out, &encoded[..chunk.len() * 2])?;
-    }
+        append(g, &mut out, block)
+    })?;
     append(g, &mut out, b"> EI")?;
     l.tokens = l.tokens.saturating_add(16 + names.len() * 2);
-    if l.tokens > g.options.limits.segments.saturating_mul(16).min(16_000_000) {
+    if l.tokens > work_limit(g.options) {
         return Err(ImportError::Limit("normalized syntax token"));
     }
     Ok(out)
@@ -424,7 +421,7 @@ pub(super) fn analyze(g: &mut Guard<'_>, data: &[u8], form_group: bool) -> Resul
             }
             Token::Word(w) if depth == 0 && (w == b"BMC" || w == b"BDC") => {
                 marked += 1;
-                if marked > g.options.limits.depth.min(64) as isize {
+                if marked > depth_limit(g.options) as isize {
                     return Err(ImportError::Limit("marked content depth"));
                 }
             }
@@ -451,14 +448,14 @@ pub(super) fn analyze(g: &mut Guard<'_>, data: &[u8], form_group: bool) -> Resul
             Token::Word(w) if w.windows(2).any(|s| s == b"EI" || s == b"BI") || w == b"ID" => return Err(invalid("ambiguous inline marker outside image")),
             Token::OpenArray | Token::OpenDict => {
                 depth += 1;
-                if depth > g.options.limits.depth.min(64) {
+                if depth > depth_limit(g.options) {
                     return Err(ImportError::Limit("content depth"));
                 }
             }
             Token::CloseArray | Token::CloseDict => depth = depth.saturating_sub(1),
             Token::Word(w) if w == b"q" => {
                 saves += 1;
-                if saves.saturating_add(usize::from(form_group)) > g.options.limits.depth.min(64) {
+                if saves.saturating_add(usize::from(form_group)) > depth_limit(g.options) {
                     return Err(ImportError::Limit("graphics state depth"));
                 }
             }

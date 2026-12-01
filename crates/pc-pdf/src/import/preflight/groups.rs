@@ -1,5 +1,5 @@
 //! Private Form markers bridge the pinned Device API without guessing callback order.
-use super::{Guard, ImportError, Lexer, Result, Token, Value, cancelled, invalid};
+use super::{Guard, ImportError, Lexer, Result, Token, Value, cancelled, depth_limit, invalid, work_limit};
 use std::collections::{BTreeMap, BTreeSet};
 pub(in crate::import) const PREFIX: &[u8] = b"PCPDFGroup";
 pub(in crate::import) type Table = BTreeMap<Vec<u8>, bool>;
@@ -9,13 +9,13 @@ pub(super) fn tag(id: (u32, u16)) -> String {
 fn visit(g: &Guard<'_>, work: &mut usize) -> Result<()> {
     cancelled(g.cancel)?;
     *work = work.saturating_add(1);
-    if *work > g.options.limits.segments.saturating_mul(16).min(16_000_000) {
+    if *work > work_limit(g.options) {
         return Err(ImportError::Limit("group metadata work"));
     }
     Ok(())
 }
 fn resolve<'a>(mut value: &'a Value, g: &'a Guard<'_>, work: &mut usize) -> Result<&'a Value> {
-    for _ in 0..g.options.limits.depth.min(64) {
+    for _ in 0..depth_limit(g.options) {
         visit(g, work)?;
         match value {
             Value::Ref(a, b) => value = &g.objects.get(&(*a, *b)).ok_or_else(|| invalid("unresolved group reference"))?.value,

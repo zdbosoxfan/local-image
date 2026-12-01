@@ -1,17 +1,11 @@
 use super::*;
 use security::{Cipher, Security};
 pub(super) fn hex(out: &mut Vec<u8>, bytes: &[u8], budget: &Budget<'_>) -> Result<()> {
-    const H: &[u8; 16] = b"0123456789ABCDEF";
     budget.append(out, b"<")?;
-    for chunk in bytes.chunks(4096) {
+    hex_blocks(bytes, |block| {
         budget.step()?;
-        let mut block = [0u8; 8192];
-        for (i, &b) in chunk.iter().enumerate() {
-            block[2 * i] = H[usize::from(b >> 4)];
-            block[2 * i + 1] = H[usize::from(b & 15)];
-        }
-        budget.append(out, &block[..chunk.len() * 2])?;
-    }
+        budget.append(out, block)
+    })?;
     budget.append(out, b">")
 }
 
@@ -53,7 +47,7 @@ fn walk(
     stream_length: Option<usize>,
 ) -> Result<()> {
     budget.step()?;
-    if depth > budget.options.limits.depth.min(64) {
+    if depth > depth_limit(budget.options) {
         return Err(ImportError::Limit("decrypted object depth"));
     }
     let start = lex.start;

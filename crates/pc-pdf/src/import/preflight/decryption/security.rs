@@ -45,13 +45,7 @@ fn selected(value: &Value, key: &[u8]) -> Result<Cipher> {
     }
 }
 fn hex(bytes: &[u8]) -> String {
-    const H: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::new();
-    for &b in bytes {
-        out.push(H[usize::from(b >> 4)] as char);
-        out.push(H[usize::from(b & 15)] as char);
-    }
-    out
+    bytes.iter().flat_map(|&b| hex_byte(b)).map(char::from).collect()
 }
 impl Security {
     pub(super) fn payload_dictionary(&self) -> Vec<u8> {
