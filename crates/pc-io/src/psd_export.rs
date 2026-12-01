@@ -1302,7 +1302,7 @@ fn document_to_psd_sized(doc: &Document, opts: &PsdExportOptions, depth: u32, me
         if !ex.records.is_empty() && matches!(key, b"Layr" | b"Lr16" | b"Lr32") {
             continue;
         }
-        // The signature follows the final version (see `block_signature` below).
+        // The signature follows the final version, set once the file is sized (end of this function).
         let block = global_block(*sig, *key, data);
         // A kept marker describes the opened composite and would reinterpret the first alpha channel.
         if !has_alpha && matches!(&block.key, b"MTrn" | b"Mtrn" | b"Mt16" | b"Mt32") {
