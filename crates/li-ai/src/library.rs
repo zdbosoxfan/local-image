@@ -188,16 +188,22 @@ impl Library {
         Ok(n)
     }
 
-    /// Total bytes on disk.
+    /// Total bytes of the files under the library folder; symlinks are not followed.
     pub fn size(&self) -> u64 {
         walk_size(&self.root)
     }
 }
 
 fn walk_size(p: &Path) -> u64 {
-    std::fs::read_dir(p)
-        .map(|rd| rd.flatten().map(|e| if e.path().is_dir() { walk_size(&e.path()) } else { e.metadata().map(|m| m.len()).unwrap_or(0) }).sum())
-        .unwrap_or(0)
+    let Ok(entries) = std::fs::read_dir(p) else { return 0 };
+    entries
+        .flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => walk_size(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map_or(0, |m| m.len()),
+            _ => 0,
+        })
+        .sum()
 }
 
 #[cfg(test)]
@@ -246,6 +252,17 @@ mod tests {
         assert!(!staging.exists());
         assert_eq!(lib.list().len(), 1);
         assert_eq!(lib.load(&entry).unwrap(), img);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn size_counts_files_once_and_does_not_follow_symlinks() {
+        let root = std::env::temp_dir().join(format!("li-lib-size-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("entry")).unwrap();
+        std::fs::write(root.join("entry/image.png"), [0u8; 100]).unwrap();
+        std::os::unix::fs::symlink(&root, root.join("entry/loop")).unwrap();
+        assert_eq!(Library::open(&root).size(), 100);
         std::fs::remove_dir_all(root).unwrap();
     }
 
