@@ -379,7 +379,7 @@ pub fn merge_with_progress(w: usize, h: usize, imgs: &[&[[f32; 4]]], opts: &Merg
         }
         // Grow and feather the mask.
         let r = (w.max(h) as f32 / 200.0).max(2.0);
-        super::support::gauss_blur_n(&mut ghost, w, h, 1, r);
+        li_raster::blur::gaussian_boxes_n(&mut ghost, w, h, 1, r);
         for g in ghost.iter_mut() {
             *g = (*g * 3.0).min(1.0);
         }
