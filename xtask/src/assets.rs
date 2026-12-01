@@ -39,9 +39,6 @@ fn matches(pattern: &str, path: &str) -> bool {
 /// resolve their documented source paths to the corresponding relocated files.
 fn relocated(path: &str, lightcraft: bool) -> String {
     let origin = if lightcraft { "lightcraft" } else { "photocraft" };
-    if let Some(rest) = path.strip_prefix("docs/brand/") {
-        return format!("docs/upstream/{origin}/brand/{rest}");
-    }
     if let Some(rest) = path.strip_prefix("docs/images/") {
         return format!("docs/upstream/{origin}/images/{rest}");
     }
@@ -187,6 +184,18 @@ mod tests {
             }
         }
         assert_eq!(rows.len(), 1, "{rows:#?}");
+    }
+
+    /// The ArtCraft brand licence requires derived works to remove the ArtCraft marks.
+    #[test]
+    fn artcraft_marks_are_not_redistributed() {
+        let output = Command::new("git").current_dir(crate::root()).args(["ls-files", "-z"]).output().expect("git ls-files");
+        let files = String::from_utf8(output.stdout).expect("utf-8 paths");
+        let marks: Vec<_> = files
+            .split('\0')
+            .filter(|p| p.rsplit('/').next().is_some_and(|f| f.starts_with("artcraft-") || f == "LICENSE-brand.txt"))
+            .collect();
+        assert!(marks.is_empty(), "{marks:#?}");
     }
 
     #[test]
