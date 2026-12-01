@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use anyhow::Result;
 use li_ai::browser::*;
 use li_ai::comfy::ObjectInfo;
 use li_ai::family::registry;
 use serde_json::{Value, json};
+
+use crate::support::TempDir;
 
 // Test helpers
 
@@ -27,16 +28,6 @@ impl Net for FakeNet {
     fn head_size(&self, _url: &str) -> Result<Option<u64>> {
         Ok(self.head)
     }
-}
-
-fn unique_temp_dir(prefix: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("{}-{}", prefix, uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn cleanup(dir: &PathBuf) {
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // CatalogFile
@@ -630,8 +621,8 @@ fn items_filters_by_search_family_and_gpu() {
 
 #[test]
 fn cache_roundtrip_and_fetch() {
-    let dir = unique_temp_dir("li-browser-cache");
-    let cache = Cache::new(dir.clone());
+    let dir = TempDir::new("browser-cache");
+    let cache = Cache::new(dir.path());
     let url = "https://example.com/data.json";
     let body = b"[1,2,3]".to_vec();
 
@@ -661,8 +652,6 @@ fn cache_roundtrip_and_fetch() {
     let (cached_from_error, from_cache2) = cache.fetch(&net_error, url, true).unwrap();
     assert_eq!(cached_from_error, body);
     assert!(from_cache2);
-
-    cleanup(&dir);
 }
 
 // fetch_template

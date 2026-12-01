@@ -1,31 +1,14 @@
 use li_ai::mock::{FIXTURE_CHECKPOINTS, FIXTURE_UNETS, MockComfy, object_info, object_info_with};
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+
+use crate::support::TempDir;
 
 const PNG_SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
 // Minimal helpers
-
-struct TempDir(PathBuf);
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let p = std::env::temp_dir().join(format!("li_ai_mock_{}_{}_{}", tag, std::process::id(), nanos));
-        std::fs::create_dir_all(&p).unwrap();
-        TempDir(p)
-    }
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn http_request(addr: &str, method: &str, path: &str, body: &[u8], headers: &[(&str, &str)]) -> Result<(u16, Vec<u8>), String> {
     let mut stream = TcpStream::connect(addr).map_err(|e| e.to_string())?;
@@ -138,7 +121,7 @@ fn object_info_lists_fixture_checkpoints_and_unets() {
 
 #[test]
 fn object_info_with_model_dir_adds_models() {
-    let dir = TempDir::new("object_info_model_dir");
+    let dir = TempDir::new("mock-object_info_model_dir");
     std::fs::create_dir_all(dir.path().join("checkpoints")).unwrap();
     std::fs::create_dir_all(dir.path().join("diffusion_models")).unwrap();
     std::fs::create_dir_all(dir.path().join("loras")).unwrap();
@@ -161,7 +144,7 @@ fn object_info_with_model_dir_adds_models() {
 
 #[test]
 fn object_info_with_model_dir_dedupes_fixture_files() {
-    let dir = TempDir::new("object_info_dedupe");
+    let dir = TempDir::new("mock-object_info_dedupe");
     std::fs::create_dir_all(dir.path().join("checkpoints")).unwrap();
     // Same file as an already advertised fixture.
     std::fs::write(dir.path().join("checkpoints/juggernautXL_v9.safetensors"), b"x").unwrap();
@@ -363,7 +346,7 @@ fn unknown_endpoint_returns_404() {
 
 #[test]
 fn set_model_dir_endpoint_includes_files() {
-    let dir = TempDir::new("endpoint_model_dir");
+    let dir = TempDir::new("mock-endpoint_model_dir");
     std::fs::create_dir_all(dir.path().join("checkpoints")).unwrap();
     std::fs::write(dir.path().join("checkpoints/endpoint_custom.safetensors"), b"x").unwrap();
 

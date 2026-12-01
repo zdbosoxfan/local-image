@@ -1,16 +1,8 @@
 use li_ai::browser::{Cache, CatalogFile, Config, Kind, Query, Source, View, items, lora_file_name};
 use li_ai::family::registry;
 use serde_json::json;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-fn unique_temp_dir(tag: &str) -> PathBuf {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("li-browser-test-{tag}-{}-{}", std::process::id(), n));
-    std::fs::create_dir_all(&dir).ok();
-    dir
-}
+use crate::support::TempDir;
 
 #[test]
 fn lora_file_name_edge_cases() {
@@ -73,8 +65,8 @@ fn items_filters_by_search_family_gpu_and_sorts() {
 
 #[test]
 fn cache_put_get_and_overwrite() {
-    let dir = unique_temp_dir("cache");
-    let cache = Cache::new(&dir);
+    let dir = TempDir::new("browser-cache");
+    let cache = Cache::new(dir.path());
     let url = "https://example.com/data.json";
     let body = b"{\"a\":1}".to_vec();
     cache.put(url, &body).unwrap();
@@ -87,6 +79,4 @@ fn cache_put_get_and_overwrite() {
     cache.put(url, &new_body).unwrap();
     let (got2, _) = cache.get(url).unwrap();
     assert_eq!(got2, new_body);
-
-    let _ = std::fs::remove_dir_all(&dir);
 }

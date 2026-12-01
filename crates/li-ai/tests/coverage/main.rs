@@ -17,3 +17,4 @@ mod inventory_coverage;
 mod mock_coverage;
 mod mock_hub_coverage;
 mod ops_coverage;
+mod support;
