@@ -468,7 +468,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn review_upscaler_download_pins_are_exact_and_immutable() {
+    fn upscaler_download_pins_are_exact_and_immutable() {
         for key in ["bsrgan-2x", "bsrgan-4x", "realplksr-2x", "realplksr-4x"] {
             let file = &crate::catalog::preset(crate::ModelId::intern(key), "default").unwrap().files[0];
             validate_pinned_weights(file).unwrap();
@@ -620,9 +620,9 @@ mod tests {
     }
 
     #[test]
-    fn ds2_verified_external_preset_can_already_be_installed() {
+    fn verified_external_preset_is_accepted_only_when_already_installed() {
         use sha2::Digest;
-        let dir = std::env::temp_dir().join(format!("ds2-installed-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("li-installed-{}", uuid::Uuid::new_v4()));
         let mut preset = crate::catalog::preset(crate::ModelId::SeedVr2, "fp16").unwrap().clone();
         preset.files.truncate(1);
         let file = &mut preset.files[0];

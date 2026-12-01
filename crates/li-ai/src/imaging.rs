@@ -526,7 +526,7 @@ mod poisson_tests {
     }
 
     #[test]
-    fn poisson_u8_adapter_matches_the_pre_j28_blend() {
+    fn poisson_u8_adapter_matches_the_previous_blend() {
         for (w, h) in [(48, 40), (160, 120), (6, 6)] {
             let (truth, generated, mask) = case(w, h);
             let original = truth.to_rgb8();

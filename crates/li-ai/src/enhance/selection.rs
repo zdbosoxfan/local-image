@@ -136,8 +136,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn review_custom_cpu_import_never_changes_production_choice_or_files() {
-        let dir = std::env::temp_dir().join(format!("review-enhance-import-{}", uuid::Uuid::new_v4()));
+    fn custom_cpu_import_never_changes_production_choice_or_files() {
+        let dir = std::env::temp_dir().join(format!("enhance-import-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let source = dir.join("nearest.onnx");
         let bytes = include_bytes!("../../../li-seg/tests/fixtures/nearest_2x_32.onnx");
@@ -177,8 +177,8 @@ mod tests {
     }
 
     #[test]
-    fn ds2_choices_preserve_concurrent_updates_and_corrupt_files() {
-        let dir = std::env::temp_dir().join(format!("ds2-choices-{}", uuid::Uuid::new_v4()));
+    fn choices_preserve_concurrent_updates_and_corrupt_files() {
+        let dir = std::env::temp_dir().join(format!("enhance-choices-concurrent-{}", uuid::Uuid::new_v4()));
         std::thread::scope(|scope| {
             for method in [Method::Faithful, Method::Rescue] {
                 let dir = &dir;

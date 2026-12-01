@@ -7,7 +7,7 @@ fn sampler(graph: &serde_json::Value) -> &serde_json::Value {
 }
 
 #[test]
-fn review_generation_controls_match_submitted_graph_and_metadata() {
+fn generation_controls_match_submitted_graph_and_metadata() {
     let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let server = MockComfy::start().unwrap();
     let ai = Ai::new(server.host());

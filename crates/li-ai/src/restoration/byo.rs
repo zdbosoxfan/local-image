@@ -660,7 +660,7 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn ds2_byo_same_name_in_different_folders_remains_visible() {
+fn same_name_in_different_folders_remains_visible() {
     let files = [
         InstalledFile { folder: "folder-a".into(), name: "CodeFormer.pth".into() },
         InstalledFile { folder: "folder-b".into(), name: "CodeFormer.pth".into() },

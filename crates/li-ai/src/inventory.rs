@@ -367,12 +367,12 @@ mod tests {
 }
 
 #[cfg(test)]
-mod ds_metadata_tests {
+mod metadata_tests {
     use super::*;
     use serde_json::json;
 
     #[test]
-    fn ds2_metadata_flat_modelspecific_and_kohya_classification() {
+    fn metadata_flat_modelspecific_and_kohya_classification() {
         for (metadata, expected) in [
             (json!({"modelspec.architecture":"stable-diffusion-xl-v1-base"}), "sdxl"),
             (json!({"ss_base_model_version":"sdxl_base_v1-0"}), "sdxl"),
@@ -384,7 +384,7 @@ mod ds_metadata_tests {
     }
 
     #[test]
-    fn ds2_metadata_safetensors_header_keeps_tensor_shapes_and_metadata() {
+    fn metadata_safetensors_header_keeps_tensor_shapes_and_metadata() {
         for metadata in [
             json!({"model.diffusion_model.input_blocks.0.0.weight":{"dtype":"F16","shape":[320,4,3,3]},
                    "model.diffusion_model.label_emb.0.0.weight":{"dtype":"F16","shape":[1280,2816]},

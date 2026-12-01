@@ -987,7 +987,7 @@ fn prepare_refs(f: &Family, refs: &[RgbaImage]) -> Result<Vec<Vec<u8>>> {
 
 #[cfg(test)]
 #[test]
-fn ds2_refinement_request_rejects_nonfinite_and_out_of_range_parameters() {
+fn refinement_request_rejects_nonfinite_and_out_of_range_parameters() {
     let mut r = GenerateRequest::new(ModelId::Klein4B, "a test");
     assert!(r.validate().is_ok());
     for value in [-0.1, 1.1, f32::NAN, f32::INFINITY] {

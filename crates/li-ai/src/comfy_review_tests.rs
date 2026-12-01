@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn review_unload_refuses_http_errors_and_keeps_busy_queue_untouched() {
+fn unload_refuses_http_errors_and_keeps_busy_queue_untouched() {
     for status in [200, 404, 503] {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let host = server.server_addr().to_string();
@@ -34,7 +34,7 @@ fn review_unload_refuses_http_errors_and_keeps_busy_queue_untouched() {
 }
 
 #[test]
-fn review_failed_polling_and_deadline_retain_and_reconcile_owned_prompts() {
+fn failed_polling_and_deadline_retain_and_reconcile_owned_prompts() {
     for polling_failure in [true, false] {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let host = server.server_addr().to_string();
@@ -97,7 +97,7 @@ fn review_failed_polling_and_deadline_retain_and_reconcile_owned_prompts() {
 }
 
 #[test]
-fn review_absent_then_listed_and_malformed_queues_never_disown_live_prompt() {
+fn absent_then_listed_and_malformed_queues_never_disown_live_prompt() {
     for scenario in 0..3 {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let host = server.server_addr().to_string();
@@ -161,7 +161,7 @@ fn review_absent_then_listed_and_malformed_queues_never_disown_live_prompt() {
 }
 
 #[test]
-fn review_accepted_submission_with_lost_reply_reconciles_unique_client_without_reposting() {
+fn accepted_submission_with_lost_reply_reconciles_unique_client_without_reposting() {
     for legacy in [false, true] {
         for completed in [false, true] {
             let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
@@ -259,7 +259,7 @@ fn review_accepted_submission_with_lost_reply_reconciles_unique_client_without_r
 }
 
 #[test]
-fn review_explicit_prompt_rejection_releases_submission_lease() {
+fn explicit_prompt_rejection_releases_submission_lease() {
     let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
     let host = server.server_addr().to_string();
     let stopped = Arc::new(AtomicBool::new(false));
@@ -282,7 +282,7 @@ fn review_explicit_prompt_rejection_releases_submission_lease() {
 }
 
 #[test]
-fn review_pre_send_failures_release_ownership_but_response_failures_remain_uncertain() {
+fn pre_send_failures_release_ownership_but_response_failures_remain_uncertain() {
     assert!(submission_not_sent(&ureq::Error::HostNotFound));
     assert!(submission_not_sent(&ureq::Error::ConnectionFailed));
     assert!(submission_not_sent(&ureq::Error::Timeout(ureq::Timeout::Connect)));
@@ -299,7 +299,7 @@ fn review_pre_send_failures_release_ownership_but_response_failures_remain_uncer
 }
 
 #[test]
-fn review_unknown_submission_pressure_recovers_without_discarding_identity() {
+fn unknown_submission_pressure_recovers_without_discarding_identity() {
     let mut prompt = OwnedPrompt {
         host: "127.0.0.1:1".into(),
         client_id: "unique-client".into(),
