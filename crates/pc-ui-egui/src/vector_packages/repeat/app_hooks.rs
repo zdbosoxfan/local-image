@@ -10,7 +10,7 @@ pub struct Bridge {
     cache: Option<(u64, u64, u64, Arc<Document>, Arc<Document>)>,
 }
 fn key() -> egui::Id {
-    egui::Id::new("vector-repeat-19")
+    egui::Id::new("vector-repeat-bridge")
 }
 pub fn bridge(ctx: &egui::Context) -> Bridge {
     ctx.data(|d| d.get_temp(key())).unwrap_or_default()
