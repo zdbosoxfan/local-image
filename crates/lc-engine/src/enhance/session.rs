@@ -25,6 +25,14 @@ pub struct Polled {
     pub(crate) job_errors: Vec<(u64, String)>,
 }
 
+impl Polled {
+    fn fail(&mut self, job: u64, label: &str, e: impl std::fmt::Display) {
+        let error = format!("{label}: {e}");
+        self.job_errors.push((job, error.clone()));
+        self.errors.push(error);
+    }
+}
+
 impl Session {
     /// Apply finished AI jobs: each becomes one undo step on its photo ("AI Remove",
     /// "Regenerate"), on top of the photo's settings as they are now. Waits while a
@@ -39,9 +47,7 @@ impl Session {
                 Ok(o) => o,
                 Err(e) if e == CANCELLED => continue,
                 Err(e) => {
-                    let error = format!("{}: {e}", job.label);
-                    polled.job_errors.push((job.id, error.clone()));
-                    polled.errors.push(error);
+                    polled.fail(job.id, &job.label, e);
                     continue;
                 }
             };
@@ -53,9 +59,7 @@ impl Session {
                 let (changed, errors) = self.apply_mask_fills(photo, fills);
                 polled.changed |= changed;
                 for e in errors {
-                    let error = format!("{}: {e}", job.label);
-                    polled.job_errors.push((job.id, error.clone()));
-                    polled.errors.push(error);
+                    polled.fail(job.id, &job.label, e);
                 }
                 continue;
             }
@@ -79,11 +83,7 @@ impl Session {
                     polled.done.push(label);
                 }
                 Ok(_) => {}
-                Err(e) => {
-                    let error = format!("{label}: {e}");
-                    polled.job_errors.push((job.id, error.clone()));
-                    polled.errors.push(error);
-                }
+                Err(e) => polled.fail(job.id, &label, e),
             }
         }
         polled
