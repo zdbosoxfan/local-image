@@ -103,7 +103,7 @@ fn generated_result_name(operation: Operation, p: &Value, cmd: &str) -> Result<O
             return Ok(Some(name.to_owned()));
         }
     }
-    // Name results after the Vector Geometry button that made them (U032), so a Divide's pieces
+    // Name results after the Vector Geometry button that made them, so a Divide's pieces
     // read "Divide" instead of repeating the first source's name. "Add" reads as a command, so its
     // result is the noun "Union". Absent/blank optional names never produce an unnamed layer.
     let name = match operation {

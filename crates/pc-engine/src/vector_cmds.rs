@@ -1768,7 +1768,6 @@ fn stroke_compound<R>(s: &mut Session, label: &str, f: impl FnOnce(&mut Session)
 
 /// Pattern Stamp uses ordinary brush coverage and the app's existing pattern placement.
 /// Work in small tiles so a long or disjoint path never allocates a dense bounding rectangle.
-#[allow(clippy::too_many_arguments)]
 fn pattern_path_stroke(
     surf: &mut photocraft_raster::Surface,
     canvas: Rect,

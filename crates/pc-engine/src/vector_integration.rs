@@ -169,7 +169,6 @@ pub fn maintain_metadata(doc: &mut Document) -> Result<()> {
 
 #[cfg(test)]
 #[test]
-#[allow(clippy::unwrap_used)]
 fn bugfix_save_o031_locked_swatch_links_survive_unlock_and_prune_deleted_targets() {
     initialize();
     use photocraft_doc::vector_design::swatches::*;
