@@ -1,4 +1,4 @@
-//! GPU compositor (architecture §7.2, milestone M5).
+//! GPU compositor.
 //!
 //! Renders a [`Document`] with wgpu, producing the same straight-alpha composite as the CPU
 //! reference (`photocraft-compose`) within ~1/255:
@@ -2068,8 +2068,8 @@ impl Compositor {
     }
 }
 
-/// A start time when `PHOTOCRAFT_FX_TRACE=1` (it prints the CPU time of effect shapes and
-/// distance fields); never on wasm.
+/// A start time when `PHOTOCRAFT_FX_TRACE=1` (the CPU time of effect shapes and distance
+/// fields is then logged at debug level); never on wasm.
 fn web_time_now() -> Option<std::time::Instant> {
     #[cfg(not(target_arch = "wasm32"))]
     {
