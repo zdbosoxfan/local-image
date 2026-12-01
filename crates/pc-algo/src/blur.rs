@@ -686,7 +686,7 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn d2_streamed_blur_preserves_cancel_and_transparent_empty() {
+fn streamed_box_blur_stops_when_cancelled_and_reads_an_empty_source_as_transparent() {
     let rect = Rect::new(-3, -2, 7, 5);
     let cancel = || true;
     let ctl = Interrupt::cancel_only(&cancel);
