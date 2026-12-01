@@ -25,7 +25,8 @@ Do not call this a benchmark-selected default before running those comparisons.
 The specified external 15 CC0/PD clip-art SVGs and five licensed
 pixel-art/line-art scans are not committed. Add those here with a per-item URL,
 author and licence before running the complete benchmark. No stand-in is labelled
-as external ground truth. `external_corpus` in benchmark.rs renders SVGs with
-resvg and checks optional licensed input-only PNGs; `inputs.json` lists their licences.
+as external ground truth. The ignored `external_corpus` test in benchmark.rs
+renders SVGs with resvg and checks optional licensed input-only PNGs; it fails
+until `inputs.json`, which lists their licences, is supplied.
 
 No reference SVG or score is fabricated. See ../references/SOURCES.md.

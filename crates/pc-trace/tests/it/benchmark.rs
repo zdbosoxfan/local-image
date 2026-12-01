@@ -5,6 +5,8 @@ use std::{path::PathBuf, time::Instant};
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
+/// Re-scores every competitor's committed references for `cases` and applies the
+/// B.4 gates. A missing reference is an error: the gate never passes unrun.
 fn compare_references(cases: &[Case], scores: &[Score], preset: &str, strict: bool) -> TestResult {
     let mut competitors = Vec::new();
     for tool in ["vtracer-alpha4", "vtracer-065", "potrace-116"] {
@@ -12,22 +14,13 @@ fn compare_references(cases: &[Case], scores: &[Score], preset: &str, strict: bo
             continue;
         }
         let dir = root().join("tests/references").join(tool).join(preset);
-        if cases.iter().any(|c| !dir.join(format!("{}.svg", c.id)).is_file()) {
-            eprintln!("skipped: {tool}/{preset} competitor gates — committed reference SVGs missing");
-            continue;
+        let missing: Vec<_> = cases.iter().map(|c| &c.id).filter(|id| !dir.join(format!("{id}.svg")).is_file()).collect();
+        if let Some(first) = missing.first() {
+            return Err(format!("{tool}/{preset}: {} of {} references missing, first {first}", missing.len(), cases.len()).into());
         }
-        let mut result = Vec::new();
-        for c in cases {
-            result.push(reference_score(c, &dir.join(format!("{}.svg", c.id)))?);
-        }
-        competitors.push(result);
+        competitors.push(cases.iter().map(|c| reference_score(c, &dir.join(format!("{}.svg", c.id)))).collect::<TestResult<Vec<_>>>()?);
     }
-    if competitors.is_empty() {
-        eprintln!("skipped: {preset} B.4 fidelity/win/node gates — no complete competitor reference set");
-    } else {
-        gates(scores, &competitors, strict)?;
-    }
-    Ok(())
+    gates(scores, &competitors, strict)
 }
 #[test]
 fn fast_six_image_benchmark() -> TestResult {
@@ -72,11 +65,6 @@ fn logo_competitor_gates() -> TestResult {
             cases.push(case(i, 256, variant)?);
         }
     }
-    for tool in ["vtracer-alpha4", "vtracer-065"] {
-        let dir = root().join("tests/references").join(tool).join("logo");
-        let missing: Vec<_> = cases.iter().filter(|c| !dir.join(format!("{}.svg", c.id)).is_file()).map(|c| &c.id).collect();
-        assert!(missing.is_empty(), "{tool} Logo references missing: {missing:?}");
-    }
     let params = Params::for_preset(Preset::Logo);
     let mut scores = Vec::new();
     for c in &cases {
@@ -100,6 +88,14 @@ fn benchmark_gates_reject_regressions() -> TestResult {
     Ok(())
 }
 #[test]
+fn competitor_gate_fails_when_references_are_missing() -> TestResult {
+    // No reference is committed at 32 px, so the gate cannot run and must say so.
+    let c = case(0, 32, Variant::Clean)?;
+    let ours = score(&c, &c.truth, 0.)?;
+    assert!(compare_references(std::slice::from_ref(&c), &[ours], "logo", true).is_err());
+    Ok(())
+}
+#[test]
 fn reference_nodes_count_closed_anchors_once() -> TestResult {
     let c = case(0, 32, Variant::Clean)?;
     let dir = root().join("../../target/trace-bench");
@@ -119,6 +115,7 @@ fn full_quality_benchmark() -> TestResult {
         return Err("run with --release".into());
     }
     let mut report = serde_json::Map::new();
+    let mut failed = Vec::new();
     let dir = root().join("../../target/trace-bench");
     std::fs::create_dir_all(&dir)?;
     for (preset, name) in PRESETS {
@@ -170,11 +167,13 @@ fn full_quality_benchmark() -> TestResult {
                 "default":scores,"alternate":alternate
             }),
         );
-        // Keep measured evidence even when the competitor gate reports a regression.
+        // Keep every preset's measured evidence; gate failures are reported together at the end.
         std::fs::write(dir.join("scores.json"), serde_json::to_vec_pretty(&report)?)?;
-        compare_references(&cases, &scores, name, matches!(preset, Preset::Logo | Preset::BlackWhite))?;
+        if let Err(e) = compare_references(&cases, &scores, name, matches!(preset, Preset::Logo | Preset::BlackWhite)) {
+            failed.push(format!("{name}: {e}"));
+        }
     }
-    Ok(())
+    if failed.is_empty() { Ok(()) } else { Err(failed.join("\n").into()) }
 }
 #[test]
 #[ignore = "release-build timing benchmark; run with --release --ignored"]
@@ -194,11 +193,11 @@ fn release_performance_gates() -> TestResult {
     Ok(())
 }
 #[test]
+#[ignore = "needs the licensed external corpus (tests/corpus/inputs.json), which is not committed; see tests/corpus/SOURCES.md"]
 fn external_corpus() -> TestResult {
     let cases = external_cases()?;
     if cases.is_empty() {
-        eprintln!("skipped: external corpus — coordinator CC0/PD SVGs and licensed scans have not been supplied");
-        return Ok(());
+        return Err("tests/corpus/inputs.json is missing: supply the external corpus first".into());
     }
     for c in cases {
         let start = Instant::now();
