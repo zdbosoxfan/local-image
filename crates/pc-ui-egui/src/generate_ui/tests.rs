@@ -388,7 +388,7 @@ fn refine_with_lora_picker_and_precision_carry_the_second_pass_settings() {
 #[test]
 fn natural_order() {
     let mut v = vec!["img10.jpg", "img2.jpg", "IMG1.jpg", "a.png"];
-    v.sort_by(|a, b| natural_cmp(a, b));
+    v.sort_by(|a, b| photocraft_engine::batch_io::natural_cmp(a, b));
     assert_eq!(v, vec!["a.png", "IMG1.jpg", "img2.jpg", "img10.jpg"]);
 }
 

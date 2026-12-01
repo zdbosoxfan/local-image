@@ -24,7 +24,7 @@ pub fn open_folder(app: &mut PhotocraftApp) -> Result<Value, String> {
     }
 }
 
-pub use photocraft_engine::batch_io::{folder_images, natural_cmp};
+pub use photocraft_engine::batch_io::folder_images;
 
 fn unreadable(dir: &std::path::Path, e: &std::io::Error) -> String {
     format!("Could not read {}: {e}", dir.display())
