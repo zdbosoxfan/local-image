@@ -888,7 +888,7 @@ fn profile_info(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = s.active().map(|d| d.doc.clone());
     let info = match p.get("profile").and_then(Value::as_str) {
         Some(spec) => {
-            let prof = resolve_profile(spec, doc.as_deref(), None)?;
+            let prof = s.color.resolve(spec, doc.as_deref(), None)?;
             Some(profile_json(&prof))
         }
         None => doc.as_deref().map(|d| {
@@ -939,7 +939,7 @@ fn gamut_warning(s: &mut Session, p: &Value) -> Result<Value> {
     let mut setup = pv.setup.clone();
     let (on, threshold) = (pv.gamut_warning, pv.gamut_threshold);
     if let Some(spec) = p.get("profile").and_then(Value::as_str) {
-        setup.profile = resolve_profile(spec, Some(&doc), Some(ColorMode::Cmyk))?;
+        setup.profile = s.color.resolve(spec, Some(&doc), Some(ColorMode::Cmyk))?;
     }
     let (_, count) = gamut_mask(&doc, &setup, threshold)?;
     let total = doc.size.width as usize * doc.size.height as usize;
@@ -1490,6 +1490,23 @@ mod settings_tests {
         // "working" specs follow the settings too.
         let p = s.color.resolve("working-rgb", None, None).unwrap();
         assert!(p.description.contains("2020"));
+    }
+
+    #[test]
+    fn profile_info_and_gamut_warning_follow_working_spaces() {
+        let mut press = Builtin::from_id("coated-cmyk").unwrap().profile().clone();
+        press.description = "Press CMYK".into();
+        let path = std::env::temp_dir().join(format!("pc-working-cmyk-{}.icc", std::process::id()));
+        std::fs::write(&path, press.with_encoded_bytes().to_bytes().as_slice()).unwrap();
+        let mut s = Session::new();
+        s.execute("edit.colorSettings", json!({"workingRgb": "rec2020", "workingCmyk": path.to_str().unwrap()})).unwrap();
+        s.open_document(tagged("srgb"), None);
+        let info = s.execute("edit.profileInfo", json!({"profile": "working-rgb"}));
+        let gamut = s.execute("view.gamutWarning", json!({"on": true, "profile": "working-cmyk"}));
+        std::fs::remove_file(&path).unwrap();
+        let info = info.unwrap();
+        assert!(info["profile"]["description"].as_str().unwrap().contains("2020"), "{info}");
+        assert_eq!(gamut.unwrap()["profile"], "Press CMYK");
     }
 
     #[test]
