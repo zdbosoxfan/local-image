@@ -403,7 +403,7 @@ mod tests {
         let xt = Cfa::xtrans();
         let xp = psnr(&edgy, &run(&edgy, &xt, Method::Ahd), 6);
         let xb = psnr(&edgy, &run(&edgy, &xt, Method::Bilinear), 6);
-        assert!(xp > 20.0 && xp >= xb - 0.5, "xtrans directional {xp:.1} bilinear {xb:.1}");
+        assert!(xp > 20.0 && xp >= xb - 0.5, "xtrans markesteijn {xp:.1} bilinear {xb:.1}");
     }
 
     #[test]
@@ -619,7 +619,7 @@ mod tests {
         let n = mosaic_from_rgb(&img, &Cfa::xtrans());
         let t = std::time::Instant::now();
         let _ = demosaic(&n, Method::Ahd);
-        println!("X-Trans directional: {:.1} MP/s", (w * h) as f64 / 1e6 / t.elapsed().as_secs_f64());
+        println!("X-Trans Markesteijn: {:.1} MP/s", (w * h) as f64 / 1e6 / t.elapsed().as_secs_f64());
     }
 }
 
