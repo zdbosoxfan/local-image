@@ -143,3 +143,21 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	Smart Sort benötigt einen einmaligen Download von {size} MB. Es läuft auf diesem Computer; Ihre Fotos werden niemals hochgeladen.
+	Painting “{k}”: click photos to add or remove it · Esc stops	„{k}“ auftragen: Fotos anklicken, um es hinzuzufügen oder zu entfernen · Esc beendet
+	Couldn't open the editor: {e}	Editor konnte nicht geöffnet werden: {e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name} ohne die ungespeicherte Compositing-Arbeit des Fotos zum Bearbeiten geöffnet; mit dem Original gestapelt
+	{name} opened for editing; it is stacked with the original	{name} zum Bearbeiten geöffnet; mit dem Original gestapelt
+	 ({unsure} with several look-alike files: use Locate)	 ({unsure} mit mehreren ähnlichen Dateien: „Foto lokalisieren“ verwenden)
+	Found {n} missing photo{}; {left} still missing{unsure}	Gefundene fehlende Fotos: {n}{:.0}; weiterhin fehlend: {left}{unsure}
+	Tagged {n} photo{} from the tracklog	{n} Foto{} anhand des GPS-Tracks verortet
+	; {outside} outside its time range	; {outside} außerhalb des Zeitbereichs
+	; {kept} already had a location	; bereits verortet: {kept}
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	Importierte Profile: {profiles}{:.0} (Profilbrowser ▸ jeweilige Gruppen)
+	+{} more	+{} weitere
+	Filtered: {label}	Gefiltert: {label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	HDR-Stapel: {completed} hinzugefügt · {failed} fehlgeschlagen · {skipped} Fotos ohne Gruppe
+	HDR batch cancelled: {completed} added	HDR-Stapel abgebrochen: {completed} hinzugefügt
+	HDR batch failed: {e}	HDR-Stapel fehlgeschlagen: {e}
+	{} HDR merges added	{} HDR-Zusammenführungen hinzugefügt
+	{} photos · exposures {} EV	{} Fotos · Belichtungen {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	{groups} Belichtungsreihen · {skipped} Fotos ohne Gruppe

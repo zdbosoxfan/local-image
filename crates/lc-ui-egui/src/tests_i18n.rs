@@ -342,3 +342,22 @@ fn traditional_chinese_presets_and_panel_headers_are_painted() {
     assert_eq!(crate::library_labels::history_label("Preset: Warm Glow", &app.session.presets), "預設集：Warm Glow");
     li_i18n::set_current(Lang::En);
 }
+
+/// Menu commands toast in the UI language, fixed labels and formatted messages alike; a keyword
+/// the user typed keeps its spelling.
+#[test]
+fn menu_command_toasts_are_translated() {
+    let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+    app.run("app.language.german", serde_json::json!({})).unwrap();
+    let mut toast = |id: &str, params: serde_json::Value| {
+        app.run(id, params).unwrap();
+        app.ui.toast.take().map(|(text, _)| text).unwrap_or_default()
+    };
+    assert_eq!(toast("view.autoAdvance", serde_json::json!({})), "Automatisch weiter ein");
+    assert_eq!(toast("view.infoOverlay", serde_json::json!({"mode": "basic"})), "Info-Overlay: Datei");
+    assert_eq!(
+        toast("tool.keywordPainter", serde_json::json!({"keyword": "Sky"})),
+        "„Sky“ auftragen: Fotos anklicken, um es hinzuzufügen oder zu entfernen · Esc beendet"
+    );
+    li_i18n::set_current(Lang::En);
+}

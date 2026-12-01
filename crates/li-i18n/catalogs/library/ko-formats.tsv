@@ -143,3 +143,21 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	스마트 분류에는 최초에 {size} MB 다운로드가 필요합니다. 이 컴퓨터에서 실행되며 사진은 업로드되지 않습니다.
+	Painting “{k}”: click photos to add or remove it · Esc stops	“{k}” 적용 중: 사진을 클릭하여 추가하거나 제거 · Esc로 중지
+	Couldn't open the editor: {e}	편집기를 열 수 없습니다: {e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name}을(를) 사진의 저장하지 않은 합성 작업 없이 편집용으로 열었습니다. 원본과 스택으로 묶었습니다
+	{name} opened for editing; it is stacked with the original	{name}을(를) 편집용으로 열었습니다. 원본과 스택으로 묶었습니다
+	 ({unsure} with several look-alike files: use Locate)	 ({unsure}장은 비슷한 파일이 여러 개 있음: 사진 찾기 사용)
+	Found {n} missing photo{}; {left} still missing{unsure}	누락된 사진 {n}장을 찾았습니다{:.0}. {left}장은 아직 누락됨{unsure}
+	Tagged {n} photo{} from the tracklog	트랙로그로 사진 {n}장에 위치를 지정했습니다{:.0}
+	; {outside} outside its time range	; {outside}장은 기록 시간 범위 밖
+	; {kept} already had a location	; {kept}장은 이미 위치 정보가 있음
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	프로필 {profiles}개를 가져왔습니다{:.0} (프로필 브라우저 ▸ 해당 그룹)
+	+{} more	+{}개 더
+	Filtered: {label}	필터 적용됨: {label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	HDR 일괄 처리: {completed}개 추가 · {failed}개 실패 · 그룹에 속하지 않은 사진 {skipped}장
+	HDR batch cancelled: {completed} added	HDR 일괄 처리 취소됨: {completed}개 추가
+	HDR batch failed: {e}	HDR 일괄 처리 실패: {e}
+	{} HDR merges added	HDR 병합 {}개 추가됨
+	{} photos · exposures {} EV	사진 {}장 · 노출 {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	브라케팅 세트 {groups}개 · 그룹에 속하지 않은 사진 {skipped}장

@@ -143,3 +143,21 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	Smart Sort memerlukan unduhan satu kali sebesar {size} MB. Fitur ini berjalan di komputer ini; foto Anda tidak pernah diunggah.
+	Painting “{k}”: click photos to add or remove it · Esc stops	Menerapkan “{k}”: klik foto untuk menambahkan atau menghapusnya · Esc menghentikan
+	Couldn't open the editor: {e}	Tidak dapat membuka editor: {e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name} dibuka untuk diedit tanpa pekerjaan Compositing foto yang belum disimpan; ditumpuk dengan aslinya
+	{name} opened for editing; it is stacked with the original	{name} dibuka untuk diedit; ditumpuk dengan aslinya
+	 ({unsure} with several look-alike files: use Locate)	 ({unsure} dengan beberapa file serupa: gunakan Temukan Foto)
+	Found {n} missing photo{}; {left} still missing{unsure}	Ditemukan {n} foto yang hilang{:.0}; {left} masih hilang{unsure}
+	Tagged {n} photo{} from the tracklog	{n} foto ditandai dari tracklog{:.0}
+	; {outside} outside its time range	; {outside} di luar rentang waktunya
+	; {kept} already had a location	; {kept} sudah memiliki lokasi
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	{profiles} profil diimpor{:.0} (Browser Profil ▸ grupnya)
+	+{} more	+{} lainnya
+	Filtered: {label}	Difilter: {label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	Batch HDR: {completed} ditambahkan · {failed} gagal · {skipped} foto tanpa grup
+	HDR batch cancelled: {completed} added	Batch HDR dibatalkan: {completed} ditambahkan
+	HDR batch failed: {e}	Batch HDR gagal: {e}
+	{} HDR merges added	{} gabungan HDR ditambahkan
+	{} photos · exposures {} EV	{} foto · eksposur {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	{groups} set bracketing · {skipped} foto tanpa grup

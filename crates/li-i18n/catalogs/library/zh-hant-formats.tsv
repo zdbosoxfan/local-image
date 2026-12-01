@@ -143,3 +143,21 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	智慧分類需要一次性下載 {size} MB。它在此電腦上執行；您的照片不會上傳。
+	Painting “{k}”: click photos to add or remove it · Esc stops	正在套用「{k}」：點擊照片即可加入或移除 · 按 Esc 停止
+	Couldn't open the editor: {e}	無法開啟編輯器：{e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	已開啟 {name} 進行編輯，不含照片在合成中未儲存的工作；它已與原始照片堆疊在一起
+	{name} opened for editing; it is stacked with the original	已開啟 {name} 進行編輯；它已與原始照片堆疊在一起
+	 ({unsure} with several look-alike files: use Locate)	（其中 {unsure} 張有多個相似檔案：請使用「尋找照片」）
+	Found {n} missing photo{}; {left} still missing{unsure}	已找到 {n} 張遺失的照片{:.0}；仍有 {left} 張遺失{unsure}
+	Tagged {n} photo{} from the tracklog	已依軌跡記錄標記 {n} 張照片的位置{:.0}
+	; {outside} outside its time range	；{outside} 張不在其時間範圍內
+	; {kept} already had a location	；{kept} 張已有位置資訊
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	已匯入 {profiles} 個描述檔{:.0}（描述檔瀏覽器 ▸ 各自的群組）
+	+{} more	+{} 個
+	Filtered: {label}	已篩選：{label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	HDR 批次處理：已新增 {completed} 個 · {failed} 個失敗 · {skipped} 張照片未分組
+	HDR batch cancelled: {completed} added	HDR 批次處理已取消：已新增 {completed} 個
+	HDR batch failed: {e}	HDR 批次處理失敗：{e}
+	{} HDR merges added	已新增 {} 個 HDR 合併
+	{} photos · exposures {} EV	{} 張照片 · 曝光 {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	{groups} 組包圍曝光 · {skipped} 張照片未分組
