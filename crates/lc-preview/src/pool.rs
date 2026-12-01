@@ -281,7 +281,6 @@ impl<S, R> Drop for JobPool<S, R> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod panic_regressions {
     use super::*;
     #[test]
