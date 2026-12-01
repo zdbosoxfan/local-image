@@ -46,17 +46,6 @@ fn weighted(v: [f32; 4], w: [f64; 4]) -> f32 {
     (f64::from(v[0]) * w[0] + f64::from(v[1]) * w[1] + f64::from(v[2]) * w[2] + f64::from(v[3]) * w[3]) as f32
 }
 
-/// Tetrahedral evaluation in one cell of an interleaved table. Strides permit ICC's
-/// blue-fastest order, non-cubic grids, arbitrary output counts and degenerate dimensions.
-#[inline]
-pub fn tetrahedral_strided(data: &[f32], base: usize, strides: [usize; 3], frac: [f32; 3], out: &mut [f32]) {
-    let (corners, weights) = tetrahedron(frac);
-    let offsets = corners.map(|c| base + c[0] * strides[0] + c[1] * strides[1] + c[2] * strides[2]);
-    for (k, v) in out.iter_mut().enumerate() {
-        *v = weighted(offsets.map(|i| data[i + k]), weights);
-    }
-}
-
 /// Sample RGB from a validated table via a corner accessor (absolute grid coordinates).
 /// Degenerate tables leave the input unchanged.
 #[inline]
