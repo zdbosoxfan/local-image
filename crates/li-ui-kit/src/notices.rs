@@ -105,7 +105,7 @@ fn button(ui: &mut egui::Ui, scope: &str, name: &str, label: &str, profile: crat
     response
 }
 
-/// Translated labels supplied by the frontend, keeping its existing translation backend.
+/// Translated labels supplied by the frontend.
 pub struct Labels<'a> {
     pub profile: crate::widgets::Profile,
     pub history: &'a str,
