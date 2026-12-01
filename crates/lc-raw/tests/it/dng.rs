@@ -467,7 +467,7 @@ fn colour_transform_from_decoded_dng() {
     assert!((t.wb[0] / t.wb[1] - 2.0).abs() < 1e-3, "{:?}", t.wb);
     assert!((t.wb[2] / t.wb[1] - 1.0 / 0.7).abs() < 1e-3);
     assert!((t.baseline_exposure - 0.35).abs() < 1e-6);
-    let (m, _) = lightcraft_raw::color::camera_to_rec2020(&raw, D65);
+    let m = lightcraft_raw::color::camera_transform(&raw, D65).matrix;
     let o = m.apply([1.0; 3]);
     assert!(o.iter().all(|v| (v - 1.0).abs() < 1e-9));
 }
