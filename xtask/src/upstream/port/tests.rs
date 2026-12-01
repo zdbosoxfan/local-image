@@ -182,6 +182,21 @@ fn port_ignores_diffs_quoted_in_the_commit_message() {
 }
 
 #[test]
+fn port_drops_a_submodule_under_a_mapped_directory() {
+    let f = PortFixture::new("port-submodule");
+    f.write(&f.clone, "crates/algo/src/blur.rs", &blur(&[(2, "upstream 2")]));
+    git(&f.clone, &["add", "-A"]);
+    git(&f.clone, &["update-index", "--add", "--cacheinfo", &format!("160000,{},crates/algo/vendor", f.moved)]);
+    git(&f.clone, &["commit", "--quiet", "-m", "fix(blur): line 2, add vendor"]);
+    let sha = git(&f.clone, &["rev-parse", "HEAD"]);
+
+    assert_eq!(f.port(&sha, PortMode::Apply), PortStatus::Applied);
+    assert_eq!(git(&f.ours, &["diff", "--cached", "--name-only"]), "crates/pc-algo/src/blur.rs");
+    assert_eq!(git(&f.ours, &["show", ":crates/pc-algo/src/blur.rs"]), blur(&[(2, "upstream 2")]).trim_end());
+    assert!(f.read("docs/PORTS.md").ends_with(&PortFixture::row(&sha, "fix(blur): line 2, add vendor")));
+}
+
+#[test]
 fn port_leaves_three_way_conflicts_unrecorded() {
     let f = PortFixture::new("port-conflict");
     let existing = format!(

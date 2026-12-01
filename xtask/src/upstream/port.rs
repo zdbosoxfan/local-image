@@ -267,11 +267,11 @@ fn port_into(
     }
     let moved_since = |at: &str| is_ancestor(&clone, at, &sha);
     let (mut changes, mut dropped, mut refused) = (Vec::new(), Vec::new(), Vec::new());
-    // Each entry is `:<modes> <blob before> <blob after> <status>`, then the path.
+    // Each entry is `:<old mode> <new mode> <blob before> <blob after> <status>`, then the path.
     let mut fields = touched.stdout.split(|&b| b == 0).filter(|p| !p.is_empty());
     while let Some(meta) = fields.next() {
         let meta = String::from_utf8_lossy(meta);
-        let (Some(raw), [_, _, pre, _, status]) = (fields.next(), &meta.split(' ').collect::<Vec<_>>()[..]) else {
+        let (Some(raw), [old_mode, new_mode, pre, _, status]) = (fields.next(), &meta.split(' ').collect::<Vec<_>>()[..]) else {
             bail!("unexpected git diff-tree entry {meta}")
         };
         let status = status.chars().next().unwrap_or('?');
@@ -280,6 +280,11 @@ fn port_into(
         // header rewrite matches them literally.
         if raw.iter().any(|&b| !(0x21..0x7f).contains(&b) || b == b'"' || b == b'\\') {
             refused.push(format!("{path}: a path the patch headers cannot carry as it is; port by hand"));
+            continue;
+        }
+        // A submodule entry names a commit, not file content we could carry.
+        if *old_mode == ":160000" || *new_mode == "160000" {
+            dropped.push(path);
             continue;
         }
         match map.route(&path, &moved_since)? {
