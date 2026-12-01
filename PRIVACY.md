@@ -7,7 +7,7 @@ If the behaviour changes, this page changes with it.
 
 ## Summary
 
-- The app has no telemetry, analytics, crash reporting, accounts or sign-in.
+- The app has no telemetry, analytics, crash uploads, accounts or sign-in.
 - Photos leave your computer only when you use a cloud AI provider, or a ComfyUI server on
   another machine, and start an operation that sends them.
 - Face grouping and scene classification (Smart Sort) run on your computer. Their model files
@@ -188,7 +188,7 @@ For testing or custom setups, these variables redirect requests:
 | Template cache | `state/templates/<host-hash>/<version>/` under the app's data folder | The ComfyUI server's official workflow templates, per ComfyUI server and template package version. |
 | Catalogue cache | `catalog-cache/` under the app's data folder (`~/Library/Application Support/Local Image/` on macOS, `$XDG_DATA_HOME/local-image/` on Linux) | Model browser responses. |
 | Log | `local-image.log` in the platform log folder (`~/Library/Logs/Local Image/` on macOS) | Diagnostic messages, kept for the last two runs. Not uploaded. |
-| Crash reports | `crash-<UTC time>.txt` in the same log folder, and `crash-ack` beside them | Written when the app hits an internal error: version, thread, code location, error message and a backtrace. The newest 10 are kept. `crash-ack` records the newest report the app has offered to open. Not uploaded. |
+| Crash reports | `crash-<UTC time>.txt` in the same log folder, and `crash-ack` beside them | Written when the app hits an internal error: version, thread, code location, error message and a backtrace. The newest 10 are kept. `crash-ack` records the newest report the app has already told you about at start-up. Not uploaded. |
 
 Crash handling only writes these files on this computer. Nothing is sent.
 

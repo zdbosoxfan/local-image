@@ -641,7 +641,7 @@ mod tests {
     }
 
     #[test]
-    fn privacy_page_names_every_variable_that_redirects_requests() {
+    fn privacy_page_lists_the_request_redirecting_variables() {
         let privacy = include_str!("../../../PRIVACY.md");
         for var in [
             "LOCAL_IMAGE_COMFY",
