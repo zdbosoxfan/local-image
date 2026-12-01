@@ -178,7 +178,7 @@ fn split_puts_each_item_in_exactly_one_file() {
     assert_eq!(f.read("crates/pc-algo/src/fx/blur.rs"), "/// Blurs by one.\npub(super) fn blur(x: u32) -> u32 {\n    x + 2\n}\n");
     assert_eq!(
         f.read("crates/pc-algo/src/fx/glow.rs"),
-        "use super::blur;\n\npub struct Glow;\n\nimpl Glow {\n    fn run(&self) -> u32 {\n        blur(1)\n    }\n}\n"
+        "use super::blur;\n\npub struct Glow;\n\nimpl Glow {\n    pub(super) fn run(&self) -> u32 {\n        blur(1)\n    }\n}\n"
     );
     assert_eq!(
         f.read("crates/pc-algo/src/fx.rs"),
@@ -195,6 +195,25 @@ fn split_puts_each_item_in_exactly_one_file() {
 }
 
 #[test]
+fn split_carries_visibility_changes_to_moved_and_kept_items() {
+    let f = PortFixture::new("adopt-split-visibility");
+    let x = "pub struct S {\n    n: u32,\n}\n\nfn helper() -> u32 {\n    1\n}\n\nfn read(s: &S) -> u32 {\n    s.n + helper()\n}\n\nfn other() {}\n";
+    both(&f, &[("x.rs", x)]);
+    f.write(&f.ours, "crates/pc-algo/src/x.rs", &x.replace("n: u32,\n", "n: u32,\n    m: u8,\n"));
+    f.commit_ours("our field");
+    upstream(&f, "x.rs", "mod a;\n\nuse a::{S, helper};\n\nfn read(s: &S) -> u32 {\n    s.n + helper()\n}\n\npub(crate) fn other() {}\n");
+    upstream(&f, "x/a.rs", "pub struct S {\n    pub(super) n: u32,\n}\n\npub(super) fn helper() -> u32 {\n    1\n}\n");
+    let sha = f.commit_upstream("split x.rs");
+
+    split(&f, &sha).unwrap();
+    assert_eq!(f.read("crates/pc-algo/src/x/a.rs"), "pub struct S {\n    pub(super) n: u32,\n    m: u8,\n}\n\npub(super) fn helper() -> u32 {\n    1\n}\n");
+    assert_eq!(
+        f.read("crates/pc-algo/src/x.rs"),
+        "mod a;\nuse a::{S, helper};\n\nfn read(s: &S) -> u32 {\n    s.n + helper()\n}\n\npub(crate) fn other() {}\n"
+    );
+}
+
+#[test]
 fn split_refuses_an_item_in_two_files_or_in_none_and_any_edit() {
     let f = PortFixture::new("adopt-split-refused");
     let y = "pub struct A;\n\nimpl A {\n    fn f() {}\n    fn g() {}\n}\n\nfn h() {}\n";
@@ -207,8 +226,11 @@ fn split_refuses_an_item_in_two_files_or_in_none_and_any_edit() {
             ("w.rs", "fn a() {}\n\nfn b() {}\n"),
             ("o.rs", "fn o() {}\n"),
             ("t.rs", t),
+            ("v.rs", "struct V {\n    n: u32,\n}\n\nfn k() {}\n"),
         ],
     );
+    f.write(&f.ours, "crates/pc-algo/src/v.rs", "struct V {\n    pub n: u32,\n}\n\nfn k() {}\n");
+    f.commit_ours("our visibility");
 
     upstream(&f, "y.rs", "mod more;\n\npub struct A;\n\nimpl A {\n    fn f() {}\n}\n");
     upstream(&f, "y/more.rs", "use super::A;\n\nimpl A {\n    fn g() {}\n}\n\nfn h() {}\n");
@@ -235,5 +257,11 @@ fn split_refuses_an_item_in_two_files_or_in_none_and_any_edit() {
     let sha = f.commit_upstream("move t.rs tests to t/tests.rs");
     let why = refusal(&f, split(&f, &sha));
     assert!(why.contains("crates/algo/src/t/tests.rs: holds the body of an inline `mod tests` moved to its own file"), "{why}");
+
+    upstream(&f, "v.rs", "mod p;\n\nfn k() {}\n");
+    upstream(&f, "v/p.rs", "struct V {\n    pub(super) n: u32,\n}\n");
+    let sha = f.commit_upstream("split v.rs");
+    let why = refusal(&f, split(&f, &sha));
+    assert!(why.contains("crates/pc-algo/src/v.rs: `struct V`: our `n:` has a visibility of its own"), "{why}");
     assert_eq!(f.read("docs/PORTS.md"), PORTS_INTRO);
 }

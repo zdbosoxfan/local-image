@@ -11,7 +11,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use self::items::{Item, Layout, layout, shape};
+use self::items::{Item, Layout, carry_vis, layout, shape};
 use super::git::{cat_blobs, git_out, is_ancestor, prefetch, raw_changes};
 use super::pathmap::Route;
 use super::port::{Change, Commit, Local, apply_three_way, checked_commit, commit_row, local_state, mapped_patch, with_commit_row};
@@ -213,18 +213,9 @@ impl Source {
         self.layout.items.iter().filter(|i| i.decl)
     }
 
-    /// The visibility the first item named `key` starts with.
-    fn vis_of(&self, key: &str) -> Option<&str> {
-        self.layout.items.iter().find(|i| i.key == key).and_then(|i| i.vis).map(|(a, b)| &self.text[a..b])
-    }
-
-    /// The text of `item` with `vis` in place of its own visibility.
-    fn with_vis(&self, item: &Item, vis: Option<&str>) -> String {
-        let (before, after) = match item.vis {
-            Some((a, b)) => (&self.text[item.start..a], self.text[b..item.end].trim_start()),
-            None => (&self.text[item.start..item.head], &self.text[item.head..item.end]),
-        };
-        format!("{before}{}{after}", vis.map(|v| format!("{v} ")).unwrap_or_default())
+    /// The texts of its items named `key`.
+    fn texts(&self, key: &str) -> Vec<&str> {
+        self.layout.items.iter().filter(|i| i.key == key).map(|i| &self.text[i.start..i.end]).collect()
     }
 }
 
@@ -232,12 +223,13 @@ impl Source {
 /// copies, and returns what it did and the commit's PORTS.md row, which it writes. Each new file's
 /// donor is the one changed file the commit took any of its items from. From our copy of a donor,
 /// every top-level item the upstream had in it before the commit goes where the commit put it: to
-/// a new file, in the upstream's order and with the upstream's visibility, under the new file's
-/// own header lines; or it stays. Items the upstream never had stay. The module declarations the
-/// commit added to or removed from the files it changed are added to or removed from ours.
-/// Refuses the whole commit if it changes anything else (a file that is not Rust, a file's header
-/// lines, or an item it adds, drops or edits beyond its visibility), if a new file has no donor or
-/// two, if an item of ours would land in two files or in none, if we have none of a new file's
+/// a new file, in the upstream's order and under the new file's own header lines; or it stays.
+/// Each takes the visibility changes the commit made to it and inside it. Items the upstream never
+/// had stay. The module declarations the commit added to or removed from the files it changed are
+/// added to or removed from ours. Refuses the whole commit if it changes anything else (a file
+/// that is not Rust, a file's header lines, or an item it adds, drops or edits beyond its
+/// visibility), if a new file has no donor or two, if an item of ours would land in two files or
+/// in none, if a visibility change has no single place in ours, if we have none of a new file's
 /// items, or if a new file's path is taken in our tree.
 fn adopt_split(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result<(Vec<String>, String)> {
     let commit = checked(root, key, rev, upstream_dir)?;
@@ -316,14 +308,16 @@ fn adopt_split(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result
         let mine = Source::new(ours, text)?;
         let my_keys: BTreeSet<&str> = mine.layout.items.iter().map(|i| i.key.as_str()).collect();
         let decls: Vec<&str> = added.iter().filter(|i| !my_keys.contains(i.key.as_str())).map(|i| &after.text[i.start..i.end]).collect();
-        match place_items(&mine, before, after, &group) {
-            Ok(homes) => {
+        let placed = place_items(&mine, before, after, &group).and_then(|homes| Ok((carried(&mine, before, after, &group, &homes)?, homes)));
+        match placed {
+            Ok((texts, homes)) => {
                 for (n, (path, new)) in group.iter().enumerate() {
-                    writes.push((path.clone(), new_file(&mine, new, &homes, n + 1)));
+                    writes.push((path.clone(), new_file(&mine, &texts, new, &homes, n + 1)));
                     lines.push(format!("A {path}: {} item(s) from {ours}", homes.iter().filter(|&&h| h == n + 1).count()));
                 }
-                let cut: Vec<bool> = mine.layout.items.iter().zip(&homes).map(|(i, &h)| h != 0 || (i.decl && removed.contains(i.key.as_str()))).collect();
-                writes.push((ours.clone(), rewrite(&mine, &cut, &decls)));
+                let stay = mine.layout.items.iter().zip(&homes).zip(texts);
+                let kept = stay.map(|((i, &h), text)| (h == 0 && !(i.decl && removed.contains(i.key.as_str()))).then_some(text)).collect::<Vec<_>>();
+                writes.push((ours.clone(), rewrite(&mine, &kept, &decls)));
                 lines.push(format!("M {ours}"));
             }
             Err(why) => problems.extend(why),
@@ -428,40 +422,76 @@ fn place_items(mine: &Source, before: &Source, after: &Source, group: &[(String,
     if problems.is_empty() { Ok(homes) } else { Err(problems) }
 }
 
-/// `mine` without its items that are `cut`, with `decls` after its last leading declaration that stays.
-fn rewrite(mine: &Source, cut: &[bool], decls: &[&str]) -> String {
+/// The text of each item of `mine` with the visibility changes the commit made to it and inside
+/// it on its way from the upstream's donor `before` to its home: `after` or a file of `group`.
+fn carried(mine: &Source, before: &Source, after: &Source, group: &[(String, Source)], homes: &[usize]) -> Result<Vec<String>, Vec<String>> {
+    let mut problems = Vec::new();
+    let mut texts = Vec::new();
+    for (item, &home) in mine.layout.items.iter().zip(homes) {
+        let ours = &mine.text[item.start..item.end];
+        let to = if home == 0 { after } else { &group[home - 1].1 };
+        let (was, now) = (before.texts(&item.key), to.texts(&item.key));
+        let text = match (was.as_slice(), now.as_slice()) {
+            _ if item.decl || was.is_empty() => Ok(ours.to_string()),
+            ([was], [now]) => carry_vis(was, now, ours),
+            // Several items of one name: taken only if the commit moved them as they were.
+            (was, now) => {
+                let (mut was, mut now) = (was.to_vec(), now.to_vec());
+                was.sort_unstable();
+                now.sort_unstable();
+                if was == now { Ok(ours.to_string()) } else { Err("the upstream has several items of that name and does not move them unchanged".to_string()) }
+            }
+        };
+        match text {
+            Ok(text) => texts.push(text),
+            Err(why) => problems.push(format!("{}: `{}`: {why}", mine.path, item.key)),
+        }
+    }
+    if problems.is_empty() { Ok(texts) } else { Err(problems) }
+}
+
+/// `mine` with each item's text from `kept`, without the items `kept` has none for, and with
+/// `decls` after its last leading declaration that stays.
+fn rewrite(mine: &Source, kept: &[Option<String>], decls: &[&str]) -> String {
     let (text, items) = (&mine.text, &mine.layout.items);
     let lead = items.iter().take_while(|i| i.decl).count();
-    let last_decl = items[..lead].iter().zip(cut).rev().find(|(_, cut)| !**cut).map(|(i, _)| i.end);
+    let last_decl = items[..lead].iter().zip(kept).rev().find(|(_, kept)| kept.is_some()).map(|(i, _)| i.end);
     let at = last_decl.unwrap_or(mine.layout.preamble);
-    let mut insert = (!decls.is_empty()).then(|| {
+    let mut edits: Vec<(usize, usize, &str)> = Vec::new();
+    let insert = (!decls.is_empty()).then(|| {
         let decls = decls.join("\n");
         match (last_decl, at) {
             (Some(_), _) => format!("\n{decls}"),
-            // A file of items alone; or one whose cut first item leaves its gap to the next.
-            (None, 0) if lead == 0 => format!("{decls}\n\n"),
+            // A file of items alone, whose first item stays; a cut one leaves its gap to the next.
+            (None, 0) if lead == 0 && kept.first().is_some_and(Option::is_some) => format!("{decls}\n\n"),
             (None, 0) => decls,
             (None, _) => format!("\n\n{decls}"),
         }
     });
-    let (mut out, mut pos) = (String::new(), 0);
-    // A cut item takes the gap before it, so the gap before the next item stays.
-    let cuts = items.iter().enumerate().filter(|(n, _)| cut[*n]).map(|(n, item)| (if n == 0 { mine.layout.preamble } else { items[n - 1].end }, item.end));
-    for (start, end) in cuts.chain([(text.len(), text.len())]) {
-        if let Some(decls) = insert.take_if(|_| at <= start) {
-            out.push_str(&text[pos..at]);
-            out.push_str(&decls);
-            pos = at;
+    if let Some(insert) = &insert {
+        edits.push((at, at, insert));
+    }
+    for (n, (item, kept)) in items.iter().zip(kept).enumerate() {
+        match kept {
+            // A cut item takes the gap before it, so the gap before the next item stays.
+            None => edits.push((if n == 0 { mine.layout.preamble } else { items[n - 1].end }, item.end, "")),
+            Some(new) => edits.push((item.start, item.end, new)),
         }
+    }
+    edits.sort_by_key(|&(start, end, _)| (start, end));
+    let (mut out, mut pos) = (String::new(), 0);
+    for (start, end, with) in edits {
         out.push_str(&text[pos..start]);
+        out.push_str(with);
         pos = end;
     }
+    out.push_str(&text[pos..]);
     format!("{}\n", out.trim_end())
 }
 
 /// The new file `new` on our side: its header and declarations as the upstream wrote them, and in
-/// place of each of its items, ours that go `home`, with the upstream's visibility.
-fn new_file(mine: &Source, new: &Source, homes: &[usize], home: usize) -> String {
+/// place of each of its items, the `texts` of ours that go `home`.
+fn new_file(mine: &Source, texts: &[String], new: &Source, homes: &[usize], home: usize) -> String {
     let mut out = new.text[..new.layout.preamble].to_string();
     let mut last_decl = None;
     let mut taken = BTreeSet::new();
@@ -469,8 +499,8 @@ fn new_file(mine: &Source, new: &Source, homes: &[usize], home: usize) -> String
         let pieces: Vec<String> = if item.decl {
             vec![new.text[item.start..item.end].to_string()]
         } else if taken.insert(item.key.as_str()) {
-            let vis = new.vis_of(&item.key);
-            mine.layout.items.iter().zip(homes).filter(|(it, h)| **h == home && it.key == item.key).map(|(it, _)| mine.with_vis(it, vis)).collect()
+            let ours = mine.layout.items.iter().zip(homes).zip(texts);
+            ours.filter(|((it, h), _)| **h == home && it.key == item.key).map(|(_, text)| text.clone()).collect()
         } else {
             Vec::new()
         };

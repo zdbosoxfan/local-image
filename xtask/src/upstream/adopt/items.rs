@@ -7,16 +7,12 @@
 #[derive(Debug, PartialEq)]
 pub(super) struct Item {
     pub(super) start: usize,
-    /// Where the item's own tokens begin, after its comments and attributes.
-    pub(super) head: usize,
     pub(super) end: usize,
     /// `fn name`, `struct name`, `mod name`, `impl <header>`; for a `use`, a nameless `const _`
     /// or a macro call, the item's whole text with runs of whitespace made one space.
     pub(super) key: String,
     /// A `use`, `extern crate` or `mod name;`: a line that only declares or imports.
     pub(super) decl: bool,
-    /// The `pub` or `pub(...)` the item starts with.
-    pub(super) vis: Option<(usize, usize)>,
 }
 
 /// A file cut into items: `text[..preamble]` holds the inner doc comments and attributes.
@@ -189,6 +185,25 @@ fn group_end(text: &str, toks: &[Token], at: usize) -> Result<usize, String> {
     Err(format!("unclosed bracket at line {}", line_of(text, toks[at].start)))
 }
 
+/// The identifier `toks[i]`, if it is one.
+fn ident_at<'a>(text: &'a str, toks: &[Token], i: usize) -> Option<&'a str> {
+    toks.get(i).filter(|t| t.tok == Tok::Ident).map(|t| &text[t.start..t.end])
+}
+
+/// The index past the qualifiers that start at `toks[i]`: `async`, `unsafe`, `extern "C"`, a
+/// `const` before `fn` and the like.
+fn after_qualifiers(text: &str, toks: &[Token], mut i: usize) -> usize {
+    let word = |i: usize| ident_at(text, toks, i);
+    loop {
+        match word(i) {
+            Some("default" | "async" | "unsafe" | "safe") => i += 1,
+            Some("extern") if word(i + 1) != Some("crate") => i += if toks.get(i + 1).is_some_and(|t| t.tok == Tok::Lit) { 2 } else { 1 },
+            Some("const") if matches!(word(i + 1), Some("fn" | "unsafe" | "async" | "extern")) => i += 1,
+            _ => return i,
+        }
+    }
+}
+
 /// `s` with each run of whitespace made one space.
 fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -198,7 +213,7 @@ fn squash(s: &str) -> String {
 pub(super) fn layout(text: &str) -> Result<Layout, String> {
     let toks = tokens(text)?;
     let punct = |i: usize, c: u8| toks.get(i).is_some_and(|t| t.tok == Tok::Punct(c));
-    let word = |i: usize| toks.get(i).filter(|t| t.tok == Tok::Ident).map(|t| &text[t.start..t.end]);
+    let word = |i: usize| ident_at(text, &toks, i);
 
     // Inner doc comments and attributes, with any plain comments between them.
     let (mut preamble, mut first, mut t) = (0, 0, 0);
@@ -230,19 +245,10 @@ pub(super) fn layout(text: &str) -> Result<Layout, String> {
         let Some(head_tok) = toks.get(t) else { break };
         let head = head_tok.start;
         let mut i = t;
-        let mut vis = None;
         if word(i) == Some("pub") {
             i = if punct(i + 1, b'(') { group_end(text, &toks, i + 1)? } else { i + 1 };
-            vis = Some((head, toks[i - 1].end));
         }
-        loop {
-            match word(i) {
-                Some("default" | "async" | "unsafe" | "safe") => i += 1,
-                Some("extern") if word(i + 1) != Some("crate") => i += if toks.get(i + 1).is_some_and(|t| t.tok == Tok::Lit) { 2 } else { 1 },
-                Some("const") if matches!(word(i + 1), Some("fn" | "unsafe" | "async" | "extern")) => i += 1,
-                _ => break,
-            }
-        }
+        let i = after_qualifiers(text, &toks, i);
         let keyword = word(i);
         // (key, ends at its first `;`, decl); a key of `None` is the item's own text.
         let (key, semi, decl): (Option<String>, bool, bool) = match keyword {
@@ -297,27 +303,102 @@ pub(super) fn layout(text: &str) -> Result<Layout, String> {
             end = next.end;
             t += 1;
         }
-        items.push(Item { start, head, end, key, decl, vis });
+        items.push(Item { start, end, key, decl });
     }
     Ok(Layout { preamble, items })
+}
+
+/// The tokens of `text` other than its visibilities (`pub`, `pub(...)`), and the span of the
+/// visibility in front of each, if it has one.
+fn unvis(text: &str) -> Result<(Vec<Token>, Vec<Option<(usize, usize)>>), String> {
+    let toks = tokens(text)?;
+    let (mut kept, mut vis, mut pending, mut i) = (Vec::new(), Vec::new(), None, 0);
+    while let Some(tok) = toks.get(i) {
+        if ident_at(text, &toks, i) == Some("pub") {
+            let end = if toks.get(i + 1).is_some_and(|t| t.tok == Tok::Punct(b'(')) { group_end(text, &toks, i + 1)? } else { i + 1 };
+            pending = Some((tok.start, toks[end - 1].end));
+            i = end;
+        } else {
+            kept.push(*tok);
+            vis.push(pending.take());
+            i += 1;
+        }
+    }
+    Ok((kept, vis))
+}
+
+fn spelled<'a>(text: &'a str, toks: &[Token]) -> Vec<&'a str> {
+    toks.iter().map(|t| &text[t.start..t.end]).collect()
 }
 
 /// `text` as its tokens one space apart, without any `pub` or `pub(...)`: what two versions of an
 /// item that differ only in layout and visibility have in common.
 pub(super) fn shape(text: &str) -> Result<String, String> {
-    let toks = tokens(text)?;
-    let mut out = Vec::new();
-    let mut i = 0;
-    while let Some(tok) = toks.get(i) {
-        let word = &text[tok.start..tok.end];
-        i = if tok.tok == Tok::Ident && word == "pub" {
-            if toks.get(i + 1).is_some_and(|t| t.tok == Tok::Punct(b'(')) { group_end(text, &toks, i + 1)? } else { i + 1 }
-        } else {
-            out.push(word);
-            i + 1
-        };
+    Ok(spelled(text, &unvis(text)?.0).join(" "))
+}
+
+/// The member a visibility in front of `toks[k]` belongs to: `fn name`, `struct Name`, `const
+/// NAME` and the like, or `name:` for a named field.
+fn member(text: &str, toks: &[Token], k: usize) -> Option<String> {
+    let starts = k == 0 || matches!(toks[k - 1].tok, Tok::Comment { .. } | Tok::Punct(b'{' | b'}' | b'(' | b';' | b',' | b']'));
+    let word = |i: usize| ident_at(text, toks, i);
+    let colon = |i: usize| toks.get(i).is_some_and(|t| t.tok == Tok::Punct(b':'));
+    if !starts {
+        return None;
     }
-    Ok(out.join(" "))
+    let i = after_qualifiers(text, toks, k);
+    match word(i)? {
+        kw @ ("fn" | "struct" | "enum" | "union" | "trait" | "type" | "mod" | "const" | "static") => {
+            let name = word(i + 1).filter(|&n| n != "mut").or_else(|| word(i + 2))?;
+            Some(format!("{kw} {name}"))
+        }
+        name if i == k && colon(k + 1) && !colon(k + 2) => Some(format!("{name}:")),
+        _ => None,
+    }
+}
+
+fn span_of(text: &str, span: Option<(usize, usize)>) -> Option<&str> {
+    span.map(|(a, b)| &text[a..b])
+}
+
+/// `ours` with the visibility changes the upstream made from `before` to `after`, two versions of
+/// one item. Each change goes on the member it is in front of, which `before` and `ours` must
+/// each name once, with the same visibility.
+pub(super) fn carry_vis(before: &str, after: &str, ours: &str) -> Result<String, String> {
+    let ((was_toks, was), (now_toks, now), (our_toks, our)) = (unvis(before)?, unvis(after)?, unvis(ours)?);
+    if spelled(before, &was_toks) != spelled(after, &now_toks) {
+        return Err("it changes beyond its visibility".to_string());
+    }
+    let mut edits = Vec::new();
+    for k in 0..was.len() {
+        let (from, to) = (span_of(before, was[k]), span_of(after, now[k]));
+        if from == to {
+            continue;
+        }
+        let at = &before[was_toks[k].start..was_toks[k].end];
+        let key = member(before, &was_toks, k).ok_or_else(|| format!("the visibility before `{at}` changes, and it names no field or item"))?;
+        let named = |text: &str, toks: &[Token]| (0..toks.len()).filter(|&j| member(text, toks, j).as_ref() == Some(&key)).collect::<Vec<_>>();
+        if named(before, &was_toks) != [k] {
+            return Err(format!("the upstream names `{key}` more than once"));
+        }
+        let [j] = named(ours, &our_toks)[..] else { return Err(format!("we do not name `{key}` once")) };
+        if span_of(ours, our[j]) != from {
+            return Err(format!("our `{key}` has a visibility of its own"));
+        }
+        edits.push(match (our[j], to) {
+            (Some((a, b)), Some(to)) => (a, b, to.to_string()),
+            // The blanks after a visibility go with it.
+            (Some((a, b)), None) => (a, ours.len() - ours[b..].trim_start_matches([' ', '\t']).len(), String::new()),
+            (None, Some(to)) => (our_toks[j].start, our_toks[j].start, format!("{to} ")),
+            (None, None) => continue,
+        });
+    }
+    edits.sort_by_key(|e| e.0);
+    let mut out = ours.to_string();
+    for (a, b, text) in edits.into_iter().rev() {
+        out.replace_range(a..b, &text);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -392,13 +473,9 @@ extern crate alloc;
         let item = |key: &str| layout.items.iter().find(|i| i.key == key).unwrap();
         let point = item("struct Point");
         assert!(text[point.start..point.end].starts_with("/// Docs with a brace { in them.\n#[derive(Debug)]\npub(crate) struct"));
-        assert_eq!(&text[point.vis.unwrap().0..point.vis.unwrap().1], "pub(crate)");
         assert_eq!(&text[item("use std::fmt;").start..item("use std::fmt;").end], "// A plain comment.\nuse std::fmt; // formatting");
         assert!(text[item("impl Point").start..item("impl Point").end].ends_with("} // trailing note"));
         assert!(text[item("mod tests").start..].starts_with("#[cfg(test)]\nmod tests;"));
-        assert_eq!(item("fn twice").vis.map(|(a, b)| &text[a..b]), Some("pub"));
-        assert_eq!(item("struct Unit").vis.map(|(a, b)| &text[a..b]), Some("pub"));
-        assert_eq!(item("const LIMIT").vis, None);
     }
 
     #[test]
@@ -408,6 +485,25 @@ extern crate alloc;
         assert_eq!(shape("impl A {\n    pub fn g(&self) {}\n}"), shape("impl A { fn g(&self) {} }"));
         assert_ne!(shape("fn f() { 1 }"), shape("fn f() { 2 }"));
         assert_ne!(shape("fn f() { \"a  b\" }"), shape("fn f() { \"a b\" }"));
+    }
+
+    #[test]
+    fn visibility_changes_land_on_the_member_they_belong_to() {
+        let before = "/// S.\nstruct S {\n    a: u32,\n    pub b: u8,\n}";
+        let after = "/// S.\npub(super) struct S {\n    pub(super) a: u32,\n    b: u8,\n}";
+        let ours = "/// S.\nstruct S {\n    b: u8,\n    a: u32,\n    ours: bool,\n}";
+        let carried = "/// S.\npub(super) struct S {\n    b: u8,\n    pub(super) a: u32,\n    ours: bool,\n}";
+        assert_eq!(carry_vis(before, after, "/// S.\nstruct S {\n    pub b: u8,\n    a: u32,\n    ours: bool,\n}"), Ok(carried.to_string()));
+        assert_eq!(carry_vis(before, after, ours).unwrap_err(), "our `b:` has a visibility of its own");
+        let (before, after) = ("impl A {\n    async fn run() {}\n}", "impl A {\n    pub(crate) async fn run() {}\n}");
+        assert_eq!(carry_vis(before, after, "impl A {\n    async fn run() { 1 }\n}").unwrap(), "impl A {\n    pub(crate) async fn run() { 1 }\n}");
+        assert_eq!(carry_vis(before, after, "impl A {\n    fn other() {}\n}").unwrap_err(), "we do not name `fn run` once");
+        assert_eq!(carry_vis(before, before, "anything at all").unwrap(), "anything at all");
+        assert_eq!(
+            carry_vis("struct T(u8);", "struct T(pub u8);", "struct T(u8);").unwrap_err(),
+            "the visibility before `u8` changes, and it names no field or item"
+        );
+        assert_eq!(carry_vis("fn f() { 1 }", "fn f() { 2 }", "fn f() { 1 }").unwrap_err(), "it changes beyond its visibility");
     }
 
     #[test]
