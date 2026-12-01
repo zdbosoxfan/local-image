@@ -292,7 +292,8 @@ mod tests {
     /// Checks a golden output by its sum, position-weighted sum and sum of squares (coverage, where
     /// the mass sits, contrast), each within 1e-6 relative to its own magnitude: loose enough for
     /// last-bit differences between platforms' `exp` and `powf`, while any change that moves the
-    /// output's sum by more than 1e-6 of itself fails.
+    /// output's sum by more than 1e-6 of itself fails. Outputs that call no libm function are
+    /// bit-identical on every IEEE platform and keep an exact hash instead.
     fn assert_moments(v: &[f32], expected: [f64; 3], what: &str) {
         let n = v.len() as f64;
         let m = v.iter().enumerate().fold([0.0; 3], |[s, st, s2], (i, &x)| {
@@ -309,12 +310,14 @@ mod tests {
         let img = RgbImage::from_fn(w, h, |x, y| [x as f32 / w as f32, y as f32 / h as f32, ((x * 13 + y * 7) % 31) as f32 / 31.0]);
         let m: Vec<f32> = (0..w * h).map(|i| if i % w < 19 { 1.0 } else { 0.0 }).collect();
         let guide: Vec<f32> = img.px.iter().map(|p| p[0]).collect();
+        let hash = |v: &[f32]| v.iter().fold(0xcbf29ce484222325u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100000001b3));
         let params = RefineParams { radius: 4.0, smart_radius: true, smooth: 23.0, feather: 1.0, contrast: 8.0, shift_edge: -20.0 };
         let tri = li_matte::cf_matting::trimap_from_mask(&m, w, h, 3);
         let alpha = crate::cf_matting::closed_form_matting(&img, &tri, &Default::default());
         let fg = crate::cf_matting::estimate_foreground(&img, &alpha);
-        assert_moments(&guided_filter_gray(&guide, &m, w, h, 3, EPS), [436.9999890, 213.3883671, 423.3894259], "gray guided filter");
-        assert_moments(&guided_filter_color(&img, &m, 3, EPS), [436.9964325, 213.3883728, 423.4368319], "colour guided filter");
+        // Box means and arithmetic only, so these are exact on every platform.
+        assert_eq!(hash(&guided_filter_gray(&guide, &m, w, h, 3, EPS)), 415457246788219432, "gray guided filter");
+        assert_eq!(hash(&guided_filter_color(&img, &m, 3, EPS)), 2673089081770112874, "colour guided filter");
         assert_moments(&refine_buffer(Some(&img), &m, w, h, &params), [429.5645983, 209.6853911, 420.5749228], "refine");
         assert_moments(&alpha, [436.9364320, 213.3266302, 413.6717945], "closed-form alpha");
         assert_moments(fg.px.as_flattened(), [1116.050990, 618.9288654, 583.5649093], "foreground");
