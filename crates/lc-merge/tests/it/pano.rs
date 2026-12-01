@@ -83,7 +83,9 @@ fn run(shots: &[Shot], f: f64, opts: &PanoOptions) -> (lightcraft_merge::pano::P
 }
 
 /// Check the recovered geometry and compare the panorama with the environment rendered through the
-/// recovered projection; returns (median, p99) of the log error over covered pixels.
+/// recovered projection; returns (median, p99, seam): the median and p99 of the log error over
+/// covered pixels, and the largest gap between panorama and truth in the 5-column change of mean
+/// log luminance.
 fn check(res: &lightcraft_merge::pano::PanoResult, rs: &[M3], e: &RgbFrame, f: f64) -> (f32, f32, f32) {
     let cams: Vec<_> = res.cameras.iter().map(|c| c.expect("all frames used")).collect();
     for c in &cams {
