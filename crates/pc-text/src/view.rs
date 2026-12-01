@@ -226,10 +226,10 @@ mod tests {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tile_tests {
     use super::*;
     #[test]
-    fn dsfix_overlapping_glyphs_composite_in_layout_order_and_cull_distant_items() {
+    fn overlapping_glyphs_composite_in_layout_order_and_cull_distant_items() {
         let mut engine = super::super::TextEngine::new();
         let text = TextLayer { text: "HHH".into(), size_pt: 24., ..Default::default() };
         let mut layout = engine.layout(&text, 72.);
