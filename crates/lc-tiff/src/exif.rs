@@ -54,8 +54,7 @@ fn thumbnail_extent(file: &File<'_>, ifd: &Ifd, blob: &[u8]) -> Option<(usize, u
     (length > 4 && bytes.starts_with(&[0xff, 0xd8])).then_some((offset, length))
 }
 
-/// Build a tiny EXIF blob (little-endian TIFF) with just an orientation tag. Used by tests and by
-/// callers that need to stamp orientation on export when no source EXIF exists.
+/// Build a tiny EXIF blob (little-endian TIFF) with just an orientation tag, for tests.
 pub fn minimal_exif(orientation: u16) -> Vec<u8> {
     let mut v = Vec::with_capacity(26);
     v.extend_from_slice(b"II");
