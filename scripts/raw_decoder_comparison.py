@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Permanent CC0 decoder comparison driver. No C/reference program enters the Cargo build.
-Use --fetch, --references, --run, --robustness, --timings (explicit opt-in), --threads 4.
+"""CC0 decoder comparison driver. No C/reference program enters the Cargo build.
+
+Steps, each opt-in: --fetch the samples, --references (LibRaw unpack), --renders (darktable and
+RawTherapee), --run the comparison, --robustness (fuzz --backends), --timings. Select rows with
+--manifest and --ids; --cache sets the work directory and --threads the decoder workers (default 4).
 """
 import argparse, csv, ctypes, hashlib, json, os, re, resource, shutil, subprocess, urllib.request
 from pathlib import Path
@@ -53,7 +56,6 @@ def libraw_reference(cache, rows):
     for name in ['libraw.h','libraw_types.h','libraw_const.h','libraw_version.h','libraw_datastream.h','libraw_internal.h','libraw_alloc.h']:
         p=header/name
         if not p.exists():p.write_bytes(urllib.request.urlopen(f'https://raw.githubusercontent.com/LibRaw/LibRaw/{tag}/libraw/{name}').read())
-    # Reference C exists only under target and is never compiled by Cargo.
     (build/'main.c').write_text(LIBRAW_HARNESS)
     subprocess.run(['cc','-O2','-I',str(build),str(build/'main.c'),'/usr/lib64/libraw.so.25','-o',str(build/'reference')],check=True)
     schema=hashlib.sha256(LIBRAW_HARNESS.encode()).hexdigest()
@@ -68,23 +70,36 @@ def rendered_references(cache, rows, threads):
     env=os.environ.copy();env['OMP_NUM_THREADS']=str(threads)
     env['XDG_CONFIG_HOME']=str(cache/'reference-config');env['XDG_CACHE_HOME']=str(cache/'reference-cache')
     (cache/'reference-config').mkdir(exist_ok=True);(cache/'reference-cache').mkdir(exist_ok=True)
+    flatpak=['flatpak','run','--filesystem='+str(cache),'--env=XDG_CONFIG_HOME='+env['XDG_CONFIG_HOME'],'--env=XDG_CACHE_HOME='+env['XDG_CACHE_HOME'],'--env=OMP_NUM_THREADS='+str(threads)]
     for row in rows:
         src=cache/row['file']
         for tool,app,args in [('darktable','org.darktable.Darktable',['--command=darktable-cli']),('rawtherapee','com.rawtherapee.RawTherapee',['--command=rawtherapee-cli'])]:
             dest=cache/f'{row["id"]}.{tool}.tif';log=cache/f'{row["id"]}.{tool}.log'
             if dest.exists():continue
             if tool=='darktable':
-                command=['flatpak','run','--filesystem='+str(cache),'--env=XDG_CONFIG_HOME='+env['XDG_CONFIG_HOME'],'--env=XDG_CACHE_HOME='+env['XDG_CACHE_HOME'],'--env=OMP_NUM_THREADS='+str(threads),*args,app,str(src),str(dest),'--width','512','--height','512','--apply-custom-presets','false','--core','--disable-opencl','--configdir',str(cache/'reference-config/darktable'),'--cachedir',str(cache/'reference-cache/darktable'),'--conf','plugins/imageio/format/tiff/bpp=16','--conf','write_sidecar_files=never']
+                command=[*flatpak,*args,app,str(src),str(dest),'--width','512','--height','512','--apply-custom-presets','false','--core','--disable-opencl','--configdir',str(cache/'reference-config/darktable'),'--cachedir',str(cache/'reference-cache/darktable'),'--conf','plugins/imageio/format/tiff/bpp=16','--conf','write_sidecar_files=never']
             else:
                 profile=cache/'reference-neutral.pp3';profile.write_text('[Version]\nVersion=352\n[Resize]\nEnabled=true\nAppliesTo=Full image\nMethod=Lanczos\nDataSpecified=3\nWidth=512\nHeight=512\nAllowUpscaling=false\n')
-                command=['flatpak','run','--filesystem='+str(cache),'--env=XDG_CONFIG_HOME='+env['XDG_CONFIG_HOME'],'--env=XDG_CACHE_HOME='+env['XDG_CACHE_HOME'],'--env=OMP_NUM_THREADS='+str(threads),*args,app,'-q','-t','-b16','-Y','-p',str(profile),'-o',str(dest),'-c',str(src)]
+                command=[*flatpak,*args,app,'-q','-t','-b16','-Y','-p',str(profile),'-o',str(dest),'-c',str(src)]
             status=run(command,log,env)
             print(row['id'],tool,'cached-render' if status==0 and dest.exists() else 'failed',flush=True)
     # RGB exports do not expose CFA. This explicit capability ledger prevents bogus CFA comparisons.
     (cache/'reference-capabilities.json').write_text(json.dumps({'libraw':'unpacked CFA + metadata','darktable-cli':'rendered RGB only; CFA comparison unavailable through CLI','rawtherapee-cli':'rendered RGB only; CFA comparison unavailable through CLI','dcraw_emu':shutil.which('dcraw_emu') or 'not installed'},indent=2)+'\n')
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--manifest',type=Path,default=MANIFEST);p.add_argument('--fetch',action='store_true');p.add_argument('--references',action='store_true');p.add_argument('--renders',action='store_true');p.add_argument('--run',action='store_true');p.add_argument('--robustness',action='store_true');p.add_argument('--backends',nargs='+',choices=['ours','rawler','adapter'],default=['ours','rawler','adapter']);p.add_argument('--timings',action='store_true');p.add_argument('--threads',type=int,default=4);p.add_argument('--ids',nargs='*');p.add_argument('--cache',type=Path,default=ROOT/'target/raw-comparison');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--manifest',type=Path,default=MANIFEST)
+    p.add_argument('--fetch',action='store_true')
+    p.add_argument('--references',action='store_true')
+    p.add_argument('--renders',action='store_true')
+    p.add_argument('--run',action='store_true')
+    p.add_argument('--robustness',action='store_true')
+    p.add_argument('--backends',nargs='+',choices=['ours','rawler','adapter'],default=['ours','rawler','adapter'])
+    p.add_argument('--timings',action='store_true')
+    p.add_argument('--threads',type=int,default=4)
+    p.add_argument('--ids',nargs='*')
+    p.add_argument('--cache',type=Path,default=ROOT/'target/raw-comparison')
+    a=p.parse_args()
     cache=a.cache.resolve();cache.mkdir(parents=True,exist_ok=True)
     with a.manifest.open() as f:rows=[r for r in csv.DictReader(f,delimiter='\t') if not a.ids or r['id'] in a.ids]
     for row in rows:
