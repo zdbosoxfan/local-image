@@ -174,11 +174,6 @@ pub fn toggle() {
     strip(|s| s.hidden = !s.hidden);
 }
 
-/// The open folder.
-pub fn folder() -> Option<PathBuf> {
-    strip(|s| s.dir.clone())
-}
-
 /// The files of the open folder (for automation and tests).
 pub fn files() -> Vec<PathBuf> {
     strip(|s| s.files.clone())
