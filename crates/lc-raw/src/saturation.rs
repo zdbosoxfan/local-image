@@ -111,7 +111,7 @@ impl RawImage {
             let row = &mut d[(a.y + y) * w + a.x..][..a.width];
             for (x, v) in row.iter_mut().enumerate() {
                 let c = cfa.color_at(a.x + x, a.y + y).min(2) as usize;
-                let channel = if c == 1 && cfa.is_bayer() && (a.y + y) % 2 == 1 { 3 } else { c };
+                let channel = cfa.rgbg_index(a.x + x, a.y + y);
                 let white = if self.format != crate::RawFormat::Dng && whites.len() == 4 {
                     whites[channel]
                 } else {

@@ -318,14 +318,8 @@ fn phase_levels(raw: &RawImage, values: [f32; 4]) -> BlackLevel {
     let Some(cfa) = &raw.cfa else {
         return BlackLevel::uniform(values[0]);
     };
-    let cfa = cfa.shifted(raw.active_area.x, raw.active_area.y);
-    let values = (0..cfa.height)
-        .flat_map(|y| (0..cfa.width).map(move |x| (x, y)))
-        .map(|(x, y)| {
-            let c = cfa.color_at(x, y) as usize;
-            values[if c == 1 && cfa.is_bayer() && (raw.active_area.y + y) % 2 == 1 { 3 } else { c.min(2) }]
-        })
-        .collect();
+    let a = raw.active_area;
+    let values = (0..cfa.height).flat_map(|y| (0..cfa.width).map(move |x| (x, y))).map(|(x, y)| values[cfa.rgbg_index(a.x + x, a.y + y)]).collect();
     BlackLevel { repeat_rows: cfa.height, repeat_cols: cfa.width, values, delta_h: vec![], delta_v: vec![] }
 }
 fn measured_black(raw: &RawImage, areas: &[Rect]) -> Option<BlackLevel> {
@@ -521,9 +515,7 @@ pub(crate) fn apply(raw: &mut RawImage, mode: Mode) {
                 let a = raw.active_area;
                 for y in 0..level.repeat_rows {
                     for x in 0..level.repeat_cols {
-                        let c = cfa.color_at(a.x + x, a.y + y) as usize;
-                        let channel = if c == 1 && cfa.is_bayer() && (a.y + y) % 2 == 1 { 3 } else { c.min(2) };
-                        if black[channel] <= 65535.0 {
+                        if black[cfa.rgbg_index(a.x + x, a.y + y)] <= 65535.0 {
                             level.values[y * level.repeat_cols + x] += decoder_black.at(x, y, 0, 1);
                         }
                     }
