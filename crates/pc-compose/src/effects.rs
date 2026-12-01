@@ -357,7 +357,8 @@ fn blur(m: &mut Map, size: f32) {
     }
 }
 
-/// The Size 1 kernel of a measured effect (upstream #14933 Inner Shadow).
+/// The Size 1 kernel of a measured effect (upstream #14933 Inner Shadow, #14924 Softer Inner
+/// Glow).
 ///
 /// [`box_width`] floors every box at one pixel and a width-1 box is the identity, so
 /// `blur(m, 1.0)` moves nothing: an Inner Shadow keeps the hard inverted alpha, which the clip to
@@ -770,7 +771,13 @@ fn glow_coverage(shape: &Map, g: &Glow, inner: bool, origin: (i32, i32), gate_on
         GlowTechnique::Softer => {
             let (r, bw) = spread_split(g.size, g.spread);
             let mut m = dilate(&src, r);
-            blur(&mut m, bw);
+            if inner && g.source == GlowSource::Edge && g.size == 1.0 && g.spread == 0.0 {
+                // Upstream #14924: a width-one box blur leaves no coverage inside the edge. The
+                // Size 1 taps put quarter coverage on the first pixel, which Range 50 % doubles.
+                size_one_blur(&mut m);
+            } else {
+                blur(&mut m, bw);
+            }
             if inner && g.source == GlowSource::Center {
                 // Brightest in the middle: coverage from the distance to the edge.
                 let mut e = dilate(&shape.clone().map(|a| 1.0 - a), r);
@@ -1806,6 +1813,8 @@ pub fn distance_field(kind: FieldKind, alpha: Vec<f32>, w: usize, h: usize) -> V
     }
 }
 
+#[cfg(test)]
+mod inner_glow_size_one_tests;
 #[cfg(test)]
 mod inner_shadow_size_one_tests;
 #[cfg(test)]

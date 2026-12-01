@@ -353,7 +353,8 @@ pub(crate) fn program_with(e: &Effect, light: &GlobalLight, vector_shape: bool, 
                         let d = b.field(if inner { FieldKind::ChokeInside } else { FieldKind::StrokeOutside }, r);
                         m = b.dilate(src, d, r);
                     }
-                    let m = b.blur(m, bw);
+                    // Upstream #14924: the CPU's Size 1 taps for a Softer edge Inner Glow (`glow_map`).
+                    let m = if edge && g.size == 1.0 && g.spread == 0.0 { b.conv(m, photocraft_compose::effects::size_one_kernel()) } else { b.blur(m, bw) };
                     b.finish_lut(m, None, center, photocraft_compose::effects::glow_paint_lut(g, inner), inner, 0);
                 }
             }

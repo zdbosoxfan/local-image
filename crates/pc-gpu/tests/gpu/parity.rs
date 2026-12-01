@@ -750,6 +750,10 @@ fn effect_cases() -> Vec<(&'static str, Vec<Effect>)> {
         ("inner glow softer gradient", vec![Effect::InnerGlow(glow(FxPaint::Gradient(gradient()), GlowTechnique::Softer, 7.0, 0.1, GlowSource::Edge))]),
         ("inner glow softer edge", vec![Effect::InnerGlow(glow(FxPaint::Color(Color::rgb(0.9, 1.0, 0.8)), GlowTechnique::Softer, 7.0, 0.2, GlowSource::Edge))]),
         (
+            "inner glow softer size one",
+            vec![Effect::InnerGlow(glow(FxPaint::Color(Color::rgb(0.1, 0.2, 0.6)), GlowTechnique::Softer, 1.0, 0.0, GlowSource::Edge))],
+        ),
+        (
             "inner glow softer center",
             vec![Effect::InnerGlow(glow(FxPaint::Color(Color::rgb(0.9, 1.0, 0.8)), GlowTechnique::Softer, 6.0, 0.0, GlowSource::Center))],
         ),
