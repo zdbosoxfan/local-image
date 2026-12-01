@@ -178,9 +178,6 @@ pub fn place(shaped: TextLayout, curve: &impl Curve, options: &PathText, align: 
         };
         for &source_index in &by_line[li] {
             let c = &shaped.clusters[source_index];
-            if !finite(f64::from(c.x)) || !finite(f64::from(c.advance)) || c.advance < 0.0 {
-                return Err(Error("invalid cluster metrics"));
-            }
             let d = offset + line_start + (f64::from(c.x) - f64::from(line.x0));
             let width = f64::from(c.advance);
             let (anchor, angle) = sample(d + width * 0.5)?;
