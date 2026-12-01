@@ -33,6 +33,16 @@ pub(crate) fn run_index_at(run_starts: &[usize], off: usize) -> usize {
     run_starts.partition_point(|&s| s <= off).saturating_sub(1)
 }
 
+/// Start offset of each item, given the items' lengths.
+fn running_starts(lens: impl Iterator<Item = usize>) -> Vec<usize> {
+    lens.scan(0, |a, len| {
+        let s = *a;
+        *a += len;
+        Some(s)
+    })
+    .collect()
+}
+
 /// Index of the character run whose style a glyph uses, plus the vertical-type class of its
 /// characters ([`VClass`] as `u8`; always 0 in horizontal type).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -436,23 +446,9 @@ impl Layouter {
             }
             out.styles.push(s);
         }
-        let run_starts: Vec<usize> = runs
-            .iter()
-            .scan(0, |a, r| {
-                let s = *a;
-                *a += r.len;
-                Some(s)
-            })
-            .collect();
+        let run_starts = running_starts(runs.iter().map(|r| r.len));
         let style_at = |off: usize| run_index_at(&run_starts, off);
-        let para_starts: Vec<usize> = paras
-            .iter()
-            .scan(0, |a, r| {
-                let s = *a;
-                *a += r.len;
-                Some(s)
-            })
-            .collect();
+        let para_starts = running_starts(paras.iter().map(|r| r.len));
         let para_style_at = |off: usize| &paras[run_index_at(&para_starts, off)].style;
 
         let text = &t.text;
