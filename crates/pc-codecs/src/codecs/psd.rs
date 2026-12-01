@@ -7,8 +7,8 @@ const F: Format = Format::Psd;
 pub(crate) fn decode(bytes: &[u8], limits: &Limits) -> Result<Image, CodecError> {
     // Validate sizes before the format parser allocates layers or composite buffers.
     let header = bytes.get(..26).ok_or_else(|| CodecError::malformed(F, "truncated header"))?;
-    let height = u32::from_be_bytes(header[14..18].try_into().map_err(|_| CodecError::malformed(F, "height"))?);
-    let width = u32::from_be_bytes(header[18..22].try_into().map_err(|_| CodecError::malformed(F, "width"))?);
+    let height = u32::from_be_bytes([header[14], header[15], header[16], header[17]]);
+    let width = u32::from_be_bytes([header[18], header[19], header[20], header[21]]);
     let channels = u16::from_be_bytes([header[12], header[13]]);
     let depth = u16::from_be_bytes([header[22], header[23]]);
     limits.check_bytes(width, height, u64::from(channels).saturating_mul(u64::from(depth.div_ceil(8))).saturating_mul(2))?;
