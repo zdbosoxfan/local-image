@@ -727,7 +727,7 @@ fn sharp_b2(i:u32,n:u32)->f32 {if(layer_sharp2!=0u){return masks[layer_sharp2+i]
 fn sharp_delta(amount:f32,l_pre:f32,x:u32,y:u32)->f32 {
     let w=fu(F_W);let h=fu(F_H);let i=y*w+x;let n=w*h;var delta=0.0;
     if(amount!=0.0 && (select(fu(F_HAS_SHARP)!=0u,layer_sharp2!=0u,parameter_offset!=0u))) {
-        let n=w*h;let h1=l_pre-sharp_b1(i,n);
+        let h1=l_pre-sharp_b1(i,n);
         if(amount<0.0) {delta+=max(amount,-1.0)*h1;}
         else {
             let hb=sharp_b1(i,n)-sharp_b2(i,n);let detail=h1+ff(F_SHARP_D)*(h1-hb);
