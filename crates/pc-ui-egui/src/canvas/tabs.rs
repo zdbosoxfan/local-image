@@ -148,15 +148,20 @@ pub(super) fn tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
         crate::layer_transfer::over_tab(app, ui.ctx(), i);
     }
     if let Some(i) = close {
-        let _ = crate::menus::invoke(app, ui.ctx(), "file.close", json!({"document": i}));
+        tab_command(app, ui.ctx(), "file.close", json!({"document": i}));
     }
-    if let Some((id, params)) = tab_action
-        && let Err(e) = crate::menus::invoke(app, ui.ctx(), id, params)
-    {
+    if let Some((id, params)) = tab_action {
+        tab_command(app, ui.ctx(), id, params);
+    }
+    TabStrip { rect: frame.response.rect, tabs: doc_tabs }
+}
+
+/// Runs a tab's File command; a refusal shows in the status bar.
+fn tab_command(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, params: serde_json::Value) {
+    if let Err(e) = crate::menus::invoke(app, ctx, id, params) {
         app.ui.status = e;
         app.ui.status_error = true;
     }
-    TabStrip { rect: frame.response.rect, tabs: doc_tabs }
 }
 
 /// All tab actions go through the same guarded File commands as the menu bar, including the
@@ -289,13 +294,10 @@ pub(super) fn pro_tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
         crate::layer_transfer::over_tab(app, ui.ctx(), i);
     }
     if let Some(i) = close {
-        let _ = crate::menus::invoke(app, ui.ctx(), "file.close", json!({"document": i}));
+        tab_command(app, ui.ctx(), "file.close", json!({"document": i}));
     }
-    if let Some((id, params)) = tab_action
-        && let Err(e) = crate::menus::invoke(app, ui.ctx(), id, params)
-    {
-        app.ui.status = e;
-        app.ui.status_error = true;
+    if let Some((id, params)) = tab_action {
+        tab_command(app, ui.ctx(), id, params);
     }
     TabStrip { rect: strip, tabs: doc_tabs }
 }

@@ -184,6 +184,35 @@ fn document_tab_close_button_sits_on_the_platform_side() {
     }
 }
 
+/// A refused close from the tab × is reported, as the same command from the tab menu is.
+#[test]
+fn document_tab_close_button_reports_a_refused_close() {
+    let _gpu_gate = crate::gpu_test_support::lock();
+    use egui_kittest::kittest::Queryable;
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({"width": 8, "height": 8})).unwrap();
+    app.sync_views();
+    app.services.automation_command = Some(Box::new(|id, _| if id == "file.close" { Err("close denied".into()) } else { Ok(()) }));
+    app.automation_input = true;
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(600.0, 40.0)).build_ui_state(
+        |ui, (app, ready): &mut (PhotocraftApp, bool)| {
+            if *ready {
+                tabs(app, ui);
+            }
+        },
+        (app, false),
+    );
+    PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::Pro);
+    h.state_mut().1 = true;
+    h.run_steps(2);
+    h.get_by_label("Close").click();
+    h.run_steps(2);
+    let app = &h.state().0;
+    assert_eq!(app.session.documents().len(), 1);
+    assert_eq!(app.ui.status, "close denied");
+    assert!(app.ui.status_error);
+}
+
 #[test]
 fn tab_close_others_prompts_for_unsaved_nonactive_document() {
     let _gpu_gate = crate::gpu_test_support::lock();
