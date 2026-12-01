@@ -377,8 +377,8 @@ fn port_into(
         }
     }
     if !named {
-        follow_renames(root, &clone, &sha, &map, &moved_since, &mut changes, &mut refused, followed)?;
-        follow_splits(root, &clone, &sha, &map, &moved_since, mode == PortMode::Record, &mut changes, &mut refused)?;
+        let gave_up = follow_renames(root, &clone, &sha, &map, &moved_since, &mut changes, &mut refused, followed)?;
+        follow_splits(root, &clone, &sha, &map, &moved_since, mode == PortMode::Record, &gave_up, &mut changes, &mut refused)?;
     }
     if !refused.is_empty() && !named {
         let hint = if mode == PortMode::Record { "\nto record a port finished by hand, name our files: --record --files <a,b>" } else { "" };

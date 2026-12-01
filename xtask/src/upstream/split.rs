@@ -50,7 +50,7 @@ struct Landed {
 }
 
 /// Places each modified file of the commit whose mapped path we lack and that `follow_renames`
-/// did not refuse. When the upstream split it out of a file we have, its hunks go into our copy,
+/// did not refuse (`gave_up` holds those it did). When the upstream split it out of a file we have, its hunks go into our copy,
 /// and `split` holds the patch block `mapped_patch` uses in place of the upstream's: the first
 /// change on a file of ours carries the block for all of them, the others an empty one. Anything
 /// else is refused, naming the file and why. To `record` a port made by hand, such a change only
@@ -62,13 +62,13 @@ pub(super) fn follow_splits(
     map: &PathMap,
     moved_since: &dyn Fn(&str) -> Result<bool>,
     record: bool,
+    gave_up: &[usize],
     changes: &mut [Change],
     refused: &mut Vec<String>,
 ) -> Result<()> {
     let mut wanted = Vec::new();
     for (i, c) in changes.iter().enumerate() {
-        let already = refused.iter().any(|r| r.strip_prefix(c.from.as_str()).is_some_and(|rest| rest.starts_with(": ")));
-        if c.status == 'M' && !already && local_state(root, &c.ours, "")? == Local::Missing {
+        if c.status == 'M' && !gave_up.contains(&i) && local_state(root, &c.ours, "")? == Local::Missing {
             wanted.push(i);
         }
     }
