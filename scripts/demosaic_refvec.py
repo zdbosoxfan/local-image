@@ -4,12 +4,14 @@ Sources are pinned whole under target/refvec/demosaic/upstream; pass --sources
 only to reuse the project's read-only reference checkout. See fixture README.
 """
 from pathlib import Path
-import argparse, re, subprocess, urllib.request, hashlib
+import argparse, re, subprocess, hashlib
+from pinned_fetch import fetch_pinned, write_atomic
 DT='733bd69f32cac7ff5e41025115942772add1f088'
 RT='5f486d3678b34c74ba0c63571c17babe20935019'
 p=argparse.ArgumentParser();p.add_argument('--sources',type=Path);a=p.parse_args()
-work=Path('target/refvec/demosaic');work.mkdir(parents=True,exist_ok=True)
-fixtures=Path('crates/lc-raw/tests/fixtures')
+root=Path(__file__).resolve().parents[1]
+work=root/'target/refvec/demosaic'
+fixtures=root/'crates/lc-raw/tests/fixtures'
 HASHES={
  ('dt','src/common/darktable.h'):'f5d0bbb8d22db4f502aa174d5b2046a4765d7209bca61d090169a7de9793af18',
  ('dt','src/iop/demosaicing/xtrans.c'):'175898cb103295f07ed458cf9a2acd3ddb797b152aa58b3706a901ff0bcc2caa',
@@ -17,16 +19,16 @@ HASHES={
  ('rt','rtengine/demosaic_algos.cc'):'de1bae94d451881a99e5c45e099ebcc24a9ffa91943fcd3b55671523f4649d49',
 }
 def source(project,pin,path):
-    dest=work/'upstream'/project/path;dest.parent.mkdir(parents=True,exist_ok=True)
+    dest=work/'upstream'/project/path;sha=HASHES[project,path]
     if a.sources:
-        orig=a.sources/project/path
-        dest.write_bytes(orig.read_bytes())
-    elif not dest.exists():
+        data=(a.sources/project/path).read_bytes()
+        if hashlib.sha256(data).hexdigest()!=sha:raise SystemExit(f'{project}/{path}: source SHA-256 mismatch')
+        dest.parent.mkdir(parents=True,exist_ok=True);write_atomic(dest,data)
+    else:
+        dest.parent.mkdir(parents=True,exist_ok=True)
         url=f'https://raw.githubusercontent.com/{"darktable-org/darktable" if project=="dt" else "RawTherapee/RawTherapee"}/{pin}/{path}'
-        dest.write_bytes(urllib.request.urlopen(url).read())
-    digest=hashlib.sha256(dest.read_bytes()).hexdigest()
-    assert digest==HASHES[project,path],f'Unexpected source SHA-256: {project}/{path}: {digest}'
-    print(project,path,digest)
+        fetch_pinned(url,dest,sha)
+    print(project,path,sha)
     return dest.read_text()
 shim=r'''
 #include <stdint.h>
@@ -36,6 +38,7 @@ shim=r'''
 #include <math.h>
 #include <float.h>
 #include <assert.h>
+#include <limits.h>
 #include <algorithm>
 using std::min;using std::max;
 #define DT_OMP_FOR(...)
@@ -66,6 +69,7 @@ static char *dt_get_perthread(char *p,size_t){return p;}
 static float median9f(const float *p){float s[9];memcpy(s,p,36);std::sort(s,s+9);return s[4];}
 static void demosaic_ppg(float*,const float*,int,int,uint32_t,float,int){}
 static void _vng_lininterpolate(float*,const float*,int,int,uint32_t,const uint8_t (*)[6],int){}
+static FILE *open_fixture(const char *path){FILE *f=fopen(path,"wb");if(!f){perror(path);exit(1);}return f;}
 static float noise(unsigned i){return (float)(((i*1664525u+1013904223u)>>8)&65535)/65536.f;}
 '''
 # Retain the upstream working-tile sizes; they are algorithm/cache constants,
@@ -80,25 +84,25 @@ def build(name,body,main):
     path=work/(name+'.cc');path.write_text(shim+body+main)
     exe=work/name
     subprocess.run(['g++','-O2','-ffp-contract=off','-U__SSE2__',str(path),'-o',str(exe)],check=True)
-    subprocess.run([str(exe)],check=True)
-for name in ['markesteijn','lmmse','dcb']:(fixtures/name).mkdir(exist_ok=True)
+    subprocess.run([str(exe),str(fixtures)],check=True)
+for name in ['markesteijn','lmmse','dcb']:(fixtures/name).mkdir(parents=True,exist_ok=True)
 xt=source('dt',DT,'src/iop/demosaicing/xtrans.c');xt=xt[:xt.index('#define TS DT_FDC_TS')]
 main=r'''
-int main(){const int w=257,h=251;float in[w*h],out[w*h*4];
+int main(int,char**argv){const int w=257,h=251;float in[w*h],out[w*h*4];
 const uint8_t base[6][6]={{1,1,0,1,1,2},{1,1,2,1,1,0},{2,0,1,0,2,1},{1,1,2,1,1,0},{1,1,0,1,1,2},{0,2,1,2,0,1}};
 for(int i=0;i<w*h;i++)in[i]=noise(i);
 for(int dy=0;dy<6;dy++)for(int dx=0;dx<6;dx++) {uint8_t xt[6][6];for(int y=0;y<6;y++)for(int x=0;x<6;x++)xt[y][x]=base[(y+dy)%6][(x+dx)%6];
 memset(out,0,sizeof(out));xtrans_markesteijn_interpolate(out,in,w,h,xt,3,9);
-char path[256];sprintf(path,"crates/lc-raw/tests/fixtures/markesteijn/%d-%d.f32",dx,dy);FILE*f=fopen(path,"wb");
+char path[PATH_MAX];snprintf(path,sizeof path,"%s/markesteijn/%d-%d.f32",argv[1],dx,dy);FILE*f=open_fixture(path);
 for(int y=20;y<h-20;y+=7)for(int x=20;x<w-20;x+=7)fwrite(out+4*(y*w+x),4,3,f);fclose(f);}}
 '''
 build('markesteijn',xt,main)
 lm=scalar(source('dt',DT,'src/iop/demosaicing/lmmse.c'))
 main=r'''
-int main(){const int w=128,h=128;float in[w*h],out[w*h*4];for(int i=0;i<w*h;i++)in[i]=noise(i);
+int main(int,char**argv){const int w=128,h=128;float in[w*h],out[w*h*4];for(int i=0;i<w*h;i++)in[i]=noise(i);
 const char*names[]={"RGGB","BGGR","GRBG","GBRG"};const uint32_t fs[]={0x94949494,0x16161616,0x61616161,0x49494949};
 for(int p=0;p<4;p++){memset(out,0,sizeof(out));lmmse_demosaic(out,in,w,h,fs[p],2,1.f);
-char path[256];sprintf(path,"crates/lc-raw/tests/fixtures/lmmse/%s.f32",names[p]);FILE*f=fopen(path,"wb");for(int y=24;y<104;y+=3)for(int x=24;x<104;x+=3)fwrite(out+4*(y*w+x),4,3,f);fclose(f);}}
+char path[PATH_MAX];snprintf(path,sizeof path,"%s/lmmse/%s.f32",argv[1],names[p]);FILE*f=open_fixture(path);for(int y=24;y<104;y+=3)for(int x=24;x<104;x+=3)fwrite(out+4*(y*w+x),4,3,f);fclose(f);}}
 '''
 build('lmmse',lm,main)
 rt=source('rt',RT,'rtengine/demosaic_algos.cc')
@@ -116,7 +120,7 @@ static unsigned pattern[2][2];
 static void dcb_initTileLimits(int&xmin,int&ymin,int&xmax,int&ymax,int,int,int b){xmin=ymin=b;xmax=ymax=CACHESIZE-b;}
 '''
 main=r'''
-int main(){const int w=128,h=128;float in[w*h];for(int i=0;i<w*h;i++)in[i]=noise(i);
+int main(int,char**argv){const int w=128,h=128;float in[w*h];for(int i=0;i<w*h;i++)in[i]=noise(i);
 const char*names[]={"RGGB","BGGR","GRBG","GBRG"};const unsigned pats[4][2][2]={{{0,1},{1,2}},{{2,1},{1,0}},{{1,0},{2,1}},{{1,2},{0,1}}};
 for(int p=0;p<4;p++){memcpy(pattern,pats[p],sizeof(pattern));float image[212*212][3]={};float saved[212*212][2];uint8_t map[212*212]={};
 for(int y=0;y<212;y++)for(int x=0;x<212;x++){int yy=abs(y-10),xx=abs(x-10);if(yy>=h)yy=2*h-yy-2;if(xx>=w)xx=2*w-xx-2;image[y*212+x][CFA(yy,xx)]=in[yy*w+xx];saved[y*212+x][0]=image[y*212+x][0];saved[y*212+x][1]=image[y*212+x][2];}
@@ -124,6 +128,6 @@ dcb_hid(image,0,0);for(int k=0;k<3;k++){for(int j=0;j<3;j++)dcb_hid2(image,0,0);
 dcb_color(image,0,0);dcb_pp(image,0,0);dcb_map(image,map,0,0);dcb_correction2(image,map,0,0);dcb_map(image,map,0,0);dcb_correction(image,map,0,0);dcb_color(image,0,0);
 for(int k=0;k<2;k++){dcb_map(image,map,0,0);dcb_correction(image,map,0,0);}
 for(int i=0;i<212*212;i++){image[i][0]=saved[i][0];image[i][2]=saved[i][1];}dcb_color(image,0,0);
-char path[256];sprintf(path,"crates/lc-raw/tests/fixtures/dcb/%s.f32",names[p]);FILE*f=fopen(path,"wb");for(int y=24;y<104;y+=3)for(int x=24;x<104;x+=3){float v[3];for(int c=0;c<3;c++)v[c]=fmaxf(0.f,image[(y+10)*212+x+10][c]);fwrite(v,4,3,f);}fclose(f);}}
+char path[PATH_MAX];snprintf(path,sizeof path,"%s/dcb/%s.f32",argv[1],names[p]);FILE*f=open_fixture(path);for(int y=24;y<104;y+=3)for(int x=24;x<104;x+=3){float v[3];for(int c=0;c<3;c++)v[c]=fmaxf(0.f,image[(y+10)*212+x+10][c]);fwrite(v,4,3,f);}fclose(f);}}
 '''
 build('dcb',prefix+body,main)

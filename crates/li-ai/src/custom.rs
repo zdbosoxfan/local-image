@@ -360,8 +360,18 @@ pub fn list(dir: &Path) -> Vec<CustomWorkflow> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter_map(|p| {
+            let read = std::fs::read(&p).map_err(anyhow::Error::from);
+            match read.and_then(|b| Ok(serde_json::from_slice(&b)?)) {
+                Ok(w) => Some(w),
+                Err(e) => {
+                    log::warn!("workflow {} is unreadable; skipped: {e}", p.display());
+                    None
+                }
+            }
+        })
         .collect();
     v.sort_by_key(|a| a.name.to_lowercase());
     v
@@ -491,5 +501,40 @@ mod tests {
         save(&w, &dir).unwrap();
         assert_eq!(list(&dir), vec![w]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    thread_local! {
+        static WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    struct WarningLog;
+    impl log::Log for WarningLog {
+        fn enabled(&self, metadata: &log::Metadata) -> bool {
+            metadata.level() <= log::Level::Warn
+        }
+        fn log(&self, record: &log::Record) {
+            if self.enabled(record.metadata()) {
+                WARNINGS.with(|w| w.borrow_mut().push(record.args().to_string()));
+            }
+        }
+        fn flush(&self) {}
+    }
+
+    #[test]
+    fn corrupt_workflow_is_skipped_with_a_warning() {
+        static LOG: WarningLog = WarningLog;
+        let _ = log::set_logger(&LOG);
+        log::set_max_level(log::LevelFilter::Warn);
+        let dir = std::env::temp_dir().join(format!("li-wf-{}", uuid::Uuid::new_v4().simple()));
+        let w = from_api("Good", api()).unwrap();
+        save(&w, &dir).unwrap();
+        let bad = dir.join("broken.json");
+        std::fs::write(&bad, b"{not json").unwrap();
+        WARNINGS.with(|w| w.borrow_mut().clear());
+        assert_eq!(list(&dir), vec![w]);
+        let warnings = WARNINGS.with(|w| w.take());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains(&*bad.to_string_lossy()), "{warnings:?}");
     }
 }

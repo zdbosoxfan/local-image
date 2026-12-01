@@ -254,7 +254,7 @@ impl SaveBatch {
     }
 }
 
-fn segment_paths(dir: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
+pub(super) fn segment_paths(dir: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -277,7 +277,7 @@ fn segment_paths(dir: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
 
 /// Sequence allocation scans each directory once per process, not once per incoming result.
 /// Exclusive atomic publication resolves another process racing the same sequence safely.
-fn publish_segment(dir: &Path, extension: &str, encode: &mut dyn FnMut(&mut dyn std::io::Write) -> io::Result<()>) -> io::Result<()> {
+pub(super) fn publish_segment(dir: &Path, extension: &str, encode: &mut dyn FnMut(&mut dyn std::io::Write) -> io::Result<()>) -> io::Result<()> {
     use std::sync::{Mutex, OnceLock, PoisonError};
     static NEXT: OnceLock<Mutex<BTreeMap<PathBuf, u64>>> = OnceLock::new();
     std::fs::create_dir_all(dir)?;

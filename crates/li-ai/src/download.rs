@@ -339,7 +339,7 @@ pub fn download_preset(model_dir: &Path, preset: &Preset, ctl: &JobControl, on_p
             on_progress(DownloadProgress { file: spec.name.clone(), done_bytes: base + n, total_bytes: total })
         })
         .map_err(|e| match &preset.access_url {
-            Some(url) if e.to_string().contains("401") || e.to_string().contains("403") => {
+            Some(url) if access_refused(&e) => {
                 anyhow::anyhow!("The publisher requires you to accept its licence before downloading. Request access at {url}, then try again.")
             }
             _ => e,
@@ -637,6 +637,21 @@ mod tests {
         assert_eq!(remove_listed_file(&dir, &["checkpoints", "loras"], "sub/style.safetensors", &|p| std::fs::remove_file(p)).unwrap(), 4);
         assert!(!dir.join("loras/sub/style.safetensors").exists() && dir.join("secret.txt").exists());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A gated preset's failure is reported as a licence problem only for a 401/403 answer, not
+    /// for any error whose text happens to contain those digits (here, in the URL).
+    #[test]
+    fn gated_preset_failure_is_a_licence_problem_only_on_refusal() {
+        let dir = std::env::temp_dir().join(format!("li-gated-{}", uuid::Uuid::new_v4()));
+        let mut spec = file(&dir, "diffusion_models", "model.safetensors", b"weights");
+        std::fs::remove_file(target_path(&dir, &spec)).unwrap();
+        spec.url = "https://example.invalid/rev-403/model.safetensors".into();
+        let mut gated = preset("flux2-klein", vec![spec]);
+        gated.access_url = Some("https://huggingface.co/x".into());
+        let err = download_preset(&dir, &gated, &JobControl::new(), &|_| {}).unwrap_err().to_string();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(err.contains("unexpected host"), "{err}");
     }
 
     #[test]

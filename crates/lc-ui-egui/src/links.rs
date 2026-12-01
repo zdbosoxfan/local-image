@@ -3,8 +3,6 @@
 
 /// The ArtCraft website.
 pub const WEBSITE: &str = "https://getartcraft.com";
-/// This app's page: the Local Image repository.
-pub const APP_PAGE: &str = "https://github.com/zdbosoxfan/local-image";
 /// This app's source repository.
 pub const GITHUB: &str = "https://github.com/zdbosoxfan/local-image";
 /// The user documentation (docs/ in the repository).
@@ -15,7 +13,6 @@ pub const FEEDBACK: &str = "https://github.com/zdbosoxfan/local-image/issues/new
 /// (UI command id, menu label, URL) for each link, in Help-menu order.
 pub const LINKS: &[(&str, &str, &str)] = &[
     ("app.help", "Local Image Help", HELP),
-    ("app.website", "Local Image Website", APP_PAGE),
     ("app.github", "Local Image on GitHub", GITHUB),
     ("app.artcraft", "ArtCraft Website", WEBSITE),
     ("app.feedback", "Send Feedback…", FEEDBACK),
@@ -46,7 +43,7 @@ mod tests {
             assert_eq!(url_of(id), Some(*url));
         }
         assert_eq!(url_of("app.discord"), None, "no Discord link");
-        for url in [APP_PAGE, GITHUB, HELP, FEEDBACK] {
+        for url in [GITHUB, HELP, FEEDBACK] {
             assert!(url.starts_with("https://github.com/zdbosoxfan/local-image"), "{url}");
         }
         assert!(HELP.ends_with("/tree/main/docs"), "Help opens the live docs on main, not a frozen branch: {HELP}");

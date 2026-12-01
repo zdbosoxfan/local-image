@@ -731,9 +731,10 @@ pub fn group_layers(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(EngineError::Other("no layer selected".into()));
     }
     let name = p.get("name").and_then(Value::as_str).map(str::to_string);
+    let missing = ids[0];
     let gid = s.edit("Group Layers", |doc, active| {
         let ids = top_level(doc, &ids);
-        let top = *ids.last().ok_or(EngineError::NoLayer(LayerId(0)))?;
+        let top = *ids.last().ok_or(EngineError::NoLayer(missing))?;
         let name = name.unwrap_or_else(|| doc.next_layer_name("Group"));
         let gid = doc.insert_above(Some(top), Layer::group(name, vec![]));
         let mut children = Vec::with_capacity(ids.len());
@@ -1333,6 +1334,13 @@ mod tests {
         select_all(&mut s, &[b, d]);
         s.execute("layer.groupLayers", json!({})).unwrap();
         assert_eq!(doc(&s).layers.len(), 4);
+    }
+
+    #[test]
+    fn grouping_an_unknown_layer_names_that_layer() {
+        let mut s = session(8);
+        let err = s.execute("layer.groupLayers", json!({"layer": 999_999})).unwrap_err();
+        assert!(matches!(err, EngineError::NoLayer(LayerId(999_999))), "{err}");
     }
 
     #[test]

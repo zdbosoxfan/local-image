@@ -350,9 +350,9 @@ fn every_tl_literal_is_translated() {
         "Remove the background using the chosen model and output",
         "Subject & Background model: {model}",
     ];
-    // The notices history window's "warnings" count label (UI kit part 2) shipped without a
-    // translation or a pending-list entry; English until translations resume.
-    const PENDING_NOTICE_TRANSLATIONS: &[&str] = &["warnings"];
+    // Notice and status text: the notices history window's "warnings" count label and the open
+    // path's messages. English until translations resume.
+    const PENDING_NOTICE_TRANSLATIONS: &[&str] = &["warnings", "Opened {name}", "Colour conversion was not applied: {error}"];
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut literals = std::collections::BTreeSet::new();
     let mut stack = vec![dir];
@@ -400,6 +400,28 @@ fn every_tl_literal_is_translated() {
             })
             .collect();
         assert!(missing.is_empty(), "{}: untranslated tl! strings: {missing:#?}", l.code());
+    }
+}
+
+/// The literal scanner only sees `tl!` literals, so a message built with `format!` from English
+/// is never translated. The open and overwrite messages are catalog lookups filled by `fmt`.
+#[test]
+fn open_and_overwrite_messages_are_looked_up() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (file, key) in [
+        ("src/jobs_ui.rs", "Opened {name}"),
+        ("src/jobs_ui.rs", "Colour conversion was not applied: {error}"),
+        ("src/lib.rs", "Opened {name}"),
+        ("src/lib.rs", "Colour conversion was not applied: {error}"),
+        ("src/overwrite_original.rs", "Overwrite {name}?"),
+        ("src/overwrite_original.rs", "Overwrote {path}; previous version kept in Trash"),
+        ("src/overwrite_original.rs", "Couldn't overwrite the original: {error}"),
+        ("../../apps/local-image/src/library_host.rs", "Overwrote {path}; updated {name} in the Library; previous version kept in Trash"),
+    ] {
+        let text = std::fs::read_to_string(root.join(file)).unwrap_or_default();
+        let english = key.split('{').next().unwrap_or(key);
+        assert!(!text.contains(&format!("format!(\"{english}")), "{file}: {key:?} is built with format! and never translated");
+        assert!(text.contains(&format!("tl!(\"{key}\")")), "{file}: {key:?} is not looked up");
     }
 }
 

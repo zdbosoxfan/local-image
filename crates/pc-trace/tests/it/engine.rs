@@ -57,6 +57,28 @@ fn invalid_params_adapter_and_cancel() -> TestResult {
     Ok(())
 }
 #[test]
+fn noise_and_watershed_detail_limits_match_at_every_entry_point() -> TestResult {
+    use pc_trace::{PIXEL_BUDGET, cleanup, cutout};
+    let img = Image { width: 1, height: 1, rgba: &[23, 89, 5, 255] };
+    let photo = Params::for_preset(Preset::Photo);
+    for p in [
+        Params { speckle: PIXEL_BUDGET + 1, ..photo.clone() },
+        Params { watershed_detail: 16001, ..photo.clone() },
+        Params { watershed_detail: 16001, layering: cutout::Layering::Cutout, ..photo.clone() },
+    ] {
+        assert!(matches!(p.validate(), Err(pc_trace::Error::InvalidParams(_))));
+        assert!(matches!(trace(img, &p), Err(pc_trace::Error::InvalidParams(_))));
+        assert!(matches!(cutout::trace(img, &p), Err(pc_trace::Error::InvalidParams(_))));
+        assert!(matches!(cleanup::trace(img, &p, &cleanup::Options::default()), Err(pc_trace::Error::InvalidParams(_))));
+    }
+    let p = Params { speckle: PIXEL_BUDGET, watershed_detail: 16000, ..photo };
+    p.validate()?;
+    trace(img, &p)?;
+    cutout::trace(img, &p)?;
+    cleanup::trace(img, &p, &cleanup::Options::default())?;
+    Ok(())
+}
+#[test]
 fn fixed_palette_is_bounded_and_unique() -> TestResult {
     let c = case(25, 128, Variant::Jpeg)?;
     let p = Params { palette: vec![[255; 3], [0; 3], [200, 35, 55], [235, 160, 20]], ..Default::default() };
@@ -92,7 +114,7 @@ proptest! {
         for l in &out.layers {
             prop_assert!(metrics::is_finite(&l.path));
             prop_assert!(l.path.subpaths.iter().all(|s| s.closed));
-            prop_assert!(metrics::self_intersections(&l.path).is_empty(), "intersections: {:?}", metrics::self_intersections(&l.path));
+            prop_assert_eq!(metrics::self_intersections(&l.path), Ok(vec![]));
         }
     }
     #[test]
@@ -107,7 +129,7 @@ proptest! {
         prop_assert_eq!(serde_json::to_vec(&a)?, serde_json::to_vec(&b)?);
         for l in &a.layers {
             prop_assert!(metrics::is_finite(&l.path));
-            prop_assert!(metrics::self_intersections(&l.path).is_empty());
+            prop_assert_eq!(metrics::self_intersections(&l.path), Ok(vec![]));
         }
     }
 }
@@ -142,7 +164,7 @@ fn photo_watershed_regions_and_skinny_inputs() -> TestResult {
         let reference = RgbImage::from_raw(w, h, rgba.as_chunks::<4>().0.iter().flat_map(|p| p[..3].iter().copied()).collect()).ok_or("raster")?;
         assert!(metrics::fidelity(&reference, &result)?.fidelity > 0.99);
         for l in &out.layers {
-            assert!(metrics::self_intersections(&l.path).is_empty());
+            assert!(metrics::self_intersections(&l.path)?.is_empty());
         }
     }
     Ok(())

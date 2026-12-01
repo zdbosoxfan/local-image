@@ -60,11 +60,7 @@ pub fn read_file_with(path: &Path, chunk: usize) -> io::Result<Vec<u8>> {
 /// Read `reader` to its end in reads of at most [`READ_CHUNK`] bytes, for an already open file
 /// (a capability-scoped handle, say). `size_hint` (the file's length) sizes the buffer up front.
 pub fn read_all(reader: &mut impl Read, size_hint: u64) -> io::Result<Vec<u8>> {
-    read_all_with(reader, size_hint, READ_CHUNK)
-}
-
-fn read_all_with(reader: &mut impl Read, size_hint: u64, chunk: usize) -> io::Result<Vec<u8>> {
-    li_fs::read::all(reader, size_hint, MAX_FILE_BYTES, chunk, &Interrupt::NONE)
+    li_fs::read::all(reader, size_hint, MAX_FILE_BYTES, READ_CHUNK, &Interrupt::NONE)
 }
 
 /// An empty buffer with room for `len` bytes, or an `OutOfMemory` error saying how much was needed.

@@ -242,6 +242,31 @@ fn system_shortcut_capture_keeps_the_existing_binding() {
     assert!(field(&h, id, "message").as_str().unwrap().contains("reserved"));
 }
 
+/// The refusal is painted in the warning colour in every language, not only when its
+/// translation happens to contain the English word "reserved".
+#[test]
+fn system_shortcut_refusal_is_a_warning_in_every_language() {
+    fn painted_color(shape: &egui::Shape, text: &str) -> Option<egui::Color32> {
+        match shape {
+            egui::Shape::Text(shape) if shape.galley.job.text == text => {
+                let color = shape.galley.job.sections.first()?.format.color;
+                Some(if color == egui::Color32::PLACEHOLDER { shape.fallback_color } else { color })
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| painted_color(shape, text)),
+            _ => None,
+        }
+    }
+    let (k, modifiers) = if cfg!(target_os = "macos") { (Key::Tab, Modifiers::COMMAND | Modifiers::MAC_CMD) } else { (Key::F4, Modifiers::ALT) };
+    for language in ["en", "ja", "fr"] {
+        let (mut h, id) = dialog(1.0, "edit.cut", "");
+        h.state_mut().run("prefs.set", json!({"path": "interface.language", "value": language})).unwrap();
+        capture_key(&mut h, id, k, modifiers);
+        let message = field(&h, id, "message").as_str().unwrap().to_string();
+        let color = h.output().shapes.iter().find_map(|shape| painted_color(&shape.shape, &message));
+        assert_eq!(color, Some(crate::theme::Tokens::get(&h.ctx).warning), "{language}: {message}");
+    }
+}
+
 #[test]
 fn shortcut_conflict_is_discarded_after_reset_or_escape() {
     for action in ["Reset All to Defaults", "Use Default", "escape"] {

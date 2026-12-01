@@ -1,5 +1,6 @@
 //! Native vector metadata validation, independent of renderers and the engine.
-use super::{appearance::AppearanceItem, swatches::PaintSlot};
+use super::appearance::{AppearanceItem, MAX_ITEMS};
+use super::swatches::PaintSlot;
 use crate::{Document, Fill, LayerContent};
 use std::collections::HashSet;
 
@@ -171,7 +172,7 @@ fn sample(sample: &super::styles::Sample) -> Result<(), String> {
     numbers(&value, "", 0)
 }
 fn validate_appearance(a: &super::appearance::Appearance) -> Result<(), String> {
-    if a.items.len() > 64 {
+    if a.items.len() > MAX_ITEMS {
         return Err("appearance item budget exceeded".into());
     }
     for item in &a.items {

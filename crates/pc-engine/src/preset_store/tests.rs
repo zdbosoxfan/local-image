@@ -333,33 +333,6 @@ fn backends_refuse_paths_outside_the_store() {
     assert_ne!(group_file_name("a/b"), group_file_name("a_b"));
 }
 
-/// `cargo test --release -p photocraft-engine --lib preset_store::tests::bench_load_500 -- --ignored --nocapture`
-#[test]
-#[ignore]
-fn bench_load_500_sampled_presets() {
-    let dir = TempDir::new("bench");
-    let (mut s, _) = session(&dir);
-    for i in 0..500u32 {
-        // A mix of 8-bit (most .abr tips) and 16-bit tips, 64..319 px.
-        let side = 64 + (i * 37) % 256;
-        let t = if i % 4 == 0 { tip16(side, side, i) } else { tip8(side, side, i) };
-        s.tools.presets.push(sampled(&format!("Brush {i}"), &format!("Set {}", i / 50), t));
-    }
-    s.brush_presets_changed();
-    let t0 = std::time::Instant::now();
-    s.sync_preset_store();
-    let write = t0.elapsed();
-    let bytes = s.preset_store.as_ref().unwrap().bytes();
-    let t0 = std::time::Instant::now();
-    let o = open_dir(&dir.0);
-    let load = t0.elapsed();
-    assert_eq!(o.presets.len(), 500);
-    let t0 = std::time::Instant::now();
-    s.execute("edit.presets.presetManager", json!({"action": "rename", "kind": "brushes", "name": "Brush 3", "newName": "Renamed"})).unwrap();
-    let rename = t0.elapsed();
-    eprintln!("500 sampled presets: {:.1} MB on disk; write {write:?}, load {load:?}, rename {rename:?}", bytes as f64 / 1e6);
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_store_directory_that_does_not_exist_yet_opens_without_warnings() {
