@@ -308,37 +308,18 @@ impl CageMap {
         Ok(CageMap { coords, src, dst, edge_terms, identity })
     }
 
-    pub fn coords(&self) -> CageCoords {
-        self.coords
-    }
-
     /// The source cage (counter-clockwise).
     pub fn source(&self) -> &[[f64; 2]] {
         &self.src
-    }
-
-    /// The target cage (same vertex order as [`source`](Self::source)).
-    pub fn target(&self) -> &[[f64; 2]] {
-        &self.dst
     }
 
     pub fn is_identity(&self) -> bool {
         self.identity
     }
 
-    /// Is `(x, y)` inside the source cage?
-    pub fn contains(&self, x: f64, y: f64) -> bool {
-        point_in_polygon(&self.src, [x, y])
-    }
-
     /// Bounding box `[x0, y0, x1, y1]` of the source cage.
     pub fn source_bounds(&self) -> [f64; 4] {
         bounds(&self.src)
-    }
-
-    /// Bounding box of the target cage.
-    pub fn target_bounds(&self) -> [f64; 4] {
-        bounds(&self.dst)
     }
 
     /// Where the source point `(x, y)` goes. Points outside the cage (or on its boundary) take
