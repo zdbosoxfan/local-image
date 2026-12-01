@@ -1023,21 +1023,6 @@ fn continuous_click_is_one_dab_and_chunking_is_invariant() {
     assert!(tail.is_some_and(|t| (t - end).abs() < 1e-6), "{tail:?} vs {end}");
 }
 
-#[test]
-#[ignore = "timing"]
-fn continuous_timing() {
-    for (size, spacing) in [(500.0, 0.25), (500.0, 0.01), (60.0, 0.25)] {
-        let b = BrushSettings { size, hardness: 0.0, spacing, flow: 0.3, ..brush() };
-        for stamped in [false, true] {
-            let t = std::time::Instant::now();
-            let mut r = if stamped { StrokeRenderer::new_stamped(&b, None, 1.0) } else { StrokeRenderer::new(&b, None, 1.0) };
-            r.push(&line(0.0, 2000.0, 300.0));
-            r.finish();
-            eprintln!("TIMING size {size} spacing {spacing} stamped {stamped}: {:?}", t.elapsed());
-        }
-    }
-}
-
 /// Primary and Dual Brush dabs of a stroke (the generator, as the renderer drives it).
 fn all_dabs(b: &BrushSettings, pts: &[StrokePoint]) -> (Vec<Dab>, Vec<Dab>) {
     let mut g = crate::dynamics::DabGenerator::new(b, 1.0);
