@@ -902,7 +902,7 @@ fn psd_to_document_with_budget(file: &PsdFile, ctl: &lightcraft_sysmem::jobs::In
     // The merged composite is decoded only when something consumes it: a flattened or
     // multichannel file (it *is* the image), or extra alpha/spot channels behind the colour
     // ones. A normal layered Photoshop save carries a merged composite nobody reads - roughly
-    // half the file's bytes, decoded and thrown away on every open before this.
+    // half the file's bytes - so it stays undecoded.
     let extra = usize::from(h.channels) > cc + usize::from(file.merged_has_alpha());
     let merged = if !layered || file.layers().is_empty() || extra {
         let m = if cx.charge(w, hh, usize::from(h.channels).max(cc + 1).max(8)) {
