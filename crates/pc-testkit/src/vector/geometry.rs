@@ -133,7 +133,6 @@ pub fn offset_mask(mask: &[f32], width: usize, height: usize, delta: f64, scale:
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     #[test]
