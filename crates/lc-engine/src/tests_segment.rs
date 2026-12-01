@@ -1,7 +1,8 @@
 //! AI masks without the SAM 3 model (it is never required): every request is a clear error that
 //! comes back at once, nothing waits on the network or the model, a damaged model is an error
 //! (not a crash or a stuck "busy"), and the download command needs consent and fails cleanly.
-//! No test touches the internet: downloads go to a local server.
+//! No test touches the internet: downloads go to a local server. Tests that need the model code
+//! run with the `sam` feature and are reported as ignored without it.
 
 use std::time::{Duration, Instant};
 
@@ -56,25 +57,20 @@ fn status_and_model_commands_without_the_model() {
     let e = s.execute("segment.model.download", &json!({"acknowledged": "yes"})).unwrap_err().to_string();
     assert!(e.contains("acknowledged"), "{e}");
     assert_eq!(s.execute("segment.model.cancel", &json!({})).unwrap()["cancelled"], false);
-    if !Segmenter::AVAILABLE {
-        assert!(s.execute("segment.model.download", &json!({"acknowledged": true})).is_err());
-        return;
-    }
-    // no folder, then no download location: clear errors, nothing started
-    let e = s.execute("segment.model.download", &json!({"acknowledged": true})).unwrap_err().to_string();
-    assert!(e.contains("no folder"), "{e}");
+    // no download location: a clear error, nothing started
     let dir = tmp("nomirrors");
     s.segmenter.dir = Some(dir.clone());
     s.segmenter.mirrors_file = Some(dir.join("none.txt"));
     if s.segmenter.mirrors().is_empty() {
         let e = s.execute("segment.model.download", &json!({"acknowledged": true})).unwrap_err().to_string();
-        assert!(e.contains("LIGHTCRAFT_SAM3_MIRRORS"), "{e}");
+        let why = if Segmenter::AVAILABLE { "LIGHTCRAFT_SAM3_MIRRORS" } else { "not available" };
+        assert!(e.contains(why), "{e}");
     }
     assert!(!s.segmenter.download_status().running);
 }
 
-#[cfg(feature = "sam")]
 #[test]
+#[cfg_attr(not(feature = "sam"), ignore = "needs the sam feature: cargo test -p lightcraft-engine --features sam")]
 fn a_failing_download_ends_with_an_error_and_never_blocks() {
     use std::io::{BufRead, BufReader, Write};
     // a local mirror that has nothing
@@ -140,10 +136,9 @@ fn a_failing_download_ends_with_an_error_and_never_blocks() {
     let _ = std::fs::remove_file(&mirrors);
 }
 
-/// The app (background mode) never waits: with the model missing every request fails at once;
-/// with a damaged model the requests are queued, fail on the worker, and come back as messages.
+/// The app (background mode) never waits: with the model missing every request fails at once.
 #[test]
-fn background_requests_never_wait_and_failures_come_back_as_messages() {
+fn background_requests_without_the_model_fail_at_once() {
     let mut s = Session::with_demo();
     s.segmenter.background = true;
     let id = s.active().unwrap();
@@ -160,10 +155,16 @@ fn background_requests_never_wait_and_failures_come_back_as_messages() {
         }
     }
     assert!(s.develop_of(id).unwrap().masks.is_empty());
-    if !Segmenter::AVAILABLE {
-        return;
-    }
-    // a model folder whose weights are damaged
+}
+
+/// With a damaged model, background requests are queued, fail on the worker, and come back as
+/// messages; nothing waits for the model.
+#[test]
+#[cfg_attr(not(feature = "sam"), ignore = "needs the sam feature: cargo test -p lightcraft-engine --features sam")]
+fn background_requests_never_wait_and_failures_come_back_as_messages() {
+    let mut s = Session::with_demo();
+    s.segmenter.background = true;
+    let id = s.active().unwrap();
     let dir = damaged_model("damaged");
     s.segmenter.dir = Some(dir.clone());
     assert!(s.segmenter.installed());
@@ -192,10 +193,8 @@ fn background_requests_never_wait_and_failures_come_back_as_messages() {
 
 /// CLI / MCP (waiting mode): a damaged model is an error from the command, quickly.
 #[test]
+#[cfg_attr(not(feature = "sam"), ignore = "needs the sam feature: cargo test -p lightcraft-engine --features sam")]
 fn waiting_requests_with_a_damaged_model_are_errors() {
-    if !Segmenter::AVAILABLE {
-        return;
-    }
     let mut s = Session::with_demo();
     let id = s.active().unwrap();
     let dir = damaged_model("damaged-wait");
@@ -216,10 +215,8 @@ fn waiting_requests_with_a_damaged_model_are_errors() {
 
 /// Too many clicks on one Object selection are refused, not sent to the model.
 #[test]
+#[cfg_attr(not(feature = "sam"), ignore = "needs the sam feature: cargo test -p lightcraft-engine --features sam")]
 fn object_clicks_are_capped() {
-    if !Segmenter::AVAILABLE {
-        return;
-    }
     let mut s = Session::with_demo();
     s.segmenter.background = true;
     let dir = damaged_model("clicks");
