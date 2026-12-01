@@ -880,6 +880,12 @@ fn pass_through_matches_isolated(children: &[Layer]) -> bool {
                     g.isolation != photocraft_doc::GroupIsolation::NonIsolated
                         && match l.blend {
                             BlendMode::Normal => true,
+                            BlendMode::PassThrough
+                                if g.isolation == photocraft_doc::GroupIsolation::Isolated
+                                    || (g.isolation == photocraft_doc::GroupIsolation::Auto && l.fill_opacity < 1.0) =>
+                            {
+                                true
+                            }
                             BlendMode::PassThrough => pass_through_matches_isolated(&g.children),
                             _ => false,
                         }
