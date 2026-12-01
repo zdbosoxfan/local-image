@@ -5,7 +5,7 @@ Steps, each opt-in: --fetch the samples, --references (LibRaw unpack), --renders
 RawTherapee), --run the comparison, --robustness (fuzz --backends), --timings. Select rows with
 --manifest and --ids; --cache sets the work directory and --threads the decoder workers (default 4).
 """
-import argparse, csv, hashlib, json, os, re, resource, shutil, subprocess
+import argparse, csv, hashlib, json, os, re, resource, shlex, shutil, subprocess
 from pathlib import Path
 from pinned_fetch import fetch_pinned, sha256_file
 LIBRAW_HARNESS = r'''/* External reference only: compiled under target/, never in Cargo or the shipped app. */
@@ -49,14 +49,14 @@ def run(args, log, env=None, limit=False):
     return p.returncode
 
 def pkg_config(*args):
-    return subprocess.run(['pkg-config',*args,'libraw'],check=True,capture_output=True,text=True).stdout.strip()
+    return subprocess.run(['pkg-config',*args,'libraw'],check=True,stdout=subprocess.PIPE,text=True).stdout.strip()
 
 def libraw_reference(cache, rows):
-    """Build the harness against the installed LibRaw development package (pkg-config libraw); nothing is downloaded."""
-    version=pkg_config('--modversion')
+    """Build the harness against the LibRaw that pkg-config finds and run it against that same library; nothing is downloaded."""
+    version=pkg_config('--modversion');libdir=pkg_config('--variable=libdir')
     build=ROOT/'target/refvec/decoder-comparison-libraw';build.mkdir(parents=True,exist_ok=True)
     (build/'main.c').write_text(LIBRAW_HARNESS)
-    subprocess.run(['cc','-O2',str(build/'main.c'),*pkg_config('--cflags','--libs').split(),'-o',str(build/'reference')],check=True)
+    subprocess.run(['cc','-O2',str(build/'main.c'),'-Wl,-rpath,'+libdir,*shlex.split(pkg_config('--cflags','--libs')),'-o',str(build/'reference')],check=True)
     schema=hashlib.sha256(LIBRAW_HARNESS.encode()).hexdigest()
     for row in rows:
         prefix=cache/(row['id']+'.libraw')

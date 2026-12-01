@@ -63,9 +63,9 @@ lens corrections described below.
 
 LibRaw ARW6 references require the pinned external master revision because LibRaw 0.22.2,
 darktable 5.6.2 and RawTherapee 5.13 lack that codec. `--references` compiles its LibRaw harness
-against the development package that `pkg-config libraw` finds (point `PKG_CONFIG_PATH` at that
-build) and downloads nothing. No external reference tool or
-C/-sys library enters the Cargo build.
+against the LibRaw that `pkg-config libraw` finds (point `PKG_CONFIG_PATH` at that build), embeds
+that library directory as the harness's run-time search path, and downloads nothing. No external
+reference tool or C/-sys library enters the Cargo build.
 
 ## Exact update procedure
 

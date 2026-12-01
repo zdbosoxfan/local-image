@@ -111,7 +111,8 @@ class LibrawReferenceTests(unittest.TestCase):
 
         def run(args, **kwargs):
             commands.append(args)
-            outputs = {'--modversion': '0.21.3\n', '--cflags': '-I/opt/libraw/include -L/opt/libraw/lib -lraw\n'}
+            outputs = {'--modversion': '0.21.3\n', '--variable=libdir': '/opt/libraw/lib\n',
+                       '--cflags': '-I/opt/libraw/include -L/opt/libraw/lib -lraw\n'}
             return subprocess.CompletedProcess(args, 0, stdout=outputs.get(args[1], '') if args[0] == 'pkg-config' else '')
 
         with tempfile.TemporaryDirectory() as tmp, \
@@ -122,6 +123,7 @@ class LibrawReferenceTests(unittest.TestCase):
             self.assertEqual((Path(tmp) / 'libraw-version.txt').read_text(), '0.21.3\n')
         [compile_command] = [c for c in commands if c[0] == 'cc']
         self.assertEqual(compile_command[-5:], ['-I/opt/libraw/include', '-L/opt/libraw/lib', '-lraw', '-o', compile_command[-1]])
+        self.assertIn('-Wl,-rpath,/opt/libraw/lib', compile_command)
 
 
 if __name__ == '__main__':
