@@ -1,8 +1,8 @@
 //! Shared transaction boundary for vector packages. Preview operates on detached shape edits;
 //! commit validates all targets before publishing one Session::edit/history state. Commands
 //! using this helper must be registered with journal=true; Session::execute owns journaling.
-//! New appearance/live geometry renderers supply their prepared cache explicitly. The legacy
-//! path-only command below uses pc-vector. Preview must never call Session::edit.
+//! `shape.applyPaths` re-renders through pc-vector (`vector_cmds::refresh_shape`); feature
+//! renderers supply their prepared cache explicitly. Preview must never call Session::edit.
 
 use crate::{EngineError, Result, Session, commands::CommandSpec};
 use photocraft_doc::{Document, LayerContent, LayerId, ShapeLayer, VectorData};
