@@ -118,7 +118,6 @@ pub fn properties(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
     let Some(st) = app.session.active() else { return };
     let (w, h, mode, depth, dpi) = (st.doc.size.width, st.doc.size.height, st.doc.mode, st.doc.depth, st.doc.resolution_dpi);
-    let has_bg = st.doc.layers.first().is_some_and(|l| is_background(&st.doc, l));
     let mut run: Vec<(String, Value)> = Vec::new();
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
@@ -197,16 +196,6 @@ pub fn properties(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             {
                 run.push(((*id).to_string(), Value::Null));
             }
-        });
-        ui.horizontal(|ui| {
-            field_label(ui, tl!("Fill"), label_w);
-            let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
-            ui.painter().rect_stroke(r, 0.0, Stroke::new(1.0, t.field_border), StrokeKind::Inside);
-            // The canvas fill is only editable for documents without a Background layer.
-            ui.add_enabled_ui(!has_bg, |ui| {
-                let mut f = 0u8;
-                widgets::dropdown(ui, "doc-props-fill", &mut f, &[(0u8, tl!("Background Color"))], 124.0);
-            });
         });
         ui.add_space(4.0);
     }
@@ -300,6 +289,26 @@ mod tests {
         let st = s.active().unwrap();
         let d: &Document = &st.doc;
         assert!(d.layers.iter().all(|l| !is_background(d, l)));
+    }
+
+    #[test]
+    fn canvas_section_offers_only_controls_that_do_something() {
+        use egui_kittest::kittest::Queryable;
+        let mut s = photocraft_engine::Session::new();
+        s.execute("file.new", json!({"width": 40, "height": 20, "background": "transparent"})).unwrap();
+        let app = PhotocraftApp::new(s, crate::Services::default());
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(320.0, 640.0)).build_ui_state(
+            |ui, app: &mut PhotocraftApp| {
+                if ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
+                    properties(app, ui);
+                }
+            },
+            app,
+        );
+        PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::Studio);
+        h.run_steps(2);
+        assert!(h.query_by_value("RGB Color").is_some(), "the Mode dropdown is drawn");
+        assert!(h.query_by_value("Background Color").is_none(), "a Fill dropdown that changes nothing is drawn");
     }
 
     #[test]
