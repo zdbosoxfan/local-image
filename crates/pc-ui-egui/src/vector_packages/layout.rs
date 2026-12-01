@@ -344,7 +344,8 @@ impl State {
         self.cancel();
         result
     }
-    pub fn panel_preview(&mut self, s: &Session) -> Result<()> {
+    /// The transform the panel fields describe, applied to the panel capture (begun on first use).
+    fn panel_request(&mut self, s: &Session) -> Result<engine::Commit> {
         let st = s.active().ok_or(EngineError::NoDocument)?;
         if self.panel.is_none() {
             self.panel = Some(engine::Capture::begin(s, selected(s))?);
@@ -364,29 +365,19 @@ impl State {
         )?;
         let capture = self.panel.clone().ok_or_else(|| math::error("no transform capture"))?;
         let operation = panel_operation(&st.doc, &capture.layers, matrix)?;
-        let request = engine::Commit { capture, operation };
+        Ok(engine::Commit { capture, operation })
+    }
+    pub fn panel_preview(&mut self, s: &Session) -> Result<()> {
+        let request = self.panel_request(s)?;
         self.show(s, &request)
     }
     pub fn panel_commit(&mut self, s: &mut Session) -> Result<()> {
-        let Some(capture) = self.panel.clone() else { return Ok(()) };
-        self.panel_preview(s)?;
-        // Publication repeats the matrix from captured values through the journaled command.
-        let st = s.active().ok_or(EngineError::NoDocument)?;
-        let b = self.panel_bounds;
-        let dpi = f64::from(st.doc.resolution_dpi);
-        let q = anchor_point(b, self.anchor);
-        let pivot = self.pivot.unwrap_or(q);
-        let v = self.values;
-        let u = self.panel_units;
-        let matrix = engine::anchored(
-            pivot,
-            Point::new(engine::to_pixels(v[0], u, dpi)? - q.x, engine::to_pixels(v[1], u, dpi)? - q.y),
-            [engine::to_pixels(v[2], u, dpi)? / b[2], engine::to_pixels(v[3], u, dpi)? / b[3]],
-            v[4],
-            v[5],
-        )?;
-        let operation = panel_operation(&st.doc, &capture.layers, matrix)?;
-        let result = s.execute("vector.layout.apply", json!(engine::Commit { capture, operation })).map(|_| ());
+        if self.panel.is_none() {
+            return Ok(());
+        }
+        let request = self.panel_request(s)?;
+        self.show(s, &request)?;
+        let result = s.execute("vector.layout.apply", json!(request)).map(|_| ());
         self.cancel();
         result
     }
