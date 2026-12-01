@@ -260,33 +260,28 @@ pub fn self_intersections(path: &Path) -> Vec<(usize, usize, f64, f64)> {
     }
     let original = curves(path);
     let mut lines = Vec::new();
-    let mut segment = 0;
-    for s in &path.subpaths {
-        for p in s.segments() {
-            let c = CubicBez::new((p[0].x, p[0].y), (p[1].x, p[1].y), (p[2].x, p[2].y), (p[3].x, p[3].y));
-            // De Casteljau subdivision retains the original curve parameters, unlike
-            // assigning uniform t values to kurbo::flatten's nonuniform output.
-            let mut stack = vec![(c, 0.0, 1.0, 0u8)];
-            while let Some((part, t0, t1, depth)) = stack.pop() {
-                let chord = part.p3 - part.p0;
-                let length = chord.hypot();
-                let flatness = if length < 1e-12 {
-                    part.p0.distance(part.p1).max(part.p0.distance(part.p2))
-                } else {
-                    (part.p1 - part.p0).cross(chord).abs().max((part.p2 - part.p0).cross(chord).abs()) / length
-                };
-                // Also split collinear reversals: their controls can lie beyond the chord.
-                let along = |p: kurbo::Point| (p - part.p0).dot(chord);
-                let monotone = along(part.p1) >= 0.0 && along(part.p2) >= along(part.p1) && along(part.p2) <= length * length;
-                if depth >= 20 || (flatness <= 0.01 && monotone) {
-                    lines.push((segment, part.p0, part.p3, t0, t1));
-                } else {
-                    let mid = (t0 + t1) / 2.0;
-                    stack.push((part.subsegment(0.5..1.0), mid, t1, depth + 1));
-                    stack.push((part.subsegment(0.0..0.5), t0, mid, depth + 1));
-                }
+    for (segment, &c) in original.iter().enumerate() {
+        // De Casteljau subdivision retains the original curve parameters, unlike
+        // assigning uniform t values to kurbo::flatten's nonuniform output.
+        let mut stack = vec![(c, 0.0, 1.0, 0u8)];
+        while let Some((part, t0, t1, depth)) = stack.pop() {
+            let chord = part.p3 - part.p0;
+            let length = chord.hypot();
+            let flatness = if length < 1e-12 {
+                part.p0.distance(part.p1).max(part.p0.distance(part.p2))
+            } else {
+                (part.p1 - part.p0).cross(chord).abs().max((part.p2 - part.p0).cross(chord).abs()) / length
+            };
+            // Also split collinear reversals: their controls can lie beyond the chord.
+            let along = |p: kurbo::Point| (p - part.p0).dot(chord);
+            let monotone = along(part.p1) >= 0.0 && along(part.p2) >= along(part.p1) && along(part.p2) <= length * length;
+            if depth >= 20 || (flatness <= 0.01 && monotone) {
+                lines.push((segment, part.p0, part.p3, t0, t1));
+            } else {
+                let mid = (t0 + t1) / 2.0;
+                stack.push((part.subsegment(0.5..1.0), mid, t1, depth + 1));
+                stack.push((part.subsegment(0.0..0.5), t0, mid, depth + 1));
             }
-            segment += 1;
         }
     }
     let mut out = Vec::new();
