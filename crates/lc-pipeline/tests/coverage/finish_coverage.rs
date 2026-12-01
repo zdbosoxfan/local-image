@@ -6,31 +6,6 @@ use lightcraft_pipeline::{
     geometry::Frame,
 };
 
-fn zero_local_adjustments() -> LocalAdjustments {
-    LocalAdjustments {
-        exposure: 0.0,
-        temp: 0.0,
-        tint: 0.0,
-        contrast: 0.0,
-        highlights: 0.0,
-        shadows: 0.0,
-        whites: 0.0,
-        blacks: 0.0,
-        texture: 0.0,
-        clarity: 0.0,
-        dehaze: 0.0,
-        saturation: 0.0,
-        hue: 0.0,
-        sharpness: 0.0,
-        noise: 0.0,
-        moire: 0.0,
-        defringe: 0.0,
-        color_sat: 0.0,
-        color_hue: 0.0,
-        ..Default::default()
-    }
-}
-
 #[test]
 fn output_knee_outputs_are_finite_and_do_not_increase_max_channel() {
     let samples = [[1.0, 0.2, 0.8], [1.0, 1.0, 0.0], [1.5, -0.5, 2.0], [0.1, -0.2, 0.3], [10.0, -10.0, 5.0]];
@@ -161,7 +136,7 @@ fn defringe_weight_is_higher_on_purple_or_green_edges() {
 
 #[test]
 fn mask_terms_length_and_zero_for_zero_adjustments() {
-    let j = zero_local_adjustments();
+    let j = LocalAdjustments::default();
     let terms = mask_terms(&j);
     assert_eq!(terms.len(), MASK_TERMS);
     assert_eq!(terms[..MASK_SUMS], [0.0; MASK_SUMS]);
@@ -173,22 +148,22 @@ fn mask_terms_length_and_zero_for_zero_adjustments() {
 
 #[test]
 fn mask_terms_exposure_temp_tint_contrast_mapping() {
-    let mut j = zero_local_adjustments();
+    let mut j = LocalAdjustments::default();
     j.exposure = 0.8;
     let t = mask_terms(&j);
     assert_eq!(t[0], 0.8);
 
-    j = zero_local_adjustments();
+    j = LocalAdjustments::default();
     j.temp = 100.0;
     let t = mask_terms(&j);
     assert_eq!(t[1], 1.0);
 
-    j = zero_local_adjustments();
+    j = LocalAdjustments::default();
     j.tint = 50.0;
     let t = mask_terms(&j);
     assert_eq!(t[2], 0.5);
 
-    j = zero_local_adjustments();
+    j = LocalAdjustments::default();
     j.contrast = 30.0;
     let t = mask_terms(&j);
     assert_eq!(t[3], 0.3);
@@ -196,7 +171,7 @@ fn mask_terms_exposure_temp_tint_contrast_mapping() {
 
 #[test]
 fn mask_terms_color_overlay_activation_sets_flags_and_amount() {
-    let mut j = zero_local_adjustments();
+    let mut j = LocalAdjustments::default();
     j.color_sat = 100.0;
     j.color_hue = 0.0;
     let terms = mask_terms(&j);
