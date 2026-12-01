@@ -83,9 +83,6 @@ pub fn trace_cancellable(image: Image<'_>, params: &Params, cancel: &AtomicBool)
 pub fn trace_with_cancel(image: Image<'_>, params: &Params, cancel: impl Fn() -> bool) -> Result<Trace, Error> {
     image.validate()?;
     params.validate()?;
-    if params.speckle > crate::PIXEL_BUDGET || u64::from(params.watershed_detail) > crate::PIXEL_BUDGET as u64 {
-        return Err(Error::InvalidParams("cutout noise/detail exceeds pixel budget"));
-    }
     let seg = crate::frontend::segment(image, params, &cancel)?;
     evaluate(&seg, params, EDGE_BUDGET, &cancel)
 }
