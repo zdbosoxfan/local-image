@@ -205,6 +205,16 @@ fn build_env(cmd: &mut Command) {
     cmd.env("PHOTOCRAFT_BUILD_DATE", format!("{y:04}-{m:02}-{d:02}"));
 }
 
+/// README, licence and every notice an unpacked release must carry, at their repository paths.
+fn stage_notices(dest: &Path) -> Result<()> {
+    std::fs::create_dir_all(dest)?;
+    for f in ["README.md", "LICENSE"] {
+        std::fs::copy(root().join(f), dest.join(f))?;
+    }
+    copy_dir(&root().join("licenses"), &dest.join("licenses"))?;
+    copy_distribution_attributions(dest)
+}
+
 /// Files displayed by Settings > Attributions must also travel with an unpacked release.
 /// Keep their repository-relative paths so references in notices continue to resolve.
 fn copy_distribution_attributions(stage: &Path) -> Result<()> {
@@ -259,11 +269,7 @@ fn package_linux(skip_build: bool) -> Result<()> {
     let debug = dist()?.join(&debug_name);
     split_debug_info(&stage.join("local-image"), &debug)?;
     link_cli(&stage)?;
-    for f in ["README.md", "LICENSE"] {
-        std::fs::copy(root().join(f), stage.join(f))?;
-    }
-    copy_dir(&root().join("licenses"), &stage.join("licenses"))?;
-    copy_distribution_attributions(&stage)?;
+    stage_notices(&stage)?;
     run("local-image-cli --version", Command::new(stage.join(CLI)).arg("--version"))?;
     std::fs::write(debug.with_extension("debug.sha256"), format!("{}  {debug_name}\n", sha256_hex(&debug)?))?;
     let out = dist()?.join(format!("{name}.tar.gz"));
@@ -366,6 +372,8 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
         std::fs::copy(bin.join(e.file_name().expect("file name")), e)?;
     }
     sign(&exes)?;
+    let notices = stage.join("notices");
+    stage_notices(&notices)?;
 
     // MSI.
     let wxs = root().join("packaging").join("windows").join("local-image.wxs");
@@ -379,6 +387,8 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
             .args(["-arch", arch, "-d", &format!("Version={msi_version}"), "-d"])
             .arg(format!("BinDir={}", stage.display()))
             .arg("-d")
+            .arg(format!("NoticeDir={}", notices.display()))
+            .arg("-d")
             .arg(format!("IconPath={}", root().join("assets").join("app-icon").join("local-image.ico").display()))
             .arg("-o")
             .arg(&msi),
@@ -390,28 +400,9 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
     let _ = std::fs::remove_file(msi.with_extension("wixpdb"));
     sign(std::slice::from_ref(&msi))?;
 
-    // Portable zip: the executables, README, licences, and portable.txt (settings beside the exe).
     let name = format!("local-image-{v}-windows-{arch}-portable");
     let zip_path = dist()?.join(format!("{name}.zip"));
-    let mut z = zip::ZipWriter::new(std::fs::File::create(&zip_path)?);
-    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let mut add = |rel: &str, path: &Path| -> Result<()> {
-        z.start_file(format!("{name}/{rel}"), opts)?;
-        std::io::copy(&mut std::fs::File::open(path)?, &mut z)?;
-        Ok(())
-    };
-    for e in &exes {
-        add(&e.file_name().expect("file name").to_string_lossy(), e)?;
-    }
-    for f in ["README.md", "LICENSE"] {
-        add(f, &root().join(f))?;
-    }
-    add("portable.txt", &root().join("packaging").join("windows").join("portable.txt"))?;
-    for e in std::fs::read_dir(root().join("licenses"))? {
-        let e = e?;
-        add(&format!("licenses/{}", e.file_name().to_string_lossy()), &e.path())?;
-    }
-    z.finish()?;
+    write_portable_zip(&zip_path, &name, &exes, &notices)?;
 
     let host_arm = std::env::consts::ARCH == "aarch64";
     if arch != "arm64" || host_arm {
@@ -420,6 +411,36 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
         println!("skipping local-image-cli --version: an {arch} build doesn't run on this machine");
     }
     println!("{}\n{}", msi.display(), zip_path.display());
+    Ok(())
+}
+
+/// Portable zip: the executables, portable.txt (settings beside the exe) and every file under
+/// `notices`, all inside `name/`.
+fn write_portable_zip(out: &Path, name: &str, exes: &[PathBuf], notices: &Path) -> Result<()> {
+    let mut z = zip::ZipWriter::new(std::fs::File::create(out)?);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut add = |rel: &str, path: &Path| -> Result<()> {
+        z.start_file(format!("{name}/{rel}"), opts)?;
+        std::io::copy(&mut std::fs::File::open(path)?, &mut z)?;
+        Ok(())
+    };
+    for e in exes {
+        add(&e.file_name().expect("file name").to_string_lossy(), e)?;
+    }
+    add("portable.txt", &root().join("packaging").join("windows").join("portable.txt"))?;
+    let mut dirs = vec![notices.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for e in std::fs::read_dir(&dir)? {
+            let path = e?.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                let rel = path.strip_prefix(notices)?.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+                add(&rel, &path)?;
+            }
+        }
+    }
+    z.finish()?;
     Ok(())
 }
 
@@ -1361,6 +1382,29 @@ mod tests {
         assert!(stage.join("assets/fonts/OFL-Inter.txt").is_file());
         assert!(stage.join("assets/fonts/OFL-JetBrainsMono.txt").is_file());
         std::fs::remove_dir_all(stage).unwrap();
+    }
+
+    #[test]
+    fn windows_packages_include_every_referenced_attribution_text() {
+        let dir = temp_dir("windows-notices");
+        let notices = dir.join("notices");
+        stage_notices(&notices).unwrap();
+        let exe = dir.join("local-image.exe");
+        std::fs::write(&exe, b"executable").unwrap();
+        let zip_path = dir.join("portable.zip");
+        write_portable_zip(&zip_path, "portable", &[exe], &notices).unwrap();
+        let zip = zip::ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap();
+        let names: std::collections::BTreeSet<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
+        let a: attributions::Attributions = serde_json::from_slice(&std::fs::read(root().join(attributions::OUTPUT)).unwrap()).unwrap();
+        let mut expected = attributions::referenced_files(&a);
+        expected.extend(["README.md", "LICENSE", "portable.txt", "local-image.exe", attributions::OUTPUT].map(String::from));
+        for rel in expected {
+            assert!(names.contains(&format!("portable/{rel}")), "portable zip lacks {rel}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        // The MSI installs the same staged notices beside the executables.
+        let wxs = std::fs::read_to_string(root().join("packaging/windows/local-image.wxs")).unwrap();
+        assert!(wxs.contains(r#"<Files Include="$(var.NoticeDir)\**" />"#), "the MSI does not install the notices");
     }
 
     #[cfg(unix)]
