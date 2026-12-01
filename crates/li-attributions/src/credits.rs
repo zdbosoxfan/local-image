@@ -1,13 +1,13 @@
-//! The About window's credits: every contributor (GitHub login always; display and real names only
-//! with recorded consent) and the AI models that helped. The tables are baked into the binary by
-//! build.rs from contributors/contributors.json (craftrules standards/contributors.md); nothing is
-//! read at run time. UI strings go through `li_i18n::t` (column abbreviations like `+LOC` stay as they are).
+//! The About window's credits, shared by Library/Develop and Compositing: every contributor (GitHub
+//! login always; display and real names only with recorded consent) and the AI models that helped.
+//! The tables are baked into the binary by build.rs from contributors/contributors.json (craftrules
+//! standards/contributors.md); nothing is read at run time. UI strings come from the shared-shell
+//! catalog through `li_i18n::t` (column abbreviations like `+LOC` stay as they are). Hosts open the
+//! clicked profile link with their own link service.
 
 use std::cmp::Ordering;
 
-use egui::RichText;
-
-use crate::{LightcraftApp, theme::Tokens};
+use egui::{Rect, RichText, Ui};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Contributor {
@@ -143,6 +143,10 @@ impl Contributor {
             ],
         )
     }
+
+    fn profile_url(&self) -> String {
+        format!("https://github.com/{}", self.login)
+    }
 }
 
 /// Alphabetical key: case-insensitive, ignoring the `@` of usernames.
@@ -216,25 +220,22 @@ impl Default for View {
     }
 }
 
-/// The scrolling list's height: the About dialog is a fixed-size, centred window.
-const LIST_HEIGHT: f32 = 360.0;
-
-fn profile_url(c: &Contributor) -> String {
-    format!("https://github.com/{}", c.login)
+/// What happened on the Contributors page this frame.
+#[derive(Clone, Debug, Default)]
+pub struct ContributorsOutput {
+    /// A name was clicked: open this GitHub profile in the browser.
+    pub open_url: Option<String>,
+    /// The Grab bag and Table toggles, for the host's automation registry.
+    pub grab_bag: Option<Rect>,
+    pub table: Option<Rect>,
 }
 
-/// A contributor's name as a link to their GitHub profile, with the whole line as its tooltip.
-fn name_link(app: &mut LightcraftApp, ui: &mut egui::Ui, c: &Contributor, names: NameMode) {
-    if ui.link(c.name(names)).on_hover_text(c.summary()).clicked() {
-        let _ = crate::links::open(app, &profile_url(c));
-    }
-}
-
-/// About ▸ Contributors: a name toggle, a sort, and the list as a grab bag or a table.
-pub fn contributors_ui(app: &mut LightcraftApp, ui: &mut egui::Ui) {
-    let t = Tokens::get(ui.ctx());
+/// About ▸ Contributors: a name toggle, a sort, and the list as a grab bag or a table, scrolling
+/// within `max_height`.
+pub fn contributors(ui: &mut Ui, max_height: f32) -> ContributorsOutput {
     let id = egui::Id::new("credits_view");
     let mut v = ui.data_mut(|d| d.get_temp::<View>(id)).unwrap_or_default();
+    let mut out = ContributorsOutput::default();
     ui.horizontal_wrapped(|ui| {
         ui.label(li_i18n::t("Show"));
         for m in NameMode::ALL {
@@ -257,12 +258,12 @@ pub fn contributors_ui(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         }
         ui.separator();
         let r = ui.selectable_label(!v.table, li_i18n::t("Grab bag"));
-        crate::widgets::register(ui.ctx(), "button:creditsGrabBag", r.rect);
+        out.grab_bag = Some(r.rect);
         if r.clicked() {
             v.table = false;
         }
         let r = ui.selectable_label(v.table, li_i18n::t("Table"));
-        crate::widgets::register(ui.ctx(), "button:creditsTable", r.rect);
+        out.table = Some(r.rect);
         if r.clicked() {
             v.table = true;
         }
@@ -272,28 +273,36 @@ pub fn contributors_ui(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         li_i18n::t("Contributors: {contributors} · Commits: {commits}"),
         &[("contributors", &group(list.len() as u64)), ("commits", &group(TOTAL_COMMITS))],
     );
-    ui.label(RichText::new(counts).small().color(t.text_dim));
+    ui.label(RichText::new(counts).small().weak());
     ui.separator();
-    egui::ScrollArea::both().id_salt("credits_scroll").max_height(LIST_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
+    egui::ScrollArea::both().id_salt("credits_scroll").max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
         if list.is_empty() {
             ui.label(li_i18n::t("No contributor data was built into this copy."));
         } else if v.table {
-            table(app, ui, &list, &mut v);
+            table(ui, &list, &mut v, &mut out);
         } else {
             ui.horizontal_wrapped(|ui| {
                 for (i, c) in list.iter().enumerate() {
                     if i > 0 {
-                        ui.label(RichText::new("·").color(t.text_dim));
+                        ui.label(RichText::new("·").weak());
                     }
-                    name_link(app, ui, c, v.names);
+                    name_link(ui, c, v.names, &mut out);
                 }
             });
         }
     });
     ui.data_mut(|d| d.insert_temp(id, v));
+    out
 }
 
-fn table(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &[&Contributor], v: &mut View) {
+/// A contributor's name as a link to their GitHub profile, with the whole line as its tooltip.
+fn name_link(ui: &mut Ui, c: &Contributor, names: NameMode, out: &mut ContributorsOutput) {
+    if ui.link(c.name(names)).on_hover_text(c.summary()).clicked() {
+        out.open_url = Some(c.profile_url());
+    }
+}
+
+fn table(ui: &mut Ui, list: &[&Contributor], v: &mut View, out: &mut ContributorsOutput) {
     egui::Grid::new("credits_table").striped(true).num_columns(SortKey::ALL.len()).show(ui, |ui| {
         for k in SortKey::ALL {
             let arrow = if v.key == k { if v.ascending { " ▲" } else { " ▼" } } else { "" };
@@ -308,7 +317,7 @@ fn table(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &[&Contributor], v: &
         }
         ui.end_row();
         for c in list {
-            name_link(app, ui, c, v.names);
+            name_link(ui, c, v.names, out);
             ui.label(group(c.prs));
             ui.label(group(c.commits));
             ui.label(group(c.lines_added));
@@ -323,14 +332,14 @@ fn table(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &[&Contributor], v: &
     });
 }
 
-/// About ▸ Models: AI models credited in Co-Authored-By trailers.
-pub fn models_ui(ui: &mut egui::Ui) {
+/// About ▸ Models: AI models credited in Co-Authored-By trailers, scrolling within `max_height`.
+pub fn models(ui: &mut Ui, max_height: f32) {
     if MODELS.is_empty() {
         ui.label(li_i18n::t("No model credits were built into this copy."));
         return;
     }
     let assisted: u64 = MODELS.iter().map(|m| m.commits).max().unwrap_or(0).max(1);
-    egui::ScrollArea::both().id_salt("credits_models_scroll").max_height(LIST_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
+    egui::ScrollArea::both().id_salt("credits_models_scroll").max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
         egui::Grid::new("credits_models").striped(true).num_columns(6).show(ui, |ui| {
             for h in ["Company", "Model", "Version", "Commits", "% of all commits", "Lines +/−"].map(li_i18n::t) {
                 ui.label(RichText::new(h).strong());
@@ -353,14 +362,7 @@ pub fn models_ui(ui: &mut egui::Ui) {
 mod tests {
     use super::*;
 
-    fn c(
-        login: &'static str,
-        display: Option<&'static str>,
-        real: Option<&'static str>,
-        added: u64,
-        deleted: u64,
-        first: &'static str,
-    ) -> Contributor {
+    fn c(login: &'static str, display: Option<&'static str>, real: Option<&'static str>, added: u64, deleted: u64, first: &'static str) -> Contributor {
         Contributor {
             login,
             display_name: display,

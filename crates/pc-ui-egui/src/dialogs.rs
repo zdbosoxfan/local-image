@@ -220,8 +220,8 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
                         }
                         ui.add_space(8.0);
                         match chosen {
-                            "contributors" => crate::credits::contributors_ui(ui),
-                            "models" => crate::credits::models_ui(ui),
+                            "contributors" => crate::attributions::contributors(app, ui),
+                            "models" => crate::attributions::models(ui),
                             "attributions" => crate::attributions::about(app, ui),
                             _ => {
                                 ui.label(tl!("Local Image — an open-source, native image editor written in Rust."));
