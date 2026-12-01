@@ -2,7 +2,8 @@
 //! Convert to Shape, Rasterize, Warp Text, the OpenType toggles, Paste Lorem Ipsum, Update All
 //! Text Layers, missing-font replacement and the default type styles.
 //!
-//! Everything edits the typed [`TextLayer`] model and re-renders through `type_cmds::refresh`,
+//! Everything edits the typed [`TextLayer`] model and re-renders through
+//! `vector_integration::refresh_text` (plain, framed or on-path layout),
 //! so the PSD `TySh` data (and with it warp, anti-aliasing and the OpenType flags) is regenerated
 //! and the layer saves as editable text.
 
@@ -12,7 +13,8 @@ use photocraft_doc::{Affine, Document, Fill, Layer, LayerContent, LayerId, Shape
 use serde_json::{Value, json};
 
 use crate::commands::{CommandSpec, layer_param};
-use crate::type_cmds::{is_auto_named, layer_name, refresh, replace_text, style_paragraphs, style_range};
+use crate::type_cmds::{is_auto_named, layer_name, replace_text, style_paragraphs, style_range};
+use crate::vector_integration::refresh_text;
 use crate::{EngineError, Result, Session};
 
 /// Photoshop's Paste Lorem Ipsum filler.
@@ -73,7 +75,7 @@ fn with_text<R>(s: &mut Session, p: &Value, label: &str, f: impl FnOnce(&mut Tex
             return Err(EngineError::Other(format!("layer {} is a {} layer, not a type layer", id.0, l.content.kind_name())));
         };
         let r = f(t, &snapshot)?;
-        crate::vector_integration::refresh_text(&snapshot, t, &l.vector)?;
+        refresh_text(&snapshot, t, &l.vector)?;
         let name = auto_named.then(|| layer_name(&t.text));
         if let Some(n) = name {
             l.name = n;
@@ -375,8 +377,8 @@ fn update_all(s: &mut Session) -> Result<Value> {
         let snapshot = doc.clone();
         let ids: Vec<LayerId> = snapshot.walk().into_iter().filter(|(_, _, l)| matches!(l.content, LayerContent::Text(_))).map(|(_, _, l)| l.id).collect();
         for id in ids {
-            if let Some(Layer { content: LayerContent::Text(t), .. }) = doc.layer_mut(id) {
-                refresh(&snapshot, t);
+            if let Some(Layer { content: LayerContent::Text(t), vector, .. }) = doc.layer_mut(id) {
+                refresh_text(&snapshot, t, vector)?;
                 n += 1;
             }
         }
@@ -440,7 +442,7 @@ fn replace_fonts(s: &mut Session, map: &serde_json::Map<String, Value>, all: boo
     s.edit("Replace Missing Fonts", |doc, _| {
         let snapshot = doc.clone();
         for id in &ids {
-            if let Some(Layer { content: LayerContent::Text(t), .. }) = doc.layer_mut(*id) {
+            if let Some(Layer { content: LayerContent::Text(t), vector, .. }) = doc.layer_mut(*id) {
                 let mut changed = false;
                 let runs = t.char_runs();
                 let mut at = 0;
@@ -459,7 +461,7 @@ fn replace_fonts(s: &mut Session, map: &serde_json::Map<String, Value>, all: boo
                     at += r.len;
                 }
                 if changed {
-                    refresh(&snapshot, t);
+                    refresh_text(&snapshot, t, vector)?;
                     n += 1;
                 }
             }
