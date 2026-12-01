@@ -49,27 +49,8 @@ pub(super) fn convert(
         || root.clip_path().is_some()
         || root.mask().is_some()
     {
-        let mut layer = Layer::group(state.name(root.id(), "SVG"), layers);
-        layer.opacity = root.opacity().get();
-        layer.blend = blend(root.blend_mode());
-        if root.blend_mode() == usvg::BlendMode::Normal && !root.should_isolate() {
-            layer.blend = BlendMode::PassThrough;
-        }
-        if let Some(clip) = root.clip_path()
-            && let Some(mut path) = state.budgeted_clip(clip, m, 1)?
-        {
-            // Native empty vector masks reveal all; an empty SVG clip hides all.
-            if path.is_empty() {
-                path.inverted = true;
-            }
-            layer.vector.clip = Some(path.clone());
-            layer.vector_mask = Some(VectorMask::new(path));
-        }
-        if let Some(mask) = root.mask() {
-            layer.mask = Some(state.mask(mask, m, 1)?);
-            warn(&mut state.warnings, "mask", root.id(), "The SVG mask was converted to a pixel mask; its original vector objects are not retained.");
-        }
-        layers = vec![layer];
+        let name = state.name(root.id(), "SVG");
+        layers = vec![state.group_layer(root, name, layers, m, 1)?];
     }
     for warning in &mut state.warnings {
         if let Some(id) = &warning.object
@@ -125,6 +106,30 @@ impl State<'_, '_> {
     fn name(&self, id: &str, default: &str) -> String {
         self.names.get(id).map(String::as_str).unwrap_or(if id.is_empty() { default } else { id }).to_owned()
     }
+    /// The group layer for an SVG group or the root: opacity, blend and isolation, clip and mask.
+    fn group_layer(&mut self, g: &usvg::Group, name: String, children: Vec<Layer>, m: Affine, depth: usize) -> Result<Layer> {
+        let mut layer = Layer::group(name, children);
+        layer.opacity = g.opacity().get();
+        layer.blend = blend(g.blend_mode());
+        if g.blend_mode() == usvg::BlendMode::Normal && !g.should_isolate() {
+            layer.blend = BlendMode::PassThrough;
+        }
+        if let Some(clip) = g.clip_path()
+            && let Some(mut path) = self.budgeted_clip(clip, m, depth)?
+        {
+            // Native empty vector masks reveal all; an empty SVG clip hides all.
+            if path.is_empty() {
+                path.inverted = true;
+            }
+            layer.vector.clip = Some(path.clone());
+            layer.vector_mask = Some(VectorMask::new(path));
+        }
+        if let Some(mask) = g.mask() {
+            layer.mask = Some(self.mask(mask, m, depth)?);
+            warn(&mut self.warnings, "mask", g.id(), "The SVG mask was converted to a pixel mask; its original vector objects are not retained.");
+        }
+        Ok(layer)
+    }
     fn children(&mut self, group: &usvg::Group, transform: Affine, depth: usize) -> Result<Vec<Layer>> {
         if depth >= self.options.limits.depth.min(photocraft_doc::MAX_GROUP_DEPTH).saturating_sub(1) {
             return Err(ImportError::Limit("normalized group depth"));
@@ -145,26 +150,8 @@ impl State<'_, '_> {
                     if children.len() == 1 && matches!(children[0].content, LayerContent::Raster(_)) && !g.id().is_empty() {
                         children[0].name = self.name(g.id(), "Image");
                     }
-                    let mut l = Layer::group(self.name(g.id(), "Group"), children);
-                    l.opacity = g.opacity().get();
-                    l.blend = blend(g.blend_mode());
-                    if g.blend_mode() == usvg::BlendMode::Normal && !g.should_isolate() {
-                        l.blend = BlendMode::PassThrough;
-                    }
-                    if let Some(clip) = g.clip_path()
-                        && let Some(mut p) = self.budgeted_clip(clip, m, depth + 1)?
-                    {
-                        if p.is_empty() {
-                            p.inverted = true;
-                        }
-                        l.vector.clip = Some(p.clone());
-                        l.vector_mask = Some(VectorMask::new(p));
-                    }
-                    if let Some(mask) = g.mask() {
-                        l.mask = Some(self.mask(mask, m, depth + 1)?);
-                        warn(&mut self.warnings, "mask", g.id(), "The SVG mask was converted to a pixel mask; its original vector objects are not retained.");
-                    }
-                    out.push(l);
+                    let name = self.name(g.id(), "Group");
+                    out.push(self.group_layer(g, name, children, m, depth + 1)?);
                 }
                 usvg::Node::Path(p) => {
                     if !p.is_visible() {
