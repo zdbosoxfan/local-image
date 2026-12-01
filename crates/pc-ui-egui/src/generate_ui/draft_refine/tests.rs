@@ -728,3 +728,18 @@ fn ai_colour_create_does_not_transform_an_unrelated_open_document() {
     let s = GenerateState { mode: Mode::Refine, ..Default::default() };
     assert!(request_document(h.state(), &s).unwrap_err().contains("colour management"));
 }
+
+#[test]
+fn preview_texture_keeps_small_images_at_their_size_and_bounds_large_ones() {
+    let ctx = egui::Context::default();
+    let mut small = Preview::default();
+    small.set(RgbaImage::new(320, 240));
+    small.texture(&ctx);
+    assert_eq!(small.texture.as_ref().unwrap().size(), [320, 240]);
+
+    let mut large = Preview::default();
+    large.set(RgbaImage::new(4096, 1024));
+    large.texture(&ctx);
+    assert_eq!(large.texture.as_ref().unwrap().size(), [2048, 512]);
+    assert_eq!(large.image.as_ref().unwrap().dimensions(), (4096, 1024));
+}
