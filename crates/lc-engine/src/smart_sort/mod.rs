@@ -41,7 +41,7 @@ pub struct ClipTagger {
 
 impl Tagger for ClipTagger {
     fn model_id(&self) -> &str {
-        "clip-b32-laion"
+        DEFAULT_MODEL
     }
     fn dim(&self) -> usize {
         self.model.dim()
