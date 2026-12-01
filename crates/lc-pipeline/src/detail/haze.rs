@@ -38,8 +38,7 @@ pub fn windows(scale: f32) -> (usize, usize) {
 fn max_filter(p: &GrayFrame, r: usize) -> GrayFrame {
     p.map(|v| -v).min_filter(r).map(|v| -v)
 }
-// Rust's selection partitions around the selected element, including repeated minima.
-// The upstream-derived hand partition could swap its pivot into the unsorted interior.
+// A full selection, not upstream's hand partition, so repeated minima cannot move the pivot.
 fn quantile(mut v: Vec<f32>, p: f32) -> f32 {
     if v.is_empty() {
         return 0.0;
