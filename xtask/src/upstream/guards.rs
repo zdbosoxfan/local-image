@@ -2,6 +2,7 @@
 //! docs/upstream/local-changes.toml names files that exist and tests its package has. It reads
 //! git's file list and the sources as text and builds nothing.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -10,7 +11,7 @@ use serde::Deserialize;
 
 use super::git::git_out;
 
-pub const REGISTER: &str = "docs/upstream/local-changes.toml";
+const REGISTER: &str = "docs/upstream/local-changes.toml";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,10 +77,11 @@ fn audit(root: &Path, text: &str) -> Result<(usize, Vec<String>)> {
                 out.push(format!("{id}: no package `{package}`"));
                 continue;
             };
-            if !tests_of.contains_key(package) {
-                tests_of.insert(package, tree.test_fns(root, dir)?);
-            }
-            if !tests_of[package].contains(name) {
+            let names = match tests_of.entry(package) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => e.insert(tree.test_fns(root, dir)?),
+            };
+            if !names.contains(name) {
                 out.push(format!("{id}: {package} ({dir}) has no #[test] fn {name}"));
             }
         }

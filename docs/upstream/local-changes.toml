@@ -7,6 +7,8 @@
 #   tests  <package>::<test fn>, at least one; the package is the Cargo package name
 #   why    what the difference is and why we keep it
 # `cargo xtask upstream-guards` checks that every file is tracked and every test exists.
+# An #[ignore]d test does not run under `cargo test -p`, so it guards nothing there; list it only
+# next to a test that runs.
 
 # PhotoCraft
 
