@@ -307,6 +307,39 @@ mod gaussian_policy_tests {
     }
 
     #[test]
+    fn box_blur_n_primes_in_the_line_length_however_large_the_radius() {
+        let mut flat = vec![1.0f32; 3 * 2 * 2];
+        box_blur_n(&mut flat, 3, 2, 2, 1 << 40);
+        assert!(flat.iter().all(|v| (v - 1.0).abs() < 1e-6), "{flat:?}");
+        let n = 2;
+        for (w, h, r) in [(1usize, 1usize, 1usize), (5, 3, 1), (5, 3, 4), (5, 3, 5), (4, 6, 9), (7, 2, 3)] {
+            let src: Vec<f32> = (0..w * h * n).map(|i| ((i * 37 + 5) % 29) as f32 / 28.0).collect();
+            let window = |v: &[f32], len: usize, idx: &dyn Fn(usize) -> usize| -> Vec<f32> {
+                (0..len as isize)
+                    .map(|p| {
+                        let s: f64 = (-(r as isize)..=r as isize).map(|j| v[idx((p + j).clamp(0, len as isize - 1) as usize)] as f64).sum();
+                        (s / (2 * r + 1) as f64) as f32
+                    })
+                    .collect()
+            };
+            let mut want = src.clone();
+            for (y, c) in (0..h).flat_map(|y| (0..n).map(move |c| (y, c))) {
+                let line = window(&want, w, &|x| (y * w + x) * n + c);
+                (0..w).for_each(|x| want[(y * w + x) * n + c] = line[x]);
+            }
+            for (x, c) in (0..w).flat_map(|x| (0..n).map(move |c| (x, c))) {
+                let line = window(&want, h, &|y| (y * w + x) * n + c);
+                (0..h).for_each(|y| want[(y * w + x) * n + c] = line[y]);
+            }
+            let mut got = src.clone();
+            box_blur_n(&mut got, w, h, n, r);
+            for (a, b) in got.iter().zip(&want) {
+                assert!((a - b).abs() < 1e-6, "w {w} h {h} r {r}: {a} vs {b}");
+            }
+        }
+    }
+
+    #[test]
     fn gaussian_policy_plan_keeps_sampled_default_and_box_consumer_distinct() {
         for sigma in [f32::NAN, f32::INFINITY, -1.0, 0.0, 0.05] {
             assert_eq!(GaussianPolicy::Sampled.plan(sigma), GaussianPlan::Identity);
@@ -371,6 +404,19 @@ pub fn convolve<T: Pixel>(src: &[T], w: usize, h: usize, kernel: &[f32]) -> Vec<
     out
 }
 
+/// The clamped window [-r, r] around the first sample of a `len`-sample line, summed in O(len)
+/// however large the radius: r copies of the first sample, the samples 0..=min(r, last), then the
+/// last sample for each offset past it.
+fn clamped_window_sum(len: usize, r: usize, at: impl Fn(isize) -> f64) -> f64 {
+    let last = len - 1;
+    let mut acc = r as f64 * at(0) + (0..=r.min(last) as isize).map(&at).sum::<f64>();
+    // only when the window reaches past the last sample: a NaN there must not poison a line it isn't in
+    if r > last {
+        acc += (r - last) as f64 * at(last as isize);
+    }
+    acc
+}
+
 /// In-place running-sum box blur of every row of a `w × h × n` interleaved
 /// buffer with radius `r` (edges clamped). `scratch` must hold `w × n`.
 fn box_rows_n(buf: &mut [f32], w: usize, n: usize, r: usize, scratch: &mut Vec<f32>) {
@@ -384,7 +430,7 @@ fn box_rows_n(buf: &mut [f32], w: usize, n: usize, r: usize, scratch: &mut Vec<f
         // f64 sums: rounding must not depend on where a window starts (tile independence).
         let at = |x: isize, c: usize| scratch[(x.clamp(0, w as isize - 1) as usize) * n + c] as f64;
         for c in 0..n {
-            let mut acc: f64 = (-(r as isize)..=r as isize).map(|x| at(x, c)).sum();
+            let mut acc = clamped_window_sum(w, r, |x| at(x, c));
             for x in 0..w {
                 row[x * n + c] = (acc * norm) as f32;
                 acc += at(x as isize + r as isize + 1, c) - at(x as isize - r as isize, c);
@@ -406,7 +452,7 @@ fn box_cols_n(buf: &mut [f32], w: usize, h: usize, n: usize, r: usize, scratch: 
         }
         let at = |y: isize, c: usize| scratch[(y.clamp(0, h as isize - 1) as usize) * n + c] as f64;
         for c in 0..n {
-            let mut acc: f64 = (-(r as isize)..=r as isize).map(|y| at(y, c)).sum();
+            let mut acc = clamped_window_sum(h, r, |y| at(y, c));
             for y in 0..h {
                 buf[(y * w + x) * n + c] = (acc * norm) as f32;
                 acc += at(y as isize + r as isize + 1, c) - at(y as isize - r as isize, c);
