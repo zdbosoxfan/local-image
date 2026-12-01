@@ -4,7 +4,7 @@
 # dispatched with unsigned_prerelease: missing signing or notarization secrets are then fatal
 # instead of falling back to an ad-hoc development build.
 set -euo pipefail
-[[ $(uname -m) == arm64 ]]
+[[ $(uname -m) == arm64 ]] || { echo 'macOS release packaging requires an arm64 Mac' >&2; exit 1; }
 keychain="$RUNNER_TEMP/local-image-signing.keychain-db"
 cleanup() {
   rm -f -- "$RUNNER_TEMP/local-image-signing.p12"
