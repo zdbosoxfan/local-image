@@ -19,13 +19,7 @@ fn sender() -> Option<&'static mpsc::SyncSender<Request>> {
             .spawn(move || {
                 lightcraft_sysmem::set_current_thread_class(lightcraft_sysmem::ThreadClass::Utility);
                 while let Ok(req) = rx.recv() {
-                    let image = std::panic::catch_unwind(|| {
-                        let img = image::open(&req.path).ok()?.to_rgba8();
-                        let thumb = image::imageops::thumbnail(&img, 160.min(img.width()).max(1), (160 * img.height() / img.width().max(1)).clamp(1, 160));
-                        Some(ColorImage::from_rgba_unmultiplied([thumb.width() as usize, thumb.height() as usize], thumb.as_raw()))
-                    })
-                    .ok()
-                    .flatten();
+                    let image = std::panic::catch_unwind(|| Some(thumbnail(&image::open(&req.path).ok()?.to_rgba8()))).ok().flatten();
                     let _ = req.result.send(image);
                     req.ctx.request_repaint();
                 }
@@ -34,6 +28,14 @@ fn sender() -> Option<&'static mpsc::SyncSender<Request>> {
             .map(|_| tx)
     })
     .as_ref()
+}
+/// At most 160 px on the long side, same aspect ratio, never upscaled.
+pub(super) fn thumbnail(img: &image::RgbaImage) -> ColorImage {
+    let (w, h) = img.dimensions();
+    let long = w.max(h).max(1);
+    let side = |n: u32| (n * long.min(160) / long).max(1);
+    let thumb = image::imageops::thumbnail(img, side(w), side(h));
+    ColorImage::from_rgba_unmultiplied([thumb.width() as usize, thumb.height() as usize], thumb.as_raw())
 }
 #[derive(Default)]
 pub(super) struct Thumbs {
@@ -129,5 +131,13 @@ mod tests {
         thumbs.remove("photo");
         assert!(!thumbs.textures.contains_key("photo"));
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn thumbnails_keep_the_image_aspect_ratio() {
+        let ctx = Context::default();
+        for (w, h, want) in [(768, 1024, [120, 160]), (50, 50, [50, 50]), (1080, 1920, [90, 160]), (401, 203, [160, 80])] {
+            let img = image::RgbaImage::new(w, h);
+            assert_eq!(super::super::model_picker::image_texture(&ctx, "aspect", &img).size(), want, "{w}x{h}");
+        }
     }
 }
