@@ -339,3 +339,47 @@ fn safety_proof_cancel_real_click_keeps_output_unpublished() {
     drop(h);
     std::fs::remove_dir_all(root).unwrap();
 }
+#[test]
+fn proof_sheet_toasts_count_pages_and_show_errors_in_the_ui_language() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    const UNREADABLE: &str = "This photo can't be opened";
+    let root = temp("toasts");
+    let source = root.join("source.png");
+    let img = li_raster::Rgba8::from_fn(48, 32, |x, y| [x as u8, y as u8, 110, 255]);
+    let bytes = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&img), &Default::default()).unwrap();
+    std::fs::write(&source, bytes).unwrap();
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths":[source]})).unwrap();
+    let load = s.media.file_loader.clone().unwrap();
+    let broken = Arc::new(AtomicBool::new(true));
+    let failing = broken.clone();
+    s.media.file_loader = Some(Arc::new(move |path, edge| {
+        if edge == usize::MAX && failing.load(Ordering::Relaxed) {
+            return Err(UNREADABLE.into());
+        }
+        load(path, edge)
+    }));
+    let mut app = LightcraftApp::new(s, Services { png: None, ..Default::default() });
+    app.ui.settings.gpu = false;
+    app.ui.language = li_i18n::Lang::Ja;
+    app.ui.view = crate::state::ViewMode::PhotoGrid;
+    let mut h = Headless::new(app, [1400., 1100.], 1.);
+    let export = |h: &mut Headless, name: &str| {
+        h.app.ui.dialog = Some(Dialog::ProofSheet { opts: Default::default(), folder: root.display().to_string(), name: name.into() });
+        for _ in 0..3 {
+            h.step();
+        }
+        click(h, "button:dialogOk");
+        assert!(h.step_until(WAIT, |h| h.app.proof.is_none()));
+        h.app.ui.toast.clone().unwrap().0
+    };
+    let ja = |text| li_i18n::library::tr(li_i18n::Lang::Ja, text);
+    assert_eq!(export(&mut h, "broken.pdf"), ja(UNREADABLE));
+    broken.store(false, Ordering::Relaxed);
+    assert_eq!(export(&mut h, "one.pdf"), format!("{}: 1 {}", ja("Proof sheet exported"), ja("Page")));
+    drop(h);
+    std::fs::remove_dir_all(root).unwrap();
+}

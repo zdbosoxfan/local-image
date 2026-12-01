@@ -676,7 +676,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
             // the import review stays open on an error (e.g. an unusable folder template), and so
             // does Export (e.g. no folder chosen) so the choices aren't lost
             Err(e) if matches!(dlg, Dialog::ProofSheet { .. } | Dialog::Import { .. } | Dialog::Export { .. } | Dialog::SaveOverOriginal { .. }) => {
-                app.toast_error(ctx, e)
+                app.toast_error(ctx, li_i18n::library::t(&e))
             }
             // the SAM 3 dialog stays open to show the download (or why it can't start)
             Err(e) if matches!(dlg, Dialog::SamModel { .. }) => {
