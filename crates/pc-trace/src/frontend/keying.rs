@@ -77,10 +77,10 @@ pub fn apply_key(img: &mut ColorImage, key: Color) {
 }
 
 #[cfg(test)]
-mod ds_tests {
+mod tests {
     use super::*;
     #[test]
-    fn ds_finding_key_search_covers_more_than_initial_candidates() {
+    fn key_search_covers_more_than_initial_candidates() {
         let mut colors = vec![[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 0, 255], [0, 255, 255, 255], [255, 0, 255, 255]];
         for r in (0..256).step_by(37) {
             for g in (0..256).step_by(37) {

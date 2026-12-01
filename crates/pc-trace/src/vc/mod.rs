@@ -132,11 +132,6 @@ impl Shape {
         result
     }
 }
-impl From<BinaryImage> for Shape {
-    fn from(_: BinaryImage) -> Self {
-        Self
-    }
-}
 pub struct SummedAreaTable {
     width: usize,
     sums: Vec<u64>,

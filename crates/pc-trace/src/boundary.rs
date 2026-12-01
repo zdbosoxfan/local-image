@@ -104,13 +104,8 @@ mod tests {
         let result = contours(&mask, &mut 4, &|| false);
         assert!(result.is_ok_and(|loops| loops.len() == 1 && loops[0].len() == 4));
     }
-}
-
-#[cfg(test)]
-mod ds_tests {
-    use super::*;
     #[test]
-    fn ds_finding_cancel_during_single_long_contour() {
+    fn cancel_is_polled_inside_a_single_long_contour() {
         let mut mask = BinaryImage::new_w_h(2048, 1);
         mask.pixels.fill(true);
         let calls = std::cell::Cell::new(0);

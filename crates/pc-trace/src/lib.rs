@@ -186,6 +186,10 @@ pub struct Trace {
     pub layers: Vec<ColorPath>,
     pub nodes: usize,
 }
+/// Total knots across `paths`; each caller decides whether stroke paths count.
+pub(crate) fn knot_count<'a>(paths: impl IntoIterator<Item = &'a Path>) -> usize {
+    paths.into_iter().flat_map(|p| &p.subpaths).map(|s| s.knots.len()).sum()
+}
 /// An RGBA8 view; dimensions and length are checked before any reads or allocations.
 #[derive(Clone, Copy)]
 pub struct Image<'a> {
@@ -297,7 +301,7 @@ pub fn trace_with_cancel(image: Image<'_>, params: &Params, cancel: impl Fn() ->
             layers.push(ColorPath { color, path });
         }
     }
-    let nodes = layers.iter().flat_map(|l| &l.path.subpaths).map(|s| s.knots.len()).sum();
+    let nodes = knot_count(layers.iter().map(|l| &l.path));
     Ok(Trace { width: image.width, height: image.height, strokes: Vec::new(), layers, nodes })
 }
 

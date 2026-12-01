@@ -190,7 +190,7 @@ pub fn trace_with_cancel(image: Image<'_>, params: &Params, options: &Options, c
                 sub.knots = crate::boundary::remove_collinear(&points).into_iter().map(|p| photocraft_doc::Knot::corner(p.x, p.y)).collect();
             }
         }
-        out.nodes = out.layers.iter().flat_map(|l| &l.path.subpaths).chain(out.strokes.iter().flat_map(|l| &l.path.subpaths)).map(|s| s.knots.len()).sum();
+        out.nodes = crate::knot_count(out.layers.iter().map(|l| &l.path).chain(out.strokes.iter().map(|s| &s.path)));
     }
     let inverse = Affine::scale(1. / f64::from(scale));
     for layer in &mut out.layers {
@@ -213,7 +213,7 @@ pub fn trace_with_cancel(image: Image<'_>, params: &Params, options: &Options, c
         geometry::clean(&mut out, options, &prepared.pixels, scale, &mut stats, &cancel)?;
     }
     check(&cancel)?;
-    out.nodes = out.layers.iter().flat_map(|l| &l.path.subpaths).chain(out.strokes.iter().flat_map(|l| &l.path.subpaths)).map(|s| s.knots.len()).sum();
+    out.nodes = crate::knot_count(out.layers.iter().map(|l| &l.path).chain(out.strokes.iter().map(|s| &s.path)));
     stats.nodes_after = out.nodes;
     Ok(Output { trace: out, stats })
 }
