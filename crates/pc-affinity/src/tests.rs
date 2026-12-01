@@ -590,7 +590,6 @@ mod bounds {
     }
 }
 
-#[cfg(feature = "synth")]
 #[test]
 fn shared_class_chain_limit_includes_the_final_class() {
     use crate::synth::{self, F, tag};

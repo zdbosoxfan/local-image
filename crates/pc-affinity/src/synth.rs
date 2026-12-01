@@ -1,4 +1,4 @@
-//! Synthetic containers for tests and fuzz seeds (cargo feature `synth`).
+//! Synthetic containers for the unit tests.
 //!
 //! These builders write the layout the reader accepts, so tests can describe documents in a few
 //! lines. They are **not** an Affinity exporter: nothing written here has been opened in Affinity.
