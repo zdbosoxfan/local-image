@@ -544,6 +544,10 @@ impl ComfyClient {
         if let Some(s) = &socket {
             s.set_prompt(&prompt_id, &graph);
         }
+        let cancelled = || {
+            ctl.set_stage(Stage::Cancelled);
+            Err(anyhow!(Cancelled))
+        };
         let started = Instant::now();
         let mut cancel_sent = false;
         let mut last_cancel_attempt = started - Duration::from_secs(1);
@@ -574,8 +578,7 @@ impl ComfyClient {
                     if let Some(err) = errors::from_history(&entry) {
                         ours.terminal = true;
                         if ctl.is_cancelled() {
-                            ctl.set_stage(Stage::Cancelled);
-                            return Err(anyhow!(Cancelled));
+                            return cancelled();
                         }
                         let version = self.system_stats().ok().and_then(|s| s["system"]["comfyui_version"].as_str().map(str::to_owned));
                         let friendly = translate(&err, &RunContext { graph: Some(&graph), comfyui_version: version, ..Default::default() });
@@ -585,14 +588,12 @@ impl ComfyClient {
                     if let Some((file, sub, kind)) = first_output_image(&entry) {
                         ours.terminal = true;
                         if ctl.is_cancelled() {
-                            ctl.set_stage(Stage::Cancelled);
-                            return Err(anyhow!(Cancelled));
+                            return cancelled();
                         }
                         ctl.set_stage(Stage::Finishing);
                         let bytes = self.view(&file, &sub, &kind)?;
                         if ctl.is_cancelled() {
-                            ctl.set_stage(Stage::Cancelled);
-                            return Err(anyhow!(Cancelled));
+                            return cancelled();
                         }
                         ctl.set_stage(Stage::Done);
                         return Ok(bytes);
@@ -600,8 +601,7 @@ impl ComfyClient {
                     if entry.get("status").and_then(|s| s.get("completed")).and_then(Value::as_bool) == Some(true) {
                         ours.terminal = true;
                         if ctl.is_cancelled() {
-                            ctl.set_stage(Stage::Cancelled);
-                            return Err(anyhow!(Cancelled));
+                            return cancelled();
                         }
                         bail!("ComfyUI finished without an output image");
                     }
@@ -615,8 +615,7 @@ impl ComfyClient {
                                 Ok(None) => {
                                     if ctl.is_cancelled() {
                                         ours.terminal = true;
-                                        ctl.set_stage(Stage::Cancelled);
-                                        return Err(anyhow!(Cancelled));
+                                        return cancelled();
                                     }
                                     last_poll_error = "The job is no longer in ComfyUI's queue or history. The server may have restarted; try again.".into();
                                     unhealthy_since.get_or_insert_with(Instant::now);
