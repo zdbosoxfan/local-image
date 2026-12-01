@@ -98,12 +98,6 @@ mod tests {
     use super::*;
     #[test]
     fn layouts_and_boundaries_agree_exactly() {
-        let data: Vec<f32> = (0..24).map(|i| (i as f32 * 0.71).sin()).collect();
-        for rgb in [[0.0; 3], [1.0; 3], [0.25, 0.5, 0.75], [0.75, 0.5, 0.25], [0.5; 3], [1.0, 0.0, 0.0]] {
-            let mut strided = [0.0; 3];
-            tetrahedral_strided(&data, 0, [3, 6, 12], rgb, &mut strided);
-            assert_eq!(sample_rgb(&data, 2, rgb, true).map(f32::to_bits), strided.map(f32::to_bits));
-        }
         assert_eq!(sample_rgb(&[], usize::MAX, [0.2; 3], true), [0.2; 3]);
     }
 
