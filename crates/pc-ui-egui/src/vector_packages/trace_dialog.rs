@@ -1,4 +1,4 @@
-//! Trace modal. All pixels/paths are detached; workers use the existing T1 job API.
+//! Trace modal. All pixels/paths are detached; workers run through the engine job API.
 use egui::{Color32, Context, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, Vec2};
 use photocraft_engine::{
     Session,
