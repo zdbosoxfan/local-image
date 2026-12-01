@@ -55,10 +55,6 @@ pub fn validate_spec(spec: &BlendSpec) -> Result<()> {
         _ => {}
     }
     if let Some(path) = &spec.spine {
-        validate_path(path)?;
-        if path.subpaths.len() != 1 || path.subpaths[0].knots.len() < 2 || path.subpaths[0].knots.len() > 128 || path.inverted {
-            return Err(error("blend spine requires one non-inverted path with 2 to 128 knots"));
-        }
         spine::Spine::new(path)?;
     }
     Ok(())
