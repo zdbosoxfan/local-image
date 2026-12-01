@@ -732,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn dsfix_straight_segment_bend_keeps_translation_and_atomic_errors() {
+    fn straight_segment_bend_keeps_translation_and_atomic_errors() {
         let path = Path::new(vec![Subpath::polyline(&[(0., 0.), (10., 0.)])]);
         let mut actual = path.clone();
         bend_segment(&mut actual, [0, 0], 0.5, [2., 3.]).unwrap();
