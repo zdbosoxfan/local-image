@@ -41,6 +41,10 @@ impl Default for State {
 impl State {
     pub fn cancel(&mut self) {
         self.editor = None;
+        self.clear_preview();
+    }
+    /// Drops the current preview and bumps the generation so the canvas re-keys it.
+    fn clear_preview(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.preview = None;
     }
@@ -255,8 +259,7 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
                         if r.double_clicked() || label.double_clicked() {
                             state.editor = Some(Request { capture, action: Action::Edit { swatch: (*w).clone() } });
                             state.preview_enabled = true;
-                            state.generation = state.generation.wrapping_add(1);
-                            state.preview = None;
+                            state.clear_preview();
                         }
                     });
                 });
@@ -329,22 +332,15 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
     if close {
         state.cancel();
     } else if changed && let Some(r) = &state.editor {
-        if state.preview_enabled {
-            match colours::prepare(s, access, r) {
-                Ok(p) => {
-                    state.generation = state.generation.wrapping_add(1);
-                    state.preview = Some(p);
-                    state.error = None;
-                }
-                Err(e) => {
-                    state.generation = state.generation.wrapping_add(1);
-                    state.preview = None;
-                    state.error = Some(e.to_string());
-                }
+        let prepared = state.preview_enabled.then(|| colours::prepare(s, access, r));
+        state.clear_preview();
+        match prepared {
+            Some(Ok(p)) => {
+                state.preview = Some(p);
+                state.error = None;
             }
-        } else {
-            state.generation = state.generation.wrapping_add(1);
-            state.preview = None;
+            Some(Err(e)) => state.error = Some(e.to_string()),
+            None => {}
         }
     }
     if let Some(e) = &state.error {
