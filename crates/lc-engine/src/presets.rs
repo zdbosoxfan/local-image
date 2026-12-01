@@ -14,6 +14,8 @@ use crate::Session;
 pub const LCPRESET_EXT: &str = "lcpreset";
 /// The `format` tag of a `.lcpreset` file.
 pub const LCPRESET_FORMAT: &str = "lightcraft.preset";
+/// Larger files aren't presets (or bundles of them) and are not imported.
+pub const MAX_PRESET_FILE: u64 = 64 << 20;
 
 /// A `.lcpreset` file: one or more presets with their groups.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -615,6 +617,23 @@ mod tests {
         let n = s.presets.len();
         let r = s.execute("preset.import", &json!({"paths": [file.to_string_lossy()]})).unwrap();
         assert_eq!((r["skipped"].as_u64(), s.presets.len()), (Some(2), n));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_preset_file_past_the_size_cap_is_refused() {
+        let d = dir("too-large");
+        let mut s = Session::with_demo();
+        s.execute("preset.create", &json!({"name": "Padded"})).unwrap();
+        let file = d.join("padded.lcpreset");
+        s.execute("preset.export", &json!({"path": file.to_string_lossy()})).unwrap();
+        // still valid JSON: trailing whitespace past the cap
+        let mut bytes = std::fs::read(&file).unwrap();
+        bytes.resize(MAX_PRESET_FILE as usize + 1, b' ');
+        std::fs::write(&file, bytes).unwrap();
+        let r = Session::new().execute("preset.import", &json!({"paths": [d.to_string_lossy()]})).unwrap();
+        assert_eq!(r["imported"], json!([]), "{}", r["imported"]);
+        assert_eq!(r["failed"][0][0], file.to_string_lossy().as_ref());
         let _ = std::fs::remove_dir_all(&d);
     }
 
