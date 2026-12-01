@@ -14,7 +14,7 @@ use crate::PhotocraftApp;
 use crate::state::DialogKind;
 
 /// View › Show flags (Photoshop defaults).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Show {
     pub layer_edges: bool,
@@ -53,7 +53,7 @@ impl Default for Show {
 }
 
 /// View › Snap To targets (snapping itself is the `view.snap` master switch).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SnapTo {
     pub guides: bool,
@@ -70,7 +70,7 @@ impl Default for SnapTo {
 }
 
 /// View-, window- and type-preference state of the shell.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ViewOptions {
     /// "standard" | "fullScreenWithMenuBar" | "fullScreen" (View › Screen Mode, F cycles).
