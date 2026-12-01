@@ -625,11 +625,7 @@ fn fetch_template_rejects_bad_names() {
     let cfg = Config { templates: "https://example.com/templates".to_string(), ..Default::default() };
     let bad_names = ["bad/name", "../bad", "ok/../bad", "with spaces", "q?x=1", "frag#x", "pct%2e", ""];
     // The net serves a template for every name, so only the name check can refuse one.
-    let bodies = ["good_name-1"]
-        .iter()
-        .chain(&bad_names)
-        .map(|n| (format!("https://example.com/templates/{n}.json"), Ok(b"{}".to_vec())))
-        .collect();
+    let bodies = ["good_name-1"].iter().chain(&bad_names).map(|n| (format!("https://example.com/templates/{n}.json"), Ok(b"{}".to_vec()))).collect();
     let net = FakeNet { bodies, head: None };
 
     assert!(fetch_template(&cfg, &net, "good_name-1").is_ok());
