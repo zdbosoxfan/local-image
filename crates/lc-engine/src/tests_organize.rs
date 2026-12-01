@@ -290,3 +290,37 @@ fn random_sort_persists_with_the_view() {
     assert_eq!(s2.sort.seed, 123_456_789);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A huge `start` is a validation error, not an arithmetic overflow in the numbering.
+#[test]
+fn rename_huge_start_is_a_bad_param() {
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.catalog.photos().take(3).map(|p| p.id.0).collect();
+    let names_before: Vec<String> = s.catalog.photos().map(|p| p.file_name.clone()).collect();
+    for cmd in ["photo.renamePreview", "photo.rename"] {
+        let e = s.execute(cmd, &json!({"template": "{seq}", "start": u64::MAX, "ids": ids})).unwrap_err();
+        assert!(e.to_string().contains("start out of range"), "{cmd}: {e}");
+    }
+    let names_after: Vec<String> = s.catalog.photos().map(|p| p.file_name.clone()).collect();
+    assert_eq!(names_before, names_after, "a rejected rename changes nothing");
+    // the last start whose whole sequence fits is accepted, one more is not
+    let fits = usize::MAX as u64 - 2;
+    let r = s.execute("photo.renamePreview", &json!({"template": "{seq}", "start": fits, "ids": ids}));
+    assert!(r.is_ok(), "{r:?}");
+    let r = s.execute("photo.renamePreview", &json!({"template": "{seq}", "start": fits + 1, "ids": ids}));
+    assert!(r.is_err(), "{r:?}");
+}
+
+/// A `top` that isn't a photo id is refused, not replaced by the active photo; null means the default.
+#[test]
+fn stack_group_refuses_a_malformed_top() {
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.catalog.photos().take(3).map(|p| p.id.0).collect();
+    for top in [json!("5"), json!(-1), json!(1.5)] {
+        let e = s.execute("stack.group", &json!({"ids": ids, "top": top})).unwrap_err();
+        assert!(e.to_string().contains("`top` must be a photo id"), "{top}: {e}");
+    }
+    assert_eq!(s.catalog.stacks().count(), 0, "a refused group changes nothing");
+    s.execute("stack.group", &json!({"ids": ids, "top": null})).unwrap();
+    assert_eq!(s.catalog.stacks().count(), 1);
+}

@@ -14,7 +14,7 @@ use photocraft_paint::{BrushPreset, BrushSettings, GrayTile, Stroke, StrokePoint
 use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
-use crate::commands::{CommandSpec, has_paintable, is_mask_target, paint_surface};
+use crate::commands::{CommandSpec, color_param, has_paintable, is_mask_target, paint_surface};
 use crate::{EngineError, Result, Session};
 
 fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
@@ -25,23 +25,6 @@ fn num(p: &Value, k: &str) -> Option<f32> {
 }
 fn flag(p: &Value, k: &str, d: bool) -> bool {
     p.get(k).and_then(Value::as_bool).unwrap_or(d)
-}
-fn color(v: Option<&Value>, d: [f32; 4]) -> [f32; 4] {
-    match v {
-        Some(Value::Array(a)) if a.len() >= 3 => {
-            let c: Vec<f32> = a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect();
-            [c[0], c[1], c[2], c.get(3).copied().unwrap_or(1.0)]
-        }
-        Some(Value::String(h)) => {
-            let h = h.trim_start_matches('#');
-            let c = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).map(|v| f32::from(v) / 255.0);
-            match (c(0), c(2), c(4)) {
-                (Some(r), Some(g), Some(b)) if h.len() == 6 || h.len() == 8 => [r, g, b, c(6).unwrap_or(1.0)],
-                _ => d,
-            }
-        }
-        _ => d,
-    }
 }
 fn always(_: &Session) -> std::result::Result<(), String> {
     Ok(())
@@ -209,8 +192,8 @@ pub fn resolve_brush(s: &Session, p: &Value, cmd: &str) -> Result<BrushSettings>
     if let Some(v) = num(p, "smoothing") {
         b.smoothing.amount = v.clamp(0.0, 1.0);
     }
-    b.color = color(p.get("color"), s.tools.foreground);
-    b.background = color(p.get("background"), s.tools.background);
+    b.color = color_param(cmd, p, "color", s.tools.foreground)?;
+    b.background = color_param(cmd, p, "background", s.tools.background)?;
     // local-image: the Clear painting mode erases, with the Eraser's rules.
     b.erase = flag(p, "erase", false) || b.paint_mode == photocraft_paint::brush::PaintMode::Clear;
     b.seed = match p.get("seed").and_then(Value::as_u64) {
@@ -673,7 +656,7 @@ fn mixer_brush(s: &mut Session, p: &Value) -> Result<Value> {
     let (clean, load_after) = (flag(p, "cleanAfterStroke", true), flag(p, "loadAfterStroke", true));
     let mut state = s.tools.mixer.clone();
     if load_after || state.reservoir.is_none() {
-        state.load(color(p.get("color"), s.tools.foreground));
+        state.load(color_param(cmd, p, "color", s.tools.foreground)?);
     }
     let id = if crate::channel_cmds::is_channel_target(p) { None } else { Some(layer_id(s, p)?) };
     let stroke = Stroke { brush, points: pts };

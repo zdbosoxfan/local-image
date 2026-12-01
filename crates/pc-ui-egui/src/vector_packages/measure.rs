@@ -360,7 +360,7 @@ fn key() -> egui::Id {
 pub fn bridge(ctx: &egui::Context) -> Bridge {
     ctx.data(|d| d.get_temp(key())).unwrap_or_default()
 }
-pub fn activate(app: &crate::PhotocraftApp, ctx: &egui::Context, mode: Mode) {
+pub(crate) fn activate(app: &crate::PhotocraftApp, ctx: &egui::Context, mode: Mode) {
     let mut b = bridge(ctx);
     b.state.cancel();
     b.mode = Some(mode);

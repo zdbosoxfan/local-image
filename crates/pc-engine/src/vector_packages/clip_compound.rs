@@ -597,12 +597,15 @@ pub fn edit_selection(s: &mut Session, c: &Capture, mask: bool) -> Result<Vec<La
 pub(crate) fn specs() -> Vec<CommandSpec> {
     macro_rules! spec {
         ($id:expr, $label:expr, $run:expr, $journal:expr) => {
+            spec!($id, $label, "{document,revision,layers}", $run, $journal)
+        };
+        ($id:expr, $label:expr, $params:expr, $run:expr, $journal:expr) => {
             CommandSpec {
                 id: $id,
                 label: $label,
                 menu: &[],
                 shortcut: None,
-                params: "captured document/revision/layers; see integration/35.md",
+                params: $params,
                 enabled: crate::vector_cmds::has_doc,
                 run: $run,
                 journal: $journal,
@@ -617,6 +620,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         spec!(
             "object.moveInside",
             "Move Inside",
+            "{capture:{document,revision,layers},target}",
             |s, p| {
                 let r: MoveRequest = serde_json::from_value(p.clone()).map_err(|e| bad(e.to_string()))?;
                 publish(s, prepare(s, &r.capture, &Action::MoveInside(r.target))?, "Move Inside")
@@ -627,6 +631,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         spec!(
             "object.fillRule",
             "Fill Rule",
+            "{capture:{document,revision,layers},rule}",
             |s, p| {
                 let r: RuleRequest = serde_json::from_value(p.clone()).map_err(|e| bad(e.to_string()))?;
                 publish(s, prepare(s, &r.capture, &Action::FillRule(r.rule))?, "Change Fill Rule")
@@ -636,6 +641,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         spec!(
             "object.draw.insert",
             "Draw Object",
+            "{capture:{document,revision,layers},mode,target?,layer,path,fill?,stroke?}",
             |s, p| {
                 let r: DrawRequest = serde_json::from_value(p.clone()).map_err(|e| bad(e.to_string()))?;
                 publish(s, preview_draw(s, &r)?, "Draw Object")

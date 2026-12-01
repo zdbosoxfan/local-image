@@ -25,6 +25,18 @@ fn flat(layers: &[Layer]) -> Vec<&Layer> {
     }
     out
 }
+/// Every text layer in the tree, in draw order.
+fn text_layers(layers: &[Layer]) -> Vec<&photocraft_doc::TextLayer> {
+    flat(layers).into_iter().filter_map(|layer| if let LayerContent::Text(text) = &layer.content { Some(text) } else { None }).collect()
+}
+/// Renders `source` with resvg at its own size, the independent reference renderer.
+fn resvg_pixmap(source: &[u8], dpi: f32) -> resvg::tiny_skia::Pixmap {
+    let tree = usvg::Tree::from_data(source, &usvg::Options { dpi, ..Default::default() }).unwrap();
+    let size = tree.size().to_int_size();
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height()).unwrap();
+    resvg::render(&tree, usvg::Transform::identity(), &mut pixmap.as_mut());
+    pixmap
+}
 
 #[test]
 fn a_clip_over_the_path_budget_is_dropped_with_a_warning_and_the_import_continues() {
@@ -62,8 +74,7 @@ fn editable_font_family_roundtrips_css_string_escapes() {
             .push(Layer::new("Text", LayerContent::Text(photocraft_doc::TextLayer { text: "H".into(), font_family: family.into(), ..Default::default() })));
         let output = export(&doc, &ExportScope::Document, &ExportOptions { text_as_curves: false, ..Default::default() }).unwrap();
         let scene = photocraft_svg::import(&output.bytes, &ImportOptions::default()).unwrap();
-        let layers = flat(&scene.layers);
-        let text = layers.iter().find_map(|layer| if let LayerContent::Text(text) = &layer.content { Some(text) } else { None }).unwrap();
+        let text = text_layers(&scene.layers)[0];
         assert_eq!(text.text.trim(), "H");
         let mut offset = 0;
         let style = text
@@ -138,8 +149,7 @@ fn svg_import_geometry_units_and_editable_text_oracles() {
     let bounds = shape(&s, "box").path.control_bounds().unwrap();
     assert!((bounds.2 - 72.0).abs() < 1e-5 && (bounds.3 - 36.0).abs() < 1e-5, "physical unit bounds {bounds:?}");
     let s = load("editable-text");
-    let layers = flat(&s.layers);
-    let text = layers.iter().find_map(|l| if let LayerContent::Text(t) = &l.content { Some(t) } else { None }).unwrap();
+    let text = text_layers(&s.layers)[0];
     assert_eq!(text.text, "AB");
     assert_eq!(text.runs.len(), 2);
     assert_eq!(text.transform.m, [1.0, 0.0, 0.0, 1.0, 6.0, 28.0]);
@@ -160,7 +170,7 @@ fn svg_import_text_use_css_preserves_draw_order_and_no_marker_art() {
     let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><style>* {fill:blue!important} path {opacity:0.2!important} [data-local-image-svg-source] {fill:red!important} .a {font-size:10px;fill:red} #t {font-weight:bold}</style><defs><text id="t" class="a" x="2" y="12" font-family="Inter">Hi</text></defs><rect id="below" width="10" height="10"/><use href="#t" x="10"/><use href="#t" x="40"/><rect id="above" y="30" width="10" height="10"/><path id="ordinary" d="M70 50h10v10h-10Z"/></svg>"##;
     let s = photocraft_svg::import(svg.as_bytes(), &ImportOptions::default()).unwrap();
     let layers = flat(&s.layers);
-    let texts: Vec<_> = layers.iter().filter_map(|l| if let LayerContent::Text(t) = &l.content { Some(t) } else { None }).collect();
+    let texts = text_layers(&s.layers);
     assert_eq!(texts.len(), 2);
     assert_eq!(texts[0].transform.m[4], 12.0);
     assert_eq!(texts[1].transform.m[4], 42.0);
@@ -552,10 +562,7 @@ fn svg_import_duplicate_use_and_text_ids_follow_first_binding() {
     assert_eq!(pixels.get(7, 3)[3], 0., "second duplicate's wider blue shape is not the use target");
     let text = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><defs><text id="t" y="12" font-family="Inter">A</text><text id="t" y="12" font-family="Inter">B</text></defs><use href="#t"/></svg>"##;
     let scene = photocraft_svg::import(text.as_bytes(), &ImportOptions::default()).unwrap();
-    let texts: Vec<_> = flat(&scene.layers)
-        .into_iter()
-        .filter_map(|layer| if let LayerContent::Text(text) = &layer.content { Some(text.text.as_str()) } else { None })
-        .collect();
+    let texts: Vec<_> = text_layers(&scene.layers).into_iter().map(|text| text.text.as_str()).collect();
     assert_eq!(texts, ["A"]);
 }
 
@@ -574,9 +581,7 @@ fn svg_import_duplicate_resources_match_downstream_last_recognized_binding() {
     assert_eq!(pixels.get(1, 5)[3], 0.);
     assert_eq!(pixels.get(6, 5), [0., 1., 0., 1.]);
     // Independent downstream renderer confirms the observed 0.45.1 resource policy.
-    let tree = usvg::Tree::from_str(source, &usvg::Options::default()).unwrap();
-    let mut reference = resvg::tiny_skia::Pixmap::new(8, 8).unwrap();
-    resvg::render(&tree, usvg::Transform::identity(), &mut reference.as_mut());
+    let reference = resvg_pixmap(source.as_bytes(), 96.);
     for (x, y) in [(2, 1), (1, 5), (6, 5)] {
         let expected = reference.pixels()[(y * 8 + x) as usize];
         let actual = pixels.get(x, y);
@@ -639,9 +644,7 @@ fn svg_import_namespace_less_whitespace_use_cannot_hide_duplicate_expansion() {
         let scene = photocraft_svg::import(source.as_bytes(), &options).unwrap();
         let pixels = photocraft_compose::flatten(&document(scene));
         assert_eq!(pixels.get(0, 0), expected_pixel);
-        let tree = usvg::Tree::from_str(source, &usvg::Options::default()).unwrap();
-        let mut reference = resvg::tiny_skia::Pixmap::new(2, 2).unwrap();
-        resvg::render(&tree, usvg::Transform::identity(), &mut reference.as_mut());
+        let reference = resvg_pixmap(source.as_bytes(), 96.);
         for y in 0..2 {
             for x in 0..2 {
                 let expected = reference.pixels()[(y * 2 + x) as usize];
@@ -711,10 +714,8 @@ fn svg_import_resolved_duplicate_id_corpus_cases_keep_their_art() {
         let scene = photocraft_svg::import(&source, &options).unwrap();
         assert!(scene.warnings.iter().any(|warning| warning.feature == "duplicate-id"));
         let cpu = photocraft_compose::flatten(&document(scene));
-        let tree = usvg::Tree::from_data(&source, &usvg::Options { dpi: 96., ..Default::default() }).unwrap();
-        let size = tree.size().to_int_size();
-        let mut reference = resvg::tiny_skia::Pixmap::new(size.width(), size.height()).unwrap();
-        resvg::render(&tree, usvg::Transform::identity(), &mut reference.as_mut());
+        let reference = resvg_pixmap(&source, 96.);
+        let width = reference.width();
         if name.contains("/stroke/") {
             for (x, y) in [(100, 40), (40, 100), (100, 100)] {
                 let pixel = cpu.get(x, y);
@@ -722,7 +723,7 @@ fn svg_import_resolved_duplicate_id_corpus_cases_keep_their_art() {
                     pixel[3] > 0.99 && pixel[0] < 0.001 && pixel[2] < 0.001 && (0.49..0.51).contains(&pixel[1]),
                     "green fallback/underlying stroke missing: {name} {pixel:?}"
                 );
-                let expected = reference.pixels()[(y as u32 * size.width() + x as u32) as usize];
+                let expected = reference.pixels()[(y as u32 * width + x as u32) as usize];
                 assert_eq!([expected.red(), expected.green(), expected.blue(), expected.alpha()], [0, 128, 0, 255]);
             }
             assert_eq!(cpu.get(50, 50)[3], 0.);
@@ -731,7 +732,7 @@ fn svg_import_resolved_duplicate_id_corpus_cases_keep_their_art() {
             let mut error = 0.0;
             for y in (20..180).step_by(10) {
                 for x in (20..180).step_by(10) {
-                    let at = (y * size.width() as i32 + x) as usize;
+                    let at = (y * width as i32 + x) as usize;
                     let pixel = reference.pixels()[at];
                     let channels = [pixel.red(), pixel.green(), pixel.blue()];
                     if pixel.alpha() != 255 || channels.iter().max().unwrap() - channels.iter().min().unwrap() < 32 {
@@ -739,7 +740,7 @@ fn svg_import_resolved_duplicate_id_corpus_cases_keep_their_art() {
                     }
                     if [-1, 0, 1]
                         .into_iter()
-                        .any(|dy| [-1, 0, 1].into_iter().any(|dx| reference.pixels()[((y + dy) * size.width() as i32 + x + dx) as usize].alpha() != 255))
+                        .any(|dy| [-1, 0, 1].into_iter().any(|dx| reference.pixels()[((y + dy) * width as i32 + x + dx) as usize].alpha() != 255))
                     {
                         continue;
                     }
@@ -780,9 +781,7 @@ fn svg_import_removed_text_descendant_ids_cannot_hide_duplicate_expansion() {
     let start = small.find("<text").unwrap();
     let end = small.find("</text>").unwrap() + "</text>".len();
     let prepared = format!("{}<g id='retained'/>{}", &small[..start], &small[end..]);
-    let tree = usvg::Tree::from_str(&prepared, &usvg::Options::default()).unwrap();
-    let mut reference = resvg::tiny_skia::Pixmap::new(2, 2).unwrap();
-    resvg::render(&tree, usvg::Transform::identity(), &mut reference.as_mut());
+    let reference = resvg_pixmap(prepared.as_bytes(), 96.);
     assert_eq!(reference.pixels()[0].red(), 255);
     assert_eq!(reference.pixels()[0].alpha(), 255);
     let hostile = graph(8);
@@ -806,15 +805,13 @@ fn svg_text_content_respects_display_visibility_opacity_and_metadata() {
             "<svg xmlns='http://www.w3.org/2000/svg' width='400' height='100'><style>.gone{{display:none}}</style><text x='10' y='40' font-family='Inter'>{body}</text></svg>"
         );
         let scene = photocraft_svg::import(source.as_bytes(), &ImportOptions::default()).unwrap();
-        let layers = flat(&scene.layers);
-        let text = layers.iter().find_map(|layer| if let LayerContent::Text(text) = &layer.content { Some(text) } else { None }).unwrap();
+        let text = text_layers(&scene.layers)[0];
         assert_eq!(text.text, expected);
         assert_eq!(text.runs.iter().map(|run| run.style.color.alpha).collect::<Vec<_>>(), alphas);
     }
     let source = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='80'><text visibility='hidden' x='10' y='40' font-family='Inter'>H<tspan visibility='visible'>V</tspan>I</text></svg>";
     let scene = photocraft_svg::import(source.as_bytes(), &ImportOptions::default()).unwrap();
-    let layers = flat(&scene.layers);
-    let text = layers.iter().find_map(|layer| if let LayerContent::Text(text) = &layer.content { Some(text) } else { None }).unwrap();
+    let text = text_layers(&scene.layers)[0];
     assert_eq!(text.text, "HVI");
     assert_eq!(text.runs.iter().map(|run| run.style.color.alpha).collect::<Vec<_>>(), [0., 1., 0.]);
     let rendered = photocraft_compose::flatten(&document(scene));
@@ -895,7 +892,6 @@ fn svg_nested_fractional_text_opacity_preserves_grouped_overlap_and_hidden_runs(
 /// quickly, imported or refused.
 #[test]
 fn svg_deep_nesting_and_backtracking_selectors_finish_quickly() {
-    use photocraft_doc::vector_design::exchange::ImportOptions;
     let start = std::time::Instant::now();
     for n in [40, 100_000] {
         let svg = format!(

@@ -39,62 +39,46 @@ pub fn weekday(iso: &str) -> Option<&'static str> {
 /// written back as a clean-looking time.
 pub fn shift_iso(iso: &str, secs: i64) -> Option<String> {
     let iso = iso.trim();
-    let tail = iso.get(tail_start(iso)?..)?;
-    let t = iso_seconds(iso)?.checked_add(secs)?;
+    let (t, end) = parse_whole(iso)?;
+    let t = t.checked_add(secs)?;
     let (first, last) = (iso_seconds("0000-01-01T00:00:00")?, iso_seconds("9999-12-31T23:59:59")?);
     if !(first..=last).contains(&t) {
         return None;
     }
-    Some(format!("{}{tail}", civil(t)))
+    Some(format!("{}{}", civil(t), &iso[end..]))
 }
 
-/// Where the part of an ISO time that [`shift_iso`] keeps as it was (fraction, zone) starts, or
-/// `None` unless `iso` is a date alone (`2026-01-01`) or a date and `HH:MM`, optional `:SS` with
-/// an optional fraction (`.5`), and an optional zone (`Z`, `+02:00`, `-0500`, `+02`), and nothing after.
-fn tail_start(iso: &str) -> Option<usize> {
-    let b = iso.as_bytes();
-    let digits = |x: &[u8]| !x.is_empty() && x.iter().all(u8::is_ascii_digit);
-    let digits_at = |a: usize, z: usize| b.get(a..z).is_some_and(digits);
-    let at = |i: usize, c: u8| b.get(i) == Some(&c);
-    if !(digits_at(0, 4) && at(4, b'-') && digits_at(5, 7) && at(7, b'-') && digits_at(8, 10)) {
-        return None;
-    }
-    if b.len() == 10 {
-        return Some(10);
-    }
-    if !((at(10, b'T') || at(10, b' ')) && digits_at(11, 13) && at(13, b':') && digits_at(14, 16)) {
-        return None;
-    }
-    // the seconds are optional (`10:00+02:00`): without them the tail starts right after the minutes
-    let start = if !at(16, b':') {
-        16
-    } else if digits_at(17, 19) {
-        19
-    } else {
-        return None;
-    };
-    let mut zone = b.get(start..)?;
+/// [`parse_iso`] of a time that reads in full: a date alone (`2026-01-01`), or a date and `HH:MM`,
+/// optional `:SS` with an optional fraction (`.5`), and an optional zone (`Z`, `+02:00`, `-0500`,
+/// `+02`), and nothing after.
+fn parse_whole(s: &str) -> Option<(i64, usize)> {
+    let (t, end) = parse_iso(s)?;
+    let mut rest = s.as_bytes().get(end..)?;
     // a fraction only after the seconds: `10:00.5` is half a minute, not half a second
-    if let ([b'.', rest @ ..], 19) = (zone, start) {
-        let n = rest.iter().take_while(|c| c.is_ascii_digit()).count();
-        zone = rest.get(n..)?;
+    if let (19, [b'.', frac @ ..]) = (end, rest) {
+        let n = frac.iter().take_while(|c| c.is_ascii_digit()).count();
         if n == 0 {
             return None;
         }
+        rest = &frac[n..];
     }
-    let ok = match zone {
-        [] | [b'Z'] => true,
+    let digits = |x: &[u8]| x.iter().all(u8::is_ascii_digit);
+    let ok = match rest {
+        [] => true,
+        // a zone only after a time
+        _ if end == 10 => false,
+        [b'Z'] => true,
         [b'+' | b'-', h1, h2, b':', m1, m2] => digits(&[*h1, *h2, *m1, *m2]),
         [b'+' | b'-', hm @ ..] => matches!(hm.len(), 2 | 4) && digits(hm),
         _ => false,
     };
-    ok.then_some(start)
+    ok.then_some((t, end))
 }
 
 /// Normalize user input to `YYYY-MM-DDTHH:MM:SS` (accepts a space instead of `T`, missing
-/// seconds or time). `None` if it isn't a valid date.
+/// seconds or time). `None` if it isn't a valid date or doesn't read in full.
 pub fn normalize_iso(s: &str) -> Option<String> {
-    let t = iso_seconds(s)?;
+    let (t, _) = parse_whole(s.trim())?;
     let out = civil(t);
     // reject impossible dates that the arithmetic silently rolls over (2026-02-30)
     if out.get(..10) != s.trim().get(..10) {
@@ -141,16 +125,35 @@ pub fn group_label(key: &str) -> String {
 }
 
 /// Seconds since 1970-01-01 for an ISO 8601 local time (`2026-04-01T10:00:00`, `2026-04-01 10:00`,
-/// `2026-04-01`; fractions and zone suffixes are ignored). `None` if it doesn't parse.
+/// `2026-04-01`; fractions and zone suffixes are ignored). It reads what it can, for sorting: a time
+/// cut short is left out and seconds that don't read count as 0. `None` if it doesn't parse.
 pub fn iso_seconds(s: &str) -> Option<i64> {
-    let s = s.trim();
+    parse_iso(s.trim()).map(|(t, _)| t)
+}
+
+/// `iso_seconds` of a trimmed string, and the byte length of the date and time it read (what
+/// follows is the fraction and zone).
+fn parse_iso(s: &str) -> Option<(i64, usize)> {
+    let at = |i: usize, sep: &[u8]| s.as_bytes().get(i).is_some_and(|c| sep.contains(c));
     let num = |a: usize, b: usize| -> Option<i64> { s.get(a..b).filter(|x| x.bytes().all(|c| c.is_ascii_digit())).and_then(|x| x.parse().ok()) };
+    if !at(4, b"-") || !at(7, b"-") {
+        return None;
+    }
     let (y, m, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
-    let (hh, mm, ss) =
-        if s.len() >= 16 { (num(11, 13)?, num(14, 16)?, if s.get(16..17) == Some(":") { num(17, 19).unwrap_or(0) } else { 0 }) } else { (0, 0, 0) };
+    let (hh, mm, ss, end) = if s.len() < 16 {
+        (0, 0, 0, 10)
+    } else if at(10, b"T ") && at(13, b":") {
+        let (hh, mm) = (num(11, 13)?, num(14, 16)?);
+        match num(17, 19).filter(|_| at(16, b":")) {
+            Some(ss) => (hh, mm, ss, 19),
+            None => (hh, mm, 0, 16),
+        }
+    } else {
+        return None;
+    };
     if hh >= 24 || mm >= 60 || ss >= 60 {
         return None;
     }
@@ -162,5 +165,5 @@ pub fn iso_seconds(s: &str) -> Option<i64> {
     let doy = (153 * mp + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+    Some((days * 86_400 + hh * 3600 + mm * 60 + ss, end))
 }

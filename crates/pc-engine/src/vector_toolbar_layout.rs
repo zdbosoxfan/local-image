@@ -267,6 +267,7 @@ pub const ACCELERATORS: &[Binding] = &[
     b("Cmd+Alt+7", "object.clippingMask.release"),
     b("Cmd+8", "object.compoundPath.make"),
     b("Cmd+Alt+Shift+8", "object.compoundPath.release"),
+    b("Cmd+Alt+X", "ui.vector.livePaint.make"),
 ];
 pub fn tool_bindings(preset: Preset) -> &'static [Binding] {
     match preset {

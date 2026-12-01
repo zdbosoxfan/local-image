@@ -11,6 +11,19 @@ updates:
     groups:
       cargo-minor-patch:
         update-types: [minor, patch]
+  # The fuzz crates are standalone workspaces with their own lockfiles (see nightly.yml).
+  - package-ecosystem: cargo
+    directories:
+      - /crates/lc-meta/fuzz
+      - /crates/lc-raw/fuzz
+      - /crates/pc-codecs/fuzz
+      - /crates/pc-format/fuzz
+      - /crates/pc-svg/fuzz
+    schedule:
+      interval: weekly
+    groups:
+      fuzz-minor-patch:
+        update-types: [minor, patch]
   # Workflow actions are pinned to full commit SHAs with the tag in a trailing comment;
   # Dependabot updates both.
   - package-ecosystem: github-actions

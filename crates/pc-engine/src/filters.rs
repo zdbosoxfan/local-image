@@ -173,14 +173,14 @@ pub fn apply_filter_to_surface_in(
     // before any resolver below reads a file they name.
     crate::jobs::authorize_render_command(id, params)?;
     if id == crate::develop_filter_cmds::DEVELOP {
-        return Ok(crate::develop_filter_cmds::apply_to_surface(id, params, surf, canvas, profile));
+        return crate::develop_filter_cmds::apply_to_surface(id, params, surf, canvas, profile);
     }
     // Liquify / Puppet Warp / Perspective Warp smart filters (distort_cmds).
     if let Some(out) = crate::distort_cmds::apply_to_surface(id, params, surf, canvas) {
         return Ok(Some(out));
     }
     // Lens Correction / Adaptive Wide Angle / Camera Raw smart filters (lens_cmds).
-    if let Some(out) = crate::lens_cmds::apply_to_surface_in(id, params, surf, canvas, profile) {
+    if let Some(out) = crate::lens_cmds::apply_to_surface_in(id, params, surf, canvas, profile)? {
         return Ok(Some(out));
     }
     // Image › Adjustments recorded as smart filters (Levels, Curves, Shadows/Highlights… from PSD).

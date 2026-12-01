@@ -678,7 +678,6 @@
 	Tool Presets	Preset Alat
 	Tools	Alat
 	About Local Image	Tentang Local Image
-	Local Image Website	Situs Web Local Image
 	Local Image on GitHub	Local Image di GitHub
 	ArtCraft Website	Situs Web ArtCraft
 	Join the ArtCraft Discord…	Gabung ke Discord ArtCraft…
@@ -1583,7 +1582,6 @@
 	Pen Tilt	Kemiringan Pena
 	Pen Tool	Alat Pen
 	Photo	Foto
-	Local Image website	Situs web Local Image
 	Picas	Pica
 	Pillow Emboss	Pillow Emboss
 	Pixel Replacement	Penggantian Piksel
@@ -2788,6 +2786,7 @@ cameraRaw	Blending	Pembauran
 	References · {n}/{max}	Referensi · {n}/{max}
 	Refine	Perhalus
 	Refine model: {why}	Model perhalus: {why}
+	Refine not supported ({reason})	Perhalus tidak didukung ({reason})
 	Refine strength	Kekuatan perhalus
 	Refine with	Perhalus dengan
 	Refine:	Perhalus:
@@ -2881,6 +2880,12 @@ cameraRaw	Blending	Pembauran
 	{n} h ago	{n} jam lalu
 	{n} images	{n} gambar
 	{n} images in {folder}	{n} gambar di {folder}
+	{folder} has no images Local Image can open.	{folder} tidak berisi gambar yang dapat dibuka Local Image.
+	Example: {name}	Contoh: {name}
+	Overwrite	Timpa
+	Skip	Lewati
+	Use a file name with {name} and/or {counter}, without folders, unknown tokens, reserved names or invalid filename characters.	Gunakan nama berkas dengan {name} dan/atau {counter}, tanpa folder, token tak dikenal, nama yang dicadangkan, atau karakter yang tidak valid.
+	Choose PNG, TIFF or PSD	Pilih PNG, TIFF, atau PSD
 	{n} min ago	{n} menit lalu
 	{n} models	{n} model
 	{n} refs	{n} referensi

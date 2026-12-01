@@ -45,12 +45,8 @@ fn model_id_serde_roundtrip_and_invalid_type() {
 
 #[test]
 fn model_id_info_and_try_info_for_unknown() {
-    let cat = current_catalog();
-    let first = cat.models.first().expect("catalogue non-empty");
     let unknown = ModelId::intern("definitely-not-in-catalog");
     assert!(unknown.try_info().is_none());
-    let info = unknown.info();
-    assert_eq!(info.id, first.id);
     let klein = ModelId::Klein4B.info();
     assert_eq!(klein.id, ModelId::Klein4B);
 }

@@ -42,9 +42,9 @@ fn geometry_oracles_detect_crossing_and_distance() -> TestResult {
     let a = Path::new(vec![Subpath::polygon(&[(0., 0.), (10., 0.), (10., 10.), (0., 10.)])]);
     let b = a.transform(&photocraft_geom::Affine::translate(2., 0.));
     assert!((hausdorff(&a, &b, 64)? - 2.).abs() < 1e-6);
-    assert!(self_intersections(&a).is_empty());
+    assert!(self_intersections(&a)?.is_empty());
     let bow = Path::new(vec![Subpath::polygon(&[(0., 0.), (10., 10.), (0., 10.), (10., 0.)])]);
-    assert!(!self_intersections(&bow).is_empty());
+    assert!(!self_intersections(&bow)?.is_empty());
     assert_eq!(node_count(&a), 4);
     assert!(is_finite(&a));
     assert!((delta_e([255; 3], [0; 3]) - 100.).abs() < 1e-5);
@@ -53,7 +53,15 @@ fn geometry_oracles_detect_crossing_and_distance() -> TestResult {
 }
 
 #[test]
-fn intersection_parameters_locate_original_cubics() {
+fn oracles_reject_inputs_they_cannot_score() {
+    let nan = Path::new(vec![Subpath::polygon(&[(0., 0.), (f64::NAN, 0.), (10., 10.)])]);
+    assert!(self_intersections(&nan).is_err(), "a non-finite path is not a path without crossings");
+    assert!(iou(&[], &[], 0.5).is_err(), "two empty masks do not overlap perfectly");
+    assert!(max_abs_diff(&[], &[]).is_err(), "two empty rasters do not match exactly");
+}
+
+#[test]
+fn intersection_parameters_locate_original_cubics() -> TestResult {
     use kurbo::{CubicBez, ParamCurve};
     use photocraft_doc::Knot;
     use photocraft_geom::Point;
@@ -67,9 +75,10 @@ fn intersection_parameters_locate_original_cubics() {
         .flat_map(|s| s.segments())
         .map(|p| CubicBez::new((p[0].x, p[0].y), (p[1].x, p[1].y), (p[2].x, p[2].y), (p[3].x, p[3].y)))
         .collect();
-    let intersections = self_intersections(&path);
+    let intersections = self_intersections(&path)?;
     assert!(!intersections.is_empty());
     for (a, b, ta, tb) in intersections {
         assert!(curves[a].eval(ta).distance(curves[b].eval(tb)) < 0.1, "parameters {ta}, {tb} do not locate the crossing");
     }
+    Ok(())
 }

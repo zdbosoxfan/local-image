@@ -99,6 +99,12 @@ pub struct ClipConfidence {
     #[serde(serialize_with = "serialize_clip_runs", deserialize_with = "deserialize_clip_runs")]
     pub data: Vec<f32>,
 }
+impl ClipConfidence {
+    /// Non-empty and `data` holds exactly `width * height` values, without overflow.
+    pub fn is_valid(&self) -> bool {
+        self.width > 0 && self.height > 0 && self.width.checked_mul(self.height) == Some(self.data.len())
+    }
+}
 // Lossless runs keep the mostly-unclipped sensor plane small in smart-preview headers.
 fn serialize_clip_runs<S: serde::Serializer>(data: &[f32], serializer: S) -> Result<S::Ok, S::Error> {
     use serde::Serialize;
@@ -1089,8 +1095,9 @@ pub fn before_settings(s: &DevelopSettings) -> DevelopSettings {
     b
 }
 
+/// Whether the settings render in black & white.
 pub fn is_bw(s: &DevelopSettings) -> bool {
-    s.treatment == Treatment::Bw || s.profile.id == "lc.mono" || s.profile.id.starts_with("lc.bw.")
+    s.treatment == Treatment::Bw || profiles::is_bw_look(&s.profile.id)
 }
 
 /// `LIGHTCRAFT_PROFILE` is set: print per-stage timings to stderr.

@@ -33,6 +33,8 @@ const NAMESPACES: &[(&str, &str)] = &[
     ("Iptc4xmpCore", "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"),
     // Read-only: its location structures matter to privacy checks under any prefix.
     ("Iptc4xmpExt", "http://iptc.org/std/Iptc4xmpExt/2008-02-29/"),
+    // Read-only: the Extended XMP link a JPEG's main packet holds.
+    ("xmpNote", "http://ns.adobe.com/xmp/note/"),
     ("lc", LC_NS),
     ("drone-dji", crate::DJI_NS),
     // Read-only: develop settings written by other raw developers (interchange).
@@ -593,6 +595,18 @@ pub fn parse_whole_xmp(s: &str) -> Result<XmpData, XmpError> {
     parse_xmp_within(s, MAX_PROPERTY_KEY_BYTES)
 }
 
+/// The GUID a main packet's `xmpNote:HasExtendedXMP` names, if any. Only the XMP Note namespace counts (a
+/// foreign `HasExtendedXMP` is not a link). A link that occurs more than once or is not 32 hexadecimal digits is
+/// an error, given as the reason the extension is left unread.
+pub(crate) fn extended_xmp_reference(data: &XmpData) -> Result<Option<String>, &'static str> {
+    let Some(values) = data.properties.get("xmpNote:HasExtendedXMP") else { return Ok(None) };
+    let [value] = values.as_slice() else { return Err("a repeated Extended XMP link") };
+    if value.len() != 32 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("an Extended XMP link that isn't 32 hexadecimal digits");
+    }
+    Ok(Some(value.clone()))
+}
+
 fn parse_xmp_within(s: &str, flattened_key_bytes: usize) -> Result<XmpData, XmpError> {
     let s = s.trim_start_matches('\u{feff}');
     let tree = parse_tree(s)?;
@@ -653,10 +667,7 @@ fn parse_xmp_within(s: &str, flattened_key_bytes: usize) -> Result<XmpData, XmpE
         label: first("xmp:Label"),
         ..Default::default()
     };
-    m.iso = num("exif:ISOSpeedRatings").or_else(|| num("exifEX:PhotographicSensitivity")).filter(|v| *v > 0.0).map(|v| v as u32);
-    if let Some(v) = props.get("exif:ISOSpeedRatings").and_then(|v| v.first()).and_then(|s| parse_number(s)) {
-        m.iso = Some(v as u32);
-    }
+    m.iso = [num("exif:ISOSpeedRatings"), num("exifEX:PhotographicSensitivity")].into_iter().flatten().find(|v| *v > 0.0).map(|v| v as u32);
     if let Some(spec) = props.get("exifEX:LensSpecification").filter(|v| v.len() == 4) {
         let v: Vec<f64> = spec.iter().filter_map(|s| parse_number(s)).collect();
         if v.len() == 4 {
@@ -773,7 +784,7 @@ pub fn write_xmp_lc(meta: &Metadata, lc: &[(&str, &str)]) -> String {
     x.push_str("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Local Image\">\n");
     x.push_str(" <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n");
     x.push_str("  <rdf:Description rdf:about=\"\"");
-    for (p, u) in NAMESPACES.iter().skip(2).filter(|(p, _)| !matches!(*p, "crs" | "Iptc4xmpExt")) {
+    for (p, u) in NAMESPACES.iter().skip(2).filter(|(p, _)| !matches!(*p, "crs" | "Iptc4xmpExt" | "xmpNote")) {
         x.push_str(&format!("\n    xmlns:{p}=\"{u}\""));
     }
     x.push_str(">\n");
@@ -1015,6 +1026,24 @@ mod tests {
         assert_eq!(read("").copyright_marked, None);
         assert_eq!(read("maybe").copyright_marked, None);
         assert_eq!(read("True").copyright_url.as_deref(), Some("https://example.org/c"));
+    }
+
+    /// A zero or negative `exif:ISOSpeedRatings` is "no ISO" (as in the EXIF reader), not `Some(0)`, and
+    /// must not hide a valid `exifEX:PhotographicSensitivity`.
+    #[test]
+    fn non_positive_iso_is_ignored() {
+        let read = |attrs: &str| {
+            let x = format!(
+                r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+                <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:exifEX="http://cipa.jp/exif/1.0/" {attrs}/>
+                </rdf:RDF></x:xmpmeta>"#
+            );
+            parse_xmp(&x).unwrap().metadata.iso
+        };
+        assert_eq!(read(r#"exif:ISOSpeedRatings="0" exifEX:PhotographicSensitivity="400""#), Some(400));
+        assert_eq!(read(r#"exif:ISOSpeedRatings="-100""#), None);
+        assert_eq!(read(r#"exif:ISOSpeedRatings="0""#), None);
+        assert_eq!(read(r#"exif:ISOSpeedRatings="200""#), Some(200));
     }
 
     #[test]

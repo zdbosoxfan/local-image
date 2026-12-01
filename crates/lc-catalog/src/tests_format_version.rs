@@ -21,7 +21,7 @@ fn parts() -> (Catalog, String, Catalog) {
     let id = c.photos().next().unwrap().id;
     let op = Op::SetRating { id, rating: 4 };
     c.apply(op.clone()).unwrap();
-    (base, format!("{}\n", encode_record(3, &op)), c)
+    (base, format!("{}\n", encode_record(3, &op).unwrap()), c)
 }
 
 fn snapshot_version(m: &MemStore) -> u64 {
@@ -61,7 +61,7 @@ fn log_without_snapshot_is_refused_untouched() {
     let mut c = Catalog::new();
     let op = photo(&mut c);
     let m = MemStore::new();
-    m.set(LOG, format!("{}\n", encode_record(1, &op)).into_bytes());
+    m.set(LOG, format!("{}\n", encode_record(1, &op).unwrap()).into_bytes());
     assert_refused_as_older(&m);
     // an empty (or blank) log without a snapshot is a library that has nothing yet: it opens
     let m = MemStore::new();
@@ -86,7 +86,7 @@ fn assert_refused_untouched(m: &MemStore) {
     let e = Journal::open(Box::new(m.clone())).err().expect("refused");
     assert!(matches!(e, CatalogError::Newer(_)), "{e:?}");
     let msg = e.to_string();
-    assert!(msg.contains("newer version of LightCraft") && msg.contains("left unchanged"), "{msg}");
+    assert!(msg.contains("newer version of Local Image") && msg.contains("update Local Image") && msg.contains("left unchanged"), "{msg}");
     assert_eq!(*m.files.lock().unwrap(), before, "nothing modified, nothing renamed");
 }
 
@@ -122,7 +122,7 @@ fn unknown_op_in_the_log_is_refused_untouched() {
     };
     let snap = format!("{{\"format\":\"lightcraft-catalog\",\"version\":{VERSION},\"seq\":2,\"catalog\":{}}}\n", base.to_snapshot());
     let id = base.photos().next().unwrap().id;
-    let after = format!("{}\n", encode_record(5, &Op::SetRating { id, rating: 1 }));
+    let after = format!("{}\n", encode_record(5, &Op::SetRating { id, rating: 1 }).unwrap());
     for log in [format!("{log}{}", future(4)), format!("{log}{}{after}", future(4)), format!("{}{log}", future(3))] {
         let m = MemStore::new();
         m.set(SNAPSHOT, snap.clone().into_bytes());

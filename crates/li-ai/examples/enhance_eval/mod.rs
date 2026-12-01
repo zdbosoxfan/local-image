@@ -253,6 +253,7 @@ pub fn run(ai: &Ai, models: &Path, backend: Backend) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     fn metrics_reject_small_mismatched_images_and_huge_border() {
@@ -262,7 +263,6 @@ mod tests {
         assert!(metrics(&RgbaImage::new(32, 32), &image, 2).is_err());
     }
 
-    use super::*;
     #[test]
     fn enhance_evaluation_metrics_match_identity_and_known_error() {
         let a = RgbaImage::from_pixel(32, 32, image::Rgba([128, 128, 128, 255]));

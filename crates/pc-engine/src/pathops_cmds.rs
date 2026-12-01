@@ -86,11 +86,32 @@ fn bool_op(p: &Value, cmd: &str) -> Result<Option<ops::BoolOp>> {
     )
 }
 fn join_option(p: &Value, cmd: &str) -> Result<ops::Join> {
-    Ok(match p.get("join").and_then(Value::as_str).unwrap_or("miter") {
+    let invalid = || bad(cmd, "join must be miter|round|bevel");
+    let join = match p.get("join") {
+        None => "miter",
+        Some(v) => v.as_str().ok_or_else(invalid)?,
+    };
+    Ok(match join {
         "miter" => ops::Join::Miter,
         "round" => ops::Join::Round,
         "bevel" => ops::Join::Bevel,
-        _ => return Err(bad(cmd, "join must be miter|round|bevel")),
+        _ => return Err(invalid()),
+    })
+}
+/// The Pathfinder operation and the name its results take.
+fn pathfinder_op(p: &Value, cmd: &str) -> Result<(ops::PathfinderOp, &'static str)> {
+    let invalid = || bad(cmd, "op must be trim|merge|crop|outline|minusBack");
+    let op = match p.get("op") {
+        None => "trim",
+        Some(v) => v.as_str().ok_or_else(invalid)?,
+    };
+    Ok(match op {
+        "trim" => (ops::PathfinderOp::Trim, "Trim"),
+        "merge" => (ops::PathfinderOp::Merge, "Merge"),
+        "crop" => (ops::PathfinderOp::Crop, "Crop"),
+        "outline" => (ops::PathfinderOp::Outline, "Outline"),
+        "minusBack" => (ops::PathfinderOp::MinusBack, "Minus Back"),
+        _ => return Err(invalid()),
     })
 }
 fn generated_result_name(operation: Operation, p: &Value, cmd: &str) -> Result<Option<String>> {
@@ -114,14 +135,7 @@ fn generated_result_name(operation: Operation, p: &Value, cmd: &str) -> Result<O
             Some(ops::BoolOp::Xor) => "Xor",
             None => "Divide",
         },
-        Operation::Pathfinder => match p.get("op").and_then(Value::as_str).unwrap_or("trim") {
-            "trim" => "Trim",
-            "merge" => "Merge",
-            "crop" => "Crop",
-            "outline" => "Outline",
-            "minusBack" => "Minus Back",
-            _ => return Ok(None), // the existing geometry preflight reports invalid operations
-        },
+        Operation::Pathfinder => pathfinder_op(p, cmd)?.1,
         _ => return Ok(None),
     };
     Ok(Some(name.into()))
@@ -196,14 +210,7 @@ fn run(s: &mut Session, p: &Value, operation: Operation, cmd: &str, label: &str)
             if paths.len() < 2 {
                 return Err(bad(cmd, "pathfinder requires at least two shape layers"));
             }
-            let op = match p.get("op").and_then(Value::as_str).unwrap_or("trim") {
-                "trim" => ops::PathfinderOp::Trim,
-                "merge" => ops::PathfinderOp::Merge,
-                "crop" => ops::PathfinderOp::Crop,
-                "outline" => ops::PathfinderOp::Outline,
-                "minusBack" => ops::PathfinderOp::MinusBack,
-                _ => return Err(bad(cmd, "op must be trim|merge|crop|outline|minusBack")),
-            };
+            let (op, _) = pathfinder_op(p, cmd)?;
             // Merge paint keys follow appearance equality. All results inherit the bottom layer's
             // appearance, as required by Local Image's Geometry contract.
             let mut keys = Vec::new();
@@ -527,5 +534,33 @@ mod validation_tests {
         }
         assert!(matches!(bool_op(&json!({}), "test").unwrap(), Some(ops::BoolOp::Union)));
         assert!(bool_op(&json!({"op":"divide"}), "test").unwrap().is_none());
+    }
+
+    #[test]
+    fn pathfinder_op_and_offset_join_reject_present_non_strings() {
+        let mut doc =
+            photocraft_doc::Document::new("strict", photocraft_doc::Size::new(96, 96), photocraft_doc::ColorMode::Rgb, photocraft_doc::SampleType::U8);
+        let mut ids = Vec::new();
+        for x in [10., 30.] {
+            let layer = Layer::new(
+                "Source",
+                LayerContent::Shape(photocraft_doc::ShapeLayer {
+                    path: photocraft_vector::shapes::rect(x, 10., 40., 40.),
+                    fill: Some(photocraft_doc::Fill::Solid(photocraft_doc::Color::BLACK)),
+                    ..Default::default()
+                }),
+            );
+            ids.push(layer.id.0);
+            doc.layers.push(layer);
+        }
+        let mut s = Session::new();
+        s.add_document(doc, None);
+        let before = s.active().unwrap().doc.clone();
+        for value in [json!(null), json!(true), json!(5), json!([]), json!({})] {
+            assert!(s.execute("path.pathfinder", json!({"layers":ids,"op":value})).is_err(), "op {value}");
+            assert!(s.execute("path.offset", json!({"layers":[ids[0]],"delta":2,"join":value})).is_err(), "join {value}");
+            assert_eq!(s.active().unwrap().doc, before, "{value}");
+        }
+        assert!(s.execute("path.pathfinder", json!({"layers":ids})).is_ok(), "an absent op still means trim");
     }
 }

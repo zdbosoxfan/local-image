@@ -4,12 +4,7 @@ use egui::{Event, Modifiers, PointerButton};
 use egui_kittest::Harness;
 use photocraft_doc::{Color, ColorMode, Document, Layer, LayerContent, SampleType, ShapeLayer, Size};
 use photocraft_engine::{Session, toolsets::Persona};
-use photocraft_ui_egui::{
-    PhotocraftApp,
-    canvas::ViewXform,
-    gpu_canvas::GpuCanvas,
-    measure::{self, Mode},
-};
+use photocraft_ui_egui::{PhotocraftApp, Tool, canvas::ViewXform, gpu_canvas::GpuCanvas, measure};
 use std::sync::{Arc, Mutex};
 type H = Harness<'static, PhotocraftApp>;
 fn harness() -> (H, GpuCanvas) {
@@ -85,13 +80,11 @@ fn pixels(h: &mut H, gpu: &GpuCanvas) -> Vec<[f32; 4]> {
     actual
 }
 #[test]
-#[ignore = "fails: the Measure overlay triggers a gpu-move-offset document refresh"]
 fn measure44_full_app_rtx_overlay_live_release_hover_and_no_layer_render() {
     let _gpu_gate = crate::gpu_lock();
 
     let (mut h, gpu) = harness();
-    let ctx = h.ctx.clone();
-    measure::activate(h.state(), &ctx, Mode::Measure);
+    h.state_mut().ui.tool = Tool::Measure;
     h.run_steps(3);
     let doc = h.state().session.active().unwrap().doc.clone();
     let rev = h.state().session.active().unwrap().revision;
@@ -113,7 +106,7 @@ fn measure44_full_app_rtx_overlay_live_release_hover_and_no_layer_render() {
     assert!(!measure::bridge(&h.ctx).state.captured());
     assert_eq!(measure::bridge(&h.ctx).state.line, b.state.line);
     pixels(&mut h, &gpu);
-    measure::activate(h.state(), &ctx, Mode::Area);
+    h.state_mut().ui.tool = Tool::Area;
     pointer(&mut h, [60., 20.], None);
     assert_eq!(measure::bridge(&h.ctx).state.area.unwrap().area, 5000.);
     h.render().unwrap();
@@ -133,11 +126,10 @@ fn measure44_full_app_release_warm_pointer_frames_under_16ms() {
     }
 
     let (mut h, gpu) = harness();
-    let ctx = h.ctx.clone();
-    measure::activate(h.state(), &ctx, Mode::Measure);
+    h.state_mut().ui.tool = Tool::Measure;
     h.run_steps(3);
     pointer(&mut h, [20., 20.], Some(true));
-    assert!(measure::bridge(&ctx).state.captured(), "production route required");
+    assert!(measure::bridge(&h.ctx).state.captured(), "production route required");
     h.render().unwrap();
     h.state_mut().perf.last_refresh = "";
     let mut times = Vec::new();

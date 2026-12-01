@@ -83,28 +83,22 @@ pub fn parse_preset_file(name: &str, bytes: &[u8]) -> Result<Vec<Preset>, String
     Ok(out)
 }
 
-/// Expand files/folders (recursively) into preset files (`.lcpreset`, `.xmp`).
+/// Expand files/folders (recursively, bounded: see [`crate::walk`]) into preset files
+/// (`.lcpreset`, `.xmp`).
 pub fn expand_preset_paths(paths: &[String]) -> Vec<String> {
-    fn walk(p: &Path, out: &mut Vec<String>, top: bool) {
-        if p.is_dir() {
-            let Ok(rd) = std::fs::read_dir(p) else { return };
-            let mut v: Vec<_> = rd.flatten().map(|e| e.path()).collect();
-            v.sort();
-            for c in v {
-                if !c.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
-                    walk(&c, out, false);
-                }
-            }
-        } else {
-            let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-            if top || ext == LCPRESET_EXT || ["xmp", "lrtemplate", "zip", "lmp", "mplumpack"].contains(&ext.as_str()) {
-                out.push(p.to_string_lossy().to_string());
-            }
-        }
-    }
+    let preset_file = |p: &Path| {
+        let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        ext == LCPRESET_EXT || ["xmp", "lrtemplate", "zip", "lmp", "mplumpack"].contains(&ext.as_str())
+    };
     let mut out = Vec::new();
     for p in paths {
-        walk(Path::new(p), &mut out, true);
+        let path = Path::new(p);
+        if path.is_dir() {
+            let w = crate::walk::files_in(path, None, crate::walk::Limits::default(), preset_file);
+            out.extend(w.files.into_iter().map(|f| f.to_string_lossy().to_string()));
+        } else {
+            out.push(p.clone());
+        }
     }
     out
 }
@@ -583,6 +577,17 @@ mod tests {
         d
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_link_loop_lists_each_preset_once() {
+        let d = dir("loop");
+        std::fs::write(d.join("a.lcpreset"), "{}").unwrap();
+        std::os::unix::fs::symlink(".", d.join("loop")).unwrap();
+        let found = expand_preset_paths(&[d.to_string_lossy().to_string()]);
+        assert_eq!(found, vec![d.join("a.lcpreset").to_string_lossy().to_string()]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn lcpreset_export_import_roundtrip_keeps_groups() {
         let d = dir("rt");
@@ -616,6 +621,34 @@ mod tests {
         let r = s.execute("preset.import", &json!({"paths": [file.to_string_lossy()]})).unwrap();
         assert_eq!((r["skipped"].as_u64(), s.presets.len()), (Some(2), n));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_preset_file_past_the_size_cap_is_refused() {
+        let d = dir("too-large");
+        let mut s = Session::with_demo();
+        s.execute("preset.create", &json!({"name": "Padded"})).unwrap();
+        let file = d.join("padded.lcpreset");
+        s.execute("preset.export", &json!({"path": file.to_string_lossy()})).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&file).unwrap().set_len(li_fs::read::MAX_FILE_BYTES + 1).unwrap();
+        let r = Session::new().execute("preset.import", &json!({"paths": [d.to_string_lossy()]})).unwrap();
+        assert_eq!(r["imported"], json!([]), "{}", r["imported"]);
+        assert_eq!(r["failed"][0][0], file.to_string_lossy().as_ref());
+        assert!(r["failed"][0][1].as_str().unwrap().contains("memory limit"), "{}", r["failed"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_preset_created_after_a_delete_gets_its_own_id() {
+        let mut s = Session::with_demo();
+        let create = |s: &mut Session, name: &str| s.execute("preset.create", &json!({"name": name})).unwrap()["id"].as_str().unwrap().to_string();
+        let a = create(&mut s, "A");
+        let b = create(&mut s, "B");
+        s.execute("preset.delete", &json!({"id": a})).unwrap();
+        let b2 = create(&mut s, "B");
+        assert_ne!(b2, b);
+        s.execute("preset.delete", &json!({"id": b2})).unwrap();
+        assert!(s.presets.iter().any(|p| p.id == b), "deleting the new preset keeps the older one");
     }
 
     #[test]

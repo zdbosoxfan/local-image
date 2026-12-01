@@ -153,7 +153,7 @@ fn v6_settings_map_onto_brush_sections() {
         assert_eq!((sc.count, sc.scatter.jitter, sc.scatter.control, sc.scatter.fade_steps, sc.count_jitter.jitter), (3, 2.5, Control::Fade, 40, 0.5));
         let tx = &b.texture;
         assert!(tx.enabled && tx.each_tip && tx.invert);
-        assert_eq!((tx.scale, tx.brightness, tx.contrast, tx.mode, tx.depth), (1.5, -0.5, 0.5, MaskMode::ColorBurn, 0.6));
+        assert_eq!((tx.scale, tx.brightness, tx.contrast, tx.mode, tx.depth), (1.5, -0.5, 0.25, MaskMode::ColorBurn, 0.6));
         assert_eq!((tx.depth_jitter.jitter, tx.depth_jitter.minimum), (0.3, 0.2));
         let Pattern::Tile(pt) = &tx.pattern else { panic!("embedded pattern expected, got {:?}", tx.pattern) };
         assert_eq!((pt.width, pt.height, pt.data[3]), (4, 2, 65535));
@@ -308,4 +308,21 @@ fn dual_brush_spacing_comes_from_its_tip() {
     assert!((b.dual_brush.spacing - 0.10).abs() < 1e-6, "the tip's 10 %, not the outer 100 %");
     assert!((b.spacing - 0.25).abs() < 1e-6, "main brush spacing is independent");
     assert!((brush(dual(tip)).dual_brush.spacing - 1.0).abs() < 1e-6, "no tip spacing: the outer value");
+}
+
+/// Photoshop's texture Contrast runs -50..100; the model maps -50..0 and 0..100 onto
+/// -1..0 and 0..1 (as Brush Settings shows it), so +24 must not read back as +48.
+#[test]
+fn texture_contrast_maps_both_halves() {
+    for (c, want) in [(24, 0.24), (100, 1.0), (-30, -0.6), (-50, -1.0), (0, 0.0)] {
+        let preset = Descriptor::new("brushPreset")
+            .with("Nm  ", t("C"))
+            .with("Brsh", Value::Descriptor(Descriptor::new("computedBrush").with("Dmtr", u(b"#Pxl", 20.0))))
+            .with("useTexture", Value::Boolean(true))
+            .with("textureContrast", Value::Integer(c));
+        let bytes = write_v6(2, &[], &[], &[preset], false).unwrap();
+        let imp = read_abr(&bytes, "Test").unwrap();
+        let got = imp.presets[0].brush.texture.contrast;
+        assert!((got - want).abs() < 1e-6, "contrast {c}: {got}");
+    }
 }

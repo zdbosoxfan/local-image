@@ -1,5 +1,5 @@
 //! Reject hostile inputs before usvg's expansion or any image/font allocation.
-use super::{ImportError, Result, cancelled, geometry::MAX_COORD, warn};
+use super::{ImportError, Result, SVG_NS, XLINK_NS, XML_NS, cancelled, geometry::MAX_COORD, warn};
 use photocraft_doc::vector_design::exchange::{ImportOptions, VectorWarning};
 use std::{
     collections::{HashMap, HashSet},
@@ -138,9 +138,6 @@ fn without_external_doctype(mut source: String) -> Result<String> {
 
 /// Most selector tests, estimated, both style matchers may make.
 const MAX_CSS_WORK: usize = 2_000_000;
-const SVG_NS: &str = "http://www.w3.org/2000/svg";
-const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
-const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 
 fn svg_use(node: roxmltree::Node<'_, '_>) -> bool {
     node.tag_name().name() == "use" && matches!(node.tag_name().namespace(), None | Some(SVG_NS))
@@ -348,7 +345,7 @@ pub(super) fn xml<'a>(source: &'a str, options: &ImportOptions, cancel: &AtomicB
     )
     .map_err(|e| ImportError::Invalid(e.to_string()))?;
     let root = xml.root_element();
-    if root.tag_name().name() != "svg" || root.tag_name().namespace() != Some("http://www.w3.org/2000/svg") {
+    if root.tag_name().name() != "svg" || root.tag_name().namespace() != Some(SVG_NS) {
         return Err(ImportError::Invalid("expected an SVG namespace root".into()));
     }
     let mut observed_depth = 0usize;
@@ -567,7 +564,7 @@ pub(super) fn xml<'a>(source: &'a str, options: &ImportOptions, cancel: &AtomicB
         // the raw first binding, rather than the normalized resource map.
         let raw_href = svg_use(node) || (node.tag_name().name() == "tref" && matches!(node.tag_name().namespace(), None | Some(SVG_NS)));
         if raw_href
-            && let Some(href) = node.attribute(("http://www.w3.org/1999/xlink", "href")).or_else(|| node.attribute("href"))
+            && let Some(href) = node.attribute((XLINK_NS, "href")).or_else(|| node.attribute("href"))
             && let Ok(id) = svgtypes::IRI::from_str(href)
         {
             refs.push((id.0, true));
@@ -717,8 +714,7 @@ pub(super) fn warnings(xml: &roxmltree::Document<'_>, warnings: &mut Vec<VectorW
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod hostile_svg_tests {
+mod tests {
     use super::*;
     #[test]
     fn marker_work_is_charged_per_vertex_before_usvg() {
@@ -752,11 +748,6 @@ mod hostile_svg_tests {
         let art = format!(r#"<svg xmlns="http://www.w3.org/2000/svg"><style>{} {{fill:red}}</style><text>Hi</text></svg>"#, "g ".repeat(20));
         assert!(matches!(xml(&art, &ImportOptions::default(), &AtomicBool::new(false)), Err(ImportError::Limit("CSS selector complexity"))));
     }
-}
-
-#[cfg(test)]
-mod unused_marker_tests {
-    use super::*;
     #[test]
     fn unused_marker_definitions_do_not_multiply_path_work() {
         let art = format!(
@@ -767,11 +758,6 @@ mod unused_marker_tests {
         options.limits.objects = 100;
         assert!(xml(&art, &options, &AtomicBool::new(false)).is_ok());
     }
-}
-
-#[cfg(test)]
-mod nested_marker_regression {
-    use super::*;
     #[test]
     fn nested_css_marker_chains_are_charged_before_usvg() {
         let points = " L1 1".repeat(30);
@@ -782,11 +768,6 @@ mod nested_marker_regression {
         options.limits.objects = 10_000;
         assert!(matches!(xml(&source, &options, &AtomicBool::new(false)), Err(ImportError::Limit(_))));
     }
-}
-
-#[cfg(test)]
-mod referenced_marker_regression {
-    use super::*;
     #[test]
     fn markers_on_use_charge_the_referenced_path_vertices() {
         let points = " L1 1".repeat(100);
@@ -798,11 +779,6 @@ mod referenced_marker_regression {
         options.limits.objects = 20_000;
         assert!(matches!(xml(&source, &options, &AtomicBool::new(false)), Err(ImportError::Limit("expanded marker"))));
     }
-}
-
-#[cfg(test)]
-mod benign_complexity_regressions {
-    use super::*;
     #[test]
     fn short_documents_admit_bounded_longer_descendant_selectors() {
         let source = include_str!("../../fixtures/import/resvg/structure/style/rule-specificity.svg");
@@ -813,11 +789,6 @@ mod benign_complexity_regressions {
         let source = include_str!("../../fixtures/import/resvg/painting/marker/recursive-3.svg");
         assert!(xml(source, &ImportOptions::default(), &AtomicBool::new(false)).is_ok());
     }
-}
-
-#[cfg(test)]
-mod class_matching_regression {
-    use super::*;
     #[test]
     fn large_class_compounds_are_charged_before_style_matching() {
         let names: Vec<_> = (0..100).map(|n| format!("a{n}")).collect();

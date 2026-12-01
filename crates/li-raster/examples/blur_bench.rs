@@ -1,13 +1,12 @@
 //! Micro-benchmark for the blur/map primitives (min of N runs, wall-clock and process CPU time, so
 //! it stays meaningful on a loaded machine):
 //! `RAYON_NUM_THREADS=1 cargo run --release -p li-raster --example blur_bench`.
-#![expect(clippy::allow_attributes_without_reason, reason = "baseline 2026-10-25: unreviewed")]
 
 use li_raster::{GrayFrame, RgbFrame};
 use std::time::Instant;
 
 /// Process CPU time in ms (all threads). The only `unsafe` is this libc clock read, in a dev-only example.
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "libc clock_gettime read in a dev-only example")]
 fn cpu_ms() -> f64 {
     #[cfg(unix)]
     {

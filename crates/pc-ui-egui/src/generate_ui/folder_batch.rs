@@ -26,10 +26,14 @@ pub fn open_folder(app: &mut PhotocraftApp) -> Result<Value, String> {
 
 pub use photocraft_engine::batch_io::{folder_images, natural_cmp};
 
+fn unreadable(dir: &std::path::Path, e: &std::io::Error) -> String {
+    format!("Could not read {}: {e}", dir.display())
+}
+
 pub fn open_folder_path(app: &mut PhotocraftApp, dir: &std::path::Path) -> Result<Value, String> {
-    let files = folder_images(dir);
+    let files = folder_images(dir).map_err(|e| unreadable(dir, &e))?;
     if files.is_empty() {
-        return Err(format!("{} has no images Local Image can open.", dir.display()));
+        return Err(li_i18n::fmt(tl!("{folder} has no images Local Image can open."), &[("folder", &dir.display().to_string())]));
     }
     // Open the first image now; the rest wait in the filmstrip (opened on click).
     crate::filmstrip_ui::set_folder(dir, files.clone());
@@ -115,8 +119,10 @@ pub fn batch_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
                             let request = crate::FileDialogSpec::new(crate::Pick::Folder);
                             crate::file_dialog::ask_later(ctx, crate::FileDialogRequest::Described(request), |_, answer| {
                                 let Some(dir) = answer.into_path() else { return Ok(Value::Null) };
+                                let dir = std::path::Path::new(&dir);
                                 add_to_batch(
-                                    folder_images(std::path::Path::new(&dir))
+                                    folder_images(dir)
+                                        .map_err(|e| unreadable(dir, &e))?
                                         .into_iter()
                                         .filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| photocraft_codecs::is_readable_extension(e, false)))
                                         .collect(),
@@ -138,7 +144,7 @@ pub fn batch_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 let example = b.files.first().cloned().unwrap_or_else(|| PathBuf::from("photo.jpg"));
                 match batch_name(&b.template, &example, 1, &b.format) {
                     Ok(name) => {
-                        ui.label(RichText::new(format!("Example: {name}")).color(t.text_faint));
+                        ui.label(RichText::new(li_i18n::fmt(tl!("Example: {name}"), &[("name", &name)])).color(t.text_faint));
                     }
                     Err(error) => {
                         ui.label(RichText::new(error).color(t.warning));
@@ -244,10 +250,10 @@ pub(super) fn batch_name(template: &str, input: &std::path::Path, counter: usize
         || invalid_windows_basename(&name)
         || name.chars().any(char::is_control)
     {
-        return Err("Use a file name with {name} and/or {counter}, without folders, unknown tokens, reserved names or invalid filename characters.".into());
+        return Err(tl!("Use a file name with {name} and/or {counter}, without folders, unknown tokens, reserved names or invalid filename characters.").into());
     }
     if !["png", "tiff", "psd"].contains(&format) {
-        return Err("Choose PNG, TIFF or PSD".into());
+        return Err(tl!("Choose PNG, TIFF or PSD").into());
     }
     Ok(format!("{name}.{format}"))
 }
@@ -296,8 +302,10 @@ pub(super) fn start_batch_with(
     let (files, output, template, format, conflict, options) =
         (b.files.clone(), b.output.clone(), b.template.clone(), b.format.clone(), b.conflict.clone(), options.clone());
     let r2 = run.clone();
+    let lang = li_i18n::current();
     let worker = std::thread::Builder::new().name("batch-cutout".into()).spawn(move || {
         lightcraft_sysmem::set_current_thread_class(lightcraft_sysmem::ThreadClass::Utility);
+        li_i18n::set_current(lang);
         let ctl = r2.lock().map(|r| r.ctl.clone()).unwrap_or_default();
         for (i, path) in files.iter().enumerate() {
             if ctl.is_cancelled() {
@@ -320,7 +328,7 @@ pub(super) fn start_batch_with(
             })();
             let cancelled = ctl.is_cancelled();
             match res {
-                Ok(Some(dest)) => set(format!("Saved {}", dest.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())),
+                Ok(Some(dest)) => set(li_i18n::fmt(tl!("Saved {name}"), &[("name", &dest.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())])),
                 Ok(None) => {
                     let skipped = "Skip";
                     set(tl!(skipped).into());

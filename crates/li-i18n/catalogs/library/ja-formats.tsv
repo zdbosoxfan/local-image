@@ -143,3 +143,24 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	スマート分類には初回に {size} MB のダウンロードが必要です。このコンピューターで実行され、写真はアップロードされません。
+	Painting “{k}”: click photos to add or remove it · Esc stops	「{k}」を適用中：写真をクリックして付け外し・Escで終了
+	Couldn't open the editor: {e}	エディターを開けませんでした：{e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name}を編集用に開きました（写真の未保存の合成作業は含まれません）。元の写真とスタックにしてあります
+	{name} opened for editing; it is stacked with the original	{name}を編集用に開きました。元の写真とスタックにしてあります
+	 ({unsure} with several look-alike files: use Locate)	（うち{unsure}枚は似たファイルが複数あります。「写真の場所を指定」を使ってください）
+	Found {n} missing photo{}; {left} still missing{unsure}	見つからない写真を{n}枚見つけました{:.0}。{left}枚はまだ見つかりません{unsure}
+	Tagged {n} photo{} from the tracklog	GPS軌跡から{n}枚の写真に位置情報を付けました{:.0}
+	; {outside} outside its time range	。{outside}枚は記録時間の範囲外
+	; {kept} already had a location	。{kept}枚はすでに位置情報あり
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	{profiles}個のプロファイルを読み込みました{:.0}（プロファイルブラウザー ▸ 各グループ）
+	+{} more	ほか{}件
+	Filtered: {label}	フィルター適用中：{label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	HDR一括処理：{completed}件追加 · {failed}件失敗 · グループ化されていない写真{skipped}枚
+	HDR batch cancelled: {completed} added	HDR一括処理をキャンセルしました：{completed}件追加
+	HDR batch failed: {e}	HDR一括処理に失敗しました：{e}
+	{} HDR merges added	HDR合成を{}件追加しました
+	{} photos · exposures {} EV	{}枚・露出 {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	ブラケットセット{groups}組 · グループ化されていない写真{skipped}枚
+	{task} cancelled	{task}：キャンセルしました
+	{task} failed	{task}：失敗しました
+	Assisted Culling complete: {scored} scored, {failed} failed	写真の選別補助が完了しました：{scored}枚を採点、{failed}枚が失敗

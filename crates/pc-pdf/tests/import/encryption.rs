@@ -24,6 +24,13 @@ fn pdf_empty_password_standard_rc4_aes128_matches_plaintext() {
     }
 }
 #[test]
+fn pdf_encrypted_invalid_header_version_is_refused() {
+    let mut bytes = include_bytes!("../../fixtures/import/encryption/aes128-r4.pdf").to_vec();
+    assert_eq!(&bytes[..8], b"%PDF-1.7");
+    bytes[5..8].copy_from_slice(b"x.y");
+    assert!(matches!(import(&bytes, &ImportOptions::default()), Err(ImportError::Invalid(m)) if m == "invalid PDF header version"));
+}
+#[test]
 fn pdf_encryption_wrong_password_bad_blocks_padding_and_schema_fail() {
     assert!(matches!(
         import(include_bytes!("../../fixtures/import/encryption/aes128-user-password.pdf"), &ImportOptions::default()),

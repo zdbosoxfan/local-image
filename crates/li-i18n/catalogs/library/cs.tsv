@@ -79,6 +79,7 @@
 	An export is already running	Export již probíhá
 	Analyse photos before review	Analyzovat fotografie před posouzením
 	Analysis is already running	Analýza již probíhá
+	Assisted Culling is already running	Asistované třídění již probíhá
 	Aperture	Clona
 	Application	Aplikace
 	Applies adjustments to just part of the photo.	Aplikuje úpravy pouze na část fotografie.
@@ -766,11 +767,9 @@
 	Local Image Help	Nápověda Local Image
 	Local Image Preset	Předvolba Local Image
 	Local Image Presets	Předvolby Local Image
-	Local Image Website	Web Local Image
 	Local Image couldn't find where to keep your library.	Aplikace Local Image nemohla najít, kam uložit vaši knihovnu.
 	Local Image couldn't open the library at	Aplikaci Local Image se nepodařilo otevřít knihovnu v
 	Local Image on GitHub	Local Image na GitHubu
-	Local Image website	Web Local Image
 	Local Image — Second Window	Local Image — druhé okno
 	Local folders	Místní složky
 	Local library — no cloud account needed	Místní knihovna — není nutný cloudový účet
@@ -1244,7 +1243,7 @@
 	Select by	Vybrat podle
 	Select by Flag, Rating or Label	Vybrat podle příznaku, hodnocení nebo štítku
 	Select photos, then choose View → Survey (N)	Vyberte fotografie a poté zvolte Zobrazení → Přehled (N)
-	Select two photos, then choose View → Compare (Shift+C)	Vyberte dvě fotografie a poté zvolte Zobrazení → Porovnat (Shift+C)
+	Select two photos, then choose View → Compare (C)	Vyberte dvě fotografie a poté zvolte Zobrazení → Porovnat (C)
 	Selected	Vybrané
 	Selected photos	Vybrané fotografie
 	Selenium Tone	Selenový tón
@@ -1425,7 +1424,7 @@
 	Theme	Motiv
 	They can be restored from Recently Deleted until it is emptied.	Lze je obnovit ze složky Nedávno smazané, dokud není vysypána.
 	Thirds	Třetiny
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	Toto sestavení zatím nemá umístění pro stažení modelu: vložte soubory sami do výše uvedené složky (viz docs/ai-masks.md).
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Toto sestavení zatím neumí model stáhnout. Pro ruční instalaci vložte model.safetensors, vocab.json a merges.txt z facebook/sam3 společnosti Meta do složky výše: Objekt a Popsat budou fungovat, jakmile tam soubory budou.
 	This can't be undone: the backup is the way back.	Toto nelze vrátit zpět: záloha je cesta zpět.
 	This folder is not available (drive disconnected?). Smart previews are not built or used until it is back or you choose another folder.	Tato složka není dostupná (jednotka odpojena?). Inteligentní náhledy se nebudou vytvářet ani používat, dokud se nevrátí nebo nezvolíte jinou složku.
 	This photo can't be opened	Tuto fotografii nelze otevřít
@@ -1590,3 +1589,11 @@
 	Export sessions as folders	Exportovat relace jako složky
 	Colour	Barva
 	Monochrome (default)	Černobílý (výchozí)
+	Slideshow · Space pauses · Esc ends	Prezentace · Mezerník pozastaví · Esc ukončí
+	Info Overlay Off	Informační překrytí vypnuto
+	Info Overlay: File	Informační překrytí: soubor
+	Info Overlay: Exposure	Informační překrytí: expozice
+	Settings pasted	Nastavení vloženo
+	Edit settings copied	Nastavení úprav zkopírováno
+	Remove this face box (undo with Edit ▸ Undo)	Odebrat tento rámeček obličeje (vrátíte příkazem Upravit ▸ Zpět)
+	Click to clear these filters	Klepnutím tyto filtry zrušíte

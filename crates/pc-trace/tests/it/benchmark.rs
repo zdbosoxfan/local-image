@@ -5,6 +5,8 @@ use std::{path::PathBuf, time::Instant};
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
+/// Re-scores every competitor's committed references for `cases` and applies the
+/// B.4 gates. A missing reference is an error: the gate never passes unrun.
 fn compare_references(cases: &[Case], scores: &[Score], preset: &str, strict: bool) -> TestResult {
     let mut competitors = Vec::new();
     for tool in ["vtracer-alpha4", "vtracer-065", "potrace-116"] {
@@ -12,22 +14,13 @@ fn compare_references(cases: &[Case], scores: &[Score], preset: &str, strict: bo
             continue;
         }
         let dir = root().join("tests/references").join(tool).join(preset);
-        if cases.iter().any(|c| !dir.join(format!("{}.svg", c.id)).is_file()) {
-            eprintln!("skipped: {tool}/{preset} competitor gates — committed reference SVGs missing");
-            continue;
+        let missing: Vec<_> = cases.iter().map(|c| &c.id).filter(|id| !dir.join(format!("{id}.svg")).is_file()).collect();
+        if let Some(first) = missing.first() {
+            return Err(format!("{tool}/{preset}: {} of {} references missing, first {first}", missing.len(), cases.len()).into());
         }
-        let mut result = Vec::new();
-        for c in cases {
-            result.push(reference_score(c, &dir.join(format!("{}.svg", c.id)))?);
-        }
-        competitors.push(result);
+        competitors.push(cases.iter().map(|c| reference_score(c, &dir.join(format!("{}.svg", c.id)))).collect::<TestResult<Vec<_>>>()?);
     }
-    if competitors.is_empty() {
-        eprintln!("skipped: {preset} B.4 fidelity/win/node gates — no complete competitor reference set");
-    } else {
-        gates(scores, &competitors, strict)?;
-    }
-    Ok(())
+    gates(scores, &competitors, strict)
 }
 #[test]
 fn fast_six_image_benchmark() -> TestResult {
@@ -35,12 +28,11 @@ fn fast_six_image_benchmark() -> TestResult {
     for (i, variant) in Variant::ALL.into_iter().enumerate() {
         cases.push(case(i, 256, variant)?);
     }
-    // Competitor gates need reference SVGs; each trace must at least beat an
-    // empty white canvas on MS-SSIM.
+    // Competitor gates run in logo_competitor_gates; here each trace must at
+    // least beat an empty white canvas on MS-SSIM.
     let empty = image::RgbImage::from_pixel(256, 256, image::Rgb([255; 3]));
     let controls: Vec<f64> = cases.iter().map(|c| photocraft_testkit::vector::ssim_ms(&c.clean, &empty)).collect::<Result<_, _>>()?;
     for (preset, name) in PRESETS {
-        let mut scores = Vec::new();
         let params = Params::for_preset(preset);
         for (c, &control) in cases.iter().zip(&controls) {
             let start = Instant::now();
@@ -51,19 +43,30 @@ fn fast_six_image_benchmark() -> TestResult {
             assert!(out.layers.len() <= params.max_colors);
             for l in &out.layers {
                 assert!(photocraft_testkit::vector::is_finite(&l.path));
-                assert!(
-                    photocraft_testkit::vector::self_intersections(&l.path).is_empty(),
-                    "{} {:?} crosses itself: {:?}",
-                    c.id,
-                    l.color,
-                    photocraft_testkit::vector::self_intersections(&l.path)
-                );
+                assert_eq!(photocraft_testkit::vector::self_intersections(&l.path), Ok(vec![]), "{} {:?} crosses itself", c.id, l.color);
             }
-            scores.push(score);
         }
-        compare_references(&cases, &scores, name, matches!(preset, Preset::Logo | Preset::BlackWhite))?;
     }
     Ok(())
+}
+/// Logo is the only preset with committed competitor references (logos 0-2 in
+/// every variant at 256, 512 and 1024 px); this gate uses the 256 px set.
+#[test]
+fn logo_competitor_gates() -> TestResult {
+    let mut cases = Vec::new();
+    for i in 0..3 {
+        for variant in Variant::ALL {
+            cases.push(case(i, 256, variant)?);
+        }
+    }
+    let params = Params::for_preset(Preset::Logo);
+    let mut scores = Vec::new();
+    for c in &cases {
+        let start = Instant::now();
+        let out = trace(Image { width: 256, height: 256, rgba: c.input.as_raw() }, &params)?;
+        scores.push(score(c, &out, start.elapsed().as_secs_f64())?);
+    }
+    compare_references(&cases, &scores, "logo", true)
 }
 #[test]
 fn benchmark_gates_reject_regressions() -> TestResult {
@@ -76,6 +79,15 @@ fn benchmark_gates_reject_regressions() -> TestResult {
     bad.nodes = baseline.nodes * 2;
     assert!(gates(&[bad], &[vec![baseline.clone()]], true).is_err());
     gates(std::slice::from_ref(&baseline), &[vec![baseline.clone()]], true)?;
+    Ok(())
+}
+#[test]
+fn competitor_gate_fails_when_references_are_missing() -> TestResult {
+    // No reference is committed at 32 px, so the gate cannot run and must say so.
+    let c = case(0, 32, Variant::Clean)?;
+    let ours = score(&c, &c.truth, 0.)?;
+    let err = compare_references(std::slice::from_ref(&c), &[ours], "logo", true).unwrap_err();
+    assert!(err.to_string().contains("references missing"), "{err}");
     Ok(())
 }
 #[test]
@@ -98,28 +110,35 @@ fn full_quality_benchmark() -> TestResult {
         return Err("run with --release".into());
     }
     let mut report = serde_json::Map::new();
+    let mut failed = Vec::new();
+    if external_cases()?.is_empty() {
+        failed.push("no external corpus entries (tests/corpus/inputs.json): supply it first, see tests/corpus/SOURCES.md".to_string());
+    }
     let dir = root().join("../../target/trace-bench");
     std::fs::create_dir_all(&dir)?;
     for (preset, name) in PRESETS {
         let mut cases = Vec::new();
         let mut scores = Vec::new();
         let mut alternate = Vec::new();
-        // Score the preset's own fitter and, except for pixel art, the other fitter.
-        let mut measure = |c: Case| -> TestResult {
+        // Score the preset's own fitter and, except for pixel art, the other fitter;
+        // return the preset fitter's trace and fidelity.
+        let mut measure = |c: Case| -> TestResult<(pc_trace::Trace, f64)> {
             let image = Image { width: c.input.width(), height: c.input.height(), rgba: c.input.as_raw() };
             let params = Params::for_preset(preset);
             let start = Instant::now();
             let out = trace(image, &params)?;
-            scores.push(score(&c, &out, start.elapsed().as_secs_f64())?);
+            let ours = score(&c, &out, start.elapsed().as_secs_f64())?;
+            let fidelity = ours.fidelity;
+            scores.push(ours);
             if preset != Preset::PixelArt {
                 let mut params = params;
                 params.fitter = if params.fitter == Fitter::Potrace { Fitter::Spline } else { Fitter::Potrace };
                 let start = Instant::now();
-                let out = trace(image, &params)?;
-                alternate.push(score(&c, &out, start.elapsed().as_secs_f64())?);
+                let alt = trace(image, &params)?;
+                alternate.push(score(&c, &alt, start.elapsed().as_secs_f64())?);
             }
             cases.push(c);
-            Ok(())
+            Ok((out, fidelity))
         };
         for i in 0..30 {
             if matches!(preset, Preset::BlackWhite | Preset::Silhouette) && i >= 6 {
@@ -132,7 +151,13 @@ fn full_quality_benchmark() -> TestResult {
             }
         }
         for c in external_cases_for(preset)? {
-            measure(c)?;
+            let id = c.id.clone();
+            let (out, fidelity) = measure(c)?;
+            assert!(fidelity.is_finite(), "{name}/{id} fidelity {fidelity}");
+            for l in &out.layers {
+                assert!(photocraft_testkit::vector::is_finite(&l.path), "{name}/{id} has a non-finite path");
+                assert_eq!(photocraft_testkit::vector::self_intersections(&l.path), Ok(vec![]), "{name}/{id} {:?} crosses itself", l.color);
+            }
         }
         let summarize = |scores: &[Score]| {
             serde_json::json!({
@@ -149,11 +174,13 @@ fn full_quality_benchmark() -> TestResult {
                 "default":scores,"alternate":alternate
             }),
         );
-        // Keep measured evidence even when the competitor gate reports a regression.
+        // Keep every preset's measured evidence; gate failures are reported together at the end.
         std::fs::write(dir.join("scores.json"), serde_json::to_vec_pretty(&report)?)?;
-        compare_references(&cases, &scores, name, matches!(preset, Preset::Logo | Preset::BlackWhite))?;
+        if let Err(e) = compare_references(&cases, &scores, name, matches!(preset, Preset::Logo | Preset::BlackWhite)) {
+            failed.push(format!("{name}: {e}"));
+        }
     }
-    Ok(())
+    if failed.is_empty() { Ok(()) } else { Err(failed.join("\n").into()) }
 }
 #[test]
 #[ignore = "release-build timing benchmark; run with --release --ignored"]
@@ -169,25 +196,6 @@ fn release_performance_gates() -> TestResult {
         let seconds = start.elapsed().as_secs_f64();
         eprintln!("{preset:?} {size}px trace {seconds:.6}s, budget {budget}s");
         assert!(seconds < budget, "{preset:?} exceeds {budget}s");
-    }
-    Ok(())
-}
-#[test]
-fn external_corpus() -> TestResult {
-    let cases = external_cases()?;
-    if cases.is_empty() {
-        eprintln!("skipped: external corpus — coordinator CC0/PD SVGs and licensed scans have not been supplied");
-        return Ok(());
-    }
-    for c in cases {
-        let start = Instant::now();
-        let out = trace(Image { width: c.input.width(), height: c.input.height(), rgba: c.input.as_raw() }, &Params::default())?;
-        let result = score(&c, &out, start.elapsed().as_secs_f64())?;
-        assert!(result.fidelity.is_finite());
-        for l in &out.layers {
-            assert!(photocraft_testkit::vector::is_finite(&l.path));
-            assert!(photocraft_testkit::vector::self_intersections(&l.path).is_empty());
-        }
     }
     Ok(())
 }

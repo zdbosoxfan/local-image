@@ -492,6 +492,9 @@ pub struct Checker {
     session_verdicts: Mutex<BTreeMap<String, Verdict>>,
 }
 
+/// How long an automatic request waits after a busy, offline or cancelled check.
+const RETRY_AFTER: Duration = Duration::from_secs(5);
+
 // Across all checkers in this process, including manual commands and background UI requests.
 pub(crate) static TEST_JOB: Mutex<()> = Mutex::new(());
 
@@ -648,7 +651,7 @@ impl Checker {
                     Ok(Some(Verdict::Failed { reason })) => Status::Failed(reason),
                     _ => Status::Unchecked, // Cancellation/offline/busy is not an unsupported verdict.
                 };
-                e.next_attempt = Instant::now() + Duration::from_secs(5);
+                e.next_attempt = Instant::now() + RETRY_AFTER;
             }
         });
     }
@@ -675,6 +678,7 @@ impl Checker {
                 Ok(Some(Verdict::Failed { reason })) => Status::Failed(reason.clone()),
                 _ => Status::Unchecked,
             };
+            e.next_attempt = Instant::now() + RETRY_AFTER;
         }
         result
     }

@@ -32,8 +32,6 @@ resvg = { version = "=0.45.1", default-features = false }
 photocraft-testkit.workspace = true
 proptest.workspace = true
 serde_json.workspace = true
-[features]
-svg-import-integrated = []
 [[test]]
 name = "export"
 path = "tests/export/main.rs"

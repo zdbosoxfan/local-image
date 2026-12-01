@@ -590,11 +590,9 @@
 	Local Image Help	Ajuda do Local Image
 	Local Image Preset	Predefinição do Local Image
 	Local Image Presets	Predefinições do Local Image
-	Local Image Website	Site do Local Image
 	Local Image couldn't find where to keep your library.	O Local Image não conseguiu encontrar onde guardar sua biblioteca.
 	Local Image couldn't open the library at	O Local Image não conseguiu abrir a biblioteca em
 	Local Image on GitHub	Local Image no GitHub
-	Local Image website	Site do Local Image
 	Local Image — Second Window	Local Image — segunda janela
 	Lights	Luzes
 	Limit file size (KB, 0 = off)	Limitar tamanho do arquivo (KB, 0 = desativado)
@@ -999,7 +997,7 @@
 	Select by	Selecionar por
 	Select by Flag, Rating or Label	Selecionar por marcação, avaliação ou rótulo
 	Select photos, then choose View → Survey (N)	Selecione fotos e escolha Exibir → Inspeção (N)
-	Select two photos, then choose View → Compare (Shift+C)	Selecione duas fotos e escolha Exibir → Comparar (Shift+C)
+	Select two photos, then choose View → Compare (C)	Selecione duas fotos e escolha Exibir → Comparar (C)
 	Selected	Selecionada
 	Selenium Tone	Tom de selênio
 	Send Feedback…	Enviar comentários…
@@ -1470,7 +1468,7 @@
 	Sharpening Off	Nitidez desativada
 	Sharpening for	Nitidez para
 	The edited photo is saved over it at full size as	A foto editada é salva por cima dela em tamanho máximo como
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	Esta versão ainda não tem local de download para o modelo: coloque os arquivos na pasta acima você mesmo (consulte docs/ai-masks.md).
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Esta versão ainda não consegue baixar o modelo. Para instalá-lo manualmente, coloque model.safetensors, vocab.json e merges.txt do facebook/sam3 da Meta na pasta acima: Objeto e Descrever funcionam assim que eles estiverem lá.
 	This can't be undone: the backup is the way back.	Isso não pode ser desfeito: o backup é o caminho de volta.
 	Turn asking back on in Settings ▸ General.	Ative a pergunta novamente em Configurações ▸ Geral.
 	Updated export preset	Predefinição de exportação atualizada
@@ -1568,6 +1566,7 @@
 	An export is already running	Uma exportação já está em andamento
 	No export writer is available	Nenhum gravador de exportação está disponível
 	Analysis is already running	Uma análise já está em andamento
+	Assisted Culling is already running	A seleção assistida já está em andamento
 	Could not prepare photo	Não foi possível preparar a foto
 	Also in this group:	Também neste grupo:
 	sRGB (AVIF)	sRGB (AVIF)
@@ -1590,3 +1589,11 @@
 	Export sessions as folders	Exportar sessões como pastas
 	Colour	Cor
 	Monochrome (default)	Monocromático (padrão)
+	Slideshow · Space pauses · Esc ends	Apresentação de slides · Espaço pausa · Esc encerra
+	Info Overlay Off	Sobreposição de informações desativada
+	Info Overlay: File	Sobreposição de informações: arquivo
+	Info Overlay: Exposure	Sobreposição de informações: exposição
+	Settings pasted	Ajustes colados
+	Edit settings copied	Ajustes de edição copiados
+	Remove this face box (undo with Edit ▸ Undo)	Remover esta caixa de rosto (desfaça com Editar ▸ Desfazer)
+	Click to clear these filters	Clique para limpar estes filtros

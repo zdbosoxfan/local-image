@@ -2,7 +2,7 @@
 //! ⌥ draws from the centre (both together work too), a "W × H px" readout follows the cursor, and
 //! modifiers held before the drag still pick add/subtract (#188) instead of constraining.
 
-use egui::{Modifiers, PointerButton, Pos2, vec2};
+use egui::{Modifiers, PointerButton, Pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use photocraft_geom::Rect;
@@ -134,40 +134,6 @@ fn modifiers_held_before_the_drag_pick_the_mode_not_the_shape() {
     let st = h.state().session.active().unwrap();
     let sel = st.doc.selection.as_ref().unwrap();
     assert!(sel.sample_channel(120, 110, 0) < 0.01 && sel.sample_channel(90, 110, 0) > 0.99, "subtracted, not centred");
-}
-
-/// `cargo test --release -p photocraft-ui-egui marquee_drag_bench -- --ignored --nocapture`
-#[test]
-#[ignore]
-fn marquee_drag_bench() {
-    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
-    app.run("file.new", json!({"width": 6000, "height": 4000})).unwrap();
-    app.run("filter.render.clouds", json!({})).unwrap();
-    app.sync_views();
-    app.ui.tool = Tool::RectMarquee;
-    let mut h = Harness::builder().with_size(vec2(1600.0, 1000.0)).build_ui_state(
-        |ui, app: &mut PhotocraftApp| {
-            if !ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
-                return;
-            }
-            egui::CentralPanel::default().show(ui, |ui| crate::canvas::document_area(app, ui));
-        },
-        app,
-    );
-    PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::ALL[0]);
-    h.run_steps(6);
-    press_at(&mut h, 1000.0, 1000.0, Modifiers::NONE);
-    mods(&mut h, Modifiers::SHIFT | Modifiers::ALT);
-    let n = 60;
-    let t0 = std::time::Instant::now();
-    for i in 0..n {
-        let p = screen(&h, 1500.0 + i as f32 * 20.0, 1300.0 + i as f32 * 7.0);
-        h.event(egui::Event::PointerMoved(p));
-        h.step();
-    }
-    let ms = t0.elapsed().as_secs_f64() * 1e3 / f64::from(n);
-    eprintln!("marquee drag on 6000x4000 (shift+alt, readout): {ms:.2} ms per frame");
-    assert!(h.query_by_label("W:").is_some());
 }
 
 /// An 80×60 transparent document, red over (10..30)², that square selected, Rectangular Marquee.

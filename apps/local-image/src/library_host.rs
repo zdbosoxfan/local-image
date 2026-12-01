@@ -754,7 +754,10 @@ impl Host {
                     (
                         Some(id),
                         if save.overwritten {
-                            format!("Overwrote {}; updated {name} in the Library; previous version kept in Trash", save.path)
+                            li_i18n::fmt(
+                                li_i18n::tl!("Overwrote {path}; updated {name} in the Library; previous version kept in Trash"),
+                                &[("path", save.path.as_str()), ("name", name.as_str())],
+                            )
                         } else {
                             format!("Saved {}; updated {name} in the Library", save.path)
                         },

@@ -64,15 +64,16 @@ pub(crate) struct Raw {
 }
 
 impl Raw {
-    fn associated_integer(&self) -> bool {
-        self.alpha && self.premultiplied && !matches!(self.buf, Buf::F32(_))
+    /// Integers, and float Lab or CMYK, store associated device codes, so they are divided by
+    /// alpha before any conversion. Float RGB and gray stay associated in linear light.
+    fn associated_device(&self) -> bool {
+        self.alpha && self.premultiplied && (!matches!(self.buf, Buf::F32(_)) || matches!(self.model, Model::Lab | Model::Cmyk))
     }
 
-    /// Integers store associated device codes, not associated linear-light RGB.
     /// Keep the division fractional; quantizing back to an integer loses precision.
     fn device_sample(&self, pixel: usize, channel: usize, channels: usize) -> f32 {
         let value = self.buf.norm(pixel * channels + channel);
-        if self.associated_integer() {
+        if self.associated_device() {
             let alpha = self.buf.norm(pixel * channels + channels - 1);
             if alpha > 0.0 { value / alpha } else { 0.0 }
         } else {
@@ -217,8 +218,8 @@ pub(crate) fn finish(format: Format, raw: Raw, meta: Meta, source_dims: (u32, u3
                 // Associated colour is undefined at zero coverage, including a
                 // subtractive CMS whose zero device values would otherwise be white.
                 *p = [0.0; 3];
-            } else if float {
-                // Float input retains its existing linear/HDR interpretation.
+            } else if !raw.associated_device() {
+                // Float RGB and gray retain their linear/HDR interpretation.
                 *p = p.map(|c| c / av);
             }
         }
@@ -281,7 +282,7 @@ fn linearize(raw: &Raw, ch: usize, trc: &[Trc; 3]) -> RgbFrame {
     let gray = raw.model == Model::Gray;
     let mut img = RgbFrame::new(raw.width, raw.height);
     let w = raw.width;
-    if raw.associated_integer() {
+    if raw.associated_device() {
         par_rows(&mut img.data, w, |y, row| {
             for (x, out) in row.iter_mut().enumerate() {
                 let pixel = y * w + x;
@@ -517,6 +518,23 @@ mod alpha_tests {
         let decoded = finish(Format::Tiff, raw, meta, (1, 1), &DecodeOptions::default()).unwrap();
         assert!(!decoded.float);
         assert_eq!(decoded.image.data[0], [0.25, 0.5, 0.75]);
+    }
+
+    #[test]
+    fn associated_float_lab_and_cmyk_unassociate_before_conversion() {
+        // No ink at half coverage is white, not twice white.
+        let cmyk = input(Model::Cmyk, Buf::F32(vec![0., 0., 0., 0., 0.5]), true);
+        let decoded = finish(Format::Tiff, cmyk, Meta::default(), (1, 1), &DecodeOptions::default()).unwrap();
+        for c in decoded.image.data[0] {
+            assert!((c - 1.).abs() < 1e-6, "{:?}", decoded.image.data[0]);
+        }
+        let ab = 128. / 255.;
+        let lab = input(Model::Lab, Buf::F32(vec![0.25, ab * 0.5, ab * 0.5, 0.5]), true);
+        let decoded = finish(Format::Tiff, lab, Meta::default(), (1, 1), &DecodeOptions::default()).unwrap();
+        let expected = li_color::convert::lab_to_srgb([50., 0., 0.]).map(li_color::transfer::srgb_to_linear);
+        for (a, b) in decoded.image.data[0].iter().zip(expected) {
+            assert!((a - b).abs() < 1e-5, "{:?} vs {expected:?}", decoded.image.data[0]);
+        }
     }
 }
 

@@ -827,6 +827,23 @@ fn p2b_missing_embedding_breaks_consecutive_burst() {
     insert(&mut s, ids[2], [255, 0, 0, 255]);
     assert_eq!(bursts::for_session(&mut s, &ids, bursts::BurstStrictness::Normal).unwrap().len(), 3);
 }
+#[test]
+fn bursts_group_cached_embeddings_without_loading_the_model() {
+    let mut s = Session::with_demo();
+    let ids = p2b_photos(&mut s, &[Some("2026-10-09T09:00:00"), Some("2026-10-09T09:00:01"), Some("2026-10-09T09:01:00")]);
+    s.smart.store.ensure(DEFAULT_MODEL, 512).unwrap();
+    for (index, id) in ids.iter().enumerate() {
+        let key = crate::media::content_key(s.catalog.photo(*id).unwrap());
+        let mut v = vec![0.; 512];
+        v[0] = 1.;
+        s.smart.store.insert(DEFAULT_MODEL, key.clone(), v).unwrap();
+        s.smart.store.set_sharpness(key, index as f32);
+    }
+    let groups = bursts::for_session(&mut s, &ids, bursts::BurstStrictness::Normal).unwrap();
+    assert_eq!(groups.iter().map(|b| b.photos.len()).collect::<Vec<_>>(), [2, 1]);
+    assert_eq!(groups[0].best, ids[1]);
+    assert!(s.smart.tagger.is_none());
+}
 
 #[test]
 fn p2b_legacy_embeddings_gain_sharpness_without_model_inference() {

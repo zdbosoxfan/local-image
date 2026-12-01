@@ -21,7 +21,7 @@ fn cubic_green_area_and_native_coverage_match_resvg_reference() -> TestResult {
 }
 
 #[test]
-fn self_intersection_parameters_locate_a_cubic_crossing() {
+fn self_intersection_parameters_locate_a_cubic_crossing() -> TestResult {
     let p = Path::new(vec![Subpath {
         closed: false,
         op: PathOp::Combine,
@@ -32,7 +32,7 @@ fn self_intersection_parameters_locate_a_cubic_crossing() {
             Knot::corner(20.0, 10.0),
         ],
     }]);
-    let crossings = self_intersections(&p);
+    let crossings = self_intersections(&p)?;
     assert!(!crossings.is_empty());
     use kurbo::ParamCurve;
     let segs = p.subpaths[0].segments();
@@ -43,4 +43,5 @@ fn self_intersection_parameters_locate_a_cubic_crossing() {
         };
         assert!(curve(a).eval(t).distance(curve(b).eval(u)) < 0.05);
     }
+    Ok(())
 }

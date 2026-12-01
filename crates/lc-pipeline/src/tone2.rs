@@ -1,4 +1,4 @@
-//! global tone: the looks and the hue-preserving tone stage.
+//! Global tone: the looks and the hue-preserving tone stage.
 //!
 //! Every look is a base curve from scene luminance to display-linear luminance, sampled into the
 //! same log-spaced table as the tone map ([`ToneMap`]), so the CPU and the GPU evaluate it
@@ -216,7 +216,7 @@ fn ramp(x: f32, k: f32) -> f32 {
     if x <= 0.0 { 0.0 } else { x * x / (x + k) }
 }
 
-/// Contrast as a log slope about grey (the original mapping of the slider).
+/// Contrast as a log slope about grey.
 pub fn contrast_slope(contrast: f64) -> f32 {
     let c = (contrast / 100.0) as f32;
     if c >= 0.0 { 1.0 + 0.55 * c } else { 1.0 + 0.4 * c }
@@ -308,7 +308,7 @@ fn ev_at(i: usize) -> f32 {
 }
 
 impl ToneMap {
-    /// global tone map of a scene-referred source: `base` after the sliders' reshaping of
+    /// The tone map of a scene-referred source: `base` after the sliders' reshaping of
     /// the scene exposure ([`scene_ev`]), the variant `shape` ([`base_shape`]) first.
     pub fn scene(base: &BaseCurve, shape: lightcraft_develop::ToneBase, hue: f32, contrast: f64, whites: f64, blacks: f64) -> ToneMap {
         let (k, w0, b0) = base_shape(shape);
@@ -335,7 +335,7 @@ impl ToneMap {
         )
     }
 
-    /// global tone map of a rendered source (or a converted negative): [`display_tone`].
+    /// The tone map of a rendered source (or a converted negative): [`display_tone`].
     pub fn rendered(hue: f32, contrast: f64, whites: f64, blacks: f64) -> ToneMap {
         let lut: Vec<f32> = (0..LUT_N).map(|i| display_tone(GREY * ev_at(i).exp2(), contrast, whites, blacks)).collect();
         ToneMap::from_tables(lut, [1.0; CHROMA_N], ToneMethod { hue: hue.clamp(0.0, 1.0), luminance: false, scene_compression: false })
@@ -370,7 +370,7 @@ pub fn tone_map(s: &lightcraft_develop::DevelopSettings, info: &crate::SourceInf
     ToneMap::scene(&base_curve(s, info), s.look_options.base, hue, contrast, whites, blacks)
 }
 
-/// global tone of scene-linear `c` (see the module docs); display linear out, in 0..1.
+/// The global tone of scene-linear `c` (see the module docs); display linear out, in 0..1.
 #[inline]
 pub fn tone_px(tone: &ToneMap, v: &ToneMethod, c: [f32; 3]) -> [f32; 3] {
     if tone.is_working_identity() {
@@ -798,6 +798,14 @@ mod tests {
         let out = compress([1.4, 0.8, 0.5], 0.85, 1.0, 0.0);
         assert!(out.iter().all(|x| *x <= 1.0 && *x >= 0.0), "{out:?}");
     }
+
+    #[test]
+    fn display_tone_keeps_white_without_positive_whites() {
+        for contrast in [-100.0, 10.0, 100.0] {
+            assert!((super::display_tone(1.0, contrast, 0.0, 0.0) - 1.0).abs() < 1e-6);
+        }
+        assert!(super::display_tone(1.0, 10.0, 20.0, 0.0) < 1.0);
+    }
 }
 
 #[cfg(test)]
@@ -822,16 +830,5 @@ mod reference_vectors {
             }
         }
         assert!(worst < 2e-6, "darktable C absolute error: {worst}");
-    }
-}
-
-#[cfg(test)]
-mod ds_review_tests {
-    #[test]
-    fn ds_finding_display_tone_preserves_white_without_positive_whites() {
-        for contrast in [-100.0, 10.0, 100.0] {
-            assert!((super::display_tone(1.0, contrast, 0.0, 0.0) - 1.0).abs() < 1e-6);
-        }
-        assert!(super::display_tone(1.0, 10.0, 20.0, 0.0) < 1.0);
     }
 }

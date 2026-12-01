@@ -168,10 +168,6 @@ fn trace_impl(doc: &Document, request: &Capture, params: &Params, output: &Outpu
     if !scale.is_finite() || !(0.01..=1.0).contains(&scale) {
         return Err(error("preview scale must be finite and 0.01..1"));
     }
-    // speckle has no bound in T1; the UI/output boundary bounds it before work.
-    if params.speckle > pc_trace::PIXEL_BUDGET {
-        return Err(error("noise exceeds the pixel budget"));
-    }
     let started = std::time::Instant::now();
     let bounds = source_bounds(doc)?;
     let (width, height) = (bounds.width(), bounds.height());

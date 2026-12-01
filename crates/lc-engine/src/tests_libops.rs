@@ -483,6 +483,32 @@ fn tracklog_file_past_the_byte_cap_is_refused_unread() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A camera profile or curve-preset file named by the user is read only if it is a regular file:
+/// a FIFO is refused instead of blocking the command thread.
+#[cfg(unix)]
+#[test]
+fn profile_and_curve_preset_reads_refuse_a_fifo() {
+    let dir = temp_dir("fifo-reads");
+    let fifo = dir.join("ILCE-7M4.json");
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let wait = std::time::Duration::from_secs(5);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = fifo.clone();
+    std::thread::spawn(move || tx.send(crate::camera_profiles::load(&path).is_err()));
+    assert_eq!(rx.recv_timeout(wait), Ok(true), "a FIFO is not read as a camera profile");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (lib, path) = (dir.join("lib"), fifo.to_string_lossy().into_owned());
+    std::thread::spawn(move || {
+        let mut s = Session::new();
+        s.open_library(lib, true).unwrap();
+        tx.send(s.execute("curve.importPresets", &json!({"path": path})).unwrap())
+    });
+    let r = rx.recv_timeout(wait).expect("a FIFO is not read as a curve-preset file");
+    assert_eq!(r["imported"], json!([]));
+    assert_eq!(r["failed"].as_array().unwrap().len(), 1, "{r}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // random sort: Given the library, When the user picks Random, Then the grid is a stable shuffle
 
 #[test]

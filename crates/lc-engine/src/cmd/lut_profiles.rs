@@ -17,7 +17,7 @@ pub struct LutProfile {
     pub id: String,
     pub name: String,
     pub group: String,
-    /// The imported LUT file (the library's copy when there is a library on disk).
+    /// The library's copy of the LUT file (empty without a library on disk).
     pub file: String,
 }
 
@@ -25,10 +25,15 @@ fn profiles_dir(s: &Session) -> Option<PathBuf> {
     s.library.as_ref().filter(|l| l.on_disk).map(|l| l.dir.join("Profiles"))
 }
 
+/// The whole of the regular file at `path`: a FIFO, device or oversized file is refused, not read.
+fn read_input(path: &Path) -> std::io::Result<Vec<u8>> {
+    li_fs::read::file(path, li_fs::read::MAX_FILE_BYTES, &lightcraft_sysmem::jobs::Interrupt::NONE)
+}
+
 /// Register every imported profile's LUT with the pipeline (missing files are skipped).
 pub fn register_all(s: &Session) {
     for p in &s.lut_profiles {
-        if let Some(l) = std::fs::read_to_string(&p.file).ok().and_then(|t| lightcraft_pipeline::lut::Lut3d::parse(&p.file, t.as_bytes()).ok()) {
+        if let Some(l) = read_input(Path::new(&p.file)).ok().and_then(|b| lightcraft_pipeline::lut::Lut3d::parse(&p.file, &b).ok()) {
             lightcraft_pipeline::lut::register(&p.id, l);
         }
     }
@@ -39,73 +44,71 @@ fn lut_extension(path: &Path) -> Option<&'static str> {
     ["cube", "3dl", "look"].into_iter().find(|candidate| ext.eq_ignore_ascii_case(candidate))
 }
 
-/// Supported LUT files in `paths` (folders searched, zip bundles opened).
-fn cube_files(paths: &[String]) -> Vec<(String, String, Option<String>, String)> {
-    // (name, text, group, extension)
+/// One LUT file found for import.
+struct Found {
+    name: String,
+    data: Vec<u8>,
+    group: Option<String>,
+    extension: &'static str,
+}
+
+/// Supported LUT files in `paths` (folders searched, zip bundles opened), and the inputs that
+/// couldn't be read with the reason (`[name, reason]`).
+fn lut_files(paths: &[String]) -> (Vec<Found>, Vec<Value>) {
     let mut out = Vec::new();
+    let mut failed = Vec::new();
+    let stem = |f: &Path| f.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let parent_name = |f: &Path| f.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().to_string());
     for p in paths {
         let path = Path::new(p);
         if path.is_dir() {
-            let mut stack = vec![path.to_path_buf()];
-            while let Some(d) = stack.pop() {
-                let Ok(rd) = std::fs::read_dir(&d) else { continue };
-                for e in rd.flatten() {
-                    let ep = e.path();
-                    if ep.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
-                        continue;
-                    }
-                    if ep.is_dir() {
-                        stack.push(ep);
-                    } else if lut_extension(&ep).is_some()
-                        && let Ok(t) = std::fs::read_to_string(&ep)
-                    {
-                        let group = ep.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().to_string());
-                        out.push((
-                            ep.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-                            t,
-                            group,
-                            lut_extension(&ep).unwrap().into(),
-                        ));
-                    }
+            let is_lut = |f: &Path| lut_extension(f).is_some();
+            let walked = crate::walk::files_in(path, None, crate::walk::Limits::default(), is_lut);
+            if walked.truncated {
+                failed.push(json!([stem(path), format!("stopped looking after {} entries", walked.entries)]));
+            }
+            for ep in walked.files {
+                let Some(extension) = lut_extension(&ep) else { continue };
+                match read_input(&ep) {
+                    Ok(data) => out.push(Found { name: stem(&ep), data, group: parent_name(&ep), extension }),
+                    Err(e) => failed.push(json!([stem(&ep), e.to_string()])),
                 }
             }
         } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip")) {
-            let Ok(b) = std::fs::read(path) else { continue };
-            for (inner, data) in crate::preset_import::read_zip(&b).unwrap_or_default() {
-                if let Some(ext) = lut_extension(Path::new(&inner)) {
-                    let ip = Path::new(&inner);
-                    let group = ip
-                        .parent()
-                        .and_then(|d| d.file_name())
-                        .map(|n| n.to_string_lossy().to_string())
-                        .or_else(|| path.file_stem().map(|n| n.to_string_lossy().to_string()));
-                    out.push((
-                        ip.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-                        String::from_utf8_lossy(&data).to_string(),
-                        group,
-                        ext.into(),
-                    ));
+            let entries = read_input(path).map_err(|e| e.to_string()).and_then(|b| crate::preset_import::read_zip(&b));
+            let entries = match entries {
+                Ok(entries) => entries,
+                Err(e) => {
+                    failed.push(json!([stem(path), e]));
+                    continue;
+                }
+            };
+            for (inner, data) in entries {
+                let ip = Path::new(&inner);
+                if let Some(extension) = lut_extension(ip) {
+                    let group = parent_name(ip).or_else(|| Some(stem(path)));
+                    out.push(Found { name: stem(ip), data, group, extension });
                 }
             }
-        } else if let Ok(t) = std::fs::read_to_string(path) {
-            out.push((
-                path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-                t,
-                None,
-                lut_extension(path).unwrap_or("cube").into(),
-            ));
+        } else {
+            // a named file is read whatever its extension; without a LUT one it is parsed as .cube
+            let extension = lut_extension(path).unwrap_or("cube");
+            match read_input(path) {
+                Ok(data) => out.push(Found { name: stem(path), data, group: None, extension }),
+                Err(e) => failed.push(json!([stem(path), e.to_string()])),
+            }
         }
     }
-    out
+    (out, failed)
 }
 
 /// Write an imported LUT's copy as a new file renamed into place. A link already under the name
 /// (planted in the Profiles folder) is removed first: `li_fs` would replace its target.
-fn write_copy(path: &Path, text: &str) -> std::io::Result<()> {
+fn write_copy(path: &Path, data: &[u8]) -> std::io::Result<()> {
     if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
         std::fs::remove_file(path)?;
     }
-    li_fs::write_atomic(path, text.as_bytes())
+    li_fs::write_atomic(path, data)
 }
 
 fn import(s: &mut Session, p: &Value) -> Result<Value> {
@@ -119,9 +122,10 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(d) = &dir {
         std::fs::create_dir_all(d).map_err(|e| bad(C, format!("{}: {e}", d.display())))?;
     }
-    let (mut imported, mut failed) = (Vec::new(), Vec::new());
-    for (name, text, group, extension) in cube_files(&paths) {
-        let lut = match lightcraft_pipeline::lut::Lut3d::parse(&format!("{name}.{extension}"), text.as_bytes()) {
+    let (files, mut failed) = lut_files(&paths);
+    let mut imported = Vec::new();
+    for Found { name, data, group, extension } in files {
+        let lut = match lightcraft_pipeline::lut::Lut3d::parse(&format!("{name}.{extension}"), &data) {
             Ok(l) => l,
             Err(e) => {
                 failed.push(json!([name, e]));
@@ -140,15 +144,12 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
         let file = match &dir {
             Some(d) => {
                 let f = d.join(format!("{}.{extension}", id.trim_start_matches("lut:")));
-                write_copy(&f, &text).map_err(|e| bad(C, format!("{}: {e}", f.display())))?;
+                write_copy(&f, &data).map_err(|e| bad(C, format!("{}: {e}", f.display())))?;
                 f.to_string_lossy().to_string()
             }
-            None => {
-                // no library on disk: remember the original (the in-memory session ends with the app)
-                let f = std::env::temp_dir().join(format!("lightcraft-{}.{extension}", id.trim_start_matches("lut:")));
-                write_copy(&f, &text).map_err(|e| bad(C, e.to_string()))?;
-                f.to_string_lossy().to_string()
-            }
+            // no library on disk: the registered LUT is all this session needs (a copy would only
+            // be read back when a library opens, and that takes its own list from its prefs)
+            None => String::new(),
         };
         lightcraft_pipeline::lut::register(&id, lut);
         s.lut_profiles.push(LutProfile { id: id.clone(), name: display.clone(), group: group.clone(), file });

@@ -190,8 +190,8 @@ pub fn deep_merge(base: &mut Value, patch: &Value) {
     }
 }
 
-/// Interpolate numbers in `patch` towards/away from `base` by `t` (1 = patch as-is); non-numeric
-/// values are taken from the patch when `t >= 0.5`.
+/// Interpolate numbers in `patch` towards/away from `base` by `t` (1 = patch as-is). Other values,
+/// integers among them (the grain seed, ids), are taken from the patch when `t >= 0.5`.
 fn scale_patch(base: &Value, patch: &Value, t: f64) -> Value {
     match (base, patch) {
         (Value::Object(b), Value::Object(p)) => {
@@ -202,7 +202,9 @@ fn scale_patch(base: &Value, patch: &Value, t: f64) -> Value {
             }
             Value::Object(out)
         }
-        (Value::Number(b), Value::Number(p)) => {
+        // an interpolated integer (the grain seed) would not deserialize, and the whole preset
+        // would silently not apply
+        (Value::Number(b), Value::Number(p)) if b.is_f64() || p.is_f64() => {
             let (b, p) = (b.as_f64().unwrap_or(0.0), p.as_f64().unwrap_or(0.0));
             serde_json::Number::from_f64(b + (p - b) * t).map(Value::Number).unwrap_or(Value::Null)
         }
@@ -383,7 +385,7 @@ mod tests {
         assert_eq!(ids.len(), 3, "{:?}", out.masks);
     }
     #[test]
-    fn bugfix_develop_copy_discards_photo_bound_mask_pixels() {
+    fn copy_discards_photo_bound_mask_pixels() {
         let mut patch = json!({"masks":[{"components":[
             {"shape":{"kind":"subject","seg":{"side":1,"data":"source"}}},
             {"shape":{"kind":"object","hint":[[0.2,0.3]],"seg":{"side":1,"data":"source"},"detail":[{"side":1,"data":"source"}]}},
@@ -450,6 +452,20 @@ mod tests {
         // clamped through specs
         let lots = apply_partial(&base, &json!({"light": {"exposure": 4.0}}), 2.0);
         assert_eq!(lots.light.exposure, 5.0);
+    }
+
+    /// The default copy groups carry Grain and its integer seed: at an amount other than 100 % the
+    /// seed must stay an integer, or the whole preset fails to merge and applies nothing.
+    #[test]
+    fn partial_amount_applies_a_preset_with_integer_fields() {
+        let mut a = DevelopSettings::default();
+        a.light.exposure = 1.0;
+        a.grain.seed = 7;
+        let p = Preset::from_settings("p", "P", "User", &a, &SettingsGroup::default_copy());
+        let half = p.apply(&DevelopSettings::default(), 0.5);
+        assert!((half.light.exposure - 0.5).abs() < 1e-9, "exposure {}", half.light.exposure);
+        assert_eq!(half.grain.seed, 7);
+        assert_eq!(p.apply(&DevelopSettings::default(), 0.4).grain.seed, 0);
     }
 
     #[test]

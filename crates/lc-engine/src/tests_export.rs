@@ -267,6 +267,7 @@ fn prepared_exports_run_on_another_thread() {
 fn export_falls_back_to_the_cpu_when_gpu_work_is_lost() {
     // The failed operation falls back; the health model may admit a retry after backoff.
     let _gpu = crate::tests_gpu::gpu_state();
+    assert!(lightcraft_gpu::available(), "real GPU required: {:?}", lightcraft_gpu::unavailable_reason());
     let mut s = Session::with_demo();
     let id = s.active().unwrap();
     s.execute("develop.set", &json!({"control": "light.exposure", "value": 0.4})).unwrap();
@@ -276,16 +277,13 @@ fn export_falls_back_to_the_cpu_when_gpu_work_is_lost() {
         let d = lightcraft_codecs::decode(b, Default::default()).unwrap().image;
         d.data.iter().map(|p| (p[0] + p[1] + p[2]) as f64).sum::<f64>() / (3 * d.data.len()) as f64
     };
-    let gpu = lightcraft_gpu::available();
     let healthy = mean(&export_photo(&mut s, id, &o, 1).unwrap().bytes);
     lightcraft_gpu::inject_fault(lightcraft_gpu::Fault::DropWork);
     let faulted = export_photo(&mut s, id, &o, 1).unwrap().bytes;
-    if gpu {
-        let why = lightcraft_gpu::last_fallback().unwrap_or_default();
-        assert!(why.contains("incomplete"), "{why}");
-        // A large CPU fallback can itself exceed the retry delay. Do not assert a permanent
-        // process latch; force the reference backend so pixel equivalence stays meaningful.
-    }
+    let why = lightcraft_gpu::last_fallback().unwrap_or_default();
+    assert!(why.contains("incomplete"), "{why}");
+    // A large CPU fallback can itself exceed the retry delay. Do not assert a permanent
+    // process latch; force the reference backend so pixel equivalence stays meaningful.
     lightcraft_gpu::set_enabled(false);
     let cpu = export_photo(&mut s, id, &o, 1).unwrap().bytes;
     lightcraft_gpu::set_enabled(true);
@@ -309,6 +307,69 @@ fn library_with_jpeg(tag: &str) -> (Session, lightcraft_catalog::PhotoId, std::p
     let id = s.catalog.photos().next().unwrap().id;
     s.execute("develop.set", &json!({"ids": [id.0], "control": "light.exposure", "value": 1.0})).unwrap();
     (s, id, dir, src, bytes)
+}
+
+fn preset_export_preserves_originals(command: &str, selection: serde_json::Value, tag: &str) {
+    let (mut s, _, dir, src, original) = library_with_jpeg(tag);
+    let sidecar = src.with_extension("xmp");
+    let appended_sidecar = dir.join("IMG_1.jpg.xmp");
+    std::fs::write(&sidecar, b"existing sidecar").unwrap();
+    std::fs::write(&appended_sidecar, b"appended sidecar").unwrap();
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let mut targets = vec![src.clone(), dir.join("sub/../IMG_1.jpg"), sidecar.clone()];
+    targets.push(appended_sidecar.clone());
+    #[cfg(unix)]
+    {
+        let alias = dir.join("alias.jpg");
+        std::os::unix::fs::symlink(&src, &alias).unwrap();
+        targets.push(alias);
+        let alias = dir.join("alias.xmp");
+        std::os::unix::fs::symlink(&sidecar, &alias).unwrap();
+        targets.push(alias);
+    }
+    for path in targets {
+        let mut params = selection.clone();
+        params["path"] = json!(path.to_string_lossy());
+        let error = s.execute(command, &params).unwrap_err().to_string();
+        assert!(error.contains("never writes over an original"), "{error}");
+        assert_eq!(std::fs::read(&src).unwrap(), original);
+        assert_eq!(std::fs::read(&sidecar).unwrap(), b"existing sidecar");
+        assert_eq!(std::fs::read(&appended_sidecar).unwrap(), b"appended sidecar");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn preset_export_never_overwrites_originals_or_sidecars() {
+    preset_export_preserves_originals("preset.export", json!({"ids": ["lc.warm-glow"]}), "preset-export-guard");
+}
+
+#[test]
+fn curve_preset_export_never_overwrites_originals_or_sidecars() {
+    preset_export_preserves_originals("curve.exportPresets", json!({"names": ["Linear"]}), "curve-export-guard");
+}
+
+#[test]
+fn preset_exports_preserve_previous_files_on_write_failure() {
+    let dir = temp_dir("preset-export-failure");
+    let mut s = Session::new();
+    for (command, selection, file) in
+        [("preset.export", json!({"ids": ["lc.warm-glow"]}), "look.lcpreset"), ("curve.exportPresets", json!({"names": ["Linear"]}), "curve.lccurve")]
+    {
+        let path = dir.join(file);
+        let mut params = selection;
+        params["path"] = json!(path.to_string_lossy());
+        s.execute(command, &params).unwrap();
+        let previous = std::fs::read(&path).unwrap();
+        {
+            let _fault = li_fs::fail_writes_after(4);
+            assert!(s.execute(command, &params).is_err(), "{command} must report the failed write");
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), previous, "{command} preserves the prior export");
+        assert_eq!(s.execute(command, &params).unwrap()["count"], 1, "replacement still succeeds");
+    }
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "no temporary files remain");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 fn disk_batch(

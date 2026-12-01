@@ -27,7 +27,7 @@ The document adapter uses fallible kernel operations so sweep failures propagate
 errors before a command mutates its input layers. Sweep tolerance scales for tiny/huge
 geometry. Failed sweeps retry on snap-rounded cubics and then flattened polygons, with
 kurbo optimal refitting after the polygon retry. The polygon fallback is limited to
-1,024 edges and returns `Degenerate` when exceeded. Refitting precision and numerical
+8,192 chords and returns `Degenerate` when exceeded. Refitting precision and numerical
 sliver cleanup use separate thresholds, retaining legitimate thin contours. Exact
 coincident boundaries use set identities to avoid numerical sweep debris.
 

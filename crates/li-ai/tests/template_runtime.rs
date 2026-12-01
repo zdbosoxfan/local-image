@@ -246,7 +246,7 @@ fn corpus() -> Corpus {
 
 /// Matches and compiles the recipe for an installed file, the way model setup does.
 fn recipe_for(file: &str, header_fixture: &str) -> TemplateRecipe {
-    let reg = li_ai::family::registry();
+    let reg = &li_ai::family::builtin();
     let info = owner_info();
     let identity = li_ai::identify::identify(file, FileKind::DiffusionModel, Some(&header(header_fixture)), reg);
     let family = identity.arch.as_deref().and_then(|a| reg.family(a));
@@ -391,7 +391,7 @@ fn moss_sft_uses_the_installed_encoder_and_an_equivalent_vae() {
     graph::rewire(&mut hand, (&slg, 0), &model, &[]);
     hand.remove(&slg);
     assert_eq!(comparable(&g), comparable(&hand));
-    let family = compile::family_for(&r, li_ai::family::registry().family("moss-image"), "moss-image", "MOSS-Image");
+    let family = compile::family_for(&r, li_ai::family::builtin().family("moss-image"), "moss-image", "MOSS-Image");
     assert!(family.capabilities.create && !family.capabilities.edit && family.capabilities.inpaint);
     assert_eq!(family.prompt.negative, r.defaults.negative);
 }

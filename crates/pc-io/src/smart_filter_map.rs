@@ -613,10 +613,11 @@ fn adjustments(p: &J, curves: bool) -> Result<Value, String> {
 /// Crystallize's and Pointillize's cell size range (`ClSz`, a `long`).
 const CELL_SIZE: (i32, i32) = (3, 300);
 
-/// Our `key` (a string) as Photoshop's enum value through `table` (Photoshop's value, ours).
+/// Our `key` (a string; `default` when absent or null) as Photoshop's enum value through `table`
+/// (Photoshop's value, ours).
 fn enum_out(p: &J, key: &str, default: &str, type_id: &str, table: &[(&str, &str)]) -> Result<Value, String> {
     let ours = match p.get(key) {
-        None => default,
+        None | Some(J::Null) => default,
         Some(v) => v.as_str().ok_or_else(|| format!("`{key}` is not a string"))?,
     };
     let (psd, _) = table.iter().find(|(_, o)| *o == ours).ok_or_else(|| format!("{key} `{ours}` has no PSD equivalent"))?;

@@ -77,8 +77,7 @@ pub fn finish_stroke(app: &mut PhotocraftApp, tool: Tool, points: &[[f64; 3]], m
         }
         Ok(_) => {}
         Err(e) => {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
     }
     true
@@ -120,8 +119,7 @@ pub fn finish_patch(app: &mut PhotocraftApp, start: [f64; 2], end: [f64; 2]) {
     match app.run("paint.patch", p) {
         Ok(_) => crate::patch_preview::committed(app, preview, off),
         Err(e) => {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
     }
 }
@@ -143,8 +141,7 @@ pub fn finish_content_aware_move(app: &mut PhotocraftApp, start: [f64; 2], end: 
         "target": crate::canvas::paint_target(app),
     });
     if let Err(e) = app.run("paint.contentAwareMove", p) {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 
@@ -164,8 +161,7 @@ pub fn finish_object_selection(app: &mut PhotocraftApp, start: [f64; 2], end: [f
     if w < 2.0 && h < 2.0 {
         let p = json!({"point": [end[0], end[1]], "mode": mode, "sampleAllLayers": app.ui.tool_options.sample_all_layers, "hardEdge": hard_edge});
         if let Err(e) = app.run("select.object", p) {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
         return;
     }
@@ -409,6 +405,15 @@ mod tests {
             let want = if cfg!(target_os = "macos") { "Option-click" } else { "Alt-click" };
             assert!(app.ui.status.starts_with(want), "{tool:?}: {}", app.ui.status);
         }
+    }
+
+    #[test]
+    fn a_failed_retouch_stroke_keeps_the_plain_status() {
+        let mut app = app();
+        app.run("layer.setProps", json!({"locked": true})).unwrap();
+        assert!(finish_stroke(&mut app, Tool::Blur, &[[10.0, 30.0, 1.0], [50.0, 30.0, 1.0]], egui::Modifiers::NONE, false));
+        assert!(app.ui.status_error);
+        assert_eq!(app.ui.status, "This layer is locked.");
     }
 
     #[test]

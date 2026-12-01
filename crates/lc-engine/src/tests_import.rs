@@ -608,6 +608,60 @@ fn cube_luts_become_profiles() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
+/// Profile import names every input it can't use in `failed` (a file that doesn't parse, a
+/// corrupt zip, a FIFO) instead of dropping it or waiting on it, still reads a named file without
+/// a LUT extension as .cube, and without a library on disk the imported LUT lives only in the
+/// session: no copy is written to the temp folder.
+#[test]
+fn profile_import_reports_unusable_inputs_and_writes_no_temp_copy() {
+    let src = temp_dir("cubebad");
+    std::fs::create_dir_all(src.join("Looks")).unwrap();
+    let mut cube = String::from("TITLE \"Session Only\"\nLUT_3D_SIZE 2\n");
+    for b in 0..2 {
+        for g in 0..2 {
+            for r in 0..2 {
+                cube.push_str(&format!("{r} {g} {b}\n"));
+            }
+        }
+    }
+    std::fs::write(src.join("Looks/good.cube"), &cube).unwrap();
+    std::fs::write(src.join("Looks/binary.cube"), [0xff, 0xfe, 0x00, 0x80]).unwrap();
+    std::fs::write(src.join("bundle.zip"), b"not a zip").unwrap();
+    std::fs::write(src.join("look.txt"), &cube).unwrap();
+    let mut s = Session::new().with_fs();
+    let paths = [src.join("Looks"), src.join("bundle.zip"), src.join("look.txt")].map(|p| p.to_string_lossy().into_owned());
+    let r = s.execute("profile.import", &json!({ "paths": paths })).unwrap();
+    let mut failed: Vec<&str> = r["failed"].as_array().unwrap().iter().filter_map(|f| f[0].as_str()).collect();
+    failed.sort_unstable();
+    assert_eq!(failed, ["binary", "bundle"], "{r}");
+    let ids: Vec<String> = r["imported"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()).collect();
+    assert_eq!(ids.len(), 2, "good.cube and look.txt: {r}");
+    for id in &ids {
+        assert!(lightcraft_pipeline::lut::get(id).is_some(), "usable in this session");
+        let file = &s.lut_profiles.iter().find(|p| &p.id == id).unwrap().file;
+        assert!(file.is_empty(), "no copy written without a library: {file}");
+    }
+    // (a test session holds the GPU test lock: the import below runs in its own)
+    drop(s);
+    #[cfg(unix)]
+    {
+        let fifo = src.join("pipe.cube");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let path = fifo.to_string_lossy().into_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let r = Session::new().with_fs().execute("profile.import", &json!({"paths": [path]}));
+            tx.send(r.map(|r| r["failed"].clone()).map_err(|e| e.to_string()))
+        });
+        let failed = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("a FIFO is refused, not waited on").unwrap();
+        assert_eq!(failed[0][0], "pipe", "{failed}");
+    }
+    for id in &ids {
+        lightcraft_pipeline::lut::unregister(id);
+    }
+    let _ = std::fs::remove_dir_all(&src);
+}
+
 /// Folder rename / move on disk: files and sidecars go along, the photos are relinked and
 /// still render; clashes and moving into itself are refused.
 #[test]
@@ -774,6 +828,50 @@ fn assisted_culling_groups_bursts_and_scores_focus() {
     s.execute("library.filter", &json!({"ruleSet": {"rules": [{"field": "bestOfGroup", "op": "is", "value": true}]}})).unwrap();
     let vis = s.visible_cloned();
     assert!(vis.contains(&by_name(&s, "b_sharp.png")) && !vis.contains(&by_name(&s, "a_soft.png")) && vis.contains(&other));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Assisted culling: two look-alike shots one second apart across midnight form a burst at the end of
+/// every month, including those with fewer than 31 days.
+#[test]
+fn assisted_culling_groups_bursts_across_month_end() {
+    let dir = temp_dir("cull-month-end");
+    for (name, (w, h)) in [("a.png", (480, 320)), ("b.png", (482, 321))] {
+        let img = lightcraft_scenes::demo_library()[0].render(w, h);
+        let data: Vec<[u8; 4]> = img
+            .data
+            .iter()
+            .map(|c| {
+                let e = |v: f32| (li_color::transfer::linear_to_srgb(v.clamp(0.0, 1.0)) * 255.0).round() as u8;
+                [e(c[0]), e(c[1]), e(c[2]), 255]
+            })
+            .collect();
+        let png = lightcraft_codecs::encode_png(
+            &lightcraft_codecs::EncodeImage::rgba8(&li_raster::Rgba8 { width: img.width, height: img.height, data }),
+            &Default::default(),
+        )
+        .unwrap();
+        std::fs::write(dir.join(name), png).unwrap();
+    }
+    let mut s = Session::new().with_fs();
+    let r = s.execute("library.import", &json!({"paths": [dir.to_string_lossy()]})).unwrap();
+    let ids: Vec<u64> = r["imported"].as_array().unwrap().iter().filter_map(Value::as_u64).collect();
+    let by_name = |s: &Session, n: &str| s.catalog.photos().find(|p| p.file_name == n).unwrap().id;
+    let (a, b) = (by_name(&s, "a.png"), by_name(&s, "b.png"));
+    for (before, after) in [
+        ("2026-01-31T23:59:59", "2026-02-01T00:00:00"),
+        ("2026-02-28T23:59:59", "2026-03-01T00:00:00"),
+        ("2026-04-30T23:59:59", "2026-05-01T00:00:00"),
+        ("2026-06-30T23:59:59", "2026-07-01T00:00:00"),
+        ("2026-09-30T23:59:59", "2026-10-01T00:00:00"),
+        ("2026-11-30T23:59:59", "2026-12-01T00:00:00"),
+        ("2026-12-31T23:59:59", "2027-01-01T00:00:00"),
+    ] {
+        s.commit("t", lightcraft_catalog::Op::SetCaptured { id: a, captured: Some(before.into()) }).unwrap();
+        s.commit("t", lightcraft_catalog::Op::SetCaptured { id: b, captured: Some(after.into()) }).unwrap();
+        let r = s.execute("photo.analyze", &json!({"ids": ids})).unwrap();
+        assert_eq!(r["groups"], 1, "shots 1 s apart ({before} / {after}) must form a burst: {r}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1410,5 +1508,51 @@ fn a_file_in_a_later_batch_than_its_raw_reads_no_stem_sidecar() {
     }
     let rating = |name: &str| s.catalog.photos().find(|p| p.file_name == name).map(|p| p.rating);
     assert_eq!((rating("IMG_1.dng"), rating("IMG_1.png")), (Some(5), Some(0)), "the raw's packet is not the PNG's");
+    let _ = std::fs::remove_dir_all(&src);
+}
+
+/// A build whose worker thread can't start fails, and leaves no build "running" that would refuse
+/// every later one (Build Previews and Build Smart Previews in the background).
+#[test]
+fn a_build_whose_worker_cannot_start_does_not_hold_later_builds_back() {
+    let src = temp_dir("nothreadsrc");
+    let lib = temp_dir("nothreadlib");
+    write_png(&src.join("a.png"), 7);
+    let mut s = Session::new().with_fs();
+    s.open_library(&lib, false).unwrap();
+    s.execute("library.import", &json!({"paths": [src.join("a.png").to_string_lossy()]})).unwrap();
+    for (cmd, p) in [("library.buildPreviews", json!({"edge": 512})), ("library.smartPreviews", json!({"background": true}))] {
+        let before = s.preview_build.clone();
+        crate::cmd::previews::test_gate::fail_next_spawn();
+        assert!(s.execute(cmd, &p).is_err(), "{cmd}: the worker didn't start");
+        let kept = match (&before, &s.preview_build) {
+            (None, None) => true,
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        assert!(kept, "{cmd}: the build that never started does not replace the one before");
+        s.execute("library.buildPreviews", &json!({"edge": 512, "wait": true})).expect("a later build starts");
+    }
+    let _ = std::fs::remove_dir_all(&src);
+    let _ = std::fs::remove_dir_all(&lib);
+}
+
+/// Import reads a sidecar under the same size cap as every other sidecar read: a packet padded
+/// past it (a sparse file here) is not read into memory, so it states nothing.
+#[test]
+fn an_oversized_sidecar_is_not_read_at_import() {
+    let src = temp_dir("oversized-sidecar");
+    write_png(&src.join("IMG_1.png"), 3);
+    let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="5"/></rdf:RDF></x:xmpmeta>"#;
+    let sidecar = std::fs::File::create(src.join("IMG_1.xmp")).unwrap();
+    std::io::Write::write_all(&mut &sidecar, packet.as_bytes()).unwrap();
+    sidecar.set_len(crate::sidecar::SIDECAR_READ_MAX + 1).unwrap();
+    drop(sidecar);
+    let mut s = Session::new().with_fs();
+    let r = s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    assert_eq!((ids(&r, "imported"), ids(&r, "failed")), (1, 0), "{r}");
+    assert_eq!(r["sidecars"], 0, "{r}");
+    assert_eq!(s.catalog.photos().find(|p| p.file_name == "IMG_1.png").map(|p| p.rating), Some(0));
     let _ = std::fs::remove_dir_all(&src);
 }

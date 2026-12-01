@@ -13,11 +13,12 @@ use std::collections::HashSet;
 
 use photocraft_doc::text::{CharStyle, ParagraphRun, ParagraphStyle, TextRun};
 use photocraft_doc::text_styles::{self as ts, CharacterStyleDef, ParagraphStyleDef, StyleAttrs};
-use photocraft_doc::{Document, LayerContent, LayerId, TextLayer, TextStyles};
+use photocraft_doc::{Document, Layer, LayerContent, LayerId, TextLayer, TextStyles};
 use serde_json::{Map, Value, json};
 
 use crate::commands::CommandSpec;
-use crate::type_cmds::{apply_char_props, apply_para_props, refresh};
+use crate::type_cmds::{apply_char_props, apply_para_props};
+use crate::vector_integration::refresh_text;
 use crate::{EngineError, Result, Session};
 
 const FAMILY: &str = photocraft_text::fonts::DEFAULT_FAMILY;
@@ -292,13 +293,13 @@ fn commit(s: &mut Session, label: &str, new: TextStyles, target: &[Target], op: 
         let mut changed = 0;
         for id in ids {
             let tgt = target.iter().find(|(t, _)| *t == id);
-            let Some(LayerContent::Text(t)) = doc.layer_mut(id).map(|l| &mut l.content) else { continue };
+            let Some(Layer { content: LayerContent::Text(t), vector, .. }) = doc.layer_mut(id) else { continue };
             let did = match tgt {
                 Some((_, r)) => restyle(t, &old, &new, *r, op),
                 None => restyle(t, &old, &new, Some((0, 0)), Op::default()),
             };
             if did {
-                refresh(&snapshot, t);
+                refresh_text(&snapshot, t, vector)?;
                 changed += 1;
             }
         }
@@ -516,7 +517,7 @@ fn delete(s: &mut Session, p: &Value, paragraph: bool) -> Result<Value> {
         let snapshot = doc.clone();
         let ids: Vec<LayerId> = doc.walk().into_iter().map(|(_, _, l)| l.id).collect();
         for lid in ids {
-            let Some(LayerContent::Text(t)) = doc.layer_mut(lid).map(|l| &mut l.content) else { continue };
+            let Some(Layer { content: LayerContent::Text(t), vector, .. }) = doc.layer_mut(lid) else { continue };
             let mut hit = false;
             if paragraph {
                 for r in &mut t.paragraphs {
@@ -534,7 +535,7 @@ fn delete(s: &mut Session, p: &Value, paragraph: bool) -> Result<Value> {
                 }
             }
             if hit {
-                refresh(&snapshot, t);
+                refresh_text(&snapshot, t, vector)?;
                 n += 1;
             }
         }

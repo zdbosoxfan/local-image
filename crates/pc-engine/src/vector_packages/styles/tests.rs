@@ -439,3 +439,22 @@ fn dsfix_v170_raw_effects_budget_precedes_serialization() {
     sample.effects.psd_raw = Some(vec![0; 1 << 20]);
     validate_sample(&sample).unwrap();
 }
+
+#[test]
+fn styled_text_outlines_keep_overlapping_opposite_wound_glyphs_filled() {
+    use photocraft_text::render::PathEl;
+    // TrueType and CFF faces wind outer contours oppositely; each glyph is filled on its own,
+    // so their overlap stays ink rather than cancelling to a hole.
+    let square = |corners: [[f64; 2]; 4]| {
+        let mut elements = vec![PathEl::MoveTo(corners[0])];
+        elements.extend(corners[1..].iter().copied().map(PathEl::LineTo));
+        elements.push(PathEl::Close);
+        elements
+    };
+    let clockwise = square([[0., 0.], [10., 0.], [10., 10.], [0., 10.]]);
+    let counter_clockwise = square([[5., 0.], [5., 10.], [15., 10.], [15., 0.]]);
+    let shape = super::text::from_outlines(&TextLayer::default(), vec![clockwise, counter_clockwise]).unwrap();
+    for (x, y) in [(2., 5.), (7.5, 5.), (13., 5.)] {
+        assert!(photocraft_pathops::contains(&shape.path, photocraft_geom::Point::new(x, y)).unwrap(), "({x}, {y}) is inside a glyph");
+    }
+}

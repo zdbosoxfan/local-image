@@ -1,5 +1,5 @@
-//! Decode warnings: a file that holds more than was decoded (#523: animations, multi-page
-//! TIFF) or less than it should (#518: truncated JPEG) says so; complete single images don't.
+//! Decode warnings: a file that holds more than was decoded (animations, multi-page
+//! TIFF) or less than it should (truncated JPEG) says so; complete single images don't.
 
 use crate::common;
 use common::*;
@@ -14,7 +14,7 @@ fn solid(rgb: [u8; 3]) -> Image {
 
 const COLOURS: [[u8; 3]; 3] = [[200, 30, 10], [10, 200, 30], [30, 10, 200]];
 
-// #518: truncated JPEG
+// Truncated JPEG
 
 fn jpeg(layout: ChannelLayout, progressive: bool) -> Vec<u8> {
     let img = synth(64, 48, layout, SampleType::U8, 3, 0.3);
@@ -103,7 +103,7 @@ fn restart_markers_and_fill_bytes_are_scan_data() {
     assert_eq!(decode(&b).unwrap().warnings, []);
 }
 
-// #523: only the first frame or page is decoded
+// Only the first frame or page is decoded
 
 fn more_frames(n: u32) -> Vec<DecodeWarning> {
     vec![DecodeWarning::MoreFrames { total: Some(n) }]
@@ -234,6 +234,27 @@ fn animated_webp_warns_and_keeps_the_first_frame() {
     }
 }
 
+#[test]
+fn damaged_webp_metadata_is_dropped_with_a_warning() {
+    let mut img = solid(COLOURS[0]);
+    img.meta.xmp = Some("<x:xmpmeta>damaged</x:xmpmeta>".into());
+    let full = encode(&img, Format::WebP, &EncodeOptions::default()).unwrap();
+    let intact = decode(&full).unwrap();
+    assert_eq!(intact.warnings, []);
+    // The XMP chunk is the last one: cut short, or not UTF-8.
+    let cut = &full[..full.len() - 4];
+    let mut not_utf8 = full.clone();
+    let at = not_utf8.windows(7).position(|w| w == b"damaged").unwrap();
+    not_utf8[at] = 0xFF;
+    for (case, bytes) in [("cut short", cut), ("not UTF-8", &not_utf8[..])] {
+        let back = decode(bytes).unwrap();
+        assert_eq!(back.meta.xmp, None, "{case}");
+        let warnings: Vec<String> = back.warnings.iter().map(ToString::to_string).collect();
+        assert_eq!(warnings, ["the WebP file's XMP metadata is damaged and was not imported"], "{case}");
+        assert_eq!(back.to_rgba8(), intact.to_rgba8(), "{case}: pixels");
+    }
+}
+
 /// A TIFF with one IFD per entry: `(NewSubfileType, sample type)`.
 fn tiff(ifds: &[(u32, SampleType)]) -> Vec<u8> {
     use tiff::encoder::{TiffEncoder, colortype};
@@ -289,7 +310,7 @@ fn tiff_thumbnails_and_masks_are_not_pages() {
 fn single_images_carry_no_warnings() {
     for f in rw_formats() {
         let img = synth(9, 7, ChannelLayout::Rgba, SampleType::U8, 5, 0.2);
-        let Ok(bytes) = encode(&img, f, &EncodeOptions::default()) else { continue };
+        let bytes = encode(&img, f, &EncodeOptions::default()).unwrap();
         assert_eq!(decode(&bytes).unwrap().warnings, [], "{f:?}");
     }
 }

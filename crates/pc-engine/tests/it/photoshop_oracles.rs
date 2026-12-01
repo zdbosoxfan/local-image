@@ -1,7 +1,7 @@
 //! Re-render oracle over the Photoshop corpus (`corpus/photoshop`): our own Photoshop-authored
-//! PSDs from https://github.com/storytold/photocraft-corpus, fetched at a pinned commit by
-//! `cargo xtask corpus --all`. Feature `corpus` (run with `cargo xtask test-corpus`); a missing
-//! corpus fails.
+//! PSDs from https://github.com/storytold/photocraft-corpus, copied in by hand
+//! (licenses/photocraft-ATTRIBUTION.md). Feature `corpus`
+//! (`cargo test -p photocraft-engine --features corpus`); a missing corpus fails.
 //!
 //! The io corpus test (`crates/io/tests/corpus.rs`) flattens imported documents, which composite
 //! Photoshop's own cached pixels for smart objects and type layers. This test throws those caches
@@ -80,10 +80,25 @@ fn rerender(doc: &mut Document) -> Result<usize, String> {
     Ok(n)
 }
 
+/// Re-renders one corpus file and compares it with Photoshop's merged composite: `(layers
+/// re-rendered, max error, bad pixel %)`, `None` when it has no smart objects or type.
+fn oracle_row(path: &Path, name: &str) -> Result<Option<(usize, f32, f32)>, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("READ-ERROR {e}"))?;
+    let file = PsdFile::from_bytes(&bytes).map_err(|e| format!("PARSE-ERROR {e}"))?;
+    let mut doc = photocraft_io::import(name, &bytes).map_err(|e| format!("IMPORT-ERROR {e}"))?.document;
+    let n = rerender(&mut doc).map_err(|e| format!("RERENDER-ERROR {e}"))?;
+    if n == 0 {
+        return Ok(None);
+    }
+    let merged = photocraft_io::merged_composite(&file).map_err(|e| format!("COMPOSITE-ERROR {e}"))?;
+    let (m, bad) = max_diff(&photocraft_compose::flatten(&doc).px, &merged);
+    Ok(Some((n, m, bad)))
+}
+
 #[test]
 fn photoshop_oracles_rerendered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/photoshop");
-    assert!(root.is_dir(), "{} is missing: run `cargo xtask corpus --all`", root.display());
+    assert!(root.is_dir(), "{} is missing: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", root.display());
     let mut files = Vec::new();
     collect(&root, &mut files);
     files.sort();
@@ -92,26 +107,15 @@ fn photoshop_oracles_rerendered() {
     eprintln!("{:<60} {:>7} {:>9} {:>8}  status", "file (re-rendered)", "layers", "max_err", "bad_px%");
     for p in &files {
         let name = p.strip_prefix(&root).unwrap_or(p).display().to_string();
-        let bytes = std::fs::read(p).unwrap_or_default();
-        let Ok(file) = PsdFile::from_bytes(&bytes) else { continue };
-        let Ok(imp) = photocraft_io::import(&name, &bytes) else {
-            eprintln!("{name:<60} IMPORT-ERROR");
-            errors += 1;
-            continue;
-        };
-        let mut doc = imp.document;
-        let n = match rerender(&mut doc) {
-            Ok(0) => continue,
-            Ok(n) => n,
+        let (n, m, bad) = match oracle_row(p, &name) {
+            Ok(Some(row)) => row,
+            Ok(None) => continue,
             Err(e) => {
-                eprintln!("{name:<60} RERENDER-ERROR {e}");
+                eprintln!("{name:<60} {e}");
                 errors += 1;
                 continue;
             }
         };
-        let Ok(merged) = photocraft_io::merged_composite(&file) else { continue };
-        let ours = photocraft_compose::flatten(&doc).px;
-        let (m, bad) = max_diff(&ours, &merged);
         let group = name.split(['/', '\\']).next().unwrap_or(".").to_string();
         let g = groups.entry(group).or_default();
         g.1 += 1;
@@ -130,4 +134,13 @@ fn photoshop_oracles_rerendered() {
         eprintln!("photoshop re-render:   {g:<16} {p:>4} / {n:<4} pass");
     }
     assert!(pass >= PASS_FLOOR, "re-render oracle pass count {pass} fell below the floor {PASS_FLOOR}");
+}
+
+#[test]
+fn unreadable_or_unparseable_psd_is_an_error() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let missing = oracle_row(&dir.join("no-such-file.psd"), "no-such-file.psd");
+    assert!(matches!(missing, Err(ref e) if e.starts_with("READ-ERROR")), "{missing:?}");
+    let not_psd = oracle_row(&dir.join("Cargo.toml"), "Cargo.toml");
+    assert!(matches!(not_psd, Err(ref e) if e.starts_with("PARSE-ERROR")), "{not_psd:?}");
 }

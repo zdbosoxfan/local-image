@@ -441,10 +441,9 @@ pub(crate) fn encode_with_sampling(src: &Image, plan: Plan, opts: &EncodeOptions
         ChannelLayout::Cmyk => jpeg_encoder::ColorType::Cmyk,
         l => return Err(CodecError::encode(F, format!("unsupported layout {l:?}"))),
     };
-    let sampling = if img.layout() == ChannelLayout::Cmyk { crate::ChromaSubsampling::S444 } else { sampling };
     let (density, app) = export_segments(&img, opts)?;
     // RGB/gray use the established parallel baseline encoder on both export routes.
-    if img.layout() != ChannelLayout::Cmyk && sampling != crate::ChromaSubsampling::S422 {
+    if img.layout() != ChannelLayout::Cmyk {
         let d = density.map_or([0, 0, 1, 0, 1], |(x, y)| {
             let [xh, xl] = x.to_be_bytes();
             let [yh, yl] = y.to_be_bytes();
@@ -452,18 +451,13 @@ pub(crate) fn encode_with_sampling(src: &Image, plan: Plan, opts: &EncodeOptions
         });
         let jfif = (0xE0, [&b"JFIF\0\x01\x02"[..], &d, &[0, 0]].concat());
         let segments: Vec<_> = std::iter::once(jfif).chain(app.into_iter().map(|(n, seg)| (0xE0 + n, seg))).collect();
-        return Ok(crate::jpeg_par::encode(img.data(), w as usize, h as usize, img.layout().channels(), opts.jpeg_quality, sampling, &segments));
+        return crate::jpeg_par::encode(img.data(), w as usize, h as usize, img.layout().channels(), opts.jpeg_quality, sampling, &segments);
     }
     let mut out = Vec::new();
     let mut enc = jpeg_encoder::Encoder::new(&mut out, opts.jpeg_quality.clamp(1, 100));
     // CMYK is always written 4:4:4: subsampled 4-component JPEGs are not
     // decoded consistently across implementations.
-    let factor = match sampling {
-        crate::ChromaSubsampling::S444 => jpeg_encoder::SamplingFactor::R_4_4_4,
-        crate::ChromaSubsampling::S422 => jpeg_encoder::SamplingFactor::R_4_2_2,
-        crate::ChromaSubsampling::S420 => jpeg_encoder::SamplingFactor::R_4_2_0,
-    };
-    enc.set_sampling_factor(factor);
+    enc.set_sampling_factor(jpeg_encoder::SamplingFactor::R_4_4_4);
     let e = |e: jpeg_encoder::EncodingError| CodecError::encode(F, e);
     if let Some(density) = density {
         enc.set_density(jpeg_encoder::PixelDensity { unit: jpeg_encoder::PixelDensityUnit::Inches, density });

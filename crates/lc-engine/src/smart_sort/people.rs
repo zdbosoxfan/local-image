@@ -775,7 +775,7 @@ pub fn analyze(s: &mut Session, ids: &[PhotoId], cancel: &AtomicBool, progress: 
             if let Some(faces) = faces {
                 match faces.and_then(|f| s.smart.people.store.insert(&model, key, f)) {
                     Ok(()) => result.analysed += 1,
-                    Err(_) => result.failed.push((id, "could not analyse faces".into())),
+                    Err(e) => result.failed.push((id, e)),
                 }
             }
         }
