@@ -139,6 +139,44 @@ pass `--model-setup-scene ready-check` (or a scene listed in `model_setup/snapsh
 uses the real window and shared widgets without a server or model renders; `ui.set` can select
 `pro` or `studioLight` for the usual 1440x900 and 1024x700 comparisons.
 
+## De-slop gate
+
+Every pull request runs `.github/workflows/deslop.yml`, two checks that must both pass:
+
+* **slop-check** runs `cargo xtask slop-check <base> <head>` on the lines the pull request adds
+  since its merge base. It reads git objects only (no build, no network, no writes), so a reviewer
+  may run it too. Blocking rules: agent litter (`wip/`, `scratch/`, `target/`, `*-REPORT-*.md`,
+  logs outside `fixtures/`), a new top-level test binary, a Rust file over 1,500 lines growing by
+  more than 20, `#[allow]`/`#[expect]` without `reason`, `todo!`/`unimplemented!`, a new
+  `#[ignore]` that is not a physical GPU gate named in [GPU-VALIDATION.md](GPU-VALIDATION.md), and,
+  in shipped code (not tests, examples, benches, build scripts or xtask), `dbg!`, `cfg!(test)` and
+  `.unwrap()`; `print!`/`println!`/`eprintln!` in
+  library code; `TODO`/`FIXME`/`XXX` without an issue number; process narration ("package 12",
+  job ids, "as requested", "finding 3", `TEST-CHANGED`); two or more lines of commented-out code;
+  divider comments; and tests with an empty body or a tautological assertion. Report-only leads
+  (`.expect`, `let _ =`, sleeps, placeholder wording, tolerance edits, fewer tests) are printed for
+  the reviewer and do not fail the check. Each rule prints the policy it comes from. Test code is
+  `tests/`, `tests.rs`, `tests_*.rs`, `*_tests.rs`, `#[cfg(test)]` items and files that only a
+  test-only `mod` declares. A line identical to one the branch deletes counts as moved, not new.
+* **deslop-review** passes only when the `deslop-reviewed` label was added after the head commit
+  arrived (the latest of its committer date, its first workflow run and the last force push) and
+  after a comment or review was posted. It is re-evaluated on every push and label change, so a
+  push turns it red until a fresh de-slop review is posted and the label is removed and added
+  again.
+
+Run the ratchet locally before asking for review:
+
+```sh
+cargo build --locked -p xtask
+target/debug/xtask slop-check origin/main HEAD   # exit 1 on a blocking hit
+```
+
+`cargo xtask slop-check origin/main` works too once the workspace dependencies are fetched. Fix
+every blocking hit; answer each report-only lead in the review with a fix or a one-line reason.
+
+The checks block merging only while `main`'s branch protection requires the `slop-check` and
+`deslop-review` status checks, next to ci.yml's `result`.
+
 ## Model family profiles
 
 A family is a JSON file in `crates/li-ai/families/` (schema in `crates/li-ai/src/family.rs`).
