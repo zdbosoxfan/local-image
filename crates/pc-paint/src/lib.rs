@@ -345,6 +345,8 @@ mod brush_tests;
 mod mixer_load_supply_tests;
 #[cfg(test)]
 mod brush_spacing_elliptic_tip_tests;
+#[cfg(test)]
+mod brush_spacing_fade_size_tests;
 
 #[cfg(debug_assertions)]
 pub mod profiling;

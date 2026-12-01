@@ -296,10 +296,15 @@ impl PathWalker {
     }
 
     pub fn push(&mut self, p: StrokePoint, step_len: &impl Fn(&StrokePoint) -> f64, out: &mut impl FnMut(StepInput)) {
+        self.push_indexed(p, &|point, _| step_len(point), out);
+    }
+
+    /// The index belongs to the dab before the gap, including the initial dab at step zero.
+    fn push_indexed(&mut self, p: StrokePoint, step_len: &impl Fn(&StrokePoint, u64) -> f64, out: &mut impl FnMut(StepInput)) {
         let Some(a) = self.last else {
             self.last = Some(p);
             self.pending_first = Some(p);
-            self.next_at = step_len(&p);
+            self.next_at = step_len(&p, 0);
             return;
         };
         let (dx, dy) = (p.x - a.x, p.y - a.y);
@@ -320,13 +325,13 @@ impl PathWalker {
                     while self.next_at <= len + 1e-9 && emitted < MAX_DISTANCE_STEPS_PER_SEGMENT && self.step < MAX_STEPS_PER_STROKE {
                         let q = lerp_pt(&a, &p, (self.next_at / len).min(1.0));
                         self.emit(q, out);
-                        self.next_at += step_len(&q).max(0.25);
+                        self.next_at += step_len(&q, self.step.saturating_sub(1)).max(0.25);
                         emitted += 1;
                     }
                     // Cut short by the cap while a step was still due: the rest of the segment is
                     // skipped and spacing restarts at its end. Otherwise the carry-over is kept.
                     let cut_short = emitted == MAX_DISTANCE_STEPS_PER_SEGMENT && self.next_at <= len + 1e-9;
-                    self.next_at = if cut_short { step_len(&p).max(0.25) } else { self.next_at - len };
+                    self.next_at = if cut_short { step_len(&p, self.step.saturating_sub(1)).max(0.25) } else { self.next_at - len };
                 }
                 Some(iv) => {
                     let dt = p.time - a.time;
@@ -468,9 +473,9 @@ pub fn base_diameter(b: &BrushSettings, s: &StepInput) -> f32 {
     b.size * f
 }
 
-/// Distance to the next step at `p`: the pre-jitter short axis times the spacing.
-fn step_len_for(brush: &BrushSettings, p: &StrokePoint) -> f64 {
-    let s = StepInput { point: *p, direction: 0.0, initial_direction: 0.0, step: 0 };
+/// Distance after dab `step` at `p`: its current pre-jitter short axis times the spacing.
+fn step_len_for(brush: &BrushSettings, p: &StrokePoint, step: u64) -> f64 {
+    let s = StepInput { point: *p, direction: 0.0, initial_direction: 0.0, step };
     let d = base_diameter(brush, &s).max(1.0);
     let short_axis = d * brush.roundness.clamp(0.01, 1.0);
     f64::from(short_axis * brush.spacing.max(0.01)).max(0.5)
@@ -492,7 +497,7 @@ impl DabBuilder {
     }
 
     pub fn step_len(&self, p: &StrokePoint) -> f64 {
-        step_len_for(&self.brush, p)
+        step_len_for(&self.brush, p, 0)
     }
 
     pub fn build(&mut self, s: &StepInput, out: &mut Vec<Dab>) {
@@ -725,7 +730,7 @@ impl DabGenerator {
             // step list.
             let brush = &*self.step_brush;
             let builder = &mut self.builder;
-            self.walker.push(p, &|q| step_len_for(brush, q), &mut |s| builder.build(&s, dabs));
+            self.walker.push_indexed(p, &|q, step| step_len_for(brush, q, step), &mut |s| builder.build(&s, dabs));
             if let (Some(w), Some(db)) = (self.dual_walker.as_mut(), self.dual.as_mut()) {
                 let step = db.step_len(&p);
                 w.push(p, &|_| step, &mut |s| db.build(&s, dual));
@@ -901,7 +906,7 @@ mod finite_input_tests {
     fn buffered(brush: &BrushSettings, pts: &[StrokePoint]) -> (Vec<Dab>, Vec<Dab>) {
         let g = DabGenerator::new(brush, 1.0);
         let (mut smoother, mut spliner, mut walker, mut dual_walker) = (g.smoother, g.spliner, g.walker, g.dual_walker);
-        let (mut builder, mut dual_builder) = (g.builder, g.dual);
+        let (mut builder, mut dual_builder, step_brush) = (g.builder, g.dual, g.step_brush);
         let mut sm = Vec::new();
         for p in pts {
             smoother.push(*p, &mut sm);
@@ -919,7 +924,7 @@ mod finite_input_tests {
         for p in sm {
             let p = apply_pose(&builder.brush, p);
             let mut steps = Vec::new();
-            walker.push(p, &|q| builder.step_len(q), &mut |s| steps.push(s));
+            walker.push_indexed(p, &|q, step| step_len_for(&step_brush, q, step), &mut |s| steps.push(s));
             for s in &steps {
                 builder.build(s, &mut dabs);
             }
