@@ -14063,6 +14063,20 @@
           "url": "https://github.com/storytold/photocraft/commit/d044a83b077c09003b4f04e3595282f09e6d2f60"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Place Embedded: a file keeps its physical size at the document's resolution (#14105)",
+          "commit": "9dfc375dc8b0173e0965f9d212b403dee9a07784",
+          "ours": "crates/pc-engine/src/file_cmds.rs, crates/pc-engine/src/file_cmds/place_resolution_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/9dfc375dc8b0173e0965f9d212b403dee9a07784"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
