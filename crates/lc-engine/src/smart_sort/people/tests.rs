@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::sync::atomic::AtomicUsize;
 
 #[test]
-fn ds_finding_manual_region_keeps_identity_without_detection() {
+fn manual_region_keeps_identity_without_detection() {
     let mut s = session();
     let photo = add(&mut s, &[]);
     let alice = s.smart.people.data.add("Alice".into()).unwrap();
@@ -193,7 +193,7 @@ fn advanced_person_rules_resolve_nested_ids_and_report_unknowns() {
     run(&mut s, "smartSort.mergePeople", json!({"ids":[a,b]}));
     let folder = FolderDef {
         name: "Advanced".into(),
-        // Phase 2a reserved this field without enabling the people picker.
+        // A person list without people_enabled stays inactive.
         person_ids: vec![777],
         rules: RuleSet {
             rules: vec![Rule::Group {
@@ -890,6 +890,20 @@ fn analysis_failure_reports_the_same_cause_as_worker_detection() {
 }
 
 #[test]
+fn face_analysis_cancelled_before_the_first_batch_detects_nothing() {
+    let mut s = session();
+    s.smart.prefs.faces_enabled = true;
+    let a = s.catalog.alloc_photo_id();
+    let p = Photo::new(a, Source::Demo { scene: 1 }, "cancelled.jpg", "JPEG", 1600, 1000, "2026-10-09");
+    s.commit("photo", Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    let r = analyze(&mut s, &[a], &AtomicBool::new(true), &|_, _| panic!("cancelled analysis reported progress")).unwrap();
+    assert!(r.cancelled);
+    assert_eq!((r.analysed, r.skipped), (0, 0));
+    assert!(r.failed.is_empty());
+    assert_eq!(s.smart.people.store.len("mock-faces"), 0);
+}
+
+#[test]
 fn merge_keeps_saved_folder_ids_working_and_undo_restores_them() {
     let mut s = session();
     let a = add(&mut s, &[[255, 0, 0]]);
@@ -1011,7 +1025,7 @@ fn merged_identity_keeps_library_filters_and_smart_albums_working_and_undoable()
 }
 
 #[test]
-fn ds_finding_identity_exhaustion_is_an_error_without_mutation() {
+fn identity_exhaustion_is_an_error_without_mutation() {
     let mut data = PeopleData { next_id: u64::MAX - 1, ..Default::default() };
     let before = data.clone();
     assert!(data.add("Overflow".into()).is_err());
@@ -1019,7 +1033,7 @@ fn ds_finding_identity_exhaustion_is_an_error_without_mutation() {
 }
 
 #[test]
-fn ds_finding_deleted_face_cache_is_rebuilt_completely() {
+fn deleted_face_cache_is_rebuilt_completely() {
     let dir = temp();
     let mut store = FacesStore::new(Some(&dir));
     store.ensure("mock").unwrap();
@@ -1036,7 +1050,7 @@ fn ds_finding_deleted_face_cache_is_rebuilt_completely() {
 }
 
 #[test]
-fn ds_finding_people_shared_pass_preserves_margins_and_rejections() {
+fn shared_match_pass_preserves_margins_and_rejections() {
     let mut s = session();
     let a = add(&mut s, &[[255, 0, 0]]);
     let b = add(&mut s, &[[250, 5, 0]]);
@@ -1073,4 +1087,18 @@ fn parameter_errors_name_the_command_that_ran() {
         let err = s.execute(id, &p).unwrap_err();
         assert!(matches!(&err, crate::EngineError::BadParams { cmd, .. } if cmd == id), "{id}: {err}");
     }
+}
+
+#[test]
+fn damaged_people_data_cannot_be_overwritten() {
+    let dir = std::env::temp_dir().join(format!("li-people-corrupt-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("AI")).unwrap();
+    let path = dir.join("AI/people.json");
+    let bytes = br#"{"version":999,"people":["future data"]}"#;
+    std::fs::write(&path, bytes).unwrap();
+    let mut engine = PeopleEngine::new(Some(&dir));
+    assert!(engine.ensure().is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert!(std::fs::read_dir(dir.join("AI")).unwrap().count() > 1);
+    std::fs::remove_dir_all(dir).unwrap();
 }
