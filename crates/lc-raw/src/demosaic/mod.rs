@@ -4,7 +4,8 @@
 //! - [`Method::Bilinear`] — average of same-colour neighbours (drafts / thumbnails); works for any pattern.
 //! - [`Method::Ppg`] — Patterned Pixel Grouping (Chuan-kai Lin): gradient-selected green, colour-difference R/B.
 //! - [`Method::Ahd`] — Adaptive Homogeneity-Directed (Hirakawa & Parks, IEEE TIP 2005): horizontal/vertical
-//!   candidates chosen per pixel by CIELab homogeneity. Retained for explicit overrides.
+//!   candidates chosen per pixel by CIELab homogeneity. The `Default` value; [`Method::Auto`] picks RCD or dual
+//!   RCD/VNG on Bayer sensors instead.
 //! - [`Method::Rcd`] — Ratio Corrected Demosaicing (Luis Sanz Rodríguez), ported from darktable (`rcd`):
 //!   ratio-corrected directional green, diagonal-discriminated red/blue. Sharp, few artefacts, fast.
 //! - [`Method::DualRcd`] — RCD where the image has detail, bilinear in flat areas, blended by a
@@ -403,7 +404,7 @@ mod tests {
         let xt = Cfa::xtrans();
         let xp = psnr(&edgy, &run(&edgy, &xt, Method::Ahd), 6);
         let xb = psnr(&edgy, &run(&edgy, &xt, Method::Bilinear), 6);
-        assert!(xp > 20.0 && xp >= xb - 0.5, "xtrans directional {xp:.1} bilinear {xb:.1}");
+        assert!(xp > 20.0 && xp >= xb - 0.5, "xtrans markesteijn {xp:.1} bilinear {xb:.1}");
     }
 
     #[test]
