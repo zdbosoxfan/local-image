@@ -51,7 +51,7 @@ The workspaces share a host and common services, but retain the controls suited 
 
 ## Tools and workflows
 
-The lists below describe the native V2 interface. Some commands require an appropriate document, selection, model or connected server; optional SAM 3 support is off in normal packages.
+The lists below describe the app's interface. Some commands require an appropriate document, selection, model or connected server; optional SAM 3 support is off in normal packages.
 
 <details>
 <summary>Catalog and Library</summary>
@@ -380,7 +380,7 @@ A closer view of the native Generate panel’s controls.
 
 ## Download
 
-Builds are published on [GitHub Releases](https://github.com/zdbosoxfan/local-image/releases). The 0.8.0-alpha downloads will be on the [v0.8.0-alpha release page](https://github.com/zdbosoxfan/local-image/releases/tag/v0.8.0-alpha) once it is published; the 0.x releases listed there today are the earlier Local Image 1 previews.
+Builds are published on [GitHub Releases](https://github.com/zdbosoxfan/local-image/releases). The 0.8.0-alpha downloads are on the [v0.8.0-alpha release page](https://github.com/zdbosoxfan/local-image/releases/tag/v0.8.0-alpha); the older 0.x releases listed there are the earlier Local Image 1 previews.
 
 | Platform | File | Notes |
 | --- | --- | --- |
