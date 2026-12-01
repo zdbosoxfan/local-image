@@ -6,10 +6,10 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 use super::follow::follow_log;
-use super::git::{git, output_with_stdin, prefetch, raw_changes};
+use super::git::{cat_blobs, git, output_with_stdin, prefetch, raw_changes};
 use super::pathmap::{PATH_MAP, PathMap, Route};
 use super::port::{Change, Local, local_state};
 
@@ -200,19 +200,19 @@ fn origin(clone: &Path, sha: &str, path: &str) -> Result<Result<(String, String)
 /// distinct non-blank lines (whitespace trimmed) `name` had when `split` created it, or why there
 /// is not exactly one.
 fn donor(clone: &Path, split: &str, name: &str) -> Result<Result<String, String>> {
-    let created = show(clone, &format!("{split}:{name}"))?;
+    let changed = raw_changes(clone, split, None)?;
+    let Some((.., blob)) = changed.iter().find(|(status, path, ..)| status == "A" && path == name) else {
+        return Ok(Err(format!("upstream's {name} is not added in {split} against its first parent")));
+    };
+    let sources: Vec<&(String, String, String, String)> = changed.iter().filter(|(status, ..)| status == "M" || status == "D").collect();
+    prefetch(clone, sources.iter().flat_map(|(_, _, pre, post)| [pre.as_str(), post.as_str()]).chain([blob.as_str()]))?;
+    let created = cat_blobs(clone, [blob.as_str()].into_iter())?.remove(blob).with_context(|| format!("git cat-file: no blob {blob} for {split}:{name}"))?;
     let wanted = trimmed_lines(&created);
     if wanted.is_empty() {
         return Ok(Err(format!("upstream created {name} empty in {split}")));
     }
-    let sources: Vec<(String, String, String)> = raw_changes(clone, split, None)?
-        .into_iter()
-        .filter(|(status, ..)| status == "M" || status == "D")
-        .map(|(_, path, pre, post)| (path, pre, post))
-        .collect();
-    prefetch(clone, sources.iter().flat_map(|(_, pre, post)| [pre.as_str(), post.as_str()]))?;
     let mut donors = Vec::new();
-    for (path, ..) in &sources {
+    for (_, path, ..) in &sources {
         let diff = git(clone).args(["diff", "--no-renames", "--no-color", "-U0", &format!("{split}^"), split, "--", path]).output()?;
         if !diff.status.success() {
             bail!("git diff {split}^ {split} -- {path}: {}", String::from_utf8_lossy(&diff.stderr).trim());

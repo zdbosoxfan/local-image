@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use super::super::port::{Outcome, PortMode, PortOptions, port};
 use super::super::test_support::{git, temp_dir};
@@ -84,6 +85,20 @@ impl SplitFixture {
         std::fs::write(path, text).unwrap();
     }
 
+    /// Replaces the upstream clone with a blob-less clone of it.
+    fn blob_less(&self) {
+        let full = self.dir.join("full");
+        std::fs::rename(&self.clone, &full).unwrap();
+        git(&full, &["config", "uploadpack.allowFilter", "true"]);
+        let (url, clone) = (format!("file://{}", full.display()), self.clone.display().to_string());
+        git(&self.dir, &["clone", "--quiet", "--no-checkout", "--filter=blob:none", &url, &clone]);
+    }
+
+    /// Whether the upstream clone holds `blob`, without fetching it.
+    fn has_blob(&self, blob: &str) -> bool {
+        Command::new("git").env("GIT_NO_LAZY_FETCH", "1").arg("-C").arg(&self.clone).args(["cat-file", "-e", blob]).status().unwrap().success()
+    }
+
     fn upstream(&self, path: &str) -> String {
         std::fs::read_to_string(self.clone.join(path)).unwrap()
     }
@@ -139,6 +154,26 @@ fn port_places_two_split_files_of_one_commit_in_one_file_of_ours() {
     let Outcome::Applied { row, .. } = f.port(&sha, PortMode::Apply) else { panic!("expected the port to apply") };
     assert_eq!(row.matches(OURS).count(), 1, "{row}");
     assert_eq!(f.staged(OURS), ours_a().replace("let beta2 = 2;", "let beta2 = 20;").replace("let gamma7 = 7;", "let gamma7 = 70;").trim_end());
+}
+
+#[test]
+fn port_places_an_edit_to_a_split_file_in_a_blob_less_clone_reading_only_the_blobs_it_needs() {
+    let f = SplitFixture::new("split-blob-less", &ours_a());
+    f.write(&f.clone, A, &upstream_a().replace("let alpha1 = 1;", "let alpha1 = 10;"));
+    f.commit_upstream("alpha: a change undone later");
+    let old = git(&f.clone, &["rev-parse", &format!("HEAD:{A}")]);
+    f.write(&f.clone, A, &upstream_a());
+    f.commit_upstream("alpha: undo it");
+    f.split();
+    f.write(&f.clone, X, &f.upstream(X).replace("let beta4 = 4;", "let beta4 = 40;"));
+    let sha = f.commit_upstream("fix(beta): beta4");
+    f.blob_less();
+
+    let outcome = f.port(&sha, PortMode::Apply);
+    assert!(matches!(outcome, Outcome::Applied { .. }), "{outcome:?}");
+    assert_eq!(f.staged(OURS), ours_a().replace("let beta4 = 4;", "let beta4 = 40;").trim_end());
+    // The history before the split says nothing about the change, so its blobs stay on the remote.
+    assert!(!f.has_blob(&old));
 }
 
 #[test]
