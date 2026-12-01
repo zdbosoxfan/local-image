@@ -125,7 +125,7 @@ fn mvc_eval(x: [f64; 2], loops: &[Vec<([f64; 2], [f64; 8])>], ch: usize, out: &m
 }
 
 /// 4-connected components of `mask`: labels (0 = outside) and the count.
-fn components4(mask: &[bool], w: usize, h: usize) -> (Vec<u32>, u32) {
+pub(crate) fn components4(mask: &[bool], w: usize, h: usize) -> (Vec<u32>, u32) {
     let mut lab = vec![0u32; w * h];
     let mut next = 0u32;
     let mut stack = Vec::new();

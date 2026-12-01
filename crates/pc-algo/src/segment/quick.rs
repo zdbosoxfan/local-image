@@ -273,7 +273,8 @@ fn highlight_blobs(img: &RgbImage, seeds: &[bool]) -> Option<Highlights> {
     // The object's body: the stroke's colours, or their shades with at most a little white.
     let like: Vec<bool> = img.px.iter().zip(&fits).map(|(p, f)| fg.neg_log(*p) <= like_thr || (f.2 <= SPEC_RESID && f.0 >= 0.25 && f.1 < SPEC_B)).collect();
     // Blobs (4-connected) of candidates, and which are enclosed by the stroke's colours.
-    let (lab, n) = label4(&cand, w, h);
+    let (lab, n) = crate::seamless::components4(&cand, w, h);
+    let n = n as usize;
     let mut border = vec![(0usize, 0usize); n + 1];
     let mut touches = vec![false; n + 1];
     for y in 0..h {
@@ -370,37 +371,12 @@ fn highlight_blobs(img: &RgbImage, seeds: &[bool]) -> Option<Highlights> {
     Some(Highlights { mask, compensated })
 }
 
-/// 4-connected labels of `m` (0 = off) and the label count.
-fn label4(m: &[bool], w: usize, h: usize) -> (Vec<u32>, usize) {
-    let mut lab = vec![0u32; w * h];
-    let mut n = 0u32;
-    let mut stack = Vec::new();
-    for s in 0..w * h {
-        if !m[s] || lab[s] != 0 {
-            continue;
-        }
-        n += 1;
-        lab[s] = n;
-        stack.push(s);
-        while let Some(i) = stack.pop() {
-            let (x, y) = (i % w, i / w);
-            let nb = [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)];
-            for j in nb.into_iter().flatten() {
-                if m[j] && lab[j] == 0 {
-                    lab[j] = n;
-                    stack.push(j);
-                }
-            }
-        }
-    }
-    (lab, n as usize)
-}
-
 /// Fills holes of `low` (4-connected unselected areas not touching the border) made mostly of
 /// accepted highlight pixels.
 fn fill_highlight_holes(low: &mut [bool], spec: &[bool], w: usize, h: usize) {
     let inv: Vec<bool> = low.iter().map(|v| !v).collect();
-    let (lab, n) = label4(&inv, w, h);
+    let (lab, n) = crate::seamless::components4(&inv, w, h);
+    let n = n as usize;
     let mut stats = vec![(0usize, 0usize, false); n + 1];
     for y in 0..h {
         for x in 0..w {
