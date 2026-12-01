@@ -900,7 +900,9 @@ impl Cache {
         if online {
             match net.get(url) {
                 Ok(b) => {
-                    let _ = self.put(url, &b);
+                    if let Err(e) = self.put(url, &b) {
+                        log::warn!("{url}: could not cache the catalogue: {e:#}");
+                    }
                     return Ok((b, false));
                 }
                 Err(e) => {
