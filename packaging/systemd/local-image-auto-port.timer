@@ -1,0 +1,12 @@
+# Starts local-image-auto-port.service weekly. Persistent=true runs a slot missed while the
+# machine was off at the next boot.
+[Unit]
+Description=Weekly Local Image upstream auto-port
+
+[Timer]
+OnCalendar=Mon *-*-* 13:30:00 UTC
+Persistent=true
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target
