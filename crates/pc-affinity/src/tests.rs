@@ -1,4 +1,4 @@
-//! Unit tests on synthetic inputs; `tests/real_files.rs` covers public Affinity documents.
+//! Unit tests on synthetic inputs; `affinity_import_licensed_real_files` in `tests/import.rs` covers public Affinity documents.
 
 //! Adapted from VectorCraft crates/affinity/src/tests.rs at
 //! d522c1d7be4035bd4f4a84cd6ebfca44f5155092. MIT OR Apache-2.0.
