@@ -415,7 +415,6 @@ pub fn pointer(app: &mut PhotocraftApp, event: ToolEvent, mods: egui::Modifiers)
         _ => {}
     }
     if constructive(tool).is_some() {
-        let zoom = f64::from(app.current_zoom());
         return app.constructive_state.pointer(&mut app.session, event, mods, zoom);
     }
     if tool == Tool::VectorBrush {
@@ -1367,7 +1366,6 @@ fn windows(app: &mut PhotocraftApp, ctx: &egui::Context) {
     app.ui.trace_preferences = prefs;
 }
 
-/// Shared menu/catalog entries, with captured feature adapters above.
 /// Move's Auto-Select uses vector geometry/scope, including empty raster caches.
 /// The resulting object selection is the same engine path as Select and vector tools.
 pub(crate) fn pick_object(app: &mut PhotocraftApp, point: [f64; 2], add: bool, group: bool) {
@@ -1410,8 +1408,7 @@ pub fn disabled_reason(app: &PhotocraftApp, id: &str) -> Option<String> {
         || id.starts_with("object.clippingMask.")
         || id.starts_with("object.compoundPath.")
         || matches!(id, "object.path.join" | "vector.transform.again" | "ui.vector.livePaint.make")
-        || (app.session.prefs().toolbar.persona == Persona::Vector
-            && (matches!(id, "layer.groupLayers" | "layer.ungroupLayers" | "type.convertToShape") || id.starts_with("layer.arrange.")));
+        || vector_layer_action;
     if object && app.session.prefs().toolbar.persona != Persona::Vector {
         return Some(tl!("Switch to the Vector persona first.").into());
     }
