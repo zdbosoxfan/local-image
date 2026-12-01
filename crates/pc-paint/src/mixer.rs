@@ -178,7 +178,9 @@ pub fn apply_mixer_stroke(
         let (x, y) = (fp.dab.center.x, fp.dab.center.y);
         let step = last.map_or(0.0, |(lx, ly)| (x - lx).hypot(y - ly) as f32);
         let after = travelled + if step.is_finite() { step } else { 0.0 };
-        amount *= supply_left(load, after) / supply_left(load, travelled);
+        // Far enough past the supply both shares underflow to zero; the load is then simply used up.
+        let left = supply_left(load, travelled);
+        amount = if left > 0.0 { amount * supply_left(load, after) / left } else { 0.0 };
         travelled = after;
         last = Some((x, y));
     })?;
