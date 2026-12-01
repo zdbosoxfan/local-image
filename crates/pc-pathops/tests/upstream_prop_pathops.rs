@@ -3,7 +3,7 @@
 //! SPDX-License-Identifier: MIT OR Apache-2.0; see licenses/vectorcraft-NOTICE.
 //!
 //! Path-operation properties on concave polygons, ellipses and random smooth curves (complements
-//! `props.rs`, which uses rectangles and circles).
+//! `upstream_props.rs`, which uses rectangles and circles).
 // Integration tests: unwrapping and panicking on failure is fine here, unlike in shipped code.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![expect(clippy::allow_attributes_without_reason, reason = "the allow above is VectorCraft's line, kept as written")]
@@ -116,7 +116,7 @@ proptest! {
     fn offset_monotone(p in prop_oneof![arb_ellipse(), arb_convex_polygon().prop_map(|v| polygon_path(&v)), arb_star_polygon().prop_map(|v| polygon_path(&v))],
                        d1 in -3.0..8.0f64, dd in 0.5..6.0f64) {
         let d2 = d1 + dd;
-        // Large offsets of small curved shapes are a known bug (bug_offset_large_delta_loses_area).
+        // |d2| stays within half the shape's smaller side; `offset_large_delta_keeps_area` pins large offsets of small circles.
         let b = p.bounds().unwrap();
         prop_assume!(b.width().min(b.height()) >= 2.0 * d2.abs());
         for join in [Join::Round, Join::Miter, Join::Bevel] {
@@ -200,8 +200,8 @@ proptest! {
         prop_assert!(rel_close(total, want, 1e-6), "{total} vs {want}");
     }
 
-    /// Outline stroke of a closed convex polygon (round joins) has area ≈ perimeter × width + π(w/2)²·0
-    /// (ring area = offset(+w/2) − offset(−w/2)).
+    /// Outline stroke of a closed convex polygon (round joins) has the area of the ring between its
+    /// ±w/2 round offsets.
     #[test]
     fn outline_stroke_ring_area(pts in arb_convex_polygon(), w in 0.5..4.0f64) {
         let p = polygon_path(&pts);
