@@ -665,8 +665,6 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-#[path = "clip_compound/outlines.rs"]
 mod outlines;
 #[cfg(test)]
-#[path = "clip_compound/tests.rs"]
 mod tests;
