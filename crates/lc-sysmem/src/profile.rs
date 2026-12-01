@@ -92,11 +92,6 @@ impl ComputeProfile {
     pub fn memory_budget(&self) -> u64 {
         self.hardware.ram_total / 100 * u64::from(self.memory_percent())
     }
-
-    /// Whether performance and efficiency cores were detected.
-    pub fn is_hybrid(&self) -> bool {
-        self.hardware.perf_cores.is_some() && self.hardware.eff_cores.is_some()
-    }
 }
 
 impl fmt::Display for ComputeProfile {
