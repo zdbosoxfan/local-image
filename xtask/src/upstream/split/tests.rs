@@ -65,6 +65,19 @@ impl SplitFixture {
         self.commit_upstream("refactor: split a.rs");
     }
 
+    /// Splits `beta` into `a/x.rs` and `gamma` and `epsilon` into `a/y.rs`, then edits one line
+    /// in each; returns the edit's commit.
+    fn edit_two_split_files(&self) -> String {
+        let y = "crates/algo/src/a/y.rs";
+        self.write(&self.clone, A, &format!("mod x;\nmod y;\n\n{}", function("alpha")));
+        self.write(&self.clone, X, &format!("use super::*;\n\n{}", function("beta")));
+        self.write(&self.clone, y, &format!("use super::*;\n\n{}", functions(&["gamma", "epsilon"])));
+        self.commit_upstream("refactor: split a.rs in two");
+        self.write(&self.clone, X, &self.upstream(X).replace("let beta2 = 2;", "let beta2 = 20;"));
+        self.write(&self.clone, y, &self.upstream(y).replace("let gamma7 = 7;", "let gamma7 = 70;"));
+        self.commit_upstream("fix: beta2 and gamma7")
+    }
+
     fn write(&self, repo: &Path, path: &str, text: &str) {
         let path = repo.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -120,17 +133,23 @@ fn port_places_an_edit_to_a_split_file_in_the_function_of_our_whole_file() {
 #[test]
 fn port_places_two_split_files_of_one_commit_in_one_file_of_ours() {
     let f = SplitFixture::new("split-two-files", &ours_a());
-    f.write(&f.clone, A, &format!("mod x;\nmod y;\n\n{}", function("alpha")));
-    f.write(&f.clone, X, &format!("use super::*;\n\n{}", function("beta")));
-    f.write(&f.clone, "crates/algo/src/a/y.rs", &format!("use super::*;\n\n{}", functions(&["gamma", "epsilon"])));
-    f.commit_upstream("refactor: split a.rs in two");
-    f.write(&f.clone, X, &f.upstream(X).replace("let beta2 = 2;", "let beta2 = 20;"));
-    f.write(&f.clone, "crates/algo/src/a/y.rs", &f.upstream("crates/algo/src/a/y.rs").replace("let gamma7 = 7;", "let gamma7 = 70;"));
-    let sha = f.commit_upstream("fix: beta2 and gamma7");
+    let sha = f.edit_two_split_files();
 
     assert!(matches!(f.port(&sha, PortMode::DryRun), Outcome::Checked { failed: None, .. }));
-    assert!(matches!(f.port(&sha, PortMode::Apply), Outcome::Applied { .. }));
+    let Outcome::Applied { row, .. } = f.port(&sha, PortMode::Apply) else { panic!("expected the port to apply") };
+    assert_eq!(row.matches(OURS).count(), 1, "{row}");
     assert_eq!(f.staged(OURS), ours_a().replace("let beta2 = 2;", "let beta2 = 20;").replace("let gamma7 = 7;", "let gamma7 = 70;").trim_end());
+}
+
+#[test]
+fn port_record_names_our_file_for_split_files_as_it_does_for_renamed_ones() {
+    let f = SplitFixture::new("split-record", &ours_a());
+    let sha = f.edit_two_split_files();
+
+    let Outcome::Recorded { row } = f.port(&sha, PortMode::Record) else { panic!("expected a record") };
+    assert!(row.contains(&format!("| `{OURS}` |")), "{row}");
+    assert!(std::fs::read_to_string(f.ours.join("docs/PORTS.md")).unwrap().contains(&row));
+    assert_eq!(git(&f.ours, &["diff", "--name-only", "HEAD"]), "docs/PORTS.md");
 }
 
 #[test]

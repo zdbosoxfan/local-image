@@ -20,7 +20,7 @@ const ANCHOR_LINES: usize = 3;
 
 /// One hunk of a unified diff: the text after its second `@@` and its lines, each with its
 /// prefix (`' '`, `'-'`, `'+'` or `'\\'`) and its content up to and including the newline.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 struct Hunk {
     label: String,
     lines: Vec<(u8, Vec<u8>)>,
@@ -43,7 +43,7 @@ impl Hunk {
 }
 
 /// A hunk placed in our file: it applies at the 0-based line `at`.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 struct Landed {
     at: usize,
     hunk: Hunk,

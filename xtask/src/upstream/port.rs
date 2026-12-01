@@ -394,7 +394,12 @@ fn port_into(
     }
     let plan = plan.insert(Plan { dropped, untested, changes: Vec::new() });
     let subject = git_out(&clone, &["show", "-s", "--no-show-signature", "--format=%s", &sha])?;
-    let ours: Vec<&str> = if named { options.files.iter().map(String::as_str).collect() } else { changes.iter().map(|c| c.ours.as_str()).collect() };
+    // Split files after the first that land on one file of ours carry an empty block.
+    let ours: Vec<&str> = if named {
+        options.files.iter().map(String::as_str).collect()
+    } else {
+        changes.iter().filter(|c| c.split.as_ref().is_none_or(|block| !block.is_empty())).map(|c| c.ours.as_str()).collect()
+    };
     let row = commit_row(upstream, &sha, &subject, &ours);
     let recorded = with_commit_row(&md, &row, &sha)?;
 
