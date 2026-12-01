@@ -1034,7 +1034,7 @@ pub fn update_from(fetch: &dyn Fn(&str) -> Result<Vec<u8>>, base_url: &str, dir:
                 report.updated.push("runtime".into());
             }
             Ok((r, _)) => report.rejected.push(("runtime".into(), format!("version {} is older than the index says ({want})", r.version))),
-            Err(e) if format!("{e:#}").contains("needs a newer Local Image") => report.needs_newer_app.push("runtime".into()),
+            Err(e) if e.is::<crate::companions::NewerFormat>() => report.needs_newer_app.push("runtime".into()),
             Err(e) => report.rejected.push(("runtime".into(), format!("{e:#}"))),
         }
     }
