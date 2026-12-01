@@ -4,7 +4,7 @@ use crate::{Lang, library};
 
 /// A date group heading (`2026-09-20`, `2026-09`, `2026`) in the UI language: the grid's full
 /// form, or the date sidebar's `short` one ("Sunday, 20" / "September" / "2026"). English keeps the
-/// catalog's own wording; every other language formats it with its `*-formats.json` date
+/// catalog's own wording; every other language formats it with its `*-formats.tsv` date
 /// patterns and weekday names. The grouping keys themselves never change.
 pub fn date_group_label(key: &str, short: bool) -> String {
     let label = crate::calendar::group_label(key);
