@@ -1,6 +1,13 @@
 //! Build tasks for Local Image, in Rust (`cargo xtask <task>`):
 //!
 //! ```text
+//! cargo xtask test-fast
+//!     the portable core test suites and the release-update UI tests, offline; not a substitute
+//!     for the full test run.
+//! cargo xtask package macos [--skip-build]
+//!     dist/release/local-image-<version>-macos-arm64.pkg (+ .sha256) and its .dSYM.zip, built
+//!     natively on an Apple Silicon Mac. The app is ad-hoc signed unless MACOS_SIGN_IDENTITY is
+//!     set; MACOS_INSTALLER_SIGN_IDENTITY signs the installer.
 //! cargo xtask package linux [--skip-build]
 //!     dist/release/local-image-<version>-linux-<arch>.tar.gz (+ .sha256): the app and CLI symlink,
 //!     README, LICENSE and licenses/. From the unpacked folder, run `./local-image --install`:
@@ -99,22 +106,25 @@ fn version() -> Result<String> {
     {
         return Ok(v);
     }
-    let toml = std::fs::read_to_string(root().join("Cargo.toml"))?;
-    let mut in_pkg = false;
-    for line in toml.lines() {
-        let l = line.trim();
-        if l.starts_with('[') {
-            in_pkg = l == "[workspace.package]";
-            continue;
-        }
-        if in_pkg
-            && let Some(v) = l.strip_prefix("version")
-            && let Some(v) = v.trim().strip_prefix('=')
-        {
-            return Ok(v.trim().trim_matches('"').to_owned());
-        }
-    }
-    bail!("could not read [workspace.package] version from Cargo.toml")
+    let manifest: toml::Table = toml::from_str(&std::fs::read_to_string(root().join("Cargo.toml"))?).context("Cargo.toml")?;
+    manifest
+        .get("workspace")
+        .and_then(|w| w.get("package"))
+        .and_then(|p| p.get("version"))
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned)
+        .context("could not read [workspace.package] version from Cargo.toml")
+}
+
+/// `version` without its pre-release tag (`0.8.0-alpha` is `0.8.0`), for installer fields that
+/// take numbers only.
+fn numeric_version(version: &str) -> &str {
+    version.split('-').next().unwrap_or(version)
+}
+
+/// The cargo that started xtask (`$CARGO`), so nested builds use the same toolchain.
+fn cargo() -> Command {
+    Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
 }
 
 fn run(what: &str, cmd: &mut Command) -> Result<()> {
@@ -228,7 +238,7 @@ fn package_linux(skip_build: bool) -> Result<()> {
     let arch = std::env::consts::ARCH;
     println!("Local Image {v} for Linux {arch}");
     if !skip_build {
-        let mut c = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+        let mut c = cargo();
         c.args(["build", "--offline", "--release", "--locked", "-p", "local-image", "--features", "local-image/heif"])
             .current_dir(root())
             // Keep the line tables in the executable for `split_debug_info` to move into a GNU debug
@@ -301,8 +311,8 @@ fn pe_header(path: &Path) -> Result<(u16, u16)> {
 
 fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
     let v = version()?;
-    // MSI ProductVersion is numeric (major.minor.build): pre-release tags are dropped there.
-    let msi_version = v.split('-').next().unwrap_or(&v).to_owned();
+    // MSI ProductVersion is numeric (major.minor.build).
+    let msi_version = numeric_version(&v);
     let (target, machine) = match arch {
         "x64" => ("x86_64-pc-windows-msvc", 0x8664),
         "x86" => ("i686-pc-windows-msvc", 0x14C),
@@ -311,7 +321,7 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
     };
     println!("Local Image {v} for Windows {arch} ({target})");
     if !skip_build {
-        let mut c = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+        let mut c = cargo();
         c.args([
             "build",
             "--offline",
@@ -786,7 +796,7 @@ fn unapproved_native(edges: &str, approved: &[NativeDep]) -> Vec<String> {
 
 /// One `parent child` line per dependency edge of the whole workspace, from `cargo tree`.
 fn dependency_tree_command() -> Command {
-    let mut command = Command::new("cargo");
+    let mut command = cargo();
     command
         .args(["tree", "--offline", "--color", "never", "--workspace", "--target", "all", "-e", "normal,build", "--prefix", "depth", "--format", "{p}"])
         .current_dir(root());
@@ -869,18 +879,18 @@ fallback = "f"
     }
 
     #[test]
-    fn ds_finding_dependency_audit_forces_plain_output() {
+    fn dependency_tree_command_disables_colour() {
         let command = dependency_tree_command();
         let args: Vec<_> = command.get_args().collect();
         assert!(args.windows(2).any(|a| a == ["--color", "never"]));
     }
 
-    /// SAM 3 stays out of every default build (owner decision): neither the app nor the engine
+    /// SAM 3 stays out of every default build: neither the app nor the engine
     /// pulls in lightcraft-segment or the candle runtime unless `--features sam` asks for it.
     #[test]
     fn the_default_build_has_no_sam_3() {
         for package in ["local-image", "lightcraft-engine"] {
-            let out = Command::new("cargo")
+            let out = cargo()
                 .args(["tree", "--offline", "--color", "never", "--target", "all", "-e", "normal"])
                 .args(["-p", package, "--prefix", "none", "--format", "{p}"])
                 .current_dir(root())
@@ -1147,6 +1157,7 @@ fn upstream_check(root: &Path, offline: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use upstream::test_support::{git, temp_dir};
 
     #[test]
     fn the_installer_icons_pass_ice50() {
@@ -1187,7 +1198,7 @@ mod tests {
 
     #[test]
     fn upstream_check_reports_unchecked_rows() {
-        let dir = std::env::temp_dir().join(format!("li-upstream-unchecked-{}", std::process::id()));
+        let dir = temp_dir("upstream-unchecked");
         std::fs::create_dir_all(dir.join("docs")).unwrap();
         std::fs::write(
             dir.join("docs/PORTS.md"),
@@ -1215,31 +1226,20 @@ mod tests {
 
     #[test]
     fn upstream_check_counts_history_and_rejects_failed_fetches() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("li-upstream-history-{}", std::process::id()));
+        let dir = temp_dir("upstream-history");
         let cache = dir.join("target/upstream/darktable");
         std::fs::create_dir_all(dir.join("docs"))?;
         std::fs::create_dir_all(&cache)?;
-        let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .arg("-C")
-                .arg(&cache)
-                .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
-            String::from_utf8(out.stdout).unwrap().trim().to_string()
-        };
-        git(&["init", "--quiet"]);
+        git(&cache, &["init", "--quiet"]);
         std::fs::write(cache.join("changed.c"), "initial")?;
         std::fs::write(cache.join("stable.c"), "stable")?;
-        git(&["add", "."]);
-        git(&["commit", "--quiet", "-m", "Initial source"]);
-        let commit = git(&["rev-parse", "HEAD"]);
+        git(&cache, &["add", "."]);
+        git(&cache, &["commit", "--quiet", "-m", "Initial source"]);
+        let commit = git(&cache, &["rev-parse", "HEAD"]);
         std::fs::write(cache.join("changed.c"), "updated")?;
-        git(&["commit", "--quiet", "-am", "Update source"]);
-        git(&["update-ref", "refs/remotes/origin/HEAD", "HEAD"]);
-        git(&["remote", "add", "origin", dir.join("missing-origin").to_str().unwrap()]);
+        git(&cache, &["commit", "--quiet", "-am", "Update source"]);
+        git(&cache, &["update-ref", "refs/remotes/origin/HEAD", "HEAD"]);
+        git(&cache, &["remote", "add", "origin", dir.join("missing-origin").to_str().unwrap()]);
         let complete = format!(
             "| Our file | Upstream | Upstream path | Commit |\n|---|---|---|---|\n\
 | a.rs | [DaRkTaBlE](https://github.com/darktable-org/darktable) | changed.c | {commit} |\n\
@@ -1269,7 +1269,6 @@ mod tests {
 
     #[test]
     fn upstream_check_counts_commit_rows() -> Result<()> {
-        use upstream::test_support::{git, temp_dir};
         let dir = temp_dir("upstream-commit-rows");
         let cache = dir.join("target/upstream/photocraft");
         std::fs::create_dir_all(dir.join("docs"))?;
@@ -1307,12 +1306,7 @@ mod tests {
 
     #[test]
     fn linux_package_includes_every_referenced_attribution_text() {
-        let stage = std::env::temp_dir().join(format!(
-            "li-package-notices-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        std::fs::create_dir(&stage).unwrap();
+        let stage = temp_dir("package-notices");
         copy_distribution_attributions(&stage).unwrap();
         let a: attributions::Attributions = serde_json::from_slice(&std::fs::read(stage.join(attributions::OUTPUT)).unwrap()).unwrap();
         for rel in attributions::referenced_files(&a) {
@@ -1329,7 +1323,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn linux_package_ships_the_cli_as_a_link_to_the_one_executable() {
-        let dir = std::env::temp_dir().join(format!("li-package-cli-link-{}", std::process::id()));
+        let dir = temp_dir("package-cli-link");
         let stage = dir.join("stage");
         std::fs::create_dir_all(&stage).unwrap();
         std::fs::write(stage.join("local-image"), b"executable").unwrap();
@@ -1358,6 +1352,23 @@ mod tests {
     fn version_reads_the_workspace() {
         assert_eq!(version().unwrap(), env!("CARGO_PKG_VERSION"));
     }
+
+    #[test]
+    fn contact_sheet_command_selects_only_library_packages() {
+        let root = root();
+        let command = tool_icon_command(&root);
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.iter().any(|a| a == "--lib"));
+        assert!(args.iter().any(|a| a == "write_tool_icon_contact_sheet"));
+        for pair in args.windows(2).filter(|p| p[0] == "-p") {
+            let dir = match pair[1].as_str() {
+                "photocraft-ui-egui" => "pc-ui-egui",
+                "lightcraft-ui-egui" => "lc-ui-egui",
+                other => panic!("non-library package selected: {other}"),
+            };
+            assert!(root.join("crates").join(dir).join("src/lib.rs").is_file());
+        }
+    }
 }
 
 /// HTTPS agent using ring under the [2026-10-25 TLS security decision](https://github.com/zdbosoxfan/local-image/blob/main/docs/DEVELOPMENT.md#crypto-provider-exception)
@@ -1379,30 +1390,10 @@ fn tool_icon_command(root: &Path) -> Command {
         "--lib",
         "-p",
         "photocraft-ui-egui",
-        "-p",
-        "lightcraft-ui-egui",
         "write_tool_icon_contact_sheet",
         "--",
         "--ignored",
         "--nocapture",
     ]);
     command
-}
-
-#[cfg(test)]
-#[test]
-fn ds2_contact_sheet_command_only_selects_packages_with_libraries() {
-    let root = root();
-    let command = tool_icon_command(&root);
-    let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-    assert!(args.iter().any(|a| a == "--lib"));
-    assert!(args.iter().any(|a| a == "write_tool_icon_contact_sheet"));
-    for pair in args.windows(2).filter(|p| p[0] == "-p") {
-        let dir = match pair[1].as_str() {
-            "photocraft-ui-egui" => "pc-ui-egui",
-            "lightcraft-ui-egui" => "lc-ui-egui",
-            other => panic!("non-library package selected: {other}"),
-        };
-        assert!(root.join("crates").join(dir).join("src/lib.rs").is_file());
-    }
 }

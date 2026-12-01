@@ -126,8 +126,7 @@ pub fn run(root: &Path) -> Result<()> {
                 continue;
             }
             patterns.extend(paths.iter().flat_map(|p| [p.to_string(), relocated(p, lightcraft)]));
-            let licence = columns.get(5);
-            for path in licence_paths(licence.copied().unwrap_or("")) {
+            for path in licence_paths(columns[5]) {
                 if !root.join(path).is_file() && !root.join(relocated(path, lightcraft)).is_file() {
                     bail!("{table}: missing licence file {path}");
                 }
@@ -194,13 +193,9 @@ mod tests {
         assert_eq!(licence_paths("GPL (`LICENSE`), ISC (`assets/icons/LICENSE.txt`)"), ["LICENSE", "assets/icons/LICENSE.txt"]);
         assert_eq!(licence_paths("ISC, [`notice`](assets/icons/LICENSE.txt)"), ["assets/icons/LICENSE.txt"]);
     }
-}
 
-#[cfg(test)]
-mod ds_tests {
-    use super::*;
     #[test]
-    fn ds_finding_directory_globs_and_root_notices() {
+    fn brace_directory_globs_and_bare_licence_paths() {
         assert!(matches("assets/{icons,photos}/*/", "assets/icons/color/brush.svg"));
         assert!(!matches("assets/icons/*/", "assets/photos/color/brush.svg"));
         assert_eq!(licence_paths("[licence](LICENSE.txt)"), ["LICENSE.txt"]);
