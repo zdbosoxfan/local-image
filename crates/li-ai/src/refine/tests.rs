@@ -399,6 +399,20 @@ fn autodetect_mock_busy_queue_defers_without_a_verdict_or_second_prompt() {
 }
 
 #[test]
+fn autodetect_offline_check_waits_before_the_next_automatic_request() {
+    let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = Temp::new();
+    let client = ComfyClient::new("127.0.0.1:1");
+    let model = ModelId::intern("ckpt:offline-model.safetensors");
+    let checker = Checker::new(dir.0.join("state.json"));
+    assert!(checker.check_in(&client, model, "installed", &dir.0, false, &JobControl::new()).is_err());
+    assert_eq!(checker.status(&client, model), Status::Unchecked);
+    let runtime = checker.runtime.lock().unwrap();
+    let entry = runtime.get(&Checker::key(&client, model, "installed")).unwrap();
+    assert!(entry.next_attempt > Instant::now(), "an offline result must not be retried on the next repaint");
+}
+
+#[test]
 fn autodetect_mock_unknown_split_weights_require_a_template_without_universal_guessing() {
     let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Temp::new();
