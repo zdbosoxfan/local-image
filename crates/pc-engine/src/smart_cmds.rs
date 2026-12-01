@@ -1363,7 +1363,7 @@ mod unpack;
 mod tests;
 
 #[cfg(test)]
-mod untrusted_link_regressions {
+mod link_approval_tests {
     use super::*;
     #[test]
     fn loaded_link_needs_explicit_relink_before_reading() {
