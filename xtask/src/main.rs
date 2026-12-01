@@ -1380,8 +1380,6 @@ fn tool_icon_command(root: &Path) -> Command {
         "--lib",
         "-p",
         "photocraft-ui-egui",
-        "-p",
-        "lightcraft-ui-egui",
         "write_tool_icon_contact_sheet",
         "--",
         "--ignored",
