@@ -385,6 +385,39 @@ fn fill_layers_and_colors() {
 }
 
 #[test]
+fn gradient_angles_and_guide_positions_must_fit_f32() {
+    // 1e39 overflowed f32 to infinity: the render went NaN and .pcraft refused to save.
+    let mut s = session_with_doc();
+    let angle = |s: &Session| {
+        let st = s.active().unwrap();
+        match &st.doc.layer(st.active_layer.unwrap()).unwrap().content {
+            photocraft_doc::LayerContent::Fill(photocraft_doc::Fill::Gradient { angle, .. }) => *angle,
+            _ => panic!("not a gradient fill"),
+        }
+    };
+    for cmd in ["layer.newFillLayer.gradient", "gradient.presets.apply"] {
+        let layers = s.active().unwrap().doc.layers.len();
+        for bad in [json!(1e39), json!(-1e300), json!("90")] {
+            assert!(s.execute(cmd, json!({"angle": bad})).is_err(), "{cmd} {bad}");
+        }
+        assert_eq!(s.active().unwrap().doc.layers.len(), layers, "{cmd}: nothing added");
+        // Normalised to (-180, 180] like gradient.fill.set.
+        for (a, want) in [(450.0, 90.0), (-90.0, -90.0), (-180.0, 180.0)] {
+            s.execute(cmd, json!({"angle": a})).unwrap();
+            assert_eq!(angle(&s), want, "{cmd} {a}");
+        }
+        s.execute(cmd, json!({})).unwrap();
+        assert_eq!(angle(&s), 90.0, "{cmd}: default");
+    }
+    s.execute("view.newGuide", json!({"orientation": "vertical", "position": 12.5})).unwrap();
+    for bad in [1e39, -1e300] {
+        assert!(s.execute("view.newGuide", json!({"orientation": "vertical", "position": bad})).is_err(), "new {bad}");
+        assert!(s.execute("view.moveGuide", json!({"orientation": "vertical", "index": 0, "position": bad})).is_err(), "move {bad}");
+    }
+    assert_eq!(s.active().unwrap().doc.guides.vertical, [12.5]);
+}
+
+#[test]
 fn journal_records_mutations_only() {
     let mut s = session_with_doc();
     s.execute("document.inspect", json!({})).unwrap();

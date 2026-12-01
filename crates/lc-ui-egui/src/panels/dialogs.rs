@@ -533,7 +533,6 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                             ui.label(li_i18n::library::t("Lens data: LensFun database (CC BY-SA 3.0, lensfun.github.io) via the lensfun crate (LGPL-3.0)."));
                             ui.add_space(10.0);
                             for (label, url) in [
-                                ("Local Image website", crate::links::APP_PAGE),
                                 ("Source code on GitHub", crate::links::GITHUB),
                                 ("ArtCraft — more creative apps", crate::links::WEBSITE),
                             ] {

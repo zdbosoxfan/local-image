@@ -136,7 +136,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         journal: false,
     }]
 }
-#[cfg(all(test, feature = "svg-import-integrated"))]
+#[cfg(test)]
 #[path = "svg_export/gpu_tests.rs"]
 mod gpu_tests;
 #[cfg(test)]

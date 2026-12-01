@@ -161,3 +161,6 @@
 	{} HDR merges added	{} gabungan HDR ditambahkan
 	{} photos · exposures {} EV	{} foto · eksposur {} EV
 	{groups} bracket sets · {skipped} ungrouped photos	{groups} set bracketing · {skipped} foto tanpa grup
+	{task} cancelled	{task} dibatalkan
+	{task} failed	{task} gagal
+	Assisted Culling complete: {scored} scored, {failed} failed	Penyortiran Berbantuan selesai: {scored} dinilai, {failed} gagal

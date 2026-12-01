@@ -489,42 +489,6 @@ mod tests {
         assert!(close(px(&s, 17, 12), [0x33 as f32 / 255.0, 0x66 as f32 / 255.0, 0x99 as f32 / 255.0, 1.0]), "{:?}", px(&s, 17, 12));
     }
 
-    /// `cargo test -p photocraft-engine --release --lib fill_cmds::tests::timing_24mp -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn timing_24mp() {
-        let mut s = Session::new();
-        s.execute("file.new", json!({"width": 6000, "height": 4000, "background": "white"})).unwrap();
-        s.execute("layer.new.layer", json!({})).unwrap();
-        s.execute(CMD, json!({"contents": "white"})).unwrap();
-        let time = |s: &mut Session, label: &str, p: Value| {
-            let mut v = Vec::new();
-            for i in 0..5 {
-                let mut p = p.clone();
-                if p.get("contents").is_none() {
-                    p["color"] = json!(if i % 2 == 0 { "#336699" } else { "#996633" });
-                }
-                let t = std::time::Instant::now();
-                s.execute(CMD, p).unwrap();
-                v.push(t.elapsed().as_secs_f64() * 1000.0);
-            }
-            v.sort_by(f64::total_cmp);
-            println!("{label:<48} median {:>8.1} ms  min {:>8.1} ms", v[2], v[0]);
-        };
-        time(&mut s, "colour, no selection", json!({}));
-        time(&mut s, "colour, preserve transparency", json!({"preserveTransparency": true}));
-        time(&mut s, "colour 50% multiply", json!({"opacity": 50, "mode": "multiply"}));
-        s.execute("select.rect", json!({"x": 100, "y": 100, "width": 5000, "height": 3000})).unwrap();
-        time(&mut s, "colour, 15 MP rectangle selection", json!({}));
-        s.execute("select.deselect", json!({})).unwrap();
-        // The old per-pixel f32 path, for comparison.
-        let st = s.active().unwrap();
-        let mut surf = st.doc.layer(st.active_layer.unwrap()).unwrap().surface().unwrap().clone();
-        let t = std::time::Instant::now();
-        crate::pixels::fill_surface(&mut surf, Rect::new(0, 0, 6000, 4000), [0.2, 0.4, 0.6, 1.0], None, false).unwrap();
-        println!("{:<48} {:>8.1} ms", "old fill_surface, no selection", t.elapsed().as_secs_f64() * 1000.0);
-    }
-
     /// Scale, mirror and rotation adaptation reach the sampler (upstream 4875f94e, d3392e61):
     /// each result matches `content_aware::fill` with that option, not the default fill.
     #[test]

@@ -162,3 +162,13 @@ fn save_refuses_duplicate_style_names_bad_frames_and_empty_meshes() {
     });
     assert!(save_to_bytes(&doc, &Default::default()).is_err());
 }
+#[test]
+fn save_accepts_a_full_appearance_stack_and_refuses_one_more() {
+    let mut doc = extended_document();
+    let fills = |n| Some(Appearance { items: vec![AppearanceItem::Fill(FillItem::new(Fill::Solid(Color::BLACK))); n] });
+    doc.layers[0].vector.appearance = fills(MAX_ITEMS);
+    let bytes = save_to_bytes(&doc, &Default::default()).unwrap();
+    assert_eq!(load_from_bytes(&bytes).unwrap().layers[0].vector.appearance, doc.layers[0].vector.appearance);
+    doc.layers[0].vector.appearance = fills(MAX_ITEMS + 1);
+    assert!(save_to_bytes(&doc, &Default::default()).is_err());
+}

@@ -79,6 +79,7 @@
 	An export is already running	Une exportation est déjà en cours
 	Analyse photos before review	Analyser les photos avant l’examen
 	Analysis is already running	L’analyse est déjà en cours
+	Assisted Culling is already running	La sélection assistée est déjà en cours
 	Aperture	Ouverture
 	Application	Application
 	Applies adjustments to just part of the photo.	Applique des réglages à une partie seulement de la photo.
@@ -766,11 +767,9 @@
 	Local Image Help	Aide de Local Image
 	Local Image Preset	Préréglage Local Image
 	Local Image Presets	Préréglages Local Image
-	Local Image Website	Site Web de Local Image
 	Local Image couldn't find where to keep your library.	Local Image n'a pas trouvé où conserver votre bibliothèque.
 	Local Image couldn't open the library at	Local Image n'a pas pu ouvrir la bibliothèque à
 	Local Image on GitHub	Local Image sur GitHub
-	Local Image website	Site Web de Local Image
 	Local Image — Second Window	Local Image — Seconde fenêtre
 	Local folders	Dossiers locaux
 	Local library — no cloud account needed	Bibliothèque locale — aucun compte cloud nécessaire

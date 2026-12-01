@@ -479,7 +479,7 @@ fn layers_and_masks_with_pixels_far_apart_are_saved_without_them() {
     assert!(warnings.iter().any(|w| w.starts_with("layer \"masked\": its mask's painted pixels are scattered")), "{warnings:?}");
 }
 
-/// Dense 16-bit pixels past the canvas are written in full, as they always were.
+/// Dense 16-bit pixels past the canvas are written in full.
 #[test]
 fn dense_16_bit_layers_are_written_past_the_canvas() {
     let mut doc = Document::new("dense", photocraft_geom::Size::new(256, 256), ColorMode::Rgb, SampleType::U16);

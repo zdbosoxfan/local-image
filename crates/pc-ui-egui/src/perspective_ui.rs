@@ -147,12 +147,15 @@ pub fn begin(app: &mut PhotocraftApp, ctx: &egui::Context, command: &str) -> Res
     Ok(())
 }
 
-pub fn commit(app: &mut PhotocraftApp) {
-    let Some(s) = app.distort.perspective.take() else { return };
-    if s.planes.is_empty() || PerspectiveMap::is_identity(&s.planes) {
-        return;
+/// Runs the warp and ends the mode. A refused warp leaves the mode open with its planes.
+pub fn commit(app: &mut PhotocraftApp) -> Result<(), String> {
+    let Some(s) = app.distort.perspective.as_ref() else { return Ok(()) };
+    if !s.planes.is_empty() && !PerspectiveMap::is_identity(&s.planes) {
+        let (command, params) = (s.command.clone(), json!({"planes": s.planes, "layer": s.layer.0}));
+        app.run(&command, params)?;
     }
-    let _ = app.run(&s.command, json!({"planes": s.planes, "layer": s.layer.0}));
+    app.distort.perspective = None;
+    Ok(())
 }
 
 fn set_mode(s: &mut PerspSession, m: PerspMode) {
@@ -167,7 +170,7 @@ fn set_mode(s: &mut PerspSession, m: PerspMode) {
 /// Control channel: `edit.perspectiveWarp {"ui": {...}}` while the mode is active.
 pub fn control(app: &mut PhotocraftApp, ui: &Value) -> Result<Value, String> {
     if ui.get("commit").and_then(Value::as_bool) == Some(true) {
-        commit(app);
+        commit(app)?;
         return Ok(json!({"committed": true}));
     }
     if ui.get("cancel").and_then(Value::as_bool) == Some(true) {
@@ -323,7 +326,9 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             .on_hover_text(li_i18n::fmt(tl!("Commit Perspective Warp ({key})"), &[("key", &crate::shortcuts::pretty("Enter"))]))
             .clicked()
         {
-            commit(app);
+            if let Err(error) = commit(app) {
+                crate::notices::error(app, error);
+            }
         } else if crate::widgets::secondary_button(ui, "⊘", 32.0).on_hover_text(tl!("Cancel (Esc)")).clicked() {
             app.distort.perspective = None;
         }
@@ -334,8 +339,8 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn layout_snaps_planes_then_warp_and_commit() {
+    /// A painted layer with Perspective Warp open on it.
+    fn warp_on_a_painted_layer() -> PhotocraftApp {
         let ctx = egui::Context::default();
         let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
         app.session.execute("file.new", json!({"width": 200, "height": 120, "depth": 8})).unwrap();
@@ -348,6 +353,12 @@ mod tests {
             .unwrap();
         app.sync_views();
         crate::distort_ui::menu(&mut app, &ctx, "edit.perspectiveWarp", &json!({})).unwrap().unwrap();
+        app
+    }
+
+    #[test]
+    fn layout_snaps_planes_then_warp_and_commit() {
+        let mut app = warp_on_a_painted_layer();
         let ev = |app: &mut PhotocraftApp, e| crate::distort_ui::pointer(app, e, egui::Modifiers::NONE);
         // Two planes sharing an edge (the second starts at the first one's corner and snaps).
         ev(&mut app, ToolEvent::Down { x: 20.0, y: 20.0, pressure: 1.0 });
@@ -373,7 +384,24 @@ mod tests {
         assert_eq!(s.planes[1].dst[0], [100.0, 5.0]);
         assert_eq!(s.planes[0].src[1], [100.0, 20.0], "warp mode keeps the layout");
         let before = app.session.active().unwrap().history.past_len();
-        commit(&mut app);
+        commit(&mut app).unwrap();
         assert_eq!(app.session.active().unwrap().history.past_len(), before + 1);
+    }
+
+    #[test]
+    fn a_refused_commit_fails_and_keeps_the_planes() {
+        let mut app = warp_on_a_painted_layer();
+        let ev = |app: &mut PhotocraftApp, e| crate::distort_ui::pointer(app, e, egui::Modifiers::NONE);
+        ev(&mut app, ToolEvent::Down { x: 20.0, y: 20.0, pressure: 1.0 });
+        ev(&mut app, ToolEvent::Up { x: 100.0, y: 100.0 });
+        control(&mut app, &json!({"mode": "warp"})).unwrap();
+        ev(&mut app, ToolEvent::Down { x: 100.0, y: 20.0, pressure: 1.0 });
+        ev(&mut app, ToolEvent::Up { x: 100.0, y: 5.0 });
+        // The warped layer is gone, so the engine refuses the command.
+        app.session.execute("layer.delete", json!({})).unwrap();
+        assert!(control(&mut app, &json!({"commit": true})).is_err());
+        let s = app.distort.perspective.as_ref().expect("the session stays open");
+        assert_eq!(s.planes.len(), 1);
+        assert_eq!(s.planes[0].dst[1], [100.0, 5.0]);
     }
 }

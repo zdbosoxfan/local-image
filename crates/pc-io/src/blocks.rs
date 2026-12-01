@@ -200,7 +200,6 @@ pub(crate) fn gradient_method(d: &Descriptor) -> Option<&[u8]> {
     enum_of(d, "gradientsInterpolationMethod").or_else(|| enum_of(d, "gs99"))
 }
 
-/// Colour and opacity stops of a `Grdn` descriptor (locations 0..4096 → 0..1).
 /// Colour stops and opacity stops of a gradient.
 pub(crate) type Stops = (Vec<(f32, Color)>, Vec<(f32, f32)>);
 
@@ -266,7 +265,7 @@ fn gradient_stops_raw(grad: &Descriptor) -> RawStops {
             }
         }
     }
-    // Midpoint k applies to the segment after stop k.
+    // Each segment's midpoint is stored on the stop that ends it (in location order).
     let mut order: Vec<usize> = (0..stops.len()).collect();
     order.sort_by(|a, b| stops[*a].0.total_cmp(&stops[*b].0));
     let mids: Vec<f32> = order.iter().skip(1).map(|i| mids.get(*i).copied().unwrap_or(0.5)).collect();

@@ -451,7 +451,7 @@ pub(crate) fn encode_with_sampling(src: &Image, plan: Plan, opts: &EncodeOptions
         });
         let jfif = (0xE0, [&b"JFIF\0\x01\x02"[..], &d, &[0, 0]].concat());
         let segments: Vec<_> = std::iter::once(jfif).chain(app.into_iter().map(|(n, seg)| (0xE0 + n, seg))).collect();
-        return Ok(crate::jpeg_par::encode(img.data(), w as usize, h as usize, img.layout().channels(), opts.jpeg_quality, sampling, &segments));
+        return crate::jpeg_par::encode(img.data(), w as usize, h as usize, img.layout().channels(), opts.jpeg_quality, sampling, &segments);
     }
     let mut out = Vec::new();
     let mut enc = jpeg_encoder::Encoder::new(&mut out, opts.jpeg_quality.clamp(1, 100));

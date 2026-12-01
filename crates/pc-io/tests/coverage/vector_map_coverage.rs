@@ -73,10 +73,7 @@ fn path_from_resource_empty_input_returns_empty_path() {
     assert_eq!(path_from_resource(&[], 10, 10), Some(expected));
 }
 
-// Marking this test as ignored because the current implementation does not reject malformed
-// input in this case.
-
-// Not a bug: `PathData::from_bytes` deliberately ignores trailing bytes shorter than one 26-byte record (tolerance
+// `PathData::from_bytes` deliberately ignores trailing bytes shorter than one 26-byte record (tolerance
 // for padded/truncated real-world files), so a truncated resource yields the complete records that precede it.
 #[test]
 fn path_from_resource_truncated_keeps_complete_records() {

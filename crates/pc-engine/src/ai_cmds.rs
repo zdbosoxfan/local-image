@@ -122,14 +122,7 @@ fn composite_frame(doc: &Document, rect: Rect) -> Result<RgbFrame> {
 
 /// Read a file through the bounded, profile-preserving importer, then convert for an AI model.
 pub fn file_rgba_srgb(path: &std::path::Path) -> Result<RgbaImage> {
-    use std::io::Read;
-    let limit = photocraft_format::read::MAX_FILE_BYTES;
-    let file = std::fs::File::open(path).map_err(|e| EngineError::Other(format!("Could not read {}: {e}", path.display())))?;
-    let mut bytes = Vec::new();
-    file.take(limit + 1).read_to_end(&mut bytes).map_err(|e| EngineError::Other(format!("Could not read {}: {e}", path.display())))?;
-    if bytes.len() as u64 > limit {
-        return Err(EngineError::Other("Image exceeds the file memory limit.".into()));
-    }
+    let bytes = photocraft_format::read_file(path).map_err(|e| EngineError::Other(format!("Could not read {}: {e}", path.display())))?;
     let imported = photocraft_io::import(&path.to_string_lossy(), &bytes).map_err(|e| EngineError::Other(e.to_string()))?;
     flatten_rgba(&imported.document)
 }
@@ -507,8 +500,9 @@ fn enhance(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let doc = s.active().ok_or(EngineError::NoDocument)?.doc.clone();
     let (sw, sh) = (doc.size.width, doc.size.height);
+    let dim = |key: &str, v: u64| u32::try_from(v).map_err(|_| bad(CMD, &format!("`{key}` = {v} is too large")));
     let (mut w, mut h) = match (p.get("width").and_then(Value::as_u64), p.get("height").and_then(Value::as_u64)) {
-        (Some(w), Some(h)) => (w as u32, h as u32),
+        (Some(w), Some(h)) => (dim("width", w)?, dim("height", h)?),
         _ => {
             let factor = p.get("scale").and_then(Value::as_f64).unwrap_or(2.0).clamp(1.1, 4.0);
             ((sw as f64 * factor) as u32, (sh as f64 * factor) as u32)
@@ -730,6 +724,13 @@ mod tests {
         assert_ne!(flatten_rgba(&untagged).unwrap(), expected, "fixture distinguishes the document's CMYK context");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn ai_file_references_refuse_device_paths() {
+        let err = file_rgba_srgb(std::path::Path::new("/dev/null")).unwrap_err().to_string();
+        assert!(err.contains("device"), "{err}");
+    }
+
     #[test]
     fn ai_colour_tagged_file_references_match_open_document_and_generated_placement() {
         let doc = colour_document(photocraft_cms::Builtin::LinearSrgb, [0.5, 0.25, 0.0, 0.5]).unwrap();
@@ -817,6 +818,15 @@ mod tests {
     }
 
     #[test]
+    fn enhance_rejects_sizes_beyond_u32_instead_of_wrapping() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 67, "height": 49})).unwrap();
+        let huge = (1u64 << 32) + 10;
+        let err = s.execute("ai.enhance", json!({"width": huge, "height": huge})).unwrap_err();
+        assert!(matches!(&err, EngineError::BadParams { msg, .. } if msg.contains("`width`")), "{err}");
+    }
+
+    #[test]
     fn placed_generated_images_keep_their_generation_settings() {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let path = std::env::temp_dir().join(format!("pc-generated-{}-{stamp}.png", std::process::id()));
@@ -836,20 +846,9 @@ mod tests {
 
     /// The real flows against the mock ComfyUI: a stroke becomes an "AI Remove" layer, Generative
     /// Fill adds a layer, Enhance opens a document.
-    /// Like the UI's mock-server tests, skip when the sandbox denies local sockets.
     #[test]
     fn ai_commands_against_the_mock_server() {
-        let server = match li_ai::mock::MockComfy::start() {
-            Ok(server) => server,
-            Err(e)
-                if e.kind() == std::io::ErrorKind::PermissionDenied
-                    || e.get_ref().and_then(|e| e.downcast_ref::<std::io::Error>()).is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) =>
-            {
-                eprintln!("skipped: sandbox denies sockets for the mock HTTP server");
-                return;
-            }
-            Err(e) => panic!("mock server: {e}"),
-        };
+        let server = li_ai::mock::MockComfy::start().expect("mock ComfyUI server");
         server.delay_ms.store(10, Ordering::SeqCst);
         li_ai::set_service_override(Some(server.host().to_owned()));
         let mut s = Session::new();
