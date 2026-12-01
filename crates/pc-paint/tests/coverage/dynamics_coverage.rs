@@ -1,12 +1,10 @@
 use photocraft_paint::dynamics::{DabBuilder, DabGenerator, DualBuilder, PathWalker, Smoother, StepInput, apply_pose, control_angle, control_value};
 use photocraft_paint::{BrushSettings, Control, StrokePoint};
 
-// Helper to create a simple StepInput
 fn step_input(p: StrokePoint, step: u64) -> StepInput {
     StepInput { point: p, direction: 0.0, initial_direction: 0.0, step }
 }
 
-// Helper to create a default brush with common overrides
 fn brush_with(size: f32, spacing: f32) -> BrushSettings {
     BrushSettings { size, spacing, ..Default::default() }
 }
@@ -31,11 +29,9 @@ fn smoother_pulled_string_limiting() {
     cfg.catch_up_on_end = true;
     let mut s = Smoother::new(&cfg, 1.0);
     let mut out = Vec::new();
-    let pts = [
-        StrokePoint::new(0.0, 0.0, 1.0),
-        StrokePoint::new(20.0, 0.0, 1.0), // distance < 100, no output during push
-        StrokePoint::new(30.0, 0.0, 1.0), // cumulative distance < 100 from pos? pos remains first if no output
-    ];
+    // At amount 1.0 the string is MAX_STRING_PX (100 px) long; both later points stay inside it,
+    // so the smoothed position stays on the first point until finish catches up.
+    let pts = [StrokePoint::new(0.0, 0.0, 1.0), StrokePoint::new(20.0, 0.0, 1.0), StrokePoint::new(30.0, 0.0, 1.0)];
     s.push(pts[0], &mut out);
     assert_eq!(out.len(), 1); // first point output
     s.push(pts[1], &mut out);
