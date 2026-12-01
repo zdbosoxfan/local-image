@@ -395,7 +395,6 @@ pub(super) fn stroke(path: &Path, s: &StrokeItem) -> Result<(Rasterizer, usize),
         [(lines.iter().find(|l| !l.closed), s.start_arrow, true, s.arrow_scale[0]), (lines.iter().rfind(|l| !l.closed), s.end_arrow, false, s.arrow_scale[1])]
     {
         if let (Some(line), Some(kind)) = (line, head)
-            && !line.closed
             && line.pts.len() > 1
         {
             let (at, inside) = if start { (line.pts[0], line.pts[1]) } else { (line.pts[line.pts.len() - 1], line.pts[line.pts.len() - 2]) };
