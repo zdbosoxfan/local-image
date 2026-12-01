@@ -500,10 +500,11 @@ impl Session {
             worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         });
         let out = Owned::new(api, out, Api::release_value);
+        let status = check(api, status);
         if stopped {
             return Err(anyhow::Error::new(Cancelled));
         }
-        check(api, status)?;
+        status?;
         ensure!(!out.ptr.is_null(), "the model returned nothing");
         let mut info = null_mut();
         check(api, unsafe { api.tensor_type_and_shape(out.ptr, &mut info) })?;
