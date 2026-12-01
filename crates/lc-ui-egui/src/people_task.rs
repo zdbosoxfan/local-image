@@ -354,18 +354,18 @@ impl SeedImages {
 }
 
 #[cfg(test)]
-mod ds2_tests {
+mod tests {
     use super::*;
     #[test]
-    fn ds2_missing_input_partition_includes_only_unprepared_ids() {
+    fn missing_input_partition_includes_only_unprepared_ids() {
         assert_eq!(missing_inputs(vec![PhotoId(17), PhotoId(5), PhotoId(999)], [PhotoId(17), PhotoId(999), PhotoId(999)]), vec![PhotoId(5)]);
         let missing = missing_inputs((0..50_000).map(PhotoId).collect(), (0..50_000).step_by(2).map(PhotoId));
         assert_eq!(missing.len(), 25_000);
         assert!(missing.iter().all(|id| id.0 % 2 == 1));
     }
     #[test]
-    fn ds2_headshot_progress_counts_imported_and_skipped_images() {
-        let dir = std::env::temp_dir().join(format!("ds2-headshot-progress-{}", std::process::id()));
+    fn headshot_progress_counts_imported_and_skipped_images() {
+        let dir = std::env::temp_dir().join(format!("headshot-progress-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut image = li_raster::Rgba8::filled(16, 16, [255, 0, 0, 255]);
         for y in 0..8 {
@@ -418,7 +418,7 @@ mod ds2_tests {
         assert_eq!(app.ui.people.notice, "");
     }
     #[test]
-    fn ds2_disconnected_face_worker_reports_failure_and_does_not_advance() {
+    fn disconnected_face_worker_reports_failure_and_does_not_advance() {
         let mut app = LightcraftApp::new(lightcraft_engine::Session::new(), Default::default());
         app.session.smart.prefs.faces_enabled = true;
         app.session.smart.people.tagger = Some(Arc::new(lightcraft_engine::smart_sort::people::MockFaces));
@@ -435,7 +435,7 @@ mod ds2_tests {
         assert!(matches!(app.ui.dialog,Some(Dialog::SmartSort {state}) if state.step==0));
     }
     #[test]
-    fn ds2_headshot_cache_bounds_textures_and_concurrent_decodes() {
+    fn headshot_cache_bounds_textures_and_concurrent_decodes() {
         let ctx = egui::Context::default();
         let mut cache = SeedImages::default();
         let mut senders = vec![];
@@ -446,7 +446,7 @@ mod ds2_tests {
             cache.images.insert(key.clone(), (0, None));
             cache.pending.push((key, rx));
         }
-        assert!(cache.request(&ctx, "/tmp/ds2-never-read", [0., 0., 1., 1.]).is_none());
+        assert!(cache.request(&ctx, "/tmp/never-read", [0., 0., 1., 1.]).is_none());
         assert_eq!(cache.pending.len(), SeedImages::WORKERS);
         assert_eq!(cache.images.len(), SeedImages::WORKERS);
         drop(senders);
