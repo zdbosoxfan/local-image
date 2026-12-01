@@ -426,6 +426,17 @@ mod tests {
         assert_eq!(SetupState::load(&p), SetupState::default());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn state_files_with_retired_server_keys_still_load() {
+        let json = r#"{"version":1,"servers":{"127.0.0.1:8189":{"comfyui_version":"0.42.5","object_info_sig":"x","models":{"unet:m":{"status":"verified","file":"m.safetensors"}}}}}"#;
+        let state: SetupState = serde_json::from_str(json).unwrap();
+        let server = state.server("127.0.0.1:8189").unwrap();
+        assert_eq!(server.comfyui_version, "0.42.5");
+        assert_eq!(server.models["unet:m"].status, Status::Verified);
+        assert_eq!(server.models["unet:m"].file, "m.safetensors");
+    }
+
     #[test]
     fn a_same_shape_same_size_weight_replacement_needs_testing_again() {
         let mut old = verified_model("", "0.42.5");
