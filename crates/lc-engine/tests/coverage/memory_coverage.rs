@@ -75,12 +75,12 @@ fn in_background_nested_restores_previous_state() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "release_free_memory is a no-op off macOS: large frees are already unmapped")]
 fn release_hands_freed_allocator_pages_back() {
     // Free well over the allocator's large-block threshold. After `release()` a second release
-    // must find little left (on platforms that unmap large frees both find nothing).
+    // must find little left.
     let blocks: Vec<Vec<u8>> = (1..=16).map(|i| vec![i as u8; 16 << 20]).collect();
-    let last_bytes: u64 = blocks.iter().map(|b| u64::from(b[b.len() - 1])).sum();
-    assert_eq!(last_bytes, 136);
+    std::hint::black_box(&blocks);
     drop(blocks);
     release();
     let left = lightcraft_sysmem::release_free_memory();
