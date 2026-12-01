@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use li_keys::Chord;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -295,12 +296,6 @@ pub fn state_key(bar: &MenuBar) -> u64 {
     bar.hash(&mut hash);
     hash.finish()
 }
-
-// shortcuts
-
-use li_keys::Chord;
-
-// macOS layout
 
 /// A system key equivalent Local Image already uses for something else.
 #[derive(Clone, Debug, PartialEq)]
