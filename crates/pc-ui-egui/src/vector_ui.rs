@@ -1033,6 +1033,19 @@ pub fn paths_footer(ctx: &egui::Context) -> Option<Rect> {
     ctx.data(|d| d.get_temp(footer_id()))
 }
 
+/// Photoshop's default name for a saved path: the first free "Path N", counting from the number of
+/// saved paths.
+fn free_path_name(doc: &Document) -> String {
+    let mut n = doc.paths.len().saturating_add(1);
+    while doc.paths.iter().any(|p| p.name == format!("Path {n}")) {
+        n = n.saturating_add(1);
+        if n == usize::MAX {
+            break;
+        }
+    }
+    format!("Path {n}")
+}
+
 /// Commands offered by a Paths row's context menu. The row's path is passed explicitly so a
 /// right-click acts on that row even when another path is selected in the panel.
 fn path_context_actions(entry: &PathEntry, doc: &Document) -> Vec<(&'static str, &'static str, Value)> {
@@ -1047,14 +1060,7 @@ fn path_context_actions(entry: &PathEntry, doc: &Document) -> Vec<(&'static str,
         ("Stroke Path…", "path.stroke", json!({"name": key})),
     ];
     if entry.kind == PathRow::Work {
-        let mut n = doc.paths.len().saturating_add(1);
-        while doc.paths.iter().any(|p| p.name == format!("Path {n}")) {
-            n = n.saturating_add(1);
-            if n == usize::MAX {
-                break;
-            }
-        }
-        actions.push(("Save Path", "path.rename", json!({"name": "work", "to": format!("Path {n}")})));
+        actions.push(("Save Path", "path.rename", json!({"name": "work", "to": free_path_name(doc)})));
     } else {
         let mut n = 1usize;
         while doc.paths.iter().any(|p| p.name == format!("{} copy {n}", entry.name)) {
@@ -1126,8 +1132,7 @@ pub fn paths_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                 }
                 // Double-clicking the Work Path saves it (Photoshop's "Save Path").
                 if resp.double_clicked() && *kind == PathRow::Work {
-                    let n = doc.paths.len() + 1;
-                    action = Some(("path.rename", json!({"name": "work", "to": format!("Path {n}")})));
+                    action = Some(("path.rename", json!({"name": "work", "to": free_path_name(&doc)})));
                 }
                 resp.context_menu(|ui| {
                     crate::widgets::menu_scroll(ui, |ui| {
@@ -1162,17 +1167,13 @@ pub fn paths_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let footer_rect = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         let fg = hex(app.session.tools.foreground);
-        let mut n = doc.paths.len() + 1;
-        while doc.paths.iter().any(|p| p.name == format!("Path {n}")) {
-            n += 1;
-        }
         let items: [(&str, &str, &str, Value); 7] = [
             ("paint-bucket", "Fill path with foreground color", "path.fill", json!({"name": sel, "color": fg})),
             ("circle", "Stroke path with brush", "path.stroke", json!({"name": sel, "tool": "brush"})),
             ("square-dashed", "Load path as a selection", "path.toSelection", json!({"name": sel})),
             ("spline", "Make work path from selection", "select.toWorkPath", json!({"tolerance": 2.0})),
             ("square", "Add vector mask", "layer.vectorMask.fromPath", json!({"name": sel})),
-            ("square-plus", "Create new path", "path.set", json!({"name": format!("Path {n}"), "path": {"subpaths": []}})),
+            ("square-plus", "Create new path", "path.set", json!({"name": free_path_name(&doc), "path": {"subpaths": []}})),
             ("trash", "Delete path", "path.delete", json!({"name": sel})),
         ];
         // The layer's own path: deleting it deletes the vector mask (a shape keeps its path).
@@ -1256,6 +1257,32 @@ mod tests {
         let layer = PathEntry { kind: PathRow::Layer, ..work };
         let entries = path_context_actions(&layer, doc);
         assert!(!entries.iter().any(|(_, id, _)| *id == "path.delete"));
+    }
+
+    #[test]
+    fn double_clicking_the_work_path_saves_it_under_a_free_name() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = app();
+        let path = json!({"subpaths": []});
+        for name in ["Path 1", "Path 2", "work"] {
+            app.run("path.set", json!({"name": name, "path": path})).unwrap();
+        }
+        app.run("path.delete", json!({"name": "Path 1"})).unwrap();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(300., 300.))
+            .with_step_dt(1. / 60.)
+            .build_ui_state(|ui, app: &mut PhotocraftApp| paths_panel(app, ui), app);
+        PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::Studio);
+        h.run_steps(2);
+        let row = h.get_by_label("Work Path");
+        row.click();
+        row.click();
+        h.run_steps(2);
+        let app = h.state();
+        assert!(!app.ui.status_error, "{}", app.ui.status);
+        let doc = &app.session.active().unwrap().doc;
+        assert!(doc.work_path.is_none());
+        assert_eq!(doc.paths.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Path 2", "Path 3"]);
     }
 
     #[test]
