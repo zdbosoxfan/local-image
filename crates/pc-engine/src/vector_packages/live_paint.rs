@@ -94,7 +94,7 @@ fn preflight(doc: &Document, ids: &[LayerId]) -> Result<()> {
         }
         let layer = doc.layer(*id).ok_or(EngineError::NoLayer(*id))?;
         if !layer.visible || layer.clipped || layer.mask.is_some() || layer.vector_mask.is_some() || layer.vector.clip.is_some() {
-            return Err(error("paint targets must be visible and have projected clipping/masks"));
+            return Err(error("paint targets must be visible and have no clipping or masks"));
         }
         if !matches!(layer.content, LayerContent::Shape(_)) && evaluator::read_spec(layer).map_err(error)?.is_none() {
             return Err(error("paint targets must be curves or live paint groups"));
