@@ -245,14 +245,12 @@ fn geometry_scores(case: &Case, trace: &Trace) -> TestResult<(Vec<f64>, Vec<f64>
     let rect = Rect::new(0, 0, trace.width as i32, trace.height as i32);
     let mut iou = Vec::new();
     let mut hausdorff = Vec::new();
+    let rgb = |c: [u8; 4]| [c[0], c[1], c[2]];
     for l in &case.truth.layers {
         if l.color == [255; 4] {
             continue;
         }
-        let nearest = trace.layers.iter().min_by(|a, b| {
-            metrics::delta_e(a.color[..3].try_into().unwrap_or([0; 3]), l.color[..3].try_into().unwrap_or([0; 3]))
-                .total_cmp(&metrics::delta_e(b.color[..3].try_into().unwrap_or([0; 3]), l.color[..3].try_into().unwrap_or([0; 3])))
-        });
+        let nearest = trace.layers.iter().min_by(|a, b| metrics::delta_e(rgb(a.color), rgb(l.color)).total_cmp(&metrics::delta_e(rgb(b.color), rgb(l.color))));
         if let Some(n) = nearest {
             iou.push(metrics::iou(&path_coverage(&l.path, rect), &path_coverage(&n.path, rect), 0.5)?);
             hausdorff.push(metrics::hausdorff(&l.path, &n.path, 16)?);
