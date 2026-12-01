@@ -190,6 +190,9 @@ pub(super) struct Change {
     pub(super) ours: String,
     /// The upstream's blob before the commit; all zeros for an added file.
     pre: String,
+    /// Placed only by following the file's upstream renames (`Route::Lineage`); until then
+    /// `ours` is where a new file would go.
+    pub(super) lineage: bool,
 }
 
 /// How our committed file compares with the upstream's before the commit.
@@ -292,7 +295,8 @@ fn port_into(
             continue;
         }
         match map.route(&path, &moved_since)? {
-            Route::To(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string() }),
+            Route::To(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string(), lineage: false }),
+            Route::Lineage(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string(), lineage: true }),
             Route::Skip => dropped.push(path),
             Route::NotTaken(why) => not_taken.push((path, why)),
             Route::Refuse(why) => refused.push(format!("{path}: {why}")),

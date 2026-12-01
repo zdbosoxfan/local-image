@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-use super::by_key;
+use super::{by_key, is_full_sha};
 
 pub const PATH_MAP: &str = "docs/upstream-paths.toml";
 
@@ -18,6 +18,8 @@ pub(crate) struct PathMap {
     pub(super) map: BTreeMap<String, String>,
     #[serde(default)]
     pub(super) moved: BTreeMap<String, Moved>,
+    #[serde(default)]
+    lineage: BTreeMap<String, Lineage>,
     #[serde(default)]
     pub(super) unmapped: BTreeMap<String, String>,
     #[serde(default)]
@@ -34,10 +36,21 @@ pub(crate) struct Moved {
     pub(super) at: String,
 }
 
+/// The upstream moved files out of `from` into a directory of its own, from commit `since` on.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Lineage {
+    from: String,
+    since: String,
+}
+
 /// What happens to an upstream path.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Route {
     To(String),
+    /// Placed only by following the file's upstream renames back to a file of ours. A new file
+    /// goes here, where its path under `from` maps, if we have the directory.
+    Lineage(String),
     Skip,
     /// Part of a feature we never took; why.
     NotTaken(String),
@@ -47,6 +60,7 @@ pub(crate) enum Route {
 enum Rule<'a> {
     Map(&'a str),
     Moved(&'a Moved),
+    Lineage(&'a Lineage),
     Unmapped(&'a str),
     Never(&'a str),
     Skip,
@@ -56,13 +70,14 @@ impl PathMap {
     fn rules(&self) -> impl Iterator<Item = (&str, Rule<'_>)> {
         let map = self.map.iter().map(|(p, ours)| (p.as_str(), Rule::Map(ours)));
         let moved = self.moved.iter().map(|(p, m)| (p.as_str(), Rule::Moved(m)));
+        let lineage = self.lineage.iter().map(|(p, l)| (p.as_str(), Rule::Lineage(l)));
         let unmapped = self.unmapped.iter().map(|(p, why)| (p.as_str(), Rule::Unmapped(why)));
         let never = self.never.iter().map(|(p, why)| (p.as_str(), Rule::Never(why)));
-        map.chain(moved).chain(unmapped).chain(never).chain(self.skip.iter().map(|p| (p.as_str(), Rule::Skip)))
+        map.chain(moved).chain(lineage).chain(unmapped).chain(never).chain(self.skip.iter().map(|p| (p.as_str(), Rule::Skip)))
     }
 
     /// The longest prefix rule for `path`. `moved_since(at)` says whether the commit being ported
-    /// is `at` or a descendant of it.
+    /// is `at` or a descendant of it (`at` of a `moved` entry, `since` of a `lineage` one).
     pub(crate) fn route(&self, path: &str, moved_since: &dyn Fn(&str) -> Result<bool>) -> Result<Route> {
         let matches = |prefix: &str| path == prefix || (prefix.ends_with('/') && path.starts_with(prefix));
         let best = self.rules().filter(|(p, _)| matches(p)).max_by_key(|(p, _)| p.len());
@@ -74,6 +89,16 @@ impl PathMap {
                     Route::Refuse(format!("moved to {} in {}; port by hand into {}", m.to, m.at, m.ours))
                 } else {
                     Route::To(format!("{}{}", m.ours, &path[p.len()..]))
+                }
+            }
+            Some((p, Rule::Lineage(l))) => {
+                let earlier = format!("{}{}", l.from, &path[p.len()..]);
+                if !moved_since(&l.since)? {
+                    Route::Refuse(format!("upstream moved {} to {p} only in {}, which this commit does not descend from", l.from, l.since))
+                } else if let Route::To(ours) = self.route(&earlier, moved_since)? {
+                    Route::Lineage(ours)
+                } else {
+                    Route::Refuse(format!("{p} follows {}, and {PATH_MAP} cannot place {earlier}", l.from))
                 }
             }
             Some((_, Rule::Unmapped(why))) => Route::Refuse(why.to_string()),
@@ -108,6 +133,21 @@ fn parse_path_maps(text: &str) -> Result<BTreeMap<String, PathMap>> {
                 bail!("[{key}] `{from}` and `{ours}` must both end with `/` or neither");
             }
             targets.push(ours);
+        }
+        for (prefix, Lineage { from, since }) in &map.lineage {
+            if !prefix.ends_with('/') || !from.ends_with('/') {
+                bail!("[{key}.lineage] `{prefix}` and its `from` must both end with `/`");
+            }
+            if !map.map.keys().any(|p| p.ends_with('/') && from.starts_with(p.as_str())) {
+                bail!("[{key}.lineage] `{prefix}`: `from` {from} is not under a [{key}.map] directory");
+            }
+            // `from` is routed again, so it must not lead back into a lineage directory.
+            if let Some(other) = map.lineage.keys().find(|p| from.starts_with(p.as_str()) || p.starts_with(from.as_str())) {
+                bail!("[{key}.lineage] `{prefix}`: `from` {from} overlaps the lineage directory {other}");
+            }
+            if !is_full_sha(since) {
+                bail!("[{key}.lineage] `{prefix}`: `since` must be a full commit hash");
+            }
         }
     }
     targets.sort_unstable();
@@ -154,6 +194,44 @@ skip = ["docs/"]
             Route::Refuse("moved to craft-libs craft-cms in abc1234; port by hand into crates/pc-cms/".into())
         );
         Ok(())
+    }
+
+    #[test]
+    fn lineage_routes_through_its_from_directory_and_never_says_why() -> Result<()> {
+        let map: PathMap = toml::from_str(
+            r#"
+[map]
+"crates/engine/" = "crates/pc-engine/"
+[lineage]
+"crates/engine-core/" = { from = "crates/engine/", since = "abc1234" }
+[never]
+"crates/engine/src/hdr.rs" = "HDR toning not taken"
+"#,
+        )?;
+        let after = |_: &str| -> Result<bool> { Ok(true) };
+        let before = |_: &str| -> Result<bool> { Ok(false) };
+        assert_eq!(map.route("crates/engine-core/src/a.rs", &after)?, Route::Lineage("crates/pc-engine/src/a.rs".into()));
+        assert_eq!(
+            map.route("crates/engine-core/src/a.rs", &before)?,
+            Route::Refuse("upstream moved crates/engine/ to crates/engine-core/ only in abc1234, which this commit does not descend from".into())
+        );
+        assert_eq!(map.route("crates/engine/src/hdr.rs", &after)?, Route::NotTaken("HDR toning not taken".into()));
+        Ok(())
+    }
+
+    #[test]
+    fn lineage_entries_must_follow_a_mapped_directory() {
+        let sha = "b69ad02ccc4ed27914908e0b8cb0daac1908dd4f";
+        let parse =
+            |lineage: &str| parse_path_maps(&format!("[photocraft.map]\n\"crates/engine/\" = \"crates/pc-engine/\"\n[photocraft.lineage]\n{lineage}\n"));
+        let err = |lineage: &str| format!("{:#}", parse(lineage).unwrap_err());
+        assert!(parse(&format!("\"crates/engine-core/\" = {{ from = \"crates/engine/\", since = \"{sha}\" }}")).is_ok());
+        assert!(err(&format!("\"crates/core/\" = {{ from = \"crates/other/\", since = \"{sha}\" }}")).contains("not under a [photocraft.map] directory"));
+        assert!(
+            err(&format!("\"crates/engine/x/\" = {{ from = \"crates/engine/\", since = \"{sha}\" }}"))
+                .contains("overlaps the lineage directory crates/engine/x/")
+        );
+        assert!(err("\"crates/core/\" = { from = \"crates/engine/\", since = \"b69ad02cc\" }").contains("full commit hash"));
     }
 
     #[test]

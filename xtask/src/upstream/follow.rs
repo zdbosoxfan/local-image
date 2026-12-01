@@ -45,6 +45,8 @@ fn parent(path: &str) -> &str {
 /// it before the move. Otherwise the file follows the move only if the upstream moved the whole
 /// directory in one step and we have no file at the followed path; else it is refused. Two
 /// candidates are refused, naming both, and so are two changes that land on one file of ours.
+/// A modified or deleted lineage file is always traced, and refused when no earlier name leads to
+/// a file of ours; a new one that follows no move needs the directory its mapped path is in.
 /// Adds each file it places to `followed` as it finds it.
 pub(super) fn follow_renames(
     root: &Path,
@@ -58,7 +60,9 @@ pub(super) fn follow_renames(
 ) -> Result<()> {
     let mut moves: Vec<DirMove> = Vec::new();
     for c in changes.iter_mut().filter(|c| c.status != 'A') {
-        if local_state(root, &c.ours, "")? != Local::Missing {
+        // A lineage file's mapped path may hold another file of the same name: only its renames
+        // say which file of ours it is.
+        if !c.lineage && local_state(root, &c.ours, "")? != Local::Missing {
             continue;
         }
         let names = match earlier_names(root, clone, sha, map, moved_since, &c.from)? {
@@ -69,6 +73,7 @@ pub(super) fn follow_renames(
             }
         };
         match names.as_slice() {
+            [] if c.lineage => refused.push(format!("{}: {PATH_MAP} places it only by its upstream renames, and none leads to a file of ours", c.from)),
             [] => {}
             [Earlier { name: before, ours, moved_in }] => {
                 followed.push(Followed { from: c.from.clone(), before: before.clone(), now: None });
@@ -85,7 +90,12 @@ pub(super) fn follow_renames(
         }
     }
     for c in changes.iter_mut().filter(|c| c.status == 'A') {
-        let Some(now) = moves.iter().map(|m| &m.now).filter(|now| c.from.starts_with(now.as_str())).max_by_key(|now| now.len()) else { continue };
+        let Some(now) = moves.iter().map(|m| &m.now).filter(|now| c.from.starts_with(now.as_str())).max_by_key(|now| now.len()) else {
+            if c.lineage && !has_path(root, "HEAD", parent(&c.ours))? {
+                refused.push(format!("{}: a new file we would place in {}, which we do not have", c.from, parent(&c.ours)));
+            }
+            continue;
+        };
         let into_now: Vec<&DirMove> = moves.iter().filter(|m| m.now == *now).collect();
         let mut befores: Vec<&str> = into_now.iter().map(|m| m.before.as_str()).collect();
         befores.sort_unstable();
