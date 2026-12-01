@@ -95,6 +95,20 @@ fn file_new_variants() {
 }
 
 #[test]
+fn file_new_refuses_a_malformed_background_colour() {
+    let mut s = Session::new();
+    for bad in [json!("#+f0000"), json!("#zz0000"), json!("red"), json!(["red", 0, 0]), json!(true)] {
+        let r = s.execute("file.new", json!({"width": 4, "height": 4, "background": bad}));
+        assert!(matches!(r, Err(EngineError::BadParams { .. })), "{bad}: {r:?}");
+    }
+    assert!(s.documents().is_empty());
+    s.execute("file.new", json!({"width": 4, "height": 4, "background": [0.0, 0.0, 1.0]})).unwrap();
+    assert_eq!(px(&mut s, 1, 1), vec![0.0, 0.0, 1.0, 1.0]);
+    s.execute("file.new", json!({"width": 4, "height": 4, "background": null})).unwrap();
+    assert_eq!(px(&mut s, 1, 1), vec![1.0, 1.0, 1.0, 1.0]);
+}
+
+#[test]
 fn layer_lifecycle_with_undo() {
     let mut s = session_with_doc();
     let r = s.execute("layer.new.layer", json!({})).unwrap();

@@ -342,16 +342,17 @@ fn build() -> Vec<CommandSpec> {
                 let name = p.get("name").and_then(Value::as_str).unwrap_or("Untitled").to_string();
                 let res = p.get("resolution").and_then(Value::as_f64).unwrap_or(72.0).clamp(1.0, 30_000.0) as f32;
                 let bgc = s.tools.background;
-                let mut doc = match p.get("background").and_then(Value::as_str).unwrap_or("white") {
-                    "backgroundColor" => Document::with_background(name, Size::new(w, h), mode, depth, Color::rgba(bgc[0], bgc[1], bgc[2], 1.0)),
-                    "transparent" => {
+                let mut doc = match p.get("background").map_or(Some("white"), Value::as_str) {
+                    Some("white") => Document::with_background(name, Size::new(w, h), mode, depth, Color::WHITE),
+                    Some("backgroundColor") => Document::with_background(name, Size::new(w, h), mode, depth, Color::rgba(bgc[0], bgc[1], bgc[2], 1.0)),
+                    Some("transparent") => {
                         let mut d = Document::new(name, Size::new(w, h), mode, depth);
                         d.layers.push(Layer::raster("Layer 1", d.pixel_format()));
                         d
                     }
-                    "black" => Document::with_background(name, Size::new(w, h), mode, depth, Color::BLACK),
-                    other => {
-                        let c = parse_hex(other).unwrap_or([1.0; 4]);
+                    Some("black") => Document::with_background(name, Size::new(w, h), mode, depth, Color::BLACK),
+                    _ => {
+                        let c = color_param("file.new", p, "background", [1.0; 4])?;
                         Document::with_background(name, Size::new(w, h), mode, depth, Color::rgba(c[0], c[1], c[2], c[3]))
                     }
                 };
