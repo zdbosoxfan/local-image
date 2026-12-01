@@ -197,8 +197,8 @@ pub(crate) fn group_locks(doc: &Document, id: LayerId) -> Locks {
     doc.path_of(id).and_then(|p| Some(doc.locks_at(p.split_last()?.1))).unwrap_or_default()
 }
 
-pub(crate) fn check_budget(src: Rect, h: &Homography, what: &str) -> Result<()> {
-    let Some(bounds) = photocraft_algo::transform::warp_output_bounds(src, h) else { return Ok(()) };
+pub(crate) fn check_budget(src: Rect, m: &QuadMap, what: &str) -> Result<()> {
+    let Some(bounds) = photocraft_algo::transform::warp_map_output_bounds(src, m) else { return Ok(()) };
     let (w, height) = (u64::from(bounds.width()), u64::from(bounds.height()));
     let budget = 1u64 << 30;
     if w.saturating_mul(height) > budget {
@@ -210,7 +210,7 @@ pub(crate) fn check_budget(src: Rect, h: &Homography, what: &str) -> Result<()> 
     Ok(())
 }
 
-fn check_layer_budget(selection: Option<&Surface>, layer: &Layer, h: &Homography) -> Result<()> {
+fn check_layer_budget(selection: Option<&Surface>, layer: &Layer, h: &QuadMap) -> Result<()> {
     let mut stack = vec![(layer, selection)];
     while let Some((layer, selection)) = stack.pop() {
         match &layer.content {
@@ -246,8 +246,9 @@ fn check_layer_budget(selection: Option<&Surface>, layer: &Layer, h: &Homography
 
 /// `group` holds the locks `l` inherits from the groups around it ([`group_locks`]).
 pub(crate) fn transform_layer(doc_sel: Option<&Surface>, group: Locks, l: &mut Layer, h: &Homography, affine: Option<Affine>, interp: Interp) -> Result<()> {
-    check_layer_budget(doc_sel, l, h)?;
-    transform_layer_map(doc_sel, group, l, &QuadMap::Projective(*h), affine, interp)
+    let m = QuadMap::Projective(*h);
+    check_layer_budget(doc_sel, l, &m)?;
+    transform_layer_map(doc_sel, group, l, &m, affine, interp)
 }
 
 /// local-image: [`transform_layer`] through a [`QuadMap`]: a folded (concave or self-crossing)
@@ -630,15 +631,16 @@ fn transform(s: &mut Session, p: &Value) -> Result<Value> {
         (m[6].abs() < 1e-12 && m[7].abs() < 1e-12).then(|| Affine { m: [m[0] / m[8], m[3] / m[8], m[1] / m[8], m[4] / m[8], m[2] / m[8], m[5] / m[8]] });
     let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(bad)?;
     let lone = lone.is_some();
+    let map = QuadMap::Projective(h);
     let moved = s.edit("Free Transform", |doc, _| {
         let sel = doc.selection.clone();
         if let Some(sel) = &sel {
-            check_budget(sel.content_bounds(), &h, "selection")?;
+            check_budget(sel.content_bounds(), &map, "selection")?;
         }
         if lone {
             // A targeted unlinked mask, alpha channel or Quick Mask transforms by itself.
             let (surf, _) = crate::channel_cmds::target_surface(doc, id, p)?;
-            check_budget(sel.as_ref().map_or_else(|| surf.content_bounds(), Surface::content_bounds), &h, "mask or channel")?;
+            check_budget(sel.as_ref().map_or_else(|| surf.content_bounds(), Surface::content_bounds), &map, "mask or channel")?;
             *surf = match &sel {
                 Some(sel) => warp_gray_selected(surf, sel, &h, interp),
                 None => warp_gray(surf, &h, interp),
@@ -705,8 +707,12 @@ fn transform_folded(s: &mut Session, p: &Value, id: Option<LayerId>, rect: [f64;
     let lone = lone_target(&st.doc, id, p)?.is_some();
     s.edit("Free Transform", |doc, _| {
         let sel = doc.selection.clone();
+        if let Some(sel) = &sel {
+            check_budget(sel.content_bounds(), &m, "selection")?;
+        }
         if lone {
             let (surf, _) = crate::channel_cmds::target_surface(doc, id, p)?;
+            check_budget(sel.as_ref().map_or_else(|| surf.content_bounds(), Surface::content_bounds), &m, "mask or channel")?;
             *surf = match &sel {
                 Some(sel) => warp_gray_selected_map(surf, sel, &m, interp),
                 None => warp_gray_map(surf, &m, interp),
@@ -716,7 +722,9 @@ fn transform_folded(s: &mut Session, p: &Value, id: Option<LayerId>, rect: [f64;
             let is_group = doc.layer(id).is_some_and(Layer::is_group);
             let group = group_locks(doc, id);
             let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
-            transform_layer_map(if is_group { None } else { sel.as_ref() }, group, l, &m, None, interp)?;
+            let sel = if is_group { None } else { sel.as_ref() };
+            check_layer_budget(sel, l, &m)?;
+            transform_layer_map(sel, group, l, &m, None, interp)?;
         }
         if let Some(sel) = &doc.selection {
             doc.selection = Some(warp_gray_map(sel, &m, Interp::Bilinear)).filter(|s| !s.content_bounds().is_empty());
@@ -893,6 +901,19 @@ mod tests {
         // A bow-tie still draws.
         s.execute("edit.transform", json!({"quad": [[10, 10], [30, 20], [30, 10], [10, 20]]})).unwrap();
         assert!(!active_bounds(&s).is_empty());
+    }
+
+    #[test]
+    fn a_folded_distort_past_the_pixel_budget_is_refused() {
+        // A concave quad two million pixels across, for the layer and for an unlinked mask alone.
+        let quad = json!([[10, 10], [2_000_000, 10], [18, 14], [10, 2_000_000]]);
+        let mut s = masked(&[Rect::new(10, 10, 20, 20)], false);
+        for target in [json!("pixels"), json!("mask")] {
+            let before = s.active().unwrap().doc.clone();
+            let error = s.execute("edit.transform", json!({"rect": [10, 10, 30, 20], "quad": quad, "target": target})).unwrap_err().to_string();
+            assert!(error.contains("not enough memory for transforming pixels"), "{target}: {error}");
+            assert!(std::sync::Arc::ptr_eq(&before, &s.active().unwrap().doc), "{target}: the document is unchanged");
+        }
     }
 
     #[test]
