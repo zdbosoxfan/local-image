@@ -890,6 +890,37 @@ mod bg_batch_tests {
     }
 
     #[test]
+    fn bg_batch_reports_progress_in_the_ui_language() {
+        fn process(_: &std::path::Path, dest: &std::path::Path, _: &str, _: &crate::ai_ui::AiOptions, _: &lightcraft_sysmem::JobCtl) -> anyhow::Result<()> {
+            std::fs::write(dest, b"cutout")?;
+            Ok(())
+        }
+        let dir = directory();
+        let input = dir.join("photo.png");
+        std::fs::write(&input, b"original").unwrap();
+        let b = BatchState {
+            files: vec![input],
+            output: Some(dir.join("outputs")),
+            template: "{name}-cutout".into(),
+            format: "png".into(),
+            conflict: "rename".into(),
+            ..Default::default()
+        };
+        let run = {
+            let _ja = li_i18n::language_scope(li_i18n::Lang::Ja);
+            start_batch_with(&b, &Default::default(), &process)
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !run.lock().unwrap().finished {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let saved = li_i18n::fmt(li_i18n::tr(li_i18n::Lang::Ja, "Saved {name}"), &[("name", "photo-cutout.png")]);
+        assert_eq!(run.lock().unwrap().status[0].1, saved);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn bg_batch_overwrite_never_changes_another_input_photo() {
         fn process(_: &std::path::Path, dest: &std::path::Path, _: &str, _: &crate::ai_ui::AiOptions, _: &lightcraft_sysmem::JobCtl) -> anyhow::Result<()> {
             std::fs::write(dest, b"cutout")?;

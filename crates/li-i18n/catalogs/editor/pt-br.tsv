@@ -2808,6 +2808,7 @@ cameraRaw	Whites	Brancos
 	References · {n}/{max}	Referências · {n}/{max}
 	Refine	Refinar
 	Refine model: {why}	Modelo de refinamento: {why}
+	Refine not supported ({reason})	Refinamento não suportado ({reason})
 	Refine strength	Intensidade do refinamento
 	Refine with	Refinar com
 	Refine:	Refinar:
@@ -2901,6 +2902,12 @@ cameraRaw	Whites	Brancos
 	{n} h ago	há {n} h
 	{n} images	{n} imagens
 	{n} images in {folder}	{n} imagens em {folder}
+	{folder} has no images Local Image can open.	{folder} não tem imagens que o Local Image possa abrir.
+	Example: {name}	Exemplo: {name}
+	Overwrite	Sobrescrever
+	Skip	Ignorar
+	Use a file name with {name} and/or {counter}, without folders, unknown tokens, reserved names or invalid filename characters.	Use um nome de arquivo com {name} e/ou {counter}, sem pastas, marcadores desconhecidos, nomes reservados ou caracteres inválidos.
+	Choose PNG, TIFF or PSD	Escolha PNG, TIFF ou PSD
 	{n} min ago	há {n} min
 	{n} models	{n} modelos
 	{n} refs	{n} referências

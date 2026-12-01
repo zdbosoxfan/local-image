@@ -2377,6 +2377,7 @@ cameraRaw	Color	Barvy
 	References · {n}/{max}	Reference · {n}/{max}
 	Refine	Zpřesnit
 	Refine model: {why}	Model pro zpřesnění: {why}
+	Refine not supported ({reason})	Zpřesnění není podporováno ({reason})
 	Refine strength	Síla zpřesnění
 	Refine with	Zpřesnit pomocí
 	Refine:	Zpřesnit:
@@ -2470,6 +2471,12 @@ cameraRaw	Color	Barvy
 	{n} h ago	před {n} h
 	{n} images	Obrázky: {n}
 	{n} images in {folder}	Obrázky ve složce {folder}: {n}
+	{folder} has no images Local Image can open.	{folder} neobsahuje žádné obrázky, které Local Image umí otevřít.
+	Example: {name}	Příklad: {name}
+	Overwrite	Přepsat
+	Skip	Přeskočit
+	Use a file name with {name} and/or {counter}, without folders, unknown tokens, reserved names or invalid filename characters.	Použijte název souboru s {name} a/nebo {counter}, bez složek, neznámých zástupných symbolů, rezervovaných názvů a neplatných znaků.
+	Choose PNG, TIFF or PSD	Zvolte PNG, TIFF nebo PSD
 	{n} min ago	před {n} min
 	{n} models	Modely: {n}
 	{n} refs	Reference: {n}

@@ -16,7 +16,6 @@
     "This build has no comparable release version",
     "GitHub returned {status}",
     "{label} colour swatch",
-    "Use a file name with {name} and/or {counter}, without folders, unknown tokens, reserved names or invalid filename characters.",
     "Select a shape with a stroke first.",
     "Rotate View Tool",
     "Rotate View",

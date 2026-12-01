@@ -2410,6 +2410,7 @@
 	References · {n}/{max}	Referenzen · {n}/{max}
 	Refine	Verfeinern
 	Refine model: {why}	Verfeinerungsmodell: {why}
+	Refine not supported ({reason})	Verfeinern wird nicht unterstützt ({reason})
 	Refine strength	Verfeinerungsstärke
 	Refine with	Verfeinern mit
 	Refine:	Verfeinern:
@@ -2503,6 +2504,12 @@
 	{n} h ago	vor {n} Std.
 	{n} images	{n} Bilder
 	{n} images in {folder}	{n} Bilder in {folder}
+	{folder} has no images Local Image can open.	{folder} enthält keine Bilder, die Local Image öffnen kann.
+	Example: {name}	Beispiel: {name}
+	Overwrite	Überschreiben
+	Skip	Überspringen
+	Use a file name with {name} and/or {counter}, without folders, unknown tokens, reserved names or invalid filename characters.	Verwenden Sie einen Dateinamen mit {name} und/oder {counter}, ohne Ordner, unbekannte Platzhalter, reservierte Namen oder ungültige Zeichen.
+	Choose PNG, TIFF or PSD	Wählen Sie PNG, TIFF oder PSD
 	{n} min ago	vor {n} Min.
 	{n} models	{n} Modelle
 	{n} refs	{n} Referenzen
