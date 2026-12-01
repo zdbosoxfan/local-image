@@ -230,12 +230,12 @@ fn num_op(op: &str, have: Option<f64>, value: &Value) -> bool {
     }
 }
 
-/// `value` for in-the-last rules: `{n, unit: days|weeks|months|years}` or a number of days.
 /// The longest "in the last…" span: 10,000 years, beyond any capture date ("ever").
 const MAX_LAST_SECS: f64 = 10_000.0 * 365.25 * 86_400.0;
 
-/// `value` for in-the-last rules in seconds. `None` for a zero, negative or unreadable `n`; a
-/// longer span than [`MAX_LAST_SECS`] is that (so the arithmetic on it can't overflow).
+/// `value` for in-the-last rules (`{n, unit: days|weeks|months|years}` or a number of days) in
+/// seconds. `None` for a zero, negative or unreadable `n`; a longer span than [`MAX_LAST_SECS`] is
+/// that (so the arithmetic on it can't overflow).
 fn last_secs(value: &Value) -> Option<i64> {
     let (n, unit) = match value {
         Value::Object(o) => (o.get("n").and_then(number)?, o.get("unit").and_then(Value::as_str).unwrap_or("days")),
