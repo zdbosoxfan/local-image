@@ -913,7 +913,7 @@ impl Ai {
         let resized = li_raster::resize_rgba8(image, width, height, li_raster::Filter::Lanczos3);
         let png = imaging::encode_png(&imaging::over_white(&resized))?;
         let built = workflows::seedvr2(&files, seed);
-        let out = image::load_from_memory(&self.run(built.graph, &[(built.image_nodes[0].clone(), png)], ctl)?)?.to_rgba8();
+        let out = imaging::decode_rgba(&self.run(built.graph, &[(built.image_nodes[0].clone(), png)], ctl)?)?;
         let out = if out.dimensions() != (width, height) { li_raster::resize_rgba8(&out, width, height, li_raster::Filter::Lanczos3) } else { out };
         // Restore transparency: blend by alpha⁴ so soft edges keep the source colour.
         Ok(RgbaImage::from_fn(width, height, |x, y| {
