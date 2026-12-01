@@ -10,7 +10,7 @@ layer_difference=0, max_colors=64, fitter=Pixel. Fitted boundary tests use
 Potrace/Spline, detail=0.7; topology guard uses flatten tolerance 0.01.
 JPEG: own 32px two-colour disk, image 0.25.10 JPEG quality=60, Logo and Photo
 preset parameters; tests assert finite/closed/topology-valid rather than inventing
-an external fidelity baseline. Alpha/ignore follows T1's alpha>=128 mask policy.
+an external fidelity baseline. Alpha/ignore follows the frontend alpha>=128 mask policy.
 
 256 randomized 8×8 partitions use proptest's normal case generation and an
 independent pc-vector exact-area coverage oracle at 1/2/4/8x. Shared cubic controls
@@ -19,7 +19,7 @@ are compared by f64::to_bits in emitted document paths, including open chains.
 Thread tests use 1/2/4 concurrent std threads; there is no internal thread-dependent
 ordering. The whole arrangement falls back together when fitted edges cross.
 
-Benchmark imports T1's existing tests/it/common/mod.rs without changing it:
+Benchmark imports the existing tests/it/common/mod.rs without changing it:
 three original synthetic logos (disk/rounded rectangle/star), 256px, clean/JPEG60/
 blur1/noise4/resample/scan; OFL Inter helper remains part of that existing fixture
 module but the three-case subset does not use a wordmark. Re-rasterized fidelity
@@ -27,7 +27,7 @@ and node comparisons use committed SVGs under tests/references/vtracer-alpha4 an
 vtracer-065/logo. SVG generator comments identify versions 1.0.0-alpha.4 and 0.6.5.
 ../references/SOURCES.md has no generation parameters or scores.json for these
 SVGs. Measurements go to target/trace-bench/cutout-competitor-scores.json.
-The available 18-case subset is not the full B.4 corpus.
+The available 18-case subset is not the full competitor corpus.
 
 Missing: complete references for six fill presets/sizes and Potrace 1.16, licensed
 external CC0/PD clip art and owner scans (no corpus inputs.json), full-app
@@ -38,7 +38,7 @@ Algorithm sources at the vtracer pin:
 - https://github.com/visioncortex/vtracer/tree/928ed0a6f654408e28fb741b6133d4c456bd0160/crates/vtracer/src/mosaic
 - https://github.com/visioncortex/vtracer/blob/928ed0a6f654408e28fb741b6133d4c456bd0160/docs/design/mosaic.md
 - kurbo 0.13.1 cached official source simplify.rs (optimized fit_to_bezpath_opt,
-  angle threshold, endpoint behavior). Existing T1 closed Potrace/spline implementations are reused.
+  angle threshold, endpoint behavior). The existing closed Potrace/spline fitters are reused.
 
 ## Verified upstream hashes
 Tree pin: 928ed0a6f654408e28fb741b6133d4c456bd0160.
@@ -54,8 +54,8 @@ for stable paint order. Explicit palettes and Pixel Art do not undergo near-colo
 merging. Open staircase centering follows the upstream symmetric preprocessing
 policy; fitted junction endpoints and canvas-border corners stay fixed.
 
-Open fit calls are limited to 256-edge slices, closed T1 fit calls to rings of
+Open fit calls are limited to 256-edge slices, closed fit calls to rings of
 at most 4096 lattice points. Larger rings retain exact collinear pixel geometry.
 The arrangement guard has a bounded comparison budget and preserves shared
 geometry during fallback. These bounds can increase node counts; they are not a
-claim that the full B.4 node/performance gates pass.
+claim that the full competitor node/performance gates pass.
