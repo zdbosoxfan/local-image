@@ -4,7 +4,7 @@ Runs scripts/auto-port-run.sh in ~/local-image-auto-port, a checkout kept for it
 header), every Monday at 09:30; a slot missed while the Mac slept runs at wake. Install:
   cp io.github.zdbosoxfan.LocalImage.auto-port.plist ~/Library/LaunchAgents/
   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.zdbosoxfan.LocalImage.auto-port.plist
-Logs: ~/Library/Logs/local-image-auto-port.log
+Log of the last run: ~/Library/Logs/local-image-auto-port.log (each run replaces it).
 -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -16,7 +16,7 @@ Logs: ~/Library/Logs/local-image-auto-port.log
     <!-- A login shell, so PATH holds cargo and gh as in a terminal. -->
     <string>/bin/zsh</string>
     <string>-lc</string>
-    <string>exec "$HOME/local-image-auto-port/scripts/auto-port-run.sh" &gt;&gt; "$HOME/Library/Logs/local-image-auto-port.log" 2&gt;&amp;1</string>
+    <string>exec "$HOME/local-image-auto-port/scripts/auto-port-run.sh" &gt; "$HOME/Library/Logs/local-image-auto-port.log" 2&gt;&amp;1</string>
   </array>
   <key>StartCalendarInterval</key>
   <dict>

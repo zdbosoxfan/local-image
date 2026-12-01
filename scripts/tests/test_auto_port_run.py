@@ -59,7 +59,12 @@ class AutoPortRunTests(unittest.TestCase):
         self.checkout = root / "checkout"
         subprocess.run(["git", "init", "--quiet", "--bare", "--initial-branch=main", str(self.origin)], check=True, env=self.env)
         subprocess.run(["git", "clone", "--quiet", str(self.origin), str(self.checkout)], check=True, env=self.env, capture_output=True)
-        self.git("commit", "--quiet", "--allow-empty", "-m", "Start")
+        # The script moves the checkout to origin/main and runs the copy found there.
+        self.script = self.checkout / "scripts/auto-port-run.sh"
+        self.script.parent.mkdir()
+        self.script.write_text(SCRIPT.read_text())
+        self.git("add", "scripts")
+        self.git("commit", "--quiet", "-m", "Start")
         self.git("push", "--quiet", "origin", "HEAD:main")
 
     def git(self, *args):
@@ -68,12 +73,23 @@ class AutoPortRunTests(unittest.TestCase):
     def run_script(self, exit_code, port="Port photocraft 0123456789ab: Fix blur", pr=""):
         self.log.unlink(missing_ok=True)
         env = {**self.env, "FAKE_EXIT": str(exit_code), "FAKE_PORT": port, "FAKE_PR": pr}
-        result = subprocess.run(["bash", str(SCRIPT), str(self.checkout)], env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", str(self.script), str(self.checkout)], env=env, capture_output=True, text=True)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
         return result, calls
 
     def origin_branch(self):
         return git(self.origin, "for-each-ref", "--format=%(objectname)", "refs/heads/auto-port/photocraft")
+
+    def test_the_checkout_moves_to_origin_main_and_runs_the_script_found_there(self):
+        updated = SCRIPT.read_text().replace("set -euo pipefail\n", "set -euo pipefail\necho 'script from main' >&2\n", 1)
+        self.script.write_text(updated)
+        self.git("commit", "--quiet", "--all", "-m", "Update the script")
+        self.git("push", "--quiet", "origin", "HEAD:main")
+        self.git("reset", "--quiet", "--hard", "HEAD~1")
+        result, _ = self.run_script(0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr.count("script from main"), 1, result.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), git(self.origin, "rev-parse", "main"))
 
     def test_a_failed_auto_port_pushes_nothing(self):
         result, calls = self.run_script(1)

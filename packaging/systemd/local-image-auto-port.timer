@@ -1,5 +1,6 @@
-# Starts local-image-auto-port.service weekly. Persistent=true runs a slot missed while the
-# machine was off at the next boot.
+# Starts local-image-auto-port.service weekly. This is a user timer, so it runs only while the
+# user manager does: by default while you are logged in, and a missed slot runs at the next login
+# (Persistent=true). `loginctl enable-linger` keeps it running while logged out.
 [Unit]
 Description=Weekly Local Image upstream auto-port
 

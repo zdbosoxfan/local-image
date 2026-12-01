@@ -8,10 +8,12 @@
 # Usage: scripts/auto-port-run.sh [CHECKOUT]   (default: the checkout this script is in)
 #
 # Give it a checkout of its own, such as `git worktree add --detach ~/local-image-auto-port
-# origin/main`: auto-port needs a clean tree and switches branches. It needs git with push access
-# to origin, gh logged in (`gh repo set-default` once if the checkout has several remotes), and
-# cargo, or the command named by $CARGO. packaging/systemd and packaging/launchd hold the timers
-# that run it; install one, on one machine.
+# origin/main`: auto-port needs a clean tree and switches branches. Each run first moves that
+# checkout to the newest origin/main and restarts from the script found there, so the tools, the
+# ledger and this script always come from main, not from the commit the checkout was made on. It
+# needs git with push access to origin, gh logged in (`gh repo set-default` once if the checkout
+# has several remotes), and cargo, or the command named by $CARGO. packaging/systemd and
+# packaging/launchd hold the timers that run it; install one, on one machine.
 #
 # A branch on origin is replaced only when that loses nothing: it is missing, the new branch or
 # origin/main contains it, or it is what this checkout last pushed (refs/auto-port-pushed/<repo>;
@@ -20,6 +22,11 @@
 set -euo pipefail
 
 cd "${1:-$(dirname "$0")/..}"
+if [ -z "${AUTO_PORT_RUN_ON_MAIN:-}" ]; then
+  git fetch --quiet origin main
+  git checkout --quiet --detach origin/main
+  AUTO_PORT_RUN_ON_MAIN=1 exec bash scripts/auto-port-run.sh "$PWD"
+fi
 cargo=${CARGO:-cargo}
 # The ports build and test packages in this checkout's target/.
 min_free_gb=${AUTO_PORT_MIN_FREE_GB:-150}
@@ -31,7 +38,6 @@ fi
 
 reports=target/upstream/auto-port-reports
 rm -rf "$reports"
-git fetch --quiet origin main
 "$cargo" xtask upstream-fetch
 status=0
 "$cargo" xtask auto-port --report "$reports" || status=$?
@@ -57,7 +63,7 @@ for report in "$reports"/*.txt; do
     failed=1
     continue
   fi
-  git push --quiet --force-with-lease="refs/heads/$branch:$theirs" origin "$branch"
+  git push --quiet --force-with-lease="refs/heads/$branch:$theirs" origin "refs/heads/$branch:refs/heads/$branch"
   git update-ref "refs/auto-port-pushed/$repo" "$branch"
 
   body=$reports/$repo.md
@@ -70,7 +76,9 @@ for report in "$reports"/*.txt; do
     [ "$(wc -c < "$report")" -le 60000 ] || printf '\n[cut at 60000 characters]\n'
     echo '```'
   } > "$body"
-  number=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+  # --head matches only the branch name; a pull request from a fork's branch of that name is not ours.
+  number=$(gh pr list --head "$branch" --state open --json number,isCrossRepository \
+    --jq 'map(select(.isCrossRepository | not))[0].number // empty')
   if [ -n "$number" ]; then
     gh pr edit "$number" --body-file "$body"
   else
