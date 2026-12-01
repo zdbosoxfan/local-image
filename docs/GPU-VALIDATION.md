@@ -18,8 +18,8 @@ cargo test --locked -p lightcraft-gpu --lib \
 
 The conformance gate and physical haze gate share all 24 original kernel comparisons against
 the independent sorted-quantile oracle: the two short cases, three large sizes × five
-distributions, and seven compacted brightness counts, with poisoned unused storage. Exact
-value/bit assertions and device error checks are unchanged. Only the adapter admission differs.
+distributions, and seven compacted brightness counts, with poisoned unused storage. They
+differ only in adapter admission.
 
 **All seven physical gates below are required final acceptance on the exact release candidate.**
 Their `ignore` attributes schedule them explicitly; they do not waive coverage. Hosted CI
@@ -58,20 +58,11 @@ cargo +1.98.1 test --offline --frozen -p photocraft-gpu --test scaled_view \
   -- --ignored --exact --nocapture --test-threads=1
 ```
 
-The haze gate retains its non-CPU assertion and now acquires only a production device.
-Invoking it without physical hardware must fail. The denoiser graph/device test bodies and
-scaled-view RTX/Vulkan/discrete assertions are unchanged. These graph tests require no model
+The haze gate asserts a non-CPU adapter and acquires only a production device.
+Invoking it without physical hardware must fail. The denoiser graph tests require no model
 downloads. The separately existing `ai_denoise_real_models_match_tract_on_5090` keeps its
 original pinned-model prerequisite and opt-in schedule; it is not included by a broad
-`--ignored` command here. Other previously required device/model/workflow checks remain due.
-
-TEST-CHANGED: Five formerly ordinary physical-only tests now run by the explicit required
-final-acceptance commands above. The haze body also runs in the mandatory named Linux CI
-Vulkan conformance step. No numerical threshold, sample, hardware assertion or production
-fallback policy was removed or weakened. CI run 38279959831 at e0f57cc0 had rejected llvmpipe
-before executing the haze comparisons; it did not establish a numerical failure. The
-historical RTX 5090 pass recorded for that source remains evidence
-for that recorded source only; changed candidates must execute the gates again.
+`--ignored` command here.
 
 ## Historical hardware results
 
@@ -97,12 +88,12 @@ The GPU tests print the adapter (`toolset.rs`); no test skipped.
 | `lightcraft-gpu` `equivalence.rs` (incl. layer opacity, masks, overlays, output spaces) | 10 passed, worst max 1 LSB (2 LSB on the point-colour overlay) |
 | `lightcraft-gpu` `fallback.rs` (incl. `layers_need_cpu`, new absurd-size case) | 3 passed |
 | `lightcraft-gpu` `memory.rs` | 1 passed |
-| `lightcraft-gpu` `toolset.rs` (new) | 12 passed, 1 ignored (`bench_toolset_24mp`); 187 comparisons, all max ≤ 1 LSB |
+| `lightcraft-gpu` `it/toolset.rs` (new) | 12 passed, 1 ignored (`bench_toolset_24mp`); 187 comparisons, all max ≤ 1 LSB |
 | `photocraft-gpu` | 45 passed (after the Normal-blend fix below) |
 | `lightcraft-engine` (incl. new `tests_gpu.rs`, golden hashes) | all passed |
 | `lightcraft-pipeline` (golden hashes `tests_toolset`, `tests_layers`) | all passed, CPU output unchanged |
 
-New GPU ↔ CPU equivalence coverage (`lightcraft-gpu/tests/toolset.rs`, bounds as `equivalence.rs`):
+New GPU ↔ CPU equivalence coverage (`lc-gpu/tests/it/toolset.rs`, bounds as `equivalence.rs`):
 
 - **Lens profiles** (lens database): poly3 / poly5 / ptlens distortion, linear and poly3 TCA,
   vignetting, off-centre axis; each part and all together at 0 %, 100 %, 200 %; with crop,
@@ -159,7 +150,7 @@ sharpening, RCD + Opposed, Dual + Clip, two film looks — 36 of 36 within max 1
 
 ## CPU fallbacks and timings at 24 MP
 
-`cargo test --release -p lightcraft-gpu --test toolset -- --ignored --nocapture`, 6000 × 4000
+`cargo test --release -p lightcraft-gpu --test it toolset::bench_toolset_24mp -- --ignored --nocapture`, 6000 × 4000
 full-size render of a synthetic scene with a typical edit on top, warm device:
 
 | Tool | GPU path | CPU only | Renderer |
@@ -207,7 +198,7 @@ Not automatable here (no display automation was used on the photos):
 
 ## Detail tools (2026-10-09; RTX validation pending)
 
-`lc-gpu/tests/toolset.rs` adds four tests for pixel-scale log USM/halo clamping,
+`lc-gpu/tests/it/toolset.rs` adds four tests for pixel-scale log USM/halo clamping,
 Alt Masking preview, Y0U0V0 wavelet NR's six sliders, RGB-guided dark-channel dehaze
 with both signs, and cached slider/sensor-scale changes. Odd dimensions, HDR values,
 strong colour edges, full size and two preview sizes are covered. Each comparison
@@ -248,8 +239,7 @@ Targets for the RTX 5090 release run: typical <=~200 ms, primary increment <=~10
 cached single-tool drags well below 100 ms. Hardware results remain pending.
 
 The slider revision left the separate Tone Equalizer, layer finish tools and NR/dehaze
-statistics on the CPU. The remaining-stage revision below ports these stages. See the
-slider report for the earlier scope.
+statistics on the CPU. The remaining-stage revision below ports these stages.
 
 ## Native capture sharpening (2026-10-09; RTX validation pending)
 
@@ -290,8 +280,7 @@ sandbox, so device numerical comparisons and timings still need the RTX 5090.
 
 `bench_capture_sharpening_24mp` measures a fresh capture render, a cached exposure
 edit and a radius change that preserves the upload, plus CPU ms at 6000x4000.
-`bench_toolset_24mp` retains its capture row and now reports it as GPU. Exact RTX
-commands and sandbox test counts were recorded in a wip report that now lives only in git history.
+`bench_toolset_24mp` retains its capture row and now reports it as GPU.
 
 ## Native lens-database geometry (2026-10-09; RTX validation pending)
 
@@ -392,7 +381,7 @@ The toolset benchmark uses this diagnostic rather than classifying settings from
 fallback predicates. Device-limit geometry/haze preparation, camera profiles, negative
 conversion, defringe, non-AI spots, unsupported mask shapes and hidden-mask overlays retain
 correct, explicitly reported host paths. Allocation/device failure, U16/F32 output and proof
-fallbacks remain intact. The five requested ordinary cases have complete device paths.
+fallbacks remain intact.
 
 New comparisons cover tiny and odd sizes, HDR/negative/zero calibration input, extreme
 Tone Equalizer settings, masks, neutral overlay, compensation/zone/cache changes, layer
@@ -401,12 +390,12 @@ patch minification and depth geometry. A 2053×2049 comparison crosses finish ro
 All final-image comparisons retain mean <0.5 LSB and max ≤3 LSB. Naga validates every
 module without hardware; test-only CPU Vulkan additionally exercises the new numerics.
 Production rejects software adapters. No RTX latency or hardware-equivalence claim is
-made here; the coordinator must rerun `bench_toolset_24mp` and the device integration
-suites on the RTX 5090 (typical-edit target ≤~200 ms).
+made here; `bench_toolset_24mp` and the device integration suites still need an RTX 5090
+run (typical-edit target ≤~200 ms).
 
 ### 5090 follow-up: tone guidance precision and dehaze selection
 
-The coordinator's `cad2cc4` run (NVIDIA 615.71.09/Vulkan) found one extreme-tone
+An RTX 5090 run at `cad2cc4` (NVIDIA 615.71.09/Vulkan) found one extreme-tone
 outlier test (max 25 LSB) and a 3354 ms dehaze regression. All benchmark rows were
 GPU; typical edit was 257 ms under heavy machine load. The follow-up replaces
 `floor(log2(value))` tone guidance with integer selection against CPU-rounded
@@ -417,6 +406,4 @@ Dehaze now uses stable parallel Hoare partitions and hierarchical prefix scans,
 preserving the reference's tie/order behavior before a small remaining selection.
 The RGB guide statistics are shared between both haze signs, reducing moment/box
 filter channels from 26 to 17. Normal renders have no statistics readbacks.
-Production-first regression tests and opt-in intermediate tracing were added.
-Updated RTX timings, including the ≤300 ms dehaze target, require coordinator
-validation; the detailed reproduction, tests and commands are in the report above.
+Updated RTX timings, including the ≤300 ms dehaze target, are pending.

@@ -2,7 +2,7 @@
 
 Source: darktable `733bd69f32cac7ff5e41025115942772add1f088` and RawTherapee
 `5f486d3678b34c74ba0c63571c17babe20935019`, GPL-3.0-or-later.
-Upstream remains outside the worktree. These are deterministic little-endian IEEE floats,
+Upstream remains outside the repository. These are deterministic little-endian IEEE floats,
 not image assets or client photographs. No C/C++ is compiled by Cargo.
 
 Tests cover all four Bayer phases for VNG (64x64: full, linear, linear + two medians), AMaZE
@@ -12,7 +12,7 @@ phases plus X-Trans, all seven recovery modes, radius 8, Poisson noise, and non-
 AMaZE also has independent RawTherapee scalar outputs (`*-rt.f32`). Its negative-output clamp
 is accounted for in the tight 2e-6 assertion; unclamped differences are measured separately.
 
-Tolerances: VNG and new dual mask 2e-7; AMaZE, segmentation, site-corrected RCD and channel-corrected
+Tolerances: VNG and dual mask 2e-7; AMaZE, segmentation, site-corrected RCD and channel-corrected
 opposed 2e-6; capture radius 2e-7. Tests print measured maximum/RMS discrepancies. Radius fixtures
 include infinities for flat input. `rcd/*-original.f32` and `opposed/original.f32` retain the
 unmodified upstream outputs to **measure** the documented algorithm differences, rather than
@@ -22,8 +22,9 @@ The opposed crop includes a clipped blue/HDR green disc with red remaining uncli
 exercise the per-channel mask difference. It is divisible by 3 and its clipped region is well inside the border, so this
 fixture is unaffected by the historical expanded edge mask and rounded-up grid differences.
 
-Regenerate from the repository root. Requirements: Python 3, GCC/G++, a read-only pinned darktable
-source trees at the task's reference paths. Save each Python block below at its indicated path.
+Regenerate from the repository root. Requirements: Python 3, GCC/G++, and `ENGINE_SOURCES` set to
+the read-only pinned source archive, which holds darktable at `dt/` and RawTherapee at
+`refvec/upstream/rt/`. Save each Python block below at its indicated path.
 The extraction code supplies numeric host types, disables OpenMP/GUI caching, and uses zeroed
 allocation to make unwritten scratch borders deterministic. Segmentation's C `goto finish` is
 replaced by an equivalent enclosing `if` for C++ compatibility. Its Gaussian and box-filter
@@ -59,15 +60,17 @@ for name in reference corrected; do
   g++ -O2 -ffp-contract=off -fpermissive target/refvec/opposed/$name.cc -o target/refvec/opposed/$name
   target/refvec/opposed/$name
 done
-PATH="$HOME/.cargo/bin:$PATH" CARGO_INCREMENTAL=0 cargo +1.98.1 test --offline -p lightcraft-raw --lib -- --nocapture
+cargo +1.98.1 test --offline -p lightcraft-raw --lib -- --nocapture
 ```
 
 ## `target/refvec/vng/build.py`
 
 ```python
 from pathlib import Path
-src=Path('/home/zdavidson/.local/share/local-image-dev/engine-sources/dt/src/iop/demosaicing/vng.c').read_text().split('#ifdef HAVE_OPENCL')[0]
-basics=Path('/home/zdavidson/.local/share/local-image-dev/engine-sources/dt/src/iop/demosaicing/basics.c').read_text()
+import os
+dt=Path(os.environ['ENGINE_SOURCES'])/'dt/src/iop/demosaicing'
+src=(dt/'vng.c').read_text().split('#ifdef HAVE_OPENCL')[0]
+basics=(dt/'basics.c').read_text()
 smooth=basics[basics.index('#define SWAPmed'):basics.index('#undef SWAP')]
 shim='''#include <stdint.h>
 #include <stdlib.h>
@@ -114,7 +117,8 @@ Path('target/refvec/vng/reference.c').write_text(shim+src+smooth+main)
 
 ```python
 from pathlib import Path
-src=Path('/home/zdavidson/.local/share/local-image-dev/engine-sources/dt/src/iop/demosaicing/amaze.cc').read_text()
+import os
+src=(Path(os.environ['ENGINE_SOURCES'])/'dt/src/iop/demosaicing/amaze.cc').read_text()
 src=src[src.index('static inline float _clampnan'):].replace('G_END_DECLS','')
 shim='''#include <cmath>
 #include <cstdint>
@@ -153,8 +157,8 @@ Path('target/refvec/amaze/reference.cc').write_text(shim+src+main)
 
 ```python
 from pathlib import Path
-import re
-root=Path('/home/zdavidson/.local/share/local-image-dev/engine-sources/dt/src')
+import os,re
+root=Path(os.environ['ENGINE_SOURCES'])/'dt/src'
 shim=r'''
 #include <stdint.h>
 #include <stdlib.h>
@@ -279,8 +283,8 @@ Path('target/refvec/segbased/reference.cc').write_text(shim+seg+gauss+box+noise+
 
 ```python
 from pathlib import Path
-import re
-root=Path('/home/zdavidson/.local/share/local-image-dev/engine-sources/dt/src')
+import os,re
+root=Path(os.environ['ENGINE_SOURCES'])/'dt/src'
 # Common C-only numeric host shim; no code participates in the Cargo build.
 shim=r'''
 #include <stdint.h>
@@ -387,7 +391,8 @@ Path('target/refvec/opposed/corrected.cc').write_text(shim+opp.replace('input[id
 
 ```python
 from pathlib import Path
-src=Path('/home/zdavidson/.local/share/local-image-dev/engine-sources/refvec/upstream/rt/rtengine/amaze_demosaic_RT.cc').read_text()
+import os
+src=(Path(os.environ['ENGINE_SOURCES'])/'refvec/upstream/rt/rtengine/amaze_demosaic_RT.cc').read_text()
 src=src[src.index('namespace\n{'):].replace('RawImageSource::amaze_demosaic_RT','amaze_demosaic_RT')
 shim=r'''
 #include <cmath>
