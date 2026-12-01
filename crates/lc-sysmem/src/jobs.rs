@@ -197,10 +197,7 @@ impl<S> JobCtl<S> {
     pub fn set_step(&self, value: u32, max: u32) {
         let mut status = self.lock();
         status.step = Some((value, max));
-        match status.fraction() {
-            Some(f) => store_fraction(&self.shared.fraction, f),
-            None => self.shared.fraction.store(UNKNOWN, Ordering::Relaxed),
-        }
+        self.sync_fraction(&status);
     }
 
     /// Count `done` more steps of the current `step` (one more photo finished), safe from several
@@ -210,10 +207,7 @@ impl<S> JobCtl<S> {
         let mut status = self.lock();
         let (value, max) = status.step.unwrap_or((0, 0));
         status.step = Some((value.saturating_add(done), max));
-        match status.fraction() {
-            Some(f) => store_fraction(&self.shared.fraction, f),
-            None => self.shared.fraction.store(UNKNOWN, Ordering::Relaxed),
-        }
+        self.sync_fraction(&status);
     }
 
     /// Replace the message shown with the progress.
@@ -240,6 +234,14 @@ impl<S> JobCtl<S> {
         S: Clone,
     {
         self.lock().clone()
+    }
+
+    /// Set the fraction from the status' step, unknown when it has none.
+    fn sync_fraction(&self, status: &JobStatus<S>) {
+        match status.fraction() {
+            Some(f) => store_fraction(&self.shared.fraction, f),
+            None => self.shared.fraction.store(UNKNOWN, Ordering::Relaxed),
+        }
     }
 
     /// The status survives a worker that panicked while holding the lock.
