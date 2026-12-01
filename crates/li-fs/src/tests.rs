@@ -550,6 +550,20 @@ fn published_cleanup_error_keeps_complete_new_file_and_marks_its_outcome() {
 }
 
 #[test]
+fn failed_unlink_of_linked_staging_name_is_reported_as_published() {
+    let dir = Dir::new();
+    let target = dir.target();
+    fs::write(&target, b"verified complete file").unwrap();
+    // A directory cannot be removed as a file, so the staging unlink fails on every platform.
+    let staging = dir.0.join(temp_name("document"));
+    fs::create_dir(&staging).unwrap();
+    let error = finish_new_publication(&staging, &target, Publication::Linked).unwrap_err();
+    assert!(was_published(&error));
+    assert!(staging.exists());
+    assert_eq!(fs::read(&target).unwrap(), b"verified complete file");
+}
+
+#[test]
 fn new_file_receipt_keeps_created_file_after_destination_replacement() {
     use std::io::{Read, Seek};
     for copy_only in [false, true] {
