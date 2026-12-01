@@ -1050,7 +1050,6 @@ impl Compositor {
         self.encode_inner(device, queue, encoder, doc, region, sink, false)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn admit_compute(&self) -> Result<(), Unsupported> {
         if !li_gpu::device::compute_allowed() {
             return Err(Unsupported("GPU compute disabled by the shell's CPU rendering policy".into()));
