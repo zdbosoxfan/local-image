@@ -1,5 +1,5 @@
-//! EXIF / TIFF orientation (tag 274): reading it, applying it to the pixels,
-//! and rewriting it to 1 ("top-left", upright) once the pixels are upright.
+//! EXIF / TIFF orientation (tag 274): applying it to the pixels, and the
+//! writers' metadata policy once the pixels are upright.
 //!
 //! Decoders apply the orientation by default (like Photoshop and every photo
 //! viewer), so a document is always edited upright. Encoders then write
@@ -9,11 +9,9 @@
 //! Orientation values (TIFF 6.0, EXIF 2.3): 1 = upright, 2 = mirrored, 3 =
 //! rotated 180°, 4 = flipped vertically, 5 = transposed, 6 = needs a 90°
 //! clockwise turn, 7 = transverse, 8 = needs a 90° counter-clockwise turn.
-//! Anything malformed, truncated or out of range reads as 1: an IFD0 that
-//! starts inside the 8-byte header or is cut off before its next-IFD pointer,
-//! or an Orientation entry that is not exactly one SHORT or LONG (the spec says
-//! SHORT, but some cameras and tools write LONG). When IFD0 holds
-//! several Orientation entries the first one wins (like libexif).
+//! Reading the tag (and how malformed or duplicate entries read) is
+//! [`lightcraft_tiff::exif::orientation`]; rewriting it to 1 is
+//! [`lightcraft_tiff::exif::upright`] and [`lightcraft_meta::upright_xmp`].
 
 use std::borrow::Cow;
 
