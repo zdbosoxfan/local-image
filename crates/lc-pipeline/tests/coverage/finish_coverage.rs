@@ -77,9 +77,7 @@ fn srgb_lut_has_expected_len_and_endpoints() {
     let lut = srgb_lut();
     assert_eq!(lut.len(), SRGB_LUT_N + 1);
     assert_eq!(lut[0], 0.0);
-    // `linear_to_srgb(1.0)` may not be exactly 1.0 due to floating-point rounding in the formula
-    // (e.g., 0.99999994). This is acceptable for a LUT indexed by integers; the table is used with
-    // interpolation and the exact endpoint matters less than the overall accuracy.
+    // In f32 the sRGB formula can land one step below 1.0 (0.99999994).
     assert!((lut[SRGB_LUT_N] - 1.0).abs() < 1e-6, "last LUT entry should be very close to 1.0, got {}", lut[SRGB_LUT_N]);
 }
 
@@ -176,7 +174,7 @@ fn mask_terms_color_overlay_activation_sets_flags_and_amount() {
     j.color_hue = 0.0;
     let terms = mask_terms(&j);
     assert_eq!(terms[MASK_SUMS], 1.0);
-    assert_eq!(terms[MASK_SUMS + 3], (100.0 / 100.0) as f32);
+    assert_eq!(terms[MASK_SUMS + 3], 1.0);
     assert!(terms[MASK_SUMS + 1].is_finite());
     assert!(terms[MASK_SUMS + 2].is_finite());
 }
