@@ -101,6 +101,26 @@ fn resolve_redirect(url: &str, loc: &str) -> Result<String> {
     }
 }
 
+/// A download answered with an HTTP error status.
+#[derive(Debug)]
+struct HttpStatus {
+    status: u16,
+    url: String,
+}
+
+impl std::fmt::Display for HttpStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Download failed: HTTP {} for {}", self.status, self.url)
+    }
+}
+
+impl std::error::Error for HttpStatus {}
+
+/// Whether the server refused a download with 401 or 403: a token or an accepted licence is missing.
+pub fn access_refused(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<HttpStatus>().is_some_and(|s| matches!(s.status, 401 | 403))
+}
+
 /// GETs `url` following redirects (each checked against the allow-list). The token is sent only
 /// to the first URL's own host, never to the CDN a redirect points at.
 fn open(agent: &ureq::Agent, url: &str, token: Option<&str>, head: bool, ctl: &JobControl) -> Result<(String, ureq::http::Response<ureq::Body>)> {
@@ -133,7 +153,7 @@ fn open(agent: &ureq::Agent, url: &str, token: Option<&str>, head: bool, ctl: &J
             continue;
         }
         if !r.status().is_success() {
-            bail!("Download failed: HTTP {} for {url}", r.status().as_u16());
+            return Err(HttpStatus { status: r.status().as_u16(), url }.into());
         }
         return Ok((url, r));
     }
