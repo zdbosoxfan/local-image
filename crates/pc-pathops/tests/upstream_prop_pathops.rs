@@ -28,7 +28,7 @@ fn near_edge(p: &PathData, q: Point, eps: f64) -> bool {
 }
 
 proptest! {
-    #![proptest_config(common::config(128))]
+    #![proptest_config(common::config())]
 
     /// Area of a simple polygon equals its shoelace area; normalize keeps it.
     #[test]

@@ -10,10 +10,10 @@ use proptest::test_runner::{Config, RngSeed};
 /// Seed the property suites run with unless `PROPTEST_RNG_SEED` is set.
 const SEED: u64 = 0x5eed_9a7f;
 
-/// Reproducible property-test config: `cases` cases from a fixed seed, so a CI run can never fail
+/// Reproducible property-test config: 256 cases from a fixed seed, so a CI run can never fail
 /// at random. Explore further locally with `PROPTEST_CASES=5000 PROPTEST_RNG_SEED=<n>`; keep
 /// every minimal failure found that way as a test in `regressions.rs`.
-pub fn config(_cases: u32) -> Config {
+pub fn config() -> Config {
     let mut c = Config {
         failure_persistence: Some(Box::new(proptest::test_runner::FileFailurePersistence::Direct("proptest-regressions/vector-v1.txt"))),
         ..Config::default()
