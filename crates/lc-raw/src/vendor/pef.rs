@@ -397,8 +397,8 @@ mod tests {
         assert!(table(&tb[..20], ByteOrder::Big).is_err());
     }
 
-    /// A long run of the largest difference drove a predictor past i32: a panic in builds with overflow checks,
-    /// wrapped values otherwise. Both the row and the column predictors now stop with an error.
+    /// A long run of the largest difference drives a predictor past i32: both the row and the column predictors stop
+    /// with an error instead of panicking (with overflow checks) or wrapping.
     #[test]
     fn predictor_overflow_is_an_error_not_a_panic() {
         let (tb, codes) = test_table();
