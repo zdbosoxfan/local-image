@@ -5,7 +5,7 @@
 //! See licenses/vectorcraft-{LICENSE-MIT,LICENSE-APACHE,NOTICE}.
 //!
 //! The native sampled-point fitter works without a pc-pathops dependency (which would
-//! create a cycle). `fit_with` accepts V1's fit_path adapter for the integrated engine.
+//! create a cycle). `fit_with` lets the engine inject pc-pathops' `fit_path` instead.
 //! Tolerance measures deviation from the stabilized polyline, in document pixels.
 
 use photocraft_doc::{Knot, Path, Subpath};
@@ -135,7 +135,7 @@ pub fn fit(samples: &[Sample], options: FitOptions) -> FitResult<Path> {
     fit_with(samples, options, native_fit)
 }
 
-/// V1 integration: pass `|p,t| photocraft_pathops::fit_path(p,t).map_err(|e|e.to_string())`.
+/// To fit with pc-pathops, pass `|p,t| photocraft_pathops::fit_path(p,t).map_err(|e|e.to_string())`.
 /// The backend receives corner-separated open runs; closure is assembled without duplicate
 /// seam anchors. Errors propagate; they never turn into successful empty paths.
 pub fn fit_with(samples: &[Sample], options: FitOptions, fitter: impl Fn(&[Point], f64) -> FitResult<Path>) -> FitResult<Path> {
@@ -383,7 +383,7 @@ fn corner(a: Point, b: Point, c: Point) -> bool {
 }
 
 // Native adaptation of the pinned VC fixed-tangent LSQ fitter. No geometry dependency
-// points back from pc-vector to pc-pathops. V1 is supplied through fit_with in the engine.
+// points back from pc-vector to pc-pathops; the engine injects its fitter through fit_with.
 fn native_fit(points: &[Point], tolerance: f64) -> FitResult<Path> {
     let mut curves = Vec::new();
     fit_rec(points, unit(sub(points[1], points[0])), unit(sub(points[points.len() - 1], points[points.len() - 2])), tolerance, 0, &mut curves);
