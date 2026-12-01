@@ -9,10 +9,10 @@ The complete integer sensor fingerprint is FNV-1a-like **over u16 values** (not 
 Geometry, sensor-origin CFA, active area, active-relative crop, black/white, WB and orientation are
 also pinned. Float WB tolerates 1e-6; sensor fingerprints are exact on every architecture.
 
-All 20 new adapter sensors match the independent **system LibRaw 0.22.2** unpacked raw buffer
+All 20 adapter sensors match the independent **system LibRaw 0.22.2** unpacked raw buffer
 fingerprint exactly, including C-RAW, dual-pixel, Fuji lossy X-T4, and compressed Bayer GFX 50S.
-The D750 native fingerprint also matches. The native Sony decoder's existing ARW2 linearization
-has a different fingerprint from LibRaw; its pre-existing output is locked, not substituted.
+The D750 native fingerprint also matches. The native Sony decoder's ARW2 linearization
+has a different fingerprint from LibRaw; its own output is locked, not substituted.
 
 Mapping goldens follow rawler metadata. LibRaw uses different crops/white levels on several bodies;
 these are not sensor mismatches. Notably rawler supplies Canon specular whites (14008 / 12735) and
@@ -21,6 +21,5 @@ is rawler's informational storage depth (16 in these adapter samples); the codec
 are 14-bit CRX/RAF and 12-bit ORF. X-T20 header metadata is corrected at the boundary using
 rawler's public compressed-mode camera record.
 
-Independent harness source, fetched LibRaw 0.22.2 headers, executables and logs are retained in
-`target/refvec` and `target/rawdecode`; no C is a build dependency. Use `docs/RAW-DECODERS.md`
-for the exact update procedure. A failing golden requires investigation, not blind regeneration.
+No C code is a build dependency. Use `docs/RAW-DECODERS.md` for the exact update procedure.
+A failing golden requires investigation, not blind regeneration.
