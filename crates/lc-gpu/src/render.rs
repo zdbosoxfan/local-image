@@ -978,101 +978,11 @@ pub fn render(
     }
 
     // 4. masks
-    let (masks, terms) = masks(&mut cx, &prepared_lin, &prep, &plan, &mut host, info);
-    let teq_plane = alpha_len(s, n) + if prep.chroma.is_some() { 3 * n } else { 0 };
-    let masks = if let Some(teq) = &prep.tone_eq {
-        let joined = cx.zeroed(teq_plane + n);
-        if let Some(m) = masks {
-            cx.copy_into(&m, &joined, 0);
-        }
-        cx.copy_into(teq, &joined, teq_plane);
-        Some(joined)
-    } else {
-        masks
-    };
+    let stage_masks = finish_masks(&mut cx, &prepared_lin, &prep, &plan, &mut host, info);
     lap("masks", &mut t, &mut cx);
 
     // 5. per-pixel stage
-    let mut fp = FinishParams::new(s, &plan.frame, info, w, h, plan.px_per_long, req.space).with_planes(prep.sharp.as_ref().map(|v| v.2), None);
-    // Reuse the existing texture binding for [texture | sharp B1 | sharp B2].
-    let texture = if let Some((b1, b2, _)) = &prep.sharp {
-        let buf = gpu.buffer(3 * n);
-        if let Some(tex) = &prep.texture {
-            cx.copy_into(tex, &buf, 0);
-        }
-        cx.copy_into(b1, &buf, n);
-        cx.copy_into(b2, &buf, 2 * n);
-        Some(buf)
-    } else {
-        None
-    };
-    let present = Present {
-        clarity: prep.clarity.is_some(),
-        texture: prep.texture.is_some(),
-        dark: prep.haze.is_some(),
-        sharp: prep.sharp.is_some(),
-        chroma: masks.is_some() && prep.chroma.is_some(),
-    };
-    let resolved_layers = std::mem::take(&mut fp.layers);
-    let (mut p, mut aux) = finish_block(&fp, &terms, &present);
-    if let Some(i) = crate::params::index("ALPHA_OFF") {
-        p[i] = aux.len() as u32;
-    }
-    aux.extend(alpha_layout(s, n).into_iter().flat_map(|(offset, scalar)| [f32::from_bits(offset), scalar]));
-    if let Some(i) = crate::params::index("CHROMA_PLANE") {
-        p[i] = alpha_len(s, n) as u32;
-    }
-    let air_plane = masks.as_ref().map_or(0, |m| m.len);
-    let masks = if let Some((_, air)) = &prep.haze {
-        let joined = cx.gpu.buffer(air_plane + 4);
-        if let Some(masks) = masks {
-            cx.copy_into(&masks, &joined, 0);
-        }
-        cx.copy_into(air, &joined, air_plane);
-        Some(joined)
-    } else {
-        masks
-    };
-    if let Some(i) = crate::params::index("AIR_PLANE") {
-        p[i] = air_plane as u32;
-    }
-    let masks = layer_buffers(&mut cx, &prepared_lin, &prep, masks, &plan, info, req, resolved_layers, &present, &mut p, &mut aux);
-    if let Some(i) = crate::params::index("TEQ_PLANE") {
-        p[i] = teq_plane as u32;
-    }
-    let aux = gpu.upload(&aux);
-    // cleared, so that work which never ran cannot pass for an image (see the check below)
-    let output_words = output_words(req.depth);
-    if let Some(i) = crate::params::index("DEPTH") {
-        p[i] = output_depth(req.depth);
-    }
-    let out = cx.zeroed(output_words * n);
-    if fault == Some(crate::Fault::Validation) {
-        // a dispatch the device rejects (too many workgroups)
-        cx.run("box_h", &[0; 5], &[Some(&aux), Some(&out)], [gpu.device.limits().max_compute_workgroups_per_dimension + 1, 1, 1]);
-    }
-    // in bands of rows: each dispatch (and submission) stays short on a slow GPU
-    let rows = (BAND_PIXELS / w.max(1) / 16 * 16).max(16); // whole workgroups: bands never overlap
-    let y0_at = crate::params::index("Y0").unwrap_or(0);
-    for y0 in (0..h).step_by(rows).filter(|_| fault != Some(crate::Fault::DropWork)) {
-        p[y0_at] = y0 as u32;
-        cx.run(
-            "main",
-            &p,
-            &[
-                Some(&prepared_lin),
-                Some(&prep.log_l),
-                Some(&prep.base),
-                prep.clarity.as_deref(),
-                texture.as_ref().or(prep.texture.as_deref()),
-                prep.haze.as_ref().map(|v| &*v.0),
-                masks.as_ref(),
-                Some(&aux),
-                Some(&out),
-            ],
-            groups2(w, rows.min(h - y0), [16, 16]),
-        );
-    }
+    let (out, masks) = finish_pass(&mut cx, &prepared_lin, &prep, &plan, info, req, stage_masks, FinishMode::Display, fault, None);
     // the alpha a mask overlay shows: copied out before the readback below submits
     let overlay_mask = if let Some(skin) = req.overlay.skin(s).filter(|skin| skin.reference.is_some()) {
         Some(Ok(skin_range(&mut cx, &prepared_lin, skin, n, (s.light.exposure as f32).exp2())))
@@ -1090,7 +1000,7 @@ pub fn render(
             }
         })
     };
-    let words: Vec<u32> = cx.read(&out, output_words * n);
+    let words: Vec<u32> = cx.read(&out, output_words(req.depth) * n);
     let data = words.iter().take(n).map(|p| p.to_le_bytes()).collect();
     let deep = deep_image(&words[n..], w, h, req);
     let image = Rgba8 { width: w, height: h, data };
@@ -2234,27 +2144,19 @@ fn layer_buffers(
 #[path = "remaining_tests.rs"]
 mod remaining_tests;
 
-#[allow(clippy::too_many_arguments)]
-fn stack_finish(
-    cx: &mut Cx<'_>,
-    prepared_lin: &Buf,
-    prep: &Prep,
-    plan: &Plan<'_>,
-    info: &SourceInfo,
-    req: &RenderRequest,
-    mode: FinishMode,
-    fault: Option<crate::Fault>,
-    coverage: Option<(Option<&Buf>, f32)>,
-) -> (Buf, Option<Buf>) {
-    let gpu = cx.gpu;
-    let s = &*plan.settings;
-    let (w, h) = (plan.w, plan.h);
-    let n = w * h;
-    let mut host = Host::default();
-    // 4. masks
-    let (masks, terms) = masks(cx, prepared_lin, prep, plan, &mut host, info);
-    let teq_plane = alpha_len(s, n) + if prep.chroma.is_some() { 3 * n } else { 0 };
-    let masks = if let Some(teq) = &prep.tone_eq {
+/// The mask planes the per-pixel stage reads: every visible mask's alpha, then the tone
+/// equalizer's plane at `teq_plane`.
+struct FinishMasks {
+    planes: Option<Buf>,
+    terms: Vec<[f32; MASK_TERMS]>,
+    teq_plane: usize,
+}
+
+fn finish_masks(cx: &mut Cx<'_>, prepared_lin: &Buf, prep: &Prep, plan: &Plan<'_>, host: &mut Host, info: &SourceInfo) -> FinishMasks {
+    let n = plan.w * plan.h;
+    let (masks, terms) = masks(cx, prepared_lin, prep, plan, host, info);
+    let teq_plane = alpha_len(&plan.settings, n) + if prep.chroma.is_some() { 3 * n } else { 0 };
+    let planes = if let Some(teq) = &prep.tone_eq {
         let joined = cx.zeroed(teq_plane + n);
         if let Some(m) = masks {
             cx.copy_into(&m, &joined, 0);
@@ -2264,8 +2166,29 @@ fn stack_finish(
     } else {
         masks
     };
+    FinishMasks { planes, terms, teq_plane }
+}
 
-    // 5. per-pixel stage
+/// The per-pixel stage in `mode`: the output buffer, and the mask planes it read (`masks`
+/// joined with the dehaze, layer and coverage planes).
+#[allow(clippy::too_many_arguments)]
+fn finish_pass(
+    cx: &mut Cx<'_>,
+    prepared_lin: &Buf,
+    prep: &Prep,
+    plan: &Plan<'_>,
+    info: &SourceInfo,
+    req: &RenderRequest,
+    masks: FinishMasks,
+    mode: FinishMode,
+    fault: Option<crate::Fault>,
+    coverage: Option<(Option<&Buf>, f32)>,
+) -> (Buf, Option<Buf>) {
+    let gpu = cx.gpu;
+    let s = &*plan.settings;
+    let (w, h) = (plan.w, plan.h);
+    let n = w * h;
+    let FinishMasks { planes: masks, terms, teq_plane } = masks;
     let mut fp = FinishParams::new(s, &plan.frame, info, w, h, plan.px_per_long, req.space).with_planes(prep.sharp.as_ref().map(|v| v.2), None);
     fp.mode = mode;
     fp.layer_contrast = s.light.contrast as f32;
@@ -2396,7 +2319,8 @@ fn render_stack(
         c.clone()
     } else {
         counts.0 += 1;
-        let (out, _) = stack_finish(cx, prepared_lin, prep, plan, info, req, FinishMode::Working, None, None);
+        let masks = finish_masks(cx, prepared_lin, prep, plan, &mut Host::default(), info);
+        let (out, _) = finish_pass(cx, prepared_lin, prep, plan, info, req, masks, FinishMode::Working, None, None);
         StackLayer {
             key: base_key,
             image: Some(Arc::new(out)),
@@ -2547,7 +2471,8 @@ fn render_stack(
                     lp.settings = std::borrow::Cow::Owned(d);
                 }
                 let p = prepare(cx, &q, &lp, req, &mut planes, info.sensor_scale);
-                let (tools, _) = stack_finish(cx, &q, &p, &lp, &li, req, FinishMode::Layer, None, Some((alpha.as_deref(), scalar)));
+                let masks = finish_masks(cx, &q, &p, &lp, &mut Host::default(), &li);
+                let (tools, _) = finish_pass(cx, &q, &p, &lp, &li, req, masks, FinishMode::Layer, None, Some((alpha.as_deref(), scalar)));
                 let out = cx.gpu.buffer(3 * n);
                 cx.run(
                     "p_mix",
@@ -2601,7 +2526,8 @@ fn render_stack(
         lin_key: 0,
         eyes: Vec::new(),
     };
-    let (out, _) = stack_finish(cx, input, prep, &op, info, req, FinishMode::Output, fault, None);
+    let masks = finish_masks(cx, input, prep, &op, &mut Host::default(), info);
+    let (out, _) = finish_pass(cx, input, prep, &op, info, req, masks, FinishMode::Output, fault, None);
     let output_words = output_words(req.depth);
     let words: Vec<u32> = cx.read(&out, output_words * n);
     if crate::ctx::failed() {
