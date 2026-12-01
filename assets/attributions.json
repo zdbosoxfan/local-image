@@ -14161,6 +14161,20 @@
           "url": "https://github.com/storytold/photocraft/commit/3109c80fc6669721e5960ff5a6275a3c3e8bfb41"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Modern Brightness at +150 and -150 matches the reference ramps (#14348)",
+          "commit": "3da8da9955407461be55f031468404231d85d794",
+          "ours": "crates/pc-compose/src/adjust.rs, crates/pc-compose/src/tests/tone_curves.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/3da8da9955407461be55f031468404231d85d794"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
