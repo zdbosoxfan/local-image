@@ -104,7 +104,7 @@ mod tests {
     use super::*;
     use crate::toolsets::ALL_TOOLS;
     #[test]
-    fn shared47_every_shared_tool_has_one_handler_and_legacy_settings_load() {
+    fn every_shared_tool_has_one_handler_and_legacy_settings_load() {
         for id in ALL_TOOLS.iter().copied().filter(|id| crate::toolsets::supports(id, Persona::Vector)).chain(SHARED_ADDITIONS.iter().copied()) {
             assert_eq!(resolve(id, Persona::Pixel), resolve(id, Persona::Vector), "{id}");
             assert!(resolve(id, Persona::Pixel).is_some(), "{id}");
@@ -136,7 +136,7 @@ mod preview_tests {
     use photocraft_doc::{ColorMode, Document, LayerContent, SampleType, Size};
     use photocraft_geom::Point;
     #[test]
-    fn shared47_pen_preview_reuses_document_and_layer_and_matches_commit() {
+    fn pen_preview_reuses_document_and_layer_and_matches_commit() {
         let mut s = crate::Session::new();
         s.add_document(Document::new("Large", Size::new(12000, 12000), ColorMode::Rgb, SampleType::U8), None);
         let mut g = Gesture::begin(&s, Target::NewShape { above: None }, Mode::Line, Point::new(40., 40.), 6., None, Some(Default::default())).unwrap();
@@ -169,7 +169,7 @@ mod preview_tests {
         assert!(s.active().unwrap().doc.layers.is_empty());
     }
     #[test]
-    fn shared47_shape_paint_is_atomic_and_old_default_stays_valid() {
+    fn shape_paint_is_atomic_and_old_default_stays_valid() {
         let mut s = crate::Session::new();
         s.add_document(Document::new("Shape", Size::new(240, 240), ColorMode::Rgb, SampleType::U8), None);
         let design = photocraft_doc::vector_design::drawing::DesignShape {
@@ -197,7 +197,7 @@ mod snap_tests {
     use crate::vector_packages::snapping::query::{Angle, Cache, Exclusions, Settings, View};
     use photocraft_doc::{ColorMode, Document, Path, SampleType, Size, Subpath};
     #[test]
-    fn shared47_constrained_snap_keeps_real_targets_and_rejects_off_ray_nodes() {
+    fn constrained_snap_keeps_real_targets_and_rejects_off_ray_nodes() {
         let mut doc = Document::new("Snap", Size::new(240, 240), ColorMode::Rgb, SampleType::U8);
         doc.work_path = Some(Path::new(vec![Subpath::polyline(&[(99.5, 99.), (130., 130.)])]));
         let cache = Cache::build(&doc, 0, Exclusions::default(), None).unwrap();
