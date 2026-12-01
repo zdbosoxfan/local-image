@@ -844,7 +844,7 @@ pub fn resize_interleaved<S: Sample>(data: &[S], width: usize, height: usize, ch
 }
 
 #[cfg(test)]
-mod lanczos_tests {
+mod image_size_tests {
     use super::*;
 
     #[test]
