@@ -929,7 +929,7 @@ pub fn display(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize, mut sou
         }
         if let Some(preview) = &app.affinity_import.preview {
             source = preview.clone();
-            key = (1 << 49) | app.affinity_import.generation;
+            key = (1 << 43) | app.affinity_import.generation;
         }
     }
     if app.session.active_index() == Some(idx) && app.session.vector_insertion.is_some() && key != 0 {

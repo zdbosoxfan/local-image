@@ -467,6 +467,10 @@ fn previews_from_different_tools_get_different_display_keys() {
     let affinity_key = shown(&mut app);
     app.affinity_import.preview = None;
     assert_ne!(blob_key, affinity_key, "Blob Brush and Affinity import");
+    (app.pdf_import.preview, app.pdf_import.generation) = (Some(draft.clone()), 1);
+    let pdf_key = shown(&mut app);
+    app.pdf_import.preview = None;
+    assert_ne!(pdf_key, affinity_key, "PDF import and Affinity import");
 
     app.vector_brush.pointer(&mut app.session, crate::canvas::ToolEvent::Down { x: 20., y: 20., pressure: 1. }).unwrap();
     app.vector_brush.pointer(&mut app.session, crate::canvas::ToolEvent::Move { x: 70., y: 35., pressure: 1. }).unwrap();
