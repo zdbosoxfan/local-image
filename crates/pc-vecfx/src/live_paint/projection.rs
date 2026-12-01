@@ -19,7 +19,7 @@ pub fn write_spec(layer: &mut Layer, spec: &LivePaintSpec) -> Result<()> {
     spec.validate()?;
     let mut value = serde_json::to_value(spec).map_err(error)?;
     value.as_object_mut().ok_or_else(|| error("invalid live paint metadata"))?.insert("kind".into(), "live_paint".into());
-    layer.vector.live = Some(serde_json::from_value(value).map_err(|e| error(format!("00 LiveGroup::LivePaint data integration required: {e}")))?);
+    layer.vector.live = Some(serde_json::from_value(value).map_err(|e| error(format!("live paint data does not match the document schema: {e}")))?);
     Ok(())
 }
 pub fn project_document(source: &Document) -> Result<Document> {
@@ -51,7 +51,6 @@ pub fn project_document(source: &Document) -> Result<Document> {
         Ok(())
     }
     walk(&mut out.layers, 0, &mut next, &mut count)?;
-    // Established bounds-limited two-pass appearance cache preparation.
     crate::blend::prepare_caches(&mut out).map_err(error)?;
     Ok(out)
 }
