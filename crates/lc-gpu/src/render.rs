@@ -1075,7 +1075,7 @@ pub fn render(
     }
     // the alpha a mask overlay shows: copied out before the readback below submits
     let overlay_mask = if let Some(skin) = req.overlay.skin(s).filter(|skin| skin.reference.is_some()) {
-        Some(Ok(stack_skin_range(&mut cx, &prepared_lin, skin, n, (s.light.exposure as f32).exp2())))
+        Some(Ok(skin_range(&mut cx, &prepared_lin, skin, n, (s.light.exposure as f32).exp2())))
     } else if req.overlay == lightcraft_pipeline::Overlay::ToneEqMask {
         prep.tone_eq.as_ref().map(|teq| {
             let out = gpu.buffer(n);
@@ -2426,7 +2426,7 @@ fn render_stack(
     let mut overlay = if req.overlay == lightcraft_pipeline::Overlay::SkinToneRange(None) {
         req.overlay
             .skin(original)
-            .and_then(|skin| skin.reference.map(|_| Arc::new(stack_skin_range(cx, prepared_lin, skin, n, (original.light.exposure as f32).exp2()))))
+            .and_then(|skin| skin.reference.map(|_| Arc::new(skin_range(cx, prepared_lin, skin, n, (original.light.exposure as f32).exp2()))))
     } else {
         None
     };
@@ -2471,7 +2471,7 @@ fn render_stack(
         };
         let k = lightcraft_pipeline::layers::key(ik, m);
         if req.overlay == lightcraft_pipeline::Overlay::SkinToneRange(Some(m.id)) {
-            overlay = req.overlay.skin(original).and_then(|skin| skin.reference.map(|_| Arc::new(stack_skin_range(cx, &input, skin, n, 1.0))));
+            overlay = req.overlay.skin(original).and_then(|skin| skin.reference.map(|_| Arc::new(skin_range(cx, &input, skin, n, 1.0))));
         }
         let old = cache.get(keep.len());
         let next = if let Some(c) = old.filter(|c| {
@@ -2688,7 +2688,7 @@ fn trim_stack(stack: &mut [StackLayer]) {
     }
 }
 
-fn stack_skin_range(cx: &mut Cx<'_>, input: &Buf, skin: &lightcraft_develop::SkinTone, n: usize, gain: f32) -> Buf {
+fn skin_range(cx: &mut Cx<'_>, input: &Buf, skin: &lightcraft_develop::SkinTone, n: usize, gain: f32) -> Buf {
     let reference = skin.reference.unwrap_or([0.0; 3]);
     let mut p = vec![n as u32];
     p.extend(
