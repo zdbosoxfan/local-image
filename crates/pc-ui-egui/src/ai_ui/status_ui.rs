@@ -96,26 +96,32 @@ pub(crate) fn status_controls_with(app: &mut PhotocraftApp, ui: &mut egui::Ui, s
     }
     let tip = if st.connected { tl!("Unload AI models from GPU memory") } else { tl!("Unload AI models from GPU memory (the AI engine is off)") };
     if bar_icon(ui, "eject", t.text_dim, st.connected, tip).clicked() {
-        app.ui.status = tl!("Unloading AI models…").into();
-        app.ui.status_error = false;
-        let lang = li_i18n::current();
-        let ctx = ui.ctx().clone();
-        let started = spawn_worker("ai-unload", move || {
-            li_i18n::set_current(lang);
-            let note = match li_ai::service().client.free_memory() {
-                Ok(()) => (tl!("Models unloaded.").to_owned(), false),
-                Err(e) => (format!("{e:#}"), true),
-            };
-            if let Ok(mut n) = REMOVE_NOTE.lock() {
-                *n = Some(note);
-            }
-            refresh();
-            ctx.request_repaint();
-        });
-        if let Err(e) = started {
-            app.ui.status = e.to_string();
-            app.ui.status_error = true;
+        unload_models(app, ui.ctx());
+    }
+}
+
+/// Unloads ComfyUI's models on a worker (two HTTP calls that can take seconds on a slow server);
+/// the outcome reaches the status bar through `REMOVE_NOTE`.
+pub(crate) fn unload_models(app: &mut PhotocraftApp, ctx: &egui::Context) {
+    app.ui.status = tl!("Unloading AI models…").into();
+    app.ui.status_error = false;
+    let lang = li_i18n::current();
+    let ctx = ctx.clone();
+    let started = spawn_worker("ai-unload", move || {
+        li_i18n::set_current(lang);
+        let note = match li_ai::service().client.free_memory() {
+            Ok(()) => (tl!("Models unloaded.").to_owned(), false),
+            Err(e) => (format!("{e:#}"), true),
+        };
+        if let Ok(mut n) = REMOVE_NOTE.lock() {
+            *n = Some(note);
         }
+        refresh();
+        ctx.request_repaint();
+    });
+    if let Err(e) = started {
+        app.ui.status = e.to_string();
+        app.ui.status_error = true;
     }
 }
 
