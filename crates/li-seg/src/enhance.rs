@@ -262,7 +262,7 @@ mod tests {
         assert!(tiled(&RgbImage::new(80, 50), 32, 2, 8, &*nearest(2), &check, &|_, _| {}).unwrap_err().to_string().contains("Cancelled"));
     }
     #[test]
-    fn enhance_invalid_outputs_and_archives_are_rejected() {
+    fn enhance_invalid_outputs_are_rejected() {
         assert!(tiled(&RgbImage::new(1, 1), 32, 2, 8, &|_, _| Ok(vec![]), &|| Ok(()), &|_, _| {}).is_err());
     }
 }
