@@ -697,7 +697,6 @@
 	Tool Presets	ツールプリセット
 	Tools	ツール
 	About Local Image	Local Image について
-	Local Image Website	Local Image の Web サイト
 	Local Image on GitHub	GitHub 上の Local Image
 	ArtCraft Website	ArtCraft の Web サイト
 	Join the ArtCraft Discord…	ArtCraft の Discord に参加…
@@ -1610,7 +1609,6 @@
 	Pen Tilt	ペンの傾き
 	Pen Tool	ペンツール
 	Photo	写真
-	Local Image website	Local Image の Web サイト
 	Picas	パイカ
 	Pillow Emboss	ピローエンボス
 	Pixel Replacement	ピクセルの置き換え
@@ -2360,6 +2358,7 @@ cameraRaw	Color	カラー
 	References · {n}/{max}	参照画像 · {n}/{max}
 	Refine	リファイン
 	Refine model: {why}	リファインモデル：{why}
+	Refine not supported ({reason})	リファインに対応していません ({reason})
 	Refine strength	リファインの強さ
 	Refine with	リファインに使用
 	Refine:	リファイン：
@@ -2453,6 +2452,12 @@ cameraRaw	Color	カラー
 	{n} h ago	{n} 時間前
 	{n} images	{n} 枚の画像
 	{n} images in {folder}	{folder} 内の画像 {n} 枚
+	{folder} has no images Local Image can open.	{folder} には Local Image で開ける画像がありません。
+	Example: {name}	例：{name}
+	Overwrite	上書き
+	Skip	スキップ
+	Use a file name with {name} and/or {counter}, without folders, unknown tokens, reserved names or invalid filename characters.	{name} や {counter} を使ったファイル名にしてください。フォルダー、不明なトークン、予約名、ファイル名に使えない文字は使えません。
+	Choose PNG, TIFF or PSD	PNG、TIFF、PSD のいずれかを選択してください
 	{n} min ago	{n} 分前
 	{n} models	{n} 個のモデル
 	{n} refs	参照 {n}

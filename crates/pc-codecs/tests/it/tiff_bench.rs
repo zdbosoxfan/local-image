@@ -2,7 +2,7 @@
 //! release:
 //!
 //! ```sh
-//! cargo test --release -p photocraft-codecs --test tiff_bench -- --ignored --nocapture
+//! cargo test --release -p photocraft-codecs --test it -- tiff_bench:: --ignored --nocapture
 //! ```
 
 use crate::common;
@@ -31,7 +31,7 @@ fn pixels(spp: usize) -> Vec<u8> {
     v
 }
 
-/// The decoder before FILE-215-8, for a same-run comparison: the `tiff` crate decodes the whole
+/// The decoder before the banded decode, for a same-run comparison: the `tiff` crate decodes the whole
 /// image into one buffer (`read_image`, first plane only), which is then copied into an `Image`.
 fn legacy(bytes: &[u8]) -> Result<Image, String> {
     use tiff::decoder::{Decoder, DecodingResult, Limits as TLimits};

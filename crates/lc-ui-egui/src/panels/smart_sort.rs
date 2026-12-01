@@ -343,7 +343,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
             });
             register(ui.ctx(), "smartSort:body", body.inner_rect);
             if !s.error.is_empty() {
-                ui.colored_label(egui::Color32::LIGHT_RED, &s.error);
+                ui.colored_label(crate::theme::Tokens::get(ui.ctx()).caution, &s.error);
             }
             ui.separator();
             if s.step == 0 {
@@ -728,7 +728,7 @@ fn sort(app: &mut LightcraftApp, ui: &mut Ui, s: &mut SmartSortDialog) {
                 s.error = e;
             }
             if let Some(e) = download.error {
-                ui.colored_label(egui::Color32::LIGHT_RED, e);
+                ui.colored_label(crate::theme::Tokens::get(ui.ctx()).caution, e);
             }
         } else {
             ui.label(li_i18n::library::t("Download the Smart Sort model in Compositing ▸ Local AI"));
@@ -947,6 +947,7 @@ fn review(app: &mut LightcraftApp, ui: &mut Ui, s: &mut SmartSortDialog) {
             {
                 area = area.vertical_scroll_offset((index / cols) as f32 * 156.0);
             }
+            let tokens = crate::theme::Tokens::get(ui.ctx());
             area.show_rows(ui, 156.0, rows.len().div_ceil(cols), |ui, range| {
                 egui::Grid::new("smart-sort-review-grid").spacing([10.0, 12.0]).show(ui, |ui| {
                     let start = range.start * cols;
@@ -957,11 +958,7 @@ fn review(app: &mut LightcraftApp, ui: &mut Ui, s: &mut SmartSortDialog) {
                             register(ui.ctx(), format!("smartSort:thumb:{}", p.0.0), rect);
                             super::grid::request_thumb(app, p.0, 160, 10);
                             let selected = s.selected.contains(&p.0);
-                            ui.painter().rect_filled(
-                                rect,
-                                3.0,
-                                if selected { egui::Color32::from_rgb(50, 85, 120) } else { egui::Color32::from_gray(30) },
-                            );
+                            ui.painter().rect_filled(rect, 3.0, if selected { tokens.cell_selected } else { tokens.cell });
                             if let Some(t) = app.renderer.thumb(p.0) {
                                 let size = egui::vec2(t.size[0] as f32, t.size[1] as f32);
                                 let scale = (rect.width() / size.x).min(rect.height() / size.y);
@@ -974,7 +971,7 @@ fn review(app: &mut LightcraftApp, ui: &mut Ui, s: &mut SmartSortDialog) {
                                 );
                             }
                             if selected {
-                                ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(2.0, egui::Color32::LIGHT_BLUE), egui::StrokeKind::Inside);
+                                ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(2.0, tokens.accent), egui::StrokeKind::Inside);
                             }
                             if p.1 {
                                 ui.painter().text(
@@ -982,20 +979,20 @@ fn review(app: &mut LightcraftApp, ui: &mut Ui, s: &mut SmartSortDialog) {
                                     egui::Align2::RIGHT_TOP,
                                     "✓",
                                     egui::FontId::proportional(18.0),
-                                    egui::Color32::LIGHT_GREEN,
+                                    tokens.overlay_fg,
                                 );
                             }
                             if s.preset.bursts.enabled
                                 && let Some(burst) = s.bursts.iter().find(|b| b.photos.contains(&p.0) && b.photos.len() > 1)
                             {
                                 let badge = egui::Rect::from_min_size(rect.left_top() + egui::vec2(4.0, 4.0), egui::vec2(30.0, 22.0));
-                                ui.painter().rect_filled(badge, 5.0, egui::Color32::from_black_alpha(210));
+                                ui.painter().rect_filled(badge, 5.0, tokens.overlay_bg);
                                 ui.painter().text(
                                     badge.center(),
                                     egui::Align2::CENTER_CENTER,
                                     burst.photos.len(),
                                     egui::FontId::proportional(15.0),
-                                    egui::Color32::WHITE,
+                                    tokens.overlay_fg,
                                 );
                                 register(ui.ctx(), format!("smartSort:burstBadge:{}", p.0.0), badge);
                             }

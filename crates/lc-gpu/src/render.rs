@@ -864,13 +864,7 @@ pub fn render(
                 let clip = info
                     .clip_confidence
                     .as_ref()
-                    .filter(|c| {
-                        lightcraft_pipeline::primary::needs_clip(&plan.settings)
-                            && c.width > 0
-                            && c.height > 0
-                            && c.data.len() == c.width * c.height
-                            && c.data.iter().any(|v| *v > 0.66)
-                    })
+                    .filter(|c| lightcraft_pipeline::primary::needs_clip(&plan.settings) && c.is_valid() && c.data.iter().any(|v| *v > 0.66))
                     .map(|c| {
                         native_primary.clip(plan.geo, Arc::as_ptr(c) as usize, || {
                             let metadata = Arc::new(RgbFrame { width: c.width, height: c.height, data: c.data.iter().map(|v| [*v; 3]).collect() });
@@ -1898,42 +1892,6 @@ mod gamut_tests;
 #[cfg(test)]
 #[path = "render_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-mod benchmarks {
-    use super::*;
-
-    /// Kernel timings on a 24 MP plane: `cargo test --release -p lightcraft-gpu -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn bench_kernels() {
-        let Some(gpu_device) = crate::test_device() else { return };
-        let gpu = &*gpu_device;
-        let _scope = crate::ctx::RenderScope::new(gpu);
-        let (w, h) = (6000, 4000);
-        let src = gpu.upload(&vec![0.5f32; w * h * 3]);
-        let time = |name: &str, f: &mut dyn FnMut(&mut Cx<'_>)| {
-            let mut best = f64::MAX;
-            for _ in 0..5 {
-                let mut cx = Cx::new(gpu);
-                cx.sync();
-                let t = std::time::Instant::now();
-                f(&mut cx);
-                cx.sync();
-                best = best.min(t.elapsed().as_secs_f64() * 1e3);
-            }
-            eprintln!("{name:<40} {best:.1} ms");
-        };
-        for nc in [1, 2, 3] {
-            time(&format!("gaussian nc={nc} sigma=2"), &mut |cx| drop(gaussian(cx, &src, w, h, nc, 2.0)));
-        }
-        time("map log_lum", &mut |cx| {
-            let o = cx.gpu.buffer(w * h);
-            map(cx, "log_lum_k", w * h, &[], [Some(&src), None, None], &o);
-        });
-        time("guided sigma=1.75", &mut |cx| drop(guided(cx, &src, w, h, 1.75, 0.01)));
-    }
-}
 
 fn cache_key(v: impl std::hash::Hash) -> u64 {
     use std::hash::Hasher;

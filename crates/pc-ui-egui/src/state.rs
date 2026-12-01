@@ -625,7 +625,7 @@ impl Tool {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
 pub struct Panels {
     pub layers: bool,
     pub history: bool,
@@ -1035,7 +1035,7 @@ pub struct TextEdit {
 }
 
 /// View-menu overlays.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Extras {
     pub rulers: bool,

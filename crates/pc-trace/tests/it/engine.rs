@@ -114,7 +114,7 @@ proptest! {
         for l in &out.layers {
             prop_assert!(metrics::is_finite(&l.path));
             prop_assert!(l.path.subpaths.iter().all(|s| s.closed));
-            prop_assert!(metrics::self_intersections(&l.path).is_empty(), "intersections: {:?}", metrics::self_intersections(&l.path));
+            prop_assert_eq!(metrics::self_intersections(&l.path), Ok(vec![]));
         }
     }
     #[test]
@@ -129,7 +129,7 @@ proptest! {
         prop_assert_eq!(serde_json::to_vec(&a)?, serde_json::to_vec(&b)?);
         for l in &a.layers {
             prop_assert!(metrics::is_finite(&l.path));
-            prop_assert!(metrics::self_intersections(&l.path).is_empty());
+            prop_assert_eq!(metrics::self_intersections(&l.path), Ok(vec![]));
         }
     }
 }
@@ -164,7 +164,7 @@ fn photo_watershed_regions_and_skinny_inputs() -> TestResult {
         let reference = RgbImage::from_raw(w, h, rgba.as_chunks::<4>().0.iter().flat_map(|p| p[..3].iter().copied()).collect()).ok_or("raster")?;
         assert!(metrics::fidelity(&reference, &result)?.fidelity > 0.99);
         for l in &out.layers {
-            assert!(metrics::self_intersections(&l.path).is_empty());
+            assert!(metrics::self_intersections(&l.path)?.is_empty());
         }
     }
     Ok(())

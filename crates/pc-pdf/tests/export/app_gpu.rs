@@ -1,9 +1,8 @@
-//! Full PhotocraftApp offscreen canvas: pointer preview/release then public export; the public import gate needs the `pdf-import-integrated` feature.
+//! Full PhotocraftApp offscreen canvas: pointer preview/release then public export and public import roundtrip.
 //! Registered in pc-ui-egui/tests/gpu/main.rs. It needs a hardware GPU adapter and fails, never skips, without one.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::export_app_gpu::{dragged_shape_app, parity, present};
 use egui_kittest::{Harness, kittest::Queryable};
-#[cfg(feature = "pdf-import-integrated")]
 use photocraft_doc::vector_design::exchange::ImportOptions;
 use photocraft_doc::{ColorMode, Document, Layer, LayerContent, SampleType};
 use photocraft_engine::vector_packages::pdf_export::{Request, Scope};
@@ -76,10 +75,8 @@ fn pdf_export_app_real_gpu_preview_release_and_menu_dialog() {
     h.run_steps(2);
     let _ = h.get_by_label(&warning);
 
-    #[cfg(feature = "pdf-import-integrated")]
     roundtrip(&mut h, &gpu, &original, &bytes);
 }
-#[cfg(feature = "pdf-import-integrated")]
 fn roundtrip(h: &mut Harness<'static, PhotocraftApp>, gpu: &GpuCanvas, original: &Document, bytes: &[u8]) {
     let scene = photocraft_pdf::import::import(bytes, &ImportOptions { dpi: original.resolution_dpi, ..Default::default() }).unwrap();
     let mut imported = Document::new("Imported", scene.size, ColorMode::Rgb, SampleType::U8);

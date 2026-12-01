@@ -79,6 +79,7 @@
 	An export is already running	Ein Export läuft bereits
 	Analyse photos before review	Fotos vor der Prüfung analysieren
 	Analysis is already running	Analyse läuft bereits
+	Assisted Culling is already running	Unterstütztes Aussortieren läuft bereits
 	Aperture	Blende
 	Application	Anwendung
 	Applies adjustments to just part of the photo.	Wendet Anpassungen nur auf einen Teil des Fotos an.
@@ -765,11 +766,9 @@
 	Local Image Help	Local Image Hilfe
 	Local Image Preset	Local Image Vorgabe
 	Local Image Presets	Local Image Vorgaben
-	Local Image Website	Local Image Website
 	Local Image couldn't find where to keep your library.	Local Image konnte keinen Ort zum Speichern Ihrer Bibliothek finden.
 	Local Image couldn't open the library at	Local Image konnte die Bibliothek unter
 	Local Image on GitHub	Local Image auf GitHub
-	Local Image website	Local Image Website
 	Local Image — Second Window	Local Image — Zweites Fenster
 	Local folders	Lokale Ordner
 	Local library — no cloud account needed	Lokale Bibliothek — kein Cloud-Konto erforderlich

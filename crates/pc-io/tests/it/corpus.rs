@@ -1,6 +1,6 @@
-//! Real-file corpora (feature `corpus`; run with `cargo xtask test-corpus`). The corpora are
-//! gitignored, never committed, and fetched at pinned commits and sha256-verified by
-//! `cargo xtask corpus --all` (pins: `xtask/src/corpus_pins.rs`). A missing corpus fails.
+//! Real-file corpora (feature `corpus`; `cargo test -p photocraft-io --features corpus`). The
+//! corpora are never committed: they are copied in by hand (licenses/photocraft-ATTRIBUTION.md).
+//! A missing corpus fails.
 //!
 //! - `corpus/psd/**/*.{psd,psb}`: a hand-picked mix of small ag-psd and psd-tools samples
 //!   (manifest `xtask/psd-corpus.sha256`).
@@ -150,7 +150,7 @@ const PHOTOSHOP: Source = Source { label: "photoshop oracles", dir: "corpus/phot
 /// The corpus directory; a missing corpus fails the test.
 fn locate(src: &Source) -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(src.dir);
-    assert!(root.is_dir(), "{}: {} is missing: run `cargo xtask corpus --all`", src.label, root.display());
+    assert!(root.is_dir(), "{}: {} is missing: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", src.label, root.display());
     root
 }
 

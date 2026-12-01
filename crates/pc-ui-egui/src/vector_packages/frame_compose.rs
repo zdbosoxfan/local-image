@@ -224,22 +224,21 @@ pub fn panel(ui: &mut egui::Ui, state: &mut State, s: &mut Session, metadata: &i
     let mut edit = current.clone();
     ui.label(li_i18n::t("Frame text"));
     ui.horizontal(|ui| {
-        ui.label(li_i18n::t("Width"));
-        ui.add(egui::DragValue::new(&mut edit.frame[2]).range(1.0..=1_048_576.0)).labelled_by(ui.label(li_i18n::t("Frame width")).id);
-        ui.label(li_i18n::t("Height"));
-        ui.add(egui::DragValue::new(&mut edit.frame[3]).range(1.0..=1_048_576.0)).labelled_by(ui.label(li_i18n::t("Frame height")).id);
+        let label = ui.label(li_i18n::t("Width")).id;
+        ui.add(egui::DragValue::new(&mut edit.frame[2]).range(1.0..=1_048_576.0)).labelled_by(label);
+        let label = ui.label(li_i18n::t("Height")).id;
+        ui.add(egui::DragValue::new(&mut edit.frame[3]).range(1.0..=1_048_576.0)).labelled_by(label);
     });
     ui.checkbox(&mut edit.options.enabled, li_i18n::t("Paragraph composer"));
     ui.checkbox(&mut edit.options.balanced, li_i18n::t("Balance lines"));
     ui.checkbox(&mut edit.options.optical_margins, li_i18n::t("Optical margins"));
     ui.horizontal(|ui| {
-        ui.label(li_i18n::t("Baseline grid"));
-        ui.add(egui::DragValue::new(&mut edit.options.grid_spacing).range(0.0..=4096.0)).labelled_by(ui.label(li_i18n::t("Grid spacing")).id);
+        let label = ui.label(li_i18n::t("Baseline grid")).id;
+        ui.add(egui::DragValue::new(&mut edit.options.grid_spacing).range(0.0..=4096.0)).labelled_by(label);
     });
     ui.horizontal(|ui| {
-        ui.label(li_i18n::t("Grid origin"));
-        ui.add(egui::DragValue::new(&mut edit.options.grid_origin).range(-1_048_576.0..=1_048_576.0))
-            .labelled_by(ui.label(li_i18n::t("Baseline grid origin")).id);
+        let label = ui.label(li_i18n::t("Grid origin")).id;
+        ui.add(egui::DragValue::new(&mut edit.options.grid_origin).range(-1_048_576.0..=1_048_576.0)).labelled_by(label);
     });
     let mut justify = edit.align.unwrap_or_else(|| t.paragraph_runs().first().map_or(TextAlign::Left, |p| p.style.align)).is_justified();
     if ui.checkbox(&mut justify, li_i18n::t("Justify paragraph")).changed() {
@@ -408,7 +407,7 @@ mod tests {
             assert!(h.ctx.content_rect().contains_rect(label.rect()));
             let hint = h.get_by_label("Frame Composition works on text set in a frame. Drag with the Frame Text Tool to make one.");
             assert!(h.ctx.content_rect().contains_rect(hint.rect()), "{kind}: hint wraps inside a narrow panel");
-            assert!(h.query_by_label("Frame width").is_none());
+            assert!(h.query_by_label("Width").is_none());
             assert!(h.state().0.journal.is_empty());
             assert_eq!(h.state().0.documents().iter().map(|d| d.doc.clone()).collect::<Vec<_>>(), before);
         }
@@ -526,11 +525,11 @@ mod tests {
         let mut h = harness();
         let before = h.state().session.active().unwrap().doc.clone();
         let history = h.state().session.active().unwrap().history.past_len();
-        h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Frame width").click();
+        h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Width").click();
         h.step();
         h.key_press_modifiers(Modifiers::COMMAND, Key::A);
         h.step();
-        h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Frame width").type_text("80");
+        h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Width").type_text("80");
         h.step();
         h.key_press(Key::Enter);
         h.step();
@@ -541,6 +540,19 @@ mod tests {
         assert_eq!(st.history.past_len(), history + 1);
         h.state_mut().session.undo();
         assert_eq!(h.state().session.active().unwrap().doc, before);
+    }
+    #[test]
+    fn each_frame_field_has_one_visible_label_before_it() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::NodeT;
+        let h = harness();
+        let rows = |field: egui::Rect, role| h.get_all_by_role(role).filter(|n| (field.min.y..=field.max.y).contains(&n.rect().center().y)).count();
+        for field in h.get_all_by_role(Role::SpinButton) {
+            let name = field.accesskit_node().label().expect("field has an accessible label");
+            let label = h.get_by_role_and_label(Role::Label, &name);
+            assert!(label.rect().max.x <= field.rect().min.x, "{name}: the label precedes its field");
+            assert_eq!(rows(field.rect(), Role::Label), rows(field.rect(), Role::SpinButton), "{name}: one label per field in its row");
+        }
     }
     #[test]
     fn review_additional_frame_target_switch_and_failed_release_stop_drag() {

@@ -205,7 +205,11 @@ pub(super) fn entry_action(app: &mut PhotocraftApp, ctx: &egui::Context, e: &Ent
         }
         "copy" => ctx.copy_text(e.prompt().to_owned()),
         "delete" => {
-            let _ = lib.delete(std::slice::from_ref(&e.id));
+            if let Err(err) = lib.delete(std::slice::from_ref(&e.id)) {
+                app.ui.status = format!("{err:#}");
+                app.ui.status_error = true;
+                return;
+            }
             rt(|r| {
                 r.results.retain(|t| !matches!(t, Tile::Done(x) if x.id == e.id));
                 Arc::make_mut(&mut r.library).retain(|x| x.id != e.id);

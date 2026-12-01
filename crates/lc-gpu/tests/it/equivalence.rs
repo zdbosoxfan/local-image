@@ -11,12 +11,10 @@ use lightcraft_develop::{BrushStroke, DevelopSettings, Mask, MaskComponent, Mask
 use lightcraft_geom::{Orientation, Point, Rect};
 use lightcraft_pipeline::{Quality, RenderRequest, SourceInfo, StageCache, render};
 
+use crate::parity::{require_gpu, scene};
+
 const MEAN_LSB: f64 = 0.5;
 const MAX_LSB: u8 = 3;
-
-fn require_gpu() {
-    assert!(lightcraft_gpu::available(), "real GPU required: {:?}", lightcraft_gpu::unavailable_reason());
-}
 
 #[test]
 fn camera_tone_and_relative_wb() {
@@ -47,10 +45,6 @@ fn camera_tone_and_relative_wb() {
         &RenderRequest::fit(320, 240),
     );
     check("camera chroma curve edited", &src, &info, &s, &RenderRequest::fit(320, 240));
-}
-
-fn scene(i: usize, w: usize, h: usize) -> Arc<RgbFrame> {
-    Arc::new(lightcraft_scenes::demo_library()[i].render(w, h))
 }
 
 /// (mean |Δ|, max |Δ|, share of channels with |Δ| > 1).
@@ -508,8 +502,7 @@ fn masked_dehaze_unit_transmission_is_identity() {
             s.masks[0].opacity = opacity;
             let cpu = render(&src, &info, &s, &req).image;
             if opacity < 100.0 {
-                // Runs without an adapter too: regression for the discontinuous
-                // clip triggered by arbitrarily small positive alpha.
+                // An arbitrarily small positive alpha must not clip discontinuously.
                 assert_eq!(cpu, zero, "{look:?}, opacity {opacity}");
             } else {
                 assert_ne!(cpu, zero, "actual masked dehaze must still apply");
@@ -1101,7 +1094,7 @@ fn eigf_tone_equalizer_matches_including_mask_preview() {
     let mut req = RenderRequest::fit(73, 73);
     req.overlay = lightcraft_pipeline::Overlay::ToneEqMask;
     assert!(!lightcraft_pipeline::tools_need_cpu(&s, &req));
-    check("native tone equalizer", &src, &info, &s, &req);
+    check("native tone equalizer mask overlay", &src, &info, &s, &req);
 }
 
 #[test]

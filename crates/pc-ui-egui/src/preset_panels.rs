@@ -43,8 +43,9 @@ pub struct PresetUi {
 }
 
 impl PresetUi {
+    /// The Custom Shape tool's preset key (an engine preset name, never translated).
     pub fn shape(&self) -> &str {
-        if self.custom_shape.is_empty() { tl!("Heart") } else { &self.custom_shape }
+        if self.custom_shape.is_empty() { "Heart" } else { &self.custom_shape }
     }
 }
 
@@ -1117,6 +1118,17 @@ mod tests {
         let l = d.doc.layer(d.active_layer.unwrap()).unwrap();
         assert_eq!(l.name, "Star");
         assert!(matches!(l.content, photocraft_doc::LayerContent::Shape(_)));
+    }
+
+    #[test]
+    fn default_custom_shape_places_in_any_language() {
+        let (mut app, _) = app();
+        let fr = li_i18n::Lang::from_code("fr").unwrap();
+        li_i18n::with_language(fr, || {
+            finish_custom_shape(&mut app, [4.0, 4.0, 20.0, 20.0], true, json!("#ff0000"), Value::Null);
+        });
+        let d = app.session.active().unwrap();
+        assert_eq!(d.doc.layer(d.active_layer.unwrap()).unwrap().name, "Heart");
     }
 
     #[test]

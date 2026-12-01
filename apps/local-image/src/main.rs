@@ -427,7 +427,7 @@ fn main() -> eframe::Result {
             #[cfg(target_os = "macos")]
             mac_window::disable_native_title_drag();
             // Long commands and file opens run as background jobs with progress and Cancel (#210).
-            app.background_jobs = std::env::var_os("LOCAL_IMAGE_INLINE_JOBS").is_none();
+            app.background_jobs = std::env::var_os(INLINE_JOBS_ENV).is_none();
             // Snapshot monitor geometry, then read profiles entirely off the UI thread.
             // The shell re-reads on focus, topology changes and Color Settings.
             let window = cc.winit_window().cloned();
@@ -694,7 +694,16 @@ mod tests {
         // eframe shrinks the start size to the monitor, so the centred position is on-screen.
         assert_ne!(o.viewport.clamp_size_to_monitor_size, Some(false));
     }
+
+    #[test]
+    fn the_control_protocol_names_the_inline_jobs_variable() {
+        let doc = include_str!("../../../docs/control-protocol.md");
+        assert!(doc.contains(&format!("`{}=1`", super::INLINE_JOBS_ENV)));
+    }
 }
+
+/// Set to run long commands and file opens inline instead of as background jobs.
+const INLINE_JOBS_ENV: &str = "LOCAL_IMAGE_INLINE_JOBS";
 
 fn clear_gpu_retry_environment(command: &mut std::process::Command) {
     command.env_remove("LOCAL_IMAGE_GPU_STARTUP_FAILURE");
