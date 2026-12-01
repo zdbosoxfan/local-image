@@ -272,7 +272,7 @@ fn parse_gradient_map(d: &[u8]) -> Option<Adjustment> {
     let nt = usize::from(be16(d, at)?);
     at += 2 + nt * 10 + 2; // transparency stops, expansion count
     let smooth = f32::from(be16(d, at)?) / 4096.0;
-    // Midpoint k applies to the segment after stop k (in location order).
+    // Each segment's midpoint is stored on the stop that ends it (in location order).
     let mut order: Vec<usize> = (0..stops.len()).collect();
     order.sort_by(|a, b| stops[*a].0.total_cmp(&stops[*b].0));
     let mids: Vec<f32> = order.iter().skip(1).map(|i| mids[*i]).collect();
