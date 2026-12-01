@@ -276,6 +276,24 @@ fn parametric_drags_lock_the_pressed_region_and_commit_one_undo() {
     }
 }
 
+/// The parametric curve shows a grab cursor under the pointer and a grabbing one while dragged.
+#[test]
+fn parametric_curve_cursor_grabs_on_hover_and_while_dragging() {
+    let mut h = curve_open("parametric");
+    exec(&mut h, "develop.curve", json!({"channel":"master", "points":S_CURVE}));
+    h.step();
+    let level = lightcraft_pipeline::finish::curve_luts(&develop(&h).curve).unwrap().tables[0].eval(0.625);
+    let rect = graph(&h);
+    let at = egui::pos2(rect.left() + 0.625 * rect.width(), rect.bottom() - level * rect.height());
+    graph_pointer(&mut h, at, None, egui::Modifiers::NONE);
+    assert_eq!(h.last_cursor, egui::CursorIcon::Grab);
+    graph_pointer(&mut h, at, Some(true), egui::Modifiers::NONE);
+    graph_pointer(&mut h, at - egui::vec2(0.0, 10.0), None, egui::Modifiers::NONE);
+    h.step();
+    assert_eq!(h.last_cursor, egui::CursorIcon::Grabbing);
+    graph_pointer(&mut h, at - egui::vec2(0.0, 10.0), Some(false), egui::Modifiers::NONE);
+}
+
 #[test]
 fn horizontal_motion_and_off_curve_presses_do_not_change_the_curve() {
     let mut h = curve_open("parametric");
