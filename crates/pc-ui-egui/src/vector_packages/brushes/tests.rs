@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use super::*;
 use egui::{Modifiers, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
