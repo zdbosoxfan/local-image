@@ -220,9 +220,8 @@ pub(super) fn entry_action(app: &mut PhotocraftApp, ctx: &egui::Context, e: &Ent
     }
 }
 
-/// The Library tab: every generated image, newest first.
-pub fn library_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
-    let t = Tokens::get(ui.ctx());
+/// Reloads the library listing when it was never loaded or is over ten seconds old.
+pub(super) fn refresh_library() {
     if rt(|r| r.library_loaded.is_none_or(|t| t.elapsed() > Duration::from_secs(10))) {
         let list = library().list();
         rt(|r| {
@@ -230,6 +229,12 @@ pub fn library_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             r.library_loaded = Some(Instant::now());
         });
     }
+}
+
+/// The Library tab: every generated image, newest first.
+pub fn library_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    let t = Tokens::get(ui.ctx());
+    refresh_library();
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut app.ui.ai.generate.library_filter).hint_text(tl!("Search prompts")).desired_width(ui.available_width() - 30.0));
         if crate::icons::button(ui, "rotate-cw", 22.0, false, tl!("Refresh")).clicked() {

@@ -160,13 +160,7 @@ pub(crate) fn window(app: &mut PhotocraftApp, ctx: &egui::Context) {
         return;
     }
     update_source(app);
-    if rt(|r| r.library_loaded.is_none_or(|t| t.elapsed() > Duration::from_secs(10))) {
-        let entries = crate::generate_ui::library().list();
-        rt(|r| {
-            r.library = entries.into();
-            r.library_loaded = Some(Instant::now());
-        });
-    }
+    refresh_library();
     let screen = ctx.content_rect().size();
     let size = vec2((screen.x - 64.0).clamp(700.0, 1600.0), (screen.y - 64.0).clamp(560.0, 1000.0));
     if ctx.embed_viewports() {
