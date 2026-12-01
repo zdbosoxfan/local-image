@@ -738,8 +738,10 @@ pub fn after_paint(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, xf: &
     if transform(app.ui.tool).is_some() {
         app.vector_transform_tools.paint(&app.session, &ids, &painter, |p| xf.to_screen(p.x as f32, p.y as f32));
     }
-    if app.ui.tool == Tool::Mesh {
-        let _ = app.mesh_state.overlay(&app.session, &ids, &painter, |p| xf.to_screen(p[0] as f32, p[1] as f32));
+    if app.ui.tool == Tool::Mesh
+        && let Err(e) = app.mesh_state.overlay(&app.session, &ids, &painter, |p| xf.to_screen(p[0] as f32, p[1] as f32))
+    {
+        report(app, e);
     }
     crate::live_paint::state(ui.ctx()).draw_overlay(&painter, &|p| xf.to_screen(p.x as f32, p.y as f32), f64::from(xf.zoom));
 }

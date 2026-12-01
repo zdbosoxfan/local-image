@@ -302,6 +302,20 @@ fn bugfix_vector_puppet_delete_runs_before_generic_clear() {
     assert!(!app.ui.status_error, "{}", app.ui.status);
 }
 #[test]
+fn vector_mesh_overlay_reports_unreadable_mesh() {
+    let mut app = app();
+    app.ui.tool = Tool::Mesh;
+    let st = app.session.active_mut().unwrap();
+    let id = st.active_layer.unwrap();
+    Arc::make_mut(&mut st.doc).layer_mut(id).unwrap().vector.appearance =
+        Some(serde_json::from_value(json!({"items":[{"kind":"mesh","paint":{"rows":1,"cols":1,"points":[]}}]})).unwrap());
+    assert!(!app.ui.status_error, "{}", app.ui.status);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 300.));
+    let xf = ViewXform { rect, zoom: 1., center: [100., 100.], flip: false, rotation: 0.0 };
+    egui::Context::default().run_ui(egui::RawInput::default(), |ui| after_paint(&mut app, ui, 0, &xf, rect)).textures_delta.clear();
+    assert!(app.ui.status_error, "{}", app.ui.status);
+}
+#[test]
 fn bugfix_vector_pixel_polygon_survives_focus_loss() {
     let mut app = app();
     app.session.edit_prefs(|p| p.toolbar.persona = Persona::Pixel);
