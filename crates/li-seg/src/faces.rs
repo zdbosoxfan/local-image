@@ -2,12 +2,12 @@
 //! the models and decides whether face analysis is enabled. Coordinates are pixels in the full,
 //! oriented input; the engine can normalise them when storing MWG regions.
 //!
-//! The YuNet decoding equations and ArcFace alignment reference are described in Smart Sort
-//! §5.2, following OpenCV's Apache-2.0 `modules/objdetect/src/face_detect.cpp`
-//! (52100328d82d0502534323e9524a701baa3a1e2a) and `face_recognize.cpp`
-//! (13c571a801ad5c67a752e5cd58a8a7e7725f99d2). This is an independent Rust implementation
-//! of those equations, not copied upstream code. SFace's pinned ONNX graph includes its own
-//! pixel normalisation: feed RGB 0..255, not an additional (x - 127.5) / 128 transform.
+//! The YuNet decoding equations and ArcFace alignment follow OpenCV's Apache-2.0
+//! `modules/objdetect/src/face_detect.cpp` (52100328d82d0502534323e9524a701baa3a1e2a) and
+//! `face_recognize.cpp` (13c571a801ad5c67a752e5cd58a8a7e7725f99d2). This is an independent
+//! Rust implementation of those equations, not copied upstream code. SFace's pinned ONNX graph
+//! includes its own pixel normalisation: feed RGB 0..255, not an additional (x - 127.5) / 128
+//! transform.
 
 use std::collections::BTreeMap;
 use std::path::Path;
