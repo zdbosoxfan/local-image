@@ -160,13 +160,10 @@ mod tests {
         assert!(load(&dir.join("missing.psd").to_string_lossy()).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
 
-#[cfg(test)]
-mod bugfix_develop_tests {
     #[test]
-    fn bugfix_develop_layer_reader_survives_decoder_panic() {
-        let result = super::guarded_load(|| panic!("damaged layered file"));
+    fn layer_reader_survives_a_decoder_panic() {
+        let result = guarded_load(|| panic!("damaged layered file"));
         assert!(result.err().unwrap().contains("damaged layered file"));
     }
 }
