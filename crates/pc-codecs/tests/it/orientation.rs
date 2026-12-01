@@ -132,9 +132,11 @@ fn reads_orientation_in_every_encoding() {
             }
         }
     }
-    // Already upright, no tag, or garbage: borrowed unchanged.
+    // Already upright, no tag, a malformed tag, or garbage: borrowed unchanged.
     assert!(matches!(upright_exif(&exif(1, false, false)), std::borrow::Cow::Borrowed(_)));
     assert!(matches!(upright_exif(&sample_exif()), std::borrow::Cow::Borrowed(_)));
+    assert!(matches!(upright_exif(&ifd(false, &[(0x0100, 3, 1, [0; 4])], &[])), std::borrow::Cow::Borrowed(_)), "no Orientation tag");
+    assert!(matches!(upright_exif(&ifd(false, &[(0x0112, 3, 2, [0; 4])], &[])), std::borrow::Cow::Borrowed(_)), "count 2");
     assert!(matches!(upright_exif(b"nonsense"), std::borrow::Cow::Borrowed(_)));
 }
 
@@ -162,6 +164,8 @@ fn malformed_or_out_of_range_orientation_reads_as_1() {
     assert_eq!(exif_orientation(&typed), 1);
     assert_eq!(exif_orientation(&[]), 1);
     assert_eq!(exif_orientation(b"II*\0"), 1);
+    assert_eq!(exif_orientation(&[0; 8]), 1, "not a TIFF header");
+    assert_eq!(exif_orientation(&ifd(false, &[], &[])), 1, "no entries");
 }
 
 proptest! {
