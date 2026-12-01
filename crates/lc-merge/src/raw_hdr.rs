@@ -786,7 +786,7 @@ mod tests {
         assert!(matches!(merge_raw_hdr(&raws, &HdrOptions::default(), &crate::no_progress), Err(MergeError::Mismatch(_))));
     }
 
-    /// Owner originals and all derivatives stay outside versioned fixtures.
+    /// Reads a local bracket from `LOCAL_IMAGE_OWNER_SHOTS`; no originals or crops are committed.
     /// Full decoding is sequential; only three 128×128 normalized CFA crops are
     /// retained. This is a real sensor smoke/parity sample, not a calibrated
     /// quality measurement (there is no independent scene radiance ground truth).

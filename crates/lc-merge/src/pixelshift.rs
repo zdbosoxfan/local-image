@@ -178,7 +178,7 @@ impl MotionNoise {
                 }
             }
         }
-        // Reuse the normal Auto demosaic's robust same-CFA high-pass estimator.
+        // Noise is measured with the Auto demosaic's robust same-CFA high-pass estimator.
         // Nine bounded native tiles cover the active area; no mosaic resampling or
         // full sensor copy. As in noise_sigma, use the lower quartile to avoid texture.
         let (w, h) = (samples.width.min(128), samples.height.min(128));
@@ -216,9 +216,9 @@ impl MotionNoise {
         let (sigma, nominal) = estimates.get(estimates.len() / 4).copied().unwrap_or((0.0, 0.0));
         let measured_variance = sigma * sigma;
         // Lab fits can understate the original CFA noise: interpolation, processing
-        // and a particular capture depart from the profile conditions. Reuse the
-        // existing profiled-denoise amplitude adaptation (bounded at 64), retaining
-        // measured channel ratios and never lowering a laboratory variance here.
+        // and a particular capture depart from the profile conditions. Scale the
+        // profile by measured over nominal variance, bounded at 64 as in profiled
+        // denoise; channel ratios stay measured and a laboratory variance never drops.
         let amplitude = if profile.is_some() && nominal > 0.0 { (measured_variance / nominal).clamp(1.0, 64.0) } else { 1.0 };
         Self { profile, ratios, quantization_variance, measured_variance, amplitude }
     }
