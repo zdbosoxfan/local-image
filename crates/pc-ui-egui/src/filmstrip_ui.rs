@@ -662,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn bugfix_save_o007_filmstrip_waits_for_tiff_then_steps_from_original_file() {
+    fn save_and_next_waits_for_tiff_options_then_steps_from_the_original() {
         for discard_layers in [false, true] {
             let mut app = PhotocraftApp::new(
                 photocraft_engine::Session::new(),
