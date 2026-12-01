@@ -63,11 +63,16 @@ pub fn host_allowed(url: &str) -> bool {
     let Some(authority) = host_of(url) else { return false };
     if url.starts_with("http://") {
         return TEST_HOSTS.lock().is_ok_and(|v| v.contains(&authority))
-            || (cfg!(debug_assertions)
-                && std::env::var("LOCAL_IMAGE_TEST_DOWNLOAD_HOST").is_ok_and(|t| !t.is_empty() && t.eq_ignore_ascii_case(&authority)));
+            || env_host_matches(&authority, std::env::var("LOCAL_IMAGE_TEST_DOWNLOAD_HOST").ok().as_deref(), cfg!(debug_assertions));
     }
     let host = authority.split(':').next().unwrap_or("");
     ALLOWED_HOSTS.contains(&host) || ALLOWED_SUFFIXES.iter().any(|s| host.ends_with(s))
+}
+
+/// Whether `authority` is the demo host named in `LOCAL_IMAGE_TEST_DOWNLOAD_HOST` (`env`), which
+/// only `debug` builds honour.
+fn env_host_matches(authority: &str, env: Option<&str>, debug: bool) -> bool {
+    debug && env.is_some_and(|t| !t.is_empty() && t.eq_ignore_ascii_case(authority))
 }
 
 /// The whole-body time budget for a download of `bytes`: two minutes plus the time at 256 KiB/s.
@@ -528,22 +533,15 @@ mod tests {
         assert!(!host_allowed("https://raw.githubusercontent.com.evil.com/x"));
     }
 
-    /// Debug builds take plain-HTTP model files from the demo host named in the environment;
-    /// release builds ignore it. Runs itself again with the variable set.
     #[test]
     fn env_download_host_is_honoured_only_by_debug_builds() {
         const HOST: &str = "192.0.2.7:8199";
-        if std::env::var_os("LOCAL_IMAGE_TEST_DOWNLOAD_HOST").is_some() {
-            assert_eq!(host_allowed(&format!("http://{HOST}/model.safetensors")), cfg!(debug_assertions));
-            return;
-        }
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "download::tests::env_download_host_is_honoured_only_by_debug_builds"])
-            .env("LOCAL_IMAGE_TEST_DOWNLOAD_HOST", HOST)
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&child.stdout);
-        assert!(child.status.success() && stdout.contains("1 passed"), "{stdout}{}", String::from_utf8_lossy(&child.stderr));
+        assert!(env_host_matches(HOST, Some(HOST), true));
+        assert!(env_host_matches("mock.test:8199", Some("MOCK.test:8199"), true));
+        assert!(!env_host_matches(HOST, Some(HOST), false));
+        assert!(!env_host_matches(HOST, Some("192.0.2.7:8200"), true));
+        assert!(!env_host_matches(HOST, Some(""), true));
+        assert!(!env_host_matches(HOST, None, true));
     }
 
     #[test]
