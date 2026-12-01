@@ -611,6 +611,29 @@ mod sony_dji_roundtrip_tests {
         assert_eq!(dji.gimbal_yaw, Some(-44.0));
         assert_eq!(dji.properties.get("CalibrationTag").map(String::as_str), Some("1.2340"));
     }
+
+    #[test]
+    fn sony_curves_are_written_as_count_prefixed_raw_tags() {
+        let write = |lens: lightcraft_meta::SonyLensCorrection| {
+            let sony = lightcraft_meta::SonyMetadata { lens_correction: Some(lens), ..Default::default() };
+            let metadata = lightcraft_meta::Metadata { sony: Some(sony), ..Default::default() };
+            let raw = RawImage { metadata, ..super::float_compression_tests::float_raw() };
+            let bytes = write_dng(&raw, &DngWriteOptions::default()).unwrap();
+            lightcraft_tiff::Tiff::parse(&bytes).unwrap().ifds.swap_remove(0)
+        };
+        let lens = lightcraft_meta::SonyLensCorrection {
+            distortion: vec![-100, 0, 417],
+            ca_red: vec![128, 256, 640],
+            ca_blue: vec![512, 0, -256],
+            vignetting: vec![0, 32, 6144],
+        };
+        let ifd0 = write(lens.clone());
+        assert_eq!(ifd0.value(0x7037), Some(&Value::SShort(vec![3, -100, 0, 417])));
+        assert_eq!(ifd0.value(0x7032), Some(&Value::SShort(vec![3, 0, 32, 6144])));
+        assert_eq!(ifd0.value(0x7035), Some(&Value::SShort(vec![6, 128, 256, 640, 512, 0, -256])));
+        let uneven = write(lightcraft_meta::SonyLensCorrection { vignetting: vec![0, 32], ..lens });
+        assert!(![0x7037, 0x7032, 0x7035].iter().any(|&tag| uneven.contains(tag)), "curves of different lengths are not written");
+    }
 }
 
 #[cfg(test)]
@@ -698,5 +721,14 @@ mod triple_illuminant_tests {
             bytes[2..4].copy_from_slice(if order == ByteOrder::Little { b"RC" } else { b"CR" });
             assert!(crate::dcp::Dcp::parse(&bytes).is_err());
         }
+    }
+
+    #[test]
+    fn third_hue_sat_map_is_written_as_profile_hue_sat_map_data_3() {
+        let raw = triple_raw();
+        let bytes = write_dng(&raw, &DngWriteOptions { compression: DngCompression::Uncompressed, ..Default::default() }).unwrap();
+        let ifd0 = &lightcraft_tiff::Tiff::parse(&bytes).unwrap().ifds[0];
+        let third = raw.color.profile.hue_sat_map_3.as_ref().unwrap();
+        assert_eq!(ifd0.value(52537), Some(&Value::Float(third.data.iter().flatten().copied().collect())));
     }
 }
