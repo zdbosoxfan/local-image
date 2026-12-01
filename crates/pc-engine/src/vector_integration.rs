@@ -1103,4 +1103,65 @@ mod integration_tests {
         assert!(insert_layer(&mut s, None, object("Stale"), "Draw").is_err());
         assert_eq!(s.active().unwrap().doc, before);
     }
+    fn isolate(s: &mut crate::Session, id: photocraft_doc::LayerId) {
+        let mut scope = packages::isolation::State::default();
+        scope.synchronize(s, true);
+        let capture = packages::isolation::Capture::new(s, &scope).unwrap();
+        scope.enter(s, capture, id).unwrap();
+        packages::isolation::publish_view_state(s, &scope);
+        capture_insertion(s, packages::clip_compound::DrawMode::Normal).unwrap();
+    }
+    fn anchors(layer: &Layer) -> Vec<(f64, f64)> {
+        let LayerContent::Shape(shape) = &layer.content else { return Vec::new() };
+        shape.path.subpaths.iter().flat_map(|sub| sub.knots.iter().map(|k| (k.anchor.x, k.anchor.y))).collect()
+    }
+    #[test]
+    fn integration_shared_insertion_symbol_isolation_maps_into_master_space_for_preview_and_release() {
+        use photocraft_doc::{Affine, SymbolDef, SymbolId, SymbolInstance};
+        let mut s = session();
+        let master = SymbolId(700);
+        let transform = Affine::translate(20., 10.).mul(&Affine::scale(2.));
+        let instance = Layer::new("Instance", LayerContent::Symbol(SymbolInstance { symbol: master, transform, cache: None }));
+        let instance_id = instance.id;
+        let doc = std::sync::Arc::make_mut(&mut s.active_mut().unwrap().doc);
+        doc.symbols.push(SymbolDef { id: master, name: "Master".into(), layers: vec![object("Master")] });
+        doc.layers.push(instance);
+        isolate(&mut s, instance_id);
+        let mut layer = object("Child");
+        if let LayerContent::Shape(shape) = &mut layer.content {
+            crate::vector_cmds::refresh_shape(&s.active().unwrap().doc, shape);
+        }
+        let id = layer.id;
+        let mut draft = (*s.active().unwrap().doc).clone();
+        draft.layers.push(layer.clone());
+        let preview = insertion_preview(&s, &draft).unwrap();
+        insert_layer(&mut s, None, layer, "Draw").unwrap();
+        let in_master = |doc: &Document| doc.symbols[0].layers.iter().find(|l| l.id == id).map(anchors);
+        let expected = vec![(-9.5, -4.5), (-6., -4.5), (-6., -1.), (-9.5, -1.)];
+        assert_eq!(in_master(&preview), Some(expected.clone()));
+        assert_eq!(in_master(&s.active().unwrap().doc), Some(expected));
+        assert!(s.active().unwrap().doc.layer(id).is_none());
+    }
+    #[test]
+    fn integration_shared_insertion_compound_isolation_preview_matches_release() {
+        let mut s = session();
+        let target = s.active().unwrap().doc.layers[0].id;
+        let doc = std::sync::Arc::make_mut(&mut s.active_mut().unwrap().doc);
+        if let LayerContent::Shape(shape) = &mut doc.layers[0].content {
+            shape.path.subpaths.push(Subpath::polygon(&[(14., 14.), (18., 14.), (18., 18.), (14., 18.)]));
+        }
+        let before = s.active().unwrap().doc.clone();
+        isolate(&mut s, target);
+        let layer = object("Created");
+        let id = layer.id;
+        let mut draft = (*before).clone();
+        draft.layers.push(layer.clone());
+        let preview = insertion_preview(&s, &draft).unwrap();
+        assert_eq!(s.active().unwrap().doc, before);
+        insert_layer(&mut s, None, layer, "Draw").unwrap();
+        assert_eq!(*s.active().unwrap().doc, preview);
+        assert!(s.active().unwrap().doc.layer(id).is_some());
+        assert!(s.undo());
+        assert_eq!(s.active().unwrap().doc, before);
+    }
 }
