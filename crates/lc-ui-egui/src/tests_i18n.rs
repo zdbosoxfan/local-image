@@ -118,18 +118,20 @@ fn menu_labels_translate_but_user_names_survive() {
     li_i18n::set_current(Lang::En);
 }
 
+/// Append each text `shape` paints, one per line.
+fn collect(shape: &egui::epaint::Shape, text: &mut String) {
+    match shape {
+        egui::epaint::Shape::Text(shape) => {
+            text.push_str(&shape.galley.job.text);
+            text.push('\n');
+        }
+        egui::epaint::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, text)),
+        _ => {}
+    }
+}
+
 /// The text the whole window paints over a few frames in `language`.
 fn painted_text(ctx: &egui::Context, app: &mut crate::LightcraftApp, language: Lang) -> String {
-    fn collect(shape: &egui::epaint::Shape, text: &mut String) {
-        match shape {
-            egui::epaint::Shape::Text(shape) => {
-                text.push_str(&shape.galley.job.text);
-                text.push('\n');
-            }
-            egui::epaint::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, text)),
-            _ => {}
-        }
-    }
     app.ui.language = language;
     let mut text = String::new();
     for frame in 0..4 {
@@ -146,6 +148,33 @@ fn painted_text(ctx: &egui::Context, app: &mut crate::LightcraftApp, language: L
         }
     }
     text
+}
+
+/// The import review paints its row labels, the default destination and "None" choices in the
+/// UI language.
+#[test]
+fn import_review_options_are_translated() {
+    let ctx = fonts_ctx(lightcraft_engine::CRAFT_FONTS);
+    let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+    let mut review = crate::import::ImportDialog::new(Vec::new());
+    review.sources = vec!["/photos/card".into()];
+    review.copy = true;
+    li_i18n::set_current(Lang::De);
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| crate::import::body(&mut app, ui, &mut review));
+    li_i18n::set_current(Lang::En);
+    out.textures_delta.clear();
+    let mut text = String::new();
+    for shape in &out.shapes {
+        collect(&shape.shape, &mut text);
+    }
+    let painted: Vec<&str> = text.lines().collect();
+    let sources =
+        ["Source", "Transfer", "Copy to", "Library Originals", "Folders", "By day (YYYY/YYYY-MM-DD)", "Raw files", "Rename", "Preset", "None"];
+    for source in sources {
+        let german = li_i18n::library::tr(Lang::De, source);
+        assert_ne!(german, source, "{source:?} has a German translation");
+        assert!(painted.contains(&german), "{source:?} -> {german:?} not painted in\n{text}");
+    }
 }
 
 /// Every language is painted by the real window, switching at runtime reinstalls the fonts
