@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
 """Cache a bounded, SHA256-verified CC0 Sony body/variant selection under target/.
 
-The complete public Sony inventory is also recorded for honest availability reporting.
+The complete public CC0 Sony inventory is also written to inventory.tsv.
 Reference unpacking invokes the existing out-of-build LibRaw harness; no cargo or GUI.
 """
 import argparse
 import csv
-import hashlib
-import html
-import json
 from pathlib import Path
-import re
 import urllib.parse
-import urllib.request
+from pinned_fetch import fetch_pinned, rawpixls_cc0
 from raw_decoder_comparison import libraw_reference
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,40 +25,28 @@ def main():
     parser.add_argument('--references', action='store_true')
     args = parser.parse_args()
     cache = args.cache.resolve()
-    cache.relative_to((ROOT / 'target').resolve())
+    if not cache.is_relative_to((ROOT / 'target').resolve()):
+        raise ValueError("reference files must stay under this worktree's target/")
     cache.mkdir(parents=True, exist_ok=True)
-    repository = cache / 'samples.json'
-    if not repository.exists():
-        repository.write_bytes(urllib.request.urlopen('https://raw.pixls.us/json/getrepository.php', timeout=120).read())
     with (ROOT / 'crates/lc-raw/tests/fixtures/sony-excellence-samples.tsv').open() as f:
         pinned = {row['id']: row for row in csv.DictReader(f, delimiter='\t')}
     rows = []
-    for record in json.loads(repository.read_text())['data']:
-        if record[0] != 'Sony' or 'publicdomain/zero/1.0' not in record[5]:
+    for record, sample in rawpixls_cc0(cache / 'samples.json'):
+        if record[0] != 'Sony':
             continue
-        url = html.unescape(re.search(r"href='([^']+)'", record[7]).group(1))
-        sample_id = re.search(r'getfile.php/(\d+)', url).group(1)
-        digest = re.search(r"sha256 Checksum'>([0-9a-f]{64})", record[7]).group(1)
-        suffix = Path(urllib.parse.urlparse(url).path).suffix
-        rows.append(dict(zip(FIELDS, [sample_id, sample_id + suffix, record[0], record[1],
-                    (record[2] + ' ' + record[4]).strip(), digest, url])))
-    for name, selected in [('inventory.tsv', rows), ('manifest.tsv', [pinned.get(r['id'], r) for r in rows if r['id'] in args.ids])]:
+        suffix = Path(urllib.parse.urlparse(sample['url']).path).suffix
+        rows.append(dict(zip(FIELDS, [sample['id'], sample['id'] + suffix, record[0], record[1],
+                    (record[2] + ' ' + record[4]).strip(), sample['sha256'], sample['url']])))
+    chosen = [pinned.get(r['id'], r) for r in rows if r['id'] in args.ids]
+    for name, selected in [('inventory.tsv', rows), ('manifest.tsv', chosen)]:
         with (cache / name).open('w') as f:
             writer = csv.DictWriter(f, fieldnames=FIELDS, delimiter='\t', lineterminator='\n')
             writer.writeheader()
             writer.writerows(selected)
-    chosen = [pinned.get(r['id'], r) for r in rows if r['id'] in args.ids]
     if set(args.ids) - {r['id'] for r in chosen}:
         raise RuntimeError('Requested ID absent from current CC0 Sony inventory')
     for row in chosen:
-        path = cache / row['file']
-        if not path.exists():
-            data = urllib.request.urlopen(urllib.parse.quote(row['url'], safe=':/'), timeout=120).read()
-            if hashlib.sha256(data).hexdigest() != row['sha256']:
-                raise RuntimeError('source hash mismatch: ' + row['id'])
-            path.write_bytes(data)
-        if hashlib.sha256(path.read_bytes()).hexdigest() != row['sha256']:
-            raise RuntimeError('cached hash mismatch: ' + row['id'])
+        fetch_pinned(row['url'], cache / row['file'], row['sha256'])
         print(row['id'], row['model'], row['variant'], flush=True)
     if args.references:
         libraw_reference(cache, chosen)
