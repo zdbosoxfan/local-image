@@ -14091,6 +14091,20 @@
           "url": "https://github.com/storytold/photocraft/commit/7cb7d48c6a0253e5c81ba4d63363ed6da0988b78"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "fix(paint): History Brush restores transparency instead of painting over (#14701) (partial: no live retouch preview here, so the LiveRetouch hunk and its test are not ported)",
+          "commit": "4c586aba1f4464950df116cc8f9e3173bbbd5a6e",
+          "ours": "crates/pc-paint/src/retouch.rs, crates/pc-engine/src/retouch_cmds.rs, crates/pc-engine/src/retouch_cmds/history_brush_transparency_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/4c586aba1f4464950df116cc8f9e3173bbbd5a6e"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
