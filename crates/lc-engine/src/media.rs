@@ -1433,7 +1433,8 @@ pub struct ProbeInfo {
     pub content_hash: Option<String>,
     /// Lens corrections embedded in the file (DNG opcodes).
     pub embedded_lens: Option<lightcraft_develop::EmbeddedLens>,
-    /// The file's embedded XMP packet (raw/DNG files), for develop settings stored inside the file.
+    /// The file's embedded XMP packet, with its Exif rating added when the packet states none (a packet of just that
+    /// rating when the file has none); read on import, where a rendered file's develop settings in it are left out.
     pub xmp: Option<String>,
     /// The file's Exif orientation, when it states one: how its stored pixels turn upright (`width` and `height` are
     /// the upright size).
