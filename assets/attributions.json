@@ -2792,7 +2792,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "Edge refinement (\"Select and Mask\" / Refine Edge) and colour decontamination.",
-          "upstream": "crates/algo/src/matting.rs (local deviation: the guide() adapter to li_matte::RgbImage is pub(crate), shared with the local cf_matting.rs; the matting goldens compare output moments (sum, position-weighted sum and sum of squares, within 1e-6 relative) instead of f32 bit hashes; test module only)",
+          "upstream": "crates/algo/src/matting.rs (local deviation: the guide() adapter to li_matte::RgbImage is pub(crate), shared with the local cf_matting.rs; the refine, closed-form alpha and foreground goldens, which go through exp and powf, compare output moments (sum, position-weighted sum and sum of squares, within 1e-6 relative) instead of f32 bit hashes, while the arithmetic-only guided filter goldens keep their exact hashes; test module only)",
           "commit": "ae92ac20bff0ee7f3113d77c8e3d027241b50e9e",
           "ours": "crates/pc-algo/src/matting.rs",
           "licence": "MIT OR Apache-2.0",
@@ -5672,7 +5672,7 @@
         {
           "name": "VectorCraft",
           "used_for": "Native polygon projection.",
-          "upstream": "crates/effects/src/stroke/arrow.rs, crates/effects/src/stroke/dash.rs, crates/effects/src/stroke/gradient.rs",
+          "upstream": "crates/effects/src/stroke/arrow.rs, crates/effects/src/stroke/dash.rs, crates/effects/src/stroke/gradient.rs (local deviation: validate_path counts flattened points with segment_pieces at the fill rasterizer's tolerance, a tenth of DEFAULT_TOLERANCE, so the per-path and per-stack point budgets match the points actually produced)",
           "commit": "d522c1d7be4035bd4f4a84cd6ebfca44f5155092",
           "ours": "crates/pc-vector/src/appearance/geometry.rs",
           "licence": "MIT OR Apache-2.0",
@@ -10231,7 +10231,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "Photocraft desktop app.",
-          "upstream": "apps/photocraft/src/main.rs",
+          "upstream": "apps/photocraft/src/main.rs (local deviation: a control token, token file or automation workspace that cannot be configured exits with status 2, as a malformed control port does, instead of returning success)",
           "commit": "b3993e89b351b4dda9276de9eb16a3bf6bbf5580",
           "ours": "apps/local-image/src/main.rs",
           "licence": "MIT OR Apache-2.0",
@@ -10291,7 +10291,7 @@
         {
           "name": "LightCraft",
           "used_for": "Photocraft desktop app.",
-          "upstream": "apps/lightcraft/src/main.rs",
+          "upstream": "apps/lightcraft/src/main.rs (local deviation: a control token, token file or automation workspace that cannot be configured exits with status 2, as a malformed control port does, instead of returning success)",
           "commit": "9c2bad114662634deb6aedd4fce4680066b66349",
           "ours": "apps/local-image/src/main.rs",
           "licence": "MIT OR Apache-2.0",
