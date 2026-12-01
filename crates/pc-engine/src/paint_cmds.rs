@@ -16,12 +16,15 @@ fn b(p: &Value, k: &str, d: bool) -> bool {
 fn color(v: Option<&Value>, d: [f32; 4]) -> [f32; 4] {
     match v {
         Some(Value::Array(a)) if a.len() >= 3 => {
-            let c: Vec<f32> = a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect();
-            [c[0], c[1], c[2], c.get(3).copied().unwrap_or(1.0)]
+            let c: Option<Vec<f32>> = a.iter().take(4).map(|x| x.as_f64().map(|v| v as f32).filter(|v| v.is_finite())).collect();
+            c.map_or(d, |c| [c[0], c[1], c[2], c.get(3).copied().unwrap_or(1.0)])
         }
         Some(Value::String(h)) => {
             let h = h.trim_start_matches('#');
-            let c = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).map(|v| f32::from(v) / 255.0);
+            let c = |i: usize| {
+                let x = h.get(i..i + 2).filter(|x| x.bytes().all(|b| b.is_ascii_hexdigit()))?;
+                u8::from_str_radix(x, 16).ok().map(|v| f32::from(v) / 255.0)
+            };
             match (c(0), c(2), c(4)) {
                 (Some(r), Some(g), Some(b)) => [r, g, b, c(6).unwrap_or(1.0)],
                 _ => d,

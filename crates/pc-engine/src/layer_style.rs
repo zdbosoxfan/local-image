@@ -38,12 +38,16 @@ fn b_of(p: &Value, k: &str) -> Option<bool> {
 fn color_of(p: &Value, k: &str) -> Option<Color> {
     match p.get(k) {
         Some(Value::Array(a)) if a.len() >= 3 => {
-            Some(Color::rgb(a[0].as_f64().unwrap_or(0.0) as f32, a[1].as_f64().unwrap_or(0.0) as f32, a[2].as_f64().unwrap_or(0.0) as f32))
+            let c = |i: usize| a[i].as_f64().map(|v| v as f32);
+            Some(Color::rgb(c(0)?, c(1)?, c(2)?))
         }
         Some(Value::String(s)) => {
             let s = s.trim_start_matches('#');
-            let h = |i: usize| s.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).map_or(0.0, |v| f32::from(v) / 255.0);
-            (s.len() >= 6).then_some(Color::rgb(h(0), h(2), h(4)))
+            let h = |i: usize| {
+                let x = s.get(i..i + 2).filter(|x| x.bytes().all(|b| b.is_ascii_hexdigit()))?;
+                u8::from_str_radix(x, 16).ok().map(|v| f32::from(v) / 255.0)
+            };
+            Some(Color::rgb(h(0)?, h(2)?, h(4)?))
         }
         _ => None,
     }
