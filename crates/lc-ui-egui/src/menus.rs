@@ -1812,6 +1812,19 @@ mod bugfix_save_tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Help ▸ What's New describes Local Image: no environment variable or command-line tool
+    /// that only another app has.
+    #[test]
+    fn whats_new_names_only_local_image_variables_and_tools() {
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+        let r = run_ui_command(&mut app, "app.whatsNew", &json!({})).unwrap().unwrap();
+        let text = r["text"].as_str().unwrap();
+        assert!(text.starts_with("# What's new in Local Image"));
+        for foreign in ["LIGHTCRAFT_", "lightcraft-cli"] {
+            assert!(!text.contains(foreign), "What's New names {foreign}");
+        }
+    }
 }
 
 #[cfg(test)]
