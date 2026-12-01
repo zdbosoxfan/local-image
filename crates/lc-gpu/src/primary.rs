@@ -34,6 +34,9 @@ impl Cache {
     pub(crate) fn clip(&mut self, geo: u64, ptr: usize, build: impl FnOnce() -> Buf) -> Arc<Buf> {
         self.get("clip", key((geo, ptr)), build)
     }
+    fn gamut(&mut self, cx: &mut Cx<'_>) -> Arc<Buf> {
+        self.get("gamut", 0, || cx.gpu.upload(&ucs::gamut_lut().map(f)))
+    }
     fn find(&self, slot: &str, key: u64) -> Option<Arc<Buf>> {
         self.slots.get(slot).filter(|v| v.0 == key).map(|v| v.1.clone())
     }
@@ -355,10 +358,6 @@ fn lut(cx: &mut Cx<'_>, s: &DevelopSettings) -> Buf {
     data.extend((-4096..=4096).map(|i| (1. / (1. + (-60. * 0.5 * i as f64 / 4096.).exp())) as f32));
     cx.gpu.upload(&data.into_iter().map(f).collect::<Vec<_>>())
 }
-#[cfg(test)]
-fn uv_guided(cx: &mut Cx<'_>, uv: &Buf, target: &Buf, w: usize, h: usize, sigma: f32, eps: f32, brightness: bool) -> Buf {
-    uv_guided_cached(cx, uv, target, w, h, sigma, eps, brightness, &mut Cache::default(), 0, "test")
-}
 #[allow(clippy::too_many_arguments)]
 fn uv_guided_cached(
     cx: &mut Cx<'_>,
@@ -634,7 +633,7 @@ fn tone_detail(
         mode,
     ];
     let outkey = key((ik, p));
-    let gamut = cache.get("gamut", 0, || cx.gpu.upload(&ucs::gamut_lut().map(f)));
+    let gamut = cache.gamut(cx);
     let out = cache.get(format!("{scope}/detail-image"), outkey, || {
         run(cx, "p_detail_apply", n, &p, [Some(&img), cl.as_ref(), bands.as_ref(), Some(&l), Some(&gamut)], n * 3)
     });
@@ -657,7 +656,7 @@ fn colour(cx: &mut Cx<'_>, mut img: Arc<Buf>, s: &DevelopSettings, plan: &Plan<'
         ik = ok;
     }
     if flags.balance || flags.skin {
-        let gamut = cache.get("gamut", 0, || cx.gpu.upload(&ucs::gamut_lut().map(f)));
+        let gamut = cache.gamut(cx);
         if flags.balance {
             let ok = key((ik, format!("{:?}", (&s.color, &s.grading))));
             img = cache.get(format!("{scope}/balance-image"), ok, || balance(cx, &img, s, n, &gamut));
@@ -734,6 +733,13 @@ pub(crate) fn process(
         let wb =
             (m.tools.wb.is_some() || m.adjust.temp != 0. || m.adjust.tint != 0.).then(|| lightcraft_pipeline::local::wb_change(from, to)).flatten();
         let flags = Stages::of(&d);
+        // Blends the layer result `q` into `img` through this mask's alpha plane.
+        let mix = |cx: &mut Cx<'_>, img: &Buf, ik: u64, q: &Buf, k: u64, alpha: &Buf| {
+            let out = run(cx, "p_mix", n, &[layout[mi].0, layout[mi].1.to_bits()], [Some(img), Some(q), Some(alpha), None, None], n * 3);
+            let ok =
+                key((ik, k, alpha_key, format!("{:?}", (&m.components, m.invert, m.refine)), lightcraft_pipeline::masks::mask_scale(m).to_bits()));
+            (Arc::new(out), ok)
+        };
         let mut q = img.clone();
         let mut qkey = ik;
         if let Some(mat) = wb {
@@ -747,27 +753,13 @@ pub(crate) fn process(
         if wb.is_some() || flags.tone || flags.clarity || flags.texture || flags.structure {
             let (q, k) = tone_detail(cx, q, &d, plan, info, pp, clip, method, cache, qkey, scene_key, &scope);
             if let Some(alpha) = alpha {
-                img = Arc::new(run(cx, "p_mix", n, &[layout[mi].0, layout[mi].1.to_bits()], [Some(&img), Some(&q), Some(alpha), None, None], n * 3));
-                ik = key((
-                    ik,
-                    k,
-                    alpha_key,
-                    format!("{:?}", (&m.components, m.invert, m.refine)),
-                    lightcraft_pipeline::masks::mask_scale(m).to_bits(),
-                ));
+                (img, ik) = mix(cx, &img, ik, &q, k, alpha);
             }
         }
         if flags.equalizer || flags.balance || flags.skin {
             let (q, k) = colour(cx, img.clone(), &d, plan, cache, ik, &scope);
             if let Some(alpha) = alpha {
-                img = Arc::new(run(cx, "p_mix", n, &[layout[mi].0, layout[mi].1.to_bits()], [Some(&img), Some(&q), Some(alpha), None, None], n * 3));
-                ik = key((
-                    ik,
-                    k,
-                    alpha_key,
-                    format!("{:?}", (&m.components, m.invert, m.refine)),
-                    lightcraft_pipeline::masks::mask_scale(m).to_bits(),
-                ));
+                (img, ik) = mix(cx, &img, ik, &q, k, alpha);
             }
         }
     }
@@ -946,13 +938,13 @@ pub(crate) mod tests {
             .flat_map(|i| [0.03 * (0.13 * (i % w) as f32).sin() + if i % w > 18 { 0.01 } else { 0. }, 0.04 * (0.17 * (i / w) as f32).cos()])
             .collect();
         let ub = g.upload(&uv.iter().copied().map(f).collect::<Vec<_>>());
-        let out = uv_guided(&mut cx, &ub, &ub, w, h, 7.3, 1e-5, false);
+        let out = uv_guided_cached(&mut cx, &ub, &ub, w, h, 7.3, 1e-5, false, &mut Cache::default(), 0, "test");
         let out: Vec<f32> = cx.read(&out, w * h * 2);
         let cpu = lightcraft_pipeline::colorequal::guided_uv(&uv, &uv, w, h, 7.3, 1e-5, false);
         assert!(error(&out, &cpu) < 5e-6, "UV guided {}", error(&out, &cpu));
     }
     #[test]
-    fn native_primary_render_matches_unchanged_cpu() {
+    fn native_primary_render_matches_cpu() {
         let gpu_device = device();
         let g = &*gpu_device;
         let _scope = crate::ctx::RenderScope::new(g);
@@ -996,9 +988,7 @@ pub(crate) mod tests {
         for method in [HsMethod::LiTone, HsMethod::Eigf] {
             for (name, s) in &cases {
                 let cpu = lightcraft_pipeline::render_hs_candidate(&src, &info, s, &req, method);
-                let out = crate::render::render(g, &src, &info, s, &req, Some(&stages), None, method);
-                assert!(out.is_some(), "native render {name}");
-                let Some(out) = out else { return };
+                let Some(out) = crate::render::render(g, &src, &info, s, &req, Some(&stages), None, method) else { panic!("native render {name}") };
                 let differences: Vec<_> =
                     out.image.data.iter().zip(&cpu.image.data).flat_map(|(a, b)| (0..3).map(move |c| a[c].abs_diff(b[c]) as f32)).collect();
                 let max = differences.iter().copied().fold(0., f32::max);
@@ -1082,9 +1072,7 @@ pub(crate) mod tests {
         cache: &crate::render::GpuStages,
     ) -> li_raster::Rgba8 {
         let cpu = lightcraft_pipeline::render_hs_candidate(src, info, s, req, method);
-        let out = crate::render::render(g, src, info, s, req, Some(cache), None, method);
-        assert!(out.is_some());
-        let Some(out) = out else { return cpu.image };
+        let out = crate::render::render(g, src, info, s, req, Some(cache), None, method).expect("native render");
         let mut max = 0u8;
         let mut sum = 0usize;
         for (a, b) in out.image.data.iter().zip(&cpu.image.data) {
