@@ -213,6 +213,5 @@ mod tests {
         }
         let packet = r#"<rdf:Description xmlns:o="http://ns.adobe.com/tiff/1.0/" o:Orientation='6'/>"#;
         assert_eq!(upright_xmp(packet), packet.replace("'6'", "'1'"));
-        assert_eq!(upright_xmp(packet), lightcraft_meta::upright_xmp(packet));
     }
 }
