@@ -335,7 +335,7 @@ impl Rule {
                     }
                     return match op {
                         "is" | "anyOf" => ids.iter().any(|id| m.person_ids.contains(id)),
-                        "allOf" => !ids.is_empty() && ids.iter().all(|id| m.person_ids.contains(id)),
+                        "allOf" => ids.iter().all(|id| m.person_ids.contains(id)),
                         "isNot" => ids.iter().all(|id| !m.person_ids.contains(id)),
                         _ => false,
                     };
