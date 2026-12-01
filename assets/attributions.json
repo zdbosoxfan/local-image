@@ -14021,6 +14021,20 @@
           "url": "https://github.com/storytold/photocraft/commit/8a31f2431b852fe9d87e67719839440b6342d267"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Fix condition for RGB mixer check in adjust_map.rs (adapted: the guard keeps a black-source mixer raw in every mode, CMYK included, as the CMYK ink mixer of 5a444b44 is not ported here)",
+          "commit": "4bab77a1f39f64dca757767d3bbb5bf7548eb1a2",
+          "ours": "crates/pc-io/src/adjust_map.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/4bab77a1f39f64dca757767d3bbb5bf7548eb1a2"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
