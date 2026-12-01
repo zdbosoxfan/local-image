@@ -36,5 +36,6 @@ the actual pc-format ZIP writer/loader, generated document only. CPU parity tole
 premultiplied max diff <=1/255.
 
 No external Affinity/Illustrator brush corpus, proprietary texture fixture or upstream CLI
-raster golden is bundled. The GPU parity test needs a discrete Vulkan adapter with
-Rgba32Float.
+raster golden is bundled. The GPU parity test
+(`crates/pc-engine/src/vector_packages/brushes/gpu_tests.rs`) needs a hardware Vulkan adapter
+(Metal on macOS) with Rgba32Float accumulation; see `li_testkit::gpu`.
