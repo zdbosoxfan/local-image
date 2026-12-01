@@ -198,7 +198,6 @@ pub const PENDING_LIBRARY_UX_TRANSLATIONS: &[&str] = &[
     "Enter a PDF filename without folder separators",
     "Choose an existing output folder",
     "A file already exists with that name; choose another filename",
-    "Proof sheet worker stopped",
     "Proof sheet cancelled",
     "grid rows and columns must be 1..12",
     "grid is too dense for this page size",
