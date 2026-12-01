@@ -54,10 +54,9 @@ mod tests {
         correlation8 /= 16384.0;
         assert!(mean.abs() < 0.01, "TPDF mean {mean}");
         assert!((variance - 1.0 / 6.0).abs() < 0.01, "TPDF variance {variance}");
+        // A repeating 8x8 tile such as a Bayer matrix has lag-8 correlation equal to its full
+        // variance (about 0.083); the TPDF field must have no such tile.
         assert!(correlation8.abs() < 0.01, "8-pixel repeat correlation {correlation8}");
-        // The replaced canvas Bayer matrix repeats every eight pixels: lag-8 correlation
-        // is its full variance, 0.08331298828125. The TPDF field has no such repeating tile.
-        eprintln!("shared display dither 128x128: mean={mean:.8}, variance={variance:.8}, lag8={correlation8:.8}; previous Bayer lag8=0.08331299");
     }
 
     #[test]

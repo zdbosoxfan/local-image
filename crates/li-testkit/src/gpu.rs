@@ -1,7 +1,7 @@
 //! The one strict real-GPU test prelude.
 //!
 //! GPU parity gates must run on real hardware and fail (never skip, never fall back to a software
-//! adapter) when it is missing. This replaces the per-test "request an RTX 5090" preludes:
+//! adapter) when it is missing. Every gate gets the same rules:
 //! - backend: Vulkan, or Metal on macOS;
 //! - adapter: a hardware GPU (discrete or integrated, so Apple Silicon passes); CPU/software
 //!   adapters (llvmpipe, WARP, SwiftShader) and virtual/unknown devices fail;

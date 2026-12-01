@@ -478,7 +478,7 @@ mod image_io {
     use super::{Frame, quantize_u8, quantize_u16};
     use image::{DynamicImage, GrayImage, ImageBuffer, Luma, Rgb, RgbImage, Rgba, RgbaImage};
 
-    // Division (not a reciprocal multiply): bit-identical to the previous `v as f32 / 255.0`.
+    // Divide, never multiply by the reciprocal: `v as f32 / 255.0` is the correctly rounded value.
     const U8: f32 = 255.0;
     const U16: f32 = 65535.0;
 
@@ -581,7 +581,6 @@ mod tests {
         assert!(half.get(0, 0).iter().zip([0.6, 0.7, 0.8]).all(|(a, b)| (a - b).abs() < 1e-6));
     }
 
-    // Formerly `lightcraft-raster`'s `Image` tests (that type folded into `Frame`).
     use lightcraft_geom::Orientation;
 
     #[test]
