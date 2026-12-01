@@ -236,6 +236,67 @@ fn paths_export_as_illustrator_postscript() {
     assert!(s.execute("file.export.pathsToIllustrator", json!({"paths": "Nope"})).is_err());
 }
 
+/// A smooth knot at `(ax, ay)` with its incoming and outgoing handles.
+fn smooth(ax: f64, ay: f64, ix: f64, iy: f64, ox: f64, oy: f64) -> Knot {
+    use photocraft_geom::Point;
+    Knot::smooth(Point::new(ax, ay), Point::new(ix, iy), Point::new(ox, oy))
+}
+
+/// A subpath made of exactly `knots`, closed or open.
+fn subpath(knots: Vec<Knot>, closed: bool) -> Subpath {
+    let mut sp = Subpath::polyline(&[(0.0, 0.0), (1.0, 1.0)]);
+    sp.knots = knots;
+    sp.closed = closed;
+    sp
+}
+
+/// The path-construction lines (`m` through `n` / `N`) of `name`, a one-subpath path exported
+/// alone from a 150 px high document at 72 ppi, so each y is 150 minus the pixel y.
+fn illustrator_drawing(s: &mut Session, name: &str) -> Vec<String> {
+    let r = s.execute("file.export.pathsToIllustrator", json!({"paths": name})).unwrap();
+    let ai = r["ai"].as_str().unwrap();
+    ai.lines().skip_while(|l| !l.ends_with(" m")).take_while(|l| !l.starts_with('%')).map(str::to_string).collect()
+}
+
+/// A segment's operator follows the anchor it ends on: `c` / `l` when that knot is smooth,
+/// `C` / `L` when it is a corner; the closing segment of a closed subpath ends on the first knot.
+#[test]
+fn illustrator_operators_are_lower_case_for_segments_ending_on_smooth_knots() {
+    let mut s = session("rgb", 8);
+    s.edit("paths", |d, _| {
+        d.resolution_dpi = 72.0;
+        let open = vec![
+            Knot::corner(10.0, 100.0),
+            smooth(60.0, 50.0, 40.0, 50.0, 80.0, 50.0),
+            Knot::corner(110.0, 100.0),
+            smooth(160.0, 100.0, 160.0, 100.0, 160.0, 100.0),
+            Knot::corner(210.0, 100.0),
+        ];
+        let smooth_first = vec![smooth(10.0, 10.0, 10.0, 10.0, 10.0, 10.0), Knot::corner(110.0, 10.0), Knot::corner(110.0, 110.0)];
+        let corner_first = vec![Knot::corner(10.0, 10.0), smooth(110.0, 10.0, 110.0, 10.0, 110.0, 10.0), smooth(110.0, 110.0, 110.0, 110.0, 110.0, 110.0)];
+        for (name, knots, closed) in [("Open", open, false), ("Smooth first", smooth_first, true), ("Corner first", corner_first, true)] {
+            d.paths.push(NamedPath { name: name.into(), path: Path::new(vec![subpath(knots, closed)]), psd_raw: None });
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        illustrator_drawing(&mut s, "Open"),
+        [
+            "10.0000 50.0000 m",
+            // Curve onto a smooth knot, curve onto a corner, straight onto a smooth knot, straight
+            // onto a corner.
+            "10.0000 50.0000 40.0000 100.0000 60.0000 100.0000 c",
+            "80.0000 100.0000 110.0000 50.0000 110.0000 50.0000 C",
+            "160.0000 50.0000 l",
+            "210.0000 50.0000 L",
+            "N",
+        ]
+    );
+    assert_eq!(illustrator_drawing(&mut s, "Smooth first"), ["10.0000 140.0000 m", "110.0000 140.0000 L", "110.0000 40.0000 L", "10.0000 140.0000 l", "n"]);
+    assert_eq!(illustrator_drawing(&mut s, "Corner first"), ["10.0000 140.0000 m", "110.0000 140.0000 l", "110.0000 40.0000 l", "10.0000 140.0000 L", "n"]);
+}
+
 /// A document or path name with a line break stays inside its one PostScript comment line.
 #[test]
 fn illustrator_export_keeps_names_inside_their_comment_lines() {

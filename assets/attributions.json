@@ -14035,6 +14035,20 @@
           "url": "https://github.com/storytold/photocraft/commit/4bab77a1f39f64dca757767d3bbb5bf7548eb1a2"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Paths to Illustrator: lower-case c / l for segments that end on a smooth anchor (#13781) (adapted: our export has no per-path %Adobe_Photoshop_Path_Begin blocks, so upstream's tests are one test in print_cmds/tests.rs on our output and its path-block test changes are not ported)",
+          "commit": "07e43045f9877842648a56360efd7bb994bc52c8",
+          "ours": "crates/pc-engine/src/print_cmds.rs, crates/pc-engine/src/print_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/07e43045f9877842648a56360efd7bb994bc52c8"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
