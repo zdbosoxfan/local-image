@@ -43,7 +43,8 @@
 	Exported {} point curve preset{}	Diekspor {0} preset kurva titik{1:.0}
 	Exported {} preset{}	Diekspor {0} preset{1:.0}
 	Exporting {} of {total}	Mengekspor {} dari {total}
-	Filter bar — {active} active filter{}	Bilah filter — {active} filter aktif{0:.0}
+	Filter bar — {active} active filter	Bilah filter — {active} filter aktif
+	Filter bar — {active} active filters	Bilah filter — {active} filter aktif
 	Follows {name}	Mengikuti {name}
 	Healed {n} dust spot{}	Disembuhkan {n} bintik debu{0:.0}
 	Import cancelled · {} photo{} added	Impor dibatalkan · {0} foto{1:.0} ditambahkan
@@ -105,7 +106,8 @@
 	{name} On	{name} Aktif
 	{name} — double-click to reset it	{name} — klik dua kali untuk mengatur ulang
 	{n} already analysed	{n} sudah dianalisis
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n} perubahan{0:.0} tersimpan di memori tetapi belum ditulis ke disk: {e}\nLocal Image mencoba lagi secara otomatis; keluar sekarang akan menghilangkannya.{1:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n} perubahan tersimpan di memori tetapi belum ditulis ke disk: {e}\nLocal Image mencoba lagi secara otomatis; keluar sekarang akan menghilangkannya.
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n} perubahan tersimpan di memori tetapi belum ditulis ke disk: {e}\nLocal Image mencoba lagi secara otomatis; keluar sekarang akan menghilangkannya.
 	{n} found · {sel} selected	{n} ditemukan · {sel} dipilih
 	{n} more layers	{n} lapisan lagi
 	{n} photos	{n} foto

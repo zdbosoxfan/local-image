@@ -30,7 +30,8 @@
 	Exported {} point curve preset{}	已导出 {0} 个点曲线预设{1:.0}
 	Exported {} preset{}	已导出 {0} 个预设{1:.0}
 	Exporting {} of {total}	正在导出 {total} 张中的第 {0} 张
-	Filter bar — {active} active filter{}	筛选栏 — 已启用 {active} 个筛选{0:.0}
+	Filter bar — {active} active filter	筛选栏 — 已启用 {active} 个筛选
+	Filter bar — {active} active filters	筛选栏 — 已启用 {active} 个筛选
 	Healed {n} dust spot{}	已修复 {n} 处尘点{0:.0}
 	Imported {n} point curve preset{}	已导入 {n} 个点曲线预设{0:.0}
 	Imported {n} preset{}	已导入 {n} 个预设{0:.0}
@@ -80,7 +81,8 @@
 	{name} Off	已关闭 {name}
 	{name} On	已开启 {name}
 	{name} — double-click to reset it	{name} — 双击可重置
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n} 项更改已保存在内存中，但尚未写入磁盘：{e}\nLocal Image 会自动重试；现在退出将丢失这些更改。{0:.0}{1:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n} 项更改已保存在内存中，但尚未写入磁盘：{e}\nLocal Image 会自动重试；现在退出将丢失这些更改。
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n} 项更改已保存在内存中，但尚未写入磁盘：{e}\nLocal Image 会自动重试；现在退出将丢失这些更改。
 	{n} found · {sel} selected	找到 {n} 张 · 已选 {sel} 张
 	{n} photos	{n} 张照片
 	{n} photos in {} are hidden by the filters above	{0} 中的 {n} 张照片被上方的过滤器隐藏

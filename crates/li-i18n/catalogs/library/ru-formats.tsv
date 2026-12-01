@@ -40,7 +40,8 @@
 	Exported {} point curve preset{}	Экспортировано {0} пресет{1:.0} точечной кривой
 	Exported {} preset{}	Экспортировано {0} пресет{1:.0}
 	Exporting {} of {total}	Экспорт {} из {total}
-	Filter bar — {active} active filter{}	Панель фильтров — {active} активных фильтр{0:.0}
+	Filter bar — {active} active filter	Панель фильтров — активных фильтров: {active}
+	Filter bar — {active} active filters	Панель фильтров — активных фильтров: {active}
 	Follows {name}	Подписан на {name}
 	Healed {n} dust spot{}	Устранено {n} пятен пыли{0:.0}
 	Import cancelled · {} photo{} added	Импорт отменён · добавлено {0} фото{1:.0}
@@ -132,7 +133,8 @@
 	Delete "{label}"	Удалить "{label}"
 	Delete "{label}" (and the mask)	Удалить "{label}" (и маску)
 	Duplicate "{label}"	Дублировать "{label}"
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	Изменений в памяти, не записанных на диск: {n}{:.0}. Ошибка: {e}\nLocal Image повторяет попытку автоматически; если выйти сейчас, изменения будут потеряны{:.0}.
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	Изменений в памяти, не записанных на диск: {n}. Ошибка: {e}\nLocal Image повторяет попытку автоматически; если выйти сейчас, изменения будут потеряны.
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	Изменений в памяти, не записанных на диск: {n}. Ошибка: {e}\nLocal Image повторяет попытку автоматически; если выйти сейчас, изменения будут потеряны.
 	{start}–{end} · {n} photos	{start}–{end} · {n} фото
 	Skipped {n} headshots without exactly one face	Skipped {n} headshots without exactly one face
 	Faces: {done} of {total}	Faces: {done} of {total}

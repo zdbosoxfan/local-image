@@ -499,3 +499,18 @@ fn info_panel_and_performance_tab_are_translated() {
         .collect();
     assert!(missing.is_empty(), "untranslated: {missing:?}\n{text}");
 }
+
+/// The top bar's filter and unsaved-changes tooltips are whole sentences in the UI language: the
+/// filter tip without a count is translated, and a count picks the singular or plural message
+/// rather than splicing an English suffix into one.
+#[test]
+fn top_bar_tooltips_translate_with_their_count() {
+    use crate::panels::topbar::{filter_tip, unsaved_tip};
+    assert_eq!(filter_tip(1), "Filter bar — 1 active filter");
+    assert_eq!(filter_tip(3), "Filter bar — 3 active filters");
+    assert!(unsaved_tip(1, "disk full").starts_with("1 change saved in memory") && unsaved_tip(1, "disk full").ends_with("would lose it."));
+    assert!(unsaved_tip(2, "disk full").starts_with("2 changes saved in memory") && unsaved_tip(2, "disk full").ends_with("would lose them."));
+    assert_eq!(li_i18n::with_language(Lang::Ja, || filter_tip(0)), "フィルターバー");
+    let spanish = li_i18n::with_language(Lang::Es, || [filter_tip(1), filter_tip(3)]);
+    assert_eq!(spanish, ["Barra de filtros — 1 filtro activo", "Barra de filtros — 3 filtros activos"]);
+}

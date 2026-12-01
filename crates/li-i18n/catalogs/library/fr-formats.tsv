@@ -43,7 +43,8 @@
 	Exported {} point curve preset{}	Export de {} préréglage{} de courbe de points
 	Exported {} preset{}	Export de {} préréglage{}
 	Exporting {} of {total}	Export en cours : {} sur {total}
-	Filter bar — {active} active filter{}	Barre de filtres — {active} filtre{} actif(s)
+	Filter bar — {active} active filter	Barre de filtres — {active} filtre actif
+	Filter bar — {active} active filters	Barre de filtres — {active} filtres actifs
 	Follows {name}	Suit {name}
 	Healed {n} dust spot{}	Correction de {n} tache{} de poussière
 	Import cancelled · {} photo{} added	Import annulé · {} photo{} ajoutée(s)
@@ -132,7 +133,8 @@
 	· {dups} already in the library	· {dups} déjà dans la bibliothèque
 	· {n} photo{}	· {n} photo{}
 	… and {more} more	… et {more} autres
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n} modification(s){0:.0} en mémoire, non écrite(s) sur le disque : {e}\nLocal Image réessaie automatiquement ; quitter maintenant les ferait perdre.{1:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n} modification en mémoire, non écrite sur le disque : {e}\nLocal Image réessaie automatiquement ; quitter maintenant la ferait perdre.
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n} modifications en mémoire, non écrites sur le disque : {e}\nLocal Image réessaie automatiquement ; quitter maintenant les ferait perdre.
 	{start}–{end} · {n} photos	{start}–{end} · {n} photos
 	Skipped {n} headshots without exactly one face	Skipped {n} headshots without exactly one face
 	Faces: {done} of {total}	Faces: {done} of {total}
