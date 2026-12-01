@@ -8177,8 +8177,8 @@
         {
           "name": "PhotoCraft",
           "used_for": "Notes (Anno) and the measurement scale (resource 1074) through PSD: verbatim while unchanged, regenerated after edits.",
-          "upstream": "crates/io/tests/it/annotations.rs (local deviation: the unreadable-Anno test doc states the behaviour in place of upstream's issue history; the missing-corpus message says the corpus is copied in by hand (licenses/photocraft-ATTRIBUTION.md) instead of naming cargo xtask corpus, which Local Image's xtask lacks)",
-          "commit": "a6428d3dfbf86d3275fcbeac94099070a6793a6d",
+          "upstream": "crates/io/tests/annotations.rs (local deviation: the unreadable-Anno test doc states the behaviour in place of upstream's issue history; the missing-corpus message says the corpus is copied in by hand (licenses/photocraft-ATTRIBUTION.md) instead of naming cargo xtask corpus, which Local Image's xtask lacks)",
+          "commit": "4f33c8152485cc940785a74db81fbd6b54ac9a08",
           "ours": "crates/pc-io/tests/it/annotations.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
@@ -8187,7 +8187,7 @@
             "licenses/photocraft-LICENSE-MIT",
             "licenses/photocraft-NOTICE"
           ],
-          "url": "https://github.com/storytold/photocraft/blob/a6428d3dfbf86d3275fcbeac94099070a6793a6d/crates/io/tests/it/annotations.rs"
+          "url": "https://github.com/storytold/photocraft/blob/4f33c8152485cc940785a74db81fbd6b54ac9a08/crates/io/tests/annotations.rs"
         },
         {
           "name": "PhotoCraft",
