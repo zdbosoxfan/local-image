@@ -1369,6 +1369,7 @@ fn cancel_from_another_thread_ends_a_long_predict_promptly() {
     let t = std::time::Instant::now();
     assert!(seg.predict(&photo, w, h).unwrap().is_some());
     let full = t.elapsed();
+    assert!(full >= std::time::Duration::from_millis(30), "the full run ({full:?}) is too short to time a cancel");
     let flag = AtomicBool::new(false);
     let t = std::time::Instant::now();
     let r = std::thread::scope(|sc| {
@@ -1380,7 +1381,7 @@ fn cancel_from_another_thread_ends_a_long_predict_promptly() {
     let cancelled_after = t.elapsed();
     assert!(is_cancelled(&r.unwrap_err()));
     // One stage of twelve plus scheduling noise; generous for a loaded machine.
-    assert!(cancelled_after < full.mul_f32(0.8) || full < std::time::Duration::from_millis(30), "cancelled after {cancelled_after:?}, full run {full:?}");
+    assert!(cancelled_after < full.mul_f32(0.8), "cancelled after {cancelled_after:?}, full run {full:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
 
