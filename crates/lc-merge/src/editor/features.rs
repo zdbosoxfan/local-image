@@ -262,6 +262,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn brief_pairs_and_rng_stay_fixed() {
+        // SplitMix64 reference output for seed 0.
+        assert_eq!(Rng(0).next(), 0xE220_A839_7B1D_CDAF);
+        let fold = pairs().iter().flatten().fold(0xCBF2_9CE4_8422_2325u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100_0000_01B3));
+        assert_eq!(fold, 0x91FB_B2BA_91FA_AC86);
+    }
+
     /// Deterministic textured test image: blobs of varying brightness.
     fn texture(w: usize, h: usize) -> Vec<f32> {
         let mut rng = Rng(42);
