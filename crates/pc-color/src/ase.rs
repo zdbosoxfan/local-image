@@ -26,10 +26,21 @@ pub struct Palette {
     pub swatches: Vec<Swatch>,
     pub groups: Vec<Group>,
 }
+impl Palette {
+    /// Ungrouped swatches, then each group's swatches in order.
+    pub(crate) fn all_swatches(&self) -> impl Iterator<Item = &Swatch> {
+        self.swatches.iter().chain(self.groups.iter().flat_map(|g| &g.swatches))
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReadResult {
     pub palette: Palette,
     pub warnings: Vec<String>,
+}
+/// Whether a swatch file can hold `c`: opaque, with every component in `0..=1` (which rules out
+/// NaN and infinities).
+pub(crate) fn opaque_and_bounded(c: &Color) -> bool {
+    c.alpha == 1. && c.c.iter().all(|x| (0.0..=1.0).contains(x))
 }
 struct Reader<'a>(&'a [u8]);
 impl<'a> Reader<'a> {
@@ -149,9 +160,6 @@ pub fn read(bytes: &[u8]) -> Result<ReadResult, String> {
         if !body.0.is_empty() {
             return Err("trailing data in known ASE block".into());
         }
-        if entries > MAX_ENTRIES {
-            return Err("ASE entry budget exceeded".into());
-        }
     }
     if !r.0.is_empty() {
         return Err("trailing ASE bytes".into());
@@ -173,7 +181,7 @@ fn block(out: &mut Vec<u8>, kind: u16, body: &[u8]) {
     out.extend(body);
 }
 fn write_swatch(out: &mut Vec<u8>, w: &Swatch) -> Result<(), String> {
-    if w.color.alpha != 1. || w.color.c.iter().any(|v| !v.is_finite() || !(0.0..=1.0).contains(v)) {
+    if !opaque_and_bounded(&w.color) {
         return Err("ASE requires opaque bounded colours".into());
     }
     let mut body = Vec::new();

@@ -1,7 +1,7 @@
 //! Adobe ACO v1/v2. Layout follows Adobe's Photoshop File Formats specification.
 use crate::{
     Color, ColorMode,
-    ase::{MAX_BYTES, MAX_ENTRIES, MAX_NAME, Palette, ReadResult, Swatch},
+    ase::{MAX_BYTES, MAX_ENTRIES, MAX_NAME, Palette, ReadResult, Swatch, opaque_and_bounded},
 };
 struct Reader<'a>(&'a [u8]);
 impl Reader<'_> {
@@ -99,7 +99,7 @@ pub fn read(bytes: &[u8]) -> Result<ReadResult, String> {
 }
 /// Write the Photoshop convention: a v1 section followed by v2 names.
 pub fn write(p: &Palette) -> Result<Vec<u8>, String> {
-    let entries: Vec<_> = p.swatches.iter().chain(p.groups.iter().flat_map(|g| &g.swatches)).collect();
+    let entries: Vec<_> = p.all_swatches().collect();
     if entries.len() > MAX_ENTRIES {
         return Err("ACO entry budget exceeded".into());
     }
@@ -109,7 +109,7 @@ pub fn write(p: &Palette) -> Result<Vec<u8>, String> {
         out.extend((entries.len() as u16).to_be_bytes());
         for w in &entries {
             let c = w.color;
-            if c.alpha != 1. || c.c.iter().any(|x| !x.is_finite() || !(0.0..=1.0).contains(x)) {
+            if !opaque_and_bounded(&c) {
                 return Err("ACO requires opaque bounded colours".into());
             }
             let q = |x: f32| (x * 65535.).round() as u16;
