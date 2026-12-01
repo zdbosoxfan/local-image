@@ -55,9 +55,6 @@ const BASE: usize = 52;
 fn base(doc: &mut Document) -> &mut Layer {
     &mut doc.layers[BASE]
 }
-fn verify(doc: &Document, label: &str, mask_images: bool) {
-    check_native(doc, label, mask_images);
-}
 
 #[test]
 fn sibling_clipping_keeps_fifty_paths_type_and_exact_source_atop_alpha() {
@@ -80,7 +77,7 @@ fn sibling_clipping_keeps_fifty_paths_type_and_exact_source_atop_alpha() {
                 assert!((pixel[c] - expected).abs() < 0.00001, "{pixel:?} expected {expected}");
             }
             assert!((pixel[3] - output_alpha).abs() < 0.00001);
-            verify(&doc, &format!("clipping-{ab}-{count}"), false);
+            check_native(&doc, &format!("clipping-{ab}-{count}"), false);
         }
     }
 }
@@ -131,7 +128,7 @@ fn clipping_geometry_masks_and_stroke_order_keep_vector_artwork() {
         if kind == "cancelled-fill-stroke" {
             assert!(photocraft_compose::flatten(&doc).get(20, 32)[2] > 0.6, "empty fill must retain its stroke");
         }
-        verify(&doc, &format!("clip-{kind}"), matches!(kind, "pixel" | "feather"));
+        check_native(&doc, &format!("clip-{kind}"), matches!(kind, "pixel" | "feather"));
     }
 }
 #[test]
@@ -144,7 +141,7 @@ fn raster_base_alpha_keeps_clipped_vector_children_and_does_not_increase_alpha()
     let pixels = photocraft_compose::flatten(&doc);
     assert!((pixels.get(32, 32)[3] - 0.192).abs() < 0.00001);
     assert!((pixels.get(48, 32)[3] - 0.064).abs() < 0.00001);
-    verify(&doc, "raster-alpha-clipping", true);
+    check_native(&doc, "raster-alpha-clipping", true);
 }
 #[test]
 fn clipping_visibility_orphans_empty_and_partial_dependency_are_explicit() {
@@ -152,7 +149,7 @@ fn clipping_visibility_orphans_empty_and_partial_dependency_are_explicit() {
     base(&mut doc).visible = false;
     let hidden = photocraft_compose::flatten(&doc);
     assert_eq!(hidden.get(32, 32), [0.0; 4]);
-    verify(&doc, "hidden-clipping-base", false);
+    check_native(&doc, "hidden-clipping-base", false);
     base(&mut doc).visible = true;
     doc.layers.remove(BASE);
     // A clipped layer after the retained type would clip to that type. Move
@@ -161,7 +158,7 @@ fn clipping_visibility_orphans_empty_and_partial_dependency_are_explicit() {
     doc.layers.splice(0..0, orphans);
     // CPU treats an orphan clipped layer as an ordinary source, without
     // gathering the next clipped sibling; export must match that behavior.
-    verify(&doc, "orphan-clipped", false);
+    check_native(&doc, "orphan-clipped", false);
     let mut doc = fixture(0.0, 1);
     let child = doc.layers.last().unwrap().id;
     assert!(export::export(&doc, &ExportScope::Selection(vec![child]), &Default::default()).is_err());
@@ -169,7 +166,7 @@ fn clipping_visibility_orphans_empty_and_partial_dependency_are_explicit() {
     assert!(export::export(&doc, &ExportScope::Selection(vec![b, child]), &Default::default()).is_ok());
     let empty = ShapeLayer { fill: Some(Fill::Solid(Color::BLACK)), ..Default::default() };
     base(&mut doc).content = LayerContent::Shape(empty);
-    verify(&doc, "empty-clipping-base", false);
+    check_native(&doc, "empty-clipping-base", false);
 }
 #[test]
 fn isolated_nested_chain_and_dependent_group_keep_their_distinct_boundaries() {
@@ -181,7 +178,7 @@ fn isolated_nested_chain_and_dependent_group_keep_their_distinct_boundaries() {
         g.isolation = GroupIsolation::Isolated;
     }
     doc.layers.push(group);
-    verify(&doc, "nested-native-clipping", false);
+    check_native(&doc, "nested-native-clipping", false);
     let b = doc.layers.len() - 1;
     if let LayerContent::Group(g) = &mut doc.layers[b].content {
         g.isolation = GroupIsolation::NonIsolated;
@@ -551,7 +548,7 @@ fn gamma_off_uniform_text_base_stays_native() {
                 layer.vector_mask = Some(vector);
             }
             let before = doc.clone();
-            verify(&doc, &format!("gamma-off-text-{backdrop}-{kind}"), kind == "soft-mask");
+            check_native(&doc, &format!("gamma-off-text-{backdrop}-{kind}"), kind == "soft-mask");
             assert_eq!(doc, before);
             let text = if let LayerContent::Text(text) = &base(&mut doc).content { text.clone() } else { unreachable!() };
             let coverage = text.cache.as_ref().unwrap();
