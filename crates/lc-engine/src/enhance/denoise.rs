@@ -84,19 +84,7 @@ pub fn infer(
     gpu: bool,
     progress: &(dyn Fn(usize, usize) -> bool + Sync),
 ) -> Result<Vec<[f32; 3]>, String> {
-    infer_for(kind.spec().group.ok_or("model has no function")?, dir, kind, pixels, w, h, gpu, progress)
-}
-fn infer_for(
-    group: li_seg::Group,
-    dir: &std::path::Path,
-    kind: Variant,
-    pixels: &[f32],
-    w: usize,
-    h: usize,
-    gpu: bool,
-    progress: &(dyn Fn(usize, usize) -> bool + Sync),
-) -> Result<Vec<[f32; 3]>, String> {
-    let custom = li_seg::custom(dir, group);
+    let custom = li_seg::custom(dir, kind.spec().group.ok_or("model has no function")?);
     infer_selected(dir, kind, custom.as_ref(), pixels, w, h, gpu, progress)
 }
 fn infer_selected(
@@ -123,7 +111,7 @@ fn infer_selected(
     let metadata = std::fs::metadata(&path).map_err(|e| e.to_string())?;
     let stamp = (metadata.len(), metadata.modified().ok());
     #[cfg(not(target_arch = "wasm32"))]
-    if gpu && lightcraft_gpu::enabled() {
+    if lightcraft_gpu::enabled() {
         let mut cache = GPU_MODEL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if cache.as_ref().is_none_or(|(p, k, st, d)| p != &path || *k != kind || *st != stamp || !d.is_current()) {
             *cache = None;
@@ -146,8 +134,6 @@ fn infer_selected(
             }
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    let _ = gpu;
     Err("AI Denoise requires an available GPU/NPU. Retry after other GPU jobs finish.".into())
 }
 impl Session {
