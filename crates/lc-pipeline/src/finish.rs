@@ -210,8 +210,6 @@ pub fn mask_terms(j: &LocalAdjustments) -> [f32; MASK_TERMS] {
     ]
 }
 
-/// Everything the per-pixel stage computes once per render: the CPU loop below and the GPU kernel
-/// (`lightcraft-gpu`) both read their parameters from here, so the two cannot drift apart.
 /// Internal render boundary; never persisted in settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FinishMode {
@@ -225,6 +223,8 @@ pub enum FinishMode {
     Output,
 }
 
+/// Everything the per-pixel stage computes once per render: the CPU loop below and the GPU kernel
+/// (`lightcraft-gpu`) both read their parameters from here, so the two cannot drift apart.
 pub struct FinishParams {
     pub mode: FinishMode,
     /// Developed-image contrast, independent of the Background tone map.
