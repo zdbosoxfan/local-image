@@ -3,7 +3,6 @@
 
 mod arch_coverage;
 mod browser_coverage;
-mod browser_oct9_coverage;
 mod catalog_coverage;
 mod cloud_coverage;
 mod comfy_coverage;
