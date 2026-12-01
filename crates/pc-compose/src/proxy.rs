@@ -187,7 +187,7 @@ mod tests {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
-mod feather_proxy_regression {
+mod feather_tests {
     use super::*;
     use photocraft_doc::{Color, ColorMode, LayerMask, SampleType};
 
