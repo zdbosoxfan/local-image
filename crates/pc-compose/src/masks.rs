@@ -300,7 +300,6 @@ fn d2_compositing_half_pixel_feather_blurs() {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::panic)]
 mod retained_input_regression {
     use super::*;
 
