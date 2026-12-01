@@ -286,17 +286,16 @@ mod tests {
         l.vector_mask = Some(VectorMask::new(path));
         let _ = combined_mask(&l, Rect::new(0, 0, 8, 8));
     }
-}
 
-#[cfg(test)]
-#[test]
-fn d2_compositing_half_pixel_feather_blurs() {
-    let mut mask = vec![0.0; 81];
-    mask[40] = 1.0;
-    gaussian(&mut mask, 9, 9, 0.5);
-    assert!(mask[40] < 1.0);
-    assert!(mask[39] > 0.0);
-    assert!((mask.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+    #[test]
+    fn d2_compositing_half_pixel_feather_blurs() {
+        let mut mask = vec![0.0; 81];
+        mask[40] = 1.0;
+        gaussian(&mut mask, 9, 9, 0.5);
+        assert!(mask[40] < 1.0);
+        assert!(mask[39] > 0.0);
+        assert!((mask.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+    }
 }
 
 #[cfg(test)]
