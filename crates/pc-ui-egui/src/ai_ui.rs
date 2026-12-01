@@ -1712,7 +1712,9 @@ mod tests {
         assert_ne!(pid, 0);
         assert!(shutdown_engine(), "the started engine is stopped");
         assert!(!CHILD.is_running().unwrap());
-        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists(), "process {pid} is gone (reaped)");
+        // `kill -0` still succeeds on an unreaped zombie, and fails once the pid is reaped.
+        let probe = std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().unwrap();
+        assert!(!probe.success(), "process {pid} is gone (reaped)");
         assert!(!shutdown_engine(), "nothing to stop the second time (a user-started ComfyUI is never touched)");
     }
 
