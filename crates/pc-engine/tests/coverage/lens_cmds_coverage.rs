@@ -120,10 +120,10 @@ fn apply_to_surface_known_and_unknown_ids() {
     let s = make_session(8);
     let (_, surf, bounds) = active_surface(&s);
 
-    assert!(apply_to_surface(LENS, &json!({}), &surf, bounds).is_some());
-    assert!(apply_to_surface(WIDE, &json!({"constraints": []}), &surf, bounds).is_some());
-    assert!(apply_to_surface(RAW, &json!({}), &surf, bounds).is_some());
-    assert!(apply_to_surface("filter.unknown", &json!({}), &surf, bounds).is_none());
+    assert!(matches!(apply_to_surface(LENS, &json!({}), &surf, bounds), Ok(Some(_))));
+    assert!(matches!(apply_to_surface(WIDE, &json!({"constraints": []}), &surf, bounds), Ok(Some(_))));
+    assert!(matches!(apply_to_surface(RAW, &json!({}), &surf, bounds), Ok(Some(_))));
+    assert!(matches!(apply_to_surface("filter.unknown", &json!({}), &surf, bounds), Ok(None)));
 }
 
 #[test]
