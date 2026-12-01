@@ -162,7 +162,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
 
 #[cfg(test)]
 #[test]
-fn ds2_inline_job_does_not_report_an_unrelated_failure() {
+fn inline_job_does_not_report_an_unrelated_failure() {
     use crate::enhance::{JobKind, Outcome};
     let mut session = Session::with_demo();
     let photo = session.visible_cloned()[0];

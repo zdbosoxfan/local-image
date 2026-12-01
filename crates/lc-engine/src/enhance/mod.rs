@@ -360,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn bugfix_save_o047_cancel_during_saving_discards_successful_outcome() {
+    fn cancel_during_saving_discards_a_successful_outcome() {
         let mut e = Enhance::default();
         let job = e.spawn(
             PhotoId(1),
