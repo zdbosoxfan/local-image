@@ -156,7 +156,7 @@ fn identity_warp_keeps_the_straight_colour_of_a_half_transparent_pixel() {
     let px = out.pixel(0, 0);
     // Output should have unpremultiplied color (same as input), but alpha preserved.
     assert!((px[0] - 1.0).abs() < 1e-6);
-    assert!(px[3] - 0.5 < 1e-6);
+    assert!((px[3] - 0.5).abs() < 1e-6);
 }
 
 #[test]
