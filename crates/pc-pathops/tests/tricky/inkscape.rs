@@ -14,7 +14,7 @@ fn text<'a>(value: &'a Value, name: &str) -> Result<&'a str, String> {
     value[name].as_str().ok_or_else(|| format!("missing string {name}"))
 }
 fn cases() -> Result<Vec<Value>, Box<dyn std::error::Error>> {
-    let manifest: Value = serde_json::from_str(include_str!("../tricky/manifest.json"))?;
+    let manifest: Value = serde_json::from_str(include_str!("manifest.json"))?;
     Ok(manifest["cases"].as_array().ok_or("missing corpus cases")?.clone())
 }
 fn input(case: &Value, which: &str) -> Result<Path, Box<dyn std::error::Error>> {
@@ -121,7 +121,7 @@ fn geometry31_inkscape_goldens_and_shrinking_ratchet() -> TestResult {
             outcomes.push((key, outcome));
         }
     }
-    let manifest: Value = serde_json::from_str(include_str!("../tricky/manifest.json"))?;
+    let manifest: Value = serde_json::from_str(include_str!("manifest.json"))?;
     for case in manifest["unary_cases"].as_array().ok_or("missing unary cases")? {
         let id = text(case, "id")?;
         let operation = text(case, "operation")?;
@@ -216,7 +216,7 @@ fn geometry31_inkscape_goldens_and_shrinking_ratchet() -> TestResult {
             },
         ));
     }
-    let raw: Vec<Value> = serde_json::from_str(include_str!("../tricky/goldens/ratchet.json"))?;
+    let raw: Vec<Value> = serde_json::from_str(include_str!("goldens/ratchet.json"))?;
     let ratchet: Result<Vec<_>, String> = raw.iter().map(|v| Ok((text(v, "case")?.to_owned(), text(v, "reason")?.to_owned()))).collect();
     for (id, outcome) in &outcomes {
         if !matches!(outcome, Outcome::Passed) {
@@ -249,7 +249,7 @@ fn reference_regions(golden: &Value) -> Result<Vec<Path>, Box<dyn std::error::Er
 
 #[test]
 fn geometry31_unary_oracle_inputs_record_offsets_stroke_units_and_simplify_options() -> TestResult {
-    let manifest: Value = serde_json::from_str(include_str!("../tricky/manifest.json"))?;
+    let manifest: Value = serde_json::from_str(include_str!("manifest.json"))?;
     let cases = manifest["unary_cases"].as_array().ok_or("missing unary cases")?;
     assert_eq!(cases.len(), 45);
     let mut ids = BTreeSet::new();
