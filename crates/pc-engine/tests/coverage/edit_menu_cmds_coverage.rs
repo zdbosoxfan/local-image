@@ -47,10 +47,7 @@ fn session_execute_preset_manager_rename_brush_by_index() {
     let mut s = Session::new();
     let list = s.execute("edit.presets.presetManager", json!({"action":"list","kind":"brushes"})).unwrap();
     let brushes = list["brushes"].as_array().unwrap();
-    if brushes.is_empty() {
-        return;
-    }
-
+    assert!(!brushes.is_empty(), "the built-in brush presets are missing");
     let res = s.execute("edit.presets.presetManager", json!({"action":"rename","kind":"brushes","index":0,"newName":"Integration Test Brush"})).unwrap();
     let names = res["brushes"].as_array().unwrap();
     assert!(names.iter().any(|n| n.as_str() == Some("Integration Test Brush")));

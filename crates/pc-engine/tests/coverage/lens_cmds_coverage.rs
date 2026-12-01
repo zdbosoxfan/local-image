@@ -99,11 +99,11 @@ fn camera_raw_surface_identity_and_non_identity() {
 
     let identity = raw_params(RAW, &json!({})).unwrap();
     let srgb = photocraft_cms::Builtin::Srgb.profile();
-    let out_id = camera_raw_surface_in(&surf, bounds, &identity, srgb).unwrap_or_else(|_| surf.clone());
+    let out_id = camera_raw_surface_in(&surf, bounds, &identity, srgb).expect("identity camera raw");
     assert_eq!(out_id, surf, "identity should return clone");
 
     let non_id = raw_params(RAW, &json!({"exposure": 1.0, "vibrance": 30})).unwrap();
-    let out_non = camera_raw_surface_in(&surf, bounds, &non_id, srgb).unwrap_or_else(|_| surf.clone());
+    let out_non = camera_raw_surface_in(&surf, bounds, &non_id, srgb).expect("camera raw");
     assert_ne!(out_non, surf, "non-identity should change surface");
 
     for (x, y) in [(0, 0), (10, 10), (20, 20), (39, 29)] {
