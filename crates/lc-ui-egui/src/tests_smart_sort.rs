@@ -719,7 +719,7 @@ fn export_preset_names_show_untranslated() {
     h.step();
     h.step();
     click(&mut h, "smartSort:exportPreset");
-    let painted = crate::tests_people::ds2_painted_text(&h);
+    let painted = super::tests_develop_c::texts(&h);
     assert!(painted.contains("Wedding"), "{painted}");
     assert!(!painted.contains("Hochzeit"), "{painted}");
     assert!(painted.contains("Originale kopieren"), "{painted}");
