@@ -146,11 +146,7 @@ impl Session {
                     let ops: Vec<Op> = ops.into_iter().filter_map(|o| keep(o, id)).collect();
                     (!ops.is_empty()).then_some(Op::Batch { ops })
                 }
-                op => {
-                    let mut ids = Vec::new();
-                    op.photo_ids(&mut |i| ids.push(i));
-                    (ids.is_empty() || ids.iter().any(|i| *i != id)).then_some(op)
-                }
+                op => op_scope(&op, id).1.then_some(op),
             }
         }
         let ops = std::mem::take(&mut self.pending_log);
