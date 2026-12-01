@@ -90,6 +90,21 @@ fn edit_color(ui: &mut egui::Ui, c: &mut Color) -> bool {
         false
     }
 }
+/// Red, green and blue rows for an RGB colour; other colour modes show none.
+fn rgb_rows(ui: &mut egui::Ui, c: &mut Color) -> bool {
+    let mut changed = false;
+    if c.mode == photocraft_doc::ColorMode::Rgb {
+        for (index, label) in [(0, tl!("Swatch Red")), (1, tl!("Swatch Green")), (2, tl!("Swatch Blue"))] {
+            ui.horizontal(|ui| {
+                ui.label(label);
+                let r = ui.add(egui::DragValue::new(&mut c.c[index]).range(0.0..=1.0).speed(0.01));
+                changed |= r.changed();
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, label));
+            });
+        }
+    }
+    changed
+}
 /// The Document Palette tab: the active document's swatch book, with live canvas preview;
 /// Apply commits one undoable `swatch.document.edit`.
 pub(crate) fn app_tab(app: &mut crate::PhotocraftApp, ui: &mut egui::Ui) -> std::result::Result<(), String> {
@@ -279,16 +294,7 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
                 match &mut swatch.paint {
                     Fill::Solid(c) => {
                         changed |= edit_color(ui, c);
-                        if c.mode == photocraft_doc::ColorMode::Rgb {
-                            for (index, label) in [(0, tl!("Swatch Red")), (1, tl!("Swatch Green")), (2, tl!("Swatch Blue"))] {
-                                ui.horizontal(|ui| {
-                                    ui.label(label);
-                                    let r = ui.add(egui::DragValue::new(&mut c.c[index]).range(0.0..=1.0).speed(0.01));
-                                    changed |= r.changed();
-                                    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, label));
-                                });
-                            }
-                        }
+                        changed |= rgb_rows(ui, c);
                         changed |= ui.checkbox(&mut swatch.global, tl!("Global Colour")).changed();
                         if ui.checkbox(&mut swatch.spot, tl!("Spot Colour")).changed() {
                             changed = true;
@@ -307,16 +313,7 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
                                 ui.horizontal(|ui| {
                                     changed |= ui.add(egui::DragValue::new(at).range(0.0..=1.0)).changed();
                                     changed |= edit_color(ui, c);
-                                    if c.mode == photocraft_doc::ColorMode::Rgb {
-                                        for (index, label) in [(0, tl!("Swatch Red")), (1, tl!("Swatch Green")), (2, tl!("Swatch Blue"))] {
-                                            ui.horizontal(|ui| {
-                                                ui.label(label);
-                                                let r = ui.add(egui::DragValue::new(&mut c.c[index]).range(0.0..=1.0).speed(0.01));
-                                                changed |= r.changed();
-                                                r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, label));
-                                            });
-                                        }
-                                    }
+                                    changed |= rgb_rows(ui, c);
                                 });
                             });
                         }
