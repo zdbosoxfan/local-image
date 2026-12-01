@@ -869,7 +869,7 @@ fallback = "f"
     }
 
     #[test]
-    fn ds_finding_dependency_audit_forces_plain_output() {
+    fn dependency_tree_command_disables_colour() {
         let command = dependency_tree_command();
         let args: Vec<_> = command.get_args().collect();
         assert!(args.windows(2).any(|a| a == ["--color", "never"]));
@@ -1360,7 +1360,7 @@ mod tests {
     }
 
     #[test]
-    fn ds2_contact_sheet_command_only_selects_packages_with_libraries() {
+    fn contact_sheet_command_selects_only_library_packages() {
         let root = root();
         let command = tool_icon_command(&root);
         let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();

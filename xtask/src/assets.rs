@@ -196,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn ds_finding_directory_globs_and_root_notices() {
+    fn brace_directory_globs_and_bare_licence_paths() {
         assert!(matches("assets/{icons,photos}/*/", "assets/icons/color/brush.svg"));
         assert!(!matches("assets/icons/*/", "assets/photos/color/brush.svg"));
         assert_eq!(licence_paths("[licence](LICENSE.txt)"), ["LICENSE.txt"]);
