@@ -18,11 +18,8 @@ use photocraft_export_common::{
 use photocraft_geom::Rect;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-#[path = "export/paint.rs"]
 mod paint;
-#[path = "export/text.rs"]
 mod text;
-#[path = "export/xmp.rs"]
 mod xmp;
 pub use xmp::FileInfo;
 pub type Result<T> = std::result::Result<T, ExportError>;
@@ -222,6 +219,23 @@ fn needs_paint_projection(layer: &Layer) -> bool {
     false
 }
 
+/// The first feature on this layer that only the shared projection can evaluate.
+fn projected_feature(layer: &Layer) -> Option<&'static str> {
+    if !layer.vector.corners.is_empty() {
+        Some("corners")
+    } else if layer.vector.on_path.is_some() {
+        Some("path text")
+    } else if layer.vector.live.is_some() {
+        Some("live geometry")
+    } else if matches!(layer.content, LayerContent::Symbol(_)) {
+        Some("symbols")
+    } else if needs_paint_projection(layer) {
+        Some("paint raster")
+    } else {
+        None
+    }
+}
+
 fn project(layers: &mut [Layer], original: &Document, cx: &ExportContext<'_>, depth: usize) -> Result<()> {
     if depth > photocraft_doc::MAX_GROUP_DEPTH {
         return Err(ExportError::Budget("projection depth"));
@@ -231,27 +245,9 @@ fn project(layers: &mut [Layer], original: &Document, cx: &ExportContext<'_>, de
         if !layer.visible {
             continue;
         }
-        let feature = if !layer.vector.corners.is_empty() {
-            Some("corners")
-        } else if layer.vector.on_path.is_some() {
-            Some("path text")
-        } else if layer.vector.live.is_some() {
-            Some("live geometry")
-        } else if matches!(layer.content, LayerContent::Symbol(_)) {
-            Some("symbols")
-        } else if needs_paint_projection(layer) {
-            Some("paint raster")
-        } else {
-            None
-        };
-        if let Some(feature) = feature {
+        if let Some(feature) = projected_feature(layer) {
             *layer = cx.projection.ok_or(ExportError::Projection(feature))?.layer(original, layer)?.ok_or(ExportError::Projection(feature))?;
-            if !layer.vector.corners.is_empty()
-                || layer.vector.on_path.is_some()
-                || layer.vector.live.is_some()
-                || matches!(layer.content, LayerContent::Symbol(_))
-                || needs_paint_projection(layer)
-            {
+            if projected_feature(layer).is_some() {
                 return Err(invalid("projection retained unevaluated metadata"));
             }
         }
@@ -601,7 +597,7 @@ impl Writer<'_, '_, '_> {
             let result = (|| {
                 if let Some(p) = &l.vector.clip {
                     let clip = normalized_fill(l, p, self.rect)?;
-                    if let Some(p) = pdf_path(&clip)? {
+                    if let Some(p) = pdf_path(&clip) {
                         s.push_clip_path(&p, &rule(clip.fill_rule));
                         pushes += 1;
                     } else {
@@ -609,7 +605,7 @@ impl Writer<'_, '_, '_> {
                     }
                 }
                 if let Some(a) = l.artboard()
-                    && let Some(p) = pdf_path(&rect_path(a.rect))?
+                    && let Some(p) = pdf_path(&rect_path(a.rect))
                 {
                     s.push_clip_path(&p, &krilla::paint::FillRule::NonZero);
                     pushes += 1;
@@ -627,7 +623,7 @@ impl Writer<'_, '_, '_> {
                     } else {
                         let p = normalized_fill(l, &m.path, self.rect)?;
                         if m.density == 1.0 {
-                            if let Some(path) = pdf_path(&p)? {
+                            if let Some(path) = pdf_path(&p) {
                                 s.push_clip_path(&path, &rule(p.fill_rule));
                                 pushes += 1;
                             } else {
@@ -636,8 +632,8 @@ impl Writer<'_, '_, '_> {
                         } else {
                             let mut builder = s.stream_builder();
                             let mut ms = builder.surface();
-                            draw_solid(&mut ms, &rect_path(self.rect), photocraft_doc::Color::WHITE, 1.0 - m.density)?;
-                            draw_solid(&mut ms, &p, photocraft_doc::Color::WHITE, 1.0)?;
+                            draw_solid(&mut ms, &rect_path(self.rect), photocraft_doc::Color::WHITE, 1.0 - m.density);
+                            draw_solid(&mut ms, &p, photocraft_doc::Color::WHITE, 1.0);
                             ms.finish();
                             let mask = krilla::mask::Mask::new(builder.finish(), krilla::mask::MaskType::Alpha);
                             s.push_mask(mask);
@@ -663,7 +659,7 @@ impl Writer<'_, '_, '_> {
                                 photocraft_doc::ArtboardBackground::Transparent => None,
                             };
                             if let Some(c) = c {
-                                draw_solid(s, &rect_path(a.rect), c, 1.0)?;
+                                draw_solid(s, &rect_path(a.rect), c, 1.0);
                             }
                         }
                         self.layers(s, &g.children, depth + 1)
@@ -703,7 +699,7 @@ impl Writer<'_, '_, '_> {
     }
     fn path_fill(&mut self, s: &mut Surface<'_>, layer: &Layer, path: &Path, fill: &Fill, opacity: f32) -> Result<()> {
         let p = normalized_fill(layer, path, self.rect)?;
-        let Some(pdf) = pdf_path(&p)? else {
+        let Some(pdf) = pdf_path(&p) else {
             return Ok(());
         };
         let (paint, alpha) = paint::convert(self.doc, fill, path, self.cx)?;
@@ -718,7 +714,7 @@ impl Writer<'_, '_, '_> {
         }
         if st.align != photocraft_doc::StrokeAlign::Center && path.subpaths.iter().all(|s| s.closed) {
             let p = photocraft_pathops::outline_stroke(path, st, 0.01).map_err(|e| path_error(layer, e))?;
-            let Some(pdf) = pdf_path(&p)? else {
+            let Some(pdf) = pdf_path(&p) else {
                 return Ok(());
             };
             let (paint, alpha) = paint::convert(self.doc, &st.paint, path, self.cx)?;
@@ -727,7 +723,7 @@ impl Writer<'_, '_, '_> {
             s.draw_path(&pdf);
             return Ok(());
         }
-        let Some(p) = pdf_path(path)? else {
+        let Some(p) = pdf_path(path) else {
             return Ok(());
         };
         let (paint, alpha) = paint::convert(self.doc, &st.paint, path, self.cx)?;
@@ -829,7 +825,7 @@ fn rect_path(r: Rect) -> Path {
         (r.x0 as f64, r.y1 as f64),
     ])])
 }
-fn pdf_path(p: &Path) -> Result<Option<krilla::geom::Path>> {
+fn pdf_path(p: &Path) -> Option<krilla::geom::Path> {
     let mut b = PathBuilder::new();
     for sub in &p.subpaths {
         let Some(first) = sub.knots.first() else {
@@ -855,15 +851,14 @@ fn pdf_path(p: &Path) -> Result<Option<krilla::geom::Path>> {
             b.close();
         }
     }
-    Ok(b.finish())
+    b.finish()
 }
-fn draw_solid(s: &mut Surface<'_>, p: &Path, c: photocraft_doc::Color, opacity: f32) -> Result<()> {
-    if let Some(p) = pdf_path(p)? {
+fn draw_solid(s: &mut Surface<'_>, p: &Path, c: photocraft_doc::Color, opacity: f32) {
+    if let Some(p) = pdf_path(p) {
         s.set_stroke(None);
         s.set_fill(Some(krilla::paint::Fill { paint: paint::color(&c).into(), opacity: norm(c.alpha * opacity), rule: Default::default() }));
         s.draw_path(&p);
     }
-    Ok(())
 }
 fn draw_image(s: &mut Surface<'_>, pixels: Vec<u8>, rect: Rect) -> Result<()> {
     let size = krilla::geom::Size::from_wh(rect.width() as f32, rect.height() as f32).ok_or_else(|| invalid("image size is invalid"))?;
@@ -871,70 +866,6 @@ fn draw_image(s: &mut Surface<'_>, pixels: Vec<u8>, rect: Rect) -> Result<()> {
     s.draw_image(krilla::image::Image::from_rgba8(pixels, rect.width(), rect.height()), size);
     s.pop();
     Ok(())
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
-    use super::*;
-    #[test]
-    fn dsfix_selected_empty_artboard_exports_its_background() {
-        let mut doc = Document::new("board", photocraft_geom::Size::new(100, 100), photocraft_doc::ColorMode::Rgb, photocraft_doc::SampleType::U8);
-        let mut layer = Layer::group("board", vec![]);
-        if let LayerContent::Group(g) = &mut layer.content {
-            let mut board = photocraft_doc::Artboard::new(Rect::new(10, 20, 50, 60));
-            board.background = photocraft_doc::ArtboardBackground::White;
-            g.artboard = Some(board);
-        }
-        let id = layer.id;
-        doc.layers.push(layer);
-        let bytes = export(&doc, &ExportScope::Selection(vec![id]), &ExportOptions::default()).unwrap().bytes;
-        let pdf = hayro_syntax::Pdf::new(bytes).unwrap();
-        assert_eq!(pdf.pages()[0].base_dimensions(), (40., 40.));
-    }
-    #[test]
-    fn dsfix_raster_text_bounds_include_warped_ink() {
-        let mut doc = Document::new("warped", photocraft_geom::Size::new(256, 256), photocraft_doc::ColorMode::Rgb, photocraft_doc::SampleType::U8);
-        let text = photocraft_doc::TextLayer {
-            text: "HHHH".into(),
-            size_pt: 24.,
-            transform: photocraft_doc::Affine::translate(100., 100.),
-            warp: Some(photocraft_doc::text::TextWarp { style: "warpArc".into(), value: 70., ..Default::default() }),
-            ..Default::default()
-        };
-        let mut engine = photocraft_text::TextEngine::new();
-        let layout = engine.layout(&text, doc.resolution_dpi);
-        let warp = photocraft_text::render::layout_warp(&layout, text.warp.as_ref());
-        let expected = photocraft_text::render::ink_rect_warped(&layout, &text.transform, warp.as_ref());
-        assert_ne!(expected, photocraft_text::render::ink_rect(&layout, &text.transform));
-        doc.layers.push(Layer::new("type", LayerContent::Text(text)));
-        let mut cx = ExportContext { cancelled: &|| false, projection: None, text: &mut engine };
-        assert_eq!(layer_bounds(&doc.layers, &doc, &mut cx).unwrap(), expected);
-    }
-    #[test]
-    fn dsfix_raster_layer_embeds_only_its_content_bounds() {
-        use hayro_syntax::object::{Name, Object};
-        let mut doc = Document::new("bounded image", photocraft_geom::Size::new(1000, 1000), photocraft_doc::ColorMode::Rgb, photocraft_doc::SampleType::U8);
-        let mut pixels = photocraft_doc::Surface::new(doc.pixel_format());
-        pixels.write_region(Rect::new(40, 60, 48, 64), &vec![1.; 8 * 4 * 4]);
-        doc.layers.push(Layer::new("small image", LayerContent::Raster(pixels)));
-        let bytes = export(&doc, &ExportScope::Document, &ExportOptions::default()).unwrap().bytes;
-        let pdf = hayro_syntax::Pdf::new(bytes).unwrap();
-        let sizes: Vec<_> = pdf
-            .objects()
-            .into_iter()
-            .filter_map(|o| {
-                if let Object::Stream(s) = o {
-                    (s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n| n.as_ref() == b"Image"))
-                        .then(|| (s.dict().get::<u32>(b"Width").unwrap(), s.dict().get::<u32>(b"Height").unwrap()))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        assert!(!sizes.is_empty());
-        assert!(sizes.iter().all(|s| *s == (8, 4)), "{sizes:?}");
-    }
 }
 
 fn pass_through_matches_isolated(children: &[Layer]) -> bool {
@@ -957,9 +888,7 @@ fn pass_through_matches_isolated(children: &[Layer]) -> bool {
             }
     })
 }
-#[test]
-fn native_blend_matches_shared_native_set() {
-    for mode in BlendMode::LAYER_MODES.into_iter().chain([BlendMode::PassThrough]) {
-        assert_eq!(native_blend(mode).is_some(), photocraft_export_common::native_blend(mode), "{mode:?}");
-    }
-}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests;

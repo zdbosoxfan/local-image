@@ -44,8 +44,14 @@ fn has_paths(pdf: &Pdf) -> bool {
         false
     })
 }
+fn image_streams(pdf: &Pdf) -> impl Iterator<Item = Stream<'_>> {
+    pdf.objects().into_iter().filter_map(|o| match o {
+        Object::Stream(s) if s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n| n.as_ref() == b"Image") => Some(s),
+        _ => None,
+    })
+}
 fn images(pdf: &Pdf) -> usize {
-    pdf.objects().into_iter().filter(|o| matches!(o,Object::Stream(s) if s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n|n.as_ref()==b"Image"))).count()
+    image_streams(pdf).count()
 }
 fn files(bytes: &[u8], label: &str) -> PathBuf {
     let dir = std::env::current_dir().unwrap().join("target/refvec/pdf21");
@@ -255,8 +261,8 @@ fn pdf_export_group_opacity_clips_and_vector_density_stay_vector() {
     g.opacity = 0.5;
     g.blend = photocraft_doc::BlendMode::Normal;
     g.vector.clip = Some(photocraft_vector::shapes::rect(24., 24., 96., 72.));
-    // The compositor does not consume vector.clip until the shared display bridge lands;
-    // oracle uses the equivalent legacy vector mask to independently validate the clip.
+    // The compositor evaluates vector.clip only through a projection provider, so the
+    // oracle sees the same clip as an equivalent vector mask.
     g.vector_mask =
         Some(photocraft_doc::VectorMask { path: photocraft_vector::shapes::rect(24., 24., 96., 72.), enabled: true, linked: true, density: 1., feather: 0. });
     d.layers.push(g);
@@ -452,9 +458,15 @@ fn pdf_export_strokes_dashes_alignment_and_unsupported_warning() {
     let image_rect = photocraft_compose::composite_bounds(&d.layers[0], d.bounds()).unwrap().intersect(&d.bounds());
     let rgba = photocraft_compose::render(&d, image_rect).to_rgba8();
     let rgb = rgba.pixels.as_chunks::<4>().0.iter().flat_map(|p| p[..3].iter().copied()).collect::<Vec<_>>();
-    assert!(pdf.objects().into_iter().any(|o|matches!(o,Object::Stream(s) if s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n|n.as_ref()==b"Image") && s.decoded().is_ok_and(|v|v.as_ref()==rgb.as_slice()))),"embedded fallback RGB equals native compositor exactly");
+    assert!(
+        image_streams(&pdf).any(|s| s.decoded().is_ok_and(|v| v.as_ref() == rgb.as_slice())),
+        "embedded fallback RGB equals native compositor exactly"
+    );
     let alpha = rgba.pixels.as_chunks::<4>().0.iter().map(|p| p[3]).collect::<Vec<_>>();
-    assert!(pdf.objects().into_iter().any(|o|matches!(o,Object::Stream(s) if s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n|n.as_ref()==b"Image") && s.decoded().is_ok_and(|v|v.as_ref()==alpha.as_slice()))),"embedded fallback alpha equals native compositor exactly");
+    assert!(
+        image_streams(&pdf).any(|s| s.decoded().is_ok_and(|v| v.as_ref() == alpha.as_slice())),
+        "embedded fallback alpha equals native compositor exactly"
+    );
     oracle(&d, "diamond-raster-warning");
 }
 #[test]
@@ -522,7 +534,7 @@ fn pdf_export_appearance_stack_and_pattern_use_public_renderer() {
 }
 
 #[test]
-fn review_additional_pdf_selection_of_empty_artboard_keeps_page_and_background() {
+fn pdf_export_of_a_selected_empty_artboard_keeps_page_and_background() {
     let mut doc = scene(rect(), Fill::Solid(Color::BLACK));
     doc.layers.clear();
     let mut board = Layer::group("Empty board", vec![]);
@@ -536,7 +548,7 @@ fn review_additional_pdf_selection_of_empty_artboard_keeps_page_and_background()
     let bytes = export::export(&doc, &ExportScope::Selection(vec![id]), &ExportOptions::default()).unwrap().bytes;
     let pdf = Pdf::new(bytes.clone()).unwrap();
     assert_eq!(pdf.pages()[0].base_dimensions(), (60., 48.));
-    assert_eq!(render(&bytes, "review-empty-board", 96.).get_pixel(40, 32).0, [0, 0, 0]);
+    assert_eq!(render(&bytes, "selected-empty-board", 96.).get_pixel(40, 32).0, [0, 0, 0]);
 }
 
 mod blends;
