@@ -87,7 +87,9 @@ pub fn decode(bytes: &[u8]) -> Result<Raster, String> {
     }
     let u32_at = |o: usize| u32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]) as usize;
     let (w, h) = (u32_at(10), u32_at(14));
-    let n = w.checked_mul(h).and_then(|p| p.checked_mul(c)).filter(|n| *n <= 1 << 31).ok_or("patch file too large")?;
+    // No patch is larger than the largest photo the app opens (library folders can come from elsewhere).
+    let pixels = w.checked_mul(h).filter(|p| *p as u64 <= lightcraft_codecs::DESKTOP_PHOTO_PIXELS).ok_or("patch file too large")?;
+    let n = pixels * c;
     let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&bytes[18..], n * 2).map_err(|e| format!("damaged patch file: {e:?}"))?;
     if raw.len() != n * 2 {
         return Err("damaged patch file (short)".into());
@@ -279,6 +281,16 @@ mod tests {
         assert!((back.data[1] - MAX_LINEAR).abs() < 1e-3);
         assert!((back.data[2] - 1e-5).abs() < 2e-6);
         assert!(decode(b"LIPX").is_err() && decode(b"nope nope nope nope").is_err());
+    }
+
+    #[test]
+    fn files_larger_than_the_largest_photo_are_refused_before_inflating() {
+        let (w, h) = (1u32 << 14, (1u32 << 13) + 1);
+        const { assert!((1u64 << 14) * ((1 << 13) + 1) > lightcraft_codecs::DESKTOP_PHOTO_PIXELS) };
+        let mut file = encode_samples(1, 1, 3, &[0.0; 3]);
+        file[10..14].copy_from_slice(&w.to_le_bytes());
+        file[14..18].copy_from_slice(&h.to_le_bytes());
+        assert_eq!(decode(&file).unwrap_err(), "patch file too large");
     }
 
     #[test]
