@@ -707,7 +707,7 @@ mod gpu_test_support;
 mod dense_budget_tests;
 
 #[cfg(test)]
-mod hotfix_critical_tests;
+mod vector_live_editability_tests;
 
 #[cfg(test)]
 mod layer_command_tests;
