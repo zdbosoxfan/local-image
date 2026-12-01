@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mode="${1:-run}"
 case "$mode" in
-    run|--verify|--debug|--logs|--telemetry) ;;
-    *) echo "usage: $0 [run|--verify|--debug|--logs|--telemetry]" >&2; exit 2 ;;
+    run|--verify|--debug|--logs) ;;
+    *) echo "usage: $0 [run|--verify|--debug|--logs]" >&2; exit 2 ;;
 esac
 pkill -x local-image || true
 cargo xtask package macos
@@ -18,7 +18,7 @@ case "$mode" in
         sleep 1
         pgrep -x local-image >/dev/null
         ;;
-    --logs|--telemetry)
+    --logs)
         exec /usr/bin/log stream --info --style compact --predicate 'process == "local-image"'
         ;;
 esac
