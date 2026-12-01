@@ -14,8 +14,6 @@ use crate::Session;
 pub const LCPRESET_EXT: &str = "lcpreset";
 /// The `format` tag of a `.lcpreset` file.
 pub const LCPRESET_FORMAT: &str = "lightcraft.preset";
-/// Larger files aren't presets (or bundles of them) and are not imported.
-pub const MAX_PRESET_FILE: u64 = 64 << 20;
 
 /// A `.lcpreset` file: one or more presets with their groups.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -627,13 +625,11 @@ mod tests {
         s.execute("preset.create", &json!({"name": "Padded"})).unwrap();
         let file = d.join("padded.lcpreset");
         s.execute("preset.export", &json!({"path": file.to_string_lossy()})).unwrap();
-        // still valid JSON: trailing whitespace past the cap
-        let mut bytes = std::fs::read(&file).unwrap();
-        bytes.resize(MAX_PRESET_FILE as usize + 1, b' ');
-        std::fs::write(&file, bytes).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&file).unwrap().set_len(li_fs::read::MAX_FILE_BYTES + 1).unwrap();
         let r = Session::new().execute("preset.import", &json!({"paths": [d.to_string_lossy()]})).unwrap();
         assert_eq!(r["imported"], json!([]), "{}", r["imported"]);
         assert_eq!(r["failed"][0][0], file.to_string_lossy().as_ref());
+        assert!(r["failed"][0][1].as_str().unwrap().contains("memory limit"), "{}", r["failed"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 
