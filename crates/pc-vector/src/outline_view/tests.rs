@@ -84,3 +84,9 @@ fn refuses_curves_whose_flattening_exceeds_the_point_budget() {
     let err = Outline::new(&zigzag(64, 1e7, 1e7), Affine::IDENTITY, Rect::new(0, 0, 32, 32)).err().unwrap();
     assert!(err.contains("point budget"), "{err}");
 }
+#[test]
+fn straight_segments_with_handles_on_the_chord_flatten_to_one_piece() {
+    let outline = Outline::new(&zigzag(64, 1e7, 0.), Affine::IDENTITY, Rect::new(0, 0, 32, 32)).unwrap();
+    assert!(outline.hit(Point::new(5e6, 0.), 0.5).unwrap());
+    assert!(!outline.hit(Point::new(5e6, 2.), 0.5).unwrap());
+}
