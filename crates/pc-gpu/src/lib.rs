@@ -1,4 +1,4 @@
-//! GPU compositor (architecture §7.2, milestone M5).
+//! GPU compositor.
 //!
 //! Renders a [`Document`] with wgpu, producing the same straight-alpha composite as the CPU
 //! reference (`photocraft-compose`) within ~1/255:
@@ -39,6 +39,7 @@ pub mod bounds;
 mod fx;
 pub mod plan;
 pub mod plan_cache;
+pub mod scaled_view;
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -490,11 +491,6 @@ fn uniform_entry(binding: u32, size: u64) -> wgpu::BindGroupLayoutEntry {
 /// The compositor's WGSL source (exposed for validation in tests).
 pub const SHADER: &str = include_str!(concat!(env!("OUT_DIR"), "/compose.wgsl"));
 
-/// The assembled compositor shader, including the shared display helpers.
-pub fn shader_source() -> &'static str {
-    SHADER
-}
-
 /// Pass-level resources resolved for one page cell: resident pages (texture, mask) and effect
 /// maps (view and region) per pass.
 struct Bound {
@@ -707,7 +703,6 @@ impl Compositor {
     pub fn set_texture_limit(&mut self, max: u32) {
         let tile = TILE_SIZE as u32;
         self.plans = Default::default();
-        self.texture_groups.clear();
         self.max_dim = max.min(self.device_max).max(tile);
         let mut page = tile;
         while page * 2 <= self.max_dim.min(PAGE) {
@@ -715,15 +710,7 @@ impl Compositor {
         }
         self.page = page;
         self.chunk = CHUNK.min(page);
-        self.texture_groups.clear();
-        self.uniforms.clear();
-        self.luts.clear();
-        self.pool.clear();
-        self.residents.clear();
-        self.fx.clear();
-        self.noise.clear();
-        self.temps.clear();
-        self.patterns.clear();
+        self.forget_all();
     }
 
     /// The page side layer surfaces are stored in.
@@ -1059,10 +1046,10 @@ impl Compositor {
         region: Rect,
         sink: &mut dyn FnMut(&mut wgpu::CommandEncoder, ChunkOut<'_>),
     ) -> Result<Stats, Unsupported> {
+        self.admit_compute()?;
         self.encode_inner(device, queue, encoder, doc, region, sink, false)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn admit_compute(&self) -> Result<(), Unsupported> {
         if !li_gpu::device::compute_allowed() {
             return Err(Unsupported("GPU compute disabled by the shell's CPU rendering policy".into()));
@@ -1086,10 +1073,6 @@ impl Compositor {
         sink: &mut dyn FnMut(&mut wgpu::CommandEncoder, ChunkOut<'_>),
         flush: bool,
     ) -> Result<Stats, Unsupported> {
-        self.admit_compute()?;
-        if let Some(f) = self.fault() {
-            return Err(Unsupported(f.to_string()));
-        }
         // CMYK layers convert through the document's own CMYK profile (uploads and plan colours).
         let space = photocraft_compose::cmyk_space(doc);
         self.cmyk = space.as_ref().map_or(0, |s| s.id);
@@ -2085,8 +2068,8 @@ impl Compositor {
     }
 }
 
-/// A start time when `PHOTOCRAFT_FX_TRACE=1` (it prints the CPU time of effect shapes and
-/// distance fields); never on wasm.
+/// A start time when `PHOTOCRAFT_FX_TRACE=1` (the CPU time of effect shapes and distance
+/// fields is then logged at debug level); never on wasm.
 fn web_time_now() -> Option<std::time::Instant> {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -2407,15 +2390,4 @@ mod tests {
     fn grid_rounds_out() {
         assert_eq!(tile_grid(Rect::new(0, 0, 300, 256)), Rect::new(0, 0, 512, 256));
     }
-}
-
-pub mod scaled_view;
-
-#[cfg(test)]
-#[test]
-fn compositor_shared_shader_validates() -> Result<(), Box<dyn std::error::Error>> {
-    let source = shader_source();
-    let module = wgpu::naga::front::wgsl::parse_str(source)?;
-    wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(), wgpu::naga::valid::Capabilities::empty()).validate(&module)?;
-    Ok(())
 }
