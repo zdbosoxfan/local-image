@@ -293,4 +293,28 @@ mod tests {
         let after = render(&r);
         assert!(tint(after) < 0.01, "{after:?}");
     }
+
+    /// A non-DNG R/G1/B/G2 white table: each clipped sample goes to its own site's white, with G2 on odd
+    /// sensor rows (the active area starts on row 1, so active-area rows would put it on even ones).
+    #[test]
+    fn four_channel_whites_lift_each_site_to_its_own_white() {
+        let mut r = raw_with(Some(3567), 4095.0);
+        r.format = RawFormat::Arw;
+        r.white = vec![4095.0, 4090.0, 4093.0, 4001.0];
+        r.active_area = Rect::new(0, 1, 64, 63);
+        assert_eq!(r.saturation_points(), [Some(3567); 3]);
+        let before = r.data.clone();
+        assert!(r.lift_clipped_samples() > 100);
+        let (RawData::U16(b), RawData::U16(a)) = (&before, &r.data) else { return };
+        for (i, (old, new)) in b.iter().zip(a).enumerate() {
+            let (x, y) = (i % 64, i / 64);
+            let white = match (x % 2, y % 2) {
+                (0, 0) => 4095,
+                (1, 0) => 4090,
+                (0, 1) => 4001,
+                _ => 4093,
+            };
+            assert_eq!(*new, if y > 0 && *old >= 3567 { white } else { *old }, "({x}, {y})");
+        }
+    }
 }

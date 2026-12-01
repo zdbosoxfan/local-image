@@ -811,6 +811,19 @@ mod tests {
         assert!(b.data.iter().flatten().all(|v| (*v - 0.5).abs() < 1e-6));
     }
     #[test]
+    fn camdata_four_value_black_puts_g2_on_odd_sensor_rows() {
+        // R/G1/B/G2 table on an RGGB sensor; the active area origin shifts which sites the tile starts on
+        for (dx, dy, expected) in
+            [(0, 0, [10.0, 20.0, 40.0, 30.0]), (1, 0, [20.0, 10.0, 30.0, 40.0]), (0, 1, [40.0, 30.0, 10.0, 20.0]), (1, 1, [30.0, 40.0, 20.0, 10.0])]
+        {
+            let mut r = raw(8, 8);
+            r.active_area = Rect::new(dx, dy, 6, 6);
+            let level = phase_levels(&r, [10.0, 20.0, 30.0, 40.0]);
+            assert_eq!((level.repeat_rows, level.repeat_cols), (2, 2));
+            assert_eq!(level.values, expected, "active area at ({dx}, {dy})");
+        }
+    }
+    #[test]
     fn camdata_black_measurement_reanchors_and_rejects_hot_pixels() {
         let mut r = raw(64, 64);
         r.active_area = Rect::new(17, 19, 32, 32);
