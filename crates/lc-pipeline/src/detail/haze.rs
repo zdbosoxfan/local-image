@@ -247,9 +247,9 @@ pub fn dehaze_px(c: [f32; 3], strength: f32, dark: f32, air: [f32; 3], distance:
 }
 
 #[cfg(test)]
-mod ds_review_tests {
+mod quantile_tests {
     #[test]
-    fn ds_finding_quantile_keeps_pivot_outside_partition() {
+    fn quantile_matches_sorted_order_statistic() {
         assert_eq!(super::quantile(vec![1.0, 4.0, 3.0, 2.0], 0.95), 4.0);
         for len in 1..100 {
             let values: Vec<_> = (0..len).map(|i| ((i * 37 + len * 13) % 17) as f32).collect();

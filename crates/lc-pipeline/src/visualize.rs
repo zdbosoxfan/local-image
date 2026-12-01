@@ -637,7 +637,7 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn develop_c_skin_range_uses_scene_reference_and_preserves_targeted_layer() {
+fn skin_range_uses_scene_reference_and_preserves_targeted_layer() {
     use crate::{RenderRequest, SourceInfo, render};
     use li_raster::RgbFrame;
     use lightcraft_develop::{LayerTools, Mask, MaskComponent, MaskShape, SkinTone};

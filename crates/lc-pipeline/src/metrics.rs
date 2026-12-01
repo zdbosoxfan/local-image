@@ -144,7 +144,7 @@ pub fn halo(before: &GrayFrame, after: &GrayFrame, y: usize, edge: usize) -> Hal
 mod tests {
     use li_raster::GrayFrame;
     #[test]
-    fn ds_finding_lightness_order_shared_samples() {
+    fn lightness_order_reads_only_shared_samples() {
         let a = li_raster::RgbFrame::from_fn(8, 1, |x, _| [x as f32 / 8.0; 3]);
         let b = li_raster::RgbFrame::from_fn(4, 1, |x, _| [x as f32 / 8.0; 3]);
         assert_eq!(super::lightness_order(&a, &b), 0.0);
@@ -152,7 +152,7 @@ mod tests {
     }
 
     #[test]
-    fn review_halo_empty_and_outside_edges() {
+    fn halo_is_zero_for_empty_frames_and_outside_edges() {
         let empty = GrayFrame::new(0, 0);
         assert_eq!(super::halo(&empty, &empty, 0, 0).energy, 0.0);
         let p = GrayFrame::from_fn(8, 1, |_, _| 0.2);
