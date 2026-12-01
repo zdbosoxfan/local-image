@@ -21,7 +21,7 @@ mod port;
 mod shim;
 mod split;
 
-pub use drift::upstream_drift;
+pub use drift::{DriftListing, upstream_drift};
 pub use markers::{commits_since_markers, review_markers, upstream_reviewed};
 pub use pathmap::PATH_MAP;
 pub use port::{Outcome, PortArgs, Verdict, port};

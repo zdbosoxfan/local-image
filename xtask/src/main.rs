@@ -49,10 +49,15 @@
 //!     row). --dry-run prints the mapping, the row and `git apply --check`. --record only appends
 //!     the row, after a port finished by hand and committed; --files names our files when the map
 //!     cannot place the commit's paths. Unknown arguments are an error.
-//! cargo xtask upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV]
+//! cargo xtask upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV] [--by-file | --cosmetic | --shim | --list-upstream-only]
 //!     a markdown table of how each mapped directory of our committed tree differs from the
 //!     upstream at REV (default: its review cutoff): identical, changed and one-sided files, and
-//!     a line count of each side's lines the other lacks. Writes nothing.
+//!     a line count of each side's lines the other lacks. --by-file lists each changed file with
+//!     the lines only we have, most first; --cosmetic the changed files that differ from the
+//!     upstream (after docs/upstream-idents.toml) only in whitespace, `use` order or comment
+//!     lines; --shim each directory's identical files and shared lines without and with
+//!     docs/upstream-idents.toml; --list-upstream-only the upstream files under mapped
+//!     directories that we lack. Writes nothing.
 //! cargo xtask upstream-report [--upstream-dir DIR] [--rows N]
 //!     markdown: each storytold upstream's commits past its review cutoff, as `port` would take
 //!     them (mapped, unmapped, skipped paths only, already ported); --rows lists only the oldest N
@@ -612,7 +617,7 @@ const USAGE: &str = "usage: cargo xtask <task>
   upstream-check [--offline]
   upstream-reviewed <repo> <sha> [--upstream-dir DIR]
   port <repo> <sha> [--upstream-dir DIR] [--dry-run | --allow-delete | --record [--files A,B]]
-  upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV]
+  upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV] [--by-file | --cosmetic | --shim | --list-upstream-only]
   upstream-report [--upstream-dir DIR] [--rows N]
   assets
   icons
@@ -642,7 +647,8 @@ fn main() -> Result<()> {
             _ => bail!("{USAGE}"),
         },
         Some("upstream-drift") => {
-            print!("{}", upstream::upstream_drift(&root(), &upstream_dir(), value("--repo").as_deref(), value("--rev").as_deref())?);
+            let listing = upstream::DriftListing::from_args(&args[1..])?;
+            print!("{}", upstream::upstream_drift(&root(), &upstream_dir(), value("--repo").as_deref(), value("--rev").as_deref(), listing)?);
             Ok(())
         }
         Some("upstream-report") => upstream_report::run(&root(), &upstream_dir(), value("--rows").as_deref()),
