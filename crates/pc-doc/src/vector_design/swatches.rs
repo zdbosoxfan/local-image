@@ -347,7 +347,7 @@ pub fn export_ase(book: &SwatchBook) -> Result<ExportedVector, String> {
 mod tests {
     use super::*;
     #[test]
-    fn colour39_duplicate_long_unicode_names_fit_ase_native_budget() {
+    fn duplicate_long_unicode_names_fit_ase_native_budget() {
         let base = "😀".repeat(512);
         let mut book = SwatchBook::default();
         book.groups.push(SwatchGroup { id: 1, name: base.clone() });
@@ -361,7 +361,7 @@ mod tests {
         assert_eq!(import_ase(&bytes, ImportLimits::default()).unwrap().0, book);
     }
     #[test]
-    fn colour39_defaults_tint_and_native_data_roundtrip() {
+    fn defaults_tint_and_native_data_roundtrip() {
         assert_eq!(serde_json::from_str::<SwatchBook>("{}").unwrap(), SwatchBook::default());
         let c = Color::rgba(0.2, 0.4, 0.6, 0.3);
         assert_eq!(tint(c, 50.).unwrap(), Color::rgba(0.6, 0.7, 0.8, 0.3));
@@ -374,7 +374,7 @@ mod tests {
         assert_eq!(book, serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap());
     }
     #[test]
-    fn colour39_ase_adapter_groups_and_losses_are_explicit() {
+    fn ase_adapter_groups_and_losses_are_explicit() {
         let mut book = SwatchBook::default();
         book.groups.push(SwatchGroup { id: 1, name: "Brand".into() });
         book.swatches.push(Swatch {
@@ -392,7 +392,7 @@ mod tests {
         assert!(export_warnings(&book, true).is_empty());
     }
     #[test]
-    fn dsfix_duplicate_maximum_utf16_name_stays_valid() {
+    fn duplicate_maximum_utf16_name_stays_valid() {
         for name in ["a".repeat(1024), "😀".repeat(512), format!("a{}", "😀".repeat(511))] {
             let mut book = SwatchBook { groups: vec![SwatchGroup { id: 1, name: name.clone() }], ..Default::default() };
             let fresh = book.free_name(&name);
@@ -403,7 +403,7 @@ mod tests {
         }
     }
     #[test]
-    fn shared_swatches_reorder_keeps_ids_links_and_native_serialization() {
+    fn reorder_keeps_ids_links_and_native_serialization() {
         let p = photocraft_color::gpl::read(b"GIMP Palette\nName: Test\n1 2 3 One\n4 5 6 Two\n7 8 9 Three\n").unwrap().palette;
         let mut b = from_palette(p).unwrap();
         let first = b.swatches[0].id;

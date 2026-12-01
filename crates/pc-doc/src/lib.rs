@@ -1205,7 +1205,7 @@ mod id_tests {
 }
 
 #[cfg(test)]
-mod lookup_regression {
+mod lookup_tests {
     use super::*;
     #[test]
     fn path_lookup_preserves_preorder_nested_matches_mutation_and_missing_ids() {

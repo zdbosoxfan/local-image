@@ -158,7 +158,7 @@ pub fn remap_items(effects: &mut Vec<PathEffect>, old_to_new: &[Option<usize>]) 
 mod tests {
     use super::*;
     #[test]
-    fn path_effects45_data_defaults_roundtrip_and_remap() {
+    fn path_effect_defaults_roundtrip_and_remap() {
         let e: PathEffect = serde_json::from_str(r#"{"effect":{"kind":"twist","angle":0.0}}"#).unwrap();
         assert!(e.enabled);
         assert_eq!(e.target, EffectTarget::Layer);
