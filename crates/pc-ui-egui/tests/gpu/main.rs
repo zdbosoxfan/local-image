@@ -16,6 +16,7 @@ mod canvas_flip_gpu;
 mod color_managed_canvas;
 mod drag_preview_canvas;
 mod ds_findings;
+mod geometry_quality;
 mod gpu_canvas_perf;
 mod gpu_device_loss;
 mod layout_perf;
@@ -78,9 +79,6 @@ mod affinity_app;
 
 #[path = "../../../pc-text/tests/frame_compose/app_gpu.rs"]
 mod frame30;
-
-#[path = "geometry_quality.rs"]
-mod geometry_quality_31;
 
 #[path = "../../src/vector_packages/clip_compound/app_gpu.rs"]
 mod clip_compound;
