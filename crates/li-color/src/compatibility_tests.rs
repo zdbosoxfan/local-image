@@ -1,19 +1,11 @@
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use crate::{cms_math as math, curve, space::Trc};
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn hash32(h: &mut u64, v: f32) {
     hash64(h, v.to_bits() as u64);
 }
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn hash64(h: &mut u64, v: u64) {
     *h = (*h ^ v).wrapping_mul(0x100000001b3);
 }
-// IEEE arithmetic snapshots were captured from the pre-unification source.
-// powf/cbrt delegate to the platform math library; these exact-bit fixtures are
-// scoped to the measured Linux x86_64 baseline, while portable formula and
-// roundtrip tests run on all targets.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn cms_and_curve_legacy_reference_bits() {
     let mut h = [0xcbf29ce484222325; 4];
@@ -60,7 +52,6 @@ fn cms_and_curve_legacy_reference_bits() {
     assert_eq!(h, [0xd9f474318a940a25, 0xfd6c3cda35eed4e8, 0xf3b582ec5ea0126d, 0x4b5f046f19d2a7b0]);
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn serialized_trc_legacy_reference_bits() {
     let mut h = 0xcbf29ce484222325;

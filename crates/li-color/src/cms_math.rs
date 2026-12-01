@@ -218,6 +218,10 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+// IEEE arithmetic snapshots were captured from the pre-unification source.
+// powf/cbrt delegate to the platform math library, so these exact-bit fixtures are
+// scoped to the measured Linux x86_64 baseline; portable formula and roundtrip
+// tests run on all targets.
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 #[path = "compatibility_tests.rs"]
 mod compatibility_tests;
