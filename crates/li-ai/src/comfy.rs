@@ -16,6 +16,7 @@ use lightcraft_sysmem::jobs::Cancelled;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::browser::urlencode;
 use crate::multipart::Multipart;
 
 /// Upload subfolder inside ComfyUI's input directory.
@@ -310,7 +311,7 @@ impl ComfyClient {
 
     /// A file of the server's template package (`index.json`, `<template>.json`), at most 16 MiB.
     pub fn template_file(&self, file: &str) -> Result<Vec<u8>> {
-        let mut r = self.agent.get(&self.url(&format!("/templates/{}", enc(file)))).call().with_context(|| format!("Cannot reach ComfyUI at {}", self.host))?;
+        let mut r = self.agent.get(&self.url(&format!("/templates/{}", urlencode(file)))).call().with_context(|| format!("Cannot reach ComfyUI at {}", self.host))?;
         if !r.status().is_success() {
             bail!("ComfyUI answered {} for /templates/{file}", r.status());
         }
@@ -376,7 +377,7 @@ impl ComfyClient {
     }
 
     pub fn view(&self, filename: &str, subfolder: &str, kind: &str) -> Result<Vec<u8>> {
-        let q = format!("/view?filename={}&subfolder={}&type={}", enc(filename), enc(subfolder), enc(kind));
+        let q = format!("/view?filename={}&subfolder={}&type={}", urlencode(filename), urlencode(subfolder), urlencode(kind));
         let mut r = self.agent.get(&self.url(&q)).call()?;
         if !r.status().is_success() {
             bail!("ComfyUI could not return the result image ({})", r.status());
@@ -451,7 +452,7 @@ impl ComfyClient {
         for id in ours.iter().filter(|id| running.is_some_and(|items| items.iter().any(|i| item_has(i, id)))) {
             // ComfyUI's job endpoint checks and interrupts under the queue lock. A stale
             // snapshot can only become a harmless no-op, never an interrupt of another job.
-            let mut response = self.quick.post(&self.url(&format!("/api/jobs/{}/cancel", enc(id)))).send_json(json!({}))?;
+            let mut response = self.quick.post(&self.url(&format!("/api/jobs/{}/cancel", urlencode(id)))).send_json(json!({}))?;
             if !response.status().is_success() {
                 bail!("This ComfyUI version cannot stop a single running job. Update ComfyUI, or wait for it to finish.");
             }
@@ -907,18 +908,6 @@ fn queue_contains(queue: &Value, id: &str) -> Result<bool> {
         listed |= items.iter().any(|item| item_has(item, id));
     }
     Ok(listed)
-}
-
-fn enc(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 fn item_has(item: &Value, prompt_id: &str) -> bool {
