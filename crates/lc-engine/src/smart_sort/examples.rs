@@ -24,7 +24,7 @@ pub fn exemplar_prototype(embeddings: &[&[f32]]) -> Option<Vec<f32>> {
     normalized(sum, dim).ok()
 }
 
-/// Combine a text prototype (from tags) with exemplars per spec §5.6 step 2: t = normalise(t + γ·e), γ = min(n,10)/5.
+/// Combine a text prototype (from tags) with exemplars: t = normalise(t + γ·e), γ = min(n,10)/5.
 /// With no text prototype, return the exemplar prototype (examples alone define the folder).
 pub fn combine(text: Option<&[f32]>, exemplars: &[&[f32]]) -> Option<Vec<f32>> {
     let exemplar = exemplar_prototype(exemplars);

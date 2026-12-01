@@ -1,6 +1,6 @@
 //! PSD advanced-vector fallback and the shared editability-loss boundary.
 //!
-//! Original Local Image code, following vector-architecture §7 and the November 2019
+//! Original Local Image code, following the November 2019
 //! Adobe PSD specification's layer pixels / additional layer information. Existing vector
 //! blocks are still written by vector_map's unchanged-model guards, not another encoder.
 //! A private versioned marker tells our importer that the stored pixels are authoritative;

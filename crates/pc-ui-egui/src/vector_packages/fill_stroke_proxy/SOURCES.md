@@ -16,8 +16,6 @@ retained. This task's brief was the only untracked input.
   and [Move](https://affinity.help/designer2/en-US.lproj/pages/Tools/tools_move.html), read via
   web on 2026-10-10. The audit's §5 is the owner's agreed compact layout and preset oracle.
   References define behavior/metaphors, not licensed artwork for redistribution.
-- Repository architecture, persona spec including Owner decisions, quality plan, gap audit,
-  package index and icons-standard report. The final task SPEED RULES supersede older tests.
 - Existing `tool_art.rs`: original Local Image nine palette pairs, 24px cell, optical inset,
   dark outline and 28% highlight standard. New `tool_art_vector.rs` paths are original
   Local Image GPL-3.0-or-later. Recognition rows define intent, not empirical user recognition.

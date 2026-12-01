@@ -1,4 +1,4 @@
-//! Geometry quality gates from vector-quality-plan A.1–A.4. Deterministic and offline.
+//! Geometry quality gates. Deterministic and offline.
 use photocraft_doc::{FillRule, Knot, Path, PathOp, ShapeStroke, Subpath};
 use photocraft_geom::{Affine, Point, Rect};
 use photocraft_pathops as ops;

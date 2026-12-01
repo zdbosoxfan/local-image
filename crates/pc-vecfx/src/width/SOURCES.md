@@ -21,7 +21,6 @@ Implementation references read at the pinned source checkout:
   arc length and inverse arc length for handle placement, tolerance 1e-7 document pixels.
 - [Inkscape 0.91 PowerStroke behavior](https://wiki.inkscape.org/wiki/Release_notes/0.91#PowerStroke):
   editable stroke knots, sorting along path, add/delete, caps and joins; behavior only.
-- `docs/specs/vector-quality-plan.md` width oracle: independent triangle area and native coverage.
 
 Geometry parameters: 100px straight lens, maximum 10px per side, analytic area 1000px²;
 constant 10px total strokes, all 3 caps × 3 joins on line/V/closed rectangle;

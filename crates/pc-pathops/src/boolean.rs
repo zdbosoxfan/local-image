@@ -367,7 +367,7 @@ impl Arrangement {
             Ok(top) => top,
             Err(PathOpsError::TooComplex) => return Err(PathOpsError::TooComplex),
             Err(_) => {
-                // Quality-plan retry ladder: snap-round, then sweep flattened polygons.
+                // Retry ladder: snap-round, then sweep flattened polygons.
                 // Never retry invalid coordinates. Keep the original input untouched.
                 let extent = paths
                     .iter()

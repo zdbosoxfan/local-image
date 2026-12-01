@@ -1,7 +1,6 @@
 //! Shared vector-persona data. Geometry stays in `LayerContent::Shape` and paint/layout
 //! implementations stay outside pc-doc. Optional additions are grouped on `Layer::vector`
 //! to avoid changing every legacy Knot/LiveShape/TextShape literal and exhaustive match.
-//! See docs/specs/vector-architecture.md for activation and format-version rules.
 
 pub mod appearance;
 pub mod drawing;
