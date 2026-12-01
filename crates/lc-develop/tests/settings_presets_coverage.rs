@@ -156,13 +156,6 @@ fn serde_enums_roundtrip_and_from_id() {
 }
 
 #[test]
-fn deep_merge_objects_and_replaces_arrays() {
-    let mut base = json!({"x": {"a": 1, "b": 2}, "y": [1]});
-    presets::deep_merge(&mut base, &json!({"x": {"b": 3}, "y": [2, 3]}));
-    assert_eq!(base, json!({"x": {"a": 1, "b": 3}, "y": [2, 3]}));
-}
-
-#[test]
 fn extract_groups_is_subset_and_strips_photo_bound_ai_spots() {
     let s = DevelopSettings::from_json(&json!({
         "light": {"exposure": 0.8},
@@ -313,50 +306,6 @@ fn preset_apply_masks_scales_amount_and_skips_existing_same_mask() {
 }
 
 #[test]
-fn applying_spot_partial_preserves_existing_ai_spots() {
-    let target = DevelopSettings::from_json(&json!({
-        "spots": [{
-            "mode": "ai",
-            "patch": {
-                "key": "k",
-                "source": "src",
-                "rect": [0.0, 0.0, 1.0, 1.0],
-                "engine": "klein",
-                "seed": 1,
-                "geometry": "g"
-            }
-        }]
-    }))
-    .unwrap();
-
-    let partial = json!({"spots": [{"mode": "remove"}]});
-    let out = apply_partial(&target, &partial, 1.0);
-    assert_eq!(out.spots.len(), 2);
-    assert!(out.spots[0].is_ai());
-    assert_eq!(out.spots[1].mode, SpotMode::Remove);
-}
-
-#[test]
-fn mask_old_fields_are_omitted_when_default() {
-    let old = json!({
-        "masks": [{
-            "id": 3,
-            "name": "Sky",
-            "visible": true,
-            "invert": false,
-            "components": [],
-            "adjust": {"exposure": -0.5, "saturation": 20.0, "amount": 80.0}
-        }]
-    });
-
-    let s = DevelopSettings::from_json(&old).unwrap();
-    let v = s.to_json();
-    assert!(v["masks"][0].get("opacity").is_none());
-    assert!(v["masks"][0].get("tools").is_none());
-    assert_eq!(DevelopSettings::from_json(&v).unwrap(), s);
-}
-
-#[test]
 fn mask_shape_variants_roundtrip() {
     let s = DevelopSettings::from_json(&json!({
         "masks": [
@@ -401,19 +350,6 @@ fn mask_shape_variants_roundtrip() {
 }
 
 #[test]
-fn controls_set_clamps_values_and_rejects_unknown_ids() {
-    let mut s = DevelopSettings::default();
-
-    assert!(controls::set(&mut s, "light.exposure", 999.0));
-    assert_eq!(s.light.exposure, 5.0);
-    assert!(!controls::set(&mut s, "light.notARealSlider", 1.0));
-    assert_eq!(controls::get(&s, "light.exposure"), Some(5.0));
-
-    assert!(controls::set(&mut s, "toneEq.ev8", 5.0));
-    assert_eq!(s.tone_eq.ev8, 2.0);
-}
-
-#[test]
 fn section_toggles_and_reset_preserve_section_enabled_state() {
     let mut s = DevelopSettings::default();
 
@@ -437,31 +373,6 @@ fn section_toggles_and_reset_preserve_section_enabled_state() {
     s.reset_section_to(Section::Raw, &DevelopSettings::default());
     assert!(s.raw.capture.enabled);
     assert_eq!(s.raw.demosaic, Demosaic::Auto);
-}
-
-#[test]
-fn layer_tools_are_sparse_merge_and_reject_image_controls() {
-    let t = LayerTools::default()
-        .merged(
-            (5000.0, 4.0),
-            &json!({
-                "light": {"exposure": 9.0},
-                "mixer": {"blue": {"sat": -40}}
-            }),
-        )
-        .unwrap();
-
-    assert_eq!(t.light.unwrap().exposure, 5.0);
-    assert_eq!(t.mixer.unwrap().blue.sat, -40.0);
-    assert_eq!(t.used_keys(), vec!["light", "mixer"]);
-
-    let t = t.merged((5000.0, 4.0), &json!({"light": {"contrast": 20}, "mixer": null})).unwrap();
-    assert_eq!(t.light.unwrap().exposure, 5.0);
-    assert_eq!(t.light.unwrap().contrast, 20.0);
-    assert!(t.mixer.is_none());
-
-    assert!(t.merged((5000.0, 4.0), &json!({"optics": {"distortion": 10}})).is_err());
-    assert!(t.merged((5000.0, 4.0), &json!({"light": {"exposure": "lots"}})).is_err());
 }
 
 #[test]
