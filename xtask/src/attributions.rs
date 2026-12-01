@@ -593,7 +593,7 @@ fn parse_lock(text: &str) -> Result<Vec<LockPackage>> {
 }
 
 /// Package name → manifest of every workspace member.
-fn member_manifests(root: &Path) -> HashMap<String, PathBuf> {
+pub(crate) fn member_manifests(root: &Path) -> HashMap<String, PathBuf> {
     let mut out = HashMap::new();
     let mut dirs: Vec<PathBuf> = vec![root.join("xtask")];
     for parent in ["crates", "apps"] {
