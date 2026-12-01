@@ -99,22 +99,14 @@ fn version() -> Result<String> {
     {
         return Ok(v);
     }
-    let toml = std::fs::read_to_string(root().join("Cargo.toml"))?;
-    let mut in_pkg = false;
-    for line in toml.lines() {
-        let l = line.trim();
-        if l.starts_with('[') {
-            in_pkg = l == "[workspace.package]";
-            continue;
-        }
-        if in_pkg
-            && let Some(v) = l.strip_prefix("version")
-            && let Some(v) = v.trim().strip_prefix('=')
-        {
-            return Ok(v.trim().trim_matches('"').to_owned());
-        }
-    }
-    bail!("could not read [workspace.package] version from Cargo.toml")
+    let manifest: toml::Table = toml::from_str(&std::fs::read_to_string(root().join("Cargo.toml"))?).context("Cargo.toml")?;
+    manifest
+        .get("workspace")
+        .and_then(|w| w.get("package"))
+        .and_then(|p| p.get("version"))
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned)
+        .context("could not read [workspace.package] version from Cargo.toml")
 }
 
 /// `version` without its pre-release tag (`0.8.0-alpha` is `0.8.0`), for installer fields that
