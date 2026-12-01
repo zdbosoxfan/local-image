@@ -43,7 +43,7 @@ use serde_json::Value;
 pub const COMMAND: &str = "filter.develop";
 
 /// Params keys that are bookkeeping, not develop settings.
-pub const META_KEYS: [&str; 4] = ["layer", "convert", "index", "target"];
+const META_KEYS: [&str; 4] = ["layer", "convert", "index", "target"];
 
 // Settings
 
@@ -520,7 +520,7 @@ impl LensProfileMap {
 /// Divides the lens profile's vignetting out of `surf` over `frame` (the image the profile was
 /// laid on), in linear light like Develop (the document profile's TRC undone), pixel for pixel.
 /// RGB / Gray surfaces; alpha and pixels outside `frame` keep their exact values.
-pub fn lens_vignetting_surface(surf: &Surface, frame: Rect, map: &LensProfileMap, profile: &Profile) -> Result<Surface, String> {
+fn lens_vignetting_surface(surf: &Surface, frame: Rect, map: &LensProfileMap, profile: &Profile) -> Result<Surface, String> {
     use rayon::prelude::*;
     let area = frame.intersect(&surf.content_bounds());
     if !map.has_vignetting() || area.is_empty() {
@@ -568,7 +568,7 @@ pub fn lens_vignetting_surface(surf: &Surface, frame: Rect, map: &LensProfileMap
 /// Filter › Lens Correction with the lens database: `db`'s profile (Photoshop's Auto
 /// Correction checkboxes in `manual` pick its parts) corrected first, then Photoshop's manual
 /// terms (`manual`, whose own profile is only the generic fallback). The profile's vignetting is
-/// divided out in linear light on RGB / Gray surfaces ([`lens_vignetting_surface`]); its
+/// divided out in linear light on RGB / Gray surfaces (`lens_vignetting_surface`); its
 /// distortion and lateral CA are composed with the manual map so the image is resampled once,
 /// with the manual stage's edge modes and premultiplied alpha.
 pub fn lens_correction_surface(surf: &Surface, canvas: Rect, manual: &LensCorrection, db: Option<&LensProfile>, profile: &Profile) -> Result<Surface, String> {
