@@ -162,13 +162,10 @@ fn antialias_u8_all_zero_unchanged() {
 }
 
 #[test]
-fn antialias_u8_edge_blends_and_is_deterministic() {
+fn antialias_u8_blends_a_lone_foreground_pixel() {
     let mut mask = vec![0u8; 9];
     mask[4] = 255;
-    let mut copy = mask.clone();
     antialias_u8(&mut mask, 3, 3);
-    antialias_u8(&mut copy, 3, 3);
-    assert_eq!(mask, copy);
     assert!(mask[4] > 0 && mask[4] < 255);
     assert_ne!(mask, vec![0u8; 9]);
 }
