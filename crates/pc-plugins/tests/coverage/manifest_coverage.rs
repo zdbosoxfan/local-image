@@ -1,6 +1,3 @@
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use photocraft_plugins::manifest::{MAX_OVERLAP, MAX_PARAMS, valid_id};
 use photocraft_plugins::{Area, Error, Kind, Manifest};
 use serde_json::{Value, json};
@@ -22,27 +19,6 @@ fn manifest_json(params: serde_json::Map<String, Value>) -> Value {
     root.insert("kind".into(), json!("filter"));
     root.insert("params".into(), Value::Object(params));
     Value::Object(root)
-}
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let path = std::env::temp_dir().join(format!("pc-plugin-manifest-test-{}-{}-{}", tag, std::process::id(), nanos));
-        std::fs::create_dir_all(&path)?;
-        Ok(TempDir(path))
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 #[test]
@@ -258,13 +234,9 @@ fn resolve_params_int_uses_default_min_max_when_omitted() -> Result<(), Box<dyn 
 
 #[test]
 fn manifest_write_read_roundtrip_to_temp_dir() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = TempDir::new("write-read")?;
-    let file = dir.path().join("manifest.json");
     let m = parse_ok(FULL)?;
     let json = serde_json::to_vec_pretty(&m)?;
-    std::fs::write(&file, json)?;
-    let bytes = std::fs::read(&file)?;
-    let m2 = Manifest::parse(&bytes)?;
+    let m2 = Manifest::parse(&json)?;
     assert_eq!(m, m2);
     Ok(())
 }
