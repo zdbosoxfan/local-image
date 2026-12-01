@@ -335,18 +335,6 @@ impl PhotocraftMcp {
         PhotocraftMcp { backend: Arc::new(backend), library: LibraryCell::new(policy), tool_router }
     }
 
-    /// Serve the `library_*` tools from `library` (for example a session with a library folder
-    /// open, or the demo library) instead of a fresh in-memory session.
-    pub fn with_library(mut self, library: LibraryHeadless) -> Self {
-        let cell = LibraryCell::new(Some(library.policy()));
-        cell.allow_destructive.store(self.library.allow_destructive.load(Ordering::Relaxed), Ordering::Relaxed);
-        if let Ok(mut slot) = cell.session.lock() {
-            *slot = Some(library);
-        }
-        self.library = cell;
-        self
-    }
-
     /// Let the `library_*` tools run Library commands that cannot be undone
     /// (`--allow-destructive`; see [`crate::library::library_command_destructive`]).
     pub fn allow_destructive(self, allow: bool) -> Self {

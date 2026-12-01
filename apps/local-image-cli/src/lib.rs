@@ -860,11 +860,8 @@ fn library_snapshot(a: &Args, out: &mut dyn Write) -> R {
     let ids = library_photos(&mut lib, a)?;
     let [id] = ids.as_slice() else { return Err("library snapshot renders one photo".into()) };
     library_apply_develop(&mut lib, a, &ids)?;
-    let img = lib.render(&json!({"id": id, "size": size}), size, photocraft_automation::library::tools::MAX_TRUSTED_RENDER)?;
-    let ext = Path::new(file).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-    let bytes = photocraft_automation::library::encode_image(&ext, &img, 92)?;
-    lib.write_file(file, &bytes)?;
-    let _ = writeln!(out, "ok    {file} ({}×{})", img.width, img.height);
+    let r = lib.call("ui.render", json!({"id": id, "size": size, "path": file}))?;
+    let _ = writeln!(out, "ok    {file} ({}×{})", r["width"], r["height"]);
     Ok(())
 }
 
