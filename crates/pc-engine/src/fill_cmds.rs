@@ -171,8 +171,7 @@ fn read_rgba(src: &Surface, area: Rect, purpose: &str) -> Result<Vec<[f32; 4]>> 
 
 /// The automatic Content-Aware sampling margin around `hole`: three quarters of its larger side,
 /// at least 32 pixels. Worked out in u64 because a loaded document can declare a selection whose
-/// extent times three overflows u32 (upstream 3ac39e1e, #963); a margin beyond i32 saturates, as
-/// `Rect::inflate` does.
+/// extent times three overflows u32 (#963); a margin beyond i32 saturates, as `Rect::inflate` does.
 pub(crate) fn sampling_margin(hole: Rect) -> i32 {
     let ext = u64::from(hole.width().max(hole.height()));
     i32::try_from(ext * 3 / 4).unwrap_or(i32::MAX).max(32)
@@ -489,7 +488,7 @@ mod tests {
         assert!(close(px(&s, 17, 12), [0x33 as f32 / 255.0, 0x66 as f32 / 255.0, 0x99 as f32 / 255.0, 1.0]), "{:?}", px(&s, 17, 12));
     }
 
-    /// Scale, mirror and rotation adaptation reach the sampler (upstream 4875f94e, d3392e61):
+    /// Scale, mirror and rotation adaptation reach the sampler:
     /// each result matches `content_aware::fill` with that option, not the default fill.
     #[test]
     fn content_aware_geometric_options_reach_the_sampler() {
@@ -586,7 +585,7 @@ mod tests {
     }
 
     /// Content-Aware fill on a selection whose extent overflows the sampling-window arithmetic
-    /// (upstream 3ac39e1e, #963) returns the size error and leaves the document and history untouched.
+    /// (#963) returns the size error and leaves the document and history untouched.
     #[test]
     fn content_aware_huge_extent_is_an_error() {
         // Largest extent whose `ext * 3` still fits in u32.
