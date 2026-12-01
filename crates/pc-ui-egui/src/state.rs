@@ -642,7 +642,7 @@ pub struct Panels {
     #[serde(default)]
     pub character: bool,
     /// local-image: the Generate | Library dock group.
-    #[serde(default = "yes")]
+    #[serde(default)]
     pub generate: bool,
 }
 
@@ -1429,6 +1429,14 @@ mod tests {
         assert_eq!(v["tool"], "Move");
         let back: UiState = serde_json::from_value(v).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn panels_without_generate_load_with_generate_closed() {
+        let mut v = serde_json::to_value(Panels::default()).unwrap();
+        v.as_object_mut().unwrap().remove("generate").expect("the field is saved");
+        let back: Panels = serde_json::from_value(v).unwrap();
+        assert_eq!(back, Panels::default());
     }
 
     #[test]
