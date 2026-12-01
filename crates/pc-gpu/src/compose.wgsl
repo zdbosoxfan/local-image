@@ -433,7 +433,7 @@ fn bi_values(rgb: vec3<f32>) -> vec4<u32> {
 
 // Ordered positive-float bit comparisons decide hard sliders and split-ramp endpoints.
 // Only a split ramp's continuous interior uses floating division; it cannot flip inclusion.
-// In an 8-bit document (`p0.y`) a split ramp counts both ends, 0 only below `lo`
+// In an 8-bit RGB document (`p0.y`) a split ramp counts both ends, 0 only below `lo`
 // (BlendRange::weight_8bit); at `lo` = 0 that end is -1, below every value.
 fn blend_ramp(lo: f32, hi: f32, bits: u32) -> f32 {
     if (hi <= lo) { return select(0.0, 1.0, bits >= bitcast<u32>(lo)); }

@@ -555,9 +555,10 @@ impl<'a> Planner<'a> {
         p.a = Some(before);
         p.b = Some(after);
         p.c = Some(own);
-        p.params[0][0] = if self.cx.mode == photocraft_color::ColorMode::Rgb { 4.0 } else { 2.0 };
-        // compose::blend_if_weight: split points fade over both ends in 8-bit documents.
-        p.params[0][1] = f32::from(u8::from(self.cx.depth == photocraft_color::SampleType::U8));
+        let rgb = self.cx.mode == photocraft_color::ColorMode::Rgb;
+        p.params[0][0] = if rgb { 4.0 } else { 2.0 };
+        // compose::blend_if_weight: split points fade over both ends in 8-bit RGB documents.
+        p.params[0][1] = f32::from(u8::from(rgb && self.cx.depth == photocraft_color::SampleType::U8));
         let mut row = [0.0; 4096];
         for side in 0..2 {
             for ch in 0..4 {
@@ -1878,20 +1879,25 @@ mod tests {
         assert!(plan(&d).unwrap().passes.iter().any(|p| p.kernel == Kernel::BlendIf));
     }
 
-    /// Upstream #14855: the Blend If pass marks 8-bit documents in `p0.y`, where `compose.wgsl`'s
-    /// `blend_ramp` fades a split point over both ends as `BlendRange::weight_8bit` does; deeper
-    /// documents keep the plain ramp.
+    /// Upstream #14855: the Blend If pass marks 8-bit RGB documents in `p0.y`, where
+    /// `compose.wgsl`'s `blend_ramp` fades a split point over both ends as
+    /// `BlendRange::weight_8bit` does; deeper documents and Grayscale keep the plain ramp.
     #[test]
     fn blend_if_marks_eight_bit_documents_for_the_split_fade() {
-        for (depth, levels) in [(SampleType::U8, 1.0), (SampleType::U16, 0.0), (SampleType::F32, 0.0)] {
-            let mut d = Document::with_background("t", Size::new(8, 8), ColorMode::Rgb, depth, Color::WHITE);
+        for (mode, depth, levels) in [
+            (ColorMode::Rgb, SampleType::U8, 1.0),
+            (ColorMode::Rgb, SampleType::U16, 0.0),
+            (ColorMode::Rgb, SampleType::F32, 0.0),
+            (ColorMode::Grayscale, SampleType::U8, 0.0),
+        ] {
+            let mut d = Document::with_background("t", Size::new(8, 8), mode, depth, Color::WHITE);
             let mut l = Layer::raster("bi", d.pixel_format());
             l.surface_mut().unwrap().fill_rect(Rect::new(0, 0, 4, 4), &[1.0, 0.0, 0.0, 1.0]);
             l.blend_if.set(0, [photocraft_doc::BlendRange { black: [40, 90], white: [255, 255] }, photocraft_doc::BlendRange::FULL]);
             d.layers.push(l);
             let plan = plan(&d).unwrap();
             let pass = plan.passes.iter().find(|p| p.kernel == Kernel::BlendIf).expect("a Blend If pass");
-            assert_eq!(pass.params[0][1], levels, "{depth:?}");
+            assert_eq!(pass.params[0][1], levels, "{mode:?} {depth:?}");
         }
     }
 }
