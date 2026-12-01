@@ -1,4 +1,4 @@
-//! Merge contracts: one provider, one CA correction, one shading gain.
+//! Lens correction provider selection: one provider, one CA correction, one shading gain.
 #![allow(clippy::unwrap_used)]
 use crate::{
     RenderRequest, SourceInfo, frame_for,
@@ -102,7 +102,7 @@ fn sony_lens_data_and_baked_dng_get_no_fallback_provider() {
     assert_eq!(w.ca, [0.0; 3]);
     let old: SourceInfo = serde_json::from_value(serde_json::json!({"raw":true})).unwrap();
     assert!(!old.embedded_lens_baked && !old.embedded_ca_baked);
-    // Preserve noise calibration keys alongside the deferred fitted look key.
+    // The noise calibration is part of the linear cache key.
     let request = RenderRequest::fit(120, 80);
     let mut noise = SourceInfo::default();
     let a = crate::plan(&src, &noise, &s, &request).lin_key;
