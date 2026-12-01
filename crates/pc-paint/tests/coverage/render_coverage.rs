@@ -1,5 +1,15 @@
+use photocraft_geom::Rect;
 use photocraft_paint::render::{CoverageMap, mask_combine};
-use photocraft_paint::{BrushContext, BrushSettings, MaskMode, Stroke, StrokePoint, StrokeRenderer, dabs, grid_center, grid_square};
+use photocraft_paint::{BrushContext, BrushSettings, Dab, MaskMode, Stroke, StrokePoint, StrokeRenderer, dabs, grid_center, grid_square};
+
+/// One hard round dab of size 10 at (5, 5), with its context and pixel bounds.
+fn round_dab() -> (BrushContext, Dab, Rect) {
+    let brush = BrushSettings { size: 10.0, hardness: 1.0, ..Default::default() };
+    let ctx = BrushContext::new(&brush);
+    let dab = dabs(&Stroke { brush, points: vec![StrokePoint::new(5.0, 5.0, 1.0)] })[0];
+    let rect = ctx.dab_rect(&dab, false);
+    (ctx, dab, rect)
+}
 
 #[test]
 fn grid_center_odd_even_diameter_snap() {
@@ -80,11 +90,7 @@ fn brush_context_default_texture_at_is_one() {
 
 #[test]
 fn brush_context_dab_rect_contains_dab_center() {
-    let brush = BrushSettings { size: 10.0, hardness: 1.0, ..Default::default() };
-    let stroke = Stroke { brush: brush.clone(), points: vec![StrokePoint::new(5.0, 5.0, 1.0)] };
-    let dab = dabs(&stroke)[0];
-    let ctx = BrushContext::new(&brush);
-    let rect = ctx.dab_rect(&dab, false);
+    let (_, dab, rect) = round_dab();
 
     assert!(!rect.is_empty());
     assert!(rect.width() >= 2);
@@ -98,11 +104,7 @@ fn brush_context_dab_rect_contains_dab_center() {
 
 #[test]
 fn brush_context_rasterize_round_dab_covers_center_finite() {
-    let brush = BrushSettings { size: 10.0, hardness: 1.0, ..Default::default() };
-    let stroke = Stroke { brush: brush.clone(), points: vec![StrokePoint::new(5.0, 5.0, 1.0)] };
-    let dab = dabs(&stroke)[0];
-    let ctx = BrushContext::new(&brush);
-    let rect = ctx.dab_rect(&dab, false);
+    let (ctx, dab, rect) = round_dab();
     let mut out = Vec::new();
 
     ctx.rasterize(&dab, false, rect, &mut out);
@@ -125,11 +127,7 @@ fn coverage_map_default_zero_and_empty_bounds() {
 
 #[test]
 fn coverage_map_accumulate_updates_bounds_and_coverage() {
-    let brush = BrushSettings { size: 10.0, hardness: 1.0, ..Default::default() };
-    let stroke = Stroke { brush: brush.clone(), points: vec![StrokePoint::new(5.0, 5.0, 1.0)] };
-    let dab = dabs(&stroke)[0];
-    let ctx = BrushContext::new(&brush);
-    let rect = ctx.dab_rect(&dab, false);
+    let (ctx, dab, rect) = round_dab();
     let mut vals = Vec::new();
     ctx.rasterize(&dab, false, rect, &mut vals);
 
@@ -144,11 +142,7 @@ fn coverage_map_accumulate_updates_bounds_and_coverage() {
 
 #[test]
 fn coverage_map_accumulate_flow_ceiling_builds_up() {
-    let brush = BrushSettings { size: 10.0, hardness: 1.0, ..Default::default() };
-    let stroke = Stroke { brush: brush.clone(), points: vec![StrokePoint::new(5.0, 5.0, 1.0)] };
-    let dab = dabs(&stroke)[0];
-    let ctx = BrushContext::new(&brush);
-    let rect = ctx.dab_rect(&dab, false);
+    let (_, _, rect) = round_dab();
     let area = (rect.width() * rect.height()) as usize;
     let half = vec![0.5; area];
     let full = vec![1.0; area];
