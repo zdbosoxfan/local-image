@@ -291,3 +291,18 @@ fn folder_loading_skips_bad_files() {
     assert!(photocraft_plugins::registry::load_file(&dir, Limits::default()).is_err(), "a directory is not a module");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn folder_loading_reports_modules_past_the_limit() {
+    let dir = std::env::temp_dir().join(format!("photocraft-plugins-limit-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for i in 0..1001 {
+        std::fs::write(dir.join(format!("{i:04}.wasm")), b"\0asm junk").unwrap();
+    }
+    let r = photocraft_plugins::registry::load_folder(&dir).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(r.loaded.is_empty());
+    assert_eq!(r.failed.len(), 1001, "every module is either loaded or reported");
+    assert!(r.failed[1000].0.ends_with("1000.wasm"));
+    assert!(r.failed[1000].1.contains("1000"), "{}", r.failed[1000].1);
+}
