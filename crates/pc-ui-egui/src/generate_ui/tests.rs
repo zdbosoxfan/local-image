@@ -875,6 +875,32 @@ fn generated_edit_returns_to_the_document_the_user_is_viewing() {
     library().delete(&[entry.id]).unwrap();
 }
 
+#[test]
+fn denied_generate_panel_reports_the_error_and_changes_nothing() {
+    let services = crate::Services {
+        automation_command: Some(Box::new(|id, _| if id == "li.panel.generate" { Err("panel denied".into()) } else { Ok(()) })),
+        ..Default::default()
+    };
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), services);
+    app.automation_input = true;
+    rt(|runtime| runtime.capture_panel_start = true);
+    let ctx = egui::Context::default();
+    app.ui.ai.generate.mode = Mode::Edit;
+    app.ui.ai.generate.prompt = "a red boat".into();
+    generate_from_home(&mut app, &ctx);
+    assert_eq!(rt(|runtime| runtime.panel_start_clicks), 0, "generation started after the panel was denied");
+    assert!(app.ui.ai.generate.mode == Mode::Edit);
+    assert!(app.ui.status_error && app.ui.status == "panel denied", "{}", app.ui.status);
+
+    app.ui.status_error = false;
+    app.ui.status.clear();
+    set_model(&mut app.ui.ai.generate, ModelId::Klein9B);
+    use_model(&mut app, &ctx, ModelId::Ernie.key());
+    assert_eq!(app.ui.ai.generate.model, ModelId::Klein9B.key());
+    assert!(app.ui.status_error && app.ui.status == "panel denied", "{}", app.ui.status);
+    assert!(!app.ui.panels.generate);
+}
+
 mod bg_batch_tests {
     use super::*;
     use photocraft_engine::batch_io::batch_destination;
