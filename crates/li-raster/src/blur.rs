@@ -846,50 +846,49 @@ mod d2_tests {
             }
         }
     }
-}
 
-#[cfg(test)]
-#[test]
-fn final_field_box_precision_against_direct_mean() {
-    let (w, h, r) = (129, 7, 17usize);
-    let src: Vec<f32> = (0..w * h).map(|i| ((i * 37 + 19) % 101) as f32 / 100.0).collect();
-    let legacy = |input: &[f32], horizontal: bool| {
-        let mut output = vec![0.0; input.len()];
-        let (lines, len) = if horizontal { (h, w) } else { (w, h) };
-        let norm = 1.0 / (2 * r + 1) as f32;
-        for line in 0..lines {
-            let at = |k: isize| {
-                let k = k.clamp(0, len as isize - 1) as usize;
-                input[if horizontal { line * w + k } else { k * w + line }]
-            };
-            let mut sum: f32 = (-(r as isize)..=r as isize).map(at).sum();
-            for k in 0..len {
-                output[if horizontal { line * w + k } else { k * w + line }] = sum * norm;
-                sum += at(k as isize + r as isize + 1) - at(k as isize - r as isize);
-            }
-        }
-        output
-    };
-    let old = legacy(&legacy(&src, true), false);
-    let mut new = src.clone();
-    box_blur_n(&mut new, w, h, 1, r);
-    let mut before = 0.0f64;
-    let mut after = 0.0f64;
-    for y in 0..h {
-        for x in 0..w {
-            let mut sum = 0.0;
-            for dy in -(r as isize)..=r as isize {
-                for dx in -(r as isize)..=r as isize {
-                    let xx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
-                    let yy = (y as isize + dy).clamp(0, h as isize - 1) as usize;
-                    sum += f64::from(src[yy * w + xx]);
+    #[test]
+    fn final_field_box_precision_against_direct_mean() {
+        let (w, h, r) = (129, 7, 17usize);
+        let src: Vec<f32> = (0..w * h).map(|i| ((i * 37 + 19) % 101) as f32 / 100.0).collect();
+        let legacy = |input: &[f32], horizontal: bool| {
+            let mut output = vec![0.0; input.len()];
+            let (lines, len) = if horizontal { (h, w) } else { (w, h) };
+            let norm = 1.0 / (2 * r + 1) as f32;
+            for line in 0..lines {
+                let at = |k: isize| {
+                    let k = k.clamp(0, len as isize - 1) as usize;
+                    input[if horizontal { line * w + k } else { k * w + line }]
+                };
+                let mut sum: f32 = (-(r as isize)..=r as isize).map(at).sum();
+                for k in 0..len {
+                    output[if horizontal { line * w + k } else { k * w + line }] = sum * norm;
+                    sum += at(k as isize + r as isize + 1) - at(k as isize - r as isize);
                 }
             }
-            let mean = sum / ((2 * r + 1) * (2 * r + 1)) as f64;
-            before = before.max((f64::from(old[y * w + x]) - mean).abs());
-            after = after.max((f64::from(new[y * w + x]) - mean).abs());
+            output
+        };
+        let old = legacy(&legacy(&src, true), false);
+        let mut new = src.clone();
+        box_blur_n(&mut new, w, h, 1, r);
+        let mut before = 0.0f64;
+        let mut after = 0.0f64;
+        for y in 0..h {
+            for x in 0..w {
+                let mut sum = 0.0;
+                for dy in -(r as isize)..=r as isize {
+                    for dx in -(r as isize)..=r as isize {
+                        let xx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
+                        let yy = (y as isize + dy).clamp(0, h as isize - 1) as usize;
+                        sum += f64::from(src[yy * w + xx]);
+                    }
+                }
+                let mean = sum / ((2 * r + 1) * (2 * r + 1)) as f64;
+                before = before.max((f64::from(old[y * w + x]) - mean).abs());
+                after = after.max((f64::from(new[y * w + x]) - mean).abs());
+            }
         }
+        eprintln!("D2 field box max absolute error to direct f64 mean: {before:.9e} -> {after:.9e}");
+        assert!(after < before && after < 1e-7);
     }
-    eprintln!("D2 field box max absolute error to direct f64 mean: {before:.9e} -> {after:.9e}");
-    assert!(after < before && after < 1e-7);
 }
