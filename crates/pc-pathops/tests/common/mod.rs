@@ -15,7 +15,7 @@ const SEED: u64 = 0x5eed_9a7f;
 /// every minimal failure found that way as a test in `upstream_regressions.rs`.
 pub fn config() -> Config {
     let mut c = Config {
-        failure_persistence: Some(Box::new(proptest::test_runner::FileFailurePersistence::Direct("proptest-regressions/vector-v1.txt"))),
+        failure_persistence: Some(Box::new(proptest::test_runner::FileFailurePersistence::Direct("proptest-regressions/pathops.txt"))),
         ..Config::default()
     };
     if std::env::var_os("PROPTEST_CASES").is_none() {
