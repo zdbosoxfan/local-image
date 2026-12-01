@@ -34,6 +34,9 @@ impl Cache {
     pub(crate) fn clip(&mut self, geo: u64, ptr: usize, build: impl FnOnce() -> Buf) -> Arc<Buf> {
         self.get("clip", key((geo, ptr)), build)
     }
+    fn gamut(&mut self, cx: &mut Cx<'_>) -> Arc<Buf> {
+        self.get("gamut", 0, || cx.gpu.upload(&ucs::gamut_lut().map(f)))
+    }
     fn find(&self, slot: &str, key: u64) -> Option<Arc<Buf>> {
         self.slots.get(slot).filter(|v| v.0 == key).map(|v| v.1.clone())
     }
@@ -634,7 +637,7 @@ fn tone_detail(
         mode,
     ];
     let outkey = key((ik, p));
-    let gamut = cache.get("gamut", 0, || cx.gpu.upload(&ucs::gamut_lut().map(f)));
+    let gamut = cache.gamut(cx);
     let out = cache.get(format!("{scope}/detail-image"), outkey, || {
         run(cx, "p_detail_apply", n, &p, [Some(&img), cl.as_ref(), bands.as_ref(), Some(&l), Some(&gamut)], n * 3)
     });
@@ -657,7 +660,7 @@ fn colour(cx: &mut Cx<'_>, mut img: Arc<Buf>, s: &DevelopSettings, plan: &Plan<'
         ik = ok;
     }
     if flags.balance || flags.skin {
-        let gamut = cache.get("gamut", 0, || cx.gpu.upload(&ucs::gamut_lut().map(f)));
+        let gamut = cache.gamut(cx);
         if flags.balance {
             let ok = key((ik, format!("{:?}", (&s.color, &s.grading))));
             img = cache.get(format!("{scope}/balance-image"), ok, || balance(cx, &img, s, n, &gamut));
