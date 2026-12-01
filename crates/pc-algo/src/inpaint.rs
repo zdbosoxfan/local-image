@@ -66,7 +66,7 @@ pub struct CompleteParams {
 
 impl Default for CompleteParams {
     fn default() -> Self {
-        // local-image: full EM up to 400 px holes (was 96), which left big fills blurry.
+        // local-image: full EM up to 400 px holes, so big fills are not left blurry.
         Self { patch_radius: 3, em_iters: 8, min_em_iters: 2, pm_iters: 2, refine_extent: 400, seed: 1 }
     }
 }

@@ -320,9 +320,10 @@ mod tests {
     use super::keep_main_and_nearby;
 
     /// The main 40 x 40 part has a margin of ceil(40 x 0.15) = 6 pixels and a speck floor of
-    /// ceil(1600 x 0.005) = 8 pixels: a 3 x 3 part inside the margin is kept (a fifth of the
-    /// largest part used to be the floor), a 5 x 5 one past the margin and a 2 x 3 one inside it
-    /// are dropped, and so is a narrow strip down from the top edge that reaches the margin.
+    /// ceil(1600 x 0.005) = 8 pixels: a 3 x 3 part inside the margin is kept (the speck floor,
+    /// not a fifth of the largest part, decides near parts), a 5 x 5 one past the margin and a
+    /// 2 x 3 one inside it are dropped, and so is a narrow strip down from the top edge that
+    /// reaches the margin.
     #[test]
     fn small_parts_next_to_the_main_part_are_kept_and_clutter_is_dropped() {
         let side = 240;

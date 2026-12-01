@@ -18,8 +18,8 @@
 //! and the boundary is re-cut at full resolution.
 //!
 //! local-image: **specular highlights**. A highlight on a glossy object is a strong colour step
-//! inside it, so the cut used to stop at its rim (the geodesic distance put it "behind an edge",
-//! its colours went into the background model). By the dichromatic reflection model (Shafer,
+//! inside it, so a plain cut stops at its rim (the geodesic distance puts it "behind an edge",
+//! its colours go into the background model). By the dichromatic reflection model (Shafer,
 //! "Using color to separate reflection components", 1985) a highlight's colour is the object's
 //! body colour plus the (white) illuminant: `p ≈ a·μ + b·(1, 1, 1)`. Pixels that fit that plane for
 //! one of the stroke's colour clusters with a clear white part, and that form blobs mostly

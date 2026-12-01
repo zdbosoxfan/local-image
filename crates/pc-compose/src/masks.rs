@@ -34,7 +34,7 @@ fn cache() -> &'static Mutex<Cache> {
 }
 
 /// Entries kept (least recently used dropped first). Plan rebuilds look up every masked layer in
-/// turn, so fewer entries than a document's masked layers missed on all of them (LRU under a
+/// turn, so fewer entries than a document's masked layers would miss on all of them (LRU under a
 /// cyclic scan; see `shape_split`). Bounded by memory as well.
 const CAPACITY: usize = 1024;
 const BUDGET_BYTES: usize = 512 << 20;
@@ -225,7 +225,7 @@ mod tests {
         }
     }
 
-    /// More vector-masked layers than the old 64 entries: the next plan rebuild rasterises none.
+    /// A cyclic scan over 96 vector-masked layers: the next plan rebuild rasterises none.
     #[test]
     fn many_masked_layers_stay_cached_across_rebuilds() {
         let canvas = Rect::new(0, 0, 64, 48);
