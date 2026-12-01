@@ -3,7 +3,7 @@
 //! SPDX-License-Identifier: MIT OR Apache-2.0
 //! See licenses/vectorcraft-{LICENSE-MIT,LICENSE-APACHE,NOTICE}.
 //!
-//! Minimal failures found by the property suites (`props.rs`, `prop_pathops.rs`), kept as
+//! Minimal failures found by the property suites (`upstream_props.rs`, `upstream_prop_pathops.rs`), kept as
 //! deterministic tests.
 
 use kurbo::{BezPath, Shape as _};
