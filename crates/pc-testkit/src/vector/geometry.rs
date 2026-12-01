@@ -3,7 +3,6 @@
 //! Theory of Computing 8 (2012), Algorithm 1 (https://cs.brown.edu/people/pfelzens/papers/dt-final.pdf).
 use kurbo::{BezPath, ParamCurve, ParamCurveNearest, Shape};
 use photocraft_doc::{FillRule, Path};
-use photocraft_geom::Rect;
 
 /// Exact Green integral of simple, nonintersecting nested cubic contours.
 /// Resolve component booleans before calling: arbitrary intersecting contours require topology,
@@ -58,11 +57,6 @@ pub fn area(path: &Path, rule: FillRule) -> Result<f64, String> {
         total += signed.abs() * f64::from(coefficient);
     }
     Ok(total)
-}
-
-/// Native independent coverage oracle, with coordinates in document pixels.
-pub fn coverage(path: &Path, rect: Rect) -> Vec<f32> {
-    photocraft_vector::path_coverage(path, rect)
 }
 
 /// Exact squared Euclidean distance to the nearest true pixel center (in grid units).
