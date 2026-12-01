@@ -33,7 +33,6 @@ fn rect_plane() -> VpPlane {
 fn vp_plane_homography_valid_rectangle() {
     let plane = rect_plane();
     let h = plane.homography().expect("homography should exist");
-    // Map unit square corners to quad corners
     let p00 = h.apply(0.0, 0.0);
     let p10 = h.apply(1.0, 0.0);
     let p11 = h.apply(1.0, 1.0);

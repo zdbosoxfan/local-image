@@ -114,7 +114,7 @@ fn warp_triangles_zero_area_triangle_no_output() {
 #[test]
 fn warp_triangles_source_outside_bounds_gives_empty_output() {
     let src = make_rgb(SampleType::U8, 4, 4);
-    let r = Rect::new(0, 0, 4, 4); // content bounds
+    let r = Rect::new(0, 0, 4, 4);
     let verts = vec![
         ([0.0, 0.0], [10.0, 10.0]), // source far outside
         ([5.0, 0.0], [11.0, 10.0]),
