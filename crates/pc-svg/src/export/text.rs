@@ -120,7 +120,17 @@ impl Writer<'_, '_, '_> {
             let text = t.text.get(cluster.range.clone()).ok_or_else(|| invalid("text cluster range is invalid"))?;
             let family = if st.font_family.is_empty() { "Inter" } else { &st.font_family };
             let italic = if st.italic { "italic" } else { "normal" };
-            self.line(&format!("<tspan x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\" font-weight=\"{}\" font-style=\"{italic}\" fill=\"{}\" fill-opacity=\"{}\">{}</tspan>",self.n(f64::from(cluster.x)),self.n(f64::from(line.baseline-st.baseline_shift_pt*layout.px_per_pt)),escape(&css_font_family(family)),self.n(f64::from(st.size_pt*layout.px_per_pt)),st.weight,paint::color(&st.color),self.n(f64::from(st.color.alpha)),escape(text)))?;
+            self.line(&format!(
+                "<tspan x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\" font-weight=\"{}\" font-style=\"{italic}\" fill=\"{}\" fill-opacity=\"{}\">{}</tspan>",
+                self.n(f64::from(cluster.x)),
+                self.n(f64::from(line.baseline - st.baseline_shift_pt * layout.px_per_pt)),
+                escape(&css_font_family(family)),
+                self.n(f64::from(st.size_pt * layout.px_per_pt)),
+                st.weight,
+                paint::color(&st.color),
+                self.n(f64::from(st.color.alpha)),
+                escape(text)
+            ))?;
         }
         self.line("</text>")?;
         for d in &layout.decorations {
