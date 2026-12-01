@@ -531,9 +531,8 @@ impl Ai {
             GenerateMode::Edit if family.capabilities.edit => 1.0,
             _ => req.denoise,
         };
-        let mut parameters = serde_json::json!({"steps":req.steps,"guidance":req.guidance,"denoise":req.denoise,
+        let mut parameters = serde_json::json!({"steps":req.steps,"guidance":req.guidance,"denoise":denoise,
             "sampler":sampler,"scheduler":scheduler,"width":req.width,"height":req.height,"output_width":image.width(),"output_height":image.height(),"refine":req.refine});
-        parameters["denoise"] = serde_json::json!(denoise);
         if let Some(recipe) = recipe {
             parameters["recipe"] = serde_json::json!(recipe.label());
         }
