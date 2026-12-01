@@ -6,14 +6,10 @@ use photocraft_psd::descriptor::{Descriptor, Id, UnicodeString, Value as D};
 use photocraft_text::engine_data::Value as E;
 use photocraft_text::psd::{TySh, apply_txt2, build_tysh, engine_data, parse_txt2, parse_tysh, text_layer_from_tysh, write_tysh};
 
-fn identity() -> Affine {
-    Affine { m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] }
-}
-
 fn simple_layer(text: &str) -> TextLayer {
     let mut layer = TextLayer {
         text: text.to_string(),
-        transform: identity(),
+        transform: Affine::IDENTITY,
         orientation: Orientation::Horizontal,
         antialias: AntiAlias::Smooth,
         shape: TextShape::Point,
@@ -59,7 +55,7 @@ fn parse_tysh_malformed_descriptor_returns_none() {
 #[test]
 fn write_tysh_parse_roundtrip() {
     let text_desc = Descriptor::new("TxLr").with("Txt ", D::Text(UnicodeString::new_nul("Hello")));
-    let tysh = TySh { transform: identity(), text: text_desc, warp: None, bounds: [0.0, 0.0, 10.0, 10.0] };
+    let tysh = TySh { transform: Affine::IDENTITY, text: text_desc, warp: None, bounds: [0.0, 0.0, 10.0, 10.0] };
     let bytes = write_tysh(&tysh);
     let parsed = parse_tysh(&bytes).expect("parse should succeed");
     assert_eq!(parsed.transform.m, tysh.transform.m);
@@ -105,13 +101,13 @@ fn parse_txt2_malformed_returns_none() {
 #[test]
 fn text_layer_from_tysh_without_engine_data() {
     let text_desc = Descriptor::new("TxLr").with("Txt ", D::Text(UnicodeString::new_nul("Hello")));
-    let tysh = TySh { transform: identity(), text: text_desc, warp: None, bounds: [0.0, 0.0, 10.0, 10.0] };
+    let tysh = TySh { transform: Affine::IDENTITY, text: text_desc, warp: None, bounds: [0.0, 0.0, 10.0, 10.0] };
     let bytes = write_tysh(&tysh);
     let layer = text_layer_from_tysh(&bytes, 72.0).expect("parse layer");
     assert_eq!(layer.text, "Hello");
     assert_eq!(layer.orientation, Orientation::Horizontal);
     assert_eq!(layer.shape, TextShape::Point);
-    assert_eq!(layer.transform.m, identity().m);
+    assert_eq!(layer.transform.m, Affine::IDENTITY.m);
 }
 
 #[test]
@@ -237,7 +233,7 @@ fn apply_txt2_invalid_inputs_do_not_panic() {
 #[test]
 fn parse_tysh_warp_presence() {
     let text_desc = Descriptor::new("TxLr");
-    let tysh_no_warp = TySh { transform: identity(), text: text_desc.clone(), warp: None, bounds: [0.0; 4] };
+    let tysh_no_warp = TySh { transform: Affine::IDENTITY, text: text_desc.clone(), warp: None, bounds: [0.0; 4] };
     let bytes = write_tysh(&tysh_no_warp);
     let parsed = parse_tysh(&bytes).expect("parse");
     assert!(parsed.warp.is_some());
@@ -248,7 +244,7 @@ fn parse_tysh_warp_presence() {
         .with("warpPerspective", D::Double(0.0))
         .with("warpPerspectiveOther", D::Double(0.0))
         .with("warpRotate", D::Enumerated { type_id: Id::new("Ornt"), value: Id::new("Hrzn") });
-    let tysh_some_warp = TySh { transform: identity(), text: text_desc, warp: Some(warp_desc.clone()), bounds: [1.0, 2.0, 3.0, 4.0] };
+    let tysh_some_warp = TySh { transform: Affine::IDENTITY, text: text_desc, warp: Some(warp_desc.clone()), bounds: [1.0, 2.0, 3.0, 4.0] };
     let bytes = write_tysh(&tysh_some_warp);
     let parsed = parse_tysh(&bytes).expect("parse");
     assert!(parsed.warp.is_some());
