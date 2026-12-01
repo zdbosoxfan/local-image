@@ -159,7 +159,6 @@ skip = ["docs/", "README.md", "Cargo.lock", ".github/"]
 "apps/" = "no counterpart app"
 "Cargo.toml" = "workspace dependencies change only through our gates"
 
-
 # craft-libs holds the codecs and affinity crates PhotoCraft moved there (see [photocraft.moved]);
 # ours are crates/pc-codecs and crates/pc-affinity. Four others come in as git dependencies of the
 # fork, pinned by rev. The rest are crates Local Image does not use: a commit touching only those
