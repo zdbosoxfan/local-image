@@ -31,10 +31,10 @@ li-seg = { workspace = true }
 li-raster = { path = "../li-raster" }
 li-matte = { path = "../li-matte" }
 lightcraft-merge = { workspace = true }
-# local-image: thread priority classes for job workers (jobs.rs).
+# local-image: engine jobs: the shared job handle (cancel, progress), heavy-job permits and thread priority classes.
 lightcraft-sysmem = { workspace = true }
 image = { workspace = true }
-anyhow = "1"
+anyhow = { workspace = true }
 photocraft-geom = { workspace = true }
 photocraft-color = { workspace = true }
 photocraft-cms = { workspace = true }
@@ -70,9 +70,9 @@ lightcraft-raw = { workspace = true, features = ["testgen"] }
 # WebAssembly text -> binary for plug-in test modules (Apache-2.0 WITH LLVM-exception).
 wat = "1.228"
 
-# Existing locked crates: real-GPU verification of the vector transaction/cache boundary.
+# Real-GPU verification of the vector transaction/cache boundary.
 photocraft-gpu = { workspace = true }
 wgpu = { workspace = true }
 pollster = { workspace = true }
-# The one strict real-GPU test prelude (Vulkan, or Metal on macOS) shared by the GPU gates (J7).
+# The one strict real-GPU test prelude (Vulkan, or Metal on macOS) shared by the GPU gates.
 li-testkit = { workspace = true, features = ["gpu"] }

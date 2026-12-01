@@ -1,4 +1,4 @@
-//! Regressions from the f73bc0ca test build.
+//! Live vector shapes follow layer and canvas transforms, and vector editability survives saving.
 #![allow(clippy::unwrap_used)]
 use crate::{Session, file_cmds, vector_integration};
 use photocraft_doc::vector_design::{
@@ -34,7 +34,7 @@ fn assert_projection_matches(s: &Session, id: LayerId) {
     assert_eq!(stored.read_region(b), displayed.read_region(b));
 }
 #[test]
-fn hotfix_live_shapes_follow_move_transform_and_canvas_geometry() {
+fn live_shapes_follow_move_transform_and_canvas_geometry() {
     for p in [
         ShapeParameters::Rect { radii: [0.; 4], kinds: Default::default() },
         ShapeParameters::Ellipse,
@@ -69,7 +69,7 @@ fn hotfix_live_shapes_follow_move_transform_and_canvas_geometry() {
     }
 }
 #[test]
-fn hotfix_boolean_results_do_not_regenerate_the_source_live_shape() {
+fn boolean_results_do_not_regenerate_the_source_live_shape() {
     let mut s = session();
     let a = design(&mut s, ShapeParameters::Rect { radii: [0.; 4], kinds: Default::default() });
     let b = design(&mut s, ShapeParameters::Ellipse);
@@ -90,7 +90,7 @@ fn object(x: f64) -> Layer {
     )
 }
 #[test]
-fn hotfix_live_and_clipped_vectors_save_as_psd_psb_and_layered_tiff() {
+fn live_and_clipped_vectors_save_as_psd_psb_and_layered_tiff() {
     let fixtures = [
         Some(LiveGroup::Repeat(RepeatSpec::Grid { rows: 1, cols: 3, spacing: [15., 0.] })),
         Some(LiveGroup::Blend(BlendSpec { spacing: BlendSpacing::Steps(2), ..Default::default() })),
@@ -141,7 +141,7 @@ fn hotfix_live_and_clipped_vectors_save_as_psd_psb_and_layered_tiff() {
     }
 }
 #[test]
-fn hotfix_repeat_anchor_and_clip_follow_layer_and_canvas_transforms() {
+fn repeat_anchor_and_clip_follow_layer_and_canvas_transforms() {
     let mut s = session();
     let mut group = Layer::group("Radial", vec![object(10.)]);
     group.vector.live = Some(LiveGroup::Repeat(RepeatSpec::Radial { count: 3, center: [30., 30.], angle: 0. }));
@@ -167,7 +167,7 @@ fn hotfix_repeat_anchor_and_clip_follow_layer_and_canvas_transforms() {
 }
 
 #[test]
-fn hotfix_placed_svg_saves_with_the_original_editability_notice() {
+fn placed_svg_saves_with_the_original_editability_notice() {
     let mut s = session();
     let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect x="5" y="5" width="30" height="20" fill="#ff0000"/></svg>"##;
     let request = crate::vector_packages::svg_import::capture(&s, svg.into()).unwrap();

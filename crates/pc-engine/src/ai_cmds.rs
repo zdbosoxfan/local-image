@@ -225,8 +225,8 @@ fn add_layer_above(doc: &mut Document, active: &mut Option<LayerId>, layer: Laye
     id
 }
 
-/// The stroke's coverage (brush footprint) from `points` and the brush params.
-/// Brush coverage used by the removal preview and the final command.
+/// The stroke's coverage (brush footprint) from `points` and the brush params, used by the
+/// removal preview and the final command.
 pub fn stroke_mask(s: &Session, p: &Value, cmd: &str) -> Result<(Rect, Vec<f32>)> {
     let pts: Vec<StrokePoint> = p
         .get("points")
@@ -260,10 +260,11 @@ fn mask_index(width: u32, x: u32, y: u32) -> usize {
     y as usize * width as usize + x as usize
 }
 
-#[test]
-#[cfg(target_pointer_width = "64")]
-fn ds_finding_mask_index_exceeds_u32_without_wrapping() {
-    assert_eq!(mask_index(70_000, 69_999, 69_999), 4_899_999_999usize);
+/// The part of a full-document `mask` inside `region`, as the model's mask image.
+fn region_mask(mask: &[u8], size: Size, region: Rect) -> GrayImage {
+    GrayImage::from_fn(region.width(), region.height(), |x, y| {
+        Luma([mask[(region.y0 as usize + y as usize) * size.width as usize + region.x0 as usize + x as usize]])
+    })
 }
 
 /// The removal area: stroke coverage, else the selection. Returns (bbox, full-doc mask).
@@ -339,9 +340,7 @@ fn ai_remove(s: &mut Session, p: &Value) -> Result<Value> {
         true,
         move |ctx| {
             let rgb = composite_frame(&doc, region)?;
-            let local = GrayImage::from_fn(region.width(), region.height(), |x, y| {
-                Luma([mask[(region.y0 as usize + y as usize) * size.width as usize + region.x0 as usize + x as usize]])
-            });
+            let local = region_mask(&mask, size, region);
             let out = bridged(ctx, |ctl| li_ai::service().remove_patch_frame(&rgb, &local, &engine, seed, ctl))?;
             // Only the cleaned selection changed; its coverage becomes the new layer's alpha.
             let cleaned = li_ai::imaging::clean_selection_mask(&local);
@@ -405,9 +404,7 @@ fn generative_fill(s: &mut Session, p: &Value) -> Result<Value> {
         true,
         move |ctx| {
             let rgb = composite_frame(&doc, region)?;
-            let local = GrayImage::from_fn(region.width(), region.height(), |x, y| {
-                Luma([mask[(region.y0 as usize + y as usize) * size.width as usize + region.x0 as usize + x as usize]])
-            });
+            let local = region_mask(&mask, size, region);
             let out = bridged(ctx, |ctl| li_ai::service().fill_frame(&rgb, &local, &prompt, seed, ctl))?;
             surface_from(&doc, region, &out, |x, y| local.get_pixel(x, y)[0] as f32 / 255.0)
         },
@@ -760,7 +757,13 @@ mod tests {
     }
 
     #[test]
-    fn final_review_bridge_stops_on_unwind_and_preserves_results() {
+    #[cfg(target_pointer_width = "64")]
+    fn mask_index_exceeds_u32_without_wrapping() {
+        assert_eq!(mask_index(70_000, 69_999, 69_999), 4_899_999_999usize);
+    }
+
+    #[test]
+    fn bridge_stops_on_unwind_and_preserves_results() {
         let ctx = JobCtl::new();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _: Result<()> = bridged(&ctx, |_| {
@@ -958,7 +961,7 @@ fn lama_real_rtx5090_patch_undo_redo_parity() {
 mod deep_document_tests {
     use super::*;
 
-    /// A 16-bit sRGB document holding a deep gradient: about six 8-bit levels across 512 px.
+    /// An sRGB document of the given depth holding a deep gradient: about six 8-bit levels across 512 px.
     fn deep_document(sample: SampleType, fmt: PixelFormat) -> Document {
         let mut doc = Document::new("Deep", Size::new(512, 2), ColorMode::Rgb, sample);
         doc.icc_profile = Some(photocraft_cms::Builtin::Srgb.profile().to_bytes());
@@ -979,15 +982,6 @@ mod deep_document_tests {
             let before = surface_from(&doc, rect, &RgbFrame::from_rgb8(&composite_frame(&doc, rect).unwrap().to_rgb8()), |_, _| 1.0).unwrap().read_region(rect);
             let after = surface_from(&doc, rect, &composite_frame(&doc, rect).unwrap(), |_, _| 1.0).unwrap().read_region(rect);
             let err = |v: &[f32]| v.iter().zip(&source).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max) * 65535.0;
-            let levels = |v: &[f32]| v.as_chunks::<4>().0.iter().map(|p| (p[0] * 65535.0).round() as u32).collect::<std::collections::BTreeSet<_>>().len();
-            eprintln!(
-                "editor AI boundary {sample:?}: max error before {:.1}, after {:.2} 16-bit levels; distinct red levels before {}, after {} (source {})",
-                err(&before),
-                err(&after),
-                levels(&before),
-                levels(&after),
-                levels(&source)
-            );
             assert!(err(&after) <= 1.0, "{sample:?}: no 8-bit step remains ({})", err(&after));
             assert!(err(&before) > 50.0);
         }
