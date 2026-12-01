@@ -72,4 +72,19 @@ mod tests {
         assert_eq!(saved_overrides(None), lightcraft_sysmem::Overrides::default());
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn full_speed_on_battery_comes_from_the_saved_preference() {
+        let dir = std::env::temp_dir().join(format!("li-compute-policy-battery-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("preferences.json");
+        std::fs::write(&file, r#"{"performance":{"system":{"fullSpeedOnBattery":true}}}"#).unwrap();
+        assert!(saved_system(Some(&file)).full_speed_on_battery);
+        std::fs::write(&file, r#"{"performance":{"system":{"fullSpeedOnBattery":"yes","threads":2}}}"#).unwrap();
+        assert!(!saved_system(Some(&file)).full_speed_on_battery);
+        std::fs::write(&file, r#"{"performance":{"system":{"threads":2}}}"#).unwrap();
+        assert!(!saved_system(Some(&file)).full_speed_on_battery);
+        assert!(!saved_system(None).full_speed_on_battery);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
