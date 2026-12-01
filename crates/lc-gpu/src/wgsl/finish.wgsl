@@ -45,8 +45,7 @@ fn chroma_scale(o: f32) -> f32 {
     return a + (b - a) * t;
 }
 
-// Unified tone (`tone2::tone_px`): darktable sigmoid's per-channel curve with its hue and
-// energy preservation, then a camera curve's chroma scale.
+// Desaturate `r` towards its luminance until every channel is in 0..1 (`finish::gamut_map`).
 fn gamut(r: vec3<f32>, weights: vec3<f32>) -> vec3<f32> {
     let yy = clamp(dot(weights, r), 0.0, 1.0);
     var t = 1.0;
@@ -58,6 +57,8 @@ fn gamut(r: vec3<f32>, weights: vec3<f32>) -> vec3<f32> {
     return r;
 }
 
+// Unified tone (`tone2::tone_px`): darktable sigmoid's per-channel curve with its hue and
+// energy preservation, then a camera curve's chroma scale.
 fn tone_v2(c0: vec3<f32>) -> vec3<f32> {
     if (fu(F_MODE) == 2u) { return c0; }
     // `scene_gamut_knee`, then `desaturate_negative`
