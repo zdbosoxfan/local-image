@@ -1,9 +1,9 @@
 //! The storytold upstreams (PhotoCraft, LightCraft, VectorCraft, craft-libs) and the tools that bring their
 //! commits into Local Image.
 //!
-//! The commands read the clones under `--upstream-dir` (default `target/upstream/<key>`) and never
-//! clone or fetch a branch; in a blob-less clone git downloads the file contents it needs on
-//! demand, and `port` downloads the ones it is about to compare in one batch.
+//! The commands read the clones under `--upstream-dir` (default `target/upstream/<key>`) and, but
+//! for `upstream-fetch`, never clone or fetch a branch; in a blob-less clone git downloads the file
+//! contents it needs on demand, and `port` downloads the ones it is about to compare in one batch.
 
 pub mod adopt;
 pub mod autoport;
@@ -21,6 +21,10 @@ mod port;
 mod sample;
 mod shim;
 mod split;
+
+use std::path::Path;
+
+use anyhow::{Result, bail};
 
 pub(crate) use cargo_gate::ROOT_MANIFEST;
 pub use drift::{DriftListing, upstream_drift};
@@ -48,6 +52,26 @@ pub const UPSTREAMS: [Upstream; 4] = [
 
 pub fn by_key(key: &str) -> Option<&'static Upstream> {
     UPSTREAMS.iter().find(|u| u.key == key)
+}
+
+/// `cargo xtask upstream-fetch`: clones each upstream blob-less into `<upstream_dir>/<key>`, or
+/// fetches the clone already there.
+pub fn upstream_fetch(upstream_dir: &Path) -> Result<()> {
+    fetch_clones(&UPSTREAMS, upstream_dir)
+}
+
+fn fetch_clones(upstreams: &[Upstream], upstream_dir: &Path) -> Result<()> {
+    let mut fetcher = crate::Fetcher::new(false);
+    let mut failed = Vec::new();
+    for upstream in upstreams {
+        if !fetcher.fetch(upstream.url, &upstream_dir.join(upstream.key))? {
+            failed.push(upstream.name);
+        }
+    }
+    if !failed.is_empty() {
+        bail!("could not clone or fetch {}", failed.join(", "));
+    }
+    Ok(())
 }
 
 pub fn is_full_sha(s: &str) -> bool {
@@ -102,5 +126,37 @@ pub(crate) mod test_support {
         git(&full, &["config", "uploadpack.allowFilter", "true"]);
         let url = format!("file://{}", full.display());
         git(dir, &["clone", "--quiet", "--no-checkout", "--filter=blob:none", &url, &clone.display().to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::{commit_all, git, temp_dir, write_file};
+    use super::*;
+
+    #[test]
+    fn fetch_clones_clones_then_fetches_and_names_a_failure() -> Result<()> {
+        let dir = temp_dir("upstream-fetch");
+        let remote = dir.join("photocraft-origin");
+        git(&dir, &["init", "--quiet", &remote.display().to_string()]);
+        git(&remote, &["config", "uploadpack.allowFilter", "true"]);
+        write_file(&remote, "a.rs", "fn a() {}\n");
+        let first = commit_all(&remote, "First");
+        let url: &'static str = format!("file://{}", remote.display()).leak();
+        let upstream = Upstream { key: "photocraft", name: "PhotoCraft", url, licence: "MIT" };
+        let clones = dir.join("clones");
+
+        fetch_clones(std::slice::from_ref(&upstream), &clones)?;
+        assert_eq!(git(&clones.join("photocraft"), &["rev-parse", "origin/HEAD"]), first);
+        write_file(&remote, "a.rs", "fn a() { b() }\n");
+        let second = commit_all(&remote, "Second");
+        fetch_clones(std::slice::from_ref(&upstream), &clones)?;
+        assert_eq!(git(&clones.join("photocraft"), &["rev-parse", "origin/HEAD"]), second);
+
+        let missing = Upstream { key: "lightcraft", name: "LightCraft", url: "file:///nonexistent/lightcraft", licence: "MIT" };
+        let err = fetch_clones(&[upstream, missing], &clones).unwrap_err();
+        assert_eq!(err.to_string(), "could not clone or fetch LightCraft");
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 }
