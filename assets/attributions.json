@@ -17403,6 +17403,19 @@
           "url": "https://github.com/storytold/photocraft/commit/cc574bcf17fc5a55afe6c9f4aea516dd4b133c0c"
         },
         {
+          "name": "craft-libs",
+          "used_for": "image-codecs: the web JPEG encoder trims or leaves out an XMP packet past one segment (adapted: our xmp_segment takes no resolution and encode_jpeg_rgb8 no EXIF, and jpeg_xmp_fits is not ported as nothing here calls it)",
+          "commit": "a2722537fc060aacdd8b2bd461f78bbd5f6cb6e5",
+          "ours": "crates/pc-codecs/src/web.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/craft-libs-LICENSE-APACHE",
+            "licenses/craft-libs-LICENSE-MIT",
+            "licenses/craft-libs-NOTICE"
+          ],
+          "url": "https://github.com/storytold/craft-libs/commit/a2722537fc060aacdd8b2bd461f78bbd5f6cb6e5"
+        },
+        {
           "name": "vkdt",
           "author": "Johannes Hanika",
           "used_for": "The local-Laplacian reduce/assemble stencils and sampled construction in LI Tone, with Local Image's exposure remapping and rectangular pyramid extensions.",
