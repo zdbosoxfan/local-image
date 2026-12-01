@@ -3853,9 +3853,12 @@ dependencies = [
 name = "li-fs"
 version = "0.8.0-alpha"
 dependencies = [
+ "dirs",
  "libc",
  "lightcraft-sysmem",
  "rustix 1.1.6",
+ "sha2 0.10.9",
+ "uuid",
 ]
 
 [[package]]

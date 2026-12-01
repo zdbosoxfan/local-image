@@ -883,7 +883,7 @@ fn custom_controls(ui: &mut egui::Ui, t: &Tokens, dir: &std::path::Path, group: 
 
 /// The trash button beside "Installed" / "Ready".
 fn remove_button(ui: &mut egui::Ui) -> bool {
-    let tip = if li_ai::trash::available() { tl!("Remove (moves the files to the Trash)") } else { tl!("Remove (deletes the files)") };
+    let tip = if li_fs::trash::available() { tl!("Remove (moves the files to the Trash)") } else { tl!("Remove (deletes the files)") };
     let r = crate::icons::button(ui, "trash", 22.0, false, tip);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Remove")));
     r.clicked()
@@ -941,7 +941,7 @@ fn removing(key: &str) -> bool {
 /// confirmation says which).
 pub fn dispose(path: &std::path::Path) -> std::io::Result<()> {
     // tests delete: they must not fill the real Trash
-    if !cfg!(test) && li_ai::trash::available() { li_ai::trash::move_to_trash(path).map(|_| ()) } else { std::fs::remove_file(path) }
+    if !cfg!(test) && li_fs::trash::available() { li_fs::trash::move_to_trash(path).map(|_| ()) } else { std::fs::remove_file(path) }
 }
 
 /// What removing `target` would free and keep (cheap: sizes only, no hashing).
@@ -1052,7 +1052,7 @@ fn remove_confirm(app: &mut PhotocraftApp, ctx: &egui::Context) {
         let size = li_ai::download::human_bytes(ask.bytes);
         let what = if ask.bytes == 0 {
             tl!("None of its files are in the model folder.").to_owned()
-        } else if li_ai::trash::available() {
+        } else if li_fs::trash::available() {
             li_i18n::fmt(tl!("This frees {size}. The files go to the Trash, so you can restore them from there."), &[("size", &size)])
         } else {
             li_i18n::fmt(tl!("This frees {size}. The files are deleted permanently."), &[("size", &size)])
@@ -1066,7 +1066,7 @@ fn remove_confirm(app: &mut PhotocraftApp, ctx: &egui::Context) {
             );
         }
         ui.add_space(10.0);
-        let label = if li_ai::trash::available() { tl!("Move to Trash") } else { tl!("Delete") };
+        let label = if li_fs::trash::available() { tl!("Move to Trash") } else { tl!("Delete") };
         let r = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             widgets::dialog_buttons(
                 ui,

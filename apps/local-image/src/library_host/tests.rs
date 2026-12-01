@@ -1516,7 +1516,7 @@ fn overwrite_host(tag: &str, ext: &str) -> (PathBuf, String, lightcraft_catalog:
     let trash = dir.join("Trash");
     host.editor.services.overwrite_original = Some(Box::new(move |doc, path, quality| {
         let trash = trash.clone();
-        crate::services::overwrite_original(doc, std::path::Path::new(path), quality, move |p| li_ai::trash::copy_to_trash_in(p, &trash))
+        crate::services::overwrite_original(doc, std::path::Path::new(path), quality, move |p| li_fs::trash::copy_to_trash_in(p, &trash))
     }));
     host.editor.run("edit.fill", json!({"color": [1.0, 0.0, 0.0, 1.0]})).unwrap();
     (dir, path, photo, RoundTripUi::new(host))
@@ -1559,7 +1559,7 @@ fn overwrite_pixels(ext: &str, rs: Option<eframe::egui_wgpu::RenderState>) {
     assert_eq!(held_bytes, previous, "atomic rename leaves open old version intact");
     assert_eq!(std::fs::read(dir.join("Trash/files").join(format!("photo.{ext}"))).unwrap(), previous);
     let info = std::fs::read_to_string(dir.join("Trash/info").join(format!("photo.{ext}.trashinfo"))).unwrap();
-    assert!(info.contains(&format!("Path={}\n", li_ai::trash::encode_path(std::path::Path::new(&path)))));
+    assert!(info.contains(&format!("Path={}\n", li_fs::trash::encode_path(std::path::Path::new(&path)))));
     assert_eq!(catalog(&h.host).undo.len(), undo + 1, "one catalog reload step");
     assert_eq!(catalog(&h.host).catalog.len(), 1);
     assert_eq!(catalog(&h.host).catalog.photo(photo).unwrap().develop, develop);
@@ -1609,7 +1609,7 @@ fn overwrite_preservation_native_develop_derivative_mask_and_return() {
     let trash = dir.join("Trash");
     host.editor.services.overwrite_original = Some(Box::new(move |doc, path, quality| {
         let trash = trash.clone();
-        crate::services::overwrite_original(doc, std::path::Path::new(path), quality, move |p| li_ai::trash::copy_to_trash_in(p, &trash))
+        crate::services::overwrite_original(doc, std::path::Path::new(path), quality, move |p| li_fs::trash::copy_to_trash_in(p, &trash))
     }));
     host.editor.run("edit.fill", json!({"color":"#804020"})).unwrap();
     let ctx = egui::Context::default();
