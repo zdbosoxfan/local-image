@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::comfy::ObjectInfo;
+use crate::graph::ui::ui_to_api;
 
 /// What a marked node is for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,8 +194,6 @@ pub fn read(name: &str, json: &Value, info: Option<&ObjectInfo>) -> Result<Custo
     }
     from_api(name, json.clone())
 }
-
-pub use crate::graph::ui::ui_to_api;
 
 const TEXT_KEYS: [&str; 5] = ["text", "prompt", "text_g", "value", "string"];
 
