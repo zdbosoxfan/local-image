@@ -240,7 +240,7 @@ fn gpu_mask_is_zero_beyond_the_blur_support() {
         let p = CaptureParams { sigma: 1.4, threshold: 0.6, iterations: 50, ..Default::default() };
         let mut cx = Cx::new(gpu);
         let uploaded = gpu.upload(crate::render::rgb_words(&src));
-        let prep = prepare(&mut cx, &uploaded, &src, &p);
+        let prep = prepare_with_confidence(&mut cx, &uploaded, &src, &p, None);
         let mask = cx.read::<f32>(&prep.blend, w * h);
         assert!(mask.iter().any(|v| *v > 0.5));
         for y in 0..h {
@@ -263,7 +263,7 @@ fn gpu_capture_intermediate_planes_match_cpu() {
         let p = CaptureParams { sigma: 0.7, threshold: 0.25, corner_boost: 0.6, clip, ..Default::default() };
         let mut cx = Cx::new(gpu);
         let uploaded = gpu.upload(crate::render::rgb_words(&src));
-        let prep = prepare(&mut cx, &uploaded, &src, &p);
+        let prep = prepare_with_confidence(&mut cx, &uploaded, &src, &p, None);
         let (cpu_blend, cpu_lum) = lightcraft_pipeline::capture::blend_mask(&src, &p);
         assert!(max_delta(&cx.read::<f32>(&prep.lum, w * h), &cpu_lum.data) <= 3e-7);
         assert!(max_delta(&cx.read::<f32>(&prep.blend, w * h), &cpu_blend.data) <= 5e-5);
@@ -310,7 +310,7 @@ fn metal_high_iteration_capture_preserves_mask_participation() {
     let start = std::time::Instant::now();
     let mut cx = Cx::new(gpu);
     let uploaded = gpu.upload(crate::render::rgb_words(&src));
-    let output = sharpen(&mut cx, &uploaded, &src, &p);
+    let output = sharpen_with_confidence(&mut cx, &uploaded, &src, &p, None);
     let actual = cx.read::<f32>(&output, w * h * 3);
     eprintln!("capture 50 iterations: CPU {cpu_time:?}, GPU {:?}, max difference {}", start.elapsed(), max_delta(&actual, &expected));
     assert!(max_delta(&actual, &expected) < 3e-5);

@@ -78,11 +78,6 @@ struct Prepared {
     indices: Buf,
 }
 
-#[cfg(test)]
-fn prepare(cx: &mut Cx<'_>, src: &Buf, host: &li_raster::RgbFrame, p: &CaptureParams) -> Prepared {
-    prepare_with_confidence(cx, src, host, p, None)
-}
-
 fn prepare_with_confidence(
     cx: &mut Cx<'_>,
     src: &Buf,
@@ -148,11 +143,6 @@ fn iteration(cx: &mut Cx<'_>, est: &Buf, next: &Buf, ratio: &Buf, prep: &Prepare
     let groups = groups2(w, h, [16, 16]);
     cx.run("capture_div", &k, &[None, Some(est), Some(&prep.lum), Some(&prep.blend), Some(&prep.indices), Some(table), Some(ratio)], groups);
     cx.run("capture_mul", &k, &[None, Some(ratio), Some(est), Some(&prep.blend), Some(&prep.indices), Some(table), Some(next)], groups);
-}
-
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) fn sharpen(cx: &mut Cx<'_>, src: &Buf, host: &li_raster::RgbFrame, p: &CaptureParams) -> Buf {
-    sharpen_with_confidence(cx, src, host, p, None)
 }
 
 pub(crate) fn sharpen_with_confidence(
