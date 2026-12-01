@@ -827,7 +827,6 @@ mod tests {
         write_dng(&raw, &Default::default()).unwrap()
     }
 
-    /// A stand-in Bayer model: each 2×2 block becomes [R, mean G, B] scaled by `gain`.
     /// The mosaic the Bayer model reads has the source decode's hot and dead photosites replaced,
     /// so a stuck site does not reach the model (and its denoised output) as a coloured dot.
     #[test]
@@ -843,6 +842,7 @@ mod tests {
         assert!((site - f32::from(around)).abs() < 50.0, "the hot site reads {site}, its surroundings {around}");
     }
 
+    /// A stand-in Bayer model: each 2×2 block becomes [R, mean G, B] scaled by `gain`.
     fn bayer_stub(gain: f32) -> impl FnOnce(&[f32], usize, usize) -> Result<Vec<[f32; 3]>, String> {
         move |packed, w, h| {
             let mut out = vec![[0.0; 3]; w * h * 4];

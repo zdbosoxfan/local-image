@@ -40,7 +40,8 @@ pub const LOCAL: &str = "local";
 /// three brush diameters, within these bounds (px).
 const HEAL_MARGIN: (f64, f64) = (48.0, 600.0);
 
-/// The store as the pipeline's patch source. Installed once per process ([`install`]).
+/// The store as the pipeline's patch source, installed when a library opens and before each
+/// removal ([`install`]).
 pub struct Patches;
 
 impl PatchSource for Patches {
