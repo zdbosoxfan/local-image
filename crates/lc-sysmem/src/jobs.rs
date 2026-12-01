@@ -11,8 +11,8 @@
 //! * [`Interrupt`] — the **borrowed**, `Copy` view that pixel algorithms take. Hot loops call
 //!   [`Interrupt::cancelled`] / [`Interrupt::check`] once per tile, row band or iteration and may
 //!   report [`Interrupt::progress`]. Get one from a job with [`JobCtl::interrupt`] (lock-free: two
-//!   atomics, no callbacks), from a bare `&AtomicBool` with [`Interrupt::flag`], or from callbacks
-//!   with [`Interrupt::new`]. [`Interrupt::NONE`] never cancels, for synchronous callers.
+//!   atomics, no callbacks) or from callbacks with [`Interrupt::new`]. [`Interrupt::NONE`] never
+//!   cancels, for synchronous callers.
 //!
 //! APIs that take a plain `&AtomicBool` cancel flag (`lightcraft-segment` model downloads, `li-seg`) are fed with
 //! [`JobCtl::cancel_flag`], so one cancel reaches every layer of a job.
@@ -143,7 +143,7 @@ impl<S> JobCtl<S> {
     /// The borrowed view algorithms take: cancel checks and fraction reports go straight to this
     /// job's atomics (no callbacks, no lock).
     pub fn interrupt(&self) -> Interrupt<'_> {
-        Interrupt { source: Source::Atomics { cancel: &self.shared.cancel, fraction: Some(&self.shared.fraction) } }
+        Interrupt { source: Source::Atomics { cancel: &self.shared.cancel, fraction: &self.shared.fraction } }
     }
 
     /// Overall progress in `0.0..=1.0`, `None` while unknown.
@@ -258,7 +258,7 @@ pub struct Interrupt<'a> {
 #[derive(Clone, Copy)]
 enum Source<'a> {
     Callbacks { cancel: &'a (dyn Fn() -> bool + Sync), progress: &'a (dyn Fn(f32) + Sync) },
-    Atomics { cancel: &'a AtomicBool, fraction: Option<&'a AtomicU32> },
+    Atomics { cancel: &'a AtomicBool, fraction: &'a AtomicU32 },
 }
 
 fn never() -> bool {
@@ -293,11 +293,6 @@ impl<'a> Interrupt<'a> {
         Self { source: Source::Callbacks { cancel, progress: &ignore } }
     }
 
-    /// Only a cancel flag (progress is ignored), for callers that hold a plain `&AtomicBool`.
-    pub fn flag(cancel: &'a AtomicBool) -> Self {
-        Self { source: Source::Atomics { cancel, fraction: None } }
-    }
-
     /// Has the operation been cancelled? Algorithms stop as soon as they see `true`.
     pub fn cancelled(&self) -> bool {
         match self.source {
@@ -313,8 +308,7 @@ impl<'a> Interrupt<'a> {
         }
         match self.source {
             Source::Callbacks { progress, .. } => progress(fraction.clamp(0.0, 1.0)),
-            Source::Atomics { fraction: Some(bits), .. } => store_fraction(bits, fraction),
-            Source::Atomics { fraction: None, .. } => {}
+            Source::Atomics { fraction: bits, .. } => store_fraction(bits, fraction),
         }
     }
 
@@ -445,13 +439,6 @@ mod tests {
         job.cancel();
         assert!(view.cancelled());
         assert_eq!(view.check(), Err(Cancelled));
-
-        let flag = AtomicBool::new(false);
-        let flagged = Interrupt::flag(&flag);
-        flagged.progress(0.5);
-        assert!(!flagged.cancelled());
-        flag.store(true, Ordering::SeqCst);
-        assert_eq!(flagged.check(), Err(Cancelled));
     }
 
     #[test]
