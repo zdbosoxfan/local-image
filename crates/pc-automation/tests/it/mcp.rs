@@ -558,6 +558,20 @@ async fn bridge_reports_unreachable_app() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn bridge_hints_name_the_local_image_binary() {
+    let bridge = connect(PhotocraftMcp::bridge("127.0.0.1:1", CONTROL_TOKEN).unwrap()).await;
+    let unreachable = text(&call(&bridge, "ui_inspect", json!({})).await);
+    bridge.cancel().await.unwrap();
+    let headless = connect(PhotocraftMcp::headless()).await;
+    let needs_bridge = text(&call(&headless, "ui_inspect", json!({})).await);
+    headless.cancel().await.unwrap();
+    for hint in [unreachable, needs_bridge] {
+        assert!(hint.contains("`local-image --control <port>"), "{hint}");
+        assert!(!hint.contains("photocraft --control"), "{hint}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn command_batch_runs_steps_in_order() {
     let client = connect(PhotocraftMcp::headless()).await;
     json_of(&call(&client, "doc_new", json!({"width": 32, "height": 32})).await);
