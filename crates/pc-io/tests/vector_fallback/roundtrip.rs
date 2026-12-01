@@ -12,7 +12,7 @@ fn max_diff(a: &Document, b: &Document) -> f32 {
 }
 
 #[test]
-fn bugfix_save_f03_plain_shape_separate_vector_mask_psd_psb_pixels_and_loss_notice() {
+fn vector_fallback_plain_shape_vector_mask_round_trips_psd_psb_pixels_and_declares_loss() {
     let mut doc = Document::new("Masked shape", Size::new(32, 24), ColorMode::Rgb, SampleType::U8);
     let mut shape = ShapeLayer { path: photocraft_vector::shapes::rect(0., 0., 32., 24.), fill: Some(Fill::Solid(Color::BLACK)), ..Default::default() };
     shape.cache = Some(photocraft_vector::render_shape(&shape, doc.pixel_format(), doc.bounds()));
