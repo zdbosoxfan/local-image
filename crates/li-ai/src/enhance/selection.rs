@@ -133,6 +133,7 @@ pub fn load_custom(dir: &Path, choice: &Choice) -> Result<li_seg::enhance::Upsca
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     fn review_custom_cpu_import_never_changes_production_choice_or_files() {
@@ -197,7 +198,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    use super::*;
     #[test]
     fn enhance_function_choices_default_custom_validation_and_shared_execution() {
         let dir = std::env::temp_dir().join(format!("enhance-choice-{}", std::process::id()));

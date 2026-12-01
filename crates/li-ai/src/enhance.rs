@@ -341,10 +341,9 @@ mod tests {
             }
         }
     }
-}
 
-#[cfg(test)]
-#[test]
-fn ds2_requested_scale_does_not_reject_smaller_native_model() {
-    assert_eq!(native_scale((8000, 5000), (24000, 15000)).unwrap(), 4);
+    #[test]
+    fn ds2_requested_scale_does_not_reject_smaller_native_model() {
+        assert_eq!(native_scale((8000, 5000), (24000, 15000)).unwrap(), 4);
+    }
 }
