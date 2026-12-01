@@ -13,6 +13,7 @@
 #![expect(clippy::map_err_ignore, reason = "baseline 2026-10-25: unreviewed")]
 #![cfg_attr(test, expect(clippy::allow_attributes_without_reason, reason = "baseline 2026-10-25: unreviewed"))]
 
+pub mod camera;
 pub mod cct;
 pub mod cms_math;
 pub mod convert;
@@ -20,6 +21,7 @@ pub mod curve;
 pub mod lut;
 pub mod lutfile;
 pub mod perceptual;
+pub mod profile;
 pub mod space;
 pub mod spline;
 pub mod srgb_perceptual;
@@ -285,7 +287,3 @@ mod tests {
         }
     }
 }
-
-pub mod camera;
-
-pub mod profile;
