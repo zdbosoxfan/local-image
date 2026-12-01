@@ -227,7 +227,7 @@ impl LibraryHeadless {
                     let listed = ws.list_files(p).map_err(|e| e.to_string())?;
                     let single = listed.len() == 1 && listed[0] == *p;
                     for rel in listed {
-                        if single || is_photo_file(&rel) {
+                        if single || is_photo_file(Path::new(&rel)) {
                             files.push(root.join(&rel).to_string_lossy().into_owned());
                         }
                     }
@@ -384,8 +384,8 @@ fn relativize(v: Value, roots: &[PathBuf]) -> Value {
     }
 }
 
-fn is_photo_file(path: &str) -> bool {
-    Path::new(path).extension().is_some_and(|e| lightcraft_codecs::is_readable_extension(&e.to_string_lossy(), true))
+fn is_photo_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| lightcraft_codecs::is_readable_extension(&e.to_string_lossy(), true))
 }
 
 /// Photo bytes for a catalog path, read through the workspace's read capability.
@@ -576,7 +576,7 @@ pub fn expand_paths(paths: &[String]) -> Vec<String> {
                     }
                 }
             }
-        } else if p.extension().is_some_and(|e| lightcraft_codecs::is_readable_extension(&e.to_string_lossy(), true)) {
+        } else if is_photo_file(p) {
             out.push(std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().to_string());
         }
     }
