@@ -829,7 +829,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lenscorr_embedded_precedes_database_and_master_disables_both() {
+    fn embedded_precedes_database_and_master_disables_both() {
         use crate::lensdb::{Distortion, LensCorrection};
         let mut s = DevelopSettings::default();
         s.lens_db.enabled = true;
@@ -851,7 +851,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_radial_block_bounds_include_knots_and_reorient_correctly() {
+    fn radial_block_bounds_include_knots_and_reorient_correctly() {
         let mut radial = EmbeddedRadial { count: 4, vig_count: 3, center: Point::new(0.45, 0.53), radius: 0.7, ..Default::default() };
         radial.knots[..4].copy_from_slice(&[0.0, 0.12, 0.4, 0.8]);
         radial.scales[0][..4].copy_from_slice(&[1.01, 0.93, 1.02, 0.97]);
@@ -895,7 +895,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_camera_plane_ca_precedes_colour_mixing_without_double_estimation() {
+    fn camera_plane_ca_precedes_colour_mixing_without_double_estimation() {
         let (w, h) = (301usize, 201usize);
         let c = Point::new(w as f64 / 2.0, h as f64 / 2.0);
         let matrix = li_color::Mat3([[1.4, -0.3, -0.1], [-0.2, 1.3, -0.1], [0.1, -0.4, 1.3]]);
@@ -940,7 +940,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_metadata_keeps_scalar_facts_under_gain_and_ca() {
+    fn metadata_keeps_scalar_facts_under_gain_and_ca() {
         let mut s = DevelopSettings::default();
         s.optics.lens_profile = true;
         s.optics.vignetting = 100.0;
@@ -961,7 +961,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_fisheye_exact_opcode_map_center_and_interval_bounds() {
+    fn fisheye_exact_opcode_map_center_and_interval_bounds() {
         let coeff = [1.01, -0.04, 0.008, -0.001, 0.0, 0.0];
         let lens = EmbeddedLens {
             warp: Some(EmbeddedWarp { fisheye: true, planes: [coeff; 3], center: Point::new(0.43, 0.57), radius: 0.7 }),
@@ -1058,7 +1058,7 @@ mod tests {
     /// The recorded value pins the f64 path to the same operations in the same order, bit for bit. After an
     /// intended change to these formulas or to the inputs, print `hash` from this test and paste the new value here.
     #[test]
-    fn warp_f64_results_are_bit_identical_to_the_pre_generic_formulas() {
+    fn warp_f64_results_match_their_recorded_hash() {
         let mut hash = 0xCBF2_9CE4_8422_2325u64;
         let mut eat = |p: Point| {
             for v in [p.x, p.y] {
