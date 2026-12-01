@@ -16,7 +16,6 @@ pub mod views;
 
 #[derive(Default)]
 pub struct State {
-    pub document_palette: bool,
     settings_revision: Option<u64>,
     settings_defaults: std::collections::BTreeMap<&'static str, serde_json::Value>,
     settings_saved: std::collections::BTreeMap<&'static str, Option<serde_json::Value>>,
@@ -1282,44 +1281,6 @@ pub fn menu(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, _params: &se
         _ => return None,
     };
     Some(result.map(|()| serde_json::json!({"handled":true})))
-}
-pub fn menus(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
-    if app.session.prefs().toolbar.persona != Persona::Vector {
-        return;
-    }
-    egui::MenuBar::new().ui(ui, |ui| {
-        ui.menu_button(li_i18n::t("Vector"), |ui| {
-            ui.menu_button(li_i18n::t("View"), |ui| {
-                let mut b = crate::isolation::bridge(ui.ctx());
-                crate::view_modes::menu(ui, &mut b.views, |s| li_i18n::t(s).into());
-                crate::isolation::store_session(&mut app.session, ui.ctx(), b);
-            });
-            for name in ["Appearance", "Graphic Styles", "Frame Composition", "Mesh", "Snapping Manager"] {
-                if ui.button(li_i18n::t(name)).clicked() {
-                    open_panel(app, name);
-                    ui.close();
-                }
-            }
-            if ui.button(li_i18n::t("Vectorize / Image Trace")).clicked() {
-                app.trace_dialog.open(&mut app.session, &app.ui.trace_preferences);
-                ui.close();
-            }
-            if ui.button(li_i18n::t("Export SVG…")).clicked() {
-                let r = crate::vector_packages::svg_export::open_dialog(app);
-                if let Err(e) = r {
-                    report(app, e);
-                }
-                ui.close();
-            }
-            if ui.button(li_i18n::t("Export PDF…")).clicked() {
-                let r = crate::vector_packages::pdf_export::open_dialog(app);
-                if let Err(e) = r {
-                    report(app, e);
-                }
-                ui.close();
-            }
-        });
-    });
 }
 pub(crate) fn keyboard_preset(ui: &mut egui::Ui, preset: &mut photocraft_engine::vector_toolbar_layout::Preset) -> bool {
     let mut changed = false;
