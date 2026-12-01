@@ -3,6 +3,8 @@ use std::borrow::Cow;
 
 use quick_xml::events::Event;
 
+use crate::xmp_merge::quoted_value_span;
+
 const TIFF_NS: &str = "http://ns.adobe.com/tiff/1.0/";
 
 fn orientation(raw: &str, scopes: &[Vec<(String, String)>]) -> bool {
@@ -62,28 +64,11 @@ fn edits(packet: &str) -> Option<Vec<(usize, usize)>> {
                 let bytes = packet.get(before..after)?.as_bytes();
                 let mut at = 1 + name.len();
                 for (key, value) in attrs {
-                    while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-                        at += 1;
-                    }
-                    at = at.checked_add(key.len())?;
-                    while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-                        at += 1;
-                    }
-                    if bytes.get(at) != Some(&b'=') {
-                        return None;
-                    }
-                    at += 1;
-                    while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-                        at += 1;
-                    }
-                    let quote = *bytes.get(at).filter(|b| matches!(**b, b'\'' | b'"'))?;
-                    at += 1;
-                    let start = at;
-                    at += bytes.get(at..)?.iter().position(|b| *b == quote)?;
+                    let (start, end) = quoted_value_span(bytes, at, key.len())?;
                     if key.contains(':') && orientation(&key, &scopes) && needs_one(&value) {
-                        out.push((before + start, before + at));
+                        out.push((before + start, before + end));
                     }
-                    at += 1;
+                    at = end + 1;
                 }
                 if let Some(parent) = elements.last_mut() {
                     parent.3 = true;
