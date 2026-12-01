@@ -59,7 +59,7 @@
  
  impl WgpuConfiguration {
 +    /// Select from actual surface capabilities, preserving the upstream fallback.
-+    pub fn framebuffer_format(&self, formats: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat, WgpuError> {
++    fn framebuffer_format(&self, formats: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat, WgpuError> {
 +        self.preferred_formats.iter().copied().find(|f| formats.contains(f))
 +            .map(Ok).unwrap_or_else(|| preferred_framebuffer_format(formats))
 +    }
