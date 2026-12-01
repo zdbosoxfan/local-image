@@ -444,7 +444,8 @@ pub fn sony_embedded_lens(data: &lightcraft_develop::SonyLensData, w: f64, h: f6
     Some(EmbeddedLens { radial: Some(radial), ..Default::default() })
 }
 
-/// Legacy raw-data adapters and the current metadata handoff share this evaluator.
+/// Sony radial lens tables (distortion, red and blue CA, vignetting; 2 to 16 knots each, all the same length)
+/// as an embedded radial map for a `w × h` image. `None` when the table lengths differ or are out of range.
 pub fn sony_radial(distortion: &[f64], ca_red: &[f64], ca_blue: &[f64], vignetting: &[f64], w: f64, h: f64) -> Option<EmbeddedRadial> {
     let mut out = EmbeddedRadial {
         center: Point::new(0.5, 0.5),
@@ -935,7 +936,6 @@ mod tests {
                 }
             }
         }
-        println!("Camera-plane CA independent linear-scene max residual {max}");
         assert!(max < 2e-6, "camera-space CA residual {max}");
     }
 
@@ -1055,9 +1055,8 @@ mod tests {
 
     /// FNV-1a over the bits of the f64 warp results (`Affine::apply`, `Homography::apply`, `to_corrected`,
     /// `from_corrected`, `corrected_to_source`, `to_source`, `embedded_warp`) for pseudo-random warps and points.
-    /// The expected value was captured before these formulas became generic over `Real`: the f64 path must keep
-    /// the same operations in the same order, bit for bit. To recompute it after changing the inputs, run this
-    /// test (printing `hash`) on a scratch copy of 419261c (thumb-split, pre-generic formulas) and paste it here.
+    /// The recorded value pins the f64 path to the same operations in the same order, bit for bit. After an
+    /// intended change to these formulas or to the inputs, print `hash` from this test and paste the new value here.
     #[test]
     fn warp_f64_results_are_bit_identical_to_the_pre_generic_formulas() {
         let mut hash = 0xCBF2_9CE4_8422_2325u64;
