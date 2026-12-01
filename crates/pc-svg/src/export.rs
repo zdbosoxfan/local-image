@@ -317,6 +317,15 @@ fn layer_bounds(layers: &[Layer], doc: &Document, cx: &mut ExportContext<'_>, ra
     Ok(rect)
 }
 
+fn rect_path(r: Rect) -> Path {
+    Path::new(vec![photocraft_doc::Subpath::polygon(&[
+        (r.x0 as f64, r.y0 as f64),
+        (r.x1 as f64, r.y0 as f64),
+        (r.x1 as f64, r.y1 as f64),
+        (r.x0 as f64, r.y1 as f64),
+    ])])
+}
+
 /// A pixel mask, or a vector mask that only an alpha image can carry (density, feather, or an
 /// inverted empty path), is written as an SVG soft mask.
 fn soft_mask_needed(layer: &Layer) -> bool {
@@ -604,12 +613,7 @@ impl Writer<'_, '_, '_> {
                 clips.push(m.path.clone());
             }
             if let Some(a) = layer.artboard() {
-                clips.push(Path::new(vec![photocraft_doc::Subpath::polygon(&[
-                    (a.rect.x0 as f64, a.rect.y0 as f64),
-                    (a.rect.x1 as f64, a.rect.y0 as f64),
-                    (a.rect.x1 as f64, a.rect.y1 as f64),
-                    (a.rect.x0 as f64, a.rect.y1 as f64),
-                ])]));
+                clips.push(rect_path(a.rect));
             }
             if !clips.is_empty() {
                 let mut compound = Path::default();
@@ -664,17 +668,7 @@ impl Writer<'_, '_, '_> {
                 LayerContent::Shape(s) => self.shape(layer, s)?,
                 LayerContent::Text(t) => self.text(t)?,
                 LayerContent::Fill(f) => {
-                    let r = self.doc.bounds();
-                    let p = Path {
-                        subpaths: vec![photocraft_doc::Subpath::polygon(&[
-                            (r.x0 as f64, r.y0 as f64),
-                            (r.x1 as f64, r.y0 as f64),
-                            (r.x1 as f64, r.y1 as f64),
-                            (r.x0 as f64, r.y1 as f64),
-                        ])],
-                        ..Default::default()
-                    };
-                    self.path_fill(layer, &p, f, 1.0)?;
+                    self.path_fill(layer, &rect_path(self.doc.bounds()), f, 1.0)?;
                 }
                 _ => return Err(invalid("unhandled layer content")),
             }
