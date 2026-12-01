@@ -203,16 +203,6 @@ impl Prepared {
     }
 }
 pub fn prepare(session: &Session, capture: &Capture, samples: &[Sample], closed: bool) -> Result<Prepared> {
-    prepare_with(session, capture, samples, closed, fitting::fit)
-}
-/// Inject V1's fit_path through fitting::fit_with, without a pc-vector -> pc-pathops cycle.
-pub fn prepare_with(
-    session: &Session,
-    capture: &Capture,
-    samples: &[Sample],
-    closed: bool,
-    fitter: impl Fn(&[Sample], FitOptions) -> fitting::FitResult<Path>,
-) -> Result<Prepared> {
     capture.validate(session)?;
     if !(2..=fitting::MAX_SAMPLES).contains(&samples.len()) {
         return Err(EngineError::Other("pencil needs 2..8192 samples".into()));
@@ -266,7 +256,7 @@ pub fn prepare_with(
         smoothness: capture.options.smoothness,
         closed: matches!(capture.operation, Operation::Create { .. }) && closed,
     };
-    let fitted = fitter(&samples, options).map_err(EngineError::Other)?;
+    let fitted = fitting::fit(&samples, options).map_err(EngineError::Other)?;
     let path = match capture.operation {
         Operation::Create { .. } => fitted,
         Operation::Continue { subpath, at_start, .. } => {
