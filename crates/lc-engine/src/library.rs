@@ -712,7 +712,7 @@ impl Session {
             forget_local_days: Some(self.forget_local_days),
             purge_deleted_days: self.purge_deleted_days,
         })
-        .unwrap_or_default();
+        .map_err(|e| EngineError::Other(format!("prefs: {e}")))?;
         let Some(lib) = self.library.as_mut() else { return Ok(()) };
         if let Some(reason) = lib.blocked.get("prefs.json") {
             return Err(EngineError::Other(reason.clone()));

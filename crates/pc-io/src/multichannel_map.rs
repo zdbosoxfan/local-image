@@ -218,8 +218,8 @@ mod import_allocation_tests {
         assert!(decode(&[], usize::MAX, SampleType::F32).is_none());
     }
 
-    /// A plane narrower than the document depth (here a 1-bit header in an 8-bit document) used
-    /// to index past the plane and panic.
+    /// A plane narrower than the document depth (here a 1-bit header in an 8-bit document) is
+    /// refused, never read past.
     #[test]
     fn a_plane_that_does_not_match_the_depth_is_refused() {
         let mut file = photocraft_psd::testgen::merged_only(photocraft_psd::Version::Psd, PsdMode::Multichannel, 8, Compression::Raw, 16, 2);

@@ -62,7 +62,7 @@ impl MonotoneCurve {
         }
         let n = self.xs.len();
         if x <= self.xs[0] {
-            return self.ys[0] + self.ms[0] * (x - self.xs[0]).min(0.0) * 0.0;
+            return self.ys[0];
         }
         if x >= self.xs[n - 1] {
             return self.ys[n - 1];
@@ -190,6 +190,17 @@ mod tests {
         assert_eq!(Lut1 { v: vec![] }.eval(-1.0), 0.0, "inputs outside 0..1 clamp, as for any table");
         assert_eq!(Lut1 { v: vec![] }.eval(2.0), 1.0);
         assert_eq!(Lut1 { v: vec![0.7] }.eval(0.3), 0.7);
+    }
+
+    #[test]
+    fn inputs_past_either_end_hold_the_end_values() {
+        let c = MonotoneCurve::new(&[(0.1, 0.2), (0.5, 0.6), (0.9, 0.8)]);
+        for x in [f64::NEG_INFINITY, -1e300, -1.0, 0.0, 0.1] {
+            assert_eq!(c.eval(x), 0.2, "{x}");
+        }
+        for x in [0.9, 1.0, 1e300, f64::INFINITY] {
+            assert_eq!(c.eval(x), 0.8, "{x}");
+        }
     }
 
     proptest::proptest! {

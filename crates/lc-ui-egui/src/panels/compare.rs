@@ -245,7 +245,7 @@ fn pan(app: &mut LightcraftApp, resp: &egui::Response, img: Rect) {
 pub fn show_compare(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let canvas = area_and_filmstrip(app, ui);
     let Some((sel, cand)) = compare_pair(app) else {
-        super::empty_message(ui, canvas, "Nothing to compare", "Select two photos, then choose View → Compare (Shift+C)");
+        super::empty_message(ui, canvas, "Nothing to compare", "Select two photos, then choose View → Compare (C)");
         return;
     };
     let area = canvas.shrink(18.0);

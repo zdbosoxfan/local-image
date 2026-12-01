@@ -391,11 +391,13 @@ pub enum Interp {
 }
 
 impl Interp {
-    pub fn parse(s: &str) -> Self {
+    /// The method a command names: `nearest` (or `nearestNeighbor`), `bilinear` or `bicubic`.
+    pub fn parse(s: &str) -> Result<Self, String> {
         match s {
-            "nearest" | "nearestNeighbor" => Interp::Nearest,
-            "bilinear" => Interp::Bilinear,
-            _ => Interp::Bicubic,
+            "nearest" | "nearestNeighbor" => Ok(Interp::Nearest),
+            "bilinear" => Ok(Interp::Bilinear),
+            "bicubic" => Ok(Interp::Bicubic),
+            _ => Err(format!("interpolation `{s}` (bicubic|bilinear|nearest)")),
         }
     }
 }

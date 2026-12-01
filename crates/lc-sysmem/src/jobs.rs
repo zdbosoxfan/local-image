@@ -55,10 +55,16 @@ fn load_fraction(bits: &AtomicU32) -> Option<f32> {
     f.is_finite().then_some(f)
 }
 
+/// `fraction` clamped to `0.0..=1.0`. Adding `0.0` turns `-0.0` into `0.0`, so stored fractions
+/// order like their bits.
+fn clamp_fraction(fraction: f32) -> f32 {
+    fraction.clamp(0.0, 1.0) + 0.0
+}
+
 /// Store `fraction` clamped to `0.0..=1.0`; NaN and infinities are ignored.
 fn store_fraction(bits: &AtomicU32, fraction: f32) {
     if fraction.is_finite() {
-        bits.store(fraction.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        bits.store(clamp_fraction(fraction).to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -163,7 +169,7 @@ impl<S> JobCtl<S> {
         if fraction.is_finite() {
             // Non-negative floats order like their bits, and "unknown" (`u32::MAX`) is replaced
             // by the first report.
-            let bits = fraction.clamp(0.0, 1.0).to_bits();
+            let bits = clamp_fraction(fraction).to_bits();
             let _ = self.shared.fraction.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| (old == UNKNOWN || bits > old).then_some(bits));
         }
     }
@@ -309,7 +315,7 @@ impl<'a> Interrupt<'a> {
             return;
         }
         match self.source {
-            Source::Callbacks { progress, .. } => progress(fraction.clamp(0.0, 1.0)),
+            Source::Callbacks { progress, .. } => progress(clamp_fraction(fraction)),
             Source::Atomics { fraction: bits, .. } => store_fraction(bits, fraction),
         }
     }
@@ -365,6 +371,18 @@ mod tests {
         assert_eq!(job.fraction(), Some(1.0));
         job.set_fraction(0.25);
         assert_eq!(job.fraction(), Some(0.25), "set_fraction still moves freely");
+    }
+
+    #[test]
+    fn jobctl_negative_zero_does_not_freeze_progress() {
+        let job = JobCtl::new();
+        job.advance(0.5);
+        job.advance(-0.0);
+        job.advance(0.9);
+        assert_eq!(job.fraction(), Some(0.9));
+        job.set_fraction(-0.0);
+        job.advance(0.5);
+        assert_eq!(job.fraction(), Some(0.5));
     }
 
     #[test]

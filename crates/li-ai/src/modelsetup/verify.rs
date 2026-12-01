@@ -551,6 +551,7 @@ impl Runner<'_> {
                 None
             }
             Err(_) if self.ctl.is_cancelled() => bail!(lightcraft_sysmem::jobs::Cancelled),
+            Err(e) if e.is::<crate::comfy::Busy>() => bail!(super::Busy),
             Err(e) => {
                 r.failure = Some("VerifyFailed:error".into());
                 r.message = Some(failure_message(&e));
@@ -563,8 +564,9 @@ impl Runner<'_> {
 }
 
 /// Runs the tests for one model and returns what they measured (the caller frees ComfyUI's
-/// memory afterwards). Errors only when the run could not start or was cancelled; a failed render is a
-/// failed capability.
+/// memory afterwards). Errors when the run could not start, another job joined ComfyUI's queue
+/// ([`super::Busy`]: nothing is recorded), the queue stalled or the run was cancelled; a failed
+/// render is a failed capability.
 pub fn verify(host: &str, t: &Target, seed: u64, ctl: &JobControl, progress: &mut dyn FnMut(Step)) -> Result<Verified> {
     let _job = crate::refine::TEST_JOB.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let client = ComfyClient::new(host);
@@ -661,6 +663,7 @@ pub fn verify(host: &str, t: &Target, seed: u64, ctl: &JobControl, progress: &mu
             Err(_) if watch.stalled() => bail!(Stalled),
             Err(_) if watch.timed_out() => r.failure = Some("VerifyTimeout".into()),
             Err(_) if ctl.is_cancelled() => bail!(lightcraft_sysmem::jobs::Cancelled),
+            Err(e) if e.is::<crate::comfy::Busy>() => bail!(super::Busy),
             Err(e) => {
                 r.failure = Some("VerifyFailed:error".into());
                 r.message = Some(failure_message(&crate::ops::explain_with_recipe(e, info.recipe.as_deref())));
@@ -777,6 +780,38 @@ mod tests {
         assert!(watch.stalled() && !watch.timed_out());
         assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
         assert!(ComfyClient::new(mock.host()).queue_state().unwrap()["queue_pending"].as_array().unwrap().is_empty(), "our prompt was withdrawn");
+    }
+
+    #[test]
+    fn a_job_queued_by_someone_else_mid_verification_records_nothing() {
+        let _inventory = crate::inventory::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mock = crate::mock::MockComfy::start().unwrap();
+        crate::inventory::refresh(&crate::comfy::ObjectInfo(crate::mock::object_info()), None);
+        mock.stop_worker();
+        let graph = serde_json::json!({ "1": { "class_type": "SaveImage", "inputs": {} } });
+        ComfyClient::new(mock.host()).queue_prompt(&graph, "another-client").unwrap();
+        let ctl = JobControl::new();
+        let mut steps = 0;
+        let mut progress = |_: Step| steps += 1;
+        let mut runner = Runner {
+            ai: Ai::idle_only(mock.host()),
+            host: mock.host(),
+            ctl: &ctl,
+            cold: true,
+            out: Verified::default(),
+            progress: &mut progress,
+            model_info: None,
+        };
+        let model = ModelId::from_key("unet:qwen_image_edit_2511_bf16.safetensors").unwrap();
+        let mut req = GenerateRequest::new(model, CREATE_PROMPT);
+        req.variant = "installed".into();
+        req.width = 256;
+        req.height = 256;
+        let result = runner.run("create", &req, &|_, _| {});
+        let recorded = runner.out.capabilities.len();
+        crate::catalog::set_installed(Vec::new());
+        assert!(result.as_ref().is_err_and(|e| e.is::<super::super::Busy>()), "{:?}", result.err());
+        assert_eq!((recorded, steps), (0, 0));
     }
 
     #[test]

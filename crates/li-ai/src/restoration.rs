@@ -37,16 +37,6 @@ pub enum Task {
 }
 
 impl Task {
-    pub const ALL: [Self; 5] = [Self::Jpeg, Self::Scan, Self::Denoise, Self::Colourise, Self::OldPhoto];
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Jpeg => "JPEG cleanup",
-            Self::Scan => "Scan cleanup",
-            Self::Denoise => "Denoise",
-            Self::Colourise => "Colourise",
-            Self::OldPhoto => "Old-photo preset",
-        }
-    }
     pub fn model(self) -> Result<&'static crate::family::ModelDef> {
         let key = match self {
             Self::Jpeg => "restore-jpeg",

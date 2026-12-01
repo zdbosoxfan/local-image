@@ -107,7 +107,7 @@ pub fn write_dng(raw: &RawImage, opts: &DngWriteOptions) -> Result<Vec<u8>> {
         ifd.set(t::MODEL, Value::Ascii(model.clone()));
     }
     let unique = format!("{make} {model}").trim().to_string();
-    ifd.set(t::UNIQUE_CAMERA_MODEL, Value::Ascii(if unique.is_empty() { "LightCraft".into() } else { unique }));
+    ifd.set(t::UNIQUE_CAMERA_MODEL, Value::Ascii(if unique.is_empty() { "Local Image".into() } else { unique }));
     ifd.set(t::ORIENTATION, Value::Short(vec![raw.orientation.to_exif()]));
     ifd.set(t::SOFTWARE, Value::Ascii("Local Image".into()));
     // Sony sample curves travel whole through DNG conversion/Pixel Shift output.
@@ -505,6 +505,19 @@ mod exif_tests {
         assert_eq!(back.lens_model.as_deref(), Some("FE 16-35mm F2.8 GM II"));
         assert_eq!(back.rating, Some(3));
         assert!(back.gps.is_none(), "location is written only through the packet");
+    }
+
+    #[test]
+    fn unique_camera_model_falls_back_to_local_image_without_make_or_model() {
+        let unique = |raw: &RawImage| {
+            let bytes = write_dng(raw, &DngWriteOptions::default()).unwrap();
+            lightcraft_tiff::Tiff::parse(&bytes).unwrap().ifds[0].string(t::UNIQUE_CAMERA_MODEL)
+        };
+        let anonymous = float_compression_tests::float_raw();
+        assert_eq!(unique(&anonymous).as_deref().map(str::trim), Some("Local Image"));
+        let metadata = lightcraft_meta::Metadata { make: Some("SONY".into()), model: Some("ILCE-1".into()), ..Default::default() };
+        let named = RawImage { metadata, ..float_compression_tests::float_raw() };
+        assert_eq!(unique(&named).as_deref().map(str::trim), Some("SONY ILCE-1"));
     }
 
     #[test]

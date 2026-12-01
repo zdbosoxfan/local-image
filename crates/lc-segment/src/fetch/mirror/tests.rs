@@ -291,8 +291,8 @@ fn no_mirrors_is_a_clear_error_and_mirror_lists_are_parsed() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Upstream LightCraft 4b57d5d: a bearer token goes only to https and only when the caller names
-/// its variable (li-ai keeps it to the first host, never a redirect's).
+/// A bearer token goes only to https and only when the caller names its variable (li-ai keeps it
+/// to the first host, never a redirect's).
 #[test]
 fn a_token_is_sent_only_over_https() {
     assert_eq!(bearer(Some(" hf_abc \n"), "https://huggingface.co/x/model.bin"), Some("hf_abc"));

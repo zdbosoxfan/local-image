@@ -154,11 +154,10 @@ fn pick_source_respects_avoid() {
     let settings = DevelopSettings::default();
     let spot = make_spot(SpotMode::Heal, vec![Point::new(0.5, 0.5)], 0.1, 0.0, None);
     let first = spots::pick_source(&src, &info, &settings, &spot, None).expect("pick_source should return a point");
-    // If we avoid the first, we should get a different point (unless only one candidate)
-    let second = spots::pick_source(&src, &info, &settings, &spot, Some(first));
-    if let Some(second) = second {
-        assert_ne!(first, second, "avoid should change source if possible");
-    }
+    // The textured 300x300 frame has many candidate sources, so avoiding the first still finds one.
+    let second = spots::pick_source(&src, &info, &settings, &spot, Some(first))
+        .expect("pick_source should find another source when avoiding the first");
+    assert_ne!(first, second, "avoid should change the source");
 }
 
 #[test]

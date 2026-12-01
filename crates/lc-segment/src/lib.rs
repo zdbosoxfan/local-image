@@ -227,7 +227,7 @@ impl Sam3 {
         let f = enc.detector.as_ref().ok_or_else(|| Error::Model("detector features".into()))?;
         let (ids, valid) = tok.encode(text);
         let out = det.predict(f, &ids, &valid)?;
-        Ok(detector::merge(&out, threshold))
+        detector::merge(&out, threshold)
     }
 
     /// Raw detector outputs for `text` (tests and tools).

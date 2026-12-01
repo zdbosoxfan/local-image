@@ -267,6 +267,7 @@ fn prepared_exports_run_on_another_thread() {
 fn export_falls_back_to_the_cpu_when_gpu_work_is_lost() {
     // The failed operation falls back; the health model may admit a retry after backoff.
     let _gpu = crate::tests_gpu::gpu_state();
+    assert!(lightcraft_gpu::available(), "real GPU required: {:?}", lightcraft_gpu::unavailable_reason());
     let mut s = Session::with_demo();
     let id = s.active().unwrap();
     s.execute("develop.set", &json!({"control": "light.exposure", "value": 0.4})).unwrap();
@@ -276,16 +277,13 @@ fn export_falls_back_to_the_cpu_when_gpu_work_is_lost() {
         let d = lightcraft_codecs::decode(b, Default::default()).unwrap().image;
         d.data.iter().map(|p| (p[0] + p[1] + p[2]) as f64).sum::<f64>() / (3 * d.data.len()) as f64
     };
-    let gpu = lightcraft_gpu::available();
     let healthy = mean(&export_photo(&mut s, id, &o, 1).unwrap().bytes);
     lightcraft_gpu::inject_fault(lightcraft_gpu::Fault::DropWork);
     let faulted = export_photo(&mut s, id, &o, 1).unwrap().bytes;
-    if gpu {
-        let why = lightcraft_gpu::last_fallback().unwrap_or_default();
-        assert!(why.contains("incomplete"), "{why}");
-        // A large CPU fallback can itself exceed the retry delay. Do not assert a permanent
-        // process latch; force the reference backend so pixel equivalence stays meaningful.
-    }
+    let why = lightcraft_gpu::last_fallback().unwrap_or_default();
+    assert!(why.contains("incomplete"), "{why}");
+    // A large CPU fallback can itself exceed the retry delay. Do not assert a permanent
+    // process latch; force the reference backend so pixel equivalence stays meaningful.
     lightcraft_gpu::set_enabled(false);
     let cpu = export_photo(&mut s, id, &o, 1).unwrap().bytes;
     lightcraft_gpu::set_enabled(true);

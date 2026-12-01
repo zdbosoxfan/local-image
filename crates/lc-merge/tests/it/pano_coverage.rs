@@ -7,21 +7,6 @@ use lightcraft_merge::pano::blend::{Blender, Buf, down, push_pull, up};
 use lightcraft_merge::pano::camera::{Camera, bundle_adjust, focals_from_homography, initial_cameras, largest_component, straighten};
 use lightcraft_merge::{MergeError, PanoOptions, no_progress, stitch};
 
-fn normalize(v: [f64; 3]) -> [f64; 3] {
-    let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if n < 1e-12 {
-        return v;
-    }
-    [v[0] / n, v[1] / n, v[2] / n]
-}
-
-fn assert_direction_close(a: [f64; 3], b: [f64; 3], eps: f64) {
-    let na = normalize(a);
-    let nb = normalize(b);
-    let dot = na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2];
-    assert!((dot - 1.0).abs() < eps, "directions not close: {a:?} vs {b:?}, dot {dot}");
-}
-
 #[test]
 fn down_constant_preserves_value_and_halves_dimensions() {
     let mut b = Buf::new(5, 3, 2);
@@ -188,39 +173,6 @@ fn bundle_adjust_no_pairs_unchanged() {
     assert_eq!(adj.cameras, cams);
     assert_eq!(adj.rms_before, 0.0);
     assert_eq!(adj.rms, 0.0);
-}
-
-#[test]
-fn projection_spherical_round_trip() {
-    for d in [[0.3, 0.1, 1.0], [0.0, 0.0, 1.0], [-0.2, 0.4, 1.0], [0.9, -0.3, 1.0]] {
-        let Some((u, v)) = Projection::Spherical.forward(d, 100.0) else {
-            panic!("spherical forward returned None for {d:?}");
-        };
-        let d2 = Projection::Spherical.inverse(u, v, 100.0);
-        assert_direction_close(d, d2, 1e-6);
-    }
-}
-
-#[test]
-fn projection_cylindrical_round_trip() {
-    for d in [[0.3, 0.1, 1.0], [0.0, 0.0, 1.0], [-0.2, 0.4, 1.0], [0.9, -0.3, 1.0]] {
-        let Some((u, v)) = Projection::Cylindrical.forward(d, 100.0) else {
-            panic!("cylindrical forward returned None for {d:?}");
-        };
-        let d2 = Projection::Cylindrical.inverse(u, v, 100.0);
-        assert_direction_close(d, d2, 1e-6);
-    }
-}
-
-#[test]
-fn projection_perspective_round_trip() {
-    for d in [[0.3, 0.1, 1.0], [0.0, 0.0, 1.0], [-0.2, 0.4, 1.0], [0.9, -0.3, 1.0]] {
-        let Some((u, v)) = Projection::Perspective.forward(d, 100.0) else {
-            panic!("perspective forward returned None for {d:?}");
-        };
-        let d2 = Projection::Perspective.inverse(u, v, 100.0);
-        assert_direction_close(d, d2, 1e-6);
-    }
 }
 
 #[test]

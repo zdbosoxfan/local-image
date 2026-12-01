@@ -11,7 +11,6 @@
 use photocraft_doc::{Fill, GradientMethod, GradientStyle};
 use photocraft_geom::Rect;
 use photocraft_vector::gradient_method::sample_stops;
-pub use photocraft_vector::midpoint_remap;
 
 use crate::effects::gradient_units;
 
@@ -158,6 +157,7 @@ pub fn from_handles(style: GradientStyle, from: [f32; 2], to: [f32; 2], frame: R
 mod tests {
     use super::*;
     use photocraft_doc::Color;
+    use photocraft_vector::midpoint_remap;
 
     const STYLES: [GradientStyle; 5] = [GradientStyle::Linear, GradientStyle::Radial, GradientStyle::Angle, GradientStyle::Reflected, GradientStyle::Diamond];
 

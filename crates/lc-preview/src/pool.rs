@@ -135,8 +135,9 @@ impl<S: Copy + Eq + Hash + Send + 'static, R: Send + 'static> JobPool<S, R> {
                     }
                 }
             });
-            if let Ok(h) = spawned {
-                self.workers.push(h);
+            match spawned {
+                Ok(h) => self.workers.push(h),
+                Err(e) => log::warn!("job pool: could not start worker {i}: {e}"),
             }
         }
     }
@@ -144,6 +145,12 @@ impl<S: Copy + Eq + Hash + Send + 'static, R: Send + 'static> JobPool<S, R> {
     /// Queue `job` for `slot`, replacing a queued (not yet running) job for the same slot.
     pub fn submit(&mut self, slot: S, key: u64, priority: u32, job: Job<R>) {
         self.start();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.threads > 0 && self.workers.is_empty() {
+            // every worker spawn failed, so a queued job would never run
+            let _ = self.failure_tx.send(Failure { slot, key, message: FAILED.into() });
+            return;
+        }
         self.seq += 1;
         let (lock, cv) = (&self.shared.queue, &self.shared.cv);
         let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -172,12 +179,12 @@ impl<S: Copy + Eq + Hash + Send + 'static, R: Send + 'static> JobPool<S, R> {
 
     /// Queued (not started) jobs.
     pub fn queued(&self) -> usize {
-        self.shared.queue.lock().map(|q| q.queued.len()).unwrap_or(0)
+        self.shared.queue.lock().unwrap_or_else(|e| e.into_inner()).queued.len()
     }
 
     /// Is a job for `slot` queued?
     pub fn is_queued(&self, slot: S) -> bool {
-        self.shared.queue.lock().map(|q| q.queued.iter().any(|e| e.slot == slot)).unwrap_or(false)
+        self.shared.queue.lock().unwrap_or_else(|e| e.into_inner()).queued.iter().any(|e| e.slot == slot)
     }
 
     pub fn try_recv_failure(&self) -> Option<Failure<S>> {
@@ -204,11 +211,14 @@ impl<S: Copy + Eq + Hash + Send + 'static, R: Send + 'static> JobPool<S, R> {
     }
 }
 
+/// The message of every [`Failure`] (a translation key in li-i18n and pc-ui-egui).
+const FAILED: &str = "Preview decoder failed unexpectedly";
+
 /// Run `job`; a panic is reported to its owner as a [`Failure`] and gives no result.
 fn run_job<S, R>(slot: S, key: u64, job: Job<R>, failure_tx: &Sender<Failure<S>>) -> Option<R> {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
     if result.is_err() {
-        let _ = failure_tx.send(Failure { slot, key, message: "Preview decoder failed unexpectedly".into() });
+        let _ = failure_tx.send(Failure { slot, key, message: FAILED.into() });
     }
     result.ok()
 }
@@ -278,8 +288,20 @@ impl<S, R> Drop for JobPool<S, R> {
 }
 
 #[cfg(test)]
-mod panics {
+mod tests {
     use super::*;
+
+    #[test]
+    fn jobs_fail_instead_of_queuing_when_no_worker_could_start() {
+        let mut pool = JobPool::<u8, u8>::new(2);
+        // what `start` leaves behind when every worker spawn fails
+        pool.started = true;
+        pool.submit(1, 2, 0, Box::new(|| 7));
+        let failure = pool.try_recv_failure().expect("a job no worker can run must fail for its owner");
+        assert_eq!((failure.slot, failure.key), (1, 2));
+        assert_eq!(pool.queued(), 0);
+    }
+
     #[test]
     fn native_worker_survives_panic_and_runs_next_job() {
         let mut pool = JobPool::<u8, u8>::new(1);

@@ -108,7 +108,7 @@ impl SmartSort {
         if self.tagger.is_none() {
             let dir = models_dir.ok_or("Smart Sort model folder is not configured")?;
             let tagger = Arc::new(ClipTagger {
-                model: li_seg::shared_clip(dir).ok_or("Smart Sort needs its complete, verified CLIP model bundle")?,
+                model: li_seg::shared_clip(dir).map_err(|e| format!("{e:#}"))?.ok_or("Smart Sort needs its complete, verified CLIP model bundle")?,
                 crops: li_seg::Crops::Three,
             });
             self.tagger = Some(Arc::new(CachedTagger::new(tagger)));

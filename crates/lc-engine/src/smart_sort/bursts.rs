@@ -208,10 +208,10 @@ pub fn export_ids(bursts: &[Burst], mode: BurstExport) -> Vec<PhotoId> {
     }
 }
 
-/// Shared command/UI grouping uses the exact analysis images' cached sharpness.
+/// Groups from cached embeddings and sharpness only, so the model is never loaded.
 pub fn for_session(session: &mut crate::Session, ids: &[PhotoId], strictness: BurstStrictness) -> Result<Vec<Burst>, String> {
-    let tagger = session.smart.tagger(session.quick_seg_dir.as_deref())?;
-    session.smart.store.ensure(tagger.model_id(), tagger.dim())?;
+    let (model, dim) = session.smart.selected();
+    session.smart.store.ensure(&model, dim)?;
     let sharp = ids
         .iter()
         .filter_map(|id| {
@@ -224,7 +224,7 @@ pub fn for_session(session: &mut crate::Session, ids: &[PhotoId], strictness: Bu
         ids,
         &|id| {
             let key = crate::media::content_key(session.catalog.photo(id)?);
-            session.smart.store.get(tagger.model_id(), &key).map(<[f32]>::to_vec)
+            session.smart.store.get(&model, &key).map(<[f32]>::to_vec)
         },
         &sharp,
         strictness,

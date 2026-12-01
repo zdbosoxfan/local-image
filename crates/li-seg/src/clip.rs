@@ -170,26 +170,22 @@ fn nchw(img: &image::RgbaImage, x: usize, y: usize) -> Vec<f32> {
 type Slot = Mutex<Option<(PathBuf, Weak<Clip>)>>;
 static CLIP: Slot = Mutex::new(None);
 
-pub fn shared_clip(models_dir: &Path) -> Option<Arc<Clip>> {
-    let spec = spec("clip-b32-laion")?;
-    installed_bytes(models_dir, spec)?;
-    let dir = std::fs::canonicalize(models_dir).ok()?;
-    let mut slot = CLIP.lock().ok()?;
+/// `Ok(None)`: the CLIP bundle is not installed; `Err`: it is installed but failed to load.
+pub fn shared_clip(models_dir: &Path) -> Result<Option<Arc<Clip>>> {
+    let Some(spec) = spec("clip-b32-laion").filter(|spec| installed_bytes(models_dir, spec).is_some()) else {
+        return Ok(None);
+    };
+    let dir = std::fs::canonicalize(models_dir)?;
+    let mut slot = CLIP.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((path, model)) = slot.as_ref()
         && *path == dir
         && let Some(model) = model.upgrade()
     {
-        return Some(model);
+        return Ok(Some(model));
     }
-    let model = match Clip::load(models_dir, spec) {
-        Ok(model) => Arc::new(model),
-        Err(e) => {
-            log::warn!("Could not load Smart Sort model: {e:#}");
-            return None;
-        }
-    };
+    let model = Arc::new(Clip::load(models_dir, spec).context("The Smart Sort model failed to load")?);
     *slot = Some((dir, Arc::downgrade(&model)));
-    Some(model)
+    Ok(Some(model))
 }
 
 pub(crate) fn forget() {

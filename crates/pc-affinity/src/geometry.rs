@@ -78,7 +78,7 @@ fn bounded_outline(r: &mut Reader, id: ObjId, class: Tag, world: Affine, budget:
         budget.fail(r, "a compound outline that contains itself")?;
     }
     if budget.active.len() >= MAX_OUTLINE_DEPTH.min(r.archive.limits.max_depth) {
-        budget.fail(r, "compound outlines nested deeper than 128 levels")?;
+        budget.fail(r, "compound outlines nested too deeply")?;
     }
     if budget.visits == 0 {
         budget.fail(r, "compound outlines exceeding the operand visit limit")?;

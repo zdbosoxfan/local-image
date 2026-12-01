@@ -69,7 +69,7 @@ pub struct DevelopSettings {
     /// Colour calibration (chromatic adaptation, gamut compression).
     #[serde(skip_serializing_if = "crate::tools::ColorCal::is_default")]
     pub color_cal: crate::tools::ColorCal,
-    /// Section on/off toggles (the "eye" buttons on panel headers): section id → enabled.
+    /// Ids of the sections switched off with the "eye" buttons on panel headers.
     pub disabled_sections: Vec<String>,
 }
 
@@ -1005,7 +1005,7 @@ pub struct LocalAdjustments {
     /// Colour overlay (hue degrees, saturation 0..100); sat 0 = none.
     pub color_hue: f64,
     pub color_sat: f64,
-    /// Local vignette/grain are not in Lightroom; we keep the struct extensible.
+    /// The mask's strength, 0..200 % (100 = as drawn), scaled by the layer opacity.
     pub amount: f64,
 }
 
@@ -1257,6 +1257,10 @@ fn is_zero(v: &f64) -> bool {
 
 fn is_hundred(v: &f64) -> bool {
     *v == 100.0
+}
+
+fn is_normal_orientation(value: &Orientation) -> bool {
+    *value == Orientation::Normal
 }
 
 impl Default for Mask {
@@ -1624,7 +1628,6 @@ pub struct Enhance {
     #[serde(skip_serializing_if = "DenoiseModel::is_auto")]
     pub denoise_model: DenoiseModel,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(deserialize_with = "deserialize_denoise_ref")]
     pub ai: Option<DenoiseRef>,
     pub raw_details: bool,
     pub super_resolution: bool,
@@ -1698,49 +1701,35 @@ impl DenoiseModel {
         *self == Self::Auto
     }
 }
-fn deserialize_denoise_ref<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<DenoiseRef>, D::Error> {
-    Option::<DenoiseRef>::deserialize(d)
-}
 
 #[cfg(test)]
-mod ds_tests {
+mod tests {
     use super::*;
     #[test]
-    fn ds_finding_layer_skin_tone_controls_are_routed() {
+    fn layer_skin_tone_controls_are_routed() {
         let tools = LayerTools::default().set_controls((5000.0, 0.0), &[("skinTone.uniformity".into(), 25.0)]).unwrap();
         assert_eq!(tools.skin_tone.unwrap().uniformity, 25.0);
     }
-}
-
-#[cfg(test)]
-#[test]
-fn ds2_denoise_references_reject_invalid_non_null_values() {
-    use serde_json::json;
-    for ai in [json!({}), json!({"key":"bad", "source":"bad"}), json!(5)] {
-        assert!(serde_json::from_value::<Enhance>(json!({"ai": ai})).is_err());
+    #[test]
+    fn denoise_references_reject_invalid_non_null_values() {
+        use serde_json::json;
+        for ai in [json!({}), json!({"key":"bad", "source":"bad"}), json!(5)] {
+            assert!(serde_json::from_value::<Enhance>(json!({"ai": ai})).is_err());
+        }
+        assert!(serde_json::from_value::<Enhance>(json!({"ai":null})).unwrap().ai.is_none());
+        let value = Enhance {
+            ai: Some(DenoiseRef {
+                model: DenoiseModel::Raw,
+                preview: false,
+                key: AiKey(7),
+                source: AiKey(9),
+                raw: 5,
+                region: Some([0.1, 0.2, 0.3, 0.4]),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(serde_json::from_value::<Enhance>(serde_json::to_value(value).unwrap()).unwrap(), value);
     }
-    assert!(serde_json::from_value::<Enhance>(json!({"ai":null})).unwrap().ai.is_none());
-    let value = Enhance {
-        ai: Some(DenoiseRef {
-            model: DenoiseModel::Raw,
-            preview: false,
-            key: AiKey(7),
-            source: AiKey(9),
-            raw: 5,
-            region: Some([0.1, 0.2, 0.3, 0.4]),
-        }),
-        ..Default::default()
-    };
-    assert_eq!(serde_json::from_value::<Enhance>(serde_json::to_value(value).unwrap()).unwrap(), value);
-}
-
-fn is_normal_orientation(value: &Orientation) -> bool {
-    *value == Orientation::Normal
-}
-
-#[cfg(test)]
-mod filled_compat_tests {
-    use super::*;
     #[test]
     fn full_document_loads_when_new_marker_is_unknown() {
         let d = DevelopSettings {
@@ -1796,13 +1785,8 @@ mod filled_compat_tests {
         };
         assert_eq!(tools.used_keys(), vec!["light"]);
     }
-}
-
-#[cfg(test)]
-mod colorprofiles_tests {
-    use super::*;
     #[test]
-    fn colorprofiles_old_settings_and_profile_copy_roundtrip() {
+    fn old_settings_and_profile_copy_roundtrip_camera_and_lens_profiles() {
         let old: DevelopSettings = serde_json::from_str(r#"{"light":{"exposure":1}}"#).unwrap();
         assert!(old.camera_profile.is_empty());
         assert!(old.lens_profile.is_empty());

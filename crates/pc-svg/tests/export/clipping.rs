@@ -43,9 +43,8 @@ fn assert_inkscape_color(doc: &Document, rgba: &[[u8; 4]], label: &str) {
     assert_eq!(rgba.len() * 4, expected.pixels.len());
     let mut delta = 0.0;
     for (a, b) in rgba.iter().zip(expected.pixels.as_chunks::<4>().0) {
-        let white = |p: &[u8]| std::array::from_fn::<_, 3, _>(|c| ((u32::from(p[c]) * u32::from(p[3]) + 127) / 255 + 255 - u32::from(p[3])).min(255) as u8);
-        let a = photocraft_testkit::vector::oklab(white(a));
-        let b = photocraft_testkit::vector::oklab(white(b));
+        let a = photocraft_testkit::vector::oklab(over_white(*a, false));
+        let b = photocraft_testkit::vector::oklab(over_white(*b, false));
         delta += a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt() * 100.;
     }
     let mean = delta / rgba.len() as f64;
@@ -77,9 +76,7 @@ fn assert_hybrid_text_mask(doc: &Document, source: &str, masked: &[[u8; 4]], bas
     let y = image.attribute("y").unwrap().parse::<i32>().unwrap();
     let width = image.attribute("width").unwrap().parse::<u32>().unwrap();
     let height = image.attribute("height").unwrap().parse::<u32>().unwrap();
-    let href = image.attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
-    let png = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
-    let decoded = image::load_from_memory(&png).unwrap().into_rgba8();
+    let decoded = embedded_png(image);
     assert_eq!(decoded.dimensions(), (width, height));
     let full = photocraft_compose::masks::combined_mask(layer, doc.bounds());
     let mut field = vec![0.0f64; doc.size.area() as usize];
@@ -194,9 +191,7 @@ fn profile_export_oracle(input: &Document, reference: &Document, label: &str, gl
     if let Some((x, y)) = glyph {
         let parsed = xml(&source);
         let image = parsed.descendants().find(|n| n.has_tag_name("image")).unwrap();
-        let href = image.attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
-        let bytes = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
-        let decoded = image::load_from_memory(&bytes).unwrap().into_rgba8();
+        let decoded = embedded_png(image);
         let got = decoded.get_pixel(x as u32, y as u32).0;
         let expected = photocraft_compose::flatten(reference).to_rgba8();
         let at = (y as usize * 128 + x as usize) * 4;
@@ -226,9 +221,7 @@ fn check_closed_fallback(doc: &Document, label: &str) {
     let width = image.attribute("width").unwrap().parse::<u32>().unwrap();
     let height = image.attribute("height").unwrap().parse::<u32>().unwrap();
     assert!(width < 128 && height < 128, "closed fallback is cropped");
-    let href = image.attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
-    let bytes = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
-    let decoded = image::load_from_memory(&bytes).unwrap().into_rgba8();
+    let decoded = embedded_png(image);
     let mut isolated = doc.clone();
     let mut group = doc.layers.last().unwrap().clone();
     group.blend = BlendMode::Normal;
@@ -245,9 +238,7 @@ fn check_mask_field(doc: &Document, bytes: &[u8], rect: Rect, label: &str) {
     let image = mask.descendants().find(|node| node.has_tag_name("image")).unwrap();
     assert_eq!(image.attribute("x").unwrap().parse::<i32>().unwrap(), rect.x0);
     assert_eq!(image.attribute("y").unwrap().parse::<i32>().unwrap(), rect.y0);
-    let href = image.attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
-    let png = base64::engine::general_purpose::STANDARD.decode(href.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
-    let image = image::load_from_memory(&png).unwrap().into_rgba8();
+    let image = embedded_png(image);
     assert_eq!(image.dimensions(), (rect.width(), rect.height()));
     let actual = image.pixels().map(|p| p[3]).collect::<Vec<_>>();
     assert_eq!(actual, reference_mask_bytes(doc, rect), "{label}: cropped field must equal canonical full-canvas mask");

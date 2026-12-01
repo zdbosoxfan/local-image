@@ -755,6 +755,20 @@ fn mock_headshots_seed_exactly_one_face_name_list_and_gallery_matches() {
 }
 
 #[test]
+fn headshots_skip_oversized_files_unread_and_report_each_reason() {
+    let dir = temp();
+    std::fs::File::create(dir.join("huge.png")).unwrap().set_len(li_fs::read::MAX_FILE_BYTES + 1).unwrap();
+    std::fs::write(dir.join("two.png"), png(&image(&[[255, 0, 0], [0, 255, 0]])).unwrap()).unwrap();
+    let mut s = session();
+    s.smart.prefs.faces_enabled = true;
+    let r = run(&mut s, "smartSort.peopleSeedHeadshots", json!({"dir":dir}));
+    assert_eq!(r["skipped"][0][0], "huge.png", "{r}");
+    assert!(r["skipped"][0][1].as_str().is_some_and(|e| e.contains("memory limit")), "{r}");
+    assert_eq!(r["skipped"][1], json!(["two.png", "expected exactly one face"]), "{r}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 #[ignore = "requires LI_SEG_TEST_MODELS pointing to verified YuNet/SFace models"]
 fn real_weight_people_end_to_end() {
     let model_dir = PathBuf::from(std::env::var("LI_SEG_TEST_MODELS").expect("LI_SEG_TEST_MODELS"));
@@ -837,6 +851,21 @@ fn analysis_handles_videos_unreadable_unknown_and_retries_pending_save() {
     s.commit("video", Op::AddPhoto { photo: Box::new(video) }).unwrap();
     assert_eq!(analyze(&mut s, &[id], &cancel, &|_, _| {}).unwrap().videos, 1);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn analysis_failure_reports_the_same_cause_as_worker_detection() {
+    let mut s = session();
+    s.smart.prefs.faces_enabled = true;
+    let a = s.catalog.alloc_photo_id();
+    let mut p = Photo::new(a, Source::File { path: "/nonexistent/cause.arw".into() }, "cause.arw", "RAW", 1600, 1000, "2026-10-09");
+    p.kind = MediaKind::Raw;
+    p.develop = Arc::new(p.camera_defaults());
+    s.commit("raw", Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    let input = crate::smart_sort::prepare_inputs(&mut s, &[a]).pop().unwrap();
+    let cause = detect_input(input, (1600, 1000), &MockFaces).unwrap_err();
+    let r = analyze(&mut s, &[a], &AtomicBool::new(false), &|_, _| {}).unwrap();
+    assert_eq!(r.failed, [(a, cause)]);
 }
 
 #[test]
@@ -999,4 +1028,28 @@ fn ds_finding_people_shared_pass_preserves_margins_and_rejections() {
     assert_eq!(shared[&bob].iter().filter(|r| r.sure).map(|r| r.photo).collect::<Vec<_>>(), [c]);
     assert!(!shared[&alice].iter().any(|r| r.photo == b && r.sure));
     assert!(shared[&alice].iter().any(|r| r.photo == a && r.sure));
+}
+
+#[test]
+fn parameter_errors_name_the_command_that_ran() {
+    let mut s = session();
+    let photo = add(&mut s, &[[0, 0, 255]]);
+    let person = pick(&mut s, photo, "Blue");
+    run(&mut s, "smartSort.rejectFace", json!({"person":person,"photo":photo,"face":0}));
+    let builtin = crate::smart_sort::tagsets::builtins()[0].name.clone();
+    for (id, p) in [
+        ("smartSort.sessions", json!({"ids":"all"})),
+        ("smartSort.saveTagSet", json!({"tags":[]})),
+        ("smartSort.saveTagSet", json!({"name":builtin,"tags":[]})),
+        ("smartSort.renameTagSet", json!({"name":"Mine"})),
+        ("smartSort.deleteTagSet", json!({})),
+        ("smartSort.namePerson", json!({"person":person})),
+        ("smartSort.peoplePin", json!({})),
+        ("smartSort.splitPerson", json!({"person":person,"faces":[{"photo":photo,"face":9}]})),
+        ("smartSort.confirmFace", json!({"person":person,"photo":photo.0 + 100,"face":0})),
+        ("smartSort.findPerson", json!({"person":person,"faces":[{"photo":photo,"face":0}]})),
+    ] {
+        let err = s.execute(id, &p).unwrap_err();
+        assert!(matches!(&err, crate::EngineError::BadParams { cmd, .. } if cmd == id), "{id}: {err}");
+    }
 }

@@ -118,18 +118,20 @@ fn menu_labels_translate_but_user_names_survive() {
     li_i18n::set_current(Lang::En);
 }
 
+/// Append each text `shape` paints, one per line.
+fn collect(shape: &egui::epaint::Shape, text: &mut String) {
+    match shape {
+        egui::epaint::Shape::Text(shape) => {
+            text.push_str(&shape.galley.job.text);
+            text.push('\n');
+        }
+        egui::epaint::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, text)),
+        _ => {}
+    }
+}
+
 /// The text the whole window paints over a few frames in `language`.
 fn painted_text(ctx: &egui::Context, app: &mut crate::LightcraftApp, language: Lang) -> String {
-    fn collect(shape: &egui::epaint::Shape, text: &mut String) {
-        match shape {
-            egui::epaint::Shape::Text(shape) => {
-                text.push_str(&shape.galley.job.text);
-                text.push('\n');
-            }
-            egui::epaint::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, text)),
-            _ => {}
-        }
-    }
     app.ui.language = language;
     let mut text = String::new();
     for frame in 0..4 {
@@ -146,6 +148,33 @@ fn painted_text(ctx: &egui::Context, app: &mut crate::LightcraftApp, language: L
         }
     }
     text
+}
+
+/// The import review paints its row labels, the default destination and "None" choices in the
+/// UI language.
+#[test]
+fn import_review_options_are_translated() {
+    let ctx = fonts_ctx(lightcraft_engine::CRAFT_FONTS);
+    let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+    let mut review = crate::import::ImportDialog::new(Vec::new());
+    review.sources = vec!["/photos/card".into()];
+    review.copy = true;
+    li_i18n::set_current(Lang::De);
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| crate::import::body(&mut app, ui, &mut review));
+    li_i18n::set_current(Lang::En);
+    out.textures_delta.clear();
+    let mut text = String::new();
+    for shape in &out.shapes {
+        collect(&shape.shape, &mut text);
+    }
+    let painted: Vec<&str> = text.lines().collect();
+    let sources =
+        ["Source", "Transfer", "Copy to", "Library Originals", "Folders", "By day (YYYY/YYYY-MM-DD)", "Raw files", "Rename", "Preset", "None"];
+    for source in sources {
+        let german = li_i18n::library::tr(Lang::De, source);
+        assert_ne!(german, source, "{source:?} has a German translation");
+        assert!(painted.contains(&german), "{source:?} -> {german:?} not painted in\n{text}");
+    }
 }
 
 /// Every language is painted by the real window, switching at runtime reinstalls the fonts
@@ -341,4 +370,36 @@ fn traditional_chinese_presets_and_panel_headers_are_painted() {
     assert_eq!(crate::library_labels::history_label("Preset: Warm Film", &app.session.presets), "預設集：暖調底片");
     assert_eq!(crate::library_labels::history_label("Preset: Warm Glow", &app.session.presets), "預設集：Warm Glow");
     li_i18n::set_current(Lang::En);
+}
+
+/// The Assisted Culling dialog paints its slider label and both threshold hints translated.
+#[test]
+fn assisted_culling_dialog_is_translated() {
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+    for (reject_below, hint) in [(0.0, "0: nothing is rejected."), (30.0, "Blurry photos below the score are flagged as rejects.")] {
+        app.ui.dialog = Some(crate::state::Dialog::Cull { reject_below, pick_best: true });
+        let text = painted_text(&ctx, &mut app, Lang::De);
+        for english in ["Reject below focus", hint] {
+            let german = li_i18n::library::tr(Lang::De, english);
+            assert_ne!(german, english, "the German catalog translates {english:?}");
+            assert!(text.contains(german), "{english:?} -> {german:?} not in\n{text}");
+        }
+    }
+    li_i18n::set_current(Lang::En);
+}
+
+/// The Library shortcut catalog names its mask-tool entries in the UI language: the Capture One
+/// L gradient is labelled like every other alternate chord and the erase entry is looked up.
+#[test]
+fn shortcut_catalog_mask_tool_labels_are_translated() {
+    li_i18n::set_current(Lang::De);
+    let catalog = crate::shortcuts::catalog::catalog();
+    li_i18n::set_current(Lang::En);
+    let label = |key: &str| catalog.iter().find(|b| b.key == key).map(|b| b.label.as_str()).unwrap_or_else(|| panic!("{key} is in the catalog"));
+    let gradient = li_i18n::library::tr(Lang::De, "Linear Gradient");
+    assert_ne!(gradient, "Linear Gradient", "the German catalog translates the gradient tool");
+    assert_eq!(label("library::alias/tool.linear/L"), li_i18n::library::tr(Lang::De, "{action} (alternate)").replace("{action}", gradient));
+    assert_eq!(label("library::tool.erase"), li_i18n::library::tr(Lang::De, "Erase mask"));
 }

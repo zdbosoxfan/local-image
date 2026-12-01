@@ -370,7 +370,6 @@ impl Solver<'_> {
     /// [`Solver::vote`] with an explicit cost quantile and spatial falloff (see [`Solver::vote_at`]).
     fn vote_sharp(&mut self, nnf: &[(i32, i32)], cost: &[f32], q: f32, spatial: f32) {
         let (w, h, ch, r) = (self.w, self.h, self.ch, self.r);
-        let _ = r;
         let sigma2 = self.cost_scale(cost, q);
         if spatial > 0.0 || q != 0.75 {
             let this = &*self;

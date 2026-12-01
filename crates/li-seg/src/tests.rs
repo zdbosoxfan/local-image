@@ -302,6 +302,32 @@ fn a_model_that_fails_to_load_is_reported_not_taken_for_no_model() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Installs every file of `spec` at its listed size, zero-filled, and records each as verified.
+fn install_unloadable(dir: &Path, spec: &ModelSpec) {
+    for file in spec.files() {
+        let path = companion_path(dir, file.file);
+        std::fs::File::create(&path).unwrap().set_len(file.bytes).unwrap();
+        let modified = std::fs::metadata(&path).unwrap().modified().ok();
+        VERIFIED_FILES.lock().unwrap().push(((path, file.bytes, modified, file.sha256), true));
+    }
+}
+
+#[test]
+fn an_installed_tier_or_clip_model_that_fails_to_load_is_reported_not_taken_for_missing() {
+    let dir = temp_models();
+    assert!(shared_tier(&dir, true).unwrap().is_none(), "nothing installed: no model, no error");
+    assert!(shared_clip(&dir).unwrap().is_none(), "nothing installed: no model, no error");
+    install_unloadable(&dir, tier_spec(true));
+    install_unloadable(&dir, spec("clip-b32-laion").unwrap());
+    assert!(file_installed(&dir, tier_spec(true).files().next().unwrap()));
+    assert!(installed_bytes(&dir, spec("clip-b32-laion").unwrap()).is_some());
+    let err = shared_tier(&dir, true).unwrap_err();
+    assert!(format!("{err:#}").contains("failed to load"), "{err:#}");
+    let Err(err) = shared_clip(&dir) else { panic!("an installed CLIP bundle that fails to load must be an error") };
+    assert!(format!("{err:#}").contains("failed to load"), "{err:#}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn the_custom_model_beats_an_installed_official_one() {
     let dir = temp_models();

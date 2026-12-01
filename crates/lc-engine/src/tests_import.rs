@@ -1457,6 +1457,32 @@ fn a_file_in_a_later_batch_than_its_raw_reads_no_stem_sidecar() {
     let _ = std::fs::remove_dir_all(&src);
 }
 
+/// A build whose worker thread can't start fails, and leaves no build "running" that would refuse
+/// every later one (Build Previews and Build Smart Previews in the background).
+#[test]
+fn a_build_whose_worker_cannot_start_does_not_hold_later_builds_back() {
+    let src = temp_dir("nothreadsrc");
+    let lib = temp_dir("nothreadlib");
+    write_png(&src.join("a.png"), 7);
+    let mut s = Session::new().with_fs();
+    s.open_library(&lib, false).unwrap();
+    s.execute("library.import", &json!({"paths": [src.join("a.png").to_string_lossy()]})).unwrap();
+    for (cmd, p) in [("library.buildPreviews", json!({"edge": 512})), ("library.smartPreviews", json!({"background": true}))] {
+        let before = s.preview_build.clone();
+        crate::cmd::previews::test_gate::fail_next_spawn();
+        assert!(s.execute(cmd, &p).is_err(), "{cmd}: the worker didn't start");
+        let kept = match (&before, &s.preview_build) {
+            (None, None) => true,
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        assert!(kept, "{cmd}: the build that never started does not replace the one before");
+        s.execute("library.buildPreviews", &json!({"edge": 512, "wait": true})).expect("a later build starts");
+    }
+    let _ = std::fs::remove_dir_all(&src);
+    let _ = std::fs::remove_dir_all(&lib);
+}
+
 /// Import reads a sidecar under the same size cap as every other sidecar read: a packet padded
 /// past it (a sparse file here) is not read into memory, so it states nothing.
 #[test]

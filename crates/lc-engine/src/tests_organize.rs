@@ -310,3 +310,17 @@ fn rename_huge_start_is_a_bad_param() {
     let r = s.execute("photo.renamePreview", &json!({"template": "{seq}", "start": fits + 1, "ids": ids}));
     assert!(r.is_err(), "{r:?}");
 }
+
+/// A `top` that isn't a photo id is refused, not replaced by the active photo; null means the default.
+#[test]
+fn stack_group_refuses_a_malformed_top() {
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.catalog.photos().take(3).map(|p| p.id.0).collect();
+    for top in [json!("5"), json!(-1), json!(1.5)] {
+        let e = s.execute("stack.group", &json!({"ids": ids, "top": top})).unwrap_err();
+        assert!(e.to_string().contains("`top` must be a photo id"), "{top}: {e}");
+    }
+    assert_eq!(s.catalog.stacks().count(), 0, "a refused group changes nothing");
+    s.execute("stack.group", &json!({"ids": ids, "top": null})).unwrap();
+    assert_eq!(s.catalog.stacks().count(), 1);
+}
