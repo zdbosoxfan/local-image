@@ -44,9 +44,12 @@ pub fn preflight(s: &Session, r: &Request) -> Result<()> {
     photocraft_pdf::export::page_scopes(&state.doc, &r.scope.exchange(), &r.options).map_err(|e| error(e.to_string()))?;
     Ok(())
 }
-pub fn export(s: &Session, r: &Request, cancelled: &dyn Fn() -> bool) -> Result<ExportedVector> {
+fn checked_capture(s: &Session, r: &Request) -> Result<Capture> {
     preflight(s, r)?;
-    let capture = Capture::new(s, r.document, r.revision)?;
+    Capture::new(s, r.document, r.revision)
+}
+pub fn export(s: &Session, r: &Request, cancelled: &dyn Fn() -> bool) -> Result<ExportedVector> {
+    let capture = checked_capture(s, r)?;
     export_document(&capture.snapshot, r, cancelled)
 }
 
@@ -92,8 +95,7 @@ pub fn start<T: Send + 'static>(
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     prepare: impl FnOnce(ExportedVector, &lightcraft_sysmem::JobCtl, &(dyn Fn() -> bool + Sync)) -> Result<T> + Send + 'static,
 ) -> Result<(crate::jobs::Started, std::sync::mpsc::Receiver<T>)> {
-    preflight(s, r)?;
-    let capture = Capture::new(s, r.document, r.revision)?;
+    let capture = checked_capture(s, r)?;
     let params = serde_json::to_value(r).map_err(|e| error(e.to_string()))?;
     let request = r.clone();
     vector_export_job::start(s, "file.pdf.export", params, capture, move |doc, ctx| {
@@ -115,8 +117,7 @@ pub fn start<T: Send + 'static>(
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let (params, base64) = vector_export_job::request(p)?;
     let r: Request = serde_json::from_value(params).map_err(|e| error(format!("file.pdf.export: {e}")))?;
-    preflight(s, &r)?;
-    let capture = Capture::new(s, r.document, r.revision)?;
+    let capture = checked_capture(s, &r)?;
     let snapshot = capture.snapshot.clone();
     crate::jobs::run(
         s,
