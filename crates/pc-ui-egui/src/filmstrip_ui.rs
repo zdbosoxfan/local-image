@@ -758,8 +758,13 @@ mod tests {
         assert_eq!(app.session.active().unwrap().doc, working);
         assert!(app.session.active().unwrap().is_dirty());
         assert_eq!(active_file(&app), Some(dir.join("b.png")));
-        // The last image says so instead of wrapping.
-        assert!(!step(&mut app, -1) || active_file(&app) == Some(a.clone()));
+        // The first image says so instead of wrapping.
+        assert!(step(&mut app, -1));
+        settle(&mut app, &ctx);
+        assert_eq!(active_file(&app), Some(a.clone()));
+        assert!(!step(&mut app, -1), "stepping back from the first image does nothing");
+        assert_eq!(active_file(&app), Some(a));
+        assert_eq!(app.ui.status, "That was the first image in the folder.");
         std::fs::remove_dir_all(dir).ok();
     }
 
