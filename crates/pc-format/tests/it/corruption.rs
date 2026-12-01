@@ -481,8 +481,8 @@ fn pattern_sizes_from_the_file_are_checked() {
     assert!(matches!(empty, Err(FormatError::Corrupt(_))), "{empty:?}");
     assert!(load_from_bytes(&with_pattern_size(32, 24)).is_ok());
 }
-/// A number past f32's range would load as infinity, and every later save would then fail
-///: it is refused when the file is opened, naming the value.
+/// A number past f32's range would load as infinity, and every later save would then fail:
+/// it is refused when the file is opened, naming the value.
 #[test]
 fn out_of_range_number_refused_on_open() {
     let b = rebuild(&sample(), |n, d| {
