@@ -172,7 +172,7 @@ pub fn trace_with_cancel(image: Image<'_>, params: &Params, options: &Options, c
         working_params.palette.clone_from(&stats.palette);
     }
     let mut out = if options.aa_palette && !stats.palette.is_empty() && !matches!(params.preset, Preset::BlackWhite | Preset::Silhouette) {
-        palette_trace::trace(image, &prepared, &working_params, &stats.palette, scale, &cancel)?
+        palette_trace::trace(image, &prepared, &working_params, &stats.palette, scale, crate::BOUNDARY_BUDGET, &cancel)?
     } else {
         crate::trace_with_cancel(Image { width: image.width * scale, height: image.height * scale, rgba: &prepared.pixels }, &working_params, &cancel)?
     };
