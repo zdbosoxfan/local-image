@@ -117,58 +117,79 @@ pub fn sponge(c: [f32; 3], amount: f32, saturate: bool, vibrance: bool) -> [f32;
 pub fn local_blur(data: &[f32], w: usize, h: usize, ch: usize, alpha: Option<usize>, win: (usize, usize, usize, usize), sigma: f32) -> Vec<f32> {
     let (x0, y0, x1, y1) = win;
     let (ow, oh) = (x1 - x0, y1 - y0);
+    if ow == 0 || oh == 0 || ch == 0 {
+        return Vec::new();
+    }
     let r = (sigma * 3.0).ceil().max(1.0) as i32;
     let k: Vec<f32> = (-r..=r).map(|i| (-((i * i) as f32) / (2.0 * sigma * sigma).max(1e-6)).exp()).collect();
     let ks: f32 = k.iter().sum();
     let k: Vec<f32> = k.into_iter().map(|v| v / ks).collect();
-    let get = |x: i32, y: i32, out: &mut [f32]| {
-        let (xx, yy) = (x.clamp(0, w as i32 - 1) as usize, y.clamp(0, h as i32 - 1) as usize);
-        let i = (yy * w + xx) * ch;
-        out.copy_from_slice(&data[i..i + ch]);
-        if let Some(a) = alpha {
-            let av = out[a];
-            for (c, v) in out.iter_mut().enumerate() {
-                if c != a {
-                    *v *= av;
-                }
-            }
-        }
-    };
-    // Horizontal pass over the window rows extended vertically by r.
+    // Horizontal pass over the window rows extended vertically by r. Rows are independent, so
+    // both passes run them in parallel: a 2500 px Blur dab is ~10⁹ multiply-adds (#5426).
     let th = oh + 2 * r as usize;
-    let mut tmp = vec![0.0f32; ow * th * ch];
-    let mut px = vec![0.0f32; ch];
-    for ty in 0..th {
-        let y = y0 as i32 + ty as i32 - r;
-        for ox in 0..ow {
-            let o = (ty * ow + ox) * ch;
-            for (i, kv) in k.iter().enumerate() {
-                get(x0 as i32 + ox as i32 + i as i32 - r, y, &mut px);
-                for c in 0..ch {
-                    tmp[o + c] += px[c] * kv;
-                }
-            }
-        }
-    }
-    let mut out = vec![0.0f32; ow * oh * ch];
-    for oy in 0..oh {
-        for ox in 0..ow {
-            let o = (oy * ow + ox) * ch;
-            for (i, kv) in k.iter().enumerate() {
-                let s = ((oy + i) * ow + ox) * ch;
-                for c in 0..ch {
-                    out[o + c] += tmp[s + c] * kv;
-                }
-            }
+    let stride = ow * ch;
+    let mut tmp = vec![0.0f32; stride * th];
+    let scratch = || vec![0.0f32; (ow + 2 * r as usize) * ch];
+    let horizontal = |row: &mut Vec<f32>, (ty, dst): (usize, &mut [f32])| {
+        let y = (y0 as i32 + ty as i32 - r).clamp(0, h as i32 - 1) as usize;
+        // Clamp and premultiply each source pixel once, rather than once for every kernel tap.
+        for (rx, px) in row.chunks_exact_mut(ch).enumerate() {
+            let x = (x0 as i32 + rx as i32 - r).clamp(0, w as i32 - 1) as usize;
+            let i = (y * w + x) * ch;
+            px.copy_from_slice(&data[i..i + ch]);
             if let Some(a) = alpha {
-                let av = out[o + a];
-                for c in 0..ch {
+                let av = px[a];
+                for (c, v) in px.iter_mut().enumerate() {
                     if c != a {
-                        out[o + c] = if av > 1e-6 { out[o + c] / av } else { data[((y0 + oy) * w + x0 + ox) * ch + c] };
+                        *v *= av;
                     }
                 }
             }
         }
+        // Contiguous accumulation can be vectorized for any channel layout. Each output still
+        // sums the same products in the same kernel order as the scalar convolution.
+        for (i, kv) in k.iter().enumerate() {
+            for (d, s) in dst.iter_mut().zip(&row[i * ch..i * ch + stride]) {
+                *d += s * kv;
+            }
+        }
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use rayon::prelude::*;
+        tmp.par_chunks_mut(stride).enumerate().for_each_init(scratch, horizontal);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut row = scratch();
+        tmp.chunks_mut(stride).enumerate().for_each(|item| horizontal(&mut row, item));
+    }
+    let mut out = vec![0.0f32; ow * oh * ch];
+    let vertical = |(oy, dst): (usize, &mut [f32])| {
+        for (i, kv) in k.iter().enumerate() {
+            for (d, s) in dst.iter_mut().zip(&tmp[(oy + i) * stride..(oy + i + 1) * stride]) {
+                *d += s * kv;
+            }
+        }
+        if let Some(a) = alpha {
+            for (ox, px) in dst.chunks_exact_mut(ch).enumerate() {
+                let av = px[a];
+                for (c, v) in px.iter_mut().enumerate() {
+                    if c != a {
+                        *v = if av > 1e-6 { *v / av } else { data[((y0 + oy) * w + x0 + ox) * ch + c] };
+                    }
+                }
+            }
+        }
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use rayon::prelude::*;
+        out.par_chunks_mut(stride).enumerate().for_each(vertical);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        out.chunks_mut(stride).enumerate().for_each(vertical);
     }
     out
 }
@@ -293,6 +314,89 @@ mod tests {
         let sp = local_sharpen(&smooth, w, h, ch, None, win, 4.0, true);
         assert!(var(&sp) > var(&so));
         assert!(sp.iter().zip(&so).all(|(a, b)| (a - b).abs() < 4.0 * PROTECT_DETAIL_LIMIT));
+    }
+
+    /// The serial per-tap convolution `local_blur` replaced, kept as an exact-output oracle.
+    fn scalar_local_blur(data: &[f32], w: usize, h: usize, ch: usize, alpha: Option<usize>, win: (usize, usize, usize, usize), sigma: f32) -> Vec<f32> {
+        let (x0, y0, x1, y1) = win;
+        let (ow, oh) = (x1 - x0, y1 - y0);
+        let r = (sigma * 3.0).ceil().max(1.0) as i32;
+        let k: Vec<f32> = (-r..=r).map(|i| (-((i * i) as f32) / (2.0 * sigma * sigma).max(1e-6)).exp()).collect();
+        let ks: f32 = k.iter().sum();
+        let k: Vec<f32> = k.into_iter().map(|v| v / ks).collect();
+        let get = |x: i32, y: i32, out: &mut [f32]| {
+            let (xx, yy) = (x.clamp(0, w as i32 - 1) as usize, y.clamp(0, h as i32 - 1) as usize);
+            let i = (yy * w + xx) * ch;
+            out.copy_from_slice(&data[i..i + ch]);
+            if let Some(a) = alpha {
+                let av = out[a];
+                for (c, v) in out.iter_mut().enumerate() {
+                    if c != a {
+                        *v *= av;
+                    }
+                }
+            }
+        };
+        let th = oh + 2 * r as usize;
+        let mut tmp = vec![0.0f32; ow * th * ch];
+        let mut px = vec![0.0f32; ch];
+        for ty in 0..th {
+            let y = y0 as i32 + ty as i32 - r;
+            for ox in 0..ow {
+                let o = (ty * ow + ox) * ch;
+                for (i, kv) in k.iter().enumerate() {
+                    get(x0 as i32 + ox as i32 + i as i32 - r, y, &mut px);
+                    for c in 0..ch {
+                        tmp[o + c] += px[c] * kv;
+                    }
+                }
+            }
+        }
+        let mut out = vec![0.0f32; ow * oh * ch];
+        for oy in 0..oh {
+            for ox in 0..ow {
+                let o = (oy * ow + ox) * ch;
+                for (i, kv) in k.iter().enumerate() {
+                    let s = ((oy + i) * ow + ox) * ch;
+                    for c in 0..ch {
+                        out[o + c] += tmp[s + c] * kv;
+                    }
+                }
+                if let Some(a) = alpha {
+                    let av = out[o + a];
+                    for c in 0..ch {
+                        if c != a {
+                            out[o + c] = if av > 1e-6 { out[o + c] / av } else { data[((y0 + oy) * w + x0 + ox) * ch + c] };
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn blur_matches_the_scalar_convolution_bit_for_bit() {
+        for (w, h) in [(1, 1), (3, 7), (37, 29)] {
+            for ch in 1..=5 {
+                for alpha in std::iter::once(None).chain((0..ch).map(Some)) {
+                    let data: Vec<f32> = (0..w * h * ch)
+                        .map(|i| if Some(i % ch) == alpha { [0.0, 1e-8, 0.25, 0.75, 1.0][(i / ch) % 5] } else { ((i * 73 + 19) % 113) as f32 / 17.0 - 2.0 })
+                        .collect();
+                    for win in [(0, 0, w, h), (w / 2, h / 2, w, h), (0, 0, 1, 1), (0, 0, 0, h)] {
+                        for sigma in [0.0, 0.25, 1.0, 3.0, 4.0, 12.0] {
+                            let expected = scalar_local_blur(&data, w, h, ch, alpha, win, sigma);
+                            let actual = local_blur(&data, w, h, ch, alpha, win, sigma);
+                            assert_eq!(actual.len(), expected.len());
+                            for (i, (a, b)) in actual.iter().zip(&expected).enumerate() {
+                                assert_eq!(a.to_bits(), b.to_bits(), "{w}x{h} ch={ch} alpha={alpha:?} win={win:?} sigma={sigma} sample={i}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(local_blur(&[], 5, 5, 0, None, (0, 0, 5, 5), 4.0).is_empty());
     }
 
     #[test]

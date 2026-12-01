@@ -1,8 +1,17 @@
 //! Exercise the real egui widgets and background tasks, with deterministic model inference.
 use crate::{LightcraftApp, Services, headless::Headless, panels::smart_sort::SmartSortDialog, state::Dialog};
-use lightcraft_engine::{Session, smart_sort::mock::MockTagger};
+use lightcraft_engine::{
+    Session,
+    smart_sort::{Tagger, mock::MockTagger},
+};
 use serde_json::json;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 const T: Duration = Duration::from_secs(30);
 
 #[test]
@@ -19,6 +28,33 @@ fn ds_finding_smart_sort_frames_keep_analyzed_rows() {
     click(&mut h, "smartSort:step:sort");
     assert_eq!(state(&h).step, 0);
     assert_eq!(state(&h).rows.as_ptr(), rows);
+}
+#[test]
+fn smart_sort_step_reads_model_status_once_per_frame() {
+    // `smartSort.status` asks the tagger for its dimension once per run.
+    struct Counting(AtomicUsize);
+    impl Tagger for Counting {
+        fn model_id(&self) -> &str {
+            MockTagger.model_id()
+        }
+        fn dim(&self) -> usize {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            MockTagger.dim()
+        }
+        fn embed_image(&self, img: &li_raster::Rgba8) -> Result<Vec<f32>, String> {
+            MockTagger.embed_image(img)
+        }
+        fn embed_text(&self, text: &str) -> Result<Vec<f32>, String> {
+            MockTagger.embed_text(text)
+        }
+    }
+    let mut h = harness([1400.0, 1000.0]);
+    let tagger = Arc::new(Counting(AtomicUsize::new(0)));
+    h.app.session.smart.tagger = Some(tagger.clone());
+    h.step();
+    tagger.0.store(0, Ordering::Relaxed);
+    h.step();
+    assert_eq!(tagger.0.load(Ordering::Relaxed), 1);
 }
 fn click(h: &mut Headless, id: &str) {
     let result = h.request("ui.clickWidget", json!({"id":id}), T);

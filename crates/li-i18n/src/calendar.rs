@@ -36,13 +36,14 @@ pub fn weekday(iso: &str) -> Option<&'static str> {
 /// 0000–9999 (an ISO date here has four year digits, so it couldn't be read back); `secs` may be
 /// anything, it never overflows.
 pub fn shift_iso(iso: &str, secs: i64) -> Option<String> {
-    let t = iso_seconds(iso)?.checked_add(secs)?;
+    let iso = iso.trim();
+    let (t, end) = parse_iso(iso)?;
+    let t = t.checked_add(secs)?;
     let (first, last) = (iso_seconds("0000-01-01T00:00:00")?, iso_seconds("9999-12-31T23:59:59")?);
     if !(first..=last).contains(&t) {
         return None;
     }
-    let tail = iso.trim().get(19..).unwrap_or("");
-    Some(format!("{}{tail}", civil(t)))
+    Some(format!("{}{}", civil(t), &iso[end..]))
 }
 
 /// Normalize user input to `YYYY-MM-DDTHH:MM:SS` (accepts a space instead of `T`, missing
@@ -97,13 +98,29 @@ pub fn group_label(key: &str) -> String {
 /// Seconds since 1970-01-01 for an ISO 8601 local time (`2026-04-01T10:00:00`, `2026-04-01 10:00`,
 /// `2026-04-01`; fractions and zone suffixes are ignored). `None` if it doesn't parse.
 pub fn iso_seconds(s: &str) -> Option<i64> {
-    let s = s.trim();
+    parse_iso(s.trim()).map(|(t, _)| t)
+}
+
+/// `iso_seconds` of a trimmed string, and the byte length of the date and time it read (what
+/// follows is the fraction and zone).
+fn parse_iso(s: &str) -> Option<(i64, usize)> {
+    let at = |i: usize, sep: &[u8]| s.as_bytes().get(i).is_some_and(|c| sep.contains(c));
     let num = |a: usize, b: usize| -> Option<i64> { s.get(a..b).filter(|x| x.bytes().all(|c| c.is_ascii_digit())).and_then(|x| x.parse().ok()) };
+    if !at(4, b"-") || !at(7, b"-") {
+        return None;
+    }
     let (y, m, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
-    let (hh, mm, ss) = if s.len() >= 16 { (num(11, 13)?, num(14, 16)?, num(17, 19).unwrap_or(0)) } else { (0, 0, 0) };
+    let (hh, mm, ss, end) = if s.len() == 10 {
+        (0, 0, 0, 10)
+    } else if at(10, b"T ") && at(13, b":") {
+        let (hh, mm) = (num(11, 13)?, num(14, 16)?);
+        if at(16, b":") { (hh, mm, num(17, 19)?, 19) } else { (hh, mm, 0, 16) }
+    } else {
+        return None;
+    };
     if hh >= 24 || mm >= 60 || ss >= 60 {
         return None;
     }
@@ -115,5 +132,5 @@ pub fn iso_seconds(s: &str) -> Option<i64> {
     let doy = (153 * mp + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+    Some((days * 86_400 + hh * 3600 + mm * 60 + ss, end))
 }

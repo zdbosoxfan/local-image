@@ -182,6 +182,20 @@ fn check(ui: &mut Ui, id: impl Into<String>, value: &mut bool, label: &str) -> R
     register(ui.ctx(), id, r.rect);
     r
 }
+/// `smartSort.status`, run at most once per frame: it checks model files and counts the
+/// catalog, and the Sort step reads it in three places.
+pub(super) fn status(app: &mut LightcraftApp, ctx: &egui::Context) -> Value {
+    let id = egui::Id::new("smartSort.status");
+    let pass = ctx.cumulative_pass_nr();
+    if let Some((at, status)) = ctx.data(|d| d.get_temp::<(u64, Value)>(id))
+        && at == pass
+    {
+        return status;
+    }
+    let status = app.session.execute("smartSort.status", &json!({})).unwrap_or_default();
+    ctx.data_mut(|d| d.insert_temp(id, (pass, status.clone())));
+    status
+}
 fn ids(app: &LightcraftApp, s: &SmartSortDialog) -> Vec<PhotoId> {
     s.source.iter().copied().filter(|id| app.session.catalog.photo(*id).is_some_and(|p| s.include_rejected || p.flag != Flag::Reject)).collect()
 }
@@ -356,7 +370,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if s.step == 0 {
-                        let status = app.session.execute("smartSort.status", &json!({})).unwrap_or_default();
+                        let status = status(app, ui.ctx());
                         let r = ui.add_enabled(
                             app.smart_sort.is_none()
                                 && app.people_task.is_none()
@@ -687,7 +701,7 @@ fn sort(app: &mut LightcraftApp, ui: &mut Ui, s: &mut SmartSortDialog) {
     if check(ui, "smartSort:includeRejected", &mut s.include_rejected, "Include rejected photos").changed() {
         s.dirty = !s.rows.is_empty();
     }
-    let status = app.session.execute("smartSort.status", &json!({})).unwrap_or_default();
+    let status = status(app, ui.ctx());
     let installed = status["tagger"]["installed"] == true;
     let model_id = lightcraft_engine::smart_sort::DEFAULT_MODEL;
 

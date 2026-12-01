@@ -224,18 +224,10 @@ pub fn update_soft_proof(current: &lightcraft_pipeline::Proof, patch: &serde_jso
         if value.is_null() {
             proof.profile = None;
         } else {
-            use std::io::Read;
             let path = value.as_str().filter(|p| !p.trim().is_empty()).ok_or("view.softProof: profilePath must be an ICC file path")?;
             const LIMIT: u64 = 16 * 1024 * 1024;
-            let file = std::fs::File::open(path).map_err(|e| format!("Cannot open proof profile: {e}"))?;
-            if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-                return Err("Proof profile must be a regular file".into());
-            }
-            let mut bytes = Vec::new();
-            file.take(LIMIT + 1).read_to_end(&mut bytes).map_err(|e| format!("Cannot read proof profile: {e}"))?;
-            if bytes.len() as u64 > LIMIT {
-                return Err("Proof profile exceeds 16 MiB".into());
-            }
+            let bytes = li_fs::read::file(std::path::Path::new(path), LIMIT, &lightcraft_sysmem::jobs::Interrupt::NONE)
+                .map_err(|e| format!("Cannot read proof profile: {e}"))?;
             proof.profile = Some(ProofProfile::try_from(std::sync::Arc::new(bytes)).map_err(|e| format!("Invalid proof profile: {e}"))?);
         }
     }
@@ -298,5 +290,26 @@ mod proof_tests {
         assert!(old.dest_warning);
         assert!(update_soft_proof(&old, &json!({"profilePath":"", "space":"srgb"})).is_err());
         assert_eq!(old.space, lightcraft_pipeline::OutputSpace::AdobeRgb);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fifo_proof_profile_is_refused_without_blocking() {
+        let root = std::env::temp_dir().join(format!("lc-proof-fifo-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let fifo = root.join("profile.icc");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let path = fifo.to_str().unwrap().to_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(update_soft_proof(&lightcraft_pipeline::Proof::default(), &json!({ "profilePath": path })));
+        });
+        let result = rx.recv_timeout(std::time::Duration::from_secs(5));
+        if result.is_err() {
+            // Release the blocked reader so the thread can finish.
+            let _ = std::fs::OpenOptions::new().write(true).open(&fifo);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(result.expect("profile read blocked on a FIFO").is_err());
     }
 }

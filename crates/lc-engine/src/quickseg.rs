@@ -184,28 +184,30 @@ impl Session {
                 } else if let Quick::Failed(why) = self.quick_segment_with_settings(id, shape, Some(&input_settings)) {
                     log::warn!("{QUICK_LABEL}: {why}");
                 }
-                match shape {
+                // A failed recompute leaves the selection empty: the source photo's does not fit this one.
+                let result = match shape {
                     MaskShape::Object { hint, exclude, seg, detail, .. } => {
                         *seg = None;
                         detail.clear();
-                        if !hint.is_empty() {
-                            *seg = self
-                                .segment_clicks(
-                                    id,
-                                    &hint
-                                        .iter()
-                                        .map(|p| crate::segment::Click { at: *p, include: true })
-                                        .chain(exclude.iter().map(|p| crate::segment::Click { at: *p, include: false }))
-                                        .collect::<Vec<_>>(),
-                                )
-                                .ok();
+                        if hint.is_empty() {
+                            continue;
                         }
+                        let clicks = hint
+                            .iter()
+                            .map(|p| crate::segment::Click { at: *p, include: true })
+                            .chain(exclude.iter().map(|p| crate::segment::Click { at: *p, include: false }))
+                            .collect::<Vec<_>>();
+                        self.segment_clicks(id, &clicks).map(|s| *seg = Some(s))
                     }
                     MaskShape::Prompt { text, seg, detail, .. } => {
-                        *seg = self.segment_text(id, text).ok().flatten();
+                        *seg = None;
                         detail.clear();
+                        self.segment_text(id, text).map(|s| *seg = s)
                     }
-                    _ => {}
+                    _ => continue,
+                };
+                if let Err(why) = result {
+                    log::warn!("{QUICK_LABEL}: {why}");
                 }
             }
         }
@@ -547,6 +549,48 @@ mod tests {
         assert!(polled.errors.iter().any(|e| e.starts_with(QUICK_LABEL) && e.contains("broken.onnx")), "{:?}", polled.errors);
         assert_eq!(sky(&s), MaskShape::Sky { seg: None });
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Warnings logged on the calling thread.
+    struct Warnings;
+    thread_local!(static WARNED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) });
+    impl log::Log for Warnings {
+        fn enabled(&self, m: &log::Metadata<'_>) -> bool {
+            m.level() <= log::Level::Warn
+        }
+        fn log(&self, record: &log::Record<'_>) {
+            if self.enabled(record.metadata()) {
+                WARNED.with(|w| w.borrow_mut().push(record.args().to_string()));
+            }
+        }
+        fn flush(&self) {}
+    }
+
+    #[test]
+    fn a_transferred_ai_selection_the_model_cannot_redo_is_logged() {
+        use lightcraft_develop::{Mask, MaskComponent, MaskOp};
+        static LOGGER: Warnings = Warnings;
+        let _ = log::set_logger(&LOGGER);
+        log::set_max_level(log::LevelFilter::Warn);
+        let mut s = Session::with_demo();
+        let id = s.active().unwrap();
+        s.segmenter.dir = Some(std::env::temp_dir().join(format!("li-quickseg-no-sam-{}", std::process::id())));
+        let component = |shape| MaskComponent { name: None, op: MaskOp::Add, invert: false, shape };
+        let object =
+            MaskShape::Object { hint: vec![lightcraft_geom::Point { x: 0.5, y: 0.5 }], exclude: vec![], seg: None, detail: vec![], edge: 0.0 };
+        let prompt = MaskShape::Prompt { text: "sky".into(), seg: None, detail: vec![], edge: 0.0 };
+        let mut settings = lightcraft_develop::DevelopSettings {
+            masks: vec![Mask { components: vec![component(object), component(prompt)], ..Default::default() }],
+            ..Default::default()
+        };
+        WARNED.with(|w| w.borrow_mut().clear());
+        s.refresh_transferred_masks(id, &mut settings, 0);
+        let warned = WARNED.with(|w| w.take());
+        assert_eq!(warned.iter().filter(|w| w.starts_with(QUICK_LABEL)).count(), 2, "{warned:?}");
+        assert!(
+            settings.masks[0].components.iter().all(|c| matches!(c.shape, MaskShape::Object { seg: None, .. } | MaskShape::Prompt { seg: None, .. })),
+            "no selection without the model"
+        );
     }
 
     #[test]

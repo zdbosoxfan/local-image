@@ -170,7 +170,7 @@ impl ToneMap {
     /// Scene luminance → display-linear luminance.
     #[inline]
     pub fn apply(&self, y: f32) -> f32 {
-        if y <= 0.0 {
+        if y.is_nan() || y <= 0.0 {
             return 0.0;
         }
         let ev = (y / GREY).log2();
@@ -244,6 +244,13 @@ mod tests {
         invalid[1][0] = invalid[0][0];
         assert!(CameraTone::new(invalid).is_none());
         assert!(serde_json::from_value::<CameraTone>(serde_json::json!({"knots": invalid})).is_err());
+    }
+
+    #[test]
+    fn nan_luminance_renders_black() {
+        for t in [ToneMap::new(0.0, 0.0, 0.0), ToneMap::display(0.0, 0.0, 0.0)] {
+            assert_eq!(t.apply(f32::NAN), 0.0);
+        }
     }
 
     #[test]

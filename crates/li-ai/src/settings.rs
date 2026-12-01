@@ -6,9 +6,17 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
 
-/// The per-user data root: `LOCAL_IMAGE_DATA_DIR`, else `%LOCALAPPDATA%\Local Image` (Windows),
-/// `~/Library/Application Support/Local Image` (macOS), `$XDG_DATA_HOME/local-image` (Linux).
+/// The per-user data root: the portable data folder in portable mode, else `LOCAL_IMAGE_DATA_DIR`,
+/// else `%LOCALAPPDATA%\Local Image` (Windows), `~/Library/Application Support/Local Image`
+/// (macOS), `$XDG_DATA_HOME/local-image` (Linux).
 pub fn data_root() -> PathBuf {
+    data_root_in(lightcraft_sysmem::app_dirs::current())
+}
+
+fn data_root_in(app_dirs: &lightcraft_sysmem::app_dirs::DataDir) -> PathBuf {
+    if let (lightcraft_sysmem::app_dirs::Mode::Portable, Some(dir)) = (app_dirs.mode, &app_dirs.dir) {
+        return dir.clone();
+    }
     if let Some(v) = std::env::var_os("LOCAL_IMAGE_DATA_DIR").filter(|v| !v.is_empty()) {
         return PathBuf::from(v);
     }
@@ -283,6 +291,20 @@ fn checked_port<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_mode_keeps_ai_data_beside_the_exe() {
+        use lightcraft_sysmem::app_dirs::{Mode, PORTABLE_DATA_DIR, resolve};
+        let root = std::env::temp_dir().join(format!("local-image-ai-portable-{}", uuid::Uuid::new_v4()));
+        let exe = root.join("Local Image");
+        std::fs::create_dir_all(&exe).unwrap();
+        std::fs::write(exe.join("portable.txt"), b"").unwrap();
+        let home = root.join("home").into_os_string();
+        let app_dirs = resolve(|key| matches!(key, "HOME" | "APPDATA").then(|| home.clone()), Some(&exe));
+        assert_eq!(app_dirs.mode, Mode::Portable);
+        assert_eq!(data_root_in(&app_dirs), exe.join(PORTABLE_DATA_DIR));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn settings_unknown_keys_durable_fault_and_shared_adapter_parity() {

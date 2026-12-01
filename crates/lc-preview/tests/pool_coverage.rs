@@ -112,6 +112,20 @@ fn reprioritize_drops_queued_job() {
 }
 
 #[test]
+fn queue_counts_survive_a_panicking_reprioritize() {
+    let mut pool = JobPool::<usize, i32>::new(0);
+    pool.submit(1, 10, 0, Box::new(|| 1));
+    pool.submit(2, 20, 0, Box::new(|| 2));
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        pool.reprioritize(|_, _| panic!("view gone"));
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(pool.queued(), 2);
+    assert!(pool.is_queued(1));
+    assert!(pool.is_queued(2));
+}
+
+#[test]
 fn reprioritize_empty_pool_is_noop() {
     let pool = JobPool::<usize, i32>::new(0);
     let dropped = pool.reprioritize(|_, _| Some(1));

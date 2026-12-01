@@ -128,9 +128,10 @@ pub(crate) fn decode(bytes: &[u8], mode: Mode) -> Result<RawImage> {
     let packed_row = if store == 16 { w * 2 } else { (w * store as usize).div_ceil(8) };
     let stride = match get(0xf005).unwrap_or(0) {
         0 => packed_row,
-        words => (words * 4).max(packed_row),
+        words => words.checked_mul(4).ok_or(RawError::Limit("RAF stride too large"))?.max(packed_row),
     };
-    if (len as u64) < (stride as u64) * (hgt as u64 - 1) + packed_row as u64 {
+    let required = stride.checked_mul(hgt - 1).and_then(|n| n.checked_add(packed_row)).ok_or(RawError::Limit("RAF strip too large"))?;
+    if len < required {
         return Err(RawError::Unsupported(format!("Fujifilm compressed RAF ({len} bytes for {w}x{hgt} {bits}-bit)")));
     }
     let src = raw.get(off..off.saturating_add(len).min(raw.len())).ok_or_else(|| RawError::Corrupt("RAF strip outside file".into()))?;
@@ -344,5 +345,22 @@ mod tests {
         assert_ne!(decode(raf_flagged(w, h, 12, le, None, b"", 0)), RawData::U16(px.clone()));
         // flag clear: the LSB-first stream still decodes
         assert_eq!(decode(raf_flagged(w, h, 12, pack(&px, 12), None, b"", 0)), RawData::U16(px));
+    }
+
+    /// A huge row stride (raw IFD `0xf005`, here a LONG8) is refused, not overflowed.
+    #[test]
+    fn huge_row_stride_is_refused() {
+        for words in [u64::MAX, u64::MAX / 4] {
+            let mut strip = words.to_le_bytes().to_vec();
+            strip.resize(32, 0);
+            let mut bytes = raf(16, 6, 16, strip, None, b"");
+            // turn the 0xf006 entry into 0xf005 LONG8 pointing at the strip, whose first 8 bytes hold `words`
+            let at = |b: &[u8], tag: u16| b.windows(4).position(|x| x[..2] == tag.to_le_bytes() && x[2..] == [4, 0]).unwrap();
+            let strip_off = at(&bytes, 0xf007) + 8;
+            let off: [u8; 4] = bytes[strip_off..strip_off + 4].try_into().unwrap();
+            let e = at(&bytes, 0xf006);
+            bytes[e..e + 12].copy_from_slice(&[0x05, 0xf0, 16, 0, 1, 0, 0, 0, off[0], off[1], off[2], off[3]]);
+            assert!(matches!(decode(&bytes, Mode::Full), Err(RawError::Limit(_))), "stride words {words}");
+        }
     }
 }

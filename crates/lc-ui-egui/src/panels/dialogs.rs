@@ -173,9 +173,9 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                     let scope = if n > 1 { li_i18n::tr_format!("the {n} selected photos", n = n) } else { li_i18n::tr_format!("the {} photos in view", app.session.visible_cloned().len()) };
                     ui.label(egui::RichText::new(format!("Scores {scope} for focus and exposure and finds similar shots taken within seconds of each other (bursts).")).color(t.text_label));
                     ui.add_space(6.0);
-                    let r = ui.add(egui::Slider::new(reject_below, 0.0..=80.0).text("Reject below focus").step_by(1.0));
+                    let r = ui.add(egui::Slider::new(reject_below, 0.0..=80.0).text(li_i18n::library::t("Reject below focus")).step_by(1.0));
                     crate::widgets::register(ui.ctx(), "field:cullReject", r.rect);
-                    ui.label(egui::RichText::new(if *reject_below > 0.0 { "Blurry photos below the score are flagged as rejects." } else { "0: nothing is rejected." }).color(t.text_dim));
+                    ui.label(egui::RichText::new(li_i18n::library::t(if *reject_below > 0.0 { "Blurry photos below the score are flagged as rejects." } else { "0: nothing is rejected." })).color(t.text_dim));
                     let r = ui.checkbox(pick_best, li_i18n::library::t("Pick the sharpest photo of each burst"));
                     crate::widgets::register(ui.ctx(), "check:cullPick", r.rect);
                     ui.label(egui::RichText::new(li_i18n::library::t("Scores stay on the photos: filter or make smart collections with Focus and Best of Similar Shots.")).color(t.text_dim));
@@ -829,7 +829,7 @@ fn sam_model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, error: Option<&str
     if seg.mirrors().is_empty() {
         ui.label(
             egui::RichText::new(li_i18n::library::t(
-                "This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).",
+                "This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.",
             ))
             .color(t.text_dim),
         );

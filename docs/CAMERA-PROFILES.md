@@ -105,7 +105,7 @@ curves, look tables, baseline exposure, highlight repair and clipping so that
 creative rendering does not conceal calibration errors:
 
 ```sh
-PATH="$HOME/.cargo/bin:$PATH" cargo +1.98.1 run --offline -p lightcraft-raw \
+cargo +1.98.1 run --offline -p lightcraft-raw \
   --example profile_chart -- chart.arw rois.csv profile.dcp > patches.csv
 python3 scripts/profile_chart_deltae.py patches.csv cc24_ref-new.cie > results.json
 ```
@@ -140,8 +140,7 @@ The metric's hue-wrap and zero-chroma cases are checked against
 The 2026-10-14 check used raw.pixls.us **3013**, a CC0 Sony DSC-RX100M6
 ColorChecker capture (source SHA-256
 `3015022b00ce219bf2713d9de21608e631566d111c4468402748b794e312d94c`).
-Its unmodified source, ROIs, reference PP3, TIFF, patch CSVs and JSON measurements
-are under `target/colorprofiles-quality/`. Chart reference was the verbatim
+Chart reference was the verbatim
 DCamProf `cc24_ref-new.cie` from commit
 `bffb659d6a0af82f7b6b2e6d0006d1824ac4d398`. The reference is nominal: the captured
 chart's manufacturing date, measured reflectances and illuminant spectrum are
@@ -157,11 +156,11 @@ Local Image's DCP output agrees with the external evaluator at mean ΔE2000
 **0.07881**, maximum **1.17548**, after the same neutral exposure matching.
 This supports evaluator correctness on this sample. It does **not** establish
 that the DCP improves accuracy: here it reduced the largest error but worsened
-the mean and skin errors, and the requested mean below 2.5 was not achieved.
+the mean and skin errors, and the mean stays above the 2.5 target.
 A profile must be selected by measured validation, and this single chart is not
 a camera-wide or dual-illuminant acceptance result.
 
-An additional **single-light test calibration** was actually generated externally
+An additional **single-light test calibration** was generated externally
 with DCamProf 1.0.6 (the pinned commit above), from 16 camera-RGB patch means
 exported by `profile_chart … camera`. Eight chromatic patches were withheld from
 both matrix and LUT fitting: A01, A02, A03, B01, B03, B06, C02 and C05. Both skin
@@ -181,17 +180,14 @@ harness/import check, not a certified body calibration. Withholding patches in
 one photograph does not substitute for an independent validation capture.
 Neither the held-out nor full-chart result meets 2.5. Use the dual-light capture
 recipe above to supply the missing measured lighting and chart reference before
-claiming that accuracy target for an owner's body.
+claiming that accuracy target for a camera body.
 
-DCamProf source, unmodified Debian development-header packages, extracted headers,
-local linker symlinks, build log and provenance are under `target/refvec/dcamprof/`.
-Only the external tool uses C/lcms/libtiff; the Rust build has no new dependencies.
+Only the external tool uses C/lcms/libtiff; the Rust build does not depend on them.
 Calibration TIFF export via arbitrary RawTherapee `(none)` settings was rejected
 when its gray patches showed clipped zero red; only Local Image's explicit
-camera-RGB output was used in the reported fit. Intermediate files and the
-failed export remain under `target/` for review.
+camera-RGB output was used in the reported fit.
 
-The successful external calibration commands were:
+The external calibration commands were:
 
 ```sh
 # camera mode emits R/G/B in the CSV's X/Y/Z columns, before colour transforms.
@@ -203,13 +199,12 @@ dcamprof make-dcp -n "SONY DSC-RX100M6" -d "RX100M6 test chart held-out" \
   -t linear custom.json custom.dcp
 ```
 
-Fit and reference are retained under `target/colorprofiles-quality/`. DCamProf
-reported a different optimal target neutral from the camera's as-shot white
+DCamProf reported a different optimal target neutral from the camera's as-shot white
 balance. The recorded numbers intentionally retain as-shot WB for all three
 renderers. For your own profile's independent validation, measure WB from a
 neutral patch under the validation light and record it alongside the measurements.
 
-### Chart-neutral white balance follow-up
+### Chart-neutral white balance
 
 To measure the same standard step as a gray picker, append `neutral` to the
 example command. It averages **only D05 camera RGB**, sets that neutral before
@@ -232,13 +227,12 @@ solved using **only the D05 XYZ chromaticity**, targeting D50. The saved PP3 use
 small reference-only solve used 13 headless renders; it never consulted a
 chromatic patch or optimized the reported score. Temperature's integer resolution
 left residual chromaticity ratios of about 2×10⁻⁶ (X/Y) and −5×10⁻⁵ (Z/Y).
-Solver source/log and neutral TIFFs are under `target/colorprofiles-quality/`.
 The nominal chart reference's D05 has a slight intrinsic tint, so an exact gray
 picker does not imply zero ΔE to that nominal patch.
 
 The measured D05 camera neutral was `[0.419630904, 1, 0.537576071]`, giving
 multipliers `[2.3830466, 1, 1.8602018]`. Both the matrix and both DCP evaluations
-used these same sensor-channel ratios. Results from this follow-up:
+used these same sensor-channel ratios. Results:
 
 | Render, D05-neutral WB | All 24 mean ΔE2000 | Maximum | Eight held-out mean | Two skin patches mean |
 |---|---:|---:|---:|---:|
@@ -253,9 +247,8 @@ With neutral WB, Local Image versus RawTherapee measured mean/max ΔE2000
 custom profile. This improves agreement on the worst bundled-reference patch,
 but no full-chart or held-out mean meets **2.5**. The custom profile's full-chart
 mean improves while its held-out skin errors increase; full-chart means alone
-must not be used to select it for portraits. The original as-shot table remains
-above because white balance is a separate user choice. The new exact measurements
-are in `neutral-comparison.json` and the `*neutral*` CSV/JSON files under `target/`.
+must not be used to select it for portraits. The as-shot table above stays
+because white balance is a separate user choice.
 
 Lens-source precedence is **embedded vendor/DNG → lensfun → user LCP**. The
 selected LCP remains available in the picker but applies only when no higher
@@ -265,5 +258,5 @@ Corrections switch controls editable profiles. Built-in ordered DJI DNG
 operations remain part of raw development and suppress all automatic fallbacks.
 LCP CA honours Remove Chromatic Aberration, uses the same camera-plane sampling
 basis as embedded CA, and suppresses blind automatic CA estimation when active.
-LCP retains its existing bounded CPU geometry path; embedded radial corrections
+LCP uses a bounded CPU geometry path; embedded radial corrections
 and lensfun remain native GPU geometry.

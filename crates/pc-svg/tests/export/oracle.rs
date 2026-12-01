@@ -48,7 +48,7 @@ pub(super) fn coverage_iou(doc: &Document, svg: &str) -> f64 {
                     if let Some(stroke) = &mut shape.stroke {
                         stroke.paint = Fill::Solid(Color::BLACK);
                         stroke.opacity = 1.;
-                        stroke.width *= 8.;
+                        stroke.width *= SCALE as f32;
                     }
                     shape.cache = Some(photocraft_vector::render_shape(shape, format, bounds));
                 }

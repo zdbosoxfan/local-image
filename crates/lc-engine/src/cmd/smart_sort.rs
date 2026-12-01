@@ -9,9 +9,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+// Shared parameter checks leave the command empty: `Session::execute` names the one that ran.
 pub(crate) fn source(s: &mut Session, p: &Value) -> Result<Vec<PhotoId>> {
     let ids = if let Some(ids) = p.get("ids") {
-        serde_json::from_value::<Vec<PhotoId>>(ids.clone()).map_err(|e| bad("smartSort", e.to_string()))?
+        serde_json::from_value::<Vec<PhotoId>>(ids.clone()).map_err(|e| bad("", e.to_string()))?
     } else if s.selection.ids.len() > 1 {
         s.selection.ids.clone()
     } else {
@@ -355,16 +356,11 @@ fn tag_sets(s: &mut Session, _: &Value) -> Result<Value> {
     ))
 }
 fn set_name(p: &Value, key: &str) -> Result<String> {
-    p.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|n| !n.is_empty())
-        .map(str::to_string)
-        .ok_or_else(|| bad("smartSort.tagSets", "missing tag set name"))
+    p.get(key).and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).ok_or_else(|| bad("", "missing tag set name"))
 }
 fn check_set_name(name: &str) -> Result<()> {
     if crate::smart_sort::tagsets::builtins().iter().any(|t| t.name.eq_ignore_ascii_case(name)) {
-        return Err(bad("smartSort.tagSets", "choose a name other than a built-in tag set"));
+        return Err(bad("", "choose a name other than a built-in tag set"));
     }
     Ok(())
 }

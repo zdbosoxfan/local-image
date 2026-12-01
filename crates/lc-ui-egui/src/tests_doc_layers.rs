@@ -162,3 +162,33 @@ fn layer_rows_name_blend_modes_as_compositing_does() {
     let blend = crate::panels::doc_layers::detail(&overlay).split(" · ").nth(1).map(str::to_string);
     assert_eq!(blend.as_deref(), Some("Überlagern"));
 }
+
+/// A file name may hold a newline (legal on macOS and Linux): the reader still gets the whole path.
+#[cfg(unix)]
+#[test]
+fn a_newline_in_the_file_name_reaches_the_layer_reader_whole() {
+    let dir = std::env::temp_dir().join(format!("lc-ui-doclayers-nl-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("two\nlines.psd"), psd([200, 40, 40])).unwrap();
+    let mut s = lightcraft_engine::Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [dir.to_string_lossy()]})).unwrap();
+    let id = s.catalog.photos().next().map(|p| p.id).expect("imported");
+
+    let reads = Arc::new(Mutex::new(Vec::<String>::new()));
+    let r = reads.clone();
+    let services = Services {
+        doc_layers: Some(Arc::new(move |path: &str| {
+            r.lock().unwrap().push(path.to_string());
+            let layers = vec![layer("Top", LayerKind::Pixel, None), layer("Background", LayerKind::Pixel, None)];
+            Ok(DocLayers { width: 2, height: 2, layers, more: 0 })
+        })),
+        ..Default::default()
+    };
+    let mut h = Headless::new(LightcraftApp::new(s, services), [1400.0, 1000.0], 1.0);
+    show(&mut h, id, ViewMode::Detail, RightPanel::Edit);
+    let path = dir.join("two\nlines.psd").to_string_lossy().to_string();
+    assert_eq!(reads.lock().unwrap().first(), Some(&path));
+    assert!(has(&h, "section:docLayers"), "Layers section for the newline-named document");
+    let _ = std::fs::remove_dir_all(&dir);
+}

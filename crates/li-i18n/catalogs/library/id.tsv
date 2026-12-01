@@ -1244,7 +1244,7 @@
 	Select by	Pilih menurut
 	Select by Flag, Rating or Label	Pilih menurut Bendera, Peringkat, atau Label
 	Select photos, then choose View → Survey (N)	Pilih foto, lalu pilih Tampilan → Survei (N)
-	Select two photos, then choose View → Compare (Shift+C)	Pilih dua foto, lalu pilih Tampilan → Bandingkan (Shift+C)
+	Select two photos, then choose View → Compare (C)	Pilih dua foto, lalu pilih Tampilan → Bandingkan (C)
 	Selected	Dipilih
 	Selected photos	Foto yang dipilih
 	Selenium Tone	Nada Selenium
@@ -1425,7 +1425,7 @@
 	Theme	Tema
 	They can be restored from Recently Deleted until it is emptied.	Mereka dapat dipulihkan dari Baru Saja Dihapus sampai dikosongkan.
 	Thirds	Pertiga
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	Versi ini belum memiliki lokasi unduhan untuk model tersebut: letakkan file di folder di atas sendiri (lihat docs/ai-masks.md).
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Build ini belum bisa mengunduh model. Untuk menginstalnya secara manual, letakkan model.safetensors, vocab.json, dan merges.txt dari facebook/sam3 milik Meta ke folder di atas: masker Objek dan Deskripsi langsung berfungsi setelah file tersebut tersedia.
 	This can't be undone: the backup is the way back.	Ini tidak dapat dibatalkan: cadangan adalah jalan kembalinya.
 	This folder is not available (drive disconnected?). Smart previews are not built or used until it is back or you choose another folder.	Folder ini tidak tersedia (drive terputus?). Pratinjau cerdas tidak dibuat atau digunakan sampai kembali atau Anda memilih folder lain.
 	This photo can't be opened	Foto ini tidak dapat dibuka

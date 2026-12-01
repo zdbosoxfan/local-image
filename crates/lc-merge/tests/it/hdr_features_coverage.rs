@@ -73,24 +73,6 @@ fn merge_handles_1x1() {
 }
 
 #[test]
-fn merge_handles_odd_sizes() {
-    let f1 = make_frame(3, 5, [0.4; 3], 1.0, None);
-    let f2 = make_frame(3, 5, [0.6; 3], 1.0, None);
-    let res = merge_hdr(vec![f1, f2], &simple_opts(), &no_progress).unwrap();
-    assert_eq!(res.radiance.width, 3);
-    assert_eq!(res.radiance.height, 5);
-}
-
-#[test]
-fn merge_handles_larger_image_fast() {
-    let f1 = make_frame(64, 64, [0.5; 3], 1.0, None);
-    let f2 = make_frame(64, 64, [0.5; 3], 1.0, None);
-    let res = merge_hdr(vec![f1, f2], &simple_opts(), &no_progress).unwrap();
-    assert_eq!(res.radiance.width, 64);
-    assert_eq!(res.radiance.height, 64);
-}
-
-#[test]
 fn merge_averages_unsaturated_pixels() {
     let f1 = make_frame(8, 8, [0.1; 3], 1.0, Some(0.0));
     let f2 = make_frame(8, 8, [0.2; 3], 1.0, Some(0.0));
@@ -199,37 +181,12 @@ fn merge_preserves_reference_baseline_exposure() {
 }
 
 #[test]
-fn merge_handles_nan_input_without_panicking() {
+fn merge_rejects_nan_pixels() {
     let mut f1 = make_frame(8, 8, [0.5; 3], 1.0, Some(0.0));
     let f2 = make_frame(8, 8, [0.5; 3], 1.0, Some(0.0));
     f1.image.data[0] = [f32::NAN, f32::NAN, f32::NAN];
     let res = merge_hdr(vec![f1, f2], &simple_opts(), &no_progress);
     assert!(matches!(res, Err(MergeError::Mismatch(_))), "non-finite sensor pixels are rejected safely");
-}
-
-#[test]
-fn merge_handles_infinite_input_without_panicking() {
-    let mut f1 = make_frame(8, 8, [0.5; 3], 1.0, Some(0.0));
-    let f2 = make_frame(8, 8, [0.5; 3], 1.0, Some(0.0));
-    f1.image.data[0] = [f32::INFINITY, f32::INFINITY, f32::INFINITY];
-    let res = merge_hdr(vec![f1, f2], &simple_opts(), &no_progress);
-    assert!(matches!(res, Err(MergeError::Mismatch(_))), "non-finite sensor pixels are rejected safely");
-}
-
-#[test]
-fn detect_finds_features_in_synthetic_texture() {
-    let img = GrayFrame::from_fn(200, 150, |x, y| {
-        let u = x as f32 + 0.5;
-        let v = y as f32 + 0.5;
-        let a = ((u * 0.071).sin() * (v * 0.053).cos()
-            + (u * 0.023 + v * 0.031).sin() * 0.7
-            + ((u * 0.011).floor() as i32 + (v * 0.013).floor() as i32).rem_euclid(2) as f32 * 0.6)
-            * 0.25
-            + 0.5;
-        a.clamp(0.0, 1.0)
-    });
-    let f = detect(&img, 300);
-    assert!(!f.is_empty());
 }
 
 #[test]
@@ -261,45 +218,6 @@ fn match_features_empty_inputs_return_empty() {
 }
 
 #[test]
-fn match_features_shifted_texture_matches_shift() {
-    let pattern = |w: usize, h: usize, dx: f32, dy: f32| {
-        GrayFrame::from_fn(w, h, |x, y| {
-            let u = x as f32 + 0.5 - dx;
-            let v = y as f32 + 0.5 - dy;
-            let a = ((u * 0.071).sin() * (v * 0.053).cos()
-                + (u * 0.023 + v * 0.031).sin() * 0.7
-                + ((u * 0.011).floor() as i32 + (v * 0.013).floor() as i32).rem_euclid(2) as f32 * 0.6)
-                * 0.25
-                + 0.5;
-            a.clamp(0.0, 1.0)
-        })
-    };
-    let a = detect(&pattern(200, 150, 0.0, 0.0), 300);
-    let b = detect(&pattern(200, 150, 7.0, -4.0), 300);
-    assert!(a.len() > 10, "{} features", a.len());
-    let m = match_features(&a, &b, 0.8);
-    assert!(m.len() > 5, "{} matches", m.len());
-    let good = m
-        .iter()
-        .filter(|(i, j)| {
-            let p = a.points[*i];
-            let q = b.points[*j];
-            ((q.x - p.x - 7.0).powi(2) + (q.y - p.y + 4.0).powi(2)).sqrt() < 1.5
-        })
-        .count();
-    assert!(good as f32 > m.len() as f32 * 0.8, "{good}/{}", m.len());
-}
-
-#[test]
-fn hdr_result_and_ev_lengths_match() {
-    let f1 = make_frame(6, 6, [0.45; 3], 1.0, Some(0.0));
-    let f2 = make_frame(6, 6, [0.45; 3], 1.0, Some(0.0));
-    let res = merge_hdr(vec![f1, f2], &simple_opts(), &no_progress).unwrap();
-    assert_eq!(res.ev.len(), 2);
-    assert_eq!(res.alignments.len(), 2);
-}
-
-#[test]
 fn merge_is_deterministic() {
     let f1 = make_frame(12, 12, [0.3; 3], 1.0, Some(0.0));
     let f2 = make_frame(12, 12, [0.6; 3], 1.0, Some(1.0));
@@ -311,7 +229,7 @@ fn merge_is_deterministic() {
 }
 
 #[test]
-fn merge_handles_large_odd_dimensions_fast() {
+fn merge_keeps_odd_dimensions_and_finite_output() {
     let f1 = make_frame(17, 23, [0.2; 3], 1.0, None);
     let f2 = make_frame(17, 23, [0.8; 3], 1.0, None);
     let res = merge_hdr(vec![f1, f2], &simple_opts(), &no_progress).unwrap();

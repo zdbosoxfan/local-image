@@ -857,7 +857,7 @@ impl Net for HttpNet {
 
 /// An official template: its editor-format workflow and the model files it declares.
 pub fn fetch_template(cfg: &Config, net: &dyn Net, name: &str) -> Result<(Value, Vec<CatalogFile>)> {
-    if name.contains('/') || name.contains("..") {
+    if !crate::template::index::valid_name(name) {
         bail!("bad template name");
     }
     let body = net.get(&format!("{}/{name}.json", cfg.templates.trim_end_matches('/')))?;
@@ -1201,14 +1201,13 @@ pub fn install(plan: &Plan, model_dir: &Path, cfg: &Config, ctl: &crate::comfy::
             continue;
         }
         let base = done;
-        crate::download::download_file_with(&f.url, &dest, f.bytes, &f.sha256, cfg.token(&f.url), ctl, &|n| on_progress(base + n, total, &f.name)).map_err(|e| {
-            let s = e.to_string();
-            if s.contains("401") || s.contains("403") {
-                anyhow::anyhow!("{}: the publisher requires you to sign in or accept its licence (add a token in Local AI › Accounts). {s}", f.name)
-            } else {
-                e
+        let progress = |n| on_progress(base + n, total, &f.name);
+        if let Err(e) = crate::download::download_file_with(&f.url, &dest, f.bytes, &f.sha256, cfg.token(&f.url), ctl, &progress) {
+            if crate::download::access_refused(&e) {
+                bail!("{}: the publisher requires you to sign in or accept its licence (add a token in Local AI › Accounts). {e}", f.name);
             }
-        })?;
+            return Err(e);
+        }
         done += f.bytes;
     }
     Ok(())

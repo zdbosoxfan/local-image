@@ -991,7 +991,7 @@
 	Select by	選取依據
 	Select by Flag, Rating or Label	依旗標、評分或標籤選取
 	Select photos, then choose View → Survey (N)	選取照片後，選擇「檢視 → 總覽」（N）
-	Select two photos, then choose View → Compare (Shift+C)	選取兩張照片後，選擇「檢視 → 比較」（Shift+C）
+	Select two photos, then choose View → Compare (C)	選取兩張照片後，選擇「檢視 → 比較」（C）
 	Selected	已選取
 	Selenium Tone	硒調色
 	Send Feedback…	傳送意見回饋…
@@ -1469,7 +1469,7 @@
 	The SAM 3 model is installed: Object and Describe masks are ready.	SAM 3 模型已安裝：「物件」與「描述」遮色片已就緒。
 	The download didn't work:	下載失敗：
 	The edited photo is saved over it at full size as	編輯後的照片會以完整尺寸覆寫儲存為
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	此版本尚無模型的下載位置：請自行將檔案放入上方資料夾（請參閱 docs/ai-masks.md）。
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	此版本尚無法下載模型。如需手動安裝，請將 Meta 的 facebook/sam3 中的 model.safetensors、vocab.json 和 merges.txt 放入上方的資料夾：放入後即可使用「物件」與「描述」。
 	This can't be undone: the backup is the way back.	此動作無法復原：備份是回復的途徑。
 	Turn asking back on in Settings ▸ General.	在設定 ▸ 一般中重新開啟詢問。
 	Updated export preset	已更新轉存預設集

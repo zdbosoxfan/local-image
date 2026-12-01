@@ -1,5 +1,6 @@
 //! Bounded folder walks, ported from upstream LightCraft 790a341 (issue #374; MIT OR Apache-2.0).
-//! Import's folder expansion ([`crate::import::expand`]) goes through [`files_in`], which stops at a depth and a number of directory entries instead of walking a
+//! Import and preset folder expansion ([`crate::import::expand`],
+//! [`crate::presets::expand_preset_paths`]) go through [`files_in`], which stops at a depth and a number of directory entries instead of walking a
 //! whole drive, follows a symbolic link or junction to a folder at most once (no loops), and
 //! decides what is a folder from the directory listing itself (no extra open per entry, which
 //! is what makes a large walk slow on Windows).

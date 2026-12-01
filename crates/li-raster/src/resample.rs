@@ -2,7 +2,7 @@
 //! PC uses double-precision kernel evaluation and bounded sparse reads (#713).
 //! Legacy LC tap arithmetic is retained for existing GPU table and byte parity.
 use crate::blur::{premultiply, unpremultiply};
-use crate::{Region, par_rows};
+use crate::{Region, par_map, par_rows};
 use serde::{Deserialize, Serialize};
 // One polynomial/kernel definition evaluated at the adapter's required precision.
 // Legacy f32 cutoffs/order remain deliberate compatibility policies, not separate kernels.
@@ -649,14 +649,7 @@ pub fn resize_source(s: &impl Source, sx: f64, sy: f64, filter: Resample, edge: 
         unpremultiply(&mut res, n, alpha);
         (Region::new(dst.x0, dst.y0 + b0 as i32, dst.x1, dst.y0 + b1 as i32), res)
     };
-    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-    let parts: Vec<(Region, Vec<f32>)> = {
-        use rayon::prelude::*;
-        bands.par_iter().map(run).collect()
-    };
-    #[cfg(any(not(feature = "parallel"), target_arch = "wasm32"))]
-    let parts: Vec<(Region, Vec<f32>)> = bands.iter().map(run).collect();
-    parts
+    par_map(bands.len(), |i| run(&bands[i]))
 }
 
 /// The resampling choices both export dialogs offer (Library Export and the editor's Export As):
@@ -851,7 +844,7 @@ pub fn resize_interleaved<S: Sample>(data: &[S], width: usize, height: usize, ch
 }
 
 #[cfg(test)]
-mod lanczos_tests {
+mod image_size_tests {
     use super::*;
 
     #[test]

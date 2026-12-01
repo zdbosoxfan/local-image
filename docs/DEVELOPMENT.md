@@ -228,7 +228,7 @@ Packaging is Rust too (`xtask/`, run through the `cargo xtask` alias):
   `sudo /usr/local/bin/local-image --uninstall --system` to remove a system install.
 * **Windows:** `cargo xtask package windows --arch x64` builds with a static CRT, checks the PE
   headers, and writes an MSI (WiX v5: `dotnet tool install -g wix`) and a portable zip
-  (`portable.txt` keeps settings in `LocalImageData\` beside the exe). Both are signed when
+  (`portable.txt` keeps settings and AI data in `LocalImageData\` beside the exe). Both are signed when
   `WINDOWS_CERTIFICATE` or the Azure Trusted Signing variables are set (`cargo xtask sign`).
 * `cargo xtask check-icons` checks the MSI's shortcut icons (ICE50) without building.
 * `cargo xtask deps-native` rejects native-code crates across all platforms unless

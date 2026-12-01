@@ -32,5 +32,4 @@ noise function, not camera/client photographs.
 
 Updates: inspect upstream changes, change the script pin and SHA-256 list, regenerate
 into target first, compare/investigate differences, then approve fixtures and update
-PORTS/licences/report together. Do not blindly replace existing fixtures. All prior
-AMaZE/RCD/VNG/highlights/capture fixtures remain unchanged.
+PORTS/licences/report together. Do not blindly replace existing fixtures.

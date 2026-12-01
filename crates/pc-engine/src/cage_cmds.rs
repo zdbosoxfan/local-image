@@ -51,7 +51,7 @@ pub fn params(p: &Value) -> Result<(CageMap, Interp)> {
         Some(c) => CageCoords::parse(c).ok_or_else(|| bad("coordinates: green|meanValue"))?,
     };
     let map = CageMap::new(&cage, &target, coords).map_err(|e| bad(e.to_string()))?;
-    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic"));
+    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(bad)?;
     Ok((map, interp))
 }
 
@@ -67,6 +67,7 @@ fn cage(s: &mut Session, p: &Value) -> Result<Value> {
         let id = p.get("layer").and_then(Value::as_u64).or_else(|| s.active().and_then(|d| d.active_layer).map(|l| l.0));
         return Ok(json!({"layer": id, "changed": false}));
     }
+    let canvas = s.active().ok_or(EngineError::NoDocument)?.doc.bounds();
     crate::distort_cmds::run_on_layer(
         s,
         CAGE,
@@ -74,7 +75,7 @@ fn cage(s: &mut Session, p: &Value) -> Result<Value> {
         p,
         true,
         &|surf, _, _| Ok(cage_warp_surface(surf, &map, interp)),
-        Some(&|m| cage_warp_gray(m, &map, interp)),
+        Some(&|m| cage_warp_gray(m, &map, interp, canvas)),
     )
 }
 

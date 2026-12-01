@@ -484,7 +484,8 @@ fn crop_with(s: &mut Session, p: &Value, keep_background: bool) -> Result<Value>
     }
     if angle.abs() > 1e-3 {
         let bg = s.tools.background;
-        let interp = photocraft_algo::transform::Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic"));
+        let interp =
+            photocraft_algo::transform::Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(|e| bad("image.crop", e))?;
         let mut out = r;
         s.edit("Crop", |doc, _| {
             // Unlocked first, the Background turns like the other layers: transparent corners.
