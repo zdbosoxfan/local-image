@@ -125,14 +125,12 @@ pub(crate) fn paint(app: &mut PhotocraftApp, points: &[[f64; 3]], subtract: bool
     }
     p.dirty = p.dirty.union(&dirty);
     p.show_bar = true;
-    if !dirty.is_empty() {
-        const UNDO_BYTES: usize = 32 << 20;
-        while !p.undo.is_empty() && (p.undo.len() >= 32 || p.undo.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() + before.len() > UNDO_BYTES) {
-            p.undo.remove(0);
-        }
-        if before.len() <= UNDO_BYTES {
-            p.undo.push((clipped, before));
-        }
+    const UNDO_BYTES: usize = 32 << 20;
+    while !p.undo.is_empty() && (p.undo.len() >= 32 || p.undo.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() + before.len() > UNDO_BYTES) {
+        p.undo.remove(0);
+    }
+    if before.len() <= UNDO_BYTES {
+        p.undo.push((clipped, before));
     }
     if !p.bounds.is_empty() && app.ui.ai.remove_immediately && !subtract && !p.require_confirmation {
         remove(app);
