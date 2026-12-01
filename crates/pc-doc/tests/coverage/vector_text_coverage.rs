@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use photocraft_doc::text::{
     AntiAlias, CharStyle, FontFeature, FontVariation, ParagraphRun, ParagraphStyle, TextAlign, TextDirection, TextRun, TextShape, TextWarp,
