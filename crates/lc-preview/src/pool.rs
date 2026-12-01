@@ -281,7 +281,7 @@ impl<S, R> Drop for JobPool<S, R> {
 }
 
 #[cfg(test)]
-mod panic_regressions {
+mod panics {
     use super::*;
     #[test]
     fn native_worker_survives_panic_and_runs_next_job() {

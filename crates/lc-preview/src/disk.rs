@@ -305,7 +305,7 @@ pub fn decode_jpeg(bytes: &[u8]) -> Option<Rgba8> {
 mod disk_cache_tests {
     use super::*;
     #[test]
-    fn disk_cache_golden_nosync_failure_and_owned_scratch_cleanup() {
+    fn puts_skip_fsync_failed_rewrites_keep_the_old_file_and_clear_spares_foreign_staging() {
         let dir = std::env::temp_dir().join(format!("preview-{}", std::process::id()));
         let cache = DiskCache::new(&dir, 1 << 20);
         let image = Rgba8 { width: 8, height: 8, data: vec![[12, 34, 56, 255]; 64] };
