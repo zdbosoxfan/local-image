@@ -14007,6 +14007,20 @@
           "url": "https://github.com/storytold/photocraft/commit/96f4256ced260f0466f09f8d11eb84d3209db8d0"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Map the bevel's shading through its gloss contour, not its light (#7360)",
+          "commit": "a42e831698eb495a39a8c7226ab1a59b76062e23",
+          "ours": "crates/pc-compose/src/effects.rs, crates/pc-compose/src/tests/effect_tests.rs, crates/pc-gpu/src/compose.wgsl, crates/pc-gpu/tests/gpu/parity.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/a42e831698eb495a39a8c7226ab1a59b76062e23"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
