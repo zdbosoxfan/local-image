@@ -148,13 +148,7 @@ fn fuji(ifd: &Ifd) -> Option<VendorLens> {
         if knots[i] != ca_knot || knots[i] != v[i + 1] {
             return None;
         }
-        ca_red.push(if modern {
-            c[i + 10]
-        } else if i == 0 {
-            0.0
-        } else {
-            c[i + 10]
-        });
+        ca_red.push(if !modern && i == 0 { 0.0 } else { c[i + 10] });
         ca_blue.push(if modern {
             c[i + 19]
         } else if i == 0 {
