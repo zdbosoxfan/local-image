@@ -108,6 +108,23 @@ fn undo_redo_and_last_document_state() {
 }
 
 #[test]
+fn cycling_comps_keeps_the_latest_edited_layout() {
+    let (mut s, a, _) = session(8);
+    let one = s.execute("layerComp.new", json!({"name": "One"})).unwrap()["comp"].clone();
+    s.execute("layer.translate", json!({"layer": a.0, "dx": 10, "dy": 0})).unwrap();
+    let two = s.execute("layerComp.new", json!({"name": "Two"})).unwrap()["comp"].clone();
+    for dx in [7, 13] {
+        s.execute("layer.translate", json!({"layer": a.0, "dx": dx, "dy": 0})).unwrap();
+        let edited = capture_states(doc(&s));
+        s.execute("layerComp.apply", json!({"comp": one})).unwrap();
+        s.execute("layerComp.apply", json!({"comp": two})).unwrap();
+        s.execute("layerComp.apply", json!({"comp": two})).unwrap();
+        s.execute("layerComp.restoreLastDocumentState", json!({})).unwrap();
+        assert_eq!(capture_states(doc(&s)), edited);
+    }
+}
+
+#[test]
 fn manage_comps_and_cycle() {
     let (mut s, _, b) = session(8);
     let c1 = s.execute("layerComp.new", json!({"name": "One", "comment": "first"})).unwrap()["comp"].as_u64().unwrap();
