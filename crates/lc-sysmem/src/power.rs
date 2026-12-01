@@ -163,6 +163,7 @@ mod policy_tests {
         }
         let _reset = Reset;
         TEST_SOURCE.with(|s| s.set(Some((true, false))));
+        assert!(conserving(), "battery without override conserves");
         assert_eq!(threads(7), 4);
         assert_eq!(threads(1), 1);
         assert!(!wait_background(&|| true), "cancel while paused must finish");
@@ -172,8 +173,10 @@ mod policy_tests {
             TEST_SOURCE.with(|s| s.set(Some((false, false))));
             false
         }));
+        assert!(!conserving(), "AC power does not conserve");
         assert_eq!(threads(7), 7);
         TEST_SOURCE.with(|s| s.set(Some((true, true))));
+        assert!(!conserving(), "override keeps full speed on battery");
         assert_eq!(threads(7), 7);
         assert!(wait_background(&|| false), "override resumes on battery");
     }
