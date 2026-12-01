@@ -629,3 +629,20 @@ fn review_additional_proxy_edits_only_selected_gradient_stop() {
     assert!(h.session.undo());
     assert_eq!(appearance(&h), before);
 }
+#[test]
+fn paint_colour_hex_rejects_a_sign() {
+    let _gpu_gate = crate::gpu_test_support::lock();
+    let mut h = harness();
+    h.run_steps(3);
+    h.get_by_label("Colour").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Paint colour hex").focus();
+    h.run_steps(1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Paint colour hex").type_text("+fffff");
+    h.run_steps(2);
+    h.get_by_label("Apply paint colour").click();
+    h.run_steps(3);
+    assert_eq!(current(&appearance(h.state()), ActivePaint::Fill), Some(Fill::Solid(Color::rgb(1., 0., 0.))));
+    assert!(h.state().proxy.colour_open, "the colour editor closed as if the hex was applied");
+}
