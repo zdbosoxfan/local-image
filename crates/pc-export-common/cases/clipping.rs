@@ -724,7 +724,7 @@ fn mask_halo_budget_cancel_and_nonfinite_refusal_preserve_source() {
     let before = doc.clone();
     assert!(
         matches!(export::export(&doc, &scope, &ExportOptions { max_pixels: 16, ..Default::default() }), Err(ExportError::Budget("pixels"))),
-        "output fits16 pixels but its blur support must be admitted before allocation"
+        "output fits 16 pixels but its blur support must be admitted before allocation"
     );
     cancels_halfway(&doc, &scope);
     assert_eq!(doc, before);
