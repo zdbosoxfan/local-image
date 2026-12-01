@@ -1,5 +1,5 @@
 //! Affinity model -> ordinary native layers. All caches are bounds-limited and detached.
-use super::{cancelled, paint};
+use super::{MAX_COORDINATE, cancelled, paint};
 use crate::{Error, model};
 use photocraft_doc::{
     Affine, BlendMode, DesignUnits, FillRule, Knot, Layer, LayerContent, Path, PathOp, PixelFormat, Rect, ShapeLayer, Size, Subpath, Surface, VectorMask,
@@ -82,7 +82,7 @@ impl<'a, 'b> State<'a, 'b> {
         Ok(())
     }
     pub(super) fn affine(&self, m: Affine) -> Result<(), Error> {
-        if m.m.iter().all(|v| v.is_finite() && v.abs() <= 1_000_000.) { Ok(()) } else { Err(Error::Limit("transform coordinates")) }
+        if m.m.iter().all(|&v| in_range(v)) { Ok(()) } else { Err(Error::Limit("transform coordinates")) }
     }
     pub(super) fn path(&mut self, p: &model::Path, m: Affine, even: bool) -> Result<Path, Error> {
         let n = p.subpaths.iter().map(|p| p.segments.len() + 1).sum::<usize>();
@@ -110,11 +110,7 @@ impl<'a, 'b> State<'a, 'b> {
             {
                 knots[0].in_ctrl = last.in_ctrl;
             }
-            if knots
-                .iter()
-                .flat_map(|k| [k.anchor, k.in_ctrl, k.out_ctrl])
-                .any(|p| !p.x.is_finite() || !p.y.is_finite() || p.x.abs() > 1_000_000. || p.y.abs() > 1_000_000.)
-            {
+            if knots.iter().flat_map(|k| [k.anchor, k.in_ctrl, k.out_ctrl]).any(|p| !in_range(p.x) || !in_range(p.y)) {
                 return Err(Error::Limit("path coordinates"));
             }
             subpaths.push(Subpath { closed: s.closed, knots, op: if subpaths.is_empty() { PathOp::Combine } else { PathOp::Join } });
@@ -465,7 +461,7 @@ pub(super) fn convert(
         width += w;
         height = height.max(h);
     }
-    if width > 1_000_000. || height > 1_000_000. || width.ceil() * height.ceil() > options.limits.pixels as f64 {
+    if width > MAX_COORDINATE || height > MAX_COORDINATE || width.ceil() * height.ceil() > options.limits.pixels as f64 {
         return Err(Error::Limit("canvas pixels"));
     }
     let size = Size::new(width.ceil() as u32, height.ceil() as u32);
@@ -523,8 +519,11 @@ pub(super) fn convert(
 pub(super) fn affine(m: model::Affine) -> Affine {
     Affine { m: m.0 }
 }
+fn in_range(v: f64) -> bool {
+    v.is_finite() && v.abs() <= MAX_COORDINATE
+}
 fn rect_of(points: &[Point]) -> Result<Rect, Error> {
-    if points.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || p.x.abs() > 1_000_000. || p.y.abs() > 1_000_000.) {
+    if points.iter().any(|p| !in_range(p.x) || !in_range(p.y)) {
         return Err(Error::Limit("pixel bounds"));
     }
     let x0 = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min).floor();

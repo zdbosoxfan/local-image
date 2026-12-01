@@ -136,7 +136,7 @@ impl State<'_, '_> {
         self.affine(text.transform)?;
         if let Some(b) = t.frame {
             let (w, h) = (b.x1 - b.x0, b.y1 - b.y0);
-            if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. || w > 1_000_000. || h > 1_000_000. {
+            if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. || w > super::MAX_COORDINATE || h > super::MAX_COORDINATE {
                 return Err(Error::Limit("text frame"));
             }
             text.shape = TextShape::Box { x: 0., y: 0., width: w as f32, height: h as f32 };

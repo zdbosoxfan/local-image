@@ -12,6 +12,8 @@ mod text;
 
 // Matches the native renderer's photocraft_compose::effects::MAX_REACH.
 const MAX_EFFECT_REACH: f64 = 512.;
+/// Largest magnitude accepted for a scene coordinate, size or transform coefficient.
+const MAX_COORDINATE: f64 = 1_000_000.;
 
 pub(crate) fn cancelled(cancel: Option<&AtomicBool>) -> Result<(), Error> {
     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) { Err(Error::Cancelled) } else { Ok(()) }
