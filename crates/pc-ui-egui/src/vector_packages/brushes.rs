@@ -8,7 +8,6 @@ use photocraft_engine::{EngineError, Result, Session};
 use photocraft_geom::Point;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-pub const TOOL_ID: &str = "vector-brush";
 #[derive(Clone, Debug)]
 struct Gesture {
     capture: Capture,
@@ -16,7 +15,7 @@ struct Gesture {
     filter: Stabilizer,
     last_pressure: f64,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
     pub options: Options,
@@ -28,11 +27,6 @@ pub struct State {
     preview: Option<Prepared>,
     #[serde(skip)]
     generation: u64,
-}
-impl Default for State {
-    fn default() -> Self {
-        Self { options: Options::default(), preset: 0, rope_length: 0., gesture: None, preview: None, generation: 0 }
-    }
 }
 impl State {
     pub fn active(&self) -> bool {
@@ -116,9 +110,6 @@ fn push(samples: &mut Vec<Sample>, sample: Sample) -> Result<()> {
     }
     samples.push(sample);
     Ok(())
-}
-pub fn canvas_input(state: &mut State, session: &mut Session, response: &egui::Response, xf: &ViewXform) -> Result<()> {
-    canvas_input_with_pressure(state, session, response, xf, 1.)
 }
 pub fn canvas_input_with_pressure(state: &mut State, session: &mut Session, response: &egui::Response, xf: &ViewXform, pressure: f32) -> Result<()> {
     state.frame(session, &response.ctx, true);

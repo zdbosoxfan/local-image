@@ -8,7 +8,6 @@ use crate::{
 };
 use egui::{Context, Key};
 use photocraft_doc::Document;
-use photocraft_engine::vector_packages::layout as engine;
 use photocraft_geom::Point;
 use std::sync::Arc;
 fn report(app: &mut PhotocraftApp, result: photocraft_engine::Result<()>) {
@@ -106,34 +105,6 @@ pub fn preview(app: &PhotocraftApp, idx: usize) -> Option<(Arc<Document>, u64)> 
         return None;
     }
     Some((doc.clone(), crate::preview_key::Kind::Layout.key(state.generation)))
-}
-/// Wrap the result of the existing display_doc function, so Move/gradient/effect previews
-/// retain their normal precedence. Clipping is projected identically for GPU and CPU fallback.
-pub fn project_display(app: &mut PhotocraftApp, source: Arc<Document>, key: u64) -> (Arc<Document>, u64) {
-    let revision = app.session.documents().iter().find(|d| d.doc.id == source.id).map_or(0, |d| d.revision);
-    if let Some((id, rev, hash, original, projected)) = &app.shared_tools.layout.display_cache
-        && *id == source.id.0
-        && *rev == revision
-        && *hash == key
-        && Arc::ptr_eq(original, &source)
-    {
-        return (projected.clone(), key);
-    }
-    if !source.walk().iter().any(|(_, _, l)| l.vector.clip.is_some()) {
-        app.shared_tools.layout.display_cache = Some((source.id.0, revision, key, source.clone(), source.clone()));
-        return (source, key);
-    }
-    match engine::project_clips(&source) {
-        Ok(doc) => {
-            let doc = Arc::new(doc);
-            app.shared_tools.layout.display_cache = Some((source.id.0, revision, key, source, doc.clone()));
-            (doc, key)
-        }
-        Err(e) => {
-            report(app, Err(e));
-            (source, key)
-        }
-    }
 }
 pub fn overlay(app: &PhotocraftApp, painter: &egui::Painter, xf: &ViewXform) {
     super::layout::overlay(&app.shared_tools.layout, &app.session, painter, |p| xf.to_screen(p.x as f32, p.y as f32));

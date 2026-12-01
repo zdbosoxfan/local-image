@@ -16,7 +16,6 @@ pub mod views;
 
 #[derive(Default)]
 pub struct State {
-    pub document_palette: bool,
     settings_revision: Option<u64>,
     settings_defaults: std::collections::BTreeMap<&'static str, serde_json::Value>,
     settings_saved: std::collections::BTreeMap<&'static str, Option<serde_json::Value>>,
@@ -416,7 +415,6 @@ pub fn pointer(app: &mut PhotocraftApp, event: ToolEvent, mods: egui::Modifiers)
         _ => {}
     }
     if constructive(tool).is_some() {
-        let zoom = f64::from(app.current_zoom());
         return app.constructive_state.pointer(&mut app.session, event, mods, zoom);
     }
     if tool == Tool::VectorBrush {
@@ -1283,44 +1281,6 @@ pub fn menu(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, _params: &se
     };
     Some(result.map(|()| serde_json::json!({"handled":true})))
 }
-pub fn menus(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
-    if app.session.prefs().toolbar.persona != Persona::Vector {
-        return;
-    }
-    egui::MenuBar::new().ui(ui, |ui| {
-        ui.menu_button(li_i18n::t("Vector"), |ui| {
-            ui.menu_button(li_i18n::t("View"), |ui| {
-                let mut b = crate::isolation::bridge(ui.ctx());
-                crate::view_modes::menu(ui, &mut b.views, |s| li_i18n::t(s).into());
-                crate::isolation::store_session(&mut app.session, ui.ctx(), b);
-            });
-            for name in ["Appearance", "Graphic Styles", "Frame Composition", "Mesh", "Snapping Manager"] {
-                if ui.button(li_i18n::t(name)).clicked() {
-                    open_panel(app, name);
-                    ui.close();
-                }
-            }
-            if ui.button(li_i18n::t("Vectorize / Image Trace")).clicked() {
-                app.trace_dialog.open(&mut app.session, &app.ui.trace_preferences);
-                ui.close();
-            }
-            if ui.button(li_i18n::t("Export SVG…")).clicked() {
-                let r = crate::vector_packages::svg_export::open_dialog(app);
-                if let Err(e) = r {
-                    report(app, e);
-                }
-                ui.close();
-            }
-            if ui.button(li_i18n::t("Export PDF…")).clicked() {
-                let r = crate::vector_packages::pdf_export::open_dialog(app);
-                if let Err(e) = r {
-                    report(app, e);
-                }
-                ui.close();
-            }
-        });
-    });
-}
 pub(crate) fn keyboard_preset(ui: &mut egui::Ui, preset: &mut photocraft_engine::vector_toolbar_layout::Preset) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
@@ -1406,7 +1366,6 @@ fn windows(app: &mut PhotocraftApp, ctx: &egui::Context) {
     app.ui.trace_preferences = prefs;
 }
 
-/// Shared menu/catalog entries, with captured feature adapters above.
 /// Move's Auto-Select uses vector geometry/scope, including empty raster caches.
 /// The resulting object selection is the same engine path as Select and vector tools.
 pub(crate) fn pick_object(app: &mut PhotocraftApp, point: [f64; 2], add: bool, group: bool) {
@@ -1449,8 +1408,7 @@ pub fn disabled_reason(app: &PhotocraftApp, id: &str) -> Option<String> {
         || id.starts_with("object.clippingMask.")
         || id.starts_with("object.compoundPath.")
         || matches!(id, "object.path.join" | "vector.transform.again" | "ui.vector.livePaint.make")
-        || (app.session.prefs().toolbar.persona == Persona::Vector
-            && (matches!(id, "layer.groupLayers" | "layer.ungroupLayers" | "type.convertToShape") || id.starts_with("layer.arrange.")));
+        || vector_layer_action;
     if object && app.session.prefs().toolbar.persona != Persona::Vector {
         return Some(tl!("Switch to the Vector persona first.").into());
     }
@@ -1757,11 +1715,10 @@ fn poll_ase(app: &mut PhotocraftApp) {
 }
 
 #[cfg(test)]
-mod review_tests {
+mod preference_tests {
     use super::*;
     #[test]
-    #[allow(clippy::unwrap_used)]
-    fn review_additional_vector_preferences_reset_and_unrelated_edits() {
+    fn vector_preferences_follow_reset_and_ignore_unrelated_edits() {
         let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
         let ctx = egui::Context::default();
         preferences(&mut app, &ctx);
@@ -1781,5 +1738,4 @@ mod review_tests {
 }
 
 #[cfg(test)]
-#[path = "vector_integration/review_tests.rs"]
-mod bugfix_vector_tests;
+mod tests;
