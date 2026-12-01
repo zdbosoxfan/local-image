@@ -66,7 +66,8 @@ fn pressure(sample: Sample, ram_free: u64) -> bool {
     sample.local && (sample.busy || free < sample.total / 8)
 }
 /// Each app GPU consumer gets at most a quarter of currently free memory, leaving room for
-/// the other consumer, display and transient allocations. Unknown memory retains the old cap.
+/// the other consumer, display and transient allocations. Without a local sample it returns
+/// `requested` (or 0 under pressure).
 pub fn cache_budget(requested: u64) -> u64 {
     let Some(mut s) = sample().filter(|s| s.local) else { return if pressured() { 0 } else { requested } };
     s.busy |= JOBS.load(Ordering::Acquire) > 0;
