@@ -368,7 +368,7 @@ fn port_into(
         );
         return refuse(why);
     }
-    let patch = mapped_patch(&clone, &sha, &changes, &plan.dropped)?;
+    let patch = mapped_patch(&clone, &sha, &changes)?;
     if mode == PortMode::DryRun {
         let check = output_with_stdin(git(root).args(["apply", "--check", "--whitespace=nowarn"]), patch)?;
         let failed = (!check.status.success()).then(|| String::from_utf8_lossy(&check.stderr).trim().to_string());
@@ -406,28 +406,29 @@ pub(super) fn apply_three_way(root: &Path, clone: &Path, changes: &[Change], pat
     Ok((said, unmerged))
 }
 
-/// The commit's diff with `dropped` paths' file blocks removed and the headers of the others
-/// rewritten to our paths. The commit message is left out: an unindented diff in it would otherwise
-/// be applied as part of the patch.
-pub(super) fn mapped_patch(clone: &Path, sha: &str, changes: &[Change], dropped: &[String]) -> Result<Vec<u8>> {
+/// The commit's diff of the files in `changes`, with their headers rewritten to our paths. Only
+/// those files are diffed, so a blob-less clone downloads no other file's content. The commit
+/// message is left out: an unindented diff in it would otherwise be applied as part of the patch.
+pub(super) fn mapped_patch(clone: &Path, sha: &str, changes: &[Change]) -> Result<Vec<u8>> {
+    if changes.is_empty() {
+        return Ok(Vec::new());
+    }
     let out = git(clone)
-        .args(["diff-tree", "-p", "--root", "--no-commit-id", "--full-index", "--binary", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", sha])
+        .arg("--literal-pathspecs")
+        .args(["diff-tree", "-p", "--root", "--no-commit-id", "--full-index", "--binary", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", sha, "--"])
+        .args(changes.iter().map(|c| &c.from))
         .output()?;
     if !out.status.success() {
         bail!("git diff-tree {sha}: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
     let mut patch = Vec::new();
-    // (upstream path, our path) of the current file block; None while skipping a dropped one.
+    // (upstream path, our path) of the current file block.
     let mut block: Option<(&str, &str)> = None;
     let mut in_header = false;
     for line in out.stdout.split_inclusive(|&b| b == b'\n') {
         if line.starts_with(b"diff --git ") {
             let is = |p: &str| line == format!("diff --git a/{p} b/{p}\n").as_bytes();
             in_header = true;
-            if dropped.iter().any(|p| is(p)) {
-                block = None;
-                continue;
-            }
             let change = changes.iter().find(|c| is(&c.from)).with_context(|| format!("unexpected patch header {}", String::from_utf8_lossy(line).trim()))?;
             let to = &change.ours;
             block = Some((&change.from, to));

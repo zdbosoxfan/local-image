@@ -97,7 +97,7 @@ impl PortFixture {
     }
 
     /// Replaces the upstream clone with a blob-less clone of it, as `li-upstream` holds.
-    fn blob_less(&self) {
+    pub(in crate::upstream) fn blob_less(&self) {
         let full = self.dir.join("full");
         std::fs::rename(&self.clone, &full).unwrap();
         git(&full, &["config", "uploadpack.allowFilter", "true"]);
@@ -106,7 +106,7 @@ impl PortFixture {
     }
 
     /// Whether the upstream clone holds `blob`, without fetching it.
-    fn has_blob(&self, blob: &str) -> bool {
+    pub(in crate::upstream) fn has_blob(&self, blob: &str) -> bool {
         Command::new("git").env("GIT_NO_LAZY_FETCH", "1").arg("-C").arg(&self.clone).args(["cat-file", "-e", blob]).status().unwrap().success()
     }
 

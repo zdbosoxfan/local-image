@@ -58,6 +58,8 @@ fn move_replays_unchanged_moves_with_git_mv() {
     upstream(&f, "cmd.rs", "pub mod sharpen;\npub mod undo;\n");
     f.write(&f.clone, "docs/notes.md", "moved notes\n");
     let sha = f.commit_upstream("refactor: move sharpen under cmd");
+    let sharpen = git(&f.clone, &["rev-parse", "HEAD:crates/algo/src/cmd/sharpen.rs"]);
+    f.blob_less();
 
     let moved = moved(&f, &sha).unwrap();
     assert_eq!(
@@ -76,6 +78,8 @@ fn move_replays_unchanged_moves_with_git_mv() {
     assert_eq!(f.read("crates/pc-algo/src/lib.rs"), "pub mod cmd;\npub use cmd::sharpen;\n\npub fn version() -> u32 {\n    1\n}\n\npub fn local() {}\n");
     let files = "`crates/pc-algo/src/cmd/sharpen.rs`<br>`crates/pc-algo/src/cmd.rs`<br>`crates/pc-algo/src/lib.rs`";
     assert!(f.read("docs/PORTS.md").ends_with(&format!("| refactor: move sharpen under cmd | {files} | MIT OR Apache-2.0 |\n")));
+    // Our copy moves; the upstream's content of a moved file is never needed.
+    assert!(!f.has_blob(&sharpen));
 }
 
 #[test]

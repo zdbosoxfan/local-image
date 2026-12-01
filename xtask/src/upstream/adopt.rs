@@ -95,9 +95,8 @@ fn adopt_move(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result<
         added.iter().filter(|(blob, _)| !deleted.contains_key(*blob)).flat_map(|(_, news)| news.iter().map(|new| format!("{new}: new, or moved with changes"))),
     );
 
-    let (mut moves, mut dropped) = (Vec::new(), Vec::new());
+    let mut moves = Vec::new();
     for (old, new) in pairs {
-        dropped.extend([old.to_string(), new.to_string()]);
         match (map.route(old, &moved_since)?, map.route(new, &moved_since)?) {
             (Route::Skip, Route::Skip) => {}
             (Route::To(from), Route::To(to)) => {
@@ -117,7 +116,7 @@ fn adopt_move(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result<
     let mut placed = Vec::new();
     for (path, pre) in edits {
         match map.route(path, &moved_since)? {
-            Route::Skip => dropped.push(path.clone()),
+            Route::Skip => {}
             Route::Refuse(why) => problems.push(format!("{path}: {why}")),
             Route::To(ours) if !path.ends_with(".rs") => {
                 problems.push(format!("{path}: changed, but only Rust module declarations may change with a move ({ours})"))
@@ -136,7 +135,7 @@ fn adopt_move(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result<
     }
     refuse(&sha, &problems)?;
 
-    let patch = mapped_patch(&clone, &sha, &placed, &dropped)?;
+    let patch = mapped_patch(&clone, &sha, &placed)?;
     refuse(&sha, &not_declarations(&String::from_utf8_lossy(&patch)))?;
     let subject = git_out(&clone, &["show", "-s", "--no-show-signature", "--format=%s", &sha])?;
     let ours: Vec<&str> = moves.iter().map(|(_, to)| to.as_str()).chain(placed.iter().map(|c| c.ours.as_str())).collect();
