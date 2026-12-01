@@ -55,9 +55,9 @@
 //!     a line count of each side's lines the other lacks. --by-file lists each changed file with
 //!     the lines only we have, most first; --cosmetic the changed Rust files that differ from
 //!     the upstream (after docs/upstream-idents.toml) only in whitespace outside literals,
-//!     trailing commas, top-level `use` order or comments; --shim each directory's identical files and shared lines without and with
-//!     docs/upstream-idents.toml; --list-upstream-only the upstream files under mapped
-//!     directories that we lack. Writes nothing.
+//!     trailing commas, top-level `use` order or comments; --shim each directory's identical
+//!     files and shared lines without and with docs/upstream-idents.toml; --list-upstream-only
+//!     the upstream files under mapped directories that we lack. Writes nothing.
 //! cargo xtask upstream-report [--upstream-dir DIR] [--rows N]
 //!     markdown: each storytold upstream's commits past its review cutoff, as `port` would take
 //!     them (mapped, unmapped, skipped paths only, already ported); --rows lists only the oldest N

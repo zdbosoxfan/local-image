@@ -161,3 +161,18 @@ fn cosmetic_key_sorts_only_top_level_use_items() {
     assert_eq!(cosmetic_key(b"use b::B;\nuse a::A;\n"), cosmetic_key(b"use a::A;\nuse b::B;\n"));
     assert_ne!(cosmetic_key(b"use a::A;\nmod t {\n    use b::B;\n}\n"), cosmetic_key(b"use b::B;\nmod t {\n    use a::A;\n}\n"));
 }
+
+#[test]
+fn cosmetic_key_keeps_attributes_on_their_use_items() {
+    assert_ne!(cosmetic_key(b"#[cfg(test)]\nuse a::A;\nuse b::B;\n"), cosmetic_key(b"#[cfg(test)]\nuse b::B;\nuse a::A;\n"));
+    assert_ne!(cosmetic_key(b"#[cfg(x)]\nuse a::A;\nfn f() {}\n"), cosmetic_key(b"use a::A;\n#[cfg(x)]\nfn f() {}\n"));
+    assert_ne!(cosmetic_key(b"#[cfg(any(\n    a,\n    b\n))]\nuse a::A;\nuse b::B;\n"), cosmetic_key(b"#[cfg(any(a, b))]\nuse b::B;\nuse a::A;\n"));
+    assert_eq!(cosmetic_key(b"#[cfg(test)]\nuse a::A;\nuse b::B;\n"), cosmetic_key(b"use b::B;\n#[cfg(test)]\nuse a::A;\n"));
+}
+
+#[test]
+fn cosmetic_key_drops_a_trailing_comma_only_where_it_changes_nothing() {
+    assert_ne!(cosmetic_key(b"let t = (x,);\n"), cosmetic_key(b"let t = (x);\n"));
+    assert_eq!(cosmetic_key(b"f(\n    a,\n    b,\n);\n"), cosmetic_key(b"f(a, b);\n"));
+    assert_eq!(cosmetic_key(b"let v = [\n    x,\n];\n"), cosmetic_key(b"let v = [x];\n"));
+}

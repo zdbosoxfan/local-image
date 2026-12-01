@@ -230,17 +230,22 @@ fn upstream_only(name: &str, dirs: &[Mapped]) -> Vec<String> {
 }
 
 /// What is left of a Rust file once whitespace outside literals, comments, trailing commas and the
-/// order of top-level `use` items are ignored: the sorted top-level `use` items and the rest. Two
-/// files with equal keys differ only in those.
+/// order of top-level `use` items are ignored: the sorted top-level `use` items, each with the
+/// outer attributes above it, and the rest. Two files with equal keys differ only in those.
 fn cosmetic_key(text: &[u8]) -> (Vec<Vec<u8>>, Vec<u8>) {
-    let (mut uses, mut rest) = (Vec::new(), Vec::new());
+    let (mut uses, mut rest, mut attributes) = (Vec::new(), Vec::new(), Vec::new());
     let mut open_use: Option<Vec<u8>> = None;
-    for (starts_use, code) in code_lines(text) {
+    for (start, code) in code_lines(text) {
         let ends = code.ends_with(b";");
-        match open_use.as_mut() {
-            Some(item) => item.extend(code),
-            None if starts_use => open_use = Some(code),
-            None => {
+        match (open_use.as_mut(), start) {
+            (Some(item), _) => item.extend(code),
+            (None, Start::Use) => open_use = Some([std::mem::take(&mut attributes), code].concat()),
+            (None, Start::Attribute) => {
+                attributes.extend(code);
+                continue;
+            }
+            (None, Start::Other) => {
+                rest.append(&mut attributes);
                 rest.extend(code);
                 continue;
             }
@@ -250,21 +255,34 @@ fn cosmetic_key(text: &[u8]) -> (Vec<Vec<u8>>, Vec<u8>) {
         }
     }
     uses.extend(open_use);
+    rest.extend(attributes);
     uses.sort();
     (uses, rest)
 }
 
-/// The code of each line of `text` that has any, with whether it starts a `use` item outside any
-/// braces: comments, whitespace outside literals and commas before a closing bracket are dropped,
-/// and string and char literals are kept whole (a string or comment that spans lines joins them).
-fn code_lines(text: &[u8]) -> Vec<(bool, Vec<u8>)> {
-    let (mut lines, mut line, mut starts_use) = (Vec::new(), Vec::new(), false);
-    let (mut depth, mut i) = (0usize, 0);
+/// How a line of code outside any brackets starts.
+#[derive(Clone, Copy)]
+enum Start {
+    Use,
+    /// An outer attribute (`#[`).
+    Attribute,
+    Other,
+}
+
+/// The code of each line of `text` that has any, with how it starts: comments, whitespace outside
+/// literals and trailing commas are dropped, and string and char literals are kept whole. A line
+/// break inside parentheses, brackets, a string or a comment joins the lines. A comma before `)`
+/// is trailing only after another comma in the same parentheses, so `(x,)` stays a tuple.
+fn code_lines(text: &[u8]) -> Vec<(Start, Vec<u8>)> {
+    let (mut lines, mut line, mut start) = (Vec::new(), Vec::new(), Start::Other);
+    // Each open bracket, with whether a comma has followed it.
+    let mut open: Vec<(u8, bool)> = Vec::new();
+    let mut i = 0;
     while let Some(&byte) = text.get(i) {
         let rest = &text[i..];
-        if byte == b'\n' {
+        if byte == b'\n' && !matches!(open.last(), Some((b'(' | b'[', _))) {
             if !line.is_empty() {
-                lines.push((starts_use, std::mem::take(&mut line)));
+                lines.push((start, std::mem::take(&mut line)));
             }
             i += 1;
             continue;
@@ -275,22 +293,41 @@ fn code_lines(text: &[u8]) -> Vec<(bool, Vec<u8>)> {
             continue;
         }
         let len = literal_len(rest).unwrap_or(1);
-        let trailing_comma = byte == b',' && matches!(text.get(next_code(text, i + 1)), Some(b')' | b']' | b'}'));
-        if !trailing_comma {
-            if line.is_empty() {
-                starts_use = depth == 0 && is_use(rest);
-            }
-            match byte {
-                b'{' => depth += 1,
-                b'}' => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-            line.extend_from_slice(&rest[..len]);
+        if line.is_empty() {
+            start = if !open.is_empty() {
+                Start::Other
+            } else if is_use(rest) {
+                Start::Use
+            } else if rest.starts_with(b"#[") {
+                Start::Attribute
+            } else {
+                Start::Other
+            };
         }
+        match byte {
+            b'(' | b'[' | b'{' => open.push((byte, false)),
+            b')' | b']' | b'}' => {
+                open.pop();
+            }
+            b',' => {
+                let earlier = open.last_mut().is_some_and(|(_, comma)| std::mem::replace(comma, true));
+                let trailing = match text.get(next_code(text, i + 1)) {
+                    Some(b']' | b'}') => true,
+                    Some(b')') => earlier,
+                    _ => false,
+                };
+                if trailing {
+                    i += 1;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        line.extend_from_slice(&rest[..len]);
         i += len;
     }
     if !line.is_empty() {
-        lines.push((starts_use, line));
+        lines.push((start, line));
     }
     lines
 }
@@ -377,21 +414,20 @@ fn is_use(code: &[u8]) -> bool {
     code.trim_ascii_start().starts_with(b"use ")
 }
 
-/// The lines of `text`, without a final empty line after its last newline.
-fn lines(text: &[u8]) -> impl Iterator<Item = &[u8]> {
-    let text = text.strip_suffix(b"\n").unwrap_or(text);
-    text.split(|&c| c == b'\n').filter(move |_| !text.is_empty())
-}
-
-/// How many lines `ours` and `theirs` have in common, each side counted as a multiset of lines.
+/// How many lines `ours` and `theirs` have in common, each side counted as a multiset of lines
+/// (against an empty text, every line of `ours` is missing).
 fn shared_lines(ours: &[u8], theirs: &[u8]) -> usize {
-    lines(ours).count() - line_drift(ours, theirs).0
+    line_drift(ours, b"").0 - line_drift(ours, theirs).0
 }
 
 /// (lines of `ours` missing from `theirs`, lines of `theirs` missing from `ours`), each side
 /// counted as a multiset of lines.
 fn line_drift(ours: &[u8], theirs: &[u8]) -> (usize, usize) {
-    let mut counts: HashMap<&[u8], isize> = HashMap::new();
+    let lines = |b: &[u8]| -> Vec<Vec<u8>> {
+        let b = b.strip_suffix(b"\n").unwrap_or(b);
+        if b.is_empty() { Vec::new() } else { b.split(|&c| c == b'\n').map(<[u8]>::to_vec).collect() }
+    };
+    let mut counts: HashMap<Vec<u8>, isize> = HashMap::new();
     for l in lines(ours) {
         *counts.entry(l).or_default() += 1;
     }
