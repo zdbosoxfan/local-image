@@ -835,38 +835,50 @@ pub fn canvas_input(app: &mut crate::PhotocraftApp, response: &egui::Response, x
 /// Common byte-file entry point. Returns true when the page chooser owns the request.
 /// This must run before raster decoding/background-job routing in Open and Place.
 pub fn offer(app: &mut crate::PhotocraftApp, name: &str, bytes: &[u8]) -> std::result::Result<bool, String> {
-    offer_with_placement(app, name, bytes, None)
+    if !admit(bytes)? {
+        return Ok(false);
+    }
+    offer_bytes(app, name, bytes, None)
 }
 /// Shared File/Place and byte-drop route. Capture the destination before metadata work.
 pub(crate) fn offer_place(app: &mut crate::PhotocraftApp, name: &str, bytes: &[u8], linked: Option<String>) -> std::result::Result<bool, String> {
+    if !admit(bytes)? {
+        return Ok(false);
+    }
+    let target = capture_placement(app, bytes.to_vec())?;
+    offer_bytes(app, name, bytes, Some(Placement { target, linked_source: linked, embedded_confirmed: false }))
+}
+/// False when `bytes` are not a PDF; an error when they exceed the input byte limit.
+fn admit(bytes: &[u8]) -> std::result::Result<bool, String> {
     if photocraft_pdf::import::header_offset(bytes).is_none() {
         return Ok(false);
     }
+    if bytes.len() > ImportOptions::default().limits.bytes {
+        return Err("PDF exceeds the input byte limit".into());
+    }
+    Ok(true)
+}
+fn capture_placement(app: &crate::PhotocraftApp, bytes: Vec<u8>) -> std::result::Result<Place, String> {
     if app.pdf_import.placement_pending() {
         return Err("Finish or cancel the current PDF placement first".into());
     }
-    if bytes.len() > ImportOptions::default().limits.bytes {
-        return Err("PDF exceeds the input byte limit".into());
-    }
-    let target = pdf_import::capture(&app.session, bytes.to_vec()).map_err(|e| e.to_string())?;
-    offer_with_placement(app, name, bytes, Some(Placement { target, linked_source: linked, embedded_confirmed: false }))
+    pdf_import::capture(&app.session, bytes).map_err(|e| e.to_string())
 }
-fn offer_with_placement(app: &mut crate::PhotocraftApp, name: &str, bytes: &[u8], placement: Option<Placement>) -> std::result::Result<bool, String> {
-    if photocraft_pdf::import::header_offset(bytes).is_none() {
-        return Ok(false);
-    }
-    if bytes.len() > ImportOptions::default().limits.bytes {
-        return Err("PDF exceeds the input byte limit".into());
-    }
+fn offer_bytes(app: &mut crate::PhotocraftApp, name: &str, bytes: &[u8], placement: Option<Placement>) -> std::result::Result<bool, String> {
+    open_dialog(app, |state| {
+        if state.background {
+            state.set_named_source_async(name, bytes.to_vec(), placement)
+        } else {
+            let result = photocraft_pdf::info(bytes, &ImportOptions::default(), &AtomicBool::new(false));
+            state.accept_source(name, bytes.to_vec(), result, placement)
+        }
+    })
+}
+/// Starts reading the source with the app's job settings and shows the page chooser.
+fn open_dialog(app: &mut crate::PhotocraftApp, start: impl FnOnce(&mut State) -> Result<()>) -> std::result::Result<bool, String> {
     app.pdf_import.background = app.background_jobs;
     app.pdf_import.raster_service = app.services.pdf_raster.clone();
-    if app.background_jobs {
-        app.pdf_import.set_named_source_async(name, bytes.to_vec(), placement)
-    } else {
-        let result = photocraft_pdf::info(bytes, &ImportOptions::default(), &AtomicBool::new(false));
-        app.pdf_import.accept_source(name, bytes.to_vec(), result, placement)
-    }
-    .map_err(|e| e.to_string())?;
+    start(&mut app.pdf_import).map_err(|e| e.to_string())?;
     app.pdf_import.dialog_open = true;
     app.current_module = crate::Module::Compositing;
     Ok(true)
@@ -875,16 +887,10 @@ fn offer_with_placement(app: &mut crate::PhotocraftApp, name: &str, bytes: &[u8]
 #[cfg(not(target_arch = "wasm32"))]
 pub fn offer_path(app: &mut crate::PhotocraftApp, path: &str) -> std::result::Result<bool, String> {
     if app.background_jobs {
-        let extension = std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-        if !extension && !pdf_path_candidate(path)? {
+        if !path_is_pdf(path)? {
             return Ok(false);
         }
-        app.pdf_import.background = true;
-        app.pdf_import.raster_service = app.services.pdf_raster.clone();
-        app.pdf_import.set_path_source_async(path, None).map_err(|e| e.to_string())?;
-        app.pdf_import.dialog_open = true;
-        app.current_module = crate::Module::Compositing;
-        return Ok(true);
+        return open_dialog(app, |state| state.set_path_source_async(path, None));
     }
     let Some(bytes) = read_pdf_path(path)? else {
         return Ok(false);
@@ -901,20 +907,12 @@ pub(crate) fn offer_place_path(app: &mut crate::PhotocraftApp, path: &str) -> st
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn offer_place_path_with_link(app: &mut crate::PhotocraftApp, path: &str, linked: Option<String>) -> std::result::Result<bool, String> {
     if app.background_jobs {
-        let extension = std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-        if !extension && !pdf_path_candidate(path)? {
+        if !path_is_pdf(path)? {
             return Ok(false);
         }
-        if app.pdf_import.placement_pending() {
-            return Err("Finish or cancel the current PDF placement first".into());
-        }
-        let target = pdf_import::capture(&app.session, vec![]).map_err(|e| e.to_string())?;
-        app.pdf_import.background = true;
-        app.pdf_import.raster_service = app.services.pdf_raster.clone();
-        app.pdf_import.set_path_source_async(path, Some(Placement { target, linked_source: linked, embedded_confirmed: false })).map_err(|e| e.to_string())?;
-        app.pdf_import.dialog_open = true;
-        app.current_module = crate::Module::Compositing;
-        return Ok(true);
+        let target = capture_placement(app, vec![])?;
+        let placement = Placement { target, linked_source: linked, embedded_confirmed: false };
+        return open_dialog(app, |state| state.set_path_source_async(path, Some(placement)));
     }
     let Some(bytes) = read_pdf_path(path)? else {
         return Ok(false);
@@ -923,6 +921,12 @@ pub(crate) fn offer_place_path_with_link(app: &mut crate::PhotocraftApp, path: &
         return Err("invalid PDF: missing PDF header".into());
     }
     Ok(true)
+}
+/// A `.pdf` name is taken on trust here (the worker checks its header); other names are probed.
+#[cfg(not(target_arch = "wasm32"))]
+fn path_is_pdf(path: &str) -> std::result::Result<bool, String> {
+    let extension = std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    Ok(extension || pdf_path_candidate(path)?)
 }
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn offer_place_path(_app: &mut crate::PhotocraftApp, _path: &str) -> std::result::Result<bool, String> {
