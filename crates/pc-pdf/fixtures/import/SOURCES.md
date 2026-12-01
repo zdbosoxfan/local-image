@@ -1,4 +1,4 @@
-# Package 22 PDF fixture sources
+# PDF import fixture sources
 
 `source.rs` is original Local Image contributor code, GPL-3.0-or-later, written
 2026-10-10. It writes conventional PDF 1.7 xrefs independently of hayro/krilla.
@@ -24,35 +24,17 @@ image orientation, and Green's theorem cubic area. hayro's colour conversion
 quantizes channels to 8 bits; channel and premultiplied CPU/GPU tolerances are
 1/255. Native path edits rebuild caches using the existing pc-vector rasterizer.
 
-The public package 21 API generates additional round-trip PDFs using krilla
-0.8.2, compression on/off, `ExportScope::Document`, and `ExportOptions::default()`
-(or only `compress` changed). Embedded Inter text is `PDF`, 14pt, at (4,24), from
-the workspace's existing pc-text font assets and licenses. The exporter is not
-copied into the import implementation or modified by package 22.
+The crate's own PDF export (`photocraft_pdf::export`) generates additional
+round-trip PDFs using krilla 0.8.2, compression on/off, `ExportScope::Document`,
+and `ExportOptions::default()` (or only `compress` changed). Embedded Inter text is
+`PDF`, 14pt, at (4,24), from the workspace's existing pc-text font assets and
+licenses. The exporter is not copied into the import implementation.
 
-Development tested a read-only sibling package 21 snapshot in the disposable
-registration worktree, not an invented test exporter. Initial development snapshot SHA-256 values:
+Libraries: hayro-syntax 0.7.2, hayro-interpret 0.7.0, kurbo 0.13.1, and
+image/flate2/proptest at workspace-lock versions. No external or proprietary PDF
+suite is used.
 
-- export.rs: b842df15bcacf841d89ecbb45d2522d0c8f642f325da91be1ed947491181eb48
-- export/paint.rs: ea2d3caeabcc239f562e93243ade0f84120f7dd7fb628a83dfa91c4e4c7ffded
-- export/text.rs: 27ff658b5da5089e23da2667f23d25d881461aab6af45c6877b041212fd780c8
-- export/validate.rs: 5dea23cf97abc45db6af5f172eec9eeae97d1050379310920f359dc8dad2f52a
-
-Toolchain: Rust/cargo 1.98.1, hayro-syntax 0.7.2, hayro-interpret 0.7.0,
-kurbo 0.13.1, image/flate2/proptest at workspace-lock versions. No new dependency
-or online build.
-
-Missing external/proprietary PDF suites are recorded as missing, never passed.
-
-The final lint/full-suite pass refreshes that read-only snapshot to package 21
-current sources (which fix an upstream snapshot lint), with no exporter edits:
-
-- export.rs: d3cef883f25d62f7451a29f0ddeae2865ebaa525d2ac973b6343d49931cda587
-- export/paint.rs: 564fd28fe68619059777ad7aaa5c3a643394a44bce5442da634a2d1e12ffdf30
-- export/text.rs: a57b916fef6b0be94e5967e32193c28bd59da46a7f381a66882bbd72c172013d
-- export/validate.rs: d4219adbac62067ebaf6b17a7082b8d21a45942b4b798aad1f17907e93e3dae5
-
-## FS009 bounded compatibility, stage one
+## Filter chains and stream lengths
 
 `tests/import/compatibility.rs` adds original GPL-3.0-or-later compact fixtures
 using this directory's independent classic-xref writer. They cover leading
@@ -66,12 +48,11 @@ pointing at a convincing fake length object inside stream bytes. Private decoder
 known-answer tests cover odd hex nibbles, ASCII85 zero groups/padding and literal
 plus repeat RunLength packets at exact output budget boundaries.
 
-This stage requires no external program or new dependency. It intentionally does
-not enable LZW/CCITT/JPX/JBIG2, inline images, encryption, nonisolated transparency,
-Type 4 functions, forward lengths in xref-stream-only/hybrid/incremental files,
-or malformed filter repairs. Those require separate bounded semantic support.
+These fixtures need no external program. Refusals that still apply (JPX/JBIG2,
+indirect filters, unsupported encryption handlers and others) are listed in
+`src/import/preflight.rs`.
 
-## FS009 LZW and predictor admission, stage two
+## LZW and predictors
 
 `compatibility.rs` adds an independent literal/code packer which crosses the
 9/10/11/12-bit boundaries for both EarlyChange values, exercises clear resets
@@ -87,16 +68,14 @@ predictor checks run through existing Flate and new LZW paths. A predictor-hidde
 recursive Form must still fail graph admission. Malformed codes/EOD, bad
 DecodeParms/DP shapes, overflow-prone dimensions, truncation, PNG row tags,
 packing unsupported by the pinned decoder, output/dictionary/work budgets and
-cancellation retain explicit negative controls. No new dependency or external
-renderer is needed: interpreted output is compared with independently generated
-unfiltered PDF fixtures and known samples.
+cancellation retain explicit negative controls. Interpreted output is compared with
+independently generated unfiltered PDF fixtures and known samples.
 
-LZW support here does not enable CCITT, other image codecs, encryption, inline
-images or nonisolated transparency. Predictor layouts whose upstream BitChunks
+Predictor layouts whose upstream BitChunks
 handling drops partial pixel chunks or misaligns TIFF sub-byte rows are refused;
 indirect DecodeParms and ambiguous aliases are also refused explicitly.
 
-## FS009 CCITT strict admission, stage three
+## CCITT
 
 Original hand-coded T.4/T.6 fixtures in `tests/import/ccitt.rs` encode four 8px
 rows: white, black, black, white. White8=`10011`; black8 consists of white0
@@ -119,10 +98,9 @@ Admitted CCITT streams use direct one-bit DeviceGray or stencil image metadata,
 matching positive Width/Columns and Height/Rows. Explicit Rows=0 remains refused
 because pinned Group3 and Group4 interpret it differently; missing Rows uses
 Height in pinned hayro-syntax 0.7.2. Indexed/indirect color spaces, overriding
-inline aliases and damaged-row repair need separate normalization. This stage
-does not enable inline images, encryption, nonisolated groups or new versions.
+inline aliases and damaged-row repair need separate normalization.
 
-## FS009 exact inline-image admission and canonical marker normalization
+## Inline images and canonical marker normalization
 
 `tests/import/inline.rs` uses original GPL-3.0-or-later fixtures, comparing inline
 images with separate XObjects carrying the same independently encoded samples.
@@ -130,8 +108,7 @@ Cases cover exact packed rows; ASCIIHex/85, RunLength, Flate, LZW, CCITT and JPE
 codec endpoints; predictors and filter chains; aliases, CRLF, stencils and pixel
 whitespace; fake EI/BI within binary data; JPEG EOI bytes inside APP data; later
 strings/names/comments in content arrays; subsequent real images; and recursive
-Form references after the actual boundary. Existing helper encoders remain
-unchanged apart from module visibility. Negative controls retain truncation,
+Form references after the actual boundary. Negative controls retain truncation,
 explicit Length, duplicate aliases, allocation/object/filter limits and cancel.
 
 Private tests in `preflight/inline.rs` append real PDF operators after each codec
@@ -149,23 +126,24 @@ Exact boundaries and ASCIIHex wrapping prevent those heuristics from seeing
 binary marker candidates. Equivalent octal/# escapes and comment removal cover
 all relevant content-array members while retaining decoded values. Unsupported
 resource-resolved colorspaces, indirect inline metadata, ambiguous syntax and
-tokens split across streams remain explicit refusals. No public schema, new
-dependency or relaxed decoder guard is introduced.
+tokens split across streams remain explicit refusals.
 
 The Group3 LF boundary regression uses exact bytes `[0x4d, 0x9a, 0x80]`:
 white1728 makeup `010011011` plus white0 `00110101`, padded by seven zeros.
 Those padding bits plus LF can mimic an EOL to a decoder reading the PDF tail.
-Prefix mode now returns the completed-row bit position before optional EOL/EOB
+Prefix mode returns the completed-row bit position before optional EOL/EOB
 lookahead. The inline boundary resolver tries that exact position first, then
 at most six Group3 or two Group4 EOL markers; it never searches arbitrary EI.
 The selected slice still passes ordinary isolated CCITT validation. The fixture
 requires identical output to the three-byte image XObject with a following blue
 vector marker, proving that the PDF separator and later drawing are retained.
 
-Optional-Type role follow-up: pinned hayro-interpret 0.7.0 dispatches Type3 fonts
+## Optional Type names
+
+Pinned hayro-interpret 0.7.0 dispatches Type3 fonts
 from Subtype and tiling patterns from stream objects, without requiring Type.
 The role classifier therefore accepts Subtype Type3 CharProcs and declared
-PatternType1 streams without those optional Type names. New canonical and pixel
+PatternType1 streams without those optional Type names. Canonical and pixel
 fixtures omit Type, include fake EI/BI image samples in a glyph/pattern, and
 compare them with matching XObject images. Actual BI in any still-unclassified
 stream is refused before publication; literal/comment text containing BI remains
@@ -180,4 +158,4 @@ strings, nonzero reference generations, a large scalar and deferred object-strea
 members. Original page cycles, invalid xref locations and bombs that only expand
 after decryption must fail normal admission after a safe bootstrap; invalid AES
 blocks/padding and malformed handlers fail before plaintext publication. Runtime
-tests need no OpenSSL, external network, new library or password UI.
+tests need no OpenSSL, network or password UI.
