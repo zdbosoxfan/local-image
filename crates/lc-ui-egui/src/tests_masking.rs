@@ -866,7 +866,7 @@ fn a_selected_mask_shows_its_layer_tools() {
 }
 
 #[test]
-fn dsfix_edit_switch_and_enter_finish_mask_tools() {
+fn edit_switch_and_enter_finish_mask_tools() {
     let mut h = detail("panel.remove");
     h.app.ui.tool = "heal".into();
     exec(&mut h, "panel.edit", json!({}));
@@ -882,7 +882,7 @@ fn dsfix_edit_switch_and_enter_finish_mask_tools() {
 }
 
 #[test]
-fn dsfix_pending_gradient_click_and_tool_switch_do_not_convert_shape() {
+fn pending_gradient_click_and_tool_switch_do_not_convert_shape() {
     let mut h = detail("panel.edit");
     exec(&mut h, "tool.linear", json!({}));
     pointer(&mut h, json!([{"kind":"down","x":0.4,"y":0.4},{"kind":"up","x":0.4,"y":0.4}]));

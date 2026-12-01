@@ -301,7 +301,7 @@ pub fn people_choices(app: &crate::LightcraftApp) -> Vec<(u64, String)> {
 
 #[cfg(test)]
 #[test]
-fn ds2_person_picker_can_remove_selected_missing_identity() {
+fn person_picker_can_remove_selected_missing_identity() {
     let mut view = crate::headless::HeadlessView::new();
     let mut value = json!([1, 99]);
     let size = egui::vec2(500., 400.);

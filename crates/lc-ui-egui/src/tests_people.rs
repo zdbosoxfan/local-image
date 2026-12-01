@@ -107,7 +107,7 @@ fn list(s: &mut Session) -> Value {
     s.execute("smartSort.people", &json!({"showEveryone":true})).unwrap()
 }
 #[test]
-fn ds_finding_large_people_query_keeps_ui_cancellable() {
+fn large_people_query_keeps_ui_cancellable() {
     let mut s = session();
     for _ in 0..5000 {
         add(&mut s, &[[255, 0, 0]], true);
@@ -631,7 +631,7 @@ fn people_ui_minimum_range_and_top_sixty_show_all() {
 }
 
 #[test]
-fn ds2_finder_retains_download_error_and_settings_owns_input() {
+fn finder_retains_download_error_and_settings_owns_input() {
     let mut s = Session::new();
     let id = add(&mut s, &[], false);
     let mut h = harness(s);
@@ -652,7 +652,7 @@ fn ds2_finder_retains_download_error_and_settings_owns_input() {
 }
 
 #[test]
-fn ds2_clear_face_data_failure_is_displayed_in_settings() {
+fn clear_face_data_failure_is_displayed_in_settings() {
     let dir = std::env::temp_dir().join(format!("ds2-face-clear-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("AI/faces-blocked.bin")).unwrap();
     let mut s = Session::new();
@@ -672,7 +672,7 @@ fn ds2_clear_face_data_failure_is_displayed_in_settings() {
 }
 
 #[test]
-fn ds2_imported_people_cache_shares_snapshots_and_empty_filter_remains_actionable() {
+fn imported_people_cache_shares_snapshots_and_empty_filter_remains_actionable() {
     let mut s = session();
     add(&mut s, &[], false);
     let id = s.smart.people.data.add("Jane".into()).unwrap();

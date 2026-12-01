@@ -1658,13 +1658,13 @@ fn show_in_finder(app: &mut LightcraftApp) -> Result<Value, String> {
 }
 
 #[cfg(test)]
-mod bugfix_save_tests {
+mod photo_delete_tests {
     use super::*;
     use lightcraft_catalog::{Op, Photo, PhotoId, Source};
     use std::sync::{Arc, Mutex};
 
     #[test]
-    fn bugfix_save_u006_delete_always_prompts_captures_targets_and_has_three_choices() {
+    fn delete_always_prompts_captures_targets_and_has_three_choices() {
         let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
         app.ui.settings.confirm_delete = false;
         let id = app.session.active().unwrap();
@@ -1689,7 +1689,7 @@ mod bugfix_save_tests {
     }
 
     #[test]
-    fn bugfix_save_u006_disk_failure_keeps_record_and_success_removes_it() {
+    fn delete_disk_failure_keeps_record_and_success_removes_it() {
         let calls: Arc<Mutex<Vec<String>>> = Arc::default();
         let sink = calls.clone();
         let mut app = LightcraftApp::new(
@@ -1723,7 +1723,7 @@ mod bugfix_save_tests {
     }
 
     #[test]
-    fn bugfix_save_u006_multiple_removals_keep_album_membership_consistent_and_shared_files_safe() {
+    fn multiple_removals_keep_album_membership_consistent_and_shared_files_safe() {
         let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
         let ids: Vec<_> = app.session.catalog.photos().take(2).map(|p| p.id.0).collect();
         app.run("library.select", json!({"ids": ids})).unwrap();

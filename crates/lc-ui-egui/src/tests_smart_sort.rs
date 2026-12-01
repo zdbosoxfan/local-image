@@ -15,7 +15,7 @@ use std::{
 const T: Duration = Duration::from_secs(30);
 
 #[test]
-fn ds_finding_smart_sort_frames_keep_analyzed_rows() {
+fn smart_sort_frames_keep_analyzed_rows() {
     let mut h = harness([1400.0, 1000.0]);
     click(&mut h, "smartSort:analyze");
     assert!(h.step_until(T, |h| h.app.smart_sort.is_none() && state(h).step == 1));
@@ -396,7 +396,7 @@ fn smart_sort_model_download_uses_host_progress_and_cancel() {
     );
 }
 
-fn p2b_harness(size: [f32; 2], times: &[Option<&str>], red_count: usize) -> Headless {
+fn tagged_harness(size: [f32; 2], times: &[Option<&str>], red_count: usize) -> Headless {
     use lightcraft_catalog::{Op, Photo, Source};
     use lightcraft_engine::smart_sort::Tagger;
     let mut h = harness(size);
@@ -435,7 +435,7 @@ fn p2b_harness(size: [f32; 2], times: &[Option<&str>], red_count: usize) -> Head
     type_into(&mut h, "smartSort:tagInput:1", "blue,");
     h
 }
-fn p2b_analyze(h: &mut Headless) {
+fn analyze_to_review(h: &mut Headless) {
     click(h, "smartSort:analyze");
     assert!(h.step_until(T, |h| h.app.smart_sort.is_none() && state(h).step == 1));
     h.step();
@@ -452,14 +452,14 @@ fn assignment(h: &Headless, id: lightcraft_catalog::PhotoId) -> Vec<String> {
     state(h).rows.iter().find(|p| p.id == id).unwrap().row.assigned.clone()
 }
 #[test]
-fn smart_sort_p2b_sessions_rename_nested_patterns_export_and_filter() {
-    let mut h = p2b_harness([1280.0, 800.0], &[Some("2026-10-09T09:00:00"), Some("2026-10-09T09:10:00"), Some("2026-10-09T09:35:00"), None], 4);
+fn smart_sort_sessions_rename_nested_patterns_export_and_filter() {
+    let mut h = tagged_harness([1280.0, 800.0], &[Some("2026-10-09T09:00:00"), Some("2026-10-09T09:10:00"), Some("2026-10-09T09:35:00"), None], 4);
     click(&mut h, "smartSort:sessions");
     assert!(state(&h).preset.sessions.enabled);
     assert!(h.app.widgets.iter().any(|(id, _)| id == "smartSort:session:1"));
     type_into(&mut h, "smartSort:session:0", "Morning keynote");
     assert_eq!(state(&h).preset.sessions.names["2026-10-09T09:00:00"], "Morning keynote");
-    p2b_analyze(&mut h);
+    analyze_to_review(&mut h);
     click(&mut h, "smartSort:next");
     type_into(&mut h, "smartSort:eventName", "Shoot:test");
     type_into(&mut h, "smartSort:folderPattern", "{event}/{session}/{folder}");
@@ -491,10 +491,10 @@ fn smart_sort_p2b_sessions_rename_nested_patterns_export_and_filter() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
-fn smart_sort_p2b_example_folder_from_library_and_review_three_photos() {
+fn smart_sort_example_folder_from_library_and_review_three_photos() {
     for library in [true, false] {
-        let mut h = p2b_harness([1280.0, 800.0], &[None; 5], 4);
-        p2b_analyze(&mut h);
+        let mut h = tagged_harness([1280.0, 800.0], &[None; 5], 4);
+        analyze_to_review(&mut h);
         let ids = state(&h).source.clone();
         click(&mut h, "smartSort:reviewFolder:A");
         if !library {
@@ -517,13 +517,13 @@ fn smart_sort_p2b_example_folder_from_library_and_review_three_photos() {
     }
 }
 #[test]
-fn smart_sort_p2b_burst_badges_best_all_export_and_library_stack() {
+fn smart_sort_burst_badges_best_all_export_and_library_stack() {
     for all in [false, true] {
-        let mut h = p2b_harness([1280.0, 800.0], &[Some("2026-10-09T09:00:00"), Some("2026-10-09T09:00:01"), Some("2026-10-09T09:30:00")], 3);
+        let mut h = tagged_harness([1280.0, 800.0], &[Some("2026-10-09T09:00:00"), Some("2026-10-09T09:00:01"), Some("2026-10-09T09:30:00")], 3);
         click(&mut h, "smartSort:bursts");
         click(&mut h, "smartSort:burstStrictness");
         click(&mut h, "smartSort:burstStrictness:Normal");
-        p2b_analyze(&mut h);
+        analyze_to_review(&mut h);
         let ids = state(&h).source.clone();
         assert_eq!(state(&h).bursts.len(), 2);
         assert_eq!(state(&h).bursts[0].best, ids[1]);
@@ -554,9 +554,9 @@ fn smart_sort_p2b_burst_badges_best_all_export_and_library_stack() {
     }
 }
 #[test]
-fn smart_sort_p2b_review_keyboard_assignments_selection_and_undo() {
-    let mut h = p2b_harness([1280.0, 800.0], &[None; 4], 3);
-    p2b_analyze(&mut h);
+fn smart_sort_review_keyboard_assignments_selection_and_undo() {
+    let mut h = tagged_harness([1280.0, 800.0], &[None; 4], 3);
+    analyze_to_review(&mut h);
     let ids = state(&h).source.clone();
     click(&mut h, "smartSort:reviewFolder:A");
     click(&mut h, &format!("smartSort:thumb:{}", ids[0].0));
@@ -610,12 +610,12 @@ fn smart_sort_p2b_review_keyboard_assignments_selection_and_undo() {
 }
 
 #[test]
-fn smart_sort_p2b_sessions_bursts_layout_at_both_sizes() {
+fn smart_sort_sessions_bursts_layout_at_both_sizes() {
     for size in [[1280.0, 800.0], [1920.0, 1080.0]] {
-        let mut h = p2b_harness(size, &[Some("2026-10-09T09:00:00"), Some("2026-10-09T09:00:01"), Some("2026-10-09T09:35:00")], 3);
+        let mut h = tagged_harness(size, &[Some("2026-10-09T09:00:00"), Some("2026-10-09T09:00:01"), Some("2026-10-09T09:35:00")], 3);
         click(&mut h, "smartSort:sessions");
         click(&mut h, "smartSort:bursts");
-        p2b_analyze(&mut h);
+        analyze_to_review(&mut h);
         for step in ["sort", "review", "export"] {
             click(&mut h, &format!("smartSort:step:{step}"));
             h.step();
@@ -674,7 +674,7 @@ fn smart_sort_downloads_clip_after_loading_retired_preference() {
 }
 
 #[test]
-fn ds_finding_preset_change_reclassifies_and_replaces_stale_review_folder() {
+fn preset_change_reclassifies_and_replaces_stale_review_folder() {
     let mut h = harness([1400., 1000.]);
     setup(&mut h);
     state_mut(&mut h).review_folder = "B".into();
@@ -690,7 +690,7 @@ fn ds_finding_preset_change_reclassifies_and_replaces_stale_review_folder() {
 }
 
 #[test]
-fn ds_finding_explicit_preset_destination_exports_without_conflict_dialog() {
+fn explicit_preset_destination_exports_without_conflict_dialog() {
     let mut h = harness([1400., 1000.]);
     h.app.ui.dialog = None;
     h.app.services.write_shared = Some(Arc::new(|_, _| Ok(())));
@@ -726,7 +726,7 @@ fn export_preset_names_show_untranslated() {
 }
 
 #[test]
-fn ds2_people_folder_switch_survives_back_navigation() {
+fn people_folder_switch_survives_back_navigation() {
     let mut h = harness([1400., 1100.]);
     click(&mut h, "smartSort:analyze");
     assert!(h.step_until(T, |h| h.app.smart_sort.is_none() && state(h).step == 1));
@@ -765,7 +765,7 @@ fn smart_sort_face_analysis_starts_once_after_setup() {
 }
 
 #[test]
-fn ds2_smart_sort_setup_failure_does_not_start_face_worker() {
+fn smart_sort_setup_failure_does_not_start_face_worker() {
     let mut h = harness([1400., 1100.]);
     h.app.session.smart.people.tagger = Some(Arc::new(lightcraft_engine::smart_sort::people::MockFaces));
     h.app.session.smart.prefs.faces_enabled = true;
@@ -798,7 +798,7 @@ fn ds2_smart_sort_setup_failure_does_not_start_face_worker() {
 }
 #[test]
 fn smart_sort_review_cells_and_errors_follow_theme_tokens() {
-    let mut h = p2b_harness([1280.0, 800.0], &[None; 4], 3);
+    let mut h = tagged_harness([1280.0, 800.0], &[None; 4], 3);
     let rgb = egui::Color32::from_rgb;
     let tokens = crate::theme::Tokens {
         cell: rgb(1, 2, 3),
@@ -810,7 +810,7 @@ fn smart_sort_review_cells_and_errors_follow_theme_tokens() {
     };
     h.app.set_host_theme(tokens);
     h.app.restyle(&h.view.ctx);
-    p2b_analyze(&mut h);
+    analyze_to_review(&mut h);
     let ids = state(&h).source.clone();
     click(&mut h, "smartSort:reviewFolder:A");
     click(&mut h, &format!("smartSort:thumb:{}", ids[0].0));
