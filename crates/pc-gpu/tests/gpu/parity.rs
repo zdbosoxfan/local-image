@@ -503,8 +503,6 @@ fn incremental_updates_follow_the_document() {
     check(&mut g, &d, "opacity");
 }
 
-// Layer effects
-
 use photocraft_doc::adjust::CurvePoint as Cp;
 use photocraft_doc::{
     Bevel, BevelStyle, BevelTechnique, Contour, Effect, FxCommon, FxPaint, Glow, GlowSource, GlowTechnique, Gradient, Pattern, Satin, Shadow, StrokeFx,
@@ -1063,7 +1061,6 @@ fn stroked_shapes_with_clipped_layers() {
 fn shape_gradient_fields_strokes_clips_and_effects() {
     let mut g = gpu();
     use photocraft_doc::vector::{ShapeLayer, ShapeStroke};
-    use photocraft_doc::{Effect, FxCommon, FxPaint, StrokeFx, StrokePosition};
     for depth in [SampleType::U8, SampleType::U16, SampleType::F32] {
         for style in [GradientStyle::Linear, GradientStyle::Radial, GradientStyle::Angle, GradientStyle::Reflected, GradientStyle::Diamond] {
             for align in [false, true] {
