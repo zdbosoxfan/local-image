@@ -135,7 +135,9 @@ jobs:
         run: cargo +1.98.1 xtask test-fast
   result:
     # Stable single check for branch protection: green when the lanes passed or were skipped
-    # for a documentation-only change, red if any of them failed or was cancelled.
+    # for a documentation-only change, red if any of them failed or was cancelled. Branch
+    # protection also requires deslop.yml's slop-check and deslop-review, which re-run on label
+    # changes and so cannot be jobs this one waits on.
     if: always()
     needs: [changes, deny, fast]
     runs-on: ubuntu-22.04

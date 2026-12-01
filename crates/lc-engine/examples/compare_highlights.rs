@@ -1,6 +1,6 @@
-//! Owner review: `cargo +1.98.1 run --offline -p lightcraft-engine --example compare_highlights`.
-//! Reads the named Sony raws in place; writes only JPEG crops and a self-contained HTML
-//! under ignored target/compare-highlights. Optional LC_COMPARE_SYNTHETIC_ONLY skips real raws.
+//! Owner review: `cargo +1.98.1 run --offline -p lightcraft-engine --example compare_highlights -- <raw-dir>`.
+//! Reads the named Sony raws from <raw-dir> in place; writes only JPEG crops and a self-contained HTML
+//! under ignored target/compare-highlights. Optional LC_COMPARE_SYNTHETIC_ONLY skips real raws and <raw-dir>.
 use li_raster::resample::Filter;
 use li_raster::{RgbFrame, Rgba8};
 use lightcraft_codecs::encode::{ChromaSubsampling, EncodeImage, EncodeMeta, encode_jpeg};
@@ -88,11 +88,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         })
         .collect();
     if std::env::var_os("LC_COMPARE_SYNTHETIC_ONLY").is_none() {
+        let raw_dir = std::env::args_os().nth(1).ok_or("usage: compare_highlights <raw-dir> (or set LC_COMPARE_SYNTHETIC_ONLY=1)")?;
         for stem in ["_DSC5041", "_DSC4601", "_DSC5420"] {
             if std::env::var("LC_COMPARE_SCENE").is_ok_and(|v| v != stem) {
                 continue;
             }
-            let path = Path::new("/home/zdavidson/Desktop/10-7-26 - SNHU Headshots").join(format!("{stem}.ARW"));
+            let path = Path::new(&raw_dir).join(format!("{stem}.ARW"));
             let bytes = std::fs::read(&path)?;
             let (img, info) = lightcraft_engine::files::load_bytes(&bytes, 4096)?;
             scenes.push((stem.into(), img, info, false));
