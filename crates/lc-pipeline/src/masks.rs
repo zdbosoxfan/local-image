@@ -68,15 +68,7 @@ fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
 
 /// The visible masks with components, evaluated in order.
 pub fn evaluate(masks: &[Mask], frame: &Frame, w: usize, h: usize, img: &RgbFrame, log_l: &GrayFrame, ev: f32) -> Vec<Evaluated> {
-    masks
-        .iter()
-        .filter(|m| m.visible && !m.components.is_empty())
-        .map(|m| Evaluated {
-            id: m.id,
-            alpha: scalar_alpha(m).map(Alpha::Scalar).unwrap_or_else(|| Alpha::Spatial(evaluate_one(m, frame, w, h, img, log_l, ev))),
-            adjust: m.adjust,
-        })
-        .collect()
+    evaluate_all(masks, frame, w, h, img, log_l, ev, None)
 }
 
 /// The tone map Color Range masks and the colour picker compare colours under: the photo's
@@ -97,14 +89,26 @@ pub fn evaluate_with_tone(
     ev: f32,
     tone: &crate::ToneMap,
 ) -> Vec<Evaluated> {
+    evaluate_all(masks, frame, w, h, img, log_l, ev, Some(tone))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_all(
+    masks: &[Mask],
+    frame: &Frame,
+    w: usize,
+    h: usize,
+    img: &RgbFrame,
+    log_l: &GrayFrame,
+    ev: f32,
+    tone: Option<&crate::ToneMap>,
+) -> Vec<Evaluated> {
     masks
         .iter()
         .filter(|m| m.visible && !m.components.is_empty())
         .map(|m| Evaluated {
             id: m.id,
-            alpha: scalar_alpha(m)
-                .map(Alpha::Scalar)
-                .unwrap_or_else(|| Alpha::Spatial(evaluate_one_tone(m, frame, w, h, img, log_l, ev, Some(tone)))),
+            alpha: scalar_alpha(m).map(Alpha::Scalar).unwrap_or_else(|| Alpha::Spatial(evaluate_one_tone(m, frame, w, h, img, log_l, ev, tone))),
             adjust: m.adjust,
         })
         .collect()
