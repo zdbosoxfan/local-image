@@ -1238,3 +1238,32 @@ fn the_picker_does_not_repeat_a_family_already_in_the_model_name() {
     assert_eq!(family_suffix("Krea 2 Turbo · BF16", "Krea 2"), None);
     assert_eq!(family_suffix("Model", "Other family"), Some("Other family"));
 }
+
+#[test]
+fn failed_library_delete_keeps_the_tile_and_reports_the_error() {
+    let entry = li_ai::library::Entry {
+        id: "not-a-library-id".into(),
+        name: "undeletable.png".into(),
+        created_at: 0.,
+        width: 1,
+        height: 1,
+        generation: None,
+        reference_attributions: vec![],
+        sha256: String::new(),
+        upscale: None,
+    };
+    rt(|r| {
+        r.results = [Tile::Done(entry.clone())].into();
+        r.library = Arc::new(vec![entry.clone()]);
+    });
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    entry_action(&mut app, &egui::Context::default(), &entry, "delete");
+    assert!(app.ui.status_error, "status: {}", app.ui.status);
+    assert!(app.ui.status.contains("invalid library entry"), "{}", app.ui.status);
+    assert_eq!(rt(|r| r.results.len()), 1);
+    assert_eq!(rt(|r| r.library.len()), 1);
+    rt(|r| {
+        r.results.clear();
+        r.library = Arc::new(vec![]);
+    });
+}
