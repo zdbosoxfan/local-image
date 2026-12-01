@@ -114,7 +114,7 @@ pub fn resolve(s: &DevelopSettings, info: &SourceInfo, px_per_long: f64) -> Vec<
         };
         let tone = t.light.filter(|l| l.contrast != 0.0 || l.whites != 0.0 || l.blacks != 0.0).map(|l| {
             let c = |g: f64, d: f64| (g + d).clamp(-100.0, 100.0);
-            crate::finish::tone_map(s, info, c(s.light.contrast, l.contrast), c(s.light.whites, l.whites), c(s.light.blacks, l.blacks))
+            crate::tone2::tone_map(s, info, c(s.light.contrast, l.contrast), c(s.light.whites, l.whites), c(s.light.blacks, l.blacks))
         });
         let colour =
             t.color.is_some() || t.mixer.is_some() || t.point_colors.is_some() || t.treatment.is_some() || t.bw_mix.is_some() || t.grading.is_some();
