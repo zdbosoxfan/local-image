@@ -1094,7 +1094,7 @@ fn eigf_tone_equalizer_matches_including_mask_preview() {
     let mut req = RenderRequest::fit(73, 73);
     req.overlay = lightcraft_pipeline::Overlay::ToneEqMask;
     assert!(!lightcraft_pipeline::tools_need_cpu(&s, &req));
-    check("native tone equalizer", &src, &info, &s, &req);
+    check("native tone equalizer mask overlay", &src, &info, &s, &req);
 }
 
 #[test]

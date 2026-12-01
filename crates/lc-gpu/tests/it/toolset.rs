@@ -1190,7 +1190,13 @@ fn detail_sharpen_radius_detail_masking_and_alt_preview_match() {
                 s.detail.sharpen_masking = masking;
                 let req = RenderRequest::fit(edge, edge);
                 check(&format!("detail sharp r{radius} d{detail} m{masking} sensor{scale}"), &src, &info, &s, &req);
-                check("detail Alt Masking", &src, &info, &s, &RenderRequest { overlay: Overlay::SharpenMask, ..req });
+                check(
+                    &format!("detail Alt Masking {edge}px r{radius} d{detail} m{masking} sensor{scale}"),
+                    &src,
+                    &info,
+                    &s,
+                    &RenderRequest { overlay: Overlay::SharpenMask, ..req },
+                );
             }
         }
     }
@@ -1300,7 +1306,7 @@ fn tone_equalizer_extremes_masks_tiny_odd_and_cached_edits_match() {
             s.tone_eq.mask_contrast = contrast;
             for edge in [w.max(h), (w.max(h) / 2).max(1)] {
                 let req = RenderRequest::fit(edge, edge);
-                let fresh = check("tone eq extremes+mask", &src, &info, &s, &req);
+                let fresh = check(&format!("tone eq extremes+mask size{size} refine{edges} {edge}px"), &src, &info, &s, &req);
                 let cached = gpu_render(&src, &info, &s, &req, Some(&cache));
                 assert_eq!(fresh, cached, "tone mask cache tracks compensation and geometry");
             }
@@ -1348,7 +1354,7 @@ fn layer_tools_curves_and_effects_match_across_order_opacity_and_cache() {
         m.tools = t.clone();
         m.opacity = 50.0;
         s.masks.push(m);
-        let fresh = check("layer stage order", &src, &info, &s, &req);
+        let fresh = check(&format!("layer stage order {i}"), &src, &info, &s, &req);
         assert_eq!(fresh, gpu_render(&src, &info, &s, &req, Some(&cache)));
     }
     s.masks.reverse();
