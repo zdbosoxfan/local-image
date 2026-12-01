@@ -297,7 +297,7 @@ fn pdf_import_strokes_radial_alpha_masks_and_explicit_refusals() {
             &[fixture::stream(&format!("/Type /XObject /Subtype /Form /BBox [0 0 64 64] /Resources << >> /Group << {group} >>"), b"0 0 64 64 re f")],
         );
         if supported {
-            // Normal nonisolated groups are now admitted; preserve a real pixel check.
+            // Normal nonisolated groups are admitted: check the pixels.
             let imported = doc(import(&bytes, &ImportOptions::default()).unwrap());
             assert_eq!(photocraft_compose::flatten(&imported).get(16, 32), [0.0, 0.0, 0.0, 1.0]);
         } else {
