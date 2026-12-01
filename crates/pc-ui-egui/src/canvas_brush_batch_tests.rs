@@ -485,3 +485,21 @@ fn bigbrush_worker_following_airbrush_keeps_idle_samples_and_times() {
     assert!(p.iter().skip(1).any(|p| p.get(6).is_some_and(|&t| t >= 16.0)), "{p:?}");
     assert_eq!(h.state().session.live_commits_reused(), 2);
 }
+
+#[test]
+fn blob_brush_stroke_width_follows_pen_pressure() {
+    let mut h = harness();
+    h.state_mut().ui.tool = Tool::BlobBrush;
+    h.state_mut().blob_eraser.options.tip.pressure = 1.0;
+    h.run_steps(1);
+    pen(&h, 0.5);
+    button(&mut h, 30.0, 50.0, true);
+    let p = pos(&h, 150.0, 50.0);
+    h.input_mut().events.push(egui::Event::PointerMoved(p));
+    h.run_steps(1);
+    let preview = photocraft_compose::flatten(&h.state().blob_eraser.preview().expect("live blob preview").document);
+    // A 10 px tip at half pressure is 5 px wide (y 47.5..52.5); at full pressure it would cover y 45..55.
+    assert!(preview.get(90, 48)[3] > 0.99 && preview.get(90, 51)[3] > 0.99);
+    assert_eq!(preview.get(90, 46)[3], 0.0);
+    assert_eq!(preview.get(90, 53)[3], 0.0);
+}

@@ -1,5 +1,5 @@
 //! TIFF Options: Save Transparency on, off and unset, flat and layered, and Save Image Pyramid.
-//! Our TIFF writes no alpha or spot channels, so upstream's channel cases are not here.
+//! Our TIFF writes no alpha or spot channels.
 
 use crate::common;
 

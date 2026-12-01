@@ -99,6 +99,12 @@ pub struct ClipConfidence {
     #[serde(serialize_with = "serialize_clip_runs", deserialize_with = "deserialize_clip_runs")]
     pub data: Vec<f32>,
 }
+impl ClipConfidence {
+    /// Non-empty and `data` holds exactly `width * height` values, without overflow.
+    pub fn is_valid(&self) -> bool {
+        self.width > 0 && self.height > 0 && self.width.checked_mul(self.height) == Some(self.data.len())
+    }
+}
 // Lossless runs keep the mostly-unclipped sensor plane small in smart-preview headers.
 fn serialize_clip_runs<S: serde::Serializer>(data: &[f32], serializer: S) -> Result<S::Ok, S::Error> {
     use serde::Serialize;

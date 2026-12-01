@@ -325,3 +325,33 @@ fn distort41_kittest_unselected_live_shape_swept_between_samples_prompts_exact_t
     assert!(h.state().state.pins.is_empty(), "Puppet Warp requires a vector selection");
     assert_eq!(h.state().s.active().unwrap().doc, before);
 }
+#[test]
+fn app_context_bar_offers_convert_to_curves_for_a_live_shape() {
+    let mut app = crate::PhotocraftApp::new(Session::new(), Default::default());
+    app.run("file.new", serde_json::json!({"width":200,"height":200})).unwrap();
+    app.run("shape.create", serde_json::json!({"kind":"rect","rect":[20,20,60,60],"fill":"#ff0000"})).unwrap();
+    app.session.edit_prefs(|p| p.toolbar.persona = photocraft_engine::toolsets::Persona::Vector);
+    app.ui.tool = crate::state::Tool::VectorWarp;
+    let id = app.session.active().unwrap().active_layer.unwrap();
+    let mut h = Harness::builder().with_size(vec2(1100., 300.)).build_ui_state(
+        |ui, app| {
+            crate::vector_integration::context(app, ui);
+        },
+        app,
+    );
+    let mut b = bridge(&h.ctx);
+    b.tool = Some(Tool::Warp);
+    assert!(b.state.down(&h.state().session, [40., 40.], Modifiers::NONE, 1., 5.).is_err());
+    assert_eq!(b.state.conversion.as_ref().map(|c| c.layers.clone()), Some(vec![id]));
+    save_bridge(&h.ctx, b);
+    h.run();
+    let history = h.state().session.active().unwrap().history.past_len();
+    h.get_by_label("Convert to curves").click();
+    h.run();
+    let st = h.state().session.active().unwrap();
+    let LayerContent::Shape(sh) = &st.doc.layer(id).unwrap().content else { panic!() };
+    assert!(sh.live.is_none());
+    assert_eq!(st.history.past_len(), history + 1);
+    assert!(bridge(&h.ctx).state.conversion.is_none());
+    assert!(!h.state().ui.status_error, "{}", h.state().ui.status);
+}

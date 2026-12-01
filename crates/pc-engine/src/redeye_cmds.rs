@@ -29,19 +29,22 @@ fn red_eye(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let canvas = d.doc.bounds();
     // A drag gives the ellipse to search; a click searches a circle around the point.
-    let (center, radii) = match p.get("rect").and_then(Value::as_array) {
-        Some(a) if a.len() >= 4 => {
-            let v: Vec<f64> = a.iter().filter_map(Value::as_f64).filter(|v| v.is_finite()).collect();
-            if v.len() < 4 {
+    let num = |v: &Value| v.as_f64().filter(|v| v.is_finite());
+    let (center, radii) = match p.get("rect") {
+        Some(rect) => {
+            let v: Option<Vec<f64>> = rect.as_array().and_then(|a| a.iter().map(num).collect());
+            let Some(&[x, y, w, h]) = v.as_deref() else {
                 return Err(bad("`rect` is [x, y, w, h]"));
-            }
-            let (x, y, w, h) = (v[0].min(v[0] + v[2]), v[1].min(v[1] + v[3]), v[2].abs(), v[3].abs());
+            };
+            let (x, y, w, h) = (x.min(x + w), y.min(y + h), w.abs(), h.abs());
             ([x + w / 2.0, y + h / 2.0], [(w / 2.0).max(3.0), (h / 2.0).max(3.0)])
         }
-        _ => {
-            let x = p.get("x").and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or_else(|| bad("needs x, y or rect"))?;
+        None => {
+            let (Some(x), Some(y)) = (p.get("x").and_then(num), p.get("y").and_then(num)) else {
+                return Err(bad("needs x, y or rect"));
+            };
             let r = (canvas.width().min(canvas.height()) as f64 / 12.0).clamp(12.0, 200.0);
-            ([x.floor() + 0.5, f("y", 0.0).floor() + 0.5], [r, r])
+            ([x.floor() + 0.5, y.floor() + 0.5], [r, r])
         }
     };
     if !canvas.contains(center[0].floor() as i32, center[1].floor() as i32) {
@@ -157,5 +160,14 @@ mod tests {
         s.undo();
         assert_eq!(at(&s), before);
         assert!(s.execute("paint.redEye", json!({"rect": [1, 2, 3]})).is_err(), "a short rect and no click point");
+    }
+
+    #[test]
+    fn click_without_y_and_rect_with_non_numbers_are_rejected() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 60, "height": 60})).unwrap();
+        for p in [json!({"x": 31}), json!({"x": 31, "y": "29"}), json!({"rect": ["a", 1, 2, 3, 4]}), json!({"rect": [1, 2, 3, 4, 5]})] {
+            assert!(s.execute("paint.redEye", p.clone()).is_err(), "{p}");
+        }
     }
 }

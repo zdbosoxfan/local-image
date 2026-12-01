@@ -705,6 +705,26 @@ fn ds_finding_explicit_preset_destination_exports_without_conflict_dialog() {
     assert!(h.app.last_export_result.as_ref().is_some_and(|r| r["files"].as_array().is_some_and(|files| !files.is_empty())));
 }
 
+/// A saved export preset is listed as named even when the name matches a catalog entry
+/// ("Wedding" is "Hochzeit" in German); built-in presets are still translated.
+#[test]
+fn export_preset_names_show_untranslated() {
+    let mut h = harness([1400., 1000.]);
+    h.app.session.execute("export.savePreset", &json!({"name":"Wedding","params":{"format":"png"}})).unwrap();
+    h.app.ui.language = li_i18n::Lang::De;
+    click(&mut h, "smartSort:analyze");
+    assert!(h.step_until(T, |h| h.app.smart_sort.is_none() && state(h).step == 1));
+    state_mut(&mut h).step = 2;
+    state_mut(&mut h).export_preset = "Wedding".into();
+    h.step();
+    h.step();
+    click(&mut h, "smartSort:exportPreset");
+    let painted = crate::tests_people::ds2_painted_text(&h);
+    assert!(painted.contains("Wedding"), "{painted}");
+    assert!(!painted.contains("Hochzeit"), "{painted}");
+    assert!(painted.contains("Originale kopieren"), "{painted}");
+}
+
 #[test]
 fn ds2_people_folder_switch_survives_back_navigation() {
     let mut h = harness([1400., 1100.]);
@@ -775,4 +795,49 @@ fn ds2_smart_sort_setup_failure_does_not_start_face_worker() {
     assert!(state(&h).failed.is_empty(), "{:?}", state(&h).failed);
     assert_eq!(state(&h).analysed, ids.len());
     assert_eq!(state(&h).rows.len(), ids.len());
+}
+#[test]
+fn smart_sort_review_cells_and_errors_follow_theme_tokens() {
+    let mut h = p2b_harness([1280.0, 800.0], &[None; 4], 3);
+    let rgb = egui::Color32::from_rgb;
+    let tokens = crate::theme::Tokens {
+        cell: rgb(1, 2, 3),
+        cell_selected: rgb(4, 5, 6),
+        accent: rgb(7, 8, 9),
+        caution: rgb(10, 11, 12),
+        overlay_fg: rgb(13, 14, 15),
+        ..Default::default()
+    };
+    h.app.set_host_theme(tokens);
+    h.app.restyle(&h.view.ctx);
+    p2b_analyze(&mut h);
+    let ids = state(&h).source.clone();
+    click(&mut h, "smartSort:reviewFolder:A");
+    click(&mut h, &format!("smartSort:thumb:{}", ids[0].0));
+    key(&mut h, "1", false, false, false);
+    state_mut(&mut h).error = "theme token error".into();
+    h.step();
+
+    let mut rects = Vec::new();
+    let mut texts = Vec::new();
+    fn walk(shape: &egui::Shape, rects: &mut Vec<egui::epaint::RectShape>, texts: &mut Vec<egui::epaint::TextShape>) {
+        match shape {
+            egui::Shape::Rect(r) => rects.push(r.clone()),
+            egui::Shape::Text(t) => texts.push(t.clone()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, rects, texts)),
+            _ => {}
+        }
+    }
+    for shape in h.view.shapes() {
+        walk(&shape.shape, &mut rects, &mut texts);
+    }
+    let selected = widget(&h, &format!("smartSort:thumb:{}", ids[0].0));
+    let unselected = widget(&h, &format!("smartSort:thumb:{}", ids[1].0));
+    assert!(rects.iter().any(|r| r.rect == selected && r.fill == tokens.cell_selected));
+    assert!(rects.iter().any(|r| r.rect == selected && r.stroke.color == tokens.accent));
+    assert!(rects.iter().any(|r| r.rect == unselected && r.fill == tokens.cell));
+    let color =
+        |text: &str| texts.iter().find(|t| t.galley.text() == text).map(|t| t.galley.job.sections.iter().map(|s| s.format.color).collect::<Vec<_>>());
+    assert_eq!(color("✓"), Some(vec![tokens.overlay_fg]));
+    assert_eq!(color("theme token error"), Some(vec![tokens.caution]));
 }

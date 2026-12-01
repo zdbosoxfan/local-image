@@ -174,7 +174,7 @@ impl State {
         if let Some(c) = &self.curvature {
             photocraft_engine::vector_packages::pen::check_fresh(s, c.request.document, c.request.revision).ok()?;
         }
-        Some((self.preview.clone()?, self.generation | (1 << 61)))
+        Some((self.preview.clone()?, crate::preview_key::Kind::AnchorTools.key(self.generation)))
     }
     fn update_preview(&mut self, s: &Session) -> Result<()> {
         self.preview = if let Some(a) = &self.anchor {

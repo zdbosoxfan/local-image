@@ -168,10 +168,6 @@ impl Proof {
         self.hash(&mut h);
         h.finish()
     }
-    /// Compatibility entry point to fallible CMS construction.
-    pub fn params(&self, out: OutputSpace) -> Result<std::sync::Arc<ProofParams>, photocraft_cms::CmsError> {
-        self.try_params(out)
-    }
     /// Build the selected proof or return its linking error; never substitute another device.
     pub fn try_params(&self, out: OutputSpace) -> Result<std::sync::Arc<ProofParams>, photocraft_cms::CmsError> {
         use photocraft_cms::builtin::from_named;
@@ -293,8 +289,6 @@ mod tests {
     fn proof_matches_shared_cms_presets_and_printer_exactly() {
         use photocraft_cms::{Builtin, Transform};
         let samples = [[0.0; 3], [0.18; 3], [1.0; 3], [0.8, 0.02, 0.04], [0.02, 0.8, 0.04], [0.01, 0.02, 0.9], [0.6, 0.3, 0.02]];
-        let mut max_error = 0.0f32;
-        let mut count = 0;
         for profile in Builtin::ALL {
             if matches!(profile, Builtin::LabD50 | Builtin::LinearSrgb) {
                 continue;
@@ -305,7 +299,7 @@ mod tests {
                 {
                     for (bpc, simulate_paper) in [(false, false), (true, false), (true, true)] {
                         let proof = Proof { profile: Some(custom_profile.clone()), intent, bpc, simulate_paper, ..Default::default() };
-                        let params = proof.params(out).unwrap();
+                        let params = proof.try_params(out).unwrap();
                         let reference = Transform::proof(
                             photocraft_cms::builtin::linear_rec2020(),
                             custom_profile.0.as_ref(),
@@ -319,63 +313,12 @@ mod tests {
                             let mut expected = [0.0; 3];
                             reference.eval(&sample, &mut expected).unwrap();
                             let actual = params.apply(sample);
-                            for c in 0..3 {
-                                max_error = max_error.max((actual[c] - expected[c]).abs());
-                            }
                             assert_eq!(actual, expected, "{profile:?} {out:?} {intent:?}");
-                            count += 1;
                         }
                     }
                 }
             }
         }
-        println!("precise CMS parity: {count} samples, max device-channel error {max_error}");
-    }
-
-    #[test]
-    fn proof_old_matrix_quality_comparison() {
-        use photocraft_cms::{Builtin, Intent, Transform};
-        let proof = Proof::default();
-        let params = proof.params(OutputSpace::Srgb).unwrap();
-        let matrix = OutputSpace::Srgb.from_working();
-        let lab = Transform::new(Builtin::Srgb.profile(), Builtin::LabD50.profile(), Intent::RelativeColorimetric, false).unwrap();
-        let mut max_delta_e = 0.0f32;
-        let mut sum_delta_e = 0.0;
-        let mut count = 0;
-        let mut old_time = std::time::Duration::ZERO;
-        let mut cms_time = std::time::Duration::ZERO;
-        // Small fixed chart: neutrals, primaries, secondaries and intermediate patches.
-        for r in [0.02, 0.18, 0.5, 0.9] {
-            for g in [0.02, 0.18, 0.5, 0.9] {
-                for b in [0.02, 0.18, 0.5, 0.9] {
-                    let rgb = [r, g, b];
-                    let old_start = std::time::Instant::now();
-                    let old_linear = matrix.map(|row| row.into_iter().zip(rgb).map(|(a, b)| a * b).sum());
-                    let old = crate::finish::gamut_map(old_linear, OutputSpace::Srgb.luma()).0.map(li_color::transfer::linear_to_srgb);
-                    old_time += old_start.elapsed();
-                    let cms_start = std::time::Instant::now();
-                    let new = params.apply(rgb);
-                    cms_time += cms_start.elapsed();
-                    let (mut a, mut z) = ([0.0; 3], [0.0; 3]);
-                    lab.eval(&old, &mut a).unwrap();
-                    lab.eval(&new, &mut z).unwrap();
-                    let de = ((a[0] - z[0]) * 100.0).hypot((a[1] - z[1]) * 255.0).hypot((a[2] - z[2]) * 255.0);
-                    max_delta_e = max_delta_e.max(de);
-                    sum_delta_e += de;
-                    count += 1;
-                }
-            }
-        }
-        println!(
-            "old matrix vs shared CMS reference: {count} chart patches, mean DeltaE76 {}, max {max_delta_e}; new exact-reference error 0",
-            sum_delta_e / count as f32
-        );
-        println!(
-            "64-patch scalar evaluation (not interactive): legacy matrix {} us; precise CMS {} us",
-            old_time.as_secs_f64() * 1e6,
-            cms_time.as_secs_f64() * 1e6
-        );
-        assert!(max_delta_e > 1.0, "chart detects the replaced mapping policy");
     }
 
     #[test]
@@ -387,7 +330,7 @@ mod tests {
         let restored: Proof = serde_json::from_slice(&saved).unwrap();
         assert_eq!(proof, restored);
         assert_eq!(proof.key(), restored.key());
-        assert!(std::sync::Arc::ptr_eq(&proof.params(OutputSpace::Srgb).unwrap(), &restored.params(OutputSpace::Srgb).unwrap()));
+        assert!(std::sync::Arc::ptr_eq(&proof.try_params(OutputSpace::Srgb).unwrap(), &restored.try_params(OutputSpace::Srgb).unwrap()));
         let key = proof.key();
         for variant in [
             Proof { bpc: false, ..proof.clone() },
@@ -442,7 +385,7 @@ mod tests {
     fn proof_warnings_match_shared_gamut_and_monitor() {
         use photocraft_cms::{Builtin, GamutCheck};
         let proof = Proof { space: OutputSpace::DisplayP3, dest_warning: true, display_warning: true, ..Default::default() };
-        let p = proof.params(OutputSpace::Srgb).unwrap();
+        let p = proof.try_params(OutputSpace::Srgb).unwrap();
         let src = photocraft_cms::builtin::linear_rec2020();
         let dest = GamutCheck::new(src, Builtin::DisplayP3.profile(), photocraft_cms::gamut::DEFAULT_THRESHOLD).unwrap();
         let monitor = GamutCheck::new(src, Builtin::Srgb.profile(), photocraft_cms::gamut::DEFAULT_THRESHOLD).unwrap();
@@ -469,7 +412,7 @@ mod tests {
         }
         assert!(states[0] && states[1] && states[3], "neutral, monitor-only and both warnings tested");
         let p3 = Proof { monitor: Some(ProofProfile::monitor(std::sync::Arc::new(Builtin::DisplayP3.profile().clone()))), ..proof }
-            .params(OutputSpace::Srgb)
+            .try_params(OutputSpace::Srgb)
             .unwrap();
         assert_ne!(p3.apply([0.1, 0.5, 0.1]), p.apply([0.1, 0.5, 0.1]), "active monitor changes warning or device output");
     }

@@ -1,19 +1,17 @@
-//! Independent resvg 0.45.1 oracle on externally converted SVG textPath goldens.
-//! Text support is not enabled in our locked usvg graph; an absent converted
-//! golden is a hard failure when this explicit corpus gate is invoked.
+//! Independent resvg 0.45.1 oracle on the Inkscape textPath-to-outlines golden
+//! in `goldens/` (provenance in SOURCES.md). Text support is not enabled in our
+//! locked usvg graph, so the golden must already hold outlines.
 use super::*;
 #[test]
-#[ignore = "requires LOCAL_IMAGE_PATH_TEXT_GOLDENS with the Inkscape textPath-to-outlines golden; see SOURCES.md"]
 fn path_text_resvg_ofl_textpath_golden_iou() {
-    let directory = std::env::var("LOCAL_IMAGE_PATH_TEXT_GOLDENS").expect("licensed textPath golden directory required");
-    let bytes = std::fs::read(std::path::Path::new(&directory).join("abc-circle-outlines.svg")).expect("coordinator-generated golden required");
-    let svg = std::str::from_utf8(&bytes).unwrap();
+    let bytes = include_bytes!("goldens/abc-circle-outlines.svg");
+    let svg = std::str::from_utf8(bytes).unwrap();
     assert!(!svg.contains("<text"), "golden must contain Inkscape-generated outlines, not unrendered text");
     // Resvg's 4x4 edge quantization at 20 px disagrees with exact area coverage
     // around the 50% mask cutoff. Compare both geometries at 8x, retaining IoU > .97.
     const SCALE: u32 = 8;
     let side = 256 * SCALE;
-    let golden = egui_extras::image::load_svg_bytes_with_size(&bytes, egui::SizeHint::Width(side), &Default::default()).expect("resvg reference renderer");
+    let golden = egui_extras::image::load_svg_bytes_with_size(bytes, egui::SizeHint::Width(side), &Default::default()).expect("resvg reference renderer");
     assert_eq!(golden.size, [side as usize, side as usize]);
     assert!(golden.pixels.iter().any(|p| p.a() > 127));
     let mut h = harness();

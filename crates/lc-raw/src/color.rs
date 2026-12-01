@@ -8,8 +8,9 @@
 //!   Bradford adaptation from the white to D50.
 //! - The as-shot white comes from `AsShotWhiteXY`, or `AsShotNeutral` converted to xy by the spec's iteration.
 //!
-//! Cameras without a colour matrix (non-DNG files until our own calibration DB exists) use a generic
-//! "camera RGB ≈ linear sRGB" model and are flagged with `matrix_is_fallback`.
+//! Cameras without a colour matrix (non-DNG files from cameras missing from the bundled calibration tables in
+//! `camera_matrices` and `camera_data`) use a generic "camera RGB ≈ linear sRGB" model and are flagged with
+//! `matrix_is_fallback`.
 
 use crate::{ColorData, Mat3, RawImage};
 use li_color::{D50, D65, REC2020, Xy, bradford};

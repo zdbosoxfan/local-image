@@ -45,7 +45,7 @@ impl State {
     }
     pub fn display_document(&self, s: &Session) -> Option<(Arc<Document>, u64)> {
         self.dialog.as_ref()?.gesture.request.capture.check(s).ok()?;
-        self.preview.as_ref().map(|p| (p.clone(), self.generation))
+        self.preview.as_ref().map(|p| (p.clone(), crate::preview_key::Kind::PathEffects.key(self.generation)))
     }
     pub fn open_add(&mut self, s: &Session, ids: &[LayerId], effect: EffectKind, target: EffectTarget, a: Access) -> Result<()> {
         self.cancel();

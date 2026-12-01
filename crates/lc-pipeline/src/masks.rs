@@ -68,15 +68,7 @@ fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
 
 /// The visible masks with components, evaluated in order.
 pub fn evaluate(masks: &[Mask], frame: &Frame, w: usize, h: usize, img: &RgbFrame, log_l: &GrayFrame, ev: f32) -> Vec<Evaluated> {
-    masks
-        .iter()
-        .filter(|m| m.visible && !m.components.is_empty())
-        .map(|m| Evaluated {
-            id: m.id,
-            alpha: scalar_alpha(m).map(Alpha::Scalar).unwrap_or_else(|| Alpha::Spatial(evaluate_one(m, frame, w, h, img, log_l, ev))),
-            adjust: m.adjust,
-        })
-        .collect()
+    evaluate_all(masks, frame, w, h, img, log_l, ev, None)
 }
 
 /// The tone map Color Range masks and the colour picker compare colours under: the photo's
@@ -97,14 +89,26 @@ pub fn evaluate_with_tone(
     ev: f32,
     tone: &crate::ToneMap,
 ) -> Vec<Evaluated> {
+    evaluate_all(masks, frame, w, h, img, log_l, ev, Some(tone))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_all(
+    masks: &[Mask],
+    frame: &Frame,
+    w: usize,
+    h: usize,
+    img: &RgbFrame,
+    log_l: &GrayFrame,
+    ev: f32,
+    tone: Option<&crate::ToneMap>,
+) -> Vec<Evaluated> {
     masks
         .iter()
         .filter(|m| m.visible && !m.components.is_empty())
         .map(|m| Evaluated {
             id: m.id,
-            alpha: scalar_alpha(m)
-                .map(Alpha::Scalar)
-                .unwrap_or_else(|| Alpha::Spatial(evaluate_one_tone(m, frame, w, h, img, log_l, ev, Some(tone)))),
+            alpha: scalar_alpha(m).map(Alpha::Scalar).unwrap_or_else(|| Alpha::Spatial(evaluate_one_tone(m, frame, w, h, img, log_l, ev, tone))),
             adjust: m.adjust,
         })
         .collect()
@@ -284,7 +288,7 @@ pub fn shape_alpha_tone(
             sample_seg(Some(seg), &[], 1.0, frame, w, h, None, &mut out);
         }
         MaskShape::Sky { .. } => {
-            // Classical sky heuristic until the segmenter lands (M12): bright, smooth, blue-ish or
+            // Without a stored segmentation, a classical sky heuristic: bright, smooth, blue-ish or
             // unsaturated, and connected to the top of the frame.
             let m = frame.out_to_norm(w, h);
             for (i, v) in out.data.iter_mut().enumerate() {
@@ -311,7 +315,7 @@ pub fn shape_alpha_tone(
         MaskShape::Object { hint, .. } if hint.is_empty() => {}
         MaskShape::Prompt { .. } => {}
         MaskShape::Subject { .. } | MaskShape::Object { .. } | MaskShape::People { .. } => {
-            // Saliency heuristic: centre-weighted local contrast (replaced by the segmenter in M12).
+            // Without a stored segmentation, a saliency heuristic: centre-weighted local contrast.
             let m = frame.out_to_norm(w, h);
             let blur = crate::blur::gaussian(log_l, 0.03 * frame_px(frame, w));
             for (i, v) in out.data.iter_mut().enumerate() {
@@ -716,6 +720,7 @@ fn rasterize_brush(strokes: &[BrushStroke], frame: &Frame, w: usize, h: usize, i
 mod tests {
     use super::*;
     use lightcraft_develop::{DevelopSettings, MaskComponent};
+    use lightcraft_geom::Rect;
 
     fn frame(w: usize, h: usize) -> Frame {
         Frame::new(w, h, &DevelopSettings::default(), true)
@@ -805,7 +810,7 @@ mod tests {
     }
 
     #[test]
-    fn ai_color_edge_quality_and_pipeline_timing() {
+    fn subject_matting_follows_a_colour_edge_luminance_cannot_see() {
         for (w, h) in [(96, 64), (384, 256)] {
             let scale = w as f32 / 96.0;
             let truth = GrayFrame::from_fn(w, h, |x, y| {
@@ -839,18 +844,11 @@ mod tests {
             };
             let frame = frame(w, h);
             let raw = evaluate_one(&Mask { refine: 0.0, ..mask.clone() }, &frame, w, h, &img, &log_l, 0.0);
-            let t = std::time::Instant::now();
-            let old_raw = evaluate_one(&Mask { refine: 0.0, ..mask.clone() }, &frame, w, h, &img, &log_l, 0.0);
-            let old = guided_cross(&log_l, &old_raw, 0.04 * w as f32, 0.02);
-            let old_ms = t.elapsed().as_secs_f64() * 1000.0;
-            let t = std::time::Instant::now();
+            // the same mask refined by a luminance-guided filter, which cannot see this edge
+            let luminance_guided = guided_cross(&log_l, &raw, 0.04 * w as f32, 0.02);
             let after = evaluate_one(&mask, &frame, w, h, &img, &log_l, 0.0);
-            let new_ms = t.elapsed().as_secs_f64() * 1000.0;
             let err = |p: &GrayFrame| p.data.iter().zip(&truth.data).map(|(a, b)| (a - b).abs()).sum::<f32>() / (w * h) as f32;
-            let (before, after_err) = (err(&old), err(&after));
-            println!(
-                "app mask path {w}x{h}: old MAE={before:.8}, shared CF MAE={after_err:.8}; old evaluate+guided={old_ms:.3} ms, new evaluate_one={new_ms:.3} ms"
-            );
+            let (before, after_err) = (err(&luminance_guided), err(&after));
             assert!(after_err < before * 0.6, "{after_err} vs {before}");
             assert_eq!(after.get(0, 0), raw.get(0, 0));
             assert_eq!(after.get(w / 2, h / 2), raw.get(w / 2, h / 2));
@@ -860,7 +858,7 @@ mod tests {
     }
 
     #[test]
-    fn develop_edge_crop_detail_and_legacy_settings() {
+    fn prompt_detail_patches_follow_the_crop_and_old_masks_load() {
         let mut settings = DevelopSettings::default();
         settings.crop.geometry.rect = lightcraft_geom::Rect::from_center(Point::new(0.75, 0.5), 0.5, 1.0);
         let (w, h) = (80, 40);
@@ -901,18 +899,17 @@ mod tests {
     }
 
     #[test]
-    fn develop_guided_golden() {
+    fn guided_cross_matches_its_frozen_hash() {
         let (w, h) = (39, 23);
         let mask = GrayFrame::from_fn(w, h, |x, _| if x < 19 { 1.0 } else { 0.0 });
-        // Freeze guide words so native log2 implementations cannot change the input.
-        // The output was checked bit-for-bit against pre-li-matte Develop on Apple Silicon.
+        // A frozen guide plane, so a platform's native log2 cannot change the input.
         let bytes = include_bytes!("../tests/fixtures/guided-log-guide.f32le");
         assert_eq!(bytes.len(), w * h * 4);
         let guide = GrayFrame { width: w, height: h, data: bytes.as_chunks::<4>().0.iter().map(|v| f32::from_le_bytes(*v)).collect() };
         let q = guided_cross(&guide, &mask, 2.7, 0.02);
         let hash = q.data.iter().fold(0xcbf29ce484222325u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100000001b3));
         assert_eq!(hash, 9236099489760829479);
-        // Keep the original Linux-native input and pre-migration snapshot as well.
+        // The guide computed with log2 instead: its hash was recorded on x86-64 Linux, so it runs only there.
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         {
             let guide = GrayFrame::from_fn(w, h, |x, y| (0.03 + (x * 7 + y * 11) as f32 / 400.0).log2());
@@ -1162,13 +1159,6 @@ mod tests {
         let (plain, sharp) = (step(&soft), step(&refined));
         assert!(sharp > plain * 1.5 && sharp > 0.1, "the edge in the mask follows the photo's: {plain} → {sharp}");
     }
-}
-
-#[cfg(test)]
-mod crop_refine_regression {
-    use super::*;
-    use lightcraft_develop::{DevelopSettings, MaskComponent};
-    use lightcraft_geom::Rect;
 
     #[test]
     fn refine_coverage_is_invariant_under_crop_at_the_same_pixel_scale() {

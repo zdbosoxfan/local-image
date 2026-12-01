@@ -2,6 +2,7 @@
 use crate::{
     PhotocraftApp,
     canvas::{ToolEvent, ViewXform},
+    preview_key::Kind,
     state::Tool,
 };
 use photocraft_doc::{Document, LayerContent};
@@ -617,7 +618,8 @@ pub fn input(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, response: &
         return true;
     }
     if matches!(tool, Tool::BlobBrush | Tool::VectorEraser) {
-        if let Err(e) = crate::blob_eraser::canvas_input(&mut app.blob_eraser, &mut app.session, response, xf) {
+        let color = app.session.tools.foreground;
+        if let Err(e) = crate::blob_eraser::canvas_input(&mut app.blob_eraser, &mut app.session, response, xf, app.stylus.pressure(), color) {
             report(app, e);
         }
         return true;
@@ -727,6 +729,7 @@ pub fn after_paint(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, xf: &
     crate::blend::app_hooks::paint(&app.ui.vector_blend, app, &painter, xf);
     crate::repeat::app_hooks::overlay(app, ui, xf);
     app.shared_tools.overlay(&painter, xf, app);
+    crate::vector_packages::layout_app_hooks::overlay(app, &painter, xf);
     app.constructive_state.draw_overlay(&painter, &|p| xf.to_screen(p.x as f32, p.y as f32), f64::from(xf.zoom));
     let ids = app.session.active().map(|s| s.selected_layers()).unwrap_or_default();
     if app.ui.tool == Tool::Width {
@@ -738,8 +741,10 @@ pub fn after_paint(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, xf: &
     if transform(app.ui.tool).is_some() {
         app.vector_transform_tools.paint(&app.session, &ids, &painter, |p| xf.to_screen(p.x as f32, p.y as f32));
     }
-    if app.ui.tool == Tool::Mesh {
-        let _ = app.mesh_state.overlay(&app.session, &ids, &painter, |p| xf.to_screen(p[0] as f32, p[1] as f32));
+    if app.ui.tool == Tool::Mesh
+        && let Err(e) = app.mesh_state.overlay(&app.session, &ids, &painter, |p| xf.to_screen(p[0] as f32, p[1] as f32))
+    {
+        report(app, e);
     }
     crate::live_paint::state(ui.ctx()).draw_overlay(&painter, &|p| xf.to_screen(p.x as f32, p.y as f32), f64::from(xf.zoom));
 }
@@ -878,46 +883,46 @@ pub fn display(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize, mut sou
         let repeat = crate::repeat::app_hooks::bridge(ctx);
         if let Some(preview) = repeat.state.preview {
             source = preview;
-            key = (1 << 45) | repeat.state.generation;
+            key = Kind::Repeat.key(repeat.state.generation);
         }
         if let Some(preview) = &app.clip_compound_state.preview {
-            key = app.clip_compound_state.generation | (1 << 45);
+            key = Kind::ClipCompound.key(app.clip_compound_state.generation);
             source = owned_preview(&mut app.vector_runtime, preview, key);
         }
         if let Some(preview) = &app.ui.fill_stroke_proxy.preview {
-            key = (1 << 53) | app.ui.fill_stroke_proxy.generation;
+            key = Kind::FillStroke.key(app.ui.fill_stroke_proxy.generation);
             source = owned_preview(&mut app.vector_runtime, preview, key);
         }
         if let Some(preview) = &app.ui.frame_compose.preview {
-            key = (1 << 58) | app.ui.frame_compose.generation;
+            key = Kind::FrameCompose.key(app.ui.frame_compose.generation);
             source = owned_preview(&mut app.vector_runtime, preview, key);
         }
         if let Some(preview) = &app.ui.vector_blend.preview {
             source = preview.clone();
-            key = (1 << 47) | app.ui.vector_blend.generation;
+            key = Kind::Blend.key(app.ui.vector_blend.generation);
         }
         if let Some(preview) = &app.width_state.preview {
-            key = (1 << 56) | app.width_state.generation;
+            key = Kind::Width.key(app.width_state.generation);
             source = owned_preview(&mut app.vector_runtime, preview, key);
         }
         if let Some(preview) = &app.vector_transform_tools.preview {
-            key = (1 << 59) | app.vector_transform_tools.generation;
+            key = Kind::TransformTools.key(app.vector_transform_tools.generation);
             source = owned_preview(&mut app.vector_runtime, preview, key);
         }
         if let Some(preview) = &app.mesh_state.preview {
-            key = (1 << 57) | app.mesh_state.generation;
+            key = Kind::Mesh.key(app.mesh_state.generation);
             source = owned_preview(&mut app.vector_runtime, preview, key);
         }
         if let Some(preview) = &app.svg_import.preview {
             source = preview.clone();
-            key = (1 << 54) | app.svg_import.generation;
+            key = Kind::SvgImport.key(app.svg_import.generation);
         }
-        for (preview, generation, tag) in [
-            (app.vector_runtime.swatches.preview.as_ref(), app.vector_runtime.swatches.generation, 51),
-            (app.vector_runtime.recolor.preview.as_ref(), app.vector_runtime.recolor.generation, 52),
+        for (preview, generation, kind) in [
+            (app.vector_runtime.swatches.preview.as_ref(), app.vector_runtime.swatches.generation, Kind::Swatches),
+            (app.vector_runtime.recolor.preview.as_ref(), app.vector_runtime.recolor.generation, Kind::Recolor),
         ] {
             if let Some(preview) = preview {
-                key = (1 << tag) | generation;
+                key = kind.key(generation);
                 let cached = &mut app.vector_runtime.owned_preview;
                 if cached.as_ref().is_none_or(|(id, k, _)| *id != preview.document.id.0 || *k != key) {
                     *cached = Some((preview.document.id.0, key, Arc::new(preview.document.clone())));
@@ -929,7 +934,7 @@ pub fn display(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize, mut sou
         }
         if let Some(preview) = &app.affinity_import.preview {
             source = preview.clone();
-            key = (1 << 60) | app.affinity_import.generation;
+            key = Kind::AffinityImport.key(app.affinity_import.generation);
         }
     }
     if app.session.active_index() == Some(idx) && app.session.vector_insertion.is_some() && key != 0 {
@@ -1133,6 +1138,13 @@ pub fn menu(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, _params: &se
             _ => return None,
         };
         return Some(app.vector_transform_tools.open_dialog(&app.session, &ids).map(|()| serde_json::json!({"handled":true})).map_err(|e| e.to_string()));
+    }
+    if id == "ui.vector.livePaint.make" {
+        let mut live = crate::live_paint::state(ctx);
+        live.set_targets(ids);
+        let result = live.make(&mut app.session);
+        crate::live_paint::store(ctx, live);
+        return Some(result.map(|()| serde_json::json!({"handled":true})));
     }
     if let Some(command) = id.strip_prefix("ui.vector.path.").or_else(|| (id == "object.path.join").then_some("join")) {
         return Some(crate::object_path::app_hooks::menu_command(app, ctx, command).map(|()| serde_json::json!({"handled":true})).map_err(|e| e.to_string()));
@@ -1432,7 +1444,7 @@ pub fn disabled_reason(app: &PhotocraftApp, id: &str) -> Option<String> {
         || id.starts_with("vector.object.")
         || id.starts_with("object.clippingMask.")
         || id.starts_with("object.compoundPath.")
-        || matches!(id, "object.path.join" | "vector.transform.again")
+        || matches!(id, "object.path.join" | "vector.transform.again" | "ui.vector.livePaint.make")
         || (app.session.prefs().toolbar.persona == Persona::Vector
             && (matches!(id, "layer.groupLayers" | "layer.ungroupLayers" | "type.convertToShape") || id.starts_with("layer.arrange.")));
     if object && app.session.prefs().toolbar.persona != Persona::Vector {

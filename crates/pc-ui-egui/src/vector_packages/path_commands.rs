@@ -46,7 +46,7 @@ impl State {
     }
     pub fn display_document(&self, s: &Session) -> Option<(Arc<Document>, u64)> {
         self.capture.as_ref()?.check(s).ok()?;
-        self.preview.clone().map(|doc| (doc, self.preview_key))
+        self.preview.clone().map(|doc| (doc, crate::preview_key::Kind::PathCommands.key(self.preview_key)))
     }
     fn begin(&mut self, s: &Session, ids: &[LayerId], dialog: Dialog) {
         match Capture::begin(s, ids) {
@@ -108,7 +108,7 @@ impl State {
             Ok(doc) => {
                 if self.preview_enabled {
                     self.preview = Some(Arc::new(doc));
-                    self.preview_key = self.preview_key.wrapping_add(1) | (1 << 54);
+                    self.preview_key = self.preview_key.wrapping_add(1);
                 }
             }
             Err(e) => self.error = Some(e.to_string()),

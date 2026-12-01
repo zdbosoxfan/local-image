@@ -382,3 +382,19 @@ fn persona_photo_admission_rechecks_document_and_respects_later_explicit_choices
     assert_eq!(h.state().session.prefs().toolbar.persona, Persona::Pixel);
     assert_eq!(h.state().ui.tool, Tool::Move);
 }
+
+#[test]
+fn persona_place_svg_refusal_is_reported_on_the_status_line() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width":64,"height":64,"background":"white"})).unwrap();
+    let mut app = PhotocraftApp::new(s, Default::default());
+    app.services.automation_command = Some(Box::new(|id, _| if id == "file.placeEmbedded" { Err("place refused".into()) } else { Ok(()) }));
+    app.automation_input = true;
+    let mut h = Harness::builder().with_size(egui::vec2(900.0, 200.0)).build_ui_state(|ui, app| geometry_bar(app, ui), app);
+    PhotocraftApp::setup_context(&h.ctx, Default::default());
+    h.run_steps(3);
+    h.get_by_label("Place SVG…").click();
+    h.run_steps(3);
+    assert_eq!(h.state().ui.status, "place refused");
+    assert!(h.state().ui.status_error);
+}

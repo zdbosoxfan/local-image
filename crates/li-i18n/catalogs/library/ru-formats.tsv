@@ -161,3 +161,6 @@
 	{} HDR merges added	Добавлено объединений HDR: {}
 	{} photos · exposures {} EV	Фото: {} · экспозиции {} EV
 	{groups} bracket sets · {skipped} ungrouped photos	Серии брекетинга: {groups} · фото вне групп: {skipped}
+	{task} cancelled	{task}: отменено
+	{task} failed	{task}: ошибка
+	Assisted Culling complete: {scored} scored, {failed} failed	Ассистируемый отбор завершён: оценено {scored}, с ошибкой {failed}

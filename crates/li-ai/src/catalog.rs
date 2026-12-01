@@ -50,7 +50,7 @@ impl ModelId {
     }
     /// What the model is. Panics for a key that is not in the catalogue (use [`Self::try_info`]).
     pub fn info(self) -> &'static ModelInfo {
-        self.try_info().unwrap_or_else(|| catalog().models.first().expect("the catalogue is never empty"))
+        self.try_info().unwrap_or_else(|| panic!("model {} is not in the catalogue", self.0))
     }
     pub fn try_info(self) -> Option<&'static ModelInfo> {
         catalog().models.iter().find(|m| m.id == self)
@@ -850,6 +850,14 @@ mod tests {
                 .is_err()
         );
         assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "model-not-in-the-catalogue")]
+    fn info_panics_for_a_key_not_in_the_catalogue() {
+        let unknown = ModelId::intern("model-not-in-the-catalogue");
+        let info = unknown.info();
+        panic!("got {:?} for an unknown key", info.id);
     }
 }
 

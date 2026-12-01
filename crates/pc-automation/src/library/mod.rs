@@ -310,7 +310,11 @@ impl LibraryHeadless {
             opts.format = ExportFormat::parse(&ext).unwrap_or(ExportFormat::Png);
         }
         let ids: Vec<PhotoId> = match p.get("ids").and_then(Value::as_array) {
-            Some(a) => a.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect(),
+            Some(a) => a
+                .iter()
+                .enumerate()
+                .map(|(i, v)| v.as_u64().map(PhotoId).ok_or_else(|| format!("`ids[{i}]` is not a photo id: {v}")))
+                .collect::<Result<_, _>>()?,
             // like the desktop app: the selection (in grid order), else the given / active photo
             None if p.get("id").is_none() && self.session.selection.ids.len() > 1 => {
                 let sel: std::collections::HashSet<_> = self.session.selection.ids.iter().copied().collect();

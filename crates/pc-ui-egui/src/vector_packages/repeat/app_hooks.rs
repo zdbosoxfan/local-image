@@ -89,7 +89,7 @@ pub fn display(s: &Session, ctx: &egui::Context, source: Arc<Document>, key_valu
     b.state.synchronize(s, true);
     let active = s.active().is_some_and(|st| st.doc.id == source.id);
     if active && let Some(preview) = &b.state.preview {
-        let shown = (preview.clone(), (1 << 45) | b.state.generation);
+        let shown = (preview.clone(), crate::preview_key::Kind::Repeat.key(b.state.generation));
         store(ctx, b);
         return Ok(shown);
     }

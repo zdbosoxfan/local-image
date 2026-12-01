@@ -323,30 +323,15 @@ fn installed_items(kind: Kind) -> Vec<Item> {
     }
 }
 
-/// The model folder (the settings re-read every two seconds, not for every card every frame).
-fn model_dir() -> std::path::PathBuf {
-    thread_local! { static DIR: RefCell<Option<(std::time::Instant, std::path::PathBuf)>> = const { RefCell::new(None) }; }
-    DIR.with(|d| {
-        let mut d = d.borrow_mut();
-        match d.as_ref() {
-            Some((t, p)) if t.elapsed() < Duration::from_secs(2) => p.clone(),
-            _ => {
-                let p = AiSettings::load().model_dir();
-                *d = Some((std::time::Instant::now(), p.clone()));
-                p
-            }
-        }
-    })
-}
-
 /// What removing an Installed card takes out, when its files are in the model folder: a curated
 /// model's downloaded presets, or the one file of a model or LoRA ComfyUI found.
 fn removal_for(item: &Item) -> Option<crate::ai_ui::RemoveTarget> {
     use crate::ai_ui::RemoveTarget;
-    if AiSettings::load().is_remote() || item.source != Some(Source::Installed) {
+    let settings = crate::ai_ui::frame_settings();
+    if settings.is_remote() || item.source != Some(Source::Installed) {
         return None;
     }
-    let dir = model_dir();
+    let dir = settings.model_dir();
     if let Some(name) = item.id.strip_prefix("installed-lora:") {
         return li_ai::download::listed_file(&dir, &["loras"], name).map(|_| RemoveTarget::Listed { folders: vec!["loras"], name: name.to_owned() });
     }
@@ -382,10 +367,11 @@ fn installed_names() -> HashSet<String> {
     let base = |n: &str| n.rsplit('/').next().unwrap_or(n).to_ascii_lowercase();
     let mut out: HashSet<String> = li_ai::catalog::catalog().models.iter().filter_map(|m| m.id.key().split_once(':').map(|(_, n)| base(n))).collect();
     out.extend(li_ai::inventory::loras().iter().map(|l| base(&l.name)));
-    if AiSettings::load().is_remote() {
+    let settings = crate::ai_ui::frame_settings();
+    if settings.is_remote() {
         return out;
     }
-    let dir = model_dir();
+    let dir = settings.model_dir();
     out.extend(
         li_ai::restoration::policy()
             .models
@@ -407,10 +393,10 @@ fn is_installed(item: &Item, names: &HashSet<String>) -> bool {
     item.source == Some(Source::Installed) || (!weights.is_empty() && weights.iter().all(|f| names.contains(&f.name.to_ascii_lowercase())))
 }
 
-fn load_preview(url: String) -> Slot<Option<egui::ColorImage>> {
+fn load_preview(url: String, spawn: Spawn) -> Slot<Option<egui::ColorImage>> {
     let slot: Slot<Option<egui::ColorImage>> = Arc::new(Mutex::new(None));
     let out = slot.clone();
-    let _ = std::thread::Builder::new().name("model-preview".into()).spawn(move || {
+    let work = move || {
         let net = HttpNet::new(config());
         let cache = Cache::new(Cache::default_dir().join("previews"));
         let img = cache.fetch(&net, &url, true).ok().and_then(|(b, _)| image::load_from_memory(&b).ok()).map(|i| {
@@ -421,7 +407,13 @@ fn load_preview(url: String) -> Slot<Option<egui::ColorImage>> {
             *o = Some(img);
         }
         request_repaint();
-    });
+    };
+    if spawn(std::thread::Builder::new().name("model-preview".into()), Box::new(work)).is_err() {
+        if let Ok(mut state) = slot.lock() {
+            *state = Some(None);
+        }
+        request_repaint();
+    }
     slot
 }
 
@@ -832,7 +824,7 @@ fn card(ui: &mut egui::Ui, s: &mut State, t: &Tokens, item: &Item, w: f32, names
         None => {
             let in_flight = s.previews.values().filter(|p| matches!(p, Preview::Loading(_))).count();
             if in_flight < 6 {
-                s.previews.insert(url.clone(), Preview::Loading(load_preview(url.clone())));
+                s.previews.insert(url.clone(), Preview::Loading(load_preview(url.clone(), std::thread::Builder::spawn)));
             }
             None
         }
@@ -997,7 +989,7 @@ fn card(ui: &mut egui::Ui, s: &mut State, t: &Tokens, item: &Item, w: f32, names
                 }
             }
         }
-        None if AiSettings::load().is_remote() && item.source != Some(Source::Installed) => {
+        None if crate::ai_ui::frame_settings().is_remote() && item.source != Some(Source::Installed) => {
             ui.label(RichText::new(tl!("Install on server")).size(11.5).color(t.text_dim));
         }
         None if item.source != Some(Source::Installed)
@@ -1080,6 +1072,12 @@ mod spawn_tests {
         let fetched = slot.take().expect("catalogue fetch must leave the loading state");
         assert!(fetched.items.is_empty());
         assert_eq!(fetched.notes, ["worker thread unavailable"]);
+    }
+
+    #[test]
+    fn preview_thread_failure_completes_as_failed() {
+        let slot = load_preview("https://example.invalid/preview.png".into(), fail_spawn);
+        assert!(matches!(&*slot.lock().unwrap(), Some(None)), "preview must leave the loading state");
     }
 
     #[test]

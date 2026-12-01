@@ -18,6 +18,13 @@ DEFAULT_IDS = ['2414', '3480', '2418', '4466', '6929', '6930', '6935', '8847',
 FIELDS = ['id', 'file', 'make', 'model', 'variant', 'sha256', 'url']
 
 
+def write_tsv(path, rows):
+    with path.open('w') as f:
+        writer = csv.DictWriter(f, fieldnames=FIELDS, delimiter='\t', lineterminator='\n')
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ids', nargs='*', default=DEFAULT_IDS)
@@ -38,13 +45,10 @@ def main():
         rows.append(dict(zip(FIELDS, [sample['id'], sample['id'] + suffix, record[0], record[1],
                     (record[2] + ' ' + record[4]).strip(), sample['sha256'], sample['url']])))
     chosen = [pinned.get(r['id'], r) for r in rows if r['id'] in args.ids]
-    for name, selected in [('inventory.tsv', rows), ('manifest.tsv', chosen)]:
-        with (cache / name).open('w') as f:
-            writer = csv.DictWriter(f, fieldnames=FIELDS, delimiter='\t', lineterminator='\n')
-            writer.writeheader()
-            writer.writerows(selected)
+    write_tsv(cache / 'inventory.tsv', rows)
     if set(args.ids) - {r['id'] for r in chosen}:
         raise RuntimeError('Requested ID absent from current CC0 Sony inventory')
+    write_tsv(cache / 'manifest.tsv', chosen)
     for row in chosen:
         fetch_pinned(row['url'], cache / row['file'], row['sha256'])
         print(row['id'], row['model'], row['variant'], flush=True)
