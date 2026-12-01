@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_old_embedded_records_load_and_radial_tables_roundtrip() {
+    fn old_embedded_lens_records_load_and_radial_tables_roundtrip() {
         let old: EmbeddedLens = serde_json::from_value(json!({"warp": null, "vignette": null})).unwrap();
         assert_eq!(old, EmbeddedLens::default());
         let old_warp: EmbeddedWarp = serde_json::from_value(json!({"planes": [[1.0,0.0,0.0,0.0,0.0,0.0], [1.0,0.0,0.0,0.0,0.0,0.0], [1.0,0.0,0.0,0.0,0.0,0.0]], "center": {"x": 0.5,"y": 0.5}, "radius": 0.6})).unwrap();

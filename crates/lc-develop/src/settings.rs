@@ -1706,12 +1706,12 @@ impl DenoiseModel {
 mod tests {
     use super::*;
     #[test]
-    fn ds_finding_layer_skin_tone_controls_are_routed() {
+    fn layer_skin_tone_controls_are_routed() {
         let tools = LayerTools::default().set_controls((5000.0, 0.0), &[("skinTone.uniformity".into(), 25.0)]).unwrap();
         assert_eq!(tools.skin_tone.unwrap().uniformity, 25.0);
     }
     #[test]
-    fn ds2_denoise_references_reject_invalid_non_null_values() {
+    fn denoise_references_reject_invalid_non_null_values() {
         use serde_json::json;
         for ai in [json!({}), json!({"key":"bad", "source":"bad"}), json!(5)] {
             assert!(serde_json::from_value::<Enhance>(json!({"ai": ai})).is_err());
@@ -1786,7 +1786,7 @@ mod tests {
         assert_eq!(tools.used_keys(), vec!["light"]);
     }
     #[test]
-    fn colorprofiles_old_settings_and_profile_copy_roundtrip() {
+    fn old_settings_and_profile_copy_roundtrip_camera_and_lens_profiles() {
         let old: DevelopSettings = serde_json::from_str(r#"{"light":{"exposure":1}}"#).unwrap();
         assert!(old.camera_profile.is_empty());
         assert!(old.lens_profile.is_empty());
