@@ -399,10 +399,10 @@ mod tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod gesture_tests {
     use super::*;
     #[test]
-    fn dsfix_gesture_crosses_faces_even_with_horizontal_zero_height_bounds() {
+    fn gesture_crosses_faces_even_with_horizontal_zero_height_bounds() {
         let layers: Vec<_> = [0., 30., 1000.]
             .into_iter()
             .enumerate()
