@@ -1007,13 +1007,27 @@ fn enhance_prompt_ui(ui: &mut egui::Ui, s: &mut GenerateState, info: &catalog::M
 
 /// Opens the Generate panel on the model `key` (Set Up Models › Use in Generate).
 pub(crate) fn use_model(app: &mut PhotocraftApp, ctx: &egui::Context, key: &str) {
-    let _ = crate::menus::invoke(app, ctx, "li.panel.generate", json!({}));
+    if !open_panel(app, ctx) {
+        return;
+    }
     if let Some(m) = ModelId::from_key(key).filter(|m| m.try_info().is_some()) {
         let s = &mut app.ui.ai.generate;
         if !fits_mode(m.info(), s.mode) {
             s.mode = Mode::Create;
         }
         set_model(s, m);
+    }
+}
+
+/// Opens the Generate panel; a refusal (an automation policy) goes to the status bar.
+fn open_panel(app: &mut PhotocraftApp, ctx: &egui::Context) -> bool {
+    match crate::menus::invoke(app, ctx, "li.panel.generate", json!({})) {
+        Ok(_) => true,
+        Err(e) => {
+            app.ui.status = e;
+            app.ui.status_error = true;
+            false
+        }
     }
 }
 

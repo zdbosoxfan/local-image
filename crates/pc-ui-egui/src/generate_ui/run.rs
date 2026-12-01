@@ -257,7 +257,9 @@ pub(super) fn start_inner(app: &mut PhotocraftApp, ctx: &egui::Context) {
 /// Home screen › Generate: the prompt typed there, in Create mode, with the Generate panel open
 /// so the results show.
 pub fn generate_from_home(app: &mut PhotocraftApp, ctx: &egui::Context) {
-    let _ = crate::menus::invoke(app, ctx, "li.panel.generate", json!({}));
+    if !super::open_panel(app, ctx) {
+        return;
+    }
     app.ui.ai.generate.mode = Mode::Create;
     start(app, ctx);
 }
