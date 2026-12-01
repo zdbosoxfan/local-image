@@ -961,7 +961,7 @@ mod tests {
     fn unknown_interpolation_name_is_refused() {
         let mut s = session();
         let before = s.active().unwrap().doc.clone();
-        for name in ["Bilinear", "lanczos"] {
+        for name in ["lanczos", "bicubicSharper"] {
             let result = s.execute("edit.transform", json!({"matrix": [1, 0, 0, 1, 5, 0], "interpolation": name}));
             assert!(result.is_err(), "{name}: {result:?}");
             assert_eq!(*s.active().unwrap().doc, *before);

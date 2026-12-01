@@ -420,10 +420,11 @@ pub enum Interp {
 }
 
 impl Interp {
-    /// The method a command names: `nearest` (or `nearestNeighbor`), `bilinear` or `bicubic`.
+    /// The method a command names: `nearest` (or `nearestNeighbor`), `bilinear` or `bicubic`,
+    /// in any ASCII case, so a stored `Bilinear` still reads.
     pub fn parse(s: &str) -> Result<Self, String> {
-        match s {
-            "nearest" | "nearestNeighbor" => Ok(Interp::Nearest),
+        match s.to_ascii_lowercase().as_str() {
+            "nearest" | "nearestneighbor" => Ok(Interp::Nearest),
             "bilinear" => Ok(Interp::Bilinear),
             "bicubic" => Ok(Interp::Bicubic),
             _ => Err(format!("interpolation `{s}` (bicubic|bilinear|nearest)")),
@@ -652,6 +653,14 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interpolation_names_match_in_any_case_and_unknown_names_are_refused() {
+        assert_eq!(Interp::parse("Bilinear"), Ok(Interp::Bilinear));
+        assert_eq!(Interp::parse("NearestNeighbor"), Ok(Interp::Nearest));
+        assert_eq!(Interp::parse("BICUBIC"), Ok(Interp::Bicubic));
+        assert!(Interp::parse("lanczos").is_err());
+    }
 
     /// One pixel on one corner carried this quad across the parallel-sides limit and swung its
     /// free crop size from 602 x 400 to 719 x 289. Both sides of the limit keep the longest edges.
