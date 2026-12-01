@@ -117,6 +117,11 @@ fn version() -> Result<String> {
     bail!("could not read [workspace.package] version from Cargo.toml")
 }
 
+/// The cargo that started xtask (`$CARGO`), so nested builds use the same toolchain.
+fn cargo() -> Command {
+    Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+}
+
 fn run(what: &str, cmd: &mut Command) -> Result<()> {
     println!("==> {what}");
     let status = cmd.status().with_context(|| format!("{what}: could not start {:?}", cmd.get_program()))?;
@@ -228,7 +233,7 @@ fn package_linux(skip_build: bool) -> Result<()> {
     let arch = std::env::consts::ARCH;
     println!("Local Image {v} for Linux {arch}");
     if !skip_build {
-        let mut c = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+        let mut c = cargo();
         c.args(["build", "--offline", "--release", "--locked", "-p", "local-image", "--features", "local-image/heif"])
             .current_dir(root())
             // Keep the line tables in the executable for `split_debug_info` to move into a GNU debug
@@ -311,7 +316,7 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
     };
     println!("Local Image {v} for Windows {arch} ({target})");
     if !skip_build {
-        let mut c = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+        let mut c = cargo();
         c.args([
             "build",
             "--offline",
@@ -786,7 +791,7 @@ fn unapproved_native(edges: &str, approved: &[NativeDep]) -> Vec<String> {
 
 /// One `parent child` line per dependency edge of the whole workspace, from `cargo tree`.
 fn dependency_tree_command() -> Command {
-    let mut command = Command::new("cargo");
+    let mut command = cargo();
     command
         .args(["tree", "--offline", "--color", "never", "--workspace", "--target", "all", "-e", "normal,build", "--prefix", "depth", "--format", "{p}"])
         .current_dir(root());
@@ -880,7 +885,7 @@ fallback = "f"
     #[test]
     fn the_default_build_has_no_sam_3() {
         for package in ["local-image", "lightcraft-engine"] {
-            let out = Command::new("cargo")
+            let out = cargo()
                 .args(["tree", "--offline", "--color", "never", "--target", "all", "-e", "normal"])
                 .args(["-p", package, "--prefix", "none", "--format", "{p}"])
                 .current_dir(root())

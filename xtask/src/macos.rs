@@ -4,7 +4,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::{build_env, copy_dir, copy_distribution_attributions, dist, root, run, sha256_hex, target_dir, version};
+use crate::{build_env, cargo, copy_dir, copy_distribution_attributions, dist, root, run, sha256_hex, target_dir, version};
 
 const ID: &str = "io.github.zdbosoxfan.LocalImage";
 
@@ -24,7 +24,7 @@ pub fn package(skip_build: bool) -> Result<()> {
     std::fs::create_dir_all(&bin)?;
     std::fs::create_dir_all(&resources)?;
     if !skip_build {
-        let mut cmd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+        let mut cmd = cargo();
         cmd.current_dir(root())
             .args(["build", "--offline", "--release", "--locked", "-p", "local-image", "--features", "local-image/heif"])
             .env("MACOSX_DEPLOYMENT_TARGET", "13.0");
