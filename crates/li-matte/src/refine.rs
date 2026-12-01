@@ -85,7 +85,6 @@ mod tests {
         assert!((row[255] - row[256]).abs() < 0.08, "tile seam: {} vs {}", row[255], row[256]);
         let mae = row.iter().zip(&truth[..w]).map(|(a, b)| (a - b).abs()).sum::<f32>() / w as f32;
         let hard_mae = mask[..w].iter().zip(&truth[..w]).map(|(a, b)| (a - b).abs()).sum::<f32>() / w as f32;
-        println!("wide optical edge: hard MAE={hard_mae:.8}, shared MAE={mae:.8}, tile seam={:.8}", (row[255] - row[256]).abs());
         assert!(mae < 0.015 && mae < hard_mae * 0.6, "wide-band matte MAE {mae} vs hard {hard_mae}");
     }
 
