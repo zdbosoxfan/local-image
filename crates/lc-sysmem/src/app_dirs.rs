@@ -6,8 +6,10 @@
 //! 2. **Portable mode** (#228): a marker file ([`PORTABLE_MARKERS`]) beside the executable puts
 //!    everything in `<exe dir>/LocalImageData`, so a portable copy on a USB stick leaves nothing in
 //!    `%APPDATA%`. The Windows portable zip ships with `portable.txt`; the MSI doesn't. If that
-//!    folder can't be written (read-only medium, Program Files), the app warns and falls back.
-//! 3. The platform convention: macOS `~/Library/Application Support/Local Image`, Windows
+//!    folder can't be written (read-only medium, Program Files), the app warns and falls back to
+//!    the platform convention (step 4).
+//! 3. `LOCAL_IMAGE_DATA_DIR`, when set and no portable marker was found.
+//! 4. The platform convention: macOS `~/Library/Application Support/Local Image`, Windows
 //!    `%APPDATA%\Local Image`, Linux `$XDG_CONFIG_HOME/local-image` or `~/.config/local-image`.
 
 use std::ffi::OsString;
@@ -22,7 +24,7 @@ pub const PORTABLE_DATA_DIR: &str = "LocalImageData";
 /// How [`DataDir::dir`] was chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// `LOCAL_IMAGE_CONFIG_DIR`.
+    /// `LOCAL_IMAGE_CONFIG_DIR`, or `LOCAL_IMAGE_DATA_DIR` when there is no portable marker.
     Override,
     /// `<exe dir>/LocalImageData`.
     Portable,
