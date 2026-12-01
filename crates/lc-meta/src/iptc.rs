@@ -159,7 +159,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn dsfix_iptc_iim_location_fields_are_extracted_for_export_privacy() {
+    fn iptc_location_fields_are_extracted() {
         let mut data = Vec::new();
         for (id, text) in [(90, "City"), (92, "Sublocation"), (95, "State"), (100, "ZZZ"), (101, "Country")] {
             data.extend_from_slice(&[0x1c, 2, id]);

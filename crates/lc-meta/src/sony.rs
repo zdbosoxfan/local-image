@@ -405,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_merge_sony_padded_curves_and_dng_handoff_have_one_reader() {
+    fn sony_lens_curves_with_padded_counts_read_from_tiff_and_whole_file() {
         for order in [ByteOrder::Little, ByteOrder::Big] {
             let mut d = vec![0i16; 17];
             d[..4].copy_from_slice(&[3, -100, 20, 30]);
