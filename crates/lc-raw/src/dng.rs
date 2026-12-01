@@ -127,7 +127,7 @@ pub(crate) fn color_data(ifd0: &Ifd, raw: &Ifd, order: ByteOrder) -> ColorData {
 
 /// The profile look tags (`ProfileHueSatMap*`, `ProfileLookTable*`, `ProfileToneCurve`); malformed
 /// ones are ignored. Like the colour tags, read from the raw IFD first, else IFD 0.
-pub(crate) fn profile_look(ifd0: &Ifd, raw: &Ifd) -> ProfileLook {
+fn profile_look(ifd0: &Ifd, raw: &Ifd) -> ProfileLook {
     let pick = |tag: u16| if raw.contains(tag) { raw } else { ifd0 };
     let table = |dims: u16, data: u16, enc: u16| {
         let ifd = pick(dims);
