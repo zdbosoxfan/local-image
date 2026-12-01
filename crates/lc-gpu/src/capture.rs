@@ -1,4 +1,4 @@
-//! Device capture sharpening, twin of `lightcraft_pipeline::capture` (unchanged reference).
+//! Device capture sharpening, twin of the `lightcraft_pipeline::capture` CPU reference.
 //!
 //! darktable `src/iop/demosaicing/capture.c` at 733bd69f32cac7ff5e41025115942772add1f088;
 //! GPL-3.0-or-later, Copyright (C) 2025-2026 darktable developers; Ingo Weyrich's
@@ -89,7 +89,7 @@ fn prepare_with_confidence(
     if cx.gpu.info.backend == wgpu::Backend::Metal {
         // The mask is both a continuous final blend and a discrete participation decision.
         // Even a positive residual of one ulp changes the ratio plane seen by neighbours.
-        // Reuse the unchanged CPU preparation once per cached source, then do every expensive
+        // Reuse the CPU preparation once per cached source, then do every expensive
         // deconvolution iteration on Metal. Exact indices also preserve corner-radius bins.
         let (blend, lum) = lightcraft_pipeline::capture::blend_mask_with_confidence(host, p, clip);
         let indices: Vec<u32> = lightcraft_pipeline::capture::sigma_index(w, h, p).into_iter().map(u32::from).collect();

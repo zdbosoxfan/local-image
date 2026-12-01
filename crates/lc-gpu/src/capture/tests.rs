@@ -1,5 +1,5 @@
-//! Scalar f32 transcription of capture.wgsl, compared with the unchanged CPU
-//! reference and independent upstream RL vectors. Device tests also inspect the
+//! Scalar f32 transcription of capture.wgsl, compared with the CPU reference
+//! and independent upstream RL vectors. Device tests also inspect the
 //! intermediate planes; the scalar tests always run without an adapter.
 
 use super::*;
