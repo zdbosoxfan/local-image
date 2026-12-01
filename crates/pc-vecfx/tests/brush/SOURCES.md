@@ -25,9 +25,8 @@ Primary references:
 - [Affinity Vector Brush tool](https://affinity.help/designer2/en-US.lproj/pages/Tools/tools_Brush.html),
   read 2026-10-10: editable freehand variable-width strokes, pressure, width controls and
   rope/window stabilization. This is behavior reference; no proprietary brushes/assets copied.
-- Local contracts `vector-architecture.md`, `vector-persona-spec.md` (Owner decisions),
-  `vector-quality-plan.md`; existing package 05 sample/fitter/capture APIs and package 00's
-  merged-appearance shape_split implementation.
+- Existing package 05 sample/fitter/capture APIs and package 00's merged-appearance
+  shape_split implementation.
 
 Fixtures are generated in Rust at test time, under Local Image's GPL-3.0-or-later license;
 no external/proprietary corpus is bundled. Parameters: horizontal lines 100/104/109 px,

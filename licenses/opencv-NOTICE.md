@@ -10,5 +10,5 @@ OpenCV is licensed under Apache-2.0; a copy is in `lightcraft-LICENSE-APACHE`.
 YuNet (Shiqi Yu / OpenCV Zoo) weights: MIT.
 SFace (OpenCV Zoo) weights: Apache-2.0.
 These optional weights are downloaded separately, not distributed in the app.
-Pinned source URLs, SHA-256 and byte counts are in `li_seg::MODELS` and
-`docs/specs/smart-sort.md`. No face data is sent to these sources.
+Pinned source URLs, SHA-256 and byte counts are in `li_seg::faces::{YUNET, SFACE}`.
+No face data is sent to these sources.

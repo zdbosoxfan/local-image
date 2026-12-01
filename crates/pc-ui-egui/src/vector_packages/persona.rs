@@ -1,5 +1,5 @@
-//! Persona shell on the existing toolset store. Original Local Image code; UX follows the
-//! owner decisions in vector-persona-spec §6 and Affinity's documented persona switcher.
+//! Persona shell on the existing toolset store. Original Local Image code; UX follows
+//! Affinity's documented persona switcher.
 //! Feature tools register independently: ids never alias raster Pencil/Gradient/Type.
 
 #[cfg(test)]

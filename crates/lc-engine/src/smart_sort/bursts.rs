@@ -1,4 +1,4 @@
-//! Burst / near-duplicate stacking for Smart Sort (spec item 16). Pure logic, no UI.
+//! Burst / near-duplicate stacking for Smart Sort. Pure logic, no UI.
 //!
 //! Photos are ordered by capture time; a photo joins the current stack when it is within the
 //! strictness' time window of the PREVIOUS photo in the stack and its CLIP embedding has cosine

@@ -233,7 +233,7 @@ fn svg_import_resvg_independent_original_fixture_renders() {
         let source = std::fs::read(fixtures().join(format!("{name}.svg"))).unwrap();
         let tree = usvg::Tree::from_data(&source, &usvg::Options { dpi: 72.0, ..Default::default() }).unwrap();
         let size = tree.size().to_int_size();
-        // Use the quality plan's 8x coverage oracle. tiny-skia's 1px hairline
+        // tiny-skia's 1px hairline
         // antialiasing does not conserve area; 8x box integration compares it
         // meaningfully with pc-vector's exact pixel-area coverage.
         let scale = 8;

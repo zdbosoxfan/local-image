@@ -213,7 +213,7 @@ macro_rules! vector_tools {
     };
 }
 
-// Original Local Image registry, following vector-persona-spec §7. Icons alias the existing
+// Original Local Image registry. Icons alias the existing
 // colour/mono icon system; no upstream brand assets or tool implementation is copied.
 vector_tools![
     ("Move", "Move Tool", "move", None, 0),

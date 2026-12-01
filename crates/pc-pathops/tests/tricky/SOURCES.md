@@ -1,4 +1,4 @@
-# V1-Q original external-oracle inputs
+# Original external-oracle inputs
 
 All 105 SVG inputs and their geometry/parameter descriptions in `manifest.json` are
 original Local Image synthetic fixtures, dedicated under CC0-1.0. No brand assets or
@@ -119,7 +119,6 @@ All 345 pass with unchanged area/Hausdorff/IoU/node/crossing limits and zero rat
 
 ## Sources and licensing
 
-- Local `docs/specs/vector-quality-plan.md` A.1–A.5 and vector architecture section 4.
 - [Inkscape actions](https://wiki.inkscape.org/wiki/Action) and
   [command line](https://wiki.inkscape.org/wiki/Using_the_Command_Line).
 - Official [Offset LPE source](https://inkscape.gitlab.io/inkscape/doxygen/lpe-offset_8cpp_source.html),

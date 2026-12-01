@@ -36,9 +36,8 @@ Pinned references:
 - VectorCraft `d522c1d7be4035bd4f4a84cd6ebfca44f5155092`, MIT OR Apache-2.0,
   [geom/corners.rs](https://github.com/storytold/vectorcraft/blob/d522c1d7be4035bd4f4a84cd6ebfca44f5155092/crates/geom/src/corners.rs)
   and [tools/corners.rs](https://github.com/storytold/vectorcraft/blob/d522c1d7be4035bd4f4a84cd6ebfca44f5155092/crates/tools/src/corners.rs).
-  Verified the local checkout at that pin. Contrary to the older quality-plan description,
-  this upstream module explicitly excludes curved incident edges; the bounded offset-root
-  solver and static curve safety cap are Local Image extensions, not claimed upstream ports.
+  Verified the local checkout at that pin. This upstream module explicitly excludes curved
+  incident edges; the bounded offset-root solver and static curve safety cap are Local Image extensions, not claimed upstream ports.
 - [Affinity Corner Tool](https://affinity.help/designer2/en-US.lproj/pages/Tools/tools_corner.html),
   read 2026-10-10. Drag inward to increase radius, context kind/radius controls, reversible
   live appearance. The data boundary's Straight means sharp/None; Chamfer is its straight cut.
