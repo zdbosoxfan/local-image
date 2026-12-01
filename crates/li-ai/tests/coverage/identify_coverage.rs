@@ -59,32 +59,15 @@ pub fn gguf_bytes(v: &Value) -> Vec<u8> {
     b
 }
 
-/// The safetensors header bytes (8-byte length + JSON) of a fixture.
-pub fn safetensors_bytes(v: &Value) -> Vec<u8> {
-    let mut o = serde_json::Map::new();
-    for (k, t) in v.as_object().unwrap() {
-        match k.as_str() {
-            "__metadata__" => {
-                o.insert(k.clone(), t.clone());
-            }
-            k if k.starts_with("__") => {}
-            _ => {
-                o.insert(k.clone(), json!({"dtype": t["dtype"], "shape": t["shape"], "data_offsets": [0, 0]}));
-            }
-        }
-    }
-    let body = serde_json::to_vec(&Value::Object(o)).unwrap();
-    let mut out = (body.len() as u64).to_le_bytes().to_vec();
-    out.extend(body);
-    out
-}
-
 /// The header of a fixture, read through the real header reader.
 pub fn header(name: &str) -> Header {
     let v = fixture_json(name);
-    let bytes = if v.get("__gguf__").is_some() { gguf_bytes(&v) } else { safetensors_bytes(&v) };
     let p = std::env::temp_dir().join(format!("li-hdr-{}-{}", uuid::Uuid::new_v4().simple(), listed_name(name)));
-    std::fs::write(&p, bytes).unwrap();
+    if v.get("__gguf__").is_some() {
+        std::fs::write(&p, gguf_bytes(&v)).unwrap();
+    } else {
+        li_ai::mock::write_header_only(&p, &v).unwrap();
+    }
     let h = arch::read_header(&p).unwrap_or_else(|e| panic!("{name}: {e:#}"));
     let _ = std::fs::remove_file(&p);
     h
