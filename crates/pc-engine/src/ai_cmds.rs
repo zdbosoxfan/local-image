@@ -755,12 +755,12 @@ mod tests {
 
     #[test]
     #[cfg(target_pointer_width = "64")]
-    fn ds_finding_mask_index_exceeds_u32_without_wrapping() {
+    fn mask_index_exceeds_u32_without_wrapping() {
         assert_eq!(mask_index(70_000, 69_999, 69_999), 4_899_999_999usize);
     }
 
     #[test]
-    fn final_review_bridge_stops_on_unwind_and_preserves_results() {
+    fn bridge_stops_on_unwind_and_preserves_results() {
         let ctx = JobCtl::new();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _: Result<()> = bridged(&ctx, |_| {
