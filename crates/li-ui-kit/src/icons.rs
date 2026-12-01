@@ -80,7 +80,7 @@ fn white(id: usize, style: StrokeStyle) -> Arc<[u8]> {
 pub fn prepared(bytes: &'static [u8], style: StrokeStyle) -> Arc<[u8]> {
     white(source_id(bytes), style)
 }
-pub fn tool_svg(name: &str) -> Option<&'static [u8]> {
+pub(crate) fn tool_svg(name: &str) -> Option<&'static [u8]> {
     Some(registry().assets[*registry().tools.get(name)?].bytes)
 }
 pub fn exists(name: &str) -> bool {
