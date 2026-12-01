@@ -1,7 +1,7 @@
-//! The Library's MCP tools (moved from `lightcraft-mcp`'s `tools.rs`): helpers for the common
-//! loop (import → select → develop → render → export) plus `library_command_list` /
-//! `library_command_run`, which reach every Library command. [`crate::PhotocraftMcp`] serves them
-//! next to the editor's tools; the CLI's `library` subcommands call the same functions.
+//! The Library's MCP tools: helpers for the common loop (import → select → develop → render →
+//! export) plus `library_command_list` / `library_command_run`, which reach every Library command.
+//! [`crate::PhotocraftMcp`] serves them next to the editor's tools; the CLI's `library`
+//! subcommands call the same functions.
 
 use serde_json::{Map, Value, json};
 
