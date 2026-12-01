@@ -19,7 +19,7 @@ const F: Format = Format::Heif;
 
 /// The reason given when this build has no HEIF decoder.
 #[cfg(not(feature = "heif"))]
-pub(crate) const NOT_IN_BUILD: &str = "HEIC/HEIF support isn't included in this build of PhotoCraft";
+pub(crate) const NOT_IN_BUILD: &str = "HEIC/HEIF support isn't included in this build of Local Image";
 
 #[cfg(not(feature = "heif"))]
 pub(crate) fn decode(_bytes: &[u8], _limits: &Limits, _keep_orientation: bool) -> Result<Image, CodecError> {
@@ -108,6 +108,12 @@ mod tests {
         let r = crate::decode(header);
         assert!(matches!(&r, Err(CodecError::Unsupported { format: Format::Heif, reason }) if reason.contains("isn't included in this build")), "{r:?}");
         assert!(!crate::caps(F).read);
+    }
+
+    #[cfg(not(feature = "heif"))]
+    #[test]
+    fn the_missing_heif_reason_names_this_app() {
+        assert_eq!(NOT_IN_BUILD, "HEIC/HEIF support isn't included in this build of Local Image");
     }
 
     #[cfg(feature = "heif")]
