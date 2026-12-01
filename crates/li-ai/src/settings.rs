@@ -142,18 +142,18 @@ impl AiSettings {
         let d = Self::default();
         let mut take_str = |k: &str, def: &str| m.remove(k).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_else(|| def.to_owned());
         let comfy_host = take_str("comfy_host", &d.comfy_host);
-        let comfy_directory = take_str("comfy_directory", "");
-        let comfy_python = take_str("comfy_python", "");
-        let model_directory = take_str("model_directory", "");
+        let comfy_directory = take_str("comfy_directory", &d.comfy_directory);
+        let comfy_python = take_str("comfy_python", &d.comfy_python);
+        let model_directory = take_str("model_directory", &d.model_directory);
         let setup_mode = take_str("setup_mode", &d.setup_mode);
-        let comfy_port = m.remove("comfy_port").and_then(|v| v.as_u64()).filter(|p| (1..=65535).contains(p)).unwrap_or(8188) as u16;
+        let comfy_port = m.remove("comfy_port").and_then(|v| v.as_u64()).and_then(|p| u16::try_from(p).ok()).filter(|&p| p != 0).unwrap_or(d.comfy_port);
         let mut take_bool = |k: &str, def: bool| m.remove(k).and_then(|v| v.as_bool()).unwrap_or(def);
-        let hardware_guide_dismissed = take_bool("hardware_guide_dismissed", false);
-        let lora_show_adult_content = take_bool("lora_show_adult_content", false);
-        let auto_start = m.remove("auto_start_comfy").and_then(|value| value.as_bool()).unwrap_or(d.auto_start);
-        let cloud_confirm_each_run = m.remove("cloud_confirm_each_run").and_then(|value| value.as_bool()).unwrap_or(d.cloud_confirm_each_run);
+        let hardware_guide_dismissed = take_bool("hardware_guide_dismissed", d.hardware_guide_dismissed);
+        let lora_show_adult_content = take_bool("lora_show_adult_content", d.lora_show_adult_content);
+        let auto_start = take_bool("auto_start_comfy", d.auto_start);
+        let cloud_confirm_each_run = take_bool("cloud_confirm_each_run", d.cloud_confirm_each_run);
         let cloud_session_cap_images =
-            m.remove("cloud_session_cap_images").and_then(|value| value.as_u64()).map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX));
+            m.remove("cloud_session_cap_images").and_then(|v| v.as_u64()).map_or(d.cloud_session_cap_images, |n| u32::try_from(n).unwrap_or(u32::MAX));
         Self {
             comfy_host,
             comfy_port,
