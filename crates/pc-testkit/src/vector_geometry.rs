@@ -176,7 +176,7 @@ mod tests;
 mod coverage_regression {
     use super::*;
     #[test]
-    fn geometry31_coverage_iou_preserves_half_pixel_boundaries_and_detects_loss() -> Result<(), String> {
+    fn coverage_iou_preserves_half_pixel_boundaries_and_detects_loss() -> Result<(), String> {
         assert!(coverage_iou(&[0.5, 0.5], &[0.5 - 1e-7, 0.5 + 1e-7])? > 0.999);
         assert!(coverage_iou(&[0.5, 0.5], &[0.4, 0.6])? < 0.999);
         assert_eq!(coverage_iou(&[0., 0.], &[0., 0.])?, 1.);

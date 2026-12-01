@@ -53,7 +53,7 @@ fn geometry_oracles_detect_crossing_and_distance() -> TestResult {
 }
 
 #[test]
-fn ds_finding_intersection_parameters_locate_original_cubics() {
+fn intersection_parameters_locate_original_cubics() {
     use kurbo::{CubicBez, ParamCurve};
     use photocraft_doc::Knot;
     use photocraft_geom::Point;

@@ -112,7 +112,7 @@ fn reference_paths(svg: &str) -> Result<Vec<Path>, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn geometry31_svg_normalizer_preserves_transforms_holes_and_cubic_handles() -> TestResult {
+fn svg_normalizer_preserves_transforms_holes_and_cubic_handles() -> TestResult {
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><g transform="translate(4 6) scale(2)"><path fill-rule="evenodd" d="M0 0 H16 V16 H0 Z M4 4 H12 V12 H4 Z"/><path d="M0 0 C2 3 4 5 6 0 Z"/></g></svg>"#;
     let paths = reference_paths(svg)?;
     assert_eq!(paths.len(), 2);
@@ -132,7 +132,7 @@ fn geometry31_svg_normalizer_preserves_transforms_holes_and_cubic_handles() -> T
 
 #[test]
 #[ignore = "normalizes externally generated Inkscape references; run after regenerating them"]
-fn geometry31_prepare_inkscape_sidecars() -> TestResult {
+fn prepare_inkscape_sidecars() -> TestResult {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pc-pathops/tests/tricky");
     let manifest: Value = serde_json::from_str(&std::fs::read_to_string(root.join("manifest.json"))?)?;
     // The generation record holds the actual --version result and every executed action recipe.
@@ -188,7 +188,7 @@ fn geometry31_prepare_inkscape_sidecars() -> TestResult {
 }
 
 #[test]
-fn geometry31_svg_normalizer_preserves_thin_regions_and_accurate_arcs() -> TestResult {
+fn svg_normalizer_preserves_thin_regions_and_accurate_arcs() -> TestResult {
     let p = reference_paths(r#"<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><path d="M40 8 H40.0001 V80 H40 Z"/></svg>"#)?;
     assert!((crate::vector::area(&p[0], FillRule::NonZero)? - 0.0072).abs() < 1e-10);
     let p =

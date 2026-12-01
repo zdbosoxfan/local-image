@@ -729,7 +729,7 @@ mod tests {
     }
 
     #[test]
-    fn ds_finding_extreme_field_reach_matches_whole_region() {
+    fn extreme_field_reach_matches_whole_region() {
         let region = Rect::new(-4, -3, 12, 9);
         let shape: Vec<_> = (0..192).map(|i| if i % 16 > 5 { 1.0 } else { 0.0 }).collect();
         let kind = FieldKind::Outside;
