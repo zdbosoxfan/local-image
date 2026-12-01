@@ -1150,7 +1150,7 @@
         {
           "name": "LightCraft",
           "used_for": "Format detection from leading bytes.",
-          "upstream": "crates/codecs/src/sniff.rs",
+          "upstream": "crates/codecs/src/sniff.rs (adapted)",
           "commit": "90361935ba594b304add856429228af90764baa4",
           "ours": "crates/lc-codecs/src/sniff.rs",
           "licence": "MIT OR Apache-2.0",
@@ -1610,7 +1610,7 @@
         {
           "name": "LightCraft",
           "used_for": "The per-pixel stage: everything after the spatial planes are ready, in one parallel pass.",
-          "upstream": "crates/pipeline/src/finish.rs",
+          "upstream": "crates/pipeline/src/finish.rs (adapted)",
           "commit": "439cbd6ca0732fbfde1445e1c86999996b6476be",
           "ours": "crates/lc-pipeline/src/finish.rs",
           "licence": "MIT OR Apache-2.0",
@@ -1930,7 +1930,7 @@
         {
           "name": "LightCraft",
           "used_for": "Headless tests of the Masking and Remove tools on the photo: overlay keys, pins, spot editing.",
-          "upstream": "crates/ui-egui/src/tests_masking.rs",
+          "upstream": "crates/ui-egui/src/tests_masking.rs (adapted: adds local tests)",
           "commit": "d716d74af51a1e40a754a6eea71a6ffb16a06d6f",
           "ours": "crates/lc-ui-egui/src/tests_masking.rs",
           "licence": "MIT OR Apache-2.0",
@@ -2138,7 +2138,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "Destructive tone and colour adjustments that need more than a per-pixel formula: Shadows/Highlights, Replace Color, Match Color and HDR Toning (Image › Adjustments).",
-          "upstream": "crates/algo/src/tone.rs",
+          "upstream": "crates/algo/src/tone.rs (local deviation: luma uses li_color::convert::rgb_to_gray)",
           "commit": "385e8979de6c2f208ea3e43ab7f6bf91becc4f62",
           "ours": "crates/pc-algo/src/tone.rs",
           "licence": "MIT OR Apache-2.0",
@@ -2689,7 +2689,7 @@
         },
         {
           "name": "PhotoCraft",
-          "upstream": "crates/gpu/src/plan/lower.rs",
+          "upstream": "crates/gpu/src/plan/lower.rs (adapted)",
           "commit": "6ebc0180da928646d683e244f147620cd8baba43",
           "ours": "crates/pc-gpu/src/plan/adjustment.rs",
           "licence": "MIT OR Apache-2.0",
@@ -13625,7 +13625,7 @@
         },
         {
           "name": "LightCraft",
-          "used_for": "LR-BEHAV-TOAST: menu commands' toasts show",
+          "used_for": "LR-BEHAV-TOAST: menu commands' toasts show (partial: the menus.rs fix; the tests_panels.rs test is not ported)",
           "commit": "3d7595256248c0c8532c155e37e44fc29d3106ad",
           "ours": "crates/lc-ui-egui/src/menus.rs",
           "licence": "MIT OR Apache-2.0",
@@ -13638,7 +13638,7 @@
         },
         {
           "name": "LightCraft",
-          "used_for": "LR-BEHAV-TOAST: Auto-Tag from Tracklog's toast shows too",
+          "used_for": "LR-BEHAV-TOAST: Auto-Tag from Tracklog's toast shows too (partial: the menus.rs fix; the tests_panels.rs test is not ported)",
           "commit": "e2aa4d97627cc4000226ab03db630698536f1147",
           "ours": "crates/lc-ui-egui/src/menus.rs",
           "licence": "MIT OR Apache-2.0",
@@ -13690,7 +13690,7 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "fix(algo): seam carving never panics on degenerate input; NaN never steers seams",
+          "used_for": "fix(algo): seam carving never panics on degenerate input; NaN never steers seams (adapted into the local carver; the proxy_rebuild_observes_cancellation test is not ported)",
           "commit": "b8b8483bf9b5af858bb44ead80dafebc31f42d7a",
           "ours": "crates/pc-algo/src/seam.rs",
           "licence": "MIT OR Apache-2.0",
@@ -13704,7 +13704,7 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "fix(algo): seam carving review follow-ups; infinite protection protects in the height pass",
+          "used_for": "fix(algo): seam carving review follow-ups; infinite protection protects in the height pass (adapted into the local carver; bench_seam.rs is not ported)",
           "commit": "615f9d66589cae9dc1e28469aaf9b69623414eb2",
           "ours": "crates/pc-algo/src/seam.rs",
           "licence": "MIT OR Apache-2.0",
@@ -13814,7 +13814,7 @@
         },
         {
           "name": "LightCraft",
-          "used_for": "Imported LUTs no longer leave a copy in the temp folder without a library on disk (part of #1952)",
+          "used_for": "Imported LUTs no longer leave a copy in the temp folder without a library on disk (part of #1952) (adapted with da008ce53c38; its test is the local profile_import_reports_unusable_inputs_and_writes_no_temp_copy)",
           "commit": "38973dba3a7ab5d762b11d3e88553b35cda83558",
           "ours": "crates/lc-engine/src/cmd/lut_profiles.rs",
           "licence": "MIT OR Apache-2.0",
