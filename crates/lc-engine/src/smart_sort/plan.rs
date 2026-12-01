@@ -445,4 +445,54 @@ mod ds_tests {
         assert!(guard.check(&parent.display().to_string()).is_err());
         assert!(guard.check(&parent.join("exports").display().to_string()).is_ok());
     }
+
+    fn add_named_photo(s: &mut crate::Session) -> PhotoId {
+        let id = s.catalog.alloc_photo_id();
+        let mut photo =
+            lightcraft_catalog::Photo::new(id, lightcraft_catalog::Source::Demo { scene: 1 }, "frame-7.jpg", "JPEG", 64, 48, "2026-10-09");
+        photo.captured = Some("2026-10-09T09:00:00".into());
+        photo.meta.camera = "Cam X".into();
+        let region = |kind, name: &str| lightcraft_meta::Region {
+            rect: lightcraft_geom::Rect { x0: 0.1, y0: 0.1, x1: 0.3, y1: 0.3 },
+            kind,
+            name: Some(name.into()),
+            description: None,
+            auto: false,
+        };
+        photo.meta.regions = vec![region(lightcraft_meta::RegionKind::Pet, "Rex"), region(lightcraft_meta::RegionKind::Face, "Jane")];
+        s.commit("test photo", lightcraft_catalog::Op::AddPhoto { photo: Box::new(photo) }).unwrap();
+        id
+    }
+
+    #[test]
+    fn preset_tokens_fill_folder_paths_and_file_names_from_each_photo() {
+        let mut s = crate::Session::with_demo();
+        let id = add_named_photo(&mut s);
+        let mut preset = SortPreset {
+            event_name: "Launch".into(),
+            folder_pattern: "{event}/{person}/{session}".into(),
+            file_pattern: "{folder}_{session}_{camera}_{person}_{date}_{original}_{seq:2}".into(),
+            ..Default::default()
+        };
+        preset.sessions.enabled = true;
+        preset.sessions.names.insert("2026-10-09T09:00:00".into(), "Morning".into());
+        let sessions = super::super::sessions::split_sessions(&s.catalog, &[id], &preset.sessions);
+        let folders = [Folder { name: "A".into(), ids: vec![id] }, Folder { name: "B".into(), ids: vec![id] }];
+
+        let resolved: Vec<_> = resolve_tokens(&s.catalog, &folders, &preset, &sessions).unwrap().into_iter().map(|f| f.name).collect();
+        let path = |last: &str| ["Launch", "Jane", last].iter().collect::<std::path::PathBuf>().to_string_lossy().into_owned();
+        assert_eq!(resolved, [path("Morning"), path("Morning (2)")]);
+
+        let options = crate::export::ExportOptions { start_number: 5, ..Default::default() };
+        let dir = std::env::temp_dir().join("smart-sort-plan-tokens");
+        let items = prepare_preset(&mut s, &folders, &options, &dir.to_string_lossy(), &preset, &sessions).unwrap();
+        let files: Vec<_> = items.iter().map(|i| (i.subfolder.clone().unwrap(), i.file_name.clone())).collect();
+        assert_eq!(
+            files,
+            [
+                (resolved[0].clone(), "A_Morning_Cam X_Jane_2026-10-09_frame-7_05.jpg".to_string()),
+                (resolved[1].clone(), "B_Morning_Cam X_Jane_2026-10-09_frame-7_05.jpg".to_string()),
+            ]
+        );
+    }
 }
