@@ -134,7 +134,5 @@ fn the_canvas_shows_the_committed_stroke_while_it_is_drawn() {
         let d = max_diff(&drawing, &done);
         assert!(d <= 1, "{c:?}: the canvas changed by {d}/255 on release");
     }
-    if !gpu_seen {
-        eprintln!("note: the GPU compositor fell back to the CPU for every case");
-    }
+    assert!(gpu_seen, "the GPU compositor fell back to the CPU for every case");
 }
