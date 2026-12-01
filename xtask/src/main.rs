@@ -60,10 +60,15 @@
 //!     per line) on a throwaway worktree of HEAD, printed as a table: clean, merged (three-way),
 //!     conflict, refused or error, and files placed by following renames. Run it after each change
 //!     to `port` and compare with the file. Writes nothing to our branch or the clones; never fetches.
-//! cargo xtask upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV]
+//! cargo xtask upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV] [--by-file | --cosmetic | --shim | --list-upstream-only]
 //!     a markdown table of how each mapped directory of our committed tree differs from the
 //!     upstream at REV (default: its review cutoff): identical, changed and one-sided files, and
-//!     a line count of each side's lines the other lacks. Writes nothing.
+//!     a line count of each side's lines the other lacks. --by-file lists each changed file with
+//!     the lines only we have, most first; --cosmetic the changed Rust files that differ from
+//!     the upstream (after docs/upstream-idents.toml) only in whitespace outside literals,
+//!     trailing commas, top-level `use` order or comments; --shim each directory's identical
+//!     files and shared lines without and with docs/upstream-idents.toml; --list-upstream-only
+//!     the upstream files under mapped directories that we lack. Writes nothing.
 //! cargo xtask upstream-report [--upstream-dir DIR] [--rows N]
 //!     markdown: each storytold upstream's commits past its review cutoff, as `port` would take
 //!     them (mapped, unmapped, skipped paths only, already ported); --rows lists only the oldest N
@@ -625,7 +630,7 @@ const USAGE: &str = "usage: cargo xtask <task>
   upstream-reviewed <repo> <sha> [--upstream-dir DIR]
   port <repo> <sha> [--upstream-dir DIR] [--dry-run | --allow-delete | --record [--files A,B]]
   port-sample [--upstream-dir DIR] [--list FILE]
-  upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV]
+  upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV] [--by-file | --cosmetic | --shim | --list-upstream-only]
   adopt-move <repo> <sha> [--upstream-dir DIR]
   adopt-split <repo> <sha> [--upstream-dir DIR]
   upstream-report [--upstream-dir DIR] [--rows N]
@@ -657,7 +662,8 @@ fn main() -> Result<()> {
             _ => bail!("{USAGE}"),
         },
         Some("upstream-drift") => {
-            print!("{}", upstream::upstream_drift(&root(), &upstream_dir(), value("--repo").as_deref(), value("--rev").as_deref())?);
+            let listing = upstream::DriftListing::from_args(&args[1..])?;
+            print!("{}", upstream::upstream_drift(&root(), &upstream_dir(), value("--repo").as_deref(), value("--rev").as_deref(), listing)?);
             Ok(())
         }
         Some("upstream-report") => upstream_report::run(&root(), &upstream_dir(), value("--rows").as_deref()),

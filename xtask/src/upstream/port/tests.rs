@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use super::super::test_support::{blob_less_clone, commit_all, git, temp_dir, write_file};
-use super::super::{UPSTREAMS, upstream_drift};
+use super::super::{DriftListing, UPSTREAMS, upstream_drift};
 use super::*;
 
 mod routes;
@@ -1447,7 +1447,7 @@ fn upstream_drift_counts_files_and_lines() -> Result<()> {
     f.write(&f.ours, "docs/PORTS.md", &format!("| Upstream | Reviewed up to |\n|---|---|\n| PhotoCraft | `{rev}` |\n"));
     f.commit_ours("our side");
 
-    let table = upstream_drift(&f.ours, &f.dir.join("upstream"), Some("photocraft"), None)?;
+    let table = upstream_drift(&f.ours, &f.dir.join("upstream"), Some("photocraft"), None, DriftListing::Summary)?;
     assert_eq!(
         table,
         format!(
@@ -1459,6 +1459,9 @@ fn upstream_drift_counts_files_and_lines() -> Result<()> {
         )
     );
     assert_eq!(git(&f.ours, &["status", "--porcelain"]), "");
-    assert!(format!("{:#}", upstream_drift(&f.ours, &f.dir.join("upstream"), Some("photocraft"), Some("0000000")).unwrap_err()).contains("fetch origin"));
+    assert!(
+        format!("{:#}", upstream_drift(&f.ours, &f.dir.join("upstream"), Some("photocraft"), Some("0000000"), DriftListing::Summary).unwrap_err())
+            .contains("fetch origin")
+    );
     Ok(())
 }
