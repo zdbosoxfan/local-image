@@ -1,4 +1,4 @@
-//! Owner-approved pin downloads and real ComfyUI app-path quality/timing probe.
+//! Downloads the pinned restoration models, or probes quality and timing on the real ComfyUI app path.
 //! cargo run --offline -p li-ai --example restoration_probe -- download|run
 use std::path::PathBuf;
 use std::time::Instant;

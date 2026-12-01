@@ -62,7 +62,7 @@ pub fn excluded(text: &str) -> bool {
 }
 
 /// Conservative name recognition: generic Epoch99/last.ckpt files need a named folder/node.
-/// LEDNet and earlier GFPGAN/RestoreFormer versions are not the owner-approved BYO models.
+/// LEDNet, GFPGAN before v1.4 and RestoreFormer before ++ are not recognised.
 pub fn recognise(text: &str) -> Option<Kind> {
     if excluded(text) {
         return None;

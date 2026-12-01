@@ -215,8 +215,8 @@ mod tests {
         assert!(save(&dir, Method::Faithful, Some(custom.clone())).is_err());
         assert!(matches!(&custom, Choice::Custom { scale: 2, tile: 32, .. }));
         let input = image::RgbaImage::from_pixel(17, 13, image::Rgba([30, 100, 200, 255]));
-        // Model import/validation retains its independent CPU reference test. The app route
-        // follows the owner's GPU/NPU-only policy and must refuse a legacy CPU selection.
+        // The imported model still runs on the CPU reference path; the app route is GPU/NPU
+        // only and must refuse a CPU backend.
         let reference_model = load_custom(&dir, &custom).unwrap();
         let rgb = image::DynamicImage::ImageRgba8(input.clone()).to_rgb8();
         let out = reference_model.run(&rgb, &|| Ok(()), &|_, _| {}).unwrap();
