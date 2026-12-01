@@ -665,11 +665,11 @@ mod tests {
         remove.mode = SpotMode::Remove;
         let mut same = damaged.clone();
         apply(&mut same, &[remove], &frame, frame.px_per_long(w));
-        assert_eq!(same.data, new.data, "legacy Remove and Heal share one result");
+        assert_eq!(same.data, new.data, "Remove and Heal share one result");
     }
 
     #[test]
-    fn legacy_feather_opacity_and_zero_opacity_are_preserved() {
+    fn heal_feather_and_opacity_blend_and_zero_opacity_changes_nothing() {
         let (w, h) = (48, 40);
         let base = synthetic(w, h);
         let frame = Frame::new(w, h, &DevelopSettings::default(), true);
