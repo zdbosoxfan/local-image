@@ -11,7 +11,7 @@
 //! and height (u32 LE), then zlib-deflated u16 LE samples, interleaved. Encoding 1 stores colour
 //! as `√(v / 16)` (linear 0..16, fine steps in the shadows) and alpha linearly.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -131,6 +131,8 @@ struct State {
 static STATE: RwLock<Option<State>> = RwLock::new(None);
 /// Whether a file exists, as last seen (so the UI never stats files every frame).
 static EXISTS: Mutex<Option<HashMap<(Kind, String), bool>>> = Mutex::new(None);
+/// Files already reported unreadable or damaged.
+static DAMAGED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
     let mut g = STATE.write().unwrap_or_else(|e| e.into_inner());
@@ -202,12 +204,27 @@ fn put_samples(kind: Kind, key: &str, width: usize, height: usize, channels: usi
     Ok(())
 }
 
+/// The file under `key` in `root`. An unreadable or damaged one reads as missing and is logged once.
+fn read(kind: Kind, key: &str, root: &Path) -> Option<Raster> {
+    let p = path(root, kind, key);
+    let r = match std::fs::read(&p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        r => r.map_err(|e| e.to_string()).and_then(|b| decode(&b)),
+    };
+    r.inspect_err(|e| {
+        if DAMAGED.lock().unwrap_or_else(|e| e.into_inner()).insert(p.clone()) {
+            log::warn!("{}: {e}; shown as missing", p.display());
+        }
+    })
+    .ok()
+}
+
 /// The result stored in the `Patches` folder `root` under `key`.
 pub fn get_at(kind: Kind, key: &str, root: &Path) -> Option<Raster> {
     if !valid_key(key) {
         return None;
     }
-    std::fs::read(path(root, kind, key)).ok().and_then(|b| decode(&b).ok())
+    read(kind, key, root)
 }
 
 /// The result stored under `key` (in memory, or in the open library's folder), if any.
@@ -218,8 +235,7 @@ pub fn get(kind: Kind, key: &str) -> Option<Arc<Raster>> {
     if let Some(r) = STATE.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|s| s.mem.get(&(kind, key.to_owned())).cloned()) {
         return Some(r);
     }
-    let root = root()?;
-    let r = std::fs::read(path(&root, kind, key)).ok().and_then(|b| decode(&b).ok());
+    let r = read(kind, key, &root()?);
     note_exists(kind, key, r.is_some());
     r.map(Arc::new)
 }
@@ -323,6 +339,41 @@ mod tests {
         let back = get_at(Kind::Remove, &key2, &dir).unwrap();
         assert_eq!((back.width, back.channels), (37, 3));
         assert!(put(Kind::Remove, "../../x", &raster(4), Some(&dir)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    struct Warnings;
+
+    impl log::Log for Warnings {
+        fn enabled(&self, m: &log::Metadata) -> bool {
+            m.level() <= log::Level::Warn
+        }
+        fn log(&self, r: &log::Record) {
+            if self.enabled(r.metadata()) {
+                WARNINGS.lock().unwrap_or_else(|e| e.into_inner()).push(r.args().to_string());
+            }
+        }
+        fn flush(&self) {}
+    }
+
+    #[test]
+    fn a_damaged_file_reads_as_missing_and_is_logged_once_with_its_reason() {
+        static LOGGER: Warnings = Warnings;
+        log::set_logger(&LOGGER).expect("no other logger in this test binary");
+        log::set_max_level(log::LevelFilter::Warn);
+        let dir = std::env::temp_dir().join(format!("lc-enhance-store-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let key = key_of(&["store-test-damaged", &std::process::id().to_string()]);
+        put(Kind::Remove, &key, &raster(4), Some(&dir)).unwrap();
+        let file = dir.join("remove").join(format!("{key}.lip"));
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::write(&file, &bytes[..bytes.len() / 2]).unwrap();
+        assert!(get_at(Kind::Remove, &key, &dir).is_none() && get_at(Kind::Remove, &key, &dir).is_none());
+        let logged: Vec<String> = WARNINGS.lock().unwrap().iter().filter(|m| m.contains(&key)).cloned().collect();
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert!(logged[0].contains("damaged patch file"), "{logged:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
