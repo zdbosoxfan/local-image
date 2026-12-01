@@ -31,15 +31,15 @@ impl Writer<'_, '_, '_> {
                 krilla::text::Font::new(data.into(), f.font.index)
             })
             .collect::<Option<Vec<_>>>();
-        if self.opts.text_as_curves || warp.is_some() || layout.vertical || fonts.is_none() || ranges.is_none() {
-            if !self.opts.text_as_curves {
-                self.warn("text outlines", "Text without an embeddable font or exact public glyph-to-Unicode mapping was converted to pc-text outlines.");
+        let (fonts, ranges) = match (fonts, ranges) {
+            (Some(fonts), Some(ranges)) if !self.opts.text_as_curves && warp.is_none() && !layout.vertical => (fonts, ranges),
+            _ => {
+                if !self.opts.text_as_curves {
+                    self.warn("text outlines", "Text without an embeddable font or exact public glyph-to-Unicode mapping was converted to pc-text outlines.");
+                }
+                return self.outlines(s, t, &layout, warp.as_ref());
             }
-            self.outlines(s, t, &layout, warp.as_ref())?;
-            return Ok(());
-        }
-        let fonts = fonts.ok_or_else(|| invalid("font preflight disappeared"))?;
-        let ranges = ranges.ok_or_else(|| invalid("glyph mapping disappeared"))?;
+        };
         s.push_transform(&affine(t.transform));
         let result = (|| {
             for (g, range) in layout.glyphs.iter().zip(ranges) {
