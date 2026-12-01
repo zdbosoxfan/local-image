@@ -158,25 +158,14 @@ fn spot_threshold_monotonic_and_bounded() {
     assert!(t0 > t50);
     assert!(t50 > t100);
 
-    // Exact values from the implementation:
-    // t=0   -> 0.01 + 0.2 * 1.0^2 = 0.21
-    // t=50  -> 0.01 + 0.2 * 0.5^2 = 0.06
-    // t=100 -> 0.01 + 0.2 * 0.0^2 = 0.01
-    // Use approximate equality to account for f32 rounding.
     let eps = 1e-6;
     assert!((t0 - 0.21_f32).abs() < eps, "t0 was {t0}, expected ~0.21");
     assert!((t50 - 0.06_f32).abs() < eps, "t50 was {t50}, expected ~0.06");
     assert!((t100 - 0.01_f32).abs() < eps, "t100 was {t100}, expected ~0.01");
-
-    // Loose range sanity checks.
-    assert!(t0 > 0.20 && t0 < 0.22);
-    assert!(t50 > 0.05 && t50 < 0.07);
-    assert!(t100 > 0.005 && t100 < 0.015);
 }
 
 #[test]
 fn spot_threshold_clamps_above_100() {
     assert_eq!(spot_threshold(100), spot_threshold(150));
     assert_eq!(spot_threshold(100), spot_threshold(255));
-    assert_eq!(spot_threshold(0), spot_threshold(0));
 }
