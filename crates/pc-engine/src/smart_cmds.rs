@@ -296,11 +296,7 @@ pub fn source_image_in_profile(file_name: &str, bytes: &[u8], fmt: PixelFormat, 
     }
     let doc = decode_source(file_name, bytes)?;
     let projected = crate::vector_integration::project_for_output(&doc)?;
-    let surface = plain_image_surface(&projected, fmt, target)?;
-    let surface = match surface {
-        Some(surface) => surface,
-        None => flattened_surface(&projected, fmt, target)?,
-    };
+    let surface = source_surface(&projected, fmt, target)?;
     let image = SourceImage { surface: Arc::new(surface), bounds: doc.bounds() };
     cache_put(key, image.clone());
     Ok(image)
@@ -316,14 +312,15 @@ fn developed_image_in_profile(file_name: &str, bytes: &[u8], fmt: PixelFormat, s
         return Ok(image);
     }
     let doc = crate::develop_layer_cmds::developed_doc(file_name, bytes, settings)?;
-    let surface = plain_image_surface(&doc, fmt, target)?;
-    let surface = match surface {
-        Some(surface) => surface,
-        None => flattened_surface(&doc, fmt, target)?,
-    };
+    let surface = source_surface(&doc, fmt, target)?;
     let image = SourceImage { surface: Arc::new(surface), bounds: doc.bounds() };
     cache_put(key, image.clone());
     Ok(image)
+}
+
+/// A plain raster crosses directly into `target`; anything else is flattened first.
+fn source_surface(doc: &Document, fmt: PixelFormat, target: &Profile) -> Result<Surface> {
+    plain_image_surface(doc, fmt, target)?.map_or_else(|| flattened_surface(doc, fmt, target), Ok)
 }
 
 /// A plain raster can cross directly between device profiles. Going through an
