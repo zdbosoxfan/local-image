@@ -61,7 +61,7 @@ pub fn area(path: &Path, rule: FillRule) -> Result<f64, String> {
 
 /// Exact squared Euclidean distance to the nearest true pixel center (in grid units).
 /// An empty feature set produces infinity. No chamfer approximation or geometry engine.
-pub fn euclidean_distance_transform(mask: &[bool], width: usize, height: usize) -> Result<Vec<f64>, String> {
+fn euclidean_distance_transform(mask: &[bool], width: usize, height: usize) -> Result<Vec<f64>, String> {
     if width == 0 || height == 0 || width.checked_mul(height) != Some(mask.len()) {
         return Err("invalid distance-transform dimensions".into());
     }

@@ -323,4 +323,4 @@ pub fn self_intersections(path: &Path) -> Vec<(usize, usize, f64, f64)> {
 }
 
 mod geometry;
-pub use geometry::{area, euclidean_distance_transform, offset_mask};
+pub use geometry::{area, offset_mask};
