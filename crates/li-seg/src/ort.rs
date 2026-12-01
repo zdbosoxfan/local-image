@@ -331,6 +331,7 @@ pub(crate) struct Output {
 struct Raw {
     session: Owned<OrtSession>,
     provider: Provider,
+    threads: c_int,
     inputs: Vec<CString>,
     /// Each input's dimensions; -1 for a free one.
     input_dims: Vec<Vec<i64>>,
@@ -338,13 +339,20 @@ struct Raw {
 }
 
 /// A model open in ONNX Runtime. It moves to the CPU, for good, when another provider fails a
-/// run or returns a value that is not finite.
+/// run or returns a value that is not finite, and is opened again when the power source changes
+/// its [`threads`].
 pub(crate) struct Session {
     rt: &'static Runtime,
     label: String,
-    /// The model, and its file while it may have to be opened again on the CPU.
-    open: RwLock<(Raw, Option<PathBuf>)>,
+    path: PathBuf,
+    open: RwLock<Raw>,
     timed: AtomicBool,
+}
+
+/// ONNX Runtime's threads for a model: one on battery, as tract runs there (`cpu_compute`), else
+/// the machine's.
+fn threads(conserving: bool) -> c_int {
+    if conserving { 1 } else { c_int::try_from(lightcraft_sysmem::profile().threads).unwrap_or(0) }
 }
 
 /// The model at `path` open on the first provider of the runtime's that takes it, or `None` (said in the
@@ -358,12 +366,10 @@ impl Session {
     /// The model at `path` open on the first of `providers` that takes it.
     pub(crate) fn open_on(rt: &'static Runtime, path: PathBuf, label: &str, providers: &[Provider]) -> Result<Self> {
         let mut failed = anyhow!("no provider to try");
+        let threads = threads(lightcraft_sysmem::power::conserving());
         for &provider in providers {
-            match Raw::open(rt, &path, provider) {
-                Ok(raw) => {
-                    let path = (provider != Provider::Cpu).then_some(path);
-                    return Ok(Self { rt, label: label.to_owned(), open: RwLock::new((raw, path)), timed: AtomicBool::new(false) });
-                }
+            match Raw::open(rt, &path, provider, threads) {
+                Ok(raw) => return Ok(Self { rt, label: label.to_owned(), path, open: RwLock::new(raw), timed: AtomicBool::new(false) }),
                 Err(e) => {
                     log::info!("{label}: {} could not open it: {e:#}", provider.name());
                     failed = e;
@@ -373,24 +379,39 @@ impl Session {
         Err(failed)
     }
 
+    /// Opens the model again with `threads`, and on the CPU when `to_cpu`, unless it is open so.
+    fn reopen(&self, to_cpu: bool, threads: c_int) -> Result<()> {
+        let mut open = self.open.write().unwrap_or_else(PoisonError::into_inner);
+        let provider = if to_cpu { Provider::Cpu } else { open.provider };
+        if (open.provider, open.threads) != (provider, threads) {
+            log::info!("{}: opening it again on {} with {threads} threads", self.label, provider.name());
+            *open = Raw::open(self.rt, &self.path, provider, threads)?;
+        }
+        Ok(())
+    }
+
     /// The provider the model runs on now.
     #[cfg(test)]
     pub(crate) fn provider(&self) -> Provider {
-        self.open.read().unwrap_or_else(PoisonError::into_inner).0.provider
+        self.open.read().unwrap_or_else(PoisonError::into_inner).provider
     }
 
     /// Input `index`'s dimensions, -1 where free.
     pub(crate) fn input_dims(&self, index: usize) -> Vec<i64> {
-        self.open.read().unwrap_or_else(PoisonError::into_inner).0.input_dims.get(index).cloned().unwrap_or_default()
+        self.open.read().unwrap_or_else(PoisonError::into_inner).input_dims.get(index).cloned().unwrap_or_default()
     }
 
     /// Runs the model on `inputs` (in the model's order) for its first output. `stop()` is asked
     /// while it runs, and `true` ends the run with [`Cancelled`].
     pub(crate) fn run(&self, inputs: &[Input<'_>], stop: &dyn Fn() -> bool) -> Result<Output> {
         let started = Instant::now();
+        let threads = threads(lightcraft_sysmem::power::conserving());
+        if self.open.read().unwrap_or_else(PoisonError::into_inner).threads != threads {
+            self.reopen(false, threads)?;
+        }
         let (ran, provider) = {
             let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
-            (self.run_on(&open.0, inputs, stop), open.0.provider)
+            (self.run_on(&open, inputs, stop), open.provider)
         };
         let ran = match ran {
             Ok(out) if provider != Provider::Cpu && !out.data.iter().all(|v| v.is_finite()) => Err(anyhow!("its output is not finite")),
@@ -401,16 +422,9 @@ impl Session {
             Err(e) if provider == Provider::Cpu || crate::is_cancelled(&e) => return Err(e),
             Err(e) => {
                 log::warn!("{}: {} failed it ({e:#}); it runs on the CPU from now on", self.label, provider.name());
-                {
-                    let mut open = self.open.write().unwrap_or_else(PoisonError::into_inner);
-                    if open.0.provider != Provider::Cpu {
-                        let path = open.1.as_ref().context("the model's path is gone")?;
-                        open.0 = Raw::open(self.rt, path, Provider::Cpu)?;
-                        open.1 = None;
-                    }
-                }
+                self.reopen(true, threads)?;
                 let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
-                (self.run_on(&open.0, inputs, stop)?, Provider::Cpu)
+                (self.run_on(&open, inputs, stop)?, Provider::Cpu)
             }
         };
         let ms = started.elapsed().as_millis();
@@ -536,7 +550,7 @@ impl Call {
 }
 
 impl Raw {
-    fn open(rt: &Runtime, path: &Path, provider: Provider) -> Result<Self> {
+    fn open(rt: &Runtime, path: &Path, provider: Provider, threads: c_int) -> Result<Self> {
         let api = rt.api;
         // SAFETY (unmarked blocks below): API calls on the live options and session made here,
         // with out-pointers to locals; each object is released by its `Owned`.
@@ -544,7 +558,6 @@ impl Raw {
         check(api, unsafe { api.create_session_options(&mut options) })?;
         let options = Owned::new(api, options, Api::release_session_options);
         check(api, unsafe { api.set_graph_optimization_level(options.ptr, api::OPTIMIZE_ALL) })?;
-        let threads = c_int::try_from(lightcraft_sysmem::profile().threads).unwrap_or(0);
         check(api, unsafe { api.set_intra_op_threads(options.ptr, threads) })?;
         rt.append(options.ptr, provider)?;
         let path = path_arg(path)?;
@@ -583,7 +596,7 @@ impl Raw {
         }
         let output = name(Api::session_output_name, 0)?;
         ensure!(typed(Api::session_output_type_info, 0)?.0 == api::FLOAT, "output {} is not float32", output.to_string_lossy());
-        Ok(Self { session, provider, inputs, input_dims, output })
+        Ok(Self { session, provider, threads, inputs, input_dims, output })
     }
 }
 
@@ -652,6 +665,12 @@ mod tests {
         if cfg!(target_os = "macos") {
             assert_eq!(bundled[1], Path::new("/Applications/Local Image.app/Contents/Frameworks").join(LIBRARY));
         }
+    }
+
+    #[test]
+    fn one_thread_on_battery_as_on_tract() {
+        assert_eq!(threads(true), 1);
+        assert_eq!(threads(false), c_int::try_from(lightcraft_sysmem::profile().threads).unwrap());
     }
 
     #[test]

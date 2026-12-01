@@ -60,7 +60,9 @@ Nothing is linked or downloaded: the library is opened the first time a model lo
 `/usr/local/lib`, `/usr/lib64`, `/usr/lib`). Any release from 1.12 works; Core ML is used from 1.20
 on (fixed-shape models, GPU and CPU), CUDA when the Linux library carries it, the CPU otherwise. A
 provider that fails a model moves it to the CPU; a library that will not load or open a model
-leaves it on tract. The log says which library loaded and how long each model took on which
+leaves it on tract. On battery a model runs on one thread, as on tract; one opened on mains power
+is opened again with one thread at its next run on battery, and back. `LOCAL_IMAGE_SEG_THREADS`
+sets tract's threads only. The log says which library loaded and how long each model took on which
 provider. CLIP and the face models stay on tract, and Raw Denoise on the GPU path.
 
 Tests find the library as the app does, so on a machine with one installed the li-seg, li-ai and
