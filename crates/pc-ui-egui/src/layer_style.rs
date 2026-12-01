@@ -76,7 +76,8 @@ fn fresh_params(kind: &str, light: f32) -> Value {
 fn spec(kind: &str) -> &'static [(&'static str, &'static str, P)] {
     const POS: &[(&str, &str)] = &[("outside", "Outside"), ("inside", "Inside"), ("center", "Center")];
     const GSTYLE: &[(&str, &str)] = &[("linear", "Linear"), ("radial", "Radial"), ("angle", "Angle"), ("reflected", "Reflected"), ("diamond", "Diamond")];
-    const BSTYLE: &[(&str, &str)] = &[("inner", "Inner Bevel"), ("outer", "Outer Bevel"), ("emboss", "Emboss"), ("pillow", "Pillow Emboss")];
+    const BSTYLE: &[(&str, &str)] =
+        &[("inner", "Inner Bevel"), ("outer", "Outer Bevel"), ("emboss", "Emboss"), ("pillow", "Pillow Emboss"), ("stroke", "Stroke Emboss")];
     const DIR: &[(&str, &str)] = &[("up", "Up"), ("down", "Down")];
     const SRC: &[(&str, &str)] = &[("edge", "Edge"), ("center", "Center")];
     // The built-in contour presets (photocraft_engine::layer_style::CONTOURS).
@@ -1011,6 +1012,12 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn bevel_emboss_style_choices_include_stroke_emboss() {
+        let style = spec("bevelEmboss").iter().find(|&&(key, _, _)| key == "style").map(|&(_, _, param)| param);
+        assert!(matches!(style, Some(P::Choice(options)) if options.contains(&("stroke", "Stroke Emboss"))));
     }
 
     #[test]

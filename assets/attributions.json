@@ -14091,6 +14091,20 @@
           "url": "https://github.com/storytold/photocraft/commit/d2dec04f01e1c8732b8fa099bdddd719356dcc6b"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Add Stroke Emboss to the Bevel & Emboss style menu",
+          "commit": "14e4067fc76e317bbeaad2406ff0786c8cd8f03f",
+          "ours": "crates/pc-ui-egui/src/layer_style.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/14e4067fc76e317bbeaad2406ff0786c8cd8f03f"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
