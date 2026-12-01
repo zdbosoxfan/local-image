@@ -469,14 +469,7 @@ fn li_seg_entries(root: &Path) -> Result<Vec<Entry>> {
                 author,
                 used_for: Some(used_for.into()),
                 licence,
-                licence_files: if task == "Upscale" {
-                    vec![
-                        "licenses/ai-enhance-NOTICE.md".into(),
-                        if label.contains("BSRGAN") { "licenses/bsrgan-Apache-2.0.txt".into() } else { "licenses/realplksr-MIT.txt".into() },
-                    ]
-                } else {
-                    notices_mentioning(root, &needle)
-                },
+                licence_files: if task == "Upscale" { upscaler_licence_files(label.contains("BSRGAN")) } else { notices_mentioning(root, &needle) },
                 url: Some(project_page(&url)),
                 ..Default::default()
             });
@@ -556,8 +549,7 @@ fn family_entries(root: &Path) -> Result<Vec<Entry>> {
             upstream: (!models.is_empty()).then(|| models.join(", ")),
             licence: licence.to_string(),
             licence_files: match v.get("id").and_then(|id| id.as_str()) {
-                Some("realplksr") => vec!["licenses/ai-enhance-NOTICE.md".into(), "licenses/realplksr-MIT.txt".into()],
-                Some("bsrgan") => vec!["licenses/ai-enhance-NOTICE.md".into(), "licenses/bsrgan-Apache-2.0.txt".into()],
+                Some(id @ ("realplksr" | "bsrgan")) => upscaler_licence_files(id == "bsrgan"),
                 _ => vec![],
             },
             url: s("license_url"),
@@ -565,6 +557,12 @@ fn family_entries(root: &Path) -> Result<Vec<Entry>> {
         });
     }
     Ok(out)
+}
+
+/// The files an AI upscaler ships under: the shared notice, then the model's own licence.
+fn upscaler_licence_files(bsrgan: bool) -> Vec<String> {
+    let model = if bsrgan { "licenses/bsrgan-Apache-2.0.txt" } else { "licenses/realplksr-MIT.txt" };
+    vec!["licenses/ai-enhance-NOTICE.md".into(), model.into()]
 }
 
 // Rust crates
