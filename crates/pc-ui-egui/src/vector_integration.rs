@@ -2,6 +2,7 @@
 use crate::{
     PhotocraftApp,
     canvas::{ToolEvent, ViewXform},
+    preview_key::Kind,
     state::Tool,
 };
 use photocraft_doc::{Document, LayerContent};
@@ -882,46 +883,46 @@ pub fn display(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize, mut sou
         let repeat = crate::repeat::app_hooks::bridge(ctx);
         if let Some(preview) = repeat.state.preview {
             source = preview;
-            key = (1 << 45) | repeat.state.generation;
+            key = Kind::Repeat.key(repeat.state.generation);
         }
         if let Some(preview) = &app.clip_compound_state.preview {
-            key = app.clip_compound_state.generation | (1 << 45);
+            key = Kind::ClipCompound.key(app.clip_compound_state.generation);
             source = owned_preview(&mut app.vector_runtime, preview, key);
         }
         if let Some(preview) = &app.ui.fill_stroke_proxy.preview {
-            key = (1 << 53) | app.ui.fill_stroke_proxy.generation;
+            key = Kind::FillStroke.key(app.ui.fill_stroke_proxy.generation);
             source = owned_preview(&mut app.vector_runtime, preview, key);
         }
         if let Some(preview) = &app.ui.frame_compose.preview {
-            key = (1 << 58) | app.ui.frame_compose.generation;
+            key = Kind::FrameCompose.key(app.ui.frame_compose.generation);
             source = owned_preview(&mut app.vector_runtime, preview, key);
         }
         if let Some(preview) = &app.ui.vector_blend.preview {
             source = preview.clone();
-            key = (1 << 47) | app.ui.vector_blend.generation;
+            key = Kind::Blend.key(app.ui.vector_blend.generation);
         }
         if let Some(preview) = &app.width_state.preview {
-            key = (1 << 56) | app.width_state.generation;
+            key = Kind::Width.key(app.width_state.generation);
             source = owned_preview(&mut app.vector_runtime, preview, key);
         }
         if let Some(preview) = &app.vector_transform_tools.preview {
-            key = (1 << 59) | app.vector_transform_tools.generation;
+            key = Kind::TransformTools.key(app.vector_transform_tools.generation);
             source = owned_preview(&mut app.vector_runtime, preview, key);
         }
         if let Some(preview) = &app.mesh_state.preview {
-            key = (1 << 57) | app.mesh_state.generation;
+            key = Kind::Mesh.key(app.mesh_state.generation);
             source = owned_preview(&mut app.vector_runtime, preview, key);
         }
         if let Some(preview) = &app.svg_import.preview {
             source = preview.clone();
-            key = (1 << 54) | app.svg_import.generation;
+            key = Kind::SvgImport.key(app.svg_import.generation);
         }
-        for (preview, generation, tag) in [
-            (app.vector_runtime.swatches.preview.as_ref(), app.vector_runtime.swatches.generation, 51),
-            (app.vector_runtime.recolor.preview.as_ref(), app.vector_runtime.recolor.generation, 52),
+        for (preview, generation, kind) in [
+            (app.vector_runtime.swatches.preview.as_ref(), app.vector_runtime.swatches.generation, Kind::Swatches),
+            (app.vector_runtime.recolor.preview.as_ref(), app.vector_runtime.recolor.generation, Kind::Recolor),
         ] {
             if let Some(preview) = preview {
-                key = (1 << tag) | generation;
+                key = kind.key(generation);
                 let cached = &mut app.vector_runtime.owned_preview;
                 if cached.as_ref().is_none_or(|(id, k, _)| *id != preview.document.id.0 || *k != key) {
                     *cached = Some((preview.document.id.0, key, Arc::new(preview.document.clone())));
@@ -933,7 +934,7 @@ pub fn display(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize, mut sou
         }
         if let Some(preview) = &app.affinity_import.preview {
             source = preview.clone();
-            key = (1 << 60) | app.affinity_import.generation;
+            key = Kind::AffinityImport.key(app.affinity_import.generation);
         }
     }
     if app.session.active_index() == Some(idx) && app.session.vector_insertion.is_some() && key != 0 {

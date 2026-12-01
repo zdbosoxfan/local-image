@@ -3,6 +3,7 @@
 use crate::{
     PhotocraftApp,
     canvas::{ToolEvent, ViewXform},
+    preview_key::Kind,
     vector_packages::{appearance, corners, drawing, layout, path_text, pen, pencil},
 };
 use egui::{Modifiers, Rect};
@@ -372,15 +373,15 @@ impl State {
         self.pen
             .preview
             .as_ref()
-            .map(|doc| (doc, preview_key(self.pen.generation, 1)))
-            .or_else(|| self.paint.preview.as_ref().map(|doc| (doc, preview_key(self.paint.generation, 2))))
-            .or_else(|| self.path_text.preview.as_ref().map(|doc| (doc, preview_key(self.path_text.generation, 3))))
-            .or_else(|| self.pencil.preview().map(|p| (p.document.as_ref(), preview_key(self.pencil.preview_generation(), 4))))
-            .or_else(|| self.layout.preview.as_deref().map(|doc| (doc, preview_key(self.layout.generation, 5))))
-            .or_else(|| self.corners.preview_document().map(|doc| (doc, preview_key(self.corners.preview_generation(), 6))))
+            .map(|doc| (doc, Kind::Pen.key(self.pen.generation)))
+            .or_else(|| self.paint.preview.as_ref().map(|doc| (doc, Kind::Paint.key(self.paint.generation))))
+            .or_else(|| self.path_text.preview.as_ref().map(|doc| (doc, Kind::PathText.key(self.path_text.generation))))
+            .or_else(|| self.pencil.preview().map(|p| (p.document.as_ref(), Kind::Pencil.key(self.pencil.preview_generation()))))
+            .or_else(|| self.layout.preview.as_deref().map(|doc| (doc, Kind::Layout.key(self.layout.generation))))
+            .or_else(|| self.corners.preview_document().map(|doc| (doc, Kind::Corners.key(self.corners.preview_generation()))))
     }
     pub fn shape_preview(&self) -> Option<(&photocraft_doc::Layer, u64)> {
-        self.drawing.preview_layer.as_ref().map(|layer| (layer, preview_key(self.drawing.generation, 7)))
+        self.drawing.preview_layer.as_ref().map(|layer| (layer, Kind::Shape.key(self.drawing.generation)))
     }
     pub fn context(&mut self, app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         match registry::handler(self.id.unwrap_or("")) {
@@ -420,9 +421,6 @@ impl State {
             crate::vector_packages::snapping::paint(painter, &snap.guides, |p| screen(Point::new(p[0], p[1])), |v| format!("{v:.1}"));
         }
     }
-}
-fn preview_key(generation: u64, family: u64) -> u64 {
-    generation | (1 << 58) | (family << 59)
 }
 fn point(ev: ToolEvent) -> Point {
     match ev {

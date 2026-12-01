@@ -63,7 +63,7 @@ impl Default for State {
             map: None,
             drag: None,
             preview: None,
-            key: 1 << 54,
+            key: 0,
         }
     }
 }
@@ -118,7 +118,10 @@ impl State {
         Ok(())
     }
     pub fn display_document(&self, s: &Session) -> Option<(Arc<Document>, u64)> {
-        self.drag.as_ref().filter(|d| d.gesture.is_current(s)).and_then(|_| self.preview.clone().map(|p| (p, self.key)))
+        self.drag
+            .as_ref()
+            .filter(|d| d.gesture.is_current(s))
+            .and_then(|_| self.preview.clone().map(|p| (p, crate::preview_key::Kind::LivePaint.key(self.key))))
     }
     pub fn shortcuts(&mut self, ctx: &egui::Context, keymap: Keymap, enabled: bool) {
         if !enabled || ctx.egui_wants_keyboard_input() {
@@ -177,7 +180,7 @@ impl State {
         {
             let preview = drag.gesture.preview(s, action).map_err(|e| e.to_string())?;
             self.preview = preview.changed.then(|| Arc::new(preview.display));
-            self.key = self.key.wrapping_add(1) | (1 << 54);
+            self.key = self.key.wrapping_add(1);
         }
         Ok(())
     }

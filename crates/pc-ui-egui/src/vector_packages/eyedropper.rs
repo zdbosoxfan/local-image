@@ -411,5 +411,5 @@ pub fn display_doc(app: &crate::PhotocraftApp, idx: usize, ctx: &egui::Context) 
     if app.session.active().is_none_or(|s| s.doc.id.0 != c.document || s.revision != c.revision || s.selected_layers() != c.base) {
         return None;
     }
-    Some((b.state.preview?, b.state.generation))
+    Some((b.state.preview?, crate::preview_key::Kind::Eyedropper.key(b.state.generation)))
 }

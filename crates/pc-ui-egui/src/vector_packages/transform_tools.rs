@@ -200,7 +200,7 @@ impl State {
         self.envelope_request = None;
         self.drag_snap = None;
         self.guides.clear();
-        self.generation = self.generation.wrapping_add(1) | (1 << 59);
+        self.generation = self.generation.wrapping_add(1);
     }
     pub fn lifecycle(&mut self, s: &Session, ids: &[LayerId], enabled: bool, focused: bool, escape: bool) {
         let doc = s.active().map(|st| st.doc.id.0);
@@ -417,7 +417,7 @@ impl State {
             return Ok(());
         }
         self.preview = Some(engine::prepare(s, &d.request).map_err(|e| e.to_string())?.document);
-        self.generation = self.generation.wrapping_add(1) | (1 << 59);
+        self.generation = self.generation.wrapping_add(1);
         Ok(())
     }
     fn release(&mut self, s: &mut Session, ids: &[LayerId], mods: Modifiers) -> Result<(), String> {
@@ -426,7 +426,7 @@ impl State {
         };
         self.preview = None;
         self.drag_snap = None;
-        self.generation = self.generation.wrapping_add(1) | (1 << 59);
+        self.generation = self.generation.wrapping_add(1);
         if !d.moved {
             if matches!(d.op, DragOp::Reference) {
                 self.origin = Some(d.pick);
