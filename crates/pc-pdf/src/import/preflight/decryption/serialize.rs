@@ -53,7 +53,7 @@ fn walk(
     stream_length: Option<usize>,
 ) -> Result<()> {
     budget.step()?;
-    if depth > budget.options.limits.depth.min(64) {
+    if depth > depth_limit(budget.options) {
         return Err(ImportError::Limit("decrypted object depth"));
     }
     let start = lex.start;

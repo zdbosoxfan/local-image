@@ -1,6 +1,6 @@
 //! Bounded empty-user-password decryption through pinned hayro public APIs.
 //! Bootstrap parsing sees a synthetic blank page tree, never the original tree.
-use super::{ImportError, ImportOptions, Lexer, Result, Token, Value, cancelled, invalid, lengths, white};
+use super::{ImportError, ImportOptions, Lexer, Result, Token, Value, cancelled, depth_limit, invalid, lengths, white, work_limit};
 use std::{cell::Cell, collections::BTreeMap, ops::Range, sync::atomic::AtomicBool};
 mod security;
 mod serialize;
@@ -22,7 +22,7 @@ impl Budget<'_> {
     fn step(&self) -> Result<()> {
         cancelled(self.cancel)?;
         self.work.set(self.work.get().saturating_add(1));
-        if self.work.get() > self.options.limits.segments.saturating_mul(16).min(16_000_000) {
+        if self.work.get() > work_limit(self.options) {
             return Err(ImportError::Limit("decryption work"));
         }
         Ok(())

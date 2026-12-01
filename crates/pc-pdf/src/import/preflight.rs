@@ -99,6 +99,14 @@ fn delim(b: u8) -> bool {
 fn invalid(s: &str) -> ImportError {
     ImportError::Invalid(s.into())
 }
+/// Step budget shared by the bounded preflight passes.
+fn work_limit(options: &ImportOptions) -> usize {
+    options.limits.segments.saturating_mul(16).min(16_000_000)
+}
+/// Nesting budget shared by the preflight parsers.
+fn depth_limit(options: &ImportOptions) -> usize {
+    options.limits.depth.min(64)
+}
 impl<'a> Lexer<'a> {
     fn new(data: &'a [u8], options: &'a ImportOptions, cancel: &'a AtomicBool) -> Self {
         Self { data, at: 0, start: 0, tokens: 0, options, cancel, allocation: None }
@@ -131,7 +139,7 @@ impl<'a> Lexer<'a> {
         }
         let Some(&b) = self.data.get(self.at) else { return Ok(None) };
         self.tokens = self.tokens.saturating_add(1);
-        if self.tokens > self.options.limits.segments.saturating_mul(16).min(16_000_000) {
+        if self.tokens > work_limit(self.options) {
             return Err(ImportError::Limit("syntax token"));
         }
         self.start = self.at;
@@ -162,7 +170,7 @@ impl<'a> Lexer<'a> {
                         b')' => depth -= 1,
                         _ => {}
                     };
-                    if depth > self.options.limits.depth.min(64) {
+                    if depth > depth_limit(self.options) {
                         return Err(ImportError::Limit("string depth"));
                     }
                 }
@@ -214,7 +222,7 @@ impl<'a> Lexer<'a> {
     // Structural lookahead without allocating a retained Value tree. Used only
     // to decide whether a trailer needs the bounded decryption path.
     fn skip_value(&mut self, first: Token, depth: usize) -> Result<()> {
-        if depth > self.options.limits.depth.min(64) {
+        if depth > depth_limit(self.options) {
             return Err(ImportError::Limit("dictionary depth"));
         }
         match first {
@@ -253,7 +261,7 @@ impl<'a> Lexer<'a> {
     fn value(&mut self, first: Token, depth: usize) -> Result<Value> {
         // Optional shared crypto-bootstrap accounting, before container growth.
         self.allocate(128)?;
-        if depth > self.options.limits.depth.min(64) {
+        if depth > depth_limit(self.options) {
             return Err(ImportError::Limit("dictionary depth"));
         }
         Ok(match first {
@@ -493,7 +501,7 @@ impl Guard<'_> {
             Some(Value::Array(a)) => a.iter().map(|v| v.name().ok_or(ImportError::Unsupported("indirect filters"))).collect::<Result<Vec<_>>>()?,
             _ => return Err(ImportError::Unsupported("indirect filters")),
         };
-        if filters.len() > self.options.limits.depth.min(64) {
+        if filters.len() > depth_limit(self.options) {
             return Err(ImportError::Limit("filter chain"));
         }
         let params = predictors::parameters(value, matches!(value.get(b"Filter"), Some(Value::Array(_))), filters.len())?;
@@ -545,7 +553,7 @@ impl Guard<'_> {
                         return Err(invalid("LZW EarlyChange must be 0 or 1"));
                     }
                     let room = self.options.limits.decompressed_bytes.saturating_sub(self.bytes);
-                    let (decoded, cost) = lzw::decode(&data, early == 1, room, self.options.limits.segments.saturating_mul(16).min(16_000_000), self.cancel)?;
+                    let (decoded, cost) = lzw::decode(&data, early == 1, room, work_limit(self.options), self.cancel)?;
                     self.charge(cost)?;
                     decoded_charged = true;
                     decoded
@@ -665,7 +673,7 @@ impl Guard<'_> {
             named: &BTreeMap<Vec<u8>, Vec<(u32, u16)>>,
             depth: usize,
         ) -> Result<(usize, usize)> {
-            if depth > g.options.limits.depth.min(64) {
+            if depth > depth_limit(g.options) {
                 return Err(ImportError::Limit("reference depth"));
             }
             if active.contains(&id) {
@@ -900,7 +908,7 @@ fn check_plain(bytes: &[u8], options: &ImportOptions, cancel: &AtomicBool) -> Re
             if opaque_ids.contains(&id) {
                 // XML/CMap syntax is not PDF drawing syntax. Retain its bytes,
                 // decoded-byte charge and conservative byte-based work charge.
-                if data.len() > g.options.limits.segments.saturating_mul(16).min(16_000_000) {
+                if data.len() > work_limit(g.options) {
                     return Err(ImportError::Limit("opaque resource work"));
                 }
                 if let Some(r) = g.objects.get_mut(&id) {
