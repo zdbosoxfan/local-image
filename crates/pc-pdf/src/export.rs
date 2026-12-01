@@ -18,11 +18,8 @@ use photocraft_export_common::{
 use photocraft_geom::Rect;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-#[path = "export/paint.rs"]
 mod paint;
-#[path = "export/text.rs"]
 mod text;
-#[path = "export/xmp.rs"]
 mod xmp;
 pub use xmp::FileInfo;
 pub type Result<T> = std::result::Result<T, ExportError>;
