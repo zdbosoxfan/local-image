@@ -20,7 +20,7 @@ pub(crate) struct DenoiseSpec {
     pub jpeg: bool,
 }
 
-const MARGIN_R: usize = 5;
+const LUMA_MARGIN: usize = 16;
 const MAX_CHROMA_R: usize = 9;
 
 /// DCT patch size (8×8) and the step between patches (document-anchored, so tiles agree).
@@ -103,9 +103,9 @@ pub(crate) fn dct_denoise(v: &[f32], w: usize, h: usize, origin: (i32, i32), thr
 
 /// Pixels read beyond an output tile. The farthest read is chroma: the guided filter's two box
 /// passes (`2 * MAX_CHROMA_R`) over luma that JPEG deblocking (1 px) and the DCT patches
-/// (`DCT_N - 1`) have widened; `2 * MARGIN_R + 6` covers that widening with room to spare.
+/// (`DCT_N - 1`) have widened; `LUMA_MARGIN` covers that widening with room to spare.
 pub(crate) fn reach() -> f32 {
-    (2 * MARGIN_R + 2 * MAX_CHROMA_R + 6) as f32
+    (LUMA_MARGIN + 2 * MAX_CHROMA_R) as f32
 }
 
 /// Guided filter of `p` with guide `g` (both `w × h`), box radius `r`.
