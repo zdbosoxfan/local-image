@@ -46,6 +46,8 @@ let out = encode(&img, Format::Tiff, &EncodeOptions::default())?;
 | QOI | yes | yes | U8 | RGB, RGBA | yes | no | no | no | no | no | no | `image` |
 | OpenEXR | yes | yes | F16, F32 | Y, YA, RGB, RGBA | yes | no | no | no | no | no | no | `exr` |
 | Radiance HDR | yes | yes | F32 | RGB | no | no | no | no | no | no | yes (RGBE) | `image` |
+| JPEG XL | yes (feature `jxl`, on by default) | **no** | U8, U16, F32 | Gray, GrayA, RGB, RGBA | yes | yes | yes | yes | no | no | n/a | `jxl-oxide` |
+| PSD/PSB | yes (merged image) | **no** | U8, U16, F32 | Gray, GrayA, RGB, RGBA | yes | yes | no | no | no | no | n/a | `photocraft-psd` |
 | AVIF | **no** | only with feature `avif` | U8, U16 (U16 is written as 10-bit) | RGB, RGBA | yes | no | yes | no | no | no | yes | `image` + `ravif` |
 | HEIF/HEIC | with feature `heif` | **no** | U8, U16 (10/12-bit decodes to U16) | RGB, RGBA | yes (auxiliary alpha) | yes (`colr` prof) | yes | yes | no | no | n/a | `heic-rs` |
 
@@ -83,6 +85,10 @@ the same.
   needs `dav1d`, which is C. AVIF is therefore read-unsupported, and write support is gated
   behind the non-default `avif` feature. In a default build it is neither readable nor writable,
   so the symmetric guarantee holds. It is listed in `ASYMMETRIC_EXCEPTIONS`.
+* **JPEG XL (read-only).** `jxl-oxide` decodes it; there is no JPEG XL encoder, so it is listed in
+  `ASYMMETRIC_EXCEPTIONS`.
+* **PSD/PSB (read-only here).** Only the merged image is decoded. Layered PSD/PSB writing lives in
+  `photocraft-psd`, so the format is listed in `ASYMMETRIC_EXCEPTIONS`.
 * **Lossy WebP.** There is no pure-Rust lossy WebP encoder. We always write lossless WebP, and
   `webp_lossless: false` returns `CodecError::Unsupported`. We can read both lossy and lossless
   files.
