@@ -61,7 +61,7 @@ pub(super) fn axes(trace: &Trace, layer: usize, pixels: &[u8], scale: u32, stats
 /// Require a reciprocal bijection and matching handles, then average both sides simultaneously.
 pub(super) fn symmetrize(path: &Path, axis: Axis, tolerance: f64) -> Option<Path> {
     let rings = &path.subpaths;
-    // Bound the reciprocal-pair search independently of T1's boundary budget.
+    // Bound the reciprocal-pair search independently of `BOUNDARY_BUDGET`.
     if rings.iter().map(|s| s.knots.len()).sum::<usize>() > 1024 {
         return None;
     }

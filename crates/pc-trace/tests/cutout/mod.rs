@@ -297,9 +297,9 @@ fn cutout_gradient_merging_uses_running_means_and_keeps_outside_and_order() -> T
     let mut map = grid(5, &[0, 1, 2, OUTSIDE, 3], 4);
     map.colors = vec![[100, 100, 100, 255], [103, 103, 103, 255], [106, 106, 106, 255], [100, 100, 100, 255]];
     merge::similar(&mut map, 9, &|| false)?;
+    // A disconnected same-colour patch cannot be merged across alpha.
     assert_eq!(map.colors, vec![[101, 101, 101, 255], [106, 106, 106, 255], [100, 100, 100, 255]]);
     assert_eq!(map.labels, vec![0, 0, 1, OUTSIDE, 2]);
-    // A disconnected same-colour patch cannot be merged across alpha.
     assert!(matches!(merge::similar(&mut map, 9, &|| true), Err(Error::Cancelled)));
     let mut exact = grid(2, &[0, 1], 2);
     exact.colors = vec![[100, 100, 100, 255], [101, 101, 101, 255]];
@@ -308,47 +308,27 @@ fn cutout_gradient_merging_uses_running_means_and_keeps_outside_and_order() -> T
     Ok(())
 }
 
+/// 32x32 labels: 0 left of x=15, a one-pixel band of 2 at x=15, 1 to the right.
+fn bands(n: usize) -> LabelMap {
+    let row: Vec<u32> = (0..32)
+        .map(|x| match x {
+            0..15 => 0,
+            15 => 2,
+            _ => 1,
+        })
+        .collect();
+    grid(32, &row.repeat(32), n)
+}
+
 #[test]
 fn cutout_logo_antialias_bands_keep_distinct_inks_and_explicit_palettes() -> TestResult {
-    let mut map = grid(
-        32,
-        &(0..32)
-            .flat_map(|_| {
-                (0..32).map(|x| {
-                    if x < 15 {
-                        0
-                    } else if x == 15 {
-                        2
-                    } else {
-                        1
-                    }
-                })
-            })
-            .collect::<Vec<_>>(),
-        4,
-    );
+    let mut map = bands(4);
     map.colors = vec![[255, 255, 255, 255], [0, 0, 0, 255], [128, 128, 128, 255], [255, 0, 0, 255]];
     map.labels[0] = 3;
     merge::antialias(&mut map, 16, &|| false)?;
     assert!(!map.labels.contains(&2));
     assert_eq!(map.labels[0], 3, "a distinct thin ink is not an antialias mixture");
-    let mut map = grid(
-        32,
-        &(0..32)
-            .flat_map(|_| {
-                (0..32).map(|x| {
-                    if x < 15 {
-                        0
-                    } else if x == 15 {
-                        2
-                    } else {
-                        1
-                    }
-                })
-            })
-            .collect::<Vec<_>>(),
-        3,
-    );
+    let mut map = bands(3);
     map.colors = vec![[255, 255, 255, 255], [0, 0, 0, 255], [128, 128, 128, 255]];
     let pixels = rgba(&map);
     let mut params = Params::for_preset(Preset::Logo);
