@@ -21,6 +21,7 @@
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use li_ai::JobControl;
@@ -71,13 +72,25 @@ pub fn mirrors(env: Option<&str>, file: Option<&Path>, defaults: &[&str]) -> Vec
 
 /// The mirrors file's text: `None` when there is no such file, or, with a warning, when it cannot
 /// be read, is not UTF-8 or is 64 KiB or larger (anything that large isn't a mirror list).
+///
+/// The UI asks for the mirrors on every repaint, so a warning is logged once, not again until it
+/// changes.
 fn mirrors_file(f: &Path) -> Option<String> {
+    static LAST_WARNING: Mutex<String> = Mutex::new(String::new());
     let text = match std::fs::metadata(f) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
         Ok(m) if m.len() >= 64 * 1024 => Err(format!("{} bytes, 64 KiB or more", m.len())),
         _ => std::fs::read_to_string(f).map_err(|e| e.to_string()),
     };
-    text.inspect_err(|e| log::warn!("ignoring the mirrors file {}: {e}", f.display())).ok()
+    text.inspect_err(|e| {
+        let warning = format!("ignoring the mirrors file {}: {e}", f.display());
+        let mut last = LAST_WARNING.lock().unwrap_or_else(PoisonError::into_inner);
+        if *last != warning {
+            log::warn!("{warning}");
+            *last = warning;
+        }
+    })
+    .ok()
 }
 
 /// Download settings (connect and read timeouts are `li-ai`'s).

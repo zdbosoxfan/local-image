@@ -331,7 +331,7 @@ fn warnings_during(f: impl FnOnce()) -> Vec<String> {
 }
 
 #[test]
-fn an_unreadable_mirrors_file_is_reported_and_a_missing_one_is_not() {
+fn an_oversized_or_non_utf8_mirrors_file_is_reported_once_and_a_missing_one_is_not() {
     let defaults = ["https://a.example/x"];
     for (name, body) in [("big", vec![b'#'; 64 * 1024]), ("binary", vec![0xff, 0xfe, b'\n'])] {
         let file = std::env::temp_dir().join(format!("lc-sam3-mirrors-{name}-{}.txt", std::process::id()));
@@ -341,6 +341,10 @@ fn an_unreadable_mirrors_file_is_reported_and_a_missing_one_is_not() {
         assert_eq!(m, defaults, "{name}");
         assert_eq!(warnings.len(), 1, "{name}: {warnings:?}");
         assert!(warnings[0].contains(&file.display().to_string()), "{name}: {warnings:?}");
+        // the UI asks again on every repaint: the same problem is not logged again
+        let again = warnings_during(|| m = mirrors(None, Some(&file), &defaults));
+        assert_eq!(m, defaults, "{name}");
+        assert!(again.is_empty(), "{name}: {again:?}");
         let _ = std::fs::remove_file(&file);
     }
     let warnings = warnings_during(|| {
