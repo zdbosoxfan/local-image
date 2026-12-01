@@ -1,18 +1,11 @@
 //! Pen isolated interaction host. Full-app acceptance is separate (app_acceptance.rs).
-macro_rules! tl {
-    ($s:expr) => {
-        li_i18n::t($s)
-    };
-}
-#[path = "../../src/vector_packages/pen.rs"]
-#[deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod pen_ui;
 
 use egui::{Event, Modifiers, PointerButton, Pos2};
 use egui_kittest::{Harness, kittest::Queryable};
 use photocraft_doc::{Color, Fill, LayerContent, Path};
 use photocraft_engine::{Session, vector_packages::pen::Mode};
 use photocraft_geom::Point;
+use photocraft_ui_egui::vector_packages::pen as pen_ui;
 use serde_json::json;
 
 struct Host {

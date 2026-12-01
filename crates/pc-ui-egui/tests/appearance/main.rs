@@ -1,19 +1,11 @@
 //! Widget interaction and resvg oracle host. Full-app gate is app_acceptance.rs.
-use photocraft_ui_egui::widgets;
-macro_rules! tl {
-    ($s:expr) => {
-        li_i18n::t($s)
-    };
-}
-#[path = "../../src/vector_packages/appearance.rs"]
-#[deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod appearance_ui;
 use egui::{Event, Modifiers, PointerButton, Pos2};
 use egui_kittest::{Harness, kittest::Queryable};
 use photocraft_doc::vector_design::appearance::{AppearanceItem, FillItem};
 use photocraft_doc::{Color, ColorMode, Document, Fill, Layer, LayerContent, LayerId, Path, SampleType, ShapeLayer, Size, Subpath};
 use photocraft_engine::Session;
 use photocraft_geom::Point;
+use photocraft_ui_egui::vector_packages::appearance as appearance_ui;
 
 struct Host {
     s: Session,
