@@ -33,6 +33,8 @@ const NAMESPACES: &[(&str, &str)] = &[
     ("Iptc4xmpCore", "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"),
     // Read-only: its location structures matter to privacy checks under any prefix.
     ("Iptc4xmpExt", "http://iptc.org/std/Iptc4xmpExt/2008-02-29/"),
+    // Read-only: the Extended XMP link a JPEG's main packet holds.
+    ("xmpNote", "http://ns.adobe.com/xmp/note/"),
     ("lc", LC_NS),
     ("drone-dji", crate::DJI_NS),
     // Read-only: develop settings written by other raw developers (interchange).
@@ -593,6 +595,13 @@ pub fn parse_whole_xmp(s: &str) -> Result<XmpData, XmpError> {
     parse_xmp_within(s, MAX_PROPERTY_KEY_BYTES)
 }
 
+/// The GUID a main packet's `xmpNote:HasExtendedXMP` names. Only the XMP Note namespace counts (a
+/// foreign `HasExtendedXMP` is not a link), and the property must occur once, as 32 hexadecimal digits.
+pub(crate) fn extended_xmp_reference(data: &XmpData) -> Option<String> {
+    let [value] = data.properties.get("xmpNote:HasExtendedXMP")?.as_slice() else { return None };
+    (value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())).then(|| value.clone())
+}
+
 fn parse_xmp_within(s: &str, flattened_key_bytes: usize) -> Result<XmpData, XmpError> {
     let s = s.trim_start_matches('\u{feff}');
     let tree = parse_tree(s)?;
@@ -773,7 +782,7 @@ pub fn write_xmp_lc(meta: &Metadata, lc: &[(&str, &str)]) -> String {
     x.push_str("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Local Image\">\n");
     x.push_str(" <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n");
     x.push_str("  <rdf:Description rdf:about=\"\"");
-    for (p, u) in NAMESPACES.iter().skip(2).filter(|(p, _)| !matches!(*p, "crs" | "Iptc4xmpExt")) {
+    for (p, u) in NAMESPACES.iter().skip(2).filter(|(p, _)| !matches!(*p, "crs" | "Iptc4xmpExt" | "xmpNote")) {
         x.push_str(&format!("\n    xmlns:{p}=\"{u}\""));
     }
     x.push_str(">\n");

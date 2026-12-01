@@ -3,7 +3,7 @@
 //! - Photoshop PSD/PSB: Exif (1058) and XMP (1060) image resources.
 //!
 //! - JPEG (ITU-T T.81 marker structure): APP1 `Exif\0\0`, APP1 `http://ns.adobe.com/xap/1.0/\0` (XMP),
-//!   APP1 `http://ns.adobe.com/xmp/extension/\0` (extended XMP, reassembled), APP2 `ICC_PROFILE\0`
+//!   APP1 `http://ns.adobe.com/xmp/extension/\0` (extended XMP the XMP links, reassembled), APP2 `ICC_PROFILE\0`
 //!   (multi-chunk, reassembled in sequence order), APP13 `Photoshop 3.0\0` 8BIM resource 0x0404 (IPTC-IIM).
 //! - PNG (PNG spec 3rd ed.): `eXIf`, `iTXt` with keyword `XML:com.adobe.xmp` (uncompressed).
 //! - WebP (RIFF container spec): `EXIF`, `XMP `, `ICCP` chunks.
@@ -111,6 +111,8 @@ fn xmp_text(packet: &[u8], unread: &mut Option<&'static str>) -> String {
 const SECOND_EXIF: &str = "a second Exif block";
 const SECOND_XMP: &str = "a second XMP packet";
 const CUT_OFF: &str = "a cut-off metadata block";
+const UNLINKED_EXTENSION: &str = "Extended XMP the main packet does not link";
+const BROKEN_EXTENSION: &str = "an incomplete Extended XMP packet";
 
 const XMP_SIG: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 const XMP_EXT_SIG: &[u8] = b"http://ns.adobe.com/xmp/extension/\0";
@@ -125,7 +127,7 @@ pub fn jpeg_segments(b: &[u8]) -> Embedded {
     let mut icc_parts: [Option<&[u8]>; 255] = [None; 255];
     let mut icc_total = None;
     let mut icc_invalid = false;
-    let mut ext: Vec<(u32, Vec<u8>)> = Vec::new();
+    let mut ext: Vec<ExtChunk> = Vec::new();
     let mut i = 2usize;
     while i + 4 <= b.len() {
         if b[i] != 0xff {
@@ -169,8 +171,8 @@ pub fn jpeg_segments(b: &[u8]) -> Embedded {
                 // GUID (32) + full length (4) + offset (4) + data
                 let p = &payload[XMP_EXT_SIG.len()..];
                 if p.len() >= 40 {
-                    let off = u32::from_be_bytes([p[36], p[37], p[38], p[39]]);
-                    ext.push((off, p[40..].to_vec()));
+                    let be = |at: usize| u32::from_be_bytes([p[at], p[at + 1], p[at + 2], p[at + 3]]);
+                    ext.push(ExtChunk { guid: &p[..32], full: be(32), offset: be(36), data: &p[40..] });
                 } else {
                     out.unread.get_or_insert(CUT_OFF);
                 }
@@ -200,11 +202,53 @@ pub fn jpeg_segments(b: &[u8]) -> Embedded {
             out.icc = Some(parts.iter().flatten().flat_map(|p| p.iter().copied()).collect());
         }
     }
-    if !ext.is_empty() {
-        ext.sort_by_key(|p| p.0);
-        out.xmp_extended = Some(xmp_text(&ext.into_iter().flat_map(|p| p.1).collect::<Vec<u8>>(), &mut out.unread));
-    }
+    attach_extension(&mut out, ext);
     out
+}
+
+/// One Extended XMP APP1 chunk: its GUID, the full length it declares, its offset and its bytes.
+struct ExtChunk<'a> {
+    guid: &'a [u8],
+    full: u32,
+    offset: u32,
+    data: &'a [u8],
+}
+
+/// Put a JPEG's Extended XMP into `out`. When the main packet links a GUID (`xmpNote:HasExtendedXMP`, Adobe XMP
+/// Specification Part 3, 1.1.3.1), only that GUID's chunks count and they must cover their full length exactly
+/// once; chunks of any other GUID are left unread. Without a link every chunk is joined in offset order.
+fn attach_extension(out: &mut Embedded, mut ext: Vec<ExtChunk>) {
+    if ext.is_empty() {
+        return;
+    }
+    ext.sort_by_key(|c| c.offset);
+    let link = out.xmp.as_deref().and_then(|x| crate::parse_whole_xmp(x).ok()).and_then(|d| crate::xmp::extended_xmp_reference(&d));
+    let Some(guid) = link else {
+        let packet: Vec<u8> = ext.iter().flat_map(|c| c.data.iter().copied()).collect();
+        out.xmp_extended = Some(xmp_text(&packet, &mut out.unread));
+        return;
+    };
+    let (linked, other): (Vec<_>, Vec<_>) = ext.into_iter().partition(|c| c.guid.eq_ignore_ascii_case(guid.as_bytes()));
+    if !other.is_empty() {
+        out.unread.get_or_insert(UNLINKED_EXTENSION);
+    }
+    match linked_packet(&linked) {
+        Some(packet) => out.xmp_extended = Some(xmp_text(&packet, &mut out.unread)),
+        None => _ = out.unread.get_or_insert(BROKEN_EXTENSION),
+    }
+}
+
+/// Offset-sorted chunks of one Extended XMP joined, when they declare one full length and cover it exactly once.
+fn linked_packet(chunks: &[ExtChunk]) -> Option<Vec<u8>> {
+    let full = chunks.first()?.full;
+    let mut packet = Vec::new();
+    for c in chunks {
+        if c.full != full || usize::try_from(c.offset).ok() != Some(packet.len()) {
+            return None;
+        }
+        packet.extend_from_slice(c.data);
+    }
+    (full > 0 && u32::try_from(packet.len()).ok() == Some(full)).then_some(packet)
 }
 
 /// IPTC-IIM block (resource 0x0404) from a Photoshop image-resource stream (`8BIM` records).
@@ -416,6 +460,26 @@ mod tests {
             j.extend(seg(0xe1, &p));
         }
         assert_eq!(jpeg_segments(&j).xmp_extended.as_deref(), Some("helloworld"));
+    }
+
+    /// A stale Extended XMP beside the one the main packet links is not mixed into it, and a
+    /// privacy check is told it was left unread.
+    #[test]
+    fn jpeg_extended_xmp_reads_only_the_linked_guid() {
+        let (linked, stale) = ([b'A'; 32], [b'b'; 32]);
+        let main = format!(
+            "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>\
+             <rdf:Description xmlns:n='http://ns.adobe.com/xmp/note/' n:HasExtendedXMP='{}'/></rdf:RDF></x:xmpmeta>",
+            "a".repeat(32)
+        );
+        let mut j = vec![0xff, 0xd8];
+        j.extend(seg(0xe1, &[XMP_SIG, main.as_bytes()].concat()));
+        for (guid, off, part) in [(&stale, 0u32, &b"stale"[..]), (&linked, 0, b"hello"), (&stale, 5, b"bytes"), (&linked, 5, b"world")] {
+            j.extend(seg(0xe1, &[XMP_EXT_SIG, guid, &10u32.to_be_bytes(), &off.to_be_bytes(), part].concat()));
+        }
+        let e = jpeg_segments(&j);
+        assert_eq!(e.xmp_extended.as_deref(), Some("helloworld"));
+        assert_eq!(e.unread, Some(UNLINKED_EXTENSION));
     }
 
     #[test]
