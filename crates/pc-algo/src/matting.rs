@@ -24,7 +24,7 @@ use crate::selection::Region;
 use li_matte::matting::{RefineParams, box_mean};
 const TILE: i32 = 256;
 
-fn guide(img: &RgbImage) -> li_matte::RgbImage<'_> {
+pub(crate) fn guide(img: &RgbImage) -> li_matte::RgbImage<'_> {
     li_matte::RgbImage::borrowed(img.w, img.h, &img.px)
 }
 
