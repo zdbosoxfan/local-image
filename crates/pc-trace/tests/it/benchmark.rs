@@ -32,21 +32,14 @@ fn compare_references(cases: &[Case], scores: &[Score], preset: &str, strict: bo
 #[test]
 fn fast_six_image_benchmark() -> TestResult {
     let mut cases = Vec::new();
-    for (i, variant) in [Variant::Clean, Variant::Jpeg, Variant::Blur, Variant::Noise, Variant::Resample, Variant::Scan].into_iter().enumerate() {
+    for (i, variant) in Variant::ALL.into_iter().enumerate() {
         cases.push(case(i, 256, variant)?);
     }
-    // The specified absolute quality gates require competitors. Without those
-    // goldens, use an independent empty-canvas control for structural smoke QA.
+    // Competitor gates need reference SVGs; each trace must at least beat an
+    // empty white canvas on MS-SSIM.
     let empty = image::RgbImage::from_pixel(256, 256, image::Rgb([255; 3]));
     let controls: Vec<f64> = cases.iter().map(|c| photocraft_testkit::vector::ssim_ms(&c.clean, &empty)).collect::<Result<_, _>>()?;
-    for (preset, name) in [
-        (Preset::Logo, "logo"),
-        (Preset::BlackWhite, "black_white"),
-        (Preset::FewColors, "few_colors"),
-        (Preset::Silhouette, "silhouette"),
-        (Preset::Photo, "photo"),
-        (Preset::PixelArt, "pixel_art"),
-    ] {
+    for (preset, name) in PRESETS {
         let mut scores = Vec::new();
         let params = Params::for_preset(preset);
         for (c, &control) in cases.iter().zip(&controls) {
@@ -107,52 +100,39 @@ fn full_quality_benchmark() -> TestResult {
     let mut report = serde_json::Map::new();
     let dir = root().join("../../target/trace-bench");
     std::fs::create_dir_all(&dir)?;
-    for (preset, name) in [
-        (Preset::Logo, "logo"),
-        (Preset::BlackWhite, "black_white"),
-        (Preset::FewColors, "few_colors"),
-        (Preset::Silhouette, "silhouette"),
-        (Preset::Photo, "photo"),
-        (Preset::PixelArt, "pixel_art"),
-    ] {
+    for (preset, name) in PRESETS {
         let mut cases = Vec::new();
         let mut scores = Vec::new();
         let mut alternate = Vec::new();
+        // Score the preset's own fitter and, except for pixel art, the other fitter.
+        let mut measure = |c: Case| -> TestResult {
+            let image = Image { width: c.input.width(), height: c.input.height(), rgba: c.input.as_raw() };
+            let params = Params::for_preset(preset);
+            let start = Instant::now();
+            let out = trace(image, &params)?;
+            scores.push(score(&c, &out, start.elapsed().as_secs_f64())?);
+            if preset != Preset::PixelArt {
+                let mut params = params;
+                params.fitter = if params.fitter == Fitter::Potrace { Fitter::Spline } else { Fitter::Potrace };
+                let start = Instant::now();
+                let out = trace(image, &params)?;
+                alternate.push(score(&c, &out, start.elapsed().as_secs_f64())?);
+            }
+            cases.push(c);
+            Ok(())
+        };
         for i in 0..30 {
             if matches!(preset, Preset::BlackWhite | Preset::Silhouette) && i >= 6 {
                 continue;
             }
             for size in [256, 512, 1024] {
                 for variant in Variant::ALL {
-                    let c = case(i, size, variant)?;
-                    let params = Params::for_preset(preset);
-                    let start = Instant::now();
-                    let out = trace(Image { width: size, height: size, rgba: c.input.as_raw() }, &params)?;
-                    scores.push(score(&c, &out, start.elapsed().as_secs_f64())?);
-                    if preset != Preset::PixelArt {
-                        let mut params = params;
-                        params.fitter = if params.fitter == Fitter::Potrace { Fitter::Spline } else { Fitter::Potrace };
-                        let start = Instant::now();
-                        let out = trace(Image { width: size, height: size, rgba: c.input.as_raw() }, &params)?;
-                        alternate.push(score(&c, &out, start.elapsed().as_secs_f64())?);
-                    }
-                    cases.push(c);
+                    measure(case(i, size, variant)?)?;
                 }
             }
         }
         for c in external_cases_for(preset)? {
-            let params = Params::for_preset(preset);
-            let start = Instant::now();
-            let out = trace(Image { width: c.input.width(), height: c.input.height(), rgba: c.input.as_raw() }, &params)?;
-            scores.push(score(&c, &out, start.elapsed().as_secs_f64())?);
-            if preset != Preset::PixelArt {
-                let mut params = params;
-                params.fitter = if params.fitter == Fitter::Potrace { Fitter::Spline } else { Fitter::Potrace };
-                let start = Instant::now();
-                let out = trace(Image { width: c.input.width(), height: c.input.height(), rgba: c.input.as_raw() }, &params)?;
-                alternate.push(score(&c, &out, start.elapsed().as_secs_f64())?);
-            }
-            cases.push(c);
+            measure(c)?;
         }
         let summarize = |scores: &[Score]| {
             serde_json::json!({
