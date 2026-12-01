@@ -200,7 +200,6 @@ pub fn family(name: &str) -> Option<&'static str> {
 }
 
 /// Develop's string-valued tool controls, shared with the cross-app coverage audit.
-#[allow(dead_code)] // Compositing consumes this table in its coverage test.
 pub static DEVELOP_TOOL_ICONS: &[(&str, &str)] = &[
     ("presets", "presets"),
     ("edit", "develop-edit"),

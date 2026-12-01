@@ -259,7 +259,6 @@ pub fn choice_button(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32
 }
 
 /// Icon button allocation/state/colour. The facade supplies its shared SVG/tool paint adapter.
-#[allow(clippy::too_many_arguments)]
 pub fn icon_button(ui: &mut Ui, size: Vec2, selected: bool, enabled: bool, label: &str, profile: Profile, paint: impl FnOnce(&Ui, Rect, Color32)) -> Response {
     let t = profile.tokens(ui.ctx());
     let enabled = enabled && ui.is_enabled();
