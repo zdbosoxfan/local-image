@@ -330,12 +330,8 @@ impl ComfyClient {
         form.text("overwrite", "true");
         form.png("image", &name, png);
         let (ctype, body) = form.finish();
-        let mut r = self
-            .agent
-            .post(&self.url("/upload/image"))
-            .header("Content-Type", &ctype)
-            .send(&body[..])
-            .context("Uploading an image to ComfyUI failed")?;
+        let mut r =
+            self.agent.post(&self.url("/upload/image")).header("Content-Type", &ctype).send(&body[..]).context("Uploading an image to ComfyUI failed")?;
         if !r.status().is_success() {
             bail!("ComfyUI refused the image upload ({})", r.status());
         }

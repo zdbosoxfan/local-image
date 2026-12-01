@@ -1,6 +1,6 @@
 //! Font registration, UI font scaling and saved theme names.
-use egui::{Color32, FontData};
 use crate::{fonts, theme};
+use egui::{Color32, FontData};
 #[test]
 fn font_faces_share_original_storage_and_scaling_survives_install() {
     for profile in [fonts::Profile::Editor, fonts::Profile::Library] {
