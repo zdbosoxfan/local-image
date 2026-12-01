@@ -61,21 +61,15 @@ pub struct HardwareGpu {
 /// message when the machine has none (a gate failure, not a skip). `label` names the gate in the
 /// adapter line printed to stderr. Does not take [`lock`]; callers hold it.
 pub fn hardware_device(label: &str) -> HardwareGpu {
-    try_hardware_device(label).unwrap_or_else(|e| panic!("{label}: real GPU required: {e}"))
-}
-
-/// [`hardware_device`] returning the failure instead of panicking.
-pub fn try_hardware_device(label: &str) -> Result<HardwareGpu, String> {
-    try_hardware_device_with(label, |_| wgpu::DeviceDescriptor::default())
+    hardware_device_with(label, |_| wgpu::DeviceDescriptor::default())
 }
 
 /// [`hardware_device`] with a caller-built device descriptor (e.g. the adapter's full limits).
 pub fn hardware_device_with(label: &str, desc: impl FnOnce(&wgpu::Adapter) -> wgpu::DeviceDescriptor<'static>) -> HardwareGpu {
-    try_hardware_device_with(label, desc).unwrap_or_else(|e| panic!("{label}: real GPU required: {e}"))
+    request_hardware_device(label, desc).unwrap_or_else(|e| panic!("{label}: real GPU required: {e}"))
 }
 
-/// [`hardware_device_with`] returning the failure instead of panicking.
-pub fn try_hardware_device_with(label: &str, desc: impl FnOnce(&wgpu::Adapter) -> wgpu::DeviceDescriptor<'static>) -> Result<HardwareGpu, String> {
+fn request_hardware_device(label: &str, desc: impl FnOnce(&wgpu::Adapter) -> wgpu::DeviceDescriptor<'static>) -> Result<HardwareGpu, String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: required_backends(), ..wgpu::InstanceDescriptor::new_without_display_handle() });
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
