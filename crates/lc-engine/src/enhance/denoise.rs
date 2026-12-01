@@ -1134,11 +1134,7 @@ mod tests {
         assert_eq!(s.enhance.take_finished().pop().map(|(_, r)| r), Some(Err(CANCELLED.to_string())));
         assert!(s.start_denoise(PhotoId(u64::MAX), true).is_err());
     }
-}
 
-#[cfg(test)]
-mod integration_tests {
-    use super::*;
     #[test]
     fn ai_denoise_auto_routes_a_rendered_file_through_display_rgb() {
         let path = std::env::temp_dir().join(format!("li-denoise-rgb-{}.png", std::process::id()));
@@ -1296,10 +1292,7 @@ mod integration_tests {
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
-}
 
-#[cfg(test)]
-mod gpu_only_tests {
     #[test]
     fn denoise_cpu_request_refused_before_model_loading() {
         let error = super::infer_selected(std::path::Path::new("not-installed"), li_seg::denoise::Variant::Rgb, None, &[], 1, 1, false, &|_, _| true)
