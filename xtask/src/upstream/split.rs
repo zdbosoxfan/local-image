@@ -49,37 +49,52 @@ struct Landed {
     hunk: Hunk,
 }
 
-/// Places each modified file of the commit whose mapped path we lack and that `follow_renames`
-/// did not refuse (`gave_up` holds those it did). When the upstream split it out of a file we have, its hunks go into our copy,
-/// and `split` holds the patch block `mapped_patch` uses in place of the upstream's: the first
-/// change on a file of ours carries the block for all of them, the others an empty one. Anything
-/// else is refused, naming the file and why. To `record` a port made by hand, such a change only
-/// takes our copy's path, and any other is left as it is.
-pub(super) fn follow_splits(
-    root: &Path,
-    clone: &Path,
-    sha: &str,
-    map: &PathMap,
-    moved_since: &dyn Fn(&str) -> Result<bool>,
-    record: bool,
-    gave_up: &[usize],
-    changes: &mut [Change],
-    refused: &mut Vec<String>,
-) -> Result<()> {
+/// The modified files of the commit whose mapped path we lack and that `follow_renames` did not
+/// refuse (`gave_up` holds those it did), by index.
+fn unplaced(root: &Path, gave_up: &[usize], changes: &[Change]) -> Result<Vec<usize>> {
     let mut wanted = Vec::new();
     for (i, c) in changes.iter().enumerate() {
         if c.status == 'M' && !gave_up.contains(&i) && local_state(root, &c.ours, "")? == Local::Missing {
             wanted.push(i);
         }
     }
-    if record {
-        for i in wanted {
-            if let Ok(ours) = our_copy(root, clone, sha, map, moved_since, &changes[i].from)? {
-                changes[i].ours = ours;
-            }
+    Ok(wanted)
+}
+
+/// To record a port made by hand: each file `unplaced` names that the upstream split out of a file
+/// we have takes our copy's path. Any other is left as it is.
+pub(super) fn record_splits(
+    root: &Path,
+    clone: &Path,
+    sha: &str,
+    map: &PathMap,
+    moved_since: &dyn Fn(&str) -> Result<bool>,
+    gave_up: &[usize],
+    changes: &mut [Change],
+) -> Result<()> {
+    for i in unplaced(root, gave_up, changes)? {
+        if let Ok(ours) = our_copy(root, clone, sha, map, moved_since, &changes[i].from)? {
+            changes[i].ours = ours;
         }
-        return Ok(());
     }
+    Ok(())
+}
+
+/// Places each file `unplaced` names. When the upstream split it out of a file we have, its hunks
+/// go into our copy, and `split` holds the patch block `mapped_patch` uses in place of the
+/// upstream's: the first change on a file of ours carries the block for all of them, the others an
+/// empty one. Anything else is refused, naming the file and why.
+pub(super) fn follow_splits(
+    root: &Path,
+    clone: &Path,
+    sha: &str,
+    map: &PathMap,
+    moved_since: &dyn Fn(&str) -> Result<bool>,
+    gave_up: &[usize],
+    changes: &mut [Change],
+    refused: &mut Vec<String>,
+) -> Result<()> {
+    let wanted = unplaced(root, gave_up, changes)?;
     if wanted.is_empty() {
         return Ok(());
     }

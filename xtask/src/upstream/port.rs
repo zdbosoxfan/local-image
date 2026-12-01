@@ -11,7 +11,7 @@ use super::follow::{Followed, follow_renames};
 use super::git::{cat_blobs, git, git_out, is_ancestor, is_null_oid, off_main, output_with_stdin, prefetch, resolve_commit, write_blob};
 use super::pathmap::{PATH_MAP, PathMap, Route, load_path_maps};
 use super::shim::{self, Merge, load_shim};
-use super::split::follow_splits;
+use super::split::{follow_splits, record_splits};
 use super::{Upstream, by_key};
 use crate::attributions;
 
@@ -378,7 +378,11 @@ fn port_into(
     }
     if !named {
         let gave_up = follow_renames(root, &clone, &sha, &map, &moved_since, &mut changes, &mut refused, followed)?;
-        follow_splits(root, &clone, &sha, &map, &moved_since, mode == PortMode::Record, &gave_up, &mut changes, &mut refused)?;
+        if mode == PortMode::Record {
+            record_splits(root, &clone, &sha, &map, &moved_since, &gave_up, &mut changes)?;
+        } else {
+            follow_splits(root, &clone, &sha, &map, &moved_since, &gave_up, &mut changes, &mut refused)?;
+        }
     }
     if !refused.is_empty() && !named {
         let hint = if mode == PortMode::Record { "\nto record a port finished by hand, name our files: --record --files <a,b>" } else { "" };
