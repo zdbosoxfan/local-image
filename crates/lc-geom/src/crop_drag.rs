@@ -449,7 +449,7 @@ mod tests {
         assert_eq!(drag(s, BottomRight, p(0.8, 0.8), p(0.9, 0.9), Some(-1.0)), s);
     }
 
-    //   Scenario: a locked edge drag when the frame already touches the image edge (review finding)
+    //   Scenario: a locked edge drag when the frame already touches the image edge
     #[test]
     fn given_locked_frame_flush_with_the_top_when_right_edge_dragged_out_then_it_grows_sliding_down() {
         let a = 1.5;
@@ -587,7 +587,7 @@ mod tests {
         assert!(near(g.rect.x0, 0.45) && near(g.rect.y0, 0.37), "{:?}", g.rect);
     }
 
-    //   Scenario: a frame a handle drag left within the tolerance past a tilted edge (review of #2299)
+    //   Scenario: a frame a handle drag left within the tolerance past a tilted edge (issue #2299)
     #[test]
     fn given_a_frame_just_past_a_tilted_edge_when_moved_then_it_still_slides_and_a_click_changes_nothing() {
         let a = 2.0 / 3.0;
@@ -604,7 +604,7 @@ mod tests {
         assert!(g.is_within_image(W, H));
     }
 
-    //   Scenario: a frame a handle drag enlarged to a tilted edge (review of #2299)
+    //   Scenario: a frame a handle drag enlarged to a tilted edge (issue #2299)
     #[test]
     fn given_a_frame_enlarged_to_a_tilted_edge_by_a_handle_when_moved_then_it_still_slides() {
         let a = 2.0 / 3.0;
