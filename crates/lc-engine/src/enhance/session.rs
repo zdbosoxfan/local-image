@@ -59,6 +59,7 @@ impl Session {
                 }
                 continue;
             }
+            // A reloaded/replaced photo must never receive the old worker's result.
             let source_matches = match &outcome {
                 Outcome::Remove(r) => self.catalog.photo(photo).is_some_and(|p| super::source_hash(p) == r.source),
                 Outcome::Denoise(r) => self.catalog.photo(photo).is_some_and(|p| super::source_hash(p) == r.source),
@@ -94,10 +95,6 @@ impl Session {
             Outcome::Denoise(r) => {
                 let key = lightcraft_develop::AiKey::parse(&r.key).ok_or_else(|| crate::EngineError::Other("invalid denoise key".into()))?;
                 let source = lightcraft_develop::AiKey::parse(&r.source).ok_or_else(|| crate::EngineError::Other("invalid denoise source".into()))?;
-                // A reloaded/replaced photo must never receive the old worker's result.
-                if self.catalog.photo(photo).is_none_or(|p| super::source_hash(p) != r.source) {
-                    return Ok(false);
-                }
                 let first_result = d.enhance.ai.is_none();
                 d.enhance.ai =
                     Some(lightcraft_develop::DenoiseRef { key, source, model: r.family, preview: r.preview, raw: r.raw, region: r.region });
@@ -108,9 +105,6 @@ impl Session {
             }
             Outcome::DenoiseExport(_) | Outcome::Masks(_) => return Ok(false),
             Outcome::Remove(r) => {
-                if self.catalog.photo(photo).is_none_or(|p| super::source_hash(p) != r.source) {
-                    return Ok(false);
-                }
                 if r.geometry != remove::geometry_tag(&d) {
                     return Err(crate::EngineError::Other("The photo geometry changed while AI Remove was running; try again.".into()));
                 }
