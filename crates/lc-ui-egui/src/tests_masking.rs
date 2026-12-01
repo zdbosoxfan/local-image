@@ -211,7 +211,7 @@ fn remove_spots_by_pointer_and_keyboard() {
     let mut h = detail("panel.remove");
     assert_eq!(h.app.ui.right, RightPanel::Remove);
     let spots = |h: &Headless| develop(h).spots;
-    // Clone retains editable spots; Remove/Heal now produce shared local patches.
+    // Clone keeps editable spots (Remove and Heal produce shared local patches).
     // Paint a spot with the brush's size/feather/opacity and select it.
     let r = h.request("ui.set", json!({"tool": "clone", "removeFeather": 30.0, "removeOpacity": 80.0}), T);
     assert_eq!(r["ok"], true, "{r}");
