@@ -33,9 +33,7 @@ impl Denoiser {
         (tensors + weights) * std::mem::size_of::<f32>()
     }
     pub fn load(path: &Path, kind: Variant) -> Result<Self, String> {
-        Self::load_at(path, kind, kind.tile())
-    }
-    pub fn load_at(path: &Path, kind: Variant, t: usize) -> Result<Self, String> {
+        let t = kind.tile();
         let graph = Graph::load(path, Shape { c: kind.channels(), h: t, w: t }).map_err(|e| format!("{e:#}"))?;
         Self::from_graph(graph, kind)
     }
