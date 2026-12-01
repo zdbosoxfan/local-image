@@ -10,6 +10,8 @@ use li_ai::family::{self, Registry};
 use li_ai::identify::{self, Identity};
 use serde_json::{Value, json};
 
+use crate::support::TempDir;
+
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/headers")
 }
@@ -346,7 +348,8 @@ fn detection_rules_arrive_as_profile_data() {
 
 #[test]
 fn local_files_are_identified_from_their_headers_on_disk() {
-    let d = std::env::temp_dir().join(format!("li-id-{}", uuid::Uuid::new_v4().simple()));
+    let tmp = TempDir::new("id");
+    let d = tmp.path();
     std::fs::create_dir_all(d.join("diffusion_models")).unwrap();
     let fixture = "unsloth_FLUX.2-klein-9B-GGUF__flux-2-klein-9b-Q4_K_M.gguf";
     let p = d.join("diffusion_models").join("renamed.gguf");
@@ -354,5 +357,4 @@ fn local_files_are_identified_from_their_headers_on_disk() {
     let id = li_ai::inventory::identify_file(Path::new(&p), D, &embedded_registry()).unwrap();
     assert_eq!(id.arch.as_deref(), Some("flux2-klein"));
     assert_eq!(id.quant.class.map(|q| q.id()).as_deref(), Some("gguf:Q4_K_M"));
-    let _ = std::fs::remove_dir_all(d);
 }
