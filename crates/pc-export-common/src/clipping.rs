@@ -256,3 +256,48 @@ impl Clipping<'_> {
         Ok(Some(outer))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use photocraft_doc::{Affine, Color, ColorMode, SampleType, Size, TextLayer};
+
+    #[test]
+    fn solid_clipping_bases_become_named_opaque_bodies_at_base_alpha() -> Result<()> {
+        let doc = Document::new("Clipping bodies", Size::new(64, 64), ColorMode::Rgb, SampleType::F32);
+        let mut engine = photocraft_text::TextEngine::new();
+        let (mut regions, mut warnings) = (BTreeMap::new(), BTreeMap::new());
+        let mut clipping = Clipping {
+            doc: &doc,
+            rect: doc.bounds(),
+            max_pixels: u64::MAX,
+            max_bytes: usize::MAX,
+            cancelled: &|| false,
+            text: &mut engine,
+            regions: &mut regions,
+            warnings: &mut warnings,
+        };
+        let mut color = Color::rgb(0.2, 0.4, 0.6);
+        color.alpha = 0.5;
+        let mut opaque = color;
+        opaque.alpha = 1.0;
+        let text =
+            TextLayer { text: "Clip".into(), font_family: "Inter".into(), size_pt: 24., color, transform: Affine::translate(4., 40.), ..Default::default() };
+        let shape = ShapeLayer { path: photocraft_vector::shapes::rect(8., 8., 32., 32.), fill: Some(Fill::Solid(color)), ..Default::default() };
+        let bases = [
+            (Layer::new("Text", LayerContent::Text(text)), "Text clipping colors", "Text base color"),
+            (Layer::new("Shape", LayerContent::Shape(shape)), "Clipping colors", "Base color"),
+            (Layer::new("Fill", LayerContent::Fill(Fill::Solid(color))), "Clipping colors", "Base color"),
+        ];
+        for (base, group, child) in bases {
+            let outer = clipping.source(&base, &[], Rect::new(0, 0, 0, 0))?.ok_or_else(|| invalid("solid base is eligible"))?;
+            let body = &outer.children().unwrap_or_default()[0];
+            assert_eq!(body.name, group);
+            assert_eq!(body.opacity, color.alpha);
+            let color_layer = &body.children().unwrap_or_default()[0];
+            assert_eq!(color_layer.name, child);
+            assert_eq!(color_layer.content, LayerContent::Fill(Fill::Solid(opaque)));
+        }
+        Ok(())
+    }
+}
