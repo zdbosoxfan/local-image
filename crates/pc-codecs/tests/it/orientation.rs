@@ -1,4 +1,4 @@
-//! EXIF / TIFF orientation (#285): files are opened upright, and every export
+//! EXIF / TIFF orientation: files are opened upright, and every export
 //! writes Orientation = 1 so the upright pixels are never rotated twice.
 
 use crate::common;
@@ -386,8 +386,8 @@ fn every_layout_and_depth_orients_and_inverts() {
     }
 }
 
-/// #285 performance budget: turning a 24 MP photo upright on open adds ≤ 50 ms
-/// (release build: `cargo test --release -p photocraft-codecs --test orientation -- --ignored`).
+/// Performance budget: turning a 24 MP photo upright on open adds ≤ 50 ms
+/// (release build: `cargo test --release -p photocraft-codecs --test it -- orientation:: --ignored`).
 #[test]
 #[ignore = "timing; run in release"]
 fn rotating_24_mp_is_fast() {
