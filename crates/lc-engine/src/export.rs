@@ -780,8 +780,8 @@ pub(crate) fn run_batch_shaped(
     let batch_dir = in_sub(&to.dir);
     let single = items.len() == 1;
 
-    // Each photo's folder first (pure, in order); an error is reported when the batch reaches it,
-    // as before, and nothing after a batch-ending error is rendered.
+    // Each photo's folder first (pure, in order). A folder error is reported only when the write
+    // stage reaches that photo, and nothing after a batch-ending error is rendered.
     let mut slots = Vec::with_capacity(items.len());
     let mut heads = Vec::with_capacity(items.len());
     let mut work = Vec::new();
