@@ -150,7 +150,6 @@ pub fn check(m: &ModelCheck) -> Checked {
     let key = Some(m.key);
     let s = m.server;
     let r = m.recipe;
-    let have = s.version_label();
     let mut issues = Vec::new();
     // Companions: one the main graph needs blocks the model; one only another capability's
     // graph needs turns that capability off.
@@ -227,33 +226,10 @@ pub fn check(m: &ModelCheck) -> Checked {
         let need = u.min_comfyui.as_deref().and_then(Version::parse);
         let mut found: Vec<Issue> = Vec::new();
         for class in &u.missing_classes {
-            found.push(match m.runtime.pack_for(class) {
-                Some(p) => Issue::new(
-                    "CustomNodesMissing",
-                    key,
-                    &[("file", m.file.to_owned()), ("pack", p.name.clone()), ("manager", p.manager.clone()), ("repo", p.repo.clone())],
-                )
-                .fix(Fix::OpenUrl { label: "Custom nodes".into(), url: p.repo.clone() }),
-                None => Issue::new(
-                    "NodeMissing",
-                    key,
-                    &[("have", have.clone()), ("class", class.clone()), ("model", m.label.to_owned()), ("need_clause", need_clause(need))],
-                ),
-            });
+            found.push(missing_class(s, m.runtime, class, m.file, m.label, need, key));
         }
         for (class, input, value) in &u.not_offered {
-            found.push(Issue::new(
-                "ValueNotOffered",
-                key,
-                &[
-                    ("have", have.clone()),
-                    ("class", class.clone()),
-                    ("input", input.clone()),
-                    ("value", value.clone()),
-                    ("model", m.label.to_owned()),
-                    ("need_clause", need_clause(need)),
-                ],
-            ));
+            found.push(value_not_offered(s, class, input, value, m.label, need, key));
         }
         if found.is_empty() {
             found.push(Issue::new("TemplateUnusable", key, &[("template", u.template.clone()), ("detail", u.detail.clone())]));
@@ -276,16 +252,9 @@ pub fn check(m: &ModelCheck) -> Checked {
         && have_v < need_v
     {
         if static_failed {
-            issues.push(
-                Issue::new("ComfyTooOld", key, &[("model", m.label.to_owned()), ("need", need_v.to_string()), ("have", have.clone()), ("how", update_how(s))])
-                    .fix(Fix::CopyCommand { label: "Update ComfyUI".into(), command: update_how(s) }),
-            );
+            issues.push(comfy_too_old(s, m.label, need_v, key));
         } else {
-            issues.push(Issue::new(
-                "ComfyMayBeTooOld",
-                key,
-                &[("template", template.unwrap_or_default()), ("need", need_v.to_string()), ("have", have.clone())],
-            ));
+            issues.push(comfy_may_be_too_old(s, template.as_deref().unwrap_or_default(), need_v, key));
         }
     }
     for c in caps.iter().filter(|c| !c.ok && c.name != "upscale" && !c.detail.starts_with("needs ")) {
@@ -357,7 +326,6 @@ pub fn check(m: &ModelCheck) -> Checked {
 /// is downloaded: the node classes and options it uses (its files aside) and its version gate.
 /// Blockers mean a download would not make it run.
 pub fn check_template(entry: &TemplateEntry, body: &serde_json::Value, s: &Snapshot, runtime: &Runtime) -> Vec<Issue> {
-    let have = s.version_label();
     let label = if entry.title.is_empty() { entry.name.clone() } else { entry.title.clone() };
     let unusable = |detail: String| Issue::new("TemplateUnusable", None, &[("template", label.clone()), ("detail", detail)]);
     let mut problems = Vec::new();
@@ -386,31 +354,8 @@ pub fn check_template(entry: &TemplateEntry, body: &serde_json::Value, s: &Snaps
     let need = entry.min_comfyui;
     for p in &problems {
         let issue = match &p.kind {
-            crate::graph::validate::ProblemKind::MissingClass => match runtime.pack_for(&p.class) {
-                Some(pack) => Issue::new(
-                    "CustomNodesMissing",
-                    None,
-                    &[("file", label.clone()), ("pack", pack.name.clone()), ("manager", pack.manager.clone()), ("repo", pack.repo.clone())],
-                )
-                .fix(Fix::OpenUrl { label: "Custom nodes".into(), url: pack.repo.clone() }),
-                None => Issue::new(
-                    "NodeMissing",
-                    None,
-                    &[("have", have.clone()), ("class", p.class.clone()), ("model", label.clone()), ("need_clause", need_clause(need))],
-                ),
-            },
-            crate::graph::validate::ProblemKind::NotOffered(value) => Issue::new(
-                "ValueNotOffered",
-                None,
-                &[
-                    ("have", have.clone()),
-                    ("class", p.class.clone()),
-                    ("input", p.input.clone()),
-                    ("value", value.clone()),
-                    ("model", label.clone()),
-                    ("need_clause", need_clause(need)),
-                ],
-            ),
+            crate::graph::validate::ProblemKind::MissingClass => missing_class(s, runtime, &p.class, &label, &label, need, None),
+            crate::graph::validate::ProblemKind::NotOffered(value) => value_not_offered(s, &p.class, &p.input, value, &label, need, None),
             _ => unusable(p.describe()),
         };
         if !issues.iter().any(|i: &Issue| i.code == issue.code && i.args == issue.args) {
@@ -421,16 +366,56 @@ pub fn check_template(entry: &TemplateEntry, body: &serde_json::Value, s: &Snaps
         && have_v < need_v
     {
         if issues.is_empty() {
-            issues.push(Issue::new("ComfyMayBeTooOld", None, &[("template", label.clone()), ("need", need_v.to_string()), ("have", have.clone())]));
+            issues.push(comfy_may_be_too_old(s, &label, need_v, None));
         } else {
-            issues.insert(
-                0,
-                Issue::new("ComfyTooOld", None, &[("model", label.clone()), ("need", need_v.to_string()), ("have", have.clone()), ("how", update_how(s))])
-                    .fix(Fix::CopyCommand { label: "Update ComfyUI".into(), command: update_how(s) }),
-            );
+            issues.insert(0, comfy_too_old(s, &label, need_v, None));
         }
     }
     issues
+}
+
+/// A node class this ComfyUI lacks: install the custom pack that provides it, or update ComfyUI
+/// for a core node.
+fn missing_class(s: &Snapshot, rt: &Runtime, class: &str, file: &str, model: &str, need: Option<Version>, key: Option<&str>) -> Issue {
+    match rt.pack_for(class) {
+        Some(p) => Issue::new(
+            "CustomNodesMissing",
+            key,
+            &[("file", file.to_owned()), ("pack", p.name.clone()), ("manager", p.manager.clone()), ("repo", p.repo.clone())],
+        )
+        .fix(Fix::OpenUrl { label: "Custom nodes".into(), url: p.repo.clone() }),
+        None => Issue::new(
+            "NodeMissing",
+            key,
+            &[("have", s.version_label()), ("class", class.to_owned()), ("model", model.to_owned()), ("need_clause", need_clause(need))],
+        ),
+    }
+}
+
+fn value_not_offered(s: &Snapshot, class: &str, input: &str, value: &str, model: &str, need: Option<Version>, key: Option<&str>) -> Issue {
+    Issue::new(
+        "ValueNotOffered",
+        key,
+        &[
+            ("have", s.version_label()),
+            ("class", class.to_owned()),
+            ("input", input.to_owned()),
+            ("value", value.to_owned()),
+            ("model", model.to_owned()),
+            ("need_clause", need_clause(need)),
+        ],
+    )
+}
+
+/// The server is older than `need` and something already failed: updating is the fix.
+fn comfy_too_old(s: &Snapshot, model: &str, need: Version, key: Option<&str>) -> Issue {
+    Issue::new("ComfyTooOld", key, &[("model", model.to_owned()), ("need", need.to_string()), ("have", s.version_label()), ("how", update_how(s))])
+        .fix(Fix::CopyCommand { label: "Update ComfyUI".into(), command: update_how(s) })
+}
+
+/// The server is older than the index asks, though nothing has failed yet.
+fn comfy_may_be_too_old(s: &Snapshot, template: &str, need: Version, key: Option<&str>) -> Issue {
+    Issue::new("ComfyMayBeTooOld", key, &[("template", template.to_owned()), ("need", need.to_string()), ("have", s.version_label())])
 }
 
 fn commercial_text(c: Commercial) -> &'static str {
