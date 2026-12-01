@@ -1363,7 +1363,6 @@ mod unpack;
 mod tests;
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod untrusted_link_regressions {
     use super::*;
     #[test]
