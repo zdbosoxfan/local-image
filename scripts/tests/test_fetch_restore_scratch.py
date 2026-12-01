@@ -5,6 +5,7 @@ import io
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -28,6 +29,25 @@ class RangeReadTests(unittest.TestCase):
             spec.loader.exec_module(script)
             script.Remote().read(22)
         self.assertIsNotNone(urlopen.call_args.kwargs.get('timeout'))
+
+    def test_a_short_range_read_fails_under_python_optimize(self):
+        # -O strips assert statements, so the check must not be one.
+        code = f'''
+import importlib.util, sys
+from unittest import mock
+sys.path.insert(0, {str(SCRIPTS)!r})
+spec = importlib.util.spec_from_file_location('fetch_restore_scratch', {str(SCRIPTS / 'fetch_restore_scratch.py')!r})
+script = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(script)
+response = mock.MagicMock(status=206, headers={{'Content-Range': 'bytes 0-21/22'}})
+response.__enter__.return_value = response
+response.read.return_value = b'short'
+with mock.patch('urllib.request.urlopen', return_value=response):
+    script.Remote().read(22)
+'''
+        run = subprocess.run([sys.executable, '-O', '-c', code], capture_output=True, text=True)
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertIn('short read', run.stderr)
 
 
 class OutputPathTests(unittest.TestCase):

@@ -18,9 +18,10 @@ class Remote(io.RawIOBase):
         if n<=0:return b''
         req=urllib.request.Request(url,headers={'Range':f'bytes={self.pos}-{self.pos+n-1}'})
         with urllib.request.urlopen(req,timeout=TIMEOUT) as r:
-            assert r.status==206 and r.headers['Content-Range'].startswith(f'bytes {self.pos}-'),str(r.headers)
+            if r.status!=206 or not r.headers['Content-Range'].startswith(f'bytes {self.pos}-'):
+                raise RuntimeError(f'not the requested range: {r.status} {r.headers}')
             data=r.read()
-        assert len(data)==n,(len(data),n)
+        if len(data)!=n:raise RuntimeError(f'short read: {len(data)} of {n} bytes')
         self.pos+=n;return data
 def main():
     with zipfile.ZipFile(Remote()) as z:
