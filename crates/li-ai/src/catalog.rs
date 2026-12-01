@@ -46,18 +46,7 @@ impl ModelId {
     }
     /// A key for a model that may not be in the catalogue yet (interned).
     pub fn intern(k: &str) -> Self {
-        if let Some(m) = Self::from_key(k) {
-            return m;
-        }
-        static INTERNED: RwLock<Vec<&'static str>> = RwLock::new(Vec::new());
-        if let Some(s) = INTERNED.read().ok().and_then(|v| v.iter().find(|s| **s == k).copied()) {
-            return ModelId(s);
-        }
-        let s: &'static str = Box::leak(k.to_owned().into_boxed_str());
-        if let Ok(mut v) = INTERNED.write() {
-            v.push(s);
-        }
-        ModelId(s)
+        Self::from_key(k).unwrap_or_else(|| ModelId(leak_interned(k)))
     }
     /// What the model is. Panics for a key that is not in the catalogue (use [`Self::try_info`]).
     pub fn info(self) -> &'static ModelInfo {
@@ -249,21 +238,21 @@ pub(crate) fn info_for(f: &Family, m: &ModelDef, origin: Origin) -> ModelInfo {
 impl ModelId {
     /// Interning without the catalogue lookup (used while the catalogue is being built).
     fn intern_raw(k: &str) -> Self {
-        for m in ModelId::ORIGINAL {
-            if m.0 == k {
-                return m;
-            }
-        }
-        static INTERNED: RwLock<Vec<&'static str>> = RwLock::new(Vec::new());
-        if let Some(s) = INTERNED.read().ok().and_then(|v| v.iter().find(|s| **s == k).copied()) {
-            return ModelId(s);
-        }
-        let s: &'static str = Box::leak(k.to_owned().into_boxed_str());
-        if let Ok(mut v) = INTERNED.write() {
-            v.push(s);
-        }
-        ModelId(s)
+        ModelId::ORIGINAL.into_iter().find(|m| m.0 == k).unwrap_or_else(|| ModelId(leak_interned(k)))
     }
+}
+
+/// The one leaked copy of `k`, shared by every model key outside [`ModelId::ORIGINAL`].
+fn leak_interned(k: &str) -> &'static str {
+    static INTERNED: RwLock<Vec<&'static str>> = RwLock::new(Vec::new());
+    if let Some(s) = INTERNED.read().ok().and_then(|v| v.iter().find(|s| **s == k).copied()) {
+        return s;
+    }
+    let s: &'static str = Box::leak(k.to_owned().into_boxed_str());
+    if let Ok(mut v) = INTERNED.write() {
+        v.push(s);
+    }
+    s
 }
 
 /// A template model's compiled recipe and the profile it implies (published by model setup).
