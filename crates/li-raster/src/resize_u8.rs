@@ -1,6 +1,6 @@
 //! Parallel u8 image resize. Opaque Lanczos follows image-rs's arithmetic;
 //! alpha-bearing input filters premultiplied colour to avoid fringes.
-//! The intermediate is one source-width float row per worker. Reference: imageops/sample.rs
+//! The intermediate is one source-width float row per output row. Reference: imageops/sample.rs
 //! (MIT OR Apache-2.0, image-rs contributors). Only independent output pixels are parallel.
 use crate::{Filter, par_rows};
 use image::{ImageBuffer, Pixel};
@@ -83,7 +83,7 @@ pub fn resize_u8<P: Pixel<Subpixel = u8> + Send + Sync + 'static>(
         let sw = source.width() as usize;
         let vertical = taps(source.height(), height, filter);
         let horizontal = taps(source.width(), width, filter);
-        // One source-width float row per worker, rather than source-width × target-height.
+        // One source-width float row per output row, rather than source-width × target-height.
         // Rows remain independent and retain image-rs's vertical-then-horizontal arithmetic.
         let alpha = P::HAS_ALPHA && source.as_raw().chunks_exact(channels).any(|p| p[channels - 1] != 255);
         let mut out: ImageBuffer<P, Vec<u8>> = ImageBuffer::new(width, height);
