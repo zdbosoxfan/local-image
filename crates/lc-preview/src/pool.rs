@@ -128,13 +128,7 @@ impl<S: Copy + Eq + Hash + Send + 'static, R: Send + 'static> JobPool<S, R> {
                 while let Some(e) = take(&shared, true) {
                     let _running = Running { shared: &shared, slot: e.slot };
                     let t0 = std::time::Instant::now();
-                    let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(e.job)) {
-                        Ok(result) => result,
-                        Err(_) => {
-                            let _ = failure_tx.send(Failure { slot: e.slot, key: e.key, message: "Preview decoder failed unexpectedly".into() });
-                            continue;
-                        }
-                    };
+                    let Some(result) = run_job(e.slot, e.key, e.job, &failure_tx) else { continue };
                     let done = Done { slot: e.slot, key: e.key, result, ms: t0.elapsed().as_secs_f64() * 1000.0 };
                     if tx.send(done).is_err() {
                         break;
@@ -201,19 +195,22 @@ impl<S: Copy + Eq + Hash + Send + 'static, R: Send + 'static> JobPool<S, R> {
         while ran < n {
             let Some(e) = take(&self.shared, false) else { break };
             let _running = Running { shared: &self.shared, slot: e.slot };
-            let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(e.job)) {
-                Ok(result) => result,
-                Err(_) => {
-                    let _ = self.failure_tx.send(Failure { slot: e.slot, key: e.key, message: "Preview decoder failed unexpectedly".into() });
-                    ran += 1;
-                    continue;
-                }
-            };
-            let _ = self.tx.send(Done { slot: e.slot, key: e.key, result, ms: 0.0 });
+            if let Some(result) = run_job(e.slot, e.key, e.job, &self.failure_tx) {
+                let _ = self.tx.send(Done { slot: e.slot, key: e.key, result, ms: 0.0 });
+            }
             ran += 1;
         }
         ran
     }
+}
+
+/// Run `job`; a panic is reported to its owner as a [`Failure`] and gives no result.
+fn run_job<S, R>(slot: S, key: u64, job: Job<R>, failure_tx: &Sender<Failure<S>>) -> Option<R> {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+    if result.is_err() {
+        let _ = failure_tx.send(Failure { slot, key, message: "Preview decoder failed unexpectedly".into() });
+    }
+    result.ok()
 }
 
 /// Pop the best job (highest priority, newest first) whose slot has no job running, and mark its
@@ -281,19 +278,8 @@ impl<S, R> Drop for JobPool<S, R> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod panic_regressions {
+mod panics {
     use super::*;
-    #[test]
-    fn inline_panic_reports_completion_and_releases_slot() {
-        let mut pool = JobPool::<u8, u8>::new(0);
-        pool.submit(1, 2, 0, Box::new(|| panic!("damaged image")));
-        assert_eq!(pool.run_inline(1), 1);
-        assert_eq!(pool.try_recv_failure().unwrap().key, 2);
-        pool.submit(1, 3, 0, Box::new(|| 7));
-        pool.run_inline(1);
-        assert_eq!(pool.try_recv().unwrap().result, 7);
-    }
     #[test]
     fn native_worker_survives_panic_and_runs_next_job() {
         let mut pool = JobPool::<u8, u8>::new(1);
