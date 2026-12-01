@@ -14133,6 +14133,20 @@
           "url": "https://github.com/storytold/photocraft/commit/d8e1bd92b7c679c4bec82d6b8a8788563911efb5"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Straighten Layer: scan the selection row by row and require exact full coverage",
+          "commit": "37b54d65b2abe29cd21a666b8fec7f5d2d2e944d",
+          "ours": "crates/pc-engine/src/analysis_cmds.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/37b54d65b2abe29cd21a666b8fec7f5d2d2e944d"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",

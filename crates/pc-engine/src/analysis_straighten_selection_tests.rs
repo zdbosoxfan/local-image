@@ -103,3 +103,14 @@ fn an_elliptical_or_feathered_selection_keeps_turning_only_its_pixels() {
         assert!(layer(&s, l) != layer(&plain, pl), "{kind}: not the whole-layer turn a plain rectangle gets");
     }
 }
+
+/// A plain rectangle is fully selected everywhere: an edge pixel just short of 1 is not one.
+#[test]
+fn a_rectangle_with_a_partly_selected_pixel_is_not_plain() {
+    let fmt = photocraft_color::PixelFormat { mode: photocraft_color::ColorMode::Grayscale, sample: SampleType::F32, alpha: false };
+    let mut sel = photocraft_raster::Surface::new(fmt);
+    sel.fill_rect(Rect::new(10, 10, 20, 20), &[1.0]);
+    assert!(plain_rectangle(&sel));
+    sel.fill_rect(Rect::new(19, 19, 20, 20), &[0.9995]);
+    assert!(!plain_rectangle(&sel));
+}
