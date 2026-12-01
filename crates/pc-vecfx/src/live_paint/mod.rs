@@ -6,7 +6,7 @@
 pub mod gaps;
 mod projection;
 pub mod signatures;
-pub use projection::{project_document, project_scene, read_spec, write_spec};
+pub use projection::{project_document, read_spec, write_spec};
 
 use photocraft_doc::vector_design::appearance::{Appearance, AppearanceItem, FillItem, StrokeItem};
 use photocraft_doc::{Fill, Layer, LayerContent, LayerId, Path, ShapeLayer, ShapeStroke};
