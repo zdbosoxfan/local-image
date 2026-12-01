@@ -29,7 +29,6 @@ use crate::family::{Family, Loader, Registry, Role};
 pub mod hf;
 
 #[cfg(test)]
-#[path = "browser_security_tests.rs"]
 mod security_tests;
 
 /// Where the catalogues are.
