@@ -125,7 +125,6 @@ pub mod command_feedback;
 pub mod comps_ui;
 pub mod context_bar;
 pub mod control;
-pub mod credits;
 pub mod crop_ui;
 pub mod develop_filter_ui;
 pub mod develop_layer;

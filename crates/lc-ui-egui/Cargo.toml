@@ -45,6 +45,3 @@ rayon = { workspace = true }
 [dev-dependencies]
 photocraft-cms = { workspace = true }
 
-[build-dependencies]
-serde_json = { workspace = true }
-toml = "1"

@@ -3826,8 +3826,10 @@ name = "li-attributions"
 version = "0.8.0-alpha"
 dependencies = [
  "egui",
+ "li-i18n",
  "serde",
  "serde_json",
+ "toml 1.1.6+spec-1.1.0",
 ]
 
 [[package]]
@@ -4313,7 +4315,6 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
- "toml 1.1.6+spec-1.1.0",
  "web-time",
 ]
 
@@ -6053,7 +6054,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sys-locale",
- "toml 1.1.6+spec-1.1.0",
 ]
 
 [[package]]

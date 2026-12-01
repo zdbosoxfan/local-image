@@ -13,6 +13,7 @@ pub mod library_icons;
 pub mod mono_tool_icons;
 pub mod theme;
 pub mod tool_icon_data;
+pub mod tool_tip;
 pub mod vector_icon_data;
 
 pub mod histogram;

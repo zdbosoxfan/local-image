@@ -523,8 +523,8 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                     ui.data_mut(|d| d.insert_temp(tab_id, tab));
                     ui.separator();
                     match tab {
-                        1 => crate::credits::contributors_ui(app, ui),
-                        2 => crate::credits::models_ui(ui),
+                        1 => crate::panels::attributions::contributors(app, ui),
+                        2 => crate::panels::attributions::models(ui),
                         3 => crate::panels::attributions::body(app, ui, crate::panels::attributions::ABOUT),
                         _ => {
                             ui.label(egui::RichText::new("Local Image").font(t.semibold(20.0)).color(t.text));

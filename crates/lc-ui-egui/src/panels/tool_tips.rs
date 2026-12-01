@@ -3,27 +3,19 @@
 //! table, [`entry`], so nothing is scattered through the strip code.
 //!
 //! Settings › Interface › Tool tips picks Rich (this), Simple (name and shortcut in a plain
-//! tooltip) or Off. A short delay precedes the first tip; moving to another tool while one is
-//! open shows its tip straight away; a tip hides while a button is held.
+//! tooltip) or Off. Timing, size and the shortcut chip are shared with Compositing
+//! ([`li_ui_kit::tool_tip`]); a tip hides while a button is held.
 //!
 //! Shortcuts are read from the command table (`menus::UI_COMMANDS`), the same source the menus
 //! and the key handler use, never typed here. The how-to lines were read off the panels' own
 //! hints and tooltips.
 
 use egui::{Area, Frame, Id, Order, Response, Sense, Stroke, vec2};
+use li_ui_kit::tool_tip::{ICON, MAX_WIDTH, chip};
 use serde::{Deserialize, Serialize};
 
 use crate::icons::{Icon, paint};
 use crate::theme::Tokens;
-
-/// Seconds before the first tip opens.
-pub const DELAY: f64 = 0.5;
-/// A tip counts as still open this long after it was last drawn.
-pub const LINGER: f64 = 0.3;
-/// Widest a tip gets.
-pub const MAX_WIDTH: f32 = 320.0;
-/// Size of the icon slot at the left of a tip (coloured icons will fill it later).
-pub const ICON: f32 = 32.0;
 
 /// How much a tool's hover tip shows (Settings › Interface).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -432,12 +424,6 @@ fn mods(s: &str) -> String {
     s.replace("{shift}", &crate::menubar::shortcut_text("Shift", mac)).replace("{alt}", &crate::menubar::shortcut_text("Alt", mac))
 }
 
-#[derive(Clone, Copy, Default)]
-struct Hover {
-    over: Option<(Id, f64)>,
-    shown: Option<f64>,
-}
-
 /// What the last frame's open tip said (for tests and automation).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
@@ -458,17 +444,11 @@ pub fn attach(mode: ToolTipMode, ui: &egui::Ui, resp: &Response, tool: StripTool
     let title = li_i18n::library::t(tool.title());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, resp.enabled(), title));
     if mode == ToolTipMode::Off || ui.ctx().input(|i| i.pointer.any_down()) || egui::Popup::is_any_open(ui.ctx()) {
-        ui.ctx().data_mut(|d| {
-            d.remove::<Hover>(Id::new("lc-tool-tip-hover"));
-            d.remove::<Shown>(Id::new("lc-tool-tip-shown"));
-        });
+        forget(ui.ctx());
         return;
     }
     if mode == ToolTipMode::Simple {
-        ui.ctx().data_mut(|d| {
-            d.remove::<Hover>(Id::new("lc-tool-tip-hover"));
-            d.remove::<Shown>(Id::new("lc-tool-tip-shown"));
-        });
+        forget(ui.ctx());
         let tip = match tool.command().and_then(|id| crate::shortcuts::label_in(ui.ctx(), id)) {
             Some(k) => format!("{title} ({k})"),
             None => title.to_string(),
@@ -476,31 +456,15 @@ pub fn attach(mode: ToolTipMode, ui: &egui::Ui, resp: &Response, tool: StripTool
         resp.clone().on_hover_text(tip);
         return;
     }
-    let ctx = ui.ctx();
-    let now = ctx.input(|i| i.time);
-    let mem_id = Id::new("lc-tool-tip-hover");
-    let mut mem: Hover = ctx.data(|d| d.get_temp(mem_id)).unwrap_or_default();
-    if !resp.hovered() {
-        if mem.over.is_some_and(|(id, _)| id == resp.id) {
-            mem.over = None;
-            ctx.data_mut(|d| d.insert_temp(mem_id, mem));
-        }
-        return;
-    }
-    let since = match mem.over {
-        Some((id, t0)) if id == resp.id => t0,
-        _ => {
-            mem.over = Some((resp.id, now));
-            now
-        }
-    };
-    if mem.shown.is_some_and(|last| now - last < LINGER) || now - since >= DELAY {
-        mem.shown = Some(now);
+    if li_ui_kit::tool_tip::due(ui.ctx(), Id::new("lc-tool-tip-hover"), resp.id, resp.hovered()) {
         draw(ui, resp, tool);
-    } else {
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64((DELAY - (now - since)).max(0.01)));
     }
-    ctx.data_mut(|d| d.insert_temp(mem_id, mem));
+}
+
+/// Close the tip and restart its delay.
+fn forget(ctx: &egui::Context) {
+    li_ui_kit::tool_tip::forget(ctx, Id::new("lc-tool-tip-hover"));
+    ctx.data_mut(|d| d.remove::<Shown>(Id::new("lc-tool-tip-shown")));
 }
 
 fn draw(ui: &egui::Ui, resp: &Response, tool: StripTool) {
@@ -552,7 +516,7 @@ fn draw(ui: &egui::Ui, resp: &Response, tool: StripTool) {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(egui::RichText::new(title).font(t.semibold(13.5)).color(t.text));
                             if let Some(k) = &key {
-                                chip(ui, &t, k);
+                                chip(ui, k, t.semibold(11.5), t.text, t.field, t.field_border);
                             }
                         });
                         ui.add_space(2.0);
@@ -581,16 +545,6 @@ fn draw(ui: &egui::Ui, resp: &Response, tool: StripTool) {
             d.insert_temp(Id::new("lc-tool-tip-shown"), tip);
         }
     });
-}
-
-/// The shortcut chip: a small rounded key cap.
-fn chip(ui: &mut egui::Ui, t: &Tokens, key: &str) {
-    let galley = ui.painter().layout_no_wrap(key.to_string(), t.semibold(11.5), t.text);
-    let size = (galley.size() + vec2(10.0, 4.0)).max(vec2(20.0, 18.0));
-    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_filled(r, 4.0, t.field);
-    ui.painter().rect_stroke(r, 4.0, Stroke::new(1.0, t.field_border), egui::StrokeKind::Inside);
-    ui.painter().galley(r.center() - galley.size() / 2.0, galley, t.text);
 }
 
 #[cfg(test)]
