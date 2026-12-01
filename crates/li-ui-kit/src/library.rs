@@ -2,8 +2,11 @@
 use crate::theme::{LibraryRoles, Tokens};
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, Visuals};
 
+/// Where [`apply_tokens`] stores the Library tokens in egui's context data.
+const TOKENS_ID: egui::Id = egui::Id::NULL;
+
 pub fn get(ctx: &egui::Context) -> Tokens {
-    ctx.data(|d| d.get_temp::<Tokens>(egui::Id::NULL)).unwrap_or_else(standalone)
+    ctx.data(|d| d.get_temp::<Tokens>(TOKENS_ID)).unwrap_or_else(standalone)
 }
 pub fn standalone() -> Tokens {
     let mut t = Tokens::for_kind(crate::theme::ThemeKind::Studio);
@@ -72,7 +75,7 @@ pub fn apply(ctx: &egui::Context) {
 /// Apply a host palette while preserving Library layout metrics and font ownership.
 pub fn apply_tokens(ctx: &egui::Context, t: Tokens) {
     crate::icons::install(ctx);
-    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, t));
+    ctx.data_mut(|d| d.insert_temp(TOKENS_ID, t));
     let mut v = if t.library.dark { Visuals::dark() } else { Visuals::light() };
     v.panel_fill = t.chrome;
     v.window_fill = t.chrome;
