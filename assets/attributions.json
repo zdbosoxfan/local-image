@@ -132,7 +132,7 @@
         },
         {
           "name": "darktable-ai",
-          "used_for": "AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai, run on the CPU with tract, using the tiler shared with WGSL GPU execution.",
+          "used_for": "AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai.",
           "upstream": "models/rawdenoise-nind/demo.py",
           "commit": "f1a46e2d3feebc917a94f14705d128316fcf8114",
           "ours": "crates/li-seg/src/denoise.rs",
@@ -5573,7 +5573,7 @@
         },
         {
           "name": "LightCraft",
-          "used_for": "The LightCraft library (catalog).",
+          "used_for": "The Local Image library (catalog).",
           "upstream": "crates/catalog/src/lib.rs",
           "commit": "0a474cc06e98778f1f7cfeb7d36ab41d1bb66a18",
           "ours": "crates/lc-catalog/src/lib.rs",
