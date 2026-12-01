@@ -52,7 +52,7 @@ fn build_palette_handles_empty_input_and_tiny_sizes() {
 }
 
 #[test]
-fn build_palette_all_computed_kinds_return_finite_rgb() {
+fn build_palette_all_computed_kinds_respect_the_requested_size() {
     let px = gradient(50, 50);
     for kind in [PaletteKind::Adaptive, PaletteKind::Perceptual, PaletteKind::Selective, PaletteKind::Uniform] {
         let pal = build_palette(&px, kind, 32, Forced::None).unwrap();
@@ -176,7 +176,7 @@ fn to_bitmap_handles_nan_and_inf() {
 }
 
 #[test]
-fn palette_kind_from_id_round_trips() {
+fn palette_kind_from_id_parses_known_ids_and_rejects_unknown() {
     let cases = [
         ("exact", PaletteKind::Exact),
         ("systemMac", PaletteKind::SystemMac),
