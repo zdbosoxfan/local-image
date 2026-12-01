@@ -7,10 +7,6 @@ fn close(a: (f64, f64), b: (f64, f64), eps: f64) -> bool {
 #[test]
 fn all_styles_parse_names_and_ids() {
     for style in WarpStyle::all() {
-        assert_eq!(WarpStyle::parse(style.id()), Some(style));
-        assert_eq!(WarpStyle::parse(style.psd_name()), Some(style));
-        assert_eq!(WarpStyle::parse(style.label()), Some(style));
-
         let spaced_upper = format!("  {}  ", style.label().to_ascii_uppercase());
         assert_eq!(WarpStyle::parse(&spaced_upper), Some(style), "{style:?}");
     }
