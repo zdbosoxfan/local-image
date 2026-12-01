@@ -28,6 +28,12 @@ pub(crate) struct PathMap {
     never: BTreeMap<String, String>,
     #[serde(default)]
     pub(super) skip: Vec<String>,
+    pub(super) auto: Option<Auto>,
+}
+
+/// Whether the rule `prefix` covers `path`: "dir/" covers everything below it, "file" only itself.
+fn covers(prefix: &str, path: &str) -> bool {
+    path == prefix || (prefix.ends_with('/') && path.starts_with(prefix))
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,8 +87,7 @@ impl PathMap {
     /// The longest prefix rule for `path`. `moved_since(at)` says whether the commit being ported
     /// is `at` or a descendant of it (`at` of a `moved` entry, `since` of a `lineage` one).
     pub(crate) fn route(&self, path: &str, moved_since: &dyn Fn(&str) -> Result<bool>) -> Result<Route> {
-        let matches = |prefix: &str| path == prefix || (prefix.ends_with('/') && path.starts_with(prefix));
-        let best = self.rules().filter(|(p, _)| matches(p)).max_by_key(|(p, _)| p.len());
+        let best = self.rules().filter(|(p, _)| covers(p, path)).max_by_key(|(p, _)| p.len());
         Ok(match best {
             None => Route::Refuse(format!("not in {PATH_MAP}; add it there")),
             Some((p, Rule::Map(ours))) => Route::To(format!("{ours}{}", &path[p.len()..])),
@@ -107,6 +112,60 @@ impl PathMap {
             Some((_, Rule::Never(why))) => Route::NotTaken(why.to_string()),
             Some((_, Rule::Skip)) => Route::Skip,
         })
+    }
+}
+
+/// `[<upstream>.auto]`: the commits `auto-port` does not try, decided before placing any path.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Auto {
+    /// A commit whose subject contains one of these is skipped.
+    #[serde(default)]
+    skip_subjects: Vec<String>,
+    /// A commit that touches a path under one of these needs help.
+    #[serde(default)]
+    hold_paths: Vec<String>,
+    /// A commit over either size needs help.
+    max_files: usize,
+    max_lines: usize,
+    #[cfg_attr(not(test), expect(dead_code, reason = "auto-port reads it once it is implemented"))]
+    pub(super) gap: Gap,
+}
+
+/// What `auto-port` does with a commit that changes a function an earlier commit it did not keep
+/// also changed.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Gap {
+    /// Needs help, as the earlier change may be what makes it right.
+    Block,
+    /// Tried, and named in the report if kept.
+    Flag,
+}
+
+/// Why `auto-port` does not try a commit.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Screened {
+    /// Skipped: the subject contains this.
+    Subject(String),
+    /// Needs help: the commit touches this held path.
+    Held(String),
+    /// Needs help: the commit is larger than the table allows.
+    TooLarge { files: usize, lines: usize },
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "auto-port calls it once it is implemented"))]
+impl Auto {
+    /// Whether `auto-port` leaves alone a commit with `subject` that changes `lines` lines in
+    /// `paths` (upstream paths, every file of the commit).
+    pub(crate) fn screen(&self, subject: &str, paths: &[&str], lines: usize) -> Option<Screened> {
+        if let Some(pattern) = self.skip_subjects.iter().find(|p| subject.contains(p.as_str())) {
+            return Some(Screened::Subject(pattern.clone()));
+        }
+        if let Some(path) = paths.iter().find(|path| self.hold_paths.iter().any(|held| covers(held, path))) {
+            return Some(Screened::Held(path.to_string()));
+        }
+        (paths.len() > self.max_files || lines > self.max_lines).then_some(Screened::TooLarge { files: paths.len(), lines })
     }
 }
 
@@ -160,6 +219,11 @@ fn parse_path_maps(text: &str) -> Result<BTreeMap<String, PathMap>> {
             if !is_full_sha(since) {
                 bail!("[{key}.lineage] `{prefix}`: `since` must be a full commit hash");
             }
+        }
+        if let Some(auto) = &map.auto
+            && auto.skip_subjects.iter().any(String::is_empty)
+        {
+            bail!("[{key}.auto] an empty `skip_subjects` entry would skip every commit");
         }
     }
     targets.sort_unstable();
@@ -272,6 +336,31 @@ skip = ["docs/"]
                      [lightcraft.map]\n\"crates/codecs/\" = \"crates/pc-codecs/\"\n";
         assert!(err(taken).contains("`crates/pc-codecs/` and `crates/pc-codecs/` overlap"));
         assert!(err("[lightcraft.shared]\n\"crates/color/\" = \"crates/li-color/\"\n").contains("must both be files"));
+        Ok(())
+    }
+
+    #[test]
+    fn auto_table_screens_subjects_held_paths_and_size() -> Result<()> {
+        let maps = parse_path_maps(
+            r#"
+[photocraft.auto]
+skip_subjects = ["Release: "]
+hold_paths = ["apps/photocraft/"]
+max_files = 2
+max_lines = 10
+gap = "block"
+"#,
+        )?;
+        let auto = maps["photocraft"].auto.as_ref().unwrap();
+        assert_eq!(auto.gap, Gap::Block);
+        assert_eq!(auto.screen("Release: bump to 0.22.0", &["Cargo.toml"], 2), Some(Screened::Subject("Release: ".into())));
+        assert_eq!(auto.screen("fix: menu", &["crates/ui/a.rs", "apps/photocraft/src/main.rs"], 2), Some(Screened::Held("apps/photocraft/src/main.rs".into())));
+        assert_eq!(auto.screen("fix: three files", &["a.rs", "b.rs", "c.rs"], 3), Some(Screened::TooLarge { files: 3, lines: 3 }));
+        assert_eq!(auto.screen("fix: long", &["a.rs"], 11), Some(Screened::TooLarge { files: 1, lines: 11 }));
+        assert_eq!(auto.screen("fix: blur", &["a.rs", "b.rs"], 10), None);
+        let err = |toml: &str| format!("{:#}", parse_path_maps(toml).unwrap_err());
+        assert!(err("[photocraft.auto]\nskip_subjects = [\"\"]\nmax_files = 1\nmax_lines = 1\ngap = \"block\"\n").contains("would skip every commit"));
+        assert!(err("[photocraft.auto]\nmax_files = 1\nmax_lines = 1\ngap = \"maybe\"\n").contains("unknown variant `maybe`"));
         Ok(())
     }
 
