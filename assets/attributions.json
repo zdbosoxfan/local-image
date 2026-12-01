@@ -14088,7 +14088,7 @@
           "name": "LightCraft",
           "used_for": "Loupe: the info overlay starts below the filter pill (#3837)",
           "commit": "d0929d9ddd8936b3a0247b1e2a52a83ec15f6bec",
-          "ours": "crates/lc-ui-egui/src/panels/detail.rs, crates/lc-ui-egui/src/headless/tests.rs",
+          "ours": "crates/lc-ui-egui/src/panels/detail/loupe_labels.rs, crates/lc-ui-egui/src/headless/tests/info_overlay.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
