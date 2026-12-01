@@ -440,6 +440,30 @@ fn tagged_cmyk_vector_and_text_cache_rebuild_matches_independent_cms_inks() {
     }
 }
 
+/// Counts the export's cancellation polls, then cancels at half of them and expects `Cancelled`.
+fn cancels_halfway(doc: &Document, scope: &ExportScope) {
+    let calls = std::cell::Cell::new(0usize);
+    let count = || {
+        calls.set(calls.get() + 1);
+        false
+    };
+    let mut text = photocraft_text::TextEngine::new();
+    export::export_with(doc, scope, &Default::default(), &mut export::ExportContext { cancelled: &count, projection: None, text: &mut text }).unwrap();
+    let stop = calls.get() / 2;
+    assert!(stop > 0);
+    calls.set(0);
+    let cancel = || {
+        let n = calls.get();
+        calls.set(n + 1);
+        n >= stop
+    };
+    let mut text = photocraft_text::TextEngine::new();
+    assert!(matches!(
+        export::export_with(doc, scope, &Default::default(), &mut export::ExportContext { cancelled: &cancel, projection: None, text: &mut text }),
+        Err(ExportError::Cancelled)
+    ));
+}
+
 fn text_base_fixture(backdrop: f32) -> Document {
     let mut doc = fixture(backdrop, 2);
     let mut text = photocraft_doc::TextLayer {
@@ -575,32 +599,7 @@ fn gamma_off_uniform_text_base_stays_native() {
     let mut doc = text_base_fixture(0.4);
     doc.layers.drain(0..BASE);
     let before = doc.clone();
-    let calls = std::cell::Cell::new(0usize);
-    let count = || {
-        calls.set(calls.get() + 1);
-        false
-    };
-    let mut text = photocraft_text::TextEngine::new();
-    export::export_with(&doc, &ExportScope::Document, &Default::default(), &mut export::ExportContext { cancelled: &count, projection: None, text: &mut text })
-        .unwrap();
-    let stop = calls.get() / 2;
-    assert!(stop > 0);
-    calls.set(0);
-    let cancel = || {
-        let n = calls.get();
-        calls.set(n + 1);
-        n >= stop
-    };
-    let mut text = photocraft_text::TextEngine::new();
-    assert!(matches!(
-        export::export_with(
-            &doc,
-            &ExportScope::Document,
-            &Default::default(),
-            &mut export::ExportContext { cancelled: &cancel, projection: None, text: &mut text }
-        ),
-        Err(ExportError::Cancelled)
-    ));
+    cancels_halfway(&doc, &ExportScope::Document);
     assert!(export::export(&doc, &ExportScope::Document, &ExportOptions { max_bytes: 32, ..Default::default() }).is_err());
     assert_eq!(doc, before);
 }
@@ -730,26 +729,7 @@ fn mask_halo_budget_cancel_and_nonfinite_refusal_preserve_source() {
         matches!(export::export(&doc, &scope, &ExportOptions { max_pixels: 16, ..Default::default() }), Err(ExportError::Budget("pixels"))),
         "output fits16 pixels but its blur support must be admitted before allocation"
     );
-    let calls = std::cell::Cell::new(0usize);
-    let count = || {
-        calls.set(calls.get() + 1);
-        false
-    };
-    let mut text = photocraft_text::TextEngine::new();
-    export::export_with(&doc, &scope, &Default::default(), &mut export::ExportContext { cancelled: &count, projection: None, text: &mut text }).unwrap();
-    let stop = calls.get() / 2;
-    assert!(stop > 0);
-    calls.set(0);
-    let cancel = || {
-        let n = calls.get();
-        calls.set(n + 1);
-        n >= stop
-    };
-    let mut text = photocraft_text::TextEngine::new();
-    assert!(matches!(
-        export::export_with(&doc, &scope, &Default::default(), &mut export::ExportContext { cancelled: &cancel, projection: None, text: &mut text }),
-        Err(ExportError::Cancelled)
-    ));
+    cancels_halfway(&doc, &scope);
     assert_eq!(doc, before);
     doc.layers[0].vector_mask.as_mut().unwrap().feather = f32::NAN;
     assert!(export::export(&doc, &scope, &Default::default()).is_err());
