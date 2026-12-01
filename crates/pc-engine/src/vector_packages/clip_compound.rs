@@ -210,7 +210,9 @@ fn render_layers(doc: &Document, layers: &mut [Layer]) -> Result<()> {
                     projected = super::corners::project_shape(sh, &l.vector.corners)?;
                     &projected
                 };
-                CompiledAppearance::with_projection(sh, l.vector.appearance.as_ref(), &doc.patterns, doc.bounds(), &Projection).map(Some).map_err(bad)
+                CompiledAppearance::with_projection(sh, l.vector.appearance.as_ref(), &doc.patterns, doc.bounds(), &super::styles::Projection)
+                    .map(Some)
+                    .map_err(bad)
             }
             _ => Ok(None),
         })
@@ -665,12 +667,6 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
 
 #[path = "clip_compound/outlines.rs"]
 mod outlines;
-struct Projection;
-impl photocraft_vector::appearance::StrokeProjection for Projection {
-    fn outline(&self, path: &Path, stroke: &photocraft_doc::vector_design::appearance::StrokeItem) -> std::result::Result<Path, String> {
-        if stroke.brush.is_some() { super::brushes::BrushProjection.outline(path, stroke) } else { photocraft_vecfx::width::Projection.outline(path, stroke) }
-    }
-}
 #[cfg(test)]
 #[path = "clip_compound/tests.rs"]
 mod tests;
