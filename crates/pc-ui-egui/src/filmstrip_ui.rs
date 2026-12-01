@@ -173,7 +173,8 @@ pub fn follow_file(app: &PhotocraftApp, path: &str) {
     if !app.session.prefs().interface.filmstrip_shows_folder || !path.is_file() {
         return;
     }
-    let files = crate::generate_ui::folder_images(dir);
+    // An unreadable folder shows no strip; the file itself is already open.
+    let files = crate::generate_ui::folder_images(dir).unwrap_or_default();
     if files.len() >= 2 {
         show_folder(dir, files, false);
         let original = original_of(path);
