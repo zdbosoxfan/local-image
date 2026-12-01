@@ -446,7 +446,7 @@ fn blend_surfaces(base: &Surface, top: &Surface, mode: BlendMode, opacity: f32) 
 /// Runs the smart filter stack on the placed (unfiltered) content in a document whose RGB profile
 /// is `profile` (the Camera Raw Filter converts through it; `None` = sRGB). `Err` when the
 /// requesting session's gate denies a stored filter (see [`crate::filters::apply_filter_to_surface_in`]).
-fn apply_smart_filters_in(placed: &Surface, sm: &SmartObject, canvas: Rect, profile: Option<&photocraft_cms::Profile>) -> Result<Surface> {
+pub(crate) fn apply_smart_filters_in(placed: &Surface, sm: &SmartObject, canvas: Rect, profile: Option<&photocraft_cms::Profile>) -> Result<Surface> {
     if !sm.filters_enabled || !sm.smart_filters.iter().any(|f| f.visible) {
         return Ok(placed.clone());
     }
