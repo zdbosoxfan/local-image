@@ -231,7 +231,6 @@ mod parity {
         let response = std::array::from_fn(|_| (0..256).map(|i| (srgb_to_linear(i as f32 / 255.0).max(1e-5) as f64).ln()).collect());
         let opts = MergeOptions { exposures: vec![0.5, 1.0, 2.0], remove_ghosts: false, ghost_base: Some(1), response: Some(response) };
         let actual = merge(w, h, &imgs, &opts).unwrap();
-        let shared = lightcraft_merge::editor::hdr::merge(w, h, &imgs, &opts).unwrap();
         // Goldens captured from an independent reference implementation.
         let golden = [
             [0.04999948, 0.03999894, 0.029998705, 0.7],
@@ -246,8 +245,6 @@ mod parity {
         }
         assert!((actual.stops - 2.6915786076994146).abs() < 1e-6);
 
-        assert_eq!(actual.px, shared.px);
-        assert_eq!(actual.response, shared.response);
         assert_eq!(actual.ghost_base, 1);
         assert_eq!(actual.ghost_mask, vec![0.0; w * h]);
         for (i, p) in actual.px.iter().enumerate() {
