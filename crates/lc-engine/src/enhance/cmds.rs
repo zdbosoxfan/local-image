@@ -20,18 +20,14 @@ fn points(p: &Value, key: &str) -> Vec<Point> {
         .unwrap_or_default()
 }
 
-fn other(c: &str, e: String) -> crate::EngineError {
-    bad(c, e)
-}
-
 /// After a job ran inline (`wait`): apply it now and report what it did.
 fn finish_inline(s: &mut Session, c: &str, job: &super::Job) -> Result<Value> {
     let p = s.enhance_poll();
     if let Some((_, e)) = p.job_errors.into_iter().find(|(id, _)| *id == job.id) {
-        return Err(other(c, e));
+        return Err(bad(c, e));
     }
     if job.ctl.is_cancelled() {
-        return Err(other(c, CANCELLED.into()));
+        return Err(bad(c, CANCELLED));
     }
     Ok(json!({"job": job.id, "done": true, "activeSpot": s.active_spot}))
 }
@@ -56,7 +52,7 @@ pub(crate) fn add_ai(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let wait = bool_or(p, "wait", false);
     let seed = p.get("seed").and_then(Value::as_u64);
-    let job = s.start_ai_remove(id, stroke, str_param(p, "engine"), seed, None, wait).map_err(|e| other(C, e))?;
+    let job = s.start_ai_remove(id, stroke, str_param(p, "engine"), seed, None, wait).map_err(|e| bad(C, e))?;
     if wait { finish_inline(s, C, &job) } else { Ok(json!({"job": job.id})) }
 }
 
@@ -88,7 +84,7 @@ fn regenerate(s: &mut Session, p: &Value) -> Result<Value> {
     let engine = str_param(p, "engine").map(str::to_owned).or_else(|| sp.patch.as_ref().map(|x| x.engine.clone()));
     let wait = bool_or(p, "wait", false);
     let seed = p.get("seed").and_then(Value::as_u64);
-    let job = s.start_ai_remove(id, stroke, engine.as_deref(), seed, Some(i), wait).map_err(|e| other(C, e))?;
+    let job = s.start_ai_remove(id, stroke, engine.as_deref(), seed, Some(i), wait).map_err(|e| bad(C, e))?;
     if wait { finish_inline(s, C, &job) } else { Ok(json!({"job": job.id})) }
 }
 
@@ -99,7 +95,7 @@ fn denoise(s: &mut Session, p: &Value) -> Result<Value> {
     let preview = bool_or(p, "preview", false);
     let destination = str_param(p, "path").map(std::path::PathBuf::from);
     let center = p.get("center").and_then(Value::as_array).and_then(|c| Some([c.first()?.as_f64()?, c.get(1)?.as_f64()?]));
-    let job = s.start_denoise_with(id, preview, center, destination, wait).map_err(|e| other(C, e))?;
+    let job = s.start_denoise_with(id, preview, center, destination, wait).map_err(|e| bad(C, e))?;
     if wait { finish_inline(s, C, &job) } else { Ok(json!({"job":job.id})) }
 }
 
