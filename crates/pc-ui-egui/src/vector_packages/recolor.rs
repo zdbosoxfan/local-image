@@ -46,6 +46,13 @@ impl State {
 fn hex(c: Color) -> String {
     c.to_rgba8()[..3].iter().map(|v| format!("{v:02X}")).collect()
 }
+fn valid_hex(value: &str) -> bool {
+    value.len() == 6 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+/// A swatch group name is needed only when the result is saved as a group.
+fn valid_group(save_group: bool, name: &str) -> bool {
+    !save_group || photocraft_doc::vector_design::swatches::validate_name(name).is_ok()
+}
 fn color_button(ui: &mut egui::Ui, color: &mut Color) -> bool {
     let mut bytes = color.to_rgba8();
     if ui.color_edit_button_srgba_unmultiplied(&mut bytes).changed() {
@@ -113,8 +120,7 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
                             let response = ui.add(egui::TextEdit::singleline(value).desired_width(70.).id(egui::Id::new(("recolor_hex", row))));
                             state.dirty |= response.changed();
                             if response.changed()
-                                && value.len() == 6
-                                && value.bytes().all(|b| b.is_ascii_hexdigit())
+                                && valid_hex(value)
                                 && let Ok(value) = u32::from_str_radix(value, 16)
                             {
                                 let alpha = plan.rows[row].to.alpha;
@@ -156,13 +162,12 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
             if let Some(e) = &state.error {
                 ui.colored_label(egui::Color32::RED, e);
             }
-            let valid_hex = state.hex.iter().all(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()));
-            if !valid_hex {
+            let hex_ok = state.hex.iter().all(|v| valid_hex(v));
+            if !hex_ok {
                 ui.colored_label(egui::Color32::RED, tl!("Enter six hexadecimal digits"));
             }
-            let valid_group = !state.save_group || photocraft_doc::vector_design::swatches::validate_name(&state.group_name).is_ok();
             ui.horizontal(|ui| {
-                if ui.add_enabled(valid_hex && valid_group, egui::Button::new(tl!("Apply"))).clicked() {
+                if ui.add_enabled(hex_ok && valid_group(state.save_group, &state.group_name), egui::Button::new(tl!("Apply"))).clicked() {
                     plan.save_group = state.save_group.then(|| state.group_name.clone());
                     result = Some(plan.clone());
                     cancel = true;
@@ -198,8 +203,8 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
         state.generation = state.generation.wrapping_add(1);
         state.preview = None;
         if state.preview_enabled
-            && state.hex.iter().all(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
-            && (!state.save_group || photocraft_doc::vector_design::swatches::validate_name(&state.group_name).is_ok())
+            && state.hex.iter().all(|v| valid_hex(v))
+            && valid_group(state.save_group, &state.group_name)
             && let Some(plan) = &state.plan
         {
             match recolor::prepare(s, access, plan) {
