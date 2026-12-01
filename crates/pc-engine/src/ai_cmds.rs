@@ -225,8 +225,8 @@ fn add_layer_above(doc: &mut Document, active: &mut Option<LayerId>, layer: Laye
     id
 }
 
-/// The stroke's coverage (brush footprint) from `points` and the brush params.
-/// Brush coverage used by the removal preview and the final command.
+/// The stroke's coverage (brush footprint) from `points` and the brush params, used by the
+/// removal preview and the final command.
 pub fn stroke_mask(s: &Session, p: &Value, cmd: &str) -> Result<(Rect, Vec<f32>)> {
     let pts: Vec<StrokePoint> = p
         .get("points")
@@ -958,7 +958,7 @@ fn lama_real_rtx5090_patch_undo_redo_parity() {
 mod deep_document_tests {
     use super::*;
 
-    /// A 16-bit sRGB document holding a deep gradient: about six 8-bit levels across 512 px.
+    /// An sRGB document of the given depth holding a deep gradient: about six 8-bit levels across 512 px.
     fn deep_document(sample: SampleType, fmt: PixelFormat) -> Document {
         let mut doc = Document::new("Deep", Size::new(512, 2), ColorMode::Rgb, sample);
         doc.icc_profile = Some(photocraft_cms::Builtin::Srgb.profile().to_bytes());
