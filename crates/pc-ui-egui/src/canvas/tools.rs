@@ -293,9 +293,9 @@ pub(super) fn tool_event_with_pose(
                     match app.run("paint.redEye", p) {
                         Ok(r) if r["changed"] == false => {
                             app.ui.status = if pet {
-                                "No pet eye glow found there: click on the glowing pupil."
+                                tl!("No pet eye glow found there: click on the glowing pupil.")
                             } else {
-                                "No red eye found there: click on the red pupil."
+                                tl!("No red eye found there: click on the red pupil.")
                             }
                             .into();
                             app.ui.status_error = false;

@@ -82,7 +82,7 @@ pub fn status_info_text(doc: &Document, key: &str, tool: &str, profile: &str) ->
             li_i18n::fmt(tl!("Doc: {flat}/{layered}"), &[("flat", &fmt_bytes(flat)), ("layered", &fmt_bytes(layered))])
         }
         "profile" => format!("{profile} ({bits}bpc)"),
-        "measurementScale" => "1 pixel = 1.0000 pixels".into(),
+        "measurementScale" => tl!("1 pixel = 1.0000 pixels").into(),
         "scratch" => {
             let (_, layered) = document_sizes(doc);
             li_i18n::fmt(tl!("Scratch: {size}"), &[("size", &fmt_bytes(layered))])
@@ -144,7 +144,7 @@ pub fn status_bar_pro(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         ui.set_min_width(200.0);
         for (key, label) in STATUS_INFO {
             let on = app.ui.chrome.status_info == *key;
-            if ui.add(egui::Button::selectable(on, *label)).clicked() {
+            if ui.add(egui::Button::selectable(on, tl!(label))).clicked() {
                 app.ui.chrome.status_info = (*key).to_string();
                 ui.close();
             }

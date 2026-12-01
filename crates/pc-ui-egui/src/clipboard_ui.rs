@@ -40,19 +40,20 @@ pub(crate) fn open(app: &mut PhotocraftApp, fields: Value) -> Value {
 }
 
 pub(crate) fn body(ui: &mut egui::Ui, fields: &mut Map<String, Value>) {
-    ui.label(format!("Paste into {}", fields.get("document").and_then(Value::as_str).unwrap_or("document")));
+    let field = |key: &str| fields.get(key).and_then(Value::as_str).unwrap_or("?");
+    ui.label(li_i18n::fmt(tl!("Paste into {document}"), &[("document", field("document"))]));
     ui.label(format!(
-        "Copied colours: {}\nDestination: {}",
-        fields.get("source").and_then(Value::as_str).unwrap_or("?"),
-        fields.get("destination").and_then(Value::as_str).unwrap_or("?")
+        "{}\n{}",
+        li_i18n::fmt(tl!("Copied colours: {profile}"), &[("profile", field("source"))]),
+        li_i18n::fmt(tl!("Destination: {profile}"), &[("profile", field("destination"))])
     ));
     ui.add_space(8.0);
     let mut choice = fields.get("action").and_then(Value::as_str).unwrap_or("convert").to_string();
-    ui.radio_value(&mut choice, "convert".into(), "Convert to preserve appearance");
+    ui.radio_value(&mut choice, "convert".into(), tl!("Convert to preserve appearance"));
     ui.add_enabled_ui(fields.get("sameMode").and_then(Value::as_bool) == Some(true), |ui| {
-        ui.radio_value(&mut choice, "numbers".into(), "Keep colour numbers (appearance may change)");
+        ui.radio_value(&mut choice, "numbers".into(), tl!("Keep colour numbers (appearance may change)"));
     });
-    ui.weak("Cancel leaves the document unchanged.");
+    ui.weak(tl!("Cancel leaves the document unchanged."));
     fields.insert("action".into(), json!(choice));
 }
 

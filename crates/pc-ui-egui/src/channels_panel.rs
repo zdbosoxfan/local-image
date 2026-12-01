@@ -91,14 +91,14 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         for row in rows {
             let (name, thumb_idx, slot, visible, selected) = match row {
                 Row::Composite => (
-                    channel_cmds::composite_name(mode).to_string(),
+                    tl!(channel_cmds::composite_name(mode)).to_string(),
                     0,
                     Some(2),
                     view.visible_colors(colors) == colors && !gray_view,
                     view.target == ChannelTarget::Composite && !quick && !mask_targeted,
                 ),
                 Row::Color(k) => (
-                    channel_cmds::color_names(mode)[k].to_string(),
+                    tl!(channel_cmds::color_names(mode)[k]).to_string(),
                     1 + k,
                     Some(3 + k),
                     view.color_visible(k) && !gray_view,
@@ -111,12 +111,20 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                     view.alpha_shown(i),
                     view.target == ChannelTarget::Alpha(i),
                 ),
-                Row::QuickMask => {
-                    ("Quick Mask".to_string(), 1 + shown_colors + doc.channels.len(), None, !view.quick_mask_hidden, view.target == ChannelTarget::Composite)
-                }
-                Row::LayerMask => {
-                    (masked.as_ref().map(|l| format!("{} Mask", l.name)).unwrap_or_default(), usize::MAX, None, mask_view.is_some(), mask_targeted)
-                }
+                Row::QuickMask => (
+                    tl!("Quick Mask").to_string(),
+                    1 + shown_colors + doc.channels.len(),
+                    None,
+                    !view.quick_mask_hidden,
+                    view.target == ChannelTarget::Composite,
+                ),
+                Row::LayerMask => (
+                    masked.as_ref().map(|l| li_i18n::fmt(tl!("{layer} Mask"), &[("layer", &l.name)])).unwrap_or_default(),
+                    usize::MAX,
+                    None,
+                    mask_view.is_some(),
+                    mask_targeted,
+                ),
             };
             let row_h = if t.pro { 36.0 } else { 40.0 };
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
@@ -341,7 +349,7 @@ fn item(ui: &mut egui::Ui, actions: &mut Vec<(String, Value)>, label: &str, cmd:
 /// Channel Options › Color Indicates.
 fn indicates_items(ui: &mut egui::Ui, actions: &mut Vec<(String, Value)>, channel: Value, current: ColorIndicates) {
     let masked = current == ColorIndicates::MaskedAreas;
-    let check = |on: bool, s: &str| if on { format!("✓ {s}") } else { s.to_string() };
+    let check = |on: bool, s: &str| format!("{}{}", if on { "✓ " } else { "" }, tl!(s));
     item(ui, actions, &check(masked, "Color Indicates Masked Areas"), "channel.options", json!({ "channel": channel.clone(), "indicates": "masked" }));
     item(ui, actions, &check(!masked, "Color Indicates Selected Areas"), "channel.options", json!({ "channel": channel, "indicates": "selected" }));
 }
