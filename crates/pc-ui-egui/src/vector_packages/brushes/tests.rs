@@ -40,7 +40,7 @@ fn event(h: &mut Harness<'_, Host>, p: (f32, f32), kind: u8, pressure: f32) {
     h.run_steps(1);
 }
 #[test]
-fn brush17_kittest_preset_pressure_drag_detached_preview_release_and_undo() {
+fn preset_pressure_drag_previews_detached_then_release_commits_with_undo() {
     let mut h = harness();
     h.get_by_label("Pattern").click();
     h.run_steps(2);
@@ -67,7 +67,7 @@ fn brush17_kittest_preset_pressure_drag_detached_preview_release_and_undo() {
     assert_eq!(h.state().session.active().unwrap().doc, before);
 }
 #[test]
-fn brush17_kittest_types_width_and_cancels_escape_focus_and_preset_switch() {
+fn typed_width_applies_and_escape_focus_loss_or_preset_switch_cancel() {
     let mut h = harness();
     h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Brush width").click();
     h.run_steps(2);
@@ -104,7 +104,7 @@ fn brush17_kittest_types_width_and_cancels_escape_focus_and_preset_switch() {
     assert!(h.state().session.journal.is_empty());
 }
 #[test]
-fn brush17_kittest_stale_revision_tool_switch_and_old_settings_cancel() {
+fn stale_revision_tool_switch_and_old_settings_cancel() {
     let mut h = harness();
     event(&mut h, (20., 80.), 0, 1.);
     event(&mut h, (80., 80.), 1, 1.);
