@@ -483,3 +483,46 @@ fn layout_tool_handles_are_drawn_on_the_canvas() {
         assert!(h.output().shapes.iter().any(|s| handle(&s.shape)), "{tool:?} handles are painted");
     }
 }
+#[test]
+fn previews_from_different_tools_get_different_display_keys() {
+    // The canvas and Navigator caches reuse their image while the display key is unchanged, so two
+    // tools' previews over one document snapshot must never share a key.
+    let ctx = egui::Context::default();
+    let mut app = app();
+    let shown = |app: &mut PhotocraftApp| crate::canvas::display_doc(app, &ctx, 0).1;
+    let draft = Arc::new((*app.session.active().unwrap().doc).clone());
+
+    let mut repeat = crate::repeat::app_hooks::bridge(&ctx);
+    (repeat.state.preview, repeat.state.generation) = (Some(draft.clone()), 1);
+    crate::repeat::app_hooks::store(&ctx, repeat.clone());
+    let repeat_key = shown(&mut app);
+    repeat.state.preview = None;
+    crate::repeat::app_hooks::store(&ctx, repeat);
+    (app.clip_compound_state.preview, app.clip_compound_state.generation) = (Some((*draft).clone()), 1);
+    let clip_key = shown(&mut app);
+    app.clip_compound_state.preview = None;
+    assert_ne!(repeat_key, clip_key, "Repeat and Clip/Compound");
+
+    app.blob_eraser.pointer_with_color(&mut app.session, crate::canvas::ToolEvent::Down { x: 30., y: 30., pressure: 1. }, egui::Modifiers::NONE, [0., 0., 0., 1.]).unwrap();
+    let blob_key = shown(&mut app);
+    app.blob_eraser.cancel();
+    (app.affinity_import.preview, app.affinity_import.generation) = (Some(draft.clone()), 1);
+    let affinity_key = shown(&mut app);
+    app.affinity_import.preview = None;
+    assert_ne!(blob_key, affinity_key, "Blob Brush and Affinity import");
+    (app.pdf_import.preview, app.pdf_import.generation) = (Some(draft.clone()), 1);
+    let pdf_key = shown(&mut app);
+    app.pdf_import.preview = None;
+    assert_ne!(pdf_key, affinity_key, "PDF import and Affinity import");
+
+    app.vector_brush.pointer(&mut app.session, crate::canvas::ToolEvent::Down { x: 20., y: 20., pressure: 1. }).unwrap();
+    app.vector_brush.pointer(&mut app.session, crate::canvas::ToolEvent::Move { x: 70., y: 35., pressure: 1. }).unwrap();
+    let brush_key = shown(&mut app);
+    app.vector_brush.cancel();
+    crate::anchor_tools::activate(&app, &ctx, Some(crate::anchor_tools::Tool::AddAnchor));
+    let mut anchor = crate::anchor_tools::bridge(&ctx);
+    (anchor.state.preview, anchor.state.generation) = (Some(draft), 1);
+    crate::anchor_tools::save_bridge(&ctx, anchor);
+    let anchor_key = shown(&mut app);
+    assert_ne!(brush_key, anchor_key, "Vector Brush and anchor tools");
+}
