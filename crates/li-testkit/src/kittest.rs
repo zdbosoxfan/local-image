@@ -71,13 +71,13 @@ impl TestRenderer for SoftpaintRenderer {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use egui_kittest::Harness;
 
     fn ui(ui: &mut egui::Ui) {
         ui.heading("Local Image");
         ui.label("Deterministic CPU screenshot");
+        #[expect(clippy::let_underscore_must_use, reason = "the fixture only draws the button; its response is irrelevant")]
         let _ = ui.button("Apply");
         let mut v = 0.4_f32;
         ui.add(egui::Slider::new(&mut v, 0.0..=1.0));
@@ -92,7 +92,7 @@ mod tests {
     /// The kittest adapter adds nothing of its own: for the same frame it returns exactly the
     /// bytes `softpaint::paint` produces (content rect × ppp, transparent clear, premultiplied).
     #[test]
-    fn testkit_kittest_renderer_matches_softpaint() {
+    fn renderer_matches_softpaint() {
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(1.5);
         let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(220.0, 140.0))), ..Default::default() };
@@ -117,7 +117,7 @@ mod tests {
 
     /// A real harness renders on the CPU, deterministically, with no GPU or window.
     #[test]
-    fn testkit_kittest_harness_renders_deterministically() {
+    fn harness_renders_deterministically() {
         let a = shot(1.0);
         assert_eq!((a.width(), a.height()), (220, 140));
         let b = shot(1.0);
@@ -127,7 +127,7 @@ mod tests {
 
     /// HiDPI: the image is the content rect in physical pixels.
     #[test]
-    fn testkit_kittest_renderer_scales_with_pixels_per_point() {
+    fn renderer_scales_with_pixels_per_point() {
         let a = shot(2.0);
         assert_eq!((a.width(), a.height()), (440, 280));
     }
