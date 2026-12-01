@@ -87,6 +87,19 @@ output cap. The second kills the process that started a contained job and checks
 process in its scope exits; it starts `pdf_raster_owned_crash_child` itself, so do not run that
 child alone.
 
+## Opt-in sample-file tests (not GPU)
+
+Two `lc-meta` reference tests need sample folders that are not in the repository, so they
+are `#[ignore]` and fail with a message when run without their variable. Run them by hand
+when the metadata readers change:
+
+```sh
+LOCAL_IMAGE_OWNER_SHOTS=<session root> cargo test --locked -p lightcraft-meta --lib \
+  sony_dji_owner_tests::sony_dji_owner_metadata_matches_exiftool_reference_and_export -- --ignored --exact
+LOCAL_IMAGE_SONY_METADATA_CC0=<folder> cargo test --locked -p lightcraft-meta --lib \
+  sony_cc0_metadata_tests::sony_metadata_cc0_reference_across_body_generations -- --ignored --exact
+```
+
 ## Historical hardware results
 
 The develop GPU renderer (`lightcraft-gpu`) and the compositing GPU renderer (`photocraft-gpu`)
