@@ -539,8 +539,8 @@ fn a_non_finite_float_is_refused_at_save_rather_than_breaking_every_later_load()
     assert_eq!(back, doc);
 }
 
-/// Upstream 57d48803 (#4969): variable definitions follow layer id remapping on load; a dangling
-/// target stays dangling and never collides with a live layer.
+/// Variable definitions follow layer id remapping on load; a dangling target stays dangling and
+/// never collides with a live layer.
 #[test]
 fn variables_follow_layer_id_remapping() {
     use photocraft_doc::{VarKind, VariableDef};
