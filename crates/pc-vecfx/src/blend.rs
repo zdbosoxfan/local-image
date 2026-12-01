@@ -10,11 +10,8 @@ use photocraft_doc::vector_design::live::{BlendOrientation, BlendSpacing, BlendS
 use photocraft_doc::{Document, Layer, LayerContent, LayerId, Path};
 use photocraft_geom::{Affine, Point};
 
-#[path = "blend/correspondence.rs"]
 pub mod correspondence;
-#[path = "blend/paint.rs"]
 pub mod paint;
-#[path = "blend/spine.rs"]
 pub mod spine;
 
 pub const MAX_KEYS: usize = 32;
