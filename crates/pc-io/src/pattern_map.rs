@@ -26,7 +26,8 @@ fn psd_mode(m: ColorMode) -> u32 {
     }
 }
 
-/// A PSD pattern as a document pattern (indexed patterns become RGB through their palette).
+/// An estimate of the memory converting `p` takes: a surface padded to 128-pixel tiles plus
+/// per-pixel buffers, each at 32 bytes per pixel.
 pub(crate) fn import_cost(p: &PsdPattern) -> usize {
     let (w, h) = (p.width as usize, p.height as usize);
     w.div_ceil(128)
@@ -37,6 +38,7 @@ pub(crate) fn import_cost(p: &PsdPattern) -> usize {
         .saturating_add(w.saturating_mul(h).saturating_mul(32))
 }
 
+/// A PSD pattern as a document pattern (indexed patterns become RGB through their palette).
 pub fn from_psd(p: &PsdPattern) -> Option<Pattern> {
     let (w, h) = (p.width as usize, p.height as usize);
     if w == 0 || h == 0 || import_cost(p) > 128 << 20 {
