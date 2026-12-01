@@ -230,13 +230,14 @@ pub fn hit(path: &Path, p: Point, tol: f64, handles: &[([usize; 2], Handle)]) ->
     nearest(&mut segs)
 }
 
-fn checked(path: &mut Path, f: impl FnOnce(&mut Path) -> Result<(), String>) -> Result<(), String> {
+/// Runs `f` on a copy and publishes it only when the input and the result both validate.
+fn checked<T>(path: &mut Path, f: impl FnOnce(&mut Path) -> Result<T, String>) -> Result<T, String> {
     validate(path)?;
     let mut edited = path.clone();
-    f(&mut edited)?;
+    let out = f(&mut edited)?;
     validate(&edited)?;
     *path = edited;
-    Ok(())
+    Ok(out)
 }
 fn check_numbers(numbers: &[f64]) -> Result<(), String> {
     if numbers.iter().any(|n| !n.is_finite() || n.abs() > MAX_COORDINATE) {
@@ -309,21 +310,13 @@ fn lerp(a: Point, b: Point, t: f64) -> Point {
     Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
 }
 
-fn checked_topology(path: &mut Path, f: impl FnOnce(&mut Path) -> Result<Origins, String>) -> Result<Origins, String> {
-    validate(path)?;
-    let mut edited = path.clone();
-    let map = f(&mut edited)?;
-    validate(&edited)?;
-    *path = edited;
-    Ok(map)
-}
 /// Inserts an exact cubic knot, returning new-to-old provenance without partial mutation.
 pub fn insert(path: &mut Path, knot: [usize; 2], t: f64) -> Result<Origins, String> {
-    checked_topology(path, |p| insert_unchecked(p, knot, t))
+    checked(path, |p| insert_unchecked(p, knot, t))
 }
 /// Deletes selected knots, refitting the neighboring cubics and returning index provenance.
 pub fn delete(path: &mut Path, anchors: &[[usize; 2]]) -> Result<Origins, String> {
-    checked_topology(path, |p| delete_unchecked(p, anchors))
+    checked(path, |p| delete_unchecked(p, anchors))
 }
 /// Converts a set of knots using one common neighbor snapshot.
 pub fn set_kind(path: &mut Path, anchors: &[[usize; 2]], kind: PointKind) -> Result<(), String> {
@@ -331,7 +324,7 @@ pub fn set_kind(path: &mut Path, anchors: &[[usize; 2]], kind: PointKind) -> Res
 }
 /// Reverses the selected subpaths and swaps their incoming/outgoing handles.
 pub fn reverse_nodes(path: &mut Path, anchors: &[[usize; 2]]) -> Result<Origins, String> {
-    checked_topology(path, |p| reverse_nodes_unchecked(p, anchors))
+    checked(path, |p| reverse_nodes_unchecked(p, anchors))
 }
 /// Closes selected curves; all selected subpaths are validated before publication.
 pub fn close_nodes(path: &mut Path, anchors: &[[usize; 2]]) -> Result<(), String> {
