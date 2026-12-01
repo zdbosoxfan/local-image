@@ -377,6 +377,11 @@ fn graph_classes(b: &Built) -> Vec<String> {
     nodes
 }
 
+/// A placeholder file for every role, so a graph can be built without real model files.
+fn stub_files() -> Files {
+    [Role::Unet, Role::Checkpoint, Role::Clip, Role::Clip2, Role::Clip3, Role::Clip4, Role::Vae].into_iter().map(|r| (r, "x.safetensors".to_owned())).collect()
+}
+
 /// The node classes a family's plain Create graph uses (what ComfyUI must offer). Families
 /// without a builder (unknown files, template-only families) need none here.
 pub fn required_nodes(f: &Family) -> Vec<String> {
@@ -386,10 +391,7 @@ pub fn required_nodes(f: &Family) -> Vec<String> {
     if f.id == "unknown" || !f.buildable() {
         return Vec::new();
     }
-    let mut files = Files::new();
-    for r in [Role::Unet, Role::Checkpoint, Role::Clip, Role::Clip2, Role::Clip3, Role::Clip4, Role::Vae] {
-        files.insert(r, "x.safetensors".into());
-    }
+    let mut files = stub_files();
     if f.pipeline.vae != "file" {
         files.remove(&Role::Vae);
     }
@@ -401,10 +403,7 @@ pub fn task_nodes(f: &Family, task: Task, references: usize) -> Vec<String> {
     if f.id == "unknown" || !f.buildable() {
         return Vec::new();
     }
-    let mut files = Files::new();
-    for r in [Role::Unet, Role::Checkpoint, Role::Clip, Role::Clip2, Role::Clip3, Role::Clip4, Role::Vae] {
-        files.insert(r, "x.safetensors".into());
-    }
+    let files = stub_files();
     let mut p = Params::create("", 1024, 1024, 0, 1, 1.0);
     p.task = task;
     p.references = references;
