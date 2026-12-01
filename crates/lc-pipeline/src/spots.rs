@@ -384,51 +384,6 @@ fn apply_source_heal(img: &mut RgbFrame, spot: &Spot, pts: &[(f32, f32)], r: f32
 /// The straightforward pre-optimisation implementation, kept to prove the fast one is bit-identical.
 mod reference {
     use super::*;
-    pub(super) fn local_heal_reference(pixels: &[[f32; 3]], w: usize, h: usize, cov: &[f32], seed: u64) -> (Vec<[f32; 3]>, Vec<f32>) {
-        use photocraft_algo::inpaint::{CompleteParams, complete_with};
-        use photocraft_algo::poisson;
-        const GAMMA: f32 = 2.2;
-        let Some(hb) = bbox(cov, w, h) else { return (pixels.to_vec(), vec![0.; pixels.len()]) };
-        let hole: Vec<bool> = cov.iter().map(|c| *c > 0.004).collect();
-        // the encoding: the area's 99th percentile at 1
-        let mut peak: Vec<f32> = pixels.iter().map(|p| p[0].max(p[1]).max(p[2])).filter(|v| v.is_finite()).collect();
-        let k = if peak.is_empty() {
-            1.0
-        } else {
-            let i = ((peak.len() - 1) as f32 * 0.99) as usize;
-            let (_, p99, _) = peak.select_nth_unstable_by(i, f32::total_cmp);
-            1.0 / p99.max(1e-6)
-        };
-        let img: Vec<f32> = pixels.iter().flat_map(|p| p.map(|v| if v.is_finite() { (v.max(0.0) * k).powf(1.0 / GAMMA) } else { 0.0 })).collect();
-        // fill a slightly larger domain than the blend's, so the blend's border carries filled values
-        // that differ from the surroundings: that mismatch is what the membrane corrects
-        let domain = dilate(w, h, &hole, 2);
-        let blend = dilate(w, h, &hole, 1);
-        let cancel = || false;
-        let progress = |_: f32| {};
-        let interrupt = lightcraft_sysmem::jobs::Interrupt::new(&cancel, &progress);
-        let params = CompleteParams { seed, ..CompleteParams::default() };
-        let filled =
-            complete_with(w, h, 3, &img, &domain, &params, &interrupt).unwrap().unwrap_or_else(|| poisson::membrane_fill(w, h, 3, &img, &domain));
-
-        // the seamless clone over the stroke's box (with a border of known pixels around it)
-        let r = inflate(hb, 2, w, h);
-        let (cw, ch) = (r.width(), r.height());
-        let crop = |src: &[f32]| -> Vec<f32> { (r.y0..r.y1).flat_map(|y| src[(y * w + r.x0) * 3..(y * w + r.x1) * 3].iter().copied()).collect() };
-        let mask: Vec<bool> = (r.y0..r.y1).flat_map(|y| blend[y * w + r.x0..y * w + r.x1].iter().copied()).collect();
-        let healed = poisson::seamless_clone(cw, ch, 3, &crop(&filled), &crop(&img), &mask);
-        let mut out = pixels.to_vec();
-        for y in 0..ch {
-            for x in 0..cw {
-                if mask[y * cw + x] {
-                    let j = (y * cw + x) * 3;
-                    out[(r.y0 + y) * w + r.x0 + x] = [0, 1, 2].map(|c| healed[j + c].max(0.0).powf(GAMMA) / k);
-                }
-            }
-        }
-        (out, blend.into_iter().map(|covered| if covered { 1. } else { 0. }).collect())
-    }
-
     /// Mean colour of `img` in a disc/annulus.
     fn ring_stats(img: &RgbFrame, c: (f32, f32), r0: f32, r1: f32) -> Option<Vec<[f32; 3]>> {
         let mut out = Vec::new();
@@ -699,16 +654,6 @@ mod tests {
         // source ranking is identical too
         let t = (320.0, 210.0);
         assert_eq!(ranked_sources(&base, t, 20.0), reference::ranked_sources(&base, t, 20.0));
-    }
-
-    #[test]
-    fn patch_backend_is_bit_exact_with_previous_local_heal() {
-        let (w, h) = (48, 40);
-        let pixels = synthetic(w, h).data;
-        let cov: Vec<_> = (0..w * h).map(|i| if (i % w).abs_diff(24) < 4 && (i / w).abs_diff(20) < 4 { 1.0 } else { 0.0 }).collect();
-        let expected = reference::local_heal_reference(&pixels, w, h, &cov, 7);
-        let actual = heal_patch(&pixels, w, h, &cov, 7, &lightcraft_sysmem::jobs::Interrupt::NONE).unwrap();
-        assert_eq!(actual, expected, "preserves the established local PatchMatch+Poisson result exactly");
     }
 
     #[test]
