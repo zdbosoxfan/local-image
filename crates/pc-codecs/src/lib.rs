@@ -23,7 +23,6 @@ mod format;
 mod image;
 pub mod jpeg_par;
 mod options;
-pub use options::{DESKTOP_PHOTO_BYTES, DESKTOP_PHOTO_PIXELS};
 pub mod orientation;
 pub mod web;
 
@@ -43,7 +42,10 @@ pub use crate::format::{
     raw_from_extension, readable_extensions, writable_extensions,
 };
 pub use crate::image::{ChannelLayout, ColorHint, DecodeWarning, DeepChannel, DeepImage, Image, Metadata, SampleType, convert_samples};
-pub use crate::options::{DecodeOptions, EncodeOptions, ExrCompression, Limits, PngCompression, TIFF_PYRAMID_MIN, TiffCompression};
+pub use crate::options::{
+    ChromaSubsampling, DESKTOP_PHOTO_BYTES, DESKTOP_PHOTO_PIXELS, DecodeOptions, EncodeOptions, ExrCompression, Limits, PngCompression, TIFF_PYRAMID_MIN,
+    TiffCompression,
+};
 pub use half::f16;
 
 use crate::codecs::{exr, heif, jpeg, png, pnm, tiff, via_image, webp};
@@ -261,5 +263,3 @@ pub fn encode_jpeg_with_sampling(image: &Image, opts: &EncodeOptions, sampling: 
     }
     jpeg::encode_with_sampling(image, fidelity::plan(image, Format::Jpeg, opts), opts, sampling)
 }
-
-pub use options::ChromaSubsampling;
