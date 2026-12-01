@@ -75,7 +75,7 @@ USAGE:
       it, files are opened in a temporary in-memory library.
   local-image-cli mcp [--bridge <127.0.0.1:port>] [--control-token <64-hex> | --control-token-file <path>]
       [--automation-read-root <dir>] [--automation-write-root <dir>] [--allow-destructive] [--allow-cloud-ai]
-      Run the MCP server on stdio (headless engine, or bridge to a running `photocraft --control <port>`).
+      Run the MCP server on stdio (headless engine, or bridge to a running `local-image --control <port>`).
       Headless, it also serves the Library as `library_*` tools (files below the automation roots);
       --allow-destructive lets them run Library commands that cannot be undone (photo.deletePermanently,
       album.delete, keyword.delete/merge, preset deletes). In bridge mode, requests for stored API keys
@@ -93,7 +93,8 @@ USAGE:
       model not tested yet), and frees ComfyUI's memory after each. --templates-dir reads the official
       templates (index.json and its templates) from a folder instead of the server. Never downloads, moves
       files or starts ComfyUI. Host: --host, else LOCAL_IMAGE_COMFY, else the Local AI settings. Exit 0 when nothing blocks,
-      1 on blockers or failed tests, 3 when ComfyUI is not reachable.
+      1 on blockers or failed tests, 2 on a usage error, 3 when ComfyUI is not reachable,
+      130 when verification is cancelled.
 
   local-image-cli <subcommand> --help (or -h) prints this text. A flag the subcommand doesn't take is
   an error.
@@ -920,6 +921,18 @@ mod tests {
     fn photo(path: &Path, value: u8) {
         let img = photocraft_codecs::Image::from_u8(64, 48, photocraft_codecs::ChannelLayout::Rgba, vec![value; 64 * 48 * 4]).unwrap();
         std::fs::write(path, photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &Default::default()).unwrap()).unwrap();
+    }
+
+    /// The help names the app binary that ships (`local-image`) and every `ai doctor` exit code.
+    #[test]
+    fn help_names_the_shipped_app_and_every_ai_doctor_exit_code() {
+        let (code, out, _) = cli(&["--help"]);
+        assert_eq!(code, 0);
+        assert!(out.contains("a running `local-image --control <port>`"), "{out}");
+        assert!(!out.contains("photocraft --control"), "{out}");
+        for exit in ["2 on a usage error", "3 when ComfyUI is not reachable", "130 when verification is cancelled"] {
+            assert!(out.contains(exit), "missing {exit:?}: {out}");
+        }
     }
 
     /// The Library is reachable from the CLI — import into a library folder, develop, export
