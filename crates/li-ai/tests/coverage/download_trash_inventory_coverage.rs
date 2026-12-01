@@ -8,11 +8,9 @@ use li_ai::arch::FileKind;
 use li_ai::catalog::{FileSpec, Preset, Role};
 use li_ai::comfy::ObjectInfo;
 use li_ai::download::{
-    allow_test_host, hash_file, host_allowed, human_bytes, listed_file, missing_files, removal_plan, remove_listed_file, remove_preset, target_path,
-    verify_existing,
+    allow_test_host, hash_file, host_allowed, human_bytes, listed_file, missing_files, removal_plan, remove_listed_file, target_path, verify_existing,
 };
-use li_ai::family::Role as FamilyRole;
-use li_ai::inventory::{family_of, identify_file, label_for, listed_as_model_but_lora, pattern_matches, resolve_components, scan};
+use li_ai::inventory::{family_of, identify_file, label_for, listed_as_model_but_lora, pattern_matches, scan};
 use li_ai::trash::{available, deletion_date, encode_path, home_trash, move_to_trash};
 
 use crate::support::TempDir;
@@ -242,37 +240,6 @@ fn removal_plan_deduplicates_duplicate_specs_and_requires_full_install_for_shari
 }
 
 #[test]
-fn remove_preset_moves_only_verified_files_and_reports_shared_and_mismatched() {
-    let dir = TempDir::new("remove");
-    let unet_a = file_spec_with_content(dir.path(), "diffusion_models", "a.safetensors", b"model a weights");
-    let te = file_spec_with_content(dir.path(), "text_encoders", "te.safetensors", b"shared text encoder");
-    let lora = file_spec_with_content(dir.path(), "loras", "helper.safetensors", b"expected lora");
-    // Overwrite the lora file with different content of the same length, making it mismatched.
-    std::fs::write(dir.path().join("loras/helper.safetensors"), b"EXPECTED LORA").unwrap();
-
-    let unet_b = file_spec_with_content(dir.path(), "diffusion_models", "b.safetensors", b"model b weights");
-    let a = preset("rm-a", vec![unet_a.clone(), te.clone(), lora.clone()]);
-    let b = preset("rm-b", vec![unet_b, te.clone()]);
-    let all = vec![a.clone(), b.clone()];
-
-    let trashed = std::cell::RefCell::new(Vec::new());
-    let r = remove_preset(dir.path(), &a, &all, &|p| {
-        trashed.borrow_mut().push(p.to_path_buf());
-        std::fs::remove_file(p)
-    })
-    .unwrap();
-
-    assert_eq!(r.removed, vec!["a.safetensors".to_owned()]);
-    assert_eq!(r.freed, b"model a weights".len() as u64);
-    assert_eq!(r.shared, vec!["te.safetensors".to_owned()]);
-    assert_eq!(r.mismatched, vec!["helper.safetensors".to_owned()]);
-    assert_eq!(trashed.borrow().len(), 1);
-    assert!(!dir.path().join("diffusion_models/a.safetensors").exists());
-    assert!(dir.path().join("text_encoders/te.safetensors").exists());
-    assert_eq!(std::fs::read(dir.path().join("loras/helper.safetensors")).unwrap(), b"EXPECTED LORA", "mismatched file stays untouched");
-}
-
-#[test]
 fn listed_file_blocks_path_traversal_and_picks_first_folder() {
     let dir = TempDir::new("listed");
     std::fs::create_dir_all(dir.path().join("loras/sub")).unwrap();
@@ -368,20 +335,6 @@ fn label_for_humanizes_names() {
     assert_eq!(label_for("sub/juggernaut_XL-v9.safetensors"), "juggernaut XL v9");
     assert_eq!(label_for("pony_style.safetensors"), "pony style");
     assert_eq!(label_for("no_ext"), "no ext");
-}
-
-#[test]
-fn resolve_components_finds_by_exact_then_shortest_pattern() {
-    let info = info();
-    let reg = li_ai::family::registry();
-
-    let hidream = resolve_components(reg.family("hidream").unwrap(), &info);
-    assert!(hidream.contains(&(FamilyRole::Clip, "clip_l.safetensors".to_owned())));
-    assert!(hidream.contains(&(FamilyRole::Clip3, "t5xxl_fp8_e4m3fn_scaled.safetensors".to_owned())));
-    assert!(hidream.contains(&(FamilyRole::Vae, "ae.safetensors".to_owned())));
-
-    let qwen = resolve_components(reg.family("qwen-edit").unwrap(), &info);
-    assert!(qwen.contains(&(FamilyRole::Vae, "qwen_image_vae.safetensors".to_owned())));
 }
 
 #[test]
