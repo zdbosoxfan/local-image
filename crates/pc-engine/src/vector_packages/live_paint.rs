@@ -526,7 +526,6 @@ fn prepare_gesture(s: &Session, request: &Request, g: &Gesture) -> Result<Previe
             ids
         }
     };
-    request.capture.check(s)?;
     // Cache budget is checked before allocations, and only missing/generated caches rebuild.
     photocraft_vecfx::blend::prepare_caches(&mut model).map_err(error)?;
     let display = evaluator::project_document(&model).map_err(error)?;
@@ -558,7 +557,6 @@ pub fn commit(s: &mut Session, request: &Request) -> Result<Vec<LayerId>> {
     if !preview.changed {
         return Ok(preview.layers);
     }
-    request.capture.check(s)?;
     let ids = preview.layers;
     let selected = ids.last().copied();
     let max = photocraft_vecfx::blend::max_document_id(&preview.model);
