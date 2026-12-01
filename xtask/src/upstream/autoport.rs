@@ -413,7 +413,7 @@ impl Walk<'_> {
             i += 1;
         }
 
-        let date = crate::utc_date();
+        let date = crate::date::utc_date();
         let rows = walked.iter().filter_map(|w| match &w.fate {
             Fate::Left(state, reason, detail) => {
                 Some(Row { sha: w.sha.clone(), state: *state, reason: reason.to_string(), detail: detail.clone(), date: date.clone() })
@@ -617,7 +617,14 @@ fn only_skipped(map: &PathMap, paths: &[&str], moved_since: &dyn Fn(&str) -> Res
 fn report(upstream: &Upstream, cutoff: &str, new_cutoff: &str, walked: &[Walked]) -> Result<String> {
     let mut out = String::new();
     let name = upstream.name;
-    writeln!(out, "Upstream auto-port {}  {name} cutoff {} -> {}, {} commit(s) walked", crate::utc_date(), &cutoff[..12], &new_cutoff[..12], walked.len())?;
+    writeln!(
+        out,
+        "Upstream auto-port {}  {name} cutoff {} -> {}, {} commit(s) walked",
+        crate::date::utc_date(),
+        &cutoff[..12],
+        &new_cutoff[..12],
+        walked.len()
+    )?;
     let kept: Vec<&Walked> = walked.iter().filter(|w| matches!(w.fate, Fate::Kept { .. })).collect();
     writeln!(out, "Updated ({})", kept.len())?;
     for w in kept {
