@@ -79,7 +79,7 @@ pub fn init() {
 fn probe() -> Option<bool> {
     linux_power(std::path::Path::new("/sys/class/power_supply"))
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn linux_power(root: &std::path::Path) -> Option<bool> {
     let mut battery = false;
     let mut discharging = false;
@@ -87,6 +87,10 @@ fn linux_power(root: &std::path::Path) -> Option<bool> {
     let mut online = false;
     for entry in std::fs::read_dir(root).ok()?.flatten() {
         let read = |name| std::fs::read_to_string(entry.path().join(name)).ok();
+        // Peripherals (wireless mice, keyboards) report scope "Device"; they do not power the system.
+        if read("scope").is_some_and(|v| v.trim() == "Device") {
+            continue;
+        }
         if read("type").is_some_and(|v| v.trim() == "Battery") {
             if read("present").is_some_and(|v| v.trim() == "0") {
                 continue;
@@ -122,7 +126,7 @@ fn parse_pmset(text: &str) -> Option<bool> {
 fn probe() -> Option<bool> {
     None
 }
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -142,6 +146,17 @@ mod tests {
         std::fs::write(ac.join("online"), "0\n").unwrap();
         assert_eq!(linux_power(&root), Some(true));
         std::fs::write(bat.join("present"), "0\n").unwrap();
+        assert_eq!(linux_power(&root), Some(false));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn peripheral_battery_on_a_desktop_does_not_conserve() {
+        let root = std::env::temp_dir().join(format!("li-power-hid-{}", std::process::id()));
+        let mouse = root.join("hid-00:11:22:33:44:55-battery");
+        std::fs::create_dir_all(&mouse).unwrap();
+        std::fs::write(mouse.join("type"), "Battery\n").unwrap();
+        std::fs::write(mouse.join("scope"), "Device\n").unwrap();
+        std::fs::write(mouse.join("status"), "Discharging\n").unwrap();
         assert_eq!(linux_power(&root), Some(false));
         std::fs::remove_dir_all(root).unwrap();
     }

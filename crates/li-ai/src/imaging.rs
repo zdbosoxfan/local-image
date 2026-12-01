@@ -212,13 +212,8 @@ pub fn klein_highlight(crop: &RgbImage, region_in_crop: Rect) -> RgbImage {
 /// the original at the selection's edge, so the repair has no visible seam or colour shift.
 /// Solves Laplace's equation for the correction `c = blended − generated` (membrane
 /// interpolation) with a coarse-to-fine Gauss–Seidel solver. Pixels outside the selection are
-/// returned untouched.
-pub fn poisson_blend(original: &RgbImage, generated: &RgbImage, mask: &GrayImage) -> RgbImage {
-    poisson_blend_frame(&RgbFrame::from_rgb8(original), &RgbFrame::from_rgb8(generated), mask).to_rgb8()
-}
-
-/// [`poisson_blend`] on normalized frames: the boundary is matched against the unquantized
-/// original (a 16-bit or float document), and the result is not rounded.
+/// returned untouched. Works on normalized frames: the boundary is matched against the
+/// unquantized original (a 16-bit or float document), and the result is not rounded.
 pub fn poisson_blend_frame(original: &RgbFrame, generated: &RgbFrame, mask: &GrayImage) -> RgbFrame {
     let (w, h) = (original.width as u32, original.height as u32);
     assert_eq!(generated.dimensions(), original.dimensions());
@@ -449,7 +444,7 @@ mod tests {
                 mask.put_pixel(x, y, Luma([255]));
             }
         }
-        let out = poisson_blend(&original, &generated, &mask);
+        let out = poisson_blend_frame(&RgbFrame::from_rgb8(&original), &RgbFrame::from_rgb8(&generated), &mask).to_rgb8();
         // Flat area inside is pulled to the surroundings' level.
         assert!((out.get_pixel(20, 20)[1] as i32 - 100).abs() <= 3, "{:?}", out.get_pixel(20, 20));
         // The feature's contrast survives.
@@ -472,7 +467,7 @@ mod tests {
 mod poisson_tests {
     use super::*;
 
-    /// The earlier 8-bit blend, verbatim: the golden reference for the adapter.
+    /// The earlier 8-bit blend, verbatim: the reference for 8-bit input to the frame blend.
     fn previous_poisson_blend(original: &RgbImage, generated: &RgbImage, mask: &GrayImage) -> RgbImage {
         let (w, h) = original.dimensions();
         let inside = |x: u32, y: u32| mask.get_pixel(x, y)[0] > 0;
@@ -526,16 +521,16 @@ mod poisson_tests {
     }
 
     #[test]
-    fn poisson_u8_adapter_matches_the_previous_blend() {
+    fn poisson_on_8bit_input_matches_the_previous_blend() {
         for (w, h) in [(48, 40), (160, 120), (6, 6)] {
             let (truth, generated, mask) = case(w, h);
             let original = truth.to_rgb8();
             let old = previous_poisson_blend(&original, &generated, &mask);
-            let new = poisson_blend(&original, &generated, &mask);
+            let new = poisson_blend_frame(&RgbFrame::from_rgb8(&original), &RgbFrame::from_rgb8(&generated), &mask).to_rgb8();
             let diff = old.as_raw().iter().zip(new.as_raw()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
             assert!(diff <= 1, "{w}x{h}: max difference {diff}");
             let differing = old.as_raw().iter().zip(new.as_raw()).filter(|(a, b)| a != b).count();
-            eprintln!("poisson {w}x{h}: adapter vs the previous blend max {diff} level(s), {differing} of {} samples differ", old.as_raw().len());
+            eprintln!("poisson {w}x{h}: 8-bit input vs the previous blend max {diff} level(s), {differing} of {} samples differ", old.as_raw().len());
         }
     }
 

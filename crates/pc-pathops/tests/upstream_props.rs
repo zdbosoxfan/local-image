@@ -29,7 +29,7 @@ fn close(a: f64, b: f64, rel: f64) -> bool {
 }
 
 proptest! {
-    #![proptest_config(common::config(48))]
+    #![proptest_config(common::config())]
 
     #[test]
     fn inclusion_exclusion(a in arb_shape(), b in arb_shape()) {

@@ -1,4 +1,5 @@
 use super::*;
+mod svg_f64;
 mod svg_reference;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

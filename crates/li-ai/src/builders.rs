@@ -377,6 +377,11 @@ fn graph_classes(b: &Built) -> Vec<String> {
     nodes
 }
 
+/// A placeholder file for every role, so a graph can be built without real model files.
+fn stub_files() -> Files {
+    [Role::Unet, Role::Checkpoint, Role::Clip, Role::Clip2, Role::Clip3, Role::Clip4, Role::Vae].into_iter().map(|r| (r, "x.safetensors".to_owned())).collect()
+}
+
 /// The node classes a family's plain Create graph uses (what ComfyUI must offer). Families
 /// without a builder (unknown files, template-only families) need none here.
 pub fn required_nodes(f: &Family) -> Vec<String> {
@@ -386,10 +391,7 @@ pub fn required_nodes(f: &Family) -> Vec<String> {
     if f.id == "unknown" || !f.buildable() {
         return Vec::new();
     }
-    let mut files = Files::new();
-    for r in [Role::Unet, Role::Checkpoint, Role::Clip, Role::Clip2, Role::Clip3, Role::Clip4, Role::Vae] {
-        files.insert(r, "x.safetensors".into());
-    }
+    let mut files = stub_files();
     if f.pipeline.vae != "file" {
         files.remove(&Role::Vae);
     }
@@ -401,10 +403,7 @@ pub fn task_nodes(f: &Family, task: Task, references: usize) -> Vec<String> {
     if f.id == "unknown" || !f.buildable() {
         return Vec::new();
     }
-    let mut files = Files::new();
-    for r in [Role::Unet, Role::Checkpoint, Role::Clip, Role::Clip2, Role::Clip3, Role::Clip4, Role::Vae] {
-        files.insert(r, "x.safetensors".into());
-    }
+    let files = stub_files();
     let mut p = Params::create("", 1024, 1024, 0, 1, 1.0);
     p.task = task;
     p.references = references;
@@ -656,7 +655,7 @@ mod tests {
         let b = build(f, &files(), &p);
         let c = classes(&b);
         assert!(c.contains(&"SetLatentNoiseMask".into()) && c.contains(&"DifferentialDiffusion".into()) && c.contains(&"ImageToMask".into()));
-        let k = b.graph.as_object().unwrap().values().find(|n| n["class_type"] == "KSampler").unwrap();
+        let k = node(&b, "KSampler");
         assert_eq!(k["inputs"]["denoise"], json!(0.8f32));
         assert_eq!(b.slots, vec![Slot::Source, Slot::Mask]);
     }
@@ -668,7 +667,7 @@ mod tests {
         p.task = Task::Edit;
         p.references = 1;
         let b = build(f, &files(), &p);
-        let enc = b.graph.as_object().unwrap().values().find(|n| n["class_type"] == "TextEncodeQwenImageEditPlus").unwrap();
+        let enc = node(&b, "TextEncodeQwenImageEditPlus");
         assert!(enc["inputs"].get("image1").is_some() && enc["inputs"].get("image2").is_some());
         assert!(classes(&b).contains(&"ModelSamplingAuraFlow".into()));
     }
@@ -687,26 +686,25 @@ mod tests {
         }
         assert_eq!(c.iter().filter(|x| *x == "ReferenceLatent").count(), 4);
     }
-}
 
-#[cfg(test)]
-#[test]
-fn flux_refine_batch_is_not_squared() {
-    let family = crate::family::registry().family("flux2-klein").unwrap();
-    for task in [Task::Create, Task::Refine { denoise: 1.0 }, Task::Refine { denoise: 0.4 }] {
-        let mut p = Params::create("a cat", 128, 128, 3, 4, 1.0);
-        p.batch = 3;
-        p.task = task;
-        let built = build(family, &Files::default(), &p);
-        let nodes: Vec<_> = built.graph.as_object().unwrap().values().collect();
-        let empty = nodes.iter().find(|n| n["class_type"] == "EmptyFlux2LatentImage");
-        if let Some(empty) = empty {
-            assert_eq!(empty["inputs"]["batch_size"], if task == Task::Create { 3 } else { 1 });
-        }
-        let repeat: Vec<_> = nodes.iter().filter(|n| n["class_type"] == "RepeatLatentBatch").collect();
-        assert_eq!(repeat.len(), usize::from(task != Task::Create));
-        if let Some(repeat) = repeat.first() {
-            assert_eq!(repeat["inputs"]["amount"], 3);
+    #[test]
+    fn flux_refine_batch_is_not_squared() {
+        let family = crate::family::registry().family("flux2-klein").unwrap();
+        for task in [Task::Create, Task::Refine { denoise: 1.0 }, Task::Refine { denoise: 0.4 }] {
+            let mut p = Params::create("a cat", 128, 128, 3, 4, 1.0);
+            p.batch = 3;
+            p.task = task;
+            let built = build(family, &Files::default(), &p);
+            let nodes: Vec<_> = built.graph.as_object().unwrap().values().collect();
+            let empty = nodes.iter().find(|n| n["class_type"] == "EmptyFlux2LatentImage");
+            if let Some(empty) = empty {
+                assert_eq!(empty["inputs"]["batch_size"], if task == Task::Create { 3 } else { 1 });
+            }
+            let repeat: Vec<_> = nodes.iter().filter(|n| n["class_type"] == "RepeatLatentBatch").collect();
+            assert_eq!(repeat.len(), usize::from(task != Task::Create));
+            if let Some(repeat) = repeat.first() {
+                assert_eq!(repeat["inputs"]["amount"], 3);
+            }
         }
     }
 }

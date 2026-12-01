@@ -278,8 +278,10 @@ pub fn handle(host: &str, url: &str) -> Option<Reply> {
         return Some(Reply::Json(manager_list(host)));
     }
     if let Some(rest) = path.strip_prefix("/templates/") {
-        let file = fixtures_dir().join(rest.replace("..", ""));
-        let Ok(bytes) = std::fs::read(&file) else { return Some(Reply::NotFound) };
+        if rest.contains("..") || rest.contains(['/', '\\']) {
+            return Some(Reply::NotFound);
+        }
+        let Ok(bytes) = std::fs::read(fixtures_dir().join(rest)) else { return Some(Reply::NotFound) };
         if rest.ends_with(".webp") {
             return Some(Reply::Bytes(bytes, "image/webp"));
         }
@@ -353,5 +355,13 @@ mod tests {
         let h = crate::arch::parse_safetensors_json(&b[8..8 + u64::from_le_bytes(b[..8].try_into().unwrap()) as usize]);
         assert!(h.is_ok());
         assert!(known_files().iter().any(|(r, p)| r == "Comfy-Org/Qwen-Image_ComfyUI" && p.ends_with("qwen_image_vae.safetensors")));
+    }
+
+    #[test]
+    fn templates_serves_only_plain_fixture_names() {
+        assert!(matches!(handle("h", "/templates/hidream_i1_dev-1.webp"), Some(Reply::Bytes(_, "image/webp"))));
+        let outside = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        assert!(matches!(handle("h", &format!("/templates/{outside}")), Some(Reply::NotFound)));
+        assert!(matches!(handle("h", "/templates/../../Cargo.toml"), Some(Reply::NotFound)));
     }
 }

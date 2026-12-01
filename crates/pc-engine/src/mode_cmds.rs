@@ -68,7 +68,7 @@ fn rotate_arbitrary(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(json!({"width": s.active().map(|d| d.doc.size.width), "height": s.active().map(|d| d.doc.size.height)}));
     }
     let bg = s.tools.background;
-    let interp = Interp::parse(str_or(p, "interpolation", "bicubic"));
+    let interp = Interp::parse(str_or(p, "interpolation", "bicubic")).map_err(|e| bad(CMD, e))?;
     let size = s.edit("Rotate Canvas", |doc, _| {
         let (size, _) = rotate_doc(doc, deg, interp, bg)?;
         // As in Photoshop, Image Rotation drops the selection; the step's one undo brings it back.

@@ -107,26 +107,15 @@ pub fn write_dng(raw: &RawImage, opts: &DngWriteOptions) -> Result<Vec<u8>> {
         ifd.set(t::MODEL, Value::Ascii(model.clone()));
     }
     let unique = format!("{make} {model}").trim().to_string();
-    ifd.set(t::UNIQUE_CAMERA_MODEL, Value::Ascii(if unique.is_empty() { "LightCraft".into() } else { unique }));
+    ifd.set(t::UNIQUE_CAMERA_MODEL, Value::Ascii(if unique.is_empty() { "Local Image".into() } else { unique }));
     ifd.set(t::ORIENTATION, Value::Short(vec![raw.orientation.to_exif()]));
     ifd.set(t::SOFTWARE, Value::Ascii("Local Image".into()));
     // Sony sample curves travel whole through DNG conversion/Pixel Shift output.
     // Darktable's DNG round trip uses these original numeric tags in IFD0.
     // They are vendor data, never fitted into a different polynomial model.
-    if let Some(lens) = raw.metadata.sony.as_ref().and_then(|s| s.lens_correction.as_ref()) {
-        let n = lens.distortion.len();
-        if (2..=16).contains(&n) && lens.ca_red.len() == n && lens.ca_blue.len() == n && lens.vignetting.len() == n {
-            let prefixed = |count: usize, values: &[i16]| {
-                let mut out = Vec::with_capacity(values.len() + 1);
-                out.push(count as i16);
-                out.extend_from_slice(values);
-                Value::SShort(out)
-            };
-            ifd.set(0x7037, prefixed(n, &lens.distortion));
-            ifd.set(0x7032, prefixed(n, &lens.vignetting));
-            let mut ca = lens.ca_red.clone();
-            ca.extend_from_slice(&lens.ca_blue);
-            ifd.set(0x7035, prefixed(2 * n, &ca));
+    if let Some(tags) = raw.metadata.sony.as_ref().and_then(|s| s.lens_correction.as_ref()?.tiff_tags()) {
+        for (tag, value) in tags {
+            ifd.set(tag, value);
         }
     }
     // Capture settings and lens let other raw editors match lens profiles and ISO-adaptive
@@ -267,7 +256,7 @@ pub fn write_dng(raw: &RawImage, opts: &DngWriteOptions) -> Result<Vec<u8>> {
         && (third.hue_divisions, third.sat_divisions, third.val_divisions, third.srgb_value)
             == (first.hue_divisions, first.sat_divisions, first.val_divisions, first.srgb_value)
     {
-        ifd.set(52537, flat(third));
+        ifd.set(crate::dng::PROFILE_HUE_SAT_MAP_DATA_3, flat(third));
     }
     if let Some(l) = &p.look_table {
         table_tags(&mut ifd, l, t::PROFILE_LOOK_TABLE_DIMS, t::PROFILE_LOOK_TABLE_ENCODING);
@@ -508,6 +497,19 @@ mod exif_tests {
     }
 
     #[test]
+    fn unique_camera_model_falls_back_to_local_image_without_make_or_model() {
+        let unique = |raw: &RawImage| {
+            let bytes = write_dng(raw, &DngWriteOptions::default()).unwrap();
+            lightcraft_tiff::Tiff::parse(&bytes).unwrap().ifds[0].string(t::UNIQUE_CAMERA_MODEL)
+        };
+        let anonymous = float_compression_tests::float_raw();
+        assert_eq!(unique(&anonymous).as_deref().map(str::trim), Some("Local Image"));
+        let metadata = lightcraft_meta::Metadata { make: Some("SONY".into()), model: Some("ILCE-1".into()), ..Default::default() };
+        let named = RawImage { metadata, ..float_compression_tests::float_raw() };
+        assert_eq!(unique(&named).as_deref().map(str::trim), Some("SONY ILCE-1"));
+    }
+
+    #[test]
     fn dng_capture_time_keeps_its_offset_and_milliseconds() {
         let capture_time = lightcraft_meta::DateTime::parse_iso("2026-10-14T12:00:00.250-04:00");
         let raw = RawImage { metadata: lightcraft_meta::Metadata { capture_time, ..Default::default() }, ..float_compression_tests::float_raw() };
@@ -565,8 +567,6 @@ mod sony_dji_roundtrip_tests {
             dji: Some(lightcraft_meta::DjiMetadata { relative_altitude: Some(12.5), gimbal_yaw: Some(-44.0), ..Default::default() }),
             ..Default::default()
         };
-        // Both kinds of metadata use the same writer; this synthetic metadata is
-        // intentionally camera-independent and contains no owner image values.
         metadata.dji.as_mut().unwrap().properties.insert("CalibrationTag".into(), "1.2340".into());
         let raw = RawImage {
             vendor_lens: None,
@@ -597,6 +597,29 @@ mod sony_dji_roundtrip_tests {
         assert_eq!(dji.relative_altitude, Some(12.5));
         assert_eq!(dji.gimbal_yaw, Some(-44.0));
         assert_eq!(dji.properties.get("CalibrationTag").map(String::as_str), Some("1.2340"));
+    }
+
+    #[test]
+    fn sony_curves_are_written_as_count_prefixed_raw_tags() {
+        let write = |lens: lightcraft_meta::SonyLensCorrection| {
+            let sony = lightcraft_meta::SonyMetadata { lens_correction: Some(lens), ..Default::default() };
+            let metadata = lightcraft_meta::Metadata { sony: Some(sony), ..Default::default() };
+            let raw = RawImage { metadata, ..super::float_compression_tests::float_raw() };
+            let bytes = write_dng(&raw, &DngWriteOptions::default()).unwrap();
+            lightcraft_tiff::Tiff::parse(&bytes).unwrap().ifds.swap_remove(0)
+        };
+        let lens = lightcraft_meta::SonyLensCorrection {
+            distortion: vec![-100, 0, 417],
+            ca_red: vec![128, 256, 640],
+            ca_blue: vec![512, 0, -256],
+            vignetting: vec![0, 32, 6144],
+        };
+        let ifd0 = write(lens.clone());
+        assert_eq!(ifd0.value(0x7037), Some(&Value::SShort(vec![3, -100, 0, 417])));
+        assert_eq!(ifd0.value(0x7032), Some(&Value::SShort(vec![3, 0, 32, 6144])));
+        assert_eq!(ifd0.value(0x7035), Some(&Value::SShort(vec![6, 128, 256, 640, 512, 0, -256])));
+        let uneven = write(lightcraft_meta::SonyLensCorrection { vignetting: vec![0, 32], ..lens });
+        assert!(![0x7037, 0x7032, 0x7035].iter().any(|&tag| uneven.contains(tag)), "curves of different lengths are not written");
     }
 }
 
@@ -685,5 +708,14 @@ mod triple_illuminant_tests {
             bytes[2..4].copy_from_slice(if order == ByteOrder::Little { b"RC" } else { b"CR" });
             assert!(crate::dcp::Dcp::parse(&bytes).is_err());
         }
+    }
+
+    #[test]
+    fn third_hue_sat_map_is_written_as_profile_hue_sat_map_data_3() {
+        let raw = triple_raw();
+        let bytes = write_dng(&raw, &DngWriteOptions { compression: DngCompression::Uncompressed, ..Default::default() }).unwrap();
+        let ifd0 = &lightcraft_tiff::Tiff::parse(&bytes).unwrap().ifds[0];
+        let third = raw.color.profile.hue_sat_map_3.as_ref().unwrap();
+        assert_eq!(ifd0.value(52537), Some(&Value::Float(third.data.iter().flatten().copied().collect())));
     }
 }

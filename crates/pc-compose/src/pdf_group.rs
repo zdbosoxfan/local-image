@@ -141,6 +141,13 @@ fn decompose(
     (backdrop, source)
 }
 
+/// The layer's group when it is a PDF nonisolated group.
+pub(super) fn non_isolated(layer: &Layer) -> Option<&Group> {
+    match &layer.content {
+        photocraft_doc::LayerContent::Group(group) if group.isolation == photocraft_doc::GroupIsolation::NonIsolated => Some(group),
+        _ => None,
+    }
+}
 pub(super) fn reaching_adjustment(layers: &[Layer]) -> bool {
     use photocraft_doc::{BlendMode, GroupIsolation, LayerContent};
     layers.iter().filter(|l| l.visible && !l.clipped).any(|l| match &l.content {
@@ -211,7 +218,6 @@ pub(super) fn prepare(layer: &Layer, group: &Group, backdrop: &Buffer, cx: &Ctx)
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     use photocraft_doc::{BlendMode, Color, ColorMode, Document, Fill, GroupIsolation, LayerContent, LayerMask, PixelFormat, Rect, SampleType, Size, Surface};

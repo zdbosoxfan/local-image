@@ -301,7 +301,7 @@ pub fn logical_shape(h: &Header, t: &Tensor) -> Vec<u64> {
         _ => false,
     };
     if packed && let Some(last) = shape.last_mut() {
-        *last *= 2;
+        *last = last.saturating_mul(2);
     }
     shape
 }
@@ -423,6 +423,12 @@ mod tests {
         assert_eq!(quant_of(&mx, "x.safetensors"), Some(QuantClass::Mxfp8));
         let bf16 = header(&[("a.weight", "BF16", &[8, 8]), ("a.bias", "F32", &[8]), ("n.weight", "F32", &[8])], json!(null));
         assert_eq!(quant_of(&bf16, "x.safetensors"), Some(QuantClass::Bf16));
+    }
+
+    #[test]
+    fn packed_shape_from_a_hostile_header_saturates() {
+        let h = header(&[("a.weight", "U8", &[8, u64::MAX]), ("a.weight_scale_2", "F32", &[])], json!(null));
+        assert_eq!(logical_shape(&h, &h.tensors[0]), vec![8, u64::MAX]);
     }
 
     #[test]

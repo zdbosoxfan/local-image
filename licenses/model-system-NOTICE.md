@@ -58,4 +58,3 @@ them at `/object_info`, without descriptions or tooltips.
   (<https://github.com/invoke-ai/InvokeAI>, Apache-2.0): the model manager layout (browse by
   architecture, installed versus available, install queue) and the idea of describing model
   architectures as data.
-* **stable-diffusion.cpp** (MIT) is a possible later engine; nothing is used from it yet.

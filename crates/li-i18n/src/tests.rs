@@ -264,6 +264,18 @@ fn bundled_catalogs_are_consistent() {
     }
 }
 
+/// An installed app has no docs folder, so no message sends the user to a file under `docs/`.
+#[test]
+fn no_message_points_at_a_docs_file() {
+    for l in Lang::ALL {
+        for domain in [Domain::Editor, Domain::Library] {
+            for (_, src, tr) in parse_entries(l.catalog_source(domain)).0 {
+                assert!(!src.contains("docs/") && !tr.contains("docs/"), "{}: {src:?}", l.code());
+            }
+        }
+    }
+}
+
 #[test]
 fn mixer_brush_ui_strings_have_translations_in_every_registered_language() {
     const STRINGS: &[&str] = &["Mixer Brush", "Mixer Brush Tool", "Wet", "Load", "Mix", "Flow", "Sample All Layers"];
@@ -481,4 +493,19 @@ fn one_registry_resolves_both_engines_codes() {
     assert_eq!(codes, ["en", "ja", "zh-hans", "zh-hant", "es", "ru", "cs", "fr", "id", "ko", "de", "pt-br", "it"]);
     let scripts: Vec<&str> = Lang::ALL.into_iter().map(Lang::script).collect();
     assert_eq!(scripts, ["Latn", "Jpan", "Hans", "Hant", "Latn", "Cyrl", "Latn", "Latn", "Latn", "Kore", "Latn", "Latn", "Latn"]);
+}
+
+/// ISO times are read by their separators, not by fixed offsets alone: a minute-precision time
+/// keeps its zone suffix intact and a truncated or misplaced time is rejected.
+#[test]
+fn iso_times_are_read_by_their_separators() {
+    use crate::calendar::{iso_seconds, normalize_iso, shift_iso};
+    assert_eq!(iso_seconds("2026-04-01T10:00+02:00"), iso_seconds("2026-04-01T10:00:00"));
+    assert_eq!(shift_iso("2026-04-01T10:00+02:00", 60).as_deref(), Some("2026-04-01T10:01:00+02:00"));
+    assert_eq!(normalize_iso("2026-04-01T99"), None);
+    assert_eq!(normalize_iso("2026-04-01T10:00:0"), None);
+    assert_eq!(iso_seconds("2026/04/01"), None);
+    assert_eq!(iso_seconds("2026-04-01T10-00-00"), None);
+    assert_eq!(normalize_iso("2026-04-01").as_deref(), Some("2026-04-01T00:00:00"));
+    assert_eq!(normalize_iso(" 2026-04-01 10:05 ").as_deref(), Some("2026-04-01T10:05:00"));
 }

@@ -188,15 +188,3 @@ fn highlight_appearance_has_expected_linear_white_mix() {
         assert!((srgb_to_linear(m.points[0].rgba[0]) - edge).abs() < 1e-6);
     }
 }
-#[test]
-fn export_fallback_warning_aggregates_once_per_export() {
-    for format in [ExportFormat::Pdf, ExportFormat::Svg, ExportFormat::Psd] {
-        let mut w = Vec::new();
-        for _ in 0..10 {
-            raster_fallback_warning(&mut w, format);
-        }
-        assert_eq!(w.len(), 1);
-        assert_eq!(w[0].feature, "gradient_mesh");
-        assert!(w[0].message.contains("rasterized"));
-    }
-}

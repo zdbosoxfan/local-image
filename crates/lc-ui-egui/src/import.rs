@@ -630,7 +630,7 @@ pub fn poll_scan(app: &mut LightcraftApp, ctx: &egui::Context) {
         return;
     }
     if out.candidates.is_empty() {
-        app.toast(ctx, "No photos found");
+        app.toast(ctx, li_i18n::library::t("No photos found"));
         return;
     }
     app.renderer.forget_imports();
@@ -697,7 +697,7 @@ pub fn scan_progress(app: &mut LightcraftApp, ctx: &egui::Context) {
     let total = task.progress.total.load(Ordering::Relaxed);
     let done = task.progress.done.load(Ordering::Relaxed);
     let text = if total == 0 {
-        if task.browse { "Reading folder…" } else { "Looking for photos…" }.to_string()
+        li_i18n::library::t(if task.browse { "Reading folder…" } else { "Looking for photos…" }).to_string()
     } else {
         li_i18n::tr_format!("Reading photos… {done} of {total}", done = done, total = total)
     };
@@ -1145,7 +1145,7 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &mut ImportDialog) {
         }
     });
     let r = ui.label(
-        egui::RichText::new(match (d.copy, d.move_files) {
+        egui::RichText::new(li_i18n::library::t(match (d.copy, d.move_files) {
             (true, false) => {
                 "Copy: the files are copied to the folder below and the library uses the copies; the originals are left as they are."
             }
@@ -1153,7 +1153,7 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &mut ImportDialog) {
                 "Move: the files are moved to the folder below; each original (and its XMP sidecar) is removed from the source only after its copy is verified. Duplicates and files that fail stay where they are."
             }
             _ => "Add in place: the library references the files where they are; nothing is copied or moved.",
-        })
+        }))
         .color(if d.copy && d.move_files { t.caution } else { t.text_dim })
         .small(),
     );
@@ -1162,7 +1162,7 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &mut ImportDialog) {
     if d.copy {
         field(ui, if d.move_files { "Move to" } else { "Copy to" }, |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            let shown = if d.destination.trim().is_empty() { "Library Originals".to_string() } else { d.destination.clone() };
+            let shown = if d.destination.trim().is_empty() { li_i18n::library::t("Library Originals").to_string() } else { d.destination.clone() };
             ui.label(egui::RichText::new(shown).color(Tokens::get(ui.ctx()).text_label));
             if app.services.has_folder_picker() && crate::widgets::text_button(ui, "importDest", li_i18n::library::t("Choose…"), false).clicked() {
                 app.choose_folder("Choose Import Destination", "importDest");
@@ -1183,9 +1183,9 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &mut ImportDialog) {
             ];
             let key = if d.organize.is_empty() { "date".to_string() } else { d.organize.clone() };
             let cur = opts.iter().find(|o| o.0 == key).map_or(opts[0].1, |o| o.1);
-            let combo = egui::ComboBox::from_id_salt("import-organize").selected_text(cur).show_ui(ui, |ui| {
+            let combo = egui::ComboBox::from_id_salt("import-organize").selected_text(li_i18n::library::t(cur)).show_ui(ui, |ui| {
                 for (k, label) in opts {
-                    let r = ui.selectable_label(key == k, label);
+                    let r = ui.selectable_label(key == k, li_i18n::library::t(label));
                     register(ui.ctx(), format!("button:importOrganize-{k}"), r.rect);
                     if r.clicked() {
                         d.organize = k.to_string();
@@ -1234,7 +1234,12 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &mut ImportDialog) {
         let tags_open = field(ui, "Rename", |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let w = (ui.available_width() - 50.0).max(80.0);
-            let r = ui.add(egui::TextEdit::singleline(&mut d.rename).id(rename_id).hint_text("keep names — or e.g. {date}_{seq:3}").desired_width(w));
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut d.rename)
+                    .id(rename_id)
+                    .hint_text(li_i18n::library::t("keep names — or e.g. {date}_{seq:3}"))
+                    .desired_width(w),
+            );
             register(ui.ctx(), "field:importRename", r.rect);
             tag_toggle(ui, "importRename")
         });
@@ -1262,8 +1267,8 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &mut ImportDialog) {
     field(ui, "Collection", |ui| {
         let cur = match d.album {
             Some(a) => albums.iter().find(|x| x.0 == a).map(|x| x.1.clone()).unwrap_or_default(),
-            None if !d.new_album.is_empty() => "New collection".into(),
-            None => "None".into(),
+            None if !d.new_album.is_empty() => li_i18n::library::t("New collection").into(),
+            None => li_i18n::library::t("None").into(),
         };
         egui::ComboBox::from_id_salt("import-album").selected_text(cur).show_ui(ui, |ui| {
             if ui.selectable_label(d.album.is_none() && d.new_album.is_empty(), li_i18n::library::t("None")).clicked() {
@@ -1273,7 +1278,7 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &mut ImportDialog) {
             if ui.selectable_label(d.album.is_none() && !d.new_album.is_empty(), li_i18n::library::t("New collection…")).clicked() {
                 d.album = None;
                 if d.new_album.is_empty() {
-                    d.new_album = "Imported Photos".into();
+                    d.new_album = li_i18n::library::t("Imported Photos").into();
                 }
             }
             for (id, name) in &albums {
@@ -1289,7 +1294,7 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &mut ImportDialog) {
         }
     });
     field(ui, "Preset", |ui| {
-        let cur = app.session.presets.iter().find(|p| p.id == d.preset).map(|p| p.name.clone()).unwrap_or_else(|| "None".into());
+        let cur = app.session.presets.iter().find(|p| p.id == d.preset).map(|p| p.name.clone()).unwrap_or_else(|| li_i18n::library::t("None").into());
         egui::ComboBox::from_id_salt("import-preset").selected_text(cur).height(300.0).show_ui(ui, |ui| {
             if ui.selectable_label(d.preset.is_empty(), li_i18n::library::t("None")).clicked() {
                 d.preset.clear();
@@ -1303,7 +1308,7 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &mut ImportDialog) {
     });
     if !app.session.metadata_presets.is_empty() {
         field(ui, "Metadata", |ui| {
-            let cur = if d.metadata_preset.is_empty() { "None".to_string() } else { d.metadata_preset.clone() };
+            let cur = if d.metadata_preset.is_empty() { li_i18n::library::t("None").to_string() } else { d.metadata_preset.clone() };
             egui::ComboBox::from_id_salt("import-metadata").selected_text(cur).show_ui(ui, |ui| {
                 if ui.selectable_label(d.metadata_preset.is_empty(), li_i18n::library::t("None")).clicked() {
                     d.metadata_preset.clear();
@@ -1587,7 +1592,7 @@ fn field<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(vec2(78.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_min_width(78.0);
-            ui.label(egui::RichText::new(label).color(t.text_label));
+            ui.label(egui::RichText::new(li_i18n::library::t(label)).color(t.text_label));
         });
         add(ui)
     })

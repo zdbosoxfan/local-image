@@ -13,8 +13,8 @@
 //!
 //! Work is confined to the mask's non-zero bounding box grown by the kernel radius (pixels
 //! farther away stay exactly 0). Rows run in parallel (`par_rows`/`par_map`, serial on wasm);
-//! the vertical pass walks strips of 128 columns row by row (vectorizable, no transpose). Windows
-//! lying entirely in a constant run (inside or outside the selection) are written without
+//! the vertical pass walks strips of `STRIP` columns row by row (vectorizable, no transpose).
+//! Windows lying entirely in a constant run (inside or outside the selection) are written without
 //! arithmetic.
 
 fn par_rows<T: Send + Sync>(buf: &mut [T], w: usize, ch: usize, f: impl Fn(usize, &mut [T]) + Sync + Send) {
@@ -727,7 +727,7 @@ mod tests {
         let f = feather(&dot, 50, 40, 4.0);
         assert_eq!(f[0], 0.0);
         assert!(f[20 * 50 + 25] > 0.0);
-        // A full canvas: smooth keeps it; feather fades only at the canvas edge, as before.
+        // A full canvas: smooth keeps it; feather fades only at the canvas edge.
         let one = vec![1.0; 50 * 40];
         assert_eq!(smooth(&one, 50, 40, 25.0), one);
         let f = feather(&one, 50, 40, 6.0);

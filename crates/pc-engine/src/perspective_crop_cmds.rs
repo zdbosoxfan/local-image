@@ -54,7 +54,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let (aw, ah) = output_size(&q, s.active().ok_or(EngineError::NoDocument)?.doc.size);
     let int = |k: &str| p.get(k).and_then(Value::as_u64).filter(|v| (1..=300_000).contains(v)).map(|v| v as u32);
     let (w, h) = (int("width").unwrap_or(aw), int("height").unwrap_or(ah));
-    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic"));
+    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(bad)?;
     // Output rectangle → quad, inverted: the image's quad onto the new canvas.
     let to_quad = Homography::rect_to_quad([0.0, 0.0, f64::from(w), f64::from(h)], q).ok_or_else(|| bad("the corners don't make a usable shape"))?;
     let hm = to_quad.inverse().ok_or_else(|| bad("the corners don't make a usable shape"))?;

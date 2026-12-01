@@ -77,7 +77,7 @@ pub struct Options {
     pub attempts: u32,
     /// The environment variable holding a bearer token for the first mirror's host (sent only over
     /// https, never to a host a redirect leads to). `None`: nothing is ever sent, so one model's
-    /// token cannot leak to another's server (upstream LightCraft 4b57d5d).
+    /// token cannot leak to another's server.
     pub token_env: Option<&'static str>,
 }
 

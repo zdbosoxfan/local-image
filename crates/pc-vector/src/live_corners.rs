@@ -491,12 +491,7 @@ fn simple(sp: &Subpath) -> Result<bool, CornerError> {
     let mut points = Vec::new();
     let mut remaining = MAX_SAMPLES;
     for c in sp.segments() {
-        let limit = remaining;
-        if limit < 2 {
-            return Err(CornerError::Limit);
-        }
-        let mut table = vec![(0.0, c[0])];
-        sample(c, 0.0, 1.0, 0, &mut table, limit)?;
+        let table = Edge::new(c, remaining)?.table;
         remaining -= table.len();
         for (_, p) in table {
             if points.last().is_none_or(|last| length(sub(p, *last)) > EPS) {

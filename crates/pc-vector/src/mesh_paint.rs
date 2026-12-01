@@ -8,7 +8,7 @@
 use crate::{DEFAULT_TOLERANCE, Rasterizer, fill_rasterizer};
 use li_color::convert::{linear_to_srgb, srgb_to_linear};
 use photocraft_color::PixelFormat;
-use photocraft_doc::{Path, vector_design::exchange::VectorWarning};
+use photocraft_doc::Path;
 use photocraft_geom::{Affine, Rect, TILE_SIZE};
 use photocraft_raster::Surface;
 use std::collections::BTreeMap;
@@ -463,8 +463,8 @@ impl CompiledMesh {
                 let p = mesh.patch_unchecked(r, c);
                 let index = out.patches.len();
                 let (a, b) = p.split_u(0.5);
-                let (a, b, c, d) = (a.split_v(0.5).0, a.split_v(0.5).1, b.split_v(0.5).0, b.split_v(0.5).1);
-                for (sub, uv) in [(a, [0., 0., 0.5, 0.5]), (b, [0., 0.5, 0.5, 1.]), (c, [0.5, 0., 1., 0.5]), (d, [0.5, 0.5, 1., 1.])] {
+                let ((a0, a1), (b0, b1)) = (a.split_v(0.5), b.split_v(0.5));
+                for (sub, uv) in [(a0, [0., 0., 0.5, 0.5]), (a1, [0., 0.5, 0.5, 1.]), (b0, [0.5, 0., 1., 0.5]), (b1, [0.5, 0.5, 1., 1.])] {
                     let bounds = sub.bounds();
                     let rect =
                         Rect::new(bounds[0].floor() as i32, bounds[1].floor() as i32, bounds[2].ceil() as i32, bounds[3].ceil() as i32).intersect(&out.bounds);
@@ -574,24 +574,6 @@ impl CompiledMesh {
         }
         Ok(s)
     }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExportFormat {
-    Pdf,
-    Svg,
-    Psd,
-}
-/// krilla 0.8.2 has linear/radial/sweep/pattern paint, no type 6/7 public shading API.
-/// A future provider must also represent linear-light colour, dither and point alpha.
-pub fn raster_fallback_warning(warnings: &mut Vec<VectorWarning>, format: ExportFormat) {
-    if warnings.iter().any(|w| w.feature == "gradient_mesh") {
-        return;
-    }
-    warnings.push(VectorWarning {
-        feature: "gradient_mesh".into(),
-        object: None,
-        message: format!("Gradient mesh paint was rasterized for {format:?}; mesh points lost editability."),
-    });
 }
 #[cfg(test)]
 #[path = "../tests/mesh_paint/tests.rs"]

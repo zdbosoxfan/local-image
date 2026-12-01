@@ -135,3 +135,18 @@ fn lrc_standalone_preferences_screens() {
     click(&mut h, "button:settingsTab-interface");
     assert!(matches!(&h.app.ui.dialog,Some(crate::state::Dialog::Settings {tab}) if tab=="interface"));
 }
+#[test]
+fn empty_compare_hint_names_the_bound_compare_key() {
+    let mut session = lightcraft_engine::Session::with_demo();
+    session.execute("library.filter", &json!({"text": "matches no photo"})).unwrap();
+    let mut app = LightcraftApp::new(session, Services::default());
+    app.ui.settings.gpu = false;
+    app.ui.view = ViewMode::Compare;
+    let mut h = Headless::new(app, [1200.0, 800.0], 1.0);
+    h.step();
+    h.step();
+    let key = crate::shortcuts::shortcut_label("view.compare").expect("Compare has a shortcut");
+    let text = texts(&h);
+    assert!(text.contains("Nothing to compare"), "{text}");
+    assert!(text.contains(&format!("View → Compare ({key})")), "{text}");
+}
