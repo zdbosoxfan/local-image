@@ -1,4 +1,4 @@
-//! The Gradient tool's dither adds no noise in 16-bit documents, where the reference's
+//! #17544: the Gradient tool's dither adds no noise in 16-bit documents, where the reference's
 //! dither on and dither off give the same smooth ramp. 8 bit keeps its one-step noise, and 32 bit
 //! keeps today's behaviour (not measured).
 
