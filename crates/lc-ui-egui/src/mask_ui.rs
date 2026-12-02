@@ -157,6 +157,9 @@ pub struct MaskUi {
     pub fresh_mask: Option<u32>,
     #[serde(skip)]
     pub chosen_component: Option<usize>,
+    /// The photo and mask `chosen_component` was chosen on.
+    #[serde(skip)]
+    pub chosen_for: Option<(PhotoId, u32)>,
     /// The list row under the pointer: the overlay shows its mask.
     #[serde(skip)]
     pub hover_mask: Option<u32>,
@@ -202,6 +205,16 @@ pub fn put_down(app: &mut LightcraftApp) {
     }
     if Tool::of(&app.ui.tool) == placing.tool {
         app.ui.tool.clear();
+    }
+}
+
+/// The chosen component belongs to the mask it was chosen on: once another mask or photo is
+/// chosen (in any panel, or by a command), none is chosen until one is.
+pub fn follow_chosen_mask(app: &mut LightcraftApp) {
+    let now = app.session.active().zip(app.session.active_mask);
+    if app.ui.mask.chosen_for != now {
+        app.ui.mask.chosen_component = None;
+        app.ui.mask.chosen_for = now;
     }
 }
 

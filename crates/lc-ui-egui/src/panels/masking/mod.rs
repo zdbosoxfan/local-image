@@ -66,12 +66,6 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
         });
         return;
     };
-    // the chosen component belongs to the mask it was chosen in
-    let owner = egui::Id::new("maskChosenFor");
-    if ui.data(|data| data.get_temp::<u32>(owner)) != Some(m.id) {
-        app.ui.mask.chosen_component = None;
-        ui.data_mut(|data| data.insert_temp(owner, m.id));
-    }
     // the last shape added is chosen until another is
     if app.ui.mask.chosen_component.is_none_or(|k| k >= m.components.len()) {
         app.ui.mask.chosen_component = m.components.len().checked_sub(1);

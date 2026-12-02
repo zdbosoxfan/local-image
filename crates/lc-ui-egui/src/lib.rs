@@ -1019,6 +1019,7 @@ impl LightcraftApp {
         }
         // panels set it again this frame while the pointer rests on a preset or profile
         self.hover_preview = None;
+        mask_ui::follow_chosen_mask(self);
         if !self.host_modal {
             self.ai_mask_poll(&ctx);
         }

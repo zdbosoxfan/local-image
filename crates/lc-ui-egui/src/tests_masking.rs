@@ -942,6 +942,22 @@ fn people_lists_the_parts_and_says_why_without_the_model() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The chosen component belongs to its mask: another mask chosen outside the Masking panel leaves
+/// none chosen, so the Edit panel's Mask menus do not act on a stale one.
+#[test]
+fn another_mask_chosen_anywhere_chooses_no_component() {
+    let mut h = detail("panel.edit");
+    exec(&mut h, "mask.add", json!({"kind": "radial"}));
+    exec(&mut h, "mask.addComponent", json!({"kind": "linear"}));
+    let first = h.app.session.active_mask;
+    h.step();
+    h.app.ui.mask.chosen_component = Some(1);
+    exec(&mut h, "mask.add", json!({"kind": "radial"}));
+    exec(&mut h, "mask.select", json!({"id": first}));
+    h.step();
+    assert_eq!(h.app.ui.mask.chosen_component, None);
+}
+
 /// The Masking panel with the test masker answering for the models.
 fn masker() -> Headless {
     let app = LightcraftApp::new(lightcraft_engine::Session::with_test_masker(), Services { png: None, ..Default::default() });
