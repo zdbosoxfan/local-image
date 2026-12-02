@@ -75,7 +75,7 @@
 //! cargo xtask upstream-report [--upstream-dir DIR] [--rows N]
 //!     markdown: each storytold upstream's commits past its review cutoff, as `port` would take
 //!     them (mapped, unmapped, skipped paths only, already ported); --rows lists only the oldest N
-//!     to port. Run weekly by .github/workflows/upstream-check.yml. Writes nothing.
+//!     to port. Run by .github/workflows/upstream-check.yml when started by hand. Writes nothing.
 //! cargo xtask upstream-fetch [--upstream-dir DIR]
 //!     clones each storytold upstream blob-less into DIR/<repo>, or fetches the clone already there.
 //! cargo xtask auto-port [--repo R] [--limit N] [--retry-needs-help] [--upstream-dir DIR] [--report DIR]

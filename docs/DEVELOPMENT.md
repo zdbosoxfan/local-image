@@ -227,19 +227,33 @@ its `version` with each change. The template fixtures under
 `crates/li-ai/tests/fixtures/comfy-0.42.5/` are refreshed with `cargo test -p li-ai --test
 ai_fixtures -- --ignored` (see that test for its inputs) when a ComfyUI release changes templates.
 
-## Weekly upstream check
+## Upstream updates
 
-`.github/workflows/upstream-check.yml` runs on GitHub every Monday at 12:17 UTC (or by hand:
-Actions › Weekly upstream check › Run workflow), so no workstation or app has to be up. It
-clones the upstreams blob-less, runs `cargo xtask upstream-check`, `upstream-report`,
-`upstream-drift` and `upstream-status`, and writes the result into the one issue titled
-**Upstream check** (created on the first run, reopened if closed): per storytold upstream, the
-commits past its review cutoff in [PORTS.md](PORTS.md), counted as mapped (`cargo xtask port` can
-apply them), unmapped (a hand port), skipped paths only or already ported, listing the oldest 30
-to port; then auto-port's ledger counts and open items on main, the borrowed sources' file rows
-with newer upstream commits, and the drift of the mapped directories. The run
-fails when `upstream-check` does, and its `upstream-report` artifact keeps the full text. Triage
-the commits, then move the cutoff with `cargo xtask upstream-reviewed <repo> <sha>`.
+Nothing runs the upstream updater on a schedule: the owner starts it when he wants updates
+(decided 2026-12-02). Three ways, all by hand:
+
+* **The updater window**, `cargo updater`: previews what the next run would do, then runs it.
+* **The preview alone**, `cargo xtask auto-port --preview [--json] [--repo R] [--limit N]`: each
+  upstream commit past its review cutoff in [PORTS.md](PORTS.md), as the next run would leave it
+  (updates cleanly, patched with our add-ons, needs manual review, not relevant, or waiting on
+  another change) and the packages of ours it lands in. It writes nothing to the tree, index, refs,
+  ledger or PORTS.md; it keeps a cache in `target/upstream/preview/`.
+* **The run**, `scripts/auto-port-run.sh CHECKOUT [--limit N] [--no-push]` in a checkout kept for
+  it: fetches the upstreams, runs `cargo xtask auto-port`, then pushes each `auto-port/<repo>`
+  branch and opens or updates its draft pull request (`--no-push` stops before that). Reports,
+  as text and JSON, land in `CHECKOUT/target/upstream/auto-port-reports/`.
+
+`.github/workflows/upstream-check.yml` is started by hand too (Actions › Upstream check › Run
+workflow) and runs on GitHub, so no workstation or app has to be up. It clones the upstreams
+blob-less, runs `cargo xtask upstream-check`, `upstream-report`, `upstream-drift` and
+`upstream-status`, and writes the result into the one issue titled **Upstream check** (created on
+the first run, reopened if closed): per storytold upstream, the commits past its review cutoff,
+counted as mapped (`cargo xtask port` can apply them), unmapped (a hand port), skipped paths only
+or already ported, listing the oldest 30 to port; then auto-port's ledger counts and open items on
+main, the borrowed sources' file rows with newer upstream commits, and the drift of the mapped
+directories. The run fails when `upstream-check` does, and its `upstream-report` artifact keeps
+the full text. Triage the commits, then move the cutoff with `cargo xtask upstream-reviewed <repo>
+<sha>`.
 
 ## Packaging
 

@@ -27,6 +27,8 @@ if name == "cargo" and args[:2] == ["xtask", "auto-port"]:
     sys.exit(int(os.environ["FAKE_EXIT"]))
 if name == "gh" and args[:2] == ["pr", "list"]:
     print(os.environ.get("FAKE_PR", ""))
+if name == "gh" and args[:2] in (["pr", "create"], ["pr", "view"]):
+    print("https://github.invalid/pull/7")
 '''
 
 
@@ -70,10 +72,10 @@ class AutoPortRunTests(unittest.TestCase):
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.checkout, check=True, capture_output=True, text=True, env=self.env).stdout.strip()
 
-    def run_script(self, exit_code, port="Port photocraft 0123456789ab: Fix blur", pr=""):
+    def run_script(self, exit_code, port="Port photocraft 0123456789ab: Fix blur", pr="", flags=()):
         self.log.unlink(missing_ok=True)
         env = {**self.env, "FAKE_EXIT": str(exit_code), "FAKE_PORT": port, "FAKE_PR": pr}
-        result = subprocess.run(["bash", str(self.script), str(self.checkout)], env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", str(self.script), str(self.checkout), *flags], env=env, capture_output=True, text=True)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
         return result, calls
 
@@ -151,6 +153,28 @@ class AutoPortRunTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.origin_branch(), "")
         self.assertFalse([c for c in calls if c[0] == "gh"], calls)
+
+    def test_no_push_stops_after_auto_port_with_its_status(self):
+        result, calls = self.run_script(4, flags=["--no-push", "--limit", "5"])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(self.origin_branch(), "")
+        self.assertFalse([c for c in calls if c[0] == "gh"], calls)
+        auto_port = [c[1] for c in calls if c[0] == "cargo" and c[1][:2] == ["xtask", "auto-port"]]
+        self.assertEqual(auto_port, [["xtask", "auto-port", "--report", "target/upstream/auto-port-reports", "--limit", "5"]])
+
+    def test_the_pull_request_url_is_written_beside_the_report(self):
+        for pr in ["", "7"]:
+            result, _ = self.run_script(0, port=f"Port photocraft 0123456789ab: Fix blur {pr}", pr=pr)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            url = (self.checkout / "target/upstream/auto-port-reports/photocraft.pr").read_text()
+            self.assertEqual(url, "https://github.invalid/pull/7\n")
+
+    def test_a_bad_flag_is_refused_before_anything_runs(self):
+        for flags in (["--limit"], ["--limit", "x"], ["--push"]):
+            result, calls = self.run_script(0, flags=flags)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("usage:", result.stderr)
+            self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
