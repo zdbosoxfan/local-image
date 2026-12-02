@@ -10,14 +10,14 @@ use li_seg::sam3::people::{Person, Signature, SignatureKind, Unresolved};
 use lightcraft_catalog::PhotoId;
 use lightcraft_develop::{MaskShape, PersonPick, PersonSignature};
 use lightcraft_geom::Point;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::Model;
 use crate::Session;
 
 /// A face on a photo as the Masking panel outlines and picks it: its box and its centre,
 /// normalized to the photo.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Face {
     #[serde(rename = "box")]
     pub bounds: [f64; 4],
