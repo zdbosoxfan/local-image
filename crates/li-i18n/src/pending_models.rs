@@ -19,6 +19,7 @@ pub const PENDING_MODEL_UI_TRANSLATIONS: &[&str] = &[
     "Finding the {name}…",
     "Click to add, right-click to exclude, or drag a box; Esc to finish",
     "Click to add sky, right-click to remove; Esc to finish",
+    "Right-click to remove sky (adding needs the Object model); Esc to finish",
     "{name} found on {provider} in {secs} s",
     "{name} found.",
     "No {name} found in this photo.",

@@ -287,3 +287,24 @@ fn hovering_a_list_row_shows_its_mask_unless_on_its_dot() {
     h.app.ui.mask_overlay = true;
     assert_eq!(shown(&h), Some(2), "the chosen mask");
 }
+
+/// Without the Object model Pick Sky says a click cannot add sky, and a click asks for nothing.
+#[test]
+fn without_the_object_model_a_pick_sky_click_adds_nothing() {
+    let mut h = crate::tests_masking::detail("panel.masking");
+    let dir = std::env::temp_dir().join(format!("lc-ui-no-sam2-sky-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    h.app.session.quick_seg_dir = Some(dir.clone());
+    exec(&mut h, "mask.add", json!({"kind": "sky", "seg": lightcraft_develop::SegMask::from_logits(1, &[3.0])}));
+    assert!(h.settle(T));
+    let id = h.app.session.active_mask.expect("the sky mask");
+    mask_ui::take_tool(&mut h.app, Tool::SkyPick, id, Some(0));
+    let hint = crate::panels::ai_status::line(&h.app, 0.0).map(|(text, _)| text);
+    assert_eq!(hint.as_deref(), Some("Right-click to remove sky (adding needs the Object model); Esc to finish"));
+    let (undo, toast) = (h.app.session.undo.len(), h.app.ui.toast.clone());
+    click(&mut h, 0.5, 0.5, json!({}));
+    h.step();
+    assert_eq!((h.app.session.undo.len(), h.app.ui.toast.clone()), (undo, toast), "the click asked for nothing");
+    assert!(matches!(last_shape(&h), MaskShape::Sky { ref hint, .. } if hint.is_empty()));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -476,6 +476,11 @@ fn pick(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: 
         }
         return;
     }
+    // without the Object model a click adds no sky (the status line says so); a right-click still
+    // takes out what is not sky
+    if tool == Tool::SkyPick && !exclude && app.missing_model("object").is_some() {
+        return;
+    }
     let n = map.norm(q);
     let (command, then) = if tool == Tool::Object { ("mask.objectPoint", Some(("object", "new"))) } else { ("mask.skyPoint", None) };
     if let Err(e) = app.run(command, json!({"x": n.x, "y": n.y, "exclude": exclude})) {

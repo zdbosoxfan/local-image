@@ -44,6 +44,8 @@ pub fn line(app: &LightcraftApp, now: f64) -> Option<(String, bool)> {
     } else {
         match Tool::of(&app.ui.tool) {
             Tool::Object => t("Click to add, right-click to exclude, or drag a box; Esc to finish"),
+            // without the Object model a click cannot add sky, only take out what is not sky
+            Tool::SkyPick if app.missing_model("object").is_some() => t("Right-click to remove sky (adding needs the Object model); Esc to finish"),
             Tool::SkyPick => t("Click to add sky, right-click to remove; Esc to finish"),
             _ => return app.ai_status.note.as_ref().filter(|(_, until)| now < *until).map(|(text, _)| (text.clone(), false)),
         }
