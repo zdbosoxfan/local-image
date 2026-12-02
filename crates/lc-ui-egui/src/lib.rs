@@ -615,8 +615,12 @@ impl LightcraftApp {
     /// Open the dialog offering on-device model `model`'s download (never downloads by itself).
     pub fn offer_model_download(&mut self, model: &str, then: Option<(&str, &str)>) {
         if self.ui.dialog.is_none() || matches!(self.ui.dialog, Some(state::Dialog::ModelDownload { .. })) {
-            self.ui.dialog =
-                Some(state::Dialog::ModelDownload { model: model.into(), then: then.map(|(k, o)| (k.to_string(), o.to_string())), part: None, error: None });
+            self.ui.dialog = Some(state::Dialog::ModelDownload {
+                model: model.into(),
+                then: then.map(|(k, o)| (k.to_string(), o.to_string())),
+                part: None,
+                error: None,
+            });
         }
     }
 

@@ -146,8 +146,9 @@ impl Session {
         if let Some(seen) = self.mask_people.seen.as_ref().filter(|seen| seen.photo == id && seen.key == key) {
             return Ok(Some(faces(&seen.people, seen.aspect)));
         }
-        let model =
-            self.quick_model(super::Kind::Parts.group()).ok_or("The SAM 3 people model is not installed: download it in Settings › AI › On-device Tools")?;
+        let model = self
+            .quick_model(super::Kind::Parts.group())
+            .ok_or("The SAM 3 people model is not installed: download it in Settings › AI › On-device Tools")?;
         settings.spots.clear();
         let render = self.preview_job(id, super::INPUT_EDGE, super::INPUT_EDGE, false, &settings).ok_or("no such photo")?;
         if !self.segmenter.background {

@@ -16,7 +16,10 @@ fn ai_masks_without_the_model_offer_the_download() {
     let t = std::time::Instant::now();
     crate::tests_masking::add_shape(&mut h, "object");
     assert!(develop(&h).masks[0].components.is_empty());
-    assert_eq!(h.app.ui.dialog, Some(Dialog::ModelDownload { model: model.into(), then: Some(("object".into(), "add".into())), part: None, error: None }));
+    assert_eq!(
+        h.app.ui.dialog,
+        Some(Dialog::ModelDownload { model: model.into(), then: Some(("object".into(), "add".into())), part: None, error: None })
+    );
     assert_eq!(h.app.model_status(model)["download"], serde_json::Value::Null, "nothing downloads without a yes");
     // no model folder: no Download button (only Close), and an agent confirming anyway gets the
     // reason; the dialog stays
@@ -142,9 +145,11 @@ fn continue_after_the_download_finds_the_landscape() {
 /// nothing yet.
 fn people_part(h: &crate::headless::Headless, phrase: &str, made: bool) -> bool {
     use lightcraft_develop::{MaskShape, SegMask};
-    develop(h).masks.iter().flat_map(|m| &m.components).any(|c| {
-        matches!(&c.shape, MaskShape::People { parts, seg: Some(seg), .. } if parts == &[phrase] && (*seg != SegMask::nothing()) == made)
-    })
+    develop(h)
+        .masks
+        .iter()
+        .flat_map(|m| &m.components)
+        .any(|c| matches!(&c.shape, MaskShape::People { parts, seg: Some(seg), .. } if parts == &[phrase] && (*seg != SegMask::nothing()) == made))
 }
 
 fn choose_people_part(h: &mut crate::headless::Headless, phrase: &str) {

@@ -339,7 +339,10 @@ impl LightcraftApp {
         for m in &d.masks {
             for (k, c) in m.components.iter().enumerate() {
                 let kind = lightcraft_develop::kind_of(&c.shape).id;
-                if lightcraft_engine::quickseg::declined(&c.shape) && !self.ui.mask.tries.contains_key(&(id, m.id, k)) && self.missing_model(kind).is_none() {
+                if lightcraft_engine::quickseg::declined(&c.shape)
+                    && !self.ui.mask.tries.contains_key(&(id, m.id, k))
+                    && self.missing_model(kind).is_none()
+                {
                     due.push((m.id, k));
                 }
             }
