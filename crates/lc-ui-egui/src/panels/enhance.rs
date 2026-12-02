@@ -209,10 +209,13 @@ pub fn spot_info(app: &mut LightcraftApp, ui: &mut egui::Ui, sp: &Spot) {
 /// Each frame: apply finished AI jobs (one undo step each), report failures, keep repainting
 /// while jobs run.
 pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
-    let p = app.session.enhance_poll();
+    let mut p = app.session.enhance_poll();
     if p.changed {
         ctx.request_repaint();
     }
+    // a mask shape's failure is the masking status's to say (its retries are quiet)
+    p.errors.retain(|e| !p.failed.iter().any(|f| e.contains(&f.message)));
+    app.ai_masks_ran(ctx, std::mem::take(&mut p.landed), std::mem::take(&mut p.failed));
     if let Some(e) = p.errors.into_iter().last() {
         app.toast_error(ctx, e);
     } else if let Some(done) = p.done.iter().rfind(|l| *l != lightcraft_engine::enhance::remove::HEAL_LABEL) {

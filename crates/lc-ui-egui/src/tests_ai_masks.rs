@@ -41,3 +41,158 @@ fn ai_masks_without_the_model_offer_the_download() {
     assert!(develop(&h).masks.is_empty());
     assert!(t.elapsed() < SETTLE, "{:?}", t.elapsed());
 }
+
+/// The Masking panel on a photo whose AI shapes the test masker makes, with an empty model
+/// folder of its own.
+fn masked(name: &str) -> (crate::headless::Headless, std::path::PathBuf) {
+    let services = crate::Services { png: None, ..Default::default() };
+    let app = crate::LightcraftApp::new(lightcraft_engine::Session::with_test_masker(), services);
+    let mut h = crate::headless::Headless::new(app, [1200.0, 800.0], 1.0);
+    for (method, params) in [("ui.set", json!({"view": "detail"})), ("engine.execute", json!({"command": "panel.masking"}))] {
+        let r = h.request(method, params, T);
+        assert_eq!(r["ok"], true, "{r}");
+    }
+    let dir = std::env::temp_dir().join(format!("lc-ui-ai-masks-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("segmentation")).unwrap();
+    h.app.session.quick_seg_dir = Some(dir.clone());
+    // (the photo is rendered before a model can run on it)
+    assert!(h.settle(SETTLE));
+    (h, dir)
+}
+
+/// The download of `spec` finished: its file is in the folder.
+fn install(dir: &std::path::Path, spec: &li_seg::ModelSpec) {
+    std::fs::write(li_seg::model_path(dir, spec), b"model").unwrap();
+}
+
+fn has_widget(h: &crate::headless::Headless, id: &str) -> bool {
+    h.app.widgets.iter().any(|(w, _)| w == id)
+}
+
+/// Every model a mask kind needs or is better with is one of the masking functions Settings
+/// downloads together.
+#[test]
+fn every_mask_model_is_a_masking_function() {
+    for kind in lightcraft_develop::KINDS {
+        for key in kind.models.required.iter().chain(kind.models.optional) {
+            assert!(li_seg::Group::MASKING.iter().any(|g| g.key() == *key), "{}: {key}", kind.id);
+        }
+    }
+}
+
+/// A shape whose model is missing opens the dialog for that model instead; once the download
+/// finished, Continue makes the shape, the status line says what was found, where and how fast,
+/// and it clears after 2 s.
+#[test]
+fn ai_masks_continue_after_the_download_and_say_what_they_found() {
+    use crate::state::Dialog;
+    let (mut h, dir) = masked("continue");
+    // (the test masker answers every model: without it nothing is installed)
+    let masker = h.app.session.test_masker.take();
+    assert!(h.app.model_gate("subject", "new"));
+    let Some(Dialog::ModelDownload { model, then, .. }) = h.app.ui.dialog.clone() else { panic!("{:?}", h.app.ui.dialog) };
+    let spec = li_seg::spec(&model).unwrap();
+    assert_eq!((spec.group, then), (Some(li_seg::Group::Subject), Some(("subject".into(), "new".into()))));
+    assert!(develop(&h).masks.is_empty());
+    let tip = crate::panels::ai_status::model_tip(&h.app, "subject").unwrap();
+    assert!(tip.starts_with("Needs the Subject model ("), "{tip}");
+    h.app.session.test_masker = masker;
+    install(&dir, spec);
+    h.step();
+    assert!(has_widget(&h, "button:dialogOk"), "Continue");
+    let r = h.request("ui.dialog.confirm", json!({}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(h.app.ui.dialog, None);
+    assert!(
+        h.step_until(SETTLE, |h| develop(h).masks.first().is_some_and(|m| lightcraft_engine::quickseg::is_model_mask(&m.components[0].shape))),
+        "the subject lands"
+    );
+    h.step();
+    let note = h.app.ai_status.note.clone().unwrap().0;
+    assert!(note.starts_with("Subject found on test in "), "{note}");
+    assert!(has_widget(&h, "maskStatus"));
+    for _ in 0..140 {
+        h.step();
+    }
+    assert!(!has_widget(&h, "maskStatus"), "it clears after 2 s");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A custom model the user picked for a function counts as its model: no download is offered.
+#[test]
+fn a_custom_model_counts_as_installed() {
+    let (mut h, dir) = masked("custom");
+    h.app.session.test_masker = None;
+    let custom = li_seg::custom_dir(&dir);
+    std::fs::create_dir_all(&custom).unwrap();
+    std::fs::write(custom.join("mine.onnx"), b"model").unwrap();
+    std::fs::write(custom.join("custom.txt"), "subject\tmine.onnx\tMine\t320\timagenet\t1\t0\n").unwrap();
+    assert!(li_seg::custom(&dir, li_seg::Group::Subject).is_some(), "the custom model is set");
+    assert!(!h.app.model_gate("subject", "new"));
+    assert_eq!(h.app.ui.dialog, None);
+    assert!(h.app.model_gate("depth", "new"), "another function still needs its model");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A model that would take minutes on this CPU: Continue after the download refuses with the
+/// estimate's reason, adds nothing and leaves the dialog open with it.
+#[test]
+fn continue_refuses_a_model_too_slow_for_this_cpu() {
+    use crate::state::Dialog;
+    let (mut h, dir) = masked("slow");
+    h.app.session.test_masker.as_mut().unwrap().slow_cpu = true;
+    let spec = li_seg::Group::Depth.official();
+    install(&dir, spec);
+    h.app.offer_model_download(spec.id, Some(("depth", "new")));
+    h.step();
+    let r = h.request("ui.dialog.confirm", json!({}), T);
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap_or_default().contains("Too slow"), "{r}");
+    assert!(matches!(h.app.ui.dialog, Some(Dialog::ModelDownload { .. })), "stays open");
+    assert!(develop(&h).masks.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Not Now (or Esc) still adds a shape made at once (it selects nothing without its model) and
+/// says where the model is.
+#[test]
+fn not_now_adds_the_shape_and_says_where_the_model_is() {
+    let (mut h, dir) = masked("not-now");
+    h.app.session.test_masker = None;
+    h.app.offer_model_download(li_seg::Group::Depth.official().id, Some(("depth", "new")));
+    h.step();
+    assert!(has_widget(&h, "button:dialogCancel"), "Not Now");
+    let r = h.request("ui.key", json!({"key": "Escape"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    assert_eq!(h.app.ui.dialog, None);
+    assert_eq!(develop(&h).masks.len(), 1);
+    let note = h.app.ai_status.note.clone().unwrap().0;
+    assert!(note.starts_with("Without the Depth Range model this component masks nothing."), "{note}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A failed run is said once, retried quietly after each change to the photo's settings, and
+/// after three retries its row offers one.
+#[test]
+fn a_failed_shape_is_retried_three_times_then_marked() {
+    let (mut h, dir) = masked("retries");
+    let fail = h.app.session.test_masker.as_ref().unwrap().fail.clone();
+    fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    let id = h.app.session.active().unwrap();
+    h.app.run("mask.add", json!({"kind": "subject"})).unwrap();
+    let mask = develop(&h).masks[0].id;
+    let key = (id, mask, 0);
+    assert!(h.step_until(SETTLE, |h| h.app.ui.mask.tries.get(&key) == Some(&0)), "the first failure");
+    let note = h.app.ai_status.note.clone().unwrap().0;
+    assert!(note.starts_with("Mask: "), "{note}");
+    for retry in 1..=crate::mask_ui::MASK_TRIES {
+        fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        h.app.session.execute("develop.set", &json!({"control": "light.exposure", "value": f64::from(retry) / 10.0})).unwrap();
+        assert!(h.step_until(SETTLE, |h| h.app.ui.mask.tries.get(&key) == Some(&retry)), "retry {retry}");
+        assert!(h.step_until(SETTLE, |h| !h.app.session.enhance.busy()), "retry {retry} ends");
+        h.step();
+    }
+    assert!(h.app.ui.mask.failed.contains(&key));
+    std::fs::remove_dir_all(dir).unwrap();
+}
