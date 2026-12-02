@@ -18,13 +18,9 @@ fn wide_model_parse_invalid_returns_none() {
     assert_eq!(WideModel::parse("fullSpherical "), None);
 }
 
-fn sample_camera(model: WideModel, f: f64, c: [f64; 2], size: [f64; 2]) -> Camera {
-    Camera { model, f, c, size }
-}
-
 #[test]
 fn camera_perspective_behind_returns_none() {
-    let cam = sample_camera(WideModel::Perspective, 100.0, [0.0, 0.0], [100.0, 100.0]);
+    let cam = Camera { model: WideModel::Perspective, f: 100.0, c: [0.0, 0.0], size: [100.0, 100.0] };
     let behind = [0.0, 0.0, -1.0];
     assert_eq!(cam.pixel(behind), None);
     let zero_z = [0.0, 0.0, 0.0];
@@ -33,7 +29,7 @@ fn camera_perspective_behind_returns_none() {
 
 #[test]
 fn camera_fisheye_zero_direction_returns_center() {
-    let cam = sample_camera(WideModel::Fisheye, 100.0, [50.0, 60.0], [200.0, 200.0]);
+    let cam = Camera { model: WideModel::Fisheye, f: 100.0, c: [50.0, 60.0], size: [200.0, 200.0] };
     let center = cam.pixel([0.0, 0.0, 1.0]).unwrap();
     assert!((center[0] - 50.0).abs() < 1e-9 && (center[1] - 60.0).abs() < 1e-9);
     let small = cam.pixel([1e-13, 1e-13, 1.0]).unwrap();
@@ -43,9 +39,9 @@ fn camera_fisheye_zero_direction_returns_center() {
 #[test]
 fn camera_ray_is_unit_vector() {
     let cameras = [
-        sample_camera(WideModel::Perspective, 100.0, [300.0, 200.0], [600.0, 400.0]),
-        sample_camera(WideModel::Fisheye, 106.6667, [240.0, 160.0], [480.0, 320.0]),
-        sample_camera(WideModel::FullSpherical, 1.0, [400.0, 200.0], [800.0, 400.0]),
+        Camera { model: WideModel::Perspective, f: 100.0, c: [300.0, 200.0], size: [600.0, 400.0] },
+        Camera { model: WideModel::Fisheye, f: 106.6667, c: [240.0, 160.0], size: [480.0, 320.0] },
+        Camera { model: WideModel::FullSpherical, f: 1.0, c: [400.0, 200.0], size: [800.0, 400.0] },
     ];
     for cam in &cameras {
         for (x, y) in [(0.0, 0.0), (cam.c[0], cam.c[1]), (cam.size[0] - 1.0, cam.size[1] - 1.0), (123.4, 234.5)] {
@@ -82,8 +78,8 @@ fn wide_mesh_triangles_empty() {
 }
 
 #[test]
-fn camera_arc_identical_points_short() {
-    let cam = sample_camera(WideModel::Perspective, 100.0, [0.0, 0.0], [100.0, 100.0]);
+fn arc_between_identical_points_stays_on_that_point() {
+    let cam = Camera { model: WideModel::Perspective, f: 100.0, c: [0.0, 0.0], size: [100.0, 100.0] };
     let p = [50.0, 50.0];
     let arc = cam.arc(p, p, 5);
     assert_eq!(arc.len(), 6);

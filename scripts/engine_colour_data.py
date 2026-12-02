@@ -75,15 +75,12 @@ for p in sorted((src/'dcp/all').glob('*.dcp')):
     name=p.name; (dest/name).write_bytes(d)
     manifest.append({'file':name,'model':tags.get(50708,''),'copyright':tags[50942],'sha256':hashlib.sha256(d).hexdigest()})
 (dest/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
-(root/'crates/lc-raw/src/dcp_bundled.rs').write_text('// Generated CC0/public-domain allowlist. See data/dcp/manifest.json.\npub const BUNDLED: &[(&str, &[u8])] = &[\n'+''.join(f'({json.dumps(m["model"])}, include_bytes!("../data/dcp/{m["file"]}")),\n' for m in manifest)+'];\n')
-print(f'{len(records)} matrix keys ({filled} RT gaps), {len(presets)} base presets, {len(manifest)} DCPs')
-
+bundled=''.join(f'({json.dumps(m["model"])}, include_bytes!("../data/dcp/{m["file"]}")),\n' for m in manifest)
 # Filename aliases retain regional body names when ProfileUniqueCameraModel differs (e.g. EOS 250D / Rebel SL3).
-with (root/'crates/lc-raw/src/dcp_bundled.rs').open('a') as out:
-    out.write('pub const ALIASES: &[(&str, &str)] = &[\n')
-    for m in manifest:
-        out.write(f'({json.dumps(Path(m["file"]).stem.replace("_", " "))}, {json.dumps(m["model"])}),\n')
-    out.write('];\n')
+aliases=''.join(f'({json.dumps(Path(m["file"]).stem.replace("_", " "))}, {json.dumps(m["model"])}),\n' for m in manifest)
+(root/'crates/lc-raw/src/dcp_bundled.rs').write_text('// Generated CC0/public-domain allowlist. See data/dcp/manifest.json.\n'
+    'pub const BUNDLED: &[(&str, &[u8])] = &[\n'+bundled+'];\n'
+    'pub const ALIASES: &[(&str, &str)] = &[\n'+aliases+'];\n')
 # Fingerprint exact paths + bytes so regeneration can also audit the offline input archive.
 aggregate = hashlib.sha256()
 for p in camera_files:
@@ -98,3 +95,4 @@ provenance = {
     'darktable': {'commit': '733bd69f32cac7ff5e41025115942772add1f088'},
 }
 (root/'crates/lc-raw/data/colour-sources.json').write_text(json.dumps(provenance, indent=2) + '\n')
+print(f'{len(records)} matrix keys ({filled} RT gaps), {len(presets)} base presets, {len(manifest)} DCPs')

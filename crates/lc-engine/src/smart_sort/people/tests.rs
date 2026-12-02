@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::sync::atomic::AtomicUsize;
 
 #[test]
-fn ds_finding_manual_region_keeps_identity_without_detection() {
+fn manual_region_keeps_identity_without_detection() {
     let mut s = session();
     let photo = add(&mut s, &[]);
     let alice = s.smart.people.data.add("Alice".into()).unwrap();
@@ -193,7 +193,7 @@ fn advanced_person_rules_resolve_nested_ids_and_report_unknowns() {
     run(&mut s, "smartSort.mergePeople", json!({"ids":[a,b]}));
     let folder = FolderDef {
         name: "Advanced".into(),
-        // Phase 2a reserved this field without enabling the people picker.
+        // A person list without people_enabled stays inactive.
         person_ids: vec![777],
         rules: RuleSet {
             rules: vec![Rule::Group {
@@ -588,6 +588,27 @@ fn face_cache_atomic_append_failed_retry_corruption_and_no_faces_records() {
 }
 
 #[test]
+fn face_cache_later_batches_leave_saved_records_unwritten() {
+    let dir = temp();
+    let mut store = FacesStore::new(Some(&dir));
+    store.ensure("mock-faces").unwrap();
+    store.insert("mock-faces", "a".into(), MockFaces.faces(&image(&[[255, 0, 0]])).unwrap()).unwrap();
+    store.save().unwrap();
+    let path = dir.join("AI/faces-mock-faces.bin");
+    let first = std::fs::read(&path).unwrap();
+    store.insert("mock-faces", "b".into(), MockFaces.faces(&image(&[[0, 255, 0]])).unwrap()).unwrap();
+    store.save().unwrap();
+    assert!(std::fs::read(&path).unwrap() == first, "a later batch rewrote earlier face records");
+    let mut loaded = FacesStore::new(Some(&dir));
+    loaded.ensure("mock-faces").unwrap();
+    assert_eq!(loaded.get("mock-faces", "a"), store.get("mock-faces", "a"));
+    assert_eq!(loaded.get("mock-faces", "b"), store.get("mock-faces", "b"));
+    store.clear().unwrap();
+    assert_eq!(std::fs::read_dir(dir.join("AI")).unwrap().count(), 0, "face data survived clear");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn people_json_rejections_flags_names_and_opt_in_persist_per_library() {
     let dir = temp();
     let mut s = session();
@@ -755,6 +776,20 @@ fn mock_headshots_seed_exactly_one_face_name_list_and_gallery_matches() {
 }
 
 #[test]
+fn headshots_skip_oversized_files_unread_and_report_each_reason() {
+    let dir = temp();
+    std::fs::File::create(dir.join("huge.png")).unwrap().set_len(li_fs::read::MAX_FILE_BYTES + 1).unwrap();
+    std::fs::write(dir.join("two.png"), png(&image(&[[255, 0, 0], [0, 255, 0]])).unwrap()).unwrap();
+    let mut s = session();
+    s.smart.prefs.faces_enabled = true;
+    let r = run(&mut s, "smartSort.peopleSeedHeadshots", json!({"dir":dir}));
+    assert_eq!(r["skipped"][0][0], "huge.png", "{r}");
+    assert!(r["skipped"][0][1].as_str().is_some_and(|e| e.contains("memory limit")), "{r}");
+    assert_eq!(r["skipped"][1], json!(["two.png", "expected exactly one face"]), "{r}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 #[ignore = "requires LI_SEG_TEST_MODELS pointing to verified YuNet/SFace models"]
 fn real_weight_people_end_to_end() {
     let model_dir = PathBuf::from(std::env::var("LI_SEG_TEST_MODELS").expect("LI_SEG_TEST_MODELS"));
@@ -837,6 +872,35 @@ fn analysis_handles_videos_unreadable_unknown_and_retries_pending_save() {
     s.commit("video", Op::AddPhoto { photo: Box::new(video) }).unwrap();
     assert_eq!(analyze(&mut s, &[id], &cancel, &|_, _| {}).unwrap().videos, 1);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn analysis_failure_reports_the_same_cause_as_worker_detection() {
+    let mut s = session();
+    s.smart.prefs.faces_enabled = true;
+    let a = s.catalog.alloc_photo_id();
+    let mut p = Photo::new(a, Source::File { path: "/nonexistent/cause.arw".into() }, "cause.arw", "RAW", 1600, 1000, "2026-10-09");
+    p.kind = MediaKind::Raw;
+    p.develop = Arc::new(p.camera_defaults());
+    s.commit("raw", Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    let input = crate::smart_sort::prepare_inputs(&mut s, &[a]).pop().unwrap();
+    let cause = detect_input(input, (1600, 1000), &MockFaces).unwrap_err();
+    let r = analyze(&mut s, &[a], &AtomicBool::new(false), &|_, _| {}).unwrap();
+    assert_eq!(r.failed, [(a, cause)]);
+}
+
+#[test]
+fn face_analysis_cancelled_before_the_first_batch_detects_nothing() {
+    let mut s = session();
+    s.smart.prefs.faces_enabled = true;
+    let a = s.catalog.alloc_photo_id();
+    let p = Photo::new(a, Source::Demo { scene: 1 }, "cancelled.jpg", "JPEG", 1600, 1000, "2026-10-09");
+    s.commit("photo", Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    let r = analyze(&mut s, &[a], &AtomicBool::new(true), &|_, _| panic!("cancelled analysis reported progress")).unwrap();
+    assert!(r.cancelled);
+    assert_eq!((r.analysed, r.skipped), (0, 0));
+    assert!(r.failed.is_empty());
+    assert_eq!(s.smart.people.store.len("mock-faces"), 0);
 }
 
 #[test]
@@ -961,7 +1025,7 @@ fn merged_identity_keeps_library_filters_and_smart_albums_working_and_undoable()
 }
 
 #[test]
-fn ds_finding_identity_exhaustion_is_an_error_without_mutation() {
+fn identity_exhaustion_is_an_error_without_mutation() {
     let mut data = PeopleData { next_id: u64::MAX - 1, ..Default::default() };
     let before = data.clone();
     assert!(data.add("Overflow".into()).is_err());
@@ -969,7 +1033,7 @@ fn ds_finding_identity_exhaustion_is_an_error_without_mutation() {
 }
 
 #[test]
-fn ds_finding_deleted_face_cache_is_rebuilt_completely() {
+fn deleted_face_cache_is_rebuilt_completely() {
     let dir = temp();
     let mut store = FacesStore::new(Some(&dir));
     store.ensure("mock").unwrap();
@@ -986,7 +1050,7 @@ fn ds_finding_deleted_face_cache_is_rebuilt_completely() {
 }
 
 #[test]
-fn ds_finding_people_shared_pass_preserves_margins_and_rejections() {
+fn shared_match_pass_preserves_margins_and_rejections() {
     let mut s = session();
     let a = add(&mut s, &[[255, 0, 0]]);
     let b = add(&mut s, &[[250, 5, 0]]);
@@ -999,4 +1063,42 @@ fn ds_finding_people_shared_pass_preserves_margins_and_rejections() {
     assert_eq!(shared[&bob].iter().filter(|r| r.sure).map(|r| r.photo).collect::<Vec<_>>(), [c]);
     assert!(!shared[&alice].iter().any(|r| r.photo == b && r.sure));
     assert!(shared[&alice].iter().any(|r| r.photo == a && r.sure));
+}
+
+#[test]
+fn parameter_errors_name_the_command_that_ran() {
+    let mut s = session();
+    let photo = add(&mut s, &[[0, 0, 255]]);
+    let person = pick(&mut s, photo, "Blue");
+    run(&mut s, "smartSort.rejectFace", json!({"person":person,"photo":photo,"face":0}));
+    let builtin = crate::smart_sort::tagsets::builtins()[0].name.clone();
+    for (id, p) in [
+        ("smartSort.sessions", json!({"ids":"all"})),
+        ("smartSort.saveTagSet", json!({"tags":[]})),
+        ("smartSort.saveTagSet", json!({"name":builtin,"tags":[]})),
+        ("smartSort.renameTagSet", json!({"name":"Mine"})),
+        ("smartSort.deleteTagSet", json!({})),
+        ("smartSort.namePerson", json!({"person":person})),
+        ("smartSort.peoplePin", json!({})),
+        ("smartSort.splitPerson", json!({"person":person,"faces":[{"photo":photo,"face":9}]})),
+        ("smartSort.confirmFace", json!({"person":person,"photo":photo.0 + 100,"face":0})),
+        ("smartSort.findPerson", json!({"person":person,"faces":[{"photo":photo,"face":0}]})),
+    ] {
+        let err = s.execute(id, &p).unwrap_err();
+        assert!(matches!(&err, crate::EngineError::BadParams { cmd, .. } if cmd == id), "{id}: {err}");
+    }
+}
+
+#[test]
+fn damaged_people_data_cannot_be_overwritten() {
+    let dir = std::env::temp_dir().join(format!("li-people-corrupt-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("AI")).unwrap();
+    let path = dir.join("AI/people.json");
+    let bytes = br#"{"version":999,"people":["future data"]}"#;
+    std::fs::write(&path, bytes).unwrap();
+    let mut engine = PeopleEngine::new(Some(&dir));
+    assert!(engine.ensure().is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert!(std::fs::read_dir(dir.join("AI")).unwrap().count() > 1);
+    std::fs::remove_dir_all(dir).unwrap();
 }

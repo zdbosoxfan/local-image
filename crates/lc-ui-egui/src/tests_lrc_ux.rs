@@ -117,21 +117,17 @@ fn lrc_catalog_collections_and_loupe_keep_legacy_navigation_ids() {
 }
 
 #[test]
-#[ignore = "offscreen Preferences fallback screenshots"]
-fn lrc_standalone_preferences_screens() {
-    let mut h = demo(400.0, true, 1.0);
-    h.size = egui::vec2(1300.0, 820.0);
-    h.request("ui.key", json!({"key":",","cmd":true}), WAIT);
-    for _ in 0..4 {
-        h.step();
-    }
-    eprintln!("tabs: {:?}", h.app.widgets.iter().filter(|(id, _)| id.contains("settingsTab")).collect::<Vec<_>>());
-    let image = h.paint();
-    let rgba = li_raster::Rgba8::from_fn(image.size[0], image.size[1], |x, y| image.pixels[y * image.size[0] + x].to_array());
-    let png = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&rgba), &Default::default()).unwrap();
-    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/lrc-ux");
-    std::fs::create_dir_all(&out).unwrap();
-    std::fs::write(out.join("after-standalone-preferences.png"), png).unwrap();
-    click(&mut h, "button:settingsTab-interface");
-    assert!(matches!(&h.app.ui.dialog,Some(crate::state::Dialog::Settings {tab}) if tab=="interface"));
+fn empty_compare_hint_names_the_bound_compare_key() {
+    let mut session = lightcraft_engine::Session::with_demo();
+    session.execute("library.filter", &json!({"text": "matches no photo"})).unwrap();
+    let mut app = LightcraftApp::new(session, Services::default());
+    app.ui.settings.gpu = false;
+    app.ui.view = ViewMode::Compare;
+    let mut h = Headless::new(app, [1200.0, 800.0], 1.0);
+    h.step();
+    h.step();
+    let key = crate::shortcuts::shortcut_label("view.compare").expect("Compare has a shortcut");
+    let text = texts(&h);
+    assert!(text.contains("Nothing to compare"), "{text}");
+    assert!(text.contains(&format!("View → Compare ({key})")), "{text}");
 }

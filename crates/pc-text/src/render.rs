@@ -18,6 +18,8 @@ pub const FAUX_ITALIC_DEG: f32 = 12.0;
 pub const FAUX_BOLD_RADIUS: f32 = 0.018;
 /// Largest raster we produce (pixels), as a guard against absurd sizes.
 const MAX_PIXELS: u64 = 256 * 1024 * 1024;
+/// Coverage pixels all paint runs of one render may cover together.
+const MAX_PASS_PIXELS: u64 = MAX_PIXELS * 4;
 /// Most bytes one render may hold at once: its accumulator and the output surface's tiles.
 const MAX_RASTER_BYTES: u64 = if cfg!(target_pointer_width = "64") { 4 << 30 } else { 1 << 30 };
 
@@ -239,23 +241,52 @@ pub fn rasterize_warped(layout: &TextLayout, transform: &Affine, format: PixelFo
     // Premultiplied accumulation.
     let mut acc = vec![0.0f32; w * h * stride];
     let xf = Xform([1.0, 0.0, 0.0, 1.0, -rect.x0 as f64, -rect.y0 as f64]).mul(&Xform(transform.m));
+    let whole = Rect::new(0, 0, w as i32, h as i32);
+    let mut pass_pixels = 0;
     let mut part = layout.clone();
     for (color, glyphs, decorations) in paint_runs(layout) {
         let c = &color;
         part.glyphs = glyphs;
         part.decorations = decorations;
-        let mut cov = Coverage::new(w, h);
-        draw(&part, &xf, &mut cov, Some(c), warp);
-        let cov = cov.finish();
-        let comps = color_in(&format, c);
-        let a = c.alpha.clamp(0.0, 1.0);
-        for (i, &cv) in cov.iter().enumerate() {
+        // Each run's coverage spans only its own ink; outside it the coverage is zero.
+        let mut ink = Bounds::default();
+        draw(&part, &xf, &mut ink, Some(c), warp);
+        let sub = ink.rect.map(rect_from_bounds).unwrap_or(Rect::EMPTY).intersect(&whole);
+        if sub.is_empty() {
+            continue;
+        }
+        let (sw, sh) = (sub.width() as usize, sub.height() as usize);
+        pass_pixels += sw as u64 * sh as u64;
+        if pass_pixels > MAX_PASS_PIXELS {
+            return Rendered { surface, rect: Rect::new(0, 0, 0, 0) };
+        }
+        let mut cov = Coverage::new(sw, sh);
+        draw(&part, &Xform([1.0, 0.0, 0.0, 1.0, -sub.x0 as f64, -sub.y0 as f64]).mul(&xf), &mut cov, Some(c), warp);
+        composite(&mut acc, w, sub, &cov.finish(), &color_in(&format, c), c.alpha.clamp(0.0, 1.0), antialias);
+    }
+    unpremultiply(&mut acc, n, format.sample);
+    surface.write_region(rect, &acc);
+    surface.prune();
+    Rendered { surface, rect }
+}
+
+/// Composites one paint run's coverage `cov`, which covers `sub` of a `width`-pixel-wide
+/// premultiplied accumulator, in colour `comps` at opacity `alpha`.
+pub(crate) fn composite(acc: &mut [f32], width: usize, sub: Rect, cov: &[f32], comps: &[f32], alpha: f32, antialias: AntiAlias) {
+    if sub.is_empty() {
+        return;
+    }
+    let n = comps.len();
+    let stride = n + 1;
+    let (sw, x0, y0) = (sub.width() as usize, sub.x0 as usize, sub.y0 as usize);
+    for (row, cov) in cov.chunks_exact(sw).enumerate() {
+        let start = ((y0 + row) * width + x0) * stride;
+        for (px, &cv) in acc[start..start + sw * stride].chunks_exact_mut(stride).zip(cov) {
             let cv = if antialias == AntiAlias::None { if cv >= 0.5 { 1.0 } else { 0.0 } } else { cv };
-            let s = cv * a;
+            let s = cv * alpha;
             if s <= 0.0 {
                 continue;
             }
-            let px = &mut acc[i * stride..(i + 1) * stride];
             let keep = 1.0 - s;
             for j in 0..n {
                 px[j] = comps[j] * s + px[j] * keep;
@@ -263,20 +294,20 @@ pub fn rasterize_warped(layout: &TextLayout, transform: &Affine, format: PixelFo
             px[n] = s + px[n] * keep;
         }
     }
-    // Unpremultiply.
-    for px in acc.chunks_exact_mut(stride) {
+}
+
+/// Divides a premultiplied accumulator of `n` colour channels plus alpha back to straight colour.
+pub(crate) fn unpremultiply(acc: &mut [f32], n: usize, sample: SampleType) {
+    for px in acc.chunks_exact_mut(n + 1) {
         let a = px[n];
         if a > 0.0 {
             for v in &mut px[..n] {
                 let straight = *v / a;
                 // Float text can carry HDR and signed colours; integer output stays bounded.
-                *v = if format.sample == SampleType::F32 && straight.is_finite() { straight } else { straight.clamp(0.0, 1.0) };
+                *v = if sample == SampleType::F32 && straight.is_finite() { straight } else { straight.clamp(0.0, 1.0) };
             }
         }
     }
-    surface.write_region(rect, &acc);
-    surface.prune();
-    Rendered { surface, rect }
 }
 
 /// One element of a glyph outline in document space (see [`outlines`]).
@@ -431,8 +462,7 @@ impl<E, V: FnMut(OutlineEvent) -> Result<(), E>> skrifa::outline::OutlinePen for
 /// The pinned skrifa pen is infallible: after a visitor error, limit or cancel,
 /// its current glyph draw finishes internally, but no further coordinates are
 /// mapped, callbacks invoked or path elements retained, and no next glyph starts.
-/// The caller must discard its temporary output on error. Existing collecting
-/// [`outlines`] / [`painted_outlines`] APIs retain their behavior.
+/// On error, `visit` has already seen a partial outline, which the caller discards.
 pub fn visit_outlines<E>(
     layout: &TextLayout,
     transform: &Affine,
@@ -504,7 +534,8 @@ pub enum PaintedOutlineEvent {
 
 /// Stream glyphs and decorations in the same order as [`paint_runs`], sharing one cumulative
 /// segment budget. Unlike [`painted_outlines`], no full-layout outline collection is allocated.
-/// Nonlinear warped decorations require the existing raster fallback.
+/// A warped layout with decorations is refused (`InvalidOutline`): the warp bends decoration
+/// rectangles, which these straight elements cannot follow, so such text must be rasterized.
 pub fn visit_painted_outlines<E>(
     layout: &TextLayout,
     transform: &Affine,
@@ -557,7 +588,8 @@ pub fn visit_painted_outlines<E>(
 pub fn outlines(layout: &TextLayout, transform: &Affine, warp: Option<&Warp>) -> Vec<Vec<PathEl>> {
     painted_outlines(layout, transform, warp).into_iter().map(|(_, outline)| outline).collect()
 }
-/// Preserve source glyph paints without relying on output count after missing outlines.
+/// [`outlines`] paired with each glyph's paint colour. Glyphs without a drawable, non-empty
+/// outline are skipped, so the result may be shorter than `layout.glyphs`.
 pub fn painted_outlines(layout: &TextLayout, transform: &Affine, warp: Option<&Warp>) -> Vec<(photocraft_doc::Color, Vec<PathEl>)> {
     let mut glyphs = Vec::new();
     for g in &layout.glyphs {
@@ -769,7 +801,7 @@ mod outline_visit_tests {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
-mod paint_stream_regression {
+mod painted_outline_stream_tests {
     use super::*;
     use photocraft_doc::{
         TextLayer,

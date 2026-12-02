@@ -3,8 +3,7 @@
 Primary mapping/placeholder/cascade reference:
 [VectorCraft](https://github.com/storytold/vectorcraft/tree/d522c1d7be4035bd4f4a84cd6ebfca44f5155092/crates/svg/src)
 `import.rs`, `import/text.rs`, `import/css.rs`, pinned to
-`d522c1d7be4035bd4f4a84cd6ebfca44f5155092`. The source was inspected read-only
-at `~/.local/share/local-image-dev/engine-sources/vectorcraft`. Copyright
+`d522c1d7be4035bd4f4a84cd6ebfca44f5155092`. The source was inspected read-only. Copyright
 (c) 2026 ArtCraft Team and VectorCraft contributors, MIT OR Apache-2.0;
 existing `licenses/vectorcraft-*` notices apply. No document tree or renderer
 was transplanted. The small CSS cascade is adapted directly; geometry and
@@ -20,7 +19,8 @@ Pinned APIs were checked against cached registry source and official
 0.48-to-0.45 differences relevant to this port:
 
 - usvg 0.45.1 uses roxmltree 0.20.0; the reference's newer graph uses a newer
-  XML API. Use the explicitly locked direct roxmltree 0.20 API here.
+  XML API. pc-svg's own direct roxmltree dependency is pinned separately
+  (`=0.21.2` in `crates/pc-svg/Cargo.toml`).
 - RadialGradient in 0.45.1 has cx/cy/r/fx/fy, but no `fr()` focal radius;
   the 0.48 reference's `fr()` call must not be copied.
 - Our locked usvg has no `text` feature. Options::fontdb/font_resolver and
@@ -41,7 +41,7 @@ Pinned APIs were checked against cached registry source and official
 - Native Fill lacks the upstream GradientGeom's affine/spread/focal fields.
   pc-vector supplies geometry coverage for normalized imported paint caches;
   native paint mirrors and an aggregated warning state the editability loss.
-  The existing stroked-shape split path reconstructs fill from the native mirror, so it may approximate enhanced SVG fills even before an edit. Package 08 is required for enhanced paint projection in that path and after edits.
+  The existing stroked-shape split path reconstructs fill from the native mirror, so it may approximate enhanced SVG fills even before an edit.
 
 Own algorithms where the reference cannot be used directly: bounded reference
 graph preflight, shared ImportLimits/cancellation, native Session staleness

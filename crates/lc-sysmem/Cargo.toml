@@ -16,7 +16,6 @@ dbg_macro = "warn"
 todo = "warn"
 
 [dependencies]
-# All three already in Cargo.lock; only dependency edges are added.
 # rayon: builds the global compute pool and the shared background pool.
 rayon = { workspace = true }
 log = { workspace = true }

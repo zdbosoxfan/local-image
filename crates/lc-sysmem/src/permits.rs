@@ -22,7 +22,6 @@
 //! `n` GB of RAM, about half of it in use by other programs (the documented detection fallback),
 //! so a low-memory laptop can be exercised on a large machine.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -244,17 +243,14 @@ pub fn heavy_jobs() -> &'static HeavyJobs {
     static JOBS: OnceLock<HeavyJobs> = OnceLock::new();
     JOBS.get_or_init(|| {
         let jobs = HeavyJobs::from_profile();
-        static LOGGED: AtomicBool = AtomicBool::new(false);
-        if !LOGGED.swap(true, Ordering::Relaxed) {
-            let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
-            log::info!(
-                "heavy jobs: up to {} at once; memory budget {:.1} GB, headroom now {:.1} GB{}",
-                jobs.max_jobs,
-                gb(jobs.budget),
-                gb(jobs.headroom()),
-                if simulated_ram().is_some() { " (LOCAL_IMAGE_MEMORY_GB simulation)" } else { "" }
-            );
-        }
+        let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
+        log::info!(
+            "heavy jobs: up to {} at once; memory budget {:.1} GB, headroom now {:.1} GB{}",
+            jobs.max_jobs,
+            gb(jobs.budget),
+            gb(jobs.headroom()),
+            if simulated_ram().is_some() { " (LOCAL_IMAGE_MEMORY_GB simulation)" } else { "" }
+        );
         jobs
     })
 }
@@ -269,7 +265,7 @@ fn simulated_ram() -> Option<u64> {
 mod tests {
     use super::*;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicU64;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
     const GB: u64 = 1 << 30;
     const MB: u64 = 1 << 20;

@@ -1,9 +1,7 @@
 # UI design: persona and workspace layout
 
 How the Local Image 2 window is organised and who it is for. The tokens, widgets, icons and rules that
-build it are in [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md); read that before changing any UI. (This page used to
-review the retired "Local Remove" web editor; that proposal and its layout no longer exist. Historical
-text is in git before this rewrite.)
+build it are in [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md); read that before changing any UI.
 
 ## Who it is for
 
@@ -83,5 +81,4 @@ Library and Develop follow the same choice.
 
 Before a UI change merges: shared widgets and tokens only; both themes; 250 and 400 pt; 1.5x; every control
 named, disabled ones explain why; Tab reaches everything; screenshots looked at; a Lightroom, Capture One,
-Photoshop or Affinity user would find it where they expect it. (UX pass requirements for reviews are in the
-owner's final-review plan.)
+Photoshop or Affinity user would find it where they expect it.

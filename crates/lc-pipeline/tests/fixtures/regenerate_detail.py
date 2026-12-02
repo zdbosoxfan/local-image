@@ -6,9 +6,8 @@ import subprocess
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--sources', type=Path, default=Path('/home/zdavidson/.local/share/local-image-dev/engine-sources/dt-src'))
+parser.add_argument('--sources', type=Path, required=True, help='pinned darktable source directory')
 parser.add_argument('--only-haze', action='store_true')
-parser.add_argument('--sorted-haze-quantiles', action='store_true', help='independent sorted-rank oracle for the corrected percentile selection')
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[4]
 out = Path(__file__).resolve().parent
@@ -153,8 +152,9 @@ typedef dt_aligned_pixel_t rgb_pixel;
 typedef struct {const float *data;int width,height,stride;} const_rgb_image;
 '''
 for f in ['_pointer_swap_f','_dark_channel','_transition_map','_partition','_quick_select','_ambient_light']:
-    if f == '_quick_select' and args.sorted_haze_quantiles:
-        # Independent rank oracle; the remaining upstream function bodies stay unchanged.
+    if f == '_quick_select':
+        # Independent rank oracle for the corrected percentile selection; the remaining upstream
+        # function bodies stay unchanged.
         haze += r'''
 static int sorted_haze_compare(const void *a,const void *b){
   const float x=*(const float*)a,y=*(const float*)b;
@@ -186,4 +186,4 @@ int main(void){
   return 0;
 }
 '''
-run('haze-sorted' if args.sorted_haze_quantiles else 'haze',haze,'g++','cc')
+run('haze-sorted',haze,'g++','cc')

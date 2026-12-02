@@ -460,3 +460,27 @@ fn dsfix_v122_v123_split_and_erase_preserve_fill_semantics() {
         assert_eq!(p.inverted, source.inverted);
     }
 }
+
+#[test]
+fn constructive_commit_outlines_variable_width_stroke_appearance() {
+    use photocraft_doc::ShapeStroke;
+    use photocraft_doc::vector_design::appearance::{Appearance, AppearanceItem, StrokeItem};
+    let (mut s, ids) = fixture(vec![rectangle()]);
+    let mut doc = (*s.active().unwrap().doc).clone();
+    let stroke =
+        StrokeItem { base: ShapeStroke { width: 10., ..Default::default() }, profile: Some(super::super::width::geometry::uniform(5.)), ..Default::default() };
+    let appearance = Appearance { items: vec![AppearanceItem::Stroke(stroke)] };
+    doc.layer_mut(ids[0]).unwrap().vector.appearance = Some(appearance.clone());
+    s.active_mut().unwrap().doc = Arc::new(doc);
+    let g = Gesture::begin(&s, &ids).unwrap();
+    let action = Action::Contour { delta: 5., join: JoinKind::Round, miter: 4. };
+    let request = serde_json::to_value(g.request(action.clone())).unwrap();
+    s.execute("path.constructive.preview", request).unwrap();
+    g.commit(&mut s, action).unwrap();
+    assert_eq!(s.journal.len(), 1);
+    let doc = &s.active().unwrap().doc;
+    let layer = doc.layer(s.active().unwrap().selected_layers[0]).unwrap();
+    assert_eq!(layer.vector.appearance, Some(appearance));
+    let LayerContent::Shape(sh) = &layer.content else { panic!("not shape") };
+    assert!(sh.cache.is_some());
+}

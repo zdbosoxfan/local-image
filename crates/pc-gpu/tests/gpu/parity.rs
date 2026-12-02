@@ -106,6 +106,15 @@ fn worst_diff(cpu: &[[f32; 4]], gpu: &[[f32; 4]]) -> (f32, usize) {
     worst
 }
 
+#[test]
+fn worst_diff_fails_a_nan_pixel() {
+    let cpu = [[0.5, 0.5, 0.5, 1.0]; 3];
+    let mut gpu = cpu;
+    assert_eq!(worst_diff(&cpu, &gpu), (0.0, 0));
+    gpu[1][2] = f32::NAN;
+    assert_eq!(worst_diff(&cpu, &gpu), (9.0, 1));
+}
+
 /// GPU (whole textures, then pages) vs CPU over `rect`: Err with the worst pixel if over the
 /// tolerance, else the stats of the unpaged render.
 fn diff_rect(g: &mut Gpu, doc: &Document, rect: Rect, what: &str) -> Result<photocraft_gpu::Stats, String> {
@@ -492,18 +501,17 @@ fn incremental_updates_follow_the_document() {
     // Paint into one tile of the top layer: only that tile uploads.
     let top = d.layers[1].surface_mut().unwrap();
     top.fill_rect(Rect::new(10, 10, 60, 60), &[1.0, 0.0, 0.0, 1.0]);
-    let before = photocraft_gpu::render_to_vec(&mut g.comp, &g.device, &g.queue, &d, Rect::new(0, 0, 1, 1)).unwrap();
-    assert_eq!(before.len(), 1);
+    let (before, s) = photocraft_gpu::render_to_vec_stats(&mut g.comp, &g.device, &g.queue, &d, Rect::new(0, 0, 1, 1)).unwrap();
+    assert_eq!((before.len(), s.tiles_uploaded), (1, 1), "{s:?}");
     check(&mut g, &d, "after paint");
-    // Remove all tiles of the top layer, hide nothing: the GPU must clear them.
+    // Replace the top layer with an empty one: the GPU must clear its old tiles.
     d.layers[1] = Layer::raster("empty", PixelFormat::RGBA8);
     check(&mut g, &d, "after clearing");
-    // Visibility and opacity changes need no uploads.
+    // An opacity change uploads nothing.
     d.layers[0].opacity = 0.5;
-    check(&mut g, &d, "opacity");
+    let s = diff_rect(&mut g, &d, d.bounds(), "opacity").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(s.tiles_uploaded, 0, "{s:?}");
 }
-
-// Layer effects
 
 use photocraft_doc::adjust::CurvePoint as Cp;
 use photocraft_doc::{
@@ -1050,8 +1058,6 @@ fn stroked_shapes_with_clipped_layers() {
             c.clipped = true;
             c.blend = BlendMode::Screen;
             d.layers.extend([l, c]);
-            let st = photocraft_gpu::render_to_vec_stats(&mut g.comp, &g.device, &g.queue, &d, d.bounds());
-            assert!(st.is_ok(), "planned on the GPU");
             check(&mut g, &d, &format!("{depth:?} stroked shape + clipped {blend:?} masked {masked}"));
         }
     }
@@ -1063,7 +1069,6 @@ fn stroked_shapes_with_clipped_layers() {
 fn shape_gradient_fields_strokes_clips_and_effects() {
     let mut g = gpu();
     use photocraft_doc::vector::{ShapeLayer, ShapeStroke};
-    use photocraft_doc::{Effect, FxCommon, FxPaint, StrokeFx, StrokePosition};
     for depth in [SampleType::U8, SampleType::U16, SampleType::F32] {
         for style in [GradientStyle::Linear, GradientStyle::Radial, GradientStyle::Angle, GradientStyle::Reflected, GradientStyle::Diamond] {
             for align in [false, true] {
@@ -1221,7 +1226,7 @@ fn rgba16f_fallback_path_renders() {
     // Rgba16Float. Force that path here (even on a 32f-capable GPU) to prove it works end to end —
     // pipeline creation, the accumulation texture, and the half-float readback — within display
     // tolerance of the CPU reference. This is the path Intel-Vulkan / limited GPUs take.
-    let (adapter, device, queue, _lock) = any_device();
+    let (_, device, queue, _lock) = any_device();
     let mut comp = Compositor::try_new_with_format(&device, wgpu::TextureFormat::Rgba16Float).expect("Rgba16Float compositor on a hardware adapter");
     let mut d = base_doc(48, 32);
     let mut top = noise_layer("top", PixelFormat::RGBA8, Rect::from_xywh(0, 0, 48, 32), 7, 1.0);
@@ -1231,17 +1236,9 @@ fn rgba16f_fallback_path_renders() {
     d.layers.push(Layer::new("adj", LayerContent::Adjustment(Adjustment::BrightnessContrast { brightness: 30.0, contrast: 40.0, legacy: false })));
     let cpu = photocraft_compose::flatten(&d);
     let out = render_to_vec(&mut comp, &device, &queue, &d, d.bounds()).expect("16f render");
-    let mut worst = 0.0f32;
-    for (c, o) in cpu.px.iter().zip(&out) {
-        for k in 0..4 {
-            worst = worst.max((c[k] * c[3] - o[k] * o[3]).abs());
-        }
-    }
+    let (worst, at) = worst_diff(&cpu.px, &out);
     // Half-float display precision — looser than the exact 1/255 parity bar, but proves the path works.
-    assert!(worst <= 3.0 / 255.0, "16f fallback max diff {:.2}/255", worst * 255.0);
-    // preferred_acc_format returns a renderable format for this adapter.
-    let f = Compositor::preferred_acc_format(&adapter);
-    assert!(matches!(f, wgpu::TextureFormat::Rgba32Float | wgpu::TextureFormat::Rgba16Float));
+    assert!(worst <= 3.0 / 255.0, "16f fallback max diff {:.2}/255 at pixel {at}", worst * 255.0);
 }
 
 #[test]
@@ -1253,9 +1250,7 @@ fn unbuildable_pipelines_are_an_error_not_a_panic() {
     assert!(e.0.contains("pipelines"), "{e}");
     // The format the app picks builds (effect maps the adapter can't render are left out, not fatal).
     let f = Compositor::preferred_acc_format(&adapter);
-    if adapter.get_texture_format_features(f).allowed_usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT) {
-        assert!(Compositor::try_new_with_format(&device, f).is_ok());
-    }
+    Compositor::try_new_with_format(&device, f).unwrap_or_else(|e| panic!("{f:?} compositor: {e}"));
 }
 
 fn blend_ranges() -> photocraft_doc::BlendIf {
@@ -1311,7 +1306,7 @@ fn native_cmyk_lab_tones_depth_blends_masks_clipping() {
 }
 
 #[test]
-fn former_fallbacks_combined_damage_and_pages() {
+fn blend_if_noisy_glow_and_native_tone_group_match_cpu_across_damage_and_pages() {
     use photocraft_doc::adjust::ToneSpace;
     let mut g = gpu();
     for depth in [SampleType::U8, SampleType::U16, SampleType::F32] {
@@ -1329,7 +1324,7 @@ fn former_fallbacks_combined_damage_and_pages() {
         group.mask = Some(mask(d.bounds(), 935, 1.0));
         group.opacity = 0.75;
         d.layers.push(group);
-        check(&mut g, &d, "former fallback paths combined");
+        check(&mut g, &d, "Blend If, noisy glow and native tone combined");
         let r = Rect::new(250, 30, 265, 45);
         d.layers[1].children_mut().unwrap()[0].surface_mut().unwrap().fill_rect(r, &[0.1, 0.6, 0.3, 0.8]);
         diff_rect(&mut g, &d, r.inflate(12), "combined damaged pages").unwrap();

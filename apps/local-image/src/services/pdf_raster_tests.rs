@@ -93,10 +93,10 @@ fn calculator() -> Vec<u8> {
         ],
     )
 }
-/// Required on a desktop host: CI has no user manager or namespace entitlement.
-/// This opt-in test never retries without containment and must pass before shipping fallback.
+/// Release gate: hosted CI has no systemd user session or namespace entitlement.
+/// It never retries without containment.
 #[test]
-#[ignore = "requires the production Linux systemd/bwrap/Poppler runtime; run explicitly"]
+#[ignore = "needs a Linux desktop with systemd, bwrap and Poppler; scheduled in docs/GPU-VALIDATION.md"]
 fn pdf_raster_linux_runtime_geometry_calculator_cancel_and_output_limit() {
     let bytes = Arc::<[u8]>::from(calculator());
     let request = |operation| Request { bytes: bytes.clone(), limits: ImportLimits::default(), operation };
@@ -210,8 +210,9 @@ fn pdf_raster_owned_crash_child() {
     execute(&runtime, &mut temp, "crash", &["/usr/bin/sleep".into(), "30".into()], 1024, &AtomicBool::new(false)).unwrap();
 }
 
+/// Release gate; kills only the child test it starts.
 #[test]
-#[ignore = "requires the production Linux scope/bwrap runtime; kills only its owned test child"]
+#[ignore = "needs a Linux desktop with systemd and bwrap; scheduled in docs/GPU-VALIDATION.md"]
 fn pdf_raster_parent_crash_reaps_namespace_descendants() {
     let temp = Scratch::new().unwrap();
     private_file(&temp.path.join("input.pdf")).unwrap().write_all(&calculator()).unwrap();

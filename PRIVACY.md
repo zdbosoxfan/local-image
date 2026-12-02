@@ -7,7 +7,7 @@ If the behaviour changes, this page changes with it.
 
 ## Summary
 
-- The app has no telemetry, analytics, crash reporting, accounts or sign-in.
+- The app has no telemetry, analytics, crash uploads, accounts or sign-in.
 - Photos leave your computer only when you use a cloud AI provider, or a ComfyUI server on
   another machine, and start an operation that sends them.
 - Face grouping and scene classification (Smart Sort) run on your computer. Their model files
@@ -162,16 +162,20 @@ you choose them.
 
 ## Environment variables that change where requests go
 
-For testing or custom setups, these variables redirect the model catalogue, profile and cloud
-sources:
+For testing or custom setups, these variables redirect requests:
 
+- `LOCAL_IMAGE_COMFY` (`host:port`) replaces the ComfyUI server address from Local AI settings,
+  in the desktop app and in `local-image-cli`. Prompts, workflows and images for AI jobs then go
+  to that server.
 - `LOCAL_IMAGE_HF_BASE`, `LOCAL_IMAGE_CIVITAI_BASE`, `LOCAL_IMAGE_MANAGER_LIST`,
-  `LOCAL_IMAGE_TEMPLATES_BASE`, `LOCAL_IMAGE_FAMILIES_BASE`, `LOCAL_IMAGE_CLOUD_BASE`.
+  `LOCAL_IMAGE_TEMPLATES_BASE`, `LOCAL_IMAGE_FAMILIES_BASE`, `LOCAL_IMAGE_CLOUD_BASE` redirect
+  the model catalogue, profile and cloud sources. A Hugging Face or Civitai token then goes to
+  the host you named too. A cloud base address must still be one of the provider hosts or an
+  explicitly allowed test host.
+- `LOCAL_IMAGE_TEST_DOWNLOAD_HOST` (`host:port`) allows model downloads over plain HTTP from that
+  one host in debug builds, for demos against the mock server, and lets plain-HTTP cloud test
+  requests go to it. Release builds ignore it. The size and SHA-256 checks still apply.
 - `LIGHTCRAFT_SAM3_MIRRORS` adds download sources for the optional SAM 3 model.
-
-If you set one of these, the requests go to the host you named, and a Hugging Face or Civitai
-token then goes to that host too. A cloud base address must still be one of the provider hosts
-or an explicitly allowed test host.
 
 ## What is stored on your computer
 
@@ -185,8 +189,9 @@ or an explicitly allowed test host.
 | Template cache | `state/templates/<host-hash>/<version>/` under the app's data folder | The ComfyUI server's official workflow templates, per ComfyUI server and template package version. |
 | Catalogue cache | `catalog-cache/` under the app's data folder (`~/Library/Application Support/Local Image/` on macOS, `$XDG_DATA_HOME/local-image/` on Linux) | Model browser responses. |
 | Log | `local-image.log` in the platform log folder (`~/Library/Logs/Local Image/` on macOS) | Diagnostic messages, kept for the last two runs. Not uploaded. |
+| Crash reports | `crash-<UTC time>.txt` in the same log folder, and `crash-ack` beside them | Written when the app hits an internal error: version, thread, code location, error message and a backtrace. The newest 10 are kept. `crash-ack` records the newest report the app has already told you about at start-up. Not uploaded. |
 
-Crash handling only writes a log entry on this computer. Nothing is sent.
+Crash handling only writes these files on this computer. Nothing is sent.
 
 ## Smart Sort, face grouping and scene classification
 

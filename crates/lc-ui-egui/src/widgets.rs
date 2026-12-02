@@ -70,9 +70,8 @@ pub fn preview_only_variant(reason: &str) -> &str {
 
 /// What a preview-only raw means for the user (see `Photo::preview_only`).
 pub fn preview_only_explanation(reason: &str) -> String {
-    format!(
-        "Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, \
-         which already includes the camera's picture style (e.g. Monochrome) and white balance.",
+    li_i18n::tr_format!(
+        "Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.",
         preview_only_variant(reason)
     )
 }
@@ -390,7 +389,12 @@ pub fn flyout_row(ui: &mut Ui, id: &str, title: &str, icon: Icon, open: bool) ->
 /// A small bordered text button, retaining translation and automation IDs.
 pub fn text_button(ui: &mut Ui, id: &str, label: &str, active: bool) -> Response {
     let label = if id.starts_with("labelSet-") { label } else { li_i18n::library::t(label) };
-    let response = li_ui_kit::widgets::selection(ui, label, active, li_ui_kit::widgets::SelectionStyle::Text, None);
+    name_button(ui, id, label, active)
+}
+
+/// [`text_button`] for user text such as a person's name: shown as written, never translated.
+pub fn name_button(ui: &mut Ui, id: &str, name: &str, active: bool) -> Response {
+    let response = li_ui_kit::widgets::selection(ui, name, active, li_ui_kit::widgets::SelectionStyle::Text, None);
     register(ui.ctx(), format!("button:{id}"), response.rect);
     response
 }
@@ -561,25 +565,30 @@ const BADGE_SCRIM: f32 = 0.85;
 pub fn stars(ui: &mut Ui, id: &str, rating: u8, size: f32) -> Option<u8> {
     let t = Tokens::get(ui.ctx());
     let mut out = None;
-    let hover_n = {
-        let mut h = None;
-        for i in 0..5u8 {
-            let (r, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
-            register(ui.ctx(), format!("star:{id}:{}", i + 1), r);
-            if resp.hovered() {
-                h = Some(i + 1);
-            }
-            if resp.clicked() {
-                out = Some(if rating == i + 1 { 0 } else { i + 1 });
-            }
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, "", t.font(1.0), t.star);
-            let filled = i < rating;
-            paint(ui.painter(), r.shrink(size * 0.12), if filled { Icon::StarFilled } else { Icon::Star }, if filled { t.star } else { t.icon });
+    let mut hover_n = None;
+    let mut rects = [Rect::NOTHING; 5];
+    for (i, slot) in (0..5u8).zip(rects.iter_mut()) {
+        let (r, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+        register(ui.ctx(), format!("star:{id}:{}", i + 1), r);
+        if resp.hovered() {
+            hover_n = Some(i + 1);
         }
-        h
-    };
-    let _ = hover_n;
+        if resp.clicked() {
+            out = Some(if rating == i + 1 { 0 } else { i + 1 });
+        }
+        *slot = r;
+    }
+    // Hover previews the rating a click would set: stars 1..=hovered light up.
+    for (i, r) in (0..5u8).zip(rects) {
+        let filled = star_lit(i, rating, hover_n);
+        paint(ui.painter(), r.shrink(size * 0.12), if filled { Icon::StarFilled } else { Icon::Star }, if filled { t.star } else { t.icon });
+    }
     out
+}
+
+/// Whether the star at zero-based index `i` is drawn filled: the hovered star's rating previews over the current one.
+fn star_lit(i: u8, rating: u8, hover: Option<u8>) -> bool {
+    i < hover.unwrap_or(rating)
 }
 
 /// A borderless dropdown button: `text` followed by a painted chevron (no font glyph needed).
@@ -628,6 +637,16 @@ pub fn profile_choice(ui: &mut Ui, id: &str, label: &str, selected: &str, choice
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #647: hovering a star previews the rating a click would set.
+    #[test]
+    fn hovered_star_previews_its_rating() {
+        let lit = |rating, hover| (0..5u8).filter(|&i| star_lit(i, rating, hover)).count();
+        assert_eq!(lit(2, None), 2, "no hover shows the rating");
+        assert_eq!(lit(2, Some(4)), 4);
+        assert_eq!(lit(5, Some(1)), 1);
+        assert_eq!(lit(0, Some(3)), 3);
+    }
 
     #[test]
     fn nudges_are_a_sensible_step() {

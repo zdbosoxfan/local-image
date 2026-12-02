@@ -112,8 +112,8 @@ fn source(app: &LightcraftApp, id: PhotoId) -> Option<(String, String)> {
 /// reader), `Some(None)` while it is being read.
 pub fn layers_of(app: &LightcraftApp, ui: &egui::Ui, id: PhotoId) -> Option<Option<Result<DocLayers, String>>> {
     let read = app.services.doc_layers.clone()?;
-    let (_, key) = source(app, id)?;
-    Some(crate::panels::left::fs_cached(ui, "doc-layers", &key, f64::INFINITY, move |k| read(k.split('\n').next().unwrap_or(k))))
+    let (path, key) = source(app, id)?;
+    Some(crate::panels::left::fs_cached(ui, "doc-layers", &key, f64::INFINITY, move |_| read(&path)))
 }
 
 /// Opens photo `id`'s document in Compositing; the Library picks up what is saved there when
@@ -126,7 +126,7 @@ pub fn open_in_compositing(app: &mut LightcraftApp, ctx: &egui::Context, id: Pho
     match app.services.open_with.as_mut() {
         Some(f) => {
             if let Err(e) = f(&path, "") {
-                app.toast_error(ctx, format!("Couldn't open Compositing: {e}"));
+                app.toast_error(ctx, li_i18n::tr_format!("Couldn't open Compositing: {e}", e = e));
             }
         }
         None => app.toast(ctx, li_i18n::library::t("Compositing isn't available here")),

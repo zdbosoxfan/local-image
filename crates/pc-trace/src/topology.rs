@@ -1,57 +1,89 @@
-//! Local flattened-segment topology guard, pending the shared V1-Q checker.
-//! A fitted region that crosses itself is replaced by its exact lattice boundaries.
-use kurbo::{CubicBez, ParamCurve, Point};
+//! Self-crossing guard for fitted paths. A path that crosses itself is replaced by its exact
+//! lattice boundaries. Splitting each cubic at its coordinate extrema keeps a small reversal or
+//! cusp from being flattened into one straight chord.
+use crate::Error;
+use kurbo::{BezPath, CubicBez, ParamCurve, ParamCurveExtrema, PathEl, Point};
 use photocraft_doc::Path;
-pub fn crosses(path: &Path) -> bool {
+
+const MAX_SEGMENTS: usize = 65_536;
+const MAX_COMPARISONS: usize = 8_000_000;
+
+/// True when `path` crosses itself, or when it is too large to prove simple within the work
+/// budget: callers then take the exact boundary instead. Errs only on cancellation.
+pub(crate) fn crosses(path: &Path, cancel: &impl Fn() -> bool) -> Result<bool, Error> {
+    let check = || if cancel() { Err(Error::Cancelled) } else { Ok(()) };
     let mut lines: Vec<(Point, Point)> = Vec::new();
     for s in &path.subpaths {
         for c in s.segments() {
-            let cubic = CubicBez::new((c[0].x, c[0].y), (c[1].x, c[1].y), (c[2].x, c[2].y), (c[3].x, c[3].y));
-            let mut stack = vec![(cubic, 0u8)];
-            while let Some((part, depth)) = stack.pop() {
-                let chord = part.p3 - part.p0;
-                let length = chord.hypot();
-                let flatness = if length < 1e-12 {
-                    part.p0.distance(part.p1).max(part.p0.distance(part.p2))
-                } else {
-                    (part.p1 - part.p0).cross(chord).abs().max((part.p2 - part.p0).cross(chord).abs()) / length
-                };
-                let along = |p: Point| (p - part.p0).dot(chord);
-                let monotone = along(part.p1) >= 0. && along(part.p2) >= along(part.p1) && along(part.p2) <= length * length;
-                if depth >= 20 || flatness <= 0.001 && monotone {
-                    if part.p0 != part.p3 {
-                        lines.push((part.p0, part.p3));
+            check()?;
+            let c = CubicBez::new((c[0].x, c[0].y), (c[1].x, c[1].y), (c[2].x, c[2].y), (c[3].x, c[3].y));
+            for range in c.extrema_ranges() {
+                let part = c.subsegment(range);
+                let mut bez = BezPath::new();
+                bez.move_to(part.p0);
+                bez.curve_to(part.p1, part.p2, part.p3);
+                let mut last = part.p0;
+                kurbo::flatten(bez, 0.002, |el| {
+                    if let PathEl::LineTo(p) = el {
+                        if last != p && lines.len() <= MAX_SEGMENTS {
+                            lines.push((last, p));
+                        }
+                        last = p;
                     }
-                } else {
-                    stack.push((part.subsegment(0.5..1.), depth + 1));
-                    stack.push((part.subsegment(0.0..0.5), depth + 1));
+                });
+                if lines.len() > MAX_SEGMENTS {
+                    return Ok(true);
                 }
             }
         }
     }
     lines.sort_by(|a, b| a.0.x.min(a.1.x).total_cmp(&b.0.x.min(b.1.x)));
-    for i in 0..lines.len() {
-        let (a, b) = lines[i];
+    let mut comparisons = 0usize;
+    for (i, &(a, b)) in lines.iter().enumerate() {
+        if i % 256 == 0 {
+            check()?;
+        }
         for &(c, d) in &lines[i + 1..] {
             if c.x.min(d.x) > a.x.max(b.x) {
                 break;
             }
+            comparisons += 1;
+            if comparisons > MAX_COMPARISONS {
+                return Ok(true);
+            }
             if c.y.min(d.y) > a.y.max(b.y) || c.y.max(d.y) < a.y.min(b.y) {
                 continue;
             }
-            let ab = b - a;
-            let cd = d - c;
+            let (ab, cd) = (b - a, d - c);
             let det = ab.cross(cd);
             if det.abs() < 1e-12 {
                 continue;
             }
             let ac = c - a;
-            let t = ac.cross(cd) / det;
-            let u = ac.cross(ab) / det;
-            if t > 1e-8 && t < 1. - 1e-8 && u > 1e-8 && u < 1. - 1e-8 {
-                return true;
+            let (t, u) = (ac.cross(cd) / det, ac.cross(ab) / det);
+            if t > 1e-7 && t < 1. - 1e-7 && u > 1e-7 && u < 1. - 1e-7 {
+                return Ok(true);
             }
         }
     }
-    false
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use photocraft_doc::Subpath;
+    #[test]
+    fn a_path_too_large_to_verify_counts_as_crossing() {
+        let square = Path::new(vec![Subpath::polygon(&[(0., 0.), (10., 0.), (10., 10.), (0., 10.)])]);
+        let bow = Path::new(vec![Subpath::polygon(&[(0., 0.), (10., 10.), (10., 0.), (0., 10.)])]);
+        assert!(matches!(crosses(&square, &|| false), Ok(false)));
+        assert!(matches!(crosses(&bow, &|| false), Ok(true)));
+        assert!(matches!(crosses(&square, &|| true), Err(Error::Cancelled)));
+        // A simple zigzag with more segments than the check may compare: unproven, so not simple.
+        let n = 70_000;
+        let mut zigzag: Vec<(f64, f64)> = (0..=n).map(|i| (f64::from(i), f64::from(i % 2))).collect();
+        zigzag.extend([(f64::from(n), -1.), (0., -1.)]);
+        assert!(matches!(crosses(&Path::new(vec![Subpath::polygon(&zigzag)]), &|| false), Ok(true)));
+    }
 }

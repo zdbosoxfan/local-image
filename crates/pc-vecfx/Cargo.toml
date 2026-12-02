@@ -21,12 +21,10 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
-[dev-dependencies]
-
 [[test]]
-name = "brush17"
+name = "brush"
 path = "tests/brush/package17.rs"
 
 [[test]]
-name = "blend18"
+name = "blend"
 path = "tests/blend/suite.rs"

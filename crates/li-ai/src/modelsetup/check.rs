@@ -4,8 +4,6 @@
 //! custom pack: install it), missing companion files, GPU support of the precision, memory, and
 //! the licence. Each capability is built once against `/object_info`, exactly as a run builds it.
 
-use std::collections::BTreeMap;
-
 use super::Snapshot;
 use super::issue::{Fix, Issue, role_label, size_text};
 use crate::builders::{Params, Task};
@@ -120,7 +118,7 @@ fn capabilities(r: &TemplateRecipe, s: &Snapshot) -> Vec<CapabilityCheck> {
         out.push(CapabilityCheck { name: name.into(), ok: res.is_ok(), references, detail: res.err().map(|e| format!("{e:#}")).unwrap_or_default() });
     };
     if r.create.is_some() || r.style.is_some() {
-        try_build("create", Params { ..base }, 0);
+        try_build("create", base.clone(), 0);
     }
     let refs = r.reference_capacity() as u32;
     if refs > 0 {
@@ -152,7 +150,6 @@ pub fn check(m: &ModelCheck) -> Checked {
     let key = Some(m.key);
     let s = m.server;
     let r = m.recipe;
-    let have = s.version_label();
     let mut issues = Vec::new();
     // Companions: one the main graph needs blocks the model; one only another capability's
     // graph needs turns that capability off.
@@ -229,33 +226,10 @@ pub fn check(m: &ModelCheck) -> Checked {
         let need = u.min_comfyui.as_deref().and_then(Version::parse);
         let mut found: Vec<Issue> = Vec::new();
         for class in &u.missing_classes {
-            found.push(match m.runtime.pack_for(class) {
-                Some(p) => Issue::new(
-                    "CustomNodesMissing",
-                    key,
-                    &[("file", m.file.to_owned()), ("pack", p.name.clone()), ("manager", p.manager.clone()), ("repo", p.repo.clone())],
-                )
-                .fix(Fix::OpenUrl { label: "Custom nodes".into(), url: p.repo.clone() }),
-                None => Issue::new(
-                    "NodeMissing",
-                    key,
-                    &[("have", have.clone()), ("class", class.clone()), ("model", m.label.to_owned()), ("need_clause", need_clause(need))],
-                ),
-            });
+            found.push(missing_class(s, m.runtime, class, m.file, m.label, need, key));
         }
         for (class, input, value) in &u.not_offered {
-            found.push(Issue::new(
-                "ValueNotOffered",
-                key,
-                &[
-                    ("have", have.clone()),
-                    ("class", class.clone()),
-                    ("input", input.clone()),
-                    ("value", value.clone()),
-                    ("model", m.label.to_owned()),
-                    ("need_clause", need_clause(need)),
-                ],
-            ));
+            found.push(value_not_offered(s, class, input, value, m.label, need, key));
         }
         if found.is_empty() {
             found.push(Issue::new("TemplateUnusable", key, &[("template", u.template.clone()), ("detail", u.detail.clone())]));
@@ -278,21 +252,15 @@ pub fn check(m: &ModelCheck) -> Checked {
         && have_v < need_v
     {
         if static_failed {
-            issues.push(
-                Issue::new("ComfyTooOld", key, &[("model", m.label.to_owned()), ("need", need_v.to_string()), ("have", have.clone()), ("how", update_how(s))])
-                    .fix(Fix::CopyCommand { label: "Update ComfyUI".into(), command: update_how(s) }),
-            );
+            issues.push(comfy_too_old(s, m.label, need_v, key));
         } else {
-            issues.push(Issue::new(
-                "ComfyMayBeTooOld",
-                key,
-                &[("template", template.unwrap_or_default()), ("need", need_v.to_string()), ("have", have.clone())],
-            ));
+            issues.push(comfy_may_be_too_old(s, template.as_deref().unwrap_or_default(), need_v, key));
         }
     }
     for c in caps.iter().filter(|c| !c.ok && c.name != "upscale" && !c.detail.starts_with("needs ")) {
         let severity = if c.name == "create" && r.edit.is_none() { super::issue::Severity::Blocker } else { super::issue::Severity::Warning };
-        let mut i = Issue::new("TemplateUnusable", key, &[("template", template_of(r, &c.name)), ("detail", c.detail.clone())]);
+        let template = graph_of(r, &c.name).map(|g| g.template.clone()).unwrap_or_default();
+        let mut i = Issue::new("TemplateUnusable", key, &[("template", template), ("detail", c.detail.clone())]);
         i.severity = severity;
         issues.push(i);
     }
@@ -359,7 +327,6 @@ pub fn check(m: &ModelCheck) -> Checked {
 /// is downloaded: the node classes and options it uses (its files aside) and its version gate.
 /// Blockers mean a download would not make it run.
 pub fn check_template(entry: &TemplateEntry, body: &serde_json::Value, s: &Snapshot, runtime: &Runtime) -> Vec<Issue> {
-    let have = s.version_label();
     let label = if entry.title.is_empty() { entry.name.clone() } else { entry.title.clone() };
     let unusable = |detail: String| Issue::new("TemplateUnusable", None, &[("template", label.clone()), ("detail", detail)]);
     let mut problems = Vec::new();
@@ -388,31 +355,8 @@ pub fn check_template(entry: &TemplateEntry, body: &serde_json::Value, s: &Snaps
     let need = entry.min_comfyui;
     for p in &problems {
         let issue = match &p.kind {
-            crate::graph::validate::ProblemKind::MissingClass => match runtime.pack_for(&p.class) {
-                Some(pack) => Issue::new(
-                    "CustomNodesMissing",
-                    None,
-                    &[("file", label.clone()), ("pack", pack.name.clone()), ("manager", pack.manager.clone()), ("repo", pack.repo.clone())],
-                )
-                .fix(Fix::OpenUrl { label: "Custom nodes".into(), url: pack.repo.clone() }),
-                None => Issue::new(
-                    "NodeMissing",
-                    None,
-                    &[("have", have.clone()), ("class", p.class.clone()), ("model", label.clone()), ("need_clause", need_clause(need))],
-                ),
-            },
-            crate::graph::validate::ProblemKind::NotOffered(value) => Issue::new(
-                "ValueNotOffered",
-                None,
-                &[
-                    ("have", have.clone()),
-                    ("class", p.class.clone()),
-                    ("input", p.input.clone()),
-                    ("value", value.clone()),
-                    ("model", label.clone()),
-                    ("need_clause", need_clause(need)),
-                ],
-            ),
+            crate::graph::validate::ProblemKind::MissingClass => missing_class(s, runtime, &p.class, &label, &label, need, None),
+            crate::graph::validate::ProblemKind::NotOffered(value) => value_not_offered(s, &p.class, &p.input, value, &label, need, None),
             _ => unusable(p.describe()),
         };
         if !issues.iter().any(|i: &Issue| i.code == issue.code && i.args == issue.args) {
@@ -423,16 +367,56 @@ pub fn check_template(entry: &TemplateEntry, body: &serde_json::Value, s: &Snaps
         && have_v < need_v
     {
         if issues.is_empty() {
-            issues.push(Issue::new("ComfyMayBeTooOld", None, &[("template", label.clone()), ("need", need_v.to_string()), ("have", have.clone())]));
+            issues.push(comfy_may_be_too_old(s, &label, need_v, None));
         } else {
-            issues.insert(
-                0,
-                Issue::new("ComfyTooOld", None, &[("model", label.clone()), ("need", need_v.to_string()), ("have", have.clone()), ("how", update_how(s))])
-                    .fix(Fix::CopyCommand { label: "Update ComfyUI".into(), command: update_how(s) }),
-            );
+            issues.insert(0, comfy_too_old(s, &label, need_v, None));
         }
     }
     issues
+}
+
+/// A node class this ComfyUI lacks: install the custom pack that provides it, or update ComfyUI
+/// for a core node.
+fn missing_class(s: &Snapshot, rt: &Runtime, class: &str, file: &str, model: &str, need: Option<Version>, key: Option<&str>) -> Issue {
+    match rt.pack_for(class) {
+        Some(p) => Issue::new(
+            "CustomNodesMissing",
+            key,
+            &[("file", file.to_owned()), ("pack", p.name.clone()), ("manager", p.manager.clone()), ("repo", p.repo.clone())],
+        )
+        .fix(Fix::OpenUrl { label: "Custom nodes".into(), url: p.repo.clone() }),
+        None => Issue::new(
+            "NodeMissing",
+            key,
+            &[("have", s.version_label()), ("class", class.to_owned()), ("model", model.to_owned()), ("need_clause", need_clause(need))],
+        ),
+    }
+}
+
+fn value_not_offered(s: &Snapshot, class: &str, input: &str, value: &str, model: &str, need: Option<Version>, key: Option<&str>) -> Issue {
+    Issue::new(
+        "ValueNotOffered",
+        key,
+        &[
+            ("have", s.version_label()),
+            ("class", class.to_owned()),
+            ("input", input.to_owned()),
+            ("value", value.to_owned()),
+            ("model", model.to_owned()),
+            ("need_clause", need_clause(need)),
+        ],
+    )
+}
+
+/// The server is older than `need` and something already failed: updating is the fix.
+fn comfy_too_old(s: &Snapshot, model: &str, need: Version, key: Option<&str>) -> Issue {
+    Issue::new("ComfyTooOld", key, &[("model", model.to_owned()), ("need", need.to_string()), ("have", s.version_label()), ("how", update_how(s))])
+        .fix(Fix::CopyCommand { label: "Update ComfyUI".into(), command: update_how(s) })
+}
+
+/// The server is older than the index asks, though nothing has failed yet.
+fn comfy_may_be_too_old(s: &Snapshot, template: &str, need: Version, key: Option<&str>) -> Issue {
+    Issue::new("ComfyMayBeTooOld", key, &[("template", template.to_owned()), ("need", need.to_string()), ("have", s.version_label())])
 }
 
 fn commercial_text(c: Commercial) -> &'static str {
@@ -444,21 +428,119 @@ fn commercial_text(c: Commercial) -> &'static str {
     }
 }
 
-fn template_of(r: &TemplateRecipe, capability: &str) -> String {
-    let g = match capability {
-        "edit" => r.edit.as_ref(),
-        "style" => r.style.as_ref(),
-        _ => r.create.as_ref().or(r.edit.as_ref()),
-    };
-    g.map(|g| g.template.clone()).unwrap_or_default()
-}
-
 /// A declared file's size, when the runtime data knows it (mirrors carry sizes).
 fn declared_size(rt: &Runtime, name: &str) -> Option<u64> {
     rt.mirror(name).map(|m| m.bytes)
 }
 
-/// Capability name → ok, for the report.
-pub fn capability_map(caps: &[CapabilityCheck]) -> BTreeMap<String, bool> {
-    caps.iter().map(|c| (c.name.clone(), c.ok)).collect()
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::companions::Pack;
+
+    fn fixture(name: &str) -> serde_json::Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/comfy-0.42.5").join(name);
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_template_names_its_missing_nodes_options_and_comfyui_version() {
+        let mut info = fixture("object_info.min.json");
+        let info_map = info.as_object_mut().unwrap();
+        info_map.remove("EmptyFlux2LatentImage");
+        info_map.remove("VAEDecode");
+        info["CLIPLoader"]["input"]["required"]["type"][0].as_array_mut().unwrap().retain(|t| t != "flux3");
+        let mut stats = fixture("system_stats.json");
+        stats["system"]["comfyui_version"] = "0.38.0".into();
+        let s = Snapshot::from_parts("127.0.0.1:8189", &stats, crate::comfy::ObjectInfo::from_bytes(&serde_json::to_vec(&info).unwrap()).unwrap());
+        let pack = Pack {
+            id: "layout".into(),
+            name: "Layout nodes".into(),
+            manager: "comfyui-layout".into(),
+            repo: "https://example.invalid/layout".into(),
+            classes: vec!["VAEDecode".into()],
+        };
+        let runtime = Runtime { packs: vec![pack], ..Default::default() };
+        let entry = TemplateEntry {
+            name: "image_flux3_klein_distilled_t2i".into(),
+            title: "Flux 3 fixture".into(),
+            min_comfyui: Version::parse("0.41.0"),
+            ..Default::default()
+        };
+        let issues = check_template(&entry, &fixture("templates/image_flux3_klein_distilled_t2i.json"), &s, &runtime);
+
+        let args = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect::<BTreeMap<_, _>>();
+        let find = |code: &str| issues.iter().find(|i| i.code == code).unwrap_or_else(|| panic!("{code} in {issues:#?}"));
+        assert_eq!(issues[0].code, "ComfyTooOld", "{issues:#?}");
+        let too_old = find("ComfyTooOld");
+        assert_eq!(too_old.model, None);
+        assert_eq!(too_old.args, args(&[("model", "Flux 3 fixture"), ("need", "0.41.0"), ("have", "0.38.0"), ("how", &update_how(&s))]));
+        assert_eq!(too_old.fixes, [Fix::CopyCommand { label: "Update ComfyUI".into(), command: update_how(&s) }]);
+        let custom = find("CustomNodesMissing");
+        assert_eq!(
+            custom.args,
+            args(&[("file", "Flux 3 fixture"), ("pack", "Layout nodes"), ("manager", "comfyui-layout"), ("repo", "https://example.invalid/layout")])
+        );
+        assert_eq!(custom.fixes, [Fix::OpenUrl { label: "Custom nodes".into(), url: "https://example.invalid/layout".into() }]);
+        let core = find("NodeMissing");
+        assert_eq!(
+            core.args,
+            args(&[("have", "0.38.0"), ("class", "EmptyFlux2LatentImage"), ("model", "Flux 3 fixture"), ("need_clause", " to 0.41.0 or newer")])
+        );
+        assert!(core.fixes.is_empty());
+        let option = find("ValueNotOffered");
+        assert_eq!(
+            option.args,
+            args(&[
+                ("have", "0.38.0"),
+                ("class", "CLIPLoader"),
+                ("input", "type"),
+                ("value", "flux3"),
+                ("model", "Flux 3 fixture"),
+                ("need_clause", " to 0.41.0 or newer"),
+            ])
+        );
+        assert!(option.fixes.is_empty());
+    }
+
+    #[test]
+    fn an_unusable_capability_names_the_template_it_builds_from() {
+        let info = crate::comfy::ObjectInfo::from_bytes(&serde_json::to_vec(&fixture("object_info.min.json")).unwrap()).unwrap();
+        let s = Snapshot::from_parts("127.0.0.1:8189", &fixture("system_stats.json"), info);
+        let graph = |template: &str| Some(TaskGraph { template: template.into(), ..Default::default() });
+        let identity = Identity::default();
+        let runtime = Runtime::default();
+        let named = |recipe: &TemplateRecipe, capability: &str| -> String {
+            let checked = check(&ModelCheck {
+                key: "m",
+                label: "Model",
+                file: "model.safetensors",
+                bytes: None,
+                identity: &identity,
+                recipe,
+                family: None,
+                server: &s,
+                runtime: &runtime,
+                local_bytes: &|_, _| None,
+                try_anyway: false,
+            });
+            let cap = checked.capabilities.iter().find(|c| c.name == capability && !c.ok).unwrap_or_else(|| panic!("{capability} fails"));
+            let issue = checked
+                .issues
+                .iter()
+                .find(|i| i.code == "TemplateUnusable" && i.args["detail"] == cap.detail)
+                .unwrap_or_else(|| panic!("TemplateUnusable for {capability} in {:#?}", checked.issues));
+            issue.args["template"].clone()
+        };
+
+        let style_only = TemplateRecipe { style: graph("style_tpl"), ..Default::default() };
+        assert_eq!(named(&style_only, "create"), "style_tpl");
+
+        let mut create_and_edit = TemplateRecipe { create: graph("create_tpl"), edit: graph("edit_tpl"), ..Default::default() };
+        create_and_edit.edit.as_mut().unwrap().refs = crate::template::RefCapacity::Fixed { node: "edit".into(), inputs: vec!["image1".into()] };
+        create_and_edit.controls.references = 1;
+        assert_eq!(named(&create_and_edit, "references"), "edit_tpl");
+    }
 }

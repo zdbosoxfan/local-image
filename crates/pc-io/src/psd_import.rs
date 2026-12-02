@@ -216,8 +216,7 @@ impl Ctx<'_> {
             && self.charge(w, h, 1)
             && let Some(plane) = self.channel_plane(rec, id, name)
         {
-            let s = self.mask_fmt.sample;
-            let bytes = interleave(&[Some(&plane)], &[zero_sample(s)], w * h, s, &[false]);
+            let bytes = be_to_ne_plane(&plane, self.mask_fmt.sample, w * h);
             surface.write_interleaved(Rect::new(rect.left, rect.top, rect.right, rect.bottom), &bytes);
             surface.prune();
         }
@@ -476,7 +475,7 @@ impl Ctx<'_> {
             self.apply_vector_mask(&mut l, rec);
         }
         let canvas = Rect::new(0, 0, self.file.header.width as i32, self.file.header.height as i32);
-        if let Err(warning) = crate::psd_editable::restore(&mut l, rec, self.fmt, canvas, &mut self.remaining) {
+        if let Err(warning) = crate::psd_editable::restore(&mut l, rec, self.file.header.version, self.fmt, canvas, &mut self.remaining) {
             self.warn(warning);
         }
         l
@@ -902,7 +901,7 @@ fn psd_to_document_with_budget(file: &PsdFile, ctl: &lightcraft_sysmem::jobs::In
     // The merged composite is decoded only when something consumes it: a flattened or
     // multichannel file (it *is* the image), or extra alpha/spot channels behind the colour
     // ones. A normal layered Photoshop save carries a merged composite nobody reads - roughly
-    // half the file's bytes, decoded and thrown away on every open before this.
+    // half the file's bytes - so it stays undecoded.
     let extra = usize::from(h.channels) > cc + usize::from(file.merged_has_alpha());
     let merged = if !layered || file.layers().is_empty() || extra {
         let m = if cx.charge(w, hh, usize::from(h.channels).max(cc + 1).max(8)) {
@@ -1181,13 +1180,7 @@ mod file_input_regressions {
 
     #[test]
     fn smart_filter_mask_is_visible_immediately_after_open() {
-        use photocraft_psd::filter_effects::FilterEffects;
-        let mut file = smart_mask_file(false);
-        let mut base = Surface::new(PixelFormat::RGBA8);
-        base.fill_rect(Rect::new(0, 0, 2, 2), &[0.1, 0.2, 0.3, 1.]);
-        let mask = LayerMask { surface: Surface::with_default(PixelFormat::GRAY8, &[0.]), ..LayerMask::reveal_all() };
-        let item = crate::smart_map::feid_item("synthetic-placement", &base, Some(&mask), Rect::new(0, 0, 2, 2), PixelFormat::RGBA8).unwrap();
-        file.global_blocks.iter_mut().find(|b| &b.key == b"FEid").unwrap().data = FilterEffects { version: 3, items: vec![item] }.to_bytes();
+        let (file, base) = smart_file_with_unfiltered(Rect::new(0, 0, 2, 2));
         let (doc, _) = psd_to_document(&file).unwrap();
         let LayerContent::Smart(smart) = &doc.layers[0].content else { panic!("expected a smart object") };
         assert_eq!(smart.cache.as_ref().unwrap().pixel(0, 0), base.pixel(0, 0));

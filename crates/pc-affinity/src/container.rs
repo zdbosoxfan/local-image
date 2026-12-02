@@ -342,6 +342,15 @@ impl<'a> Archive<'a> {
     }
 }
 
+/// Whether `error` is [`Archive::read`] finding entry data that does not decode or verify:
+/// the file is damaged, not merely holding content the reader cannot interpret.
+pub(crate) fn is_damaged_entry(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Malformed("archive entry has no data block" | "corrupt compressed entry" | "archive entry size mismatch" | "archive entry checksum mismatch")
+    )
+}
+
 /// Read at most `size + 1` bytes so a stream that decodes past its declared size is caught
 /// without unbounded allocation.
 fn read_bounded(mut r: impl Read, size: usize, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<Vec<u8>, Error> {

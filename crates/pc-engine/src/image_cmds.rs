@@ -361,19 +361,16 @@ fn anchor_factors(a: &str) -> (f64, f64) {
     (x, y)
 }
 
-fn extension_color(s: &Session, p: &Value) -> [f32; 4] {
-    match p.get("extensionColor").and_then(Value::as_str).unwrap_or("background") {
-        "foreground" => s.tools.foreground,
-        "white" => [1.0; 4],
-        "black" => [0.0, 0.0, 0.0, 1.0],
-        "transparent" => [0.0; 4],
-        hex if hex.starts_with('#') => {
-            let h = hex.trim_start_matches('#');
-            let c = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).map_or(0.0, |v| f32::from(v) / 255.0);
-            [c(0), c(2), c(4), 1.0]
-        }
-        _ => s.tools.background,
-    }
+/// The Canvas Size extension colour: a keyword or a colour (see [`crate::commands::color_param`]).
+fn extension_color(s: &Session, p: &Value) -> Result<[f32; 4]> {
+    Ok(match p.get("extensionColor").map_or(Some("background"), Value::as_str) {
+        Some("background") => s.tools.background,
+        Some("foreground") => s.tools.foreground,
+        Some("white") => [1.0; 4],
+        Some("black") => [0.0, 0.0, 0.0, 1.0],
+        Some("transparent") => [0.0; 4],
+        _ => crate::commands::color_param("image.canvasSize", p, "extensionColor", s.tools.background)?,
+    })
 }
 
 /// Image → Canvas Size.
@@ -388,7 +385,7 @@ fn canvas_size(s: &mut Session, p: &Value) -> Result<Value> {
     let (ax, ay) = anchor_factors(p.get("anchor").and_then(Value::as_str).unwrap_or("center"));
     let dx = ((nw as f64 - ow) * ax).round() as i32;
     let dy = ((nh as f64 - oh) * ay).round() as i32;
-    let ext = extension_color(s, p);
+    let ext = extension_color(s, p)?;
     s.edit("Canvas Size", |doc, _| {
         translate_doc(doc, "image.canvasSize", dx, dy)?;
         // As in Photoshop, a Canvas Size that changes the size drops the selection.
@@ -484,7 +481,8 @@ fn crop_with(s: &mut Session, p: &Value, keep_background: bool) -> Result<Value>
     }
     if angle.abs() > 1e-3 {
         let bg = s.tools.background;
-        let interp = photocraft_algo::transform::Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic"));
+        let interp =
+            photocraft_algo::transform::Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(|e| bad("image.crop", e))?;
         let mut out = r;
         s.edit("Crop", |doc, _| {
             // Unlocked first, the Background turns like the other layers: transparent corners.

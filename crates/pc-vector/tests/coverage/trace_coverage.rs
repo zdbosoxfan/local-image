@@ -65,7 +65,6 @@ fn single_pixel_filled_yields_contour() {
 
     let p = trace_mask(&values, r, 0.0, 1.0);
     assert_eq!(p.subpaths.len(), 1);
-    // A single pixel produces at least one fitted Bézier segment (one or more knots).
     assert!(!p.subpaths[0].knots.is_empty());
 }
 

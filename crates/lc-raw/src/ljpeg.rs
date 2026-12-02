@@ -6,7 +6,7 @@
 //! - [`decode`] returns the frame as interleaved samples in raster order (`width × height × components`),
 //!   which callers re-tile (DNG tiles, CR2 slices).
 //! - [`encode`] writes a conforming stream with per-component optimal Huffman tables built with the
-//!   T.81 Annex K.2 procedure — used by tests (bit-exact round trips) and later by DNG export.
+//!   T.81 Annex K.2 procedure — used by tests (bit-exact round trips) and DNG export.
 
 use crate::RawError;
 
@@ -181,10 +181,6 @@ impl<'a> BitReader<'a> {
             self.pos += 1;
         }
         false
-    }
-    /// Bytes consumed so far (approximate while bits are buffered).
-    pub fn position(&self) -> usize {
-        self.pos
     }
 }
 
@@ -522,6 +518,9 @@ pub fn decode(d: &[u8], max_samples: usize) -> Result<Frame, RawError> {
                     }
                 };
                 let ssss = tables[c].decode(&mut br)?;
+                if ssss > 16 {
+                    return Err(err("invalid difference category"));
+                }
                 let diff = diff_value(&mut br, ssss);
                 cur[i] = ((p + diff) & mask) as u16;
             }
@@ -539,8 +538,6 @@ pub fn decode(d: &[u8], max_samples: usize) -> Result<Frame, RawError> {
     }
     Ok(Frame { width: w, height: ht, components: nc, precision: h.precision, predictor: pred, point_transform: h.pt, data: out })
 }
-
-// encoder
 
 /// Build Huffman code lengths from frequencies (T.81 Annex K.2, Figures K.1–K.3), limited to 16 bits.
 fn code_lengths(freq_in: &[u32; 17]) -> ([u8; 16], Vec<u8>) {
@@ -940,6 +937,20 @@ pub(crate) mod tests {
             bad[i] ^= 0x5a;
         }
         let _ = decode(&bad, usize::MAX);
+    }
+
+    #[test]
+    fn rejects_difference_category_above_16() {
+        // Every table symbol becomes category 17; all-zero scan bits keep each code and its 16 extra bits valid.
+        let mut enc = encode(&[1234, 1234], 2, 1, 1, 16, 1, 0);
+        let dht = enc.windows(2).position(|w| w == [0xff, 0xc4]).unwrap();
+        let len = u16::from_be_bytes([enc[dht + 2], enc[dht + 3]]) as usize;
+        enc[dht + 21..dht + 2 + len].fill(17);
+        let sos = enc.windows(2).position(|w| w == [0xff, 0xda]).unwrap();
+        let scan = sos + 2 + u16::from_be_bytes([enc[sos + 2], enc[sos + 3]]) as usize;
+        let end = enc.len() - 2;
+        enc.splice(scan..end, [0; 5]);
+        assert!(matches!(decode(&enc, usize::MAX), Err(RawError::Corrupt(_))));
     }
 
     #[test]

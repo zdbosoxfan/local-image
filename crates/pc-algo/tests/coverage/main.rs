@@ -3,7 +3,6 @@
 mod artistic_blur_coverage;
 mod camera_raw_coverage;
 mod cf_matting_coverage;
-mod features_coverage;
 mod inpaint_seamless_coverage;
 mod lens_coverage;
 mod liquify_coverage;

@@ -258,7 +258,7 @@ pub(super) fn clean(trace: &mut Trace, options: &Options, pixels: &[u8], scale: 
         if path == original {
             continue;
         }
-        if super::topology::crosses(&path, cancel)? {
+        if crate::topology::crosses(&path, cancel)? {
             stats.rejected_paths += 1;
             continue;
         }
@@ -279,7 +279,7 @@ pub(super) fn clean(trace: &mut Trace, options: &Options, pixels: &[u8], scale: 
 pub fn clean_geometry(trace: &Trace, options: &Options, cancel: impl Fn() -> bool) -> Result<super::Output, Error> {
     options.validate()?;
     check(&cancel)?;
-    let nodes: usize = trace.layers.iter().flat_map(|l| &l.path.subpaths).map(|s| s.knots.len()).sum();
+    let nodes = crate::knot_count(trace.layers.iter().map(|l| &l.path));
     if nodes > 16384 || trace.layers.len() > 64 {
         return Err(Error::BoundaryBudget);
     }
@@ -298,7 +298,7 @@ pub fn clean_geometry(trace: &Trace, options: &Options, cancel: impl Fn() -> boo
     let mut out = trace.clone();
     let mut stats = Stats { scale: 1, nodes_before_geometry: nodes, ..Stats::default() };
     clean(&mut out, options, &[], 1, &mut stats, &cancel)?;
-    out.nodes = out.layers.iter().flat_map(|l| &l.path.subpaths).map(|s| s.knots.len()).sum();
+    out.nodes = crate::knot_count(out.layers.iter().map(|l| &l.path));
     stats.nodes_after = out.nodes;
     Ok(super::Output { trace: out, stats })
 }

@@ -2,6 +2,11 @@
 //! Full schema-aware metadata editing remains in `lightcraft-meta`.
 
 use crate::directory::{File, Ifd};
+use crate::tags;
+
+// EXIF ColorSpace and Interoperability InteropIndex, which `tags` does not name.
+const COLOR_SPACE: u16 = 0xa001;
+const INTEROP_INDEX: u16 = 1;
 
 /// Metadata needed by image decoders without materializing complete EXIF values.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,31 +37,31 @@ pub fn summarize(blob: &[u8]) -> ExifSummary {
         summary.thumbnail = thumbnail_extent(&file, &ifd1, blob);
     }
     let child = |ifd: &Ifd, tag| file.tag_uint(ifd, tag).and_then(|offset| file.ifd(offset));
-    if let Some(exif) = child(&ifd0, 0x8769)
-        && file.tag_uint(&exif, 0xa001) == Some(0xffff)
-        && let Some(interop) = child(&exif, 0xa005)
+    if let Some(exif) = child(&ifd0, tags::EXIF_IFD)
+        && file.tag_uint(&exif, COLOR_SPACE) == Some(0xffff)
+        && let Some(interop) = child(&exif, tags::INTEROP_IFD)
     {
-        summary.adobe_rgb_hint = interop.entries.iter().any(|entry| entry.tag == 1 && file.data(entry).is_some_and(|data| data.starts_with(b"R03")));
+        summary.adobe_rgb_hint =
+            interop.entries.iter().any(|entry| entry.tag == INTEROP_INDEX && file.data(entry).is_some_and(|data| data.starts_with(b"R03")));
     }
     summary
 }
 
 fn thumbnail_extent(file: &File<'_>, ifd: &Ifd, blob: &[u8]) -> Option<(usize, usize)> {
-    let offset = usize::try_from(file.tag_uint(ifd, 0x0201)?).ok()?;
-    let length = usize::try_from(file.tag_uint(ifd, 0x0202)?).ok()?;
+    let offset = usize::try_from(file.tag_uint(ifd, tags::JPEG_INTERCHANGE_FORMAT)?).ok()?;
+    let length = usize::try_from(file.tag_uint(ifd, tags::JPEG_INTERCHANGE_FORMAT_LENGTH)?).ok()?;
     let bytes = blob.get(offset..offset.checked_add(length)?)?;
     (length > 4 && bytes.starts_with(&[0xff, 0xd8])).then_some((offset, length))
 }
 
-/// Build a tiny EXIF blob (little-endian TIFF) with just an orientation tag. Used by tests and by
-/// callers that need to stamp orientation on export when no source EXIF exists.
+/// Build a tiny EXIF blob (little-endian TIFF) with just an orientation tag, for tests.
 pub fn minimal_exif(orientation: u16) -> Vec<u8> {
     let mut v = Vec::with_capacity(26);
     v.extend_from_slice(b"II");
     v.extend_from_slice(&42u16.to_le_bytes());
     v.extend_from_slice(&8u32.to_le_bytes());
     v.extend_from_slice(&1u16.to_le_bytes());
-    v.extend_from_slice(&0x0112u16.to_le_bytes());
+    v.extend_from_slice(&tags::ORIENTATION.to_le_bytes());
     v.extend_from_slice(&3u16.to_le_bytes());
     v.extend_from_slice(&1u32.to_le_bytes());
     v.extend_from_slice(&orientation.to_le_bytes());
@@ -134,7 +139,7 @@ pub fn update_dimensions(exif: &mut [u8], width: u32, height: u32) -> crate::Res
         let entries = file.entries_at(at).ok_or_else(invalid)?;
         let first = usize::try_from(at).ok().and_then(|at| at.checked_add(head)).ok_or_else(invalid)?;
         for (index, entry) in entries.enumerate() {
-            if !is_exif && entry.tag == 34665 {
+            if !is_exif && entry.tag == tags::EXIF_IFD {
                 if entry.count != 1 || !matches!(entry.ty, 4 | 13) && !(file.big && matches!(entry.ty, 16 | 18)) {
                     return Err(invalid());
                 }
@@ -147,8 +152,8 @@ pub fn update_dimensions(exif: &mut [u8], width: u32, height: u32) -> crate::Res
                 }
             }
             let dimension = match (is_exif, entry.tag) {
-                (false, 256) | (true, 40962) => width,
-                (false, 257) | (true, 40963) => height,
+                (false, tags::IMAGE_WIDTH) | (true, tags::PIXEL_X_DIMENSION) => width,
+                (false, tags::IMAGE_LENGTH) | (true, tags::PIXEL_Y_DIMENSION) => height,
                 _ => continue,
             };
             let position = index.checked_mul(stride).and_then(|n| first.checked_add(n)).and_then(|at| prefix.checked_add(at)).ok_or_else(invalid)?;
@@ -176,7 +181,7 @@ pub fn orientation(exif: &[u8]) -> u16 {
 fn read_orientation(exif: &[u8]) -> Option<u16> {
     let body = exif.strip_prefix(b"Exif\0\0").unwrap_or(exif);
     let file = File::parse(body)?;
-    let entry = file.entries_at(file.first_ifd)?.find(|entry| entry.tag == 274)?;
+    let entry = file.entries_at(file.first_ifd)?.find(|entry| entry.tag == tags::ORIENTATION)?;
     if entry.count != 1 || !matches!(entry.ty, 3 | 4) {
         return None;
     }
@@ -194,8 +199,12 @@ pub fn upright(exif: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     let body = exif.strip_prefix(b"Exif\0\0").unwrap_or(exif);
     let prefix = exif.len() - body.len();
     let Some(file) = File::parse(body) else { return Cow::Borrowed(exif) };
-    let values =
-        || file.entries_at(file.first_ifd).into_iter().flatten().filter(|entry| entry.tag == 274 && entry.count == 1 && matches!(entry.ty, 3 | 4));
+    let values = || {
+        file.entries_at(file.first_ifd)
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry.tag == tags::ORIENTATION && entry.count == 1 && matches!(entry.ty, 3 | 4))
+    };
     if values().all(|entry| file.uint(&entry, 0) == Some(1)) {
         return Cow::Borrowed(exif);
     }

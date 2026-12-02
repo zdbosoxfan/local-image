@@ -3,7 +3,7 @@
 //! glyph positions.
 //!
 //! The Photoshop-authored oracles (`corpus/photoshop/text/kerning-*.psd`) run under the
-//! `corpus` feature (`cargo xtask test-corpus`).
+//! `corpus` feature (`cargo test -p photocraft-io --features corpus`).
 
 #[cfg(feature = "corpus")]
 use std::path::Path;
@@ -122,7 +122,7 @@ fn photoshop_positions(txt2: &E, index: usize) -> Option<Vec<f64>> {
 fn photoshop_kerning_oracles() {
     use Kerning::{Metrics as M, Off as O, Optical as P};
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/photoshop/text");
-    assert!(dir.is_dir(), "{} is missing: run `cargo xtask corpus --all`", dir.display());
+    assert!(dir.is_dir(), "{} is missing: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", dir.display());
     let mut engine = photocraft_text::TextEngine::with_system_fonts();
     let arial = engine.fonts.has_family("Arial");
     // "AVATAR Wavy To. LT" (18 characters).

@@ -1,6 +1,7 @@
-//! V3 live shape/corner parameters. This is a data boundary, not a geometry implementation.
+//! Live shape and corner parameters. This is a data boundary, not a geometry implementation.
 //! Coordinates are document pixels, angles radians. Corners address the unexpanded base path;
 //! inserting/deleting/reordering knots must remap these indices in the same engine edit.
+use crate::serde_defaults::is_zero;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,7 +57,4 @@ pub enum ShapeParameters {
     Line { from: [f64; 2], to: [f64; 2] },
     RectGrid { rows: u32, cols: u32 },
     PolarGrid { rings: u32, spokes: u32 },
-}
-fn is_zero(v: &f64) -> bool {
-    *v == 0.0
 }

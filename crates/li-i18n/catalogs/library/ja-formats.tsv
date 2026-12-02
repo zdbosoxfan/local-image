@@ -30,7 +30,8 @@
 	Exported {} point curve preset{}	{}件のポイントカーブを書き出しました{:.0}
 	Exported {} preset{}	{}件のプリセットを書き出しました{:.0}
 	Exporting {} of {total}	書き出し中：{total}枚中{}枚
-	Filter bar — {active} active filter{}	フィルターバー：{active}件適用中{:.0}
+	Filter bar — {active} active filter	フィルターバー：{active}件適用中
+	Filter bar — {active} active filters	フィルターバー：{active}件適用中
 	Healed {n} dust spot{}	{n}か所のほこりを修復しました{:.0}
 	Imported {n} point curve preset{}	{n}件のポイントカーブを読み込みました{:.0}
 	Imported {n} preset{}	{n}件のプリセットを読み込みました{:.0}
@@ -80,7 +81,8 @@
 	{name} Off	{name}を無効にする
 	{name} On	{name}を有効にする
 	{name} — double-click to reset it	{name}：ダブルクリックでリセット
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n}件の変更{:.0}をディスクに保存できません：{e}\n自動で再試行します。終了すると変更が失われます{:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n}件の変更をディスクに保存できません：{e}\n自動で再試行します。終了すると変更が失われます
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n}件の変更をディスクに保存できません：{e}\n自動で再試行します。終了すると変更が失われます
 	{n} found · {sel} selected	{n}枚検出・{sel}枚選択
 	{n} photos	{n}枚
 	{n} photos in {} are hidden by the filters above	{}の{n}枚は上のフィルターで非表示になっています
@@ -129,6 +131,7 @@
 	Analyse {n} Photos	写真{n}枚を解析
 	Analysing {done} of {total} — {file}	{total}枚中{done}枚を解析中 — {file}
 	Learned from {n} corrections	{n}件の修正から学習しました
+	Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.	Local ImageはこのRAWの形式（{}）をまだデコードできません。カメラの埋め込みJPEGプレビューを編集しています。このプレビューには、カメラのピクチャースタイル（モノクロなど）とホワイトバランスがすでに反映されています。
 	{files} files into {folders} folders ({photos} photos)	{photos}枚の写真から{files}ファイルを{folders}フォルダーに書き出し
 	{n} already analysed	{n}枚は解析済み
 	{n} photos from {source}	{source}の写真{n}枚
@@ -143,3 +146,44 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	スマート分類には初回に {size} MB のダウンロードが必要です。このコンピューターで実行され、写真はアップロードされません。
+	Painting “{k}”: click photos to add or remove it · Esc stops	「{k}」を適用中：写真をクリックして付け外し・Escで終了
+	Couldn't open the editor: {e}	エディターを開けませんでした：{e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name}を編集用に開きました（写真の未保存の合成作業は含まれません）。元の写真とスタックにしてあります
+	{name} opened for editing; it is stacked with the original	{name}を編集用に開きました。元の写真とスタックにしてあります
+	 ({unsure} with several look-alike files: use Locate)	（うち{unsure}枚は似たファイルが複数あります。「写真の場所を指定」を使ってください）
+	Found {n} missing photo{}; {left} still missing{unsure}	見つからない写真を{n}枚見つけました{:.0}。{left}枚はまだ見つかりません{unsure}
+	Tagged {n} photo{} from the tracklog	GPS軌跡から{n}枚の写真に位置情報を付けました{:.0}
+	; {outside} outside its time range	。{outside}枚は記録時間の範囲外
+	; {kept} already had a location	。{kept}枚はすでに位置情報あり
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	{profiles}個のプロファイルを読み込みました{:.0}（プロファイルブラウザー ▸ 各グループ）
+	+{} more	ほか{}件
+	Filtered: {label}	フィルター適用中：{label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	HDR一括処理：{completed}件追加 · {failed}件失敗 · グループ化されていない写真{skipped}枚
+	HDR batch cancelled: {completed} added	HDR一括処理をキャンセルしました：{completed}件追加
+	HDR batch failed: {e}	HDR一括処理に失敗しました：{e}
+	{} HDR merges added	HDR合成を{}件追加しました
+	{} photos · exposures {} EV	{}枚・露出 {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	ブラケットセット{groups}組 · グループ化されていない写真{skipped}枚
+	{task} cancelled	{task}：キャンセルしました
+	{task} failed	{task}：失敗しました
+	Assisted Culling complete: {scored} scored, {failed} failed	写真の選別補助が完了しました：{scored}枚を採点、{failed}枚が失敗
+	Couldn't open Compositing: {e}	合成を開けませんでした：{e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count}枚の写真に未保存の合成作業があり、この書き出しには含まれません。先に合成で保存してください。
+	{count} files already exist in the destination. What should the export do?	書き出し先に{count}個のファイルが既に存在します。書き出しをどうしますか？
+	Moved; {n} photo(s) relinked	移動しました。{n} 枚の写真を再リンクしました
+	{op}{label} (inverted)	{op}{label}（反転）
+	{n} samples	サンプル {n} 個
+	Pet Eye {i} of {n}	ペットの目 {i}/{n}
+	Red Eye {i} of {n}	赤目 {i}/{n}
+	Virtual copy “{name}” of {of}	{of} の仮想コピー「{name}」
+	Focus {score:.0}	ピント {score:.0}
+	{percent:.0}% clipped	白飛び・黒つぶれ {percent:.0}%
+	{pid} (missing)	{pid}（見つかりません）
+	GPU: {name}	GPU：{name}
+	{path}  (library default)	{path}（ライブラリの既定）
+	Smart previews folder changed; moved {n}	スマートプレビューのフォルダを変更しました。{n} 個を移動しました
+	Smart previews folder changed; deleted {n}	スマートプレビューのフォルダを変更しました。{n} 個を削除しました
+	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	1 件の変更をディスクに書き込めませんでした：{e}\n今終了すると失われます。
+	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	{n} 件の変更をディスクに書き込めませんでした：{e}\n今終了すると失われます。
+	{name} — show their photos	{name} — この人物の写真を表示
+	Showing recent results; {n} older notices were removed from this session history.	最近の結果を表示しています。古い通知 {n} 件はこのセッションの履歴から削除されました。

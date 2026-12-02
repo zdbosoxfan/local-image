@@ -412,30 +412,13 @@ fn rewrite_xmp_geometry(packet: &str, width: u32, height: u32, extended_guid: Op
         let bytes = tag.as_bytes();
         let mut at = 1 + desc.raw_name.len();
         for attr in desc.attrs {
-            while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-                at += 1;
-            }
-            at = at.checked_add(attr.raw.len()).ok_or_else(bad)?;
-            while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-                at += 1;
-            }
-            if bytes.get(at) != Some(&b'=') {
-                return Err(bad());
-            }
-            at += 1;
-            while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-                at += 1;
-            }
-            let quote = *bytes.get(at).filter(|q| matches!(**q, b'\'' | b'"')).ok_or_else(bad)?;
-            at += 1;
-            let start = at;
-            at += bytes.get(at..).and_then(|rest| rest.iter().position(|b| *b == quote)).ok_or_else(bad)?;
+            let (start, end) = quoted_value_span(bytes, at, attr.raw.len()).ok_or_else(bad)?;
             if let Some(name) = attr.geometry
                 && let Some(value) = replacement(name, &xml_value(&attr.value)?)?
             {
-                edits.push((desc.tag_start + start, desc.tag_start + at, value));
+                edits.push((desc.tag_start + start, desc.tag_start + end, value));
             }
-            at += 1;
+            at = end + 1;
         }
         for prop in desc.props {
             let Some(property) = prop.geometry else { continue };
@@ -469,13 +452,11 @@ fn rewrite_xmp_geometry(packet: &str, width: u32, height: u32, extended_guid: Op
                     let mut semantic_value = String::new();
                     let closing_start = loop {
                         let before = pos(&reader);
-                        match reader.read_event().map_err(|e| XmpError::Xml(e.to_string()))? {
-                            Event::Text(text) => semantic_value.push_str(&xml_value(&text.decode().map_err(|e| XmpError::Xml(e.to_string()))?)?),
-                            Event::CData(text) => semantic_value.push_str(&text.decode().map_err(|e| XmpError::Xml(e.to_string()))?),
-                            Event::GeneralRef(reference) => {
-                                let name = reference.decode().map_err(|e| XmpError::Xml(e.to_string()))?;
-                                semantic_value.push_str(&xml_value(&format!("&{name};"))?);
-                            }
+                        let event = reader.read_event().map_err(|e| XmpError::Xml(e.to_string()))?;
+                        if push_element_text(&mut semantic_value, &event)? {
+                            continue;
+                        }
+                        match event {
                             Event::Comment(_) => {}
                             Event::End(_) => break before,
                             _ => return Err(bad()),
@@ -506,6 +487,43 @@ fn rewrite_xmp_geometry(packet: &str, width: u32, height: u32, extended_guid: Op
     out.push_str(&packet[at..]);
     parse_xmp(&out)?;
     Ok(out)
+}
+
+/// The span of the next attribute's quoted value in an opening tag, quotes excluded.
+/// `at` is just past the element name or the previous value's closing quote, and
+/// `key_len` is the attribute name's length as written. None if the bytes disagree.
+pub(crate) fn quoted_value_span(tag: &[u8], at: usize, key_len: usize) -> Option<(usize, usize)> {
+    let skip_space = |mut at: usize| {
+        while tag.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        at
+    };
+    let at = skip_space(skip_space(at).checked_add(key_len)?);
+    if tag.get(at) != Some(&b'=') {
+        return None;
+    }
+    let at = skip_space(at + 1);
+    let quote = *tag.get(at).filter(|q| matches!(**q, b'\'' | b'"'))?;
+    let start = at + 1;
+    let end = start + tag.get(start..)?.iter().position(|b| *b == quote)?;
+    Some((start, end))
+}
+
+/// Append the decoded text a text, CDATA or entity-reference event adds to an
+/// element's value. False, with nothing appended, for any other event.
+pub(crate) fn push_element_text(value: &mut String, event: &Event) -> Result<bool, XmpError> {
+    let decode_error = |e: quick_xml::encoding::EncodingError| XmpError::Xml(e.to_string());
+    match event {
+        Event::Text(text) => value.push_str(&xml_value(&text.decode().map_err(decode_error)?)?),
+        Event::CData(text) => value.push_str(&text.decode().map_err(decode_error)?),
+        Event::GeneralRef(reference) => {
+            let name = reference.decode().map_err(decode_error)?;
+            value.push_str(&xml_value(&format!("&{name};"))?);
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

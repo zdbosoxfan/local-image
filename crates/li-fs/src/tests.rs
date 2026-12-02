@@ -38,14 +38,8 @@ fn replacements_keep_the_exact_posix_access_acl() {
         acl.extend(id.to_le_bytes());
     }
     const NAME: &str = "system.posix_acl_access";
-    match rustix::fs::setxattr(&target, NAME, &acl, rustix::fs::XattrFlags::empty()) {
-        Ok(()) => {}
-        Err(rustix::io::Errno::NOTSUP) => {
-            eprintln!("NOT VERIFIED: this filesystem does not support POSIX ACLs");
-            return;
-        }
-        Err(error) => panic!("set access ACL: {error}"),
-    }
+    rustix::fs::setxattr(&target, NAME, &acl, rustix::fs::XattrFlags::empty())
+        .unwrap_or_else(|error| panic!("set access ACL (the temp directory's filesystem must support POSIX ACLs): {error}"));
     for stage in [false, true] {
         let mut before = [0; 1024];
         let n = rustix::fs::getxattr(&target, NAME, &mut before[..]).unwrap();
@@ -79,10 +73,7 @@ fn replacements_keep_a_supplementary_group() {
     let groups = std::process::Command::new("id").arg("-G").output().unwrap();
     assert!(groups.status.success());
     let group = std::str::from_utf8(&groups.stdout).unwrap().split_whitespace().map(|g| g.parse::<u32>().unwrap()).find(|g| *g != primary);
-    let Some(group) = group else {
-        eprintln!("NOT VERIFIED: no supplementary group is available");
-        return;
-    };
+    let group = group.expect("the test user must belong to a supplementary group");
     std::os::unix::fs::chown(&target, None, Some(group)).unwrap();
     for stage in [false, true] {
         if stage {
@@ -146,6 +137,26 @@ fn golden_all_write_policies_and_stream_lengths() {
         assert_eq!(fs::read(&new).unwrap(), bytes);
         fs::remove_file(new).unwrap();
     }
+}
+
+#[test]
+fn only_durable_writers_sync() {
+    let dir = Dir::new();
+    let target = dir.target();
+    let before = syncs_on_this_thread();
+    write_atomic_nosync(&target, b"cache").unwrap();
+    write_atomic_nosync(&target, b"cache again").unwrap();
+    assert_eq!(syncs_on_this_thread(), before, "no file or folder sync");
+    assert_eq!(fs::read(&target).unwrap(), b"cache again");
+    write_atomic(&target, b"durable").unwrap();
+    let replaced = syncs_on_this_thread();
+    assert!(replaced > before);
+    write_new(&dir.0.join("new"), b"new").unwrap();
+    let created = syncs_on_this_thread();
+    assert!(created > replaced);
+    write_new_with(&dir.0.join("streamed"), &mut |w| w.write_all(b"streamed"), &mut |_| Ok(())).unwrap();
+    assert!(syncs_on_this_thread() > created);
+    dir.clean();
 }
 
 #[test]
@@ -336,7 +347,6 @@ fn post_publication_sync_failure_never_claims_unchanged() {
     let dir = Dir::new();
     let target = dir.target();
     let fs = FaultFs { sync_error: true, ..Default::default() };
-    // FaultFs uses Cell for retry tests; the staging seam requires Send + Sync instead.
     atomic_write_with(&fs, RenameRetry { attempts: 0, first_delay_ms: 0 }, &target, b"new").unwrap();
     assert_eq!(fs::read(&target).unwrap(), b"new");
     dir.clean();
@@ -392,6 +402,18 @@ fn invalid_paths_and_parent_creation_contract() {
     atomic_write(&nested, b"new").unwrap();
     assert_eq!(fs::read(&nested).unwrap(), b"new");
     assert!(write_new_unique(&mut std::iter::empty(), b"new").is_err());
+}
+
+#[test]
+fn same_file_sees_through_dot_dot_and_not_equal_bytes() {
+    let dir = Dir::new();
+    let target = dir.target();
+    fs::write(&target, OLD).unwrap();
+    fs::write(dir.0.join("copy"), OLD).unwrap();
+    fs::create_dir(dir.0.join("sub")).unwrap();
+    assert!(same_file(&target, &dir.0.join("sub/../document")));
+    assert!(!same_file(&target, &dir.0.join("copy")), "equal bytes are a different file");
+    assert!(!same_file(&target, &dir.0.join("missing")));
 }
 
 #[cfg(unix)]
@@ -548,6 +570,20 @@ fn published_cleanup_error_keeps_complete_new_file_and_marks_its_outcome() {
     assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
     assert!(!was_published(&error));
     assert_eq!(fs::read(target).unwrap(), b"verified complete file");
+}
+
+#[test]
+fn failed_unlink_of_linked_staging_name_is_reported_as_published() {
+    let dir = Dir::new();
+    let target = dir.target();
+    fs::write(&target, b"verified complete file").unwrap();
+    // A directory cannot be removed as a file, so the staging unlink fails on every platform.
+    let staging = dir.0.join(temp_name("document"));
+    fs::create_dir(&staging).unwrap();
+    let error = finish_new_publication(&staging, &target, Publication::Linked).unwrap_err();
+    assert!(was_published(&error));
+    assert!(staging.exists());
+    assert_eq!(fs::read(&target).unwrap(), b"verified complete file");
 }
 
 #[test]

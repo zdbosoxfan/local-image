@@ -114,7 +114,7 @@ fn warp_triangles_zero_area_triangle_no_output() {
 #[test]
 fn warp_triangles_source_outside_bounds_gives_empty_output() {
     let src = make_rgb(SampleType::U8, 4, 4);
-    let r = Rect::new(0, 0, 4, 4); // content bounds
+    let r = Rect::new(0, 0, 4, 4);
     let verts = vec![
         ([0.0, 0.0], [10.0, 10.0]), // source far outside
         ([5.0, 0.0], [11.0, 10.0]),
@@ -147,7 +147,7 @@ fn bilinear_interpolation_is_used() {
 }
 
 #[test]
-fn premultiplied_alpha_is_applied() {
+fn identity_warp_keeps_the_straight_colour_of_a_half_transparent_pixel() {
     let mut src = Surface::new(PixelFormat::new(ColorMode::Rgb, SampleType::F32, true));
     // A single pixel with color 1.0, alpha 0.5.
     src.write_pixel(0, 0, &[1.0, 0.0, 0.0, 0.5]);
@@ -156,7 +156,7 @@ fn premultiplied_alpha_is_applied() {
     let px = out.pixel(0, 0);
     // Output should have unpremultiplied color (same as input), but alpha preserved.
     assert!((px[0] - 1.0).abs() < 1e-6);
-    assert!(px[3] - 0.5 < 1e-6);
+    assert!((px[3] - 0.5).abs() < 1e-6);
 }
 
 #[test]

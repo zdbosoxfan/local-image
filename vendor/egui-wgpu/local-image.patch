@@ -1,3 +1,87 @@
+--- a/src/capture.rs
++++ b/src/capture.rs
+@@ -194,15 +194,11 @@
+         let format = self.texture.format();
+         let tex_extent = self.texture.size();
+         let padding = self.padding;
+-        let to_rgba = match format {
+-            wgpu::TextureFormat::Rgba8Unorm => [0, 1, 2, 3],
+-            wgpu::TextureFormat::Bgra8Unorm => [2, 1, 0, 3],
+-            _ => {
+-                log::error!(
+-                    "Screen can't be captured unless the surface format is Rgba8Unorm or Bgra8Unorm. Current surface format is {format:?}"
+-                );
+-                return;
+-            }
++        let Some(read_texel) = texel_reader(format) else {
++            log::error!(
++                "Screen can't be captured unless the surface format is Rgba8Unorm, Bgra8Unorm or Rgb10a2Unorm. Current surface format is {format:?}"
++            );
++            return;
+         };
+         buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
+             if let Err(err) = result {
+@@ -221,14 +217,7 @@
+             };
+             for padded_row in mapped_range.chunks(padding.padded_bytes_per_row as usize) {
+                 let row = &padded_row[..padding.unpadded_bytes_per_row as usize];
+-                for color in row.chunks(4) {
+-                    pixels.push(epaint::Color32::from_rgba_premultiplied(
+-                        color[to_rgba[0]],
+-                        color[to_rgba[1]],
+-                        color[to_rgba[2]],
+-                        color[to_rgba[3]],
+-                    ));
+-                }
++                pixels.extend(row.chunks(4).map(read_texel));
+             }
+             drop(mapped_range);
+             buffer.unmap();
+@@ -244,9 +233,44 @@
+             .ok();
+             ctx.request_repaint();
+         });
++    }
++}
++
++/// Converts one 4-byte texel of the capture texture, or `None` for a format capture can't read.
++fn texel_reader(format: wgpu::TextureFormat) -> Option<fn(&[u8]) -> epaint::Color32> {
++    use epaint::Color32;
++    match format {
++        wgpu::TextureFormat::Rgba8Unorm => {
++            Some(|c| Color32::from_rgba_premultiplied(c[0], c[1], c[2], c[3]))
++        }
++        wgpu::TextureFormat::Bgra8Unorm => {
++            Some(|c| Color32::from_rgba_premultiplied(c[2], c[1], c[0], c[3]))
++        }
++        // Local Image patch: the 10-bit surface it negotiates, rounded to 8 bits per channel.
++        wgpu::TextureFormat::Rgb10a2Unorm => Some(|c| {
++            let texel = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
++            let channel = |shift: u32| (((texel >> shift) & 0x3ff) * 255 + 511) / 1023;
++            Color32::from_rgba_premultiplied(
++                channel(0) as u8,
++                channel(10) as u8,
++                channel(20) as u8,
++                ((texel >> 30) * 85) as u8,
++            )
++        }),
++        _ => None,
+     }
+ }
+ 
++#[test]
++fn rgb10a2_surface_texels_are_captured() {
++    let read = texel_reader(wgpu::TextureFormat::Rgb10a2Unorm).expect("Rgb10a2Unorm is capturable");
++    let texel = (1023_u32 | (512 << 10) | (3 << 30)).to_le_bytes();
++    assert_eq!(
++        read(&texel),
++        epaint::Color32::from_rgba_premultiplied(255, 128, 0, 255)
++    );
++}
++
+ #[derive(Copy, Clone)]
+ struct BufferPadding {
+     unpadded_bytes_per_row: u32,
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -71,6 +71,8 @@
@@ -54,19 +138,27 @@
              wgpu_setup,
              on_surface_status: _,
          } = self;
-@@ -373,6 +383,11 @@
+@@ -373,6 +383,19 @@
  }
  
  impl WgpuConfiguration {
 +    /// Select from actual surface capabilities, preserving the upstream fallback.
-+    pub fn framebuffer_format(&self, formats: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat, WgpuError> {
-+        self.preferred_formats.iter().copied().find(|f| formats.contains(f))
-+            .map(Ok).unwrap_or_else(|| preferred_framebuffer_format(formats))
++    fn framebuffer_format(
++        &self,
++        formats: &[wgpu::TextureFormat],
++    ) -> Result<wgpu::TextureFormat, WgpuError> {
++        self.preferred_formats
++            .iter()
++            .copied()
++            .find(|f| formats.contains(f))
++            .map(Ok)
++            .unwrap_or_else(|| preferred_framebuffer_format(formats))
 +    }
++
      #[inline]
      pub fn with_surface_config(mut self, surface_config: SurfaceConfig) -> Self {
          self.surface = surface_config;
-@@ -384,6 +399,7 @@
+@@ -384,6 +407,7 @@
      fn default() -> Self {
          Self {
              surface: SurfaceConfig::HIGH_THROUGHPUT,
@@ -74,13 +166,13 @@
  
              // No display handle available at this point — callers should replace this with
              // `WgpuSetup::from_display_handle(...)` before creating the instance if one is available.
-@@ -553,3 +569,14 @@
+@@ -553,3 +577,14 @@
          _ => "Unknown",
      }
  }
 +
 +#[test]
-+fn local_image_display_surface_negotiation() {
++fn framebuffer_format_prefers_first_supported_requested_format() {
 +    use wgpu::TextureFormat::{Bgra8Unorm, Rgb10a2Unorm};
 +    let mut config = WgpuConfiguration { preferred_formats: vec![Rgb10a2Unorm], ..Default::default() };
 +    assert_eq!(config.framebuffer_format(&[Bgra8Unorm, Rgb10a2Unorm]).unwrap(), Rgb10a2Unorm);

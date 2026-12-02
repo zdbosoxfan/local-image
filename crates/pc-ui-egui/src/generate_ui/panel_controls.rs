@@ -73,6 +73,20 @@ pub(super) fn note(ui: &egui::Ui, name: &'static str, response: &egui::Response)
     let _ = (ui, name, response);
 }
 
+/// Mean progress of the running jobs, and one "label: message" line per job for the tooltip.
+fn progress_summary(running: &[JobInfo]) -> (f32, String) {
+    let progress = running.iter().map(|job| job.progress).sum::<f32>() / running.len() as f32;
+    (progress, running.iter().map(|job| format!("{}: {}", job.label, job.message)).collect::<Vec<_>>().join("\n"))
+}
+
+/// The result history under a Results button, scrolled under `salt`.
+fn results_popup(app: &mut PhotocraftApp, button: &egui::Response, salt: &str) {
+    egui::Popup::from_toggle_button_response(button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        ui.set_width(280.0);
+        egui::ScrollArea::vertical().id_salt(salt).max_height(240.0).show(ui, |ui| results_ui(app, ui));
+    });
+}
+
 pub(super) fn show(app: &mut PhotocraftApp, parent: &mut egui::Ui, layout: &Layout, action: Action) {
     #[cfg(test)]
     parent.ctx().data_mut(|data| data.insert_temp(egui::Id::new("generate-pinned-hits"), Vec::<Hit>::new()));
@@ -104,10 +118,7 @@ pub(super) fn show(app: &mut PhotocraftApp, parent: &mut egui::Ui, layout: &Layo
             if browse_only {
                 let results = ui.small_button(tl!("RESULTS"));
                 note(ui, "results", &results);
-                egui::Popup::from_toggle_button_response(&results).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                    ui.set_width(280.0);
-                    egui::ScrollArea::vertical().id_salt("generate-pending-result-history").max_height(240.0).show(ui, |ui| results_ui(app, ui));
-                });
+                results_popup(app, &results, "generate-pending-result-history");
             }
             response.clicked()
         })
@@ -129,10 +140,8 @@ pub(super) fn show(app: &mut PhotocraftApp, parent: &mut egui::Ui, layout: &Layo
         )
         .on_hover_text(text);
     } else {
-        let progress = running.iter().map(|job| job.progress).sum::<f32>() / running.len() as f32;
-        let response = ui
-            .add(egui::ProgressBar::new(progress).show_percentage().desired_width(ui.available_width()))
-            .on_hover_text(running.iter().map(|job| format!("{}: {}", job.label, job.message)).collect::<Vec<_>>().join("\n"));
+        let (progress, details) = progress_summary(&running);
+        let response = ui.add(egui::ProgressBar::new(progress).show_percentage().desired_width(ui.available_width())).on_hover_text(details);
         note(&ui, "progress", &response);
         ui.ctx().request_repaint_after(Duration::from_millis(100));
     }
@@ -163,10 +172,7 @@ fn completion(app: &mut PhotocraftApp, ui: &mut egui::Ui, entry: &Entry) {
             ui.horizontal(|ui| {
                 let results = ui.small_button(tl!("RESULTS"));
                 note(ui, "results", &results);
-                egui::Popup::from_toggle_button_response(&results).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                    ui.set_width(280.0);
-                    egui::ScrollArea::vertical().id_salt("generate-result-history").max_height(240.0).show(ui, |ui| results_ui(app, ui));
-                });
+                results_popup(app, &results, "generate-result-history");
                 ui.add(egui::Label::new(RichText::new(&entry.name).size(11.0).color(t.text_dim)).truncate()).on_hover_text(entry.prompt());
             });
             ui.horizontal(|ui| {
@@ -196,7 +202,7 @@ pub(super) fn action(app: &PhotocraftApp) -> Action {
     let s = &app.ui.ai.generate;
     let has_doc = app.session.active().is_some();
     if s.mode == Mode::Upscale && !upscale_any() {
-        let ready = crate::ai_ui::enhance_ready(s.enhance_method, s.enhance_backend, s.upscale as u32);
+        let ready = crate::ai_ui::enhance_ready(s.enhance_method, s.enhance_backend);
         let warnings = ready.as_ref().err().cloned().into_iter().collect();
         return Action {
             label: tl!("Upscale").into(),
@@ -338,20 +344,11 @@ pub(super) fn show_compact(app: &mut PhotocraftApp, parent: &mut egui::Ui, layou
             let results = compact_button(ui, tl!("View"), results_width).on_hover_text(tl!("View generation results"));
             results.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tl!("View generation results")));
             note(ui, "results", &results);
-            egui::Popup::from_toggle_button_response(&results).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                ui.set_width(280.0);
-                egui::ScrollArea::vertical().id_salt("generate-compact-results-scroll").max_height(240.0).show(ui, |ui| results_ui(app, ui));
-            });
+            results_popup(app, &results, "generate-compact-results-scroll");
         }
         if !running.is_empty() {
-            let response = ui
-                .add(
-                    egui::ProgressBar::new(running.iter().map(|job| job.progress).sum::<f32>() / running.len() as f32)
-                        .show_percentage()
-                        .desired_width(38.0)
-                        .desired_height(18.0),
-                )
-                .on_hover_text(running.iter().map(|job| format!("{}: {}", job.label, job.message)).collect::<Vec<_>>().join("\n"));
+            let (progress, details) = progress_summary(&running);
+            let response = ui.add(egui::ProgressBar::new(progress).show_percentage().desired_width(38.0).desired_height(18.0)).on_hover_text(details);
             note(ui, "progress", &response);
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }

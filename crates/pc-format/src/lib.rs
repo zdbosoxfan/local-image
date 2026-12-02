@@ -203,7 +203,7 @@ pub fn read_thumbnail(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
     let src = store::ZipSource::new(bytes)?;
     let m = store::read_manifest(&src, &LoadOptions::default())?;
     match m.thumbnail {
-        Some(p) => Ok(Some(store::Source::get(&src, &p, 64 << 20)?)),
+        Some(p) => Ok(Some(store::Source::get(&src, &p, store::THUMB_READ_LIMIT)?)),
         None => Ok(None),
     }
 }

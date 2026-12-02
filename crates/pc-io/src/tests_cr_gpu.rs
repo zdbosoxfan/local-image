@@ -1,6 +1,7 @@
 //! Opt-in hardware regression for the editor's shared Develop bridge.
 use crate::develop_filter::*;
 use lightcraft_pipeline::{DeepSamples, OutputDepth, OutputSpace, RenderRequest, SourceInfo};
+use photocraft_cms::builtin::linear_rec2020;
 use std::sync::Arc;
 
 struct Shutdown;

@@ -25,7 +25,7 @@ fn area(path: &Path) -> f64 {
         .abs()
 }
 #[test]
-fn distort41_zero_intensity_and_zero_pressure_are_exact_identity_all_tools() {
+fn zero_intensity_and_zero_pressure_are_exact_identity_for_all_tools() {
     let mut p = square();
     p.subpaths.push(Subpath::polyline(&[(-100., 30.), (100., 30.)]).with_op(PathOp::Subtract));
     p.fill_rule = FillRule::EvenOdd;
@@ -40,7 +40,7 @@ fn distort41_zero_intensity_and_zero_pressure_are_exact_identity_all_tools() {
     }
 }
 #[test]
-fn distort41_bloat_and_pucker_area_is_monotone_with_intensity_and_repeated_dabs() {
+fn bloat_and_pucker_area_is_monotone_with_intensity_and_repeated_dabs() {
     let p = square();
     let original = area(&p);
     for kind in [Kind::Bloat, Kind::Pucker] {
@@ -71,7 +71,7 @@ fn distort41_bloat_and_pucker_area_is_monotone_with_intensity_and_repeated_dabs(
     }
 }
 #[test]
-fn distort41_warp_adaptively_bends_a_line_and_preserves_unreached_subpaths() {
+fn warp_adaptively_bends_a_line_and_preserves_unreached_subpaths() {
     let mut p = Path::new(vec![Subpath::polyline(&[(0., 0.), (200., 0.)]), Subpath::polyline(&[(0., 200.), (200., 200.)]).with_op(PathOp::Exclude)]);
     p.fill_rule = FillRule::EvenOdd;
     let out =
@@ -93,7 +93,7 @@ fn distort41_warp_adaptively_bends_a_line_and_preserves_unreached_subpaths() {
     assert!(out.subpaths[0].knots.iter().any(|k| k.anchor.y > 0.01), "narrow brush must find a long curve between sample locations");
 }
 #[test]
-fn distort41_noisy_tools_seed_repeatability_global_budget_and_256_generated_paths() {
+fn noisy_tools_repeat_per_seed_and_keep_global_budget_on_generated_paths() {
     for case in 0..256 {
         let points = (0..8)
             .map(|i| {
@@ -128,7 +128,7 @@ fn distort41_noisy_tools_seed_repeatability_global_budget_and_256_generated_path
     }
 }
 #[test]
-fn distort41_incremental_preview_equals_replay_and_pressure_scales_intensity() {
+fn incremental_preview_equals_replay_and_pressure_scales_intensity() {
     let p = square();
     let opts = Options { kind: Kind::Warp, use_pressure: true, simplify_on: true, ..Default::default() };
     let samples = [Sample::new(20., 0., 0.2), Sample::new(30., 8., 0.5), Sample::new(40., 4., 1.)];
@@ -143,7 +143,7 @@ fn distort41_incremental_preview_equals_replay_and_pressure_scales_intensity() {
     assert!(max_x(&high) > max_x(&low));
 }
 #[test]
-fn distort41_rejects_nonfinite_and_unbounded_settings_samples_and_work() {
+fn rejects_nonfinite_and_unbounded_settings_samples_and_work() {
     let p = square();
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1., 1_000_001.] {
         assert!(apply(&p, &[Sample::new(0., 0., 1.)], Options { intensity: value, ..Default::default() }, 0).is_err());
@@ -157,7 +157,7 @@ fn distort41_rejects_nonfinite_and_unbounded_settings_samples_and_work() {
 }
 
 #[test]
-fn review_liquify_exact_dab_budget_and_failed_append_are_atomic() {
+fn exact_dab_budget_and_failed_append_are_atomic() {
     let mut stroke = Stroke::new(square(), Options { intensity: 0., ..Options::new(Kind::Bloat) }, 0).unwrap();
     for _ in 0..MAX_DABS {
         stroke.push(Sample::new(0., 0., 1.)).unwrap();
@@ -169,7 +169,7 @@ fn review_liquify_exact_dab_budget_and_failed_append_are_atomic() {
     assert_eq!(stroke.path().unwrap(), before);
 }
 #[test]
-fn review_liquify_flat_far_contours_are_culled() {
+fn flat_far_contours_are_culled() {
     let line = photocraft_pathops::to_geometry(&Path::new(vec![Subpath::polyline(&[(0., 200.), (100., 200.)])]));
     assert!(!kernel::touches(&line.subpaths[0], kurbo::Rect::new(-20., -20., 20., 20.)));
     assert!(kernel::touches(&line.subpaths[0], kurbo::Rect::new(-20., 190., 20., 210.)));

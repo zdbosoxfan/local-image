@@ -107,8 +107,7 @@ impl Match {
 /// `pattern` against a file name: `*`-separated parts occur in order (case-insensitive); a
 /// leading `!` means the token must not occur.
 pub fn name_matches(pattern: &str, name: &str) -> bool {
-    let n = name.to_ascii_lowercase().replace('\\', "/");
-    let n = n.rsplit('/').next().unwrap_or(&n);
+    let n = crate::stem::basename(name).to_ascii_lowercase();
     if let Some(neg) = pattern.strip_prefix('!') {
         return !n.contains(&neg.to_ascii_lowercase());
     }
@@ -298,8 +297,7 @@ fn base_model_name(v: &str) -> &str {
 
 /// A LoRA's architecture from its name alone.
 pub fn lora_by_name(reg: &Registry, name: &str) -> Option<Match> {
-    let normalized = name.to_ascii_lowercase().replace('\\', "/");
-    let basename = normalized.rsplit('/').next().unwrap_or(&normalized);
+    let basename = crate::stem::basename(name).to_ascii_lowercase();
     for (f, d) in blocks(reg) {
         if d.lora.as_ref().is_some_and(|l| {
             l.kohya_prefixes.iter().any(|p| {

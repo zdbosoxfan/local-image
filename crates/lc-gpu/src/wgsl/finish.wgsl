@@ -9,7 +9,7 @@ fn mask_alpha(m:u32,i:u32)->f32 {
     let k=P[F_ALPHA_OFF]+2u*m; let offset=bitcast<u32>(aux[k]);
     if(offset==0xffffffffu){return aux[k+1u];} return masks[offset+i];
 }
-fn alpha_at(layer:u32,i:u32,n:u32)->f32 {return mask_alpha(descriptor(layer,0u),i);}
+fn alpha_at(layer:u32,i:u32)->f32 {return mask_alpha(descriptor(layer,0u),i);}
 fn layer_context(layer:u32){parameter_offset=descriptor(layer,1u);layer_sharp1=descriptor(layer,4u);layer_sharp2=descriptor(layer,5u);}
 fn clear_context(){parameter_offset=0u;layer_sharp1=0u;layer_sharp2=0u;}
 // The per-pixel stage: a straight port of `lightcraft_pipeline::finish` (keep in step with it).
@@ -45,8 +45,7 @@ fn chroma_scale(o: f32) -> f32 {
     return a + (b - a) * t;
 }
 
-// Unified tone (`tone2::tone_px`): darktable sigmoid's per-channel curve with its hue and
-// energy preservation, then a camera curve's chroma scale.
+// Desaturate `r` towards its luminance until every channel is in 0..1 (`finish::gamut_map`).
 fn gamut(r: vec3<f32>, weights: vec3<f32>) -> vec3<f32> {
     let yy = clamp(dot(weights, r), 0.0, 1.0);
     var t = 1.0;
@@ -58,6 +57,8 @@ fn gamut(r: vec3<f32>, weights: vec3<f32>) -> vec3<f32> {
     return r;
 }
 
+// Unified tone (`tone2::tone_px`): darktable sigmoid's per-channel curve with its hue and
+// energy preservation, then a camera curve's chroma scale.
 fn tone_v2(c0: vec3<f32>) -> vec3<f32> {
     if (fu(F_MODE) == 2u) { return c0; }
     // `scene_gamut_knee`, then `desaturate_negative`
@@ -326,11 +327,6 @@ fn grain_noise(x: f32, y: f32, seed: u32) -> f32 {
     return a + (b - a) * v;
 }
 
-// Compatibility adapter: Develop's bytes retain the CPU reference's exact TPDF hash.
-fn enc8(v: f32, x: u32, y: u32, channel: u32) -> u32 {
-    return li_dither8(v, vec2(x, y));
-}
-
 fn working_curve(channel:u32, x:f32)->f32 {
     let q=curve(channel,x);
     if(fu(F_MODE)==1u || fu(F_MODE)==2u){return q+x-clamp(x,0.0,1.0);}
@@ -398,7 +394,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var d = raw;
     if (fu(F_MODE) != 3u) {
     for(var layer=0u;layer<P[F_NLAYER];layer++){
-        let alpha=alpha_at(layer,i,n);let offset=descriptor(layer,3u);
+        let alpha=alpha_at(layer,i);let offset=descriptor(layer,3u);
         if(alpha>0.0 && offset!=0xffffffffu){let j=offset+3u*i;let q=vec3<f32>(masks[j],masks[j+1u],masks[j+2u]);raw=raw+(q-raw)*alpha;}
     }
     var c=raw;
@@ -465,7 +461,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     var layer_scene=false;
     for(var layer=0u;layer<P[F_NLAYER];layer++){
-        let alpha=alpha_at(layer,i,n);
+        let alpha=alpha_at(layer,i);
         if(alpha>0.0 && (descriptor(layer,2u)&1u)!=0u){
             layer_scene=true;layer_context(layer);let strength=clamp(ff(F_DEHAZE),-1.0,1.0);clear_context();
             if(strength!=0.0 && fu(F_HAS_DARK)!=0u){let q=dehaze_finish(c,strength,dark[i+select(0u,n,strength<0.0)]);c=c+(q-c)*alpha;}
@@ -483,7 +479,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     for(var layer=0u;layer<P[F_NLAYER];layer++){
-        let alpha=alpha_at(layer,i,n);
+        let alpha=alpha_at(layer,i);
         if(alpha>0.0 && (descriptor(layer,2u)&1u)!=0u){layer_context(layer);var q=c;
             if(fu(F_LAYER_WB)!=0u){let mat=array<vec3<f32>,3>(vec3<f32>(ff(F_LAYER_M),ff(F_LAYER_M+1u),ff(F_LAYER_M+2u)),vec3<f32>(ff(F_LAYER_M+3u),ff(F_LAYER_M+4u),ff(F_LAYER_M+5u)),vec3<f32>(ff(F_LAYER_M+6u),ff(F_LAYER_M+7u),ff(F_LAYER_M+8u)));
                 q=max(mul3(mat,q),vec3<f32>(0.0));}
@@ -544,7 +540,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     for(var layer=0u;layer<P[F_NLAYER];layer++){
-        let alpha=alpha_at(layer,i,n);
+        let alpha=alpha_at(layer,i);
         if(alpha>0.0 && (descriptor(layer,2u)&2u)!=0u){layer_context(layer);var dl=0.0;
             let hh=ff(F_HL);let ss=ff(F_SH);let ws=1.0-sstep(-4.8,0.3,base);let wh=sstep(-1.0,2.8,base);dl+=ss*1.7*ws*sqrt(ws)+hh*1.7*wh;
             if(ff(F_CLAR)!=0.0 && fu(F_HAS_CLAR)!=0u){let det=clamp(l_pre-clar[i],-2.5,2.5);let q=base/3.2;let mid=exp(-(q*q));dl+=ff(F_CLAR)*0.85*det*(0.35+0.65*mid);}
@@ -561,7 +557,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     for(var layer=0u;layer<P[F_NLAYER];layer++){
-        let alpha=alpha_at(layer,i,n);if(alpha>0.0 && (descriptor(layer,2u)&4u)!=0u){layer_context(layer);let q=tone_v2(c);clear_context();d=d+(q-d)*alpha;}
+        let alpha=alpha_at(layer,i);if(alpha>0.0 && (descriptor(layer,2u)&4u)!=0u){layer_context(layer);let q=tone_v2(c);clear_context();d=d+(q-d)*alpha;}
     }
     // Colour
     d = color_ops(d, lt[11], lt[12]);
@@ -571,17 +567,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     for(var layer=0u;layer<P[F_NLAYER];layer++){
-        let alpha=alpha_at(layer,i,n);if(alpha>0.0 && (descriptor(layer,2u)&8u)!=0u){layer_context(layer);let q=color_ops(d,0.0,0.0);clear_context();d=d+(q-d)*alpha;}
+        let alpha=alpha_at(layer,i);if(alpha>0.0 && (descriptor(layer,2u)&8u)!=0u){layer_context(layer);let q=color_ops(d,0.0,0.0);clear_context();d=d+(q-d)*alpha;}
     }
     d = apply_vignette(d,x,y);
     for(var layer=0u;layer<P[F_NLAYER];layer++){
-        let alpha=alpha_at(layer,i,n);
+        let alpha=alpha_at(layer,i);
         if(alpha>0.0 && (descriptor(layer,2u)&16u)!=0u){layer_context(layer);let q=apply_vignette(d,x,y);clear_context();d=d+(q-d)*alpha;}
     }
 
     if (fu(F_CURVES) != 0u) { d = curve_working(d); }
     for(var layer=0u;layer<P[F_NLAYER];layer++){
-        let alpha=alpha_at(layer,i,n);if(alpha>0.0 && (descriptor(layer,2u)&32u)!=0u){layer_context(layer);let q=curve_working(d);clear_context();d=d+(q-d)*alpha;}
+        let alpha=alpha_at(layer,i);if(alpha>0.0 && (descriptor(layer,2u)&32u)!=0u){layer_context(layer);let q=curve_working(d);clear_context();d=d+(q-d)*alpha;}
     }
 
     }
@@ -638,7 +634,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var e = vec3<f32>(encode_srgb(r.x), encode_srgb(r.y), encode_srgb(r.z));
     e = apply_grain(e,x,y);
     for(var layer=0u;layer<P[F_NLAYER];layer++){
-        let alpha=alpha_at(layer,i,n);
+        let alpha=alpha_at(layer,i);
         if(alpha>0.0 && (descriptor(layer,2u)&64u)!=0u){layer_context(layer);let q=apply_grain(e,x,y);clear_context();e=e+(q-e)*alpha;}
     }
     if (P[F_DEPTH] == 2u) {
@@ -650,7 +646,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         out[n + 3u*i + 2u] = bitcast<u32>(q.z);
     }
     e = vec3<f32>(out_encode(e.x), out_encode(e.y), out_encode(e.z));
-    out[i] = enc8(e.x, x, y, 0u) | (enc8(e.y, x, y, 1u) << 8u) | (enc8(e.z, x, y, 2u) << 16u) | (255u << 24u);
+    let pixel = vec2(x, y);
+    out[i] = li_dither8(e.x, pixel) | (li_dither8(e.y, pixel) << 8u) | (li_dither8(e.z, pixel) << 16u) | (255u << 24u);
     if (P[F_DEPTH] == 1u) {
         // Match finish_deep: rounded encoded RGB, without the preview's 8-bit dither.
         let q = vec3<u32>(clamp(e, vec3<f32>(0.0), vec3<f32>(1.0)) * 65535.0 + 0.5);
@@ -731,7 +728,7 @@ fn sharp_b2(i:u32,n:u32)->f32 {if(layer_sharp2!=0u){return masks[layer_sharp2+i]
 fn sharp_delta(amount:f32,l_pre:f32,x:u32,y:u32)->f32 {
     let w=fu(F_W);let h=fu(F_H);let i=y*w+x;let n=w*h;var delta=0.0;
     if(amount!=0.0 && (select(fu(F_HAS_SHARP)!=0u,layer_sharp2!=0u,parameter_offset!=0u))) {
-        let n=w*h;let h1=l_pre-sharp_b1(i,n);
+        let h1=l_pre-sharp_b1(i,n);
         if(amount<0.0) {delta+=max(amount,-1.0)*h1;}
         else {
             let hb=sharp_b1(i,n)-sharp_b2(i,n);let detail=h1+ff(F_SHARP_D)*(h1-hb);

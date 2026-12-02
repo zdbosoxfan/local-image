@@ -73,8 +73,7 @@ pub fn export_document_background(
     }
     let mut text = packages::vector_export_job::font_snapshot(&cancel).map_err(map)?;
     interrupt.progress(0.05);
-    let ext = std::path::Path::new(name).extension().and_then(|s| s.to_str()).unwrap_or(name).to_ascii_lowercase();
-    let result = if matches!(ext.as_str(), "pcraft" | "psd" | "psb") || matches!(ext.as_str(), "tif" | "tiff") && options.tiff_layers {
+    let result = if layered_save(name, options) {
         let projection = Projection { text: RefCell::new(text), cancel: &cancel };
         photocraft_io::export_with_projection(source, name, options, Some(&projection))
     } else {

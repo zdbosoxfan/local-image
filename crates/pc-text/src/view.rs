@@ -2,8 +2,14 @@
 //! Drawing semantics adapted from pc-text/src/render.rs in Local Image's PhotoCraft
 //! import c18d18cf613422fe08d31001e1f803cf8ef7dd68 (MIT OR Apache-2.0).
 //! Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors.
+use super::layout::TextLayout;
+use super::raster::{Coverage, LineSink, Xform};
+use super::render::{color_in, composite, draw, unpremultiply};
+use super::warp::Warp;
+use photocraft_color::Color;
 use photocraft_color::PixelFormat;
 use photocraft_doc::TextLayer;
+use photocraft_doc::text::AntiAlias;
 use photocraft_geom::{Affine, Rect};
 use photocraft_raster::Surface;
 
@@ -64,12 +70,6 @@ pub fn render_layout_view(layout: &super::TextLayout, layer: &TextLayer, format:
 
 // Drawing is shared with this crate's render.rs: the existing skrifa outlines and
 // exact-area Coverage; no new shaping or vector rasterizer.
-use super::layout::TextLayout;
-use super::raster::{Coverage, LineSink, Xform};
-use super::render::{color_in, draw};
-use super::warp::Warp;
-use photocraft_color::Color;
-use photocraft_doc::text::AntiAlias;
 #[derive(Clone, Copy)]
 struct ProjectedLine {
     a: (f64, f64),
@@ -114,8 +114,8 @@ fn project_lines(layout: &TextLayout, transform: &Affine, warp: Option<&Warp>) -
 fn rasterize_tile(projected: &[ProjectedColor], format: PixelFormat, antialias: AntiAlias, rect: Rect) -> Vec<f32> {
     let (w, h) = (rect.width() as usize, rect.height() as usize);
     let n = format.mode.color_channels();
-    let stride = n + 1;
-    let mut acc = vec![0.0; w * h * stride];
+    let mut acc = vec![0.0; w * h * (n + 1)];
+    let whole = Rect::new(0, 0, w as i32, h as i32);
     for group in projected {
         let c = group.color;
         let mut cov = Coverage::new(w, h);
@@ -126,36 +126,35 @@ fn rasterize_tile(projected: &[ProjectedColor], format: PixelFormat, antialias: 
             let local = |p: (f64, f64)| (p.0 - f64::from(rect.x0), p.1 - f64::from(rect.y0));
             cov.line(local(line.a), local(line.b));
         }
-        let cov = cov.finish();
-        let comps = color_in(&format, &c);
-        let alpha = c.alpha.clamp(0.0, 1.0);
-        for (i, cv) in cov.into_iter().enumerate() {
-            let cv = if antialias == AntiAlias::None { if cv >= 0.5 { 1.0 } else { 0.0 } } else { cv };
-            let a = cv * alpha;
-            if a <= 0.0 {
-                continue;
-            }
-            let px = &mut acc[i * stride..(i + 1) * stride];
-            for j in 0..n {
-                px[j] = comps[j] * a + px[j] * (1.0 - a);
-            }
-            px[n] = a + px[n] * (1.0 - a);
-        }
+        composite(&mut acc, w, whole, &cov.finish(), &color_in(&format, &c), c.alpha.clamp(0.0, 1.0), antialias);
     }
-    for px in acc.chunks_exact_mut(stride) {
-        let a = px[n];
-        if a > 0.0 {
-            for v in &mut px[..n] {
-                *v = (*v / a).clamp(0.0, 1.0);
-            }
-        }
-    }
+    unpremultiply(&mut acc, n, format.sample);
     acc
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rasterizes `layout` along a straight line at y = 30, so it lands where the view draws it.
+    fn on_path_surface(layout: &super::super::TextLayout, antialias: AntiAlias, clip: Rect) -> Surface {
+        struct Line;
+        impl super::super::on_path::Curve for Line {
+            fn length(&self) -> f64 {
+                200.
+            }
+            fn closed(&self) -> bool {
+                false
+            }
+            fn sample(&self, s: f64) -> (photocraft_geom::Point, photocraft_geom::Point) {
+                (photocraft_geom::Point::new(s, 30.), photocraft_geom::Point::new(1., 0.))
+            }
+        }
+        let options = photocraft_doc::vector_design::text::PathText { path: Default::default(), start: 0., end: 1., flip: false, align: Default::default() };
+        let placed = super::super::on_path::place(layout.clone(), &Line, &options, photocraft_doc::text::TextAlign::Left).unwrap();
+        super::super::on_path::rasterize(&placed, &Affine::IDENTITY, PixelFormat::RGBA32F, antialias, clip).unwrap().surface
+    }
+
     #[test]
     fn scaled_type_matches_shaped_document_with_post_transform_and_preserves_source() {
         let mut engine = super::super::TextEngine::new();
@@ -174,7 +173,7 @@ mod tests {
         assert!(render_text_view(&mut engine, &invalid, 72.0, PixelFormat::RGBA8, clip, 4.0).is_err());
     }
     #[test]
-    fn bugfix_vector_overlapping_native_text_preserves_run_paint_order() {
+    fn overlapping_runs_keep_paint_order_in_view_native_and_on_path_rasters() {
         use photocraft_doc::{
             Color,
             text::{AntiAlias, TextRun},
@@ -196,22 +195,7 @@ mod tests {
             let clip = Rect::new(0, 0, 64, 64);
             let view = render_layout_view(&layout, &layer, PixelFormat::RGBA32F, clip, 1.).unwrap();
             let native = super::super::render::rasterize(&layout, &layer.transform, PixelFormat::RGBA32F, layer.antialias).surface;
-            struct Line;
-            impl super::super::on_path::Curve for Line {
-                fn length(&self) -> f64 {
-                    200.
-                }
-                fn closed(&self) -> bool {
-                    false
-                }
-                fn sample(&self, s: f64) -> (photocraft_geom::Point, photocraft_geom::Point) {
-                    (photocraft_geom::Point::new(s, 30.), photocraft_geom::Point::new(1., 0.))
-                }
-            }
-            let options =
-                photocraft_doc::vector_design::text::PathText { path: Default::default(), start: 0., end: 1., flip: false, align: Default::default() };
-            let on_path = super::super::on_path::place(layout.clone(), &Line, &options, photocraft_doc::text::TextAlign::Left).unwrap();
-            let on_path = super::super::on_path::rasterize(&on_path, &Affine::IDENTITY, PixelFormat::RGBA32F, layer.antialias, clip).unwrap().surface;
+            let on_path = on_path_surface(&layout, layer.antialias, clip);
             for surface in [view, native, on_path] {
                 let pixels = surface.read_region(clip);
                 let solid: Vec<_> = pixels.as_chunks::<4>().0.iter().filter(|p| p[3] > if alpha == 1. { 0.999 } else { 0.87 }).collect();
@@ -222,14 +206,38 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn view_and_on_path_keep_hdr_and_signed_float_text_colors() {
+        use photocraft_doc::text::{CharStyle, TextRun};
+        let mut engine = super::super::TextEngine::new();
+        for alpha in [1., 0.4] {
+            let color = Color::rgba(2.5, -0.25, 0.5, alpha);
+            let style = CharStyle { size_pt: 24., color, ..Default::default() };
+            let layer = TextLayer { text: "HDR".into(), runs: vec![TextRun { len: 3, style }], transform: Affine::translate(0., 30.), ..Default::default() };
+            let layout = engine.layout(&layer, 72.);
+            let clip = Rect::new(0, 0, 128, 64);
+            let view = render_layout_view(&layout, &layer, PixelFormat::RGBA32F, clip, 1.).unwrap();
+            let on_path = on_path_surface(&layout, layer.antialias, clip);
+            for (name, surface) in [("view", view), ("on_path", on_path)] {
+                let pixels = surface.read_region(clip);
+                let covered: Vec<_> = pixels.as_chunks::<4>().0.iter().filter(|p| p[3] > 0.01).collect();
+                assert!(covered.len() > 50, "{name}: {} covered pixels", covered.len());
+                for p in covered {
+                    for channel in 0..3 {
+                        assert!((p[channel] - color.c[channel]).abs() < 1e-5, "{name}, alpha={alpha}, pixel={p:?}");
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tile_tests {
     use super::*;
     #[test]
-    fn dsfix_overlapping_glyphs_composite_in_layout_order_and_cull_distant_items() {
+    fn overlapping_glyphs_composite_in_layout_order_and_cull_distant_items() {
         let mut engine = super::super::TextEngine::new();
         let text = TextLayer { text: "HHH".into(), size_pt: 24., ..Default::default() };
         let mut layout = engine.layout(&text, 72.);
@@ -247,8 +255,7 @@ mod dsfix_tests {
         let far = Rect::new(256, 0, 512, 256);
         assert!(projected.iter().flat_map(|group| &group.lines).all(|line| line.a.0.max(line.b.0) < f64::from(far.x0)));
         let layer = TextLayer { transform, ..text };
-        // The current view rejects the complete clipped ink bounds before it
-        // projects outlines; no font opening/flattening occurs per tile.
+        // The view rejects ink outside the clip before projecting outlines, so no tile opens fonts.
         assert!(render_layout_view(&layout, &layer, PixelFormat::RGBA32F, far, 1.).unwrap().content_bounds().is_empty());
         let pixels = rasterize_tile(&projected, PixelFormat::RGBA32F, AntiAlias::None, Rect::new(0, 0, 64, 64));
         let solid: Vec<_> = pixels.as_chunks::<4>().0.iter().filter(|p| p[3] > 0.999).collect();

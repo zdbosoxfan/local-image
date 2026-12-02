@@ -3,8 +3,8 @@
 //! icon. The text is one table, [`entry`], so nothing is scattered through the toolbar code.
 //!
 //! Interface › Tool tips picks Rich (this), Simple (the name and shortcut in a plain tooltip) or
-//! Off. Timing is Photoshop's: a short delay before the first tip, then moving to another tool
-//! shows its tip straight away; the tip hides while a button is held (a drag, a long press) and
+//! Off. Timing, size and the shortcut chip are shared with Library/Develop
+//! ([`li_ui_kit::tool_tip`]); the tip hides while a button is held (a drag, a long press) and
 //! while a flyout is open.
 //!
 //! Every gesture line was read off the tool's implementation (the modifier tables in `canvas`,
@@ -13,22 +13,13 @@
 //! Modifier names are the platform's (`⌥`/`Alt`, `⇧`/`Shift`, `⌘`/`Ctrl`).
 
 use egui::{Area, Frame, Id, Order, Response, Sense, Stroke, vec2};
+use li_ui_kit::tool_tip::{ICON, MAX_WIDTH, chip};
 use photocraft_algo::liquify::LiquifyTool;
 use photocraft_engine::prefs::ToolTips;
 
 use crate::icons;
 use crate::state::Tool;
 use crate::theme::Tokens;
-
-/// Seconds before the first tip opens.
-pub const DELAY: f64 = 0.5;
-/// A tip counts as still open this long after it was last drawn: moving on to the next tool in
-/// that time shows its tip at once.
-pub const LINGER: f64 = 0.3;
-/// Widest a tip gets.
-pub const MAX_WIDTH: f32 = 320.0;
-/// Size of the icon slot at the left of a tip (coloured icons will fill it later).
-pub const ICON: f32 = 32.0;
 
 /// The words of one tip.
 pub struct Entry {
@@ -48,56 +39,80 @@ fn e(blurb: &str, how: &[&str]) -> Entry {
 /// The tip text of `tool`. Exhaustive, so a new tool cannot ship without one.
 pub fn entry(tool: Tool) -> Entry {
     let mut entry = match tool {
-        Tool::PointTransform => e(li_i18n::t("Point Transform Tool"), &[]),
-        Tool::VectorPencil => e(li_i18n::t("Vector Pencil Tool"), &[]),
-        Tool::VectorBrush => e(li_i18n::t("Vector Brush Tool"), &[]),
-        Tool::Smooth => e(li_i18n::t("Smooth Tool"), &[]),
-        Tool::PathEraser => e(li_i18n::t("Path Eraser Tool"), &[]),
-        Tool::Join => e(li_i18n::t("Join Tool"), &[]),
-        Tool::Corner => e(li_i18n::t("Corner Tool"), &[]),
-        Tool::RoundedRectangle => e(li_i18n::t("Rounded Rectangle Tool"), &[]),
-        Tool::Star => e(li_i18n::t("Star Tool"), &[]),
-        Tool::DoubleStar => e(li_i18n::t("Double Star Tool"), &[]),
-        Tool::SquareStar => e(li_i18n::t("Square Star Tool"), &[]),
-        Tool::Trapezoid => e(li_i18n::t("Trapezoid Tool"), &[]),
-        Tool::Diamond => e(li_i18n::t("Diamond Tool"), &[]),
-        Tool::Donut => e(li_i18n::t("Donut Tool"), &[]),
-        Tool::Pie => e(li_i18n::t("Pie Tool"), &[]),
-        Tool::Segment => e(li_i18n::t("Segment Tool"), &[]),
-        Tool::Arrow => e(li_i18n::t("Arrow Tool"), &[]),
-        Tool::Callout => e(li_i18n::t("Callout Tool"), &[]),
-        Tool::Cog => e(li_i18n::t("Cog Tool"), &[]),
-        Tool::Heart => e(li_i18n::t("Heart Tool"), &[]),
-        Tool::Tear => e(li_i18n::t("Tear Tool"), &[]),
-        Tool::Crescent => e(li_i18n::t("Crescent Tool"), &[]),
-        Tool::Cloud => e(li_i18n::t("Cloud Tool"), &[]),
-        Tool::Spiral => e(li_i18n::t("Spiral Tool"), &[]),
-        Tool::Arc => e(li_i18n::t("Arc Tool"), &[]),
-        Tool::RectGrid => e(li_i18n::t("Rectangular Grid Tool"), &[]),
-        Tool::PolarGrid => e(li_i18n::t("Polar Grid Tool"), &[]),
-        Tool::VectorFill => e(li_i18n::t("Vector Fill Tool"), &[]),
-        Tool::Transparency => e(li_i18n::t("Transparency Tool"), &[]),
-        Tool::ShapeBuilder => e(li_i18n::t("Shape Builder Tool"), &[]),
-        Tool::Contour => e(li_i18n::t("Contour Tool"), &[]),
-        Tool::Knife => e(li_i18n::t("Knife Tool"), &[]),
-        Tool::Scissors => e(li_i18n::t("Scissors Tool"), &[]),
-        Tool::LineCut => e(li_i18n::t("Line Cut Tool"), &[]),
-        Tool::Width => e(li_i18n::t("Width Tool"), &[]),
-        Tool::ArtText => e(li_i18n::t("Artistic Text Tool"), &[]),
-        Tool::FrameText => e(li_i18n::t("Frame Text Tool"), &[]),
-        Tool::TextOnPath => e(li_i18n::t("Text on Path Tool"), &[]),
-        Tool::Blend => e(li_i18n::t("Blend Tool"), &[]),
-        Tool::Repeat => e(li_i18n::t("Repeat Tool"), &[]),
-        Tool::Envelope => e(li_i18n::t("Envelope Tool"), &[]),
-        Tool::VectorCrop => e(li_i18n::t("Vector Crop Tool"), &[]),
-        Tool::Artboard => e(li_i18n::t("Artboard Tool"), &[]),
-        Tool::GroupSelection => e(li_i18n::t("Group Selection Tool"), &[]),
-        Tool::VectorMagicWand => e(li_i18n::t("Vector Magic Wand Tool"), &[]),
-        Tool::VectorLasso => e(li_i18n::t("Vector Lasso Tool"), &[]),
-        Tool::Curvature => e(li_i18n::t("Curvature Tool"), &[]),
-        Tool::AddAnchor => e(li_i18n::t("Add Anchor Tool"), &[]),
-        Tool::DeleteAnchor => e(li_i18n::t("Delete Anchor Tool"), &[]),
-        Tool::AnchorPoint => e(li_i18n::t("Anchor Point Tool"), &[]),
+        // Vector tools take their tip from their shared-tool handler, below.
+        Tool::PointTransform
+        | Tool::VectorPencil
+        | Tool::VectorBrush
+        | Tool::Smooth
+        | Tool::PathEraser
+        | Tool::Join
+        | Tool::Corner
+        | Tool::RoundedRectangle
+        | Tool::Star
+        | Tool::DoubleStar
+        | Tool::SquareStar
+        | Tool::Trapezoid
+        | Tool::Diamond
+        | Tool::Donut
+        | Tool::Pie
+        | Tool::Segment
+        | Tool::Arrow
+        | Tool::Callout
+        | Tool::Cog
+        | Tool::Heart
+        | Tool::Tear
+        | Tool::Crescent
+        | Tool::Cloud
+        | Tool::Spiral
+        | Tool::Arc
+        | Tool::RectGrid
+        | Tool::PolarGrid
+        | Tool::VectorFill
+        | Tool::Transparency
+        | Tool::ShapeBuilder
+        | Tool::Contour
+        | Tool::Knife
+        | Tool::Scissors
+        | Tool::LineCut
+        | Tool::Width
+        | Tool::ArtText
+        | Tool::FrameText
+        | Tool::TextOnPath
+        | Tool::Blend
+        | Tool::Repeat
+        | Tool::Envelope
+        | Tool::VectorCrop
+        | Tool::Artboard
+        | Tool::GroupSelection
+        | Tool::VectorMagicWand
+        | Tool::VectorLasso
+        | Tool::Curvature
+        | Tool::AddAnchor
+        | Tool::DeleteAnchor
+        | Tool::AnchorPoint
+        | Tool::Rotate
+        | Tool::Reflect
+        | Tool::Scale
+        | Tool::Shear
+        | Tool::Reshape
+        | Tool::FreeTransform
+        | Tool::StylePicker
+        | Tool::BlobBrush
+        | Tool::VectorEraser
+        | Tool::VectorWarp
+        | Tool::VectorTwirl
+        | Tool::VectorPucker
+        | Tool::VectorBloat
+        | Tool::Scallop
+        | Tool::Crystallize
+        | Tool::Wrinkle
+        | Tool::VectorPuppetWarp
+        | Tool::LivePaintBucket
+        | Tool::VectorFloodFill
+        | Tool::LivePaintSelection
+        | Tool::Mesh
+        | Tool::Measure
+        | Tool::Area => e("", &[]),
         Tool::RotateView => e(
             tl!("Turns the view of the canvas without changing the image."),
             &[
@@ -105,29 +120,6 @@ pub fn entry(tool: Tool) -> Entry {
                 tl!("Type a View angle in the options bar, or click Reset View to straighten the view."),
             ],
         ),
-        Tool::Rotate => e(li_i18n::t("Rotate Tool"), &[]),
-        Tool::Reflect => e(li_i18n::t("Reflect Tool"), &[]),
-        Tool::Scale => e(li_i18n::t("Scale Tool"), &[]),
-        Tool::Shear => e(li_i18n::t("Shear Tool"), &[]),
-        Tool::Reshape => e(li_i18n::t("Reshape Tool"), &[]),
-        Tool::FreeTransform => e(li_i18n::t("Free Transform Tool"), &[]),
-        Tool::StylePicker => e(li_i18n::t("Style Picker Tool"), &[]),
-        Tool::BlobBrush => e(li_i18n::t("Blob Brush Tool"), &[]),
-        Tool::VectorEraser => e(li_i18n::t("Vector Eraser Tool"), &[]),
-        Tool::VectorWarp => e(li_i18n::t("Warp Tool"), &[]),
-        Tool::VectorTwirl => e(li_i18n::t("Twirl Tool"), &[]),
-        Tool::VectorPucker => e(li_i18n::t("Pucker Tool"), &[]),
-        Tool::VectorBloat => e(li_i18n::t("Bloat Tool"), &[]),
-        Tool::Scallop => e(li_i18n::t("Scallop Tool"), &[]),
-        Tool::Crystallize => e(li_i18n::t("Crystallize Tool"), &[]),
-        Tool::Wrinkle => e(li_i18n::t("Wrinkle Tool"), &[]),
-        Tool::VectorPuppetWarp => e(li_i18n::t("Puppet Warp Tool"), &[]),
-        Tool::LivePaintBucket => e(li_i18n::t("Live Paint Bucket Tool"), &[]),
-        Tool::VectorFloodFill => e(li_i18n::t("Vector Flood Fill Tool"), &[]),
-        Tool::LivePaintSelection => e(li_i18n::t("Live Paint Selection Tool"), &[]),
-        Tool::Mesh => e(li_i18n::t("Mesh Tool"), &[]),
-        Tool::Measure => e(li_i18n::t("Measure Tool"), &[]),
-        Tool::Area => e(li_i18n::t("Area Tool"), &[]),
 
         Tool::Move => e(
             tl!("Moves the selected layers or the selection."),
@@ -394,15 +386,6 @@ pub fn shortcut(session: &photocraft_engine::Session, tool: Tool) -> Option<Stri
     crate::shortcuts::tool_shortcut(session, tool).map(|s| crate::shortcuts::pretty(&s))
 }
 
-/// Per-frame hover memory, in the context's temp data.
-#[derive(Clone, Copy, Default)]
-struct Hover {
-    /// The button the pointer is on and since when.
-    over: Option<(Id, f64)>,
-    /// When a tip was last drawn.
-    shown: Option<f64>,
-}
-
 /// What a tip shows, independent of which tool strip it belongs to.
 pub struct Spec {
     pub title: String,
@@ -569,10 +552,8 @@ fn attach_spec(
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, resp.enabled(), title));
     let blocked = blocked || ui.ctx().input(|i| i.pointer.any_down()) || egui::Popup::is_any_open(ui.ctx());
     if !on || style == ToolTips::Off || blocked {
-        ui.ctx().data_mut(|d| {
-            d.remove::<Hover>(Id::new("tool-tip-hover"));
-            d.remove::<Shown>(Id::new("tool-tip-shown"));
-        });
+        li_ui_kit::tool_tip::forget(ui.ctx(), Id::new("tool-tip-hover"));
+        ui.ctx().data_mut(|d| d.remove::<Shown>(Id::new("tool-tip-shown")));
         return;
     }
     if style == ToolTips::Simple {
@@ -583,31 +564,9 @@ fn attach_spec(
         resp.clone().on_hover_text(tip);
         return;
     }
-    let ctx = ui.ctx();
-    let now = ctx.input(|i| i.time);
-    let mem_id = Id::new("tool-tip-hover");
-    let mut mem: Hover = ctx.data(|d| d.get_temp(mem_id)).unwrap_or_default();
-    if !resp.hovered() {
-        if mem.over.is_some_and(|(id, _)| id == resp.id) {
-            mem.over = None;
-            ctx.data_mut(|d| d.insert_temp(mem_id, mem));
-        }
-        return;
-    }
-    let since = match mem.over {
-        Some((id, t0)) if id == resp.id => t0,
-        _ => {
-            mem.over = Some((resp.id, now));
-            now
-        }
-    };
-    if mem.shown.is_some_and(|last| now - last < LINGER) || now - since >= DELAY {
-        mem.shown = Some(now);
+    if li_ui_kit::tool_tip::due(ui.ctx(), Id::new("tool-tip-hover"), resp.id, resp.hovered()) {
         draw(ui, resp, &make());
-    } else {
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64((DELAY - (now - since)).max(0.01)));
     }
-    ctx.data_mut(|d| d.insert_temp(mem_id, mem));
 }
 
 /// What the open tip says (title, shortcut, sentence, how-to lines, group), for tests and
@@ -658,7 +617,7 @@ fn draw(ui: &egui::Ui, resp: &Response, sp: &Spec) {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(egui::RichText::new(&sp.title).font(crate::theme::semibold(13.5)).color(t.text));
                             if let Some(k) = &sp.key {
-                                chip(ui, &t, k);
+                                chip(ui, k, crate::theme::semibold(11.5), t.text, t.field, t.field_border);
                             }
                         });
                         ui.add_space(2.0);
@@ -689,16 +648,6 @@ fn draw(ui: &egui::Ui, resp: &Response, sp: &Spec) {
             d.insert_temp(Id::new("tool-tip-shown"), tip);
         }
     });
-}
-
-/// The shortcut chip: a small rounded key cap.
-fn chip(ui: &mut egui::Ui, t: &Tokens, key: &str) {
-    let galley = ui.painter().layout_no_wrap(key.to_string(), crate::theme::semibold(11.5), t.text);
-    let size = galley.size() + vec2(10.0, 4.0);
-    let (r, _) = ui.allocate_exact_size(size.max(vec2(20.0, 18.0)), Sense::hover());
-    ui.painter().rect_filled(r, 4.0, t.field);
-    ui.painter().rect_stroke(r, 4.0, Stroke::new(1.0, t.field_border), egui::StrokeKind::Inside);
-    ui.painter().galley(r.center() - galley.size() / 2.0, galley, t.text);
 }
 
 #[cfg(test)]

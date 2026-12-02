@@ -324,10 +324,10 @@ mod tests {
 }
 
 #[cfg(test)]
-mod parity {
+mod shared_engine {
     use super::*;
     #[test]
-    fn layer_projection_scaling_semantics_parity() {
+    fn placement_forward_follows_scaling_and_translation() {
         for projection in [Projection::Plane, Projection::Cylinder, Projection::Sphere] {
             let p = Placement {
                 projection,
@@ -337,7 +337,6 @@ mod parity {
                 h: Homography([1.01, 0.02, 31.0, -0.02, 1.01, -19.0, 0.0001, -0.0001, 1.0]),
             };
             for (x, y) in [(20.0, 30.0), (100.0, 75.0), (180.0, 120.0)] {
-                assert_eq!(p.forward(x, y), p.shared().forward(x, y));
                 let actual = p.forward(x, y);
                 let full = p.scaled(2.0).forward(x * 2.0, y * 2.0);
                 assert!((full.0 - actual.0 * 2.0).hypot(full.1 - actual.1 * 2.0) < 1e-9);
@@ -347,7 +346,7 @@ mod parity {
         }
     }
     #[test]
-    fn mops_native_coordinate_and_pair_parity() {
+    fn mops_features_keep_native_points_and_align_a_pair() {
         let (w, h) = (192, 128);
         let luma: Vec<_> = (0..w * h).map(|i| (((i % w / 8) * 37 + (i / w / 8) * 23 + (i % w / 13) * (i / w / 11) * 17) % 127) as f32 / 127.0).collect();
         let prepared = vec![(w, h, luma.clone(), None), (w, h, luma.clone(), None)];
@@ -371,11 +370,11 @@ mod parity {
 }
 
 #[cfg(test)]
-mod legacy_goldens {
+mod numeric_goldens {
     use super::*;
     #[test]
-    fn layer_gain_seam_multiband_matches_legacy_numeric_goldens() {
-        // Goldens harvested from the earlier, independently written implementation.
+    fn gain_seam_and_multiband_keep_their_numeric_goldens() {
+        // Goldens from an independently written implementation.
         let (w, h) = (16, 12);
         let px: Vec<f32> = (0..w * h).map(|i| 0.15 + (i % w) as f32 * 0.02 + (i / w) as f32 * 0.003).collect();
         let imgs = [

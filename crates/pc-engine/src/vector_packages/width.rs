@@ -68,7 +68,7 @@ fn appearance_request(s: &Session, c: &Commit) -> Result<super::appearance::Comm
             _ => return Err(error("selected appearance item is not a stroke")),
         }
         photocraft_vector::appearance::validate(&a).map_err(error)?;
-        edits.push(super::appearance::Edit { layer: edit.layer, appearance: a });
+        edits.push(super::appearance::Edit { layer: edit.layer, appearance: a, item_map: None });
     }
     Ok(super::appearance::Commit { document: c.document, revision: c.revision, edits })
 }

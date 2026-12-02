@@ -10,12 +10,13 @@
 //! prefers atomic no-replace rename, then hard links. Volumes supporting neither use exclusive
 //! final-name creation and a synced, verified streaming copy: readers may briefly see partial
 //! new content, but existing files are never overwritten. Owned files are cleaned on failures.
-//! [`AtomicFs`] retains the editor's injectable filesystem seam and supports capability adapters.
+//! [`AtomicFs`] is the injectable filesystem seam; capability adapters override its defaults.
 #![expect(clippy::let_underscore_must_use, clippy::map_err_ignore, reason = "baseline 2026-10-25: unreviewed")]
 #![cfg_attr(test, expect(clippy::allow_attributes_without_reason, reason = "baseline 2026-10-25: unreviewed"))]
 
 use lightcraft_sysmem::jobs::Interrupt;
 pub mod read;
+pub mod trash;
 use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -98,7 +99,7 @@ fn sync_file(file: &File) -> io::Result<()> {
     SYNCS.with(|n| n.set(n.get() + 1));
     file.sync_all()
 }
-/// Thread-local fault injection shared by every compatibility API.
+/// Thread-local fault injection: file writes by this crate on this thread fail after `bytes` bytes.
 #[doc(hidden)]
 pub fn fail_writes_after(bytes: u64) -> FaultGuard {
     FaultGuard(FAIL_AFTER.with(|limit| limit.replace(Some(bytes))))
@@ -158,7 +159,7 @@ impl<W: Write> Write for Limited<W> {
     }
 }
 
-/// Filesystem operations for shared staging and publication. Legacy implementations remain valid.
+/// Filesystem operations for shared staging and publication. Optional operations have defaults.
 pub trait AtomicFs {
     fn write_new(&self, tmp: &Path, bytes: &[u8]) -> io::Result<()>;
     fn write_new_interrupted(&self, tmp: &Path, bytes: &[u8], interrupt: &Interrupt<'_>) -> io::Result<()> {
@@ -166,7 +167,7 @@ pub trait AtomicFs {
         self.write_new(tmp, bytes)?;
         check_interrupt(interrupt)
     }
-    /// Publish a second name without replacement. Unsupported by legacy adapters unless overridden.
+    /// Publish a second name without replacement; Unsupported unless overridden.
     fn link_new(&self, _from: &Path, _to: &Path) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "filesystem does not support exclusive hard-link publication"))
     }
@@ -181,7 +182,7 @@ pub trait AtomicFs {
     }
     /// As [`Self::copy_new_verified`], returning the original exclusive-create handle.
     /// Reopening the published path is not sufficient: it may already name another file.
-    /// Legacy adapters need not support receipts for ordinary new-file publication.
+    /// Optional: only receipt-returning new-file publication calls it.
     fn copy_new_verified_handle(&self, _from: &Path, _to: &Path, _interrupt: &Interrupt<'_>) -> io::Result<File> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "exclusive verified copy receipts are unavailable"))
     }
@@ -206,11 +207,11 @@ pub trait AtomicFs {
         }
         Ok(())
     }
-    /// Explicit installation permissions; unsupported by legacy/custom adapters unless overridden.
+    /// Explicit installation permissions; Unsupported unless overridden.
     fn set_permissions(&self, _tmp: &Path, _permissions: fs::Permissions, _policy: Policy) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "filesystem does not support explicit installation permissions"))
     }
-    /// Flush permission changes after the content was staged. Legacy fake filesystems may ignore it.
+    /// Flush permission changes after the content was staged. The default does nothing.
     fn sync_temp(&self, _tmp: &Path) -> io::Result<()> {
         Ok(())
     }
@@ -457,7 +458,7 @@ pub fn refuse_read_only(path: &Path) -> io::Result<()> {
     }
     Ok(())
 }
-/// Editor-compatible writer, including automatic parent creation.
+/// Durable replacement that creates missing parent directories.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     atomic_write_with(&RealFs, RenameRetry::platform(), path, bytes)
 }
@@ -553,7 +554,7 @@ pub fn stage_write_with(
     Ok(StagedWrite { fs, retry, target, requested: path.to_path_buf(), tmp: Some(tmp), policy: Policy::Durable, length: bytes.len() as u64 })
 }
 
-/// Catalog-compatible durable replacement; the parent must already exist.
+/// Durable replacement; the parent must already exist.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_atomic_with(path, &mut |w| w.write_all(bytes)).map(|_| ())
 }
@@ -610,15 +611,31 @@ fn write_owned_stream_held(file: File, tmp: &Path, policy: Policy, fill: &mut dy
     Ok((length, file))
 }
 fn stream_temp(path: &Path, policy: Policy, fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>) -> io::Result<(PathBuf, u64)> {
-    stream_temp_held(path, policy, fill, false).map(|(path, length, _)| (path, length))
+    stream_temp_held(path, policy, fill, false, false).map(|(path, length, _)| (path, length))
 }
-fn stream_temp_held(path: &Path, policy: Policy, fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>, readable: bool) -> io::Result<(PathBuf, u64, File)> {
+/// `private` creates the staging file owner-only on unix, before any bytes are written.
+fn stream_temp_held(
+    path: &Path,
+    policy: Policy,
+    fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
+    readable: bool,
+    private: bool,
+) -> io::Result<(PathBuf, u64, File)> {
     validate_target(path)?;
+    let mut options = OpenOptions::new();
+    options.read(readable).write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
     for _ in 0..1000 {
         let tmp = parent_of(path).join(temp_name(&path.file_name().unwrap_or_default().to_string_lossy()));
         // Only exclusive creation collisions are retried. Errors from the fill callback
         // (including AlreadyExists) abort without replaying an encoder or downloader.
-        match OpenOptions::new().read(readable).write(true).create_new(true).open(&tmp) {
+        match options.open(&tmp) {
             Ok(file) => return write_owned_stream_held(file, &tmp, policy, fill).map(|(length, file)| (tmp, length, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -690,7 +707,7 @@ pub fn write_new(path: &Path, data: &[u8]) -> io::Result<()> {
     write_new_unique(&mut std::iter::once(path.to_path_buf()), data).map(|_| ())
 }
 pub fn write_new_with(path: &Path, fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>, verify: &mut dyn FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
-    write_new_with_interrupted(path, fill, verify, &Interrupt::NONE)
+    write_new_with_inner(path, fill, verify, &Interrupt::NONE, false).map(|_| ())
 }
 /// Publish a verified new file and retain the file actually created by this write.
 /// The read/write handle is held across rename/link publication, or is the original
@@ -704,15 +721,6 @@ pub fn write_new_with_receipt(
 ) -> io::Result<File> {
     write_new_with_inner(path, fill, verify, &Interrupt::NONE, true)?.ok_or_else(|| io::Error::other("publication did not retain its file handle"))
 }
-/// Verified new-file write with cancellation during fallback publication as well as before commit.
-pub fn write_new_with_interrupted(
-    path: &Path,
-    fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
-    verify: &mut dyn FnMut(&Path) -> io::Result<()>,
-    interrupt: &Interrupt<'_>,
-) -> io::Result<()> {
-    write_new_with_inner(path, fill, verify, interrupt, false).map(|_| ())
-}
 fn write_new_with_inner(
     path: &Path,
     fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
@@ -721,9 +729,9 @@ fn write_new_with_inner(
     receipt: bool,
 ) -> io::Result<Option<File>> {
     check_interrupt(interrupt)?;
-    let (tmp, _, staged) = stream_temp_held(path, Policy::Durable, fill, receipt)?;
+    let (tmp, _, staged) = stream_temp_held(path, Policy::Durable, fill, receipt, false)?;
     let mut cleanup = Temp { fs: &RealFs, path: Some(tmp.clone()) };
-    // Legacy callers close before verification, preserving their existing sharing behavior.
+    // Without a receipt, the staging handle is closed before `verify` opens the file.
     let held = if receipt {
         Some(staged)
     } else {
@@ -739,14 +747,43 @@ fn write_new_with_inner(
     sync_dir(parent_of(path));
     Ok(held)
 }
+/// Publish `data` under the first free name in `candidates` (all in one directory), never
+/// replacing an existing file or symlink. The staged bytes are read back before publication.
 pub fn write_new_unique(candidates: &mut dyn Iterator<Item = PathBuf>, data: &[u8]) -> io::Result<PathBuf> {
+    new_unique(candidates, None, &mut |w| w.write_all(data), &mut |tmp| same_content(tmp, &mut &*data, data.len() as u64))
+}
+/// As [`write_new_unique`] for a copy of the whole of `source`, streamed rather than held in
+/// memory. The staging file is owner-only until it reads back equal to the source, then takes
+/// the source's permissions before it is published.
+pub fn copy_new_unique(candidates: &mut dyn Iterator<Item = PathBuf>, source: &File) -> io::Result<PathBuf> {
+    use std::io::{Seek, SeekFrom};
+    let metadata = source.metadata()?;
+    let from_start = || {
+        let mut reader = source;
+        reader.seek(SeekFrom::Start(0)).map(|_| reader)
+    };
+    new_unique(candidates, Some(metadata.permissions()), &mut |w| io::copy(&mut from_start()?, w).map(drop), &mut |tmp| {
+        same_content(tmp, &mut from_start()?, metadata.len())
+    })
+}
+fn new_unique(
+    candidates: &mut dyn Iterator<Item = PathBuf>,
+    permissions: Option<fs::Permissions>,
+    fill: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
+    same: &mut dyn FnMut(&Path) -> io::Result<bool>,
+) -> io::Result<PathBuf> {
     let mut candidates = candidates.peekable();
     let first = candidates.peek().cloned().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name to write"))?;
-    let (tmp, _) = stream_temp(&first, Policy::Durable, &mut |w| w.write_all(data))?;
+    let (tmp, _, staged) = stream_temp_held(&first, Policy::Durable, fill, false, permissions.is_some())?;
     let mut cleanup = Temp { fs: &RealFs, path: Some(tmp.clone()) };
-    if !same_content(&tmp, data)? {
+    if !same(&tmp)? {
         return Err(io::Error::other("the written file reads back different (failing drive or connection?)"));
     }
+    if let Some(permissions) = permissions {
+        staged.set_permissions(permissions)?;
+        sync_file(&staged)?;
+    }
+    drop(staged);
     for path in candidates.take(100_000) {
         if parent_of(&path) != parent_of(&first) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "new-file candidates must share a directory"));
@@ -816,9 +853,8 @@ fn unlink_published_temp_inner(tmp: &Path, published: &Path) -> io::Result<()> {
             return removed.and(restored);
         }
     }
-    let _ = fs::remove_file(tmp);
     let _ = published;
-    Ok(())
+    fs::remove_file(tmp)
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Publication {
@@ -959,26 +995,30 @@ fn copy_new_verified_handle(from: &Path, to: &Path, interrupt: &Interrupt<'_>) -
     owned.complete = true;
     owned.file.take().ok_or_else(|| io::Error::other("exclusive copy did not retain its file handle"))
 }
-/// Does the file at `path` hold exactly `data`?
-fn same_content(path: &Path, data: &[u8]) -> io::Result<bool> {
+/// Does the file at `path` hold exactly the `len` bytes `expected` reads?
+fn same_content(path: &Path, expected: &mut dyn io::Read, len: u64) -> io::Result<bool> {
     use std::io::Read;
     let mut f = File::open(path)?;
-    if f.metadata()?.len() != data.len() as u64 {
+    if f.metadata()?.len() != len {
         return Ok(false);
     }
-    let mut buf = vec![0u8; 1 << 20];
-    let mut at = 0usize;
+    let (mut buf, mut want) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    let mut at = 0u64;
     loop {
         let k = match f.read(&mut buf) {
-            Ok(0) => return Ok(at == data.len()),
+            Ok(0) => return Ok(at == len),
             Ok(k) => k,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),
         };
-        if data.get(at..at + k) != buf.get(..k) {
+        match expected.read_exact(&mut want[..k]) {
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
+            result => result?,
+        }
+        if buf[..k] != want[..k] {
             return Ok(false);
         }
-        at += k;
+        at += k as u64;
     }
 }
 

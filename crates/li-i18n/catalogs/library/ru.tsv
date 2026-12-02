@@ -79,6 +79,7 @@
 	An export is already running	Экспорт уже выполняется
 	Analyse photos before review	Анализировать фотографии перед просмотром
 	Analysis is already running	Анализ уже выполняется
+	Assisted Culling is already running	Ассистируемый отбор уже выполняется
 	Aperture	Диафрагма
 	Application	Приложение
 	Applies adjustments to just part of the photo.	Применяет корректировки только к части фотографии.
@@ -766,11 +767,9 @@
 	Local Image Help	Справка Local Image
 	Local Image Preset	Пресет Local Image
 	Local Image Presets	Пресеты Local Image
-	Local Image Website	Сайт Local Image
 	Local Image couldn't find where to keep your library.	Local Image не удалось найти место для хранения библиотеки.
 	Local Image couldn't open the library at	Local Image не удалось открыть библиотеку по адресу: 
 	Local Image on GitHub	Local Image на GitHub
-	Local Image website	Сайт Local Image
 	Local Image — Second Window	Local Image — второе окно
 	Local folders	Локальные папки
 	Local library — no cloud account needed	Локальная библиотека — облачная учётная запись не нужна
@@ -1244,7 +1243,7 @@
 	Select by	Выбрать по
 	Select by Flag, Rating or Label	Выбрать по флагу, рейтингу или цветной метке
 	Select photos, then choose View → Survey (N)	Выберите фотографии, затем выберите Вид → Обзор (N)
-	Select two photos, then choose View → Compare (Shift+C)	Выберите две фотографии, затем выберите Вид → Сравнение (Shift+C)
+	Select two photos, then choose View → Compare (C)	Выберите две фотографии, затем выберите Вид → Сравнение (C)
 	Selected	Выбрано
 	Selected photos	Выбранные фотографии
 	Selenium Tone	Селеновый тон
@@ -1425,7 +1424,7 @@
 	Theme	Тема
 	They can be restored from Recently Deleted until it is emptied.	Их можно восстановить из «Недавно удаленных» до очистки.
 	Thirds	Трети
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	В этой сборке еще не указано место загрузки модели: поместите файлы в папку выше самостоятельно (см. docs/ai-masks.md).
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Эта сборка пока не может загрузить модель. Чтобы установить её вручную, положите model.safetensors, vocab.json и merges.txt из facebook/sam3 от Meta в папку выше: «Объект» и «Описать» заработают сразу после этого.
 	This can't be undone: the backup is the way back.	Это действие необратимо: вернуться можно только через резервную копию.
 	This folder is not available (drive disconnected?). Smart previews are not built or used until it is back or you choose another folder.	Эта папка недоступна (диск отключен?). Смарт-превью не создаются и не используются, пока она не вернется или вы не выберете другую папку.
 	This photo can't be opened	Не удается открыть эту фотографию.
@@ -1549,7 +1548,6 @@
 	added to the library	добавлено в библиотеку
 	and	и
 	comma, separated	через запятую
-	in the destination. What should the export do?	в месте назначения. Что следует сделать при экспорте?
 	is a raw file (or a format Local Image can't write), so it is never replaced.	является RAW-файлом (или форматом, который Local Image не может записывать), поэтому никогда не заменяется.
 	memory only	только в памяти
 	none	нет
@@ -1590,3 +1588,61 @@
 	Export sessions as folders	Экспортировать сессии как папки
 	Colour	Цвет
 	Monochrome (default)	Монохромный (по умолчанию)
+	Slideshow · Space pauses · Esc ends	Слайд-шоу · Пробел — пауза · Esc — выход
+	Info Overlay Off	Информационное наложение выкл.
+	Info Overlay: File	Информационное наложение: файл
+	Info Overlay: Exposure	Информационное наложение: экспозиция
+	Settings pasted	Настройки вставлены
+	Edit settings copied	Настройки редактирования скопированы
+	Remove this face box (undo with Edit ▸ Undo)	Удалить эту рамку лица (отмена: Правка ▸ Отменить)
+	Click to clear these filters	Щёлкните, чтобы сбросить эти фильтры
+	Show the layer list	Показать список слоев
+	Hide the layer list	Скрыть список слоев
+	Delete this layer?	Удалить этот слой?
+	Pick Skin Reference	Выбрать образец кожи
+	Pick a skin tone on the photo to enable	Чтобы включить, выберите тон кожи на фото
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	У 1 фото есть несохраненная работа в Композитинге, которую этот экспорт не включает. Сначала сохраните ее в Композитинге.
+	1 file already exists in the destination. What should the export do?	1 файл уже есть в месте назначения. Что следует сделать при экспорте?
+	Add to Local	Добавить в Local
+	Move Up	Переместить вверх
+	Move Down	Переместить вниз
+	Only while drawing	Только при рисовании
+	Click the object to select it · ⌥-click leaves a part out	Щелкните объект, чтобы выделить его · ⌥-щелчок исключает часть
+	1 sample	1 образец
+	a removed photo	удалённая фотография
+	Generated demo photo	Сгенерированное демо-фото
+	best of its burst	лучший кадр серии
+	in a burst	в серии
+	Smart preview available	Есть смарт-превью
+	Click to restore · double-click to rename	Щелкните, чтобы восстановить · двойной щелчок — переименовать
+	all	все
+	any	любое
+	hours	часов
+	days	дней
+	weeks	недель
+	months	месяцев
+	years	лет
+	true	да
+	false	нет
+	Pick Flag	Флаг отбора
+	Color Label	Цветная метка
+	File Type	Тип файла
+	Has Edits	Есть правки
+	Person	Человек
+	Any Searchable Text	Любой текст для поиска
+	Filename	Имя файла
+	File Format	Формат файла
+	Edit Date	Дата правки
+	ISO Speed	Светочувствительность ISO
+	Focal Length	Фокусное расстояние
+	Has GPS	Есть GPS
+	Focus (assisted culling)	Фокус (ассистируемый отбор)
+	Best of Similar Shots	Лучший из похожих снимков
+	starting…	запуск…
+	Smart previews folder changed	Папка смарт-превью изменена
+	Your photos and edits in it are untouched. You can try again (e.g. after closing another program that has it open or reconnecting its drive), open a different library or create a new one, or continue without a library — then nothing you do is saved.	Ваши фотографии и правки в ней не затронуты. Можно повторить попытку (например, закрыв другую программу, в которой она открыта, или снова подключив её диск), открыть другую библиотеку или создать новую либо продолжить без библиотеки — тогда ничего из сделанного не сохранится.
+	Try Saving Again	Повторить сохранение
+	Quit Anyway	Всё равно выйти
+	Quit with unsaved changes?	Выйти с несохранёнными изменениями?
+	Settings file problem	Проблема с файлом настроек
+	1 photo	1 фото

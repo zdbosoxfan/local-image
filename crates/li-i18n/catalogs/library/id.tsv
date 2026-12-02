@@ -79,6 +79,7 @@
 	An export is already running	Ekspor sedang berjalan
 	Analyse photos before review	Analisis foto sebelum peninjauan
 	Analysis is already running	Analisis sedang berjalan
+	Assisted Culling is already running	Penyortiran Berbantuan sedang berjalan
 	Aperture	Bukaan
 	Application	Aplikasi
 	Applies adjustments to just part of the photo.	Menerapkan penyesuaian hanya pada sebagian foto.
@@ -766,11 +767,9 @@
 	Local Image Help	Bantuan Local Image
 	Local Image Preset	Preset Local Image
 	Local Image Presets	Preset Local Image
-	Local Image Website	Situs Web Local Image
 	Local Image couldn't find where to keep your library.	Local Image tidak dapat menemukan tempat untuk menyimpan perpustakaan Anda.
 	Local Image couldn't open the library at	Local Image tidak dapat membuka perpustakaan di
 	Local Image on GitHub	Local Image di GitHub
-	Local Image website	Situs web Local Image
 	Local Image — Second Window	Local Image — Jendela Kedua
 	Local folders	Folder lokal
 	Local library — no cloud account needed	Perpustakaan lokal — tidak memerlukan akun cloud
@@ -1244,7 +1243,7 @@
 	Select by	Pilih menurut
 	Select by Flag, Rating or Label	Pilih menurut Bendera, Peringkat, atau Label
 	Select photos, then choose View → Survey (N)	Pilih foto, lalu pilih Tampilan → Survei (N)
-	Select two photos, then choose View → Compare (Shift+C)	Pilih dua foto, lalu pilih Tampilan → Bandingkan (Shift+C)
+	Select two photos, then choose View → Compare (C)	Pilih dua foto, lalu pilih Tampilan → Bandingkan (C)
 	Selected	Dipilih
 	Selected photos	Foto yang dipilih
 	Selenium Tone	Nada Selenium
@@ -1425,7 +1424,7 @@
 	Theme	Tema
 	They can be restored from Recently Deleted until it is emptied.	Mereka dapat dipulihkan dari Baru Saja Dihapus sampai dikosongkan.
 	Thirds	Pertiga
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	Versi ini belum memiliki lokasi unduhan untuk model tersebut: letakkan file di folder di atas sendiri (lihat docs/ai-masks.md).
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Build ini belum bisa mengunduh model. Untuk menginstalnya secara manual, letakkan model.safetensors, vocab.json, dan merges.txt dari facebook/sam3 milik Meta ke folder di atas: masker Objek dan Deskripsi langsung berfungsi setelah file tersebut tersedia.
 	This can't be undone: the backup is the way back.	Ini tidak dapat dibatalkan: cadangan adalah jalan kembalinya.
 	This folder is not available (drive disconnected?). Smart previews are not built or used until it is back or you choose another folder.	Folder ini tidak tersedia (drive terputus?). Pratinjau cerdas tidak dibuat atau digunakan sampai kembali atau Anda memilih folder lain.
 	This photo can't be opened	Foto ini tidak dapat dibuka
@@ -1549,7 +1548,6 @@
 	added to the library	ditambahkan ke perpustakaan
 	and	dan
 	comma, separated	dipisahkan koma
-	in the destination. What should the export do?	di tujuan. Apa yang harus dilakukan ekspor?
 	is a raw file (or a format Local Image can't write), so it is never replaced.	adalah file raw (atau format yang tidak dapat ditulis Local Image), jadi tidak pernah diganti.
 	memory only	hanya memori
 	none	tidak ada
@@ -1590,3 +1588,61 @@
 	Export sessions as folders	Ekspor sesi sebagai folder
 	Colour	Warna
 	Monochrome (default)	Monokrom (default)
+	Slideshow · Space pauses · Esc ends	Tayangan Slide · Spasi menjeda · Esc mengakhiri
+	Info Overlay Off	Overlay Info Nonaktif
+	Info Overlay: File	Overlay Info: File
+	Info Overlay: Exposure	Overlay Info: Eksposur
+	Settings pasted	Pengaturan ditempel
+	Edit settings copied	Pengaturan edit disalin
+	Remove this face box (undo with Edit ▸ Undo)	Hapus kotak wajah ini (urungkan dengan Edit ▸ Urungkan)
+	Click to clear these filters	Klik untuk menghapus filter ini
+	Show the layer list	Tampilkan daftar lapisan
+	Hide the layer list	Sembunyikan daftar lapisan
+	Delete this layer?	Hapus lapisan ini?
+	Pick Skin Reference	Pilih Referensi Kulit
+	Pick a skin tone on the photo to enable	Pilih warna kulit pada foto untuk mengaktifkan
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	1 foto memiliki pekerjaan Pengomposisian yang belum disimpan, yang tidak disertakan dalam ekspor ini. Simpan dulu di Pengomposisian.
+	1 file already exists in the destination. What should the export do?	1 file sudah ada di tujuan. Apa yang harus dilakukan ekspor?
+	Add to Local	Tambahkan ke Local
+	Move Up	Pindah ke Atas
+	Move Down	Pindah ke Bawah
+	Only while drawing	Hanya saat menggambar
+	Click the object to select it · ⌥-click leaves a part out	Klik objek untuk memilihnya · ⌥-klik mengecualikan sebagian
+	1 sample	1 sampel
+	a removed photo	foto yang dihapus
+	Generated demo photo	Foto demo yang dibuat
+	best of its burst	terbaik dari burst-nya
+	in a burst	dalam burst
+	Smart preview available	Pratinjau cerdas tersedia
+	Click to restore · double-click to rename	Klik untuk memulihkan · klik ganda untuk mengganti nama
+	all	semua
+	any	salah satu
+	hours	jam
+	days	hari
+	weeks	minggu
+	months	bulan
+	years	tahun
+	true	ya
+	false	tidak
+	Pick Flag	Tanda Pilihan
+	Color Label	Label Warna
+	File Type	Jenis File
+	Has Edits	Memiliki Edit
+	Person	Orang
+	Any Searchable Text	Teks Apa Pun yang Dapat Dicari
+	Filename	Nama File
+	File Format	Format File
+	Edit Date	Tanggal Edit
+	ISO Speed	Kecepatan ISO
+	Focal Length	Panjang Fokus
+	Has GPS	Memiliki GPS
+	Focus (assisted culling)	Fokus (penyortiran berbantuan)
+	Best of Similar Shots	Terbaik dari Bidikan Serupa
+	starting…	memulai…
+	Smart previews folder changed	Folder pratinjau cerdas diubah
+	Your photos and edits in it are untouched. You can try again (e.g. after closing another program that has it open or reconnecting its drive), open a different library or create a new one, or continue without a library — then nothing you do is saved.	Foto dan edit Anda di dalamnya tidak tersentuh. Anda dapat mencoba lagi (mis. setelah menutup program lain yang membukanya atau menyambungkan kembali drive-nya), membuka perpustakaan lain atau membuat yang baru, atau melanjutkan tanpa perpustakaan — maka tidak ada yang Anda lakukan yang disimpan.
+	Try Saving Again	Coba Simpan Lagi
+	Quit Anyway	Tetap Keluar
+	Quit with unsaved changes?	Keluar dengan perubahan yang belum disimpan?
+	Settings file problem	Masalah file pengaturan
+	1 photo	1 foto

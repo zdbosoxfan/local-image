@@ -69,9 +69,9 @@ fn auto_align(s: &mut Session, p: &Value) -> Result<Value> {
     let images: Vec<(&Surface, Rect)> = surfs.iter().map(|s| (*s, area)).collect();
     let focal35 = doc.metadata.exif.as_ref().and_then(|e| photocraft_algo::exif::read(e).focal_length_35mm);
     let geometric = p.get("geometricCorrection").and_then(Value::as_bool).unwrap_or(false);
+    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(|e| bad(cmd, e))?;
     let al = register(&images, layout, Some(ref_idx), geometric, focal35)
         .ok_or_else(|| EngineError::Other("Auto-Align couldn't find enough matching detail between the layers".into()))?;
-    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic"));
     let planar = matches!(al.layout, Layout::Perspective | Layout::Collage | Layout::Reposition);
     let mut inliers = vec![0usize; ids.len()];
     for &(a, b, n) in &al.pairs {

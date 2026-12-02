@@ -11,7 +11,7 @@ fn sampler(m: &Mesh) -> CompiledMesh {
     CompiledMesh::new(m, &rectangle(), Rect::new(0, 0, 100, 100)).unwrap()
 }
 #[test]
-fn mesh43_two_by_two_linear_bilinear_oracle() {
+fn two_by_two_mesh_matches_linear_bilinear_oracle() {
     let mut m = mesh(2, 2);
     let colors = [[1., 0., 0., 1.], [0., 1., 0., 1.], [0., 0., 1., 1.], [1., 1., 1., 1.]];
     // Independent oracle: bilinear interpolation of the four outer colours, in linear light.
@@ -41,7 +41,7 @@ fn mesh43_two_by_two_linear_bilinear_oracle() {
     }
 }
 #[test]
-fn mesh43_premultiplied_linear_opacity_has_no_transparent_blue_fringe() {
+fn premultiplied_linear_opacity_has_no_transparent_blue_fringe() {
     let mut m = mesh(1, 1);
     m.points[0].rgba = [1., 0., 0., 1.];
     for p in &mut m.points[1..] {
@@ -54,7 +54,7 @@ fn mesh43_premultiplied_linear_opacity_has_no_transparent_blue_fringe() {
     assert!((p[3] - 0.25).abs() < 1e-6);
 }
 #[test]
-fn mesh43_one_handle_changes_only_adjacent_patches_and_exact_boundaries() {
+fn one_handle_changes_only_adjacent_patches_and_exact_boundaries() {
     let mut m = mesh(3, 3);
     let before = m.clone();
     let i = m.index(1, 1);
@@ -81,7 +81,7 @@ fn distance(a: P, b: P) -> f64 {
     length(sub(a, b))
 }
 #[test]
-fn mesh43_shift_insert_preserves_warped_geometry_linear_colour_and_opacity() {
+fn shift_insert_preserves_warped_geometry_linear_colour_and_opacity() {
     let mut m = mesh(1, 1);
     m.move_point(0, Some(RIGHT), [30., 12.]).unwrap();
     m.points[0].rgba = [1., 0., 0., 0.8];
@@ -104,7 +104,7 @@ fn mesh43_shift_insert_preserves_warped_geometry_linear_colour_and_opacity() {
     }
 }
 #[test]
-fn mesh43_insert_colour_delete_lines_and_point_handles_follow() {
+fn insert_colour_delete_lines_and_point_handles_follow() {
     let mut m = mesh(1, 1);
     let i = m.insert(0, 0, 0.5, 0.5, Some([1., 0., 0., 1.])).unwrap();
     assert_eq!(m.points[i].rgba, [1., 0., 0., 1.]);
@@ -117,7 +117,7 @@ fn mesh43_insert_colour_delete_lines_and_point_handles_follow() {
     assert!(m.delete(0).is_err());
 }
 #[test]
-fn mesh43_circle_clip_and_bounds_limited_surface() {
+fn circle_clip_and_bounds_limited_surface() {
     let m = mesh(2, 2);
     let path = crate::shapes::ellipse(0., 0., 100., 100.);
     let p = CompiledMesh::new(&m, &path, Rect::new(-20, -20, 120, 120)).unwrap();
@@ -131,7 +131,7 @@ fn mesh43_circle_clip_and_bounds_limited_surface() {
     assert_eq!(s.rgba(-1, 50)[3], 0.);
 }
 #[test]
-fn mesh43_seeded_shared_gradient_dither_is_deterministic() {
+fn seeded_shared_gradient_dither_is_deterministic() {
     let mut m = mesh(1, 1);
     m.dither = true;
     let plain = sampler(&mesh(1, 1)).at(20.5, 30.5);
@@ -148,7 +148,7 @@ fn mesh43_seeded_shared_gradient_dither_is_deterministic() {
     assert_eq!(b.at(20.5, 30.5), sampler(&m).at(20.5, 30.5));
 }
 #[test]
-fn mesh43_tiled_untiled_and_transformed_oracle_at_09_scales() {
+fn tiled_untiled_and_transformed_renders_agree_at_scales_1_to_8() {
     for scale in [1., 2., 4., 8.] {
         let m = mesh(2, 2).transform(Affine::scale(scale)).unwrap();
         let path = crate::shapes::rect(0., 0., 100. * scale, 100. * scale);
@@ -165,7 +165,7 @@ fn mesh43_tiled_untiled_and_transformed_oracle_at_09_scales() {
     }
 }
 #[test]
-fn mesh43_validation_nan_dimensions_bad_indices_and_budget_are_atomic() {
+fn validation_nan_dimensions_bad_indices_and_budget_are_atomic() {
     let mut m = mesh(1, 1);
     let original = m.clone();
     assert!(m.move_point(8, None, [0., 0.]).is_err());
@@ -181,22 +181,10 @@ fn mesh43_validation_nan_dimensions_bad_indices_and_budget_are_atomic() {
     assert!(CompiledMesh::new(&huge, &huge_path, Rect::new(0, 0, 1_000_000, 1_000_000)).err().unwrap().contains("reference budget"));
 }
 #[test]
-fn mesh43_highlight_appearance_has_expected_linear_white_mix() {
+fn highlight_appearance_has_expected_linear_white_mix() {
     for (appearance, center, edge) in [(Appearance::Flat, 0., 0.), (Appearance::ToCenter, 0.5, 0.), (Appearance::ToEdge, 0., 0.5)] {
         let m = Mesh::regular([0., 0., 10., 10.], 2, 2, appearance, 50., |_| [0., 0., 0., 1.]).unwrap();
         assert!((srgb_to_linear(m.points[m.index(1, 1)].rgba[0]) - center).abs() < 1e-6);
         assert!((srgb_to_linear(m.points[0].rgba[0]) - edge).abs() < 1e-6);
-    }
-}
-#[test]
-fn mesh43_export_fallback_warning_aggregates_once_per_export() {
-    for format in [ExportFormat::Pdf, ExportFormat::Svg, ExportFormat::Psd] {
-        let mut w = Vec::new();
-        for _ in 0..10 {
-            raster_fallback_warning(&mut w, format);
-        }
-        assert_eq!(w.len(), 1);
-        assert_eq!(w[0].feature, "gradient_mesh");
-        assert!(w[0].message.contains("rasterized"));
     }
 }

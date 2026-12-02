@@ -69,6 +69,15 @@ fn naming_rejects_bad_templates() {
 }
 
 #[test]
+fn naming_rejects_dot_and_dot_dot_names() {
+    for t in ["..", "."] {
+        let e = Naming::parse(t, 1).unwrap_err();
+        assert!(e.contains("`..`"), "{t:?}: {e}");
+    }
+    assert_eq!(name("{name}..{ext}", 1, "a", "png", 0), "a..png", "a double dot inside a name is fine");
+}
+
+#[test]
 fn options_from_params() {
     let o = Options::from_params(&json!({}), "x").unwrap();
     assert_eq!(o, Options::plain(""));

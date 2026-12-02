@@ -644,7 +644,7 @@ fn sensitivity_and_exemplar_edits_reuse_text_inference() {
     assert_eq!(calls.load(Ordering::Relaxed), before + 1);
 }
 
-fn p2b_photos(s: &mut Session, times: &[Option<&str>]) -> Vec<PhotoId> {
+fn timed_photos(s: &mut Session, times: &[Option<&str>]) -> Vec<PhotoId> {
     times
         .iter()
         .enumerate()
@@ -660,7 +660,7 @@ fn p2b_photos(s: &mut Session, times: &[Option<&str>]) -> Vec<PhotoId> {
         .collect()
 }
 #[test]
-fn p2b_sessions_rename_preset_persistence_and_old_defaults() {
+fn sessions_rename_preset_persistence_and_old_defaults() {
     let dir = temp();
     let mut s = demo();
     s.open_library(&dir, true).unwrap();
@@ -690,9 +690,9 @@ fn p2b_sessions_rename_preset_persistence_and_old_defaults() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
-fn p2b_sessions_commands_narrow_tag_custom_people_and_no_time_folders() {
+fn sessions_commands_narrow_tag_custom_people_and_no_time_folders() {
     let mut s = demo();
-    let ids = p2b_photos(&mut s, &[Some("2026-10-09T09:00:00"), Some("2026-10-09T09:10:00"), Some("2026-10-09T09:35:00"), None]);
+    let ids = timed_photos(&mut s, &[Some("2026-10-09T09:00:00"), Some("2026-10-09T09:10:00"), Some("2026-10-09T09:35:00"), None]);
     let mut preset = sort(&[("A", "red")], Sensitivity::Loose);
     preset.sessions.enabled = true;
     preset.sessions.names.insert("2026-10-09T09:35:00".into(), "Afternoon".into());
@@ -726,9 +726,9 @@ fn p2b_sessions_commands_narrow_tag_custom_people_and_no_time_folders() {
     assert_eq!(plan::plan_preset(&s.catalog, &ids, &preset).unwrap()[0].ids, ids);
 }
 #[test]
-fn p2b_three_example_photos_define_category_without_tags() {
+fn three_example_photos_define_category_without_tags() {
     let mut s = demo();
-    let ids = p2b_photos(&mut s, &[None; 5]);
+    let ids = timed_photos(&mut s, &[None; 5]);
     s.smart.store.ensure("mock-tags", 8).unwrap();
     for (index, id) in ids.iter().enumerate() {
         let key = crate::media::content_key(s.catalog.photo(*id).unwrap());
@@ -756,9 +756,9 @@ fn p2b_three_example_photos_define_category_without_tags() {
     assert!(s.execute("smartSort.folderFromExamples", &json!({"ids":[]})).is_err());
 }
 #[test]
-fn p2b_nested_export_tokens_and_duplicate_resolved_folders() {
+fn nested_export_tokens_and_duplicate_resolved_folders() {
     let mut s = demo();
-    let ids = p2b_photos(&mut s, &[Some("2026-10-09T09:00:00")]);
+    let ids = timed_photos(&mut s, &[Some("2026-10-09T09:00:00")]);
     let mut preset = SortPreset {
         event_name: "Launch:day".into(),
         folder_pattern: "{event}/{date}".into(),
@@ -774,10 +774,10 @@ fn p2b_nested_export_tokens_and_duplicate_resolved_folders() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
-fn p2b_bursts_commands_best_all_and_catalog_one_undo() {
+fn bursts_commands_best_all_and_catalog_one_undo() {
     let mut s = demo();
     let ids =
-        p2b_photos(&mut s, &[Some("2026-10-09T09:00:00"), Some("2026-10-09T09:00:01"), Some("2026-10-09T09:01:00"), Some("2026-10-09T09:01:01")]);
+        timed_photos(&mut s, &[Some("2026-10-09T09:00:00"), Some("2026-10-09T09:00:01"), Some("2026-10-09T09:01:00"), Some("2026-10-09T09:01:01")]);
     for (index, id) in ids.iter().enumerate() {
         let key = insert(&mut s, *id, [255, 0, 0, 255]);
         s.smart.store.set_sharpness(key, index as f32);
@@ -806,7 +806,7 @@ fn p2b_bursts_commands_best_all_and_catalog_one_undo() {
     assert_eq!(s.catalog.stacks().count(), 2);
 }
 #[test]
-fn p2b_analysis_sharpness_cache_survives_reload() {
+fn analysis_sharpness_cache_survives_reload() {
     let dir = temp();
     let mut store = Store::new(Some(&dir));
     store.ensure("mock", 2).unwrap();
@@ -820,16 +820,33 @@ fn p2b_analysis_sharpness_cache_survives_reload() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
-fn p2b_missing_embedding_breaks_consecutive_burst() {
+fn missing_embedding_breaks_consecutive_burst() {
     let mut s = demo();
-    let ids = p2b_photos(&mut s, &[Some("2026-10-09T09:00:00"), Some("2026-10-09T09:00:01"), Some("2026-10-09T09:00:02")]);
+    let ids = timed_photos(&mut s, &[Some("2026-10-09T09:00:00"), Some("2026-10-09T09:00:01"), Some("2026-10-09T09:00:02")]);
     insert(&mut s, ids[0], [255, 0, 0, 255]);
     insert(&mut s, ids[2], [255, 0, 0, 255]);
     assert_eq!(bursts::for_session(&mut s, &ids, bursts::BurstStrictness::Normal).unwrap().len(), 3);
 }
+#[test]
+fn bursts_group_cached_embeddings_without_loading_the_model() {
+    let mut s = Session::with_demo();
+    let ids = timed_photos(&mut s, &[Some("2026-10-09T09:00:00"), Some("2026-10-09T09:00:01"), Some("2026-10-09T09:01:00")]);
+    s.smart.store.ensure(DEFAULT_MODEL, 512).unwrap();
+    for (index, id) in ids.iter().enumerate() {
+        let key = crate::media::content_key(s.catalog.photo(*id).unwrap());
+        let mut v = vec![0.; 512];
+        v[0] = 1.;
+        s.smart.store.insert(DEFAULT_MODEL, key.clone(), v).unwrap();
+        s.smart.store.set_sharpness(key, index as f32);
+    }
+    let groups = bursts::for_session(&mut s, &ids, bursts::BurstStrictness::Normal).unwrap();
+    assert_eq!(groups.iter().map(|b| b.photos.len()).collect::<Vec<_>>(), [2, 1]);
+    assert_eq!(groups[0].best, ids[1]);
+    assert!(s.smart.tagger.is_none());
+}
 
 #[test]
-fn p2b_legacy_embeddings_gain_sharpness_without_model_inference() {
+fn legacy_embeddings_gain_sharpness_without_model_inference() {
     struct CachedOnly;
     impl Tagger for CachedOnly {
         fn model_id(&self) -> &str {
@@ -898,7 +915,7 @@ fn retired_tagging_preference_loads_and_preserves_library_settings() {
 }
 
 #[test]
-fn ds_finding_deleted_embedding_cache_is_rebuilt_completely() {
+fn deleted_embedding_cache_is_rebuilt_completely() {
     let dir = temp();
     let mut store = Store::new(Some(&dir));
     store.ensure("mock", 2).unwrap();
@@ -965,8 +982,8 @@ fn clip_analysis_ignores_retired_cache_and_resumes_after_reopen() {
 }
 
 #[test]
-fn ds_finding_cancelled_analysis_does_not_load_model() {
-    let mut s = Session { quick_seg_dir: Some("target/ds-no-such-model".into()), ..Default::default() };
+fn cancelled_analysis_does_not_load_model() {
+    let mut s = Session { quick_seg_dir: Some("target/no-such-model".into()), ..Default::default() };
     let result = analyze(&mut s, &[PhotoId(999)], &AtomicBool::new(true), &|_, _| panic!("cancelled analysis reported progress")).unwrap();
     assert!(result.cancelled && result.failed.is_empty());
     assert!(s.smart.tagger.is_none());

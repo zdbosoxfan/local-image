@@ -8,32 +8,12 @@ use li_ai::arch::FileKind;
 use li_ai::catalog::{FileSpec, Preset, Role};
 use li_ai::comfy::ObjectInfo;
 use li_ai::download::{
-    allow_test_host, hash_file, host_allowed, human_bytes, listed_file, missing_files, removal_plan, remove_listed_file, remove_preset, target_path,
-    verify_existing,
+    allow_test_host, hash_file, host_allowed, human_bytes, listed_file, missing_files, removal_plan, remove_listed_file, target_path, verify_existing,
 };
-use li_ai::family::Role as FamilyRole;
-use li_ai::inventory::{family_of, identify_file, label_for, listed_as_model_but_lora, pattern_matches, resolve_components, scan};
-use li_ai::trash::{available, deletion_date, encode_path, home_trash, move_to_trash};
+use li_ai::inventory::{family_of, identify_file, label_for, listed_as_model_but_lora, pattern_matches, scan};
+use li_fs::trash::{available, deletion_date, encode_path, home_trash, move_to_trash};
 
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn temp_dir(label: &str) -> TempDir {
-    let dir = std::env::temp_dir().join(format!("li-ai-{}-{}", label, uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).unwrap();
-    TempDir(dir)
-}
+use crate::support::TempDir;
 
 fn file_spec_with_content(dir: &Path, folder: &str, name: &str, body: &[u8]) -> FileSpec {
     let path = dir.join(folder).join(name);
@@ -138,7 +118,7 @@ fn host_allowed_rejects_spoofed_subdomains() {
 
 #[test]
 fn hash_file_reads_size_and_sha256() {
-    let dir = temp_dir("hash");
+    let dir = TempDir::new("hash");
     let p = dir.path().join("data.bin");
     std::fs::write(&p, b"abc").unwrap();
     let (len, sha) = hash_file(&p).unwrap();
@@ -148,7 +128,7 @@ fn hash_file_reads_size_and_sha256() {
 
 #[test]
 fn verify_existing_accepts_matching_file() {
-    let dir = temp_dir("verify-ok");
+    let dir = TempDir::new("verify-ok");
     let spec = file_spec_with_content(dir.path(), "", "model.safetensors", b"hello");
     let path = dir.path().join("model.safetensors");
     assert!(verify_existing(&path, &spec).unwrap());
@@ -157,7 +137,7 @@ fn verify_existing_accepts_matching_file() {
 
 #[test]
 fn verify_existing_rejects_wrong_size_or_hash() {
-    let dir = temp_dir("verify-bad");
+    let dir = TempDir::new("verify-bad");
     let p = dir.path().join("f.bin");
     std::fs::write(&p, b"abc").unwrap();
     let (len, sha) = hash_file(&p).unwrap();
@@ -184,7 +164,7 @@ fn verify_existing_rejects_wrong_size_or_hash() {
 
 #[test]
 fn verify_existing_accepts_compatible_hash() {
-    let dir = temp_dir("verify-compat");
+    let dir = TempDir::new("verify-compat");
     let p = dir.path().join("f.bin");
     std::fs::write(&p, b"abc").unwrap();
     let (len, sha) = hash_file(&p).unwrap();
@@ -202,7 +182,7 @@ fn verify_existing_accepts_compatible_hash() {
 
 #[test]
 fn target_path_and_missing_files_work_by_name() {
-    let dir = temp_dir("missing");
+    let dir = TempDir::new("missing");
     let spec1 = file_spec_with_content(dir.path(), "diffusion_models", "a.safetensors", b"a");
     let spec2 = file_spec_with_content(dir.path(), "diffusion_models", "b.safetensors", b"b");
     let spec3 = FileSpec {
@@ -224,7 +204,7 @@ fn target_path_and_missing_files_work_by_name() {
 
 #[test]
 fn removal_plan_deduplicates_duplicate_specs_and_requires_full_install_for_sharing() {
-    let dir = temp_dir("removal-plan");
+    let dir = TempDir::new("removal-plan");
     let a_spec = file_spec_with_content(dir.path(), "diffusion_models", "a.safetensors", b"a");
     let te_spec = file_spec_with_content(dir.path(), "text_encoders", "te.safetensors", b"te");
     let b_spec = file_spec_with_content(dir.path(), "diffusion_models", "b.safetensors", b"b");
@@ -260,39 +240,8 @@ fn removal_plan_deduplicates_duplicate_specs_and_requires_full_install_for_shari
 }
 
 #[test]
-fn remove_preset_moves_only_verified_files_and_reports_shared_and_mismatched() {
-    let dir = temp_dir("remove");
-    let unet_a = file_spec_with_content(dir.path(), "diffusion_models", "a.safetensors", b"model a weights");
-    let te = file_spec_with_content(dir.path(), "text_encoders", "te.safetensors", b"shared text encoder");
-    let lora = file_spec_with_content(dir.path(), "loras", "helper.safetensors", b"expected lora");
-    // Overwrite the lora file with different content of the same length, making it mismatched.
-    std::fs::write(dir.path().join("loras/helper.safetensors"), b"EXPECTED LORA").unwrap();
-
-    let unet_b = file_spec_with_content(dir.path(), "diffusion_models", "b.safetensors", b"model b weights");
-    let a = preset("rm-a", vec![unet_a.clone(), te.clone(), lora.clone()]);
-    let b = preset("rm-b", vec![unet_b, te.clone()]);
-    let all = vec![a.clone(), b.clone()];
-
-    let trashed = std::cell::RefCell::new(Vec::new());
-    let r = remove_preset(dir.path(), &a, &all, &|p| {
-        trashed.borrow_mut().push(p.to_path_buf());
-        std::fs::remove_file(p)
-    })
-    .unwrap();
-
-    assert_eq!(r.removed, vec!["a.safetensors".to_owned()]);
-    assert_eq!(r.freed, b"model a weights".len() as u64);
-    assert_eq!(r.shared, vec!["te.safetensors".to_owned()]);
-    assert_eq!(r.mismatched, vec!["helper.safetensors".to_owned()]);
-    assert_eq!(trashed.borrow().len(), 1);
-    assert!(!dir.path().join("diffusion_models/a.safetensors").exists());
-    assert!(dir.path().join("text_encoders/te.safetensors").exists());
-    assert_eq!(std::fs::read(dir.path().join("loras/helper.safetensors")).unwrap(), b"EXPECTED LORA", "mismatched file stays untouched");
-}
-
-#[test]
 fn listed_file_blocks_path_traversal_and_picks_first_folder() {
-    let dir = temp_dir("listed");
+    let dir = TempDir::new("listed");
     std::fs::create_dir_all(dir.path().join("loras/sub")).unwrap();
     std::fs::create_dir_all(dir.path().join("checkpoints/sub")).unwrap();
     std::fs::write(dir.path().join("loras/sub/style.safetensors"), b"1234").unwrap();
@@ -360,7 +309,7 @@ fn move_to_trash_rejects_directory_and_missing_file() {
     if !available() {
         return;
     }
-    let temp = temp_dir("trash-errors");
+    let temp = TempDir::new("trash-errors");
 
     let dir_path = temp.path().join("subdir");
     std::fs::create_dir_all(&dir_path).unwrap();
@@ -389,22 +338,8 @@ fn label_for_humanizes_names() {
 }
 
 #[test]
-fn resolve_components_finds_by_exact_then_shortest_pattern() {
-    let info = info();
-    let reg = li_ai::family::registry();
-
-    let hidream = resolve_components(reg.family("hidream").unwrap(), &info);
-    assert!(hidream.contains(&(FamilyRole::Clip, "clip_l.safetensors".to_owned())));
-    assert!(hidream.contains(&(FamilyRole::Clip3, "t5xxl_fp8_e4m3fn_scaled.safetensors".to_owned())));
-    assert!(hidream.contains(&(FamilyRole::Vae, "ae.safetensors".to_owned())));
-
-    let qwen = resolve_components(reg.family("qwen-edit").unwrap(), &info);
-    assert!(qwen.contains(&(FamilyRole::Vae, "qwen_image_vae.safetensors".to_owned())));
-}
-
-#[test]
 fn identify_file_reads_local_headers_and_caches() {
-    let dir = temp_dir("detect");
+    let dir = TempDir::new("detect");
     let p = write_safetensors(dir.path(), "checkpoints/mystery.safetensors", &sdxl_header());
     let reg = li_ai::family::registry();
     let detected = identify_file(&p, FileKind::Checkpoint, reg).unwrap();
@@ -419,7 +354,7 @@ fn identify_file_reads_local_headers_and_caches() {
 
 #[test]
 fn family_of_prefers_header_then_name_and_rejects_lora_as_model() {
-    let dir = temp_dir("family");
+    let dir = TempDir::new("family");
 
     let p = write_safetensors(dir.path(), "checkpoints/mystery.safetensors", &sdxl_header());
     let got = family_of("mystery.safetensors", FileKind::Checkpoint, Some(&p), None).unwrap();
@@ -440,7 +375,7 @@ fn listed_as_model_but_lora_detects_by_name_or_header() {
     assert!(listed_as_model_but_lora("sdxl_detail_LoRA.safetensors", None));
     assert!(!listed_as_model_but_lora("flux2_dev_fp8mixed.safetensors", None));
 
-    let dir = temp_dir("lora-as-model");
+    let dir = TempDir::new("lora-as-model");
     let lora_p = write_safetensors(dir.path(), "diffusion_models/flux_ink.safetensors", &klein_lora_header());
     assert!(listed_as_model_but_lora("flux_ink.safetensors", Some(&lora_p)));
 
@@ -450,7 +385,7 @@ fn listed_as_model_but_lora_detects_by_name_or_header() {
 
 #[test]
 fn scan_finds_models_and_loras_by_name() {
-    let (models, loras) = scan(&info(), None, li_ai::family::registry());
+    let (models, loras) = scan(&info(), None, &li_ai::family::builtin());
     let fam = |k: &str| models.iter().find(|m| m.key == k).map(|m| m.family.clone());
 
     assert_eq!(fam("ckpt:juggernautXL_v9.safetensors").as_deref(), Some("sdxl"));
@@ -464,7 +399,7 @@ fn scan_finds_models_and_loras_by_name() {
 
 #[test]
 fn scan_skips_loras_in_model_folders() {
-    let dir = temp_dir("scan-lora");
+    let dir = TempDir::new("scan-lora");
     std::fs::create_dir_all(dir.path().join("diffusion_models")).unwrap();
     let lora_p = write_safetensors(dir.path(), "diffusion_models/flux_ink.safetensors", &klein_lora_header());
 
@@ -474,7 +409,7 @@ fn scan_skips_loras_in_model_folders() {
         "LoraLoader": {"input": {"required": {"lora_name": [["flux2_klein_realism_lora.safetensors"]]}}}
     }));
 
-    let (models, loras) = scan(&info, Some(dir.path()), li_ai::family::registry());
+    let (models, loras) = scan(&info, Some(dir.path()), &li_ai::family::builtin());
     let keys: Vec<&str> = models.iter().map(|m| m.key.as_str()).collect();
     assert_eq!(keys, vec!["ckpt:juggernautXL_v9.safetensors", "unet:flux2_dev_fp8mixed.safetensors"], "{keys:?}");
 
@@ -482,4 +417,22 @@ fn scan_skips_loras_in_model_folders() {
     assert_eq!(loras[0].family.as_deref(), Some("flux2-klein"));
 
     assert!(listed_as_model_but_lora("flux_ink.safetensors", Some(&lora_p)));
+}
+
+/// The scan tests use the built-in profiles: a user profile in the data folder changes nothing.
+#[test]
+fn scan_tests_ignore_the_profiles_in_the_data_folder() {
+    let data = TempDir::new("user-profiles");
+    let user = data.path().join("families/user");
+    std::fs::create_dir_all(&user).unwrap();
+    let mut sdxl: serde_json::Value = serde_json::from_str(li_ai::family::EMBEDDED.iter().find(|(k, _)| *k == "sdxl").unwrap().1).unwrap();
+    sdxl["kind"] = json!("upscaler");
+    std::fs::write(user.join("sdxl.json"), sdxl.to_string()).unwrap();
+
+    let tests =
+        ["download_trash_inventory_coverage::scan_finds_models_and_loras_by_name", "download_trash_inventory_coverage::scan_skips_loras_in_model_folders"];
+    let out =
+        std::process::Command::new(std::env::current_exe().unwrap()).arg("--exact").args(tests).env("LOCAL_IMAGE_DATA_DIR", data.path()).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && stdout.contains("2 passed"), "{stdout}");
 }

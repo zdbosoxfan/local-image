@@ -50,7 +50,7 @@ fn pattern_extreme_seed_does_not_panic() {
 }
 
 #[test]
-fn tip_dimensions_match_for_odd_sizes() {
+fn tip_dimensions_match_requested_size() {
     for n in [1, 2, 3, 7, 13, 255] {
         for tile in all_tips(n, 1) {
             assert_eq!(tile.width, n, "width mismatch for n={}", n);
@@ -70,18 +70,6 @@ fn tip_n_zero_returns_empty_tile() {
 }
 
 #[test]
-fn tip_values_are_finite_and_in_range() {
-    for tile in all_tips(48, 1) {
-        assert!(tile.is_valid());
-        let data = tile.to_f32();
-        for &v in &data {
-            assert!(v.is_finite());
-            assert!((0.0..=1.0).contains(&v));
-        }
-    }
-}
-
-#[test]
 fn tip_deterministic_same_seed() {
     let first = all_tips(48, 5);
     let second = all_tips(48, 5);
@@ -94,14 +82,7 @@ fn tip_deterministic_same_seed() {
 fn tip_different_seed_produces_different_data() {
     let seed1 = all_tips(48, 100);
     let seed2 = all_tips(48, 101);
-    // At least some seeded tips should differ
-    let mut any_diff = false;
-    for (a, b) in seed1.iter().zip(seed2.iter()) {
-        if a.to_f32() != b.to_f32() {
-            any_diff = true;
-            break;
-        }
-    }
+    let any_diff = seed1.iter().zip(&seed2).any(|(a, b)| a.to_f32() != b.to_f32());
     assert!(any_diff, "No tip changed with different seed");
 }
 

@@ -12,10 +12,6 @@ use crate::family::{Family, InpaintMethod, RefMethod, Role};
 use crate::imaging::{self, Rect};
 use crate::workflows::{self, LoraUse};
 
-#[cfg(test)]
-#[path = "ops_review_tests.rs"]
-mod review_tests;
-
 /// What turns a request into a graph: a family's builder, or an official-template recipe.
 pub enum Engine<'a> {
     Builder { family: &'a Family, files: &'a workflows::Files },
@@ -371,21 +367,17 @@ impl Ai {
             let progress = |done: usize, total: usize| ctl.set_step(done as u32, total as u32);
             if patch { model.run_patch_frame(image, &mask, &|| ctl.check(), &progress) } else { model.run_frame(image, &mask, &|| ctl.check(), &progress) }
         };
-        if let RemoveEngine::Lama { models_dir } = engine {
-            return local(models_dir);
-        }
-        let info = match self.inventory() {
-            Ok(info) => info,
-            Err(_) if matches!(engine, RemoveEngine::Auto { .. }) => {
-                let RemoveEngine::Auto { models_dir } = engine else { unreachable!() };
-                return local(models_dir);
-            }
-            Err(error) => return Err(error),
+        let fallback = match engine {
+            RemoveEngine::Lama { models_dir } => return local(models_dir),
+            RemoveEngine::Auto { models_dir } => Some(models_dir),
+            RemoveEngine::Klein => None,
         };
-        match engine {
-            RemoveEngine::Lama { .. } => unreachable!(),
-            RemoveEngine::Auto { .. } | RemoveEngine::Klein => self.remove_klein(image, &mask, seed, &info, ctl),
-        }
+        let info = match (self.inventory(), fallback) {
+            (Ok(info), _) => info,
+            (Err(_), Some(models_dir)) => return local(models_dir),
+            (Err(error), None) => return Err(error),
+        };
+        self.remove_klein(image, &mask, seed, &info, ctl)
     }
 
     fn remove_klein(&self, image: &RgbFrame, mask: &GrayImage, seed: u64, info: &ObjectInfo, ctl: &JobControl) -> Result<RgbFrame> {
@@ -539,9 +531,8 @@ impl Ai {
             GenerateMode::Edit if family.capabilities.edit => 1.0,
             _ => req.denoise,
         };
-        let mut parameters = serde_json::json!({"steps":req.steps,"guidance":req.guidance,"denoise":req.denoise,
+        let mut parameters = serde_json::json!({"steps":req.steps,"guidance":req.guidance,"denoise":denoise,
             "sampler":sampler,"scheduler":scheduler,"width":req.width,"height":req.height,"output_width":image.width(),"output_height":image.height(),"refine":req.refine});
-        parameters["denoise"] = serde_json::json!(denoise);
         if let Some(recipe) = recipe {
             parameters["recipe"] = serde_json::json!(recipe.label());
         }
@@ -626,12 +617,7 @@ impl Ai {
             }
             GenerateMode::Edit if f.capabilities.edit => {
                 let src = source.context("Open an image to edit.")?;
-                let (w, h) = crate::inpaint::work_size(src.width(), src.height(), f.sizes.native, f.sizes.max, f.sizes.multiple);
-                let png = imaging::encode_png(&li_raster::resize_rgba8(&imaging::over_white(src), w, h, li_raster::Filter::Lanczos3))?;
-                let refs = prepare_refs(f, refs)?;
-                let p = Params { task: Task::Edit, width: w, height: h, references: refs.len(), ..base };
-                let out = self.run_built(engine.build(&p, info)?, Some(png), None, &refs, ctl)?;
-                Ok(resize_to(&imaging::over_white(&out), src.width(), src.height()))
+                self.refine_image(src, &engine, info, Params { task: Task::Edit, ..base }, prepare_refs(f, refs)?, ctl)
             }
             GenerateMode::Edit | GenerateMode::Refine => {
                 let src = source.context("Open an image first.")?;
@@ -671,7 +657,8 @@ impl Ai {
         imaging::decode_rgba(&self.run(built.graph, &images, ctl)?)
     }
 
-    /// img2img of the whole image at the family's working size; the result keeps `src`'s size.
+    /// Runs `p`'s task (img2img or instruction edit) on the whole image at the family's working
+    /// size; the result keeps `src`'s size.
     fn refine_image(&self, src: &RgbaImage, engine: &Engine, info: &ObjectInfo, p: Params, refs: Vec<Vec<u8>>, ctl: &JobControl) -> Result<RgbaImage> {
         let f = engine.family();
         let (w, h) = crate::inpaint::work_size(src.width(), src.height(), f.sizes.native, f.sizes.max, f.sizes.multiple);
@@ -926,7 +913,7 @@ impl Ai {
         let resized = li_raster::resize_rgba8(image, width, height, li_raster::Filter::Lanczos3);
         let png = imaging::encode_png(&imaging::over_white(&resized))?;
         let built = workflows::seedvr2(&files, seed);
-        let out = image::load_from_memory(&self.run(built.graph, &[(built.image_nodes[0].clone(), png)], ctl)?)?.to_rgba8();
+        let out = imaging::decode_rgba(&self.run(built.graph, &[(built.image_nodes[0].clone(), png)], ctl)?)?;
         let out = if out.dimensions() != (width, height) { li_raster::resize_rgba8(&out, width, height, li_raster::Filter::Lanczos3) } else { out };
         // Restore transparency: blend by alpha⁴ so soft edges keep the source colour.
         Ok(RgbaImage::from_fn(width, height, |x, y| {
@@ -973,7 +960,7 @@ fn prepare_refs(f: &Family, refs: &[RgbaImage]) -> Result<Vec<Vec<u8>>> {
                     )
                 }
                 _ => {
-                    // About one megapixel on a 32 px grid (0.7's rule for FLUX.2 Klein references).
+                    // About one megapixel on a 32 px grid: the reference size used for FLUX.2 Klein.
                     let s = (1_048_576.0 / (white.width() as f64 * white.height() as f64)).sqrt();
                     let (sw, sh) = (((white.width() as f64 * s) as u32).max(32), ((white.height() as f64 * s) as u32).max(32));
                     let (rw, rh) = imaging::qwen_canvas_size(sw, sh);
@@ -985,46 +972,12 @@ fn prepare_refs(f: &Family, refs: &[RgbaImage]) -> Result<Vec<Vec<u8>>> {
         .collect()
 }
 
-#[cfg(test)]
-#[test]
-fn ds2_refinement_request_rejects_nonfinite_and_out_of_range_parameters() {
-    let mut r = GenerateRequest::new(ModelId::Klein4B, "a test");
-    assert!(r.validate().is_ok());
-    for value in [-0.1, 1.1, f32::NAN, f32::INFINITY] {
-        r.denoise = value;
-        assert!(r.validate().is_err());
-    }
-    r.denoise = 0.35;
-    r.refine = Some(RefineStep {
-        model: ModelId::Klein4B,
-        variant: String::new(),
-        strength: 0.4,
-        default_strength: false,
-        steps: None,
-        guidance: None,
-        loras: vec![],
-        scale: 1.0,
-    });
-    assert!(r.validate().is_ok());
-    for value in [0.0, 1e6, f32::NAN, f32::INFINITY] {
-        r.refine.as_mut().unwrap().scale = value;
-        assert!(r.validate().is_err());
-    }
-    r.refine.as_mut().unwrap().scale = 4.0;
-    for value in [-0.1, 2.0, f32::NAN, f32::INFINITY] {
-        r.refine.as_mut().unwrap().strength = value;
-        assert!(r.validate().is_err());
-    }
-    r.refine.as_mut().unwrap().strength = 1.0;
-    assert!(r.validate().is_ok());
-}
-
 /// CPU cutout on the real service path. No ComfyUI inventory or GPU is involved.
 pub fn cpu_cutout(image: &RgbaImage, better: bool, dir: &std::path::Path, ctl: &JobControl) -> Result<GrayImage> {
     ctl.check()?;
     ctl.set_stage(Stage::Preparing);
     let start = std::time::Instant::now();
-    let seg = li_seg::shared_tier(dir, better).context("Install the selected background-removal model in Local AI")?;
+    let seg = li_seg::shared_tier(dir, better)?.context("Install the selected background-removal model in Local AI")?;
     ctl.check()?;
     let p = seg.predict(image.as_raw(), image.width() as usize, image.height() as usize)?.context("No subject found")?;
     ctl.check()?;
@@ -1040,8 +993,46 @@ pub fn cutout_seconds(better: bool) -> Option<f32> {
 }
 
 #[cfg(test)]
-mod cutout_tier_tests {
+#[path = "ops_generation_tests.rs"]
+mod generation_tests;
+
+#[cfg(test)]
+mod tests {
     use super::*;
+
+    #[test]
+    fn refinement_request_rejects_nonfinite_and_out_of_range_parameters() {
+        let mut r = GenerateRequest::new(ModelId::Klein4B, "a test");
+        assert!(r.validate().is_ok());
+        for value in [-0.1, 1.1, f32::NAN, f32::INFINITY] {
+            r.denoise = value;
+            assert!(r.validate().is_err());
+        }
+        r.denoise = 0.35;
+        r.refine = Some(RefineStep {
+            model: ModelId::Klein4B,
+            variant: String::new(),
+            strength: 0.4,
+            default_strength: false,
+            steps: None,
+            guidance: None,
+            loras: vec![],
+            scale: 1.0,
+        });
+        assert!(r.validate().is_ok());
+        for value in [0.0, 1e6, f32::NAN, f32::INFINITY] {
+            r.refine.as_mut().unwrap().scale = value;
+            assert!(r.validate().is_err());
+        }
+        r.refine.as_mut().unwrap().scale = 4.0;
+        for value in [-0.1, 2.0, f32::NAN, f32::INFINITY] {
+            r.refine.as_mut().unwrap().strength = value;
+            assert!(r.validate().is_err());
+        }
+        r.refine.as_mut().unwrap().strength = 1.0;
+        assert!(r.validate().is_ok());
+    }
+
     #[test]
     fn bg_cutout_cancelled_tiers_never_load_models() {
         let ctl = JobControl::new();
@@ -1059,17 +1050,28 @@ mod cutout_tier_tests {
             assert!(error.to_string().contains("Install the selected"));
         }
     }
-}
 
-#[cfg(test)]
-#[test]
-fn lama_local_validation_and_cancellation_never_need_comfy() {
-    let ai = Ai::new("http://127.0.0.1:1");
-    let engine = RemoveEngine::Lama { models_dir: std::path::PathBuf::from("/nonexistent-lama") };
-    let rgb = RgbImage::new(8, 8);
-    let mask = GrayImage::from_pixel(8, 8, Luma([255]));
-    let ctl = JobControl::new();
-    assert!(ai.remove_objects(&rgb, &mask, &engine, 0, &ctl).unwrap_err().to_string().contains("Download AI Remove"));
-    ctl.cancel();
-    assert!(ai.remove_patch(&rgb, &mask, &engine, 0, &ctl).unwrap_err().is::<lightcraft_sysmem::jobs::Cancelled>());
+    #[test]
+    fn lama_local_validation_and_cancellation_never_need_comfy() {
+        let ai = Ai::new("http://127.0.0.1:1");
+        let engine = RemoveEngine::Lama { models_dir: std::path::PathBuf::from("/nonexistent-lama") };
+        let rgb = RgbImage::new(8, 8);
+        let mask = GrayImage::from_pixel(8, 8, Luma([255]));
+        let ctl = JobControl::new();
+        assert!(ai.remove_objects(&rgb, &mask, &engine, 0, &ctl).unwrap_err().to_string().contains("Download AI Remove"));
+        ctl.cancel();
+        assert!(ai.remove_patch(&rgb, &mask, &engine, 0, &ctl).unwrap_err().is::<lightcraft_sysmem::jobs::Cancelled>());
+    }
+
+    #[test]
+    fn auto_remove_uses_on_device_lama_only_when_comfy_is_unreachable() {
+        let ai = Ai::new("http://127.0.0.1:1");
+        let rgb = RgbImage::new(8, 8);
+        let mask = GrayImage::from_pixel(8, 8, Luma([255]));
+        let ctl = JobControl::new();
+        let auto = RemoveEngine::Auto { models_dir: std::path::PathBuf::from("/nonexistent-lama") };
+        assert!(ai.remove_objects(&rgb, &mask, &auto, 0, &ctl).unwrap_err().to_string().contains("Download AI Remove"));
+        let klein = ai.remove_objects(&rgb, &mask, &RemoveEngine::Klein, 0, &ctl).unwrap_err().to_string();
+        assert!(klein.contains("Cannot reach ComfyUI"), "{klein}");
+    }
 }

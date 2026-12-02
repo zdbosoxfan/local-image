@@ -5,7 +5,6 @@
 //! Each writer converts [`Error`] into its own error type, which owns the user-facing text.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
-#![cfg_attr(test, expect(clippy::allow_attributes_without_reason, reason = "baseline 2026-10-25: unreviewed"))]
 
 use photocraft_doc::vector_design::appearance::AppearanceItem;
 use photocraft_doc::vector_design::exchange::ExportScope;
@@ -65,23 +64,25 @@ pub fn native_blend(mode: BlendMode) -> bool {
     )
 }
 
+/// True when `layer` or any layer inside it is one of `targets`.
+fn selected_descendant(layer: &Layer, targets: &[LayerId]) -> bool {
+    targets.contains(&layer.id) || layer.children().is_some_and(|children| children.iter().any(|l| selected_descendant(l, targets)))
+}
+
 pub fn partial_backdrop_dependency(doc: &Document, scope: &ExportScope) -> bool {
     let ids = match scope {
         ExportScope::Document => return false,
-        ExportScope::Selection(ids) => ids.clone(),
-        ExportScope::Artboard(id) => vec![*id],
+        ExportScope::Selection(ids) => ids.as_slice(),
+        ExportScope::Artboard(id) => std::slice::from_ref(id),
     };
-    fn selected(layer: &Layer, ids: &[LayerId]) -> bool {
-        ids.contains(&layer.id) || layer.children().is_some_and(|kids| kids.iter().any(|l| selected(l, ids)))
-    }
     fn walk(layers: &[Layer], ids: &[LayerId], inside: bool) -> bool {
         layers.iter().any(|layer| {
             let included = inside || ids.contains(&layer.id);
-            matches!(&layer.content,LayerContent::Group(g) if g.isolation==photocraft_doc::GroupIsolation::NonIsolated && (included||selected(layer,ids)))
+            matches!(&layer.content,LayerContent::Group(g) if g.isolation==photocraft_doc::GroupIsolation::NonIsolated && (included||selected_descendant(layer,ids)))
                 || layer.children().is_some_and(|kids| walk(kids, ids, included))
         })
     }
-    walk(&doc.layers, &ids, false)
+    walk(&doc.layers, ids, false)
 }
 /// Validates every requested id before pruning, including hidden objects. Selecting both
 /// a group and its descendant includes the group only once, in document paint order.
@@ -91,9 +92,6 @@ pub fn scoped_document(doc: &Document, scope: &ExportScope) -> Result<Document> 
         ExportScope::Selection(ids) => ids.as_slice(),
         ExportScope::Artboard(id) => std::slice::from_ref(id),
     };
-    fn selected_descendant(layer: &Layer, targets: &[LayerId]) -> bool {
-        targets.contains(&layer.id) || layer.children().is_some_and(|children| children.iter().any(|l| selected_descendant(l, targets)))
-    }
     fn check_clipped(layers: &[Layer], targets: &[LayerId], inherited: bool) -> bool {
         let mut i = 0;
         while i < layers.len() {
@@ -117,43 +115,38 @@ pub fn scoped_document(doc: &Document, scope: &ExportScope) -> Result<Document> 
         return Err(invalid("selected clipped artwork requires its clipping base; include the base or export its enclosing group"));
     }
 
-    let mut compatible = doc.clone();
-    compatible.normalize_legacy_groups();
-    let doc = &compatible;
+    let mut scene = doc.clone();
+    scene.normalize_legacy_groups();
     let ids = match scope {
-        ExportScope::Document => return Ok(doc.clone()),
-        ExportScope::Selection(ids) if !ids.is_empty() => ids.clone(),
+        ExportScope::Document => return Ok(scene),
+        ExportScope::Selection(ids) if !ids.is_empty() => ids.as_slice(),
         ExportScope::Selection(_) => return Err(invalid("selection is empty")),
         ExportScope::Artboard(id) => {
-            if doc.layer(*id).and_then(Layer::artboard).is_none() {
+            if scene.layer(*id).and_then(Layer::artboard).is_none() {
                 return Err(invalid("artboard is missing"));
             }
-            vec![*id]
+            std::slice::from_ref(id)
         }
     };
     let mut selected = BTreeSet::new();
     for id in ids {
-        if doc.layer(id).is_none() {
+        if scene.layer(*id).is_none() {
             return Err(invalid(format!("layer {} is missing", id.0)));
         }
         if !selected.insert(id.0) {
             return Err(invalid("duplicate export target"));
         }
     }
-    fn prune(layers: &[Layer], selected: &BTreeSet<u64>) -> Vec<Layer> {
+    fn prune(layers: Vec<Layer>, selected: &BTreeSet<u64>) -> Vec<Layer> {
         layers
-            .iter()
-            .filter_map(|layer| {
+            .into_iter()
+            .filter_map(|mut layer| {
                 if selected.contains(&layer.id.0) {
-                    return Some(layer.clone());
+                    return Some(layer);
                 }
-                if let LayerContent::Group(group) = &layer.content {
-                    let children = prune(&group.children, selected);
-                    if !children.is_empty() {
-                        let mut layer = layer.clone();
-                        if let LayerContent::Group(g) = &mut layer.content {
-                            g.children = children;
-                        }
+                if let LayerContent::Group(group) = &mut layer.content {
+                    group.children = prune(std::mem::take(&mut group.children), selected);
+                    if !group.children.is_empty() {
                         return Some(layer);
                     }
                 }
@@ -161,8 +154,7 @@ pub fn scoped_document(doc: &Document, scope: &ExportScope) -> Result<Document> 
             })
             .collect()
     }
-    let mut scene = doc.clone();
-    scene.layers = prune(&doc.layers, &selected);
+    scene.layers = prune(std::mem::take(&mut scene.layers), &selected);
     if scene.walk().iter().any(|(_, _, l)| matches!(&l.content, LayerContent::Group(g) if g.isolation == photocraft_doc::GroupIsolation::NonIsolated)) {
         return Err(invalid("nonisolated groups require Document export to retain their actual backdrop"));
     }
@@ -224,7 +216,7 @@ pub fn closed_isolated_group(layer: &Layer) -> bool {
         && !photocraft_compose::effects::has_effects(layer)
 }
 
-pub fn clipping_child_native(layer: &Layer) -> bool {
+pub(crate) fn clipping_child_native(layer: &Layer) -> bool {
     if !layer.visible {
         return true;
     }
@@ -243,6 +235,55 @@ pub fn clipping_child_native(layer: &Layer) -> bool {
         }
         _ => true,
     }
+}
+/// An Auto-isolation pass-through group composites against the backdrop, so neither writer
+/// can express it natively, when it fades, masks, clips or adds effects to children that would
+/// not composite the same inside an isolated group.
+pub fn pass_through_needs_backdrop(layer: &Layer) -> bool {
+    let LayerContent::Group(group) = &layer.content else {
+        return false;
+    };
+    group.isolation == photocraft_doc::GroupIsolation::Auto
+        && layer.blend == BlendMode::PassThrough
+        && !closed_isolated_group(layer)
+        && (layer.opacity != 1.0
+            || layer.mask.as_ref().is_some_and(|m| m.enabled)
+            || layer.vector_mask.as_ref().is_some_and(|m| m.enabled)
+            || layer.vector.clip.is_some()
+            || photocraft_compose::effects::has_effects(layer))
+        && !pass_through_matches_isolated(&group.children)
+}
+
+// A pass-through group paints its children straight onto the backdrop and then fades /
+// masks / clips that result against the same backdrop. When every visible descendant
+// composites with plain Normal (no blend modes, adjustments, effects, Blend If, channel
+// limits or text gamma), that equals an isolated group with the same opacity, mask and
+// clip, so it stays native (e.g. a Make Clipping Mask group keeps its clip path).
+fn pass_through_matches_isolated(children: &[Layer]) -> bool {
+    children.iter().filter(|l| l.visible).all(|l| {
+        l.excluded_channels == 0
+            && l.blend_if.is_default()
+            && !photocraft_compose::effects::has_effects(l)
+            && photocraft_compose::text_gamma(l) == 1.0
+            && match &l.content {
+                LayerContent::Adjustment(_) => false,
+                LayerContent::Group(g) => {
+                    g.isolation != photocraft_doc::GroupIsolation::NonIsolated
+                        && match l.blend {
+                            BlendMode::Normal => true,
+                            BlendMode::PassThrough
+                                if g.isolation == photocraft_doc::GroupIsolation::Isolated
+                                    || (g.isolation == photocraft_doc::GroupIsolation::Auto && l.fill_opacity < 1.0) =>
+                            {
+                                true
+                            }
+                            BlendMode::PassThrough => pass_through_matches_isolated(&g.children),
+                            _ => false,
+                        }
+                }
+                _ => l.blend == BlendMode::Normal,
+            }
+    })
 }
 pub fn isolated_group(name: &str, children: Vec<Layer>) -> Layer {
     let mut layer = Layer::group(name, children);
@@ -298,6 +339,14 @@ pub fn path_error(layer: &Layer, error: photocraft_pathops::PathOpsError) -> Err
         other => invalid(other.to_string()),
     }
 }
+pub fn rect_path(r: Rect) -> Path {
+    Path::new(vec![photocraft_doc::Subpath::polygon(&[
+        (r.x0 as f64, r.y0 as f64),
+        (r.x1 as f64, r.y0 as f64),
+        (r.x1 as f64, r.y1 as f64),
+        (r.x0 as f64, r.y1 as f64),
+    ])])
+}
 pub fn normalized_fill(layer: &Layer, path: &Path, rect: Rect) -> Result<Path> {
     if !path.inverted && path.components().len() <= 1 {
         return Ok(path.clone());
@@ -307,7 +356,6 @@ pub fn normalized_fill(layer: &Layer, path: &Path, rect: Rect) -> Result<Path> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod mask_halo_tests {
     use super::*;
     use photocraft_doc::Fill;
@@ -346,5 +394,23 @@ mod mask_halo_tests {
         mask.feather = 1.;
         layer.mask = Some(mask);
         assert!(soft_mask_sampling_canvas(&layer, Rect::new(i32::MIN, 0, 0, 10), Rect::new(0, 0, 20, 20)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod pass_through_tests {
+    use super::*;
+    use photocraft_doc::Fill;
+    #[test]
+    fn isolated_child_group_does_not_force_outer_pass_through_raster() {
+        let mut child = isolated_group("isolated", vec![Layer::new("multiply", LayerContent::Fill(Fill::Solid(photocraft_doc::Color::WHITE)))]);
+        child.children_mut().unwrap()[0].blend = BlendMode::Multiply;
+        child.blend = BlendMode::PassThrough;
+        assert!(pass_through_matches_isolated(std::slice::from_ref(&child)));
+        let LayerContent::Group(g) = &mut child.content else { panic!("group") };
+        g.isolation = photocraft_doc::GroupIsolation::Auto;
+        assert!(!pass_through_matches_isolated(std::slice::from_ref(&child)));
+        child.fill_opacity = 0.5;
+        assert!(pass_through_matches_isolated(&[child]));
     }
 }

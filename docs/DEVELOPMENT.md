@@ -41,14 +41,41 @@ allowed when it is clearly the better option, and only with an entry in
 * **fallback:** how the app behaves without it: a Cargo feature or a graceful fallback where
   reasonable, or why there is none.
 
-`cargo xtask deps-native` (also `deps-pure`, the old name) enforces the list over the `cargo tree`
-of every platform: a crate that is native itself (ring, openssl-sys, openssl-src, aws-lc-sys,
-aws-lc-rs) or that build-depends on `cc`, `cmake` or `bindgen` must have an entry, and every
+`cargo xtask deps-native` enforces the list over the `cargo tree` of every platform: a crate
+that is native itself (ring, openssl-sys, openssl-src, aws-lc-sys, aws-lc-rs) or that
+build-depends on `cc`, `cmake` or `bindgen` must have an entry, and every
 entry must have all five fields. An entry's `only-under` limits which dependents may pull the crate
 in, and its `build-tools` (default `["cc"]`) lists the build tools it may build-depend on: an
 approved crate that moves to `cmake` or `bindgen` fails until its entry is reviewed. The check
 cannot see system libraries linked through `pkg-config` or `links`, or libraries opened at run
 time; record those in the same file by hand.
+
+### ONNX Runtime
+
+The on-device mask models (subject, sky, depth, custom masks), LaMa and Restore run on
+ONNX Runtime when a library is installed, and on tract otherwise (`crates/li-seg/src/ort.rs`).
+Nothing is linked or downloaded: the library is opened the first time a model loads, from
+`LOCAL_IMAGE_ORT_DYLIB` (a path; `off` keeps everything on tract), beside the executable
+(`Contents/Frameworks` in the macOS bundle), or a system library directory (`/opt/homebrew/lib`,
+`/usr/local/lib`, `/usr/lib64`, `/usr/lib`). Any release from 1.12 works; Core ML is used from 1.20
+on (fixed-shape models, GPU and CPU), CUDA when the Linux library carries it, the CPU otherwise. A
+provider that fails a model moves it to the CPU; a library that will not load or open a model
+leaves it on tract. On battery a model runs on one thread, as on tract; one opened on mains power
+is opened again with one thread at its next run on battery, and back. `LOCAL_IMAGE_SEG_THREADS`
+sets tract's threads only. The log says which library loaded and how long each model took on which
+provider. CLIP and the face models stay on tract, and Raw Denoise on the GPU path.
+
+Tests find the library as the app does, so on a machine with one installed the li-seg, li-ai and
+app tests run their models on it; `LOCAL_IMAGE_ORT_DYLIB=off` keeps them on tract. The li-seg
+tests of tract's own behaviour (plans per shape, a cancel check per stage, thread counts) build
+their models on tract either way. The ignored `onnx_runtime_masks_match_tract` test (listed in `docs/GPU-VALIDATION.md`) compares the
+two runtimes on every provider (BiRefNet lite and any other official mask model in
+`LI_SEG_TEST_MODELS`, within 1/255):
+
+```sh
+LOCAL_IMAGE_ORT_DYLIB=/path/to/libonnxruntime.dylib LI_SEG_TEST_MODELS=/path/to/models \
+  cargo test -p li-seg --lib --locked -- --ignored onnx_runtime_masks_match_tract --nocapture
+```
 
 ## Crypto provider exception
 
@@ -56,9 +83,7 @@ TLS uses rustls with the ring provider because the pure-Rust rustls-rustcrypto p
 unfixed RustSec advisories. Under the 2026-10-25 TLS security decision, ring (`Apache-2.0 AND ISC`)
 is the C/assembly dependency added for TLS, and only under rustls (directly or via
 rustls-webpki). Its entry in `docs/native-deps.toml` enforces this with
-`only-under = ["rustls", "rustls-webpki"]`. The crates xtask once listed in `CC_KNOWN` moved to the
-same file unchanged: blake3's unused `cc`, tract-linalg's assembly kernels (used by li-seg's ONNX
-inference), wayland-backend's log shim, and platform-only crates.
+`only-under = ["rustls", "rustls-webpki"]`.
 
 ## Build and run
 
@@ -105,7 +130,7 @@ During development, run focused regressions first (for example,
 `cargo test -p photocraft-engine --lib prefs::tests`), then affected suites at a stable integration
 boundary. Run the workspace suite and strict lint for the final candidate. Keep one Cargo build
 lane per target directory, retain its cache, and avoid routine `cargo clean` or overlapping full
-suites. The launcher and fast CI use four build jobs; do not override the launcher’s concurrency.
+suites.
 See [RELEASE.md](RELEASE.md) for the full nightly and mandatory hardware GPU lanes.
 
 ### The mock ComfyUI
@@ -113,7 +138,8 @@ See [RELEASE.md](RELEASE.md) for the full nightly and mandatory hardware GPU lan
 `li-ai`'s tests run every AI operation against an in-process mock of ComfyUI's HTTP API that also
 serves stand-ins for Hugging Face, Civitai, the ComfyUI-Manager list and the official workflow
 templates (fixtures in `crates/li-ai/tests/fixtures/templates`). For demos and screenshots, run it
-as a server and point the app at it:
+as a server and point a debug build of the app at it (model installs from the mock need
+`LOCAL_IMAGE_TEST_DOWNLOAD_HOST`, which release builds ignore):
 
 ```sh
 cargo run --release -p li-ai --example mock_comfy -- 8199 /tmp/li-models &
@@ -121,7 +147,7 @@ export LOCAL_IMAGE_COMFY=127.0.0.1:8199 LOCAL_IMAGE_TEST_DOWNLOAD_HOST=127.0.0.1
   LOCAL_IMAGE_HF_BASE=http://127.0.0.1:8199/hf LOCAL_IMAGE_CIVITAI_BASE=http://127.0.0.1:8199/civitai \
   LOCAL_IMAGE_MANAGER_LIST=http://127.0.0.1:8199/manager/model-list.json \
   LOCAL_IMAGE_MODELS_DIR=/tmp/li-models LOCAL_IMAGE_DATA_DIR=/tmp/li-data
-cargo run --release -p local-image
+cargo run -p local-image
 ```
 
 ### Screenshots
@@ -138,6 +164,44 @@ For synthetic Set Up Models states, build the `snapshot` example with `snapshot-
 pass `--model-setup-scene ready-check` (or a scene listed in `model_setup/snapshots.rs`). This
 uses the real window and shared widgets without a server or model renders; `ui.set` can select
 `pro` or `studioLight` for the usual 1440x900 and 1024x700 comparisons.
+
+## De-slop gate
+
+Every pull request runs `.github/workflows/deslop.yml`, two checks that must both pass:
+
+* **slop-check** runs `cargo xtask slop-check <base> <head>` on the lines the pull request adds
+  since its merge base. It reads git objects only (no build, no network, no writes), so a reviewer
+  may run it too. Blocking rules: agent litter (`wip/`, `scratch/`, `target/`, `*-REPORT-*.md`,
+  logs outside `fixtures/`), a new top-level test binary, a Rust file over 1,500 lines growing by
+  more than 20, `#[allow]`/`#[expect]` without `reason`, `todo!`/`unimplemented!`, a new
+  `#[ignore]` that is not a physical GPU gate named in [GPU-VALIDATION.md](GPU-VALIDATION.md), and,
+  in shipped code (not tests, examples, benches, build scripts or xtask), `dbg!`, `cfg!(test)` and
+  `.unwrap()`; `print!`/`println!`/`eprintln!` in
+  library code; `TODO`/`FIXME`/`XXX` without an issue number; process narration ("package 12",
+  job ids, "as requested", "finding 3", `TEST-CHANGED`); two or more lines of commented-out code;
+  divider comments; and tests with an empty body or a tautological assertion. Report-only leads
+  (`.expect`, `let _ =`, sleeps, placeholder wording, tolerance edits, fewer tests) are printed for
+  the reviewer and do not fail the check. Each rule prints the policy it comes from. Test code is
+  `tests/`, `tests.rs`, `tests_*.rs`, `*_tests.rs`, `#[cfg(test)]` items and files that only a
+  test-only `mod` declares. A line identical to one the branch deletes counts as moved, not new.
+* **deslop-review** passes only when the `deslop-reviewed` label was added after the head commit
+  arrived (the latest of its committer date, its first workflow run and the last force push) and
+  after a comment or review was posted. It is re-evaluated on every push and label change, so a
+  push turns it red until a fresh de-slop review is posted and the label is removed and added
+  again.
+
+Run the ratchet locally before asking for review:
+
+```sh
+cargo build --locked -p xtask
+target/debug/xtask slop-check origin/main HEAD   # exit 1 on a blocking hit
+```
+
+`cargo xtask slop-check origin/main` works too once the workspace dependencies are fetched. Fix
+every blocking hit; answer each report-only lead in the review with a fix or a one-line reason.
+
+The checks block merging only while `main`'s branch protection requires the `slop-check` and
+`deslop-review` status checks, next to ci.yml's `result`.
 
 ## Model family profiles
 
@@ -167,12 +231,13 @@ ai_fixtures -- --ignored` (see that test for its inputs) when a ComfyUI release 
 
 `.github/workflows/upstream-check.yml` runs on GitHub every Monday at 12:17 UTC (or by hand:
 Actions › Weekly upstream check › Run workflow), so no workstation or app has to be up. It
-clones the upstreams blob-less, runs `cargo xtask upstream-check`, `upstream-report` and
-`upstream-drift`, and writes the result into the one issue titled **Upstream check** (created on
-the first run, reopened if closed): per storytold upstream, the commits past its review cutoff in
-[PORTS.md](PORTS.md), counted as mapped (`cargo xtask port` can apply them), unmapped (a hand
-port), skipped paths only or already ported, listing the oldest 30 to port; then the borrowed
-sources' file rows with newer upstream commits, and the drift of the mapped directories. The run
+clones the upstreams blob-less, runs `cargo xtask upstream-check`, `upstream-report`,
+`upstream-drift` and `upstream-status`, and writes the result into the one issue titled
+**Upstream check** (created on the first run, reopened if closed): per storytold upstream, the
+commits past its review cutoff in [PORTS.md](PORTS.md), counted as mapped (`cargo xtask port` can
+apply them), unmapped (a hand port), skipped paths only or already ported, listing the oldest 30
+to port; then auto-port's ledger counts and open items on main, the borrowed sources' file rows
+with newer upstream commits, and the drift of the mapped directories. The run
 fails when `upstream-check` does, and its `upstream-report` artifact keeps the full text. Triage
 the commits, then move the cutoff with `cargo xtask upstream-reviewed <repo> <sha>`.
 
@@ -192,7 +257,8 @@ Packaging is Rust too (`xtask/`, run through the `cargo xtask` alias):
   `sudo /usr/local/bin/local-image --uninstall --system` to remove a system install.
 * **Windows:** `cargo xtask package windows --arch x64` builds with a static CRT, checks the PE
   headers, and writes an MSI (WiX v5: `dotnet tool install -g wix`) and a portable zip
-  (`portable.txt` keeps settings in `LocalImageData\` beside the exe). Both are signed when
+  (`portable.txt` keeps settings and AI data in `LocalImageData\` beside the exe). Both carry the
+  README, licences and all referenced attribution texts, and both are signed when
   `WINDOWS_CERTIFICATE` or the Azure Trusted Signing variables are set (`cargo xtask sign`).
 * `cargo xtask check-icons` checks the MSI's shortcut icons (ICE50) without building.
 * `cargo xtask deps-native` rejects native-code crates across all platforms unless

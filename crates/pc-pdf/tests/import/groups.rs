@@ -54,8 +54,8 @@ fn reference(bytes: &[u8], label: &str) -> image::RgbaImage {
     });
     reference_raw(bytes, label)
 }
-// The pinned Hayro 0.7.0 public paint/BC conversion goes through RGBA8:
-// color.rs f32_to_u8 / ToRgb::to_alpha_color round to nearest 1/255, including
+// The pinned hayro-interpret 0.8.0 public paint/BC conversion goes through RGBA8:
+// color/mod.rs f32_to_u8 / ColorSpace::to_alpha_color round to nearest 1/255, including
 // paint opacity. These independently calculated fixture inputs account for
 // that declared precision boundary; group callback opacity remains unquantized.
 // Original decimal PDF bytes and Splash RGB comparison tolerances stay intact.

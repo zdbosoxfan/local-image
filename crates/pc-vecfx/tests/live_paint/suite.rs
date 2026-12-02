@@ -22,7 +22,7 @@ pub(super) fn sources() -> Vec<Layer> {
     .collect()
 }
 #[test]
-fn live_paint42_six_regions_area_and_independent_coverage_oracle() {
+fn six_regions_match_area_and_independent_coverage_oracle() {
     let sources = sources();
     let graph = Graph::new(&sources, Gap::None).unwrap();
     assert_eq!(graph.faces.len(), 6);
@@ -49,14 +49,14 @@ fn live_paint42_six_regions_area_and_independent_coverage_oracle() {
     assert!(max <= 1. / 255., "coverage max={max}");
 }
 #[test]
-fn live_paint42_source_move_preserves_face_and_edge_paint_signatures() {
+fn source_move_preserves_face_and_edge_paint_signatures() {
     let mut sources = sources();
     let old = Graph::new(&sources, Gap::None).unwrap();
     let i = old.face_at(Point::new(76., 40.)).unwrap().unwrap();
     let mut spec = LivePaintSpec::default();
-    spec.set_face(old.faces[i].signature.clone(), Some(Fill::Solid(Color::rgb(1., 0., 0.)))).unwrap();
+    set_face(&mut spec, old.faces[i].signature.clone(), Some(Fill::Solid(Color::rgb(1., 0., 0.)))).unwrap();
     let edge = old.edge_at(Point::new(70., 64.), 1.).unwrap().unwrap();
-    spec.set_edge(old.edges[edge].signature.clone(), Some(ShapeStroke { paint: Fill::Solid(Color::rgb(0., 0., 1.)), width: 2., ..Default::default() }))
+    set_edge(&mut spec, old.edges[edge].signature.clone(), Some(ShapeStroke { paint: Fill::Solid(Color::rgb(0., 0., 1.)), width: 2., ..Default::default() }))
         .unwrap();
     if let LayerContent::Shape(shape) = &mut sources[1].content {
         shape.path = shape.path.transform(&Affine::translate(5., 0.));
@@ -75,7 +75,7 @@ fn live_paint42_source_move_preserves_face_and_edge_paint_signatures() {
     assert_eq!(new.edge_paint(k, &sources, &spec).unwrap().unwrap().width, 2.);
 }
 #[test]
-fn live_paint42_small_gap_closes_three_pixels_without_editing_source() {
+fn small_gap_closes_three_pixels_without_editing_source() {
     let mut l = Layer::new(
         "Open",
         LayerContent::Shape(ShapeLayer {
@@ -100,7 +100,7 @@ fn live_paint42_small_gap_closes_three_pixels_without_editing_source() {
     assert_eq!(Graph::new(&[l], Gap::Medium).unwrap().faces.len(), 1);
 }
 #[test]
-fn live_paint42_visible_boundaries_merge_only_connected_matching_paints() {
+fn visible_boundaries_merge_only_connected_matching_paints() {
     let sources = sources();
     let graph = Graph::new(&sources, Gap::None).unwrap();
     let seed = BTreeSet::from([graph.face_at(Point::new(32., 40.)).unwrap().unwrap()]);
@@ -114,7 +114,7 @@ fn live_paint42_visible_boundaries_merge_only_connected_matching_paints() {
     assert!((actual - expected).abs() < 1e-5, "merged area {actual} vs boolean union {expected}");
 }
 #[test]
-fn live_paint42_sparse_pointer_frames_hit_subpixel_regions() {
+fn sparse_pointer_frames_hit_subpixel_regions() {
     let mut sources = Vec::new();
     for (i, path) in [
         photocraft_vector::shapes::rect(0., 0., 100., 20.),
@@ -134,13 +134,13 @@ fn live_paint42_sparse_pointer_frames_hit_subpixel_regions() {
     assert_eq!(hits.len(), 3, "hits={hits:?}, faces={:?}", g.faces.iter().map(|f| (f.area, f.bounds, &f.region.path)).collect::<Vec<_>>());
 }
 #[test]
-fn live_paint42_expand_and_spec_serde_preserve_geometry_paint_and_defaults() {
+fn expand_and_spec_serde_preserve_geometry_paint_and_defaults() {
     let sources = sources();
     let g = Graph::new(&sources, Gap::None).unwrap();
     let mut spec: LivePaintSpec = serde_json::from_str("{}").unwrap();
     assert_eq!(spec, LivePaintSpec::default());
     let i = g.face_at(Point::new(32., 40.)).unwrap().unwrap();
-    spec.set_face(g.faces[i].signature.clone(), Some(Fill::Solid(Color::rgb(0.2, 0.7, 0.4)))).unwrap();
+    set_face(&mut spec, g.faces[i].signature.clone(), Some(Fill::Solid(Color::rgb(0.2, 0.7, 0.4)))).unwrap();
     let bytes = serde_json::to_vec(&spec).unwrap();
     let loaded: LivePaintSpec = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(spec, loaded);
@@ -150,7 +150,7 @@ fn live_paint42_expand_and_spec_serde_preserve_geometry_paint_and_defaults() {
     assert!(a.iter().all(|l| l.vector.live.is_none() && matches!(l.content, LayerContent::Shape(_))));
 }
 #[test]
-fn live_paint42_rejects_nonfinite_duplicate_and_budget_inputs() {
+fn rejects_nonfinite_duplicate_and_budget_inputs() {
     let sources = sources();
     let g = Graph::new(&sources, Gap::None).unwrap();
     assert!(g.face_at(Point::new(f64::NAN, 0.)).is_err());
@@ -167,7 +167,7 @@ fn live_paint42_rejects_nonfinite_duplicate_and_budget_inputs() {
 }
 
 #[test]
-fn live_paint42_native_id_remap_keeps_source_slot_signatures() {
+fn layer_id_remap_keeps_source_slot_signatures() {
     let a = sources();
     let graph = Graph::new(&a, Gap::None).unwrap();
     let mut b = a.clone();
@@ -181,7 +181,7 @@ fn live_paint42_native_id_remap_keeps_source_slot_signatures() {
 }
 
 #[test]
-fn live_paint42_closed_ring_includes_unfilled_counter_face() {
+fn closed_ring_includes_unfilled_counter_face() {
     let outer = photocraft_vector::shapes::ellipse(10., 10., 100., 100.);
     let inner = photocraft_vector::shapes::ellipse(40., 40., 40., 40.);
     let path = ops::boolean(&outer, &inner, ops::BoolOp::Difference).unwrap();
@@ -194,23 +194,49 @@ fn live_paint42_closed_ring_includes_unfilled_counter_face() {
     assert!(graph.face_paint(i, &[l.clone()], &Default::default()).unwrap().is_none());
     assert!((graph.faces[i].area - ops::area(&inner).unwrap()).abs() < 1e-6);
     let mut spec = LivePaintSpec::default();
-    spec.set_face(graph.faces[i].signature.clone(), Some(Fill::Solid(Color::WHITE))).unwrap();
+    set_face(&mut spec, graph.faces[i].signature.clone(), Some(Fill::Solid(Color::WHITE))).unwrap();
     assert_eq!(graph.expand(&[l], &spec).unwrap().len(), 2);
 }
 
 #[test]
-fn review_additional_live_paint_records_are_atomic_and_keep_open_source_slots() {
+fn paint_records_are_atomic_and_every_source_keeps_an_edge() {
     let input = sources();
     let graph = Graph::new(&input, Gap::None).unwrap();
     assert!(input.iter().all(|l| graph.edges.iter().any(|e| e.source == l.id.0)));
     let mut spec = LivePaintSpec::default();
     let signature = graph.faces[0].signature.clone();
-    spec.set_face(signature.clone(), Some(Fill::Solid(Color::BLACK))).unwrap();
+    set_face(&mut spec, signature.clone(), Some(Fill::Solid(Color::BLACK))).unwrap();
     let before = spec.clone();
     let mut invalid = signature;
     invalid.boundary[0].source = 0;
-    assert!(spec.set_face(invalid.clone(), None).is_err());
+    assert!(set_face(&mut spec, invalid.clone(), None).is_err());
     assert_eq!(spec, before);
-    assert!(spec.set_edge(invalid, None).is_err());
+    assert!(set_edge(&mut spec, invalid, None).is_err());
     assert_eq!(spec, before);
+}
+
+#[test]
+fn a_closed_map_too_complex_to_sweep_reports_the_refusal() {
+    // Two simple zigzag outlines of 700 long teeth, one upright and one laid across: under the
+    // curve budget, but their half million crossings are past the planar map's limit.
+    let comb = |across: bool| {
+        let teeth: Vec<(f64, f64)> = (0..700)
+            .map(|i| (f64::from(i), if i % 2 == 0 { 0. } else { 1000. }))
+            .chain([(699., -10.), (0., -10.)])
+            .map(|(x, y)| if across { (y, x) } else { (x, y) })
+            .collect();
+        Path::new(vec![Subpath::polygon(&teeth)])
+    };
+    let layers: Vec<Layer> = [false, true]
+        .into_iter()
+        .enumerate()
+        .map(|(i, across)| {
+            let mut layer =
+                Layer::new("Comb", LayerContent::Shape(ShapeLayer { path: comb(across), fill: Some(Fill::Solid(Color::BLACK)), ..Default::default() }));
+            layer.id = LayerId(i as u64 + 1);
+            layer
+        })
+        .collect();
+    let err = Graph::new(&layers, Gap::None).unwrap_err();
+    assert_eq!(err, error(ops::PathOpsError::TooComplex));
 }

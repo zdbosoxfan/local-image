@@ -483,6 +483,32 @@ fn tracklog_file_past_the_byte_cap_is_refused_unread() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A camera profile or curve-preset file named by the user is read only if it is a regular file:
+/// a FIFO is refused instead of blocking the command thread.
+#[cfg(unix)]
+#[test]
+fn profile_and_curve_preset_reads_refuse_a_fifo() {
+    let dir = temp_dir("fifo-reads");
+    let fifo = dir.join("ILCE-7M4.json");
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let wait = std::time::Duration::from_secs(5);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = fifo.clone();
+    std::thread::spawn(move || tx.send(crate::camera_profiles::load(&path).is_err()));
+    assert_eq!(rx.recv_timeout(wait), Ok(true), "a FIFO is not read as a camera profile");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (lib, path) = (dir.join("lib"), fifo.to_string_lossy().into_owned());
+    std::thread::spawn(move || {
+        let mut s = Session::new();
+        s.open_library(lib, true).unwrap();
+        tx.send(s.execute("curve.importPresets", &json!({"path": path})).unwrap())
+    });
+    let r = rx.recv_timeout(wait).expect("a FIFO is not read as a curve-preset file");
+    assert_eq!(r["imported"], json!([]));
+    assert_eq!(r["failed"].as_array().unwrap().len(), 1, "{r}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // random sort: Given the library, When the user picks Random, Then the grid is a stable shuffle
 
 #[test]
@@ -607,6 +633,44 @@ fn capture_time_shift_is_bounded() {
     let r = s.execute("photo.setCaptureTime", &json!({"ids": [id.0], "hours": 24}));
     assert!(r.as_ref().is_err_and(|e| e.to_string().contains("9999")), "{r:?}");
     assert_eq!(s.catalog.photo(id).unwrap().captured.as_deref(), Some("9999-12-31T12:00:00"), "unchanged");
+}
+
+/// Upstream LightCraft 3aa26d8 (#2505): Set moves the other photos by the active photo's change, so
+/// an active photo whose time only partly reads (a Lightroom catalog's capture time is copied
+/// verbatim) can't anchor it and nothing changes. Alone, or with `each`, it gets the time, which
+/// repairs it. A shift leaves such a photo as it was and counts it.
+#[test]
+fn capture_time_partly_readable_anchor_is_refused() {
+    use lightcraft_catalog::Op;
+    let mut s = Session::with_demo();
+    let ids: Vec<_> = s.catalog.photos().take(2).map(|p| p.id).collect();
+    let (bad, other) = (ids[0], ids[1]);
+    let broken = "2026-01-01T10:00:00 and more";
+    for (id, t) in [(bad, broken), (other, "2026-01-01T12:00:00")] {
+        s.catalog.apply(Op::SetCaptured { id, captured: Some(t.into()) }).unwrap();
+    }
+    s.execute("library.select", &json!({"ids": [bad.0, other.0], "active": bad.0})).unwrap();
+    assert_eq!(s.active(), Some(bad));
+    let captured = |s: &Session, id| s.catalog.photo(id).unwrap().captured.clone();
+    let r = s.execute("photo.setCaptureTime", &json!({"ids": [bad.0, other.0], "time": "2026-01-01T11:00:00"}));
+    assert!(r.as_ref().is_err_and(|e| e.to_string().contains("can't be read")), "{r:?}");
+    assert_eq!(captured(&s, bad).as_deref(), Some(broken), "refused: unchanged");
+    assert_eq!(captured(&s, other).as_deref(), Some("2026-01-01T12:00:00"), "refused: the others don't move");
+    let r = s.execute("photo.setCaptureTime", &json!({"ids": [bad.0, other.0], "hours": 1})).unwrap();
+    assert_eq!((r["changed"].as_u64(), r["unreadable"].as_u64()), (Some(1), Some(1)), "{r}");
+    assert_eq!(captured(&s, bad).as_deref(), Some(broken), "a shift leaves it as it was");
+    assert_eq!(captured(&s, other).as_deref(), Some("2026-01-01T13:00:00"));
+    // past year 9999 the readable photo is the out-of-range refusal; the unreadable one isn't counted there
+    let r = s.execute("photo.setCaptureTime", &json!({"ids": [bad.0, other.0], "hours": 24 * 365 * 9000}));
+    assert!(r.as_ref().is_err_and(|e| e.to_string().contains("1 photo(s) outside")), "{r:?}");
+    assert_eq!(captured(&s, other).as_deref(), Some("2026-01-01T13:00:00"), "refused: unchanged");
+    let r = s.execute("photo.setCaptureTime", &json!({"ids": [bad.0], "time": "2026-01-01T11:00:00"})).unwrap();
+    assert_eq!((r["changed"].as_u64(), r["unreadable"].as_u64()), (Some(1), Some(0)), "{r}");
+    assert_eq!(captured(&s, bad).as_deref(), Some("2026-01-01T11:00:00"), "alone, it gets the time");
+    s.catalog.apply(Op::SetCaptured { id: bad, captured: Some(broken.into()) }).unwrap();
+    let r = s.execute("photo.setCaptureTime", &json!({"ids": [bad.0, other.0], "time": "2026-01-01T11:00:00", "each": true})).unwrap();
+    assert_eq!((r["changed"].as_u64(), r["unreadable"].as_u64()), (Some(2), Some(0)), "{r}");
+    assert_eq!(captured(&s, bad).as_deref(), Some("2026-01-01T11:00:00"), "each repairs it");
 }
 
 /// Upstream LightCraft 4266b0a: an impossible calendar date on the anchor photo (2026-02-30) can't

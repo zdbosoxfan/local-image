@@ -22,9 +22,8 @@ use rayon::prelude::*;
 
 pub const DESC_LEN: usize = 64;
 
-// Feature locations and descriptors were calibrated with the legacy three-box
-// Gaussian. Keep that policy after sharing the raster backend: its sampled
-// small-radius default changes panorama camera fits and seam quality.
+// Feature locations and descriptors are calibrated on the three-box Gaussian; the
+// sampled small-radius default changes panorama camera fits and seam quality.
 fn gaussian(image: &GrayFrame, sigma: f32) -> GrayFrame {
     image.gaussian_with_policy(sigma, GaussianPolicy::Boxes)
 }

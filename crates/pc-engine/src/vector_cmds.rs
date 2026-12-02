@@ -26,11 +26,11 @@ use photocraft_geom::{Affine, Point, Rect};
 use photocraft_vector as vector;
 use serde_json::{Value, json};
 
-use crate::commands::{CommandSpec, blend_from_str};
+use crate::commands::{CommandSpec, blend_from_str, color_param};
 use crate::{EngineError, Result, Session};
 
 /// Keys PSD uses for a shape layer's vector data; dropped when a shape is rasterized.
-const SHAPE_BLOCKS: [&[u8; 4]; 8] = [b"vmsk", b"vsms", b"vogk", b"vstk", b"vscg", b"SoCo", b"GdFl", b"PtFl"];
+pub(crate) const SHAPE_BLOCKS: [&[u8; 4]; 8] = [b"vmsk", b"vsms", b"vogk", b"vstk", b"vscg", b"SoCo", b"GdFl", b"PtFl"];
 
 pub(crate) fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
     EngineError::BadParams { cmd: cmd.into(), msg: msg.into() }
@@ -150,23 +150,8 @@ fn radii(p: &Value) -> Option<[f64; 4]> {
     }
 }
 
-pub(crate) fn color(v: &Value) -> Option<Color> {
-    match v {
-        Value::Array(a) if a.len() >= 3 => {
-            let c: Vec<f32> = a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect();
-            Some(Color::rgba(c[0], c[1], c[2], c.get(3).copied().unwrap_or(1.0)))
-        }
-        Value::String(s) => {
-            let s = s.trim_start_matches('#');
-            let h = |i: usize| s.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).map(|v| f32::from(v) / 255.0);
-            match s.len() {
-                6 => Some(Color::rgb(h(0)?, h(2)?, h(4)?)),
-                8 => Some(Color::rgba(h(0)?, h(2)?, h(4)?, h(6)?)),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
+fn color(v: &Value) -> Option<Color> {
+    crate::commands::parse_color(v).map(|[r, g, b, a]| Color::rgba(r, g, b, a))
 }
 
 fn hex(c: &Color) -> String {
@@ -266,11 +251,14 @@ fn parse_fill(v: &Value) -> std::result::Result<Option<Fill>, String> {
         return Ok(Some(Fill::Solid(c)));
     }
     if let Some(g) = v.get("gradient") {
-        let stops: Vec<(f32, Color)> = g
-            .get("stops")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|s| Some((s.get(0)?.as_f64()? as f32, color(s.get(1)?)?))).collect())
-            .unwrap_or_else(|| vec![(0.0, Color::BLACK), (1.0, Color::WHITE)]);
+        let stops: Vec<(f32, Color)> = match g.get("stops").and_then(Value::as_array) {
+            Some(a) => a
+                .iter()
+                .map(|s| Some((s.get(0)?.as_f64()? as f32, color(s.get(1)?)?)))
+                .collect::<Option<_>>()
+                .ok_or("gradient stops must be [position, colour] pairs")?,
+            None => vec![(0.0, Color::BLACK), (1.0, Color::WHITE)],
+        };
         let style = match g.get("style").and_then(Value::as_str).unwrap_or("linear") {
             "radial" => GradientStyle::Radial,
             "angle" => GradientStyle::Angle,
@@ -280,10 +268,8 @@ fn parse_fill(v: &Value) -> std::result::Result<Option<Fill>, String> {
         };
         let method = crate::gradient_fill_cmds::method_param("shape", g).map_err(|e| e.to_string())?.unwrap_or_default();
         use photocraft_vector::gradient_method::MAX_EXPANDED_STOPS;
-        if method == photocraft_doc::GradientMethod::Perceptual
-            && (stops.len() > MAX_EXPANDED_STOPS || stops.iter().any(|(t, c)| !t.is_finite() || c.c.iter().any(|v| !v.is_finite()) || !c.alpha.is_finite()))
-        {
-            return Err(format!("gradient stops must have finite positions and colours (max {MAX_EXPANDED_STOPS})"));
+        if method == photocraft_doc::GradientMethod::Perceptual && (stops.len() > MAX_EXPANDED_STOPS || stops.iter().any(|(t, _)| !t.is_finite())) {
+            return Err(format!("gradient stops must have finite positions (max {MAX_EXPANDED_STOPS})"));
         }
         let mut fill = Fill::gradient(
             stops,
@@ -771,23 +757,7 @@ fn shape_rasterize(s: &mut Session, p: &Value) -> Result<Value> {
         let LayerContent::Shape(_) = &l.content else {
             return Err(EngineError::Other(format!("layer {} is not a shape layer", id.0)));
         };
-        let mut one = snapshot.clone();
-        let mut isolated = l.clone();
-        isolated.visible = true;
-        isolated.opacity = 1.;
-        isolated.fill_opacity = 1.;
-        isolated.clipped = false;
-        isolated.blend = photocraft_color::BlendMode::Normal;
-        isolated.mask = None;
-        isolated.vector_mask = None;
-        isolated.effects = Default::default();
-        isolated.blend_if = Default::default();
-        one.layers = vec![isolated];
-        let projected = crate::vector_integration::project_for_output(&one)?;
-        let surface = photocraft_compose::flatten_to_surface(&projected, snapshot.pixel_format(), None);
-        l.content = LayerContent::Raster(surface);
-        l.vector = Default::default();
-        l.psd_blocks.retain(|(k, _)| !SHAPE_BLOCKS.contains(&k));
+        *l = crate::vector_integration::bake_layer(&snapshot, l, crate::vector_integration::project_for_output)?;
         Ok(())
     })?;
     Ok(json!({ "layer": id.0 }))
@@ -1061,10 +1031,7 @@ fn select_to_work_path(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn path_fill(s: &mut Session, p: &Value) -> Result<Value> {
     let path = resolve_path(s, p.get("name").and_then(Value::as_str))?;
-    let fg = s.tools.foreground;
-    let c = p.get("color").and_then(color).unwrap_or(Color::rgba(fg[0], fg[1], fg[2], fg[3]));
-    let rgb = c.to_rgb();
-    let src = [rgb[0], rgb[1], rgb[2], c.alpha];
+    let src = color_param("path.fill", p, "color", s.tools.foreground)?;
     let opacity = (f64p(p, "opacity").unwrap_or(100.0) / 100.0).clamp(0.0, 1.0) as f32;
     let mode = p.get("mode").and_then(Value::as_str).and_then(blend_from_str).unwrap_or(BlendMode::Normal);
     let feather = f64p(p, "feather").unwrap_or(0.0) as f32;
@@ -1073,7 +1040,8 @@ fn path_fill(s: &mut Session, p: &Value) -> Result<Value> {
     s.edit("Fill Path", |doc, _| {
         let area = doc.bounds();
         let r = vector::fill_rasterizer(&path, vector::DEFAULT_TOLERANCE);
-        let feather_pad = (feather.ceil() as i32).saturating_mul(2);
+        // The feather reaches 3σ = 3 × radius (σ = radius, as in Photoshop), plus a pixel.
+        let feather_pad = (feather.ceil() as i32).saturating_mul(3).saturating_add(1);
         let area = r.pixel_bounds().map_or(area, |b| b.inflate(feather_pad).intersect(&area));
         if area.is_empty() {
             return Ok(());
@@ -1223,20 +1191,17 @@ fn path_stroke(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => false,
         Some(v) => v.as_bool().ok_or_else(|| bad("path.stroke", "`simulatePressure` must be true or false"))?,
     };
+    let color = color_param("path.stroke", p, "color", s.tools.foreground)?;
     if let Some(&(_, cmd)) = STROKE_PATH_TOOLS.iter().find(|(t, _)| *t == tool && *t != "patternStamp") {
         let lines = vector::flatten_path(&path, 0.1);
         return stroke_with_command(s, p, cmd, &lines, simulate);
     }
     let base = s.tools.brush.clone();
-    let fg = s.tools.foreground;
     let mut brush = photocraft_paint::BrushSettings {
         size: f64p(p, "size").map_or(base.size, |v| v as f32),
         hardness: f64p(p, "hardness").map_or(base.hardness, |v| v as f32),
         opacity: f64p(p, "opacity").map_or(base.opacity, |v| (v / 100.0) as f32),
-        color: p.get("color").and_then(color).map_or(fg, |c| {
-            let v = c.to_rgb();
-            [v[0], v[1], v[2], c.alpha]
-        }),
+        color,
         erase: tool == "eraser",
         ..base
     };
@@ -1768,7 +1733,6 @@ fn stroke_compound<R>(s: &mut Session, label: &str, f: impl FnOnce(&mut Session)
 
 /// Pattern Stamp uses ordinary brush coverage and the app's existing pattern placement.
 /// Work in small tiles so a long or disjoint path never allocates a dense bounding rectangle.
-#[allow(clippy::too_many_arguments)]
 fn pattern_path_stroke(
     surf: &mut photocraft_raster::Surface,
     canvas: Rect,

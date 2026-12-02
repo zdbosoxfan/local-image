@@ -157,19 +157,17 @@ pub(crate) mod tests {
         assert_eq!(m.keywords.len(), 200_001);
         assert_eq!(m.keywords.iter().filter(|k| *k == "same").count(), 1);
     }
-}
 
-#[test]
-fn dsfix_iptc_iim_location_fields_are_extracted_for_export_privacy() {
-    let mut data = Vec::new();
-    for (id, text) in [(90, "City"), (92, "Sublocation"), (95, "State"), (100, "ZZZ"), (101, "Country")] {
-        data.extend_from_slice(&[0x1c, 2, id]);
-        data.extend_from_slice(&(text.len() as u16).to_be_bytes());
-        data.extend_from_slice(text.as_bytes());
+    #[test]
+    fn iptc_location_fields_are_extracted() {
+        let mut data = Vec::new();
+        for (id, text) in [(90, "City"), (92, "Sublocation"), (95, "State"), (100, "ZZZ"), (101, "Country")] {
+            ds(&mut data, 2, id, text.as_bytes());
+        }
+        let m = parse_iptc(&data);
+        assert_eq!(
+            (m.city.as_deref(), m.sublocation.as_deref(), m.state.as_deref(), m.country.as_deref()),
+            (Some("City"), Some("Sublocation"), Some("State"), Some("Country"))
+        );
     }
-    let m = parse_iptc(&data);
-    assert_eq!(
-        (m.city.as_deref(), m.sublocation.as_deref(), m.state.as_deref(), m.country.as_deref()),
-        (Some("City"), Some("Sublocation"), Some("State"), Some("Country"))
-    );
 }

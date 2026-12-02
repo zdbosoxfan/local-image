@@ -17,8 +17,6 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![expect(clippy::allow_attributes_without_reason, clippy::let_underscore_must_use, reason = "baseline 2026-10-25: unreviewed")]
 
-extern crate self as photocraft_compose;
-
 pub mod adjust;
 pub mod bounds;
 pub mod effects;
@@ -26,19 +24,23 @@ pub mod fill_layout;
 pub mod filter_mask;
 pub mod gradient_fill;
 pub mod masks;
+pub mod mosaic;
 pub mod multichannel;
 mod native;
 pub mod pattern;
 mod pdf_group;
 pub mod proxy;
 pub mod psblend;
+pub mod scaled_view;
 pub mod shape_split;
+pub mod vector_cache;
 
 use photocraft_color::blend::BlendMode;
 use photocraft_doc::{Document, Fill, Layer, LayerContent, Pattern};
 use photocraft_geom::Rect;
 use photocraft_raster::{Rgba8Image, Surface};
 use psblend as blend;
+use vector_cache::{CacheKind, layer_cache_kind};
 
 /// Straight-alpha RGBA float buffer covering a rectangle.
 #[derive(Clone, Debug, PartialEq)]
@@ -471,7 +473,6 @@ impl RenderVectorMasks {
     }
 }
 
-/// Rendering context shared down the tree.
 #[derive(Clone)]
 struct BackdropCapture {
     target: photocraft_doc::LayerId,
@@ -511,6 +512,7 @@ impl Drop for MemoBuffer {
         self.stats.bytes.fetch_sub(self.buffer.px.len() * std::mem::size_of::<[f32; 4]>(), std::sync::atomic::Ordering::Relaxed);
     }
 }
+/// Rendering context shared down the tree.
 struct Ctx<'a> {
     // One heavy isolated subtree per paired scope, never retained across tiles.
     isolated_contents: Vec<IsolatedContentMemo>,
@@ -818,9 +820,7 @@ pub fn effect_outline(layer: &Layer) -> Option<&photocraft_doc::vector::Path> {
 /// path where the fill fades out (psd-tools stroke-effects).
 fn effect_shape(layer: &Layer, rect: Rect, cx: &Ctx) -> Vec<f32> {
     let n = rect.width() as usize * rect.height() as usize;
-    if let LayerContent::Group(group) = &layer.content
-        && group.isolation == photocraft_doc::GroupIsolation::NonIsolated
-    {
+    if let Some(group) = pdf_group::non_isolated(layer) {
         let backdrop = cx.backdrop_for(layer, rect);
         return pdf_group::prepare(layer, group, &backdrop, cx).actual_shape;
     }
@@ -854,44 +854,9 @@ fn effect_shape(layer: &Layer, rect: Rect, cx: &Ctx) -> Vec<f32> {
     out
 }
 
-/// Versioned PSD cache rendering role. No editable native feature is reconstructed.
-pub fn psd_fallback_kind(layer: &Layer) -> Option<u8> {
-    let (_, data) = layer.psd_blocks.iter().find(|(k, _)| k == b"liVF")?;
-    const PREFIX: &[u8] = b"Local Image vector cache\0\0\0\0\x01\0";
-    if data.len() != PREFIX.len() + 50 || !data.starts_with(PREFIX) || data[PREFIX.len()] > 2 {
-        return None;
-    }
-    let kind = data[PREFIX.len()];
-    let frame: [i32; 4] = std::array::from_fn(|k| {
-        let i = PREFIX.len() + 34 + k * 4;
-        i32::from_be_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]])
-    });
-    (data[PREFIX.len() + 1] <= u8::from(kind == 1)
-        && frame.iter().all(|v| v.unsigned_abs() <= 2_000_000)
-        && frame[2] >= frame[0]
-        && frame[3] >= frame[1]
-        && (kind == 1 || frame == [0; 4]))
-        .then_some(kind)
-}
-/// Relative frame keeps ordinary gradient/pattern effects stable through Move.
-pub fn psd_fallback_paint_bounds(layer: &Layer) -> Option<Rect> {
-    if psd_fallback_kind(layer) != Some(1) {
-        return None;
-    }
-    let (_, data) = layer.psd_blocks.iter().find(|(k, _)| k == b"liVF")?;
-    let f: [i32; 4] = std::array::from_fn(|k| {
-        let i = 64 + k * 4;
-        i32::from_be_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]])
-    });
-    if f == [0; 4] {
-        return None;
-    }
-    let b = layer.surface()?.content_bounds();
-    Some(Rect::new(b.x0.checked_add(f[0])?, b.y0.checked_add(f[1])?, b.x0.checked_add(f[2])?, b.y0.checked_add(f[3])?))
-}
 /// Cached shape pixels retain the native shape's ordinary stroke-effect behavior.
 pub fn vector_effects(layer: &Layer) -> bool {
-    matches!(layer.content, LayerContent::Shape(_)) || psd_fallback_kind(layer) == Some(1)
+    matches!(layer.content, LayerContent::Shape(_)) || layer_cache_kind(layer) == Some(CacheKind::Shape)
 }
 
 /// The frame layer-effect gradients and linked patterns are laid out in, when it isn't the
@@ -900,7 +865,7 @@ pub fn vector_effects(layer: &Layer) -> bool {
 /// psd-tools shape-fx2's 45° overlay spans the 0.92–29.61 path as 0–29 (29 px, centred at 14.5),
 /// not the 32 px of pixels.
 pub fn paint_bounds(layer: &Layer) -> Option<Rect> {
-    let LayerContent::Shape(sh) = &layer.content else { return psd_fallback_paint_bounds(layer) };
+    let LayerContent::Shape(sh) = &layer.content else { return vector_cache::cache_paint_bounds(layer) };
     let (x0, y0, x1, y1) = sh.path.control_bounds()?;
     let r = Rect::new(x0.floor() as i32, y0.floor() as i32, x1.floor() as i32, y1.floor() as i32);
     (!r.is_empty()).then_some(r)
@@ -1460,10 +1425,7 @@ fn composite_layer_plain(layer: &Layer, clipped: &[Layer], backdrop: &mut Buffer
         return;
     }
     let opacity = layer.opacity * layer.fill_opacity;
-    let prepared_group = match &layer.content {
-        LayerContent::Group(group) if group.isolation == photocraft_doc::GroupIsolation::NonIsolated => Some(pdf_group::prepare(layer, group, backdrop, cx)),
-        _ => None,
-    };
+    let prepared_group = pdf_group::non_isolated(layer).map(|group| pdf_group::prepare(layer, group, backdrop, cx));
     if cx.capture_done() {
         return;
     }
@@ -1670,7 +1632,7 @@ fn composite_layer_plain(layer: &Layer, clipped: &[Layer], backdrop: &mut Buffer
 /// The coverage-mixing gamma of a layer: the text blending gamma
 /// ([`psblend::set_text_gamma`], Photoshop's default 1.45) for type layers, else 1.
 pub fn text_gamma(layer: &Layer) -> f32 {
-    if matches!(layer.content, LayerContent::Text(_)) || psd_fallback_kind(layer) == Some(2) { psblend::text_gamma() } else { 1.0 }
+    if matches!(layer.content, LayerContent::Text(_)) || layer_cache_kind(layer) == Some(CacheKind::PathText) { psblend::text_gamma() } else { 1.0 }
 }
 
 /// A stroked shape layer with visible clipped layers: Photoshop draws the shape's vector stroke
@@ -1826,7 +1788,7 @@ fn effect_maps(layer: &Layer, cx: &Ctx) -> std::sync::Arc<effects::FxMaps> {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     layer_identity(layer, &mut h, &mut |_| {});
     (cx.paint_key, cx.mode, cx.depth, cx.canvas, cx.suppress_adjustments, cx.counterfactual_root.map(|id| id.0)).hash(&mut h);
-    if matches!(&layer.content,LayerContent::Group(g) if g.isolation==photocraft_doc::GroupIsolation::NonIsolated) {
+    if pdf_group::non_isolated(layer).is_some() {
         cx.backdrop_key.hash(&mut h);
     }
     (region.x0, region.y0, region.x1, region.y1).hash(&mut h);
@@ -1918,7 +1880,7 @@ fn composite_atop(layer: &Layer, base: &mut Buffer, cx: &Ctx) {
     }
     let enabled = cx.suppress_adjustments.then(|| cx.derived(false, cx.capture.clone()));
     let cx = enabled.as_ref().unwrap_or(cx);
-    if matches!(&layer.content,LayerContent::Group(g) if g.isolation==photocraft_doc::GroupIsolation::NonIsolated) {
+    if pdf_group::non_isolated(layer).is_some() {
         let mut opaque = Buffer { rect: base.rect, px: base.px.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect() };
         composite_layer_covered(layer, &[], &mut opaque, cx, None);
         for (p, q) in base.px.iter_mut().zip(&opaque.px) {
@@ -2053,7 +2015,3 @@ fn blend_into_g(backdrop: &mut Buffer, src: &Buffer, mode: BlendMode, opacity: f
 mod stroke_tests;
 #[cfg(test)]
 mod tests;
-
-pub mod scaled_view;
-
-pub mod mosaic;

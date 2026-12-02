@@ -89,9 +89,9 @@ pub fn write_linear_dng(
     };
     let mut cd = color_data(color);
     cd.baseline_exposure = baseline_exposure + (1.0 / scale as f64).log2();
-    // Float Pixel Shift output keeps black-subtracted negative noise and sub-DN
-    // fractions. Clipping these before Develop biases shadows and colour averages.
-    // Retain the established HDR half/integer range policy for other merge modes.
+    // Float samples keep black-subtracted negative noise and sub-DN fractions:
+    // clipping them before Develop biases shadows and colour averages. Half and
+    // integer samples clamp at zero.
     let clean = |v: f32| {
         if v.is_finite() {
             let v = (v * scale).min(ceiling);

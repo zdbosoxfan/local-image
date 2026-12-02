@@ -46,22 +46,11 @@ impl ModelId {
     }
     /// A key for a model that may not be in the catalogue yet (interned).
     pub fn intern(k: &str) -> Self {
-        if let Some(m) = Self::from_key(k) {
-            return m;
-        }
-        static INTERNED: RwLock<Vec<&'static str>> = RwLock::new(Vec::new());
-        if let Some(s) = INTERNED.read().ok().and_then(|v| v.iter().find(|s| **s == k).copied()) {
-            return ModelId(s);
-        }
-        let s: &'static str = Box::leak(k.to_owned().into_boxed_str());
-        if let Ok(mut v) = INTERNED.write() {
-            v.push(s);
-        }
-        ModelId(s)
+        Self::from_key(k).unwrap_or_else(|| ModelId(leak_interned(k)))
     }
     /// What the model is. Panics for a key that is not in the catalogue (use [`Self::try_info`]).
     pub fn info(self) -> &'static ModelInfo {
-        self.try_info().unwrap_or_else(|| catalog().models.first().expect("the catalogue is never empty"))
+        self.try_info().unwrap_or_else(|| panic!("model {} is not in the catalogue", self.0))
     }
     pub fn try_info(self) -> Option<&'static ModelInfo> {
         catalog().models.iter().find(|m| m.id == self)
@@ -206,8 +195,7 @@ pub struct InstalledModel {
 pub struct Catalog {
     pub models: Vec<ModelInfo>,
     pub presets: Vec<Preset>,
-    /// On-device resources in the same catalog, borrowing the established runner table.
-    /// Runner descriptors remain the compatibility API; downloads use [`on_device_files`].
+    /// On-device models, from `li_seg::MODELS`; their downloads come from [`on_device_files`].
     pub on_device: &'static [li_seg::ModelSpec],
 }
 
@@ -249,21 +237,21 @@ pub(crate) fn info_for(f: &Family, m: &ModelDef, origin: Origin) -> ModelInfo {
 impl ModelId {
     /// Interning without the catalogue lookup (used while the catalogue is being built).
     fn intern_raw(k: &str) -> Self {
-        for m in ModelId::ORIGINAL {
-            if m.0 == k {
-                return m;
-            }
-        }
-        static INTERNED: RwLock<Vec<&'static str>> = RwLock::new(Vec::new());
-        if let Some(s) = INTERNED.read().ok().and_then(|v| v.iter().find(|s| **s == k).copied()) {
-            return ModelId(s);
-        }
-        let s: &'static str = Box::leak(k.to_owned().into_boxed_str());
-        if let Ok(mut v) = INTERNED.write() {
-            v.push(s);
-        }
-        ModelId(s)
+        ModelId::ORIGINAL.into_iter().find(|m| m.0 == k).unwrap_or_else(|| ModelId(leak_interned(k)))
     }
+}
+
+/// The one leaked copy of `k`, shared by every model key outside [`ModelId::ORIGINAL`].
+fn leak_interned(k: &str) -> &'static str {
+    static INTERNED: RwLock<Vec<&'static str>> = RwLock::new(Vec::new());
+    if let Some(s) = INTERNED.read().ok().and_then(|v| v.iter().find(|s| **s == k).copied()) {
+        return s;
+    }
+    let s: &'static str = Box::leak(k.to_owned().into_boxed_str());
+    if let Ok(mut v) = INTERNED.write() {
+        v.push(s);
+    }
+    s
 }
 
 /// A template model's compiled recipe and the profile it implies (published by model setup).
@@ -435,7 +423,7 @@ pub struct OnDeviceFiles {
 }
 
 impl OnDeviceFiles {
-    /// Compatibility adapter for runner descriptors, including custom test/embedded descriptors.
+    /// The file plan for a runner descriptor, including uncatalogued ones.
     pub fn from_spec(spec: &li_seg::ModelSpec) -> Self {
         let installed = spec
             .files()
@@ -475,14 +463,13 @@ impl OnDeviceFiles {
     }
 }
 
-/// Cached projection of the one runner table into the same FileSpec used by family presets.
-/// No pin, filename, license or inference setting is maintained a second time.
+/// File plans for every catalogued on-device model, built once as the same `FileSpec`s family presets use.
 pub fn on_device_files(id: &str) -> Option<&'static OnDeviceFiles> {
     static FILES: std::sync::OnceLock<BTreeMap<&'static str, OnDeviceFiles>> = std::sync::OnceLock::new();
     FILES.get_or_init(|| li_seg::MODELS.iter().map(|spec| (spec.id, OnDeviceFiles::from_spec(spec))).collect()).get(id)
 }
 
-/// Default descriptor for an on-device function. Pin, files and license have one source.
+/// The official model for an on-device function.
 pub fn on_device_default(group: li_seg::Group) -> &'static li_seg::ModelSpec {
     on_device_spec(group.official().id).expect("the runner's official model is cataloged")
 }
@@ -746,37 +733,136 @@ mod tests {
         assert!(sd15.file_overrides.is_empty());
         assert_eq!(sd15.resolved_for_file("custom.safetensors", None), sd15.clone());
     }
+
+    #[test]
+    fn realvis_lightning_uses_author_sampling_profile() {
+        for file in ["realvisxlV50_v50LightningBakedvae.safetensors", "RealVisXL_V5.0_Lightning_fp16.safetensors"] {
+            let im = InstalledModel {
+                key: format!("ckpt:{file}"),
+                family: "sdxl".into(),
+                label: file.into(),
+                files: [(Role::Checkpoint, file.into())].into(),
+                ..Default::default()
+            };
+            let key = im.key.clone();
+            let cat = build(crate::family::registry(), &[im]);
+            let f = &cat.models.iter().find(|m| m.id.key() == key).unwrap().resolved;
+            assert_eq!((f.sampling.steps.default, f.sampling.cfg.default), (5.0, 1.5));
+            assert_eq!((&*f.pipeline.sampler_name, &*f.pipeline.scheduler), ("dpmpp_sde", "karras"));
+            let built = crate::builders::build(f, &[(Role::Checkpoint, file.into())].into(), &crate::builders::Params::create("cup", 512, 352, 42, 5, 1.5));
+            let sampler = built.graph.as_object().unwrap().values().find(|n| n["class_type"] == "KSampler").unwrap();
+            assert_eq!(sampler["inputs"]["sampler_name"], "dpmpp_sde");
+            assert_eq!(sampler["inputs"]["scheduler"], "karras");
+            assert_eq!(sampler["inputs"]["steps"], 5);
+            assert_eq!(sampler["inputs"]["cfg"], 1.5);
+        }
+        let generic = crate::family::registry().family("sdxl").unwrap();
+        for file in ["realvisxlV50_v50Bakedvae.safetensors", "OtherXL_Lightning.safetensors"] {
+            assert_eq!(generic.resolved_for_file(file, None), generic.clone());
+        }
+    }
+
+    #[test]
+    fn registry_file_plans_preserve_all_runner_pins_and_golden_bundles() {
+        let mut names = std::collections::BTreeSet::new();
+        let mut members = 0;
+        for spec in li_seg::MODELS {
+            assert!(names.insert(spec.id), "duplicate model id");
+            let files = on_device_files(spec.id).unwrap();
+            assert!(std::ptr::eq(files, on_device_files(spec.id).unwrap()), "projection is cached");
+            assert_eq!(files.download_bytes(), spec.download_bytes());
+            assert_eq!(files.installed.len(), spec.files().count());
+            for (file, old) in files.installed.iter().zip(spec.files()) {
+                assert_eq!((&*file.name, &*file.url, file.bytes, &*file.sha256), (old.file, old.url, old.bytes, old.sha256));
+                assert_eq!(file.folder, "segmentation");
+                assert!(file.compatible.is_empty());
+                assert_eq!(crate::download::target_path(std::path::Path::new("root"), file), li_seg::companion_path(std::path::Path::new("root"), old.file));
+                assert!(crate::download::host_allowed(&file.url));
+                assert_eq!(file.sha256.len(), 64);
+                members += 1;
+            }
+        }
+        let clip = on_device_files("clip-b32-laion").unwrap();
+        assert_eq!(
+            clip.installed.iter().map(|f| (&*f.name, f.bytes)).collect::<Vec<_>>(),
+            [
+                ("clip-vit-b32-laion2b-visual.onnx", 351613724),
+                ("clip-vit-b32-laion2b-textual.onnx", 254193396),
+                ("clip-vocab.json", 862328),
+                ("clip-merges.txt", 524619),
+            ]
+        );
+        assert_eq!(clip.download_bytes(), 607194067);
+        let faces = on_device_files("sface").unwrap();
+        assert_eq!(
+            faces.installed.iter().map(|f| (&*f.name, f.bytes)).collect::<Vec<_>>(),
+            [("face_recognition_sface_2021dec.onnx", 38696353), ("face_detection_yunet_2023mar.onnx", 232589),]
+        );
+        let raw = on_device_files("rawdenoise-nind").unwrap();
+        let package = raw.package.as_ref().unwrap();
+        assert_eq!(
+            (&*package.name, package.bytes, &*package.sha256),
+            ("rawdenoise-nind.dtmodel", 57700134, "d71b5f1e727c85a359e6f74dca9e2016c9d8fc3e2f7ac3e9b347d80ceca969af")
+        );
+        assert_eq!(
+            raw.installed.iter().map(|f| (&*f.name, f.bytes)).collect::<Vec<_>>(),
+            [("rawdenoise-nind-linear.onnx", 31053823), ("rawdenoise-nind-bayer.onnx", 31056425),]
+        );
+        let lama = &on_device_files("big-lama").unwrap().installed[0];
+        assert_eq!(
+            (&*lama.name, lama.bytes, &*lama.sha256),
+            ("big-lama-fp32.onnx", 208044816, "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6")
+        );
+        assert_eq!(on_device_files("bsrgan-2x"), on_device_files("bsrgan-4x"));
+        assert!(on_device_files("not-a-model").is_none());
+        eprintln!("descriptor parity: {} models, {members} member references", names.len());
+    }
+
+    #[test]
+    fn on_device_files_visit_in_order_with_offsets_and_stop_at_first_error() {
+        let files = on_device_files("clip-b32-laion").unwrap();
+        let calls = std::cell::RefCell::new(Vec::new());
+        files
+            .visit(&|file, offset| {
+                calls.borrow_mut().push((file.name.clone(), offset));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            calls.into_inner(),
+            [
+                ("clip-vit-b32-laion2b-visual.onnx".into(), 0),
+                ("clip-vit-b32-laion2b-textual.onnx".into(), 351613724),
+                ("clip-vocab.json".into(), 605807120),
+                ("clip-merges.txt".into(), 606669448),
+            ]
+        );
+        let calls = std::cell::Cell::new(0);
+        assert!(
+            files
+                .visit(&|_, _| {
+                    calls.set(calls.get() + 1);
+                    if calls.get() == 2 {
+                        anyhow::bail!("fetch failed")
+                    }
+                    Ok(())
+                })
+                .is_err()
+        );
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "model-not-in-the-catalogue")]
+    fn info_panics_for_a_key_not_in_the_catalogue() {
+        let unknown = ModelId::intern("model-not-in-the-catalogue");
+        let info = unknown.info();
+        panic!("got {:?} for an unknown key", info.id);
+    }
 }
 
-#[cfg(test)]
-#[test]
-fn final_review_realvis_lightning_uses_author_sampling_profile() {
-    for file in ["realvisxlV50_v50LightningBakedvae.safetensors", "RealVisXL_V5.0_Lightning_fp16.safetensors"] {
-        let im = InstalledModel {
-            key: format!("ckpt:{file}"),
-            family: "sdxl".into(),
-            label: file.into(),
-            files: [(Role::Checkpoint, file.into())].into(),
-            ..Default::default()
-        };
-        let key = im.key.clone();
-        let cat = build(crate::family::registry(), &[im]);
-        let f = &cat.models.iter().find(|m| m.id.key() == key).unwrap().resolved;
-        assert_eq!((f.sampling.steps.default, f.sampling.cfg.default), (5.0, 1.5));
-        assert_eq!((&*f.pipeline.sampler_name, &*f.pipeline.scheduler), ("dpmpp_sde", "karras"));
-        let built = crate::builders::build(f, &[(Role::Checkpoint, file.into())].into(), &crate::builders::Params::create("cup", 512, 352, 42, 5, 1.5));
-        let sampler = built.graph.as_object().unwrap().values().find(|n| n["class_type"] == "KSampler").unwrap();
-        assert_eq!(sampler["inputs"]["sampler_name"], "dpmpp_sde");
-        assert_eq!(sampler["inputs"]["scheduler"], "karras");
-        assert_eq!(sampler["inputs"]["steps"], 5);
-        assert_eq!(sampler["inputs"]["cfg"], 1.5);
-    }
-    let generic = crate::family::registry().family("sdxl").unwrap();
-    for file in ["realvisxlV50_v50Bakedvae.safetensors", "OtherXL_Lightning.safetensors"] {
-        assert_eq!(generic.resolved_for_file(file, None), generic.clone());
-    }
-}
-
+// Stays outside `mod tests`: its pointer check against the `const` `li_seg::MODELS` fails there,
+// because a const has no fixed address across modules.
 #[cfg(test)]
 #[test]
 fn lama_on_device_catalog_borrows_existing_registry_and_pins() {
@@ -791,91 +877,4 @@ fn lama_on_device_catalog_borrows_existing_registry_and_pins() {
     for group in li_seg::Group::ALL {
         assert_eq!(on_device_default(group), group.official());
     }
-}
-
-#[test]
-fn registry_file_plans_preserve_all_runner_pins_and_golden_bundles() {
-    let mut names = std::collections::BTreeSet::new();
-    let mut members = 0;
-    for spec in li_seg::MODELS {
-        assert!(names.insert(spec.id), "duplicate model id");
-        let files = on_device_files(spec.id).unwrap();
-        assert!(std::ptr::eq(files, on_device_files(spec.id).unwrap()), "projection is cached");
-        assert_eq!(files.download_bytes(), spec.download_bytes());
-        assert_eq!(files.installed.len(), spec.files().count());
-        for (file, old) in files.installed.iter().zip(spec.files()) {
-            assert_eq!((&*file.name, &*file.url, file.bytes, &*file.sha256), (old.file, old.url, old.bytes, old.sha256));
-            assert_eq!(file.folder, "segmentation");
-            assert!(file.compatible.is_empty());
-            assert_eq!(crate::download::target_path(std::path::Path::new("root"), file), li_seg::companion_path(std::path::Path::new("root"), old.file));
-            assert!(crate::download::host_allowed(&file.url));
-            assert_eq!(file.sha256.len(), 64);
-            members += 1;
-        }
-    }
-    let clip = on_device_files("clip-b32-laion").unwrap();
-    assert_eq!(
-        clip.installed.iter().map(|f| (&*f.name, f.bytes)).collect::<Vec<_>>(),
-        [
-            ("clip-vit-b32-laion2b-visual.onnx", 351613724),
-            ("clip-vit-b32-laion2b-textual.onnx", 254193396),
-            ("clip-vocab.json", 862328),
-            ("clip-merges.txt", 524619),
-        ]
-    );
-    assert_eq!(clip.download_bytes(), 607194067);
-    let faces = on_device_files("sface").unwrap();
-    assert_eq!(
-        faces.installed.iter().map(|f| (&*f.name, f.bytes)).collect::<Vec<_>>(),
-        [("face_recognition_sface_2021dec.onnx", 38696353), ("face_detection_yunet_2023mar.onnx", 232589),]
-    );
-    let raw = on_device_files("rawdenoise-nind").unwrap();
-    let package = raw.package.as_ref().unwrap();
-    assert_eq!(
-        (&*package.name, package.bytes, &*package.sha256),
-        ("rawdenoise-nind.dtmodel", 57700134, "d71b5f1e727c85a359e6f74dca9e2016c9d8fc3e2f7ac3e9b347d80ceca969af")
-    );
-    assert_eq!(
-        raw.installed.iter().map(|f| (&*f.name, f.bytes)).collect::<Vec<_>>(),
-        [("rawdenoise-nind-linear.onnx", 31053823), ("rawdenoise-nind-bayer.onnx", 31056425),]
-    );
-    let lama = &on_device_files("big-lama").unwrap().installed[0];
-    assert_eq!((&*lama.name, lama.bytes, &*lama.sha256), ("big-lama-fp32.onnx", 208044816, "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6"));
-    assert_eq!(on_device_files("bsrgan-2x"), on_device_files("bsrgan-4x"));
-    assert!(on_device_files("not-a-model").is_none());
-    eprintln!("descriptor parity: {} models, {members} member references", names.len());
-}
-
-#[test]
-fn registry_order_and_progress_match_legacy_ui_trace() {
-    let files = on_device_files("clip-b32-laion").unwrap();
-    let calls = std::cell::RefCell::new(Vec::new());
-    files
-        .visit(&|file, offset| {
-            calls.borrow_mut().push((file.name.clone(), offset));
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(
-        calls.into_inner(),
-        [
-            ("clip-vit-b32-laion2b-visual.onnx".into(), 0),
-            ("clip-vit-b32-laion2b-textual.onnx".into(), 351613724),
-            ("clip-vocab.json".into(), 605807120),
-            ("clip-merges.txt".into(), 606669448),
-        ]
-    );
-    let calls = std::cell::Cell::new(0);
-    assert!(
-        files
-            .visit(&|_, _| {
-                calls.set(calls.get() + 1);
-                if calls.get() == 2 {
-                    anyhow::bail!("fetch failed")
-                }
-                Ok(())
-            })
-            .is_err()
-    );
-    assert_eq!(calls.get(), 2);
 }

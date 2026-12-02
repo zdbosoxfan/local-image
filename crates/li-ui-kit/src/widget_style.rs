@@ -1,4 +1,4 @@
-//! Inherited widget geometry/type tokens. Profiles keep the two established layout grammars.
+//! Widget geometry and type tokens. The Editor and Library profiles keep separate layout grammars.
 //! Colours come from theme::Tokens; these dimensions are UI points, independent of hardware.
 use egui::{Vec2, vec2};
 
@@ -44,7 +44,7 @@ pub fn text_button_size(label_width: f32) -> Vec2 {
     vec2((label_width + TEXT_BUTTON_PADDING).max(TEXT_BUTTON_MIN_WIDTH), crate::theme::PILL_TAB_HEIGHT)
 }
 
-/// Notice row and details geometry inherited from the editor. Library uses the same details view.
+/// Notice row and details geometry. Editor and Library share the details view.
 pub const NOTICE_ROW_HEIGHT: f32 = 32.0;
 pub const NOTICE_ROW_MARGIN: egui::Margin = egui::Margin::symmetric(8, 2);
 pub const NOTICE_HISTORY_WIDTH: f32 = 620.0;
@@ -52,11 +52,11 @@ pub const NOTICE_HISTORY_VIEWPORT_MARGIN: f32 = 40.0;
 pub const NOTICE_HISTORY_MIN_WIDTH: f32 = 240.0;
 pub const NOTICE_HISTORY_BOTTOM_RESERVE: f32 = 140.0;
 pub const NOTICE_HISTORY_MIN_HEIGHT: f32 = 120.0;
-/// The original Library HUD width cap and bottom offset, now shared with its History action.
+/// Library notice HUD width cap and bottom offset, also used by its History action.
 pub const NOTICE_HUD_MAX_WIDTH: f32 = 720.0;
 pub const NOTICE_HUD_BOTTOM_OFFSET: f32 = 60.0;
 
-/// Inherited slider profile metrics shared by the editor and Develop painters.
+/// Hollow slider metrics shared by the editor and Develop painters.
 pub const SLIDER_HOLLOW_RADIUS: f32 = 7.0;
 pub const SLIDER_HOLLOW_TRACK_HEIGHT: f32 = 2.0;
 pub const SLIDER_HOLLOW_TRACK_RADIUS: f32 = 1.0;

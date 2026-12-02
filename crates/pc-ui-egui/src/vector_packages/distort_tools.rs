@@ -2,6 +2,7 @@
 //! Interaction adapted from VectorCraft tools/distort/{liquify,puppet}.rs at
 //! d522c1d7be4035bd4f4a84cd6ebfca44f5155092 (MIT OR Apache-2.0).
 //! Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors.
+use crate::vector_packages::tool_owner::ToolOwner;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect};
 use engine::{
     liquify::{self, Kind, Sample},
@@ -158,7 +159,7 @@ impl State {
     pub fn display_doc(&self, s: &Session) -> Option<(Arc<Document>, u64)> {
         let p = self.preview.as_ref()?;
         p.capture.validate(s).ok()?;
-        Some((p.document.clone(), self.generation))
+        Some((p.document.clone(), crate::preview_key::Kind::DistortTools.key(self.generation)))
     }
     fn show(&mut self, p: engine::Prepared) {
         self.preview = Some(p);
@@ -574,7 +575,7 @@ pub fn context(ui: &mut egui::Ui, state: &mut State) {
         }
     }
 }
-/// Render beside the context bar; the common modal may replace this inline prompt.
+/// Offers Convert to curves after a distort was refused on live shapes or text.
 pub fn conversion_prompt_with(ui: &mut egui::Ui, state: &mut State, s: &mut Session, run: Execute) -> Result<()> {
     let Some(c) = state.conversion.clone() else {
         return Ok(());
@@ -635,9 +636,7 @@ pub struct AppBridge {
     pub tool: Option<Tool>,
     pub state: State,
     pub routed: bool,
-    owner: Option<crate::state::Tool>,
-    persona: Option<photocraft_engine::toolsets::Persona>,
-    module: Option<crate::Module>,
+    owner: Option<ToolOwner>,
 }
 fn bridge_key() -> egui::Id {
     egui::Id::new("vector-distort-tools-41")
@@ -656,17 +655,12 @@ pub fn activate(app: &crate::PhotocraftApp, ctx: &egui::Context, tool: Option<To
     if let Some(t) = tool {
         b.state.options.tool = t;
     }
-    b.owner = Some(app.ui.tool);
-    b.persona = Some(app.session.prefs().toolbar.persona);
-    b.module = Some(app.current_module);
+    b.owner = Some(ToolOwner::capture(app));
     save_bridge(ctx, b);
 }
 pub fn frame(app: &crate::PhotocraftApp, ctx: &egui::Context) {
     let mut b = bridge(ctx);
-    if b.owner.is_some_and(|t| t != app.ui.tool)
-        || b.persona.is_some_and(|p| p != app.session.prefs().toolbar.persona)
-        || b.module.is_some_and(|m| m != app.current_module)
-    {
+    if b.owner.is_some_and(|o| !o.is_current(app)) {
         b.tool = None;
     }
     b.state.synchronize(&app.session, b.tool.is_some() && app.ui.dialogs.is_empty() && ctx.input(|i| i.focused));
@@ -700,7 +694,7 @@ pub fn display_doc(app: &crate::PhotocraftApp, idx: usize, ctx: &egui::Context) 
         return None;
     }
     let b = bridge(ctx);
-    if b.tool.is_none() || b.owner != Some(app.ui.tool) || b.persona != Some(app.session.prefs().toolbar.persona) || b.module != Some(app.current_module) {
+    if b.tool.is_none() || b.owner.is_none_or(|o| !o.is_current(app)) {
         return None;
     }
     b.state.display_doc(&app.session)
@@ -712,8 +706,12 @@ mod app_gpu;
 #[path = "distort_tools/tests.rs"]
 mod tests;
 
-pub fn app_context(_: &mut crate::PhotocraftApp, ui: &mut egui::Ui) {
+pub fn app_context(app: &mut crate::PhotocraftApp, ui: &mut egui::Ui) {
     let mut b = bridge(ui.ctx());
     context(ui, &mut b.state);
+    let prompt = conversion_prompt_with(ui, &mut b.state, &mut app.session, execute);
     ui.ctx().data_mut(|d| d.insert_temp(bridge_key(), b));
+    if let Err(e) = prompt {
+        crate::command_feedback::report(app, e.to_string());
+    }
 }

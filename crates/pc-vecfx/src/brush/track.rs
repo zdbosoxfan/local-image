@@ -159,7 +159,7 @@ impl Track {
     }
 }
 
-/// Flatten `bp` into tracks (one per subpath) with `tol` accuracy.
+/// Flatten `path` into tracks (one per subpath) with `tol` accuracy.
 pub fn tracks(path: &Path, tol: f64) -> Result<Vec<Track>> {
     validate_path(path)?;
     // Preflight the existing rasterizer's flattening bound before any allocation.
@@ -187,8 +187,8 @@ pub fn tracks(path: &Path, tol: f64) -> Result<Vec<Track>> {
     Ok(out)
 }
 
-/// Deterministic pseudo-random numbers (SplitMix64), seeded from the path so a brushed stroke
-/// looks the same on every frame and in exports.
+/// Deterministic pseudo-random numbers (SplitMix64), seeded from the brush resource so a
+/// brushed stroke looks the same on every frame and in exports.
 #[derive(Clone, Debug)]
 pub struct Rng(u64);
 

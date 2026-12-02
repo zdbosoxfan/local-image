@@ -888,7 +888,7 @@ fn profile_info(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = s.active().map(|d| d.doc.clone());
     let info = match p.get("profile").and_then(Value::as_str) {
         Some(spec) => {
-            let prof = resolve_profile(spec, doc.as_deref(), None)?;
+            let prof = s.color.resolve(spec, doc.as_deref(), None)?;
             Some(profile_json(&prof))
         }
         None => doc.as_deref().map(|d| {
@@ -939,7 +939,7 @@ fn gamut_warning(s: &mut Session, p: &Value) -> Result<Value> {
     let mut setup = pv.setup.clone();
     let (on, threshold) = (pv.gamut_warning, pv.gamut_threshold);
     if let Some(spec) = p.get("profile").and_then(Value::as_str) {
-        setup.profile = resolve_profile(spec, Some(&doc), Some(ColorMode::Cmyk))?;
+        setup.profile = s.color.resolve(spec, Some(&doc), Some(ColorMode::Cmyk))?;
     }
     let (_, count) = gamut_mask(&doc, &setup, threshold)?;
     let total = doc.size.width as usize * doc.size.height as usize;
@@ -1026,7 +1026,13 @@ fn profile_mismatch(s: &mut Session, p: &Value) -> Result<Value> {
         "convert" | "convertToWorking" => {
             let dst = s.color.working(mode);
             let (intent, bpc) = (s.color.settings.intent(), s.color.settings.bpc);
-            s.edit("Convert to Working RGB", |doc, _| convert_document(doc, &dst, intent, bpc))?;
+            let label = match mode_space(mode) {
+                ColorSpace::Cmyk => "Convert to Working CMYK",
+                ColorSpace::Gray => "Convert to Working Gray",
+                ColorSpace::Lab => "Convert to Working Lab",
+                _ => "Convert to Working RGB",
+            };
+            s.edit(label, |doc, _| convert_document(doc, &dst, intent, bpc))?;
             Ok(json!({"action": "converted", "profile": dst.description}))
         }
         "discard" | "off" => {
@@ -1351,159 +1357,10 @@ mod tests {
         let s = session("cmyk", 8);
         assert_eq!(composite_profile(doc(&s)).description, "sRGB IEC61966-2.1");
     }
-
-    /// `cargo test -p photocraft-engine --release -- --ignored bench_cmyk --nocapture`
-    #[test]
-    #[ignore]
-    fn bench_cmyk_conversion_6016() {
-        let mut s = Session::new();
-        s.execute("file.new", json!({"width": 6016, "height": 6016, "mode": "rgb", "depth": 8})).unwrap();
-        s.edit("noise", |doc, _| {
-            let r = doc.bounds();
-            let surf = doc.layers[0].surface_mut().unwrap();
-            let mut bytes = vec![0u8; r.width() as usize * r.height() as usize * 4];
-            let mut x = 1u32;
-            for px in bytes.as_chunks_mut::<4>().0 {
-                x ^= x << 13;
-                x ^= x >> 17;
-                x ^= x << 5;
-                px.copy_from_slice(&[x as u8, (x >> 8) as u8, (x >> 16) as u8, 255]);
-            }
-            surf.write_interleaved(r, &bytes);
-            Ok(())
-        })
-        .unwrap();
-        let mut d = (*s.active().unwrap().doc).clone();
-        let t = std::time::Instant::now();
-        convert_document(&mut d, Builtin::CoatedCmyk.profile(), Intent::RelativeColorimetric, true).unwrap();
-        eprintln!("convert_document alone: {} ms", t.elapsed().as_millis());
-        let t = std::time::Instant::now();
-        s.execute("image.mode.cmyk", json!({})).unwrap();
-        eprintln!("6016×6016 RGB8 → CMYK: {} ms", t.elapsed().as_millis());
-    }
 }
 
 #[cfg(test)]
-mod settings_tests {
-    use super::*;
-
-    fn tagged(spec: &str) -> Document {
-        let mut d = Document::with_background("t", photocraft_doc::Size::new(8, 8), ColorMode::Rgb, SampleType::U8, Color::rgba(0.2, 0.6, 0.9, 1.0));
-        d.icc_profile = Some(Builtin::from_id(spec).unwrap().profile().to_bytes());
-        d
-    }
-
-    fn desc(d: &Document) -> Option<String> {
-        d.icc_profile.as_ref().map(|b| profile_from_bytes(b).unwrap().description.clone())
-    }
-
-    #[test]
-    fn color_settings_validate_and_report() {
-        let mut s = Session::new();
-        let r = s.execute("edit.colorSettings", json!({})).unwrap();
-        assert_eq!(r["settings"]["workingRgb"], "srgb");
-        assert!(s.execute("edit.colorSettings", json!({"workingRgb": "coated-cmyk"})).is_err());
-        assert!(s.execute("edit.colorSettings", json!({"policyRgb": "sometimes"})).is_err());
-        assert!(s.execute("edit.colorSettings", json!({"intent": "vivid"})).is_err());
-        let r = s.execute("edit.colorSettings", json!({"workingRgb": "adobe-rgb-compat", "intent": "perceptual", "bpc": false})).unwrap();
-        assert!(r["working"]["rgb"].as_str().unwrap().starts_with("Adobe RGB"));
-        assert_eq!(s.color.settings.intent(), Intent::Perceptual);
-        // Settings travel with the preferences file.
-        let mut t = Session::new();
-        t.load_prefs_json(&s.prefs_to_json()).unwrap();
-        assert_eq!(t.color.settings, s.color.settings);
-    }
-
-    // The Blend Text Colors Using Gamma test is `tests/text_gamma.rs`: it changes the
-    // process-wide text gamma, which would race every unit test here that composites type.
-
-    #[test]
-    fn open_policies() {
-        let mut s = Session::new();
-        // Preserve (default): an Adobe RGB file keeps its profile and asks.
-        let (_, r) = s.open_document(tagged("adobe-rgb-compat"), None);
-        assert_eq!((r["action"].as_str(), r["mismatch"].as_bool(), r["ask"].as_bool()), (Some("kept"), Some(true), Some(true)));
-        assert!(desc(&s.active().unwrap().doc).unwrap().starts_with("Adobe RGB"));
-        // Matching profiles never ask.
-        let (_, r) = s.open_document(tagged("srgb"), None);
-        assert_eq!(r["mismatch"], false);
-        // Nor does the same space in other bytes: sRGB as Photoshop embeds it (v2, 1024-entry
-        // tables) is the working sRGB, even under Convert, and the file keeps its own profile.
-        s.execute("edit.colorSettings", json!({"policyRgb": "convert"})).unwrap();
-        let mut v2 = Builtin::Srgb.profile().clone();
-        let trc = v2.trc.clone().unwrap();
-        let table = |c: &photocraft_cms::Curve| photocraft_cms::Curve::Table((0..1024).map(|i| c.eval64(f64::from(i) / 1023.0) as f32).collect());
-        v2.trc = Some([table(&trc[0]), table(&trc[1]), table(&trc[2])]);
-        v2.version = (2, 0x10);
-        let bytes = v2.with_encoded_bytes().to_bytes();
-        assert_ne!(bytes, Builtin::Srgb.profile().to_bytes());
-        let mut d = tagged("srgb");
-        d.icc_profile = Some(bytes.clone());
-        let (_, r) = s.open_document(d, None);
-        assert_eq!((r["action"].as_str(), r["mismatch"].as_bool(), r.get("ask")), (Some("kept"), Some(false), None));
-        assert_eq!(s.active().unwrap().doc.icc_profile.as_ref(), Some(&bytes));
-        // A 32-bit document in Photoshop's linear sRGB (a v2 profile recording the D65 display
-        // white) stays linear without asking, like one tagged with our own linear sRGB.
-        let mut lin = Builtin::LinearSrgb.profile().clone();
-        lin.version = (2, 0x10);
-        lin.white_point = [0.95047, 1.0, 1.08905];
-        let bytes = lin.with_encoded_bytes().to_bytes();
-        assert_ne!(bytes, Builtin::LinearSrgb.profile().to_bytes());
-        let mut d = Document::with_background("t", photocraft_doc::Size::new(8, 8), ColorMode::Rgb, SampleType::F32, Color::rgba(0.2, 0.6, 0.9, 1.0));
-        d.icc_profile = Some(bytes.clone());
-        let (_, r) = s.open_document(d, None);
-        assert_eq!((r["action"].as_str(), r.get("ask")), (Some("kept"), None));
-        assert_eq!(s.active().unwrap().doc.icc_profile.as_ref(), Some(&bytes));
-        s.execute("edit.colorSettings", json!({"policyRgb": "preserve"})).unwrap();
-        // Convert to working: pixels converted and the document tagged with sRGB.
-        s.execute("edit.colorSettings", json!({"policyRgb": "convert"})).unwrap();
-        let (_, r) = s.open_document(tagged("adobe-rgb-compat"), None);
-        assert_eq!(r["action"], "converted");
-        let d = &s.active().unwrap().doc;
-        assert!(desc(d).unwrap().starts_with("sRGB"));
-        assert!((d.layers[0].surface().unwrap().pixel(1, 1)[0] - 0.2).abs() > 0.01, "values changed by the conversion");
-        // Off: the embedded profile is discarded.
-        s.execute("edit.colorSettings", json!({"policyRgb": "off"})).unwrap();
-        let (_, r) = s.open_document(tagged("display-p3"), None);
-        assert_eq!(r["action"], "discarded");
-        assert!(s.active().unwrap().doc.icc_profile.is_none());
-        // Untagged files are assumed to be in a non-default working space and tagged with it.
-        s.execute("edit.colorSettings", json!({"policyRgb": "preserve", "workingRgb": "display-p3"})).unwrap();
-        let mut d = tagged("srgb");
-        d.icc_profile = None;
-        let (_, r) = s.open_document(d, None);
-        assert_eq!(r["action"], "assigned");
-        assert_eq!(desc(&s.active().unwrap().doc).as_deref(), Some("Display P3"));
-    }
-
-    #[test]
-    fn mode_conversion_uses_working_spaces() {
-        let mut s = Session::new();
-        s.execute("edit.colorSettings", json!({"workingRgb": "rec2020"})).unwrap();
-        for depth in [8, 16, 32] {
-            s.execute("file.new", json!({"width": 8, "height": 8, "mode": "gray", "depth": depth})).unwrap();
-            s.execute("image.mode.rgb", json!({})).unwrap();
-            let d = &s.active().unwrap().doc;
-            assert_eq!(d.mode, ColorMode::Rgb);
-            assert!(desc(d).unwrap().contains("2020"), "depth {depth}: {:?}", desc(d));
-        }
-        // "working" specs follow the settings too.
-        let p = s.color.resolve("working-rgb", None, None).unwrap();
-        assert!(p.description.contains("2020"));
-    }
-
-    #[test]
-    fn mismatch_resolution_command() {
-        let mut s = Session::new();
-        s.open_document(tagged("adobe-rgb-compat"), None);
-        s.execute("color.profileMismatch", json!({"action": "convert"})).unwrap();
-        assert!(desc(&s.active().unwrap().doc).unwrap().starts_with("sRGB"));
-        s.undo();
-        s.execute("color.profileMismatch", json!({"action": "discard"})).unwrap();
-        assert!(s.active().unwrap().doc.icc_profile.is_none());
-        assert!(s.execute("color.profileMismatch", json!({"action": "explode"})).is_err());
-    }
-}
+mod settings_tests;
 
 #[cfg(test)]
 mod deferred_admission_tests {

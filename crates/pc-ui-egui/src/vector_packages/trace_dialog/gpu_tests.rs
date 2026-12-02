@@ -7,21 +7,8 @@ use std::sync::Arc;
 
 fn harness() -> Harness<'static, crate::PhotocraftApp> {
     let mut create = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    create.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
-    create.native_adapter_selector = Some(Arc::new(|adapters, _| {
-        adapters
-            .iter()
-            .find(|a| {
-                let info = a.get_info();
-                if cfg!(target_os = "macos") {
-                    info.backend == wgpu::Backend::Metal && info.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    info.name.contains("RTX 5090") && info.backend == wgpu::Backend::Vulkan && info.device_type == wgpu::DeviceType::DiscreteGpu
-                }
-            })
-            .cloned()
-            .ok_or_else(|| "trace28 gate requires RTX 5090 / Vulkan / discrete".into())
-    }));
+    create.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
+    create.native_adapter_selector = Some(Arc::new(|adapters, _| li_testkit::gpu::select_adapter(adapters)));
     let mut setup = egui_wgpu::WgpuSetup::CreateNew(create);
     crate::gpu_canvas::use_adapter_limits_with(&mut setup, |adapter| {
         assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(adapter), wgpu::TextureFormat::Rgba32Float);
@@ -40,13 +27,7 @@ fn harness() -> Harness<'static, crate::PhotocraftApp> {
     });
     h.run_steps(8);
     assert!(h.state().gpu_active());
-    #[cfg(not(target_os = "macos"))]
-    assert!(h.state().perf.gpu_info.adapter.contains("RTX 5090"));
     assert_eq!(h.state().perf.gpu_info.backend, if cfg!(target_os = "macos") { "metal" } else { "vulkan" });
-    #[cfg(not(target_os = "macos"))]
-    assert_eq!(h.state().perf.gpu_info.device_type, "discreteGpu");
-    #[cfg(target_os = "macos")]
-    assert_ne!(h.state().perf.gpu_info.device_type, "cpu");
     let ctx = h.ctx.clone();
     let (req, _) = crate::control::ControlRequest::new("ui.set", json!({"zoom":1.,"center":[64,48]}));
     crate::control::handle(h.state_mut(), &ctx, &req);

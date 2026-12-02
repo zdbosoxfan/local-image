@@ -43,7 +43,8 @@
 	Exported {} point curve preset{}	Diekspor {0} preset kurva titik{1:.0}
 	Exported {} preset{}	Diekspor {0} preset{1:.0}
 	Exporting {} of {total}	Mengekspor {} dari {total}
-	Filter bar — {active} active filter{}	Bilah filter — {active} filter aktif{0:.0}
+	Filter bar — {active} active filter	Bilah filter — {active} filter aktif
+	Filter bar — {active} active filters	Bilah filter — {active} filter aktif
 	Follows {name}	Mengikuti {name}
 	Healed {n} dust spot{}	Disembuhkan {n} bintik debu{0:.0}
 	Import cancelled · {} photo{} added	Impor dibatalkan · {0} foto{1:.0} ditambahkan
@@ -53,6 +54,7 @@
 	Imported {} photo{}	Diimpor {0} foto{1:.0}
 	Label Set: {name}	Set Label: {name}
 	Learned from {n} corrections	Dipelajari dari {n} koreksi
+	Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.	Local Image belum dapat mendekode varian raw ini ({}). Anda sedang mengedit pratinjau JPEG bawaan kamera, yang sudah menyertakan gaya gambar kamera (mis. Monokrom) dan keseimbangan putihnya.
 	Matches: {}	Cocok: {}
 	Merging… {stage} {:.0}%	Menggabungkan… {stage} {:.0}%
 	Move {what} to Recently Deleted?	Pindahkan {what} ke Baru Saja Dihapus?
@@ -105,7 +107,8 @@
 	{name} On	{name} Aktif
 	{name} — double-click to reset it	{name} — klik dua kali untuk mengatur ulang
 	{n} already analysed	{n} sudah dianalisis
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n} perubahan{0:.0} tersimpan di memori tetapi belum ditulis ke disk: {e}\nLocal Image mencoba lagi secara otomatis; keluar sekarang akan menghilangkannya.{1:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n} perubahan tersimpan di memori tetapi belum ditulis ke disk: {e}\nLocal Image mencoba lagi secara otomatis; keluar sekarang akan menghilangkannya.
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n} perubahan tersimpan di memori tetapi belum ditulis ke disk: {e}\nLocal Image mencoba lagi secara otomatis; keluar sekarang akan menghilangkannya.
 	{n} found · {sel} selected	{n} ditemukan · {sel} dipilih
 	{n} more layers	{n} lapisan lagi
 	{n} photos	{n} foto
@@ -143,3 +146,44 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	Smart Sort memerlukan unduhan satu kali sebesar {size} MB. Fitur ini berjalan di komputer ini; foto Anda tidak pernah diunggah.
+	Painting “{k}”: click photos to add or remove it · Esc stops	Menerapkan “{k}”: klik foto untuk menambahkan atau menghapusnya · Esc menghentikan
+	Couldn't open the editor: {e}	Tidak dapat membuka editor: {e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name} dibuka untuk diedit tanpa pekerjaan Compositing foto yang belum disimpan; ditumpuk dengan aslinya
+	{name} opened for editing; it is stacked with the original	{name} dibuka untuk diedit; ditumpuk dengan aslinya
+	 ({unsure} with several look-alike files: use Locate)	 ({unsure} dengan beberapa file serupa: gunakan Temukan Foto)
+	Found {n} missing photo{}; {left} still missing{unsure}	Ditemukan {n} foto yang hilang{:.0}; {left} masih hilang{unsure}
+	Tagged {n} photo{} from the tracklog	{n} foto ditandai dari tracklog{:.0}
+	; {outside} outside its time range	; {outside} di luar rentang waktunya
+	; {kept} already had a location	; {kept} sudah memiliki lokasi
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	{profiles} profil diimpor{:.0} (Browser Profil ▸ grupnya)
+	+{} more	+{} lainnya
+	Filtered: {label}	Difilter: {label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	Batch HDR: {completed} ditambahkan · {failed} gagal · {skipped} foto tanpa grup
+	HDR batch cancelled: {completed} added	Batch HDR dibatalkan: {completed} ditambahkan
+	HDR batch failed: {e}	Batch HDR gagal: {e}
+	{} HDR merges added	{} gabungan HDR ditambahkan
+	{} photos · exposures {} EV	{} foto · eksposur {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	{groups} set bracketing · {skipped} foto tanpa grup
+	{task} cancelled	{task} dibatalkan
+	{task} failed	{task} gagal
+	Assisted Culling complete: {scored} scored, {failed} failed	Penyortiran Berbantuan selesai: {scored} dinilai, {failed} gagal
+	Couldn't open Compositing: {e}	Tidak dapat membuka Pengomposisian: {e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count} foto memiliki pekerjaan Pengomposisian yang belum disimpan, yang tidak disertakan dalam ekspor ini. Simpan dulu di Pengomposisian.
+	{count} files already exist in the destination. What should the export do?	{count} file sudah ada di tujuan. Apa yang harus dilakukan ekspor?
+	Moved; {n} photo(s) relinked	Dipindahkan; {n} foto ditautkan ulang
+	{op}{label} (inverted)	{op}{label} (dibalik)
+	{n} samples	{n} sampel
+	Pet Eye {i} of {n}	Mata Hewan {i} dari {n}
+	Red Eye {i} of {n}	Mata Merah {i} dari {n}
+	Virtual copy “{name}” of {of}	Salinan virtual “{name}” dari {of}
+	Focus {score:.0}	Fokus {score:.0}
+	{percent:.0}% clipped	{percent:.0}% terklip
+	{pid} (missing)	{pid} (hilang)
+	GPU: {name}	GPU: {name}
+	{path}  (library default)	{path}  (bawaan perpustakaan)
+	Smart previews folder changed; moved {n}	Folder pratinjau cerdas diubah; {n} dipindahkan
+	Smart previews folder changed; deleted {n}	Folder pratinjau cerdas diubah; {n} dihapus
+	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	1 perubahan tidak dapat ditulis ke disk: {e}\nJika Anda keluar sekarang, perubahan itu akan hilang.
+	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	{n} perubahan tidak dapat ditulis ke disk: {e}\nJika Anda keluar sekarang, perubahan itu akan hilang.
+	{name} — show their photos	{name} — tampilkan fotonya
+	Showing recent results; {n} older notices were removed from this session history.	Menampilkan hasil terbaru; {n} pemberitahuan lama telah dihapus dari riwayat sesi ini.

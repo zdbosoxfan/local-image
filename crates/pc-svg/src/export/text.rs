@@ -95,36 +95,44 @@ impl Writer<'_, '_, '_> {
                 self.outline_run(&mut data, color)?;
             }
             return Ok(());
-        } else {
-            self.warn("fonts", "Editable SVG text uses named fonts; choose Text as curves for portable glyph geometry.");
-            let matrix = t.transform.m.iter().map(|n| self.n(*n)).collect::<Vec<_>>().join(" ");
-            self.line(&format!("<text xml:space=\"preserve\" transform=\"matrix({matrix})\">"))?;
-            for cluster in &layout.clusters {
-                if cluster.range.is_empty() {
-                    continue;
-                }
-                let Some(line) = layout.lines.get(cluster.line) else {
-                    return Err(invalid("text cluster line is missing"));
-                };
-                let mut start = 0;
-                let mut style = None;
-                for run in t.char_runs() {
-                    let end = start + run.len;
-                    if cluster.range.start >= start && cluster.range.start < end {
-                        style = Some(run.style);
-                        break;
-                    }
-                    start = end;
-                }
-                let st = style.ok_or_else(|| invalid("text cluster style is missing"))?;
-                let text = t.text.get(cluster.range.clone()).ok_or_else(|| invalid("text cluster range is invalid"))?;
-                let family = if st.font_family.is_empty() { "Inter" } else { &st.font_family };
-                let italic = if st.italic { "italic" } else { "normal" };
-                self.line(&format!("<tspan x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\" font-weight=\"{}\" font-style=\"{italic}\" fill=\"{}\" fill-opacity=\"{}\">{}</tspan>",self.n(f64::from(cluster.x)),self.n(f64::from(line.baseline-st.baseline_shift_pt*layout.px_per_pt)),escape(&css_font_family(family)),self.n(f64::from(st.size_pt*layout.px_per_pt)),st.weight,paint::color(&st.color),self.n(f64::from(st.color.alpha)),escape(text)))?;
-            }
-            self.line("</text>")?;
         }
+        self.warn("fonts", "Editable SVG text uses named fonts; choose Text as curves for portable glyph geometry.");
         let matrix = t.transform.m.iter().map(|n| self.n(*n)).collect::<Vec<_>>().join(" ");
+        self.line(&format!("<text xml:space=\"preserve\" transform=\"matrix({matrix})\">"))?;
+        for cluster in &layout.clusters {
+            if cluster.range.is_empty() {
+                continue;
+            }
+            let Some(line) = layout.lines.get(cluster.line) else {
+                return Err(invalid("text cluster line is missing"));
+            };
+            let mut start = 0;
+            let mut style = None;
+            for run in t.char_runs() {
+                let end = start + run.len;
+                if cluster.range.start >= start && cluster.range.start < end {
+                    style = Some(run.style);
+                    break;
+                }
+                start = end;
+            }
+            let st = style.ok_or_else(|| invalid("text cluster style is missing"))?;
+            let text = t.text.get(cluster.range.clone()).ok_or_else(|| invalid("text cluster range is invalid"))?;
+            let family = if st.font_family.is_empty() { "Inter" } else { &st.font_family };
+            let italic = if st.italic { "italic" } else { "normal" };
+            self.line(&format!(
+                "<tspan x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\" font-weight=\"{}\" font-style=\"{italic}\" fill=\"{}\" fill-opacity=\"{}\">{}</tspan>",
+                self.n(f64::from(cluster.x)),
+                self.n(f64::from(line.baseline - st.baseline_shift_pt * layout.px_per_pt)),
+                escape(&css_font_family(family)),
+                self.n(f64::from(st.size_pt * layout.px_per_pt)),
+                st.weight,
+                paint::color(&st.color),
+                self.n(f64::from(st.color.alpha)),
+                escape(text)
+            ))?;
+        }
+        self.line("</text>")?;
         for d in &layout.decorations {
             let style = layout.styles.get(d.style as usize).ok_or_else(|| invalid("decoration style missing"))?;
             self.line(&format!(
@@ -142,8 +150,7 @@ impl Writer<'_, '_, '_> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
     fn font_family_quoted_unless_plain_identifier() {
@@ -169,7 +176,7 @@ mod dsfix_tests {
     }
 
     #[test]
-    fn dsfix_warped_decorations_fail_before_curve_output() {
+    fn warped_decorations_fail_before_curve_output() {
         let mut doc = Document::new("warped text", photocraft_doc::Size::new(128, 128), photocraft_doc::ColorMode::Rgb, photocraft_doc::SampleType::U8);
         let text = photocraft_doc::TextLayer {
             text: "H".into(),

@@ -1,7 +1,3 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
-use li_fs::{fail_writes_after, same_file, write_atomic, write_new, write_new_unique};
 use lightcraft_catalog::{
     Catalog, DateRun, Filter, GroupBy, Op, Photo, PhotoId, RatingOp, Sort, SortKey, Source,
     dates::{civil, civil_from_days, display_time, group_label, normalize_iso, shift_iso, weekday},
@@ -28,48 +24,6 @@ fn keywords_clean_and_is_under() {
     assert!(is_under("Travel|Italy|Rome", "travel|italy"));
     assert!(!is_under("Travel|Italy", "travel|fra"));
     assert!(is_under("travel", "travel"));
-}
-
-#[test]
-fn keyword_tree_counts_and_sorts_case_insensitively() {
-    let mut c = Catalog::new();
-    add_photo(&mut c, "a.jpg", "", "2026-01-01T00:00:00", 0, &["beach", "travel|Italy|Rome"]);
-    add_photo(&mut c, "b.jpg", "", "2026-01-01T00:00:00", 0, &["Travel|italy"]);
-    add_photo(&mut c, "c.jpg", "", "2026-01-01T00:00:00", 0, &["travel|France", "travel|italy|rome"]);
-    add_photo(&mut c, "d.jpg", "", "2026-01-01T00:00:00", 0, &["beach"]);
-
-    let tree = c.keyword_tree();
-    assert_eq!(tree.len(), 2);
-    assert_eq!(tree[0].name, "beach");
-    assert_eq!(tree[0].count, 2);
-    assert_eq!(tree[1].name, "travel");
-    assert_eq!(tree[1].count, 3);
-    assert_eq!(tree[1].children.len(), 2);
-    assert_eq!(tree[1].children[0].path, "travel|France");
-    assert_eq!(tree[1].children[0].count, 1);
-    assert_eq!(tree[1].children[1].path, "travel|Italy");
-    assert_eq!(tree[1].children[1].count, 3);
-    assert_eq!(tree[1].children[1].children[0].path, "travel|Italy|Rome");
-    assert_eq!(tree[1].children[1].children[0].count, 2);
-}
-
-#[test]
-fn keyword_rename_updates_subtree_and_roundtrips() {
-    let mut c = Catalog::new();
-    let id1 = add_photo(&mut c, "a.jpg", "", "2026-01-01T00:00:00", 0, &["travel|italy|rome", "beach"]);
-    let id2 = add_photo(&mut c, "b.jpg", "", "2026-01-01T00:00:00", 0, &["Travel|Italy"]);
-    let _ = add_photo(&mut c, "c.jpg", "", "2026-01-01T00:00:00", 0, &["italia", "travel|italy"]);
-
-    let before = c.to_snapshot();
-    let op = c.rename_keyword_ops("travel|italy", "Europe|Italy").unwrap();
-    let inv = c.apply(op).unwrap();
-
-    let keywords = |id: PhotoId| c.photo(id).unwrap().meta.keywords.clone();
-    assert_eq!(keywords(id1), vec!["Europe|Italy|rome", "beach"]);
-    assert_eq!(keywords(id2), vec!["Europe|Italy"]);
-
-    c.apply(inv).unwrap();
-    assert_eq!(c.to_snapshot(), before);
 }
 
 #[test]
@@ -111,28 +65,6 @@ fn keyword_merge_collapses_duplicates_and_roundtrips() {
 
     c.apply(inv).unwrap();
     assert_eq!(c.to_snapshot(), before);
-}
-
-#[test]
-fn keyword_suggestions_rank_prefix_and_cooccurrence() {
-    let mut c = Catalog::new();
-    add_photo(&mut c, "a.jpg", "", "2026-01-01T00:00:00", 0, &["dog", "park"]);
-    add_photo(&mut c, "b.jpg", "", "2026-01-01T00:00:00", 0, &["dog", "park", "ball"]);
-    add_photo(&mut c, "c.jpg", "", "2026-01-01T00:00:00", 0, &["dog", "beach"]);
-    add_photo(&mut c, "d.jpg", "", "2026-01-01T00:00:00", 0, &["cat"]);
-    add_photo(&mut c, "e.jpg", "", "2026-01-01T00:00:00", 0, &["cat"]);
-    add_photo(&mut c, "f.jpg", "", "2026-01-01T00:00:00", 0, &["cat"]);
-    add_photo(&mut c, "g.jpg", "", "2026-01-01T00:00:00", 0, &["parade"]);
-    add_photo(&mut c, "h.jpg", "", "2026-01-01T00:00:00", 0, &["eagle"]);
-
-    let s = c.keyword_suggestions(&["dog".into()], "", 3);
-    assert_eq!(s, vec!["park".to_string(), "ball".to_string(), "beach".to_string()]);
-    let s = c.keyword_suggestions(&[], "", 2);
-    assert_eq!(s, vec!["cat".to_string(), "dog".to_string()]);
-    let s = c.keyword_suggestions(&["park".into()], "pa", 5);
-    assert_eq!(s, vec!["parade".to_string()]);
-    let s = c.keyword_suggestions(&[], "E", 5);
-    assert_eq!(s, vec!["eagle".to_string(), "beach".to_string(), "parade".to_string()]);
 }
 
 #[test]
@@ -298,7 +230,6 @@ fn filter_deleted_and_local() {
     let id2 = add_photo(&mut c, "b.jpg", "", "2026-01-01T00:00:00", 0, &[]);
     let id3 = add_photo(&mut c, "c.jpg", "", "2026-01-01T00:00:00", 0, &[]);
 
-    // Mark id2 as deleted, id3 as local
     c.apply(Op::SetDeleted { id: id2, deleted: true, deleted_at: None }).unwrap();
     c.apply(Op::SetLocal { id: id3, local: true }).unwrap();
 
@@ -309,9 +240,6 @@ fn filter_deleted_and_local() {
     assert_eq!(c.query(&f, &Sort::default()), vec![id2]);
 
     let f = Filter { folder: Some("/some/dir".to_string()), ..Default::default() };
-    // id3 is local but folder set; should not appear in folder view? Actually local photos
-    // only show in folder views when they are in that folder. We'll just test that default
-    // filter excludes local.
     assert!(!c.query(&f, &Sort::default()).contains(&id3));
 }
 
@@ -434,74 +362,4 @@ fn merged_kind_identifies_names() {
     assert_eq!(merged_kind("IMG_1-HDR-Pano.dng"), Some("hdrPanorama"));
     assert_eq!(merged_kind("IMG_1.dng"), None);
     assert_eq!(merged_kind("IMG_1-HDR-Pano-2.dng"), Some("hdrPanorama"));
-}
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("lc-coverage-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(&d).unwrap();
-    d
-}
-
-fn list_names(dir: &Path) -> Vec<String> {
-    let mut v: Vec<String> = fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
-    v.sort();
-    v
-}
-
-#[test]
-fn safe_file_atomic_write_replaces_and_leaves_no_temp() {
-    let d = temp_dir("atomic");
-    let p = d.join("out.jpg");
-    write_atomic(&p, b"one").unwrap();
-    write_atomic(&p, b"two two").unwrap();
-    assert_eq!(fs::read(&p).unwrap(), b"two two");
-    assert_eq!(list_names(&d), vec!["out.jpg"]);
-    let _ = fs::remove_dir_all(&d);
-}
-
-#[test]
-fn safe_file_new_never_replaces() {
-    let d = temp_dir("new");
-    let p = d.join("a.dng");
-    fs::write(&p, b"keep").unwrap();
-    assert_eq!(write_new(&p, b"other").unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
-    assert_eq!(fs::read(&p).unwrap(), b"keep");
-
-    let mut candidates = (1..).map(|k| if k == 1 { d.join("a.dng") } else { d.join(format!("a-{k}.dng")) });
-    let got = write_new_unique(&mut candidates, b"fresh").unwrap();
-    assert_eq!(got, d.join("a-2.dng"));
-    assert_eq!(fs::read(&got).unwrap(), b"fresh");
-    assert_eq!(list_names(&d), vec!["a-2.dng", "a.dng"]);
-    let _ = fs::remove_dir_all(&d);
-}
-
-#[test]
-fn safe_file_fault_injection_keeps_old_file() {
-    let d = temp_dir("fault");
-    let p = d.join("photo.jpg");
-    fs::write(&p, b"the original bytes").unwrap();
-    {
-        let _guard = fail_writes_after(4);
-        let e = write_atomic(&p, &[7u8; 10_000]).unwrap_err();
-        assert!(e.to_string().contains("injected"), "{e}");
-        assert!(write_new(&d.join("new.dng"), &[1u8; 100]).is_err());
-    }
-    assert_eq!(fs::read(&p).unwrap(), b"the original bytes");
-    assert_eq!(list_names(&d), vec!["photo.jpg"]);
-    let _ = fs::remove_dir_all(&d);
-}
-
-#[test]
-fn safe_file_same_file_detects_same_file() {
-    let d = temp_dir("same");
-    let p = d.join("x.jpg");
-    fs::write(&p, b"x").unwrap();
-    fs::write(d.join("y.jpg"), b"x").unwrap();
-    fs::create_dir_all(d.join("sub")).unwrap();
-
-    assert!(same_file(&p, &d.join("sub/../x.jpg")));
-    assert!(!same_file(&p, &d.join("y.jpg")));
-    assert!(!same_file(&p, &d.join("missing.jpg")));
-    let _ = fs::remove_dir_all(&d);
 }

@@ -38,7 +38,7 @@ fn registry() -> &'static Registry {
         for &(name, bytes) in crate::icon_data::ICONS {
             r.generic.insert(name, add(bytes));
         }
-        // Keep the old tool table's first-match priority for overlapping vector IDs.
+        // First match wins: a tool table row takes priority over a vector row with the same ID.
         for (name, bytes) in
             crate::tool_icon_data::TOOL_ICONS.iter().copied().chain(crate::vector_icon_data::ICONS.iter().map(|(_, name, bytes)| (*name, *bytes)))
         {
@@ -54,8 +54,8 @@ fn registry() -> &'static Registry {
 fn source_key(bytes: &'static [u8]) -> (usize, usize) {
     (bytes.as_ptr() as usize, bytes.len())
 }
-// Promoted include_bytes slices (notably the legacy vector const table) may have different
-// addresses across codegen units. Content equality remains the authority for those aliases.
+// Slices from a `const` table (the vector table) can have a different address at each use,
+// so content equality decides those aliases.
 fn source_id(bytes: &'static [u8]) -> usize {
     let registry = registry();
     registry.source.get(&source_key(bytes)).copied().unwrap_or_else(|| registry.by_content[bytes])
@@ -66,20 +66,21 @@ fn index(style: StrokeStyle) -> usize {
         StrokeStyle::Tool => 1,
     }
 }
+fn recoloured(bytes: &[u8], colour: &str, style: StrokeStyle) -> String {
+    let svg = String::from_utf8_lossy(bytes).replace("currentColor", colour);
+    match style {
+        StrokeStyle::Interface => svg.replace("stroke-width=\"2\"", "stroke-width=\"1.75\""),
+        StrokeStyle::Tool => svg,
+    }
+}
 fn white(id: usize, style: StrokeStyle) -> Arc<[u8]> {
     let asset = &registry().assets[id];
-    asset.white[index(style)]
-        .get_or_init(|| {
-            let svg = String::from_utf8_lossy(asset.bytes).replace("currentColor", "#ffffff");
-            let svg = if style == StrokeStyle::Interface { svg.replace("stroke-width=\"2\"", "stroke-width=\"1.75\"") } else { svg };
-            Arc::from(svg.into_bytes())
-        })
-        .clone()
+    asset.white[index(style)].get_or_init(|| Arc::from(recoloured(asset.bytes, "#ffffff", style).into_bytes())).clone()
 }
 pub fn prepared(bytes: &'static [u8], style: StrokeStyle) -> Arc<[u8]> {
     white(source_id(bytes), style)
 }
-pub fn tool_svg(name: &str) -> Option<&'static [u8]> {
+pub(crate) fn tool_svg(name: &str) -> Option<&'static [u8]> {
     Some(registry().assets[*registry().tools.get(name)?].bytes)
 }
 pub fn exists(name: &str) -> bool {
@@ -105,18 +106,14 @@ pub fn image(name: &str, size: f32, tint: Color32) -> Image<'static> {
     // All missing IDs share one fallback URI, preventing aliases from multiplying cache entries.
     asset_image(r.generic["square"], StrokeStyle::Interface, size, tint)
 }
-/// Existing resvg rasterization, including the colour-mode disabled transformation.
+/// Rasterizes with resvg; `disabled` turns the icon grey and lowers its alpha.
 pub fn raster(bytes: &'static [u8], style: StrokeStyle, pixels: u32, colour: Color32, disabled: bool) -> Result<ColorImage, String> {
     let white = prepared(bytes, style);
-    let hex = format!("#{:02x}{:02x}{:02x}", colour.r(), colour.g(), colour.b());
-    let mut tinted;
+    let tinted;
     let svg = if colour == Color32::WHITE {
         white.as_ref()
     } else {
-        tinted = String::from_utf8_lossy(bytes).replace("currentColor", &hex);
-        if style == StrokeStyle::Interface {
-            tinted = tinted.replace("stroke-width=\"2\"", "stroke-width=\"1.75\"");
-        }
+        tinted = recoloured(bytes, &format!("#{:02x}{:02x}{:02x}", colour.r(), colour.g(), colour.b()), style);
         tinted.as_bytes()
     };
     let mut image = egui_extras::image::load_svg_bytes_with_size(svg, SizeHint::Width(pixels), &Default::default())?;
@@ -182,7 +179,7 @@ pub fn texture(ctx: &Context, bytes: &'static [u8], style: StrokeStyle, pixels: 
     cached_texture(ctx, key).ok().map(|handle| handle.id())
 }
 /// Use egui's loader API so image widgets, custom painters and cursors share physical-size textures.
-/// Other application images continue through the existing image loaders.
+/// Other application images use egui's own image loaders.
 pub fn install(ctx: &Context) {
     if !ctx.is_loader_installed(LOADER_ID) {
         ctx.add_texture_loader(Arc::new(IconLoader { cache: cache(ctx) }));
@@ -282,6 +279,16 @@ mod tests {
         ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
         texture(&ctx, crop, StrokeStyle::Interface, 1, Color32::BLACK, false).unwrap();
         assert_eq!(cache(&ctx).lock().unwrap().entries.len(), CACHE_LIMIT);
+    }
+    #[test]
+    fn tinted_interface_raster_keeps_the_thinner_interface_stroke() {
+        let crop = crate::library_icons::svg(crate::library_icons::Icon::Crop);
+        let alpha = |style, colour| raster(crop, style, 40, colour, false).unwrap().pixels.iter().map(|p| u32::from(p.a())).collect::<Vec<_>>();
+        let grey = Color32::from_gray(52);
+        let white = alpha(StrokeStyle::Interface, Color32::WHITE);
+        let tinted = alpha(StrokeStyle::Interface, grey);
+        assert!(white.iter().zip(&tinted).all(|(a, b)| a.abs_diff(*b) <= 1), "tint changed the interface geometry");
+        assert!(alpha(StrokeStyle::Tool, grey).iter().sum::<u32>() > tinted.iter().sum::<u32>(), "tool stroke must be wider than interface");
     }
 }
 

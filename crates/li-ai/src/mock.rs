@@ -54,8 +54,6 @@ pub struct MockComfy {
     stop: Arc<AtomicBool>,
     /// Milliseconds each job takes (so progress and cancel can be observed).
     pub delay_ms: Arc<AtomicU64>,
-    /// Delay for `/free`, allowing UI tests to observe an idle worker completion.
-    pub free_delay_ms: Arc<AtomicU64>,
     fail_next: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -73,16 +71,14 @@ impl MockComfy {
         let stop = Arc::new(AtomicBool::new(false));
         let delay_ms = Arc::new(AtomicU64::new(150));
         let fail_next = Arc::new(AtomicBool::new(false));
-        let free_delay_ms = Arc::new(AtomicU64::new(0));
-        let free_delay = free_delay_ms.clone();
         let (st, sp, dl, fl) = (state.clone(), stop.clone(), delay_ms.clone(), fail_next.clone());
         let thread = std::thread::Builder::new().name("mock-comfy".into()).spawn(move || {
             while !sp.load(Ordering::SeqCst) {
                 let Ok(Some(req)) = server.recv_timeout(Duration::from_millis(100)) else { continue };
-                handle(req, &st, &dl, &fl, &free_delay);
+                handle(req, &st, &dl, &fl);
             }
         })?;
-        Ok(Self { host, state, stop, delay_ms, free_delay_ms, fail_next, thread: Some(thread) })
+        Ok(Self { host, state, stop, delay_ms, fail_next, thread: Some(thread) })
     }
 
     pub fn host(&self) -> &str {
@@ -538,7 +534,7 @@ fn json_resp(req: tiny_http::Request, status: u16, v: Value) {
     respond(req, status, v.to_string().into_bytes(), "application/json");
 }
 
-fn handle(mut req: tiny_http::Request, st: &Arc<Mutex<State>>, delay: &Arc<AtomicU64>, fail: &Arc<AtomicBool>, free_delay: &Arc<AtomicU64>) {
+fn handle(mut req: tiny_http::Request, st: &Arc<Mutex<State>>, delay: &Arc<AtomicU64>, fail: &Arc<AtomicBool>) {
     let url = req.url().to_owned();
     let path = url.split('?').next().unwrap_or("").to_owned();
     let mut body = Vec::new();
@@ -586,7 +582,6 @@ fn handle(mut req: tiny_http::Request, st: &Arc<Mutex<State>>, delay: &Arc<Atomi
             if let Ok(mut s) = st.lock() {
                 s.frees += 1;
             }
-            std::thread::sleep(Duration::from_millis(free_delay.load(Ordering::SeqCst)));
             json_resp(req, 200, json!({}));
         }
         ("POST", "/upload/image") => {
@@ -730,8 +725,13 @@ fn png(img: &RgbaImage) -> Vec<u8> {
     crate::imaging::encode_png(img).unwrap_or_default()
 }
 
+/// 32-bit FNV-1a, used to give each prompt a stable stand-in colour.
+pub(crate) fn fnv1a(s: &str) -> u32 {
+    s.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619))
+}
+
 fn hash_color(s: &str) -> [u8; 3] {
-    let h = s.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    let h = fnv1a(s);
     [(h & 0xff) as u8 / 2 + 80, ((h >> 8) & 0xff) as u8 / 2 + 60, ((h >> 16) & 0xff) as u8 / 2 + 70]
 }
 

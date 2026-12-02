@@ -5,7 +5,7 @@ use crate::{
     commands::CommandSpec,
     vector_api::{self, ShapeEdit},
 };
-use photocraft_doc::vector_design::appearance::Appearance;
+use photocraft_doc::vector_design::{appearance::Appearance, effects::remap_items};
 use photocraft_doc::{Document, LayerContent, LayerId};
 use photocraft_vector::appearance::{self as renderer, CompiledAppearance, StrokeProjection};
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,11 @@ use serde_json::{Value, json};
 pub struct Edit {
     pub layer: LayerId,
     pub appearance: Appearance,
+    /// New index of each item the layer had before this edit (None: deleted), so item-targeted
+    /// path effects follow their paint. Absent when no item moved; may run past items added
+    /// during the edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_map: Option<Vec<Option<usize>>>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +52,12 @@ pub fn prepare(s: &Session, c: &Commit, projection: &dyn StrokeProjection) -> Re
     for (e, request) in edits.iter().zip(&c.edits) {
         renderer::validate(&request.appearance).map_err(error)?;
         vector_api::validate_path(&e.shape.path)?;
+        if let Some(map) = &request.item_map {
+            let before = e.vector.appearance.as_ref().map_or_else(|| renderer::legacy_appearance(&e.shape).items.len(), |a| a.items.len());
+            if map.len() < before || map.iter().flatten().any(|&i| i >= request.appearance.items.len()) {
+                return Err(error("appearance item map does not match the layer"));
+            }
+        }
     }
     let format = st.doc.pixel_format();
     let canvas = st.doc.bounds();
@@ -65,6 +76,9 @@ pub fn prepare(s: &Session, c: &Commit, projection: &dyn StrokeProjection) -> Re
         e.shape.cache = Some(cache);
         e.shape.psd_raw = None;
         e.vector.appearance = Some(request.appearance.clone());
+        if let Some(map) = &request.item_map {
+            remap_items(&mut e.vector.effects, map);
+        }
     }
     Ok(edits)
 }
@@ -99,7 +113,7 @@ impl Gesture {
                 revision: st.revision,
                 edits: shapes
                     .into_iter()
-                    .map(|e| Edit { layer: e.layer, appearance: e.vector.appearance.unwrap_or_else(|| renderer::legacy_appearance(&e.shape)) })
+                    .map(|e| Edit { layer: e.layer, appearance: e.vector.appearance.unwrap_or_else(|| renderer::legacy_appearance(&e.shape)), item_map: None })
                     .collect(),
             },
         })
@@ -118,6 +132,21 @@ impl Gesture {
             renderer::validate(&e.appearance).map_err(error)?;
         }
         self.request = next;
+        Ok(())
+    }
+    /// Like `update` for an edit that moves, duplicates or deletes items: `step` gives each
+    /// current item's new index (None: deleted).
+    pub fn restack(&mut self, f: impl FnMut(&mut Appearance) -> Result<()>, step: impl Fn(usize) -> Option<usize>) -> Result<()> {
+        let mut next = self.clone();
+        for e in &mut next.request.edits {
+            let map: Vec<_> = match e.item_map.take() {
+                Some(map) => map.into_iter().map(|i| i.and_then(&step)).collect(),
+                None => (0..e.appearance.items.len()).map(&step).collect(),
+            };
+            e.item_map = map.iter().enumerate().any(|(k, i)| *i != Some(k)).then_some(map);
+        }
+        next.update(f)?;
+        *self = next;
         Ok(())
     }
     pub fn commit(self, s: &mut Session) -> Result<()> {
@@ -158,7 +187,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             label: "Edit Appearance",
             menu: &[],
             shortcut: None,
-            params: "{document,revision,edits:[{layer,appearance}]}",
+            params: "{document,revision,edits:[{layer,appearance,item_map?}]}",
             enabled: crate::vector_cmds::has_doc,
             run: set,
             journal: true,
@@ -168,7 +197,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             label: "Preview Appearance",
             menu: &[],
             shortcut: None,
-            params: "{document,revision,edits:[{layer,appearance}]}",
+            params: "{document,revision,edits:[{layer,appearance,item_map?}]}",
             enabled: crate::vector_cmds::has_doc,
             run: preview,
             journal: false,

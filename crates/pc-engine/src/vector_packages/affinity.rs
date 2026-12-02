@@ -486,5 +486,4 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
 }
 
 #[cfg(test)]
-#[path = "affinity/tests.rs"]
 mod tests;

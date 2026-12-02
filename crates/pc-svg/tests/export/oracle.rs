@@ -1,4 +1,4 @@
-//! The quality plan specifies geometry IoU at 8x supersampled coverage. Colour is
+//! Geometry is compared by IoU at 8x supersampled coverage. Colour is
 //! compared separately at the requested output resolution, including all opacities.
 //! Opaque paint isolates geometry from the 50% paint-opacity threshold, which is
 //! unrelated to shape boundaries. Both renderer inputs retain their actual geometry.
@@ -48,7 +48,7 @@ pub(super) fn coverage_iou(doc: &Document, svg: &str) -> f64 {
                     if let Some(stroke) = &mut shape.stroke {
                         stroke.paint = Fill::Solid(Color::BLACK);
                         stroke.opacity = 1.;
-                        stroke.width *= 8.;
+                        stroke.width *= SCALE as f32;
                     }
                     shape.cache = Some(photocraft_vector::render_shape(shape, format, bounds));
                 }

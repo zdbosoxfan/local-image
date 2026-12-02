@@ -9,7 +9,7 @@ checked-in PDFs and does not run OpenSSL or this generator.
 
 The fixture algorithms implement PDF Standard R2–4 key derivation independently
 of the application/pinned Rust implementation. The application adds no crypto
-algorithm or dependency; it uses existing hayro-syntax 0.7.2 public APIs with a
+algorithm or dependency; it uses hayro-syntax 0.8.0 public APIs with a
 synthetic safe page tree, followed by ordinary guarded plaintext admission.
 
 Positive files cover R2/40-bit RC4, R3/128-bit RC4, R4/RC4 and AES128, Identity
@@ -27,8 +27,7 @@ inspect decrypted metadata/strings/references, and prove that original page
 cycles and decompression bombs remain outside the bootstrap parser and fail the
 subsequent guard. Wrong passwords, malformed security/cipher data, quotas and
 cancellation must fail before publication. R5/R6, nonclassic encrypted indexes,
-separate EFF/per-stream Crypt policies and nonempty-password UI remain outside
-this bounded slice.
+separate EFF/per-stream Crypt policies and nonempty-password UI are not supported.
 
 Repair-path regressions pair an encrypted million-byte Flate ObjStm with invalid
 scalar, nested scalar, hex string, name and overflowing number forms. A matching

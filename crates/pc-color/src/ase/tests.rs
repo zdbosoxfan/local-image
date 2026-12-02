@@ -1,7 +1,6 @@
-#![allow(clippy::unwrap_used)]
 use super::*;
 #[test]
-fn colour39_ase_recorded_rgb_gray_lab_cmyk_fixture() {
+fn ase_fixture_reads_every_model_and_rewrites_byte_identical() {
     let bytes = include_bytes!("fixture.ase");
     let result = read(bytes).unwrap();
     assert!(result.warnings.is_empty());
@@ -17,7 +16,7 @@ fn colour39_ase_recorded_rgb_gray_lab_cmyk_fixture() {
     }
 }
 #[test]
-fn colour39_ase_writer_stability_and_hostile_blocks() {
+fn ase_writer_is_stable_and_hostile_blocks_are_refused() {
     let p = Palette {
         swatches: vec![Swatch { name: "Spot".into(), color: Color::rgb(0.125, 0.25, 0.5), global: true, spot: true }],
         groups: vec![Group { name: "Empty".into(), swatches: vec![] }],
@@ -47,7 +46,7 @@ fn colour39_ase_writer_stability_and_hostile_blocks() {
     assert!(write(&p).is_err());
 }
 #[test]
-fn colour39_ase_unknown_model_and_block_are_warnings() {
+fn ase_unknown_model_and_block_are_warnings() {
     let mut bytes = b"ASEF\0\x01\0\0\0\0\0\x02".to_vec();
     bytes.extend([0, 42, 0, 0, 0, 1, 99]);
     bytes.extend([0, 1, 0, 0, 0, 8, 0, 1, 0, 0, b'H', b'S', b'B', b' ']);

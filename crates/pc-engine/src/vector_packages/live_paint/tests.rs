@@ -105,6 +105,17 @@ fn live_paint42_stale_wrong_document_locked_and_invalid_targets_are_atomic() {
     assert!(Capture::begin(&s, &ids).is_err());
 }
 #[test]
+fn clipped_paint_target_refusal_asks_for_no_clipping_or_masks() {
+    let (mut s, ids) = fixture();
+    s.edit("Clip", |doc, _| {
+        doc.layer_mut(ids[1]).unwrap().clipped = true;
+        Ok(())
+    })
+    .unwrap();
+    let err = Capture::begin(&s, &ids).unwrap_err().to_string();
+    assert!(err.contains("no clipping or masks"), "{err}");
+}
+#[test]
 fn review_regression_live_paint42_queries_are_unjournaled_and_missing_data_fails_closed() {
     let (mut s, ids) = fixture();
     let c = Capture::begin(&s, &ids).unwrap();
@@ -231,7 +242,7 @@ fn review_regression_live_paint42_flood_mesh_rejects_without_discarding_native_p
     let mesh =
         photocraft_vector::mesh_paint::Mesh::regular([16., 24., 96., 104.], 1, 1, photocraft_vector::mesh_paint::Appearance::Flat, 0., |_| [1., 0., 0., 1.])
             .unwrap();
-    (super::super::mesh::NATIVE.write)(&mut edit, &mesh.into()).unwrap();
+    (super::super::mesh::NATIVE.write)(&mut edit, &(&mesh).into()).unwrap();
     Arc::make_mut(&mut s.active_mut().unwrap().doc).layer_mut(ids[0]).unwrap().vector = edit.vector;
     let before = s.active().unwrap().doc.clone();
     let g = Gesture::begin(&s, &ids).unwrap();

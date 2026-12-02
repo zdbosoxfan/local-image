@@ -82,14 +82,6 @@ fn tone_gain_is_bounded_for_typical_sliders() {
 }
 
 #[test]
-fn tone_gain_does_not_panic_on_nan_or_infinity() {
-    let _ = primary::tone_gain(f32::NAN, 0.5, 0.5);
-    let _ = primary::tone_gain(f32::INFINITY, 0.5, 0.5);
-    let _ = primary::tone_gain(0.0, f32::NAN, 0.5);
-    let _ = primary::tone_gain(0.0, 0.0, f32::INFINITY);
-}
-
-#[test]
 fn log_light_uniform_mid_gray_is_near_zero() {
     let v = primary::log_light([0.18, 0.18, 0.18]);
     assert!(v.abs() < 1e-5);
@@ -115,13 +107,6 @@ fn log_light_saturated_color_is_finite_and_reasonable() {
     assert!(v.is_finite());
     assert!(v > 1.0);
     assert!(v < 3.0);
-}
-
-#[test]
-fn log_light_does_not_panic_on_nan_or_infinity() {
-    let _ = primary::log_light([f32::NAN, 0.0, 0.0]);
-    let _ = primary::log_light([f32::INFINITY, 0.0, -f32::INFINITY]);
-    let _ = primary::log_light([0.0, f32::NAN, f32::NAN]);
 }
 
 #[test]

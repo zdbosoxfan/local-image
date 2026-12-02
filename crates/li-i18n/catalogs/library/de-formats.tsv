@@ -43,7 +43,8 @@
 	Exported {} point curve preset{}	{0} Punktkurven-Vorgabe{1:.0} exportiert
 	Exported {} preset{}	{0} Vorgabe{1:.0} exportiert
 	Exporting {} of {total}	Exportiere {} von {total}
-	Filter bar — {active} active filter{}	Filterleiste — {active} aktive Filter{0:.0}
+	Filter bar — {active} active filter	Filterleiste — {active} aktiver Filter
+	Filter bar — {active} active filters	Filterleiste — {active} aktive Filter
 	Follows {name}	Folgt {name}
 	Healed {n} dust spot{}	{n} Staubfleck{0:.0} repariert
 	Import cancelled · {} photo{} added	Import abgebrochen · {0} Foto{1:.0} hinzugefügt
@@ -53,6 +54,7 @@
 	Imported {} photo{}	{0} Foto{1:.0} importiert
 	Label Set: {name}	Beschriftungssatz: {name}
 	Learned from {n} corrections	Aus {n} Korrekturen gelernt
+	Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.	Local Image kann diese RAW-Variante noch nicht dekodieren ({}). Du bearbeitest die eingebettete JPEG-Vorschau der Kamera. Sie enthält bereits deren Bildstil (z. B. Monochrom) und Weißabgleich.
 	Matches: {}	Treffer: {}
 	Merging… {stage} {:.0}%	Zusammenführen… {stage} {:.0}%
 	Move {what} to Recently Deleted?	{what} in „Zuletzt gelöscht“ verschieben?
@@ -105,7 +107,8 @@
 	{name} On	{name} Ein
 	{name} — double-click to reset it	{name} — Doppelklick zum Zurücksetzen
 	{n} already analysed	{n} bereits analysiert
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n} Änderung(en){0:.0} im Speicher, aber nicht auf die Festplatte geschrieben: {e}\nLocal Image versucht es automatisch erneut; wenn Sie jetzt beenden, gehen sie verloren.{1:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n} Änderung im Speicher, aber nicht auf die Festplatte geschrieben: {e}\nLocal Image versucht es automatisch erneut; wenn Sie jetzt beenden, geht sie verloren.
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n} Änderungen im Speicher, aber nicht auf die Festplatte geschrieben: {e}\nLocal Image versucht es automatisch erneut; wenn Sie jetzt beenden, gehen sie verloren.
 	{n} found · {sel} selected	{n} gefunden · {sel} ausgewählt
 	{n} more layers	{n} weitere Ebenen
 	{n} photos	{n} Fotos
@@ -143,3 +146,44 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	Smart Sort benötigt einen einmaligen Download von {size} MB. Es läuft auf diesem Computer; Ihre Fotos werden niemals hochgeladen.
+	Painting “{k}”: click photos to add or remove it · Esc stops	„{k}“ auftragen: Fotos anklicken, um es hinzuzufügen oder zu entfernen · Esc beendet
+	Couldn't open the editor: {e}	Editor konnte nicht geöffnet werden: {e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name} ohne die ungespeicherte Compositing-Arbeit des Fotos zum Bearbeiten geöffnet; mit dem Original gestapelt
+	{name} opened for editing; it is stacked with the original	{name} zum Bearbeiten geöffnet; mit dem Original gestapelt
+	 ({unsure} with several look-alike files: use Locate)	 ({unsure} mit mehreren ähnlichen Dateien: „Foto lokalisieren“ verwenden)
+	Found {n} missing photo{}; {left} still missing{unsure}	Gefundene fehlende Fotos: {n}{:.0}; weiterhin fehlend: {left}{unsure}
+	Tagged {n} photo{} from the tracklog	{n} Foto{} anhand des GPS-Tracks verortet
+	; {outside} outside its time range	; {outside} außerhalb des Zeitbereichs
+	; {kept} already had a location	; bereits verortet: {kept}
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	Importierte Profile: {profiles}{:.0} (Profilbrowser ▸ jeweilige Gruppen)
+	+{} more	+{} weitere
+	Filtered: {label}	Gefiltert: {label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	HDR-Stapel: {completed} hinzugefügt · {failed} fehlgeschlagen · {skipped} Fotos ohne Gruppe
+	HDR batch cancelled: {completed} added	HDR-Stapel abgebrochen: {completed} hinzugefügt
+	HDR batch failed: {e}	HDR-Stapel fehlgeschlagen: {e}
+	{} HDR merges added	{} HDR-Zusammenführungen hinzugefügt
+	{} photos · exposures {} EV	{} Fotos · Belichtungen {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	{groups} Belichtungsreihen · {skipped} Fotos ohne Gruppe
+	{task} cancelled	{task} abgebrochen
+	{task} failed	{task} fehlgeschlagen
+	Assisted Culling complete: {scored} scored, {failed} failed	Unterstütztes Aussortieren abgeschlossen: {scored} bewertet, {failed} fehlgeschlagen
+	Couldn't open Compositing: {e}	Compositing konnte nicht geöffnet werden: {e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count} Fotos haben ungespeicherte Compositing-Arbeit, die dieser Export auslässt. Speichern Sie sie zuerst in Compositing.
+	{count} files already exist in the destination. What should the export do?	{count} Dateien sind im Zielordner bereits vorhanden. Was soll der Export tun?
+	Moved; {n} photo(s) relinked	Verschoben; {n} Foto(s) neu verknüpft
+	{op}{label} (inverted)	{op}{label} (umgekehrt)
+	{n} samples	{n} Proben
+	Pet Eye {i} of {n}	Tieraugen {i} von {n}
+	Red Eye {i} of {n}	Rote Augen {i} von {n}
+	Virtual copy “{name}” of {of}	Virtuelle Kopie „{name}“ von {of}
+	Focus {score:.0}	Fokus {score:.0}
+	{percent:.0}% clipped	{percent:.0} % beschnitten
+	{pid} (missing)	{pid} (fehlt)
+	GPU: {name}	GPU: {name}
+	{path}  (library default)	{path}  (Bibliotheksstandard)
+	Smart previews folder changed; moved {n}	Ordner für Smart-Vorschauen geändert; {n} verschoben
+	Smart previews folder changed; deleted {n}	Ordner für Smart-Vorschauen geändert; {n} gelöscht
+	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	1 Änderung konnte nicht auf den Datenträger geschrieben werden: {e}\nWenn Sie jetzt beenden, geht sie verloren.
+	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	{n} Änderungen konnten nicht auf den Datenträger geschrieben werden: {e}\nWenn Sie jetzt beenden, gehen sie verloren.
+	{name} — show their photos	{name} — Fotos anzeigen
+	Showing recent results; {n} older notices were removed from this session history.	Neueste Ergebnisse werden angezeigt; {n} ältere Hinweise wurden aus dem Verlauf dieser Sitzung entfernt.

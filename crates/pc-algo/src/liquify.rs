@@ -398,8 +398,7 @@ impl LiquifyField {
                     continue;
                 }
                 // local-image: density sets the full-strength core; the strength always eases to 0
-                // at the rim (smoothstep), so warps never tear a seam at the brush edge. (Was
-                // `(1−density) + density·(1−t²)²`, which is 0.5 at the rim at the default density.)
+                // at the rim (smoothstep), so warps never tear a seam at the brush edge.
                 let core = (1.0 - density) * 0.85;
                 let t = t2.sqrt();
                 let fall = if t <= core {

@@ -1,31 +1,6 @@
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use li_ai::arch::{FileKind, classify, family_from_modelspec, guess_from_name, name_looks_like_lora, parse_safetensors_json, read_header, read_safetensors};
 
-static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let unique = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let mut p = std::env::temp_dir();
-        p.push(format!("li-ai-arch-test-{}-{}-{}", tag, std::process::id(), unique));
-        std::fs::create_dir_all(&p).expect("create temp dir");
-        TempDir(p)
-    }
-
-    fn file(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use crate::support::TempDir;
 
 fn build_json(tensors: &[(&str, &[u64])], metadata: Option<&str>) -> Vec<u8> {
     let mut entries = Vec::new();
@@ -248,8 +223,8 @@ fn guess_from_name_recognizes_families_and_priorities() {
 
 #[test]
 fn read_header_safetensors_file() {
-    let tmp = TempDir::new("safetensors-read");
-    let path = tmp.file("model.safetensors");
+    let tmp = TempDir::new("arch-safetensors-read");
+    let path = tmp.path().join("model.safetensors");
     let bytes = safetensors_bytes(&[("test.weight", &[2, 2])], None);
     std::fs::write(&path, &bytes).unwrap();
 
@@ -261,8 +236,8 @@ fn read_header_safetensors_file() {
 
 #[test]
 fn read_header_gguf_file_parses_metadata_and_tensors() {
-    let tmp = TempDir::new("gguf-read");
-    let path = tmp.file("model.gguf");
+    let tmp = TempDir::new("arch-gguf-read");
+    let path = tmp.path().join("model.gguf");
 
     let mut data = b"GGUF".to_vec();
     data.extend_from_slice(&3u32.to_le_bytes());
@@ -295,23 +270,23 @@ fn read_header_gguf_file_parses_metadata_and_tensors() {
 
 #[test]
 fn read_header_empty_file_returns_err() {
-    let tmp = TempDir::new("empty-read");
-    let path = tmp.file("empty.bin");
+    let tmp = TempDir::new("arch-empty-read");
+    let path = tmp.path().join("empty.bin");
     std::fs::write(&path, b"").unwrap();
     assert!(read_header(&path).is_err());
 }
 
 #[test]
 fn read_header_missing_file_returns_err() {
-    let tmp = TempDir::new("missing-read");
-    let path = tmp.file("nope.safetensors");
+    let tmp = TempDir::new("arch-missing-read");
+    let path = tmp.path().join("nope.safetensors");
     assert!(read_header(&path).is_err());
 }
 
 #[test]
 fn read_header_gguf_unsupported_version_returns_err() {
-    let tmp = TempDir::new("gguf-v1");
-    let path = tmp.file("bad.gguf");
+    let tmp = TempDir::new("arch-gguf-v1");
+    let path = tmp.path().join("bad.gguf");
     let mut data = b"GGUF".to_vec();
     data.extend_from_slice(&1u32.to_le_bytes());
     std::fs::write(&path, &data).unwrap();
@@ -320,8 +295,8 @@ fn read_header_gguf_unsupported_version_returns_err() {
 
 #[test]
 fn read_header_gguf_too_many_tensors_returns_err() {
-    let tmp = TempDir::new("gguf-too-many");
-    let path = tmp.file("bad.gguf");
+    let tmp = TempDir::new("arch-gguf-too-many");
+    let path = tmp.path().join("bad.gguf");
     let mut data = b"GGUF".to_vec();
     data.extend_from_slice(&3u32.to_le_bytes());
     data.extend_from_slice(&((1u64 << 20) + 1).to_le_bytes());
@@ -332,8 +307,8 @@ fn read_header_gguf_too_many_tensors_returns_err() {
 
 #[test]
 fn read_header_gguf_unknown_value_type_returns_err() {
-    let tmp = TempDir::new("gguf-unknown-type");
-    let path = tmp.file("bad.gguf");
+    let tmp = TempDir::new("arch-gguf-unknown-type");
+    let path = tmp.path().join("bad.gguf");
     let mut data = b"GGUF".to_vec();
     data.extend_from_slice(&3u32.to_le_bytes());
     data.extend_from_slice(&0u64.to_le_bytes()); // tensors

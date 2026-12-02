@@ -1333,6 +1333,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-docpath"
+version = "0.1.0"
+source = "git+https://github.com/zdbosoxfan/craft-libs?rev=229a3faa28898b6c3bb707c27d485c50e70ee004#229a3faa28898b6c3bb707c27d485c50e70ee004"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "craft-heif"
 version = "0.1.0"
 source = "git+https://github.com/zdbosoxfan/craft-libs?rev=229a3faa28898b6c3bb707c27d485c50e70ee004#229a3faa28898b6c3bb707c27d485c50e70ee004"
@@ -3818,8 +3826,10 @@ name = "li-attributions"
 version = "0.8.0-alpha"
 dependencies = [
  "egui",
+ "li-i18n",
  "serde",
  "serde_json",
+ "toml 1.1.6+spec-1.1.0",
 ]
 
 [[package]]
@@ -3845,9 +3855,12 @@ dependencies = [
 name = "li-fs"
 version = "0.8.0-alpha"
 dependencies = [
+ "dirs",
  "libc",
  "lightcraft-sysmem",
  "rustix 1.1.6",
+ "sha2 0.10.9",
+ "uuid",
 ]
 
 [[package]]
@@ -3914,6 +3927,7 @@ dependencies = [
  "li-fs",
  "li-matte",
  "li-raster",
+ "libloading",
  "lightcraft-sysmem",
  "log",
  "miniz_oxide 0.8.9",
@@ -4046,13 +4060,11 @@ dependencies = [
  "jpeg-encoder",
  "li-color",
  "li-raster",
- "lightcraft-geom",
  "lightcraft-tiff",
  "photocraft-cms",
  "photocraft-codecs",
  "png 0.18.1",
  "proptest",
- "rayon",
  "serde",
  "thiserror 2.0.21",
  "tiff",
@@ -4131,6 +4143,7 @@ dependencies = [
  "li-gpu",
  "li-raster",
  "li-seg",
+ "li-testkit",
  "lightcraft-develop",
  "lightcraft-geom",
  "lightcraft-pipeline",
@@ -4283,6 +4296,7 @@ dependencies = [
  "li-attributions",
  "li-color",
  "li-commands",
+ "li-gpu",
  "li-i18n",
  "li-keys",
  "li-raster",
@@ -4304,7 +4318,6 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
- "toml 1.1.6+spec-1.1.0",
  "web-time",
 ]
 
@@ -5658,7 +5671,6 @@ dependencies = [
  "photocraft-paint",
  "photocraft-raster",
  "photocraft-vector",
- "proptest",
  "rayon",
 ]
 
@@ -5801,6 +5813,7 @@ name = "photocraft-io"
 version = "0.8.0-alpha"
 dependencies = [
  "blake3",
+ "craft-docpath",
  "craft-psd",
  "li-color",
  "li-raster",
@@ -5827,7 +5840,6 @@ dependencies = [
  "photocraft-raster",
  "photocraft-text",
  "photocraft-vector",
- "proptest",
  "rayon",
  "serde_json",
  "thiserror 2.0.21",
@@ -5918,7 +5930,6 @@ dependencies = [
  "photocraft-color",
  "photocraft-geom",
  "proptest",
- "serde",
 ]
 
 [[package]]
@@ -5970,10 +5981,8 @@ dependencies = [
  "kurbo 0.13.1",
  "li-color",
  "memory-stats",
- "photocraft-color",
  "photocraft-doc",
  "photocraft-geom",
- "photocraft-raster",
  "photocraft-vector",
  "resvg",
  "serde_json",
@@ -6020,8 +6029,6 @@ dependencies = [
  "li-seg",
  "li-testkit",
  "li-ui-kit",
- "lightcraft-codecs",
- "lightcraft-raw",
  "lightcraft-sysmem",
  "log",
  "photocraft-affinity",
@@ -6050,7 +6057,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sys-locale",
- "toml 1.1.6+spec-1.1.0",
 ]
 
 [[package]]
@@ -9456,13 +9462,7 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "flate2",
- "hayro-interpret",
- "hayro-syntax",
  "hex",
- "krilla",
- "kurbo 0.13.1",
- "linesweeper",
- "polycool",
  "quick-xml",
  "rustls",
  "serde",

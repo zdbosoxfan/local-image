@@ -115,6 +115,19 @@ fn check(ui: &mut Ui, id: impl Into<String>, on: &mut bool, label: &str) -> bool
     register(ui.ctx(), id, r.rect);
     r.changed()
 }
+/// [`button`] for user text such as a person's name: shown as written, never translated.
+fn name_button(ui: &mut Ui, id: impl Into<String>, name: &str) -> egui::Response {
+    let id = id.into();
+    let r = crate::widgets::name_button(ui, &id, name, false);
+    register(ui.ctx(), id, r.rect);
+    r
+}
+/// [`check`] for user text such as a person's name: shown as written, never translated.
+fn name_check(ui: &mut Ui, id: impl Into<String>, on: &mut bool, name: &str) -> bool {
+    let r = ui.checkbox(on, name);
+    register(ui.ctx(), id, r.rect);
+    r.changed()
+}
 fn command(app: &mut LightcraftApp, s: &mut PeopleUi, id: &str, p: Value) -> Option<Value> {
     match app.session.execute(id, &p) {
         Ok(v) => {
@@ -137,7 +150,7 @@ fn command(app: &mut LightcraftApp, s: &mut PeopleUi, id: &str, p: Value) -> Opt
 }
 pub fn face_options(app: &mut LightcraftApp, ui: &mut Ui) {
     let mut enabled = app.session.smart.prefs.faces_enabled;
-    let status = app.session.execute("smartSort.status", &json!({})).unwrap_or_default();
+    let status = super::smart_sort::status(app, ui.ctx());
     let installed = status["faces"]["installed"] == true;
     let busy = app.smart_sort.is_some() || app.people_task.is_some();
     let r = ui.add_enabled(!busy && installed, egui::Checkbox::new(&mut enabled, li_i18n::library::t("Also sort by person (face recognition)")));
@@ -484,7 +497,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut Ui, scope: &[PhotoId], mut folder:
                             .filter(|n| n["name"].as_str().is_some_and(|n| n.to_lowercase().starts_with(&edited.to_lowercase())))
                         {
                             let n = suggestion["name"].as_str().unwrap_or("");
-                            if button(ui, format!("smartSort:nameSuggestion:{id}:{n}"), n).clicked() {
+                            if name_button(ui, format!("smartSort:nameSuggestion:{id}:{n}"), n).clicked() {
                                 chose_suggestion = true;
                                 s.names.insert(id, n.into());
                                 command(app, &mut s, "smartSort.namePerson", json!({"person":id,"name":n}));
@@ -524,7 +537,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut Ui, scope: &[PhotoId], mut folder:
                     let menu = ui.menu_button(li_i18n::library::t("Merge with…"), |ui| {
                         for other in &rows {
                             if let Some(other_id) = other["id"].as_u64().filter(|p| *p != id)
-                                && button(ui, format!("smartSort:merge:{id}:{other_id}"), &display_name(other)).clicked()
+                                && name_button(ui, format!("smartSort:merge:{id}:{other_id}"), &display_name(other)).clicked()
                             {
                                 s.merge = Some((id, other_id));
                                 ui.close();
@@ -564,7 +577,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut Ui, scope: &[PhotoId], mut folder:
         let ignored_section = ui.collapsing(li_i18n::library::t("Ignored"), |ui| {
             for row in ignored {
                 let id = row["id"].as_u64().unwrap_or(0);
-                if button(ui, format!("smartSort:restore:{id}"), &li_i18n::tr_format!("Restore {name}", name = display_name(&row))).clicked() {
+                if name_button(ui, format!("smartSort:restore:{id}"), &li_i18n::tr_format!("Restore {name}", name = display_name(&row))).clicked() {
                     command(app, &mut s, "smartSort.peopleIgnore", json!({"person":id,"enabled":false}));
                 }
             }
@@ -659,7 +672,7 @@ pub fn facet(app: &mut LightcraftApp, ui: &mut Ui) {
         for person in app.session.smart.people.data.people.clone().iter().filter(|p| !p.ignored) {
             let label = if person.name.is_empty() { li_i18n::tr_format!("Unnamed person {id}", id = person.id) } else { person.name.clone() };
             let mut on = s.filter_ids.contains(&person.id);
-            if check(ui, format!("filter:person:{}", person.id), &mut on, &label) {
+            if name_check(ui, format!("filter:person:{}", person.id), &mut on, &label) {
                 if on {
                     s.filter_ids.push(person.id)
                 } else {
@@ -677,7 +690,7 @@ pub fn facet(app: &mut LightcraftApp, ui: &mut Ui) {
             .filter(|p| !app.session.smart.people.data.people.iter().any(|known| known.name.eq_ignore_ascii_case(&p.name)))
             .collect();
         for person in imported {
-            if button(ui, format!("filter:personName:{}", person.name), &person.name).clicked() {
+            if name_button(ui, format!("filter:personName:{}", person.name), &person.name).clicked() {
                 s.filter_ids.clear();
                 let _ = app.run("library.filter", json!({"person":person.name,"personIds":[]}));
             }

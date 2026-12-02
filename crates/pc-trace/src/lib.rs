@@ -19,6 +19,7 @@ mod potrace;
 mod spline;
 #[cfg(test)]
 #[path = "../tests/it/common/mod.rs"]
+#[allow(dead_code, reason = "unit tests use only part of the integration-test helpers")]
 mod test_common;
 mod topology;
 mod vc;
@@ -169,6 +170,9 @@ impl Params {
         {
             return Err(Error::InvalidParams("clustering/threshold parameters"));
         }
+        if self.speckle > PIXEL_BUDGET || self.watershed_detail > 16000 {
+            return Err(Error::InvalidParams("noise or watershed detail out of range"));
+        }
         Ok(())
     }
 }
@@ -185,6 +189,10 @@ pub struct Trace {
     pub height: u32,
     pub layers: Vec<ColorPath>,
     pub nodes: usize,
+}
+/// Total knots across `paths`; each caller decides whether stroke paths count.
+pub(crate) fn knot_count<'a>(paths: impl IntoIterator<Item = &'a Path>) -> usize {
+    paths.into_iter().flat_map(|p| &p.subpaths).map(|s| s.knots.len()).sum()
 }
 /// An RGBA8 view; dimensions and length are checked before any reads or allocations.
 #[derive(Clone, Copy)]
@@ -262,7 +270,7 @@ pub fn trace_with_cancel(image: Image<'_>, params: &Params, cancel: impl Fn() ->
             }
             path.subpaths.extend(part.subpaths);
         }
-        if topology::crosses(&path) {
+        if topology::crosses(&path, &cancel)? {
             path = Path::default();
             for points in &loops {
                 let bez = boundary::polygon(&boundary::remove_collinear(points));
@@ -297,7 +305,7 @@ pub fn trace_with_cancel(image: Image<'_>, params: &Params, cancel: impl Fn() ->
             layers.push(ColorPath { color, path });
         }
     }
-    let nodes = layers.iter().flat_map(|l| &l.path.subpaths).map(|s| s.knots.len()).sum();
+    let nodes = knot_count(layers.iter().map(|l| &l.path));
     Ok(Trace { width: image.width, height: image.height, strokes: Vec::new(), layers, nodes })
 }
 

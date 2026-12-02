@@ -122,6 +122,8 @@ pub fn specs() -> Vec<CommandSpec> {
 pub const CURVE_PRESET_EXT: &str = "lccurve";
 /// `format` tag of an exported curve-preset file.
 const FILE_FORMAT: &str = "lightcraft.curvePresets";
+/// Largest curve-preset file imported (a preset is a few KB of JSON).
+const MAX_FILE: u64 = 16 << 20;
 
 /// A named set of point curves (master + red/green/blue, points in 0..1; empty = linear).
 /// Built-ins ship with the app; the user's are saved with the library preferences.
@@ -325,7 +327,8 @@ fn import_presets(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let (mut imported, mut failed) = (Vec::new(), Vec::new());
     for f in &paths {
-        match std::fs::read(f).map_err(|e| e.to_string()).and_then(|b| parse_file(&b)) {
+        let read = li_fs::read::file(std::path::Path::new(f), MAX_FILE, &lightcraft_sysmem::jobs::Interrupt::NONE);
+        match read.map_err(|e| e.to_string()).and_then(|b| parse_file(&b)) {
             Ok(list) => {
                 for mut preset in list {
                     preset.name = preset.name.trim().to_string();
@@ -362,9 +365,8 @@ fn export_presets(s: &mut Session, p: &Value) -> Result<Value> {
     if chosen.is_empty() {
         return Err(bad(C, "no curve presets to export (save one first, or pass names)"));
     }
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(|e| crate::EngineError::Other(format!("{}: {e}", dir.display())))?;
-    }
-    std::fs::write(&path, to_file(&chosen)).map_err(|e| crate::EngineError::Other(format!("{}: {e}", path.display())))?;
+    let target = path.to_string_lossy();
+    s.check_write_target(&target).map_err(|e| bad(C, e))?;
+    crate::export::write_file_durable(&target, to_file(&chosen).as_bytes()).map_err(crate::EngineError::Other)?;
     Ok(json!({"path": path.display().to_string(), "count": chosen.len()}))
 }

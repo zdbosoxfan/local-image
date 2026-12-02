@@ -25,11 +25,11 @@ fn cutout_logo_available_competitor_fidelity_and_node_gates() -> TestResult {
             }
         }
     }
-    let dir = root.join("../../target/cutout27");
+    let dir = root.join("../../target/trace-bench");
     std::fs::create_dir_all(&dir)?;
     let gate = gates(&ours, &competitors, true);
     std::fs::write(
-        dir.join("competitor-scores.json"),
+        dir.join("cutout-competitor-scores.json"),
         serde_json::to_vec_pretty(
             &serde_json::json!({"scope":"Logo / 3 synthetic fixtures / 256px / 6 variants", "ours":ours,"competitors":competitors,"gate":gate.as_ref().map(|_| "pass".to_string()).unwrap_or_else(|e| e.to_string())}),
         )?,

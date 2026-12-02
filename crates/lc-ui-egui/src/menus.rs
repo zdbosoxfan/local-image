@@ -1,6 +1,7 @@
 //! UI-level commands (views, panels, zoom, tools, dialogs) and the menu model shared by the native
 //! menu bar, the shortcut handler and the control channel.
 
+mod preset_import;
 mod reference;
 
 use serde::Serialize;
@@ -235,7 +236,6 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     ("dialog.cull", "Assisted Culling…", None, "Photo"),
     ("app.help", "Local Image Help", Some("F1"), "Help"),
     ("app.feedback", "Send Feedback…", None, "Help"),
-    ("app.website", "Local Image Website", None, "Help"),
     ("app.github", "Local Image on GitHub", None, "Help"),
     ("app.artcraft", "ArtCraft Website", None, "Help"),
     ("app.shortcuts", "Keyboard Shortcuts", Some("Cmd+/"), "Help"),
@@ -332,7 +332,8 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
         li_i18n::set_current(app.ui.language);
         return Some(Ok(json!(app.ui.language)));
     }
-    let ctx = egui::Context::default();
+    // The app's own context: a toast ends by its clock, and a fresh context's clock starts at 0.
+    let ctx = app.tasks.repaint.clone().unwrap_or_default();
     if let Some(result) = reference::run(app, id, p) {
         return Some(result);
     }
@@ -367,7 +368,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
                 app.ui.view = ViewMode::PhotoGrid;
             }
             if let Some(k) = app.ui.keyword_painter.clone() {
-                app.toast(&ctx, format!("Painting “{k}”: click photos to add or remove it · Esc stops"));
+                app.toast(&ctx, li_i18n::tr_format!("Painting “{k}”: click photos to add or remove it · Esc stops", k = k));
             }
             Ok(json!({"keyword": app.ui.keyword_painter}))
         }
@@ -420,7 +421,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
         "compare.makeSelect" => crate::panels::compare::make_select(app),
         "view.autoAdvance" => {
             app.ui.auto_advance = !app.ui.auto_advance;
-            app.toast(&ctx, if app.ui.auto_advance { "Auto Advance On" } else { "Auto Advance Off" });
+            app.toast(&ctx, li_i18n::library::t(if app.ui.auto_advance { "Auto Advance On" } else { "Auto Advance Off" }));
             Ok(json!({"autoAdvance": app.ui.auto_advance}))
         }
         "view.back" => {
@@ -461,7 +462,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             app.ui.zoom = Zoom::Fit;
             app.ui.tool.clear();
             let _ = app.session.end_interaction();
-            app.toast(&ctx, "Slideshow · Space pauses · Esc ends");
+            app.toast(&ctx, li_i18n::library::t("Slideshow · Space pauses · Esc ends"));
             Ok(json!({"interval": interval}))
         }
         "view.fullScreenPreview" => {
@@ -495,7 +496,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
                 crate::state::InfoOverlay::Basic => "Info Overlay: File",
                 crate::state::InfoOverlay::Exposure => "Info Overlay: Exposure",
             };
-            app.toast(&ctx, label);
+            app.toast(&ctx, li_i18n::library::t(label));
             Ok(json!({"infoOverlay": app.ui.info_overlay}))
         }
         "view.navigator" => {
@@ -505,7 +506,8 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
         "app.settings" => {
             let tab = p.get("tab").and_then(Value::as_str).unwrap_or("general");
             if !crate::panels::settings::TABS.iter().any(|(id, _)| *id == tab) {
-                return Some(Err(format!("unknown settings tab `{tab}` (general|import|performance|interface)")));
+                let tabs: Vec<&str> = crate::panels::settings::TABS.iter().map(|(id, _)| *id).collect();
+                return Some(Err(format!("unknown settings tab `{tab}` ({})", tabs.join("|"))));
             }
             if app.hosted_menus {
                 app.open_shared_preferences = Some(tab.into());
@@ -1042,13 +1044,19 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             if let Some(f) = app.services.open_with.as_mut()
                 && let Err(e) = f(&path, &editor)
             {
-                app.toast(&ctx, format!("Couldn't open the editor: {e}"));
+                app.toast(&ctx, li_i18n::tr_format!("Couldn't open the editor: {e}", e = e));
             }
             let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             if unsaved {
-                app.toast(&ctx, format!("{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original"));
+                app.toast(
+                    &ctx,
+                    li_i18n::tr_format!(
+                        "{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original",
+                        name = name
+                    ),
+                );
             } else {
-                app.toast(&ctx, format!("{name} opened for editing; it is stacked with the original"));
+                app.toast(&ctx, li_i18n::tr_format!("{name} opened for editing; it is stacked with the original", name = name));
             }
             Ok(r)
         }
@@ -1161,8 +1169,21 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
                         let n = v["found"].as_array().map_or(0, Vec::len);
                         let left = v["missing"].as_u64().unwrap_or(0);
                         let unsure = v["ambiguous"].as_array().map_or(0, Vec::len);
-                        let unsure = if unsure > 0 { format!(" ({unsure} with several look-alike files: use Locate)") } else { String::new() };
-                        app.toast(ctx, format!("Found {n} missing photo{}; {left} still missing{unsure}", if n == 1 { "" } else { "s" }));
+                        let unsure = if unsure > 0 {
+                            li_i18n::tr_format!(" ({unsure} with several look-alike files: use Locate)", unsure = unsure)
+                        } else {
+                            String::new()
+                        };
+                        app.toast(
+                            ctx,
+                            li_i18n::tr_format!(
+                                "Found {n} missing photo{}; {left} still missing{unsure}",
+                                if n == 1 { "" } else { "s" },
+                                n = n,
+                                left = left,
+                                unsure = unsure
+                            ),
+                        );
                         app.ui.last_find_missing = Some(v);
                     }
                     Err(e) => app.toast(ctx, e),
@@ -1205,16 +1226,16 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             if let Ok(v) = &r {
                 let n = v["tagged"].as_u64().unwrap_or(0);
                 let sk = &v["skipped"];
-                let mut msg = format!("Tagged {n} photo{} from the tracklog", if n == 1 { "" } else { "s" });
+                let mut msg = li_i18n::tr_format!("Tagged {n} photo{} from the tracklog", if n == 1 { "" } else { "s" }, n = n);
                 let outside = sk["outside"].as_u64().unwrap_or(0);
                 if outside > 0 {
-                    msg += &format!("; {outside} outside its time range");
+                    msg += &li_i18n::tr_format!("; {outside} outside its time range", outside = outside);
                 }
                 let kept = sk["hasGps"].as_u64().unwrap_or(0);
                 if kept > 0 {
-                    msg += &format!("; {kept} already had a location");
+                    msg += &li_i18n::tr_format!("; {kept} already had a location", kept = kept);
                 }
-                app.toast(&egui::Context::default(), msg);
+                app.toast(&ctx, msg);
             }
             r
         }
@@ -1271,57 +1292,31 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
                     crate::is_lut_file(p) || l.ends_with(".zip") || std::path::Path::new(p.as_str()).is_dir()
                 })
                 .collect();
-            let profiles = if lut_paths.is_empty() {
-                0
-            } else {
-                app.session
-                    .execute("profile.import", &json!({"paths": lut_paths}))
-                    .ok()
-                    .and_then(|v| v["imported"].as_array().map(Vec::len))
-                    .unwrap_or(0)
-            };
+            let profiles =
+                (!lut_paths.is_empty()).then(|| app.session.execute("profile.import", &json!({"paths": lut_paths})).map_err(|e| e.to_string()));
             let preset_paths: Vec<&String> = paths.iter().filter(|p| !crate::is_lut_file(p)).collect();
             let r = if preset_paths.is_empty() {
                 Ok(json!({"imported": [], "failed": [], "skipped": 0}))
             } else {
                 app.session.execute("preset.import", &json!({"paths": preset_paths})).map_err(|e| e.to_string())
             };
-            if profiles > 0 {
-                app.toast(&ctx, format!("Imported {profiles} profile{} (Profile browser ▸ their groups)", if profiles == 1 { "" } else { "s" }));
+            let presets = r.as_ref().ok().filter(|_| !preset_paths.is_empty());
+            match preset_import::toast(profiles.as_ref(), presets) {
+                Some((msg, true)) => app.toast_error(&ctx, msg),
+                Some((msg, false)) => app.toast(&ctx, msg),
+                None => {}
             }
-            if let Ok(v) = &r {
-                let n = v["imported"].as_array().map_or(0, Vec::len);
-                let failed = v["failed"].as_array().map_or(0, Vec::len);
-                let mut msg = match (n, failed) {
-                    (0, 0) => "No new presets".to_string(),
-                    (n, 0) => li_i18n::tr_format!("Imported {n} preset{}", if n == 1 { "" } else { "s" }, n = n),
-                    (n, f) => li_i18n::tr_format!(
-                        "Imported {n} preset{}, {f} file{} not readable",
-                        if n == 1 { "" } else { "s" },
-                        if f == 1 { "" } else { "s" },
-                        f = f,
-                        n = n
-                    ),
-                };
-                // settings with no counterpart here (the other editor's profiles, masks…)
-                let mut skipped: Vec<&str> = v["imported"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .flat_map(|i| i["unmapped"].as_array().into_iter().flatten())
-                    .filter_map(Value::as_str)
-                    .collect();
-                skipped.sort_unstable();
-                skipped.dedup();
-                if !skipped.is_empty() {
-                    let names: Vec<&str> = skipped.iter().take(3).copied().collect();
-                    msg += &format!(" — not carried over: {}{}", names.join(", "), if skipped.len() > 3 { "…" } else { "" });
-                }
-                app.toast(&ctx, msg);
-                if n > 0 {
-                    app.ui.presets = true;
-                }
+            if presets.is_some_and(|v| v["imported"].as_array().is_some_and(|a| !a.is_empty())) {
+                app.ui.presets = true;
             }
+            let r = r.map(|mut v| {
+                if let Some(p) = profiles
+                    && let Some(o) = v.as_object_mut()
+                {
+                    o.insert("profiles".into(), p.unwrap_or_else(|e| json!({"error": e})));
+                }
+                v
+            });
             return Some(r);
         }
         "file.exportPresets" => {
@@ -1409,7 +1404,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             crate::control::export_active(app, p)
         }
         "app.showInFinder" => show_in_finder(app),
-        "app.website" | "app.github" | "app.artcraft" | "app.help" | "app.feedback" => {
+        "app.github" | "app.artcraft" | "app.help" | "app.feedback" => {
             let url = crate::links::url_of(id).unwrap_or(crate::links::WEBSITE);
             crate::links::open(app, url)
         }
@@ -1663,99 +1658,10 @@ fn show_in_finder(app: &mut LightcraftApp) -> Result<Value, String> {
 }
 
 #[cfg(test)]
-mod bugfix_save_tests {
-    use super::*;
-    use lightcraft_catalog::{Op, Photo, PhotoId, Source};
-    use std::sync::{Arc, Mutex};
-
-    #[test]
-    fn bugfix_save_u006_delete_always_prompts_captures_targets_and_has_three_choices() {
-        let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
-        app.ui.settings.confirm_delete = false;
-        let id = app.session.active().unwrap();
-        assert!(confirm_delete(&mut app));
-        assert_eq!(app.session.catalog.len(), 24);
-        let ctx = egui::Context::default();
-        crate::theme::install_fonts(&ctx);
-        crate::theme::apply(&ctx);
-        for _ in 0..2 {
-            let mut output = ctx.run_ui(Default::default(), |ui| crate::panels::dialogs::show(&mut app, ui.ctx()));
-            output.textures_delta.clear();
-        }
-        let widgets = crate::widgets::take_registry(&ctx);
-        for id in ["button:dialogCancel", "button:dialogOk", "button:deleteFromDisk"] {
-            assert!(widgets.iter().any(|(key, _)| key == id), "missing deletion choice {id}");
-        }
-        let dialog = app.ui.dialog.clone().unwrap();
-        app.run("library.next", json!({})).unwrap();
-        crate::panels::dialogs::confirm_dialog(&mut app, &dialog).unwrap();
-        assert!(app.session.catalog.photo(id).is_none(), "Remove uses the captured target");
-        assert_eq!(app.session.catalog.len(), 23);
-    }
-
-    #[test]
-    fn bugfix_save_u006_disk_failure_keeps_record_and_success_removes_it() {
-        let calls: Arc<Mutex<Vec<String>>> = Arc::default();
-        let sink = calls.clone();
-        let mut app = LightcraftApp::new(
-            lightcraft_engine::Session::new(),
-            crate::Services {
-                trash_file: Some(Box::new(move |path| {
-                    sink.lock().unwrap().push(path.into());
-                    if path.ends_with("fail.png") { Err("Trash unavailable".into()) } else { Ok(()) }
-                })),
-                ..Default::default()
-            },
-        );
-        for (id, name) in [(1, "ok.png"), (2, "fail.png")] {
-            app.session
-                .catalog
-                .apply(Op::AddPhoto {
-                    photo: Box::new(Photo::new(PhotoId(id), Source::File { path: format!("/fixture/{name}") }, name, "PNG", 8, 6, "")),
-                })
-                .unwrap();
-        }
-        app.run("library.select", json!({"ids": [1, 2]})).unwrap();
-        assert!(confirm_delete(&mut app));
-        assert!(can_delete_from_disk(&app, &[1, 2]));
-        assert!(remove_photos(&mut app, &[1, 2], true).is_err());
-        assert!(app.session.catalog.photo(PhotoId(1)).is_none());
-        assert!(app.session.catalog.photo(PhotoId(2)).is_some());
-        assert_eq!(*calls.lock().unwrap(), ["/fixture/ok.png", "/fixture/fail.png"]);
-        remove_photos(&mut app, &[2], false).unwrap();
-        assert_eq!(app.session.catalog.len(), 0);
-        assert_eq!(calls.lock().unwrap().len(), 2, "Remove never calls Trash");
-    }
-
-    #[test]
-    fn bugfix_save_u006_multiple_removals_keep_album_membership_consistent_and_shared_files_safe() {
-        let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
-        let ids: Vec<_> = app.session.catalog.photos().take(2).map(|p| p.id.0).collect();
-        app.run("library.select", json!({"ids": ids})).unwrap();
-        let album = app.run("album.create", json!({"name": "Both", "addSelected": true})).unwrap()["id"].as_u64().unwrap();
-        let steps = app.session.undo.len();
-        remove_photos(&mut app, &ids, false).unwrap();
-        assert!(app.session.catalog.album(lightcraft_catalog::AlbumId(album)).unwrap().photos.is_empty());
-        assert_eq!(app.session.undo.len(), steps + 1);
-        app.session.undo_step().unwrap();
-        assert_eq!(app.session.catalog.album(lightcraft_catalog::AlbumId(album)).unwrap().photos.len(), 2);
-
-        app.services.trash_file = Some(Box::new(|_| Ok(())));
-        for id in [100, 101] {
-            app.session
-                .catalog
-                .apply(Op::AddPhoto {
-                    photo: Box::new(Photo::new(PhotoId(id), Source::File { path: "/fixture/shared.png".into() }, "shared.png", "PNG", 8, 6, "")),
-                })
-                .unwrap();
-        }
-        assert!(!can_delete_from_disk(&app, &[100]));
-        assert!(!can_delete_from_disk(&app, &[100, 101]));
-        assert!(remove_photos(&mut app, &[100], true).is_err());
-        assert!(app.session.catalog.photo(PhotoId(100)).is_some());
-    }
-}
+mod photo_delete_tests;
 
 #[cfg(test)]
 #[path = "library_ux_tests.rs"]
 mod library_ux_tests;
+#[cfg(test)]
+mod toast_tests;

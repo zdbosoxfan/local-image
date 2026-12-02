@@ -1,7 +1,7 @@
 //! GIMP palette text. See GIMP app/core/gimppalette-load.c.
 use crate::{
     Color,
-    ase::{Group, MAX_BYTES, MAX_ENTRIES, MAX_NAME, Palette, ReadResult, Swatch},
+    ase::{Group, MAX_BYTES, MAX_ENTRIES, MAX_NAME, Palette, ReadResult, Swatch, opaque_and_bounded},
 };
 pub fn read(bytes: &[u8]) -> Result<ReadResult, String> {
     if bytes.len() > MAX_BYTES {
@@ -53,7 +53,7 @@ pub fn read(bytes: &[u8]) -> Result<ReadResult, String> {
     Ok(ReadResult { palette: Palette { swatches: vec![], groups: vec![group] }, warnings: vec![] })
 }
 pub fn write(p: &Palette) -> Result<Vec<u8>, String> {
-    let entries: Vec<_> = p.swatches.iter().chain(p.groups.iter().flat_map(|g| &g.swatches)).collect();
+    let entries: Vec<_> = p.all_swatches().collect();
     if entries.len() + 1 > MAX_ENTRIES {
         return Err("GPL entry budget exceeded".into());
     }
@@ -62,7 +62,7 @@ pub fn write(p: &Palette) -> Result<Vec<u8>, String> {
         if w.name.encode_utf16().count() > MAX_NAME || w.name.contains(['\0', '\n', '\r']) {
             return Err("GPL names cannot contain newlines".into());
         }
-        if w.color.alpha != 1. || w.color.c.iter().any(|x| !x.is_finite() || !(0.0..=1.0).contains(x)) {
+        if !opaque_and_bounded(&w.color) {
             return Err("GPL requires opaque bounded colours".into());
         }
         let [r, g, b, _] = w.color.to_rgba8();

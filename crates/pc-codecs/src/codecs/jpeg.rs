@@ -1,7 +1,7 @@
 //! JPEG: decode via `zune-jpeg` (gray, YCbCr, CMYK, YCCK), encode via
 //! `jpeg-encoder` (gray, RGB, CMYK). Metadata (APP0 JFIF density, APP1
-//! EXIF/XMP, APP2 multi-segment ICC, APP14 Adobe) is parsed by our own marker
-//! scanner so behaviour does not depend on decoder internals.
+//! EXIF/XMP, APP2 multi-segment ICC) is parsed by our own marker scanner so
+//! behaviour does not depend on decoder internals.
 
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
@@ -29,7 +29,6 @@ pub(crate) struct JpegMeta {
     pub exif: Option<Vec<u8>>,
     pub xmp: Option<String>,
     pub dpi: Option<(f32, f32)>,
-    pub adobe_transform: Option<u8>,
     /// (width, height, components) from the first SOFn.
     pub frame: Option<(u32, u32, u8)>,
     precision: u8,
@@ -68,7 +67,7 @@ pub(crate) fn scan_metadata(b: &[u8]) -> JpegMeta {
     m.end = loop {
         let Some(&byte) = b.get(i) else { break cut(scan_data) };
         if byte != 0xFF {
-            // The Library historically accepted padding between header segments.
+            // Stray bytes between header segments are skipped (some writers pad them).
             if saw_scan {
                 break DataEnd::Unread;
             }
@@ -128,7 +127,6 @@ pub(crate) fn scan_metadata(b: &[u8]) -> JpegMeta {
                     m.precision = seg[0];
                     m.sof = marker;
                 }
-                0xEE if seg.len() >= 12 && seg.starts_with(b"Adobe") => m.adobe_transform = Some(seg[11]),
                 _ => {}
             }
         }
@@ -443,72 +441,56 @@ pub(crate) fn encode_with_sampling(src: &Image, plan: Plan, opts: &EncodeOptions
         ChannelLayout::Cmyk => jpeg_encoder::ColorType::Cmyk,
         l => return Err(CodecError::encode(F, format!("unsupported layout {l:?}"))),
     };
-    let sampling = if img.layout() == ChannelLayout::Cmyk { crate::ChromaSubsampling::S444 } else { sampling };
+    let (density, app) = export_segments(&img, opts)?;
     // RGB/gray use the established parallel baseline encoder on both export routes.
-    if img.layout() != ChannelLayout::Cmyk && sampling != crate::ChromaSubsampling::S422 {
-        let mut segments = Vec::new();
-        let density = if opts.embed_metadata { img.meta.dpi } else { None };
-        let density = density.filter(|(x, y)| *x >= 1.0 && *y >= 1.0);
+    if img.layout() != ChannelLayout::Cmyk {
         let d = density.map_or([0, 0, 1, 0, 1], |(x, y)| {
-            let [xh, xl] = (x.round().min(65535.0) as u16).to_be_bytes();
-            let [yh, yl] = (y.round().min(65535.0) as u16).to_be_bytes();
+            let [xh, xl] = x.to_be_bytes();
+            let [yh, yl] = y.to_be_bytes();
             [1, xh, xl, yh, yl]
         });
-        segments.push((0xE0, [&b"JFIF\0\x01\x02"[..], &d, &[0, 0]].concat()));
-        if opts.embed_metadata {
-            if let Some(seg) = img.meta.exif.as_deref().and_then(|e| exif_segment_with(e, opts.keep_orientation)) {
-                segments.push((0xE1, seg));
-            }
-            if let Some(seg) = img.meta.xmp.as_deref().and_then(|x| xmp_segment_with(x, opts.keep_orientation)) {
-                segments.push((0xE1, seg));
-            }
-        }
-        if opts.embed_icc
-            && let Some(icc) = &img.icc
-        {
-            segments.extend(icc_segments(icc)?.into_iter().map(|seg| (0xE2, seg)));
-        }
-        return Ok(crate::jpeg_par::encode(img.data(), w as usize, h as usize, img.layout().channels(), opts.jpeg_quality, sampling, &segments));
+        let jfif = (0xE0, [&b"JFIF\0\x01\x02"[..], &d, &[0, 0]].concat());
+        let segments: Vec<_> = std::iter::once(jfif).chain(app.into_iter().map(|(n, seg)| (0xE0 + n, seg))).collect();
+        return crate::jpeg_par::encode(img.data(), w as usize, h as usize, img.layout().channels(), opts.jpeg_quality, sampling, &segments);
     }
     let mut out = Vec::new();
     let mut enc = jpeg_encoder::Encoder::new(&mut out, opts.jpeg_quality.clamp(1, 100));
     // CMYK is always written 4:4:4: subsampled 4-component JPEGs are not
     // decoded consistently across implementations.
-    let factor = match sampling {
-        crate::ChromaSubsampling::S444 => jpeg_encoder::SamplingFactor::R_4_4_4,
-        crate::ChromaSubsampling::S422 => jpeg_encoder::SamplingFactor::R_4_2_2,
-        crate::ChromaSubsampling::S420 => jpeg_encoder::SamplingFactor::R_4_2_0,
-    };
-    enc.set_sampling_factor(factor);
+    enc.set_sampling_factor(jpeg_encoder::SamplingFactor::R_4_4_4);
     let e = |e: jpeg_encoder::EncodingError| CodecError::encode(F, e);
+    if let Some(density) = density {
+        enc.set_density(jpeg_encoder::PixelDensity { unit: jpeg_encoder::PixelDensityUnit::Inches, density });
+    }
+    for (n, segment) in app {
+        enc.add_app_segment(n, segment).map_err(e)?;
+    }
+    enc.encode(img.data(), w16, h16, ct).map_err(e)?;
+    Ok(out)
+}
+
+/// The pixel density and APP segments (number, payload) a JPEG export carries: DPI, EXIF and XMP
+/// when metadata is embedded, then the ICC profile when it is embedded.
+fn export_segments(img: &Image, opts: &EncodeOptions) -> Result<(Option<(u16, u16)>, Vec<(u8, Vec<u8>)>), CodecError> {
+    let mut segments = Vec::new();
+    let mut density = None;
     if opts.embed_metadata {
-        if let Some((x, y)) = img.meta.dpi
-            && x >= 1.0
-            && y >= 1.0
-        {
-            enc.set_density(jpeg_encoder::PixelDensity {
-                unit: jpeg_encoder::PixelDensityUnit::Inches,
-                density: (x.round().min(65535.0) as u16, y.round().min(65535.0) as u16),
-            });
-        }
+        density = img.meta.dpi.filter(|(x, y)| *x >= 1.0 && *y >= 1.0).map(|(x, y)| (x.round().min(65535.0) as u16, y.round().min(65535.0) as u16));
         // Metadata too large for its one segment is left out (and reported by the fidelity
         // warnings) rather than failing the whole export.
         if let Some(seg) = img.meta.exif.as_deref().and_then(|e| exif_segment_with(e, opts.keep_orientation)) {
-            enc.add_app_segment(1, seg).map_err(e)?;
+            segments.push((1, seg));
         }
         if let Some(seg) = img.meta.xmp.as_deref().and_then(|x| xmp_segment_with(x, opts.keep_orientation)) {
-            enc.add_app_segment(1, seg).map_err(e)?;
+            segments.push((1, seg));
         }
     }
     if opts.embed_icc
         && let Some(icc) = &img.icc
     {
-        for segment in icc_segments(icc)? {
-            enc.add_app_segment(2, segment).map_err(e)?;
-        }
+        segments.extend(icc_segments(icc)?.into_iter().map(|seg| (2, seg)));
     }
-    enc.encode(img.data(), w16, h16, ct).map_err(e)?;
-    Ok(out)
+    Ok((density, segments))
 }
 
 /// ICC JPEG APP2 payloads (ICC embedding technical note); used by every JPEG mode.
@@ -517,7 +499,7 @@ pub(crate) fn icc_segments(icc: &[u8]) -> Result<Vec<Vec<u8>>, CodecError> {
     if count > 255 {
         return Err(CodecError::encode(F, "ICC profile too large for JPEG"));
     }
-    Ok(icc.chunks(65_519).enumerate().map(|(i, chunk)| [&b"ICC_PROFILE\0"[..], &[i as u8 + 1, count as u8], chunk].concat()).collect())
+    Ok(icc.chunks(65_519).enumerate().map(|(i, chunk)| [ICC_HEADER, &[i as u8 + 1, count as u8], chunk].concat()).collect())
 }
 
 /// The most data one APP segment holds (its 16-bit length counts its own two bytes).
@@ -826,7 +808,7 @@ mod decode_tests {
     }
 
     #[test]
-    fn jpeg_cmyk_quality_matches_or_improves_previous_backend() {
+    fn cmyk_and_ycck_decode_no_less_accurately_than_jpeg_decoder() {
         let w = 40usize;
         let h = 32usize;
         let source: Vec<u8> = (0..w * h)
@@ -841,7 +823,7 @@ mod decode_tests {
             encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::R_4_4_4);
             encoder.encode(&source, w as u16, h as u16, color).unwrap();
             let shared = decode(&bytes, &Limits::default()).unwrap();
-            // Reproduce the preceding pc-codecs CMYK/YCCK path for a small quality comparison.
+            // The CMYK inversion and YCCK->CMYK formula, written out independently.
             let mut old = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(&bytes), DecoderOptions::default().set_strict_mode(false));
             old.decode_headers().unwrap();
             let input = old.input_colorspace().unwrap();

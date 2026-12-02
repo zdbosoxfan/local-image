@@ -2,8 +2,7 @@ use li_raster::RgbFrame;
 use lightcraft_develop::{DevelopSettings, Spot, SpotMode};
 use lightcraft_geom::Point;
 use lightcraft_pipeline::geometry::Frame;
-use lightcraft_pipeline::spots::{self, Stages};
-use std::time::Duration;
+use lightcraft_pipeline::spots;
 
 /// Deterministic textured test image: gradients, a hash noise grain.
 fn synthetic(w: usize, h: usize) -> RgbFrame {
@@ -103,17 +102,16 @@ fn ranked_sources_empty_near_boundary() {
 }
 
 #[test]
-fn ranked_sources_returns_sorted_candidates() {
+fn auto_source_is_the_first_ranked_candidate() {
     let img = synthetic(200, 200);
     let target = (100.0f32, 100.0f32);
     let r = 20.0f32;
     let ranked = spots::ranked_sources(&img, target, r);
     assert!(!ranked.is_empty());
     assert!(ranked.len() <= 48);
-    // Ensure deterministic order and that first is different from second
+    // The first two candidates are distinct.
     let first = ranked[0];
     assert_ne!(first, ranked[1]);
-    // auto_source should return the first candidate
     let auto = spots::auto_source(&img, target, r);
     assert_eq!(auto, first);
 }
@@ -155,34 +153,10 @@ fn pick_source_respects_avoid() {
     let settings = DevelopSettings::default();
     let spot = make_spot(SpotMode::Heal, vec![Point::new(0.5, 0.5)], 0.1, 0.0, None);
     let first = spots::pick_source(&src, &info, &settings, &spot, None).expect("pick_source should return a point");
-    // If we avoid the first, we should get a different point (unless only one candidate)
-    let second = spots::pick_source(&src, &info, &settings, &spot, Some(first));
-    if let Some(second) = second {
-        assert_ne!(first, second, "avoid should change source if possible");
-    }
-}
-
-#[test]
-fn apply_timed_matches_apply_and_populates_stages() {
-    let mut img_a = synthetic(200, 150);
-    let mut img_b = img_a.clone();
-    let frame = Frame::new(200, 150, &DevelopSettings::default(), true);
-    let ppl = frame.px_per_long(200);
-    let spot_a = make_spot(SpotMode::Heal, vec![Point::new(0.5, 0.5)], 0.05, 20.0, None);
-    let spot_b = spot_a.clone();
-
-    spots::apply(&mut img_a, &[spot_a], &frame, ppl);
-
-    let mut stages = Stages::default();
-    spots::apply_timed(&mut img_b, &[spot_b], &frame, ppl, Some(&mut stages));
-
-    assert_eq!(img_a.data, img_b.data, "apply and apply_timed differ");
-    // Heal's PatchMatch search is part of its shared solve, rather than the
-    // separate automatic source-offset search used by Clone.
-    assert_eq!(stages.search, Duration::ZERO);
-    assert!(stages.feather > Duration::ZERO, "feather stage should be timed");
-    assert!(stages.solve > Duration::ZERO, "solve stage should be timed");
-    assert!(stages.render > Duration::ZERO, "render stage should be timed");
+    // The textured 300x300 frame has many candidate sources, so avoiding the first still finds one.
+    let second =
+        spots::pick_source(&src, &info, &settings, &spot, Some(first)).expect("pick_source should find another source when avoiding the first");
+    assert_ne!(first, second, "avoid should change the source");
 }
 
 #[test]

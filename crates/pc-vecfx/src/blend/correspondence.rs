@@ -190,7 +190,7 @@ impl PathPair {
         Self::with_starts(a, b, (None, None))
     }
     /// Explicit first-contour start anchors win over the automatic least-twist match.
-    /// The shared persisted BlendSpec has no clicked-start field yet.
+    /// The persisted BlendSpec stores no clicked start, so documents always use [`Self::new`].
     pub fn with_starts(a: &Path, b: &Path, starts: (Option<usize>, Option<usize>)) -> Result<Self> {
         validate_path(a)?;
         validate_path(b)?;
@@ -199,7 +199,10 @@ impl PathPair {
         }
         let (ga, gb) = (photocraft_pathops::to_geometry(a), photocraft_pathops::to_geometry(b));
         let (ca, cb) = (a.components(), b.components());
-        let (center_a, center_b) = (ga.bounds().map_or(geom::Point::ZERO, |b| b.center()), gb.bounds().map_or(geom::Point::ZERO, |b| b.center()));
+        // Spatial contour correspondence, normalized to each key's whole-path bounds.
+        let (ba, bb) = (ga.bounds().unwrap_or(geom::Rect::ZERO), gb.bounds().unwrap_or(geom::Rect::ZERO));
+        let (center_a, center_b) = (ba.center(), bb.center());
+        let norm_center = |s: &geom::SubPath, frame: geom::Rect| (bounds(s).center() - frame.center()) / frame.width().max(frame.height()).max(1e-9);
         let mut pairs = Vec::new();
         let mut knots = 0;
         for component in 0..ca.len().max(cb.len()) {
@@ -216,9 +219,6 @@ impl PathPair {
             let mut matched = Vec::new();
             for (i, x) in sa.iter().enumerate() {
                 let role = depth(sa, i);
-                // Spatial contour correspondence in each key's normalized component frame.
-                let (ba, bb) = (ga.bounds().unwrap_or(geom::Rect::ZERO), gb.bounds().unwrap_or(geom::Rect::ZERO));
-                let norm_center = |s: &geom::SubPath, frame: geom::Rect| (bounds(s).center() - frame.center()) / frame.width().max(frame.height()).max(1e-9);
                 let j = sb
                     .iter()
                     .enumerate()
@@ -239,8 +239,7 @@ impl PathPair {
                 };
                 matched.push((x.clone(), y));
             }
-            for (j, y) in sb.iter().enumerate().filter(|(j, _)| !used[*j]) {
-                let _ = j;
+            for (_, y) in sb.iter().enumerate().filter(|(j, _)| !used[*j]) {
                 matched.push((collapse(y, center_a), y.clone()));
             }
             for (index, (x, y)) in matched.into_iter().enumerate() {
@@ -297,10 +296,10 @@ impl PathPair {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_empty_closed_contour_correspondence_does_not_panic() {
+    fn empty_closed_contour_correspondence_does_not_panic() {
         for swap in [false, true] {
             let empty = geom::SubPath::new(vec![], true);
             let full = geom::SubPath::polyline(&[geom::Point::new(0., 0.), geom::Point::new(10., 0.), geom::Point::new(10., 10.)], true);

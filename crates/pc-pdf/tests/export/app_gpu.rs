@@ -1,10 +1,8 @@
-//! Full PhotocraftApp offscreen canvas: pointer preview/release then public export; the public import gate needs the `pdf-import-integrated` feature.
-//! Registered in pc-ui-egui/tests/gpu/main.rs; it is not an
-//! isolated-widget proxy. No software adapters or successful skips are accepted.
+//! Full PhotocraftApp offscreen canvas: pointer preview/release then public export and public import roundtrip.
+//! Registered in pc-ui-egui/tests/gpu/main.rs. It needs a hardware GPU adapter and fails, never skips, without one.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::export_app_gpu::{dragged_shape_app, parity, present};
 use egui_kittest::{Harness, kittest::Queryable};
-#[cfg(feature = "pdf-import-integrated")]
 use photocraft_doc::vector_design::exchange::ImportOptions;
 use photocraft_doc::{ColorMode, Document, Layer, LayerContent, SampleType};
 use photocraft_engine::vector_packages::pdf_export::{Request, Scope};
@@ -35,7 +33,7 @@ fn pdf_export_app_real_gpu_preview_release_and_menu_dialog() {
     h.run_steps(2);
     h.get_by_label("Export ⏵").hover();
     h.run_steps(3);
-    // The visible PDF… item became a format of the unified Export As dialog (3b4604a1).
+    // PDF is a format in the Export As dialog.
     h.get_by_label_contains("Export As…").click();
     h.run_steps(3);
     h.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::ComboBox).value("PNG")).click();
@@ -72,15 +70,13 @@ fn pdf_export_app_real_gpu_preview_release_and_menu_dialog() {
     assert!(!h.state().ui.notices.is_empty());
     assert!(h.state().ui.notices.iter().any(|n| n.lines.iter().any(|line| line.contains("embedded"))));
     let warning = h.state().ui.notices.iter().flat_map(|n| &n.lines).find(|line| line.contains("embedded")).unwrap().clone();
-    // Notice lines are shown under Details / History since the compact notice row (f0558183).
+    // Notice lines are shown under Details / History.
     h.get_by_label("Details / History").click();
     h.run_steps(2);
     let _ = h.get_by_label(&warning);
 
-    #[cfg(feature = "pdf-import-integrated")]
     roundtrip(&mut h, &gpu, &original, &bytes);
 }
-#[cfg(feature = "pdf-import-integrated")]
 fn roundtrip(h: &mut Harness<'static, PhotocraftApp>, gpu: &GpuCanvas, original: &Document, bytes: &[u8]) {
     let scene = photocraft_pdf::import::import(bytes, &ImportOptions { dpi: original.resolution_dpi, ..Default::default() }).unwrap();
     let mut imported = Document::new("Imported", scene.size, ColorMode::Rgb, SampleType::U8);

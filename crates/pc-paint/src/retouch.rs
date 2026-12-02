@@ -18,7 +18,7 @@ use photocraft_color::{BlendMode, PixelFormat};
 use photocraft_geom::Rect;
 use photocraft_raster::{Surface, from_rgba_into, to_rgba};
 
-use crate::{Dab, Stroke, dab_coverage, dabs};
+use crate::{Dab, Stroke, dabs};
 
 /// A rectangle of native-channel pixels (`rect.width() × rect.height() × ch` floats, row-major).
 #[derive(Clone, Debug, PartialEq)]
@@ -98,20 +98,6 @@ impl Footprint {
 /// Bounding rectangle of a dab (1 px of anti-aliasing slack included).
 pub fn dab_rect(d: &Dab) -> Rect {
     crate::render::rect_around(d, d.radius)
-}
-
-/// Rasterize one dab's coverage.
-pub fn footprint(d: &Dab, index: usize, hardness: f32) -> Footprint {
-    let rect = crate::render::rect_around(d, crate::tip_reach(d.radius, hardness).max(d.radius));
-    let (cx, cy) = (d.center.x as f32, d.center.y as f32);
-    let mut cov = Vec::with_capacity(rect.width() as usize * rect.height() as usize);
-    for y in rect.y0..rect.y1 {
-        for x in rect.x0..rect.x1 {
-            let dist = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
-            cov.push(dab_coverage(dist, d.radius, hardness) * d.alpha);
-        }
-    }
-    Footprint { dab: *d, index, rect, cov }
 }
 
 /// Accumulated coverage of a whole stroke: dabs build up (`c ← c + d·(ceil − c)`, "flow"), capped at

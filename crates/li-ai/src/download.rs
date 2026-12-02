@@ -57,16 +57,22 @@ pub fn allow_test_host(authority: &str) {
 }
 
 /// Whether a download may come from `url`: HTTPS to an allow-listed host, or plain HTTP to the
-/// exact `host:port` of a mock server (in-process, or named in `LOCAL_IMAGE_TEST_DOWNLOAD_HOST`
-/// for demos against `examples/mock_comfy`).
+/// exact `host:port` of a mock server (in-process, or, in debug builds only, named in
+/// `LOCAL_IMAGE_TEST_DOWNLOAD_HOST` for demos against `examples/mock_comfy`).
 pub fn host_allowed(url: &str) -> bool {
     let Some(authority) = host_of(url) else { return false };
     if url.starts_with("http://") {
         return TEST_HOSTS.lock().is_ok_and(|v| v.contains(&authority))
-            || std::env::var("LOCAL_IMAGE_TEST_DOWNLOAD_HOST").is_ok_and(|t| !t.is_empty() && t.eq_ignore_ascii_case(&authority));
+            || env_host_matches(&authority, std::env::var("LOCAL_IMAGE_TEST_DOWNLOAD_HOST").ok().as_deref(), cfg!(debug_assertions));
     }
     let host = authority.split(':').next().unwrap_or("");
     ALLOWED_HOSTS.contains(&host) || ALLOWED_SUFFIXES.iter().any(|s| host.ends_with(s))
+}
+
+/// Whether `authority` is the demo host named in `LOCAL_IMAGE_TEST_DOWNLOAD_HOST` (`env`), which
+/// only `debug` builds honour.
+fn env_host_matches(authority: &str, env: Option<&str>, debug: bool) -> bool {
+    debug && env.is_some_and(|t| !t.is_empty() && t.eq_ignore_ascii_case(authority))
 }
 
 /// The whole-body time budget for a download of `bytes`: two minutes plus the time at 256 KiB/s.
@@ -101,6 +107,26 @@ fn resolve_redirect(url: &str, loc: &str) -> Result<String> {
     }
 }
 
+/// A download answered with an HTTP error status.
+#[derive(Debug)]
+struct HttpStatus {
+    status: u16,
+    url: String,
+}
+
+impl std::fmt::Display for HttpStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Download failed: HTTP {} for {}", self.status, self.url)
+    }
+}
+
+impl std::error::Error for HttpStatus {}
+
+/// Whether the server refused a download with 401 or 403: a token or an accepted licence is missing.
+pub fn access_refused(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<HttpStatus>().is_some_and(|s| matches!(s.status, 401 | 403))
+}
+
 /// GETs `url` following redirects (each checked against the allow-list). The token is sent only
 /// to the first URL's own host, never to the CDN a redirect points at.
 fn open(agent: &ureq::Agent, url: &str, token: Option<&str>, head: bool, ctl: &JobControl) -> Result<(String, ureq::http::Response<ureq::Body>)> {
@@ -133,7 +159,7 @@ fn open(agent: &ureq::Agent, url: &str, token: Option<&str>, head: bool, ctl: &J
             continue;
         }
         if !r.status().is_success() {
-            bail!("Download failed: HTTP {} for {url}", r.status().as_u16());
+            return Err(HttpStatus { status: r.status().as_u16(), url }.into());
         }
         return Ok((url, r));
     }
@@ -319,7 +345,7 @@ pub fn download_preset(model_dir: &Path, preset: &Preset, ctl: &JobControl, on_p
             on_progress(DownloadProgress { file: spec.name.clone(), done_bytes: base + n, total_bytes: total })
         })
         .map_err(|e| match &preset.access_url {
-            Some(url) if e.to_string().contains("401") || e.to_string().contains("403") => {
+            Some(url) if access_refused(&e) => {
                 anyhow::anyhow!("The publisher requires you to accept its licence before downloading. Request access at {url}, then try again.")
             }
             _ => e,
@@ -468,7 +494,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn review_upscaler_download_pins_are_exact_and_immutable() {
+    fn upscaler_download_pins_are_exact_and_immutable() {
         for key in ["bsrgan-2x", "bsrgan-4x", "realplksr-2x", "realplksr-4x"] {
             let file = &crate::catalog::preset(crate::ModelId::intern(key), "default").unwrap().files[0];
             validate_pinned_weights(file).unwrap();
@@ -505,6 +531,17 @@ mod tests {
         // li-seg's sky models (Settings › Local AI) are served from here
         assert!(host_allowed("https://raw.githubusercontent.com/kisakutanaka/SkySegmentation/4f1715a/models/x.onnx"));
         assert!(!host_allowed("https://raw.githubusercontent.com.evil.com/x"));
+    }
+
+    #[test]
+    fn env_download_host_is_honoured_only_by_debug_builds() {
+        const HOST: &str = "192.0.2.7:8199";
+        assert!(env_host_matches(HOST, Some(HOST), true));
+        assert!(env_host_matches("mock.test:8199", Some("MOCK.test:8199"), true));
+        assert!(!env_host_matches(HOST, Some(HOST), false));
+        assert!(!env_host_matches(HOST, Some("192.0.2.7:8200"), true));
+        assert!(!env_host_matches(HOST, Some(""), true));
+        assert!(!env_host_matches(HOST, None, true));
     }
 
     #[test]
@@ -618,26 +655,57 @@ mod tests {
         assert!(!dir.join("loras/sub/style.safetensors").exists() && dir.join("secret.txt").exists());
         std::fs::remove_dir_all(dir).ok();
     }
-}
 
-#[cfg(test)]
-#[test]
-fn ds2_verified_external_preset_can_already_be_installed() {
-    use sha2::Digest;
-    let dir = std::env::temp_dir().join(format!("ds2-installed-{}", uuid::Uuid::new_v4()));
-    let mut preset = crate::catalog::preset(crate::ModelId::SeedVr2, "fp16").unwrap().clone();
-    preset.files.truncate(1);
-    let file = &mut preset.files[0];
-    file.name = "CodeFormer.pth".into();
-    file.folder = "upscale_models".into();
-    file.url = "https://example.invalid/CodeFormer.pth".into();
-    file.bytes = 7;
-    file.sha256 = format!("{:x}", sha2::Sha256::digest(b"weights"));
-    let path = target_path(&dir, file);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, b"weights").unwrap();
-    download_preset(&dir, &preset, &JobControl::new(), &|_| {}).unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(download_preset(&dir, &preset, &JobControl::new(), &|_| {}).unwrap_err().to_string().contains("user-installed only"));
-    std::fs::remove_dir_all(dir).unwrap();
+    /// A gated preset's failure is reported as a licence problem only for a 401/403 answer, not
+    /// for any error whose text happens to contain those digits (here, in the URL).
+    #[test]
+    fn gated_preset_failure_is_a_licence_problem_only_on_refusal() {
+        let dir = std::env::temp_dir().join(format!("li-gated-{}", uuid::Uuid::new_v4()));
+        let mut spec = file(&dir, "diffusion_models", "model.safetensors", b"weights");
+        std::fs::remove_file(target_path(&dir, &spec)).unwrap();
+        spec.url = "https://example.invalid/rev-403/model.safetensors".into();
+        let mut gated = preset("flux2-klein", vec![spec]);
+        gated.access_url = Some("https://huggingface.co/x".into());
+        let err = download_preset(&dir, &gated, &JobControl::new(), &|_| {}).unwrap_err().to_string();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(err.contains("unexpected host"), "{err}");
+    }
+
+    #[test]
+    fn verified_external_preset_is_accepted_only_when_already_installed() {
+        use sha2::Digest;
+        let dir = std::env::temp_dir().join(format!("li-installed-{}", uuid::Uuid::new_v4()));
+        let mut preset = crate::catalog::preset(crate::ModelId::SeedVr2, "fp16").unwrap().clone();
+        preset.files.truncate(1);
+        let file = &mut preset.files[0];
+        file.name = "CodeFormer.pth".into();
+        file.folder = "upscale_models".into();
+        file.url = "https://example.invalid/CodeFormer.pth".into();
+        file.bytes = 7;
+        file.sha256 = format!("{:x}", sha2::Sha256::digest(b"weights"));
+        let path = target_path(&dir, file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"weights").unwrap();
+        download_preset(&dir, &preset, &JobControl::new(), &|_| {}).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(download_preset(&dir, &preset, &JobControl::new(), &|_| {}).unwrap_err().to_string().contains("user-installed only"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn privacy_page_lists_the_request_redirecting_variables() {
+        let privacy = include_str!("../../../PRIVACY.md");
+        for var in [
+            "LOCAL_IMAGE_COMFY",
+            "LOCAL_IMAGE_TEST_DOWNLOAD_HOST",
+            "LOCAL_IMAGE_HF_BASE",
+            "LOCAL_IMAGE_CIVITAI_BASE",
+            "LOCAL_IMAGE_MANAGER_LIST",
+            "LOCAL_IMAGE_TEMPLATES_BASE",
+            "LOCAL_IMAGE_FAMILIES_BASE",
+            "LOCAL_IMAGE_CLOUD_BASE",
+        ] {
+            assert!(privacy.contains(&format!("`{var}`")), "PRIVACY.md does not list {var}");
+        }
+    }
 }

@@ -21,14 +21,15 @@
   grids use explicit origin 3 px / spacing 18 px, verified against the arithmetic grid.
   Native default/point/complex-text comparison includes glyph IDs, coordinates, face
   bytes, variation coordinates, styles, clusters, decorations and lines.
-- UI fixtures are in the owned `pc-ui-egui/src/vector_packages/frame_compose.rs` test
+- UI fixtures are in the `pc-ui-egui/src/vector_packages/frame_compose.rs` test
   module; egui/egui_kittest 0.36 use real pointer/checkbox/keyboard events, no windows.
-- `app_gpu.rs` is the package-00 full-app acceptance source. It requires the persisted
-  field and actual app hooks specified in integration/30.md; it is deliberately not
-  registered as a passing isolated GPU test. Its gate requires RTX 5090, Vulkan,
-  discrete device, Rgba32Float accumulation and premultiplied max diff <= 1/255.
-- Tools: Rust 1.98.1, cargo offline, CARGO_BUILD_JOBS=3 and the inherited li-rustc-gate.
-  No proprietary paragraphs/goldens or external multilingual quality corpus supplied.
+- `app_gpu.rs` is the full-app acceptance test, registered in
+  `pc-ui-egui/tests/gpu/main.rs`; it drives the real app State/Metadata/canvas hooks.
+  Its gate takes the adapter from `li_testkit::gpu::check_adapter` (hardware GPU on
+  Vulkan, or Metal on macOS; `LI_GPU_TEST_ADAPTER` pins the card, e.g. `RTX 5090`) and
+  requires Rgba32Float accumulation and premultiplied max diff <= 1/255.
+- Tools: Rust 1.98.1. No proprietary paragraphs/goldens or external multilingual
+  quality corpus supplied.
 
 Pinned downloaded source SHA-256: `breaker.rs`
 `82b408f14ed0ab93ffddc32ecbb0d3821d4568a5014a07fbcb9093687f2a0546`;

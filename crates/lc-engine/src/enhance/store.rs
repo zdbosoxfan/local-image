@@ -1,17 +1,18 @@
-//! The content-addressed store of AI Remove patches beside the catalog.
+//! The content-addressed store of AI results beside the catalog.
 //! Generated pixels stay re-editable and undoable without TIFF copies of photos.
-//! `<library>/Patches/remove/<key>.lip` stores a removal's linear RGBA patch.
+//! `<library>/Patches/remove/<key>.lip` stores an AI removal's linear RGBA patch and
+//! `<library>/Patches/denoise/<key>.lip` an AI Denoise result (RGB).
 //!
 //! Keys are 32 hex digits naming the inputs (source photo content, stroke / model, engine, seed),
-//! so a key always names the same pixels. Files are written durably (an AI result can't always be
-//! made again the same way). Without a library on disk (demo, tests, the web) results live in
-//! memory for the session.
+//! so a key always names the same pixels; a denoise preview's key adds `-<edge>`. Files are
+//! written durably (an AI result can't always be made again the same way). Without a library on
+//! disk (demo, tests, the web) results live in memory for the session.
 //!
 //! `.lip` files: `LIPX`, format version, channels (3 or 4), encoding, two reserved bytes, width
 //! and height (u32 LE), then zlib-deflated u16 LE samples, interleaved. Encoding 1 stores colour
 //! as `√(v / 16)` (linear 0..16, fine steps in the shadows) and alpha linearly.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -41,12 +42,6 @@ pub struct Raster {
     pub height: usize,
     pub channels: usize,
     pub data: Vec<f32>,
-}
-
-impl Raster {
-    pub fn bytes(&self) -> usize {
-        self.data.len() * 4
-    }
 }
 
 const MAGIC: &[u8; 4] = b"LIPX";
@@ -87,7 +82,9 @@ pub fn decode(bytes: &[u8]) -> Result<Raster, String> {
     }
     let u32_at = |o: usize| u32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]) as usize;
     let (w, h) = (u32_at(10), u32_at(14));
-    let n = w.checked_mul(h).and_then(|p| p.checked_mul(c)).filter(|n| *n <= 1 << 31).ok_or("patch file too large")?;
+    // No patch is larger than the largest photo the app opens (library folders can come from elsewhere).
+    let pixels = w.checked_mul(h).filter(|p| *p as u64 <= lightcraft_codecs::DESKTOP_PHOTO_PIXELS).ok_or("patch file too large")?;
+    let n = pixels * c;
     let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&bytes[18..], n * 2).map_err(|e| format!("damaged patch file: {e:?}"))?;
     if raw.len() != n * 2 {
         return Err("damaged patch file (short)".into());
@@ -115,7 +112,8 @@ pub fn key_of(parts: &[&str]) -> String {
     h.finish().to_string()
 }
 
-/// A key is 32 lowercase hex digits (anything else never names a file).
+/// Whether `key` can name a file: 32 to 40 lowercase hex digits and dashes (a [`key_of`] key, or
+/// a denoise preview's `<key>-<edge>`). Anything else never names a file.
 pub fn valid_key(key: &str) -> bool {
     (32..=40).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b) || b == b'-')
 }
@@ -129,6 +127,8 @@ struct State {
 static STATE: RwLock<Option<State>> = RwLock::new(None);
 /// Whether a file exists, as last seen (so the UI never stats files every frame).
 static EXISTS: Mutex<Option<HashMap<(Kind, String), bool>>> = Mutex::new(None);
+/// Files already reported unreadable or damaged.
+static DAMAGED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
     let mut g = STATE.write().unwrap_or_else(|e| e.into_inner());
@@ -200,12 +200,27 @@ fn put_samples(kind: Kind, key: &str, width: usize, height: usize, channels: usi
     Ok(())
 }
 
+/// The file under `key` in `root`. An unreadable or damaged one reads as missing and is logged once.
+fn read(kind: Kind, key: &str, root: &Path) -> Option<Raster> {
+    let p = path(root, kind, key);
+    let r = match std::fs::read(&p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        r => r.map_err(|e| e.to_string()).and_then(|b| decode(&b)),
+    };
+    r.inspect_err(|e| {
+        if DAMAGED.lock().unwrap_or_else(|e| e.into_inner()).insert(p.clone()) {
+            log::warn!("{}: {e}; shown as missing", p.display());
+        }
+    })
+    .ok()
+}
+
 /// The result stored in the `Patches` folder `root` under `key`.
 pub fn get_at(kind: Kind, key: &str, root: &Path) -> Option<Raster> {
     if !valid_key(key) {
         return None;
     }
-    std::fs::read(path(root, kind, key)).ok().and_then(|b| decode(&b).ok())
+    read(kind, key, root)
 }
 
 /// The result stored under `key` (in memory, or in the open library's folder), if any.
@@ -216,8 +231,7 @@ pub fn get(kind: Kind, key: &str) -> Option<Arc<Raster>> {
     if let Some(r) = STATE.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|s| s.mem.get(&(kind, key.to_owned())).cloned()) {
         return Some(r);
     }
-    let root = root()?;
-    let r = std::fs::read(path(&root, kind, key)).ok().and_then(|b| decode(&b).ok());
+    let r = read(kind, key, &root()?);
     note_exists(kind, key, r.is_some());
     r.map(Arc::new)
 }
@@ -236,8 +250,10 @@ pub fn exists(kind: Kind, key: &str) -> bool {
     yes
 }
 
-/// Delete `key` (missing is fine).
-pub fn delete(kind: Kind, key: &str) {
+/// Delete `key` (missing is fine). Tests only: the store never deletes a result, because undo
+/// steps, copies and saved settings can still name its key and it can't always be made again.
+#[cfg(test)]
+pub(crate) fn delete(kind: Kind, key: &str) {
     if !valid_key(key) {
         return;
     }
@@ -282,6 +298,16 @@ mod tests {
     }
 
     #[test]
+    fn files_larger_than_the_largest_photo_are_refused_before_inflating() {
+        let (w, h) = (1u32 << 14, (1u32 << 13) + 1);
+        const { assert!((1u64 << 14) * ((1 << 13) + 1) > lightcraft_codecs::DESKTOP_PHOTO_PIXELS) };
+        let mut file = encode_samples(1, 1, 3, &[0.0; 3]);
+        file[10..14].copy_from_slice(&w.to_le_bytes());
+        file[14..18].copy_from_slice(&h.to_le_bytes());
+        assert_eq!(decode(&file).unwrap_err(), "patch file too large");
+    }
+
+    #[test]
     fn keys_name_their_inputs() {
         let a = key_of(&["photo", "stroke"]);
         assert_eq!(a.len(), 32);
@@ -309,6 +335,24 @@ mod tests {
         let back = get_at(Kind::Remove, &key2, &dir).unwrap();
         assert_eq!((back.width, back.channels), (37, 3));
         assert!(put(Kind::Remove, "../../x", &raster(4), Some(&dir)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_file_reads_as_missing_and_is_logged_once_with_its_reason() {
+        let dir = std::env::temp_dir().join(format!("lc-enhance-store-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let key = key_of(&["store-test-damaged", &std::process::id().to_string()]);
+        put(Kind::Remove, &key, &raster(4), Some(&dir)).unwrap();
+        let file = dir.join("remove").join(format!("{key}.lip"));
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::write(&file, &bytes[..bytes.len() / 2]).unwrap();
+        let warnings = crate::test_log::warnings_during(|| {
+            assert!(get_at(Kind::Remove, &key, &dir).is_none() && get_at(Kind::Remove, &key, &dir).is_none());
+        });
+        let logged: Vec<String> = warnings.into_iter().filter(|m| m.contains(&key)).collect();
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert!(logged[0].contains("damaged patch file"), "{logged:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

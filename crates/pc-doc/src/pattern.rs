@@ -9,7 +9,7 @@ use photocraft_raster::Surface;
 pub const MAX_EDGE: u32 = 30_000;
 
 /// Most pixels a pattern may have to be painted. Renderers expand a pattern into a 16-byte-per-pixel
-/// working copy, so this keeps that copy at 1 GiB; larger patterns paint nothing (upstream fd21e734).
+/// working copy, so this keeps that copy at 1 GiB; larger patterns paint nothing.
 pub const MAX_PAINT_PIXELS: u64 = 1 << 26;
 
 /// One pattern tile. Pixels cover `0..width × 0..height` of `surface`, in any pixel format
@@ -103,7 +103,7 @@ mod tests {
     use super::*;
     use photocraft_color::PixelFormat;
 
-    /// Upstream fd21e734: size checks never overflow, and paintable means non-empty and bounded.
+    /// Size checks never overflow, and paintable means non-empty and bounded.
     #[test]
     fn paintable_patterns_are_non_empty_and_bounded() {
         let p = |width, height| Pattern { id: "p".into(), name: "P".into(), width, height, surface: Surface::new(PixelFormat::RGBA8) };

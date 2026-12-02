@@ -289,7 +289,8 @@ mod tests {
         }
     }
 
-    /// Writes glyph profiles of macOS system fonts as JSON for fitting [`PARAMS`]
+    /// Writes glyph profiles of macOS system fonts as JSON for fitting [`C0`], [`C_MIN`],
+    /// [`C_EXCESS`] and [`C_NEAR`]
     /// (`OPTICAL_DUMP=<file> cargo test -p photocraft-text optical_dump -- --ignored`).
     #[test]
     #[ignore]

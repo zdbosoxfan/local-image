@@ -1,4 +1,4 @@
-//! V8 Symbols: ordinary layer templates, detached preparation and one undoable publication.
+//! Symbols: ordinary layer templates, detached preparation and one undoable publication.
 //! Original GPL-3.0-or-later implementation; Affinity Symbols and SVG 1.1 reference semantics.
 use crate::{EngineError, Result, Session, commands::CommandSpec};
 pub use photocraft_doc::vector_design::{symbol_expansion as expansion, symbol_validation as validation};
@@ -90,8 +90,9 @@ fn targets(doc: &Document, ids: &[LayerId], position: bool) -> Result<()> {
     }
     Ok(())
 }
-fn selection(doc: &Document, ids: &[LayerId]) -> Result<(Vec<Layer>, LayerId)> {
-    targets(doc, ids, true)?;
+/// `position` also refuses position-locked art, for callers that move or replace it.
+fn selection(doc: &Document, ids: &[LayerId], position: bool) -> Result<(Vec<Layer>, LayerId)> {
+    targets(doc, ids, position)?;
     let mut paths = ids.iter().map(|id| doc.path_of(*id).ok_or(EngineError::NoLayer(*id))).collect::<Result<Vec<_>>>()?;
     paths.sort();
     let layers: Vec<Layer> = paths.iter().map(|path| doc.layer_at(path).cloned().ok_or_else(|| bad("missing selection"))).collect::<Result<_>>()?;
@@ -156,7 +157,7 @@ pub fn create_from_selection(s: &mut Session, c: Capture, ids: &[LayerId], name:
     c.check(s)?;
     let mut doc = (*s.active().ok_or(EngineError::NoDocument)?.doc).clone();
     valid(&doc)?;
-    let (art, top) = selection(&doc, ids)?;
+    let (art, top) = selection(&doc, ids, true)?;
     let id = SymbolId(doc.symbols.iter().map(|d| d.id.0).max().unwrap_or(0).checked_add(1).ok_or_else(|| bad("symbol ID space exhausted"))?);
     let name = if name.trim().is_empty() {
         let mut n = 1u64;
@@ -251,8 +252,7 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     c.check(s)?;
     let st = s.active().ok_or(EngineError::NoDocument)?;
     let ids = ids(p)?;
-    targets(&st.doc, &ids, false)?;
-    let (art, _) = selection(&st.doc, &ids)?;
+    let (art, _) = selection(&st.doc, &ids, false)?;
     let id = symbol(p)?;
     update_master(s, c, id, art.iter().map(Layer::duplicate).collect())?;
     Ok(json!({"symbol":id.0}))
@@ -297,7 +297,7 @@ fn edit_master(s: &mut Session, p: &Value) -> Result<Value> {
             crate::type_cmds::replace_text(t, 0, len, text);
         }
     }
-    update_master(s, c, symbol(p)?, draft.layers)?;
+    update_master(s, c, id, draft.layers)?;
     Ok(json!({"symbol":id.0}))
 }
 fn rename(s: &mut Session, p: &Value) -> Result<Value> {

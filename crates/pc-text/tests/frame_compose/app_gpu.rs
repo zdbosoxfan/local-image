@@ -17,22 +17,16 @@ type H = Harness<'static, PhotocraftApp>;
 fn harness() -> (H, GpuCanvas) {
     use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew, wgpu};
     let mut create = WgpuSetupCreateNew::without_display_handle();
-    create.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
-    create.native_adapter_selector = Some(Arc::new(|adapters, _| {
-        let a = adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == wgpu::Backend::Metal && i.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    i.name.contains("RTX 5090") && i.backend == wgpu::Backend::Vulkan && i.device_type == wgpu::DeviceType::DiscreteGpu
-                }
-            })
-            .ok_or_else(|| "frame gate requires RTX 5090 / Vulkan / discrete".to_owned())?;
+    create.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
+    let pin = std::env::var(li_testkit::gpu::ADAPTER_PIN_ENV).ok();
+    create.native_adapter_selector = Some(Arc::new(move |adapters, _| {
+        let a = adapters.iter().find(|a| li_testkit::gpu::check_adapter(&a.get_info(), pin.as_deref()).is_ok()).ok_or_else(|| {
+            let found: Vec<_> = adapters.iter().map(|a| a.get_info()).collect();
+            format!("frame gate requires a hardware GPU (li_testkit::gpu::check_adapter); found {found:?}")
+        })?;
         assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(a), wgpu::TextureFormat::Rgba32Float);
         assert!(photocraft_ui_egui::gpu_canvas::supports_f16_canvas(a));
-        eprintln!("frame30 GPU adapter {:?}", a.get_info());
+        eprintln!("frame compose GPU adapter {:?}", a.get_info());
         Ok(a.clone())
     }));
     let observer = Arc::new(Mutex::new(None));

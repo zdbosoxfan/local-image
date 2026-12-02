@@ -9,5 +9,5 @@ Format oracles (consulted, no source code copied):
 - Krita KPL ZIP/schema: https://docs.krita.org/en/general_concepts/file_formats/file_kpl.html
 - KoColorSet saveKpl/loadKplGroup: https://github.com/KDE/krita/blob/master/libs/pigment/resources/KoColorSet.cpp
 
-No dependency additions. KPL container uses the app's existing bounded pure-Rust
-photocraft-format ZIP reader (STORE/DEFLATE and CRC); pc-color owns colorset.xml.
+The KPL container uses the bounded photocraft-format ZIP reader (STORE/DEFLATE and
+CRC); pc-color owns colorset.xml.

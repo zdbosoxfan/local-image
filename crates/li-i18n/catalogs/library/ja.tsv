@@ -441,9 +441,7 @@
 	Local Image Help	Local Image のヘルプ
 	Local Image Preset	Local Image プリセット
 	Local Image Presets	Local Image プリセット
-	Local Image Website	Local Image の Web サイト
 	Local Image on GitHub	GitHub 上の Local Image
-	Local Image website	Local Image の Web サイト
 	Local Image — Second Window	Local Image — 第2ウィンドウ
 	Lights	明部
 	Limit file size (KB, 0 = off)	ファイルサイズ上限（KB、0で無効）
@@ -756,7 +754,7 @@
 	Select by	条件で選択
 	Select by Flag, Rating or Label	フラグ・評価・ラベルで選択
 	Select photos, then choose View → Survey (N)	写真を選び、「表示 → 一覧比較」（N）を選択してください
-	Select two photos, then choose View → Compare (Shift+C)	2枚を選び、「表示 → 比較」（Shift+C）を選択してください
+	Select two photos, then choose View → Compare (C)	2枚を選び、「表示 → 比較」（C）を選択してください
 	Selected	選択中
 	Send Feedback…	フィードバックを送る…
 	Services	サービス
@@ -1446,7 +1444,7 @@
 	The SAM 3 model is installed: Object and Describe masks are ready.	SAM 3 モデルがインストールされています：オブジェクトマスクと記述マスクの準備ができています。
 	The download didn't work:	ダウンロードに失敗しました：
 	The edited photo is saved over it at full size as	編集済みの写真はフルサイズで上書き保存されます：
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	このビルドにはモデルのダウンロード場所がまだありません：上記のフォルダに自分でファイルを配置してください（docs/ai-masks.md を参照）。
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	このビルドではまだモデルをダウンロードできません。手動でインストールするには、Meta の facebook/sam3 の model.safetensors、vocab.json、merges.txt を上のフォルダに置いてください。置いた時点で「オブジェクト」と「説明で選択」が使えるようになります。
 	This can't be undone: the backup is the way back.	この操作は元に戻せません：バックアップが復元手段です。
 	Toggle Keyword from Set	キーワードセットから切り替え
 	Toggle Section	セクションを切り替え
@@ -1472,7 +1470,6 @@
 	XMP Sidecar Preferences	XMPサイドカーの環境設定
 	You can close this: the download continues, and resumes if interrupted.	この画面を閉じてもダウンロードは続行され、中断された場合は再開されます。
 	added to the library	ライブラリに追加されました
-	in the destination. What should the export do?	書き出し先に既に存在します。書き出しをどうしますか？
 	is a raw file (or a format Local Image can't write), so it is never replaced.	はRAWファイル（またはLocal Imageが書き込めない形式）のため、上書きされません。
 	original backed up to	元のファイルは次の場所にバックアップされました：
 	pixels per inch	ピクセル/インチ
@@ -1564,6 +1561,7 @@
 	An export is already running	書き出しはすでに実行中です
 	No export writer is available	書き出し機能を利用できません
 	Analysis is already running	解析はすでに実行中です
+	Assisted Culling is already running	写真の選別補助はすでに実行中です
 	Could not prepare photo	写真を準備できませんでした
 	Also in this group:	このグループの他の項目:
 	Crop Aspect	切り抜き縦横比
@@ -1590,3 +1588,61 @@
 	Export sessions as folders	セッションをフォルダーに書き出し
 	Colour	カラー
 	Monochrome (default)	モノクロ（既定）
+	Slideshow · Space pauses · Esc ends	スライドショー · スペースで一時停止 · Escで終了
+	Info Overlay Off	情報オーバーレイなし
+	Info Overlay: File	情報オーバーレイ：ファイル
+	Info Overlay: Exposure	情報オーバーレイ：露出
+	Settings pasted	設定を貼り付けました
+	Edit settings copied	編集設定をコピーしました
+	Remove this face box (undo with Edit ▸ Undo)	この顔の枠を除去（「編集 ▸ 取り消す」で元に戻せます）
+	Click to clear these filters	クリックしてこれらのフィルターを解除
+	Show the layer list	レイヤーリストを表示
+	Hide the layer list	レイヤーリストを隠す
+	Delete this layer?	このレイヤーを削除しますか？
+	Pick Skin Reference	肌の基準を選択
+	Pick a skin tone on the photo to enable	有効にするには写真上の肌色を選択します
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	1枚の写真に未保存の合成作業があり、この書き出しには含まれません。先に合成で保存してください。
+	1 file already exists in the destination. What should the export do?	書き出し先に1個のファイルが既に存在します。書き出しをどうしますか？
+	Add to Local	ローカルに追加
+	Move Up	上へ移動
+	Move Down	下へ移動
+	Only while drawing	描画中のみ
+	Click the object to select it · ⌥-click leaves a part out	オブジェクトをクリックして選択（⌥クリックで一部を除外）
+	1 sample	サンプル 1 個
+	a removed photo	削除された写真
+	Generated demo photo	生成されたデモ写真
+	best of its burst	連写のベスト
+	in a burst	連写の一部
+	Smart preview available	スマートプレビューあり
+	Click to restore · double-click to rename	クリックで復元（ダブルクリックで名前を変更）
+	all	すべて
+	any	いずれか
+	hours	時間
+	days	日
+	weeks	週間
+	months	か月
+	years	年
+	true	はい
+	false	いいえ
+	Pick Flag	ピックフラグ
+	Color Label	カラーラベル
+	File Type	ファイルの種類
+	Has Edits	編集あり
+	Person	人物
+	Any Searchable Text	検索可能なすべてのテキスト
+	Filename	ファイル名
+	File Format	ファイル形式
+	Edit Date	編集日時
+	ISO Speed	ISO 感度
+	Focal Length	焦点距離
+	Has GPS	GPS あり
+	Focus (assisted culling)	ピント（写真の選別の補助）
+	Best of Similar Shots	類似写真のベスト
+	starting…	起動中…
+	Smart previews folder changed	スマートプレビューのフォルダを変更しました
+	Your photos and edits in it are untouched. You can try again (e.g. after closing another program that has it open or reconnecting its drive), open a different library or create a new one, or continue without a library — then nothing you do is saved.	ライブラリ内の写真と編集内容はそのままです。再試行する（ライブラリを開いている別のプログラムを閉じた後や、ドライブを再接続した後など）、別のライブラリを開くか新規作成する、またはライブラリなしで続行することができます（その場合、操作内容は保存されません）。
+	Try Saving Again	もう一度保存を試す
+	Quit Anyway	終了する
+	Quit with unsaved changes?	未保存の変更があります。終了しますか？
+	Settings file problem	設定ファイルの問題
+	1 photo	1枚

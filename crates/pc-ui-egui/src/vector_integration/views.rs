@@ -177,7 +177,7 @@ pub fn overlay(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize, xf: &Vi
 mod tests {
     use super::*;
     #[test]
-    fn bugfix_develop_closed_document_releases_view_policy() {
+    fn closed_document_releases_view_policy_and_canvas() {
         let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
         app.run("file.new", serde_json::json!({"width":32,"height":24})).unwrap();
         let doc = app.session.active().unwrap().doc.clone();

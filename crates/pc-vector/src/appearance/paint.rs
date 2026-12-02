@@ -85,10 +85,7 @@ impl<'a> Sampler<'a> {
                 let t = if *mode == StrokeGradientMode::Along { along } else { across };
                 let mut c = ramp.at(t.clamp(0., 1.) * 1024. + 0.5, 512.);
                 if *dither {
-                    let n = (photocraft_color::dither_noise(x.floor() as i32, y.floor() as i32) - 0.5) / 255.;
-                    for v in &mut c[..3] {
-                        *v = (*v + n).clamp(0., 1.);
-                    }
+                    crate::dither(&mut c, x.floor() as i32, y.floor() as i32);
                 }
                 c
             }

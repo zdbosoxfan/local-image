@@ -474,7 +474,7 @@ fn analytic_curve_bounds_and_sparse_shape_cache() {
 }
 
 #[test]
-fn review_additional_thin_coverage_is_translation_stable_and_inverted_fill_is_exterior() {
+fn thin_coverage_is_translation_stable_and_inverted_fill_is_exterior() {
     let area = |x| {
         let path = shapes::rect(x, 2., 0.0001, 8.);
         path_coverage(&path, Rect::new(0, 0, 64, 12)).iter().map(|v| f64::from(*v)).sum::<f64>()
@@ -491,7 +491,7 @@ fn review_additional_thin_coverage_is_translation_stable_and_inverted_fill_is_ex
 }
 
 #[test]
-fn dsfix_unsorted_gradient_midpoints_index_sorted_intervals() {
+fn unsorted_gradient_midpoints_index_sorted_intervals() {
     let fill = Fill::Gradient {
         method: Default::default(),
         stops: vec![(0.5, Color::rgb(0., 1., 0.)), (0., Color::rgb(1., 0., 0.)), (1., Color::rgb(0., 0., 1.))],

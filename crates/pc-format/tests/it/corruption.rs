@@ -217,6 +217,32 @@ fn directory_bundle_resave_repairs_tampered_objects() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A FIFO named like a used tile must not block a directory save waiting for a writer.
+#[cfg(unix)]
+#[test]
+fn directory_bundle_resave_replaces_a_fifo_object_without_blocking() {
+    let doc = rich_doc(ColorMode::Rgb, SampleType::U8);
+    let dir = temp_dir("fifo");
+    let mut writer = PcraftWriter::new();
+    writer.save_dir(&doc, &dir, &SaveOptions::default()).unwrap();
+
+    let object = std::fs::read_dir(dir.join("tiles")).unwrap().next().unwrap().unwrap().path();
+    std::fs::remove_file(&object).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&object).status().unwrap().success(), "mkfifo");
+
+    let (done, finished) = std::sync::mpsc::channel();
+    let (save_doc, save_dir) = (doc.clone(), dir.clone());
+    std::thread::spawn(move || {
+        let _ = done.send(writer.save_dir(&save_doc, &save_dir, &SaveOptions::default()).map(|stats| stats.tiles_written));
+    });
+    let tiles_written = finished.recv_timeout(std::time::Duration::from_secs(10)).expect("save_dir blocked on a FIFO object").unwrap();
+    assert_eq!(tiles_written, 1);
+    assert!(std::fs::symlink_metadata(&object).unwrap().is_file());
+    assert_eq!(load_path(&dir).unwrap(), doc);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Damages one object in place without changing its length or modification time, the case a
 /// size-and-mtime cache alone would trust. Returns the damaged file's path.
 fn damage_in_place_keeping_size_and_mtime(dir: &std::path::Path) -> std::path::PathBuf {
@@ -481,8 +507,8 @@ fn pattern_sizes_from_the_file_are_checked() {
     assert!(matches!(empty, Err(FormatError::Corrupt(_))), "{empty:?}");
     assert!(load_from_bytes(&with_pattern_size(32, 24)).is_ok());
 }
-/// A number past f32's range would load as infinity, and every later save would then fail
-///: it is refused when the file is opened, naming the value.
+/// A number past f32's range would load as infinity, and every later save would then fail:
+/// it is refused when the file is opened, naming the value.
 #[test]
 fn out_of_range_number_refused_on_open() {
     let b = rebuild(&sample(), |n, d| {

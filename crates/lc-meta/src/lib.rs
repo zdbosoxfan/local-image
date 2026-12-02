@@ -485,7 +485,7 @@ impl From<XmpError> for ExtractError {
     }
 }
 
-/// Lenient number parsing used by XMP/IPTC: `"28/10"`, `"2.8"`, `"+0.7"`.
+/// Lenient number parsing for XMP values: `"28/10"`, `"2.8"`, `"+0.7"`.
 pub(crate) fn parse_number(s: &str) -> Option<f64> {
     let s = s.trim();
     if let Some((n, d)) = s.split_once('/') {
@@ -724,11 +724,7 @@ mod tests {
         assert_eq!((m.orientation, m.width, m.height), (Some(Orientation::Rotate90), Some(4000), Some(6000)));
         assert!(near(m.regions[0].rect, DRAWN), "TIFF: {:?}", m.regions[0].rect);
     }
-}
 
-#[cfg(test)]
-mod region_auto_tests {
-    use super::*;
     #[test]
     fn old_regions_default_to_manual_and_auto_flag_roundtrips() {
         let old = serde_json::json!({"rect":{"x0":0.1,"y0":0.2,"x1":0.3,"y1":0.4},"kind":"Face","name":"Jane","description":null});
@@ -749,11 +745,9 @@ mod region_auto_tests {
 #[cfg(test)]
 mod sony_dji_owner_tests {
     #[test]
+    #[ignore = "local owner originals; set LOCAL_IMAGE_OWNER_SHOTS to the authorized session root"]
     fn sony_dji_owner_metadata_matches_exiftool_reference_and_export() {
-        let Some(root) = std::env::var_os("LOCAL_IMAGE_OWNER_SHOTS") else {
-            return;
-        };
-        let root = std::path::PathBuf::from(root);
+        let root = std::path::PathBuf::from(std::env::var_os("LOCAL_IMAGE_OWNER_SHOTS").expect("LOCAL_IMAGE_OWNER_SHOTS must be set"));
         // Owner-derived reference values stay in ignored target/, never in repository fixtures.
         let cache = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/sony-dji-reference/owner-metadata-reference.json");
         let reference: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(cache).unwrap()).unwrap();
@@ -789,11 +783,9 @@ mod sony_dji_owner_tests {
 #[cfg(test)]
 mod sony_cc0_metadata_tests {
     #[test]
+    #[ignore = "CC0 Sony sample files; set LOCAL_IMAGE_SONY_METADATA_CC0 to their folder"]
     fn sony_metadata_cc0_reference_across_body_generations() {
-        let Some(root) = std::env::var_os("LOCAL_IMAGE_SONY_METADATA_CC0") else {
-            return;
-        };
-        let root = std::path::PathBuf::from(root);
+        let root = std::path::PathBuf::from(std::env::var_os("LOCAL_IMAGE_SONY_METADATA_CC0").expect("LOCAL_IMAGE_SONY_METADATA_CC0 must be set"));
         for (file, model, count, serial, focus) in [
             ("2414.ARW", "ILCE-7M3", Some(10), Some("6eff0000aa09"), "AF-S"),
             ("3480.ARW", "ILCE-7RM4", Some(35), Some("62ff00001a09"), "AF-A"),

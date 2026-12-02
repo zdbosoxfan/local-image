@@ -13,21 +13,6 @@ use serde_json::{Map, Value, json};
 use crate::commands::CommandSpec;
 use crate::{EngineError, Result, Session};
 
-/// Straight RGBA colour from `[r, g, b(, a)]` (0–1) or `#rrggbb`.
-fn colour(v: Option<&Value>) -> Option<[f32; 4]> {
-    match v? {
-        Value::Array(a) if a.len() >= 3 => {
-            let c = |j: usize, d: f32| a.get(j).and_then(Value::as_f64).map_or(d, |v| v as f32);
-            Some([c(0, 0.0), c(1, 0.0), c(2, 0.0), c(3, 1.0)])
-        }
-        Value::String(h) if h.len() == 7 && h.starts_with('#') => {
-            let ch = |j: usize| h.get(j..j + 2).and_then(|s| u8::from_str_radix(s, 16).ok()).map_or(0.0, |v| v as f32 / 255.0);
-            Some([ch(1), ch(3), ch(5), 1.0])
-        }
-        _ => None,
-    }
-}
-
 /// One effect from its params object (`fallback` supplies colours not given per effect).
 pub fn effect_from_json(filter: GalleryFilter, p: &Value, fallback: &Value) -> GalleryEffect {
     let mut e = GalleryEffect::new(filter);
@@ -45,7 +30,9 @@ pub fn effect_from_json(filter: GalleryFilter, p: &Value, fallback: &Value) -> G
             }
         }
     }
-    let pick = |k: &str| colour(p.get(k)).or_else(|| colour(fallback.get(k)));
+    // A stored record's malformed colour reads as absent; `check_colours` refuses one in a new call.
+    let colour = |v: &Value, k: &str| v.get(k).and_then(crate::commands::parse_color);
+    let pick = |k: &str| colour(p, k).or_else(|| colour(fallback, k));
     if let Some(c) = pick("foreground") {
         e.foreground = c;
     }
@@ -70,10 +57,29 @@ pub fn effects_from_json(p: &Value) -> std::result::Result<Vec<GalleryEffect>, S
         }
         let key = item.get("filter").and_then(Value::as_str).ok_or_else(|| format!("effect {k}: missing `filter`"))?;
         let f = GalleryFilter::from_key(key).ok_or_else(|| format!("effect {k}: unknown gallery filter `{key}`"))?;
-        let params = item.get("params").filter(|v| v.is_object()).unwrap_or(item);
-        out.push(effect_from_json(f, params, p));
+        out.push(effect_from_json(f, effect_params(item), p));
     }
     Ok(out)
+}
+
+/// An effect entry's params: its `params` object, or the entry itself.
+fn effect_params(item: &Value) -> &Value {
+    item.get("params").filter(|v| v.is_object()).unwrap_or(item)
+}
+
+/// Refuses a malformed colour in a new call of gallery filter `id`, given for the whole stack or
+/// for one effect. Other ids pass.
+pub(crate) fn check_colours(id: &str, p: &Value) -> Result<()> {
+    if !(id == "filter.filterGallery" || id.strip_prefix("filter.gallery.").and_then(GalleryFilter::from_key).is_some()) {
+        return Ok(());
+    }
+    let effects = p.get("effects").and_then(Value::as_array).filter(|_| id == "filter.filterGallery").into_iter().flatten().map(effect_params);
+    for params in std::iter::once(p).chain(effects) {
+        for k in ["foreground", "background", "glowColor"] {
+            crate::commands::optional_color_param(id, params, k)?;
+        }
+    }
+    Ok(())
 }
 
 /// Algorithm parameters for the ids this module owns.

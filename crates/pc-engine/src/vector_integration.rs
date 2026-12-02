@@ -169,7 +169,6 @@ pub fn maintain_metadata(doc: &mut Document) -> Result<()> {
 
 #[cfg(test)]
 #[test]
-#[allow(clippy::unwrap_used)]
 fn bugfix_save_o031_locked_swatch_links_survive_unlock_and_prune_deleted_targets() {
     initialize();
     use photocraft_doc::vector_design::swatches::*;
@@ -375,6 +374,17 @@ fn save_layer_projection(
     layer: &photocraft_doc::Layer,
     project: impl FnOnce(&Document) -> Result<Document>,
 ) -> std::result::Result<Option<photocraft_doc::Layer>, String> {
+    bake_layer(document, layer, project).map(Some).map_err(|e| e.to_string())
+}
+
+/// `layer` rendered alone through `project` into raster content. The bake sees the layer
+/// without its compositing envelope (visibility, opacity, blend, clipping, masks, effects,
+/// Blend If); the returned layer keeps that envelope and drops its vector data.
+pub(crate) fn bake_layer(
+    document: &Document,
+    layer: &photocraft_doc::Layer,
+    project: impl FnOnce(&Document) -> Result<Document>,
+) -> Result<photocraft_doc::Layer> {
     let mut isolated = document.clone();
     let mut content = layer.clone();
     content.visible = true;
@@ -387,17 +397,22 @@ fn save_layer_projection(
     content.effects = Default::default();
     content.blend_if = Default::default();
     isolated.layers = vec![content];
-    let projected = project(&isolated).map_err(|e| e.to_string())?;
+    let projected = project(&isolated)?;
     let mut out = layer.clone();
     out.content = LayerContent::Raster(photocraft_compose::flatten_to_surface(&projected, document.pixel_format(), None));
     out.vector = Default::default();
-    out.psd_blocks.retain(|(key, _)| ![b"vmsk", b"vsms", b"vogk", b"vstk", b"vscg", b"SoCo", b"GdFl", b"PtFl"].contains(&key));
-    Ok(Some(out))
+    out.psd_blocks.retain(|(key, _)| !crate::vector_cmds::SHAPE_BLOCKS.contains(&key));
+    Ok(out)
 }
 
-#[path = "vector_integration/save_worker.rs"]
 mod save_worker;
 pub use save_worker::export_document_background;
+
+/// Formats that keep layers, so vector layers go through the per-layer save projection.
+fn layered_save(name: &str, options: &photocraft_io::ExportOptions) -> bool {
+    let ext = std::path::Path::new(name).extension().and_then(|s| s.to_str()).unwrap_or(name).to_ascii_lowercase();
+    matches!(ext.as_str(), "pcraft" | "psd" | "psb") || matches!(ext.as_str(), "tif" | "tiff") && options.tiff_layers
+}
 
 /// Normal application and headless layered-save bridge, with original editability losses.
 pub fn export_document(
@@ -405,8 +420,7 @@ pub fn export_document(
     name: &str,
     options: &photocraft_io::ExportOptions,
 ) -> std::result::Result<photocraft_io::ExportResult, photocraft_io::IoError> {
-    let ext = std::path::Path::new(name).extension().and_then(|s| s.to_str()).unwrap_or(name).to_ascii_lowercase();
-    if matches!(ext.as_str(), "pcraft" | "psd" | "psb") || ext == "tif" && options.tiff_layers || ext == "tiff" && options.tiff_layers {
+    if layered_save(name, options) {
         return photocraft_io::export_with_projection(source, name, options, Some(&LayeredSaveProjection));
     }
     let projected = project_for_output(source).map_err(|e| photocraft_io::IoError::Unsupported(e.to_string()))?;
@@ -711,29 +725,19 @@ pub fn insert_layer(
     };
     let id = layer.id;
     if mode != packages::clip_compound::DrawMode::Normal {
-        let c = packages::clip_compound::Capture::begin(session, &target.into_iter().collect::<Vec<_>>())?;
-        let mut prepared = packages::clip_compound::prepare_insert(session, &c, mode, target, layer)?;
-        stable_insertion_container(session, &mut prepared, target);
+        let prepared = prepare_clip_insert(session, mode, target, layer)?;
         packages::clip_compound::publish(session, prepared, label)?;
         return Ok(id);
     }
     if let Some(packages::isolation::Target::Compound { layer: parent }) = scope.current() {
-        let capture = packages::clip_compound::Capture::begin(session, &[parent])?;
-        let mut prepared = packages::clip_compound::prepare_insert(session, &capture, packages::clip_compound::DrawMode::Inside, Some(parent), layer)?;
-        stable_insertion_container(session, &mut prepared, Some(parent));
+        let prepared = prepare_clip_insert(session, packages::clip_compound::DrawMode::Inside, Some(parent), layer)?;
         packages::clip_compound::publish(session, prepared, label)?;
         return Ok(id);
     }
     if scope.current().is_some() {
         let st = session.active().ok_or(crate::EngineError::NoDocument)?;
         let insertion = scope.insertion_target(&st.doc)?;
-        if insertion.from_document != photocraft_geom::Affine::IDENTITY {
-            let a = insertion.from_document;
-            let [a0, b, c, d, e, f] = a.m;
-            let h = photocraft_algo::transform::Homography([a0, c, e, b, d, f, 0., 0., 1.]);
-            crate::transform_cmds::transform_layer(None, Default::default(), &mut layer, &h, Some(a), photocraft_algo::transform::Interp::Bicubic)?;
-            crate::transform_cmds::refresh_text(&st.doc, &mut layer)?;
-        }
+        into_isolation_frame(&st.doc, insertion.from_document, &mut layer)?;
         let above = isolation_anchor(&st.doc, &scope, above);
         return packages::isolation::insert_prepared(session, &scope, capture, above, layer);
     }
@@ -742,6 +746,30 @@ pub fn insert_layer(
         *active = Some(id);
         Ok(id)
     })
+}
+
+/// Clip-compound insertion relative to `target`, keeping the captured container id.
+fn prepare_clip_insert(
+    session: &crate::Session,
+    mode: packages::clip_compound::DrawMode,
+    target: Option<photocraft_doc::LayerId>,
+    layer: photocraft_doc::Layer,
+) -> Result<packages::clip_compound::Prepared> {
+    let capture = packages::clip_compound::Capture::begin(session, &target.into_iter().collect::<Vec<_>>())?;
+    let mut prepared = packages::clip_compound::prepare_insert(session, &capture, mode, target, layer)?;
+    stable_insertion_container(session, &mut prepared, target);
+    Ok(prepared)
+}
+
+/// Map a document-space layer into the isolated container's coordinates.
+fn into_isolation_frame(doc: &Document, from_document: photocraft_geom::Affine, layer: &mut photocraft_doc::Layer) -> Result<()> {
+    if from_document == photocraft_geom::Affine::IDENTITY {
+        return Ok(());
+    }
+    let [a0, b, c, d, e, f] = from_document.m;
+    let h = photocraft_algo::transform::Homography([a0, c, e, b, d, f, 0., 0., 1.]);
+    crate::transform_cmds::transform_layer(None, Default::default(), layer, &h, Some(from_document), photocraft_algo::transform::Interp::Bicubic)?;
+    crate::transform_cmds::refresh_text(doc, layer)
 }
 
 fn stable_insertion_container(session: &crate::Session, prepared: &mut packages::clip_compound::Prepared, target: Option<photocraft_doc::LayerId>) {
@@ -794,19 +822,10 @@ pub fn insertion_preview(session: &crate::Session, preview: &Document) -> Result
     }
     let mut layer = created[0].clone();
     if policy.mode != packages::clip_compound::DrawMode::Normal {
-        let capture = packages::clip_compound::Capture::begin(session, &policy.target.into_iter().collect::<Vec<_>>())?;
-        let mut prepared = packages::clip_compound::prepare_insert(session, &capture, policy.mode, policy.target, layer)?;
-        stable_insertion_container(session, &mut prepared, policy.target);
-        return Ok(prepared.document);
+        return Ok(prepare_clip_insert(session, policy.mode, policy.target, layer)?.document);
     }
     let target = scope.insertion_target(source)?;
-    if target.from_document != photocraft_geom::Affine::IDENTITY {
-        let a = target.from_document;
-        let [a0, b, c, d, e, f] = a.m;
-        let h = photocraft_algo::transform::Homography([a0, c, e, b, d, f, 0., 0., 1.]);
-        crate::transform_cmds::transform_layer(None, Default::default(), &mut layer, &h, Some(a), photocraft_algo::transform::Interp::Bicubic)?;
-        crate::transform_cmds::refresh_text(source, &mut layer)?;
-    }
+    into_isolation_frame(source, target.from_document, &mut layer)?;
     let mut document = preview.clone();
     document.layers.retain(|l| l.id != layer.id);
     match scope.current() {
@@ -817,10 +836,7 @@ pub fn insertion_preview(session: &crate::Session, preview: &Document) -> Result
             children.insert(index, layer);
         }
         Some(packages::isolation::Target::Compound { layer: parent }) => {
-            let capture = packages::clip_compound::Capture::begin(session, &[parent])?;
-            let mut prepared = packages::clip_compound::prepare_insert(session, &capture, packages::clip_compound::DrawMode::Inside, Some(parent), layer)?;
-            stable_insertion_container(session, &mut prepared, Some(parent));
-            return Ok(prepared.document);
+            return Ok(prepare_clip_insert(session, packages::clip_compound::DrawMode::Inside, Some(parent), layer)?.document);
         }
         Some(packages::isolation::Target::Symbol { master, .. }) => {
             document.symbols.iter_mut().find(|s| s.id == master).ok_or_else(|| error("Missing isolated symbol"))?.layers.push(layer);
@@ -1101,6 +1117,67 @@ mod integration_tests {
         s.active_mut().unwrap().active_layer = None;
         let before = s.active().unwrap().doc.clone();
         assert!(insert_layer(&mut s, None, object("Stale"), "Draw").is_err());
+        assert_eq!(s.active().unwrap().doc, before);
+    }
+    fn isolate(s: &mut crate::Session, id: photocraft_doc::LayerId) {
+        let mut scope = packages::isolation::State::default();
+        scope.synchronize(s, true);
+        let capture = packages::isolation::Capture::new(s, &scope).unwrap();
+        scope.enter(s, capture, id).unwrap();
+        packages::isolation::publish_view_state(s, &scope);
+        capture_insertion(s, packages::clip_compound::DrawMode::Normal).unwrap();
+    }
+    fn anchors(layer: &Layer) -> Vec<(f64, f64)> {
+        let LayerContent::Shape(shape) = &layer.content else { return Vec::new() };
+        shape.path.subpaths.iter().flat_map(|sub| sub.knots.iter().map(|k| (k.anchor.x, k.anchor.y))).collect()
+    }
+    #[test]
+    fn integration_shared_insertion_symbol_isolation_maps_into_master_space_for_preview_and_release() {
+        use photocraft_doc::{Affine, SymbolDef, SymbolId, SymbolInstance};
+        let mut s = session();
+        let master = SymbolId(700);
+        let transform = Affine::translate(20., 10.).mul(&Affine::scale(2.));
+        let instance = Layer::new("Instance", LayerContent::Symbol(SymbolInstance { symbol: master, transform, cache: None }));
+        let instance_id = instance.id;
+        let doc = std::sync::Arc::make_mut(&mut s.active_mut().unwrap().doc);
+        doc.symbols.push(SymbolDef { id: master, name: "Master".into(), layers: vec![object("Master")] });
+        doc.layers.push(instance);
+        isolate(&mut s, instance_id);
+        let mut layer = object("Child");
+        if let LayerContent::Shape(shape) = &mut layer.content {
+            crate::vector_cmds::refresh_shape(&s.active().unwrap().doc, shape);
+        }
+        let id = layer.id;
+        let mut draft = (*s.active().unwrap().doc).clone();
+        draft.layers.push(layer.clone());
+        let preview = insertion_preview(&s, &draft).unwrap();
+        insert_layer(&mut s, None, layer, "Draw").unwrap();
+        let in_master = |doc: &Document| doc.symbols[0].layers.iter().find(|l| l.id == id).map(anchors);
+        let expected = vec![(-9.5, -4.5), (-6., -4.5), (-6., -1.), (-9.5, -1.)];
+        assert_eq!(in_master(&preview), Some(expected.clone()));
+        assert_eq!(in_master(&s.active().unwrap().doc), Some(expected));
+        assert!(s.active().unwrap().doc.layer(id).is_none());
+    }
+    #[test]
+    fn integration_shared_insertion_compound_isolation_preview_matches_release() {
+        let mut s = session();
+        let target = s.active().unwrap().doc.layers[0].id;
+        let doc = std::sync::Arc::make_mut(&mut s.active_mut().unwrap().doc);
+        if let LayerContent::Shape(shape) = &mut doc.layers[0].content {
+            shape.path.subpaths.push(Subpath::polygon(&[(14., 14.), (18., 14.), (18., 18.), (14., 18.)]));
+        }
+        let before = s.active().unwrap().doc.clone();
+        isolate(&mut s, target);
+        let layer = object("Created");
+        let id = layer.id;
+        let mut draft = (*before).clone();
+        draft.layers.push(layer.clone());
+        let preview = insertion_preview(&s, &draft).unwrap();
+        assert_eq!(s.active().unwrap().doc, before);
+        insert_layer(&mut s, None, layer, "Draw").unwrap();
+        assert_eq!(*s.active().unwrap().doc, preview);
+        assert!(s.active().unwrap().doc.layer(id).is_some());
+        assert!(s.undo());
         assert_eq!(s.active().unwrap().doc, before);
     }
 }

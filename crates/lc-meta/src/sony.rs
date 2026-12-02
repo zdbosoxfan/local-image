@@ -1,6 +1,6 @@
 //! Sony maker notes: ExifTool 13.40 layouts/cipher, plus 13.59 A7 V/A7R VI field shifts.
 //! Unknown bodies/versions are not interpreted with another body's offsets.
-use lightcraft_tiff::{ByteOrder, Ifd, Tiff, tags};
+use lightcraft_tiff::{ByteOrder, Ifd, Tiff, Value, tags};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +21,31 @@ pub struct SonyLensCorrection {
     pub vignetting: Vec<i16>,
 }
 
+/// Raw-SubIFD tags holding the curves. Each is an SShort array whose first entry counts the
+/// samples after it; the CA tag holds the red curve, then the blue one.
+const DISTORTION_TAG: u16 = 0x7037;
+const CA_TAG: u16 = 0x7035;
+const VIGNETTING_TAG: u16 = 0x7032;
+/// Samples per curve.
+const CURVE_LEN: std::ops::RangeInclusive<usize> = 2..=16;
+
+impl SonyLensCorrection {
+    /// The curves in Sony's tag layout, which the reader accepts in any IFD, or `None` when their
+    /// lengths differ or fall outside it.
+    pub fn tiff_tags(&self) -> Option<[(u16, Value); 3]> {
+        let n = self.distortion.len();
+        if !CURVE_LEN.contains(&n) || [&self.ca_red, &self.ca_blue, &self.vignetting].iter().any(|c| c.len() != n) {
+            return None;
+        }
+        let prefixed = |count: usize, curves: &[&[i16]]| Value::SShort(std::iter::once(count as i16).chain(curves.concat()).collect());
+        Some([
+            (DISTORTION_TAG, prefixed(n, &[&self.distortion])),
+            (VIGNETTING_TAG, prefixed(n, &[&self.vignetting])),
+            (CA_TAG, prefixed(2 * n, &[&self.ca_red, &self.ca_blue])),
+        ])
+    }
+}
+
 /// Only the raw-SubIFD curves are lens-correction inputs; maker-note settings are not.
 pub(crate) fn lens_correction(tiff: &Tiff) -> Option<SonyLensCorrection> {
     for ifd in tiff.all_ifds() {
@@ -31,10 +56,10 @@ pub(crate) fn lens_correction(tiff: &Tiff) -> Option<SonyLensCorrection> {
             }
             (0..v.count()).map(|i| i16::try_from(v.get_i64(i)?).ok()).collect()
         };
-        let (Some(d), Some(c), Some(v)) = (values(0x7037), values(0x7035), values(0x7032)) else {
+        let (Some(d), Some(c), Some(v)) = (values(DISTORTION_TAG), values(CA_TAG), values(VIGNETTING_TAG)) else {
             continue;
         };
-        let Some(n) = d.first().and_then(|n| usize::try_from(*n).ok()).filter(|n| (2..=16).contains(n)) else {
+        let Some(n) = d.first().and_then(|n| usize::try_from(*n).ok()).filter(|n| CURVE_LEN.contains(n)) else {
             continue;
         };
         if d.len() < n + 1 || c.len() < 2 * n + 1 || v.len() < n + 1 || c[0] != (2 * n) as i16 || v[0] != n as i16 {
@@ -405,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn lenscorr_merge_sony_padded_curves_and_dng_handoff_have_one_reader() {
+    fn sony_lens_curves_with_padded_counts_read_from_tiff_and_whole_file() {
         for order in [ByteOrder::Little, ByteOrder::Big] {
             let mut d = vec![0i16; 17];
             d[..4].copy_from_slice(&[3, -100, 20, 30]);
@@ -500,12 +525,7 @@ mod tests {
             assert!(m.sony.as_ref().is_none_or(|m| m.shutter_count.is_none() && m.pixel_shift.is_none()));
         }
     }
-}
 
-#[cfg(test)]
-mod lens_tests {
-    use super::*;
-    use lightcraft_tiff::{IfdBuilder, TiffWriter, Value};
     #[test]
     fn sony_subifd_lens_curves_validate_counts_signed_values_and_handoff() {
         let mut raw = IfdBuilder::new();

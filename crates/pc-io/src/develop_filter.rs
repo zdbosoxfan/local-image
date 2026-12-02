@@ -33,6 +33,7 @@ use lightcraft_develop::{Hsl, VignetteStyle, WbMode, Wheel as LcWheel};
 use lightcraft_geom::Point;
 use photocraft_algo::camera_raw::{CameraRaw, Wheel};
 use photocraft_algo::lens::LensCorrection;
+use photocraft_cms::builtin::linear_rec2020;
 use photocraft_cms::{ColorSpace, Curve, Profile, Transform, TransformOptions};
 use photocraft_geom::Rect;
 use photocraft_raster::{Surface, from_rgba_into};
@@ -42,7 +43,7 @@ use serde_json::Value;
 pub const COMMAND: &str = "filter.develop";
 
 /// Params keys that are bookkeeping, not develop settings.
-pub const META_KEYS: [&str; 4] = ["layer", "convert", "index", "target"];
+const META_KEYS: [&str; 4] = ["layer", "convert", "index", "target"];
 
 // Settings
 
@@ -101,11 +102,6 @@ pub fn identity_json() -> Value {
 pub const HIDDEN_SECTIONS: [&str; 4] = ["calibration", "crop", "geometry", "lensProfile"];
 
 // Colour
-
-/// Linear Rec.2020 (the develop engine's working space) as an ICC profile.
-pub fn linear_rec2020() -> &'static Profile {
-    photocraft_cms::builtin::linear_rec2020()
-}
 
 /// Converts between a document's RGB profile and linear Rec.2020.
 pub enum Conv {
@@ -524,7 +520,7 @@ impl LensProfileMap {
 /// Divides the lens profile's vignetting out of `surf` over `frame` (the image the profile was
 /// laid on), in linear light like Develop (the document profile's TRC undone), pixel for pixel.
 /// RGB / Gray surfaces; alpha and pixels outside `frame` keep their exact values.
-pub fn lens_vignetting_surface(surf: &Surface, frame: Rect, map: &LensProfileMap, profile: &Profile) -> Result<Surface, String> {
+fn lens_vignetting_surface(surf: &Surface, frame: Rect, map: &LensProfileMap, profile: &Profile) -> Result<Surface, String> {
     use rayon::prelude::*;
     let area = frame.intersect(&surf.content_bounds());
     if !map.has_vignetting() || area.is_empty() {
@@ -572,7 +568,7 @@ pub fn lens_vignetting_surface(surf: &Surface, frame: Rect, map: &LensProfileMap
 /// Filter › Lens Correction with the lens database: `db`'s profile (Photoshop's Auto
 /// Correction checkboxes in `manual` pick its parts) corrected first, then Photoshop's manual
 /// terms (`manual`, whose own profile is only the generic fallback). The profile's vignetting is
-/// divided out in linear light on RGB / Gray surfaces ([`lens_vignetting_surface`]); its
+/// divided out in linear light on RGB / Gray surfaces (`lens_vignetting_surface`); its
 /// distortion and lateral CA are composed with the manual map so the image is resampled once,
 /// with the manual stage's edge modes and premultiplied alpha.
 pub fn lens_correction_surface(surf: &Surface, canvas: Rect, manual: &LensCorrection, db: Option<&LensProfile>, profile: &Profile) -> Result<Surface, String> {
@@ -967,41 +963,23 @@ pub fn edit_camera_raw(cr: &CameraRaw, base: &DevelopSettings) -> DevelopSetting
             h.lum = old.lum;
         }
     }
-    if cr.grade_shadows.hue == original.grade_shadows.hue {
-        s.grading.shadows.hue = base.grading.shadows.hue;
-    }
-    if cr.grade_shadows.sat == original.grade_shadows.sat {
-        s.grading.shadows.sat = base.grading.shadows.sat;
-    }
-    if cr.grade_shadows.lum == original.grade_shadows.lum {
-        s.grading.shadows.lum = base.grading.shadows.lum;
-    }
-    if cr.grade_midtones.hue == original.grade_midtones.hue {
-        s.grading.midtones.hue = base.grading.midtones.hue;
-    }
-    if cr.grade_midtones.sat == original.grade_midtones.sat {
-        s.grading.midtones.sat = base.grading.midtones.sat;
-    }
-    if cr.grade_midtones.lum == original.grade_midtones.lum {
-        s.grading.midtones.lum = base.grading.midtones.lum;
-    }
-    if cr.grade_highlights.hue == original.grade_highlights.hue {
-        s.grading.highlights.hue = base.grading.highlights.hue;
-    }
-    if cr.grade_highlights.sat == original.grade_highlights.sat {
-        s.grading.highlights.sat = base.grading.highlights.sat;
-    }
-    if cr.grade_highlights.lum == original.grade_highlights.lum {
-        s.grading.highlights.lum = base.grading.highlights.lum;
-    }
-    if cr.grade_global.hue == original.grade_global.hue {
-        s.grading.global.hue = base.grading.global.hue;
-    }
-    if cr.grade_global.sat == original.grade_global.sat {
-        s.grading.global.sat = base.grading.global.sat;
-    }
-    if cr.grade_global.lum == original.grade_global.lum {
-        s.grading.global.lum = base.grading.global.lum;
+    let g = &mut s.grading;
+    let wheels = [
+        (&mut g.shadows, &base.grading.shadows, cr.grade_shadows, original.grade_shadows),
+        (&mut g.midtones, &base.grading.midtones, cr.grade_midtones, original.grade_midtones),
+        (&mut g.highlights, &base.grading.highlights, cr.grade_highlights, original.grade_highlights),
+        (&mut g.global, &base.grading.global, cr.grade_global, original.grade_global),
+    ];
+    for (w, old, edited, before) in wheels {
+        if edited.hue == before.hue {
+            w.hue = old.hue;
+        }
+        if edited.sat == before.sat {
+            w.sat = old.sat;
+        }
+        if edited.lum == before.lum {
+            w.lum = old.lum;
+        }
     }
     keep!(grading.blending, grade_blending);
     keep!(grading.balance, grade_balance);
@@ -1242,6 +1220,34 @@ mod settings_tests {
         controls.curve_splits[0] = 30.0;
         expected.curve.split_shadows = 30.0;
         assert_eq!(edit_camera_raw(&controls, &base), expected);
+    }
+
+    #[test]
+    fn edits_keep_each_untouched_wheel_field() {
+        let mut base = identity().clone();
+        let g = &mut base.grading;
+        for (i, w) in [&mut g.shadows, &mut g.midtones, &mut g.highlights, &mut g.global].into_iter().enumerate() {
+            let k = i as f64;
+            *w = LcWheel { hue: 10.123456789 + k, sat: 20.123456789 + k, lum: 5.123456789 - k };
+        }
+        let controls = to_camera_raw(&base);
+        for wheel in 0..4 {
+            for field in 0..3 {
+                let mut edited = controls.clone();
+                let mut expected = base.clone();
+                let c = &mut edited;
+                let cr = [&mut c.grade_shadows, &mut c.grade_midtones, &mut c.grade_highlights, &mut c.grade_global];
+                let g = &mut expected.grading;
+                let lc = [&mut g.shadows, &mut g.midtones, &mut g.highlights, &mut g.global];
+                let (cr, lc) = (cr.into_iter().nth(wheel).unwrap(), lc.into_iter().nth(wheel).unwrap());
+                match field {
+                    0 => (cr.hue, lc.hue) = (40.0, 40.0),
+                    1 => (cr.sat, lc.sat) = (40.0, 40.0),
+                    _ => (cr.lum, lc.lum) = (-40.0, -40.0),
+                }
+                assert_eq!(edit_camera_raw(&edited, &base), expected, "wheel {wheel}, field {field}");
+            }
+        }
     }
 
     #[test]

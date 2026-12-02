@@ -1,4 +1,6 @@
-//! Permanent ignored head-to-head harness. Only decoder_compare_* tests are run by the driver.
+//! Head-to-head comparison of the native decoder with rawler. The ignored tests need the CC0 samples
+//! that scripts/raw_decoder_comparison.py downloads, or run in the isolated processes it starts; the
+//! metric and routing contract tests run in the normal suite.
 //! Samples, external decoder outputs, timing/robustness ledgers stay under target/raw-comparison.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{BlackLevel, Cfa, Mode, RawData, RawFormat, RawImage, Rect};
@@ -9,10 +11,8 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
-#[path = "../tests/it/robust.rs"]
-mod robust_seeds;
-#[path = "../tests/it/vendor_robust.rs"]
-mod vendor_seeds;
+#[path = "../tests/it/raw_seeds.rs"]
+mod raw_seeds;
 
 fn root() -> PathBuf {
     std::env::var_os("RAW_COMPARE_DIR")
@@ -403,7 +403,7 @@ fn decoder_compare_cc0() {
 
 #[test]
 fn decoder_compare_metric_contract() {
-    let raw = robust_seeds::sample(crate::DngCompression::Uncompressed);
+    let raw = raw_seeds::sample(crate::DngCompression::Uncompressed);
     let a = Sensor::own(crate::decode_native(&raw, RawFormat::Dng, Mode::Full).unwrap());
     let mut b = Sensor::own(crate::decode_native(&raw, RawFormat::Dng, Mode::Full).unwrap());
     let (_, delta, norm) = agreement(&a, &b).unwrap();
@@ -432,7 +432,7 @@ fn decoder_compare_build_fuzz_corpus() {
         fs::write(dir.join(format!("{i:05}-{category}.bin")), b).unwrap();
         index.set(i + 1);
     };
-    let vendor = vendor_seeds::samples();
+    let vendor = raw_seeds::samples();
     for s in &vendor {
         put("vendor", s);
         for end in (0..s.len()).step_by(3) {
@@ -440,7 +440,7 @@ fn decoder_compare_build_fuzz_corpus() {
         }
     }
     for compression in [crate::DngCompression::Uncompressed, crate::DngCompression::Lj92 { tile: 16 }] {
-        let sample = robust_seeds::sample(compression);
+        let sample = raw_seeds::sample(compression);
         for end in (0..sample.len()).step_by(7) {
             put("dng", &sample[..end]);
         }
@@ -467,7 +467,7 @@ fn decoder_compare_build_fuzz_corpus() {
     );
     runner
         .run(&(proptest::collection::vec((any::<usize>(), any::<u8>()), 1..24), any::<usize>(), any::<bool>()), |(flips, cut, lj)| {
-            let mut b = robust_seeds::sample(if lj { crate::DngCompression::Lj92 { tile: 16 } } else { crate::DngCompression::Uncompressed });
+            let mut b = raw_seeds::sample(if lj { crate::DngCompression::Lj92 { tile: 16 } } else { crate::DngCompression::Uncompressed });
             let n = b.len();
             for (i, v) in flips {
                 b[i % n] = v;
@@ -478,7 +478,7 @@ fn decoder_compare_build_fuzz_corpus() {
         })
         .unwrap();
     // Saved robust.proptest-regressions minimized case, not just fresh randomized seeds.
-    let mut b = robust_seeds::sample(crate::DngCompression::Lj92 { tile: 16 });
+    let mut b = raw_seeds::sample(crate::DngCompression::Lj92 { tile: 16 });
     let n = b.len();
     for (i, v) in [(16380191992317618766u64, 16), (5757657205609716137, 1)] {
         b[i as usize % n] = v;
@@ -578,7 +578,7 @@ fn decoder_compare_routing_follows_reference_winners_and_keeps_fallback() {
     for format in [RawFormat::Rw2, RawFormat::Raf, RawFormat::Nrw, RawFormat::Cr3, RawFormat::Srw, RawFormat::OtherTiff] {
         assert!(!crate::rawler_adapter::native_first(format));
     }
-    let bytes = robust_seeds::sample(crate::DngCompression::Uncompressed);
+    let bytes = raw_seeds::sample(crate::DngCompression::Uncompressed);
     assert_eq!(crate::decode(&bytes).unwrap().data, crate::decode_native(&bytes, RawFormat::Dng, Mode::Full).unwrap().data);
 }
 #[test]

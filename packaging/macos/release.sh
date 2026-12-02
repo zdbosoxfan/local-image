@@ -4,7 +4,11 @@
 # dispatched with unsigned_prerelease: missing signing or notarization secrets are then fatal
 # instead of falling back to an ad-hoc development build.
 set -euo pipefail
-[[ $(uname -m) == arm64 ]]
+[[ $(uname -m) == arm64 ]] || { echo 'macOS release packaging requires an arm64 Mac' >&2; exit 1; }
+repo=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+cd "$repo"
+target="${CARGO_TARGET_DIR:-$repo/target}"
+dist="${DIST:-$repo/dist/release}"
 keychain="$RUNNER_TEMP/local-image-signing.keychain-db"
 cleanup() {
   rm -f -- "$RUNNER_TEMP/local-image-signing.p12"
@@ -35,7 +39,7 @@ if [[ -n ${RELEASE_REQUIRE_SIGNING:-} && ( -z ${MACOS_NOTARY_APPLE_ID:-} || -z $
   exit 1
 fi
 cargo +1.98.1 xtask package macos
-app="${CARGO_TARGET_DIR:-target}/macos-package/Local Image.app"
+app="$target/macos-package/Local Image.app"
 notarize=false
 if [[ $signed == true && -n ${MACOS_NOTARY_APPLE_ID:-} && -n ${MACOS_NOTARY_TEAM_ID:-} && -n ${MACOS_NOTARY_PASSWORD:-} ]]; then
   notarize=true
@@ -51,32 +55,31 @@ else
   fi
   echo 'Notarization credentials absent or signing skipped: notarization skipped.'
 fi
-stage="${CARGO_TARGET_DIR:-target}/macos-dmg"
+stage="$target/macos-dmg"
 rm -rf -- "$stage"
 mkdir -p "$stage"
 ditto "$app" "$stage/Local Image.app"
 ln -s /Applications "$stage/Applications"
-# Derive the output name from the installer built by xtask.
 checksum() {
   (cd -- "$(dirname -- "$1")" && shasum -a 256 "$(basename -- "$1")" > "$(basename -- "$1").sha256")
 }
-packages=(dist/release/*macos-arm64.pkg)
-[[ ${#packages[@]} == 1 && -f ${packages[0]} ]] || { echo 'Expected exactly one fresh installer in dist/release' >&2; exit 1; }
-for pkg in "${packages[@]}"; do
-  dmg="${pkg%.pkg}.dmg"
-  hdiutil create -volname 'Local Image' -srcfolder "$stage" -ov -format UDZO "$dmg"
-  if [[ $signed == true ]]; then codesign --force --sign "$MACOS_SIGN_IDENTITY" --timestamp "$dmg"; fi
-  if [[ $notarize == true ]]; then
-    for artifact in "$pkg" "$dmg"; do
-      xcrun notarytool submit "$artifact" --apple-id "$MACOS_NOTARY_APPLE_ID" --team-id "$MACOS_NOTARY_TEAM_ID" --password "$MACOS_NOTARY_PASSWORD" --wait
-      xcrun stapler staple "$artifact"
-      xcrun stapler validate "$artifact"
-    done
-    spctl --assess --type install --verbose=2 "$pkg"
-  fi
-  checksum "$pkg"
-  checksum "$dmg"
-done
+packages=("$dist"/*macos-arm64.pkg)
+[[ ${#packages[@]} == 1 && -f ${packages[0]} ]] || { echo "Expected exactly one fresh installer in $dist" >&2; exit 1; }
+pkg=${packages[0]}
+# Derive the output name from the installer built by xtask.
+dmg="${pkg%.pkg}.dmg"
+hdiutil create -volname 'Local Image' -srcfolder "$stage" -ov -format UDZO "$dmg"
+if [[ $signed == true ]]; then codesign --force --sign "$MACOS_SIGN_IDENTITY" --timestamp "$dmg"; fi
+if [[ $notarize == true ]]; then
+  for artifact in "$pkg" "$dmg"; do
+    xcrun notarytool submit "$artifact" --apple-id "$MACOS_NOTARY_APPLE_ID" --team-id "$MACOS_NOTARY_TEAM_ID" --password "$MACOS_NOTARY_PASSWORD" --wait
+    xcrun stapler staple "$artifact"
+    xcrun stapler validate "$artifact"
+  done
+  spctl --assess --type install --verbose=2 "$pkg"
+fi
+checksum "$pkg"
+checksum "$dmg"
 # Preserve the signed/stapled bundle and symlinks for download as an artifact.
-ditto -c -k --keepParent "$app" dist/release/local-image-macos-arm64.app.zip
-checksum dist/release/local-image-macos-arm64.app.zip
+ditto -c -k --keepParent "$app" "$dist/local-image-macos-arm64.app.zip"
+checksum "$dist/local-image-macos-arm64.app.zip"

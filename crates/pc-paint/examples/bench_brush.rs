@@ -1,6 +1,7 @@
 //! Brush engine benchmark: a 500-point stroke with a 200 px textured, scattered brush on a
 //! 6016×6016 RGBA8 layer, fed in 16-point chunks (as interactive painting would), compositing the
-//! dirty tiles after each chunk.
+//! dirty tiles after each chunk. Then a soft 2000 px stroke rendered with continuous coverage
+//! and with stamped dabs, at three sizes and spacings.
 //!
 //! `cargo run --release -p photocraft-paint --example bench_brush`
 
@@ -52,6 +53,20 @@ fn run(fmt: PixelFormat, label: &str, brush: &BrushSettings) {
     );
 }
 
+fn continuous_vs_stamped() {
+    for (size, spacing) in [(500.0, 0.25), (500.0, 0.01), (60.0, 0.25)] {
+        let b = BrushSettings { size, hardness: 0.0, spacing, flow: 0.3, pressure_size: false, ..Default::default() };
+        for stamped in [false, true] {
+            let t = Instant::now();
+            let mut r = if stamped { StrokeRenderer::new_stamped(&b, None, 1.0) } else { StrokeRenderer::new(&b, None, 1.0) };
+            r.push(&[StrokePoint::new(0.0, 300.0, 1.0), StrokePoint::new(2000.0, 300.0, 1.0)]);
+            r.finish();
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            println!("soft {size:>3}px spacing {spacing:<4} {:<10} {ms:>7.1} ms", if stamped { "stamped" } else { "continuous" });
+        }
+    }
+}
+
 fn main() {
     let brush = BrushSettings {
         size: 200.0,
@@ -72,4 +87,5 @@ fn main() {
     run(rgba8.with_sample(SampleType::U16), "RGBA16 textured+scattered", &brush);
     run(PixelFormat::RGBA32F, "RGBA32F textured+scattered", &brush);
     run(PixelFormat::CMYKA8, "CMYKA8 textured+scattered", &brush);
+    continuous_vs_stamped();
 }

@@ -15,20 +15,16 @@ fn ready(s: &mut Session) -> Result<String> {
     s.require_faces()?;
     s.smart.people.ready().map_err(EngineError::Other)
 }
+// Shared parameter checks leave the command empty: `Session::execute` names the one that ran.
 fn number(p: &Value, key: &str) -> Result<u64> {
-    p.get(key).and_then(Value::as_u64).ok_or_else(|| bad("smartSort.people", format!("missing {key}")))
+    p.get(key).and_then(Value::as_u64).ok_or_else(|| bad("", format!("missing {key}")))
 }
 fn name(p: &Value) -> Result<String> {
-    p.get("name")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|n| !n.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| bad("smartSort.people", "missing name"))
+    p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned).ok_or_else(|| bad("", "missing name"))
 }
 fn source(s: &mut Session, p: &Value) -> Result<Vec<PhotoId>> {
     let ids = if let Some(ids) = p.get("ids") {
-        serde_json::from_value(ids.clone()).map_err(|_| bad("smartSort.facesAnalyze", "invalid ids"))?
+        serde_json::from_value(ids.clone()).map_err(|_| bad("", "invalid ids"))?
     } else if s.selection.ids.len() > 1 {
         s.selection.ids.clone()
     } else {
@@ -43,13 +39,13 @@ fn face_key(s: &Session, p: &Value) -> Result<FaceKey> {
         return Ok(FaceKey(key.into(), number(p, "face")? as usize));
     }
     let id = PhotoId(number(p, "photo")?);
-    let photo = s.catalog.photo(id).ok_or_else(|| bad("smartSort.people", "unknown photo"))?;
+    let photo = s.catalog.photo(id).ok_or_else(|| bad("", "unknown photo"))?;
     Ok(FaceKey(crate::media::content_key(photo), number(p, "face")? as usize))
 }
 fn valid_face(s: &Session, p: &Value) -> Result<FaceKey> {
     let key = face_key(s, p)?;
     if people::face_at(&s.smart.people, &key).is_none() {
-        return Err(bad("smartSort.people", "unknown face"));
+        return Err(bad("", "unknown face"));
     }
     Ok(key)
 }
@@ -200,7 +196,7 @@ fn ranked(s: &Session, id: u64, p: &Value) -> Result<Value> {
 }
 fn confirm(data: &mut PeopleData, id: u64, key: FaceKey) -> Result<()> {
     if data.person(id).map_err(EngineError::Other)?.rejected_faces.contains(&key) {
-        return Err(bad("smartSort.confirmFace", "face was rejected for this person"));
+        return Err(bad("", "face was rejected for this person"));
     }
     for person in &mut data.people {
         if person.id != id {
@@ -412,11 +408,12 @@ fn names(s: &mut Session, p: &Value) -> Result<Value> {
 }
 fn headshots(s: &mut Session, p: &Value) -> Result<Value> {
     ready(s)?;
-    let dir = p["dir"].as_str().ok_or_else(|| bad("smartSort.peopleSeedHeadshots", "missing dir"))?;
+    const C: &str = "smartSort.peopleSeedHeadshots";
+    let dir = p["dir"].as_str().ok_or_else(|| bad(C, "missing dir"))?;
     let tagger = s.smart.people.tagger(s.quick_seg_dir.as_deref()).map_err(EngineError::Other)?;
     let model = s.smart.people.ready().map_err(EngineError::Other)?;
     let mut paths = std::fs::read_dir(dir)
-        .map_err(|_| bad("smartSort.peopleSeedHeadshots", "could not read folder"))?
+        .map_err(|e| bad(C, format!("could not read folder: {e}")))?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.is_file())
@@ -428,8 +425,9 @@ fn headshots(s: &mut Session, p: &Value) -> Result<Value> {
     for path in paths {
         let label = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let row = (|| -> std::result::Result<(String, Vec<crate::smart_sort::faces_store::StoredFace>), String> {
-            let bytes = std::fs::read(&path).map_err(|_| "could not read image")?;
-            let thumb = lightcraft_codecs::decode_thumbnail(&bytes, 1024).map_err(|_| "could not decode image")?;
+            let bytes = li_fs::read::file(&path, li_fs::read::MAX_FILE_BYTES, &lightcraft_sysmem::jobs::Interrupt::NONE)
+                .map_err(|e| format!("could not read image: {e}"))?;
+            let thumb = lightcraft_codecs::decode_thumbnail(&bytes, 1024).map_err(|e| format!("could not decode image: {e}"))?;
             let oriented = thumb.image.into_oriented(lightcraft_geom::Orientation::from_exif(thumb.orientation));
             let faces = tagger.faces(&oriented)?;
             if faces.len() != 1 {
@@ -449,10 +447,10 @@ fn headshots(s: &mut Session, p: &Value) -> Result<Value> {
                 data.person_mut(id).map_err(EngineError::Other)?.seed_faces.push(fk);
                 added.push(id);
             }
-            Err(_) => skipped.push(label),
+            Err(reason) => skipped.push(json!([label, reason])),
         }
     }
-    s.smart.people.store.save().map_err(|_| EngineError::Other("could not save headshot faces".into()))?;
+    s.smart.people.store.save().map_err(|e| EngineError::Other(format!("could not save headshot faces: {e}")))?;
     people::update_centroids(&mut data, &s.smart.people);
     s.commit_people("Smart Sort: seed headshots", data)?;
     Ok(json!({"people":added,"skipped":skipped}))
@@ -582,7 +580,15 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("smartSort.peopleIgnore", "Ignore or Restore Person", [], None, "{person, enabled?: true}", always, ignore),
         cmd!("smartSort.personFolder", "Person Folder", [], None, "{person, enabled}; folders opt-in, off by default", always, folder),
         cmd!("smartSort.peoplePasteNames", "Paste Person Names", [], None, "{text: name[,title] lines} → {names}", always, names),
-        cmd!("smartSort.peopleSeedHeadshots", "Seed People from Photos", [], None, "{dir} → {people: [id], skipped: [file]}", always, headshots),
+        cmd!(
+            "smartSort.peopleSeedHeadshots",
+            "Seed People from Photos",
+            [],
+            None,
+            "{dir} → {people: [id], skipped: [[file, reason]]}",
+            always,
+            headshots
+        ),
         cmd!(
             "smartSort.clearFaceData",
             "Clear Face Data",

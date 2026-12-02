@@ -16,29 +16,13 @@ impl<'a> Compiled<'a> {
         let mut bounds = PixelRect::EMPTY;
         for p in scene {
             let mut item = p.item.clone();
-            let blend = match &mut item {
-                AppearanceItem::Mesh(mesh) => {
-                    let blend = mesh.blend;
-                    if blend != BlendMode::Dissolve {
-                        mesh.blend = BlendMode::Normal;
-                    }
-                    blend
-                }
-                AppearanceItem::Fill(f) => {
-                    let b = f.blend;
-                    if b != BlendMode::Dissolve {
-                        f.blend = BlendMode::Normal;
-                    }
-                    b
-                }
-                AppearanceItem::Stroke(s) => {
-                    let b = s.blend;
-                    if b != BlendMode::Dissolve {
-                        s.blend = BlendMode::Normal;
-                    }
-                    b
-                }
+            let slot = match &mut item {
+                AppearanceItem::Mesh(mesh) => &mut mesh.blend,
+                AppearanceItem::Fill(f) => &mut f.blend,
+                AppearanceItem::Stroke(s) => &mut s.blend,
             };
+            // Dissolve stays on the item; every other mode moves to the composite step.
+            let blend = if *slot == BlendMode::Dissolve { BlendMode::Normal } else { std::mem::replace(slot, BlendMode::Normal) };
             let shape = ShapeLayer { path: p.path.clone(), ..Default::default() };
             let a = Appearance { items: vec![item] };
             let plan = CompiledAppearance::with_projection(&shape, Some(&a), patterns, canvas, projection).map_err(Error::Geometry)?;
@@ -46,7 +30,7 @@ impl<'a> Compiled<'a> {
             if !b.is_empty() {
                 bounds = if bounds.is_empty() { b } else { bounds.union(&b) };
             }
-            plans.push((plan, if blend == BlendMode::Dissolve { BlendMode::Normal } else { blend }));
+            plans.push((plan, blend));
         }
         Ok(Self { plans, bounds })
     }

@@ -58,7 +58,7 @@ pub fn mirrors(env: Option<&str>, file: Option<&Path>) -> Vec<String> {
 /// What to tell the user when there is no mirror for the SAM 3 model.
 pub fn no_mirrors_message() -> String {
     format!(
-        "no download location is configured for the SAM 3 model in this build (set {MIRRORS_ENV}, or put the files in the model folder yourself; see docs/ai-masks.md)"
+        "no download location is configured for the SAM 3 model in this build (set {MIRRORS_ENV}, or put model.safetensors, vocab.json and merges.txt from facebook/sam3 in the model folder yourself)"
     )
 }
 

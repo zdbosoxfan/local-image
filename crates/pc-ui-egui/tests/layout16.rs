@@ -1,13 +1,10 @@
 //! Real egui input tests. No desktop window or test-only edit path.
-use photocraft_ui_egui::{dock, widgets};
-#[path = "../src/vector_packages/layout.rs"]
-#[deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod layout_ui;
 use egui::{Event, Key, Modifiers, PointerButton};
 use egui_kittest::{Harness, kittest::Queryable};
 use photocraft_doc::{Color, ColorMode, Document, Fill, Layer, LayerContent, LayerId, SampleType, ShapeLayer, Size};
 use photocraft_engine::{Session, vector_packages::layout as engine};
 use photocraft_geom::{Point, Rect};
+use photocraft_ui_egui::vector_packages::layout as layout_ui;
 struct Host {
     s: Session,
     state: layout_ui::State,

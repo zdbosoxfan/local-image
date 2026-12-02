@@ -32,21 +32,11 @@ impl Outline {
         {
             return Err("outline geometry must be finite and bounded".into());
         }
-        // Bound the existing flattener's allocation before invoking it. The cubic's
-        // second-derivative bound controls its uniform subdivision count. Straight native
-        // segments (endpoint controls) need one piece regardless of their length.
+        // Bound the flattener's allocation before invoking it.
         let mut pieces = 0usize;
         for sub in &path.subpaths {
-            for [a, c, d, b] in sub.segments() {
-                let count = if a == c && d == b {
-                    1
-                } else {
-                    let size = (c.x - a.x).hypot(c.y - a.y) + (d.x - c.x).hypot(d.y - c.y) + (b.x - d.x).hypot(b.y - d.y);
-                    let curvature = (a.x - 2. * c.x + d.x).hypot(a.y - 2. * c.y + d.y).max((c.x - 2. * d.x + b.x).hypot(c.y - 2. * d.y + b.y));
-                    let tol = crate::DEFAULT_TOLERANCE.min(size * 1e-3).max(1e-7);
-                    ((0.75 * curvature / tol).sqrt().ceil() as usize).clamp(1, 1 << 16)
-                };
-                pieces = pieces.saturating_add(count + 1);
+            for seg in sub.segments() {
+                pieces = pieces.saturating_add(crate::segment_pieces(&seg, crate::DEFAULT_TOLERANCE) + 1);
                 if pieces > 1_048_576 {
                     return Err("outline flattened geometry exceeds point budget".into());
                 }

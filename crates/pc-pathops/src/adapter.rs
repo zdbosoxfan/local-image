@@ -145,20 +145,20 @@ impl Region {
     }
 }
 
+/// Resolves the compound fill of the closed subpaths only; open subpaths are edges,
+/// so they are appended unchanged instead of being implicitly closed.
+fn finish_closed_keep_open(path: &Path) -> Result<Path> {
+    let closed = Path { subpaths: path.subpaths.iter().filter(|s| s.closed).cloned().collect(), ..path.clone() };
+    let mut p = finish_compound(&closed, None)?;
+    p.subpaths.extend(path.subpaths.iter().filter(|s| !s.closed).cloned());
+    Ok(p)
+}
 fn shapes(input: &[Shape], filled: bool) -> Result<Vec<kernel::Shape>> {
     input
         .iter()
         .map(|s| {
             validate(&s.path)?;
-            let p = if filled {
-                finish_compound(&s.path, None)?
-            } else {
-                // Shape builder uses open edges without implicitly closing them.
-                let closed = Path { subpaths: s.path.subpaths.iter().filter(|p| p.closed).cloned().collect(), ..s.path.clone() };
-                let mut p = finish_compound(&closed, None)?;
-                p.subpaths.extend(s.path.subpaths.iter().filter(|p| !p.closed).cloned());
-                p
-            };
+            let p = if filled { finish_compound(&s.path, None)? } else { finish_closed_keep_open(&s.path)? };
             Ok(kernel::Shape::new(to_geometry(&p), NZ, s.key))
         })
         .collect()
@@ -208,9 +208,7 @@ pub fn offset_path(path: &Path, delta: f64, join: crate::Join, miter: f64) -> Re
     if !delta.is_finite() || !miter.is_finite() || miter < 1.0 {
         return Err(PathOpsError::InvalidOption);
     }
-    let closed = Path { subpaths: path.subpaths.iter().filter(|s| s.closed).cloned().collect(), ..path.clone() };
-    let mut p = finish_compound(&closed, None)?;
-    p.subpaths.extend(path.subpaths.iter().filter(|s| !s.closed).cloned());
+    let p = finish_closed_keep_open(path)?;
     Ok(from_geometry(&kernel::try_offset_path(&to_geometry(&p), delta, join, miter)?))
 }
 

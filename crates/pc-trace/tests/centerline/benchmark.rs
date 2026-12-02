@@ -22,7 +22,7 @@ fn render(out: &CenterlineTrace) -> Result<image::RgbImage> {
         // The actual variable-width renderer is separate. Refuse rather
         // than measure a uniform-width approximation as the traced result.
         if stroke.profile.is_some() {
-            return Err("benchmark requires package 11 width projection".into());
+            return Err("variable-width profile rendering is not available to this benchmark".into());
         }
         let mut shape = ShapeLayer { path: stroke.path.clone(), fill: None, stroke: Some(stroke.stroke.clone()), ..Default::default() };
         shape.cache = Some(photocraft_vector::render_shape(&shape, doc.pixel_format(), doc.bounds()));
@@ -118,13 +118,13 @@ fn centerline_full_line_art_scan_benchmark() -> Result {
         }
     }
     if scan_count < 5 {
-        missing.push(json!({"reason":"coordinator has not supplied five licensed scans","supplied":scan_count,"required":5}));
+        missing.push(json!({"reason":"fewer than five licensed scans supplied","supplied":scan_count,"required":5}));
     }
-    missing.push(json!({"reason":"B.4 competitor comparison requires package 11 projection and matching centreline reference sets; unestablished"}));
+    missing.push(json!({"reason":"competitor comparison needs variable-width rendering and centreline reference sets"}));
     let report = json!({"complete":missing.is_empty(),"toolchain":"Rust 1.98.1; release; pc-vector/testkit workspace pins","external_scans":scan_count,"scores":scores,"missing":missing});
     let dir = root.join("../../target/trace-bench");
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join("centerline25-scores.json"), serde_json::to_vec_pretty(&report)?)?;
+    std::fs::write(dir.join("centerline-scores.json"), serde_json::to_vec_pretty(&report)?)?;
     eprintln!("centreline benchmark missing gates: {}", report["missing"]);
     assert_eq!(
         report["scores"].as_array().ok_or("scores")?.len(),

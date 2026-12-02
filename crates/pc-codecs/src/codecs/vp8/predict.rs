@@ -27,8 +27,7 @@ impl Plane {
         }
     }
 
-    /// The row above an `n`-wide block at (`x`, `y`), plus the four pixels to its upper right
-    /// (sub-block modes use them; `avail_right` says whether those exist in the frame yet).
+    /// The row of `n` pixels above the block at (`x`, `y`).
     pub fn above(&self, x: usize, y: usize, n: usize, out: &mut [u8]) {
         for (i, o) in out.iter_mut().enumerate().take(n) {
             *o = self.at((x + i) as isize, y as isize - 1);

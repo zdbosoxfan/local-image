@@ -1,6 +1,6 @@
 //! Format detection from leading bytes.
 
-pub use photocraft_codecs::{PHOTO_EXTENSIONS, RAW_EXTENSIONS, is_readable_extension, raw_from_extension, readable_extensions, writable_extensions};
+pub use photocraft_codecs::{PHOTO_EXTENSIONS, RAW_EXTENSIONS, is_readable_extension, readable_extensions};
 use serde::{Deserialize, Serialize};
 
 /// Image container formats LightCraft recognises.

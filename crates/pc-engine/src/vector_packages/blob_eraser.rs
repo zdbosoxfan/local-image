@@ -362,16 +362,6 @@ fn erase_open(path: &Path, region: &Path) -> Result<(bool, Vec<Path>)> {
     }
     Ok((changed, out))
 }
-struct Projection;
-impl appearance::StrokeProjection for Projection {
-    fn outline(&self, path: &Path, stroke: &photocraft_doc::vector_design::appearance::StrokeItem) -> std::result::Result<Path, String> {
-        if stroke.brush.is_some() {
-            appearance::StrokeProjection::outline(&super::brushes::BrushProjection, path, stroke)
-        } else {
-            appearance::StrokeProjection::outline(&super::width::geometry::Projection, path, stroke)
-        }
-    }
-}
 fn rendered(doc: &Document, layer: &mut Layer) -> Result<()> {
     let LayerContent::Shape(sh) = &mut layer.content else {
         return Err(error("shape output required"));
@@ -386,7 +376,8 @@ fn rendered(doc: &Document, layer: &mut Layer) -> Result<()> {
     if let Some(a) = &layer.vector.appearance {
         appearance::mirror_legacy(sh, a);
     }
-    let compiled = CompiledAppearance::with_projection(sh, layer.vector.appearance.as_ref(), &doc.patterns, doc.bounds(), &Projection).map_err(error)?;
+    let compiled =
+        CompiledAppearance::with_projection(sh, layer.vector.appearance.as_ref(), &doc.patterns, doc.bounds(), &super::styles::Projection).map_err(error)?;
     if compiled.cache_bytes(doc.pixel_format()) > MAX_CACHE_BYTES {
         return Err(error("Blob Brush / Eraser cache budget exceeded"));
     }
@@ -524,8 +515,8 @@ pub fn prepare(s: &Session, request: &Request) -> Result<Prepared> {
             if knots > sweep::MAX_KNOTS {
                 return Err(error("eraser total output geometry budget exceeded"));
             }
-            let compiled =
-                CompiledAppearance::with_projection(sh, layer.vector.appearance.as_ref(), &base.patterns, base.bounds(), &Projection).map_err(error)?;
+            let compiled = CompiledAppearance::with_projection(sh, layer.vector.appearance.as_ref(), &base.patterns, base.bounds(), &super::styles::Projection)
+                .map_err(error)?;
             bytes += compiled.cache_bytes(base.pixel_format());
             if bytes > MAX_CACHE_BYTES {
                 return Err(error("Blob Brush / Eraser total cache budget exceeded"));

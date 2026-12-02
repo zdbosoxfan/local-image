@@ -746,7 +746,10 @@ fn merge_hdr_document(
         .collect();
     // Exposures: explicit EV, EXIF, or estimated.
     let (exposures, source): (Vec<f64>, &str) = match p.get("exposures").and_then(Value::as_array) {
-        Some(a) if a.len() == srcs.len() => (a.iter().map(|v| 2f64.powf(v.as_f64().unwrap_or(0.0))).collect(), "params"),
+        Some(a) if a.len() == srcs.len() => match a.iter().map(|v| v.as_f64().map(|ev| 2f64.powf(ev))).collect() {
+            Some(e) => (e, "params"),
+            None => return Err(bad(cmd, "each `exposures` value must be a number of EV")),
+        },
         Some(_) => return Err(bad(cmd, "`exposures` needs one EV value per image")),
         None => match srcs.iter().map(|s| s.exif.exposure_factor()).collect::<Option<Vec<f64>>>() {
             Some(e) => (e, "exif"),
@@ -1224,7 +1227,7 @@ mod tests {
         assert!(((b / a) / expect).ln().abs() < 0.3, "{} vs {expect}", b / a);
         assert!(r["stops"].as_f64().unwrap() > 7.0, "{r}");
         let out = r["document"].as_u64().unwrap() as usize;
-        s.close(out);
+        s.close(out).unwrap();
         // 8-bit tone-mapped output with explicit EVs.
         for method in ["localAdaptation", "exposureGamma", "highlightCompression", "equalizeHistogram"] {
             let r = s
@@ -1234,9 +1237,21 @@ mod tests {
             let d = &s.active().unwrap().doc;
             assert_eq!(d.depth, SampleType::U8);
             let out = r["document"].as_u64().unwrap() as usize;
-            s.close(out);
+            s.close(out).unwrap();
         }
         assert!(s.execute("file.automate.mergeToHdrPro", json!({"useOpenDocuments": true, "exposures": [0, 1]})).is_err());
+    }
+
+    #[test]
+    fn hdr_merge_rejects_a_non_numeric_ev() {
+        let mut s = Session::new();
+        let pixels = scene(32, 24, 5);
+        for _ in 0..3 {
+            s.add_document(doc_from("source", &pixels, 32, 24, SampleType::U8), None);
+        }
+        let r = s.execute("file.automate.mergeToHdrPro", json!({"useOpenDocuments": true, "exposures": ["x", 2, 4], "align": false}));
+        assert!(matches!(&r, Err(EngineError::BadParams { msg, .. }) if msg.contains("number")), "{r:?}");
+        assert_eq!(s.documents().len(), 3);
     }
 
     fn photocraft_algo_srgb(v: f32) -> f32 {

@@ -143,12 +143,7 @@ pub(crate) fn rect_param(p: &Value) -> Option<Rect> {
 }
 
 fn hex_color(s: &str) -> Option<[u8; 4]> {
-    let s = s.trim_start_matches('#');
-    let b = |i: usize| u8::from_str_radix(s.get(i..i + 2)?, 16).ok();
-    match s.len() {
-        6 => Some([255, b(0)?, b(2)?, b(4)?]),
-        _ => None,
-    }
+    li_color::Rgb8::from_hex(s).map(|c| [255, c.0, c.1, c.2])
 }
 
 /// Slice Options fields present in `p` applied to `sl`.
@@ -173,10 +168,12 @@ fn apply_options(sl: &mut Slice, p: &Value, cmd: &str) -> Result<()> {
             *slot = v.min(4) as u32;
         }
     }
-    match p.get("background").and_then(Value::as_str) {
-        Some("none") | Some("") => sl.background = None,
-        Some(c) => sl.background = Some(hex_color(c).ok_or_else(|| bad(cmd, "background is \"none\" or \"#rrggbb\""))?),
-        None => {}
+    match p.get("background") {
+        None | Some(Value::Null) => {}
+        Some(v) if v == "none" || v == "" => sl.background = None,
+        Some(v) => {
+            sl.background = Some(v.as_str().and_then(hex_color).ok_or_else(|| bad(cmd, "background is \"none\" or \"#rrggbb\""))?);
+        }
     }
     if let Some(a) = p.get("outsets").and_then(Value::as_array).filter(|a| a.len() == 4) {
         for (i, v) in a.iter().enumerate() {

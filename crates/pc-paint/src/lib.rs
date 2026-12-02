@@ -13,7 +13,7 @@
 //! Replacement), [`retouch`] (sequential/accumulating helpers for the retouch tools).
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
-#![expect(clippy::allow_attributes_without_reason, reason = "baseline 2026-10-25: unreviewed")]
+#![expect(clippy::allow_attributes_without_reason, reason = "retouch.rs keeps upstream's too_many_arguments allow, which has no reason")]
 
 use photocraft_geom::{Point, Rect};
 use photocraft_raster::Surface;
@@ -34,6 +34,7 @@ pub mod retouch;
 pub mod rng;
 pub mod tile;
 
+pub use brush::ImportedBrushImage;
 pub use brush::{
     BrushPreset, BrushSettings, ColorDynamics, Control, DualBrush, Dynamic, MAX_BRUSH_SIZE, MAX_SCATTER, MaskMode, Pattern, PatternStyle, Pose, Scattering,
     SectionLocks, ShapeDynamics, Smoothing, Texture, TipShape, Transfer,
@@ -340,8 +341,6 @@ mod tests {
 
 #[cfg(test)]
 mod brush_tests;
-
-pub use brush::ImportedBrushImage;
 
 #[cfg(debug_assertions)]
 pub mod profiling;

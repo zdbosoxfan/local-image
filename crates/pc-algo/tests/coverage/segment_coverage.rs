@@ -112,7 +112,7 @@ fn grid_cut_empty_image_returns_empty() {
 }
 
 #[test]
-fn components_empty_mask_returns_empty() {
+fn components_of_an_empty_mask_have_no_labels_and_only_the_background_size() {
     let (labels, sizes) = components(&[], 0, 0);
     assert!(labels.is_empty());
     assert_eq!(sizes, vec![0]);
@@ -162,13 +162,10 @@ fn antialias_u8_all_zero_unchanged() {
 }
 
 #[test]
-fn antialias_u8_edge_blends_and_is_deterministic() {
+fn antialias_u8_blends_a_lone_foreground_pixel() {
     let mut mask = vec![0u8; 9];
     mask[4] = 255;
-    let mut copy = mask.clone();
     antialias_u8(&mut mask, 3, 3);
-    antialias_u8(&mut copy, 3, 3);
-    assert_eq!(mask, copy);
     assert!(mask[4] > 0 && mask[4] < 255);
     assert_ne!(mask, vec![0u8; 9]);
 }

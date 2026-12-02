@@ -14,22 +14,12 @@ type H = Harness<'static, PhotocraftApp>;
 fn harness() -> H {
     use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew, wgpu};
     let mut setup = WgpuSetupCreateNew::without_display_handle();
-    setup.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
+    setup.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
     setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
-        let adapter = adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == wgpu::Backend::Metal && i.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    i.backend == wgpu::Backend::Vulkan && i.device_type == wgpu::DeviceType::DiscreteGpu && i.name.contains("5090")
-                }
-            })
-            .ok_or_else(|| (if cfg!(target_os = "macos") { "hardware Metal non-CPU adapter required" } else { "RTX 5090 Vulkan required" }).to_string())?;
-        assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(adapter), wgpu::TextureFormat::Rgba32Float);
+        let adapter = li_testkit::gpu::select_adapter(adapters)?;
+        assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(&adapter), wgpu::TextureFormat::Rgba32Float);
         eprintln!("live-shapes full-app GPU: {:?}", adapter.get_info());
-        Ok(adapter.clone())
+        Ok(adapter)
     }));
     Harness::builder().with_size(egui::vec2(1000., 760.)).with_max_steps(64).wgpu_setup(WgpuSetup::CreateNew(setup)).build_eframe(|cc| {
         PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());

@@ -472,32 +472,36 @@ pub fn clear_custom(models_dir: &Path, group: Group, dispose: &dyn Fn(&Path) -> 
 }
 
 #[cfg(test)]
-#[test]
-fn custom_inventory_parity_write_fault_and_cleanup() {
-    let dir = std::env::temp_dir().join(format!("custom-inventory-{}", std::process::id()));
-    let model = Custom {
-        group: Group::Subject,
-        file: "fixture.onnx".into(),
-        name: "Fixture".into(),
-        size: 32,
-        norm: Norm::IsNet,
-        classes: 1,
-        class: 0,
-        activation: Activation::Logits,
-    };
-    write_customs(&dir, &[model]).unwrap();
-    let path = custom_list(&dir);
-    let bytes = std::fs::read(&path).unwrap();
-    assert_eq!(bytes, b"subject\tfixture.onnx\tFixture\t32\tisnet\t1\t0\tlogits\n");
-    let changed = Custom { file: "new.onnx".into(), name: "New".into(), size: 64, norm: Norm::ImageNet, ..read_customs(&dir)[0].clone() };
-    {
-        let _fault = li_fs::fail_writes_after(2);
-        assert!(write_customs(&dir, &[changed]).is_err());
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_inventory_parity_write_fault_and_cleanup() {
+        let dir = std::env::temp_dir().join(format!("custom-inventory-{}", std::process::id()));
+        let model = Custom {
+            group: Group::Subject,
+            file: "fixture.onnx".into(),
+            name: "Fixture".into(),
+            size: 32,
+            norm: Norm::IsNet,
+            classes: 1,
+            class: 0,
+            activation: Activation::Logits,
+        };
+        write_customs(&dir, &[model]).unwrap();
+        let path = custom_list(&dir);
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(bytes, b"subject\tfixture.onnx\tFixture\t32\tisnet\t1\t0\tlogits\n");
+        let changed = Custom { file: "new.onnx".into(), name: "New".into(), size: 64, norm: Norm::ImageNet, ..read_customs(&dir)[0].clone() };
+        {
+            let _fault = li_fs::fail_writes_after(2);
+            assert!(write_customs(&dir, &[changed]).is_err());
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(std::fs::read_dir(custom_dir(&dir)).unwrap().count(), 1);
+        assert_eq!(read_customs(&dir)[0].file, "fixture.onnx");
+        write_customs(&dir, &[]).unwrap();
+        assert!(!path.exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    assert_eq!(std::fs::read_dir(custom_dir(&dir)).unwrap().count(), 1);
-    assert_eq!(read_customs(&dir)[0].file, "fixture.onnx");
-    write_customs(&dir, &[]).unwrap();
-    assert!(!path.exists());
-    std::fs::remove_dir_all(dir).unwrap();
 }

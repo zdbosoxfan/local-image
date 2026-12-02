@@ -9,6 +9,10 @@ use lightcraft_geom::Orientation;
 use lightcraft_tiff::tags::{self as t, photometric};
 use lightcraft_tiff::{ByteOrder, Ifd, Tiff};
 
+/// `ProfileHueSatMapData3` (DNG 1.6), the table for the third calibration illuminant; it shares
+/// `ProfileHueSatMapDims` and `ProfileHueSatMapEncoding` with the first two.
+pub(crate) const PROFILE_HUE_SAT_MAP_DATA_3: u16 = 52537;
+
 /// The main raw IFD: full-resolution (NewSubfileType 0) CFA or LinearRaw image with the most pixels.
 pub(crate) fn raw_ifd(tiff: &Tiff) -> Option<&Ifd> {
     tiff.all_ifds()
@@ -123,7 +127,7 @@ pub(crate) fn color_data(ifd0: &Ifd, raw: &Ifd, order: ByteOrder) -> ColorData {
 
 /// The profile look tags (`ProfileHueSatMap*`, `ProfileLookTable*`, `ProfileToneCurve`); malformed
 /// ones are ignored. Like the colour tags, read from the raw IFD first, else IFD 0.
-pub(crate) fn profile_look(ifd0: &Ifd, raw: &Ifd) -> ProfileLook {
+fn profile_look(ifd0: &Ifd, raw: &Ifd) -> ProfileLook {
     let pick = |tag: u16| if raw.contains(tag) { raw } else { ifd0 };
     let table = |dims: u16, data: u16, enc: u16| {
         let ifd = pick(dims);
@@ -136,7 +140,7 @@ pub(crate) fn profile_look(ifd0: &Ifd, raw: &Ifd) -> ProfileLook {
             table(t::PROFILE_HUE_SAT_MAP_DIMS, t::PROFILE_HUE_SAT_MAP_DATA_1, t::PROFILE_HUE_SAT_MAP_ENCODING),
             table(t::PROFILE_HUE_SAT_MAP_DIMS, t::PROFILE_HUE_SAT_MAP_DATA_2, t::PROFILE_HUE_SAT_MAP_ENCODING),
         ],
-        hue_sat_map_3: table(t::PROFILE_HUE_SAT_MAP_DIMS, 52537, t::PROFILE_HUE_SAT_MAP_ENCODING),
+        hue_sat_map_3: table(t::PROFILE_HUE_SAT_MAP_DIMS, PROFILE_HUE_SAT_MAP_DATA_3, t::PROFILE_HUE_SAT_MAP_ENCODING),
         look_table: table(t::PROFILE_LOOK_TABLE_DIMS, t::PROFILE_LOOK_TABLE_DATA, t::PROFILE_LOOK_TABLE_ENCODING),
         tone_curve: pick(t::PROFILE_TONE_CURVE).f64s(t::PROFILE_TONE_CURVE).and_then(|v| ToneCurve::from_tag(&v)),
     }

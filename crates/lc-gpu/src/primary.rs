@@ -3,11 +3,7 @@
 use crate::ctx::{Buf, groups1, groups2};
 use crate::render::{Cx, gaussian};
 use lightcraft_develop::{ClarityMode, DevelopSettings};
-use lightcraft_pipeline::{
-    Plan, SourceInfo, colorequal,
-    primary::{HsMethod, Stages},
-    ucs,
-};
+use lightcraft_pipeline::{Plan, SourceInfo, colorequal, primary::Stages, ucs};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -33,6 +29,9 @@ impl Cache {
     }
     pub(crate) fn clip(&mut self, geo: u64, ptr: usize, build: impl FnOnce() -> Buf) -> Arc<Buf> {
         self.get("clip", key((geo, ptr)), build)
+    }
+    fn gamut(&mut self, cx: &mut Cx<'_>) -> Arc<Buf> {
+        self.get("gamut", 0, || cx.gpu.upload(&ucs::gamut_lut().map(f)))
     }
     fn find(&self, slot: &str, key: u64) -> Option<Arc<Buf>> {
         self.slots.get(slot).filter(|v| v.0 == key).map(|v| v.1.clone())
@@ -137,7 +136,7 @@ fn extract(cx: &mut Cx<'_>, a: &Buf, n: usize, nc: usize, channels: usize, off: 
     one(cx, "p_extract", n, &[nc as u32, channels as u32, off as u32], a, n * channels)
 }
 fn eigf(cx: &mut Cx<'_>, input: &Buf, w: usize, h: usize, sigma: f32, eps: f32, iterations: usize, quant: f32) -> Buf {
-    eigf_with_geometric(cx, input, w, h, sigma, eps, iterations, quant, false)
+    eigf_impl(cx, input, w, h, sigma, eps, iterations, quant, false)
 }
 // The CPU rounds log2 to f32 before floor. Its transition can be a few floats below
 // an exact power of two. Resolve these 17 scalar boundaries once; pixel selection
@@ -154,90 +153,19 @@ fn quantization_words(quant: f32) -> Vec<u32> {
     words
 }
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn eigf_with_geometric(
-    cx: &mut Cx<'_>,
-    input: &Buf,
-    w: usize,
-    h: usize,
-    sigma: f32,
-    eps: f32,
-    iterations: usize,
-    quant: f32,
-    geometric: bool,
-) -> Buf {
-    eigf_impl(cx, input, w, h, sigma, eps, iterations, quant, geometric, None)
-}
-
-#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), expect(unused_variables, reason = "lin, gain and slope feed only the test build's CPU trace"))]
 pub(crate) fn toneeq_eigf(cx: &mut Cx<'_>, lin: &Buf, lum: &Buf, w: usize, h: usize, sigma: f32, eps: f32, gain: f32, slope: f32) -> Buf {
-    let reference = trace_enabled().then(|| {
-        let rgb = cx.read_rgb(lin, w, h);
-        let words = crate::render::rgb_words(&rgb);
-        trace_difference("linear RGB input", words, words, w, 3);
-        eprintln!("toneeq compensation gain={gain:.9e} [{:08x}] slope={slope:.9e} [{:08x}]", gain.to_bits(), slope.to_bits());
-        let cpu = rgb.map(|c| {
-            let n = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt() * gain;
-            ((n - 0.0625) * slope + 0.0625).max(2f32.powi(-16))
-        });
-        let actual: Vec<f32> = cx.read(lum, w * h);
-        trace_difference("compensated luminance", &cpu.data, &actual, w, 1);
-        cpu
-    });
-    eigf_impl(cx, lum, w, h, sigma, eps, 2, 1.0, true, reference)
-}
-
-fn trace_enabled() -> bool {
     #[cfg(test)]
-    {
-        trace::enabled()
-    }
-    #[cfg(not(test))]
-    {
-        false
-    }
+    let _reference = trace::Reference::begin(cx, lin, lum, w, h, gain, slope);
+    eigf_impl(cx, lum, w, h, sigma, eps, 2, 1.0, true)
 }
 
 #[cfg(test)]
 #[path = "toneeq_trace.rs"]
 pub(crate) mod trace;
 
-fn trace_difference(label: &str, cpu: &[f32], gpu: &[f32], w: usize, nc: usize) {
-    #[cfg(test)]
-    trace::record(label, cpu, gpu, w, nc);
-    let mut worst = Vec::new();
-    let mut changed = 0usize;
-    for (i, (&p, &q)) in cpu.iter().zip(gpu).enumerate() {
-        if p.to_bits() == q.to_bits() {
-            continue;
-        }
-        changed += 1;
-        let d = (p - q).abs();
-        let at = worst.iter().position(|&(error, _, _, _)| d > error).unwrap_or(worst.len());
-        if at < 8 {
-            worst.insert(at, (d, i, p, q));
-            worst.truncate(8);
-        }
-    }
-    eprintln!("toneeq {label}: {changed}/{} changed scalars", cpu.len());
-    for (d, i, p, q) in worst {
-        let pixel = i / nc;
-        eprintln!("  ({}, {}) ch{} CPU={p:.9e} [{:08x}] GPU={q:.9e} [{:08x}] delta={d:.9e}", pixel % w, pixel / w, i % nc, p.to_bits(), q.to_bits());
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
-fn eigf_impl(
-    cx: &mut Cx<'_>,
-    input: &Buf,
-    w: usize,
-    h: usize,
-    sigma: f32,
-    eps: f32,
-    iterations: usize,
-    quant: f32,
-    geometric: bool,
-    mut reference: Option<li_raster::GrayFrame>,
-) -> Buf {
+fn eigf_impl(cx: &mut Cx<'_>, input: &Buf, w: usize, h: usize, sigma: f32, eps: f32, iterations: usize, quant: f32, geometric: bool) -> Buf {
     let scale = sigma.clamp(1., 4.);
     let dim = ((w as f32 / scale) as usize, (h as f32 / scale) as usize);
     let dim = (dim.0.max(1), dim.1.max(1));
@@ -248,11 +176,8 @@ fn eigf_impl(
     let exact = quant == 1.0;
     let mut out = cx.copy(input);
     for iteration in 0..iterations {
-        let actual_input: Option<Vec<f32>> = reference.as_ref().map(|cpu| {
-            let actual = cx.read(&out, w * h);
-            trace_difference(&format!("iteration {} input", iteration + 1), &cpu.data, &actual, w, 1);
-            actual
-        });
+        #[cfg(test)]
+        let traced_input = trace::iteration_input(cx, &out, w, h, iteration);
         let ds = interpolate_rounding(cx, &out, (w, h), dim, 1, exact);
         let mask = (quant != 0.).then(|| one(cx, "p_quant", w * h, &quant_words, &out, w * h));
         let guide = interpolate_rounding(cx, mask.as_ref().unwrap_or(&out), (w, h), dim, 1, exact);
@@ -269,64 +194,29 @@ fn eigf_impl(
             [Some(&out), Some(&av), mask.as_ref(), None, None],
             w * h,
         );
-        if let Some(cpu) = &mut reference {
-            use lightcraft_pipeline::eigf;
-            eprintln!("toneeq EIGF iteration {}: {}x{}, downsample {}x{}, sigma={sigma}, eps={eps}", iteration + 1, w, h, dim.0, dim.1);
-            let ds_cpu = eigf::interpolate(&cpu.data, w, h, dim.0, dim.1, 1);
-            let mask_cpu: Vec<_> = cpu.data.iter().map(|v| v.log2().floor().exp2().clamp(2f32.powi(-14), 4.0)).collect();
-            let mask_gpu: Vec<f32> = cx.read(mask.as_ref().unwrap_or(input), w * h);
-            if let Some(actual_input) = &actual_input {
-                for (i, (p, q)) in mask_cpu.iter().zip(&mask_gpu).enumerate().filter(|(_, (p, q))| p != q).take(32) {
-                    let v = cpu.data[i];
-                    let actual = actual_input[i];
-                    let cpu_on_gpu = actual.log2().floor().exp2().clamp(2f32.powi(-14), 4.0);
-                    eprintln!(
-                        "  bin ({}, {}) CPU input={v:.9e} [{:08x}] log2={:.9e}, GPU input={actual:.9e} [{:08x}] CPU log2(GPU input)={:.9e}, CPU bin={p:.9e} GPU bin={q:.9e} CPU bin(GPU input)={cpu_on_gpu:.9e}",
-                        i % w,
-                        i / w,
-                        v.to_bits(),
-                        v.log2(),
-                        actual.to_bits(),
-                        actual.log2()
-                    );
-                }
-            }
-            let guide_cpu = eigf::interpolate(&mask_cpu, w, h, dim.0, dim.1, 1);
-            let moments_cpu: Vec<_> = guide_cpu.iter().zip(&ds_cpu).flat_map(|(&g, &m)| [g, g * g, m, m * g]).collect();
-            let mut min = [1e7f32; 4];
-            let mut max = [0f32; 4];
-            for pix in moments_cpu.as_chunks::<4>().0 {
-                for ch in 0..4 {
-                    min[ch] = min[ch].min(pix[ch]);
-                    max[ch] = max[ch].max(pix[ch]);
-                }
-            }
-            let mut avg = eigf::gaussian(&moments_cpu, dim.0, dim.1, 4, (sigma / scale).max(1.0), &min, &max);
-            let gaussian_cpu = avg.clone();
-            for pix in avg.as_chunks_mut::<4>().0 {
-                pix[1] -= pix[0] * pix[0];
-                pix[3] -= pix[0] * pix[2];
-            }
-            let avg = eigf::interpolate(&avg, dim.0, dim.1, w, h, 4);
-            let mut p = eigf::Params::new(sigma, eps);
-            p.iterations = 1;
-            p.quantization = 1.0;
-            p.geometric = geometric && iteration + 1 == iterations;
-            let result = eigf::filter(cpu, p);
-            for (label, expected, buffer, count, width, channels) in [
-                ("downsample", &ds_cpu, &ds, dn, dim.0, 1),
-                ("quantized guidance", &mask_cpu, mask.as_ref().unwrap_or(input), w * h, w, 1),
-                ("resampled guidance", &guide_cpu, &guide, dn, dim.0, 1),
-                ("moments", &moments_cpu, &moments, dn * 4, dim.0, 4),
-                ("Gaussian moments", &gaussian_cpu, &gaussian, dn * 4, dim.0, 4),
-                ("variance/covariance", &avg, &av, w * h * 4, w, 4),
-                ("filtered", &result.data, &out, w * h, w, 1),
-            ] {
-                let actual: Vec<f32> = cx.read(buffer, count);
-                trace_difference(&format!("iteration {} {label}", iteration + 1), expected, &actual, width, channels);
-            }
-            *cpu = result;
-        }
+        #[cfg(test)]
+        trace::iteration(
+            cx,
+            trace::Iteration {
+                iteration,
+                iterations,
+                w,
+                h,
+                dim,
+                sigma,
+                eps,
+                scale,
+                geometric,
+                guidance: mask.as_ref().unwrap_or(input),
+                ds: &ds,
+                guide: &guide,
+                moments: &moments,
+                gaussian: &gaussian,
+                av: &av,
+                out: &out,
+            },
+            traced_input,
+        );
     }
     out
 }
@@ -464,10 +354,6 @@ fn lut(cx: &mut Cx<'_>, s: &DevelopSettings) -> Buf {
     data.extend((-4096..=4096).map(|i| (1. / (1. + (-60. * 0.5 * i as f64 / 4096.).exp())) as f32));
     cx.gpu.upload(&data.into_iter().map(f).collect::<Vec<_>>())
 }
-#[cfg(test)]
-fn uv_guided(cx: &mut Cx<'_>, uv: &Buf, target: &Buf, w: usize, h: usize, sigma: f32, eps: f32, brightness: bool) -> Buf {
-    uv_guided_cached(cx, uv, target, w, h, sigma, eps, brightness, &mut Cache::default(), 0, "test")
-}
 #[allow(clippy::too_many_arguments)]
 fn uv_guided_cached(
     cx: &mut Cx<'_>,
@@ -603,20 +489,9 @@ fn skin(cx: &mut Cx<'_>, img: &Buf, s: &DevelopSettings, w: usize, h: usize, ppl
 }
 
 #[allow(clippy::too_many_arguments)]
-fn tone_ab(
-    cx: &mut Cx<'_>,
-    pl: &Arc<Buf>,
-    w: usize,
-    h: usize,
-    sl: [f32; 2],
-    method: HsMethod,
-    cache: &mut Cache,
-    pk: u64,
-    scope: &str,
-    name: &str,
-) -> Arc<Buf> {
+fn tone_ab(cx: &mut Cx<'_>, pl: &Arc<Buf>, w: usize, h: usize, sl: [f32; 2], cache: &mut Cache, pk: u64, scope: &str, name: &str) -> Arc<Buf> {
     let slot = format!("{scope}/tone-ab/{name}");
-    let fk = key((pk, method, sl.map(f)));
+    let fk = key((pk, sl.map(f)));
     if let Some(b) = cache.find(&slot, fk) {
         return b;
     }
@@ -624,20 +499,7 @@ fn tone_ab(
         let zero = cx.zeroed(w * h * 2);
         return cache.put(slot, fk, zero);
     }
-    let field = match method {
-        HsMethod::LiTone => li_tone(cx, pl, w, h, sl, cache, pk, scope),
-        HsMethod::Eigf => {
-            let lum = cache.get(format!("{scope}/eigf-lum"), pk, || one(cx, "p_lum", w * h, &[], pl, w * h));
-            let filtered: Vec<_> = [0.005, 0.015, 0.045]
-                .into_iter()
-                .enumerate()
-                .map(|(i, frac)| {
-                    cache.get(format!("{scope}/eigf-base/{i}"), pk, || eigf(cx, &lum, w, h, (w.max(h) as f32 * frac).max(1.), 0.08, 3, 0.5))
-                })
-                .collect();
-            run(cx, "p_eigf_gain", w * h, &sl.map(f), [Some(&filtered[0]), Some(&filtered[1]), Some(&filtered[2]), None, None], w * h)
-        }
-    };
+    let field = li_tone(cx, pl, w, h, sl, cache, pk, scope);
     let ab = gain_ab(cx, pl, &field, w, h);
     cache.put(slot, fk, ab)
 }
@@ -651,7 +513,6 @@ fn tone_detail(
     info: &SourceInfo,
     proxy: Option<(&Arc<Buf>, usize, usize)>,
     clip: Option<&Buf>,
-    method: HsMethod,
     cache: &mut Cache,
     mut ik: u64,
     pk: u64,
@@ -672,13 +533,13 @@ fn tone_detail(
     if flags.tone
         && let Some((pl, pw, ph)) = &pl
     {
-        let tone_key = key((pk, method, sliders.map(f)));
-        let ab = tone_ab(cx, pl, *pw, *ph, sliders, method, cache, pk, scope, "main");
+        let tone_key = key((pk, sliders.map(f)));
+        let ab = tone_ab(cx, pl, *pw, *ph, sliders, cache, pk, scope, "main");
         let gain = up_gain(cx, &l, &ab, (w, h), (*pw, *ph));
         let nohl = (sliders[0] < 0. && clip.is_some()).then(|| {
             let mut sl = sliders;
             sl[0] = 0.;
-            let ab = tone_ab(cx, pl, *pw, *ph, sl, method, cache, pk, scope, "nohl");
+            let ab = tone_ab(cx, pl, *pw, *ph, sl, cache, pk, scope, "nohl");
             up_gain(cx, &l, &ab, (w, h), (*pw, *ph))
         });
         let outkey = key((ik, tone_key, info.clip_confidence.as_ref().map(|c| Arc::as_ptr(c) as usize)));
@@ -743,7 +604,7 @@ fn tone_detail(
         mode,
     ];
     let outkey = key((ik, p));
-    let gamut = cache.get("gamut", 0, || cx.gpu.upload(&ucs::gamut_lut().map(f)));
+    let gamut = cache.gamut(cx);
     let out = cache.get(format!("{scope}/detail-image"), outkey, || {
         run(cx, "p_detail_apply", n, &p, [Some(&img), cl.as_ref(), bands.as_ref(), Some(&l), Some(&gamut)], n * 3)
     });
@@ -766,7 +627,7 @@ fn colour(cx: &mut Cx<'_>, mut img: Arc<Buf>, s: &DevelopSettings, plan: &Plan<'
         ik = ok;
     }
     if flags.balance || flags.skin {
-        let gamut = cache.get("gamut", 0, || cx.gpu.upload(&ucs::gamut_lut().map(f)));
+        let gamut = cache.gamut(cx);
         if flags.balance {
             let ok = key((ik, format!("{:?}", (&s.color, &s.grading))));
             img = cache.get(format!("{scope}/balance-image"), ok, || balance(cx, &img, s, n, &gamut));
@@ -792,7 +653,6 @@ pub(crate) fn process(
     alpha: Option<&Buf>,
     info: &SourceInfo,
     plan: &Plan<'_>,
-    method: HsMethod,
     cache: &mut Cache,
 ) -> Arc<Buf> {
     let s = &*plan.settings;
@@ -825,7 +685,7 @@ pub(crate) fn process(
         proxy = proxy.map(|(b, w, h)| (cache.get("proxy-calibrated", scene_key, || one(cx, "p_calibrate", w * h, &words, &b, w * h * 3)), w, h));
     }
     let pp = proxy.as_ref().map(|(p, w, h)| (p, *w, *h));
-    let (next, ik) = tone_detail(cx, img, s, plan, info, pp, clip, method, cache, scene_key, scene_key, "global");
+    let (next, ik) = tone_detail(cx, img, s, plan, info, pp, clip, cache, scene_key, scene_key, "global");
     img = next;
     let (next, mut ik) = colour(cx, img, s, plan, cache, ik, "global");
     img = next;
@@ -843,6 +703,13 @@ pub(crate) fn process(
         let wb =
             (m.tools.wb.is_some() || m.adjust.temp != 0. || m.adjust.tint != 0.).then(|| lightcraft_pipeline::local::wb_change(from, to)).flatten();
         let flags = Stages::of(&d);
+        // Blends the layer result `q` into `img` through this mask's alpha plane.
+        let mix = |cx: &mut Cx<'_>, img: &Buf, ik: u64, q: &Buf, k: u64, alpha: &Buf| {
+            let out = run(cx, "p_mix", n, &[layout[mi].0, layout[mi].1.to_bits()], [Some(img), Some(q), Some(alpha), None, None], n * 3);
+            let ok =
+                key((ik, k, alpha_key, format!("{:?}", (&m.components, m.invert, m.refine)), lightcraft_pipeline::masks::mask_scale(m).to_bits()));
+            (Arc::new(out), ok)
+        };
         let mut q = img.clone();
         let mut qkey = ik;
         if let Some(mat) = wb {
@@ -854,29 +721,15 @@ pub(crate) fn process(
             qkey = key((ik, mat.map(|r| r.map(f))));
         }
         if wb.is_some() || flags.tone || flags.clarity || flags.texture || flags.structure {
-            let (q, k) = tone_detail(cx, q, &d, plan, info, pp, clip, method, cache, qkey, scene_key, &scope);
+            let (q, k) = tone_detail(cx, q, &d, plan, info, pp, clip, cache, qkey, scene_key, &scope);
             if let Some(alpha) = alpha {
-                img = Arc::new(run(cx, "p_mix", n, &[layout[mi].0, layout[mi].1.to_bits()], [Some(&img), Some(&q), Some(alpha), None, None], n * 3));
-                ik = key((
-                    ik,
-                    k,
-                    alpha_key,
-                    format!("{:?}", (&m.components, m.invert, m.refine)),
-                    lightcraft_pipeline::masks::mask_scale(m).to_bits(),
-                ));
+                (img, ik) = mix(cx, &img, ik, &q, k, alpha);
             }
         }
         if flags.equalizer || flags.balance || flags.skin {
             let (q, k) = colour(cx, img.clone(), &d, plan, cache, ik, &scope);
             if let Some(alpha) = alpha {
-                img = Arc::new(run(cx, "p_mix", n, &[layout[mi].0, layout[mi].1.to_bits()], [Some(&img), Some(&q), Some(alpha), None, None], n * 3));
-                ik = key((
-                    ik,
-                    k,
-                    alpha_key,
-                    format!("{:?}", (&m.components, m.invert, m.refine)),
-                    lightcraft_pipeline::masks::mask_scale(m).to_bits(),
-                ));
+                (img, ik) = mix(cx, &img, ik, &q, k, alpha);
             }
         }
     }
@@ -1055,13 +908,13 @@ pub(crate) mod tests {
             .flat_map(|i| [0.03 * (0.13 * (i % w) as f32).sin() + if i % w > 18 { 0.01 } else { 0. }, 0.04 * (0.17 * (i / w) as f32).cos()])
             .collect();
         let ub = g.upload(&uv.iter().copied().map(f).collect::<Vec<_>>());
-        let out = uv_guided(&mut cx, &ub, &ub, w, h, 7.3, 1e-5, false);
+        let out = uv_guided_cached(&mut cx, &ub, &ub, w, h, 7.3, 1e-5, false, &mut Cache::default(), 0, "test");
         let out: Vec<f32> = cx.read(&out, w * h * 2);
         let cpu = lightcraft_pipeline::colorequal::guided_uv(&uv, &uv, w, h, 7.3, 1e-5, false);
         assert!(error(&out, &cpu) < 5e-6, "UV guided {}", error(&out, &cpu));
     }
     #[test]
-    fn native_primary_render_matches_unchanged_cpu() {
+    fn native_primary_render_matches_cpu() {
         let gpu_device = device();
         let g = &*gpu_device;
         let _scope = crate::ctx::RenderScope::new(g);
@@ -1102,22 +955,18 @@ pub(crate) mod tests {
         s.skin_tone.uniformity = 80.;
         s.skin_tone.lightness = 25.;
         cases.push(("skin", s));
-        for method in [HsMethod::LiTone, HsMethod::Eigf] {
-            for (name, s) in &cases {
-                let cpu = lightcraft_pipeline::render_hs_candidate(&src, &info, s, &req, method);
-                let out = crate::render::render(g, &src, &info, s, &req, Some(&stages), None, method);
-                assert!(out.is_some(), "native render {name}");
-                let Some(out) = out else { return };
-                let differences: Vec<_> =
-                    out.image.data.iter().zip(&cpu.image.data).flat_map(|(a, b)| (0..3).map(move |c| a[c].abs_diff(b[c]) as f32)).collect();
-                let max = differences.iter().copied().fold(0., f32::max);
-                let mean = differences.iter().sum::<f32>() / differences.len() as f32;
-                eprintln!("{name} {method:?}: max {max}, mean {mean}");
-                if *name == "default" {
-                    assert_eq!(stages.primary_dispatches(), 0);
-                }
-                assert!(max <= 3. && mean < 0.5, "{name} {method:?}: max {max}, mean {mean}");
+        for (name, s) in &cases {
+            let cpu = lightcraft_pipeline::render(&src, &info, s, &req);
+            let Some(out) = crate::render::render(g, &src, &info, s, &req, Some(&stages), None) else { panic!("native render {name}") };
+            let differences: Vec<_> =
+                out.image.data.iter().zip(&cpu.image.data).flat_map(|(a, b)| (0..3).map(move |c| a[c].abs_diff(b[c]) as f32)).collect();
+            let max = differences.iter().copied().fold(0., f32::max);
+            let mean = differences.iter().sum::<f32>() / differences.len() as f32;
+            eprintln!("{name}: max {max}, mean {mean}");
+            if *name == "default" {
+                assert_eq!(stages.primary_dispatches(), 0);
             }
+            assert!(max <= 3. && mean < 0.5, "{name}: max {max}, mean {mean}");
         }
     }
     #[test]
@@ -1172,9 +1021,8 @@ pub(crate) mod tests {
                 }),
                 _ => {}
             }
-            let method = if step == 6 { HsMethod::Eigf } else { HsMethod::LiTone };
-            let cached = check_render(g, &src, &info, &s, &req, method, &cache);
-            let fresh = check_render(g, &src, &info, &s, &req, method, &crate::render::GpuStages::default());
+            let cached = check_render(g, &src, &info, &s, &req, &cache);
+            let fresh = check_render(g, &src, &info, &s, &req, &crate::render::GpuStages::default());
             assert_eq!(cached, fresh, "capture/lens/primary cache edit {step}");
         }
         assert!(errors.pop().is_none());
@@ -1187,13 +1035,10 @@ pub(crate) mod tests {
         info: &SourceInfo,
         s: &DevelopSettings,
         req: &RenderRequest,
-        method: HsMethod,
         cache: &crate::render::GpuStages,
     ) -> li_raster::Rgba8 {
-        let cpu = lightcraft_pipeline::render_hs_candidate(src, info, s, req, method);
-        let out = crate::render::render(g, src, info, s, req, Some(cache), None, method);
-        assert!(out.is_some());
-        let Some(out) = out else { return cpu.image };
+        let cpu = lightcraft_pipeline::render(src, info, s, req);
+        let out = crate::render::render(g, src, info, s, req, Some(cache), None).expect("native render");
         let mut max = 0u8;
         let mut sum = 0usize;
         for (a, b) in out.image.data.iter().zip(&cpu.image.data) {
@@ -1204,7 +1049,7 @@ pub(crate) mod tests {
             }
         }
         let mean = sum as f32 / (cpu.image.len() * 3) as f32;
-        assert!(max <= 3 && mean < 0.5, "{method:?} {}x{}: max {max}, mean {mean}", req.max_w, req.max_h);
+        assert!(max <= 3 && mean < 0.5, "{}x{}: max {max}, mean {mean}", req.max_w, req.max_h);
         out.image
     }
     #[test]
@@ -1237,9 +1082,7 @@ pub(crate) mod tests {
         s.light.whites = 40.;
         s.light.blacks = -20.;
         s.effects.clarity = 35.;
-        for method in [HsMethod::LiTone, HsMethod::Eigf, HsMethod::LiTone] {
-            check_render(g, &src, &info, &s, &req, method, &stages);
-        }
+        check_render(g, &src, &info, &s, &req, &stages);
         let map = lightcraft_pipeline::tone2::tone_map(&s, &info, s.light.contrast, 0., 0.);
         let c = src.get(150, 100).map(|v| v * (s.light.exposure as f32).exp2());
         let lab = li_color::perceptual::oklab_from_2020(lightcraft_pipeline::tone2::tone_px(&map, &map.method(), c));
@@ -1277,8 +1120,8 @@ pub(crate) mod tests {
             s.masks[0].invert = edit % 2 == 0;
             s.masks[0].refine = edit as f64 * 20.;
             s.light.highlights = -20. - edit as f64 * 20.;
-            let warm = check_render(g, &src, &info, &s, &req, HsMethod::LiTone, &stages);
-            let fresh = check_render(g, &src, &info, &s, &req, HsMethod::LiTone, &crate::render::GpuStages::default());
+            let warm = check_render(g, &src, &info, &s, &req, &stages);
+            let fresh = check_render(g, &src, &info, &s, &req, &crate::render::GpuStages::default());
             assert_eq!(warm, fresh);
         }
     }
@@ -1303,19 +1146,19 @@ pub(crate) mod tests {
         s.skin_tone.reference = Some([0.5, 0.045, 0.55f64.to_degrees()]);
         s.skin_tone.uniformity = 80.;
         s.skin_tone.lightness = 40.;
-        let edited = check_render(g, &src, &info, &s, &req, HsMethod::LiTone, &stages);
+        let edited = check_render(g, &src, &info, &s, &req, &stages);
         assert!(stages.primary_dispatches() > 0);
         s.skin_tone.uniformity = 0.;
         s.skin_tone.lightness = 0.;
         s.effects.clarity_mode = ClarityMode::Punch;
         s.grading.shadows.hue = 200.;
-        let identity = check_render(g, &src, &info, &s, &req, HsMethod::LiTone, &stages);
+        let identity = check_render(g, &src, &info, &s, &req, &stages);
         assert_ne!(edited, identity);
         assert_eq!(stages.primary_dispatches(), 0);
         let finish_only: [fn(&mut DevelopSettings, f64); 2] = [|s, v| s.light.whites = v, |s, v| s.light.blacks = v];
         for set in finish_only {
             set(&mut s, 60.);
-            assert_ne!(check_render(g, &src, &info, &s, &req, HsMethod::LiTone, &stages), identity);
+            assert_ne!(check_render(g, &src, &info, &s, &req, &stages), identity);
             assert_eq!(stages.primary_dispatches(), 0, "Whites and Blacks reshape the finish tone map");
             set(&mut s, 0.);
         }
@@ -1334,10 +1177,10 @@ pub(crate) mod tests {
         ];
         for set in setters {
             set(&mut s, 20.);
-            check_render(g, &src, &info, &s, &req, HsMethod::LiTone, &stages);
+            check_render(g, &src, &info, &s, &req, &stages);
             assert!(stages.primary_dispatches() > 0);
             set(&mut s, 0.);
-            assert_eq!(check_render(g, &src, &info, &s, &req, HsMethod::LiTone, &stages), identity);
+            assert_eq!(check_render(g, &src, &info, &s, &req, &stages), identity);
             assert_eq!(stages.primary_dispatches(), 0);
         }
     }
@@ -1353,7 +1196,7 @@ pub(crate) mod tests {
         s.mixer.orange.lum = 20.;
         s.skin_tone.reference = Some([0.5, 0.045, 32.]);
         s.skin_tone.uniformity = 70.;
-        check_render(g, &src, &SourceInfo::default(), &s, &RenderRequest::fit(91, 65), HsMethod::LiTone, &crate::render::GpuStages::default());
+        check_render(g, &src, &SourceInfo::default(), &s, &RenderRequest::fit(91, 65), &crate::render::GpuStages::default());
         assert!(crate::ctx::take_failure().is_none(), "primary intermediates must fit the four-channel binding limit");
     }
 }

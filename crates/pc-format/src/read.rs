@@ -1,19 +1,20 @@
-//! Reading a whole file to open it: the read side of [`crate::atomic`].
+//! Reading a whole file to open it.
 //!
-//! What it adds over `std::fs::read` for multi-gigabyte PSB files:
-//!
-//! - **Bounded reads.** Each read asks for at most [`READ_CHUNK`] bytes. `std` asks Windows for up
-//!   to 4 GiB in one `ReadFile`, and some file systems (exFAT, network redirectors) reject a read
-//!   that large with `ERROR_INVALID_PARAMETER` ("The parameter is incorrect", #375).
-//! - **A clear out-of-memory error.** The buffer is reserved up front with `try_reserve_exact`,
-//!   and a file larger than the memory available says how much it needed.
+//! [`read_file`] refuses network and device paths and anything that is not a regular file within
+//! [`MAX_FILE_BYTES`]; [`read_all`] reads a file that is already open. Both hand the read to
+//! `li_fs::read`, which reads in bounded chunks rather than through `std::fs::read`: `std` asks
+//! Windows for up to 4 GiB in one `ReadFile`, and some file systems (exFAT, network redirectors)
+//! reject a read that large with `ERROR_INVALID_PARAMETER` ("The parameter is incorrect", #375).
+//! The buffer is reserved up front, so a file larger than the memory available is an
+//! out-of-memory error.
 //!
 //! On `wasm32` there is no file system and every call returns the `std` "unsupported" error.
 
+use lightcraft_sysmem::jobs::Interrupt;
 use std::io::{self, Read};
 use std::path::Path;
 
-/// Largest single read: big enough that a 5 GB file takes under a hundred reads.
+/// Read size asked of `li_fs::read`, which caps each read at 1 MiB.
 pub const READ_CHUNK: usize = 64 << 20;
 
 /// Input bytes retained by one import.
@@ -59,31 +60,7 @@ pub fn read_file_with(path: &Path, chunk: usize) -> io::Result<Vec<u8>> {
 /// Read `reader` to its end in reads of at most [`READ_CHUNK`] bytes, for an already open file
 /// (a capability-scoped handle, say). `size_hint` (the file's length) sizes the buffer up front.
 pub fn read_all(reader: &mut impl Read, size_hint: u64) -> io::Result<Vec<u8>> {
-    read_all_with(reader, size_hint, READ_CHUNK)
-}
-
-fn read_all_with(reader: &mut impl Read, size_hint: u64, chunk: usize) -> io::Result<Vec<u8>> {
-    // The hint only sizes the buffer: a file that grows or shrinks while being read is still read
-    // to its end.
-    if size_hint > MAX_FILE_BYTES {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Input exceeds the file memory limit"));
-    }
-    let mut buf = buffer_for(size_hint)?;
-    let chunk = u64::try_from(chunk.max(1)).unwrap_or(u64::MAX);
-    loop {
-        let room = MAX_FILE_BYTES.saturating_sub(buf.len() as u64);
-        if room == 0 {
-            let mut probe = [0];
-            if reader.read(&mut probe)? != 0 {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "Input exceeds the file memory limit"));
-            }
-            break;
-        }
-        if reader.take(chunk.min(room)).read_to_end(&mut buf)? == 0 {
-            break;
-        }
-    }
-    Ok(buf)
+    li_fs::read::all(reader, size_hint, MAX_FILE_BYTES, READ_CHUNK, &Interrupt::NONE)
 }
 
 /// An empty buffer with room for `len` bytes, or an `OutOfMemory` error saying how much was needed.
@@ -171,6 +148,11 @@ mod bounded_read_regressions {
     fn saved_file_admission_matches_the_reader_boundary() {
         assert!(admit_output_size(MAX_FILE_BYTES).is_ok());
         assert!(admit_output_size(MAX_FILE_BYTES + 1).is_err());
+    }
+    #[test]
+    fn an_open_reader_with_an_oversized_hint_is_refused_before_reading() {
+        let e = read_all(&mut std::io::Cursor::new(b"abc"), MAX_FILE_BYTES + 1).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
     }
     #[test]
     fn devices_and_network_paths_are_rejected_before_open() {

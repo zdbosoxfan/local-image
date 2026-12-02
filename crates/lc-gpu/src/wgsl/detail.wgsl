@@ -4,11 +4,6 @@
 fn drgb(i:u32)->vec3<f32> {return vec3<f32>(a[i*3u],a[i*3u+1u],a[i*3u+2u]);}
 fn dput(i:u32,v:vec3<f32>) {dst[i*3u]=v.x;dst[i*3u+1u]=v.y;dst[i*3u+2u]=v.z;}
 fn dpow(x:f32,e:f32)->f32 {if(x<=0.0){return 0.0;}return pow(x,e);}
-fn matrix_at(offset:u32,v:vec3<f32>)->vec3<f32> {
-    return vec3<f32>(pf(offset)*v.x+pf(offset+1u)*v.y+pf(offset+2u)*v.z,
-        pf(offset+3u)*v.x+pf(offset+4u)*v.y+pf(offset+5u)*v.z,
-        pf(offset+6u)*v.x+pf(offset+7u)*v.y+pf(offset+8u)*v.z);
-}
 // b: device-resolved VST metadata (a,b,p,bias,wb,to9,from9).
 fn vst_matrix(offset:u32,v:vec3<f32>)->vec3<f32> {
     return vec3<f32>(b[offset]*v.x+b[offset+1u]*v.y+b[offset+2u]*v.z,
@@ -98,16 +93,7 @@ fn nr_join(@builtin(global_invocation_id) g:vec3<u32>,@builtin(num_workgroups) n
     else if(pu(1u)==0u){out=f*y/fy;}
     dput(i,out);
 }
-// a guide RGB,b input plane; P:n,mode (0 mean4,1 moments9).
-@compute @workgroup_size(256)
-fn haze_moments(@builtin(global_invocation_id) g:vec3<u32>,@builtin(num_workgroups) nw:vec3<u32>) {
-    let i=lin_index(g,nw);if(i>=pu(0u)){return;}
-    let v=drgb(i);let p=b[i];
-    if(pu(1u)==0u){dst[i*4u]=p;dst[i*4u+1u]=v.x;dst[i*4u+2u]=v.y;dst[i*4u+3u]=v.z;}
-    else {let values=array<f32,9>(v.x*p,v.y*p,v.z*p,v.x*v.x,v.x*v.y,v.x*v.z,v.y*v.y,v.y*v.z,v.z*v.z);
-        for(var k=0u;k<9u;k++){dst[i*9u+k]=values[k];}}
-}
-// a mean4,b moments9; P:n,eps.
+// Guided-filter (a_rgb,b) from box means: inp input, r/gg/blue guide, v[0..3] guide*input, v[3..9] guide products.
 fn haze_coeff(inp:f32,r:f32,gg:f32,blue:f32,v:array<f32,9>,eps:f32)->vec4<f32> {
     let rr=v[3]-r*r+eps;let rg=v[4]-r*gg;let rb=v[5]-r*blue;
     let g2=v[6]-gg*gg+eps;let gb=v[7]-gg*blue;let bb=v[8]-blue*blue+eps;
@@ -122,11 +108,6 @@ fn haze_coeff(inp:f32,r:f32,gg:f32,blue:f32,v:array<f32,9>,eps:f32)->vec4<f32> {
     }
     return vec4<f32>(ar,ag,ab,b0);
 }
-@compute @workgroup_size(256)
-fn haze_solve(@builtin(global_invocation_id) g:vec3<u32>,@builtin(num_workgroups) nw:vec3<u32>) {
-    let i=lin_index(g,nw);if(i>=pu(0u)){return;}var v:array<f32,9>;for(var k=0u;k<9u;k++){v[k]=b[i*9u+k];}
-    let q=haze_coeff(a[i*4u],a[i*4u+1u],a[i*4u+2u],a[i*4u+3u],v,pf(1u));for(var k=0u;k<4u;k++){dst[i*4u+k]=q[k];}
-}
 // RGB guide means/covariances are shared by both transmission signs.
 @compute @workgroup_size(256)
 fn haze_guide_moments(@builtin(global_invocation_id) g:vec3<u32>,@builtin(num_workgroups) nw:vec3<u32>) {
@@ -137,6 +118,7 @@ fn haze_guide_moments(@builtin(global_invocation_id) g:vec3<u32>,@builtin(num_wo
 fn haze_input_moments(@builtin(global_invocation_id) g:vec3<u32>,@builtin(num_workgroups) nw:vec3<u32>) {
     let i=lin_index(g,nw);if(i>=pu(0u)){return;}let v=drgb(i);let p=b[i];let q=vec4<f32>(p,v*p);for(var k=0u;k<4u;k++){dst[i*4u+k]=q[k];}
 }
+// a guide moments9,b input moments4; P:n,eps.
 @compute @workgroup_size(256)
 fn haze_solve_shared(@builtin(global_invocation_id) g:vec3<u32>,@builtin(num_workgroups) nw:vec3<u32>) {
     let i=lin_index(g,nw);if(i>=pu(0u)){return;}var v:array<f32,9>;for(var k=0u;k<3u;k++){v[k]=b[i*4u+k+1u];}for(var k=3u;k<9u;k++){v[k]=a[i*9u+k];}

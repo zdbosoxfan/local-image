@@ -34,7 +34,7 @@ impl<'a> Histogram<'a> {
     }
 }
 
-/// Shared editor histogram shell. Uses exact RGB ribbons and retains its inherited scope style.
+/// Shared editor histogram shell: exact RGB ribbons in the editor scope style.
 pub fn editor(ui: &mut egui::Ui, h: Histogram<'_>, height: f32, label: &str) -> egui::Response {
     let t = Tokens::get(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width().max(1.0), height.max(1.0)), egui::Sense::hover());
@@ -45,16 +45,16 @@ pub fn editor(ui: &mut egui::Ui, h: Histogram<'_>, height: f32, label: &str) -> 
     response
 }
 
-pub const EDITOR_INSET: f32 = 4.0;
-pub const LIBRARY_HEIGHT: f32 = 118.0;
-pub const LIBRARY_PLOT_TOP: f32 = 6.0;
-pub const LIBRARY_METADATA_HEIGHT: f32 = 26.0;
-pub const CLIP_INDICATOR_INSET: f32 = 12.0;
-pub const CLIP_INDICATOR_TOP: f32 = 10.0;
-pub const CLIP_INDICATOR_SIZE: egui::Vec2 = egui::vec2(14.0, 12.0);
-pub const CLIP_INDICATOR_RADIUS: f32 = 2.0;
-pub const CLIP_THRESHOLD: f32 = 0.003;
-pub const LIBRARY_LINE_WIDTH: f32 = 1.5;
+const EDITOR_INSET: f32 = 4.0;
+const LIBRARY_HEIGHT: f32 = 118.0;
+const LIBRARY_PLOT_TOP: f32 = 6.0;
+const LIBRARY_METADATA_HEIGHT: f32 = 26.0;
+const CLIP_INDICATOR_INSET: f32 = 12.0;
+const CLIP_INDICATOR_TOP: f32 = 10.0;
+const CLIP_INDICATOR_SIZE: egui::Vec2 = egui::vec2(14.0, 12.0);
+const CLIP_INDICATOR_RADIUS: f32 = 2.0;
+const CLIP_THRESHOLD: f32 = 0.003;
+const LIBRARY_LINE_WIDTH: f32 = 1.5;
 
 /// Library histogram shell, including the accessible clipping toggle. The caller retains metadata
 /// and clipping semantics; preview histograms still use display-bin endpoint counts.
@@ -114,7 +114,7 @@ fn smooth(bins: Bins<'_>) -> [f32; BINS] {
     })
 }
 
-/// Library profile: inherited square-root display scale, luma fill and neutral greyscale trace.
+/// Library profile: square-root display scale, luma fill and neutral greyscale trace.
 /// Only display curves are filtered. Histogram/clipping statistics are never changed.
 pub fn paint_library(p: &egui::Painter, plot: Rect, h: Histogram<'_>, t: &Tokens) {
     if !plot.is_finite() || !plot.is_positive() || !plot.size().is_finite() {
@@ -289,13 +289,6 @@ pub fn paint_sample(painter: &egui::Painter, rect: Rect, rgb: [f32; 3], t: &Toke
 }
 
 #[cfg(test)]
-#[path = "../tests/reference/histogram_editor.rs"]
-pub(crate) mod previous_editor;
-#[cfg(test)]
-#[path = "../tests/reference/histogram_library.rs"]
-pub(crate) mod previous_library;
-
-#[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
 struct Fixture {
     channels: [[u64; BINS]; 3],
@@ -444,55 +437,6 @@ mod tests {
         assert!(!covers(&m, pos2(180.5, 85.0)), "a real empty tonal range must stay empty");
         assert_eq!(h, original, "display filtering must never change raw statistics");
     }
-    #[test]
-    fn histogram_frozen_editor_and_library_shape_parity() {
-        let ctx = egui::Context::default();
-        let shapes = |paint: &dyn Fn(&egui::Painter)| {
-            let mut output = ctx.run_ui(Default::default(), |ui| paint(ui.painter()));
-            output.textures_delta.clear();
-            output.shapes
-        };
-        let samples: [[[u32; BINS]; 3]; 5] = std::array::from_fn(|sample| {
-            std::array::from_fn(|c| {
-                std::array::from_fn(|i| match sample {
-                    0 => 0,
-                    1 => {
-                        if i == 0 || i == 255 {
-                            100_000
-                        } else {
-                            10
-                        }
-                    }
-                    2 => (i * 73 % 41) as u32,
-                    3 => ((i * (c + 1) * 73 + c * 37) % 101) as u32,
-                    _ => {
-                        if (30..220).contains(&i) && i % 3 == 0 {
-                            100
-                        } else {
-                            0
-                        }
-                    }
-                })
-            })
-        });
-        for channels in samples {
-            let wide = channels.map(|channel| channel.map(u64::from));
-            let luma = channels[1];
-            for kind in ThemeKind::ALL {
-                let t = Tokens::for_kind(kind);
-                for width in [250.0, 400.0] {
-                    let rect = Rect::from_min_max(pos2(8.0, 8.0), pos2(width - 8.0, 108.0));
-                    let old = shapes(&|p| previous_editor::paint(p, rect, &wide, &t));
-                    let new = shapes(&|p| paint_rgb(p, rect, Histogram::u64(&wide, None), &t));
-                    assert_eq!(format!("{old:?}"), format!("{new:?}"), "editor {kind:?}/{width}");
-                    let old = shapes(&|p| previous_library::paint(p, rect, &channels, &luma));
-                    let new = shapes(&|p| paint_library(p, rect, Histogram::u32(channels.each_ref().map(|c| c.as_slice()), Some(&luma)), &t));
-                    assert_eq!(format!("{old:?}"), format!("{new:?}"), "library {kind:?}/{width}");
-                }
-            }
-        }
-    }
-
     #[test]
     fn histogram_short_legacy_bins_are_zero_padded_without_panics() {
         let short = Histogram::u32([&[1, 2], &[], &[3]], Some(&[]));

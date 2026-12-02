@@ -51,16 +51,14 @@ impl Weights {
                 Some("F32") => DType::F32,
                 other => return Err(Error::Model(format!("{name}: unsupported dtype {other:?} (the SAM 3 checkpoint is F32)"))),
             };
-            let shape: Vec<usize> = v
-                .get("shape")
-                .and_then(|s| s.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).collect())
-                .unwrap_or_default();
+            let shape: Option<Vec<usize>> =
+                v.get("shape").and_then(|s| s.as_array()).and_then(|a| a.iter().map(|x| x.as_u64().and_then(|x| usize::try_from(x).ok())).collect());
+            let Some(shape) = shape else { return Err(Error::Model(format!("{name}: bad shape"))) };
             let offsets: Vec<u64> =
                 v.get("data_offsets").and_then(|s| s.as_array()).map(|a| a.iter().filter_map(|x| x.as_u64()).collect()).unwrap_or_default();
             let [start, end] = offsets[..] else { return Err(Error::Model(format!("{name}: bad data_offsets"))) };
-            let want = shape.iter().try_fold(dtype.size_in_bytes(), |a, d| a.checked_mul(*d));
-            if end.checked_sub(start) != want.map(|w| w as u64) {
+            let want = shape.iter().try_fold(dtype.size_in_bytes(), |a, d| a.checked_mul(*d)).and_then(|w| u64::try_from(w).ok());
+            if want.is_none() || end.checked_sub(start) != want {
                 return Err(Error::Model(format!("{name}: size does not match its shape")));
             }
             // the bytes must be in the file (a damaged or truncated download fails here, not later)
@@ -146,6 +144,21 @@ mod tests {
         assert!(Weights::open(&p).is_err());
         for f in [ok, short, huge, wrap, p] {
             let _ = std::fs::remove_file(f);
+        }
+    }
+
+    #[test]
+    fn malformed_shapes_are_refused() {
+        for (name, header) in [
+            ("nonint", r#"{"a":{"dtype":"F32","shape":[2,"x"],"data_offsets":[0,8]}}"#),
+            ("noshape", r#"{"a":{"dtype":"F32","data_offsets":[0,4]}}"#),
+            // the byte count overflows and the offsets run backwards
+            ("overflow", r#"{"a":{"dtype":"F32","shape":[4294967296,4294967296],"data_offsets":[16,0]}}"#),
+        ] {
+            let p = write(name, header, 16);
+            let r = Weights::open(&p);
+            let _ = std::fs::remove_file(&p);
+            assert!(r.err().is_some_and(|e| e.to_string().contains("shape")), "{name} was accepted");
         }
     }
 }

@@ -40,7 +40,8 @@
 	Exported {} point curve preset{}	Экспортировано {0} пресет{1:.0} точечной кривой
 	Exported {} preset{}	Экспортировано {0} пресет{1:.0}
 	Exporting {} of {total}	Экспорт {} из {total}
-	Filter bar — {active} active filter{}	Панель фильтров — {active} активных фильтр{0:.0}
+	Filter bar — {active} active filter	Панель фильтров — активных фильтров: {active}
+	Filter bar — {active} active filters	Панель фильтров — активных фильтров: {active}
 	Follows {name}	Подписан на {name}
 	Healed {n} dust spot{}	Устранено {n} пятен пыли{0:.0}
 	Import cancelled · {} photo{} added	Импорт отменён · добавлено {0} фото{1:.0}
@@ -50,6 +51,7 @@
 	Imported {} photo{}	Импортировано {0} фото{1:.0}
 	Label Set: {name}	Набор этикеток: {name}
 	Learned from {n} corrections	Обучено на {n} исправлениях
+	Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.	Local Image пока не умеет декодировать этот вариант RAW ({}). Вы редактируете встроенный в файл JPEG-просмотр камеры, в котором уже применены стиль изображения камеры (например, «Монохром») и баланс белого.
 	Matches: {}	Совпадений: {}
 	Merging… {stage} {:.0}%	Объединение… {stage} {:.0}%
 	Move {what} to Recently Deleted?	Переместить {what} в «Недавно удалённые»?
@@ -132,7 +134,8 @@
 	Delete "{label}"	Удалить "{label}"
 	Delete "{label}" (and the mask)	Удалить "{label}" (и маску)
 	Duplicate "{label}"	Дублировать "{label}"
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	Изменений в памяти, не записанных на диск: {n}{:.0}. Ошибка: {e}\nLocal Image повторяет попытку автоматически; если выйти сейчас, изменения будут потеряны{:.0}.
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	Изменений в памяти, не записанных на диск: {n}. Ошибка: {e}\nLocal Image повторяет попытку автоматически; если выйти сейчас, изменения будут потеряны.
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	Изменений в памяти, не записанных на диск: {n}. Ошибка: {e}\nLocal Image повторяет попытку автоматически; если выйти сейчас, изменения будут потеряны.
 	{start}–{end} · {n} photos	{start}–{end} · {n} фото
 	Skipped {n} headshots without exactly one face	Skipped {n} headshots without exactly one face
 	Faces: {done} of {total}	Faces: {done} of {total}
@@ -143,3 +146,44 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	Для умной сортировки нужна однократная загрузка {size} МБ. Она работает на этом компьютере; ваши фотографии никуда не отправляются.
+	Painting “{k}”: click photos to add or remove it · Esc stops	Назначение «{k}»: щёлкайте по фото, чтобы добавить или снять его · Esc — завершить
+	Couldn't open the editor: {e}	Не удалось открыть редактор: {e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name} открыт для редактирования без несохранённой работы в композитинге и объединён в стопку с оригиналом
+	{name} opened for editing; it is stacked with the original	{name} открыт для редактирования и объединён в стопку с оригиналом
+	 ({unsure} with several look-alike files: use Locate)	 (из них с несколькими похожими файлами: {unsure} — используйте «Найти фото»)
+	Found {n} missing photo{}; {left} still missing{unsure}	Найдено отсутствующих фото: {n}{:.0}; всё ещё отсутствует: {left}{unsure}
+	Tagged {n} photo{} from the tracklog	Привязано по треку фото: {n}{:.0}
+	; {outside} outside its time range	; вне временного диапазона трека: {outside}
+	; {kept} already had a location	; уже имели местоположение: {kept}
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	Импортировано профилей: {profiles}{:.0} (Обозреватель профилей ▸ их группы)
+	+{} more	+{} ещё
+	Filtered: {label}	Отфильтровано: {label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	Пакет HDR: добавлено {completed} · с ошибкой {failed} · фото вне групп: {skipped}
+	HDR batch cancelled: {completed} added	Пакет HDR отменён: добавлено {completed}
+	HDR batch failed: {e}	Ошибка пакета HDR: {e}
+	{} HDR merges added	Добавлено объединений HDR: {}
+	{} photos · exposures {} EV	Фото: {} · экспозиции {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	Серии брекетинга: {groups} · фото вне групп: {skipped}
+	{task} cancelled	{task}: отменено
+	{task} failed	{task}: ошибка
+	Assisted Culling complete: {scored} scored, {failed} failed	Ассистируемый отбор завершён: оценено {scored}, с ошибкой {failed}
+	Couldn't open Compositing: {e}	Не удалось открыть Композитинг: {e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	Фото с несохраненной работой в Композитинге, которую этот экспорт не включает: {count}. Сначала сохраните ее в Композитинге.
+	{count} files already exist in the destination. What should the export do?	Файлы, которые уже есть в месте назначения: {count}. Что следует сделать при экспорте?
+	Moved; {n} photo(s) relinked	Перемещено; перепривязано фото: {n}
+	{op}{label} (inverted)	{op}{label} (инвертировано)
+	{n} samples	Образцов: {n}
+	Pet Eye {i} of {n}	Глаза животных {i} из {n}
+	Red Eye {i} of {n}	Красные глаза {i} из {n}
+	Virtual copy “{name}” of {of}	Виртуальная копия «{name}» — оригинал: {of}
+	Focus {score:.0}	Фокус {score:.0}
+	{percent:.0}% clipped	{percent:.0}% отсечено
+	{pid} (missing)	{pid} (отсутствует)
+	GPU: {name}	GPU: {name}
+	{path}  (library default)	{path}  (по умолчанию для библиотеки)
+	Smart previews folder changed; moved {n}	Папка смарт-превью изменена; перемещено: {n}
+	Smart previews folder changed; deleted {n}	Папка смарт-превью изменена; удалено: {n}
+	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	Не удалось записать на диск 1 изменение: {e}\nЕсли выйти сейчас, оно будет потеряно.
+	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	Не удалось записать на диск изменения ({n}): {e}\nЕсли выйти сейчас, они будут потеряны.
+	{name} — show their photos	{name} — показать фотографии
+	Showing recent results; {n} older notices were removed from this session history.	Показаны последние результаты; из истории этого сеанса удалено старых уведомлений: {n}.

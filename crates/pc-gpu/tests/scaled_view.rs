@@ -1,42 +1,18 @@
-pub use photocraft_compose::{Buffer, cmyk_space, effects, fill_frame, gradient_fill, masks, pattern, render, render_tiled};
-pub use photocraft_gpu::*;
-pub use wgpu;
-#[path = "../../pc-compose/src/scaled_view.rs"]
-pub mod cpu;
-#[path = "../src/scaled_view.rs"]
-pub mod scaled;
+use photocraft_compose::{Buffer, scaled_view as cpu};
 use photocraft_doc::{
     Color, ColorMode, Document, Effect, Fill, Layer, LayerContent, LayerMask, Path, SampleType, ShapeLayer, ShapeStroke, Size, Subpath, VectorMask,
 };
 use photocraft_geom::Rect;
+pub use photocraft_gpu::*;
 use std::collections::HashMap;
+pub use wgpu;
 
 #[test]
 #[ignore = "required RTX 5090 Vulkan acceptance; see docs/GPU-VALIDATION.md"]
 fn scaled_view_rtx5090_vulkan_mixed_masks_clips_effects_tiled_parity() {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN },
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        force_fallback_adapter: false,
-        compatible_surface: None,
-        ..Default::default()
-    }))
-    .expect("RTX Vulkan adapter required");
-    let info = adapter.get_info();
-    #[cfg(not(target_os = "macos"))]
-    assert!(info.name.contains("RTX 5090"), "{info:?}");
-    assert_eq!(info.backend, if cfg!(target_os = "macos") { wgpu::Backend::Metal } else { wgpu::Backend::Vulkan });
-    #[cfg(not(target_os = "macos"))]
-    assert_eq!(info.device_type, wgpu::DeviceType::DiscreteGpu);
-    #[cfg(target_os = "macos")]
-    assert_ne!(info.device_type, wgpu::DeviceType::Cpu, "hardware Metal adapter required");
-    assert_eq!(Compositor::preferred_acc_format(&adapter), wgpu::TextureFormat::Rgba32Float);
-    eprintln!("scaled compositor GPU {info:?}");
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() }))
-        .expect("required GPU device");
+    let gpu = li_testkit::gpu::hardware_device_with("scaled compositor", |a| wgpu::DeviceDescriptor { required_limits: a.limits(), ..Default::default() });
+    assert_eq!(Compositor::preferred_acc_format(&gpu.adapter), wgpu::TextureFormat::Rgba32Float);
+    let (device, queue) = (gpu.device, gpu.queue);
     let mut d = Document::new("mixed scaled parity", Size::new(96, 80), ColorMode::Rgb, SampleType::U8);
     let shape = ShapeLayer {
         path: Path::new(vec![Subpath::polygon(&[(12.25, 13.5), (76.5, 15.25), (72.0, 63.25), (15.5, 62.25)])]),
@@ -65,13 +41,7 @@ fn scaled_view_rtx5090_vulkan_mixed_masks_clips_effects_tiled_parity() {
         let expected = cpu::flatten_scaled(&d, d.bounds(), s).unwrap().buffer();
         let actual = render_to_vec(&mut comp, &device, &queue, &projected, rect).unwrap();
         let check = |a: &[[f32; 4]], b: &[[f32; 4]]| {
-            assert_eq!(a.len(), b.len());
-            let mut max = 0.0f32;
-            for (a, b) in a.iter().zip(b) {
-                for c in 0..4 {
-                    max = max.max((a[c] * if c == 3 { 1.0 } else { a[3] } - b[c] * if c == 3 { 1.0 } else { b[3] }).abs());
-                }
-            }
+            let max = li_testkit::gpu::max_premultiplied_diff(a, b);
             eprintln!("scaled {s}x premultiplied max={max}");
             assert!(max <= 1.0 / 255.0, "{s}x premultiplied max={max}");
         };

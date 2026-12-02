@@ -1,4 +1,4 @@
-//! local-image: hair-grade alpha matting from a trimap, and foreground colour estimation.
+//! Hair-grade alpha matting from a trimap, and foreground colour estimation.
 //!
 //! * **Closed-form matting** (A. Levin, D. Lischinski, Y. Weiss, "A Closed-Form Solution to Natural
 //!   Image Matting", PAMI 2008), as in GIMP/GEGL's `matting-levin`, but solved **matrix-free**
@@ -13,7 +13,7 @@
 //! Trimaps use 0 = background, 1 = foreground, anything in between = unknown.
 
 use crate::RgbImage;
-use crate::matting::{box_mean, guided_filter_color};
+use crate::matting::{box_mean, guided_filter_color, sym3_cofactors};
 
 /// Matting parameters.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,16 +65,10 @@ impl Windows {
             let m = [mu[0][i] as f64, mu[1][i] as f64, mu[2][i] as f64];
             let e = eps as f64 / win;
             let s = |k: usize, a: usize, b: usize| ii[k][i] as f64 - m[a] * m[b];
-            let (rr, rg, rb, gg, gb, bb) = (s(0, 0, 0) + e, s(1, 0, 1), s(2, 0, 2), s(3, 1, 1) + e, s(4, 1, 2), s(5, 2, 2) + e);
-            let i00 = gg * bb - gb * gb;
-            let i01 = gb * rb - rg * bb;
-            let i02 = rg * gb - gg * rb;
-            let i11 = rr * bb - rb * rb;
-            let i12 = rb * rg - rr * gb;
-            let i22 = rr * gg - rg * rg;
-            let det = rr * i00 + rg * i01 + rb * i02;
-            let d = if det.abs() < 1e-30 { 0.0 } else { 1.0 / det };
-            for (k, v) in [i00, i01, i02, i11, i12, i22].into_iter().enumerate() {
+            let sigma = [s(0, 0, 0) + e, s(1, 0, 1), s(2, 0, 2), s(3, 1, 1) + e, s(4, 1, 2), s(5, 2, 2) + e];
+            let (cofactors, det) = sym3_cofactors(sigma);
+            let d = det.map_or(0.0, |det| 1.0 / det);
+            for (k, v) in cofactors.into_iter().enumerate() {
                 inv[k][i] = (v * d) as f32;
             }
         }

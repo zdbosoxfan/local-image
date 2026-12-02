@@ -78,9 +78,9 @@ pub enum EngineError {
     Catalog(#[from] lightcraft_catalog::CatalogError),
     /// The command's change is applied (in memory, undoable) but its journal records could not
     /// be written. They stay queued and are written by the next successful save.
-    #[error("saved in memory but not written to disk: {0}; LightCraft will retry")]
+    #[error("saved in memory but not written to disk: {0}; Local Image will retry")]
     NotSaved(String),
-    /// Another process (the app, `lightcraft-cli`, another computer) has the library open.
+    /// Another process (the app, `local-image-cli`, another computer) has the library open.
     #[error("{0}")]
     LibraryInUse(String),
     #[error("{0}")]
@@ -981,6 +981,8 @@ pub fn json_delta(old: &Value, new: &Value) -> Option<Value> {
 }
 
 #[cfg(test)]
+mod test_log;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_color;
@@ -996,6 +998,8 @@ mod tests_gpu;
 mod tests_import;
 #[cfg(test)]
 mod tests_import_move;
+#[cfg(test)]
+mod tests_import_profiles;
 #[cfg(test)]
 mod tests_layers;
 #[cfg(test)]

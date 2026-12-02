@@ -1,11 +1,11 @@
-//! Original Local Image V1-Q reference gates, using the existing independent vector metrics.
+//! Original Local Image reference gates, using the existing independent vector metrics.
 //! Inputs are resolved, disjoint filled regions; this module does not perform path operations.
 use crate::vector;
 use photocraft_doc::{Path, PathOp};
 use photocraft_geom::{Affine, Rect};
 use std::collections::BTreeMap;
 
-/// Golden tolerances from vector-quality-plan A.2. Hausdorff is in document pixels.
+/// Golden tolerances. Hausdorff is in document pixels.
 #[derive(Clone, Copy, Debug)]
 pub struct Thresholds {
     pub relative_area: f64,
@@ -94,7 +94,7 @@ pub fn compare_regions(actual: &[Path], reference: &[Path], view: Affine, rect: 
         iou: coverage_iou(&coverage(actual)?, &coverage(reference)?)?,
         actual_nodes: vector::node_count(&ap),
         reference_nodes: vector::node_count(&bp),
-        crossings: actual.iter().map(|p| vector::self_intersections(p).len()).sum(),
+        crossings: actual.iter().map(|p| vector::self_intersections(p).map(|c| c.len())).sum::<Result<_, _>>()?,
     })
 }
 
@@ -169,14 +169,13 @@ pub fn check_ratchet(cases: &[(String, Outcome)], ratchet: &[(String, String)], 
 }
 
 #[cfg(test)]
-#[path = "../tests/vector_geometry/gates.rs"]
 mod tests;
 
 #[cfg(test)]
 mod coverage_regression {
     use super::*;
     #[test]
-    fn geometry31_coverage_iou_preserves_half_pixel_boundaries_and_detects_loss() -> Result<(), String> {
+    fn coverage_iou_preserves_half_pixel_boundaries_and_detects_loss() -> Result<(), String> {
         assert!(coverage_iou(&[0.5, 0.5], &[0.5 - 1e-7, 0.5 + 1e-7])? > 0.999);
         assert!(coverage_iou(&[0.5, 0.5], &[0.4, 0.6])? < 0.999);
         assert_eq!(coverage_iou(&[0., 0.], &[0., 0.])?, 1.);

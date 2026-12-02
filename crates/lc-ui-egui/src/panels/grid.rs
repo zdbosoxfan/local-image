@@ -1083,7 +1083,7 @@ fn navigate(app: &mut LightcraftApp, ctx: &egui::Context, ids: &[PhotoId], layou
 mod tests {
     use super::*;
     #[test]
-    fn bugfix_develop_context_copy_uses_clicked_selected_photo() {
+    fn context_copy_uses_clicked_selected_photo() {
         let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
         let ids = app.session.visible_cloned();
         app.run("library.select", json!({"ids":[ids[1].0]})).unwrap();
@@ -1094,7 +1094,7 @@ mod tests {
     }
 
     #[test]
-    fn bugfix_save_u006_context_delete_uses_the_same_confirmation() {
+    fn context_delete_uses_the_same_confirmation() {
         let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
         let photo = app.session.active().unwrap();
         run_context(&mut app, photo, "photo.delete", json!({})).unwrap();

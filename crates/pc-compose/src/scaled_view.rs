@@ -3,6 +3,7 @@
 use photocraft_doc::{DocId, Document, Effect, Fill, FillCache, FxPaint, Layer, LayerContent, LayerId, LayerMask};
 use photocraft_geom::{Affine, Rect, Size};
 use photocraft_raster::Surface;
+use photocraft_vector::view::{project_shape, scale_paint};
 use std::collections::HashMap;
 
 pub const MAX_VIEW_PIXELS: u64 = 16_777_216;
@@ -118,13 +119,6 @@ pub fn sample_surface(source: &Surface, scale: f64, clip: Rect) -> Result<Surfac
     Ok(out)
 }
 
-fn paint(fill: &mut Fill, s: f32) {
-    if let Fill::Pattern { scale, phase, .. } = fill {
-        *scale *= s;
-        phase.0 *= s;
-        phase.1 *= s;
-    }
-}
 fn fx_paint(p: &mut FxPaint, s: f32) {
     if let FxPaint::Pattern { scale, .. } = p {
         *scale *= s;
@@ -275,43 +269,13 @@ pub fn legacy_projector(doc: &Document, l: &Layer, scale: f64, clip: Rect) -> Re
             if l.vector.appearance.is_some() || !l.vector.corners.is_empty() {
                 return Err(ViewError("enhanced shape projection provider required".into()));
             }
-            if sh.path.subpaths.iter().flat_map(|p| &p.knots).any(|k| {
-                [k.anchor, k.in_ctrl, k.out_ctrl]
-                    .iter()
-                    .any(|p| !p.x.is_finite() || !p.y.is_finite() || p.x.abs().max(p.y.abs()) * scale > f64::from(i32::MAX / 4))
-            }) {
-                return Err(ViewError("invalid display geometry".into()));
-            }
-            if let Some(st) = &sh.stroke {
-                let width = f64::from(st.width) * scale;
-                let limit = f64::from(i32::MAX / 4);
-                if !width.is_finite()
-                    || width < 0.0
-                    || !st.miter_limit.is_finite()
-                    || width * f64::from(st.miter_limit.max(1.0)) > limit
-                    || !st.dash_offset.is_finite()
-                    || f64::from(st.dash_offset).abs() * width > limit
-                    || st.dashes.iter().any(|d| !d.is_finite() || *d < 0.0 || f64::from(*d) * width > limit)
-                {
-                    return Err(ViewError("invalid display stroke".into()));
-                }
-            }
+            let projected = project_shape(sh, scale).map_err(|e| ViewError(e.into()))?;
             if sh.fill.as_ref().is_some_and(|f| matches!(f, Fill::Pattern { .. }))
                 || sh.stroke.as_ref().is_some_and(|s| matches!(s.paint, Fill::Pattern { .. }))
             {
                 return Err(ViewError("pattern shape requires enhanced paint projection".into()));
             }
-            let mut sh = sh.clone();
-            sh.path = sh.path.transform(&Affine::scale(scale));
-            sh.cache = None;
-            if let Some(st) = &mut sh.stroke {
-                st.width *= scale as f32;
-                paint(&mut st.paint, scale as f32);
-            }
-            if let Some(f) = &mut sh.fill {
-                paint(f, scale as f32);
-            }
-            Ok(photocraft_vector::CompiledShape::new(&sh, photocraft_vector::DEFAULT_TOLERANCE, scaled_rect(doc.bounds(), scale)?)
+            Ok(photocraft_vector::CompiledShape::new(&projected, photocraft_vector::DEFAULT_TOLERANCE, scaled_rect(doc.bounds(), scale)?)
                 .render(doc.pixel_format(), clip))
         }
         LayerContent::Text(_) => Err(ViewError("type projection provider required".into())),
@@ -324,7 +288,6 @@ pub struct ProjectionCache {
     entries: HashMap<LayerId, Entry>,
     context: Option<(DocId, Size, photocraft_color::ColorMode, photocraft_color::SampleType)>,
     pub rebuilds: u64,
-    pub hits: u64,
 }
 struct Entry {
     source: Layer,
@@ -337,12 +300,6 @@ impl ProjectionCache {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.context = None;
-    }
-    pub fn project(&mut self, doc: &Document, request: &ViewRequest, projector: Projector) -> Result<Document, ViewError> {
-        if doc.id != request.document {
-            return Err(ViewError("stale document view request".into()));
-        }
-        self.project_at(doc, request.visible, request.scale()?, &request.dependencies, projector)
     }
     pub fn project_at(&mut self, doc: &Document, visible: Rect, scale: f64, deps: &HashMap<LayerId, u64>, projector: Projector) -> Result<Document, ViewError> {
         let context = (doc.id, doc.size, doc.mode, doc.depth);
@@ -414,7 +371,6 @@ impl ProjectionCache {
                     && e.clip == clip
                     && e.generation == generation
                 {
-                    self.hits += 1;
                     return Ok(e.layer.clone());
                 }
                 let mut l = source.clone();
@@ -423,9 +379,9 @@ impl ProjectionCache {
                     && let Some((x0, y0, x1, y1)) = sh.path.control_bounds()
                     && (super::effects::has_effects(source) || layers[index + 1..].iter().take_while(|l| l.clipped).any(|l| l.visible))
                 {
-                    // The established shape splitter renders its whole compiled bounds for
-                    // clipped bases/effects. Until 08 adds a visible-region split API, never
-                    // let that downstream path allocate a document-size magnified buffer.
+                    // The shape splitter renders the whole compiled bounds of a clipping base or
+                    // a shape with effects, so refuse a stroked shape whose magnified bounds
+                    // exceed the view budget instead of allocating a document-size buffer.
                     let reach = f64::from(st.width) * f64::from(st.miter_limit.max(1.0)) * scale + 4.0;
                     let pixels = ((x1 - x0) * scale + 2.0 * reach) * ((y1 - y0) * scale + 2.0 * reach);
                     if !pixels.is_finite() || pixels > MAX_VIEW_PIXELS as f64 {
@@ -446,9 +402,9 @@ impl ProjectionCache {
                 scale_effects(&mut l, scale as f32)?;
                 if let Some(c) = &mut l.fill_cache {
                     c.surface = sample_surface(&c.surface, scale, clip)?;
-                    paint(&mut c.fill, scale as f32);
+                    scale_paint(&mut c.fill, scale);
                 }
-                l.content = if let Some(surface) = photocraft_compose::mosaic::surface(source, clip, scale, doc.pixel_format()) {
+                l.content = if let Some(surface) = crate::mosaic::surface(source, clip, scale, doc.pixel_format()) {
                     l.vector.mosaic = None;
                     LayerContent::Raster(surface)
                 } else {
@@ -473,16 +429,16 @@ impl ProjectionCache {
                             sh.live = None;
                             if let Some(st) = &mut sh.stroke {
                                 st.width *= scale as f32;
-                                paint(&mut st.paint, scale as f32);
+                                scale_paint(&mut st.paint, scale);
                             }
                             if let Some(f) = &mut sh.fill {
-                                paint(f, scale as f32);
+                                scale_paint(f, scale);
                             }
                             LayerContent::Shape(sh)
                         }
                         LayerContent::Fill(f) => {
                             let mut f = f.clone();
-                            paint(&mut f, scale as f32);
+                            scale_paint(&mut f, scale);
                             if l.fill_cache.as_ref().is_none_or(|c| c.fill != f) {
                                 l.fill_cache = Some(FillCache { fill: f.clone(), surface: fill_surface(doc, source, &f, scale, clip)? });
                             }

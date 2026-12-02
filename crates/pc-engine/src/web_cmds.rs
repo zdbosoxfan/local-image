@@ -120,13 +120,6 @@ impl Default for WebSettings {
     }
 }
 
-fn hex3(s: &str) -> Option<[f32; 3]> {
-    let s = s.trim_start_matches('#');
-    let b = |i: usize| u8::from_str_radix(s.get(i..i + 2)?, 16).ok().map(|v| f32::from(v) / 255.0);
-    (s.len() == 6).then_some(())?;
-    Some([b(0)?, b(2)?, b(4)?])
-}
-
 impl WebSettings {
     /// Settings from command parameters (missing keys keep the defaults; Photoshop's preset
     /// names such as "GIF 128 Dithered" or "JPEG High" are accepted as `"preset"`).
@@ -165,10 +158,13 @@ impl WebSettings {
         if let Some(b) = p.get("transparency").and_then(Value::as_bool) {
             st.transparency = b;
         }
-        match s("matte") {
-            Some("none") => st.matte = None,
-            Some(c) => st.matte = Some(hex3(c).ok_or_else(|| bad(cmd, "matte is \"none\" or \"#rrggbb\""))?),
-            None => {}
+        match p.get("matte") {
+            None | Some(Value::Null) => {}
+            Some(v) if v == "none" => st.matte = None,
+            Some(v) => {
+                let li_color::Rgb8(r, g, b) = v.as_str().and_then(li_color::Rgb8::from_hex).ok_or_else(|| bad(cmd, "matte is \"none\" or \"#rrggbb\""))?;
+                st.matte = Some([r, g, b].map(|c| f32::from(c) / 255.0));
+            }
         }
         for (k, slot) in [
             ("interlaced", &mut st.interlaced),

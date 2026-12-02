@@ -10,17 +10,11 @@
 use photocraft_doc::vector_design::exchange::{ImportOptions, ImportedScene, VectorWarning};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[path = "import/device.rs"]
 mod device;
-#[path = "import/geometry.rs"]
 mod geometry;
-#[path = "import/pages.rs"]
 mod pages;
-#[path = "import/paint.rs"]
 mod paint;
-#[path = "import/preflight.rs"]
 mod preflight;
-#[path = "import/transfer.rs"]
 mod transfer;
 pub use pages::{PageInfo, PdfInfo};
 
@@ -96,7 +90,7 @@ pub fn import_with(bytes: &[u8], options: &ImportOptions, pdf_options: &PdfOptio
 pub fn info(bytes: &[u8], options: &ImportOptions, cancel: &AtomicBool) -> Result<PdfInfo> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let pdf = pages::open(bytes, options, cancel)?;
-        pages::info(&pdf, options, cancel)
+        pages::info(&pdf, cancel)
     }))
     .map_err(|_| ImportError::Invalid("PDF decoder rejected malformed data".into()))?
 }

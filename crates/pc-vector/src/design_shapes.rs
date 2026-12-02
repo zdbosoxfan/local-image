@@ -255,18 +255,17 @@ fn rectangle(x: f64, y: f64, w: f64, h: f64, r: [f64; 4], kinds: [CornerKind; 4]
         let a = mix(q, prev, r[i] / (q.x - prev.x).hypot(q.y - prev.y));
         let b = mix(q, next, r[i] / (q.x - next.x).hypot(q.y - next.y));
         let v = p(a.x + b.x - q.x, a.y + b.y - q.y);
-        if kinds[i] == CornerKind::Straight {
-            knots.extend([Knot::corner(a.x, a.y), Knot::corner(v.x, v.y), Knot::corner(b.x, b.y)]);
-            continue;
-        }
         let target = match kinds[i] {
+            CornerKind::Straight => {
+                knots.extend([Knot::corner(a.x, a.y), Knot::corner(v.x, v.y), Knot::corner(b.x, b.y)]);
+                continue;
+            }
             CornerKind::Round => q,
             CornerKind::Inverted => v,
             CornerKind::Chamfer => mix(a, b, 0.5),
-            CornerKind::Straight => v,
         };
         let k = 0.552_284_749_830_793_6;
-        let (c, d) = if kinds[i] == CornerKind::Straight { (v, v) } else { (mix(a, target, k), mix(b, target, k)) };
+        let (c, d) = (mix(a, target, k), mix(b, target, k));
         knots.push(Knot { anchor: a, in_ctrl: a, out_ctrl: c, smooth: false });
         knots.push(Knot { anchor: b, in_ctrl: d, out_ctrl: b, smooth: false });
     }
@@ -518,7 +517,7 @@ fn rotate_checked(s: &DesignShape, mut path: Path) -> Result<Path> {
     }
     Ok(path)
 }
-pub fn rotate(q: Point, c: Point, a: f64) -> Point {
+fn rotate(q: Point, c: Point, a: f64) -> Point {
     let (sn, cs) = a.sin_cos();
     p(c.x + (q.x - c.x) * cs - (q.y - c.y) * sn, c.y + (q.x - c.x) * sn + (q.y - c.y) * cs)
 }
@@ -763,10 +762,10 @@ fn handle_sweep(start: f64, end: f64, original: f64) -> f64 {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_ellipse_callout_has_no_inert_radius_handle() {
+    fn ellipse_callout_has_no_inert_radius_handle() {
         use photocraft_doc::vector_design::drawing::{DesignShape, ShapeParameters};
         for ellipse in [false, true] {
             let shape = DesignShape { rect: [0., 0., 100., 100.], angle: 0., parameters: ShapeParameters::Callout { ellipse, tail: [50., 130.], radius: 10. } };

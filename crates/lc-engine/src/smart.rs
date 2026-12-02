@@ -108,7 +108,11 @@ fn decode_with_info(bytes: &[u8]) -> Result<(RgbFrame, Option<CameraTone>, Optio
         return Err("smart preview header is too large".into());
     }
     let head: serde_json::Value = serde_json::from_slice(&rest[..nl]).map_err(|e| e.to_string())?;
+    // the encoder never writes a scale below 1
     let scale = head["scale"].as_f64().unwrap_or(1.0) as f32;
+    if !(scale.is_finite() && scale >= 1.0) {
+        return Err("bad smart preview scale".into());
+    }
     let tone = head.get("tone").and_then(|t| serde_json::from_value::<CameraTone>(t.clone()).ok());
     let d = lightcraft_codecs::decode(&rest[nl + 1..], Default::default()).map_err(|e| e.to_string())?;
     // the decoder undoes the sRGB encoding; the values are the source's own primaries
@@ -184,7 +188,14 @@ pub fn migrate(from: &Path, to: &Path, what: Existing) -> (usize, Vec<String>) {
     if what == Existing::Leave {
         return (done, failed);
     }
-    let Ok(rd) = std::fs::read_dir(from) else { return (done, failed) };
+    let rd = match std::fs::read_dir(from) {
+        Ok(rd) => rd,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return (done, failed),
+        Err(err) => {
+            failed.push(format!("{}: {err}", from.display()));
+            return (done, failed);
+        }
+    };
     for e in rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "lcsp")) {
         let src = e.path();
         let r = match what {
@@ -242,12 +253,13 @@ pub fn is_valid(path: &Path) -> bool {
 
 /// Load the proxy at `path`.
 pub fn load(path: &Path) -> Result<crate::media::DecodedSource, String> {
-    let b = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let b = li_fs::read::file(path, li_fs::read::MAX_FILE_BYTES, &lightcraft_sysmem::jobs::Interrupt::NONE)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     decode_with_info(&b).map(|(image, camera_tone, info)| crate::media::DecodedSource {
         image: Arc::new(image),
         info,
         camera_tone,
-        raw_key: 0,
+        raw: Default::default(),
         proxy: true,
     })
 }
@@ -316,6 +328,21 @@ mod tests {
         assert!(a.join("note.txt").exists(), "only smart previews are touched");
         assert_eq!(migrate(&b, &a, Existing::Discard).0, 1);
         assert_eq!(stats(&b).0, 0);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn migrate_reports_an_unreadable_old_folder() {
+        let base = temp("migrate-unreadable");
+        let (not_a_dir, to) = (base.join("old"), base.join("new"));
+        std::fs::write(&not_a_dir, b"").unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        for what in [Existing::Move, Existing::Discard] {
+            let (done, failed) = migrate(&not_a_dir, &to, what);
+            assert_eq!(done, 0);
+            assert_eq!(failed.len(), 1, "{what:?}: {failed:?}");
+        }
+        assert_eq!(migrate(&base.join("gone"), &to, Existing::Move), (0, Vec::new()), "a missing folder holds nothing");
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -421,5 +448,27 @@ mod tests {
         let mean = err / (img.data.len() * 3) as f64;
         assert!(mean < 0.02, "mean encoded error {mean}");
         assert!(decode(b"nope").is_err());
+    }
+
+    #[test]
+    fn hostile_scale_and_oversized_files_are_refused() {
+        let bytes = encode(&lightcraft_scenes::demo_library()[0].render(16, 10), None).unwrap();
+        let nl = MAGIC.len() + bytes[MAGIC.len()..].iter().position(|b| *b == b'\n').unwrap();
+        let mut head: serde_json::Value = serde_json::from_slice(&bytes[MAGIC.len()..nl]).unwrap();
+        for scale in [serde_json::json!(1e40), serde_json::json!(0.0), serde_json::json!(-2.0), serde_json::json!(0.5)] {
+            head["scale"] = scale.clone();
+            let mut hostile = MAGIC.to_vec();
+            hostile.extend_from_slice(head.to_string().as_bytes());
+            hostile.extend_from_slice(&bytes[nl..]);
+            assert!(decode(&hostile).is_err(), "scale {scale}");
+        }
+        let dir = temp("oversized");
+        let path = dir.join("big.lcsp");
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(load(&path).is_ok());
+        // sparse: a valid proxy followed by padding past the file limit
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(li_fs::read::MAX_FILE_BYTES + 1).unwrap();
+        assert!(load(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -247,18 +247,6 @@ pub fn tint(mut c: Color, percent: f32) -> Result<Color, String> {
 pub fn warning(feature: &str, message: impl Into<String>) -> VectorWarning {
     VectorWarning { feature: feature.into(), object: None, message: message.into() }
 }
-/// PSD always stores resolved plain colours; a PDF adapter opts in only when it actually
-/// emits Separation colour spaces, never merely because spot flags are available.
-pub fn export_warnings(book: &SwatchBook, separations: bool) -> Vec<VectorWarning> {
-    let mut out = Vec::new();
-    if !book.links.is_empty() {
-        out.push(warning("global-colours", "Global colour links are resolved to local colours in this export"));
-    }
-    if !separations && book.swatches.iter().any(|w| w.spot) {
-        out.push(warning("spot-colours", "Spot colours are exported as process colours; no Separation plates"));
-    }
-    out
-}
 pub fn import_ase(bytes: &[u8], limits: ImportLimits) -> Result<(SwatchBook, Vec<VectorWarning>), String> {
     if bytes.len() > limits.bytes {
         return Err("palette import byte budget exceeded".into());
@@ -347,7 +335,7 @@ pub fn export_ase(book: &SwatchBook) -> Result<ExportedVector, String> {
 mod tests {
     use super::*;
     #[test]
-    fn colour39_duplicate_long_unicode_names_fit_ase_native_budget() {
+    fn duplicate_long_unicode_names_fit_ase_native_budget() {
         let base = "😀".repeat(512);
         let mut book = SwatchBook::default();
         book.groups.push(SwatchGroup { id: 1, name: base.clone() });
@@ -361,7 +349,7 @@ mod tests {
         assert_eq!(import_ase(&bytes, ImportLimits::default()).unwrap().0, book);
     }
     #[test]
-    fn colour39_defaults_tint_and_native_data_roundtrip() {
+    fn defaults_tint_and_native_data_roundtrip() {
         assert_eq!(serde_json::from_str::<SwatchBook>("{}").unwrap(), SwatchBook::default());
         let c = Color::rgba(0.2, 0.4, 0.6, 0.3);
         assert_eq!(tint(c, 50.).unwrap(), Color::rgba(0.6, 0.7, 0.8, 0.3));
@@ -374,7 +362,7 @@ mod tests {
         assert_eq!(book, serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap());
     }
     #[test]
-    fn colour39_ase_adapter_groups_and_losses_are_explicit() {
+    fn ase_roundtrip_keeps_groups_and_global_spot_flags() {
         let mut book = SwatchBook::default();
         book.groups.push(SwatchGroup { id: 1, name: "Brand".into() });
         book.swatches.push(Swatch {
@@ -388,17 +376,9 @@ mod tests {
         });
         let exported = export_ase(&book).unwrap();
         assert_eq!(import_ase(&exported.bytes, ImportLimits::default()).unwrap().0, book);
-        assert_eq!(export_warnings(&book, false)[0].feature, "spot-colours");
-        assert!(export_warnings(&book, true).is_empty());
     }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
-    use super::*;
     #[test]
-    fn dsfix_duplicate_maximum_utf16_name_stays_valid() {
+    fn duplicate_maximum_utf16_name_stays_valid() {
         for name in ["a".repeat(1024), "😀".repeat(512), format!("a{}", "😀".repeat(511))] {
             let mut book = SwatchBook { groups: vec![SwatchGroup { id: 1, name: name.clone() }], ..Default::default() };
             let fresh = book.free_name(&name);
@@ -408,14 +388,8 @@ mod dsfix_tests {
             book.validate().unwrap();
         }
     }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod shared_swatches_tests {
-    use super::*;
     #[test]
-    fn shared_swatches_reorder_keeps_ids_links_and_native_serialization() {
+    fn reorder_keeps_ids_links_and_native_serialization() {
         let p = photocraft_color::gpl::read(b"GIMP Palette\nName: Test\n1 2 3 One\n4 5 6 Two\n7 8 9 Three\n").unwrap().palette;
         let mut b = from_palette(p).unwrap();
         let first = b.swatches[0].id;

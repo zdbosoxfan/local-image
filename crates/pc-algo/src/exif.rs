@@ -1,7 +1,7 @@
 //! The camera settings the photography commands use, read through the shared EXIF reader (exposure, aperture,
 //! ISO, focal length, camera and lens names). Input is the raw TIFF-structured EXIF payload
 //! (`II*\0` / `MM\0*`, as stored in `Document.metadata.exif`); malformed data yields `None`
-//! fields, never a panic. Tag numbers are from the EXIF 2.32 specification (CIPA DC-008).
+//! fields, never a panic.
 
 /// Camera settings read from EXIF.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -119,6 +119,5 @@ mod tests {
         assert_eq!(back.exposure_time, Some(1.0 / 64.0));
         assert_eq!(back.f_number, Some(8.0));
         assert_eq!(read(&[0; 8]), CameraInfo::default());
-        println!("camera quality: ISO 128000, APEX shutter 1/64, aperture f/8, 35mm equivalent 52 all retained");
     }
 }

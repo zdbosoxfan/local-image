@@ -1,22 +1,65 @@
 //! Bounded Local Image editability beside interoperable PSD pixels/blocks.
 //! A digest binds private values to the standard record; external edits invalidate them.
 use photocraft_doc::{Layer, LayerContent, PixelFormat, Rect, ShapeLayer};
-use photocraft_psd::{LayerRecord, TaggedBlock};
+use photocraft_psd::{ChannelData, Compression, LayerRecord, TaggedBlock, Version};
 use serde_json::{Value, json};
 
 pub(crate) const KEY: [u8; 4] = *b"liED";
 const MAGIC: &[u8; 8] = b"LIEDIT01";
 const MAX_BYTES: usize = 1 << 20;
+/// Trailing zero bytes `restore` accepts after the JSON.
+const MAX_PAD: usize = 3;
 
-fn fingerprint(record: &LayerRecord) -> String {
+/// A private Local Image layer block (`liED`, `liGM`): the magic, the JSON's length (u32 BE), the
+/// JSON, and a zero byte when needed to make the length even.
+pub(crate) fn frame(magic: &[u8; 8], json: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(json.len() + 13);
+    payload.extend_from_slice(magic);
+    payload.extend_from_slice(&(json.len() as u32).to_be_bytes());
+    payload.extend_from_slice(json);
+    if !payload.len().is_multiple_of(2) {
+        payload.push(0);
+    }
+    payload
+}
+
+/// The JSON of a block written by [`frame`], or `None` when the magic or length is wrong or more
+/// than `max_pad` bytes, or any non-zero byte, follow the JSON.
+pub(crate) fn unframe<'a>(data: &'a [u8], magic: &[u8; 8], max_pad: usize) -> Option<&'a [u8]> {
+    if !data.starts_with(magic) || data.len() < 12 {
+        return None;
+    }
+    let len = u32::from_be_bytes([data[8], data[9], data[10], data[11]]) as usize;
+    let end = 12usize.checked_add(len)?;
+    let json = data.get(12..end)?;
+    if data.len() - end > max_pad || data[end..].iter().any(|byte| *byte != 0) {
+        return None;
+    }
+    Some(json)
+}
+
+/// The digest of the standard record (all but its `liED` block). With `psd_tables`, RLE channels
+/// are hashed with their row-count tables narrowed to the two bytes of a PSD: the form a record
+/// read from a PSB had when `attach` digested it, if the save was a PSD that
+/// [`crate::psd_export::fit_psd_size`] then promoted (promotion widens the tables on write).
+fn fingerprint(record: &LayerRecord, psd_tables: bool) -> String {
     let mut hash = blake3::Hasher::new();
     hash.update(format!("{:?}{:?}{:?}{:?}", record.rect, record.mask, record.blending_ranges, record.blend_mode).as_bytes());
     hash.update(&[record.opacity, record.clipping, record.flags.0]);
     for channel in &record.channels {
         hash.update(&channel.id.to_be_bytes());
         hash.update(format!("{:?}", channel.compression).as_bytes());
-        hash.update(&(channel.data.len() as u64).to_be_bytes());
-        hash.update(&channel.data);
+        match psd_tables.then(|| psd_rle_table(record, channel)).flatten() {
+            Some((table, rows)) => {
+                hash.update(&((table.len() + rows.len()) as u64).to_be_bytes());
+                hash.update(&table);
+                hash.update(rows);
+            }
+            None => {
+                hash.update(&(channel.data.len() as u64).to_be_bytes());
+                hash.update(&channel.data);
+            }
+        }
     }
     for block in record.blocks.iter().filter(|block| block.key != KEY) {
         hash.update(&block.key);
@@ -24,6 +67,18 @@ fn fingerprint(record: &LayerRecord) -> String {
         hash.update(&block.data);
     }
     hash.finalize().to_hex().to_string()
+}
+
+/// A PSB RLE channel's four-byte row-count table as two-byte PSD counts, and the rows after it;
+/// `None` for other channels, a short table, or a count past `u16::MAX` (no PSD form).
+fn psd_rle_table<'a>(record: &LayerRecord, channel: &'a ChannelData) -> Option<(Vec<u8>, &'a [u8])> {
+    if channel.compression != Some(Compression::Rle) {
+        return None;
+    }
+    let rows = record.channel_rect(channel.id).size().ok()?.1;
+    let (table, data) = channel.data.split_at_checked(rows.checked_mul(4)?)?;
+    let counts = table.as_chunks::<4>().0.iter().map(|count| u16::try_from(u32::from_be_bytes(*count)).ok().map(u16::to_be_bytes));
+    Some((counts.collect::<Option<Vec<_>>>()?.concat(), data))
 }
 
 pub(crate) fn attach(layer: &Layer, record: &mut LayerRecord) -> Result<(), String> {
@@ -39,21 +94,17 @@ pub(crate) fn attach(layer: &Layer, record: &mut LayerRecord) -> Result<(), Stri
         }
         _ => return Ok(()),
     };
-    let bytes = serde_json::to_vec(&json!({"version":1, "record":fingerprint(record), "content":content})).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&json!({"version":1, "record":fingerprint(record, false), "content":content})).map_err(|e| e.to_string())?;
     if bytes.len() > MAX_BYTES {
         return Err("native editable PSD record exceeds 1 MiB".into());
     }
-    let mut payload = MAGIC.to_vec();
-    payload.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
-    payload.extend_from_slice(&bytes);
-    if payload.len() % 2 == 1 {
-        payload.push(0);
-    }
-    record.blocks.push(TaggedBlock::new(KEY, payload));
+    record.blocks.push(TaggedBlock::new(KEY, frame(MAGIC, &bytes)));
     Ok(())
 }
 
 const MAX_GEOMETRY_POINTS: usize = 262_144;
+/// Most subpaths or knots in one path, and most character or paragraph runs, a record may hold.
+const MAX_ENTRIES: usize = 16384;
 
 /// Admit untrusted native geometry before calling either the flattener or stroker.
 /// This digest binds edits, but is not authentication of private JSON contents.
@@ -65,7 +116,7 @@ fn shape_geometry_cost(shape: &ShapeLayer, mask: &photocraft_doc::VectorMask) ->
         return Err(bad());
     }
     let metrics = |path: &photocraft_doc::Path, tolerance: f64| -> Result<(usize, usize, f64), String> {
-        if path.subpaths.len() > 16384 {
+        if path.subpaths.len() > MAX_ENTRIES {
             return Err(bad());
         }
         let mut knots = 0usize;
@@ -73,7 +124,7 @@ fn shape_geometry_cost(shape: &ShapeLayer, mask: &photocraft_doc::VectorMask) ->
         let mut length = 0.0;
         for subpath in &path.subpaths {
             knots = knots.checked_add(subpath.knots.len()).ok_or_else(bad)?;
-            if knots > 16384 {
+            if knots > MAX_ENTRIES {
                 return Err(bad());
             }
             if subpath
@@ -143,23 +194,27 @@ fn shape_geometry_cost(shape: &ShapeLayer, mask: &photocraft_doc::VectorMask) ->
     (estimate.ceil() as usize).checked_mul(128).ok_or_else(bad)
 }
 
-pub(crate) fn restore(layer: &mut Layer, record: &LayerRecord, format: PixelFormat, canvas: Rect, remaining: &mut usize) -> Result<(), String> {
+/// `version` is the version of the file `record` was read from.
+pub(crate) fn restore(
+    layer: &mut Layer,
+    record: &LayerRecord,
+    version: Version,
+    format: PixelFormat,
+    canvas: Rect,
+    remaining: &mut usize,
+) -> Result<(), String> {
     let Some(block) = record.block(&KEY) else { return Ok(()) };
     let bad = || "invalid native editable PSD record; standard layer retained".to_string();
-    if !block.data.starts_with(MAGIC) || block.data.len() < 12 || block.data.len() > MAX_BYTES + 15 {
+    if block.data.len() > MAX_BYTES + 15 {
         return Err(bad());
     }
-    let len = u32::from_be_bytes([block.data[8], block.data[9], block.data[10], block.data[11]]) as usize;
-    let end = 12usize.checked_add(len).ok_or_else(bad)?;
-    let bytes = block.data.get(12..end).ok_or_else(bad)?;
-    if block.data.len() - end > 3 || block.data[end..].iter().any(|byte| *byte != 0) {
-        return Err(bad());
-    }
+    let bytes = unframe(&block.data, MAGIC, MAX_PAD).ok_or_else(bad)?;
     let value: Value = serde_json::from_slice(bytes).map_err(|_| bad())?;
     if value["version"].as_u64() != Some(1) {
         return Err(bad());
     }
-    if value["record"].as_str() != Some(fingerprint(record).as_str()) {
+    let bound = value["record"].as_str();
+    if bound != Some(fingerprint(record, false).as_str()) && !(version.is_psb() && bound == Some(fingerprint(record, true).as_str())) {
         return Err("stale native editable PSD record ignored after external layer edits".into());
     }
     let content = &value["content"];
@@ -168,8 +223,8 @@ pub(crate) fn restore(layer: &mut Layer, record: &LayerRecord, format: PixelForm
             let LayerContent::Text(text) = &mut layer.content else { return Err(bad()) };
             let runs: Vec<photocraft_doc::text::TextRun> = serde_json::from_value(content["runs"].clone()).map_err(|_| bad())?;
             let paragraphs: Vec<photocraft_doc::text::ParagraphRun> = serde_json::from_value(content["paragraphs"].clone()).map_err(|_| bad())?;
-            if runs.len() > 16384
-                || paragraphs.len() > 16384
+            if runs.len() > MAX_ENTRIES
+                || paragraphs.len() > MAX_ENTRIES
                 || runs.iter().try_fold(0usize, |n, run| n.checked_add(run.len)) != Some(text.text.len())
                 || paragraphs.iter().try_fold(0usize, |n, run| n.checked_add(run.len)) != Some(text.text.len())
             {
@@ -257,7 +312,7 @@ mod tests {
             let mut restored = Layer::new("fallback", LayerContent::Raster(Surface::new(format)));
             // Far below a full 24MP raster. The serialized private record is tiny too.
             let mut remaining = 2 * 1024 * 1024;
-            restore(&mut restored, &record, format, canvas, &mut remaining).unwrap();
+            restore(&mut restored, &record, Version::Psd, format, canvas, &mut remaining).unwrap();
             assert!(remaining > 1024 * 1024);
             let LayerContent::Shape(shape) = &restored.content else { panic!("editability lost") };
             let cache = shape.cache.as_ref().unwrap();
@@ -266,6 +321,51 @@ mod tests {
             assert_eq!(restored.vector_mask, layer.vector_mask);
             attach(&restored, &mut record).unwrap();
             assert!(record.block(&KEY).unwrap().data.len() < 8192);
+        }
+    }
+
+    /// The `liED` block is the magic, the JSON's length (u32 BE), the JSON, and zero padding to an
+    /// even length.
+    #[test]
+    fn attach_frames_the_record_after_magic_and_length() {
+        let layer = shape_layer();
+        let LayerContent::Shape(shape) = &layer.content else { panic!("shape") };
+        let mut record = LayerRecord::default();
+        attach(&layer, &mut record).unwrap();
+        let content = json!({"kind":"shape", "path":shape.path, "fill":shape.fill, "stroke":shape.stroke, "live":shape.live, "mask":layer.vector_mask});
+        let json = serde_json::to_vec(&json!({"version":1, "record":fingerprint(&LayerRecord::default(), false), "content":content})).unwrap();
+        let mut expected = b"LIEDIT01".to_vec();
+        expected.extend_from_slice(&(json.len() as u32).to_be_bytes());
+        expected.extend_from_slice(&json);
+        expected.resize(expected.len().next_multiple_of(2), 0);
+        assert_eq!(record.block(&KEY).unwrap().data, expected);
+    }
+
+    /// `restore` takes the first `liED` block with up to three trailing zero bytes, and refuses a
+    /// non-zero pad byte or a length past the data.
+    #[test]
+    fn restore_accepts_only_well_framed_records() {
+        let mut attached = LayerRecord::default();
+        attach(&shape_layer(), &mut attached).unwrap();
+        let data = &attached.block(&KEY).unwrap().data;
+        let len = u32::from_be_bytes(data[8..12].try_into().unwrap()) as usize;
+        let framed = |tail: &[u8]| [&data[..12 + len], tail].concat();
+        let mut past_end = framed(&[]);
+        past_end[8..12].copy_from_slice(&(len as u32 + 1).to_be_bytes());
+        for (case, blocks, accepted) in [
+            ("no padding", vec![framed(&[])], true),
+            ("one zero", vec![framed(&[0])], true),
+            ("two zeros", vec![framed(&[0; 2])], true),
+            ("three zeros", vec![framed(&[0; 3])], true),
+            ("four zeros", vec![framed(&[0; 4])], false),
+            ("non-zero pad", vec![framed(&[1])], false),
+            ("length past the data", vec![past_end], false),
+            ("a second block", vec![framed(&[]), b"not a record".to_vec()], true),
+        ] {
+            let record = LayerRecord { blocks: blocks.into_iter().map(|data| TaggedBlock::new(KEY, data)).collect(), ..Default::default() };
+            let mut layer = Layer::new("fallback", LayerContent::Raster(Surface::new(PixelFormat::RGBA8)));
+            let mut remaining = 2 * 1024 * 1024;
+            assert_eq!(restore(&mut layer, &record, Version::Psd, PixelFormat::RGBA8, Rect::new(0, 0, 64, 64), &mut remaining).is_ok(), accepted, "{case}");
         }
     }
 
@@ -296,7 +396,7 @@ mod tests {
             block.data.extend_from_slice(&data);
             let mut fallback = Layer::new("fallback", LayerContent::Raster(Surface::new(PixelFormat::RGBA8)));
             let mut remaining = 2 * 1024 * 1024;
-            assert!(restore(&mut fallback, &record, PixelFormat::RGBA8, Rect::new(0, 0, 64, 64), &mut remaining).is_err());
+            assert!(restore(&mut fallback, &record, Version::Psd, PixelFormat::RGBA8, Rect::new(0, 0, 64, 64), &mut remaining).is_err());
             assert_eq!(remaining, 2 * 1024 * 1024, "rejected before geometry compilation/render admission");
             assert!(matches!(fallback.content, LayerContent::Raster(_)));
         }

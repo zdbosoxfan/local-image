@@ -945,7 +945,6 @@ pub const HIDDEN_UNTIL_IMPLEMENTED: &[&str] = &[
     "general.alwaysCreateSmartObjectsWhenPlacing",
     "general.animatedZoom",
     "general.zoomResizesWindows",
-    "interface.showChannelsInColor",
     "interface.dynamicColorSliders",
     "workspace.autoCollapseIconPanels",
     "workspace.autoShowHiddenPanels",
@@ -1092,12 +1091,7 @@ pub fn is_color(path: &str) -> bool {
 }
 
 pub fn parse_hex(s: &str) -> Option<[u8; 3]> {
-    let s = s.trim().trim_start_matches('#');
-    if s.len() != 6 {
-        return None;
-    }
-    let b = |i: usize| s.get(i..i + 2).and_then(|s| u8::from_str_radix(s, 16).ok());
-    Some([b(0)?, b(2)?, b(4)?])
+    li_color::Rgb8::from_hex(s.trim()).map(|c| [c.0, c.1, c.2])
 }
 
 // JSON paths
@@ -1556,7 +1550,7 @@ impl Session {
         let (mut prefs, mut rejected) = lenient::<Preferences>(v).map_err(|e| format!("preferences: {e}"))?;
         // A damaged profile falls back to its workspace's first built-in; bindings are kept.
         for library in [false, true] {
-            let builtins = if library { ["Lightroom", "Capture One"] } else { ["Photoshop", "Affinity Photo"] };
+            let builtins = li_keys::profiles::builtin_profiles(library);
             let workspace = prefs.shortcut_profiles.workspace_mut(library);
             for profile in workspace.custom.values_mut() {
                 if !builtins.contains(&profile.parent.as_str()) {

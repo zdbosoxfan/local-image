@@ -201,8 +201,9 @@ fn status_word(status: &str) -> &'static str {
     }
 }
 
-fn capability_label(c: &CapabilityReport) -> String {
-    let name = match c.name.as_str() {
+/// A capability's name as the app shows it (`inpaint` is `Fill`).
+pub(super) fn capability_title(name: &str) -> &str {
+    match name {
         "create" => "Create",
         "edit" => "Edit",
         "references" => "References",
@@ -212,7 +213,11 @@ fn capability_label(c: &CapabilityReport) -> String {
         "inpaint" => "Fill",
         "upscale" => "Upscale",
         other => other,
-    };
+    }
+}
+
+fn capability_label(c: &CapabilityReport) -> String {
+    let name = capability_title(&c.name);
     let state = if matches!(c.state.as_str(), "ready" | "verified") { String::new() } else { format!(" ({})", c.state) };
     if matches!(c.name.as_str(), "references" | "style" | "edit") && c.detail.chars().all(|x| x.is_ascii_digit()) && !c.detail.is_empty() {
         return format!("{name} {}{state}", c.detail);

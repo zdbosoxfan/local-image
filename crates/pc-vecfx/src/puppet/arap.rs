@@ -429,12 +429,12 @@ impl Pin {
     }
 }
 
-/// Run both ARAP steps. Returns the deformed vertex positions (the rest mesh if fewer than one
-/// pin lands on it or a system is singular).
-pub fn deform(mesh: &Mesh, pins: &[Pin]) -> Vec<Point> {
+/// Run both ARAP steps. Returns the deformed vertex positions (the rest mesh when no pin is
+/// given), or `None` when a system cannot be factored.
+pub fn deform(mesh: &Mesh, pins: &[Pin]) -> Option<Vec<Point>> {
     let n = mesh.verts.len();
     if n == 0 || pins.is_empty() {
-        return mesh.verts.clone();
+        return Some(mesh.verts.clone());
     }
     let located: Vec<(usize, [f64; 3], Point)> =
         pins.iter().flat_map(|p| p.constraints(mesh.cell)).filter_map(|(rest, target)| mesh.locate(rest).map(|(t, w)| (t, w, target))).collect();
@@ -488,7 +488,7 @@ pub fn deform(mesh: &Mesh, pins: &[Pin]) -> Vec<Point> {
         rhs[2 * i + 1] += REG * v.y;
     }
     if !g.factor() {
-        return mesh.verts.clone();
+        return None;
     }
     g.solve(&mut rhs);
     let step1: Vec<Point> = (0..n).map(|i| Point::new(rhs[2 * i], rhs[2 * i + 1])).collect();
@@ -522,7 +522,7 @@ pub fn deform(mesh: &Mesh, pins: &[Pin]) -> Vec<Point> {
         base_y[i] += REG * v.y;
     }
     if !l.factor() {
-        return step1;
+        return None;
     }
     let mut positions = step1;
     for _ in 0..12 {
@@ -550,7 +550,7 @@ pub fn deform(mesh: &Mesh, pins: &[Pin]) -> Vec<Point> {
             break;
         }
     }
-    positions
+    Some(positions)
 }
 
 fn centroid(p: &[Point; 3]) -> Point {
@@ -656,10 +656,10 @@ fn spread_pins(mesh: &Mesh, out: &mut Vec<Point>, count: usize) {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
+mod tests {
     use super::*;
     #[test]
-    fn dsfix_zero_auto_pins_respects_requested_count() {
+    fn zero_auto_pins_respects_requested_count() {
         let mut path = kurbo::BezPath::new();
         path.move_to((0., 0.));
         path.line_to((100., 0.));

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// At most three notices remain active; older entries stay in session history.
 pub const MAX_NOTICES: usize = 3;
 /// Disclose truncation rather than silently losing older diagnostics.
-pub const MAX_HISTORY: usize = 256;
+const MAX_HISTORY: usize = 256;
 
 /// Stable wire representation used by the editor's control channel.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -105,7 +105,7 @@ fn button(ui: &mut egui::Ui, scope: &str, name: &str, label: &str, profile: crat
     response
 }
 
-/// Translated labels supplied by the frontend, keeping its existing translation backend.
+/// Translated labels supplied by the frontend.
 pub struct Labels<'a> {
     pub profile: crate::widgets::Profile,
     pub history: &'a str,
@@ -250,7 +250,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shared_notice_parity_retains_warnings_and_persistent_guidance() {
+    fn active_cap_keeps_guidance_and_newest_and_completion_merges_details() {
         let mut active = vec![Notice { id: 1, dismiss_pref: Some("guidance".into()), ..Default::default() }];
         let mut history = Vec::new();
         let mut omitted = 0;

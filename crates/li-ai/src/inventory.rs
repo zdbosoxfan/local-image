@@ -158,8 +158,7 @@ pub fn local_path(model_dir: Option<&Path>, folders: &[&str], name: &str) -> Opt
 /// A readable label from a file name (`juggernautXL_v9Rdphoto2Lightning.safetensors` →
 /// `juggernautXL v9Rdphoto2Lightning`).
 pub fn label_for(name: &str) -> String {
-    let base = name.replace('\\', "/");
-    let base = base.rsplit('/').next().unwrap_or(&base);
+    let base = crate::stem::basename(name);
     let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
     stem.replace(['_', '-'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -367,12 +366,12 @@ mod tests {
 }
 
 #[cfg(test)]
-mod ds_metadata_tests {
+mod metadata_tests {
     use super::*;
     use serde_json::json;
 
     #[test]
-    fn ds2_metadata_flat_modelspecific_and_kohya_classification() {
+    fn metadata_flat_modelspecific_and_kohya_classification() {
         for (metadata, expected) in [
             (json!({"modelspec.architecture":"stable-diffusion-xl-v1-base"}), "sdxl"),
             (json!({"ss_base_model_version":"sdxl_base_v1-0"}), "sdxl"),
@@ -384,7 +383,7 @@ mod ds_metadata_tests {
     }
 
     #[test]
-    fn ds2_metadata_safetensors_header_keeps_tensor_shapes_and_metadata() {
+    fn metadata_safetensors_header_keeps_tensor_shapes_and_metadata() {
         for metadata in [
             json!({"model.diffusion_model.input_blocks.0.0.weight":{"dtype":"F16","shape":[320,4,3,3]},
                    "model.diffusion_model.label_emb.0.0.weight":{"dtype":"F16","shape":[1280,2816]},
@@ -572,8 +571,8 @@ mod package_tests {
         }
     }
 
-    /// Migrated from the UI retry test, now using real pins and proving failed repairs retain
-    /// the old file. Complete members are retained; successful repair still replaces invalid ones.
+    /// With real pins, a failed repair keeps the old file. Complete members are kept, and a
+    /// successful repair replaces invalid ones.
     #[test]
     fn bundle_retry_preserves_verified_members_and_repairs_after_fetch() {
         let dir = Fixture::new();
@@ -722,8 +721,8 @@ mod package_tests {
             task: li_seg::Task::Denoise { inner: "pkg/main.onnx", inner_bytes: 1, inner_sha256: pin(b"x"), companion_inners: &["pkg/text.onnx"] },
             ..bundle()
         };
-        // Reference the replaced UI's package path on a second tiny fixture: it fetched and
-        // extracted on every invocation, including when all installed members were verified.
+        // Reference install on a second fixture through `install_bundle`, which extracts on
+        // every call even when all installed members are verified.
         let legacy = Fixture::new();
         let legacy_calls = Cell::new(0);
         for _ in 0..2 {

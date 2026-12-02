@@ -1,6 +1,7 @@
 //! Local Image generation provenance, independent of standard PSD pixels and byte order.
 //! This data is not authentication and never executes commands during import. Like native
 //! Layer::generation it survives pixel edits; the current field replaces the owned block.
+use crate::psd_editable::{frame, unframe};
 use photocraft_doc::{Document, Layer};
 use photocraft_psd::{LayerRecord, TaggedBlock};
 use serde_json::Value;
@@ -9,6 +10,8 @@ use std::io::{self, Write};
 pub(crate) const KEY: [u8; 4] = *b"liGM";
 const MAGIC: &[u8; 8] = b"LIGEN001";
 const MAX_BYTES: usize = 256 * 1024;
+/// Trailing zero bytes `restore` accepts after the JSON.
+const MAX_PAD: usize = 1;
 // Serialized bytes plus conservative owned Value/map-entry overhead. Separate from pixels.
 pub(crate) const DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_VALUES: usize = 16 * 1024;
@@ -71,8 +74,8 @@ fn encode(value: &Value) -> Result<(Vec<u8>, usize), String> {
     Ok((writer.bytes, cost))
 }
 
-/// Check before raster projection or returning replacement bytes. The adapter's older
-/// infallible model-only API still returns an explicit warning on inadmissible fields.
+/// Check before raster projection or returning replacement bytes. `document_to_psd_with` cannot
+/// fail, so it reports inadmissible generation data as a warning (from `attach`).
 pub(crate) fn admit(doc: &Document) -> Result<(), crate::IoError> {
     let mut remaining = DOCUMENT_BYTES;
     for (_, _, layer) in doc.walk() {
@@ -97,14 +100,7 @@ pub(crate) fn attach(layer: &Layer, record: &mut LayerRecord, remaining: &mut us
     let Some(value) = &layer.generation else { return Ok(()) };
     let (bytes, cost) = encode(value)?;
     let after = remaining.checked_sub(cost).ok_or_else(invalid)?;
-    let mut payload = Vec::with_capacity(bytes.len() + 13);
-    payload.extend_from_slice(MAGIC);
-    payload.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
-    payload.extend_from_slice(&bytes);
-    if !payload.len().is_multiple_of(2) {
-        payload.push(0);
-    }
-    record.blocks.push(TaggedBlock::new(KEY, payload));
+    record.blocks.push(TaggedBlock::new(KEY, frame(MAGIC, &bytes)));
     *remaining = after;
     Ok(())
 }
@@ -112,16 +108,12 @@ pub(crate) fn attach(layer: &Layer, record: &mut LayerRecord, remaining: &mut us
 pub(crate) fn restore(record: &LayerRecord, remaining: &mut usize) -> Result<Option<Value>, String> {
     let mut blocks = record.blocks.iter().filter(|block| block.key == KEY);
     let Some(block) = blocks.next() else { return Ok(None) };
-    if blocks.next().is_some() || block.data.len() < 12 || block.data.len() > MAX_BYTES + 13 || !block.data.starts_with(MAGIC) {
+    if blocks.next().is_some() || block.data.len() > MAX_BYTES + 13 {
         return Err(invalid());
     }
-    let len = u32::from_be_bytes([block.data[8], block.data[9], block.data[10], block.data[11]]) as usize;
+    let bytes = unframe(&block.data, MAGIC, MAX_PAD).ok_or_else(invalid)?;
+    let len = bytes.len();
     if len > MAX_BYTES || len > *remaining {
-        return Err(invalid());
-    }
-    let end = 12usize.checked_add(len).ok_or_else(invalid)?;
-    let bytes = block.data.get(12..end).ok_or_else(invalid)?;
-    if block.data.len() - end > 1 || block.data[end..].iter().any(|byte| *byte != 0) {
         return Err(invalid());
     }
     // Wire bytes are bounded before parsing; serde_json's recursion limit remains
@@ -168,6 +160,47 @@ mod tests {
         assert_eq!(encode(&exact).unwrap().0.len(), MAX_BYTES);
         assert!(encode(&json!({"prompt":"x".repeat(MAX_BYTES - base + 1)})).is_err());
         assert!(encode(&json!({"escaped":"\n".repeat(MAX_BYTES / 2)})).is_err(), "wire escaping also counts");
+    }
+    /// The `liGM` block is the magic, the JSON's length (u32 BE), the JSON, and zero padding to an
+    /// even length.
+    #[test]
+    fn attach_frames_generation_after_magic_and_length() {
+        for (value, expected) in
+            [(json!({"prompt":"x"}), &b"LIGEN001\0\0\0\x0e{\"prompt\":\"x\"}"[..]), (json!({"prompt":"xy"}), &b"LIGEN001\0\0\0\x0f{\"prompt\":\"xy\"}\0"[..])]
+        {
+            let mut record = LayerRecord::default();
+            let mut left = DOCUMENT_BYTES;
+            attach(&layer(value), &mut record, &mut left).unwrap();
+            assert_eq!(record.block(&KEY).unwrap().data, expected);
+        }
+    }
+    /// `restore` takes one `liGM` block with at most one trailing zero byte, and refuses a
+    /// non-zero pad byte, a length past the data or a second block.
+    #[test]
+    fn generation_restore_accepts_only_well_framed_records() {
+        let json = br#"{"prompt":"kept"}"#;
+        let framed = |tail: &[u8]| {
+            let mut framed = record(json);
+            framed.blocks[0].data.extend_from_slice(tail);
+            framed
+        };
+        let mut past_end = framed(&[]);
+        past_end.blocks[0].data[8..12].copy_from_slice(&(json.len() as u32 + 1).to_be_bytes());
+        let mut two_blocks = framed(&[]);
+        two_blocks.blocks.push(two_blocks.blocks[0].clone());
+        for (case, record, accepted) in [
+            ("no padding", framed(&[]), true),
+            ("one zero", framed(&[0]), true),
+            ("two zeros", framed(&[0; 2]), false),
+            ("three zeros", framed(&[0; 3]), false),
+            ("four zeros", framed(&[0; 4]), false),
+            ("non-zero pad", framed(&[1]), false),
+            ("length past the data", past_end, false),
+            ("two blocks", two_blocks, false),
+        ] {
+            let mut left = DOCUMENT_BYTES;
+            assert_eq!(restore(&record, &mut left).is_ok(), accepted, "{case}");
+        }
     }
     #[test]
     fn generation_malformed_records_never_consume_budget() {

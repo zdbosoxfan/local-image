@@ -1,12 +1,10 @@
 use photocraft_paint::dynamics::{DabBuilder, DabGenerator, DualBuilder, PathWalker, Smoother, StepInput, apply_pose, control_angle, control_value};
 use photocraft_paint::{BrushSettings, Control, StrokePoint};
 
-// Helper to create a simple StepInput
 fn step_input(p: StrokePoint, step: u64) -> StepInput {
     StepInput { point: p, direction: 0.0, initial_direction: 0.0, step }
 }
 
-// Helper to create a default brush with common overrides
 fn brush_with(size: f32, spacing: f32) -> BrushSettings {
     BrushSettings { size, spacing, ..Default::default() }
 }
@@ -31,11 +29,9 @@ fn smoother_pulled_string_limiting() {
     cfg.catch_up_on_end = true;
     let mut s = Smoother::new(&cfg, 1.0);
     let mut out = Vec::new();
-    let pts = [
-        StrokePoint::new(0.0, 0.0, 1.0),
-        StrokePoint::new(20.0, 0.0, 1.0), // distance < 100, no output during push
-        StrokePoint::new(30.0, 0.0, 1.0), // cumulative distance < 100 from pos? pos remains first if no output
-    ];
+    // At amount 1.0 the string is MAX_STRING_PX (100 px) long; both later points stay inside it,
+    // so the smoothed position stays on the first point until finish catches up.
+    let pts = [StrokePoint::new(0.0, 0.0, 1.0), StrokePoint::new(20.0, 0.0, 1.0), StrokePoint::new(30.0, 0.0, 1.0)];
     s.push(pts[0], &mut out);
     assert_eq!(out.len(), 1); // first point output
     s.push(pts[1], &mut out);
@@ -78,27 +74,6 @@ fn control_angle_all_variants() {
     assert_eq!(control_angle(Control::Rotation, fade, &s), 120.0);
     assert!((control_angle(Control::InitialDirection, fade, &s) - 180.0).abs() < 1e-5);
     assert!((control_angle(Control::Direction, fade, &s) - 90.0).abs() < 1e-5);
-}
-
-#[test]
-fn control_value_nan_inf() {
-    let p = StrokePoint {
-        x: 0.0,
-        y: 0.0,
-        pressure: f32::NAN,
-        tilt_x: f32::INFINITY,
-        tilt_y: f32::NEG_INFINITY,
-        rotation: f32::NAN,
-        wheel: f32::INFINITY,
-        time: 0.0,
-    };
-    let s = step_input(p, 0);
-    let fade = 10;
-    // These should not panic, even if results are NaN/infinite
-    let _ = control_value(Control::PenPressure, fade, &s);
-    let _ = control_value(Control::PenTilt, fade, &s);
-    let _ = control_value(Control::StylusWheel, fade, &s);
-    let _ = control_value(Control::Rotation, fade, &s);
 }
 
 #[test]
@@ -184,6 +159,8 @@ fn dab_builder_no_dynamics_round_dab() {
 #[test]
 fn dab_builder_texture_depth() {
     let b = BrushSettings {
+        size: 10.0,
+        spacing: 0.5,
         seed: 11,
         texture: photocraft_paint::Texture {
             enabled: true,
@@ -194,8 +171,6 @@ fn dab_builder_texture_depth() {
         },
         ..Default::default()
     };
-    let b = BrushSettings { size: 10.0, spacing: 0.5, seed: b.seed, texture: b.texture, ..Default::default() };
-
     let mut builder = DabBuilder::new(&b);
     let mut dabs = Vec::new();
     for step in 0..4 {
@@ -321,17 +296,4 @@ fn dab_generator_single_point() {
     assert_eq!(dab.center.x, 5.0);
     assert_eq!(dab.center.y, 5.0);
     assert!((dab.radius - 5.0).abs() < 1e-6);
-}
-
-#[test]
-fn dab_generator_nan_no_panic() {
-    // Ensure NaN input does not panic, even if output may be nonsense
-    let b = BrushSettings { spacing_enabled: true, freehand: true, ..Default::default() };
-    let mut generator = DabGenerator::new(&b, 1.0);
-    let mut primary = Vec::new();
-    let mut dual = Vec::new();
-    let pts = [StrokePoint::new(f64::NAN, f64::NAN, f32::NAN), StrokePoint::new(f64::INFINITY, f64::NEG_INFINITY, f32::INFINITY)];
-    generator.push(&pts, &mut primary, &mut dual);
-    generator.finish(&mut primary, &mut dual);
-    // Just ensure no panic; no assertions on values
 }

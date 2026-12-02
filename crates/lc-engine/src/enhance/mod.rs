@@ -14,11 +14,8 @@ use std::sync::{Arc, Mutex};
 
 use lightcraft_catalog::PhotoId;
 use lightcraft_geom::Point;
-/// Every AI job reports and is cancelled through the app's one job handle.
 use lightcraft_sysmem::JobCtl;
 use serde::Serialize;
-
-// host
 
 /// An AI Remove engine the host offers.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -66,7 +63,7 @@ pub struct UpscaleRequest {
 
 /// AI services the app provides to Develop. Everything here may be called from worker threads.
 pub trait AiHost: Send + Sync {
-    /// Upscale export pixels. Hosts without restoration retain their existing behaviour.
+    /// Upscale export pixels. The default refuses: a host without restoration has no AI enlargement.
     fn upscale(&self, _req: &UpscaleRequest, _ctl: &JobCtl) -> Result<Vec<[u8; 4]>, String> {
         Err("AI enlargement is not available in this host".into())
     }
@@ -75,8 +72,6 @@ pub trait AiHost: Send + Sync {
     /// Repair the masked area (blocking; poll `ctl` for cancellation and report progress on it).
     fn remove(&self, req: &RemoveRequest, ctl: &JobCtl) -> Result<RemoveResult, String>;
 }
-
-// jobs
 
 /// The error of a cancelled job, as Develop's string errors carry it: the text of the shared
 /// [`lightcraft_sysmem::Cancelled`] (`job.check()?` in a `Result<_, String>` worker yields it).
@@ -171,6 +166,7 @@ pub struct Job {
     pub photo: PhotoId,
     pub kind: JobKind,
     pub label: String,
+    /// Progress and cancellation, through the app's one job handle.
     pub ctl: JobCtl,
     pub(crate) target_patch: Option<String>,
     result: Mutex<Option<Result<Outcome, String>>>,
@@ -254,8 +250,7 @@ impl Enhance {
         let run = {
             let job = job.clone();
             move || {
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&job.ctl)))
-                    .unwrap_or_else(|_| Err("the AI job failed unexpectedly".to_string()));
+                let r = crate::guard::catch("the AI job", || work(&job.ctl)).unwrap_or_else(Err);
                 let r = if job.ctl.is_cancelled() { Err(CANCELLED.to_string()) } else { r };
                 job.finish(r);
             }
@@ -276,11 +271,6 @@ impl Enhance {
         let _ = wait;
         run();
         job
-    }
-
-    /// Discard all work when its Library closes or is replaced.
-    pub fn clear(&mut self) {
-        self.discard();
     }
 
     /// Jobs not yet picked up (running or finished), oldest first.
@@ -361,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn bugfix_save_o047_cancel_during_saving_discards_successful_outcome() {
+    fn cancel_during_saving_discards_a_successful_outcome() {
         let mut e = Enhance::default();
         let job = e.spawn(
             PhotoId(1),
@@ -424,6 +414,6 @@ mod tests {
         assert!(p.finished());
         let got = e.take_finished();
         assert_eq!(got[0].1, Err(CANCELLED.to_string()));
-        assert_eq!(got[1].1, Err("the AI job failed unexpectedly".to_string()));
+        assert_eq!(got[1].1, Err("the AI job failed unexpectedly: boom".to_string()));
     }
 }

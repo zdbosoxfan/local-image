@@ -1,4 +1,4 @@
-//! Directory-bundle cleanup only owns content-addressed objects and previews (upstream 2d5a7497).
+//! Directory-bundle cleanup only owns content-addressed objects and previews.
 
 use crate::common::temp_dir;
 use photocraft_color::{ColorMode, SampleType};

@@ -29,8 +29,6 @@ Bundled Latin pc-text fallback is used; the build's missing craft-fonts warning 
 
 Behaviour/reference sources read before implementation:
 
-- Local architecture, persona spec + Owner decisions, quality plan, package ownership README
-  and the vector gap audit named in CODEX-TASK.md.
 - Pinned local clone VectorCraft at `d522c1d7be4035bd4f4a84cd6ebfca44f5155092`:
   `crates/tools/src/xform/eyedropper.rs`, `crates/engine/src/cmd/style.rs`, `stylelib.rs`.
   Their retained MIT/Apache/NOTICE files are under `licenses/vectorcraft-*`.

@@ -590,11 +590,9 @@
 	Local Image Help	Ajuda do Local Image
 	Local Image Preset	Predefinição do Local Image
 	Local Image Presets	Predefinições do Local Image
-	Local Image Website	Site do Local Image
 	Local Image couldn't find where to keep your library.	O Local Image não conseguiu encontrar onde guardar sua biblioteca.
 	Local Image couldn't open the library at	O Local Image não conseguiu abrir a biblioteca em
 	Local Image on GitHub	Local Image no GitHub
-	Local Image website	Site do Local Image
 	Local Image — Second Window	Local Image — segunda janela
 	Lights	Luzes
 	Limit file size (KB, 0 = off)	Limitar tamanho do arquivo (KB, 0 = desativado)
@@ -999,7 +997,7 @@
 	Select by	Selecionar por
 	Select by Flag, Rating or Label	Selecionar por marcação, avaliação ou rótulo
 	Select photos, then choose View → Survey (N)	Selecione fotos e escolha Exibir → Inspeção (N)
-	Select two photos, then choose View → Compare (Shift+C)	Selecione duas fotos e escolha Exibir → Comparar (Shift+C)
+	Select two photos, then choose View → Compare (C)	Selecione duas fotos e escolha Exibir → Comparar (C)
 	Selected	Selecionada
 	Selenium Tone	Tom de selênio
 	Send Feedback…	Enviar comentários…
@@ -1470,14 +1468,13 @@
 	Sharpening Off	Nitidez desativada
 	Sharpening for	Nitidez para
 	The edited photo is saved over it at full size as	A foto editada é salva por cima dela em tamanho máximo como
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	Esta versão ainda não tem local de download para o modelo: coloque os arquivos na pasta acima você mesmo (consulte docs/ai-masks.md).
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Esta versão ainda não consegue baixar o modelo. Para instalá-lo manualmente, coloque model.safetensors, vocab.json e merges.txt do facebook/sam3 da Meta na pasta acima: Objeto e Descrever funcionam assim que eles estiverem lá.
 	This can't be undone: the backup is the way back.	Isso não pode ser desfeito: o backup é o caminho de volta.
 	Turn asking back on in Settings ▸ General.	Ative a pergunta novamente em Configurações ▸ Geral.
 	Updated export preset	Predefinição de exportação atualizada
 	W:	L:
 	Watermark:	Marca d'água:
 	added to the library	adicionado à biblioteca
-	in the destination. What should the export do?	no destino. O que a exportação deve fazer?
 	is a raw file (or a format Local Image can't write), so it is never replaced.	é um arquivo raw (ou um formato que o Local Image não pode gravar), portanto nunca é substituído.
 	original backed up to	backup do original em
 	pixels per inch	pixels por polegada
@@ -1568,6 +1565,7 @@
 	An export is already running	Uma exportação já está em andamento
 	No export writer is available	Nenhum gravador de exportação está disponível
 	Analysis is already running	Uma análise já está em andamento
+	Assisted Culling is already running	A seleção assistida já está em andamento
 	Could not prepare photo	Não foi possível preparar a foto
 	Also in this group:	Também neste grupo:
 	sRGB (AVIF)	sRGB (AVIF)
@@ -1590,3 +1588,61 @@
 	Export sessions as folders	Exportar sessões como pastas
 	Colour	Cor
 	Monochrome (default)	Monocromático (padrão)
+	Slideshow · Space pauses · Esc ends	Apresentação de slides · Espaço pausa · Esc encerra
+	Info Overlay Off	Sobreposição de informações desativada
+	Info Overlay: File	Sobreposição de informações: arquivo
+	Info Overlay: Exposure	Sobreposição de informações: exposição
+	Settings pasted	Ajustes colados
+	Edit settings copied	Ajustes de edição copiados
+	Remove this face box (undo with Edit ▸ Undo)	Remover esta caixa de rosto (desfaça com Editar ▸ Desfazer)
+	Click to clear these filters	Clique para limpar estes filtros
+	Show the layer list	Mostrar a lista de camadas
+	Hide the layer list	Ocultar a lista de camadas
+	Delete this layer?	Excluir esta camada?
+	Pick Skin Reference	Escolher referência de pele
+	Pick a skin tone on the photo to enable	Escolha um tom de pele na foto para ativar
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	1 foto tem trabalho de Composição não salvo, que esta exportação deixa de fora. Salve-o primeiro na Composição.
+	1 file already exists in the destination. What should the export do?	1 arquivo já existe no destino. O que a exportação deve fazer?
+	Add to Local	Adicionar a Local
+	Move Up	Mover para cima
+	Move Down	Mover para baixo
+	Only while drawing	Somente ao desenhar
+	Click the object to select it · ⌥-click leaves a part out	Clique no objeto para selecioná-lo · ⌥-clique deixa uma parte de fora
+	1 sample	1 amostra
+	a removed photo	uma foto removida
+	Generated demo photo	Foto de demonstração gerada
+	best of its burst	a melhor da sequência
+	in a burst	em uma sequência
+	Smart preview available	Pré-visualização inteligente disponível
+	Click to restore · double-click to rename	Clique para restaurar · clique duplo para renomear
+	all	todas
+	any	qualquer uma
+	hours	horas
+	days	dias
+	weeks	semanas
+	months	meses
+	years	anos
+	true	sim
+	false	não
+	Pick Flag	Sinalizador de escolha
+	Color Label	Rótulo de cor
+	File Type	Tipo de arquivo
+	Has Edits	Tem edições
+	Person	Pessoa
+	Any Searchable Text	Qualquer texto pesquisável
+	Filename	Nome do arquivo
+	File Format	Formato do arquivo
+	Edit Date	Data de edição
+	ISO Speed	Sensibilidade ISO
+	Focal Length	Distância focal
+	Has GPS	Tem GPS
+	Focus (assisted culling)	Foco (seleção assistida)
+	Best of Similar Shots	Melhor de fotos semelhantes
+	starting…	iniciando…
+	Smart previews folder changed	Pasta de pré-visualizações inteligentes alterada
+	Your photos and edits in it are untouched. You can try again (e.g. after closing another program that has it open or reconnecting its drive), open a different library or create a new one, or continue without a library — then nothing you do is saved.	Suas fotos e edições nela estão intactas. Você pode tentar novamente (por ex., depois de fechar outro programa que a esteja usando ou reconectar a unidade), abrir outra biblioteca ou criar uma nova, ou continuar sem biblioteca — nesse caso, nada do que você fizer será salvo.
+	Try Saving Again	Tentar salvar novamente
+	Quit Anyway	Sair mesmo assim
+	Quit with unsaved changes?	Sair com alterações não salvas?
+	Settings file problem	Problema no arquivo de configurações
+	1 photo	1 foto

@@ -182,8 +182,8 @@ impl RawImage {
     /// Bin `c` (relative to the active area) after `hook` ran on the mosaic, reduced as
     /// [`Self::develop_binned_with`] describes.
     fn bin_mosaic(&self, k: usize, clip: f32, c: crate::Rect, hook: impl FnOnce(&mut Normalized, usize)) -> Result<Option<RgbFrame>> {
-        let n = self.normalized_samples()?;
-        let Some(cfa) = n.cfa.clone() else {
+        let a = self.active_area;
+        let Some(cfa) = self.cfa.as_ref().map(|p| p.shifted(a.x, a.y)) else {
             return Ok(None);
         };
         if c.width < k || c.height < k {
@@ -194,6 +194,7 @@ impl RawImage {
             hook(&mut n, 1);
             return Ok(Some(crate::highlight::superpixels(&n, &cfa, c, k, clip)));
         }
+        let n = self.normalized_samples()?;
         let scale = k / 2;
         let (w, h) = (2 * (c.width / k), 2 * (c.height / k));
         let data: Vec<f32> = (0..w * h)
@@ -407,8 +408,8 @@ mod tests {
                 d[6 * raw.width + 5] = 16383;
             }
             for k in [2, 4, 6, 8] {
-                let old = raw.develop_binned(k, 0.99).unwrap().unwrap();
-                let new = raw
+                let plain = raw.develop_binned(k, 0.99).unwrap().unwrap();
+                let hooked = raw
                     .develop_binned_with(k, 0.99, |n, scale| {
                         assert_eq!(scale, k / 2);
                         assert_eq!((n.width, n.height), (2 * (40 / k), 2 * (32 / k)));
@@ -417,8 +418,8 @@ mod tests {
                     })
                     .unwrap()
                     .unwrap();
-                assert_eq!((new.width, new.height), (old.width, old.height));
-                for (a, b) in new.data.iter().zip(&old.data) {
+                assert_eq!((hooked.width, hooked.height), (plain.width, plain.height));
+                for (a, b) in hooked.data.iter().zip(&plain.data) {
                     for c in 0..3 {
                         assert!((a[c] - b[c]).abs() < 2e-7, "{pattern} k={k}: {a:?} {b:?}");
                     }
@@ -465,6 +466,33 @@ mod tests {
             .unwrap();
         assert_eq!((out.width, out.height), (7, 6));
         assert!(out.data.iter().all(|p| *p == [0.5; 3]));
+    }
+
+    #[test]
+    fn xtrans_hook_sees_mosaic_opcodes_on_the_active_area() {
+        let img = RgbFrame::from_fn(48, 42, |_, _| [0.2, 0.3, 0.4]);
+        let mut raw = raw_from(&mosaic_from_rgb(&img, &Cfa::xtrans()), 0.0, 4095.0);
+        raw.active_area = Rect::new(1, 2, 42, 36);
+        raw.crop = Rect::new(0, 0, 42, 36);
+        raw.opcodes.list2.push(Opcode::MapPolynomial {
+            area: crate::opcodes::Area { bottom: 36, right: 42, planes: 1, row_pitch: 1, col_pitch: 1, ..Default::default() },
+            coefficients: vec![0.0, 2.0],
+        });
+        let expected = raw.normalized().unwrap();
+        let out = raw
+            .develop_binned_with(6, 0.99, |n, scale| {
+                assert_eq!(scale, 1);
+                assert_eq!(n.data, expected.data);
+                assert_eq!(n.cfa, expected.cfa);
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!((out.width, out.height), (7, 6));
+        for p in &out.data {
+            for (v, want) in p.iter().zip([0.4, 0.6, 0.8]) {
+                assert!((v - want).abs() < 1e-3, "{p:?}");
+            }
+        }
     }
 
     #[test]

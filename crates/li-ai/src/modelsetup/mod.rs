@@ -31,7 +31,7 @@ use crate::family::{Family, Registry, Role};
 use crate::identify::{Identity, QuantClass};
 use crate::template::TemplateRecipe;
 use crate::template::compile::{self, Source};
-use crate::template::index::{self as tindex, DeclaredFile, IndexSource, TemplateEntry, Version};
+use crate::template::index::{self as tindex, DeclaredFile, TemplateEntry, Version};
 use crate::template::matching::{self, Candidate, Query};
 use issue::{Fix, Issue};
 use report::{BindingReport, CapabilityReport, FileReport, LicenceReport, LoraReport, ModelReport, Report, ServerReport};
@@ -43,9 +43,7 @@ pub struct Busy;
 
 impl std::fmt::Display for Busy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let template = issue::CATALOGUE.iter().find(|(c, _, _)| *c == "Busy").map(|(_, _, t)| *t).unwrap_or("ComfyUI is busy.");
-        let args = [("minutes".to_owned(), (verify::BUSY_WAIT.as_secs() / 60).to_string())].into();
-        f.write_str(&issue::fill(template, &args))
+        f.write_str(&Issue::new("Busy", None, &[("minutes", (verify::BUSY_WAIT.as_secs() / 60).to_string())]).english())
     }
 }
 
@@ -122,7 +120,6 @@ impl Snapshot {
 #[derive(Clone, Debug, Default)]
 pub struct Templates {
     pub version: String,
-    pub source: IndexSource,
     pub entries: Vec<TemplateEntry>,
     pub declared: BTreeMap<String, Vec<DeclaredFile>>,
     bodies: BTreeMap<String, Arc<Vec<u8>>>,
@@ -673,7 +670,7 @@ fn scan_templates_with(opts: &Options, snapshot: Snapshot, reg: &Registry, templ
         reg,
         runtime: crate::companions::runtime(),
         stored,
-        now: crate::trash::local_time(std::time::SystemTime::now()),
+        now: li_fs::trash::local_time(std::time::SystemTime::now()),
     };
     let prepared = prepare(&ctx);
     let gpu = snapshot.gpu.as_ref().map(|g| state::GpuState {
@@ -749,11 +746,10 @@ pub fn publish(server: &ServerState, info: &ObjectInfo) -> bool {
         if !m.status.usable() || m.engine != "template" {
             continue;
         }
-        let (_, _, folders) = main_role(key);
         let listed = ["UNETLoader", "UnetLoaderGGUF", "CheckpointLoaderSimple"]
             .iter()
             .any(|c| info.find_file(c, if *c == "CheckpointLoaderSimple" { "ckpt_name" } else { "unet_name" }, &m.file).is_some());
-        if !listed || folders.is_empty() {
+        if !listed {
             continue;
         }
         let mut family = template_family(m, recipe);
@@ -865,7 +861,7 @@ pub fn verify_models(
         }
         let result = match result {
             Ok(mut v) => {
-                v.at = crate::trash::local_time(std::time::SystemTime::now());
+                v.at = li_fs::trash::local_time(std::time::SystemTime::now());
                 v.comfyui_version = snapshot.version_label();
                 v.templates_version = snapshot.templates_version.clone();
                 v.recipe_version = crate::template::RECIPE_VERSION;
@@ -909,23 +905,13 @@ pub fn verify_models(
     Ok(out)
 }
 
-/// `Fill`, `Style references`, `Edit`.
-fn tool_label(capability: &str) -> String {
-    match capability {
-        "inpaint" => "Fill".to_owned(),
-        "style" => "Style references".to_owned(),
-        "prompt_enhancer" => "Prompt enhancer".to_owned(),
-        c => format!("{}{}", c[..1].to_ascii_uppercase(), &c[1..]),
-    }
-}
-
 /// The issues a verification found (failures and warnings, with the files involved, and the
 /// tools a template model's failures turn off).
 fn verification_issues(key: &str, m: &ModelState, t: &verify::Target, v: &state::Verified) -> Vec<Issue> {
     let mut out = Vec::new();
     for (cap, r) in &v.capabilities {
         let args = [
-            ("capability", tool_label(cap)),
+            ("capability", report::capability_title(cap).to_owned()),
             ("model", m.label.clone()),
             ("quant", t.quant.clone()),
             (
@@ -946,7 +932,7 @@ fn verification_issues(key: &str, m: &ModelState, t: &verify::Target, v: &state:
         out.extend(r.failure.iter().chain(&r.warnings).map(|code| Issue::new(code, Some(key), &args)));
     }
     if m.engine == "template" && status_after(v) == Status::PartiallyVerified {
-        out.extend(turned_off(v).map(|tool| Issue::new("VerifyTurnedOff", Some(key), &[("capability", tool_label(tool))])));
+        out.extend(turned_off(v).map(|tool| Issue::new("VerifyTurnedOff", Some(key), &[("capability", report::capability_title(tool).to_owned())])));
     }
     out
 }
@@ -1029,7 +1015,7 @@ pub fn report(opts: &Options, scan: &Scan) -> Report {
     issues.sort_by_key(|i| i.severity);
     let mut r = Report {
         report_version: report::REPORT_VERSION,
-        generated_at: crate::trash::local_time(std::time::SystemTime::now()).replacen('T', " ", 1),
+        generated_at: li_fs::trash::local_time(std::time::SystemTime::now()).replacen('T', " ", 1),
         server,
         models,
         loras: scan.loras.clone(),

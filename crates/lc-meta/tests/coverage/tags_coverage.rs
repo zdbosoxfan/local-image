@@ -1,4 +1,4 @@
-use lightcraft_meta::{Metadata, TagRow, file_tag_rows, strip_exif_header, write_exif};
+use lightcraft_meta::{Metadata, TagRow, embedded, file_tag_rows, strip_exif_header, write_exif};
 
 fn tiff_bytes_from_metadata(m: &Metadata) -> Vec<u8> {
     let exif_block = write_exif(m);
@@ -9,10 +9,9 @@ fn jpeg_bytes_with_exif(m: &Metadata) -> Vec<u8> {
     let tiff = tiff_bytes_from_metadata(m);
     let mut jpeg = Vec::new();
     jpeg.extend_from_slice(&[0xFF, 0xD8]); // SOI
-    let payload_len = 6 + tiff.len(); // "Exif\0\0" + tiff
+    let segment_len = 2 + 6 + tiff.len(); // length field + "Exif\0\0" + tiff
     jpeg.extend_from_slice(&[0xFF, 0xE1]); // APP1 marker
-    jpeg.push((payload_len >> 8) as u8);
-    jpeg.push((payload_len & 0xFF) as u8);
+    jpeg.extend_from_slice(&(segment_len as u16).to_be_bytes());
     jpeg.extend_from_slice(b"Exif\0\0");
     jpeg.extend_from_slice(&tiff);
     jpeg.extend_from_slice(&[0xFF, 0xD9]); // EOI
@@ -40,6 +39,13 @@ fn tiny_inputs_do_not_panic_and_return_empty() {
 fn random_bytes_return_empty() {
     let bytes = b"not an image at all, just some random text";
     assert!(file_tag_rows(bytes).is_empty());
+}
+
+#[test]
+fn jpeg_fixture_carries_the_whole_exif_block() {
+    let m = Metadata { make: Some("Maker".into()), iso: Some(200), ..Default::default() };
+    let exif = embedded(&jpeg_bytes_with_exif(&m)).exif.expect("APP1 Exif segment");
+    assert_eq!(exif, tiff_bytes_from_metadata(&m));
 }
 
 #[test]
@@ -124,10 +130,9 @@ fn malformed_jpeg_with_exif_returns_empty() {
     let invalid_tiff = vec![0x01, 0x02, 0x03, 0x04]; // too short to be valid TIFF
     let mut jpeg = Vec::new();
     jpeg.extend_from_slice(&[0xFF, 0xD8]); // SOI
-    let payload_len = 6 + invalid_tiff.len();
+    let segment_len = 2 + 6 + invalid_tiff.len(); // length field + "Exif\0\0" + tiff
     jpeg.extend_from_slice(&[0xFF, 0xE1]);
-    jpeg.push((payload_len >> 8) as u8);
-    jpeg.push((payload_len & 0xFF) as u8);
+    jpeg.extend_from_slice(&(segment_len as u16).to_be_bytes());
     jpeg.extend_from_slice(b"Exif\0\0");
     jpeg.extend_from_slice(&invalid_tiff);
     jpeg.extend_from_slice(&[0xFF, 0xD9]); // EOI

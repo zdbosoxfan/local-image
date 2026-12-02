@@ -274,6 +274,23 @@ fn install_rejects_unsafe_catalogue_paths_before_io() {
     }
 }
 
+#[test]
+fn install_blames_the_licence_only_for_a_401_or_403_status() {
+    let root = std::env::temp_dir().join(format!("li-model-status-{}", uuid::Uuid::new_v4()));
+    let file = PlannedFile {
+        folder: "checkpoints".into(),
+        name: "model.safetensors".into(),
+        url: "https://example.invalid/api/download/models/403401".into(),
+        bytes: 1,
+        sha256: "0".repeat(64),
+    };
+    let plan = Plan { files: vec![file], ..Default::default() };
+    let e = install(&plan, &root, &Config::default(), &crate::comfy::JobControl::new(), &|_, _, _| {}).unwrap_err().to_string();
+    assert!(e.contains("unexpected host"), "{e}");
+    assert!(!e.contains("licence"), "{e}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[cfg(unix)]
 #[test]
 fn install_rejects_escaping_and_dangling_symlinks() {
@@ -320,6 +337,7 @@ fn browse_and_install_against_the_mock() {
         civitai: format!("http://{host}/civitai"),
         manager_list: format!("http://{host}/manager/model-list.json"),
         templates: format!("http://{host}/templates"),
+        families: crate::family::REMOTE_BASE.into(),
         hf_token: None,
         civitai_token: None,
     };

@@ -77,7 +77,7 @@ impl std::fmt::Display for CageError {
 impl std::error::Error for CageError {}
 
 /// Twice the signed area (positive for counter-clockwise in a y-up frame).
-pub fn signed_area2(poly: &[[f64; 2]]) -> f64 {
+fn signed_area2(poly: &[[f64; 2]]) -> f64 {
     let n = poly.len();
     (0..n)
         .map(|i| {
@@ -111,7 +111,7 @@ fn segments_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
 }
 
 /// Does the closed polygon cross itself (proper crossings of non-adjacent edges)?
-pub fn polygon_self_intersects(poly: &[[f64; 2]]) -> bool {
+fn polygon_self_intersects(poly: &[[f64; 2]]) -> bool {
     let n = poly.len();
     for i in 0..n {
         for j in i + 2..n {
@@ -167,7 +167,7 @@ fn nearest_on_boundary(poly: &[[f64; 2]], p: [f64; 2]) -> ([f64; 2], f64, [f64; 
 /// Green coordinates of `p` with respect to the counter-clockwise polygon `cage` (Lipman et al.
 /// 2008, 2D closed form): `phi` per vertex, `psi` per edge (edge `j` runs from vertex `j` to
 /// `j + 1`). `p` must lie strictly inside the cage.
-pub fn green_coordinates(cage: &[[f64; 2]], p: [f64; 2], phi: &mut [f64], psi: &mut [f64]) {
+fn green_coordinates(cage: &[[f64; 2]], p: [f64; 2], phi: &mut [f64], psi: &mut [f64]) {
     let n = cage.len();
     phi[..n].fill(0.0);
     psi[..n].fill(0.0);
@@ -215,7 +215,7 @@ pub fn half_tan(s0: [f64; 2], s1: [f64; 2], r0: f64, r1: f64) -> f64 {
 
 /// Mean value coordinates of `p` with respect to the closed polygon `poly` (any orientation, any
 /// shape, `p` anywhere). On the boundary they reduce to linear interpolation along the edge.
-pub fn mean_value_coordinates(poly: &[[f64; 2]], p: [f64; 2], out: &mut [f64]) {
+fn mean_value_coordinates(poly: &[[f64; 2]], p: [f64; 2], out: &mut [f64]) {
     let n = poly.len();
     out[..n].fill(0.0);
     let s: Vec<[f64; 2]> = poly.iter().map(|v| [v[0] - p[0], v[1] - p[1]]).collect();
@@ -308,37 +308,18 @@ impl CageMap {
         Ok(CageMap { coords, src, dst, edge_terms, identity })
     }
 
-    pub fn coords(&self) -> CageCoords {
-        self.coords
-    }
-
     /// The source cage (counter-clockwise).
     pub fn source(&self) -> &[[f64; 2]] {
         &self.src
-    }
-
-    /// The target cage (same vertex order as [`source`](Self::source)).
-    pub fn target(&self) -> &[[f64; 2]] {
-        &self.dst
     }
 
     pub fn is_identity(&self) -> bool {
         self.identity
     }
 
-    /// Is `(x, y)` inside the source cage?
-    pub fn contains(&self, x: f64, y: f64) -> bool {
-        point_in_polygon(&self.src, [x, y])
-    }
-
     /// Bounding box `[x0, y0, x1, y1]` of the source cage.
     pub fn source_bounds(&self) -> [f64; 4] {
         bounds(&self.src)
-    }
-
-    /// Bounding box of the target cage.
-    pub fn target_bounds(&self) -> [f64; 4] {
-        bounds(&self.dst)
     }
 
     /// Where the source point `(x, y)` goes. Points outside the cage (or on its boundary) take

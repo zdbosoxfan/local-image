@@ -493,10 +493,10 @@ mod tests {
 }
 
 #[cfg(test)]
-mod bugfix_develop_tests {
+mod oriented_lookup_tests {
     use super::*;
     #[test]
-    fn bugfix_develop_rotated_patch_pixels_follow_quarter_turn() {
+    fn rotated_patch_pixels_follow_quarter_turn() {
         let original = Arc::new(PatchPixels { width: 3, height: 2, data: (0..6).map(|v| [v as f32, 0., 0., 1.]).collect() });
         insert("rotation-regression", original.clone());
         let turned = lookup_oriented("rotation-regression", lightcraft_geom::Orientation::Rotate90).unwrap();

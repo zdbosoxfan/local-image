@@ -10,8 +10,6 @@
 #![cfg_attr(any(test, target_arch = "aarch64"), expect(clippy::allow_attributes_without_reason, reason = "baseline 2026-10-25: unreviewed"))]
 #![cfg_attr(test, expect(clippy::let_underscore_must_use, reason = "baseline 2026-10-25: unreviewed"))]
 
-extern crate self as photocraft_doc;
-
 pub mod adjust;
 pub mod analysis;
 pub mod blend_if;
@@ -19,6 +17,7 @@ pub mod comps;
 pub mod effects;
 pub mod mode;
 pub mod pattern;
+mod serde_defaults;
 pub mod slices;
 pub mod text;
 pub mod text_styles;
@@ -517,7 +516,7 @@ impl LayerContent {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
-    /// Additive vector-persona metadata; empty for legacy layers.
+    /// Vector-persona metadata; empty unless a vector feature set it.
     pub vector: VectorData,
     pub id: LayerId,
     pub name: String,
@@ -714,7 +713,7 @@ pub struct Metadata {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Document {
-    /// Vector symbol masters. Instance content is activated with format v2 in V8.
+    /// Vector symbol masters; `Symbol` layers place instances of them.
     pub symbols: Vec<SymbolDef>,
     pub graphic_styles: Vec<vector_design::styles::GraphicStyle>,
     pub swatches: vector_design::swatches::SwatchBook,
@@ -940,6 +939,11 @@ impl Document {
     /// since locking a group locks its contents.
     pub fn locks_at(&self, path: &[usize]) -> Locks {
         (1..=path.len()).filter_map(|n| self.layer_at(path.get(..n)?)).fold(Locks::default(), |a, l| a.union(l.locks))
+    }
+
+    /// Whether the layer at `path` is shown: it and every group around it are visible.
+    pub fn shown_at(&self, path: &[usize]) -> bool {
+        (1..=path.len()).all(|n| path.get(..n).and_then(|p| self.layer_at(p)).is_some_and(|l| l.visible))
     }
 
     /// [`Self::locks_at`] for the layer `id`.
@@ -1207,7 +1211,7 @@ mod id_tests {
 }
 
 #[cfg(test)]
-mod lookup_regression {
+mod lookup_tests {
     use super::*;
     #[test]
     fn path_lookup_preserves_preorder_nested_matches_mutation_and_missing_ids() {

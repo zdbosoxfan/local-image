@@ -114,7 +114,7 @@ pub fn resolve(s: &DevelopSettings, info: &SourceInfo, px_per_long: f64) -> Vec<
         };
         let tone = t.light.filter(|l| l.contrast != 0.0 || l.whites != 0.0 || l.blacks != 0.0).map(|l| {
             let c = |g: f64, d: f64| (g + d).clamp(-100.0, 100.0);
-            crate::finish::tone_map(s, info, c(s.light.contrast, l.contrast), c(s.light.whites, l.whites), c(s.light.blacks, l.blacks))
+            crate::tone2::tone_map(s, info, c(s.light.contrast, l.contrast), c(s.light.whites, l.whites), c(s.light.blacks, l.blacks))
         });
         let colour =
             t.color.is_some() || t.mixer.is_some() || t.point_colors.is_some() || t.treatment.is_some() || t.bw_mix.is_some() || t.grading.is_some();
@@ -277,19 +277,19 @@ pub fn exposure_only(m: &Mask) -> Option<f32> {
 }
 
 /// Shared rolling cache keys for CPU and device-resident stack prefixes.
-pub fn background_key(plan: &crate::Plan<'_>, info: &SourceInfo, quality: crate::Quality, method: crate::primary::HsMethod) -> u64 {
-    crate::hash_of((crate::primary::key_for(plan, info, method), format!("{:?}", plan.settings), quality == crate::Quality::Draft))
+pub fn background_key(plan: &crate::Plan<'_>, info: &SourceInfo, quality: crate::Quality) -> u64 {
+    crate::hash_of((crate::primary::key(plan, info), format!("{:?}", plan.settings), quality == crate::Quality::Draft))
 }
 pub fn key(input: u64, m: &Mask) -> u64 {
     crate::hash_of((input, format!("{:?}", (&m.tools, &m.components, m.invert, m.refine)), crate::masks::mask_scale(m).to_bits()))
 }
 
 /// Maximum retained stack pixels per output size. The current image is always retained,
-/// even when a single full-resolution image exceeds this bound. No new compute pool is created.
+/// even when a single full-resolution image exceeds this bound.
 pub const STACK_CACHE_BYTES: usize = 512 << 20;
 
 /// Prefix cache (at most two output sizes live in StageCache). Pixel work uses the application's
-/// existing bounded rayon pool; no thread-per-layer pool or simultaneous layer renders.
+/// existing bounded rayon pool.
 #[derive(Clone, Default)]
 pub(crate) struct Cache {
     pub outputs: Vec<(u64, Option<Arc<RgbFrame>>)>,
@@ -303,14 +303,12 @@ pub(crate) struct Stacked {
     pub diagnostic: Option<li_raster::GrayFrame>,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn stack(
     prep: &crate::Prepared,
     plan: &crate::Plan<'_>,
     original: &DevelopSettings,
     info: &SourceInfo,
     req: &crate::RenderRequest,
-    method: crate::primary::HsMethod,
     base_key: u64,
     cache: &mut Cache,
 ) -> Stacked {
@@ -421,7 +419,7 @@ pub(crate) fn stack(
                     } else {
                         RgbFrame::new(0, 0)
                     };
-                    tool_input = crate::primary::process(&tool_input, &proxy, &layer_info, &lp, method);
+                    tool_input = crate::primary::process(&tool_input, &proxy, &layer_info, &lp);
                     d = crate::primary::remaining(&d);
                     lp.settings = std::borrow::Cow::Owned(d.clone());
                 }

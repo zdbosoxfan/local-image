@@ -1,5 +1,5 @@
 //! Strict CCITT admission for the exact dimensions/options used by pinned hayro.
-use super::{ImportError, ImportOptions, Result, Value, ccitt, invalid, predictors};
+use super::{ImportError, ImportOptions, Result, Value, ccitt, invalid, predictors, work_limit};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 fn boolean(params: Option<&Value>, name: &[u8], default: bool) -> Result<bool> {
@@ -117,7 +117,7 @@ fn run(value: &Value, params: Option<&Value>, data: &[u8], options: &ImportOptio
         },
     };
     let mut counter = Counter { columns: settings.columns, height: settings.rows, column: 0, rows: 0, cancel };
-    let work = options.limits.segments.saturating_mul(16).min(16_000_000);
+    let work = work_limit(options);
     let mut context = ccitt::DecoderContext::new(settings);
     let decoded = if prefix {
         ccitt::decode_prefix_bits(data, &mut counter, &mut context, cancel, work)

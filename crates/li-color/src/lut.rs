@@ -46,17 +46,6 @@ fn weighted(v: [f32; 4], w: [f64; 4]) -> f32 {
     (f64::from(v[0]) * w[0] + f64::from(v[1]) * w[1] + f64::from(v[2]) * w[2] + f64::from(v[3]) * w[3]) as f32
 }
 
-/// Tetrahedral evaluation in one cell of an interleaved table. Strides permit ICC's
-/// blue-fastest order, non-cubic grids, arbitrary output counts and degenerate dimensions.
-#[inline]
-pub fn tetrahedral_strided(data: &[f32], base: usize, strides: [usize; 3], frac: [f32; 3], out: &mut [f32]) {
-    let (corners, weights) = tetrahedron(frac);
-    let offsets = corners.map(|c| base + c[0] * strides[0] + c[1] * strides[1] + c[2] * strides[2]);
-    for (k, v) in out.iter_mut().enumerate() {
-        *v = weighted(offsets.map(|i| data[i + k]), weights);
-    }
-}
-
 /// Sample RGB from a validated table via a corner accessor (absolute grid coordinates).
 /// Degenerate tables leave the input unchanged.
 #[inline]
@@ -97,13 +86,7 @@ pub fn sample_rgb(data: &[f32], n: usize, rgb: [f32; 3], tetrahedral: bool) -> [
 mod tests {
     use super::*;
     #[test]
-    fn layouts_and_boundaries_agree_exactly() {
-        let data: Vec<f32> = (0..24).map(|i| (i as f32 * 0.71).sin()).collect();
-        for rgb in [[0.0; 3], [1.0; 3], [0.25, 0.5, 0.75], [0.75, 0.5, 0.25], [0.5; 3], [1.0, 0.0, 0.0]] {
-            let mut strided = [0.0; 3];
-            tetrahedral_strided(&data, 0, [3, 6, 12], rgb, &mut strided);
-            assert_eq!(sample_rgb(&data, 2, rgb, true).map(f32::to_bits), strided.map(f32::to_bits));
-        }
+    fn overflowing_table_size_leaves_input_unchanged() {
         assert_eq!(sample_rgb(&[], usize::MAX, [0.2; 3], true), [0.2; 3]);
     }
 

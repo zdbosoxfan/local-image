@@ -155,7 +155,7 @@ fn vignetting_corrected_noise_reduction_matches_the_cpu() {
         let plan = lightcraft_pipeline::plan(&src, info, &s, &req);
         assert!(plan.frame.warp.as_ref().is_some_and(|wp| wp.has_gain()), "the profile corrects vignetting");
         let cpu = lightcraft_pipeline::render(&src, info, &s, &req).image;
-        let device = render(gpu, &src, info, &s, &req, None, None, lightcraft_pipeline::primary::DEFAULT_HS_METHOD).expect("gpu render").image;
+        let device = render(gpu, &src, info, &s, &req, None, None).expect("gpu render").image;
         let (mut sum, mut max) = (0u64, 0u8);
         for (a, b) in cpu.data.iter().zip(&device.data) {
             for c in 0..3 {

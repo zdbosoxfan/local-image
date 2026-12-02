@@ -1,9 +1,8 @@
-//! Native remaining-stage numerics use the same test-only device as primary tests.
+//! GPU-versus-CPU numerics for the stages after the primary layers, on the primary tests' device.
 use super::*;
 use crate::primary::tests::device;
 use lightcraft_develop::{Mask, MaskComponent, MaskShape};
 use lightcraft_geom::Point;
-use lightcraft_pipeline::primary::HsMethod;
 
 fn compare(g: &Gpu, src: &Arc<RgbFrame>, info: &SourceInfo, s: &DevelopSettings, req: &RenderRequest, stages: &GpuStages) -> Rgba8 {
     compare_or_dump(g, src, info, s, req, stages, false)
@@ -19,7 +18,7 @@ fn compare_or_dump(
 ) -> Rgba8 {
     crate::CPU_STAGES.with(|stages| stages.borrow_mut().clear());
     let errors = crate::ctx::ErrorScopes::push(g);
-    let image = render(g, src, info, s, req, Some(stages), None, HsMethod::LiTone).unwrap().image;
+    let image = render(g, src, info, s, req, Some(stages), None).unwrap().image;
     assert!(errors.pop().is_none());
     assert!(crate::ctx::take_failure().is_none());
     assert!(crate::last_cpu_stages().is_empty(), "native render used host stages: {:?}", crate::last_cpu_stages());
@@ -157,40 +156,30 @@ fn native_toneeq_filter_extremes_and_cached_overlay_match() {
         let mut m = mask();
         m.adjust.exposure = 0.7;
         s.masks.push(m);
+        let original = s.clone();
         let first = compare(g, &src, &info, &s, &req, &stages);
         s.tone_eq.size = 50.0;
         s.tone_eq.refine = 100.0;
         s.tone_eq.smoothing = -2.33;
         compare(g, &src, &info, &s, &req, &stages);
         compare(g, &src, &info, &s, &RenderRequest { overlay: lightcraft_pipeline::Overlay::ToneEqMask, ..req.clone() }, &stages);
-        s.tone_eq.size = 10.0; // Restore via complete settings below for cache equality.
-        let mut original = DevelopSettings::default();
-        original.tone_eq.enabled = true;
-        original.tone_eq.ev4 = 2.0;
-        original.tone_eq.ev6 = -2.0;
-        original.tone_eq.mask_contrast = 0.7;
-        original.tone_eq.mask_exposure = -0.3;
-        original.light.exposure = 0.8;
-        let mut m = mask();
-        m.adjust.exposure = 0.7;
-        original.masks.push(m);
         assert_eq!(first, compare(g, &src, &info, &original, &req, &stages));
     }
 }
 
 #[test]
-fn native_toneeq_5090_extreme_fixture_matches() {
-    toneeq_5090_fixture(false);
+fn native_toneeq_extreme_depth_mask_fixture_matches() {
+    toneeq_extreme_fixture(false);
 }
 
 #[test]
-#[ignore = "5090 diagnostic: prints final differences, inputs, bin decisions and intermediate float words"]
-fn native_toneeq_5090_dump() {
+#[ignore = "diagnostic: prints final differences, inputs, bin decisions and intermediate float words"]
+fn native_toneeq_extreme_fixture_dump() {
     let _trace = crate::primary::trace::Scope::new();
-    toneeq_5090_fixture(true);
+    toneeq_extreme_fixture(true);
 }
 
-fn toneeq_5090_fixture(dump: bool) {
+fn toneeq_extreme_fixture(dump: bool) {
     let gpu_device = crate::test_device().unwrap_or_else(device);
     let g = &*gpu_device;
     eprintln!("toneeq fixture adapter: {:?}", g.info);
@@ -493,7 +482,7 @@ fn native_calibration_negative_hdr_and_zero_luminance_match() {
     for cat in [Cat::Cat16, Cat::LinearBradford, Cat::FullBradford, Cat::Xyz] {
         for gamut in [0.0, 0.1, 12.0] {
             for clip in [false, true] {
-                let cal = ColorCal::new(cat, Standard::F11.xy(), gamut, clip);
+                let cal = ColorCal::try_new(cat, Standard::F11.xy(), gamut, clip).expect("a valid standard illuminant");
                 let out = g.buffer(samples.len() * 3);
                 map(&mut cx, "colour_cal", samples.len(), &cal.gpu_words(), [Some(&img), None, None], &out);
                 let gpu = cx.read_rgb(&out, samples.len(), 1);
@@ -509,7 +498,63 @@ fn native_calibration_negative_hdr_and_zero_luminance_match() {
 }
 
 #[test]
-fn ds_finding_hidden_overlay_uses_primary_image() {
+fn native_camera_profile_tables_match() {
+    use li_color::profile::{HsvTable, ProfileLook};
+    use lightcraft_pipeline::local::ProfileStage;
+    let gpu_device = device();
+    let g = &*gpu_device;
+    let _scope = crate::ctx::RenderScope::new(g);
+    // The value scale does not depend on hue, which is undefined at grey.
+    let table = |h: usize, s: usize, v: usize, srgb_value: bool, k: f32| HsvTable {
+        hue_divisions: h,
+        sat_divisions: s,
+        val_divisions: v,
+        data: (0..v)
+            .flat_map(|vi| (0..h).flat_map(move |hi| (0..s).map(move |si| (vi, hi, si))))
+            .map(|(vi, hi, si)| [k * (hi as f32 - 2.0), 0.8 + 0.07 * ((hi + si) % 5) as f32, 0.85 + 0.06 * ((vi + si) % 4) as f32])
+            .collect(),
+        srgb_value,
+    };
+    let samples = [
+        [0.0; 3],
+        [0.18; 3],
+        [1e-6; 3],
+        [0.95, 0.97, 0.99],
+        [0.9, 0.05, 0.06],
+        [0.2, 0.05, 0.3],
+        [0.3, 0.6, 0.1],
+        [-0.2, 0.1, 0.3],
+        [3.0, 1.0, 0.2],
+        [8.0, 2.0, -0.5],
+    ];
+    let mut cx = Cx::new(g);
+    let img = g.upload(samples.as_flattened());
+    for srgb_value in [false, true] {
+        let look = ProfileLook {
+            hue_sat_map: [Some(table(6, 4, 3, srgb_value, 4.0)), None],
+            look_table: Some(table(5, 3, 4, srgb_value, -6.0)),
+            ..Default::default()
+        };
+        for (exposure, baseline_gain) in [(0.0, 1.0), (-1.0, 1.6), (1.5, 0.7)] {
+            let info = SourceInfo { raw: true, baseline_gain, camera_profile: Some(Arc::new(look.clone())), ..Default::default() };
+            let s = DevelopSettings { light: lightcraft_develop::Light { exposure, ..Default::default() }, ..Default::default() };
+            let stage = ProfileStage::of(&info, &s).expect("a profile with both tables");
+            let (p, entries) = stage.gpu_words();
+            let tables = g.upload(&entries);
+            let out = g.buffer(samples.len() * 3);
+            map(&mut cx, "profile_tables", samples.len(), &p, [Some(&img), Some(&tables), None], &out);
+            for (rgb, actual) in samples.iter().zip(cx.read_rgb(&out, samples.len(), 1).data) {
+                let expected = stage.apply(*rgb);
+                for (a, b) in expected.into_iter().zip(actual) {
+                    assert!((a - b).abs() <= 2e-4 * a.abs().max(1.0), "sRGB axis {srgb_value}, {exposure} EV, {rgb:?}: {expected:?} vs {actual:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn hidden_mask_overlay_uses_primary_image() {
     let gpu_device = crate::test_device().unwrap_or_else(device);
     let g = &*gpu_device;
     let _scope = crate::ctx::RenderScope::new(g);
@@ -528,7 +573,7 @@ fn ds_finding_hidden_overlay_uses_primary_image() {
     s.masks.push(m);
     req.overlay = lightcraft_pipeline::Overlay::Mask { id: id as u16, view: lightcraft_pipeline::MaskView::Color, color: [255, 0, 0], opacity: 100 };
     let errors = crate::ctx::ErrorScopes::push(g);
-    let gpu = render(g, &src, &info, &s, &req, Some(&GpuStages::default()), None, HsMethod::LiTone).unwrap().image;
+    let gpu = render(g, &src, &info, &s, &req, Some(&GpuStages::default()), None).unwrap().image;
     let cpu = lightcraft_pipeline::render(&src, &info, &s, &req).image;
     let error: u64 = gpu.data.iter().zip(&cpu.data).flat_map(|(a, b)| (0..3).map(move |k| a[k].abs_diff(b[k]) as u64)).sum();
     let max = gpu.data.iter().zip(&cpu.data).flat_map(|(a, b)| (0..3).map(move |k| a[k].abs_diff(b[k]))).max().unwrap();
@@ -537,7 +582,7 @@ fn ds_finding_hidden_overlay_uses_primary_image() {
 }
 
 #[test]
-fn ds_finding_zero_skin_hue_range_is_finite_on_gpu() {
+fn zero_skin_hue_range_is_finite_on_gpu() {
     let gpu_device = crate::test_device().unwrap_or_else(device);
     let g = &*gpu_device;
     let _scope = crate::ctx::RenderScope::new(g);
@@ -554,11 +599,11 @@ fn ds_finding_zero_skin_hue_range_is_finite_on_gpu() {
 }
 
 #[test]
-fn develop_c_full_scalar_opacity_mixed_masks_and_skin_overlay_match() {
+fn full_scalar_opacity_mixed_masks_and_skin_overlay_match() {
     use lightcraft_develop::{Effects, LayerTools, Light, MaskOp, SkinTone};
     let gpu_device = device();
     let g = &*gpu_device;
-    eprintln!("develop-c GPU: {} {:?}", g.info.name, g.info.device_type);
+    eprintln!("mask GPU: {} {:?}", g.info.name, g.info.device_type);
     let _scope = crate::ctx::RenderScope::new(g);
     let src = input(47, 33);
     let info = SourceInfo::default();
@@ -612,7 +657,7 @@ fn develop_c_full_scalar_opacity_mixed_masks_and_skin_overlay_match() {
 }
 
 #[test]
-fn sequential_stack_owner_order_composition_and_prefix_cache() {
+fn sequential_stack_order_composition_and_prefix_cache() {
     use lightcraft_develop::{LayerTools, Light, Mixer, ToneCurve};
     let gpu_device = crate::test_device().expect("stack acceptance requires physical GPU");
     let g = &*gpu_device;
@@ -782,7 +827,7 @@ fn stacked_full_tool_sets_match_cpu_after_developed_inputs() {
             // The preview above must stay fully native; export keeps its established precision path.
             crate::CPU_STAGES.with(|stages| stages.borrow_mut().clear());
             let errors = crate::ctx::ErrorScopes::push(g);
-            let gpu = render(g, &src, &info, &s, &deep_req, Some(&stages), None, HsMethod::LiTone).unwrap();
+            let gpu = render(g, &src, &info, &s, &deep_req, Some(&stages), None).unwrap();
             assert!(errors.pop().is_none());
             assert!(crate::ctx::take_failure().is_none());
             assert_eq!(crate::last_cpu_stages(), vec!["NR variance transform"]);
@@ -847,11 +892,11 @@ fn stacked_hidden_and_imported_mask_overlays_match_warm_cpu() {
 }
 
 #[test]
-fn camdata_profiled_nr_real_gpu_matches_cpu() {
+fn camera_profiled_nr_matches_cpu() {
     let gpu_device = device();
     let g = &*gpu_device;
     let _scope = crate::ctx::RenderScope::new(g);
-    let src = Arc::new(input(96, 64));
+    let src = input(96, 64);
     let info = SourceInfo {
         camera_noise: Some(lightcraft_pipeline::detail::nr::NoiseCalibration {
             a: [0.001, 0.002, 0.003],
@@ -865,7 +910,7 @@ fn camdata_profiled_nr_real_gpu_matches_cpu() {
     settings.detail.nr_color = 60.0;
     let req = RenderRequest::fit(96, 64);
     let errors = crate::ctx::ErrorScopes::push(g);
-    let gpu = render(g, &src, &info, &settings, &req, Some(&GpuStages::default()), None, HsMethod::LiTone).unwrap().image;
+    let gpu = render(g, &src, &info, &settings, &req, Some(&GpuStages::default()), None).unwrap().image;
     assert!(errors.pop().is_none());
     assert!(crate::last_cpu_stages().contains(&"profiled camera NR"));
     let cpu = lightcraft_pipeline::render(&src, &info, &settings, &req).image;

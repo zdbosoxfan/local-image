@@ -176,6 +176,25 @@ pub fn status() -> EngineStatus {
     shared().status.lock().map(|s| s.clone()).unwrap_or_default()
 }
 
+/// The AI settings for code that runs every frame: read again after a save or two seconds
+/// later, not once per card on every frame.
+pub(crate) fn frame_settings() -> AiSettings {
+    thread_local! { static CACHE: std::cell::RefCell<Option<(Instant, u64, AiSettings)>> = const { std::cell::RefCell::new(None) }; }
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let revision = li_ai::settings::revision();
+        if let Some((at, read, settings)) = cache.as_ref()
+            && *read == revision
+            && at.elapsed() < Duration::from_secs(2)
+        {
+            return settings.clone();
+        }
+        let settings = AiSettings::load();
+        *cache = Some((Instant::now(), revision, settings.clone()));
+        settings
+    })
+}
+
 #[cfg(test)]
 pub(crate) static AI_TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -864,7 +883,7 @@ fn custom_controls(ui: &mut egui::Ui, t: &Tokens, dir: &std::path::Path, group: 
 
 /// The trash button beside "Installed" / "Ready".
 fn remove_button(ui: &mut egui::Ui) -> bool {
-    let tip = if li_ai::trash::available() { tl!("Remove (moves the files to the Trash)") } else { tl!("Remove (deletes the files)") };
+    let tip = if li_fs::trash::available() { tl!("Remove (moves the files to the Trash)") } else { tl!("Remove (deletes the files)") };
     let r = crate::icons::button(ui, "trash", 22.0, false, tip);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Remove")));
     r.clicked()
@@ -919,10 +938,13 @@ fn removing(key: &str) -> bool {
 }
 
 /// Puts a file out of the way: into the system Trash where there is one, else deletes it (the
-/// confirmation says which).
+/// confirmation says which). The unit-test build always deletes: tests must not fill the real Trash.
 pub fn dispose(path: &std::path::Path) -> std::io::Result<()> {
-    // tests delete: they must not fill the real Trash
-    if !cfg!(test) && li_ai::trash::available() { li_ai::trash::move_to_trash(path).map(|_| ()) } else { std::fs::remove_file(path) }
+    #[cfg(not(test))]
+    if li_fs::trash::available() {
+        return li_fs::trash::move_to_trash(path).map(|_| ());
+    }
+    std::fs::remove_file(path)
 }
 
 /// What removing `target` would free and keep (cheap: sizes only, no hashing).
@@ -1033,7 +1055,7 @@ fn remove_confirm(app: &mut PhotocraftApp, ctx: &egui::Context) {
         let size = li_ai::download::human_bytes(ask.bytes);
         let what = if ask.bytes == 0 {
             tl!("None of its files are in the model folder.").to_owned()
-        } else if li_ai::trash::available() {
+        } else if li_fs::trash::available() {
             li_i18n::fmt(tl!("This frees {size}. The files go to the Trash, so you can restore them from there."), &[("size", &size)])
         } else {
             li_i18n::fmt(tl!("This frees {size}. The files are deleted permanently."), &[("size", &size)])
@@ -1047,7 +1069,7 @@ fn remove_confirm(app: &mut PhotocraftApp, ctx: &egui::Context) {
             );
         }
         ui.add_space(10.0);
-        let label = if li_ai::trash::available() { tl!("Move to Trash") } else { tl!("Delete") };
+        let label = if li_fs::trash::available() { tl!("Move to Trash") } else { tl!("Delete") };
         let r = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             widgets::dialog_buttons(
                 ui,
@@ -1389,7 +1411,7 @@ fn custom_seed_ready(status: &EngineStatus, unet: &str, vae: &str) -> bool {
         })
 }
 
-pub(crate) fn enhance_ready(method: li_ai::enhance::Method, backend: li_ai::enhance::Backend, _scale: u32) -> Result<(), String> {
+pub(crate) fn enhance_ready(method: li_ai::enhance::Method, backend: li_ai::enhance::Backend) -> Result<(), String> {
     use li_ai::enhance::{Backend, Method};
     if method == Method::Generative {
         let choice = li_ai::enhance::selection::load(&photocraft_engine::seg::models_dir(), method);
@@ -1435,7 +1457,7 @@ fn enhance_dialog(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 let (nw, nh) = ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
                 ui.label(RichText::new(format!("{w} × {h}  →  {nw} × {nh} px")).color(Tokens::get(ctx).text_dim));
             }
-            let ready = enhance_ready(app.ui.ai.enhance_method, app.ui.ai.enhance_backend, scale as u32);
+            let ready = enhance_ready(app.ui.ai.enhance_method, app.ui.ai.enhance_backend);
             if let Err(why) = &ready {
                 ui.label(RichText::new(why).color(Tokens::get(ctx).warning));
             }
@@ -1642,19 +1664,12 @@ pub fn on_job_event(app: &mut PhotocraftApp, e: &JobEvent) -> bool {
 }
 
 #[cfg(test)]
+mod remove_options_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use egui_kittest::kittest::{NodeT, Queryable};
-
-    #[test]
-    fn remove_confirm_default_preserves_explicit_saved_immediate_choice() {
-        // Owner decision: brush, adjust, then confirm. Apply-on-release is an opt-in.
-        assert!(!AiOptions::default().remove_immediately);
-        assert!(!serde_json::from_value::<AiOptions>(json!({})).unwrap().remove_immediately);
-        let immediate: AiOptions = serde_json::from_value(json!({"remove_immediately": true})).unwrap();
-        assert!(immediate.remove_immediately);
-        assert!(serde_json::from_value::<AiOptions>(serde_json::to_value(immediate).unwrap()).unwrap().remove_immediately);
-    }
 
     #[test]
     fn enhance_dialog_clicks_method_scale_and_backend() {
@@ -1712,7 +1727,7 @@ mod tests {
         assert_ne!(pid, 0);
         assert!(shutdown_engine(), "the started engine is stopped");
         assert!(!CHILD.is_running().unwrap());
-        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists(), "process {pid} is gone (reaped)");
+        assert!(!owned_engine::process_exists(pid).unwrap(), "process {pid} is gone (reaped)");
         assert!(!shutdown_engine(), "nothing to stop the second time (a user-started ComfyUI is never touched)");
     }
 

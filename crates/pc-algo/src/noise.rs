@@ -49,16 +49,14 @@ pub(crate) fn add(src: &Image, out: Rect, ctx: &Ctx, amount: f32, dist: Distribu
     res
 }
 
-/// Median over a disc of `radius`; with `threshold`, a pixel is replaced only
-/// when it differs from the median by more than `threshold` levels.
-/// Median (and Dust & Scratches with a `threshold`) over a circular window of `radius`.
+/// Median over a circular window of `radius`. With a `threshold` (Dust & Scratches), a pixel is
+/// replaced only when it differs from the median by more than `threshold` levels.
 ///
 /// Radii above 2 use a sliding histogram per row (Huang's algorithm, as Pinta does): moving one
 /// pixel right removes the window's left edge and adds its right edge, one sample per window row,
 /// and a running pointer tracks the median bin, so the cost is O(r) per pixel instead of the
-/// O(r²) gather and selection (a 100 px Median on 24 MP went from minutes to seconds). Values
-/// are binned at 1/4095, finer than an 8-bit step and invisible at 16 bits; images with values
-/// outside 0–1 (32-bit HDR) keep the exact path.
+/// O(r²) gather and selection. Values are binned at 1/4095, finer than an 8-bit step and
+/// invisible at 16 bits; images with values outside 0–1 (32-bit HDR) keep the exact path.
 pub(crate) fn median(src: &Image, out: Rect, radius: f32, threshold: Option<f32>) -> Vec<f32> {
     let r = radius.max(0.0).round() as i32;
     if r == 0 {
@@ -197,10 +195,13 @@ mod median_tests {
     }
 
     #[test]
-    fn large_radii_are_fast() {
-        let img = noisy(400, 300, 3);
-        let t = std::time::Instant::now();
-        let _ = median(&img, Rect::new(0, 0, 400, 300), 40.0, None);
-        assert!(t.elapsed().as_secs_f32() < 10.0, "{:?}", t.elapsed());
+    fn large_radii_use_the_sliding_histogram() {
+        // Values between bin centres, so the exact and binned medians differ.
+        let mut img = noisy(100, 100, 1);
+        img.data.iter_mut().for_each(|v| *v = *v * 0.9 + 0.2 / 4095.0);
+        let out = Rect::new(45, 45, 55, 55);
+        let binned = median_histogram(&img, out, 40, None);
+        assert_ne!(binned, median_exact(&img, out, 40, None));
+        assert_eq!(median(&img, out, 40.0, None), binned);
     }
 }

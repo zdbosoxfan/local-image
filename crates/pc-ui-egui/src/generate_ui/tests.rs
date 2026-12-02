@@ -28,7 +28,7 @@ fn cloud_run_waits_for_confirmation_and_cancel_starts_nothing() {
         refs: vec![],
         strength: 0.6,
     };
-    rt(|r| r.cloud_pending = Some(CloudRun { c, mode: Mode::Create, seed: None, base, target: None, images: 3, dont_ask: false }));
+    rt(|r| r.cloud_pending = Some(CloudRun { c, mode: Mode::Create, seed: None, base, target: None, images: 3, cap: 0, dont_ask: false }));
     let mut first = true;
     let mut h = egui_kittest::Harness::builder().with_size(vec2(700.0, 500.0)).build_ui_state(
         move |ui, app: &mut PhotocraftApp| {
@@ -51,6 +51,57 @@ fn cloud_run_waits_for_confirmation_and_cancel_starts_nothing() {
     assert!(rt(|r| r.cloud_pending.is_none()));
     assert!(!rt(|r| r.cloud_skip_confirm));
     assert!(h.state().session.jobs().is_empty());
+}
+
+#[test]
+fn cloud_confirmation_does_not_reread_settings_each_frame() {
+    use egui_kittest::kittest::Queryable;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let loads = Arc::new(AtomicUsize::new(0));
+    let counted = loads.clone();
+    let backend = li_ai::settings::StoreBackend {
+        load: Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        }),
+        save: Arc::new(|_| panic!("the fixture must not save AI settings")),
+    };
+    let c = li_ai::cloud::model("openai:gpt-image-1").unwrap();
+    let base = li_ai::cloud::CloudRequest {
+        model: c,
+        mode: li_ai::cloud::CloudMode::Create,
+        prompt: "a red boat".into(),
+        negative: String::new(),
+        width: 1024,
+        height: 1024,
+        seed: 0,
+        count: 1,
+        source: None,
+        mask: None,
+        refs: vec![],
+        strength: 0.6,
+    };
+    rt(|r| r.cloud_pending = Some(CloudRun { c, mode: Mode::Create, seed: None, base, target: None, images: 1, cap: 10, dont_ask: false }));
+    li_ai::settings::with_store_backend(backend, || {
+        let mut first = true;
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(700.0, 500.0)).build_ui_state(
+            move |ui, app: &mut PhotocraftApp| {
+                if first {
+                    PhotocraftApp::setup_context(ui.ctx(), crate::theme::ThemeKind::Pro);
+                    first = false;
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                cloud_confirm_window(app, ui.ctx());
+            },
+            PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default()),
+        );
+        h.run_steps(5);
+        h.get_by_label("0 of 10 cloud images used this session.");
+    });
+    rt(|r| r.cloud_pending = None);
+    assert_eq!(loads.load(Ordering::SeqCst), 0, "the open confirmation read the settings store");
 }
 
 #[test]
@@ -86,6 +137,39 @@ fn gallery_click_selects_while_thumbnail_decodes_off_thread() {
     }
     library().delete(std::slice::from_ref(&id)).unwrap();
     rt(|r| r.gallery_thumbs.remove(&id));
+}
+
+#[test]
+fn failed_tile_with_a_multiline_error_is_drawn_as_a_warning() {
+    fn text_colors(shape: &egui::Shape, out: &mut Vec<(String, Color32)>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| text_colors(s, out)),
+            egui::Shape::Text(text) => out.extend(text.galley.job.sections.iter().map(|s| (text.galley.job.text.clone(), s.format.color))),
+            _ => {}
+        }
+    }
+    let error = "Model failed to load\nout of memory";
+    rt(|r| r.results = VecDeque::from([Tile::Failed(error.into())]));
+    let mut first = true;
+    let mut h = egui_kittest::Harness::builder().with_size(vec2(400.0, 240.0)).build_ui_state(
+        move |ui, app: &mut PhotocraftApp| {
+            if first {
+                PhotocraftApp::setup_context(ui.ctx(), crate::theme::ThemeKind::Pro);
+                first = false;
+                ui.ctx().request_repaint();
+                return;
+            }
+            results_ui(app, ui);
+        },
+        PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default()),
+    );
+    h.run_steps(3);
+    let mut texts = Vec::new();
+    h.output().shapes.iter().for_each(|s| text_colors(&s.shape, &mut texts));
+    let colors: Vec<Color32> = texts.iter().filter(|(text, _)| text == error).map(|(_, c)| *c).collect();
+    assert!(!colors.is_empty(), "the failed tile's error is painted: {texts:?}");
+    assert!(colors.iter().all(|c| *c == Tokens::get(&h.ctx).warning), "{colors:?}");
+    rt(|r| r.results.clear());
 }
 
 #[test]
@@ -388,7 +472,7 @@ fn refine_with_lora_picker_and_precision_carry_the_second_pass_settings() {
 #[test]
 fn natural_order() {
     let mut v = vec!["img10.jpg", "img2.jpg", "IMG1.jpg", "a.png"];
-    v.sort_by(|a, b| natural_cmp(a, b));
+    v.sort_by(|a, b| photocraft_engine::batch_io::natural_cmp(a, b));
     assert_eq!(v, vec!["a.png", "IMG1.jpg", "img2.jpg", "img10.jpg"]);
 }
 
@@ -469,7 +553,7 @@ fn styles_row_opens_the_lora_browser() {
 #[test]
 fn refine_preset_persists_custom_sampler_and_loads_old_defaults() {
     let mut state = GenerateState { refine: true, refine_steps: Some(17), refine_guidance: Some(2.5), ..Default::default() };
-    save_preset(&mut state, "DS refine regression");
+    save_preset(&mut state, "DS refine regression").unwrap();
     let saved = li_ai::presets::all(&preset_path()).into_iter().find(|p| p.name == "DS refine regression").unwrap();
     assert_eq!(saved.refine_steps, Some(17));
     assert_eq!(saved.refine_guidance, Some(2.5));
@@ -479,6 +563,20 @@ fn refine_preset_persists_custom_sampler_and_loads_old_defaults() {
     let old: li_ai::presets::GenPreset = serde_json::from_value(json!({"name":"old","refine_model":"flux2-klein-4b"})).unwrap();
     apply_preset(&mut loaded, &old);
     assert_eq!((loaded.refine_steps, loaded.refine_guidance), (None, None));
+}
+
+#[test]
+fn preset_save_failure_keeps_the_selected_preset() {
+    let path = preset_path();
+    let corrupt = br#"[{"name": "Mine", "template": "#;
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, corrupt).unwrap();
+    let mut state = GenerateState { preset: "Cinematic Photo".into(), ..Default::default() };
+    let err = save_preset(&mut state, "Lost preset").unwrap_err();
+    assert!(format!("{err:#}").contains("not replacing unreadable"), "{err:#}");
+    assert_eq!(state.preset, "Cinematic Photo");
+    assert_eq!(std::fs::read(&path).unwrap(), corrupt);
+    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -777,7 +875,32 @@ fn generated_edit_returns_to_the_document_the_user_is_viewing() {
     library().delete(&[entry.id]).unwrap();
 }
 
-#[cfg(test)]
+#[test]
+fn denied_generate_panel_reports_the_error_and_changes_nothing() {
+    let services = crate::Services {
+        automation_command: Some(Box::new(|id, _| if id == "li.panel.generate" { Err("panel denied".into()) } else { Ok(()) })),
+        ..Default::default()
+    };
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), services);
+    app.automation_input = true;
+    rt(|runtime| runtime.capture_panel_start = true);
+    let ctx = egui::Context::default();
+    app.ui.ai.generate.mode = Mode::Edit;
+    app.ui.ai.generate.prompt = "a red boat".into();
+    generate_from_home(&mut app, &ctx);
+    assert_eq!(rt(|runtime| runtime.panel_start_clicks), 0, "generation started after the panel was denied");
+    assert!(app.ui.ai.generate.mode == Mode::Edit);
+    assert!(app.ui.status_error && app.ui.status == "panel denied", "{}", app.ui.status);
+
+    app.ui.status_error = false;
+    app.ui.status.clear();
+    set_model(&mut app.ui.ai.generate, ModelId::Klein9B);
+    use_model(&mut app, &ctx, ModelId::Ernie.key());
+    assert_eq!(app.ui.ai.generate.model, ModelId::Klein9B.key());
+    assert!(app.ui.status_error && app.ui.status == "panel denied", "{}", app.ui.status);
+    assert!(!app.ui.panels.generate);
+}
+
 mod bg_batch_tests {
     use super::*;
     use photocraft_engine::batch_io::batch_destination;
@@ -795,12 +918,21 @@ mod bg_batch_tests {
         for name in ["a.CRW", "b.QOI", "c.PSB", "d.pcraft", "unsupported.avif", "notes.txt"] {
             std::fs::write(dir.join(name), [])?;
         }
-        let files = folder_images(&dir);
+        let files = folder_images(&dir)?;
         for (name, included) in [("a.CRW", true), ("b.QOI", true), ("c.PSB", true), ("d.pcraft", true), ("unsupported.avif", false), ("notes.txt", false)] {
             assert_eq!(files.contains(&dir.join(name)), included, "{name}");
         }
         std::fs::remove_dir_all(dir)?;
         Ok(())
+    }
+
+    #[test]
+    fn open_folder_reports_an_unreadable_folder_as_unreadable() {
+        let missing = directory().join("missing");
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        let err = open_folder_path(&mut app, &missing).unwrap_err();
+        let io = std::fs::read_dir(&missing).unwrap_err().to_string();
+        assert!(err.contains(&io) && !err.contains("has no images"), "{err}");
     }
 
     #[test]
@@ -877,6 +1009,37 @@ mod bg_batch_tests {
         for file in &b.files {
             assert_eq!(std::fs::read(file).unwrap(), b"original");
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bg_batch_reports_progress_in_the_ui_language() {
+        fn process(_: &std::path::Path, dest: &std::path::Path, _: &str, _: &crate::ai_ui::AiOptions, _: &lightcraft_sysmem::JobCtl) -> anyhow::Result<()> {
+            std::fs::write(dest, b"cutout")?;
+            Ok(())
+        }
+        let dir = directory();
+        let input = dir.join("photo.png");
+        std::fs::write(&input, b"original").unwrap();
+        let b = BatchState {
+            files: vec![input],
+            output: Some(dir.join("outputs")),
+            template: "{name}-cutout".into(),
+            format: "png".into(),
+            conflict: "rename".into(),
+            ..Default::default()
+        };
+        let run = {
+            let _ja = li_i18n::language_scope(li_i18n::Lang::Ja);
+            start_batch_with(&b, &Default::default(), &process)
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !run.lock().unwrap().finished {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let saved = li_i18n::fmt(li_i18n::tr(li_i18n::Lang::Ja, "Saved {name}"), &[("name", "photo-cutout.png")]);
+        assert_eq!(run.lock().unwrap().status[0].1, saved);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1197,4 +1360,52 @@ fn the_picker_does_not_repeat_a_family_already_in_the_model_name() {
     assert_eq!(family_suffix("FLUX.3 Klein Distilled · BF16", "FLUX.3 Klein"), None);
     assert_eq!(family_suffix("Krea 2 Turbo · BF16", "Krea 2"), None);
     assert_eq!(family_suffix("Model", "Other family"), Some("Other family"));
+}
+
+#[test]
+fn failed_library_delete_keeps_the_tile_and_reports_the_error() {
+    let entry = li_ai::library::Entry {
+        id: "not-a-library-id".into(),
+        name: "undeletable.png".into(),
+        created_at: 0.,
+        width: 1,
+        height: 1,
+        generation: None,
+        reference_attributions: vec![],
+        sha256: String::new(),
+        upscale: None,
+    };
+    rt(|r| {
+        r.results = [Tile::Done(entry.clone())].into();
+        r.library = Arc::new(vec![entry.clone()]);
+    });
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    entry_action(&mut app, &egui::Context::default(), &entry, "delete");
+    assert!(app.ui.status_error, "status: {}", app.ui.status);
+    assert!(app.ui.status.contains("invalid library entry"), "{}", app.ui.status);
+    assert_eq!(rt(|r| r.results.len()), 1);
+    assert_eq!(rt(|r| r.library.len()), 1);
+    rt(|r| {
+        r.results.clear();
+        r.library = Arc::new(vec![]);
+    });
+}
+
+#[test]
+fn recreate_restores_a_cloud_result_model() {
+    let entry = li_ai::library::Entry {
+        id: "cloud-result".into(),
+        name: "cloud.png".into(),
+        created_at: 0.,
+        width: 1024,
+        height: 1024,
+        generation: Some(json!({"model": "cloud:openai:gpt-image-1", "prompt": "a fox"})),
+        reference_attributions: vec![],
+        sha256: String::new(),
+        upscale: None,
+    };
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    app.ui.ai.generate.model = ModelId::Klein4B.key().into();
+    entry_action(&mut app, &egui::Context::default(), &entry, "recreate");
+    assert_eq!(app.ui.ai.generate.model, "cloud:openai:gpt-image-1");
 }

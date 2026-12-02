@@ -79,6 +79,7 @@
 	An export is already running	Un'esportazione è già in corso
 	Analyse photos before review	Analizza le foto prima della revisione
 	Analysis is already running	L'analisi è già in corso
+	Assisted Culling is already running	Il culling assistito è già in corso
 	Aperture	Apertura
 	Application	Applicazione
 	Applies adjustments to just part of the photo.	Applica le regolazioni solo a una parte della foto.
@@ -766,11 +767,9 @@
 	Local Image Help	Guida Local Image
 	Local Image Preset	Predefinito Local Image
 	Local Image Presets	Predefiniti Local Image
-	Local Image Website	Sito web Local Image
 	Local Image couldn't find where to keep your library.	Local Image non riesce a trovare dove conservare la libreria.
 	Local Image couldn't open the library at	Local Image non riesce ad aprire la libreria in
 	Local Image on GitHub	Local Image su GitHub
-	Local Image website	Sito web di Local Image
 	Local Image — Second Window	Local Image — Seconda finestra
 	Local folders	Cartelle locali
 	Local library — no cloud account needed	Libreria locale — nessun account cloud necessario
@@ -1244,7 +1243,7 @@
 	Select by	Seleziona per
 	Select by Flag, Rating or Label	Seleziona per bandierina, valutazione o etichetta
 	Select photos, then choose View → Survey (N)	Seleziona le foto, quindi scegli Vista → Rassegna (N)
-	Select two photos, then choose View → Compare (Shift+C)	Seleziona due foto, quindi scegli Vista → Confronta (Shift+C)
+	Select two photos, then choose View → Compare (C)	Seleziona due foto, quindi scegli Vista → Confronta (C)
 	Selected	Selezionate
 	Selected photos	Foto selezionate
 	Selenium Tone	Tono selenio
@@ -1425,7 +1424,7 @@
 	Theme	Tema
 	They can be restored from Recently Deleted until it is emptied.	Possono essere ripristinati da Eliminati di recente fino a quando non viene svuotato.
 	Thirds	Terzi
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	Questa build non ha ancora una posizione di download per il modello: inserisci tu i file nella cartella sopra (vedi docs/ai-masks.md).
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Questa versione non può ancora scaricare il modello. Per installarlo a mano, metti model.safetensors, vocab.json e merges.txt del facebook/sam3 di Meta nella cartella qui sopra: Oggetto e Descrivi funzionano appena sono lì.
 	This can't be undone: the backup is the way back.	Questa operazione non può essere annullata: il backup è l'unico modo per tornare indietro.
 	This folder is not available (drive disconnected?). Smart previews are not built or used until it is back or you choose another folder.	Questa cartella non è disponibile (unità disconnessa?). Le anteprime smart non vengono create né utilizzate finché non torna disponibile o finché non scegli un'altra cartella.
 	This photo can't be opened	Questa foto non può essere aperta
@@ -1549,7 +1548,6 @@
 	added to the library	aggiunto alla libreria
 	and	e
 	comma, separated	separati da virgole
-	in the destination. What should the export do?	nella destinazione. Cosa deve fare l'esportazione?
 	is a raw file (or a format Local Image can't write), so it is never replaced.	è un file raw (o un formato che Local Image non può scrivere), quindi non viene mai sostituito.
 	memory only	solo memoria
 	none	nessuno
@@ -1590,3 +1588,61 @@
 	Export sessions as folders	Esporta sessioni come cartelle
 	Colour	Colore
 	Monochrome (default)	Monocromatico (predefinito)
+	Slideshow · Space pauses · Esc ends	Presentazione · Spazio mette in pausa · Esc termina
+	Info Overlay Off	Sovrapposizione info disattivata
+	Info Overlay: File	Sovrapposizione info: file
+	Info Overlay: Exposure	Sovrapposizione info: esposizione
+	Settings pasted	Impostazioni incollate
+	Edit settings copied	Impostazioni di modifica copiate
+	Remove this face box (undo with Edit ▸ Undo)	Rimuovi questo riquadro del volto (annulla con Modifica ▸ Annulla)
+	Click to clear these filters	Fai clic per rimuovere questi filtri
+	Show the layer list	Mostra l'elenco dei livelli
+	Hide the layer list	Nascondi l'elenco dei livelli
+	Delete this layer?	Eliminare questo livello?
+	Pick Skin Reference	Scegli riferimento incarnato
+	Pick a skin tone on the photo to enable	Scegli un incarnato nella foto per attivare
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	1 foto ha lavoro di composizione non salvato, che questa esportazione esclude. Salvalo prima nella composizione.
+	1 file already exists in the destination. What should the export do?	1 file esiste già nella destinazione. Cosa deve fare l'esportazione?
+	Add to Local	Aggiungi a Local
+	Move Up	Sposta su
+	Move Down	Sposta giù
+	Only while drawing	Solo durante il disegno
+	Click the object to select it · ⌥-click leaves a part out	Fai clic sull'oggetto per selezionarlo · ⌥-clic esclude una parte
+	1 sample	1 campione
+	a removed photo	una foto rimossa
+	Generated demo photo	Foto demo generata
+	best of its burst	la migliore della raffica
+	in a burst	in una raffica
+	Smart preview available	Anteprima smart disponibile
+	Click to restore · double-click to rename	Fai clic per ripristinare · doppio clic per rinominare
+	all	tutte
+	any	una qualsiasi
+	hours	ore
+	days	giorni
+	weeks	settimane
+	months	mesi
+	years	anni
+	true	sì
+	false	no
+	Pick Flag	Bandierina di scelta
+	Color Label	Etichetta colore
+	File Type	Tipo di file
+	Has Edits	Ha modifiche
+	Person	Persona
+	Any Searchable Text	Qualsiasi testo ricercabile
+	Filename	Nome file
+	File Format	Formato file
+	Edit Date	Data di modifica
+	ISO Speed	Sensibilità ISO
+	Focal Length	Lunghezza focale
+	Has GPS	Ha GPS
+	Focus (assisted culling)	Messa a fuoco (culling assistito)
+	Best of Similar Shots	Migliore tra scatti simili
+	starting…	avvio…
+	Smart previews folder changed	Cartella anteprime smart cambiata
+	Your photos and edits in it are untouched. You can try again (e.g. after closing another program that has it open or reconnecting its drive), open a different library or create a new one, or continue without a library — then nothing you do is saved.	Le foto e le modifiche al suo interno sono intatte. Puoi riprovare (ad es. dopo aver chiuso un altro programma che la tiene aperta o aver ricollegato la sua unità), aprire un'altra libreria o crearne una nuova, oppure continuare senza libreria — in tal caso nulla di ciò che fai viene salvato.
+	Try Saving Again	Riprova a salvare
+	Quit Anyway	Esci comunque
+	Quit with unsaved changes?	Uscire con modifiche non salvate?
+	Settings file problem	Problema con il file delle impostazioni
+	1 photo	1 foto

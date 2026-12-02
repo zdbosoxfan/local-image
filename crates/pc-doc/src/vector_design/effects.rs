@@ -3,6 +3,8 @@
 //! Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors.
 //! See licenses/vectorcraft-{LICENSE-MIT,LICENSE-APACHE,NOTICE}.
 //! Geometry and validation live in pc-vecfx. Appearance indices are bottom-to-top.
+use crate::effects::yes;
+use crate::serde_defaults::is_true;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,12 +131,6 @@ impl PathEffect {
         Self { target: EffectTarget::Layer, enabled: true, effect }
     }
 }
-fn yes() -> bool {
-    true
-}
-fn is_true(v: &bool) -> bool {
-    *v
-}
 fn is_layer(v: &EffectTarget) -> bool {
     *v == EffectTarget::Layer
 }
@@ -158,7 +154,7 @@ pub fn remap_items(effects: &mut Vec<PathEffect>, old_to_new: &[Option<usize>]) 
 mod tests {
     use super::*;
     #[test]
-    fn path_effects45_data_defaults_roundtrip_and_remap() {
+    fn path_effect_defaults_roundtrip_and_remap() {
         let e: PathEffect = serde_json::from_str(r#"{"effect":{"kind":"twist","angle":0.0}}"#).unwrap();
         assert!(e.enabled);
         assert_eq!(e.target, EffectTarget::Layer);

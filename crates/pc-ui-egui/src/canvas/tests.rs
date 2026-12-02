@@ -88,6 +88,31 @@ fn cpu_canvas_textures_are_per_display() {
 }
 
 #[test]
+fn another_tools_first_vector_preview_redraws_the_canvas() {
+    let _gpu_gate = crate::gpu_test_support::lock();
+    // Repeat and Clip/Compound each count their previews from 1. Over one document revision the
+    // second tool's first preview must not be taken for the first tool's, left in the texture.
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+    app.run("file.new", json!({"width": 8, "height": 8})).unwrap();
+    let ctx = egui::Context::default();
+    let doc = (*app.session.active().unwrap().doc).clone();
+    let mut repeat = crate::repeat::app_hooks::bridge(&ctx);
+    repeat.state.preview = Some(std::sync::Arc::new(doc.clone()));
+    repeat.state.generation = 1;
+    crate::repeat::app_hooks::store(&ctx, repeat.clone());
+    ensure_texture(&mut app, &ctx, 0, None).unwrap();
+    repeat.state.preview = None;
+    crate::repeat::app_hooks::store(&ctx, repeat);
+    let mut empty = doc;
+    empty.layers.clear();
+    app.clip_compound_state.preview = Some(empty);
+    app.clip_compound_state.generation = 1;
+    app.perf.last_refresh = "";
+    ensure_texture(&mut app, &ctx, 0, None).unwrap();
+    assert_ne!(app.perf.last_refresh, "", "the Clip/Compound preview is drawn");
+}
+
+#[test]
 fn gpu_display_luts_are_per_display() {
     let _gpu_gate = crate::gpu_test_support::lock();
     let Ok(rs) = std::panic::catch_unwind(|| egui_kittest::wgpu::create_render_state(crate::gpu_canvas::wgpu_setup(), Default::default())) else {

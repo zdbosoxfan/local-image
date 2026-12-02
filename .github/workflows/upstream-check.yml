@@ -1,6 +1,8 @@
 name: Weekly upstream check
 # Runs the upstream review on GitHub's runners, so it needs no workstation or app to be up, and
-# keeps one open issue titled "Upstream check" with the latest report (docs/DEVELOPMENT.md).
+# keeps one open issue titled "Upstream check" with the latest report (docs/DEVELOPMENT.md). Git
+# only: it builds xtask alone and ports nothing; scripts/auto-port-run.sh does the porting. No
+# pull_request trigger.
 on:
   schedule:
     - cron: '17 12 * * 1'
@@ -11,6 +13,9 @@ permissions:
 concurrency:
   group: upstream-check
   cancel-in-progress: false
+env:
+  # rustup runs every cargo call on this toolchain, whatever the runner's default is.
+  RUSTUP_TOOLCHAIN: 1.98.1
 jobs:
   report:
     runs-on: ubuntu-22.04
@@ -22,16 +27,16 @@ jobs:
       # With a SHA ref the action cannot infer the toolchain from the ref name: pass it.
       - uses: dtolnay/rust-toolchain@01e2821fc38dbca62c2557c927b33938a2e005fd # 1.98.1
         with:
-          toolchain: 1.98.1
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
       # Online build of xtask alone; the `cargo xtask` alias is --offline and would need the
       # whole workspace fetched first.
       - name: Build xtask
-        run: cargo +1.98.1 build --locked --quiet -p xtask
+        run: cargo build --locked --quiet -p xtask
       - name: Run the upstream tasks
         id: run
         run: |
           mkdir -p report
-          # upstream-check clones every upstream blob-less into target/upstream; the other two
+          # upstream-check clones every upstream blob-less into target/upstream; the others
           # read those clones. Each keeps its output when it fails, so the issue shows why.
           set +e
           target/debug/xtask upstream-check > report/check.txt 2>&1
@@ -40,14 +45,19 @@ jobs:
           echo "new=$?" >> "$GITHUB_OUTPUT"
           # Thousands of commits can await a cutoff: the issue lists the oldest 30 per upstream.
           target/debug/xtask upstream-report --rows 30 > report/new-issue.md 2>&1
+          echo "rows=$?" >> "$GITHUB_OUTPUT"
           target/debug/xtask upstream-drift > report/drift.md 2>&1
           echo "drift=$?" >> "$GITHUB_OUTPUT"
+          target/debug/xtask upstream-status > report/status.txt 2>&1
+          echo "status=$?" >> "$GITHUB_OUTPUT"
       - name: Write the issue body
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CHECK: ${{ steps.run.outputs.check }}
           NEW: ${{ steps.run.outputs.new }}
+          ROWS: ${{ steps.run.outputs.rows }}
           DRIFT: ${{ steps.run.outputs.drift }}
+          STATUS: ${{ steps.run.outputs.status }}
         run: |
           # Issue bodies hold 65536 characters; the long, unbounded parts are cut to fit and
           # the whole report stays in the run's artifact.
@@ -55,11 +65,19 @@ jobs:
           status() { [ "$1" = 0 ] && echo ok || echo "failed (exit $1)"; }
           {
             echo "Weekly report of $(date -u +%F), [run]($RUN_URL); full text in its \`upstream-report\` artifact."
-            echo "Commands: \`upstream-check\` $(status "$CHECK"), \`upstream-report\` $(status "$NEW"), \`upstream-drift\` $(status "$DRIFT")."
+            echo "Commands: \`upstream-check\` $(status "$CHECK"), \`upstream-report\` $(status "$NEW"), \`upstream-report --rows 30\` $(status "$ROWS"), \`upstream-drift\` $(status "$DRIFT"), \`upstream-status\` $(status "$STATUS")."
             echo
             echo "## Storytold upstreams: commits past the review cutoffs"
             echo
-            fit report/new-issue.md 35000
+            fit report/new-issue.md 30000
+            echo
+            echo "## Auto-port status"
+            echo
+            echo "Ports and ledger rows count once merged into main; open auto-port pull requests carry the newer ones."
+            echo
+            echo '```text'
+            fit report/status.txt 5000
+            echo '```'
             echo
             echo "## Borrowed sources (docs/PORTS.md file rows)"
             echo

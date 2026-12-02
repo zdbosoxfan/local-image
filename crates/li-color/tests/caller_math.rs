@@ -276,7 +276,7 @@ fn deliberate_precision_corrections_are_measured() {
         let fz = fy - b / 200.0;
         let inv = |v: f64| if v > 6.0 / 29.0 { v * v * v } else { 3.0 * (6.0f64 / 29.0).powi(2) * (v - 4.0 / 29.0) };
         // Independent exact-rational derivation from ICC nominal D50, the published
-        // sRGB primaries/D65 chromaticity, and Bradford (see source report).
+        // sRGB primaries/D65 chromaticity, and Bradford.
         let xyz = [inv(fx) * 0.9642, inv(fy), inv(fz) * 0.8249];
         let matrix = [
             [3.134_186_364_236_819, -1.617_208_958_998_275, -0.490_694_064_006_383_9],

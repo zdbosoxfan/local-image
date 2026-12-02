@@ -1,4 +1,4 @@
-//! Shared, dependency-free process isolation for the two engine command fuzzers.
+//! Shared process isolation for the two engine command fuzzers.
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -92,7 +92,7 @@ pub fn run_timeout(test: &str, id: &str, p: &Value, timeout: Duration) -> Result
     };
     // Stop the child before reading its log or deleting its working directory.
     drop(worker);
-    let log = fs::read_to_string(log_path).unwrap_or_default();
+    let log = fs::read_to_string(log_path).unwrap_or_else(|e| format!("could not read worker log: {e}"));
     let path = root.0.clone();
     drop(root);
     assert!(!path.exists(), "the worker's files must be removed after success, panic or timeout");

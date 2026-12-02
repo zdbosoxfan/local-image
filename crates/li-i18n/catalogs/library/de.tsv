@@ -79,6 +79,7 @@
 	An export is already running	Ein Export läuft bereits
 	Analyse photos before review	Fotos vor der Prüfung analysieren
 	Analysis is already running	Analyse läuft bereits
+	Assisted Culling is already running	Unterstütztes Aussortieren läuft bereits
 	Aperture	Blende
 	Application	Anwendung
 	Applies adjustments to just part of the photo.	Wendet Anpassungen nur auf einen Teil des Fotos an.
@@ -765,11 +766,9 @@
 	Local Image Help	Local Image Hilfe
 	Local Image Preset	Local Image Vorgabe
 	Local Image Presets	Local Image Vorgaben
-	Local Image Website	Local Image Website
 	Local Image couldn't find where to keep your library.	Local Image konnte keinen Ort zum Speichern Ihrer Bibliothek finden.
 	Local Image couldn't open the library at	Local Image konnte die Bibliothek unter
 	Local Image on GitHub	Local Image auf GitHub
-	Local Image website	Local Image Website
 	Local Image — Second Window	Local Image — Zweites Fenster
 	Local folders	Lokale Ordner
 	Local library — no cloud account needed	Lokale Bibliothek — kein Cloud-Konto erforderlich
@@ -1243,7 +1242,7 @@
 	Select by	Auswählen nach
 	Select by Flag, Rating or Label	Nach Markierung, Bewertung oder Farbmarkierung auswählen
 	Select photos, then choose View → Survey (N)	Wählen Sie Fotos aus, dann wählen Sie Ansicht → Umfrage (N)
-	Select two photos, then choose View → Compare (Shift+C)	Wählen Sie zwei Fotos aus, dann wählen Sie Ansicht → Vergleichen (Shift+C)
+	Select two photos, then choose View → Compare (C)	Wählen Sie zwei Fotos aus, dann wählen Sie Ansicht → Vergleichen (C)
 	Selected	Ausgewählt
 	Selected photos	Ausgewählte Fotos
 	Selenium Tone	Selen-Tonung
@@ -1424,7 +1423,7 @@
 	Theme	Design
 	They can be restored from Recently Deleted until it is emptied.	Sie können aus 'Zuletzt gelöscht' wiederhergestellt werden, bis dieses geleert wird.
 	Thirds	Drittel
-	This build has no download location for the model yet: put the files in the folder above yourself (see docs/ai-masks.md).	Diese Version hat noch keinen Download-Speicherort für das Modell: Legen Sie die Dateien selbst in den obigen Ordner (siehe docs/ai-masks.md).
+	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Diese Version kann das Modell noch nicht herunterladen. Zum Installieren von Hand legen Sie model.safetensors, vocab.json und merges.txt aus Metas facebook/sam3 in den obigen Ordner: Objekt und Beschreiben funktionieren, sobald sie dort liegen.
 	This can't be undone: the backup is the way back.	Dies kann nicht rückgängig gemacht werden: Das Backup ist der Weg zurück.
 	This folder is not available (drive disconnected?). Smart previews are not built or used until it is back or you choose another folder.	Dieser Ordner ist nicht verfügbar (Laufwerk getrennt?). Smart-Vorschauen werden erst erstellt oder verwendet, wenn er wieder verfügbar ist oder Sie einen anderen Ordner auswählen.
 	This photo can't be opened	Dieses Foto kann nicht geöffnet werden
@@ -1548,7 +1547,6 @@
 	added to the library	zur Bibliothek hinzugefügt
 	and	und
 	comma, separated	durch Kommas getrennt
-	in the destination. What should the export do?	im Zielordner. Was soll der Export tun?
 	is a raw file (or a format Local Image can't write), so it is never replaced.	ist eine Raw-Datei (oder ein Format, das Local Image nicht schreiben kann) und wird daher nie ersetzt.
 	memory only	nur im Speicher
 	none	Keine
@@ -1590,3 +1588,61 @@
 	Export sessions as folders	Sitzungen als Ordner exportieren
 	Colour	Farbe
 	Monochrome (default)	Monochrom (Standard)
+	Slideshow · Space pauses · Esc ends	Diashow · Leertaste pausiert · Esc beendet
+	Info Overlay Off	Info-Overlay aus
+	Info Overlay: File	Info-Overlay: Datei
+	Info Overlay: Exposure	Info-Overlay: Belichtung
+	Settings pasted	Einstellungen eingefügt
+	Edit settings copied	Bearbeitungseinstellungen kopiert
+	Remove this face box (undo with Edit ▸ Undo)	Diesen Gesichtsrahmen entfernen (rückgängig mit Bearbeiten ▸ Rückgängig)
+	Click to clear these filters	Klicken, um diese Filter zu löschen
+	Show the layer list	Ebenenliste einblenden
+	Hide the layer list	Ebenenliste ausblenden
+	Delete this layer?	Diese Ebene löschen?
+	Pick Skin Reference	Hautreferenz wählen
+	Pick a skin tone on the photo to enable	Zum Aktivieren einen Hautton im Foto wählen
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	1 Foto hat ungespeicherte Compositing-Arbeit, die dieser Export auslässt. Speichern Sie sie zuerst in Compositing.
+	1 file already exists in the destination. What should the export do?	1 Datei ist im Zielordner bereits vorhanden. Was soll der Export tun?
+	Add to Local	Zu Local hinzufügen
+	Move Up	Nach oben
+	Move Down	Nach unten
+	Only while drawing	Nur beim Zeichnen
+	Click the object to select it · ⌥-click leaves a part out	Klicken Sie auf das Objekt, um es auszuwählen · ⌥-Klicken lässt einen Teil aus
+	1 sample	1 Probe
+	a removed photo	ein entferntes Foto
+	Generated demo photo	Generiertes Demofoto
+	best of its burst	beste der Serie
+	in a burst	in einer Serie
+	Smart preview available	Smart-Vorschau verfügbar
+	Click to restore · double-click to rename	Klicken zum Wiederherstellen · Doppelklicken zum Umbenennen
+	all	alle
+	any	beliebige
+	hours	Stunden
+	days	Tage
+	weeks	Wochen
+	months	Monate
+	years	Jahre
+	true	ja
+	false	nein
+	Pick Flag	Auswahlmarkierung
+	Color Label	Farbetikett
+	File Type	Dateityp
+	Has Edits	Hat Bearbeitungen
+	Person	Person
+	Any Searchable Text	Beliebiger durchsuchbarer Text
+	Filename	Dateiname
+	File Format	Dateiformat
+	Edit Date	Bearbeitungsdatum
+	ISO Speed	ISO-Empfindlichkeit
+	Focal Length	Brennweite
+	Has GPS	Hat GPS
+	Focus (assisted culling)	Fokus (unterstütztes Aussortieren)
+	Best of Similar Shots	Beste ähnlicher Aufnahmen
+	starting…	wird gestartet…
+	Smart previews folder changed	Ordner für Smart-Vorschauen geändert
+	Your photos and edits in it are untouched. You can try again (e.g. after closing another program that has it open or reconnecting its drive), open a different library or create a new one, or continue without a library — then nothing you do is saved.	Ihre Fotos und Bearbeitungen darin sind unverändert. Sie können es erneut versuchen (z. B. nachdem Sie ein anderes Programm geschlossen haben, das sie geöffnet hat, oder ihr Laufwerk wieder angeschlossen haben), eine andere Bibliothek öffnen oder eine neue erstellen oder ohne Bibliothek fortfahren — dann wird nichts gespeichert, was Sie tun.
+	Try Saving Again	Erneut speichern
+	Quit Anyway	Trotzdem beenden
+	Quit with unsaved changes?	Mit ungespeicherten Änderungen beenden?
+	Settings file problem	Problem mit der Einstellungsdatei
+	1 photo	1 Foto

@@ -432,7 +432,7 @@ fn denoise_transform(
 mod camera_tests {
     use super::*;
     #[test]
-    fn camdata_profiled_denoise_is_camera_space_and_improves_psnr() {
+    fn profiled_denoise_is_camera_space_and_improves_psnr() {
         let mut seed = 7u32;
         let mut random = || {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -487,7 +487,7 @@ mod camera_tests {
         assert!(tint < 1e-3, "colour NR tinted a neutral edge by {tint}");
     }
     #[test]
-    fn camdata_source_defaults_and_profile_cache_key() {
+    fn source_camera_data_defaults_empty_and_noise_profile_keys_the_linear_cache() {
         let info: crate::SourceInfo = serde_json::from_str("{}").unwrap();
         assert!(info.camera_noise.is_none() && info.camera_wb_presets.is_empty());
         let src = std::sync::Arc::new(RgbFrame::new(24, 24));

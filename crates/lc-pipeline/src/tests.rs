@@ -30,7 +30,7 @@ fn grey_ramp_stays_neutral() {
 }
 
 #[test]
-fn every_slider_changes_or_keeps_output_without_panicking() {
+fn every_slider_at_its_limits_renders() {
     let src = scene();
     let base = render(&src, &SourceInfo::default(), &DevelopSettings::default(), &RenderRequest::fit(96, 96)).image;
     for c in controls::CONTROLS {
@@ -291,7 +291,7 @@ fn soft_proof_maps_into_the_proof_gamut_and_flags_what_does_not_fit() {
     let red = |img: &li_raster::Rgba8| img.data.iter().filter(|p| p[..3] == [255, 0, 0]).count();
     let blue = |img: &li_raster::Rgba8| img.data.iter().filter(|p| p[2] == 255 && p[0] == 0 && p[1] < 80).count();
 
-    // CMS device clipping replaces the previous luminance-desaturation mapping.
+    // Soft proofing clips to the proof device through the CMS, so even an sRGB proof differs from the plain render.
     let plain = render(&src, &info, &s, &req(OutputSpace::Srgb, None)).image;
     let same = render(&src, &info, &s, &req(OutputSpace::Srgb, Some(Proof { space: OutputSpace::Srgb, ..Default::default() }))).image;
     assert_ne!(plain, same);
@@ -424,7 +424,7 @@ fn proof_render_all_depths_matches_finished_float_edit() {
     let proof =
         Proof { profile: Some(ProofProfile::try_from(photocraft_cms::Builtin::CoatedCmyk.profile().to_bytes()).unwrap()), ..Default::default() };
     let expected: Vec<_> =
-        base.as_chunks::<3>().0.iter().flat_map(|p| proof.params(OutputSpace::Srgb).unwrap().apply(*p).map(|v| v.clamp(0.0, 1.0))).collect();
+        base.as_chunks::<3>().0.iter().flat_map(|p| proof.try_params(OutputSpace::Srgb).unwrap().apply(*p).map(|v| v.clamp(0.0, 1.0))).collect();
     let mut max_float_error = 0.0f32;
     for depth in [OutputDepth::F32Linear, OutputDepth::U16, OutputDepth::U8] {
         let actual = render(&src, &info, &settings, &RenderRequest { depth, proof: Some(proof.clone()), ..RenderRequest::fit(24, 12) });

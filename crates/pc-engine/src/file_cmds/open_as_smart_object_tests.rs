@@ -152,7 +152,7 @@ fn the_number_is_the_next_free_one_and_starts_again_after_they_close() {
     }
     assert_eq!(names(&s), ["a_test-1", "a_test-2", "a_test-3"]);
     while !s.documents().is_empty() {
-        s.close(0);
+        s.close(0).unwrap();
     }
     s.execute("file.openAsSmartObject", json!({"path": path})).unwrap();
     assert_eq!(names(&s), ["a_test-1"]);

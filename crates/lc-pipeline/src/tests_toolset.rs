@@ -1,8 +1,7 @@
 //! Toolset upgrades (demosaic / capture sharpening / highlights / lens database / tone equalizer
 //! / colour calibration / film looks / depth masks): golden hashes pinning renders and settings
 //! hashes of settings written before those tools existed. Settings hashes remain unchanged.
-//! Render hashes were re-recorded on x86_64 Linux after the DeepSeek numerical corrections;
-//! historical documents still load and round-trip.
+//! Render hashes are recorded on x86_64 Linux; historical documents still load and round-trip.
 
 use li_raster::{RgbFrame, Rgba8};
 use lightcraft_develop::{DevelopSettings, EmbeddedLens, EmbeddedVignette, EmbeddedWarp};

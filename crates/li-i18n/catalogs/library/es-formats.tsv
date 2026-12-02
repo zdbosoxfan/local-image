@@ -43,7 +43,8 @@
 	Exported {} point curve preset{}	Se exportaron {} preajuste{} de curva de puntos
 	Exported {} preset{}	Se exportaron {} preajuste{}
 	Exporting {} of {total}	Exportando {} de {total}
-	Filter bar — {active} active filter{}	Barra de filtros — {active} filtro{} activo
+	Filter bar — {active} active filter	Barra de filtros — {active} filtro activo
+	Filter bar — {active} active filters	Barra de filtros — {active} filtros activos
 	Follows {name}	Sigue a {name}
 	Healed {n} dust spot{}	Se corrigieron {n} mancha{} de polvo
 	Import cancelled · {} photo{} added	Importación cancelada · {} foto{} añadida(s)
@@ -53,6 +54,7 @@
 	Imported {} photo{}	Se importaron {} foto{}
 	Label Set: {name}	Conjunto de etiquetas: {name}
 	Learned from {n} corrections	Aprendido de {n} correcciones
+	Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.	Local Image aún no puede decodificar esta variante RAW ({}). Se está editando la vista previa JPEG incrustada de la cámara, que ya incluye el estilo de imagen de la cámara (p. ej. Monocromo) y el balance de blancos.
 	Matches: {}	Coincidencias: {}
 	Merging… {stage} {:.0}%	Fusionando… {stage} {:.0}%
 	Move {what} to Recently Deleted?	¿Mover {what} a Eliminadas recientemente?
@@ -132,7 +134,8 @@
 	· {dups} already in the library	· {dups} ya en la biblioteca
 	· {n} photo{}	· {n} foto{}
 	… and {more} more	… y {more} más
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n} cambio(s){0:.0} en memoria sin escribir en disco: {e}\nLocal Image reintenta automáticamente; si sale ahora, se perderán.{1:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n} cambio en memoria sin escribir en disco: {e}\nLocal Image reintenta automáticamente; si sale ahora, se perderá.
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n} cambios en memoria sin escribir en disco: {e}\nLocal Image reintenta automáticamente; si sale ahora, se perderán.
 	{start}–{end} · {n} photos	{start}–{end} · {n} fotos
 	Skipped {n} headshots without exactly one face	Skipped {n} headshots without exactly one face
 	Faces: {done} of {total}	Faces: {done} of {total}
@@ -143,3 +146,44 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	La clasificación inteligente requiere una descarga única de {size} MB. Se ejecuta en este equipo; sus fotos nunca se suben.
+	Painting “{k}”: click photos to add or remove it · Esc stops	Pintando “{k}”: haz clic en las fotos para añadirla o quitarla · Esc para terminar
+	Couldn't open the editor: {e}	No se pudo abrir el editor: {e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	{name} abierta para editar sin el trabajo de Composición sin guardar de la foto; está apilada con el original
+	{name} opened for editing; it is stacked with the original	{name} abierta para editar; está apilada con el original
+	 ({unsure} with several look-alike files: use Locate)	 ({unsure} con varios archivos parecidos: usa Localizar foto)
+	Found {n} missing photo{}; {left} still missing{unsure}	Fotos que faltaban encontradas: {n}{:.0}; siguen faltando: {left}{unsure}
+	Tagged {n} photo{} from the tracklog	{n} foto{0} ubicada{0} desde el registro de ruta
+	; {outside} outside its time range	; fuera de su intervalo de tiempo: {outside}
+	; {kept} already had a location	; ya tenían ubicación: {kept}
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	Perfiles importados: {profiles}{:.0} (Explorador de perfiles ▸ sus grupos)
+	+{} more	+{} más
+	Filtered: {label}	Filtrado: {label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	Lote HDR: {completed} añadidas · {failed} con error · {skipped} fotos sin agrupar
+	HDR batch cancelled: {completed} added	Lote HDR cancelado: {completed} añadidas
+	HDR batch failed: {e}	Error en el lote HDR: {e}
+	{} HDR merges added	{} combinaciones HDR añadidas
+	{} photos · exposures {} EV	{} fotos · exposiciones {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	{groups} series de horquillado · {skipped} fotos sin agrupar
+	{task} cancelled	{task}: cancelado
+	{task} failed	{task}: error
+	Assisted Culling complete: {scored} scored, {failed} failed	Descarte asistido completado: {scored} puntuadas, {failed} con error
+	Couldn't open Compositing: {e}	No se pudo abrir la composición: {e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count} fotos tienen trabajo de composición sin guardar, que esta exportación omite. Guárdalo primero en la composición.
+	{count} files already exist in the destination. What should the export do?	{count} archivos ya existen en el destino. ¿Qué debe hacer la exportación?
+	Moved; {n} photo(s) relinked	Movida; {n} foto(s) vinculada(s) de nuevo
+	{op}{label} (inverted)	{op}{label} (invertida)
+	{n} samples	{n} muestras
+	Pet Eye {i} of {n}	Ojo de mascota {i} de {n}
+	Red Eye {i} of {n}	Ojos rojos {i} de {n}
+	Virtual copy “{name}” of {of}	Copia virtual “{name}” de {of}
+	Focus {score:.0}	Enfoque {score:.0}
+	{percent:.0}% clipped	{percent:.0} % recortado
+	{pid} (missing)	{pid} (falta)
+	GPU: {name}	GPU: {name}
+	{path}  (library default)	{path}  (predeterminada de la biblioteca)
+	Smart previews folder changed; moved {n}	Carpeta de vistas previas inteligentes cambiada; {n} movidas
+	Smart previews folder changed; deleted {n}	Carpeta de vistas previas inteligentes cambiada; {n} eliminadas
+	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	No se pudo escribir 1 cambio en el disco: {e}\nSi sale ahora, se perderá.
+	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	No se pudieron escribir {n} cambios en el disco: {e}\nSi sale ahora, se perderán.
+	{name} — show their photos	{name} — mostrar sus fotos
+	Showing recent results; {n} older notices were removed from this session history.	Se muestran los resultados recientes; se quitaron {n} avisos anteriores del historial de esta sesión.

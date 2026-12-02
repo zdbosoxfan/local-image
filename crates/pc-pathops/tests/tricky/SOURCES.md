@@ -1,12 +1,11 @@
-# V1-Q original external-oracle inputs
+# Original external-oracle inputs
 
 All 105 SVG inputs and their geometry/parameter descriptions in `manifest.json` are
 original Local Image synthetic fixtures, dedicated under CC0-1.0. No brand assets or
 third-party drawings are included. Each SVG carries its licence identifier. The manifest
 is the canonical source record: path commands, fill rule, scale, origin, join/cap/miter,
 width-relative dash settings, offset distance and simplify tolerance are explicit.
-Inputs are smaller than 50 KB each. Existing `quality_corpus.rs`, `quality.rs`, their
-source record and `ratchet/geometry.json` are retained unchanged.
+Inputs are smaller than 50 KB each.
 
 Binary corpus: 20 families at normal scale, translated to an origin of 1e6, and at
 scale 1e-4 (60 files). Families cover shared/coincident/near-coincident edges, point
@@ -44,7 +43,7 @@ python3 crates/pc-pathops/tests/tricky/goldens/generate_conditioned.py
 
 The helper initializes the isolated precision preferences. The unary generator uses
 NumPy for its independent simplify certificate. Inkscape batch processes must run
-serially on this machine because simultaneous CLI processes share D-Bus state.
+serially because simultaneous CLI processes share D-Bus state.
 
 ### Binary operations: 300 outputs
 
@@ -119,15 +118,14 @@ All 345 pass with unchanged area/Hausdorff/IoU/node/crossing limits and zero rat
 
 ## Sources and licensing
 
-- Local `docs/specs/vector-quality-plan.md` A.1–A.5 and vector architecture section 4.
 - [Inkscape actions](https://wiki.inkscape.org/wiki/Action) and
   [command line](https://wiki.inkscape.org/wiki/Using_the_Command_Line).
 - Official [Offset LPE source](https://inkscape.gitlab.io/inkscape/doxygen/lpe-offset_8cpp_source.html),
   [Simplify LPE source](https://inkscape.gitlab.io/inkscape/doxygen/lpe-simplify_8cpp_source.html),
   [stroke geometry](https://inkscape.gitlab.io/inkscape/doxygen/geom-pathstroke_8cpp_source.html),
   and [boolean conversion](https://inkscape.gitlab.io/inkscape/doxygen/path-boolop_8cpp_source.html).
-- Locked pure-Rust kurbo 0.13.1, usvg 0.45.1 and svgtypes 0.15.3 source/API contracts.
+- Locked kurbo 0.13.1, usvg 0.45.1 and svgtypes 0.15.3 source/API contracts.
 
-New Rust helpers and Python reproduction scripts are original Local Image
+The Rust helpers and Python reproduction scripts are original Local Image
 GPL-3.0-or-later code. SVG fixtures/outputs are CC0-1.0. Existing third-party notices
-remain intact; no upstream C/C++ code is copied and no dependency package is added.
+remain intact; no upstream C/C++ code is copied.

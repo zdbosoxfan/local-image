@@ -1,7 +1,6 @@
 # Package 36 sources and fixtures
 
-Read the repository architecture, persona spec (including owner decisions), quality plan,
-package README and gap audit. Baseline 571f0cd4 retained; no earlier package-36 files were present.
+Baseline 571f0cd4 retained; no earlier package-36 files were present.
 
 Behavior/transaction adaptation: VectorCraft at
 `d522c1d7be4035bd4f4a84cd6ebfca44f5155092`, local read-only checkout

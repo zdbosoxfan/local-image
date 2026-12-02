@@ -38,20 +38,12 @@ impl BackgroundOutput {
                 "transparent" => Ok(Self::Transparent),
                 "white" => Ok(Self::White),
                 "newLayer" => Ok(Self::NewLayer),
-                "color" => {
-                    let valid = match p.get("color") {
-                        Some(Value::Array(a)) => (3..=4).contains(&a.len()) && a.iter().all(|v| v.as_f64().is_some_and(|v| (0.0..=1.0).contains(&v))),
-                        Some(Value::String(s)) => {
-                            let hex = s.strip_prefix('#').unwrap_or(s);
-                            matches!(hex.len(), 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
-                        }
-                        _ => false,
-                    };
-                    if !valid {
-                        return Err(bad("color must be #rrggbb[aa] or 3–4 numbers in 0..1"));
-                    }
-                    Ok(Self::Color(crate::commands::color_param("cutout", p, "color", [1.0; 4]).map_err(|_| bad("color must be finite numbers"))?))
-                }
+                "color" => p
+                    .get("color")
+                    .and_then(crate::commands::parse_color)
+                    .filter(|c| c.iter().all(|v| (0.0..=1.0).contains(v)))
+                    .map(Self::Color)
+                    .ok_or_else(|| bad("color must be #rrggbb[aa] or 3–4 numbers in 0..1")),
                 "blur" => {
                     let amount = match p.get("amount") {
                         None => 12.0,
@@ -203,8 +195,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let area = subject_area(layer, doc.bounds(), sample_all);
     let require_learned = p.get("engine").and_then(Value::as_str) == Some("learned");
     // Resolved here, on the thread that started the job (a test's mock model is per thread).
-    let learned = crate::seg::wanted(p).map_err(|msg| EngineError::BadParams { cmd: CMD.into(), msg })?;
-    let model = if learned { crate::seg::SubjectModel::current() } else { None };
+    let model = crate::seg::requested_model(p).map_err(|msg| EngineError::BadParams { cmd: CMD.into(), msg })?;
     crate::jobs::edit_job(
         s,
         "Remove Background",

@@ -1,4 +1,4 @@
-//! Geometry quality gates from vector-quality-plan A.1–A.4. Deterministic and offline.
+//! Geometry quality gates. Deterministic and offline.
 use photocraft_doc::{FillRule, Knot, Path, PathOp, ShapeStroke, Subpath};
 use photocraft_geom::{Affine, Point, Rect};
 use photocraft_pathops as ops;
@@ -43,7 +43,7 @@ fn coverage_two_hundred_pairs_five_operations_at_four_times_aa() {
         ] {
             let result = ops::boolean(&a, &b, op).unwrap();
             assert!(metrics::is_finite(&result));
-            assert!(metrics::self_intersections(&result).is_empty(), "pair {i}, {op:?}");
+            assert_eq!(metrics::self_intersections(&result), Ok(vec![]), "pair {i}, {op:?}");
             let expected = vector::fill_rasterizer(&oracle(&a, &b, component).transform(&Affine::scale(4.0)), 0.001).render(rect);
             let actual = vector::fill_rasterizer(&result.transform(&Affine::scale(4.0)), 0.001).render(rect);
             let diff = metrics::max_abs_diff(&expected, &actual).unwrap();
@@ -166,7 +166,7 @@ fn simplify_reduces_nodes_and_keeps_corners_within_tolerance() {
 }
 
 proptest! {
-    #![proptest_config(common::config(256))]
+    #![proptest_config(common::config())]
     #[test]
     fn finite_cubic_and_degenerate_boundary_inputs_never_panic(
         knots in prop::collection::vec((-10.0..10.0f64, -10.0..10.0f64, -10.0..10.0f64, -10.0..10.0f64), 0..6),

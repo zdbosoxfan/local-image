@@ -12,7 +12,7 @@
 use egui::{Color32, CornerRadius, FontId, Stroke, TextStyle, Visuals};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThemeKind {
     /// Photoshop-style Spectrum dark: flat charcoal panels, tab strips, blue accents (darkest brightness).
     Pro,
@@ -313,7 +313,7 @@ impl Tokens {
 
     /// Tokens for the active theme (stored in egui's context data by [`apply`]).
     pub fn get(ctx: &egui::Context) -> Tokens {
-        ctx.data(|d| d.get_temp::<Tokens>(egui::Id::new("photocraft-theme"))).unwrap_or_else(|| Tokens::for_kind(ThemeKind::Studio))
+        ctx.data(|d| d.get_temp::<Tokens>(tokens_id())).unwrap_or_else(|| Tokens::for_kind(ThemeKind::Studio))
     }
 
     /// Thin RGB outlines; the filled bands use the same hues with subdued coverage.
@@ -326,24 +326,24 @@ impl Tokens {
         self.histogram_color(mask).gamma_multiply(0.3)
     }
 
-    /// Library scopes preserve the inherited display hues, independent of chrome/accent.
-    pub fn histogram_library_color(&self, channel: usize) -> Color32 {
+    /// Library scope hues, fixed regardless of chrome and accent.
+    pub(crate) fn histogram_library_color(&self, channel: usize) -> Color32 {
         match channel {
             0 => Color32::from_rgb(0xdf, 0x39, 0x39),
             1 => Color32::from_rgb(0x44, 0xb0, 0x72),
             _ => Color32::from_rgb(0x3b, 0x6f, 0xe0),
         }
     }
-    pub fn histogram_library_luma_fill(&self) -> Color32 {
+    pub(crate) fn histogram_library_luma_fill(&self) -> Color32 {
         Color32::from_gray(120).gamma_multiply(0.35)
     }
-    pub fn histogram_library_neutral(&self) -> Color32 {
+    pub(crate) fn histogram_library_neutral(&self) -> Color32 {
         Color32::from_gray(200)
     }
-    pub fn histogram_clip_background(&self) -> Color32 {
+    pub(crate) fn histogram_clip_background(&self) -> Color32 {
         Color32::from_gray(60)
     }
-    pub fn histogram_clip_color(&self, clipped: bool) -> Color32 {
+    pub(crate) fn histogram_clip_color(&self, clipped: bool) -> Color32 {
         if clipped { Color32::WHITE } else { Color32::from_gray(130) }
     }
 
@@ -366,11 +366,16 @@ impl Tokens {
     }
 }
 
+/// Where [`apply`] stores the active tokens in egui's context data.
+fn tokens_id() -> egui::Id {
+    egui::Id::new("photocraft-theme")
+}
+
 /// Apply a theme to egui's global style and publish its tokens.
 pub fn apply(ctx: &egui::Context, kind: ThemeKind) {
     crate::icons::install(ctx);
     let t = Tokens::for_kind(kind);
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("photocraft-theme"), t));
+    ctx.data_mut(|d| d.insert_temp(tokens_id(), t));
     let mut v = if t.dark() { Visuals::dark() } else { Visuals::light() };
     v.panel_fill = t.chrome;
     v.window_fill = t.card;
@@ -563,7 +568,7 @@ pub mod live {
                     super::apply(ctx, kind);
                     let mut t = Tokens::get(ctx);
                     let unknown = apply_overrides(&mut t, &v);
-                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("photocraft-theme"), t));
+                    ctx.data_mut(|d| d.insert_temp(super::tokens_id(), t));
                     if !unknown.is_empty() {
                         log::warn!("unknown token keys: {unknown:?}");
                     }
@@ -653,7 +658,7 @@ pub mod live {
     }
 }
 
-/// Inherited pill-tab metrics, shared by dock tabs and the module picker.
+/// Pill-tab metrics, shared by dock tabs and the module picker.
 pub const PILL_TAB_FONT_SIZE: f32 = 12.5;
 pub const PREFERENCES_TAB_HEIGHT: f32 = 22.0;
 pub const PREFERENCES_TAB_INSET: f32 = 8.0;
@@ -690,11 +695,11 @@ pub struct LibraryRoles {
     pub overlay_reject: Color32,
     /// Unselected Upright guides, paired with an overlay_bg outline over photo pixels.
     pub overlay_guide: Color32,
-    /// Preview warning glyphs over imagery retain their pre-chrome-adjustment foreground.
+    /// Warning glyphs over preview imagery. They stay amber on light chrome, where `caution` darkens.
     pub overlay_caution: Color32,
     pub metrics: Metrics,
 }
-/// Inherited Library/Develop layout in points, independent of the active palette.
+/// Library/Develop layout in points, independent of the active palette.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub top_bar_h: f32,
@@ -756,9 +761,9 @@ impl Default for LibraryRoles {
     }
 }
 
-/// Inherited editor slider and Classic bevel roles, shared by reusable controls.
+/// Editor slider and Classic bevel colours, shared by reusable controls.
 #[derive(Clone, Copy, Debug)]
-pub struct SliderColors {
+pub(crate) struct SliderColors {
     pub knob: Color32,
     pub knob_border: Color32,
     pub knob_shadow: Color32,
@@ -767,7 +772,7 @@ pub struct SliderColors {
 }
 
 impl Tokens {
-    pub fn slider_colors(self) -> SliderColors {
+    pub(crate) fn slider_colors(self) -> SliderColors {
         SliderColors {
             knob: if self.pro { Color32::from_gray(236) } else { Color32::WHITE },
             knob_border: Color32::from_gray(40),

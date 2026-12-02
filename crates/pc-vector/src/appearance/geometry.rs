@@ -7,6 +7,8 @@ use crate::{DEFAULT_TOLERANCE, Polyline, Rasterizer, flatten_path, stroke_polygo
 use photocraft_doc::vector_design::appearance::{Arrowhead, StrokeItem, WidthProfile};
 use photocraft_doc::{FillRule, LineCap, LineJoin, Path, PathOp, StrokeAlign, Subpath};
 type P = (f64, f64);
+/// Most flattened points (and segments between them) one path's appearance geometry may allocate.
+const MAX_POINTS: usize = 262_144;
 
 pub(super) fn validate_path(p: &Path) -> Result<usize, String> {
     let n: usize = p.subpaths.iter().map(|s| s.knots.len()).sum();
@@ -20,31 +22,13 @@ pub(super) fn validate_path(p: &Path) -> Result<usize, String> {
     {
         return Err("appearance path exceeds finite coordinate / node limits".into());
     }
-    // Check the existing flattener's subdivision bound before allocating even one
-    // subpath: many long cubic handles in one subpath could otherwise allocate first.
+    // Count with the flattener's own bound, at the tolerance fill_rasterizer uses (tol * 0.1),
+    // before allocating even one subpath: many long cubic handles could otherwise allocate first.
     let mut count = p.subpaths.len();
     for sub in &p.subpaths {
-        for [a, b, c, d] in sub.segments() {
-            let (dx, dy) = (d.x - a.x, d.y - a.y);
-            let len2 = dx * dx + dy * dy;
-            let on_chord = |p: photocraft_geom::Point| {
-                let (x, y) = (p.x - a.x, p.y - a.y);
-                if len2 < 1e-24 {
-                    return x.abs() < 1e-9 && y.abs() < 1e-9;
-                }
-                let t = (x * dx + y * dy) / len2;
-                (x * dy - y * dx).abs() / len2.sqrt() < 1e-9 && (-1e-9..=1. + 1e-9).contains(&t)
-            };
-            let pieces = if on_chord(b) && on_chord(c) {
-                1
-            } else {
-                let m = (a.x - 2. * b.x + c.x).hypot(a.y - 2. * b.y + c.y).max((b.x - 2. * c.x + d.x).hypot(b.y - 2. * c.y + d.y));
-                let size = (b.x - a.x).hypot(b.y - a.y) + (c.x - b.x).hypot(c.y - b.y) + (d.x - c.x).hypot(d.y - c.y);
-                let tol = DEFAULT_TOLERANCE.min(size * 1e-3).max(1e-7);
-                ((0.75 * m / tol).sqrt().ceil() as usize).clamp(1, 1 << 16)
-            };
-            count += pieces;
-            if count > 262144 {
+        for seg in sub.segments() {
+            count += crate::segment_pieces(&seg, DEFAULT_TOLERANCE * 0.1);
+            if count > MAX_POINTS {
                 return Err("appearance flattening exceeds point budget".into());
             }
         }
@@ -109,7 +93,7 @@ impl Metric {
                 s.total = total;
             }
         }
-        if segments.len() > 262144 {
+        if segments.len() > MAX_POINTS {
             return Err("stroke gradient exceeds segment budget".into());
         }
         Ok(Self { segments, width: f64::from(stroke.base.width), profile: stroke.profile.clone() })
@@ -308,6 +292,8 @@ pub(super) fn stroke(path: &Path, s: &StrokeItem) -> Result<(Rasterizer, usize),
         lines.len() as f64
     };
     let radius = style.width / 2.;
+    // Mirrors the private `arc_step` and `circle` vertex count in stroke.rs, which stays
+    // identical to its upstream copy; change both together.
     let step = if radius <= DEFAULT_TOLERANCE {
         std::f64::consts::FRAC_PI_2
     } else {
@@ -318,7 +304,7 @@ pub(super) fn stroke(path: &Path, s: &StrokeItem) -> Result<(Rasterizer, usize),
     let estimate = points as f64 * 16.
         + knots as f64 * if style.join == LineJoin::Round { circle } else { 8. }
         + pieces * if style.cap == LineCap::Round { 2. * circle } else { 8. };
-    if estimate > 262144. {
+    if estimate > MAX_POINTS as f64 {
         return Err("appearance stroke tessellation exceeds the point budget".into());
     }
     let mut polys = Vec::new();
@@ -382,7 +368,7 @@ pub(super) fn stroke(path: &Path, s: &StrokeItem) -> Result<(Rasterizer, usize),
         }
     }
     let mut count: usize = polys.iter().map(Vec::len).sum();
-    if count > 262144 {
+    if count > MAX_POINTS {
         return Err("appearance stroke exceeds the point budget".into());
     }
     let mut r = Rasterizer::new(false);
@@ -393,7 +379,6 @@ pub(super) fn stroke(path: &Path, s: &StrokeItem) -> Result<(Rasterizer, usize),
         [(lines.iter().find(|l| !l.closed), s.start_arrow, true, s.arrow_scale[0]), (lines.iter().rfind(|l| !l.closed), s.end_arrow, false, s.arrow_scale[1])]
     {
         if let (Some(line), Some(kind)) = (line, head)
-            && !line.closed
             && line.pts.len() > 1
         {
             let (at, inside) = if start { (line.pts[0], line.pts[1]) } else { (line.pts[line.pts.len() - 1], line.pts[line.pts.len() - 2]) };
@@ -419,7 +404,7 @@ pub(super) fn stroke(path: &Path, s: &StrokeItem) -> Result<(Rasterizer, usize),
                 let tip = (at.0 + dir.0 * inset, at.1 + dir.1 * inset);
                 let head = heads(kind, tip, dir, w);
                 count += head.iter().map(Vec::len).sum::<usize>();
-                if count > 262144 {
+                if count > MAX_POINTS {
                     return Err("appearance arrows exceed the point budget".into());
                 }
                 r.add_component(&head, PathOp::Combine, FillRule::NonZero);

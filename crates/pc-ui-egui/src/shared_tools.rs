@@ -3,6 +3,7 @@
 use crate::{
     PhotocraftApp,
     canvas::{ToolEvent, ViewXform},
+    preview_key::Kind,
     vector_packages::{appearance, corners, drawing, layout, path_text, pen, pencil},
 };
 use egui::{Modifiers, Rect};
@@ -44,8 +45,6 @@ pub struct State {
     pub layout: layout::State,
     pub snapping: photocraft_engine::vector_packages::snapping::query::Settings,
     pub snap_result: Option<photocraft_engine::vector_packages::snapping::query::SnapResult>,
-    /// Host supplies edited-object/work-path exclusions before pointer capture.
-    pub snap_exclusions: photocraft_engine::vector_packages::snapping::query::Exclusions,
     /// Physical display scale for pointer-only hosts; raw egui input refreshes it automatically.
     pub pixels_per_point: Option<f64>,
     snap_cache: Option<photocraft_engine::vector_packages::snapping::query::Cache>,
@@ -129,17 +128,19 @@ impl State {
         }
         let result = if finish { self.pen.enter(&mut app.session) } else { self.pen.undo_anchor(&app.session) };
         if let Err(e) = result {
-            app.ui.status = e.to_string();
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e.to_string());
         }
         if self.pen.gesture.is_none() {
-            self.capture = None;
-            self.mapping = None;
-            self.snap_cache = None;
-            self.snap_result = None;
-            app.session.vector_insertion = None;
+            self.release_capture(app);
         }
         true
+    }
+    fn release_capture(&mut self, app: &mut PhotocraftApp) {
+        self.capture = None;
+        self.mapping = None;
+        self.snap_cache = None;
+        self.snap_result = None;
+        app.session.vector_insertion = None;
     }
     pub fn activate(&mut self, app: &mut PhotocraftApp, id: &str, persona: Persona) -> bool {
         let id = photocraft_engine::toolsets::canonical_tool(id).filter(|id| registry::resolve(id, persona).is_some());
@@ -175,8 +176,8 @@ impl State {
             }
             self.capture = Capture::new(&app.session);
             if let Some(st) = app.session.active() {
-                use photocraft_engine::vector_packages::snapping::query::{Cache, installed_geometry};
-                let cache = Cache::build(&st.doc, st.revision, self.snap_exclusions.clone(), installed_geometry());
+                use photocraft_engine::vector_packages::snapping::query::{Cache, Exclusions, installed_geometry};
+                let cache = Cache::build(&st.doc, st.revision, Exclusions::default(), installed_geometry());
                 match cache {
                     Ok(cache) => self.snap_cache = Some(cache),
                     Err(e) => {
@@ -192,11 +193,7 @@ impl State {
         } else {
             self.last = Some((at, mods));
             if matches!(ev, ToolEvent::Up { .. }) && self.pen.gesture.is_none() && self.path_text.draft.is_none() {
-                self.capture = None;
-                app.session.vector_insertion = None;
-                self.mapping = None;
-                self.snap_cache = None;
-                self.snap_result = None;
+                self.release_capture(app);
             }
         }
         result.map(|()| true)
@@ -246,8 +243,7 @@ impl State {
                     &style,
                 ) {
                     self.deactivate(app);
-                    app.ui.status = e.to_string();
-                    app.ui.status_error = true;
+                    crate::command_feedback::report(app, e.to_string());
                 }
                 return true;
             }
@@ -311,8 +307,7 @@ impl State {
                 );
                 if let Err(e) = result {
                     self.deactivate(app);
-                    app.ui.status = e.to_string();
-                    app.ui.status_error = true;
+                    crate::command_feedback::report(app, e.to_string());
                 }
                 return true;
             }
@@ -347,8 +342,7 @@ impl State {
             if let Some((ev, mods)) = event
                 && let Err(e) = self.pointer(app, ev, mods)
             {
-                app.ui.status = e.to_string();
-                app.ui.status_error = true;
+                crate::command_feedback::report(app, e.to_string());
             }
         }
         if let Some((at, previous)) = self.last {
@@ -357,14 +351,12 @@ impl State {
                 && self.capture.is_some()
                 && let Err(e) = self.pointer(app, ToolEvent::Move { x: at.x, y: at.y, pressure: 1. }, mods)
             {
-                app.ui.status = e.to_string();
-                app.ui.status_error = true;
+                crate::command_feedback::report(app, e.to_string());
             }
         }
         if self.pen.gesture.is_some() && !ctx.text_edit_focused() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, egui::Key::Enter)) {
             if let Err(e) = self.pen.enter(&mut app.session) {
-                app.ui.status = e.to_string();
-                app.ui.status_error = true;
+                crate::command_feedback::report(app, e.to_string());
             }
             self.capture = None;
             self.mapping = None;
@@ -378,15 +370,15 @@ impl State {
         self.pen
             .preview
             .as_ref()
-            .map(|doc| (doc, preview_key(self.pen.generation, 1)))
-            .or_else(|| self.paint.preview.as_ref().map(|doc| (doc, preview_key(self.paint.generation, 2))))
-            .or_else(|| self.path_text.preview.as_ref().map(|doc| (doc, preview_key(self.path_text.generation, 3))))
-            .or_else(|| self.pencil.preview().map(|p| (p.document.as_ref(), preview_key(self.pencil.preview_generation(), 4))))
-            .or_else(|| self.layout.preview.as_deref().map(|doc| (doc, preview_key(self.layout.generation, 5))))
-            .or_else(|| self.corners.preview_document().map(|doc| (doc, preview_key(self.corners.preview_generation(), 6))))
+            .map(|doc| (doc, Kind::Pen.key(self.pen.generation)))
+            .or_else(|| self.paint.preview.as_ref().map(|doc| (doc, Kind::Paint.key(self.paint.generation))))
+            .or_else(|| self.path_text.preview.as_ref().map(|doc| (doc, Kind::PathText.key(self.path_text.generation))))
+            .or_else(|| self.pencil.preview().map(|p| (p.document.as_ref(), Kind::Pencil.key(self.pencil.preview_generation()))))
+            .or_else(|| self.layout.preview.as_deref().map(|doc| (doc, Kind::Layout.key(self.layout.generation))))
+            .or_else(|| self.corners.preview_document().map(|doc| (doc, Kind::Corners.key(self.corners.preview_generation()))))
     }
     pub fn shape_preview(&self) -> Option<(&photocraft_doc::Layer, u64)> {
-        self.drawing.preview_layer.as_ref().map(|layer| (layer, preview_key(self.drawing.generation, 7)))
+        self.drawing.preview_layer.as_ref().map(|layer| (layer, Kind::Shape.key(self.drawing.generation)))
     }
     pub fn context(&mut self, app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         match registry::handler(self.id.unwrap_or("")) {
@@ -404,14 +396,12 @@ impl State {
             Some(Handler::VectorPaint) => {
                 let ids = app.session.active().map(|s| s.selected_layers()).unwrap_or_default();
                 if let Err(e) = appearance::panel(ui, &mut self.paint, &mut app.session, &ids) {
-                    app.ui.status = e.to_string();
-                    app.ui.status_error = true;
+                    crate::command_feedback::report(app, e.to_string());
                 }
             }
             Some(Handler::PathText) => {
                 if let Err(e) = path_text::context(ui, &mut self.path_text, &mut app.session) {
-                    app.ui.status = e.to_string();
-                    app.ui.status_error = true;
+                    crate::command_feedback::report(app, e.to_string());
                 }
             }
             _ => {}
@@ -428,9 +418,6 @@ impl State {
             crate::vector_packages::snapping::paint(painter, &snap.guides, |p| screen(Point::new(p[0], p[1])), |v| format!("{v:.1}"));
         }
     }
-}
-fn preview_key(generation: u64, family: u64) -> u64 {
-    generation | (1 << 58) | (family << 59)
 }
 fn point(ev: ToolEvent) -> Point {
     match ev {

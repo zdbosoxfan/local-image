@@ -110,6 +110,27 @@ fn a_file_over_the_limit_after_compression_is_psb() {
     }
 }
 
+/// Promotion widens the RLE row-count tables of a native shape's record after its private `liED`
+/// record was bound to them; the shape still reopens editable.
+#[test]
+fn a_promoted_psb_keeps_native_shapes_editable() {
+    let mut doc = sized_document(true, SampleType::U8);
+    let mut shape = photocraft_doc::ShapeLayer {
+        path: photocraft_vector::shapes::rect(0., 0., 16., 16.),
+        fill: Some(photocraft_doc::Fill::Solid(photocraft_doc::Color::BLACK)),
+        ..Default::default()
+    };
+    shape.cache = Some(photocraft_vector::render_shape(&shape, doc.pixel_format(), doc.bounds()));
+    let mut layer = Layer::new("shape", LayerContent::Shape(shape));
+    layer.vector_mask = Some(photocraft_doc::VectorMask::new(photocraft_vector::shapes::rect(0., 0., 12., 12.)));
+    doc.layers.push(layer);
+    let (file, _) = export_sized(&doc, SIZED_LIMIT);
+    assert_eq!(file.written_version(), Version::Psb);
+    let back = crate::import("big.psd", &file.to_bytes().unwrap()).unwrap();
+    assert!(back.warnings.iter().all(|w| !w.contains("stale native editable")), "{:?}", back.warnings);
+    assert!(matches!(back.document.layers[1].content, LayerContent::Shape(_)), "editable shape lost");
+}
+
 /// The limit is the exact written length plus the save's headroom: one byte less is a PSB.
 #[test]
 fn the_size_limit_is_the_exact_encoded_length() {
@@ -458,7 +479,7 @@ fn layers_and_masks_with_pixels_far_apart_are_saved_without_them() {
     assert!(warnings.iter().any(|w| w.starts_with("layer \"masked\": its mask's painted pixels are scattered")), "{warnings:?}");
 }
 
-/// Dense 16-bit pixels past the canvas are written in full, as they always were.
+/// Dense 16-bit pixels past the canvas are written in full.
 #[test]
 fn dense_16_bit_layers_are_written_past_the_canvas() {
     let mut doc = Document::new("dense", photocraft_geom::Size::new(256, 256), ColorMode::Rgb, SampleType::U16);
@@ -502,4 +523,35 @@ fn sparse_16_bit_layer_within_canvas_keeps_pixels_past_the_memory_budget() {
         }
         assert_eq!(surface.rgba(768, 768), [0.0; 4]);
     }
+}
+
+#[test]
+fn shape_cache_block_and_record_share_masked_pixels() {
+    let mut doc = Document::new("cache reuse", photocraft_geom::Size::new(32, 32), ColorMode::Rgb, SampleType::U8);
+    let mut shape = photocraft_doc::ShapeLayer {
+        path: photocraft_vector::shapes::rect(0., 0., 16., 16.),
+        fill: Some(photocraft_doc::Fill::Solid(photocraft_doc::Color::BLACK)),
+        ..Default::default()
+    };
+    shape.cache = Some(photocraft_vector::render_shape(&shape, doc.pixel_format(), doc.bounds()));
+    let mut layer = Layer::new("shape", LayerContent::Shape(shape));
+    layer.vector.appearance = Some(photocraft_doc::vector_design::appearance::Appearance {
+        items: vec![photocraft_doc::vector_design::appearance::AppearanceItem::Fill(photocraft_doc::vector_design::appearance::FillItem::new(
+            photocraft_doc::Fill::Solid(photocraft_doc::Color::BLACK),
+        ))],
+    });
+    layer.vector_mask = Some(photocraft_doc::VectorMask::new(photocraft_vector::shapes::rect(0., 0., 8., 16.)));
+    let cache = fallback::bounded_cache(&layer, doc.bounds()).unwrap();
+    let block = fallback::cache_block(&cache, fallback::CacheKind::Shape, false, photocraft_compose::paint_bounds(&layer));
+    doc.layers.push(layer);
+    let psd = document_to_psd(&doc);
+    let record = &psd.layer_info.as_ref().unwrap().layers[0];
+    assert_eq!(record.blocks.iter().find(|b| b.key == fallback::CACHE_KEY).unwrap().data, block);
+    // A masked shape stays a clipped raster fallback: PSD's single
+    // vector-mask slot cannot hold both geometries.
+    assert!(!record.blocks.iter().any(|b| fallback::proxy_key(&b.key)), "masked shape must remain a clipped raster fallback");
+    assert_eq!(record.rect.width(), 8);
+    assert_eq!(record.rect.height(), 16);
+    let alpha = record.channels.iter().find(|c| c.id == -1).unwrap().decode(8, 16, 8, Version::Psd).unwrap();
+    assert!(alpha.iter().all(|a| *a == 255));
 }

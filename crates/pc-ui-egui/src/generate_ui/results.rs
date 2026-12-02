@@ -10,27 +10,27 @@ pub(super) fn results_ui(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     }
     widgets::section_label(ui, tl!("RESULTS"));
     let items: Vec<Option<Entry>> = rt(|r| r.results.iter().map(|t| if let Tile::Done(e) = t { Some(e.clone()) } else { None }).collect());
-    let pendings: Vec<String> = rt(|r| {
+    let pendings: Vec<(String, bool)> = rt(|r| {
         r.results
             .iter()
             .map(|t| match t {
                 Tile::Pending { label, job, .. } => {
                     let p = app.session.job(photocraft_engine::jobs::JobId(*job)).map(|j| format!("{:.0}%", j.progress * 100.0)).unwrap_or_default();
-                    format!("{label}\n{p}")
+                    (format!("{label}\n{p}"), true)
                 }
-                Tile::Failed(e) => e.clone(),
-                Tile::Done(_) => String::new(),
+                Tile::Failed(e) => (e.clone(), false),
+                Tile::Done(_) => (String::new(), false),
             })
             .collect()
     });
     tile_grid(app, ui, &items, &pendings, "results");
-    if pendings.iter().zip(&items).any(|(p, i)| i.is_none() && !p.is_empty()) {
+    if pendings.iter().any(|(_, busy)| *busy) {
         ui.ctx().request_repaint_after(Duration::from_millis(250));
     }
 }
 
-/// A grid of square tiles; `None` items draw `pending[i]` as text.
-pub(super) fn tile_grid(app: &mut PhotocraftApp, ui: &mut egui::Ui, items: &[Option<Entry>], pending: &[String], salt: &str) {
+/// A grid of square tiles; `None` items draw the text of `pending[i]`, pulsing while it is busy and as a warning otherwise.
+pub(super) fn tile_grid(app: &mut PhotocraftApp, ui: &mut egui::Ui, items: &[Option<Entry>], pending: &[(String, bool)], salt: &str) {
     let t = Tokens::get(ui.ctx());
     let lib = library();
     let cols = ((ui.available_width() + 6.0) / 96.0).floor().max(2.0) as usize;
@@ -97,8 +97,7 @@ pub(super) fn tile_grid(app: &mut PhotocraftApp, ui: &mut egui::Ui, items: &[Opt
                     });
                 }
                 None => {
-                    let text = pending.get(i).cloned().unwrap_or_default();
-                    let busy = !text.starts_with(tl!("Cancelled")) && text.contains('\n');
+                    let (text, busy) = pending.get(i).cloned().unwrap_or_default();
                     if busy {
                         let phase = (ui.input(|i| i.time) * 2.0).sin() as f32 * 0.5 + 0.5;
                         ui.painter().rect_filled(rect, t.radius, t.hover.gamma_multiply(0.6 + 0.4 * phase));
@@ -169,7 +168,7 @@ pub(super) fn entry_action(app: &mut PhotocraftApp, ctx: &egui::Context, e: &Ent
         "reference" => match lib.load(e) {
             Ok(img) => {
                 app.ui.ai.generate.mode = Mode::Create;
-                add_reference(ctx, e.name.clone(), img);
+                add_reference(e.name.clone(), img);
             }
             Err(err) => {
                 app.ui.status = format!("{err:#}");
@@ -179,14 +178,8 @@ pub(super) fn entry_action(app: &mut PhotocraftApp, ctx: &egui::Context, e: &Ent
         "recreate" => {
             if let Some(g) = &e.generation {
                 let s = &mut app.ui.ai.generate;
-                match g.get("model").and_then(Value::as_str) {
-                    Some(k) if k.starts_with("custom:") => s.model = k.to_owned(),
-                    Some(k) => {
-                        if let Some(m) = ModelId::from_key(k) {
-                            set_model(s, m);
-                        }
-                    }
-                    None => {}
+                if let Some(k) = g.get("model").and_then(Value::as_str) {
+                    select_model_key(s, k);
                 }
                 if let Some(n) = g.get("negative_prompt").and_then(Value::as_str) {
                     s.negative = n.to_owned();
@@ -205,7 +198,11 @@ pub(super) fn entry_action(app: &mut PhotocraftApp, ctx: &egui::Context, e: &Ent
         }
         "copy" => ctx.copy_text(e.prompt().to_owned()),
         "delete" => {
-            let _ = lib.delete(std::slice::from_ref(&e.id));
+            if let Err(err) = lib.delete(std::slice::from_ref(&e.id)) {
+                app.ui.status = format!("{err:#}");
+                app.ui.status_error = true;
+                return;
+            }
             rt(|r| {
                 r.results.retain(|t| !matches!(t, Tile::Done(x) if x.id == e.id));
                 Arc::make_mut(&mut r.library).retain(|x| x.id != e.id);
@@ -216,9 +213,8 @@ pub(super) fn entry_action(app: &mut PhotocraftApp, ctx: &egui::Context, e: &Ent
     }
 }
 
-/// The Library tab: every generated image, newest first.
-pub fn library_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
-    let t = Tokens::get(ui.ctx());
+/// Reloads the library listing when it was never loaded or is over ten seconds old.
+pub(super) fn refresh_library() {
     if rt(|r| r.library_loaded.is_none_or(|t| t.elapsed() > Duration::from_secs(10))) {
         let list = library().list();
         rt(|r| {
@@ -226,6 +222,12 @@ pub fn library_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             r.library_loaded = Some(Instant::now());
         });
     }
+}
+
+/// The Library tab: every generated image, newest first.
+pub fn library_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    let t = Tokens::get(ui.ctx());
+    refresh_library();
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut app.ui.ai.generate.library_filter).hint_text(tl!("Search prompts")).desired_width(ui.available_width() - 30.0));
         if crate::icons::button(ui, "rotate-cw", 22.0, false, tl!("Refresh")).clicked() {

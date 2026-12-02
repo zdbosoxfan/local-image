@@ -6,7 +6,7 @@
 
 use crate::{DEFAULT_TOLERANCE, Rasterizer, fill_rasterizer};
 use photocraft_color::{BlendMode, PixelFormat, blend::composite};
-use photocraft_doc::vector_design::appearance::{Appearance, AppearanceItem, FillItem, StrokeItem};
+use photocraft_doc::vector_design::appearance::{Appearance, AppearanceItem, FillItem, MAX_ITEMS, StrokeItem};
 use photocraft_doc::{Fill, Path, Pattern, ShapeLayer, StrokeAlign};
 use photocraft_geom::{Affine, Rect, TILE_SIZE};
 use photocraft_raster::Surface;
@@ -15,7 +15,6 @@ mod geometry;
 mod paint;
 pub use paint::{PaintLimitations, check_svg_paint_limits};
 
-pub const MAX_ITEMS: usize = 128;
 pub const MAX_STOPS: usize = 4096;
 pub const MAX_COORDINATE: f64 = 1_000_000.0;
 
@@ -27,7 +26,7 @@ pub trait StrokeProjection {
 pub struct NoProjection;
 impl StrokeProjection for NoProjection {
     fn outline(&self, _: &Path, _: &StrokeItem) -> Result<Path, String> {
-        Err("width profile / brush paint requires the package 11 / 17 outline projection".into())
+        Err("a width profile or brush stroke needs an outline projection".into())
     }
 }
 

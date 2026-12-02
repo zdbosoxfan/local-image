@@ -36,7 +36,8 @@
 	Exported {} point curve preset{}	已匯出 {} 個點曲線預設集{:.0}
 	Exported {} preset{}	已匯出 {} 個預設集{:.0}
 	Exporting {} of {total}	正在匯出第 {}／{total} 張
-	Filter bar — {active} active filter{}	篩選列 — 已套用 {active} 個篩選條件{:.0}
+	Filter bar — {active} active filter	篩選列 — 已套用 {active} 個篩選條件
+	Filter bar — {active} active filters	篩選列 — 已套用 {active} 個篩選條件
 	Healed {n} dust spot{}	已修復 {n} 個灰塵斑點{:.0}
 	Import cancelled · {} photo{} added	已取消匯入 · 已加入 {} 張照片{:.0}
 	Imported {n} point curve preset{}	已匯入 {n} 個點曲線預設集{:.0}
@@ -94,7 +95,8 @@
 	{name} Off	關閉{name}
 	{name} On	開啟{name}
 	{name} — double-click to reset it	{name} — 按兩下可重設
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n} 項變更{0:.0}已保留在記憶體，但尚未寫入磁碟：{e}\nLocal Image 會自動重試；現在結束程式將會遺失這些變更。{1:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n} 項變更已保留在記憶體，但尚未寫入磁碟：{e}\nLocal Image 會自動重試；現在結束程式將會遺失這些變更。
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n} 項變更已保留在記憶體，但尚未寫入磁碟：{e}\nLocal Image 會自動重試；現在結束程式將會遺失這些變更。
 	{n} found · {sel} selected	找到 {n} 張 · 已選取 {sel} 張
 	{n} photos	{n} 張照片
 	{n} photos in {} are hidden by the filters above	{}中的 {n} 張照片被上方篩選條件隱藏
@@ -129,6 +131,7 @@
 	Analyse {n} Photos	分析{n}張照片
 	Analysing {done} of {total} — {file}	正在分析{done}/{total} — {file}
 	Learned from {n} corrections	已從{n}次修正中學習
+	Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.	Local Image 目前還無法解碼這種 RAW 變體（{}）。你正在編輯相機內嵌的 JPEG 預覽，其中已包含相機的相片風格（例如單色）與白平衡。
 	{files} files into {folders} folders ({photos} photos)	{files}個檔案匯出至{folders}個資料夾（{photos}張照片）
 	{n} already analysed	{n}張已分析
 	{n} photos from {source}	來自{source}的{n}張照片
@@ -143,3 +146,44 @@
 	Unnamed person {id}	Unnamed person {id}
 	Merge with {name}?	Merge with {name}?
 	Smart Sort needs a one-time download of {size} MB. It runs on this computer; your photos are never uploaded.	智慧分類需要一次性下載 {size} MB。它在此電腦上執行；您的照片不會上傳。
+	Painting “{k}”: click photos to add or remove it · Esc stops	正在套用「{k}」：點擊照片即可加入或移除 · 按 Esc 停止
+	Couldn't open the editor: {e}	無法開啟編輯器：{e}
+	{name} opened for editing without the photo's unsaved Compositing work; it is stacked with the original	已開啟 {name} 進行編輯，不含照片在合成中未儲存的工作；它已與原始照片堆疊在一起
+	{name} opened for editing; it is stacked with the original	已開啟 {name} 進行編輯；它已與原始照片堆疊在一起
+	 ({unsure} with several look-alike files: use Locate)	（其中 {unsure} 張有多個相似檔案：請使用「尋找照片」）
+	Found {n} missing photo{}; {left} still missing{unsure}	已找到 {n} 張遺失的照片{:.0}；仍有 {left} 張遺失{unsure}
+	Tagged {n} photo{} from the tracklog	已依軌跡記錄標記 {n} 張照片的位置{:.0}
+	; {outside} outside its time range	；{outside} 張不在其時間範圍內
+	; {kept} already had a location	；{kept} 張已有位置資訊
+	Imported {profiles} profile{} (Profile browser ▸ their groups)	已匯入 {profiles} 個描述檔{:.0}（描述檔瀏覽器 ▸ 各自的群組）
+	+{} more	+{} 個
+	Filtered: {label}	已篩選：{label}
+	HDR batch: {completed} added · {failed} failed · {skipped} ungrouped photos	HDR 批次處理：已新增 {completed} 個 · {failed} 個失敗 · {skipped} 張照片未分組
+	HDR batch cancelled: {completed} added	HDR 批次處理已取消：已新增 {completed} 個
+	HDR batch failed: {e}	HDR 批次處理失敗：{e}
+	{} HDR merges added	已新增 {} 個 HDR 合併
+	{} photos · exposures {} EV	{} 張照片 · 曝光 {} EV
+	{groups} bracket sets · {skipped} ungrouped photos	{groups} 組包圍曝光 · {skipped} 張照片未分組
+	{task} cancelled	{task}已取消
+	{task} failed	{task}失敗
+	Assisted Culling complete: {scored} scored, {failed} failed	輔助挑片完成：已評分 {scored} 張，{failed} 張失敗
+	Couldn't open Compositing: {e}	無法開啟合成：{e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count} 張照片有未儲存的合成工作，此次匯出不包含這些內容。請先在合成中儲存。
+	{count} files already exist in the destination. What should the export do?	目的地中已存在 {count} 個檔案。匯出應該如何處理？
+	Moved; {n} photo(s) relinked	已移動；已重新連結 {n} 張照片
+	{op}{label} (inverted)	{op}{label}（反轉）
+	{n} samples	{n} 個樣本
+	Pet Eye {i} of {n}	寵物眼睛 {i}/{n}
+	Red Eye {i} of {n}	紅眼 {i}/{n}
+	Virtual copy “{name}” of {of}	{of} 的虛擬副本「{name}」
+	Focus {score:.0}	對焦 {score:.0}
+	{percent:.0}% clipped	{percent:.0}% 剪裁
+	{pid} (missing)	{pid}（遺失）
+	GPU: {name}	GPU：{name}
+	{path}  (library default)	{path}（照片庫預設）
+	Smart previews folder changed; moved {n}	智慧型預覽資料夾已變更；已移動 {n} 個
+	Smart previews folder changed; deleted {n}	智慧型預覽資料夾已變更；已刪除 {n} 個
+	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	有 1 項變更無法寫入磁碟：{e}\n如果現在結束，它將會遺失。
+	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	有 {n} 項變更無法寫入磁碟：{e}\n如果現在結束，它們將會遺失。
+	{name} — show their photos	{name} — 顯示其照片
+	Showing recent results; {n} older notices were removed from this session history.	顯示最近的結果；已從本次工作階段記錄中移除 {n} 則較早的通知。

@@ -17,7 +17,7 @@ fn area(p: &Path) -> f64 {
         .abs()
 }
 #[test]
-fn path_effects45_zero_identities_preserve_cubics_holes_and_operations() {
+fn zero_identities_preserve_cubics_holes_and_operations() {
     let mut p = photocraft_vector::shapes::ellipse(10., 20., 80., 40.);
     p.subpaths.push(photocraft_vector::shapes::ellipse(20., 25., 30., 20.).subpaths.remove(0).with_op(PathOp::Join));
     p.fill_rule = FillRule::EvenOdd;
@@ -32,7 +32,7 @@ fn path_effects45_zero_identities_preserve_cubics_holes_and_operations() {
     }
 }
 #[test]
-fn path_effects45_round_square_uses_circle_area_oracle_and_open_endpoints() {
+fn round_square_uses_circle_area_oracle_and_open_endpoints() {
     let p = square();
     for r in [1., 10., 30.] {
         let out = run(&p, EffectKind::RoundCorners { radius: r }).remove(0);
@@ -46,7 +46,7 @@ fn path_effects45_round_square_uses_circle_area_oracle_and_open_endpoints() {
     assert_eq!(out.subpaths[0].knots.last().unwrap().anchor, p.subpaths[0].knots[2].anchor);
 }
 #[test]
-fn path_effects45_offset_is_v1_and_shape_conversion_matches_analytic_bounds() {
+fn offset_matches_pathops_and_shape_conversion_matches_analytic_bounds() {
     let p = square();
     for (join, v1) in [
         (OffsetJoin::Round, photocraft_pathops::Join::Round),
@@ -70,7 +70,7 @@ fn path_effects45_offset_is_v1_and_shape_conversion_matches_analytic_bounds() {
     }
 }
 #[test]
-fn path_effects45_roughen_seed_repeatability_dpi_and_corner_smooth() {
+fn roughen_seed_repeatability_dpi_and_corner_smooth() {
     let p = square();
     let kind = EffectKind::Roughen { size: 3., relative: false, detail: 10., points: Points::Corner, seed: 123 };
     let a = run(&p, kind.clone());
@@ -94,7 +94,7 @@ fn path_effects45_roughen_seed_repeatability_dpi_and_corner_smooth() {
     }
 }
 #[test]
-fn path_effects45_zigzag_line_normal_amplitude_and_pucker_handles() {
+fn zigzag_line_normal_amplitude_and_pucker_handles() {
     let line = Path::new(vec![Subpath::polyline(&[(0., 0.), (100., 0.)])]);
     let out = run(&line, EffectKind::ZigZag { size: 5., relative: false, ridges: 3, points: Points::Corner }).remove(0);
     let expected = [(0., -5.), (25., 5.), (50., -5.), (75., 5.), (100., -5.)];
@@ -108,7 +108,7 @@ fn path_effects45_zigzag_line_normal_amplitude_and_pucker_handles() {
     assert!(out.subpaths[0].knots[0].out_ctrl.y < 8.);
 }
 #[test]
-fn path_effects45_nonlinear_free_distort_and_twist_dense_independent_oracles() {
+fn nonlinear_free_distort_and_twist_match_dense_independent_oracles() {
     let p = photocraft_vector::shapes::ellipse(10., 20., 80., 40.);
     let c = [[0., 0.], [1., 0.2], [0.8, 1.], [0.1, 0.9]];
     let out = run(&p, EffectKind::FreeDistort { corners: c }).remove(0);
@@ -149,7 +149,7 @@ fn path_effects45_nonlinear_free_distort_and_twist_dense_independent_oracles() {
     }
 }
 #[test]
-fn path_effects45_order_toggle_targets_and_copy_paint_order() {
+fn order_toggle_targets_and_copy_paint_order() {
     let a = PathEffect::new(EffectKind::Transform { scale: [200., 100.], move_by: [0.; 2], angle: 0., reflect: [false; 2], copies: 0 });
     let b = PathEffect::new(EffectKind::OffsetPath { distance: 5., join: OffsetJoin::Miter, miter: 4. });
     let first = evaluate(&square(), &[a.clone(), b.clone()], Options::default()).unwrap();
@@ -182,7 +182,7 @@ fn path_effects45_order_toggle_targets_and_copy_paint_order() {
     }
 }
 #[test]
-fn path_effects45_rejects_invalid_parameters_targets_and_growth_without_panic() {
+fn rejects_invalid_parameters_targets_and_growth_without_panic() {
     for e in [
         EffectKind::Twist { angle: f64::NAN },
         EffectKind::RoundCorners { radius: -1. },
@@ -200,7 +200,7 @@ fn path_effects45_rejects_invalid_parameters_targets_and_growth_without_panic() 
 }
 
 #[test]
-fn path_effects45_tiny_free_distort_and_large_coordinate_finite_bounds() {
+fn tiny_free_distort_and_large_coordinate_finite_bounds() {
     for (x, size) in [(0., 0.001), (100000., 10000.)] {
         let p = photocraft_vector::shapes::rect(x, x, size, size);
         let corners = [[0., 0.], [2., 0.], [2., 1.], [0., 1.]];
@@ -214,7 +214,7 @@ fn path_effects45_tiny_free_distort_and_large_coordinate_finite_bounds() {
 }
 
 #[test]
-fn path_effects45_transform_scale_reflect_rotate_and_copies_independent_matrix() {
+fn transform_scale_reflect_rotate_and_copies_independent_matrix() {
     let p = square();
     let angle = 30f64;
     let e = EffectKind::Transform { scale: [150., 50.], move_by: [7., -3.], angle, reflect: [true, false], copies: 3 };

@@ -296,7 +296,7 @@ fn to_result(r: Result<Value, AutomationError>) -> Result<CallToolResult, McpErr
 fn bridge_only(name: &str) -> Result<CallToolResult, McpError> {
     Ok(fail(format!(
         "`{name}` drives the live GUI and needs bridge mode: start the app with \
-         `photocraft --control <port> --control-token-file <path>`, then run \
+         `local-image --control <port> --control-token-file <path>`, then run \
          `local-image-cli mcp --bridge 127.0.0.1:<port> --control-token-file <path>`"
     )))
 }
@@ -333,18 +333,6 @@ impl PhotocraftMcp {
             tool_router.add_route(library_route(&def));
         }
         PhotocraftMcp { backend: Arc::new(backend), library: LibraryCell::new(policy), tool_router }
-    }
-
-    /// Serve the `library_*` tools from `library` (for example a session with a library folder
-    /// open, or the demo library) instead of a fresh in-memory session.
-    pub fn with_library(mut self, library: LibraryHeadless) -> Self {
-        let cell = LibraryCell::new(Some(library.policy()));
-        cell.allow_destructive.store(self.library.allow_destructive.load(Ordering::Relaxed), Ordering::Relaxed);
-        if let Ok(mut slot) = cell.session.lock() {
-            *slot = Some(library);
-        }
-        self.library = cell;
-        self
     }
 
     /// Let the `library_*` tools run Library commands that cannot be undone
@@ -827,6 +815,24 @@ impl PhotocraftMcp {
             let Some(path) = p.path else {
                 return Ok(fail("bridge mode needs `path`"));
             };
+            // The bridge forwards to the running app's `app.save`, which takes a path only:
+            // the other options are headless-only. Saying so beats saving with defaults
+            // while the caller believes their quality or format was applied.
+            let unsupported: Vec<&str> = [
+                p.format.is_some().then_some("format"),
+                p.quality.is_some().then_some("quality"),
+                p.tiff_layers.then_some("tiffLayers"),
+                p.tiff_compression.is_some().then_some("tiffCompression"),
+                p.tiff_transparency.is_some().then_some("tiffTransparency"),
+                p.tiff_pyramid.then_some("tiffPyramid"),
+                p.index.is_some().then_some("index"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            if !unsupported.is_empty() {
+                return Ok(fail(format!("bridge mode saves with the app's current settings; `{}` need headless mode", unsupported.join("`, `"))));
+            }
             return to_result(b.call("app.save", json!({"path": path})).await);
         }
         let Some(r) = self
@@ -852,7 +858,7 @@ impl PhotocraftMcp {
     }
 }
 
-#[tool_handler(router = self.tool_router, name = "photocraft", instructions = "Photocraft image editor. Every edit is an engine command: call `command_list` to discover ids and parameter docs, then `command_run` (or `command_batch` for several at once). Use `doc_open`/`doc_new` first, `doc_inspect` for the layer tree, `doc_render_preview` to see the result, and `doc_save` (.pcraft is lossless native; .psd/.png/.jpg/.tif… export). In bridge mode the `ui_*` tools drive the live app (inspect, screenshot, pointer, menus). The Library (photo catalog and raw developer; headless mode) is under the `library_*` tools: library_import → library_query_photos / library_select_photos → library_list_controls → library_set_develop {values: {\"light.exposure\": 0.5}} → library_render_photo to look at the result → library_export; library_command_list / library_command_run reach every Library command. Library positions (crop rects) are normalized 0..1 with the origin at the top-left.")]
+#[tool_handler(router = self.tool_router, name = "local-image", instructions = "Local Image photo editor. Every edit is an engine command: call `command_list` to discover ids and parameter docs, then `command_run` (or `command_batch` for several at once). Use `doc_open`/`doc_new` first, `doc_inspect` for the layer tree, `doc_render_preview` to see the result, and `doc_save` (.pcraft is lossless native; .psd/.png/.jpg/.tif… export). In bridge mode the `ui_*` tools drive the live app (inspect, screenshot, pointer, menus). The Library (photo catalog and raw developer; headless mode) is under the `library_*` tools: library_import → library_query_photos / library_select_photos → library_list_controls → library_set_develop {values: {\"light.exposure\": 0.5}} → library_render_photo to look at the result → library_export; library_command_list / library_command_run reach every Library command. Library positions (crop rects) are normalized 0..1 with the origin at the top-left.")]
 impl ServerHandler for PhotocraftMcp {}
 
 /// Used by the render helper in tests and the CLI.
@@ -863,6 +869,15 @@ pub fn render_document_png(doc: &photocraft_doc::Document, max_side: u32) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_server_introduces_itself_as_local_image() {
+        let info = PhotocraftMcp::headless().get_info();
+        assert_eq!(info.server_info.name, "local-image");
+        let instructions = info.instructions.unwrap();
+        assert!(instructions.starts_with("Local Image photo editor."), "{instructions}");
+        assert!(!instructions.to_lowercase().contains("photocraft"), "{instructions}");
+    }
 
     #[test]
     fn mcp_text_checks_the_encoded_tool_envelope() {

@@ -26,6 +26,7 @@ pub mod library;
 pub mod mock;
 pub mod mock_hub;
 pub mod modelsetup;
+mod multipart;
 pub mod ops;
 pub mod presets;
 pub mod refine;
@@ -37,7 +38,6 @@ pub mod setup;
 pub mod stem;
 pub mod template;
 pub mod tls;
-pub mod trash;
 pub mod updates;
 pub mod workflows;
 

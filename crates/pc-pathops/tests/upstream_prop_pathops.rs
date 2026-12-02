@@ -3,10 +3,10 @@
 //! SPDX-License-Identifier: MIT OR Apache-2.0; see licenses/vectorcraft-NOTICE.
 //!
 //! Path-operation properties on concave polygons, ellipses and random smooth curves (complements
-//! `props.rs`, which uses rectangles and circles).
-// Integration tests: unwrapping and panicking on failure is fine here, unlike in shipped code (AGENTS.md › Robustness).
+//! `upstream_props.rs`, which uses rectangles and circles).
+// Integration tests: unwrapping and panicking on failure is fine here, unlike in shipped code.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-#![expect(clippy::allow_attributes_without_reason, reason = "baseline 2026-10-25: unreviewed")]
+#![expect(clippy::allow_attributes_without_reason, reason = "the allow above is VectorCraft's line, kept as written")]
 
 mod common;
 
@@ -28,7 +28,7 @@ fn near_edge(p: &PathData, q: Point, eps: f64) -> bool {
 }
 
 proptest! {
-    #![proptest_config(common::config(128))]
+    #![proptest_config(common::config())]
 
     /// Area of a simple polygon equals its shoelace area; normalize keeps it.
     #[test]
@@ -116,7 +116,7 @@ proptest! {
     fn offset_monotone(p in prop_oneof![arb_ellipse(), arb_convex_polygon().prop_map(|v| polygon_path(&v)), arb_star_polygon().prop_map(|v| polygon_path(&v))],
                        d1 in -3.0..8.0f64, dd in 0.5..6.0f64) {
         let d2 = d1 + dd;
-        // Large offsets of small curved shapes are a known bug (bug_offset_large_delta_loses_area).
+        // |d2| stays within half the shape's smaller side; `offset_large_delta_keeps_area` pins large offsets of small circles.
         let b = p.bounds().unwrap();
         prop_assume!(b.width().min(b.height()) >= 2.0 * d2.abs());
         for join in [Join::Round, Join::Miter, Join::Bevel] {
@@ -152,8 +152,8 @@ proptest! {
         prop_assert!(rel_close(area(&o, NZ), area(&p, NZ), 2e-3));
     }
 
-    /// Simplify stays within tolerance (plus a small fitting slack). (It should also never add
-    /// anchors — see `bug_simplify_adds_anchors`.)
+    /// Simplify stays within tolerance (plus a small fitting slack). (It must also never add
+    /// anchors; see `simplify_never_adds_anchors`.)
     #[test]
     fn simplify_error_within_tolerance(c in arb_smooth_curve(), tol in 0.2..5.0f64) {
         let s = simplify(&c, tol);
@@ -200,8 +200,8 @@ proptest! {
         prop_assert!(rel_close(total, want, 1e-6), "{total} vs {want}");
     }
 
-    /// Outline stroke of a closed convex polygon (round joins) has area ≈ perimeter × width + π(w/2)²·0
-    /// (ring area = offset(+w/2) − offset(−w/2)).
+    /// Outline stroke of a closed convex polygon (round joins) has the area of the ring between its
+    /// ±w/2 round offsets.
     #[test]
     fn outline_stroke_ring_area(pts in arb_convex_polygon(), w in 0.5..4.0f64) {
         let p = polygon_path(&pts);
@@ -235,7 +235,7 @@ fn empty_inputs() {
 }
 
 #[test]
-fn bug_simplify_adds_anchors() {
+fn simplify_never_adds_anchors() {
     use photocraft_pathops::geom::{Anchor, SubPath};
     let a = |p: (f64, f64), i: (f64, f64), o: (f64, f64)| Anchor::with_handles(p.into(), i.into(), o.into());
     let c = PathData::single(SubPath::new(

@@ -102,7 +102,7 @@ async fn lists_expected_tools() {
         assert!(t.description.as_ref().is_some_and(|d| !d.is_empty()));
     }
     let info = client.peer_info().expect("server info");
-    assert_eq!(info.server_info.as_ref().unwrap().name, "photocraft");
+    assert_eq!(info.server_info.as_ref().unwrap().name, "local-image");
     assert!(info.instructions.as_ref().is_some_and(|i| i.contains("command_list")));
     client.cancel().await.unwrap();
 }
@@ -549,12 +549,47 @@ async fn bridge_rejects_wrong_token_before_control_methods() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn bridge_doc_save_rejects_headless_only_options_instead_of_saving_with_defaults() {
+    // The app's `app.save` takes only a path: every other save option is refused before any
+    // connection is made, rather than saving with the app's current settings.
+    let client = connect(PhotocraftMcp::bridge("127.0.0.1:1", CONTROL_TOKEN).unwrap()).await;
+    for (tool, params) in [
+        ("doc_save", json!({"path": "out.jpg", "quality": 50})),
+        ("doc_export", json!({"path": "out.png", "format": "png"})),
+        ("doc_save", json!({"path": "out.tif", "tiffLayers": true})),
+        ("doc_save", json!({"path": "out.tif", "tiffCompression": "lzw"})),
+        ("doc_export", json!({"path": "out.tif", "tiffTransparency": false})),
+        ("doc_save", json!({"path": "out.tif", "tiffPyramid": true})),
+        ("doc_save", json!({"path": "out.pcraft", "index": 0})),
+    ] {
+        let r = call(&client, tool, params.clone()).await;
+        assert_eq!(r.is_error, Some(true), "{tool} {params}: {}", text(&r));
+        assert!(text(&r).contains("headless"), "{tool} {params}: {}", text(&r));
+    }
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn bridge_reports_unreachable_app() {
     let client = connect(PhotocraftMcp::bridge("127.0.0.1:1", CONTROL_TOKEN).unwrap()).await;
     let r = call(&client, "ui_inspect", json!({})).await;
     assert_eq!(r.is_error, Some(true));
     assert!(text(&r).contains("--control"), "{}", text(&r));
     client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bridge_hints_name_the_local_image_binary() {
+    let bridge = connect(PhotocraftMcp::bridge("127.0.0.1:1", CONTROL_TOKEN).unwrap()).await;
+    let unreachable = text(&call(&bridge, "ui_inspect", json!({})).await);
+    bridge.cancel().await.unwrap();
+    let headless = connect(PhotocraftMcp::headless()).await;
+    let needs_bridge = text(&call(&headless, "ui_inspect", json!({})).await);
+    headless.cancel().await.unwrap();
+    for hint in [unreachable, needs_bridge] {
+        assert!(hint.contains("`local-image --control <port>"), "{hint}");
+        assert!(!hint.contains("photocraft --control"), "{hint}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

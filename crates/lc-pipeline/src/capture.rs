@@ -184,7 +184,7 @@ pub fn blend_mask(img: &RgbFrame, p: &CaptureParams) -> (GrayFrame, GrayFrame) {
 /// Whether sensor metadata marks a source pixel clipped. The metadata already
 /// follows the source's crop/orientation; no RGB threshold or white balance is used.
 pub fn sensor_clipped(clip: Option<&crate::ClipConfidence>, x: usize, y: usize, w: usize, h: usize) -> bool {
-    let Some(c) = clip.filter(|c| c.width > 0 && c.height > 0 && c.width.checked_mul(c.height) == Some(c.data.len())) else { return false };
+    let Some(c) = clip.filter(|c| c.is_valid()) else { return false };
     if w == 0 || h == 0 {
         return false;
     }
@@ -472,7 +472,7 @@ mod refvec_tests {
 }
 
 #[cfg(test)]
-mod sensor_protection_regression {
+mod sensor_clipping_tests {
     use super::*;
     use crate::{ClipConfidence, SourceInfo, StageCache};
     use lightcraft_develop::DevelopSettings;

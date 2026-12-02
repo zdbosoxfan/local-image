@@ -1,7 +1,7 @@
 # On-device Restore models
 
 Colourise and Repair old photo run in Rust through tract, independently of ComfyUI.
-AI Remove still uses the configured local ComfyUI for the confirmed fill.
+AI Remove engines are described in [LAMA-MODELS.md](LAMA-MODELS.md).
 The dialog contains exactly Fix JPEG artefacts, Clean up scan, Colourise and Repair old photo.
 Denoise remains in its dedicated tool.
 
@@ -15,12 +15,12 @@ bytes; it never runs Python to prepare or execute them in the app.
 | `ddcolor-tiny.onnx` | 220552826 | `56e33562efde1d866a7a804b11f07c024037904dbaba85611c86a1c6fd5b5cc5` |
 | `microsoft-scratches.onnx` | 150600682 | `14036ea1fa86b748973b992ab734d86c7acd3b524cab8d3a198dd63d9fa06f9b` |
 
-Prepared artifacts for this job are in `target/restore-export/`. Choose Colourise or Repair
+The export commands below write both files to `target/restore-export/`. Choose Colourise or Repair
 old photo in Restore, click **Import Restore model…**, and select the corresponding file.
 The worker checks size and SHA, copies to `<AI model directory>/restoration/` and verifies
 the copy before atomic publication. The selected source stays intact. Preview is enabled
-when the model is present; inference rechecks its SHA. Models are not silently installed
-into the owner's model directory by development tests.
+when the model is present; inference rechecks its SHA. Development tests never install
+models into the user's AI model directory.
 
 ## Provenance and repeatable export
 
@@ -39,20 +39,19 @@ Neither dlib nor a face-stage checkpoint is obtained or executed.
 Reference environment: Python 3.12.15; torch 2.14.1+cu130; torchvision 0.29.1+cu130;
 ONNX 1.16.1; NumPy 2.5.2; timm 1.0.30; protobuf 7.36.2. Export is on CPU with three
 threads. ONNX Runtime 1.19.2, OpenCV headless 5.0.0.93 and Pillow 12.3.0 are reference
-validation tools only, never build dependencies. The owner's existing torch environment
-was used read-only through a `.pth` file in the throwaway venv; newly installed packages
-were written only to that venv. Use an equivalent reference environment for reproduction.
+validation tools only, never build dependencies. An existing Python 3.12 environment with
+torch, torchvision, NumPy and protobuf at those versions is borrowed read-only through a `.pth`
+file in a throwaway venv; newly installed packages are written only to that venv.
 
-From the worktree root (all generated files and the venv stay under `target/`):
+From the repository root (all generated files and the venv stay under `target/`), with
+`REFERENCE_VENV` set to that existing environment:
 
 ```bash
 mkdir -p target/restore-export
-# Replay this job's environment on this machine, borrowing installed reference
-# packages read-only. On another machine supply the versions listed above.
-/home/zdavidson/.local/share/comfyui/venv/bin/python -m venv --clear target/restore-export/venv
-cat > target/restore-export/venv/lib/python3.12/site-packages/reference-only.pth <<'EOF'
-/home/zdavidson/.local/share/comfyui/venv/lib64/python3.12/site-packages
-/home/zdavidson/.local/share/comfyui/venv/lib/python3.12/site-packages
+"$REFERENCE_VENV/bin/python" -m venv --clear target/restore-export/venv
+cat > target/restore-export/venv/lib/python3.12/site-packages/reference-only.pth <<EOF
+$REFERENCE_VENV/lib64/python3.12/site-packages
+$REFERENCE_VENV/lib/python3.12/site-packages
 EOF
 target/restore-export/venv/bin/python -m pip install --no-deps \
   onnx==1.16.1 timm==1.0.30 onnxruntime==1.19.2 \
@@ -87,8 +86,8 @@ normalisation is frozen with torch's `remove_spectral_norm`, and equality with t
 forward pass is checked before export. This eliminates constant vector-dot MatMul unsupported
 by tract, without changing inference. Both graphs use FP32, opset 17, embedded weights,
 and no dynamic quantization. DDColor is static 512×512; scratch spatial axes are dynamic.
-The installed Rust reader is tract 0.23.8. The public reproduction script produced byte-for-byte
-identical exports, including both final hashes.
+The Rust reader is tract 0.23.8. The commands above reproduce both exports byte for byte;
+compare them with the SHA-256 values in the table.
 
 ## Pixel contracts and review
 
@@ -121,17 +120,15 @@ document; the resulting preview still needs Apply. Failed/cancelled fills cannot
 NASA's astronaut test image is public domain, as documented by
 [scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut).
 Copy its `astronaut.png` into `target/restore-export/` for these opt-in tests.
-No owner photos are used. Synthetic white scratches are added explicitly; visual results
-and timing evidence are written to that same worktree directory.
+No personal photos are used. Synthetic white scratches are added explicitly; visual results
+and timing evidence are written to that same directory.
 
 ```bash
-PATH="$HOME/.cargo/bin:$PATH" CARGO_BUILD_JOBS=3 \
 LOCAL_IMAGE_RESTORE_EXPORTS="$PWD/target/restore-export" \
 cargo +1.98.1 test --offline -p li-seg restoration_real_cpu_colourise_and_scratch_mask -- --ignored --nocapture
 
 # First ensure /queue is empty on the selected local server. This test clicks the
 # real confirmation and submits one existing AI Remove fill; no GUI window opens.
-PATH="$HOME/.cargo/bin:$PATH" CARGO_BUILD_JOBS=3 \
 LOCAL_IMAGE_RESTORE_EXPORTS="$PWD/target/restore-export" \
 LOCAL_IMAGE_RESTORATION_COMFY=127.0.0.1:8195 \
 cargo +1.98.1 test --offline -p photocraft-ui-egui restoration_ui_local_real_5090_colourise_and_repair -- --ignored --nocapture

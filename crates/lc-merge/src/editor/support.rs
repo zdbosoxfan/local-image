@@ -49,9 +49,10 @@ impl Rng {
     pub fn below(&mut self, n: usize) -> usize {
         (self.next() % n.max(1) as u64) as usize
     }
+    /// Uniform in `[0, 1)` from the top 53 bits.
+    pub fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
 }
 
 pub(super) use li_color::transfer::srgb_to_linear;
-pub(super) fn gauss_blur_n(buf: &mut [f32], w: usize, h: usize, n: usize, sigma: f32) {
-    li_raster::blur::gaussian_boxes_n(buf, w, h, n, sigma);
-}

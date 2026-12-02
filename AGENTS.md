@@ -49,6 +49,13 @@ cargo xtask assets                                        # every bundled asset 
 cargo xtask test-fast                                     # the Fast CI lane
 ```
 
+- **Every PR needs a de-slop review before it merges.** An agent other than the writer runs the
+  `deslop` skill in review mode on the PR's merge base to head and posts its report as a PR
+  comment. Only after that comment does it add the `deslop-reviewed` label. Every push makes the
+  label stale: the `deslop-review` check fails until a fresh review of the new head is posted and
+  the label is removed and added again. The `slop-check` check (`cargo xtask slop-check`) fails on
+  mechanical slop in the added lines; it finds leads and does not replace the review. Both run in
+  `.github/workflows/deslop.yml`; see [the de-slop gate](docs/DEVELOPMENT.md#de-slop-gate).
 - After any dependency change, run `cargo xtask attributions` and commit `assets/attributions.json`.
 - New RustSec advisories appear almost daily. When `deny` fails without a code change, upgrade if a
   fix exists. If none exists, add a narrowly scoped `deny.toml` ignore whose reason states the

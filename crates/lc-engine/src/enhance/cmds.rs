@@ -7,11 +7,8 @@ use serde_json::{Value, json};
 
 use super::session::patch_state;
 use super::{AiStroke, CANCELLED};
-use crate::cmd::{CommandSpec, always, bad, bool_or, cmd, f64_or, has_active, str_param};
+use crate::cmd::{CommandSpec, SPOT_SIZE, always, bad, bool_or, cmd, f64_or, has_active, str_param};
 use crate::{Result, Session};
-
-/// Spot radius limits (fraction of the long edge), as `spot.add`'s.
-const SIZE: (f64, f64) = (0.001, 0.25);
 
 fn points(p: &Value, key: &str) -> Vec<Point> {
     p.get(key)
@@ -20,18 +17,14 @@ fn points(p: &Value, key: &str) -> Vec<Point> {
         .unwrap_or_default()
 }
 
-fn other(c: &str, e: String) -> crate::EngineError {
-    bad(c, e)
-}
-
 /// After a job ran inline (`wait`): apply it now and report what it did.
 fn finish_inline(s: &mut Session, c: &str, job: &super::Job) -> Result<Value> {
     let p = s.enhance_poll();
     if let Some((_, e)) = p.job_errors.into_iter().find(|(id, _)| *id == job.id) {
-        return Err(other(c, e));
+        return Err(bad(c, e));
     }
     if job.ctl.is_cancelled() {
-        return Err(other(c, CANCELLED.into()));
+        return Err(bad(c, CANCELLED));
     }
     Ok(json!({"job": job.id, "done": true, "activeSpot": s.active_spot}))
 }
@@ -41,18 +34,22 @@ fn finish_inline(s: &mut Session, c: &str, job: &super::Job) -> Result<Value> {
 pub(crate) fn add_ai(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "spot.add";
     let id = s.active().ok_or_else(|| bad(C, "no active photo"))?;
+    let mask = match p.get("mask") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad(C, "`mask` must be a mask id"))?),
+    };
     let d = lightcraft_develop::Spot::default();
     let stroke = AiStroke {
         points: points(p, "points"),
         polygon: points(p, "polygon"),
-        size: f64_or(p, "size", d.size).clamp(SIZE.0, SIZE.1),
+        size: f64_or(p, "size", d.size).clamp(SPOT_SIZE.0, SPOT_SIZE.1),
         feather: f64_or(p, "feather", d.feather).clamp(0.0, 100.0),
         opacity: f64_or(p, "opacity", d.opacity).clamp(0.0, 100.0),
-        mask: p.get("mask").and_then(Value::as_u64).map(|m| m as u32),
+        mask,
     };
     let wait = bool_or(p, "wait", false);
     let seed = p.get("seed").and_then(Value::as_u64);
-    let job = s.start_ai_remove(id, stroke, str_param(p, "engine"), seed, None, wait).map_err(|e| other(C, e))?;
+    let job = s.start_ai_remove(id, stroke, str_param(p, "engine"), seed, None, wait).map_err(|e| bad(C, e))?;
     if wait { finish_inline(s, C, &job) } else { Ok(json!({"job": job.id})) }
 }
 
@@ -84,7 +81,7 @@ fn regenerate(s: &mut Session, p: &Value) -> Result<Value> {
     let engine = str_param(p, "engine").map(str::to_owned).or_else(|| sp.patch.as_ref().map(|x| x.engine.clone()));
     let wait = bool_or(p, "wait", false);
     let seed = p.get("seed").and_then(Value::as_u64);
-    let job = s.start_ai_remove(id, stroke, engine.as_deref(), seed, Some(i), wait).map_err(|e| other(C, e))?;
+    let job = s.start_ai_remove(id, stroke, engine.as_deref(), seed, Some(i), wait).map_err(|e| bad(C, e))?;
     if wait { finish_inline(s, C, &job) } else { Ok(json!({"job": job.id})) }
 }
 
@@ -95,7 +92,7 @@ fn denoise(s: &mut Session, p: &Value) -> Result<Value> {
     let preview = bool_or(p, "preview", false);
     let destination = str_param(p, "path").map(std::path::PathBuf::from);
     let center = p.get("center").and_then(Value::as_array).and_then(|c| Some([c.first()?.as_f64()?, c.get(1)?.as_f64()?]));
-    let job = s.start_denoise_with(id, preview, center, destination, wait).map_err(|e| other(C, e))?;
+    let job = s.start_denoise_with(id, preview, center, destination, wait).map_err(|e| bad(C, e))?;
     if wait { finish_inline(s, C, &job) } else { Ok(json!({"job":job.id})) }
 }
 
@@ -158,7 +155,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
 
 #[cfg(test)]
 #[test]
-fn ds2_inline_job_does_not_report_an_unrelated_failure() {
+fn inline_job_does_not_report_an_unrelated_failure() {
     use crate::enhance::{JobKind, Outcome};
     let mut session = Session::with_demo();
     let photo = session.visible_cloned()[0];

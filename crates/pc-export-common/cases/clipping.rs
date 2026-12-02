@@ -50,11 +50,10 @@ fn fixture(backdrop: f32, siblings: usize) -> Document {
     }
     doc
 }
+/// Index of the clipping base in [`fixture`]: after the backdrop, 50 vectors and the type layer.
+const BASE: usize = 52;
 fn base(doc: &mut Document) -> &mut Layer {
-    &mut doc.layers[52]
-}
-fn verify(doc: &Document, label: &str, mask_images: bool) {
-    check_native(doc, label, mask_images);
+    &mut doc.layers[BASE]
 }
 
 #[test]
@@ -78,7 +77,7 @@ fn sibling_clipping_keeps_fifty_paths_type_and_exact_source_atop_alpha() {
                 assert!((pixel[c] - expected).abs() < 0.00001, "{pixel:?} expected {expected}");
             }
             assert!((pixel[3] - output_alpha).abs() < 0.00001);
-            verify(&doc, &format!("clipping-{ab}-{count}"), false);
+            check_native(&doc, &format!("clipping-{ab}-{count}"), false);
         }
     }
 }
@@ -129,7 +128,7 @@ fn clipping_geometry_masks_and_stroke_order_keep_vector_artwork() {
         if kind == "cancelled-fill-stroke" {
             assert!(photocraft_compose::flatten(&doc).get(20, 32)[2] > 0.6, "empty fill must retain its stroke");
         }
-        verify(&doc, &format!("clip-{kind}"), matches!(kind, "pixel" | "feather"));
+        check_native(&doc, &format!("clip-{kind}"), matches!(kind, "pixel" | "feather"));
     }
 }
 #[test]
@@ -142,7 +141,7 @@ fn raster_base_alpha_keeps_clipped_vector_children_and_does_not_increase_alpha()
     let pixels = photocraft_compose::flatten(&doc);
     assert!((pixels.get(32, 32)[3] - 0.192).abs() < 0.00001);
     assert!((pixels.get(48, 32)[3] - 0.064).abs() < 0.00001);
-    verify(&doc, "raster-alpha-clipping", true);
+    check_native(&doc, "raster-alpha-clipping", true);
 }
 #[test]
 fn clipping_visibility_orphans_empty_and_partial_dependency_are_explicit() {
@@ -150,16 +149,16 @@ fn clipping_visibility_orphans_empty_and_partial_dependency_are_explicit() {
     base(&mut doc).visible = false;
     let hidden = photocraft_compose::flatten(&doc);
     assert_eq!(hidden.get(32, 32), [0.0; 4]);
-    verify(&doc, "hidden-clipping-base", false);
+    check_native(&doc, "hidden-clipping-base", false);
     base(&mut doc).visible = true;
-    doc.layers.remove(52);
+    doc.layers.remove(BASE);
     // A clipped layer after the retained type would clip to that type. Move
     // these to the start of the real sibling list to create genuine orphans.
-    let orphans = doc.layers.split_off(52);
+    let orphans = doc.layers.split_off(BASE);
     doc.layers.splice(0..0, orphans);
     // CPU treats an orphan clipped layer as an ordinary source, without
     // gathering the next clipped sibling; export must match that behavior.
-    verify(&doc, "orphan-clipped", false);
+    check_native(&doc, "orphan-clipped", false);
     let mut doc = fixture(0.0, 1);
     let child = doc.layers.last().unwrap().id;
     assert!(export::export(&doc, &ExportScope::Selection(vec![child]), &Default::default()).is_err());
@@ -167,19 +166,19 @@ fn clipping_visibility_orphans_empty_and_partial_dependency_are_explicit() {
     assert!(export::export(&doc, &ExportScope::Selection(vec![b, child]), &Default::default()).is_ok());
     let empty = ShapeLayer { fill: Some(Fill::Solid(Color::BLACK)), ..Default::default() };
     base(&mut doc).content = LayerContent::Shape(empty);
-    verify(&doc, "empty-clipping-base", false);
+    check_native(&doc, "empty-clipping-base", false);
 }
 #[test]
 fn isolated_nested_chain_and_dependent_group_keep_their_distinct_boundaries() {
     let mut doc = fixture(1.0, 2);
-    let children = doc.layers.split_off(52);
+    let children = doc.layers.split_off(BASE);
     let mut group = Layer::group("Isolated chain", children);
     group.blend = BlendMode::Normal;
     if let LayerContent::Group(g) = &mut group.content {
         g.isolation = GroupIsolation::Isolated;
     }
     doc.layers.push(group);
-    verify(&doc, "nested-native-clipping", false);
+    check_native(&doc, "nested-native-clipping", false);
     let b = doc.layers.len() - 1;
     if let LayerContent::Group(g) = &mut doc.layers[b].content {
         g.isolation = GroupIsolation::NonIsolated;
@@ -438,6 +437,30 @@ fn tagged_cmyk_vector_and_text_cache_rebuild_matches_independent_cms_inks() {
     }
 }
 
+/// Counts the export's cancellation polls, then cancels at half of them and expects `Cancelled`.
+fn cancels_halfway(doc: &Document, scope: &ExportScope) {
+    let calls = std::cell::Cell::new(0usize);
+    let count = || {
+        calls.set(calls.get() + 1);
+        false
+    };
+    let mut text = photocraft_text::TextEngine::new();
+    export::export_with(doc, scope, &Default::default(), &mut export::ExportContext { cancelled: &count, projection: None, text: &mut text }).unwrap();
+    let stop = calls.get() / 2;
+    assert!(stop > 0);
+    calls.set(0);
+    let cancel = || {
+        let n = calls.get();
+        calls.set(n + 1);
+        n >= stop
+    };
+    let mut text = photocraft_text::TextEngine::new();
+    assert!(matches!(
+        export::export_with(doc, scope, &Default::default(), &mut export::ExportContext { cancelled: &cancel, projection: None, text: &mut text }),
+        Err(ExportError::Cancelled)
+    ));
+}
+
 fn text_base_fixture(backdrop: f32) -> Document {
     let mut doc = fixture(backdrop, 2);
     let mut text = photocraft_doc::TextLayer {
@@ -459,11 +482,7 @@ fn gamma_off_uniform_text_base_stays_native() {
         use std::process::{Command, Stdio};
         use std::time::{Duration, Instant};
         let gamma = photocraft_compose::psblend::text_gamma();
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/text-clip-qa").join(format!(
-            "{}-{}",
-            env!("CARGO_PKG_NAME"),
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("gamma-off-clip-{}-{}", env!("CARGO_PKG_NAME"), std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("gamma-off.log");
         let log = std::fs::File::create(&path).unwrap();
@@ -493,6 +512,7 @@ fn gamma_off_uniform_text_base_stays_native() {
         std::fs::File::open(&path).unwrap().take(64 << 10).read_to_string(&mut detail).unwrap();
         assert!(status.success(), "gamma-off isolated child failed: {detail}");
         assert_eq!(photocraft_compose::psblend::text_gamma(), gamma);
+        std::fs::remove_dir_all(&dir).unwrap();
         return;
     }
     photocraft_compose::psblend::set_text_gamma(1.0);
@@ -528,7 +548,7 @@ fn gamma_off_uniform_text_base_stays_native() {
                 layer.vector_mask = Some(vector);
             }
             let before = doc.clone();
-            verify(&doc, &format!("gamma-off-text-{backdrop}-{kind}"), kind == "soft-mask");
+            check_native(&doc, &format!("gamma-off-text-{backdrop}-{kind}"), kind == "soft-mask");
             assert_eq!(doc, before);
             let text = if let LayerContent::Text(text) = &base(&mut doc).content { text.clone() } else { unreachable!() };
             let coverage = text.cache.as_ref().unwrap();
@@ -543,7 +563,7 @@ fn gamma_off_uniform_text_base_stays_native() {
             // Clipped paints cannot alter the base's source-atop alpha, at
             // either the partial glyph edge or its fully covered interior.
             let mut unclipped = doc.clone();
-            unclipped.layers.truncate(53);
+            unclipped.layers.truncate(BASE + 1);
             let a = photocraft_compose::flatten(&doc);
             let b = photocraft_compose::flatten(&unclipped);
             for (x, y) in [edge, interior] {
@@ -574,40 +594,15 @@ fn gamma_off_uniform_text_base_stays_native() {
     }
     check_local_fallback(&multicolor, "gamma-off-multicolor-text");
     let mut doc = text_base_fixture(0.4);
-    doc.layers.drain(0..52);
+    doc.layers.drain(0..BASE);
     let before = doc.clone();
-    let calls = std::cell::Cell::new(0usize);
-    let count = || {
-        calls.set(calls.get() + 1);
-        false
-    };
-    let mut text = photocraft_text::TextEngine::new();
-    export::export_with(&doc, &ExportScope::Document, &Default::default(), &mut export::ExportContext { cancelled: &count, projection: None, text: &mut text })
-        .unwrap();
-    let stop = calls.get() / 2;
-    assert!(stop > 0);
-    calls.set(0);
-    let cancel = || {
-        let n = calls.get();
-        calls.set(n + 1);
-        n >= stop
-    };
-    let mut text = photocraft_text::TextEngine::new();
-    assert!(matches!(
-        export::export_with(
-            &doc,
-            &ExportScope::Document,
-            &Default::default(),
-            &mut export::ExportContext { cancelled: &cancel, projection: None, text: &mut text }
-        ),
-        Err(ExportError::Cancelled)
-    ));
+    cancels_halfway(&doc, &ExportScope::Document);
     assert!(export::export(&doc, &ExportScope::Document, &ExportOptions { max_bytes: 32, ..Default::default() }).is_err());
     assert_eq!(doc, before);
 }
 fn isolated_text_fixture(backdrop: f32) -> Document {
     let mut doc = text_base_fixture(backdrop);
-    let mut children = doc.layers.split_off(52);
+    let mut children = doc.layers.split_off(BASE);
     children.insert(0, shape(&doc, "Internal backdrop", photocraft_vector::shapes::rect(8., 28., 100., 62.), Color::rgba(0.3, 0.5, 0.7, 0.65)));
     let mut group = Layer::group("Closed text group", children);
     group.blend = BlendMode::Multiply;
@@ -729,28 +724,9 @@ fn mask_halo_budget_cancel_and_nonfinite_refusal_preserve_source() {
     let before = doc.clone();
     assert!(
         matches!(export::export(&doc, &scope, &ExportOptions { max_pixels: 16, ..Default::default() }), Err(ExportError::Budget("pixels"))),
-        "output fits16 pixels but its blur support must be admitted before allocation"
+        "output fits 16 pixels but its blur support must be admitted before allocation"
     );
-    let calls = std::cell::Cell::new(0usize);
-    let count = || {
-        calls.set(calls.get() + 1);
-        false
-    };
-    let mut text = photocraft_text::TextEngine::new();
-    export::export_with(&doc, &scope, &Default::default(), &mut export::ExportContext { cancelled: &count, projection: None, text: &mut text }).unwrap();
-    let stop = calls.get() / 2;
-    assert!(stop > 0);
-    calls.set(0);
-    let cancel = || {
-        let n = calls.get();
-        calls.set(n + 1);
-        n >= stop
-    };
-    let mut text = photocraft_text::TextEngine::new();
-    assert!(matches!(
-        export::export_with(&doc, &scope, &Default::default(), &mut export::ExportContext { cancelled: &cancel, projection: None, text: &mut text }),
-        Err(ExportError::Cancelled)
-    ));
+    cancels_halfway(&doc, &scope);
     assert_eq!(doc, before);
     doc.layers[0].vector_mask.as_mut().unwrap().feather = f32::NAN;
     assert!(export::export(&doc, &scope, &Default::default()).is_err());

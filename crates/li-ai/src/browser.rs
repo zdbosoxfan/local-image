@@ -24,12 +24,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::comfy::ObjectInfo;
-use crate::family::{Family, Loader, Registry, Role};
+use crate::family::{Family, Loader, Registry};
 
 pub mod hf;
 
 #[cfg(test)]
-#[path = "browser_security_tests.rs"]
 mod security_tests;
 
 /// Where the catalogues are.
@@ -42,6 +41,8 @@ pub struct Config {
     /// The official templates (`…/templates`, holding `index.json`, `{name}.json`,
     /// `{name}-1.webp`). The connected ComfyUI serves a version-matched copy at `/templates`.
     pub templates: String,
+    /// The model family profiles (`crate::family::update_from`).
+    pub families: String,
     pub hf_token: Option<String>,
     pub civitai_token: Option<String>,
 }
@@ -53,6 +54,7 @@ impl Default for Config {
             civitai: "https://civitai.com".into(),
             manager_list: "https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main/model-list.json".into(),
             templates: "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/main/templates".into(),
+            families: crate::family::REMOTE_BASE.into(),
             hf_token: None,
             civitai_token: None,
         }
@@ -61,8 +63,8 @@ impl Default for Config {
 
 impl Config {
     /// Defaults, overridden by `LOCAL_IMAGE_HF_BASE`, `LOCAL_IMAGE_CIVITAI_BASE`,
-    /// `LOCAL_IMAGE_MANAGER_LIST`, `LOCAL_IMAGE_TEMPLATES_BASE` (tests, mirrors) and the tokens
-    /// from the AI settings.
+    /// `LOCAL_IMAGE_MANAGER_LIST`, `LOCAL_IMAGE_TEMPLATES_BASE`, `LOCAL_IMAGE_FAMILIES_BASE`
+    /// (tests, mirrors) and the tokens from the AI settings.
     pub fn from_env(settings: &crate::settings::AiSettings) -> Self {
         let mut c = Self::default();
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
@@ -78,9 +80,23 @@ impl Config {
         if let Some(v) = var("LOCAL_IMAGE_TEMPLATES_BASE") {
             c.templates = v;
         }
+        if let Some(v) = var("LOCAL_IMAGE_FAMILIES_BASE") {
+            c.families = v;
+        }
         c.hf_token = settings.extra_string("hf_token").or_else(|| var("HF_TOKEN"));
         c.civitai_token = settings.extra_string("civitai_token").or_else(|| var("CIVITAI_TOKEN"));
         c
+    }
+
+    /// The account token sent to `url`: only an exact Hugging Face or Civitai origin gets one.
+    fn token(&self, url: &str) -> Option<&str> {
+        if same_origin(url, &self.hf) {
+            self.hf_token.as_deref()
+        } else if same_origin(url, &self.civitai) {
+            self.civitai_token.as_deref()
+        } else {
+            None
+        }
     }
 }
 
@@ -189,8 +205,6 @@ impl Item {
     }
 }
 
-// families
-
 /// The family a Civitai `baseModel`, a Hugging Face tag or a Manager `base` names.
 pub fn family_for_label(reg: &Registry, label: &str) -> Option<String> {
     let l = label.trim();
@@ -243,9 +257,6 @@ fn is_weights(name: &str) -> bool {
     n.ends_with(".safetensors") || n.ends_with(".gguf")
 }
 
-// parsers
-
-/// `GET {hf}/api/models?…` (a JSON array).
 /// Hugging Face pipeline tags of models the editor can't use (their LoRAs are hidden from the browser).
 const NON_IMAGE_PIPELINES: &[&str] = &[
     "text-generation",
@@ -273,6 +284,7 @@ pub fn lora_file_name(repo_id: &str, path: &str) -> String {
     if flat.to_ascii_lowercase().starts_with(&repo.to_ascii_lowercase()) { clean(&flat) } else { clean(&format!("{repo}-{flat}")) }
 }
 
+/// `GET {hf}/api/models?…` (a JSON array).
 pub fn parse_hf_list(reg: &Registry, hf_base: &str, v: &Value, kind: Kind) -> Vec<Item> {
     let Some(arr) = v.as_array() else { return Vec::new() };
     arr.iter()
@@ -569,8 +581,6 @@ pub fn template_item(reg: &Registry, e: &TemplateEntry, files: Vec<CatalogFile>,
     }
 }
 
-// queries
-
 /// What the browser shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum View {
@@ -650,7 +660,6 @@ pub fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-            b' ' => "%20".into(),
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -716,8 +725,6 @@ pub fn items(reg: &Registry, cfg: &Config, q: &Query, bodies: &[(Source, Value)]
     }
     out
 }
-
-// network & cache
 
 /// HTTP access for the browser (tests and the mock substitute their own).
 pub trait Net {
@@ -810,22 +817,14 @@ impl HttpNet {
     fn allowed(&self, url: &str) -> bool {
         let Some(candidate) = origin(url) else { return false };
         let c = &self.cfg;
-        let bases = [c.hf.as_str(), c.civitai.as_str(), c.manager_list.as_str(), c.templates.as_str()];
+        let bases = [c.hf.as_str(), c.civitai.as_str(), c.manager_list.as_str(), c.templates.as_str(), c.families.as_str()];
         bases.iter().any(|base| same_origin(url, base))
             || same_origin(url, "https://image.civitai.com")
-            || same_origin(url, crate::family::REMOTE_BASE)
-            || std::env::var("LOCAL_IMAGE_FAMILIES_BASE").is_ok_and(|base| same_origin(url, &base))
             || (candidate.scheme == "https" && candidate.port == 443 && crate::download::host_allowed(url))
     }
 
     fn token(&self, url: &str) -> Option<&str> {
-        if same_origin(url, &self.cfg.hf) {
-            self.cfg.hf_token.as_deref()
-        } else if same_origin(url, &self.cfg.civitai) {
-            self.cfg.civitai_token.as_deref()
-        } else {
-            None
-        }
+        self.cfg.token(url)
     }
 }
 
@@ -862,7 +861,7 @@ impl Net for HttpNet {
 
 /// An official template: its editor-format workflow and the model files it declares.
 pub fn fetch_template(cfg: &Config, net: &dyn Net, name: &str) -> Result<(Value, Vec<CatalogFile>)> {
-    if name.contains('/') || name.contains("..") {
+    if !crate::template::index::valid_name(name) {
         bail!("bad template name");
     }
     let body = net.get(&format!("{}/{name}.json", cfg.templates.trim_end_matches('/')))?;
@@ -905,7 +904,9 @@ impl Cache {
         if online {
             match net.get(url) {
                 Ok(b) => {
-                    let _ = self.put(url, &b);
+                    if let Err(e) = self.put(url, &b) {
+                        log::warn!("{url}: could not cache the catalogue: {e:#}");
+                    }
                     return Ok((b, false));
                 }
                 Err(e) => {
@@ -920,8 +921,6 @@ impl Cache {
         self.get(url).map(|(b, _)| (b, true)).context("not cached yet: connect to the internet and refresh")
     }
 }
-
-// install plans
 
 /// A verified file to download.
 #[derive(Clone, Debug, PartialEq)]
@@ -944,7 +943,7 @@ pub struct Plan {
     pub gated: bool,
 }
 
-/// Offline curated cards: the embedded restoration policy cannot be replaced by an online list.
+/// A card for a model the user must install themselves (it or one of its files is never downloaded).
 fn external_only_item(item: &Item) -> bool {
     crate::restoration::byo::external_only(&format!("{}/{}/{}", item.id, item.title, item.page_url))
         || item.files.iter().any(|f| crate::restoration::byo::external_only(&format!("{}/{}", f.url, f.name)))
@@ -1205,30 +1204,17 @@ pub fn install(plan: &Plan, model_dir: &Path, cfg: &Config, ctl: &crate::comfy::
             done += f.bytes;
             continue;
         }
-        let token = if same_origin(&f.url, &cfg.hf) {
-            cfg.hf_token.as_deref()
-        } else if same_origin(&f.url, &cfg.civitai) {
-            cfg.civitai_token.as_deref()
-        } else {
-            None
-        };
         let base = done;
-        crate::download::download_file_with(&f.url, &dest, f.bytes, &f.sha256, token, ctl, &|n| on_progress(base + n, total, &f.name)).map_err(|e| {
-            let s = e.to_string();
-            if s.contains("401") || s.contains("403") {
-                anyhow::anyhow!("{}: the publisher requires you to sign in or accept its licence (add a token in Local AI › Accounts). {s}", f.name)
-            } else {
-                e
+        let progress = |n| on_progress(base + n, total, &f.name);
+        if let Err(e) = crate::download::download_file_with(&f.url, &dest, f.bytes, &f.sha256, cfg.token(&f.url), ctl, &progress) {
+            if crate::download::access_refused(&e) {
+                bail!("{}: the publisher requires you to sign in or accept its licence (add a token in Local AI › Accounts). {e}", f.name);
             }
-        })?;
+            return Err(e);
+        }
         done += f.bytes;
     }
     Ok(())
-}
-
-/// Where a role's files go (for component downloads).
-pub fn folder_for(role: Role) -> &'static str {
-    role.folder()
 }
 
 #[cfg(test)]

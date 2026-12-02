@@ -40,7 +40,7 @@ impl Drop for PeopleTask {
         self.job.cancel();
     }
 }
-fn missing_inputs(todo: Vec<PhotoId>, prepared: impl IntoIterator<Item = PhotoId>) -> Vec<PhotoId> {
+pub(crate) fn missing_inputs(todo: Vec<PhotoId>, prepared: impl IntoIterator<Item = PhotoId>) -> Vec<PhotoId> {
     let prepared: std::collections::BTreeSet<_> = prepared.into_iter().collect();
     todo.into_iter().filter(|id| !prepared.contains(id)).collect()
 }
@@ -205,7 +205,8 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
                     task.failed = true;
                 }
                 app.ui.people.names.clear();
-                app.ui.people.notice = li_i18n::tr_format!("Skipped {n} headshots without exactly one face", n = skipped);
+                app.ui.people.notice =
+                    if skipped == 0 { String::new() } else { li_i18n::tr_format!("Skipped {n} headshots without exactly one face", n = skipped) };
                 changed = true;
             }
             Ok(Event::Done(result)) => {
@@ -293,7 +294,9 @@ impl SeedImages {
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.pending.swap_remove(i);
+                    // The worker never started or died before sending: forget the slot so the cover is decoded again.
+                    let (key, _) = self.pending.swap_remove(i);
+                    self.images.remove(&key);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
@@ -336,7 +339,9 @@ impl SeedImages {
                 context.request_repaint();
             };
             #[cfg(not(target_arch = "wasm32"))]
-            let _ = std::thread::Builder::new().name("headshot-cover".into()).spawn(work);
+            if let Err(e) = std::thread::Builder::new().name("headshot-cover".into()).spawn(work) {
+                log::warn!("headshot cover: {e}");
+            }
             #[cfg(target_arch = "wasm32")]
             work();
             self.pending.push((key.clone(), rx));
@@ -349,18 +354,18 @@ impl SeedImages {
 }
 
 #[cfg(test)]
-mod ds2_tests {
+mod tests {
     use super::*;
     #[test]
-    fn ds2_missing_input_partition_includes_only_unprepared_ids() {
+    fn missing_input_partition_includes_only_unprepared_ids() {
         assert_eq!(missing_inputs(vec![PhotoId(17), PhotoId(5), PhotoId(999)], [PhotoId(17), PhotoId(999), PhotoId(999)]), vec![PhotoId(5)]);
         let missing = missing_inputs((0..50_000).map(PhotoId).collect(), (0..50_000).step_by(2).map(PhotoId));
         assert_eq!(missing.len(), 25_000);
         assert!(missing.iter().all(|id| id.0 % 2 == 1));
     }
     #[test]
-    fn ds2_headshot_progress_counts_imported_and_skipped_images() {
-        let dir = std::env::temp_dir().join(format!("ds2-headshot-progress-{}", std::process::id()));
+    fn headshot_progress_counts_imported_and_skipped_images() {
+        let dir = std::env::temp_dir().join(format!("headshot-progress-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut image = li_raster::Rgba8::filled(16, 16, [255, 0, 0, 255]);
         for y in 0..8 {
@@ -387,7 +392,33 @@ mod ds2_tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
-    fn ds2_disconnected_face_worker_reports_failure_and_does_not_advance() {
+    fn headshot_seeding_with_nothing_skipped_shows_no_skip_notice() {
+        let dir = std::env::temp_dir().join(format!("headshot-no-skips-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut image = li_raster::Rgba8::filled(16, 16, [255, 0, 0, 255]);
+        for y in 0..8 {
+            for x in 0..8 {
+                image.set(x, y, [255; 4]);
+            }
+        }
+        let png = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&image), &Default::default()).unwrap();
+        std::fs::write(dir.join("Jane.png"), png).unwrap();
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::new(), Default::default());
+        app.session.smart.prefs.faces_enabled = true;
+        app.session.smart.people.tagger = Some(Arc::new(lightcraft_engine::smart_sort::people::MockFaces));
+        start(&mut app, &[], Some(dir.to_string_lossy().into_owned())).unwrap();
+        let job = app.people_task.as_ref().unwrap().job.clone();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while job.status().step != Some((1, 1)) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        poll(&mut app, &egui::Context::default());
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(app.session.smart.people.data.people.len(), 1);
+        assert_eq!(app.ui.people.notice, "");
+    }
+    #[test]
+    fn disconnected_face_worker_reports_failure_and_does_not_advance() {
         let mut app = LightcraftApp::new(lightcraft_engine::Session::new(), Default::default());
         app.session.smart.prefs.faces_enabled = true;
         app.session.smart.people.tagger = Some(Arc::new(lightcraft_engine::smart_sort::people::MockFaces));
@@ -404,7 +435,7 @@ mod ds2_tests {
         assert!(matches!(app.ui.dialog,Some(Dialog::SmartSort {state}) if state.step==0));
     }
     #[test]
-    fn ds2_headshot_cache_bounds_textures_and_concurrent_decodes() {
+    fn headshot_cache_bounds_textures_and_concurrent_decodes() {
         let ctx = egui::Context::default();
         let mut cache = SeedImages::default();
         let mut senders = vec![];
@@ -415,7 +446,7 @@ mod ds2_tests {
             cache.images.insert(key.clone(), (0, None));
             cache.pending.push((key, rx));
         }
-        assert!(cache.request(&ctx, "/tmp/ds2-never-read", [0., 0., 1., 1.]).is_none());
+        assert!(cache.request(&ctx, "/tmp/never-read", [0., 0., 1., 1.]).is_none());
         assert_eq!(cache.pending.len(), SeedImages::WORKERS);
         assert_eq!(cache.images.len(), SeedImages::WORKERS);
         drop(senders);
@@ -432,5 +463,19 @@ mod ds2_tests {
         assert!(!cache.images.contains_key("face-0"));
         assert!(cache.images.contains_key("face-299"));
         assert_eq!(ctx.tex_manager().read().allocated().count(), SeedImages::CAPACITY + baseline);
+    }
+    #[test]
+    fn headshot_cover_is_requested_again_after_its_worker_is_lost() {
+        let ctx = egui::Context::default();
+        let mut cache = SeedImages::default();
+        let (source, rect) = ("/tmp/headshot-cover-never-read", [0., 0., 1., 1.]);
+        let key = format!("{source}:{rect:?}");
+        let (tx, rx) = channel();
+        drop(tx);
+        cache.images.insert(key.clone(), (0, None));
+        cache.pending.push((key.clone(), rx));
+        assert!(cache.request(&ctx, source, rect).is_none());
+        assert_eq!(cache.pending.len(), 1, "a lost decode starts a new one");
+        assert!(cache.images.contains_key(&key));
     }
 }

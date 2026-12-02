@@ -31,8 +31,9 @@ fn cache() -> &'static Mutex<(HashMap<u64, Entry>, u64)> {
     C.get_or_init(|| Mutex::new((HashMap::new(), 0)))
 }
 
-/// Keep the previous capacity fix: a cyclic scan of more shapes than the capacity must not
-/// evict every shape before the next plan rebuild (the layout benchmark has 33 stroked shapes).
+/// Entries kept (least recently used dropped first). Plan rebuilds look up every stroked shape in
+/// turn, so fewer entries than a document's stroked shapes would miss on all of them (LRU under a
+/// cyclic scan; the layout benchmark has 33 stroked shapes).
 const CAPACITY: usize = 1024;
 /// Pixel memory the cached parts may hold together (the most recent entry is always kept).
 const BUDGET_BYTES: usize = 512 << 20;
@@ -243,8 +244,8 @@ pub fn split_layer(layer: &Layer, canvas: Rect, depth: SampleType) -> Option<(Su
     split(shape, canvas, depth)
 }
 
-/// Stack effects use the merged cache's alpha, including explicit empty stacks. Legacy
-/// filled shape effects may continue to use their analytic outline, as before.
+/// Stack effects use the merged cache's alpha, including explicit empty stacks. Shapes without
+/// an appearance stack keep the analytic outline for their effects.
 pub fn uses_legacy_outline(layer: &Layer) -> bool {
     layer.vector.appearance.is_none()
 }
@@ -294,13 +295,7 @@ pub fn split(sh: &ShapeLayer, canvas: Rect, depth: SampleType) -> Option<(Surfac
     let (fb, sb) = if scoped { (fb.intersect(&canvas), sb.intersect(&canvas)) } else { (fb, sb) };
     let mut parts = (fill.render(fmt, fb), stroke.render(fmt, sb));
     if let Some(cache) = &sh.cache {
-        let region = if cb.is_empty() {
-            sb
-        } else if sb.is_empty() {
-            cb
-        } else {
-            cb.union(&sb)
-        };
+        let region = cb.union(&sb);
         fit_stroke(&parts.0, &mut parts.1, cache, if scoped { region.intersect(&canvas) } else { region });
     }
     let bounds = (crate::bounds::content_bounds(&parts.0), crate::bounds::content_bounds(&parts.1));
@@ -377,8 +372,8 @@ mod tests {
     use photocraft_doc::vector::{Path, ShapeStroke, Subpath};
     use photocraft_doc::{Fill, LayerContent};
 
-    /// More stroked shapes than the old 32 entries: the second pass over them (the next plan
-    /// rebuild) must rasterise none of them again.
+    /// A cyclic scan over 48 stroked shapes: the second pass over them (the next plan rebuild)
+    /// must rasterise none of them again.
     #[test]
     fn many_stroked_shapes_stay_cached_across_rebuilds() {
         let canvas = Rect::new(0, 0, 600, 400);
@@ -404,8 +399,8 @@ mod tests {
         assert_eq!(renders() - n0, shapes.len(), "the second rebuild hits the cache for every shape");
     }
 
-    /// The implementation before translation caching: rasterise at the final position, clipped
-    /// to the canvas, and fit the stroke to the shape cache there.
+    /// Reference oracle: rasterise at the final position, clipped to the canvas, and fit the
+    /// stroke to the shape cache there.
     fn fresh(sh: &ShapeLayer, canvas: Rect) -> (Surface, Surface) {
         let fill = ShapeLayer { stroke: None, cache: None, ..sh.clone() };
         let stroke = ShapeLayer { fill: None, cache: None, ..sh.clone() };

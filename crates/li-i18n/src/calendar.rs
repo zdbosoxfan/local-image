@@ -34,15 +34,43 @@ pub fn weekday(iso: &str) -> Option<&'static str> {
 /// Shift an ISO time by `secs`, keeping anything after the seconds (fractions, zone) as it was.
 /// A date without a time gets one. `None` if it doesn't parse, or if the result leaves years
 /// 0000–9999 (an ISO date here has four year digits, so it couldn't be read back); `secs` may be
-/// anything, it never overflows.
+/// anything, it never overflows. Stricter than [`iso_seconds`], which ignores what follows the time
+/// for sorting: anything after the zone, or a zone or fraction that doesn't read, is `None` here,
+/// not written back as a clean-looking time.
 pub fn shift_iso(iso: &str, secs: i64) -> Option<String> {
-    let t = iso_seconds(iso)?.checked_add(secs)?;
+    let iso = iso.trim();
+    let (t, end) = parse_whole(iso)?;
+    let t = t.checked_add(secs)?;
     let (first, last) = (iso_seconds("0000-01-01T00:00:00")?, iso_seconds("9999-12-31T23:59:59")?);
     if !(first..=last).contains(&t) {
         return None;
     }
-    let tail = iso.trim().get(19..).unwrap_or("");
-    Some(format!("{}{tail}", civil(t)))
+    Some(format!("{}{}", civil(t), &iso[end..]))
+}
+
+/// [`parse_iso`] of a time that reads in full: a date alone (`2026-01-01`), or a date and `HH:MM`,
+/// optional `:SS` with an optional fraction (`.5`), and an optional zone (`Z`, `+02:00`, `-0500`,
+/// `+02`), and nothing after.
+fn parse_whole(s: &str) -> Option<(i64, usize)> {
+    let (t, end) = parse_iso(s)?;
+    let mut rest = s.as_bytes().get(end..)?;
+    // a fraction only after the seconds: `10:00.5` is half a minute, not half a second
+    if let (19, [b'.', frac @ ..]) = (end, rest) {
+        let n = frac.iter().take_while(|c| c.is_ascii_digit()).count();
+        if n == 0 {
+            return None;
+        }
+        rest = &frac[n..];
+    }
+    let digits = |x: &[u8]| x.iter().all(u8::is_ascii_digit);
+    let ok = match rest {
+        [] => true,
+        [b'Z'] => true,
+        [b'+' | b'-', h1, h2, b':', m1, m2] => digits(&[*h1, *h2, *m1, *m2]),
+        [b'+' | b'-', hm @ ..] => matches!(hm.len(), 2 | 4) && digits(hm),
+        _ => false,
+    };
+    ok.then_some((t, end))
 }
 
 /// Normalize user input to `YYYY-MM-DDTHH:MM:SS` (accepts a space instead of `T`, missing
@@ -97,13 +125,29 @@ pub fn group_label(key: &str) -> String {
 /// Seconds since 1970-01-01 for an ISO 8601 local time (`2026-04-01T10:00:00`, `2026-04-01 10:00`,
 /// `2026-04-01`; fractions and zone suffixes are ignored). `None` if it doesn't parse.
 pub fn iso_seconds(s: &str) -> Option<i64> {
-    let s = s.trim();
+    parse_iso(s.trim()).map(|(t, _)| t)
+}
+
+/// `iso_seconds` of a trimmed string, and the byte length of the date and time it read (what
+/// follows is the fraction and zone).
+fn parse_iso(s: &str) -> Option<(i64, usize)> {
+    let at = |i: usize, sep: &[u8]| s.as_bytes().get(i).is_some_and(|c| sep.contains(c));
     let num = |a: usize, b: usize| -> Option<i64> { s.get(a..b).filter(|x| x.bytes().all(|c| c.is_ascii_digit())).and_then(|x| x.parse().ok()) };
+    if !at(4, b"-") || !at(7, b"-") {
+        return None;
+    }
     let (y, m, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
-    let (hh, mm, ss) = if s.len() >= 16 { (num(11, 13)?, num(14, 16)?, num(17, 19).unwrap_or(0)) } else { (0, 0, 0) };
+    let (hh, mm, ss, end) = if s.len() == 10 {
+        (0, 0, 0, 10)
+    } else if at(10, b"T ") && at(13, b":") {
+        let (hh, mm) = (num(11, 13)?, num(14, 16)?);
+        if at(16, b":") { (hh, mm, num(17, 19)?, 19) } else { (hh, mm, 0, 16) }
+    } else {
+        return None;
+    };
     if hh >= 24 || mm >= 60 || ss >= 60 {
         return None;
     }
@@ -115,5 +159,5 @@ pub fn iso_seconds(s: &str) -> Option<i64> {
     let doy = (153 * mp + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+    Some((days * 86_400 + hh * 3600 + mm * 60 + ss, end))
 }

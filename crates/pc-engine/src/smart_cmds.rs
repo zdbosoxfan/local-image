@@ -296,17 +296,13 @@ pub fn source_image_in_profile(file_name: &str, bytes: &[u8], fmt: PixelFormat, 
     }
     let doc = decode_source(file_name, bytes)?;
     let projected = crate::vector_integration::project_for_output(&doc)?;
-    let surface = plain_image_surface(&projected, fmt, target)?;
-    let surface = match surface {
-        Some(surface) => surface,
-        None => flattened_surface(&projected, fmt, target)?,
-    };
+    let surface = source_surface(&projected, fmt, target)?;
     let image = SourceImage { surface: Arc::new(surface), bounds: doc.bounds() };
     cache_put(key, image.clone());
     Ok(image)
 }
 
-pub fn developed_image_in_profile(file_name: &str, bytes: &[u8], fmt: PixelFormat, settings: &Value, target: &Profile) -> Result<SourceImage> {
+fn developed_image_in_profile(file_name: &str, bytes: &[u8], fmt: PixelFormat, settings: &Value, target: &Profile) -> Result<SourceImage> {
     let mut hash = blake3::Hasher::new();
     hash.update(bytes);
     hash.update(b"\0develop\0");
@@ -316,14 +312,15 @@ pub fn developed_image_in_profile(file_name: &str, bytes: &[u8], fmt: PixelForma
         return Ok(image);
     }
     let doc = crate::develop_layer_cmds::developed_doc(file_name, bytes, settings)?;
-    let surface = plain_image_surface(&doc, fmt, target)?;
-    let surface = match surface {
-        Some(surface) => surface,
-        None => flattened_surface(&doc, fmt, target)?,
-    };
+    let surface = source_surface(&doc, fmt, target)?;
     let image = SourceImage { surface: Arc::new(surface), bounds: doc.bounds() };
     cache_put(key, image.clone());
     Ok(image)
+}
+
+/// A plain raster crosses directly into `target`; anything else is flattened first.
+fn source_surface(doc: &Document, fmt: PixelFormat, target: &Profile) -> Result<Surface> {
+    plain_image_surface(doc, fmt, target)?.map_or_else(|| flattened_surface(doc, fmt, target), Ok)
 }
 
 /// A plain raster can cross directly between device profiles. Going through an
@@ -449,7 +446,7 @@ fn blend_surfaces(base: &Surface, top: &Surface, mode: BlendMode, opacity: f32) 
 /// Runs the smart filter stack on the placed (unfiltered) content in a document whose RGB profile
 /// is `profile` (the Camera Raw Filter converts through it; `None` = sRGB). `Err` when the
 /// requesting session's gate denies a stored filter (see [`crate::filters::apply_filter_to_surface_in`]).
-pub fn apply_smart_filters_in(placed: &Surface, sm: &SmartObject, canvas: Rect, profile: Option<&photocraft_cms::Profile>) -> Result<Surface> {
+pub(crate) fn apply_smart_filters_in(placed: &Surface, sm: &SmartObject, canvas: Rect, profile: Option<&photocraft_cms::Profile>) -> Result<Surface> {
     if !sm.filters_enabled || !sm.smart_filters.iter().any(|f| f.visible) {
         return Ok(placed.clone());
     }
@@ -976,12 +973,22 @@ pub fn commit_child(s: &mut Session, index: usize) -> Result<bool> {
     Ok(true)
 }
 
-/// Called before a document closes: an edited Edit Contents document updates its parent.
-pub(crate) fn on_close(s: &mut Session, index: usize, discard: bool) {
-    let Some(st) = s.docs.get(index) else { return };
-    let id = st.doc.id;
-    if !discard && st.is_dirty() && s.smart_links.iter().any(|l| l.child == id) {
-        let _ = commit_child(s, index);
+/// An edited Edit Contents document updates its parent; afterwards it is clean, so closing it
+/// can't be refused. Commands that close several documents call this on each first.
+pub(crate) fn commit_if_edited(s: &mut Session, index: usize) -> Result<()> {
+    let Some(st) = s.docs.get(index) else { return Ok(()) };
+    if st.is_dirty() && s.smart_links.iter().any(|l| l.child == st.doc.id) {
+        commit_child(s, index)?;
+    }
+    Ok(())
+}
+
+/// Called before a document closes: an edited Edit Contents document updates its parent. If that
+/// fails the close is refused, so the edits stay open instead of being lost.
+pub(crate) fn on_close(s: &mut Session, index: usize, discard: bool) -> Result<()> {
+    let Some(id) = s.docs.get(index).map(|st| st.doc.id) else { return Ok(()) };
+    if !discard {
+        commit_if_edited(s, index)?;
     }
     s.smart_links.retain(|l| l.child != id && l.parent != id);
     // Decoded sources are shared by content hash across documents, so the closing document's
@@ -989,6 +996,7 @@ pub(crate) fn on_close(s: &mut Session, index: usize, discard: bool) {
     if s.docs.get(index).is_some_and(|st| st.doc.walk().iter().any(|(_, _, l)| matches!(l.content, LayerContent::Smart(_)))) {
         purge_source_cache();
     }
+    Ok(())
 }
 
 fn is_smart_child(s: &Session) -> std::result::Result<(), String> {
@@ -1361,8 +1369,7 @@ mod unpack;
 mod tests;
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod untrusted_link_regressions {
+mod link_approval_tests {
     use super::*;
     #[test]
     fn loaded_link_needs_explicit_relink_before_reading() {

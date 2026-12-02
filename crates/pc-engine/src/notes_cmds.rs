@@ -312,7 +312,7 @@ mod tests {
         #[cfg(feature = "corpus")]
         {
             let psd = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/psd/ag-psd/read-write/annotations/src.psd");
-            assert!(std::path::Path::new(psd).exists(), "{psd} is missing: run `cargo xtask corpus --all`");
+            assert!(std::path::Path::new(psd).exists(), "{psd} is missing: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)");
             s.execute("file.import.notes", json!({"path": psd})).unwrap();
             assert_eq!(s.active().unwrap().doc.notes.len(), 3);
         }

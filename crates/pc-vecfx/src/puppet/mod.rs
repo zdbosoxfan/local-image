@@ -1,4 +1,4 @@
-//! Vector Puppet Warp using VectorCraft's two-stage ARAP mesh, with checked inputs and V1 refit.
+//! Vector Puppet Warp using VectorCraft's two-stage ARAP mesh, with checked inputs and a photocraft-pathops refit.
 //! Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors.
 //! SPDX-License-Identifier: MIT OR Apache-2.0; see arap.rs and licenses/vectorcraft-NOTICE.
 pub mod arap;
@@ -120,12 +120,9 @@ impl Rig {
         if let Some(delta) = translation(pins) {
             return Ok(self.mesh.verts.iter().map(|p| *p + delta).collect());
         }
-        let out = arap::deform(&self.mesh, &pins.iter().copied().map(Pin::solver).collect::<Vec<_>>());
+        let out = arap::deform(&self.mesh, &pins.iter().copied().map(Pin::solver).collect::<Vec<_>>()).ok_or_else(|| "Puppet Warp solve failed".to_string())?;
         for p in &out {
             valid_point([p.x, p.y])?;
-        }
-        if out.len() != self.mesh.verts.len() {
-            return Err("Puppet Warp solve failed".into());
         }
         Ok(out)
     }

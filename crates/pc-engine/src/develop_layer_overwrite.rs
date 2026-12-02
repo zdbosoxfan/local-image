@@ -20,6 +20,14 @@ impl SourcePath {
         *self.matches.entry(path.into()).or_insert_with(|| self.canonical.as_ref().zip(std::fs::canonicalize(path).ok().as_ref()).is_some_and(|(a, b)| a == b))
     }
 }
+fn each_layer(layers: &[Layer], f: &mut impl FnMut(&Layer)) {
+    for layer in layers {
+        f(layer);
+        if let Some(children) = layer.children() {
+            each_layer(children, f);
+        }
+    }
+}
 fn layers_mut(layers: &mut [Layer], f: &mut impl FnMut(&mut Layer) -> bool) -> bool {
     let mut changed = false;
     for layer in layers {
@@ -86,28 +94,30 @@ fn freeze_layer(layer: &mut Layer, source: &mut SourcePath, name: &str, original
     true
 }
 
-/// Freeze only the captured export snapshot before replacing a source it references.
-/// Session/history rebasing must be prepared again at publication, against current edits.
-pub fn freeze_source_snapshot(doc: &Arc<Document>, path: &str, original: Arc<Vec<u8>>) -> Result<Arc<Document>> {
+/// Refuse an original over the file memory limit; return the file name it is embedded under.
+fn admit_original(path: &str, original: &[u8]) -> Result<String> {
     if original.len() as u64 > photocraft_format::read::MAX_FILE_BYTES {
         return Err(EngineError::Other("Original source exceeds the file memory limit".into()));
     }
+    Ok(Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "original".into()))
+}
+
+/// Freeze only the captured export snapshot before replacing a source it references.
+/// Session/history rebasing must be prepared again at publication, against current edits.
+pub fn freeze_source_snapshot(doc: &Arc<Document>, path: &str, original: Arc<Vec<u8>>) -> Result<Arc<Document>> {
+    let name = admit_original(path, &original)?;
     let mut source = SourcePath::new(path);
-    let name = Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "original".into());
     Ok(map_doc(doc, &mut HashMap::new(), &mut |layer| freeze_layer(layer, &mut source, &name, &original)))
 }
 
 impl Session {
     pub fn prepare_source_overwrite(&self, path: &str, original: Arc<Vec<u8>>) -> Result<PreparedSourceOverwrite> {
-        if original.len() as u64 > photocraft_format::read::MAX_FILE_BYTES {
-            return Err(EngineError::Other("Original source exceeds the file memory limit".into()));
-        }
+        let name = admit_original(path, &original)?;
         let mut source = SourcePath::new(path);
         let mut affected = HashSet::new();
         let mut keys = HashSet::new();
         for state in &self.docs {
-            let mut inspect = (*state.doc).clone();
-            let mut scan = |layer: &mut Layer| {
+            let mut scan = |layer: &Layer| {
                 if let LayerContent::Smart(smart) = &layer.content {
                     let direct = matches!(&smart.source,SmartSource::Linked{path} if source.matches(path));
                     let linked = source_of(smart).is_some_and(|path| source.matches(path));
@@ -121,17 +131,15 @@ impl Session {
                         }
                     }
                 }
-                false
             };
-            layers_mut(&mut inspect.layers, &mut scan);
-            for symbol in &mut inspect.symbols {
-                layers_mut(&mut symbol.layers, &mut scan);
+            each_layer(&state.doc.layers, &mut scan);
+            for symbol in &state.doc.symbols {
+                each_layer(&symbol.layers, &mut scan);
             }
         }
         if self.jobs.conflicts_source_rebase(&affected, &keys, |path| source.matches(path)) || self.live_commit.is_some() {
             return Err(EngineError::Other("Wait for editing operations using this source to finish before overwriting it".into()));
         }
-        let name = Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "original".into());
         let mut memo = HashMap::new();
         let mut freeze = |layer: &mut Layer| freeze_layer(layer, &mut source, &name, &original);
         let states = self.docs.iter().map(|state| map_state(state, &mut memo, &mut freeze)).collect();

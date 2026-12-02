@@ -65,7 +65,7 @@ impl State {
     pub fn display_doc(&self, s: &Session) -> Option<(Arc<Document>, u64)> {
         let p = self.preview.as_ref()?;
         p.capture().validate(s).ok()?;
-        Some((p.document.clone(), self.generation | (1 << 60)))
+        Some((p.document.clone(), crate::preview_key::Kind::BlobEraser.key(self.generation)))
     }
     pub fn pointer(&mut self, s: &mut Session, event: ToolEvent, mods: egui::Modifiers) -> Result<()> {
         let color = s.tools.foreground;
@@ -146,12 +146,8 @@ fn push(samples: &mut Vec<sweep::Sample>, sample: sweep::Sample) -> Result<()> {
     samples.push(sample);
     Ok(())
 }
-pub fn canvas_input(state: &mut State, s: &mut Session, response: &egui::Response, xf: &ViewXform) -> Result<()> {
-    let color = s.tools.foreground;
-    canvas_input_with_pressure(state, s, response, xf, 1., color)
-}
 /// Pressure is the app's recovered tablet value (including synthetic test pressure).
-pub fn canvas_input_with_pressure(state: &mut State, s: &mut Session, response: &egui::Response, xf: &ViewXform, pressure: f32, color: [f32; 4]) -> Result<()> {
+pub fn canvas_input(state: &mut State, s: &mut Session, response: &egui::Response, xf: &ViewXform, pressure: f32, color: [f32; 4]) -> Result<()> {
     let ctx = &response.ctx;
     state.frame(s, ctx, true);
     let mods = ctx.input(|i| i.modifiers);

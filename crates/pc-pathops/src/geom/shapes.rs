@@ -347,22 +347,9 @@ mod tests {
         assert_eq!(arc(Point::ZERO, Point::new(10.0, 10.0), 0.0, false).anchor_count(), 2);
         assert!(arc(Point::ZERO, Point::new(10.0, 10.0), 0.0, true).subpaths[0].closed);
     }
-}
 
-#[cfg(test)]
-mod review_tests {
     #[test]
-    fn review_additional_zero_radial_dividers_keep_only_concentric_ellipses() {
-        assert_eq!(super::polar_grid(super::Rect::new(0., 0., 64., 32.), 2, 0).len(), 3);
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod dsfix_tests {
-    use super::*;
-    #[test]
-    fn dsfix_arc_slope_changes_handles_but_preserves_endpoints() {
+    fn arc_slope_changes_handles_but_preserves_endpoints() {
         let a = Point::new(0., 0.);
         let b = Point::new(10., 10.);
         let lo = arc(a, b, -1., false);
@@ -370,5 +357,10 @@ mod dsfix_tests {
         assert_eq!(lo.subpaths[0].anchors[0].p, hi.subpaths[0].anchors[0].p);
         assert_eq!(lo.subpaths[0].anchors[1].p, hi.subpaths[0].anchors[1].p);
         assert_ne!(lo.subpaths[0].anchors[0].h_out, hi.subpaths[0].anchors[0].h_out);
+    }
+
+    #[test]
+    fn zero_radial_dividers_keep_only_concentric_ellipses() {
+        assert_eq!(polar_grid(Rect::new(0., 0., 64., 32.), 2, 0).len(), 3);
     }
 }

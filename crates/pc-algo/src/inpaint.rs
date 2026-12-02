@@ -28,15 +28,13 @@ const PAR_MIN: usize = 128 * 128;
 #[derive(Clone)]
 struct Rng(u64);
 impl Rng {
+    /// A generator whose sequence is fixed by `seed`.
     fn new(seed: u64) -> Self {
         Rng(seed ^ 0x9E37_79B9_7F4A_7C15)
     }
+    /// The next value of the SplitMix64 sequence.
     fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
+        crate::photo_util::splitmix64(&mut self.0)
     }
     /// Uniform integer in `lo..=hi`.
     fn range(&mut self, lo: i32, hi: i32) -> i32 {
@@ -66,7 +64,7 @@ pub struct CompleteParams {
 
 impl Default for CompleteParams {
     fn default() -> Self {
-        // local-image: full EM up to 400 px holes (was 96), which left big fills blurry.
+        // local-image: full EM up to 400 px holes, so big fills are not left blurry.
         Self { patch_radius: 3, em_iters: 8, min_em_iters: 2, pm_iters: 2, refine_extent: 400, seed: 1 }
     }
 }
@@ -370,7 +368,6 @@ impl Solver<'_> {
     /// [`Solver::vote`] with an explicit cost quantile and spatial falloff (see [`Solver::vote_at`]).
     fn vote_sharp(&mut self, nnf: &[(i32, i32)], cost: &[f32], q: f32, spatial: f32) {
         let (w, h, ch, r) = (self.w, self.h, self.ch, self.r);
-        let _ = r;
         let sigma2 = self.cost_scale(cost, q);
         if spatial > 0.0 || q != 0.75 {
             let this = &*self;

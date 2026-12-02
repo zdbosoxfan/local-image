@@ -1,6 +1,4 @@
-use lightcraft_pipeline::llf::{
-    CURVE_MAX, CURVE_MIN, CURVE_N, CURVE_PER_EV, Remap, curve_at, curve_scalar, dl, expand_gaussian, fast_expf, num_levels,
-};
+use lightcraft_pipeline::llf::{Remap, curve_scalar, dl, expand_gaussian, fast_expf, num_levels};
 
 #[test]
 fn dl_zero_size_always_zero() {
@@ -78,45 +76,11 @@ fn curve_scalar_identity_outside_sigma_positive() {
 }
 
 #[test]
-fn curve_scalar_extreme_inputs_do_not_panic() {
+fn curve_scalar_extreme_inputs_stay_finite() {
     for (x, g, sigma) in [(1e10, 0.5, 0.2), (-1e10, 0.5, 0.2), (0.5, 1e10, 0.2), (0.5, -1e10, 0.2), (0.5, 0.5, 1e-10), (0.5, 0.5, 1e10)] {
         let result = curve_scalar(x, g, sigma, 0.5, 0.5, 0.1);
-        assert!(result.is_finite() || result.is_nan());
+        assert!(result.is_finite(), "x={x}, g={g}, sigma={sigma}: {result}");
     }
-}
-
-#[test]
-fn curve_at_exact_at_sample_points() {
-    let lut: Vec<f32> = (0..CURVE_N).map(|i| i as f32).collect();
-    let ev = CURVE_MIN + 10.0 / CURVE_PER_EV as f32;
-    let result = curve_at(&lut, ev);
-    assert!((result - 10.0).abs() < 1e-6);
-}
-
-#[test]
-fn curve_at_linear_interpolation_between_samples() {
-    let lut: Vec<f32> = (0..CURVE_N).map(|i| i as f32).collect();
-    let ev = CURVE_MIN + 10.5 / CURVE_PER_EV as f32;
-    let result = curve_at(&lut, ev);
-    assert!((result - 10.5).abs() < 1e-6);
-}
-
-#[test]
-fn curve_at_clamps_to_domain() {
-    let lut: Vec<f32> = (0..CURVE_N).map(|i| (i % 10) as f32).collect();
-    let below = curve_at(&lut, -100.0);
-    let at_min = curve_at(&lut, CURVE_MIN);
-    assert_eq!(below, at_min);
-    let above = curve_at(&lut, 100.0);
-    let at_max = curve_at(&lut, CURVE_MAX);
-    assert_eq!(above, at_max);
-}
-
-#[test]
-fn curve_at_empty_lut_does_not_panic() {
-    let lut: Vec<f32> = vec![];
-    let result = std::panic::catch_unwind(|| curve_at(&lut, 0.0));
-    assert!(result.is_ok());
 }
 
 #[test]
@@ -128,38 +92,6 @@ fn remap_darktable_identity_outside_sigma() {
     let x_near = g - 0.6;
     assert!((remap.apply(x_far, g) - x_far).abs() < 1e-6);
     assert!((remap.apply(x_near, g) - x_near).abs() < 1e-6);
-}
-
-#[test]
-fn remap_tone_zero_curve_is_identity() {
-    let lut = vec![0.0f32; CURVE_N];
-    let remap = Remap::Tone { sigma: 0.1, lut, lo: 0.0, range: 1.0 };
-    let g = 0.4;
-    for x in [0.0, 0.2, 0.5, 0.8, 1.0] {
-        let result = remap.apply(x, g);
-        assert!((result - x).abs() < 1e-6);
-    }
-}
-
-#[test]
-fn remap_tone_constant_curve_shifts_by_constant() {
-    let lut = vec![0.5f32; CURVE_N];
-    let remap = Remap::Tone { sigma: 100.0, lut, lo: 0.0, range: 1.0 };
-    let g = 0.2;
-    for x in [0.0, 0.3, 0.6, 0.9] {
-        let result = remap.apply(x, g);
-        assert!((result - (x + 0.5)).abs() < 1e-6);
-    }
-}
-
-#[test]
-fn remap_tone_extreme_sigma_no_panic() {
-    let lut = vec![0.0f32; CURVE_N];
-    for sigma in [1e-5, 1e5] {
-        let remap = Remap::Tone { sigma, lut: lut.clone(), lo: -8.0, range: 16.0 };
-        let result = remap.apply(0.5, 0.3);
-        assert!(result.is_finite() || result.is_nan());
-    }
 }
 
 #[test]

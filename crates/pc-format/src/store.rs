@@ -17,6 +17,8 @@ use crate::{FormatError, LoadOptions, Result, SaveOptions};
 
 pub(crate) const MANIFEST: &str = "manifest.json";
 pub(crate) const THUMB: &str = "thumb.png";
+/// Largest thumbnail [`crate::read_thumbnail`] reads; a save refuses a larger one.
+pub(crate) const THUMB_READ_LIMIT: usize = 64 << 20;
 pub(crate) const COMPOSITE: &str = "composite/preview.png";
 
 fn tile_path(h: &str) -> String {
@@ -518,17 +520,6 @@ fn path_signature(path: &Path) -> Result<Option<FileSignature>> {
 }
 
 fn existing_object_is_valid(path: &Path, object: &Object, what: &str) -> Result<(bool, Option<FileSignature>)> {
-    let mut file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((false, None)),
-        Err(e) => return Err(e.into()),
-    };
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Ok((false, None));
-    }
-    let signature = file_signature(&metadata);
-
     let expected_len = match object {
         Object::Tile(tile, sample) => tile_le(tile, *sample).len(),
         Object::Blob(blob) => blob.len(),
@@ -537,9 +528,13 @@ fn existing_object_is_valid(path: &Path, object: &Object, what: &str) -> Result<
     // zstd framing overhead while keeping damaged files bounded when inspected.
     let max_compressed_len = expected_len.saturating_add(expected_len / 8).saturating_add(4096);
     let max_compressed_len_u64 = u64::try_from(max_compressed_len).unwrap_or(u64::MAX);
-    if metadata.len() > max_compressed_len_u64 {
-        return Ok((false, None));
-    }
+    // A nonblocking open of a checked regular file: a FIFO or device here is rewritten, not read.
+    let mut file = match li_fs::read::open_regular(path, max_compressed_len_u64) {
+        Ok(file) => file,
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput) => return Ok((false, None)),
+        Err(e) => return Err(e.into()),
+    };
+    let signature = file_signature(&file.metadata()?);
 
     let mut compressed = Vec::new();
     (&mut file).take(max_compressed_len_u64.saturating_add(1)).read_to_end(&mut compressed)?;
@@ -556,8 +551,8 @@ fn compress_one<'a>(&(p, o): &(&'a String, &'a Object)) -> Compressed<'a> {
     (p, Arc::new(o.compressed()))
 }
 
-/// Compresses `objects` on the shared compute pool (threading rule 2), in input order
-/// (sequentially on wasm). A panicking worker becomes an error, as before.
+/// Compresses `objects` on the shared compute pool, in input order (sequentially on wasm). A
+/// panicking worker becomes an error.
 fn par_compress<'a>(objects: &[(&'a String, &'a Object)]) -> Result<Vec<Compressed<'a>>> {
     if cfg!(target_arch = "wasm32") || objects.len() < 2 {
         return Ok(objects.iter().map(compress_one).collect());
@@ -605,8 +600,8 @@ impl PcraftWriter {
         if let Some(t) = &opts.composite {
             previews.push((COMPOSITE, png(t)?));
         }
-        if previews.iter().any(|(name, bytes)| *name == THUMB && bytes.len() > 64 << 20) {
-            return Err(FormatError::LimitExceeded("saved thumbnail exceeds the 64 MiB read limit".into()));
+        if previews.iter().any(|(name, bytes)| *name == THUMB && bytes.len() > THUMB_READ_LIMIT) {
+            return Err(FormatError::LimitExceeded(format!("saved thumbnail exceeds the {} MiB read limit", THUMB_READ_LIMIT >> 20)));
         }
         let manifest = Manifest {
             format_version: FORMAT_VERSION,
@@ -917,7 +912,7 @@ fn gc_target(relative: &str) -> Result<GcDir<'_>> {
     })
 }
 
-/// Crash-safe replace of one file (see [`crate::atomic`]).
+/// Crash-safe replace of one file ([`li_fs::atomic_write`]).
 pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     li_fs::atomic_write(path, data)?;
     Ok(())
@@ -936,8 +931,8 @@ fn a_zstd_window_past_the_limit_is_a_limit_not_corruption() {
     assert_eq!(decompress_bounded(&frame(0), 100, None, "tile").unwrap(), Vec::<u8>::new());
 }
 
-/// Upstream 2d5a7497: once cleanup has pinned the bundle's directories, swapping `tiles` for a
-/// symlink to another directory cannot make it delete a same-named file there.
+/// Once cleanup has pinned the bundle's directories, swapping `tiles` for a symlink to another
+/// directory cannot make it delete a same-named file there.
 #[cfg(all(test, unix))]
 #[test]
 fn gc_pinned_directory_handles_resist_subdirectory_swap() {

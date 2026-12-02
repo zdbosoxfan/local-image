@@ -1,6 +1,6 @@
 //! Engine tests: the language registry, catalog parsing and lookups of both catalogs, plural
-//! rules, locale tags, the compile-checked format strings, and the parity goldens. Coverage
-//! tests that need a shell's own sources or windows live in that shell's crate.
+//! rules, locale tags and the compile-checked format strings. Coverage tests that need a
+//! shell's own sources or windows live in that shell's crate.
 
 use crate::catalog::{Catalog, parse_entries, placeholders};
 use crate::*;
@@ -264,6 +264,18 @@ fn bundled_catalogs_are_consistent() {
     }
 }
 
+/// An installed app has no docs folder, so no message sends the user to a file under `docs/`.
+#[test]
+fn no_message_points_at_a_docs_file() {
+    for l in Lang::ALL {
+        for domain in [Domain::Editor, Domain::Library] {
+            for (_, src, tr) in parse_entries(l.catalog_source(domain)).0 {
+                assert!(!src.contains("docs/") && !tr.contains("docs/"), "{}: {src:?}", l.code());
+            }
+        }
+    }
+}
+
 #[test]
 fn mixer_brush_ui_strings_have_translations_in_every_registered_language() {
     const STRINGS: &[&str] = &["Mixer Brush", "Mixer Brush Tool", "Wet", "Load", "Mix", "Flow", "Sample All Layers"];
@@ -434,73 +446,9 @@ fn builtin_labels_translate_only_stock_names() {
     });
 }
 
-// parity: one engine, every string as before
-
-/// FNV-1a over a catalog's (source, translation) pairs in source order.
-fn digest<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> (usize, u64) {
-    let mut pairs: Vec<_> = pairs.into_iter().collect();
-    pairs.sort_unstable();
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for (source, translation) in &pairs {
-        for byte in source.bytes().chain([0]).chain(translation.bytes()).chain([0]) {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-    (pairs.len(), hash)
-}
-
-/// Golden: the Library catalogs and format strings, converted from
-/// `lc-ui-egui/locales/*.json` to TSV, hold exactly the JSON's messages (count and FNV-1a of the
-/// sorted pairs, computed from the JSON files before they were deleted). Regenerate (or delete
-/// this test) when the next translation pass edits `catalogs/library`.
-#[test]
-fn library_catalogs_match_the_json_they_replaced() {
-    const GOLDEN: &[(&str, usize, u64)] = &[
-        ("cs", 1588, 0x164bdfce376302ac),
-        ("cs-formats", 141, 0xfb56968e3228aa7f),
-        ("de", 1588, 0x140191e69d30adc6),
-        ("de-formats", 141, 0x930f5b4c22202dba),
-        ("es", 1588, 0xef865755126c2c5c),
-        ("es-formats", 141, 0x99c19f2c12994f8f),
-        ("fr", 1588, 0x43b2a963728cbdc4),
-        ("fr-formats", 141, 0x85a9f25ec1e5c04a),
-        ("id", 1588, 0x4be022def7fc8da0),
-        ("id-formats", 141, 0x6d1ccc37a77cdd76),
-        ("it", 1588, 0x3ac92ecfb741717a),
-        ("it-formats", 141, 0xe97ee9a4df104e89),
-        ("ja", 1588, 0x64342cece04a34bf),
-        ("ja-formats", 141, 0x8fa915f293f885fa),
-        ("ko", 1588, 0x339ebaababae11b3),
-        ("ko-formats", 141, 0x0c5fc82084c87a70),
-        ("pt-br", 1588, 0xb4a89cb51a767215),
-        ("pt-br-formats", 141, 0x5d36ca4f42d1146a),
-        ("ru", 1588, 0x8bba3d7ff7a2804e),
-        ("ru-formats", 141, 0xf8bbef8dfd55d501),
-        ("zh-hans", 1588, 0x59205cff35e629f7),
-        ("zh-hans-formats", 141, 0xe30832510c840b64),
-        ("zh-hant", 1588, 0x0ba54315590834e9),
-        ("zh-hant-formats", 141, 0xd4ab8a057a8114cc),
-    ];
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("catalogs/library");
-    let mut checked = 0;
-    for language in Lang::ALL.into_iter().filter(|language| *language != Lang::En) {
-        let code = language.code();
-        let (count, hash) = GOLDEN.iter().find(|(name, ..)| *name == code).map(|(_, n, h)| (*n, *h)).expect("golden for every language");
-        assert_eq!(digest(library_entries(language)), (count, hash), "{code}: the Library catalog changed");
-        let name = format!("{code}-formats");
-        let golden = GOLDEN.iter().find(|(n, ..)| *n == name).map(|(_, n, h)| (*n, *h)).expect("golden for every format catalog");
-        let text = std::fs::read_to_string(dir.join(format!("{name}.tsv"))).expect("format catalog");
-        let (entries, errors) = parse_entries(&text);
-        assert!(errors.is_empty(), "{name}: {errors:?}");
-        assert_eq!(digest(entries.iter().map(|(_, s, t)| (s.as_str(), t.as_str()))), golden, "{name}: the format strings changed");
-        checked += 2;
-    }
-    assert_eq!(checked, GOLDEN.len(), "every converted catalog is checked");
-}
-
 /// The two catalogs stay separate, so a string both halves show keeps each half's wording
-/// (Japanese "Exposure" reads 露出 in Develop and 露光量 in Compositing, as before the merge), and
-/// a string only one half translates is not borrowed by the other (no new translations).
+/// (Japanese "Exposure" reads 露出 in Develop and 露光量 in Compositing), and a string only one
+/// half translates is not borrowed by the other.
 #[test]
 fn each_half_keeps_its_own_catalog() {
     assert_eq!(library::tr(Lang::Ja, "Exposure"), "露出");
@@ -520,8 +468,7 @@ fn each_half_keeps_its_own_catalog() {
     }
 }
 
-/// The one language registry keeps both old lookups' answers for every code and the tags
-/// each engine resolved, and the settings file still stores the code.
+/// The language registry round-trips every code and tag, and the settings file stores the code.
 #[test]
 fn one_registry_resolves_both_engines_codes() {
     for language in Lang::ALL {
@@ -532,7 +479,7 @@ fn one_registry_resolves_both_engines_codes() {
         assert_eq!(saved, format!("\"{}\"", language.code()));
         assert_eq!(serde_json::from_str::<Lang>(&saved).expect("deserialize"), language);
     }
-    // Lenient codes in saved settings, as the Library accepted them.
+    // Saved settings accept a lenient region tag.
     assert_eq!(serde_json::from_str::<Lang>("\"zh-TW\"").expect("tag"), Lang::ZhHant);
     assert!(serde_json::from_str::<Lang>("\"xx\"").is_err());
     // The registry rows are indexed by variant: `ALL`, the rows and the variants agree.
@@ -543,4 +490,19 @@ fn one_registry_resolves_both_engines_codes() {
     assert_eq!(codes, ["en", "ja", "zh-hans", "zh-hant", "es", "ru", "cs", "fr", "id", "ko", "de", "pt-br", "it"]);
     let scripts: Vec<&str> = Lang::ALL.into_iter().map(Lang::script).collect();
     assert_eq!(scripts, ["Latn", "Jpan", "Hans", "Hant", "Latn", "Cyrl", "Latn", "Latn", "Latn", "Kore", "Latn", "Latn", "Latn"]);
+}
+
+/// ISO times are read by their separators, not by fixed offsets alone: a minute-precision time
+/// keeps its zone suffix intact and a truncated or misplaced time is rejected.
+#[test]
+fn iso_times_are_read_by_their_separators() {
+    use crate::calendar::{iso_seconds, normalize_iso, shift_iso};
+    assert_eq!(iso_seconds("2026-04-01T10:00+02:00"), iso_seconds("2026-04-01T10:00:00"));
+    assert_eq!(shift_iso("2026-04-01T10:00+02:00", 60).as_deref(), Some("2026-04-01T10:01:00+02:00"));
+    assert_eq!(normalize_iso("2026-04-01T99"), None);
+    assert_eq!(normalize_iso("2026-04-01T10:00:0"), None);
+    assert_eq!(iso_seconds("2026/04/01"), None);
+    assert_eq!(iso_seconds("2026-04-01T10-00-00"), None);
+    assert_eq!(normalize_iso("2026-04-01").as_deref(), Some("2026-04-01T00:00:00"));
+    assert_eq!(normalize_iso(" 2026-04-01 10:05 ").as_deref(), Some("2026-04-01T10:05:00"));
 }

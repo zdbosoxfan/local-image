@@ -20,12 +20,12 @@ fn samples() -> Vec<(Format, Vec<u8>)> {
             v.push((f, encode(&img, f, &EncodeOptions::default()).unwrap()));
         }
     }
-    // Read-only formats: Apple-encoded HEIC from `corpus/heif` (`cargo xtask corpus --heif`), a
+    // Read-only formats: Apple-encoded HEIC from `corpus/heif` (copied in by hand), a
     // single picture and a grid of tiles.
     #[cfg(all(feature = "corpus", feature = "heif"))]
     for name in ["rgb-strips-96.heic", "checker-1024.heic"] {
         let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/heif/heic-rs").join(name);
-        let bytes = std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}: run `cargo xtask corpus --all`", p.display()));
+        let bytes = std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", p.display()));
         v.push((Format::Heif, bytes));
     }
     // Extra variants: interlaced PNG, ASCII PNM, CMYK JPEG.
@@ -64,7 +64,7 @@ fn truncated_files_mostly_error() {
             let r = decode_as_with(f, &bytes[..bytes.len() / 2], &tight());
             assert!(r.is_err(), "{f:?} decoded half a file");
         }
-        // JPEG decodes leniently (the missing part grey) but never silently (#518).
+        // JPEG decodes leniently (the missing part grey) but never silently.
         if f == Format::Jpeg {
             match decode_as_with(f, &bytes[..bytes.len() / 2], &tight()) {
                 Ok(img) => assert_eq!(img.warnings, [DecodeWarning::Truncated { format: f }]),
@@ -260,8 +260,8 @@ fn tiff_fixture_decodes() {
     assert_eq!((img.width(), img.height()), (1, 1));
 }
 
-/// Regression: an empty SampleFormat tag made the tiff 0.10 decoder index an empty list
-/// (`index out of bounds: the len is 0`). Found by mutation fuzzing; fixed by tiff 0.11.
+/// An empty SampleFormat tag is an error, not an index into an empty list
+/// (`index out of bounds: the len is 0`).
 #[test]
 fn tiff_empty_sample_format_is_an_error() {
     let bytes = tiny_tiff(&[(339, 3, 0, 0)]);

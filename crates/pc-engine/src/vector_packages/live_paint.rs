@@ -94,7 +94,7 @@ fn preflight(doc: &Document, ids: &[LayerId]) -> Result<()> {
         }
         let layer = doc.layer(*id).ok_or(EngineError::NoLayer(*id))?;
         if !layer.visible || layer.clipped || layer.mask.is_some() || layer.vector_mask.is_some() || layer.vector.clip.is_some() {
-            return Err(error("paint targets must be visible and have projected clipping/masks"));
+            return Err(error("paint targets must be visible and have no clipping or masks"));
         }
         if !matches!(layer.content, LayerContent::Shape(_)) && evaluator::read_spec(layer).map_err(error)?.is_none() {
             return Err(error("paint targets must be curves or live paint groups"));
@@ -345,7 +345,8 @@ fn flood(doc: &mut Document, g: &Gesture, raw: &[[f64; 2]], paint: &Fill, option
         } else {
             shape.path.clone()
         };
-        let mut appearance = filled(&original)?;
+        let original_fill = filled(&original)?;
+        let mut appearance = original_fill.clone();
         let opaque = matches!(paint, Fill::Solid(c) if c.alpha == 1.);
         if opaque || options.mode == FillMode::Knockout {
             appearance.items.clear();
@@ -356,31 +357,21 @@ fn flood(doc: &mut Document, g: &Gesture, raw: &[[f64; 2]], paint: &Fill, option
         // when a transparent new face inherits the old fill stack.
         let mut base_fill = original.clone();
         base_fill.id = next_id(doc, &mut next)?;
-        base_fill.opacity = 1.;
-        base_fill.fill_opacity = 1.;
-        base_fill.effects = Default::default();
-        base_fill.blend = photocraft_doc::BlendMode::Normal;
-        base_fill.vector.appearance = Some(filled(&original)?);
+        plain_compositing(&mut base_fill);
         if let LayerContent::Shape(s) = &mut base_fill.content {
             s.path = remainder;
-            s.live = None;
-            s.psd_raw = None;
-            s.cache = None;
-            photocraft_vector::appearance::mirror_legacy(s, base_fill.vector.appearance.as_ref().ok_or_else(|| error("flood appearance missing"))?);
+            clear_shape_caches(s);
+            photocraft_vector::appearance::mirror_legacy(s, &original_fill);
         }
+        base_fill.vector.appearance = Some(original_fill);
         let mut base_stroke = original.clone();
         base_stroke.id = next_id(doc, &mut next)?;
-        base_stroke.opacity = 1.;
-        base_stroke.fill_opacity = 1.;
-        base_stroke.effects = Default::default();
-        base_stroke.blend = photocraft_doc::BlendMode::Normal;
+        plain_compositing(&mut base_stroke);
         let mut stroke_app = original.vector.appearance.clone().unwrap_or_else(|| photocraft_vector::appearance::legacy_appearance(shape));
         stroke_app.items.retain(|i| matches!(i, AppearanceItem::Stroke(_)));
         base_stroke.vector.appearance = Some(stroke_app.clone());
         if let LayerContent::Shape(s) = &mut base_stroke.content {
-            s.live = None;
-            s.psd_raw = None;
-            s.cache = None;
+            clear_shape_caches(s);
             photocraft_vector::appearance::mirror_legacy(s, &stroke_app);
         }
         let mut face = original.clone();
@@ -397,10 +388,7 @@ fn flood(doc: &mut Document, g: &Gesture, raw: &[[f64; 2]], paint: &Fill, option
         let mut group = original.clone();
         group.vector = Default::default();
         let children = if options.insertion == Insertion::Inside {
-            face.opacity = 1.;
-            face.fill_opacity = 1.;
-            face.effects = Default::default();
-            face.blend = photocraft_doc::BlendMode::Normal;
+            plain_compositing(&mut face);
             vec![base_fill, face.clone(), base_stroke]
         } else {
             vec![base_fill, base_stroke]
@@ -413,6 +401,17 @@ fn flood(doc: &mut Document, g: &Gesture, raw: &[[f64; 2]], paint: &Fill, option
         }
     }
     Ok(out)
+}
+fn plain_compositing(layer: &mut Layer) {
+    layer.opacity = 1.;
+    layer.fill_opacity = 1.;
+    layer.effects = Default::default();
+    layer.blend = photocraft_doc::BlendMode::Normal;
+}
+fn clear_shape_caches(shape: &mut ShapeLayer) {
+    shape.live = None;
+    shape.psd_raw = None;
+    shape.cache = None;
 }
 pub fn prepare(s: &Session, request: &Request) -> Result<Preview> {
     let g = Gesture::from_capture(s, request.capture.clone())?;
@@ -448,12 +447,16 @@ fn prepare_gesture(s: &Session, request: &Request, g: &Gesture) -> Result<Previe
                     }
                 }
                 for i in hits {
-                    spec.set_edge(g.graph.edges[i].signature.clone(), paint.clone().map(|p| ShapeStroke { paint: p, width: *width, ..Default::default() }))
-                        .map_err(error)?;
+                    evaluator::set_edge(
+                        &mut spec,
+                        g.graph.edges[i].signature.clone(),
+                        paint.clone().map(|p| ShapeStroke { paint: p, width: *width, ..Default::default() }),
+                    )
+                    .map_err(error)?;
                 }
             } else {
                 for i in g.graph.touched(&pts).map_err(error)? {
-                    spec.set_face(g.graph.faces[i].signature.clone(), paint.clone()).map_err(error)?;
+                    evaluator::set_face(&mut spec, g.graph.faces[i].signature.clone(), paint.clone()).map_err(error)?;
                 }
             }
             if spec == g.spec {
@@ -485,7 +488,7 @@ fn prepare_gesture(s: &Session, request: &Request, g: &Gesture) -> Result<Previe
                     && let Some(old_i) = old_graph.face_at(Point::new(p.x, p.y)).map_err(error)?
                 {
                     let paint = old_graph.face_paint(old_i, old_sources, &old_spec).map_err(error)?;
-                    spec.set_face(g.graph.faces[i].signature.clone(), paint).map_err(error)?;
+                    evaluator::set_face(&mut spec, g.graph.faces[i].signature.clone(), paint).map_err(error)?;
                 }
             }
             // An added path may split an existing painted edge into several branches.
@@ -497,7 +500,7 @@ fn prepare_gesture(s: &Session, request: &Request, g: &Gesture) -> Result<Previe
                 for (i, old_edge) in old_graph.edges.iter().enumerate().filter(|(_, e)| e.source == edge.source) {
                     if ops::nearest(&old_edge.path, Point::new(p.x, p.y)).map_err(error)?.is_some_and(|(_, _, _, _, d)| d < 0.01) {
                         let stroke = old_graph.edge_paint(i, old_sources, &old_spec).map_err(error)?;
-                        spec.set_edge(edge.signature.clone(), stroke).map_err(error)?;
+                        evaluator::set_edge(&mut spec, edge.signature.clone(), stroke).map_err(error)?;
                         break;
                     }
                 }
@@ -526,7 +529,6 @@ fn prepare_gesture(s: &Session, request: &Request, g: &Gesture) -> Result<Previe
             ids
         }
     };
-    request.capture.check(s)?;
     // Cache budget is checked before allocations, and only missing/generated caches rebuild.
     photocraft_vecfx::blend::prepare_caches(&mut model).map_err(error)?;
     let display = evaluator::project_document(&model).map_err(error)?;
@@ -558,7 +560,6 @@ pub fn commit(s: &mut Session, request: &Request) -> Result<Vec<LayerId>> {
     if !preview.changed {
         return Ok(preview.layers);
     }
-    request.capture.check(s)?;
     let ids = preview.layers;
     let selected = ids.last().copied();
     let max = photocraft_vecfx::blend::max_document_id(&preview.model);

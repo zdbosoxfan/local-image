@@ -3,8 +3,13 @@
 //! Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors.
 //! Paint order is bottom to top. An explicit empty stack means no paint; None means legacy paint.
 
+use crate::effects::yes;
+use crate::serde_defaults::{is_false, is_one, is_true, is_zero, one};
 use crate::{BlendMode, Fill, ShapeStroke};
 use serde::{Deserialize, Serialize};
+
+/// Most items one appearance stack may hold, for editing, saving and loading alike.
+pub const MAX_ITEMS: usize = 128;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Appearance {
@@ -117,44 +122,14 @@ pub enum StrokeGradientMode {
 fn normal() -> BlendMode {
     BlendMode::Normal
 }
-fn one() -> f32 {
-    1.0
-}
-fn yes() -> bool {
-    true
-}
-fn is_one(x: &f32) -> bool {
-    *x == 1.0
-}
 fn is_normal(x: &BlendMode) -> bool {
     *x == BlendMode::Normal
-}
-fn is_true(x: &bool) -> bool {
-    *x
-}
-fn is_false(x: &bool) -> bool {
-    !*x
 }
 fn is_arrow_scale(x: &[f64; 2]) -> bool {
     *x == [1.0; 2]
 }
 fn is_object_gradient(x: &StrokeGradientMode) -> bool {
     *x == StrokeGradientMode::Object
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn vector_appearance_missing_options_use_editable_defaults() {
-        let s: StrokeItem = serde_json::from_str("{}").unwrap();
-        assert_eq!(s, StrokeItem::default());
-        let f: FillItem = serde_json::from_value(serde_json::json!({"paint": Fill::Solid(crate::Color::BLACK)})).unwrap();
-        assert!(f.visible);
-        assert_eq!(f.opacity, 1.0);
-        let a = Appearance { items: vec![AppearanceItem::Fill(f), AppearanceItem::Stroke(s)] };
-        assert_eq!(a, serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap());
-    }
 }
 
 /// A native editable bicubic gradient mesh in document coordinates.
@@ -176,11 +151,8 @@ pub struct GradientMesh {
     pub points: Vec<MeshPoint>,
     #[serde(default = "yes")]
     pub dither: bool,
-    #[serde(default, skip_serializing_if = "mesh_seed_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub seed: u32,
-}
-fn mesh_seed_zero(seed: &u32) -> bool {
-    *seed == 0
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MeshFillItem {
@@ -191,4 +163,19 @@ pub struct MeshFillItem {
     pub blend: BlendMode,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub visible: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn vector_appearance_missing_options_use_editable_defaults() {
+        let s: StrokeItem = serde_json::from_str("{}").unwrap();
+        assert_eq!(s, StrokeItem::default());
+        let f: FillItem = serde_json::from_value(serde_json::json!({"paint": Fill::Solid(crate::Color::BLACK)})).unwrap();
+        assert!(f.visible);
+        assert_eq!(f.opacity, 1.0);
+        let a = Appearance { items: vec![AppearanceItem::Fill(f), AppearanceItem::Stroke(s)] };
+        assert_eq!(a, serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap());
+    }
 }

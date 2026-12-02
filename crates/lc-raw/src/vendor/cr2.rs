@@ -337,7 +337,7 @@ pub(crate) mod tests {
         assert_eq!(&le[71..75], &[1988, 745, 745, 1641]);
         let wb = wb_from_color_balance(&le).unwrap();
         assert!((wb[0] - 1988.0 / 745.0).abs() < 1e-5 && wb[1] == 1.0 && (wb[2] - 1641.0 / 745.0).abs() < 1e-5);
-        // read as single bytes (the old behaviour) nothing is plausible
+        // read as single bytes, nothing is plausible
         assert!(wb_from_color_balance(&b.iter().map(|&x| u64::from(x)).collect::<Vec<_>>()).is_none());
         // big-endian note: same words, bytes swapped
         let mut be = b.clone();
@@ -348,7 +348,7 @@ pub(crate) mod tests {
         assert_eq!(words(&Value::Undefined(vec![1, 0, 2]), ByteOrder::Little), vec![1]);
     }
 
-    /// A maker note holding only `ColorData` (`0x4001`) as `ty` (3 = SHORT, 7 = UNDEFINED) with `n` values, a plain
+    /// A maker note holding only `ColorData` (`0x4001`): `data` as type `ty` (3 = SHORT, 7 = UNDEFINED), in a plain
     /// IFD whose value offset is relative to the TIFF header (patched once the note's position is known).
     fn note_with_color_data(ty: u16, data: &[u8]) -> Vec<u8> {
         let count = if ty == 3 { data.len() / 2 } else { data.len() } as u32;

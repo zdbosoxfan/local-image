@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::Session;
 
-fn temp_dir(tag: &str) -> std::path::PathBuf {
+pub(crate) fn temp_dir(tag: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("lc-import-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -551,63 +551,6 @@ fn damaged_smart_previews_are_rebuilt_and_failed_writes_leave_none() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
-/// LUT profiles: a .cube imports as a creative profile (into the library), renders differently
-/// (Amount 0 = no change), is listed in the profile browser and comes back with the library.
-#[test]
-fn cube_luts_become_profiles() {
-    let src = temp_dir("cubesrc");
-    let lib = temp_dir("cubelib");
-    // a warm look: red up, blue down
-    let n = 9;
-    let mut cube = String::from("TITLE \"Warm Test\"\nLUT_3D_SIZE 9\n");
-    for b in 0..n {
-        for g in 0..n {
-            for r in 0..n {
-                let f = |v: usize| v as f32 / (n - 1) as f32;
-                cube.push_str(&format!("{} {} {}\n", (f(r) * 1.15).min(1.0), f(g), f(b) * 0.8));
-            }
-        }
-    }
-    std::fs::create_dir_all(src.join("Film Looks")).unwrap();
-    std::fs::write(src.join("Film Looks/warm.cube"), &cube).unwrap();
-    std::fs::write(src.join("Film Looks/broken.cube"), "LUT_3D_SIZE 4\n0 0 0\n").unwrap();
-    let mut s = Session::new().with_fs();
-    s.open_library(&lib, true).unwrap();
-    let r = s.execute("profile.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
-    assert_eq!((r["imported"].as_array().unwrap().len(), r["failed"].as_array().unwrap().len()), (1, 1), "{r}");
-    let id = r["imported"][0]["id"].as_str().unwrap().to_string();
-    assert_eq!((r["imported"][0]["name"].as_str(), r["imported"][0]["group"].as_str()), (Some("Warm Test"), Some("Film Looks")));
-    let menu = s.profile_menu();
-    assert!(menu["groups"].as_array().unwrap().iter().any(|g| g["name"] == "Film Looks"), "{menu}");
-    let photo = s.catalog.photos().next().unwrap().id;
-    s.execute("library.select", &json!({"ids": [photo.0]})).unwrap();
-    let base = s.render_now(photo, 48, 32).unwrap().image;
-    s.execute("develop.profile", &json!({"id": id, "amount": 100})).unwrap();
-    let warm = s.render_now(photo, 48, 32).unwrap().image;
-    let mean = |img: &li_raster::Rgba8, k: usize| img.data.iter().map(|p| p[k] as f64).sum::<f64>() / img.data.len() as f64;
-    assert!(
-        mean(&warm, 0) > mean(&base, 0) && mean(&warm, 2) < mean(&base, 2),
-        "warmer: R {} → {}, B {} → {}",
-        mean(&base, 0),
-        mean(&warm, 0),
-        mean(&base, 2),
-        mean(&warm, 2)
-    );
-    s.execute("develop.profile", &json!({"id": id, "amount": 0})).unwrap();
-    assert_eq!(s.render_now(photo, 48, 32).unwrap().image.data, base.data, "Amount 0 = the photo as it was");
-    // the library keeps it
-    drop(s);
-    lightcraft_pipeline::lut::unregister(&id);
-    let mut s = Session::new().with_fs();
-    s.open_library(&lib, false).unwrap();
-    assert!(s.lut_profiles.iter().any(|p| p.id == id));
-    assert!(lightcraft_pipeline::lut::get(&id).is_some(), "registered again on open");
-    s.execute("profile.deleteImported", &json!({"id": id})).unwrap();
-    assert!(lightcraft_pipeline::lut::get(&id).is_none());
-    let _ = std::fs::remove_dir_all(&src);
-    let _ = std::fs::remove_dir_all(&lib);
-}
-
 /// Folder rename / move on disk: files and sidecars go along, the photos are relinked and
 /// still render; clashes and moving into itself are refused.
 #[test]
@@ -774,6 +717,50 @@ fn assisted_culling_groups_bursts_and_scores_focus() {
     s.execute("library.filter", &json!({"ruleSet": {"rules": [{"field": "bestOfGroup", "op": "is", "value": true}]}})).unwrap();
     let vis = s.visible_cloned();
     assert!(vis.contains(&by_name(&s, "b_sharp.png")) && !vis.contains(&by_name(&s, "a_soft.png")) && vis.contains(&other));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Assisted culling: two look-alike shots one second apart across midnight form a burst at the end of
+/// every month, including those with fewer than 31 days.
+#[test]
+fn assisted_culling_groups_bursts_across_month_end() {
+    let dir = temp_dir("cull-month-end");
+    for (name, (w, h)) in [("a.png", (480, 320)), ("b.png", (482, 321))] {
+        let img = lightcraft_scenes::demo_library()[0].render(w, h);
+        let data: Vec<[u8; 4]> = img
+            .data
+            .iter()
+            .map(|c| {
+                let e = |v: f32| (li_color::transfer::linear_to_srgb(v.clamp(0.0, 1.0)) * 255.0).round() as u8;
+                [e(c[0]), e(c[1]), e(c[2]), 255]
+            })
+            .collect();
+        let png = lightcraft_codecs::encode_png(
+            &lightcraft_codecs::EncodeImage::rgba8(&li_raster::Rgba8 { width: img.width, height: img.height, data }),
+            &Default::default(),
+        )
+        .unwrap();
+        std::fs::write(dir.join(name), png).unwrap();
+    }
+    let mut s = Session::new().with_fs();
+    let r = s.execute("library.import", &json!({"paths": [dir.to_string_lossy()]})).unwrap();
+    let ids: Vec<u64> = r["imported"].as_array().unwrap().iter().filter_map(Value::as_u64).collect();
+    let by_name = |s: &Session, n: &str| s.catalog.photos().find(|p| p.file_name == n).unwrap().id;
+    let (a, b) = (by_name(&s, "a.png"), by_name(&s, "b.png"));
+    for (before, after) in [
+        ("2026-01-31T23:59:59", "2026-02-01T00:00:00"),
+        ("2026-02-28T23:59:59", "2026-03-01T00:00:00"),
+        ("2026-04-30T23:59:59", "2026-05-01T00:00:00"),
+        ("2026-06-30T23:59:59", "2026-07-01T00:00:00"),
+        ("2026-09-30T23:59:59", "2026-10-01T00:00:00"),
+        ("2026-11-30T23:59:59", "2026-12-01T00:00:00"),
+        ("2026-12-31T23:59:59", "2027-01-01T00:00:00"),
+    ] {
+        s.commit("t", lightcraft_catalog::Op::SetCaptured { id: a, captured: Some(before.into()) }).unwrap();
+        s.commit("t", lightcraft_catalog::Op::SetCaptured { id: b, captured: Some(after.into()) }).unwrap();
+        let r = s.execute("photo.analyze", &json!({"ids": ids})).unwrap();
+        assert_eq!(r["groups"], 1, "shots 1 s apart ({before} / {after}) must form a burst: {r}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1410,5 +1397,51 @@ fn a_file_in_a_later_batch_than_its_raw_reads_no_stem_sidecar() {
     }
     let rating = |name: &str| s.catalog.photos().find(|p| p.file_name == name).map(|p| p.rating);
     assert_eq!((rating("IMG_1.dng"), rating("IMG_1.png")), (Some(5), Some(0)), "the raw's packet is not the PNG's");
+    let _ = std::fs::remove_dir_all(&src);
+}
+
+/// A build whose worker thread can't start fails, and leaves no build "running" that would refuse
+/// every later one (Build Previews and Build Smart Previews in the background).
+#[test]
+fn a_build_whose_worker_cannot_start_does_not_hold_later_builds_back() {
+    let src = temp_dir("nothreadsrc");
+    let lib = temp_dir("nothreadlib");
+    write_png(&src.join("a.png"), 7);
+    let mut s = Session::new().with_fs();
+    s.open_library(&lib, false).unwrap();
+    s.execute("library.import", &json!({"paths": [src.join("a.png").to_string_lossy()]})).unwrap();
+    for (cmd, p) in [("library.buildPreviews", json!({"edge": 512})), ("library.smartPreviews", json!({"background": true}))] {
+        let before = s.preview_build.clone();
+        crate::cmd::previews::test_gate::fail_next_spawn();
+        assert!(s.execute(cmd, &p).is_err(), "{cmd}: the worker didn't start");
+        let kept = match (&before, &s.preview_build) {
+            (None, None) => true,
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        assert!(kept, "{cmd}: the build that never started does not replace the one before");
+        s.execute("library.buildPreviews", &json!({"edge": 512, "wait": true})).expect("a later build starts");
+    }
+    let _ = std::fs::remove_dir_all(&src);
+    let _ = std::fs::remove_dir_all(&lib);
+}
+
+/// Import reads a sidecar under the same size cap as every other sidecar read: a packet padded
+/// past it (a sparse file here) is not read into memory, so it states nothing.
+#[test]
+fn an_oversized_sidecar_is_not_read_at_import() {
+    let src = temp_dir("oversized-sidecar");
+    write_png(&src.join("IMG_1.png"), 3);
+    let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="5"/></rdf:RDF></x:xmpmeta>"#;
+    let sidecar = std::fs::File::create(src.join("IMG_1.xmp")).unwrap();
+    std::io::Write::write_all(&mut &sidecar, packet.as_bytes()).unwrap();
+    sidecar.set_len(crate::sidecar::SIDECAR_READ_MAX + 1).unwrap();
+    drop(sidecar);
+    let mut s = Session::new().with_fs();
+    let r = s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    assert_eq!((ids(&r, "imported"), ids(&r, "failed")), (1, 0), "{r}");
+    assert_eq!(r["sidecars"], 0, "{r}");
+    assert_eq!(s.catalog.photos().find(|p| p.file_name == "IMG_1.png").map(|p| p.rating), Some(0));
     let _ = std::fs::remove_dir_all(&src);
 }

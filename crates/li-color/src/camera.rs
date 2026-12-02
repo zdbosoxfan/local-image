@@ -368,8 +368,8 @@ mod tests {
 
     #[test]
     fn triple_illuminant_weights_match_adobe_sdk_reference() {
-        // Original SDK dng_temperature + CalculateTripleIlluminantWeights compiled externally
-        // under target/refvec/dng-triple, pinned Android Adobe SDK de700ad461e35af50b28b861943a0b0753b10929.
+        // Reference values from Adobe DNG SDK dng_temperature + CalculateTripleIlluminantWeights
+        // (Android mirror) commit de700ad461e35af50b28b861943a0b0753b10929; see tests/fixtures/README.md.
         let c = triple_color();
         for (xy, expected) in [
             (Xy::new(0.4476, 0.4074), [1.0, 0.0, 0.0]),
@@ -410,8 +410,8 @@ mod tests {
             Some(Mat3([[0.7 * x, 0.2 * x, 0.1 * x], [0.1, 0.8, 0.1], [0.2 * z, 0.1 * z, 0.7 * z]])),
         ];
         c.forward_matrix_3 = Some(Mat3([[0.6 * x, 0.3 * x, 0.1 * x], [0.1, 0.7, 0.2], [0.3 * z, 0.2 * z, 0.5 * z]]));
-        // Original SDK FindXYZtoCamera_Triple and SetWhiteXY's forward-matrix block,
-        // compiled independently in target/refvec/dng-triple/forward_reference.cpp.
+        // Reference values from Adobe DNG SDK FindXYZtoCamera_Triple and SetWhiteXY's
+        // forward-matrix block at the same commit (see tests/fixtures/README.md).
         let expected_sdk = Mat3([
             [0.7376292802528215, 0.1689540454013967, 0.18306682359750376],
             [0.16688305452612887, 0.9485408530249334, 0.19353204761596285],

@@ -1,9 +1,9 @@
 //! Optional frame composer on native pc-text advances and glyph runs.
 //!
-//! No alternate shaper/renderer is used. The disabled route is the native layout exactly.
-//! Bidi, vertical, tabs, discretionary/dictionary hyphenation and complex-script breaking
-//! remain native until a cluster-safe adapter for those cases is audited. The caller persists
-//! Options beside TextLayer and selects this hook during cache refresh.
+//! Lines are shaped and rendered by the native engine; when disabled, the result is the native
+//! layout exactly. Bidi, vertical, warped, tab, soft-hyphen, hyphenated and complex-script text
+//! falls back to native layout. The caller persists Options beside TextLayer and selects this
+//! hook during cache refresh.
 use std::ops::Range;
 
 use crate::{TextEngine, layout::TextLayout};
@@ -14,7 +14,7 @@ use photocraft_doc::{
 
 pub mod breaker;
 
-/// Cluster advance adapter for the pinned DesignCraft breaker; not a new glyph stack.
+/// One native cluster's advance and break properties, as input to the DesignCraft breaker.
 #[derive(Clone, Debug)]
 pub struct Glyph {
     pub ch: char,
@@ -134,23 +134,6 @@ fn complex(t: &TextLayer) -> bool {
                 || matches!(c as u32, 0x590..=0x8ff | 0xe00..=0x109f | 0x1780..=0x17ff | 0x2028..=0x202e | 0x2066..=0x2069)
         })
 }
-fn paragraph_ranges(text: &str) -> Vec<Range<usize>> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut chars = text.char_indices().peekable();
-    while let Some((at, c)) = chars.next() {
-        if c == '\r' || c == '\n' {
-            out.push(start..at);
-            start = at + 1;
-            if c == '\r' && chars.peek().is_some_and(|(_, c)| *c == '\n') {
-                chars.next();
-                start += 1;
-            }
-        }
-    }
-    out.push(start..text.len());
-    out
-}
 fn paragraph_style(t: &TextLayer, at: usize) -> ParagraphStyle {
     let mut end = 0;
     let runs = t.paragraph_runs();
@@ -210,7 +193,8 @@ pub fn compose(engine: &mut TextEngine, t: &TextLayer, dpi: f32, options: Option
     let mut pending_space = 0.0;
     let mut overflow = None;
     let mut exhausted = false;
-    for (pi, range) in paragraph_ranges(&t.text).into_iter().enumerate() {
+    for (pi, range) in crate::layout::split_paragraphs(&t.text).into_iter().enumerate() {
+        let range = range.start..range.start + t.text[range].trim_end_matches(['\r', '\n']).len();
         let ps = paragraph_style(t, range.start);
         let part = slice(t, range.clone(), &ps);
         let shaped = engine.layout(&part, dpi);
@@ -401,7 +385,7 @@ fn position_line(line: &mut TextLayout, text: &str, target: f32, align: TextAlig
     width - left_hang - right_hang
 }
 
-/// Use the existing rasterizer with a bounded allocation, then retain document pixels only.
+/// Rasterize with the native renderer under a pixel budget, keeping only pixels inside `clip`.
 /// Huge transformed ink is rejected before raster allocation, including sparse offscreen text.
 pub fn render_bounded(
     composition: &Composition,
