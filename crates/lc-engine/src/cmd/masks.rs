@@ -272,11 +272,11 @@ fn point_param(p: &Value, c: &str) -> Result<Point> {
 }
 
 /// The component a pick corrects: `component` when given (it must be of the kind `is` matches),
-/// else the mask's last of that kind (`what` names it in the refusals).
+/// else the mask's last of that kind (`what` names the kind in the refusals).
 fn picked_component(m: &Mask, p: &Value, is: fn(&MaskShape) -> bool, what: &str, c: &str) -> Result<usize> {
     match optional_index(p, "component", c)? {
         Some(k) if m.components.get(k).is_some_and(|x| is(&x.shape)) => Ok(k),
-        Some(k) => Err(bad(c, format!("component {k} is not {what}"))),
+        Some(k) => Err(bad(c, format!("component {k} is no {what}"))),
         None => m.components.iter().rposition(|x| is(&x.shape)).ok_or_else(|| bad(c, format!("the mask has no {what} (add one first)"))),
     }
 }
@@ -288,7 +288,7 @@ fn object_picks(s: &Session, p: &Value, c: &str) -> Result<crate::segment::Pendi
     let mid = mask_id(p, s.active_mask, c)?;
     let d = s.develop_of(id).unwrap_or_default();
     let m = d.masks.iter().find(|m| m.id == mid).ok_or_else(|| bad(c, format!("no mask {mid}")))?;
-    let k = picked_component(m, p, |x| matches!(x, MaskShape::Object { .. }), "an Object selection", c)?;
+    let k = picked_component(m, p, |x| matches!(x, MaskShape::Object { .. }), "Object selection", c)?;
     let Some(MaskShape::Object { hint, exclude, boxes, .. }) = m.components.get(k).map(|x| &x.shape) else {
         return Err(bad(c, "not an Object component"));
     };
@@ -627,7 +627,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 let mid = mask_id(p, s.active_mask, c)?;
                 let d = s.develop_of(id).unwrap_or_default();
                 let m = d.masks.iter().find(|m| m.id == mid).ok_or_else(|| bad(c, format!("no mask {mid}")))?;
-                let k = picked_component(m, p, |x| matches!(x, MaskShape::Sky { .. }), "a Sky", c)?;
+                let k = picked_component(m, p, |x| matches!(x, MaskShape::Sky { .. }), "Sky", c)?;
                 let Some(MaskShape::Sky { hint, exclude, .. }) = m.components.get(k).map(|x| &x.shape) else {
                     return Err(bad(c, "not a Sky component"));
                 };
