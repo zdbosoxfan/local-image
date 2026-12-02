@@ -282,6 +282,8 @@ pub struct LightcraftApp {
     /// The look the loupe shows while the pointer rests on a preset or profile (set by the
     /// panels each frame; nothing is committed, no history entry).
     pub hover_preview: Option<HoverPreview>,
+    /// What the Masking panel's status line says of the AI mask runs.
+    pub ai_status: panels::ai_status::Status,
     /// The window is in full screen (as last reported by the host, or as last requested).
     pub window_is_fullscreen: bool,
     /// The GPU preference last applied, to apply Settings changes once.
@@ -384,6 +386,7 @@ impl LightcraftApp {
             tasks: Default::default(),
             last_export_result: None,
             hover_preview: None,
+            ai_status: Default::default(),
             window_is_fullscreen: false,
             gpu_applied: None,
             memory_applied: None,
@@ -558,9 +561,10 @@ impl LightcraftApp {
         self.ui.toast = Some((text, t + secs));
     }
 
-    /// AI masks: apply finished Object requests and show their errors; say once how a model
-    /// download the app started ended, when its dialog is closed. Never waits for the model.
-    fn ai_mask_detail(&mut self, ctx: &egui::Context) {
+    /// AI masks: apply finished Object requests and show their errors; retry the shapes whose
+    /// model run failed once the photo's settings change; say once how a model download the app
+    /// started ended, when its dialog is closed. Never waits for the model.
+    fn ai_mask_poll(&mut self, ctx: &egui::Context) {
         let polled = self.session.segment_poll();
         if polled.changed {
             ctx.request_repaint();
@@ -572,6 +576,7 @@ impl LightcraftApp {
         if seg.busy() || seg.pending_clicks().is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
+        self.retry_failed_masks();
         let Some(model) = self.ui.model_downloading else { return };
         let status = self.model_status(model);
         let download = &status["download"];
@@ -588,14 +593,137 @@ impl LightcraftApp {
         match download["error"].as_str() {
             Some("Cancelled") => self.toast(ctx, say("The {label} download stopped.")),
             Some(e) => self.toast_error(ctx, say("The {label} download failed: {error}").replace("{error}", e)),
-            None if status["installed"] == true => self.toast(ctx, say("{label} is installed.")),
+            None if status["installed"] == true => self.toast(ctx, say("{label} is ready")),
             None => {}
+        }
+    }
+
+    /// Model-made mask shapes whose run ended: the overlay shows a selection the user asked for,
+    /// the status line says how it went, and a failed run waits for a retry (at most
+    /// [`mask_ui::MASK_TRIES`], then its row offers one).
+    pub fn ai_masks_ran(
+        &mut self,
+        ctx: &egui::Context,
+        landed: Vec<lightcraft_engine::quickseg::Landed>,
+        failed: Vec<lightcraft_engine::quickseg::Failed>,
+    ) {
+        let active = self.session.active();
+        for l in landed {
+            self.ui.mask.tries.remove(&(l.photo, l.mask, l.comp));
+            self.ui.mask.failed.remove(&(l.photo, l.mask, l.comp));
+            if !l.asked || Some(l.photo) != active {
+                continue;
+            }
+            let text = if l.empty {
+                li_i18n::library::t("No {name} found in this photo.").replace("{name}", &l.name.to_lowercase())
+            } else {
+                mask_ui::overlay_on_landed(self);
+                match (&l.provider, l.secs) {
+                    (Some(provider), Some(secs)) => li_i18n::library::t("{name} found on {provider} in {secs} s")
+                        .replace("{name}", &l.name)
+                        .replace("{provider}", provider)
+                        .replace("{secs}", &format!("{secs:.1}")),
+                    _ => li_i18n::library::t("{name} found.").replace("{name}", &l.name),
+                }
+            };
+            panels::ai_status::say(self, ctx, text, if l.empty { 6.0 } else { 2.0 });
+        }
+        for f in failed {
+            let key = (f.photo, f.mask, f.comp);
+            // retried on the next change to the photo's settings, not on one made before it failed
+            if Some(f.photo) == active {
+                self.ai_status.seen = self.session.develop_of(f.photo);
+            }
+            match self.ui.mask.tries.get(&key) {
+                Some(n) if *n >= mask_ui::MASK_TRIES => {
+                    self.ui.mask.failed.insert(key);
+                }
+                Some(_) => {}
+                // the first failure is said once; the retries are quiet
+                None => {
+                    self.ui.mask.tries.insert(key, 0);
+                    let text = li_i18n::library::t("Mask: {message}").replace("{message}", &f.message);
+                    if self.ui.right != state::RightPanel::Masking {
+                        self.toast_error(ctx, text.clone());
+                    }
+                    panels::ai_status::say(self, ctx, text, 6.0);
+                }
+            }
+        }
+    }
+
+    /// Ask again for the active photo's shapes whose model run failed, once its settings changed
+    /// (one retry each time, at most [`mask_ui::MASK_TRIES`]). Another photo's are forgotten.
+    fn retry_failed_masks(&mut self) {
+        let Some(id) = self.session.active() else { return };
+        self.ui.mask.tries.retain(|key, _| key.0 == id);
+        self.ui.mask.failed.retain(|key| key.0 == id);
+        let settings = self.session.develop_of(id);
+        let changed = !matches!((&self.ai_status.seen, &settings), (Some(a), Some(b)) if std::sync::Arc::ptr_eq(a, b));
+        self.ai_status.seen = settings;
+        let running = self.session.enhance.running_for(id).any(|j| j.kind == lightcraft_engine::enhance::JobKind::Masks);
+        if !changed || running {
+            return;
+        }
+        let due: Vec<_> = self
+            .ui
+            .mask
+            .tries
+            .iter()
+            .filter(|(key, n)| **n < mask_ui::MASK_TRIES && !self.ui.mask.failed.contains(key))
+            .map(|(key, _)| *key)
+            .collect();
+        for key in due {
+            if self.run("mask.retry", serde_json::json!({"id": key.1, "component": key.2})).is_ok() {
+                self.ui.mask.tries.entry(key).and_modify(|n| *n += 1);
+            } else {
+                // the shape is gone, or has its selection now
+                self.ui.mask.tries.remove(&key);
+            }
         }
     }
 
     /// What `ai.model.status` says of on-device model `model` (`Null` when it is unknown).
     pub fn model_status(&mut self, model: &str) -> serde_json::Value {
         self.session.execute("ai.model.status", &serde_json::json!({"model": model})).map(|r| r["models"][0].clone()).unwrap_or_default()
+    }
+
+    /// The model shapes of `kind` need that isn't on this computer (a custom model counts as
+    /// there), if any.
+    pub fn missing_model(&self, kind: &str) -> Option<&'static li_seg::ModelSpec> {
+        let required = lightcraft_develop::mask_kind::kind(kind)?.models.required;
+        let group = li_seg::Group::ALL.into_iter().filter(|g| required.contains(&g.key())).find(|g| self.session.cpu_estimate(*g).is_none())?;
+        Some(match (group, self.session.quick_seg_dir.as_deref()) {
+            (li_seg::Group::Subject, Some(dir)) => li_seg::subject::spec_for(dir),
+            _ => group.official(),
+        })
+    }
+
+    /// Before a shape of `kind` is made (`op`: new|add|subtract|intersect): true when its model
+    /// is missing, and the dialog offering it is open instead, to make the shape afterwards.
+    pub fn model_gate(&mut self, kind: &str, op: &str) -> bool {
+        let Some(spec) = self.missing_model(kind) else { return false };
+        self.offer_model_download(spec.id, Some((kind, op)));
+        true
+    }
+
+    /// Make the shape the model dialog held back (`op`: new|add|subtract|intersect): a shape
+    /// made at once is added, an Object selection starts; a kind chosen from a menu waits for
+    /// the menu. Refused, with the reason, when the model would take too long on the CPU.
+    pub fn make_held_shape(&mut self, kind: &str, op: &str) -> Result<Value, String> {
+        let Some(k) = lightcraft_develop::mask_kind::kind(kind) else { return Ok(Value::Null) };
+        let groups = li_seg::Group::ALL.into_iter().filter(|g| k.models.required.contains(&g.key()));
+        if let Some(e) = groups.filter_map(|g| self.session.cpu_estimate(g)).find(|e| !e.allowed()) {
+            return Err(e.label());
+        }
+        if kind == "object" {
+            return panels::masking::begin_object(self, op);
+        }
+        match k.making {
+            lightcraft_develop::mask_kind::Making::AtOnce if op == "new" => self.run("mask.add", serde_json::json!({"kind": kind})),
+            lightcraft_develop::mask_kind::Making::AtOnce => self.run("mask.addComponent", serde_json::json!({"kind": kind, "op": op})),
+            _ => Ok(Value::Null),
+        }
     }
 
     /// An AI mask error: when the Object model isn't installed, the dialog that offers to download
@@ -1018,7 +1146,7 @@ impl LightcraftApp {
         // panels set it again this frame while the pointer rests on a preset or profile
         self.hover_preview = None;
         if !self.host_modal {
-            self.ai_mask_detail(&ctx);
+            self.ai_mask_poll(&ctx);
         }
         panels::develop_tools::upright_poll(self, &ctx);
         if self.ui.fullscreen {

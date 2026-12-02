@@ -93,6 +93,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
     let mut close = false;
     let mut confirm = false;
     let mut save_beside = false;
+    let model_title;
     let title: String = match &dlg {
         Dialog::TextPrompt { title, .. } => title.as_str(),
         Dialog::NewAlbum { folder: true, .. } => "Create Folder",
@@ -124,7 +125,11 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
         Dialog::Merge { opts } => opts.title(),
         Dialog::Settings { .. } => "Preferences",
         Dialog::ConfirmDelete { .. } => "Delete Photos",
-        Dialog::ModelDownload { .. } => "Download the AI Model?",
+        Dialog::ModelDownload { model, then, .. } => {
+            model_title = li_i18n::library::t("Download the {model} model?")
+                .replace("{model}", model_name(model, then.as_ref().map(|(kind, _)| kind.as_str())));
+            model_title.as_str()
+        }
         Dialog::About => "About Local Image",
         Dialog::Shortcuts => "Keyboard Shortcuts",
     }
@@ -502,7 +507,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                 Dialog::Import { opts } => crate::import::body(app, ui, opts),
                 Dialog::ProofSheet { opts, folder, name } => crate::proof_sheet::body(app, ui, opts, folder, name),
                 Dialog::Settings { tab } => crate::panels::settings::body(app, ui, tab),
-                Dialog::ModelDownload { model, error, .. } => model_body(app, ui, model, error.as_deref()),
+                Dialog::ModelDownload { model, then, error } => model_body(app, ui, model, then.as_ref(), error.as_deref()),
                 Dialog::ConfirmDelete { count, .. } => {
                     let what = if *count == 1 { li_i18n::library::t("this photo").to_string() } else { li_i18n::tr_format!("these {count} photos", count = count) };
                     ui.label(li_i18n::library::t("Remove {what} from the Library or delete from disk?").replace("{what}", &what));
@@ -664,6 +669,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
     if confirm {
         confirm = crate::panels::export_dialog::ready_to_export(app, &mut dlg);
     }
+    let dismissed = close && !confirm;
     if confirm {
         match confirm_dialog(app, &dlg) {
             Err(e) if matches!(dlg, Dialog::ConfirmDelete { .. }) => {
@@ -698,6 +704,9 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
             }
             Ok(_) => close = true,
         }
+    }
+    if dismissed && let Dialog::ModelDownload { model, then: Some((kind, op)), .. } = &dlg {
+        without_model(app, ctx, model, kind, op);
     }
     app.ui.dialog = if close { None } else { Some(dlg) };
 }
@@ -781,25 +790,39 @@ pub fn keeps_open(app: &mut LightcraftApp, dlg: &Dialog) -> bool {
     matches!(dlg, Dialog::ModelDownload { model, .. } if app.model_status(model)["installed"] != true)
 }
 
-/// The model dialog: what on-device model `model` is for, its size and licence, and the
-/// download's progress.
-fn model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, model: &str, error: Option<&str>) {
+/// What the model dialog calls model `model`: the kind of shape it is for ("People"), else the
+/// model's own name.
+fn model_name<'a>(model: &'a str, kind: Option<&str>) -> &'a str {
+    kind.and_then(lightcraft_develop::mask_kind::kind).map(|k| k.label).or_else(|| li_seg::spec(model).map(|s| s.label)).unwrap_or(model)
+}
+
+/// The model dialog: what on-device model `model` is for, its size, source, licence and folder,
+/// what it costs on the CPU, the download's progress, and the optional models that make the
+/// shape (`then`) better.
+fn model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, model: &str, then: Option<&(String, String)>, error: Option<&str>) {
     let t = Tokens::get(ui.ctx());
     let status = app.model_status(model);
-    let label = status["label"].as_str().unwrap_or(model).to_string();
+    let spec = li_seg::spec(model);
+    let estimate =
+        spec.map(|s| s.group.and_then(|g| app.session.cpu_estimate(g)).unwrap_or_else(|| li_seg::estimate::estimate(s.id, (s.size * s.size) as u64)));
     if status["installed"] == true {
-        ui.label(li_i18n::library::t("{label} is installed.").replace("{label}", &label));
+        let label = status["label"].as_str().unwrap_or(model);
+        ui.label(li_i18n::library::t("{label} is installed.").replace("{label}", label));
+        if let Some(e) = estimate {
+            crate::widgets::cpu_estimate(ui, e);
+        }
+        if let Some(e) = error {
+            ui.label(egui::RichText::new(e).color(t.reject));
+        }
         return;
     }
-    let gb = |b: &serde_json::Value| b.as_f64().unwrap_or(0.0) / 1e9;
-    ui.label(li_i18n::library::t(li_seg::spec(model).map_or("", |s| s.about)));
-    let dir = status["dir"].as_str().unwrap_or_default();
-    ui.label(format!(
-        "{} {:.1} GB, {} {dir}",
-        li_i18n::library::t("A one-time download of about"),
-        gb(&status["bytes"]),
-        li_i18n::library::t("saved in")
-    ));
+    ui.label(li_i18n::library::t(spec.map_or("", |s| s.about)));
+    let host = spec.and_then(|s| s.url.split("//").nth(1)).and_then(|rest| rest.split('/').next()).unwrap_or_default();
+    ui.label(
+        li_i18n::library::t("{size} from {host}.")
+            .replace("{size}", &super::ai_status::size(status["bytes"].as_u64().unwrap_or(0)))
+            .replace("{host}", host),
+    );
     ui.label(
         egui::RichText::new(format!(
             "{} {} — {}",
@@ -809,13 +832,21 @@ fn model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, model: &str, error: Op
         ))
         .color(t.text_label),
     );
+    if let Some(dir) = status["dir"].as_str() {
+        ui.label(
+            egui::RichText::new(li_i18n::library::t("Kept in {dir} (Preferences › AI › On-device Tools).").replace("{dir}", dir)).color(t.text_dim),
+        );
+    }
+    if let Some(e) = estimate {
+        crate::widgets::cpu_estimate(ui, e);
+    }
     let download = &status["download"];
     if download["running"] == true {
         ui.add_space(4.0);
-        let (done, total) = (gb(&download["done"]), gb(&download["total"]));
-        let frac = if total > 0.0 { done / total } else { 0.0 };
-        let r = ui.add(egui::ProgressBar::new(frac as f32).text(format!("{done:.2} / {total:.2} GB")));
-        crate::widgets::register(ui.ctx(), "progress:modelDownload", r.rect);
+        let kit = li_ui_kit::widgets::Profile::Library.tokens(ui.ctx());
+        let fraction = li_ui_kit::progress::fraction(download["done"].as_u64().unwrap_or(0), download["total"].as_u64().unwrap_or(0));
+        let r = li_ui_kit::progress::bar_with_percent(ui, 240.0, fraction, &kit);
+        crate::widgets::register(ui.ctx(), "progress:modelDownload", r);
         let r = ui.button(li_i18n::library::t("Cancel Download"));
         crate::widgets::register(ui.ctx(), "button:modelCancel", r.rect);
         if r.clicked() {
@@ -827,10 +858,49 @@ fn model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, model: &str, error: Op
     }
     if status["dir"].is_null() {
         ui.label(egui::RichText::new(li_i18n::library::t("This build can't download the model yet.")).color(t.text_dim));
+        return;
     }
     if let Some(e) = error.or(download["error"].as_str()) {
         ui.label(egui::RichText::new(format!("{} {e}", li_i18n::library::t("The download didn't work:"))).color(t.reject));
     }
+    // models that make the shape better when they are there too
+    let optional = then.and_then(|(kind, _)| lightcraft_develop::mask_kind::kind(kind)).map_or(&[][..], |k| k.models.optional);
+    for group in li_seg::Group::ALL.into_iter().filter(|g| optional.contains(&g.key())) {
+        let better = group.official();
+        let other = app.model_status(better.id);
+        if other["installed"] == true || other["download"]["running"] == true {
+            continue;
+        }
+        ui.horizontal(|ui| {
+            let size = super::ai_status::size(better.download_bytes());
+            ui.label(
+                egui::RichText::new(li_i18n::library::t("Better with {model} ({size})").replace("{model}", better.label).replace("{size}", &size))
+                    .color(t.text_dim),
+            );
+            if crate::widgets::text_button(ui, &format!("modelDownload:{}", better.id), "Download", false).clicked()
+                && let Err(e) = app.run("ai.model.download", json!({"model": better.id, "acknowledged": true}))
+            {
+                app.toast_error(ui.ctx(), e);
+            }
+        });
+    }
+}
+
+/// The model dialog was closed without the model: a shape made at once is added anyway (it
+/// selects nothing until the model is there), and the status line says where to get it.
+fn without_model(app: &mut LightcraftApp, ctx: &egui::Context, model: &str, kind: &str, op: &str) {
+    let status = app.model_status(model);
+    let making = lightcraft_develop::mask_kind::kind(kind).map(|k| k.making);
+    if status["installed"] == true || status["download"]["running"] == true || making != Some(lightcraft_develop::mask_kind::Making::AtOnce) {
+        return;
+    }
+    if let Err(e) = app.make_held_shape(kind, op) {
+        app.toast_error(ctx, e);
+        return;
+    }
+    let text = li_i18n::library::t("Without the {model} model this component masks nothing. Preferences › AI › On-device Tools downloads it.")
+        .replace("{model}", model_name(model, Some(kind)));
+    super::ai_status::say(app, ctx, text, 6.0);
 }
 
 pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_json::Value, String> {
@@ -839,8 +909,8 @@ pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_jso
         Dialog::ModelDownload { model, then, .. } => {
             if app.model_status(model)["installed"] == true {
                 // installed: start what the user was doing
-                if let Some((_, op)) = then {
-                    crate::panels::masking::begin_object(app, op)?;
+                if let Some((kind, op)) = then {
+                    app.make_held_shape(kind, op)?;
                 }
                 return Ok(serde_json::Value::Null);
             }

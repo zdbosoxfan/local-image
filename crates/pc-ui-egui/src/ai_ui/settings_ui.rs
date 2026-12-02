@@ -140,18 +140,39 @@ fn tools_model_dir() -> std::path::PathBuf {
     photocraft_engine::seg::models_dir()
 }
 
+/// The model the tools page offers for `group`.
+fn tool_spec(group: li_seg::Group, dir: &std::path::Path) -> &'static li_seg::ModelSpec {
+    match group {
+        li_seg::Group::Subject => li_seg::subject::spec_for(dir),
+        li_seg::Group::Remove => li_seg::remove::spec_for(),
+        _ => catalog::on_device_default(group),
+    }
+}
+
 fn tools(ui: &mut egui::Ui, t: &Tokens, settings: &AiSettings, st: &EngineStatus) {
     let dir = tools_model_dir();
     let dls = downloads();
     ui.label(RichText::new(tl!("On-device tools work without a ComfyUI server.")).color(t.text_dim));
+    ui.add_space(4.0);
+    // the masking models not here yet (a custom model serves its group as well)
+    let missing: Vec<_> = li_seg::Group::MASKING
+        .into_iter()
+        .filter(|group| li_seg::custom(&dir, *group).is_none())
+        .map(|group| tool_spec(group, &dir))
+        .filter(|spec| li_seg::installed_bytes(&dir, spec).is_none() && dls.get(&format!("seg:{}", spec.id)).is_none_or(|d| d.finished))
+        .collect();
+    if !missing.is_empty() {
+        let size = li_ai::download::human_bytes(missing.iter().map(|spec| spec.download_bytes()).sum());
+        let all = widgets::secondary_button(ui, tl!("Download all masking models"), 0.0);
+        let all = all.on_hover_text(li_i18n::fmt(tl!("{size} in all"), &[("size", &size)]));
+        if all.clicked() {
+            missing.into_iter().for_each(start_seg_download);
+        }
+    }
     ui.add_space(8.0);
     for group in li_seg::Group::ALL {
         let (title, about) = function(group);
-        let spec = match group {
-            li_seg::Group::Subject => li_seg::subject::spec_for(&dir),
-            li_seg::Group::Remove => li_seg::remove::spec_for(),
-            _ => catalog::on_device_default(group),
-        };
+        let spec = tool_spec(group, &dir);
         let custom = li_seg::custom(&dir, group).is_some();
         let rorem = spec.id == li_seg::remove::MODEL.id;
         let backend = match group {
@@ -183,6 +204,7 @@ fn tools(ui: &mut egui::Ui, t: &Tokens, settings: &AiSettings, st: &EngineStatus
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::CollapsingHeader, true, format!("{} {}", tl!("Manage"), tl!(title))));
         ui.separator();
     }
+    retired(ui, t, &dir);
     ui.add_space(8.0);
     ui.label(RichText::new("ComfyUI").font(crate::theme::semibold(14.0)).color(t.text));
     ui.label(RichText::new(tl!("AI enlargement requires a GPU/NPU.")).color(t.text_dim));
@@ -206,6 +228,26 @@ fn tools(ui: &mut egui::Ui, t: &Tokens, settings: &AiSettings, st: &EngineStatus
         let bytes = paths.iter().filter_map(|path| std::fs::metadata(path).ok()).map(|m| m.len()).sum();
         ui.label(li_i18n::fmt(tl!("Managed model storage: {size}"), &[("size", &li_ai::download::human_bytes(bytes))]));
     });
+}
+
+/// The files earlier versions downloaded that nothing reads now, with their sizes, and the
+/// action that removes them (after the usual confirmation).
+fn retired(ui: &mut egui::Ui, t: &Tokens, dir: &std::path::Path) {
+    let found = li_seg::retired::found(dir);
+    if found.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    ui.label(RichText::new(tl!("Old model files")).font(crate::theme::semibold(12.5)).color(t.text));
+    ui.label(RichText::new(tl!("Earlier versions downloaded these models; the current ones replaced them.")).color(t.text_dim));
+    for (path, bytes) in &found {
+        let name = path.strip_prefix(dir).unwrap_or(path).display().to_string();
+        ui.label(RichText::new(format!("{name} · {}", li_ai::download::human_bytes(*bytes))).color(t.text_faint));
+    }
+    if widgets::secondary_button(ui, tl!("Remove old model files"), 0.0).clicked() {
+        ask_remove(tl!("old model files").to_owned(), RemoveTarget::Retired(dir.to_path_buf()));
+    }
+    ui.separator();
 }
 
 fn enhance_tool_row(
@@ -310,12 +352,13 @@ fn tool_row(
                 // A licence whose use restrictions bind whoever downloads the model, named before
                 // the download.
                 ui.label(RichText::new(spec.licence).color(t.warning));
+            } else {
+                ui.label(RichText::new(spec.licence).color(t.text_faint));
             }
         });
         ui.with_layout(egui::Layout::top_down(egui::Align::RIGHT), |ui| {
             if let Some(download) = dl.filter(|d| !d.finished) {
-                let fraction = if download.total == 0 { 0.0 } else { download.done as f32 / download.total as f32 };
-                ui.add(egui::ProgressBar::new(fraction).desired_width(120.0).show_percentage());
+                li_ui_kit::progress::bar_with_percent(ui, 120.0, li_ui_kit::progress::fraction(download.done, download.total), t);
                 let cancel = widgets::secondary_button(ui, tl!("Cancel"), 0.0);
                 cancel.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::WidgetType::Button, true, li_i18n::fmt(tl!("Cancel {function} download"), &[("function", tl!(title))]))
@@ -324,7 +367,12 @@ fn tool_row(
                     download.ctl.cancel();
                 }
             } else if installed {
-                ui.label(RichText::new(tl!("Ready")).color(t.text_dim));
+                ui.horizontal(|ui| {
+                    if !custom && remove_button(ui) {
+                        ask_remove(spec.label.to_owned(), RemoveTarget::Seg(spec));
+                    }
+                    ui.label(RichText::new(tl!("Ready")).color(t.text_dim));
+                });
             } else {
                 ui.label(RichText::new(li_ai::download::human_bytes(spec.download_bytes())).color(t.text_dim));
                 let partial = spec.files().any(|file| li_seg::companion_path(dir, file.file).is_file());

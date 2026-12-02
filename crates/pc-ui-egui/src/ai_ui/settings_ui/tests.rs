@@ -239,3 +239,39 @@ fn review_ai_page_summaries_describe_the_selected_backend() {
         TEST_STATUS.with(|status| *status.borrow_mut() = None);
     }
 }
+
+/// The masking functions are listed with one action that downloads them all, and the files the
+/// current models retired are listed with their sizes and removed only after the confirmation.
+#[test]
+fn ai_tools_offer_every_masking_model_and_remove_retired_files() {
+    let _lock = AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = super::super::tests::temp_dir("retired-tools");
+    let old = dir.join("segmentation").join("birefnet-lite.onnx");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, vec![0u8; 2_000_000]).unwrap();
+    TEST_TOOLS_ROOT.with(|root| *root.borrow_mut() = Some(dir.clone()));
+    let mut h = harness("ai.tools", vec2(1100.0, 850.0), 1.0, crate::theme::ThemeKind::ProMedium);
+    for title in ["Subject Selection", "Sky Selection", "Object Selection", "Depth Masks", "People Selection"] {
+        h.get_by_label(&format!("Download {title}"));
+    }
+    h.get_by_label("Download all masking models");
+    h.get_by_label(&format!("{} · 2 MB", std::path::Path::new("segmentation").join("birefnet-lite.onnx").display()));
+    h.get_by_label("Remove old model files").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Remove old model files").click();
+    h.run_steps(3);
+    assert!(old.is_file(), "nothing is removed before the confirmation");
+    h.get_by_label("Remove old model files?");
+    let confirm = if li_fs::trash::available() { "Move to Trash" } else { "Delete" };
+    h.get_by_label(confirm).click();
+    let t = std::time::Instant::now();
+    while old.exists() && t.elapsed() < std::time::Duration::from_secs(10) {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!old.exists());
+    reset();
+    TEST_STATUS.with(|s| *s.borrow_mut() = None);
+    TEST_TOOLS_ROOT.with(|root| *root.borrow_mut() = None);
+    std::fs::remove_dir_all(dir).unwrap();
+}

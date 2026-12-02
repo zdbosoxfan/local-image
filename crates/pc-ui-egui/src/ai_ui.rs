@@ -842,6 +842,9 @@ pub enum RemoveTarget {
     Presets(Vec<String>),
     /// One file ComfyUI lists (an installed model or LoRA), from the model folder.
     Listed { folders: Vec<&'static str>, name: String },
+    /// The model files of earlier versions that nothing reads now ([`li_seg::retired`]), in this
+    /// model folder.
+    Retired(std::path::PathBuf),
 }
 
 impl RemoveTarget {
@@ -850,6 +853,7 @@ impl RemoveTarget {
             RemoveTarget::Seg(s) => format!("seg:{}", s.id),
             RemoveTarget::Presets(ids) => ids.join("+"),
             RemoveTarget::Listed { name, .. } => format!("file:{name}"),
+            RemoveTarget::Retired(_) => "retired".into(),
         }
     }
 }
@@ -914,6 +918,7 @@ pub fn plan_removal(mut what: String, target: RemoveTarget) -> RemoveAsk {
         RemoveTarget::Listed { folders, name } => {
             (li_ai::download::listed_file(&model_dir, folders, name).and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len()), Vec::new())
         }
+        RemoveTarget::Retired(dir) => (li_seg::retired::found(dir).iter().map(|(_, bytes)| bytes).sum(), Vec::new()),
     };
     RemoveAsk { what, bytes, kept, target }
 }
@@ -952,6 +957,7 @@ fn remove_now(ask: RemoveAsk) {
                 })
             }
             RemoveTarget::Listed { folders, name } => li_ai::download::remove_listed_file(&model_dir, folders, name, &dispose).map(|b| (b, Vec::new())),
+            RemoveTarget::Retired(dir) => li_seg::retired::remove(dir, &dispose).map(|b| (b, Vec::new())),
         };
         let note = match r {
             Ok((freed, kept)) => {

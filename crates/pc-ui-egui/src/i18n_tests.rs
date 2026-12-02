@@ -43,6 +43,12 @@ const PENDING_OVERWRITE_TRANSLATIONS: &[&str] = &[
 const PENDING_LRC_UX_TRANSLATIONS: &[&str] = &["Library & Develop", "Pet Eye", "Add Catchlight", "Click a pet's glowing pupil"];
 
 const PENDING_AI_TRANSLATIONS: &[&str] = &[
+    "Download all masking models",
+    "{size} in all",
+    "Old model files",
+    "Earlier versions downloaded these models; the current ones replaced them.",
+    "Remove old model files",
+    "old model files",
     "Needs a newer Local Image: {names}",
     "Not used (the previous copy stays): {names}",
     "Your own profiles stay in use: {names}",
