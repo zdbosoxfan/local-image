@@ -658,13 +658,13 @@ pub fn layers_need_cpu(_s: &DevelopSettings) -> bool {
     false
 }
 
-/// The white-balanced, negative-converted, defringed, retouched image (before noise reduction):
-/// the CPU part of the scene-linear stage, in place.
+/// The white-balanced, negative-converted, defringed, retouched image: the CPU part of the
+/// scene-linear stage, in place, after [`denoise_sampled`].
 ///
 /// The negative conversion comes right after white balance: like darktable's negadoctor it reads
 /// the scan's scene-linear transmittance (white-balanced, in the working space), and everything
-/// after it (defringe's purple/green hues, retouching, noise reduction, tone and colour) has to see
-/// the positive image.
+/// after it (defringe's purple/green hues, retouching, tone and colour) has to see the positive
+/// image.
 pub fn lin_cpu(img: &mut RgbFrame, info: &SourceInfo, p: &Plan<'_>) {
     let s = &*p.settings;
     local::source_look(img, info);
@@ -677,11 +677,14 @@ pub fn lin_cpu(img: &mut RgbFrame, info: &SourceInfo, p: &Plan<'_>) {
     redeye::apply(img, &p.eyes);
 }
 
-/// Noise reduction of the resampled image ([`local::denoise_source`]). The lens warp has already
-/// brightened vignetted corners by up to a few stops, but the noise models assume one noise level
-/// per signal level across the frame, which would leave the corners up to twice their share of
-/// grain. The gain is divided out around the denoiser (a per-pixel scale, it commutes with white
-/// balance and the colour matrices), so the corners are denoised as their raw noise is.
+/// Noise reduction of the resampled image ([`local::denoise_source`]), first in the scene-linear
+/// stage: before white balance and the camera's tables the pixels are a linear map of the
+/// sensor's, so the camera's calibrated noise model holds whichever profile is picked.
+///
+/// The lens warp has already brightened vignetted corners by up to a few stops, but the noise
+/// models assume one noise level per signal level across the frame, which would leave the corners
+/// up to twice their share of grain. The gain is divided out around the denoiser (a per-pixel
+/// scale, it commutes with the colour matrices), so the corners are denoised as their raw noise is.
 pub fn denoise_sampled(img: &mut RgbFrame, frame: &geometry::Frame, s: &DevelopSettings, src_long: usize, px_per_long: f64, info: &SourceInfo) {
     let scale = detail::out_per_orig(px_per_long, src_long, info.sensor_scale);
     let gain = detail::nr_params(s, scale).and_then(|_| frame.vignette_gain(img.width, img.height));
@@ -696,7 +699,7 @@ pub fn denoise_sampled(img: &mut RgbFrame, frame: &geometry::Frame, s: &DevelopS
     if let Some(k) = &gain {
         scale_by(img, k, true);
     }
-    local::denoise_source(img, s, src_long, px_per_long, info);
+    local::denoise_source(img, s, src_long, px_per_long, info, info.camera_noise);
     if let Some(k) = &gain {
         scale_by(img, k, false);
     }
@@ -859,8 +862,8 @@ fn render_impl(
         None => {
             // Without a cache the resampled buffer is ours: work on it in place.
             let mut img = if shared.is_some() { (*sampled).clone() } else { Arc::unwrap_or_clone(sampled.clone()) };
-            lin_cpu(&mut img, info, &plan);
             denoise_sampled(&mut img, &frame, s, src_long, px_per_long, info);
+            lin_cpu(&mut img, info, &plan);
             Arc::new(img)
         }
     };

@@ -47,6 +47,10 @@ All notable changes to Local Image are recorded here. The format follows
   Reconstruct. A raw's existing AI Denoise and AI mask results go stale once, because the source
   they were made from now decodes differently; run them again. AI Denoise and AI mask results of
   JPEGs and other rendered photos no longer depend on their unused Raw section.
+- Raw noise reduction runs before white balance and the camera profile's tables, so picking an
+  Adobe or embedded DNG camera profile keeps the camera's measured noise model instead of falling
+  back to estimating noise from the picture. Noise reduction of every photo now renders a little
+  differently, as does a film negative's, which is now reduced before the conversion.
 
 ### Security
 

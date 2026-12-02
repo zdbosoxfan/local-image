@@ -1075,15 +1075,22 @@ fn unwritten(data: &[[u8; 4]]) -> usize {
     data.chunks(4096).filter(|c| c.iter().fold(255u8, |a, p| a & p[3]) != 255).map(|c| c.iter().filter(|p| p[3] != 255).count()).sum()
 }
 
-/// The white-balanced, retouched, denoised image.
+/// The denoised, white-balanced, retouched image (see [`lightcraft_pipeline::denoise_sampled`]).
 fn linear(cx: &mut Cx<'_>, sampled: &Buf, info: &SourceInfo, plan: &Plan<'_>, host: &mut Host) -> Buf {
     let (w, h) = (plan.w, plan.h);
     let n = w * h;
     let s = &*plan.settings;
-    let img = if lightcraft_pipeline::lin_needs_cpu(s) || info.camera_profile.is_some() || info.source_hue_sat.is_some() {
+    let scale = lightcraft_pipeline::detail::out_per_orig(plan.px_per_long, plan.src_long, info.sensor_scale);
+    let denoised = lightcraft_pipeline::detail::nr::nr_params(s, scale).map(|_| {
+        let copy = cx.copy(sampled);
+        denoise_sampled(cx, copy, plan, info)
+    });
+    let sampled = denoised.as_ref().unwrap_or(sampled);
+    let host_sampled = host.sampled.take().filter(|_| denoised.is_none());
+    if lightcraft_pipeline::lin_needs_cpu(s) || info.camera_profile.is_some() || info.source_hue_sat.is_some() {
         crate::record_cpu_stage("linear stage");
-        // film negative conversion / defringe / spot removal: CPU
-        let mut img = match host.sampled.take() {
+        // film negative conversion / defringe / spot removal / the camera's tables: CPU
+        let mut img = match host_sampled {
             Some(i) => i,
             None => cx.read_rgb(sampled, w, h),
         };
@@ -1113,8 +1120,7 @@ fn linear(cx: &mut Cx<'_>, sampled: &Buf, info: &SourceInfo, plan: &Plan<'_>, ho
             map(cx, "redeye_k", n, &p, [Some(&out), None, None], &eyed);
             eyed
         }
-    };
-    denoise_sampled(cx, img, plan, info)
+    }
 }
 
 /// `lightcraft_pipeline::denoise_sampled`: noise reduction with the warp's vignetting gain divided
@@ -1124,7 +1130,7 @@ fn denoise_sampled(cx: &mut Cx<'_>, img: Buf, plan: &Plan<'_>, info: &SourceInfo
     let scale = lightcraft_pipeline::detail::out_per_orig(plan.px_per_long, plan.src_long, info.sensor_scale);
     let Some(wp) = plan.frame.warp.as_ref().filter(|wp| wp.has_gain() && lightcraft_pipeline::detail::nr::nr_params(&plan.settings, scale).is_some())
     else {
-        return denoise(cx, img, plan, info);
+        return denoise(cx, img, plan, info, info.camera_noise);
     };
     let (w, h) = (plan.w, plan.h);
     let o2t = plan.frame.out_to_oriented(w, h);
@@ -1141,24 +1147,24 @@ fn denoise_sampled(cx: &mut Cx<'_>, img: Buf, plan: &Plan<'_>, info: &SourceInfo
         out
     };
     let flat = by_gain(cx, &img, true);
-    let denoised = denoise(cx, flat, plan, info);
+    let denoised = denoise(cx, flat, plan, info, info.camera_noise);
     by_gain(cx, &denoised, false)
 }
 
-/// Native wavelet NR, including robust noise estimation and recursive band statistics.
-fn denoise(cx: &mut Cx<'_>, img: Buf, plan: &Plan<'_>, info: &SourceInfo) -> Buf {
+/// Native wavelet NR, including robust noise estimation and recursive band statistics, through
+/// the sensor model `calibration` when the pixels still follow it.
+fn denoise(
+    cx: &mut Cx<'_>,
+    img: Buf,
+    plan: &Plan<'_>,
+    info: &SourceInfo,
+    calibration: Option<lightcraft_pipeline::detail::nr::NoiseCalibration>,
+) -> Buf {
     use lightcraft_pipeline::detail::nr::*;
     let (w, h) = (plan.w, plan.h);
     let scale = lightcraft_pipeline::detail::out_per_orig(plan.px_per_long, plan.src_long, info.sensor_scale);
     let Some(p) = nr_params(&plan.settings, scale) else { return img };
-    if let Some(calibration) = local::noise_calibration(info, &plan.settings) {
-        denoise_native_with(cx, img, w, h, &p, Some(calibration))
-    } else {
-        denoise_native(cx, img, w, h, &p)
-    }
-}
-fn denoise_native(cx: &mut Cx<'_>, img: Buf, w: usize, h: usize, p: &lightcraft_pipeline::detail::nr::NrParams) -> Buf {
-    denoise_native_with(cx, img, w, h, p, None)
+    denoise_native_with(cx, img, w, h, &p, calibration)
 }
 #[derive(Clone)]
 enum NrTransform {
@@ -2424,7 +2430,7 @@ fn render_stack(
                 let scale = lightcraft_pipeline::detail::out_per_orig(plan.px_per_long, plan.src_long, info.sensor_scale);
                 if lightcraft_pipeline::detail::nr::nr_params(&d, scale).is_some() {
                     let copy = cx.copy(&q);
-                    q = Arc::new(denoise(cx, copy, &lp, info));
+                    q = Arc::new(denoise(cx, copy, &lp, info, local::noise_calibration(info, &lp.settings)));
                     lp.lin_key = cache_key((lp.lin_key, format!("{:?}", d.detail)));
                 }
                 if d.light.whites != 0.0 || d.light.blacks != 0.0 {

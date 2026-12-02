@@ -621,8 +621,9 @@ fn load_bytes_now(bytes: std::borrow::Cow<'_, [u8]>, max_edge: usize, opts: &Raw
                 clip_confidence,
                 raw_clip_level: Some(HIGHLIGHT_CLIP),
                 // Noise tables describe a camera's own mosaic; a LinearRaw DNG holds processed samples
-                // (a merge, a Pixel Shift composite, a denoised file), so NR measures it instead.
-                camera_noise: if source_hue_sat.is_none() && raw.color.profile.is_empty() && !linear_raw_dng {
+                // (a merge, a Pixel Shift composite, a denoised file), so NR measures it instead. A
+                // DCP's or fitted look's tables run after NR, so they keep the table.
+                camera_noise: if !linear_raw_dng {
                     lightcraft_raw::camera_data::noise_profile(
                         raw.metadata.make.as_deref().unwrap_or_default(),
                         raw.metadata.model.as_deref().unwrap_or_default(),

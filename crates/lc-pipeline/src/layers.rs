@@ -201,7 +201,7 @@ pub(crate) fn nr_images(
             Some((_, im)) => im.clone(),
             None => {
                 let mut c = (**img).clone();
-                crate::local::denoise_source(&mut c, &v, src_long, px_per_long, info);
+                crate::local::denoise_source(&mut c, &v, src_long, px_per_long, info, crate::local::noise_calibration(info, &v));
 
                 Arc::new(c)
             }
@@ -390,7 +390,7 @@ pub(crate) fn stack(
                 if let Some(mat) = wb {
                     tool_input.map_in_place(|c| crate::ucs::mul(&mat, c));
                 }
-                crate::local::denoise_source(&mut tool_input, &d, plan.src_long, plan.px_per_long, info);
+                crate::local::denoise_source(&mut tool_input, &d, plan.src_long, plan.px_per_long, info, crate::local::noise_calibration(info, &d));
                 if d.light.whites != 0.0 || d.light.blacks != 0.0 {
                     let light = d.light;
                     tool_input.map_in_place(|c| anchors(c, light.exposure as f32, light.whites as f32 / 100.0, light.blacks as f32 / 100.0));
