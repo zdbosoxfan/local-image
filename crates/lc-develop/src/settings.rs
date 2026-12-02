@@ -1180,8 +1180,8 @@ pub enum MaskShape {
         #[serde(default, skip_serializing_if = "is_zero")]
         edge: f64,
     },
-    /// Everything a description names ("sky", "the red car": SAM 3 concept prompts); `seg` is
-    /// the segmentation computed for it.
+    /// The parts of people a description names ("hair", "top, skin": SAM 3 with a fixed phrase
+    /// table); `seg` is the segmentation computed for it.
     Prompt {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
