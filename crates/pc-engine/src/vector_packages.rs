@@ -77,7 +77,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     out.extend(colours::specs());
     out.extend(recolor::specs());
     out.extend(isolation::specs());
-    out.extend(view_modes::specs());
+    out.extend(isolation::view_specs());
     out.extend(distort_tools::specs());
     out.extend(measure::specs());
     out.extend(path_effects::specs());
@@ -105,4 +105,3 @@ pub mod mesh;
 pub mod toolbar;
 
 pub mod selection;
-pub mod view_modes;

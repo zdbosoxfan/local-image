@@ -693,7 +693,6 @@
 	Tool Presets	Preajustes de herramienta
 	Tools	Herramientas
 	About Local Image	Acerca de Local Image
-	Local Image Website	Sitio web de Local Image
 	Local Image on GitHub	Local Image en GitHub
 	ArtCraft Website	Sitio web de ArtCraft
 	Join the ArtCraft Discord…	Únete al Discord de ArtCraft…
@@ -1605,7 +1604,6 @@
 	Pen Tilt	Inclinación del lápiz
 	Pen Tool	Herramienta Pluma
 	Photo	Fotografía
-	Local Image website	Sitio web de Local Image
 	Picas	Picas
 	Pillow Emboss	Relieve almohadillado
 	Pixel Replacement	Sustitución de píxeles
@@ -2442,6 +2440,7 @@ cameraRaw	Amount	Cantidad
 	References · {n}/{max}	Referencias · {n}/{max}
 	Refine	Refinar
 	Refine model: {why}	Modelo de refinado: {why}
+	Refine not supported ({reason})	Refinado no compatible ({reason})
 	Refine strength	Intensidad del refinado
 	Refine with	Refinar con
 	Refine:	Refinar:
@@ -2535,6 +2534,12 @@ cameraRaw	Amount	Cantidad
 	{n} h ago	hace {n} h
 	{n} images	{n} imágenes
 	{n} images in {folder}	{n} imágenes en {folder}
+	{folder} has no images Local Image can open.	{folder} no contiene imágenes que Local Image pueda abrir.
+	Example: {name}	Ejemplo: {name}
+	Overwrite	Sobrescribir
+	Skip	Omitir
+	Use a file name with {name} and/or {counter}, without folders, unknown tokens, reserved names or invalid filename characters.	Use un nombre de archivo con {name} y/o {counter}, sin carpetas, marcadores desconocidos, nombres reservados ni caracteres no válidos.
+	Choose PNG, TIFF or PSD	Elija PNG, TIFF o PSD
 	{n} min ago	hace {n} min
 	{n} models	{n} modelos
 	{n} refs	{n} referencias

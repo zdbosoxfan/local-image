@@ -167,7 +167,7 @@ pub fn projection(layer: &Layer) -> Result<Vec<Layer>> {
                 let paths = if s.brush.is_some() {
                     vec![geometry::outline(&shape.path, &s).map_err(error)?]
                 } else if s.profile.is_some() {
-                    return Err(EngineError::Other("unbrushed variable width requires package 11".into()));
+                    return Err(EngineError::Other("the brush renderer does not support variable-width strokes without a brush".into()));
                 } else {
                     vec![photocraft_pathops::outline_stroke(&shape.path, &s.base, 0.05).map_err(|e| EngineError::Other(e.to_string()))?]
                 };
@@ -227,7 +227,7 @@ impl photocraft_vector::appearance::StrokeProjection for BrushProjection {
             return Err("brushed arrows/dash alignment require the integrated width projection".into());
         }
         if stroke.brush.is_none() {
-            return Err("unbrushed width profile requires the package 11 projection".into());
+            return Err("the brush projection does not support width profiles without a brush".into());
         }
         geometry::outline(path, stroke).map_err(|e| e.to_string())
     }

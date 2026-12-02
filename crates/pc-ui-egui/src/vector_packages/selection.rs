@@ -5,6 +5,7 @@
 //! The caller supplies the existing session and DirectSelection; previews are detached.
 
 use crate::direct_select::{DirectSelection, NodeSelection, PathRef};
+use crate::vector_packages::tool_owner::ToolOwner;
 use egui::{Color32, Event, Modifiers, PointerButton, Pos2, Rect, Stroke, Ui};
 use photocraft_doc::{DocId, LayerId};
 use photocraft_engine::{
@@ -492,9 +493,7 @@ pub struct Bridge {
     pub tool: Option<Tool>,
     pub node_mode: bool,
     pub scope: Scope,
-    owner: Option<crate::state::Tool>,
-    persona: Option<photocraft_engine::toolsets::Persona>,
-    module: Option<crate::Module>,
+    owner: Option<ToolOwner>,
 }
 fn bridge_key() -> egui::Id {
     egui::Id::new("vector-selection-32")
@@ -511,9 +510,7 @@ pub fn activate(app: &crate::PhotocraftApp, ctx: &egui::Context, tool: Tool, nod
     b.tool = Some(tool);
     b.node_mode = node_mode;
     b.scope = Scope { select_hidden: b.state.settings.select_hidden, ..scope };
-    b.owner = Some(app.ui.tool);
-    b.persona = Some(app.session.prefs().toolbar.persona);
-    b.module = Some(app.current_module);
+    b.owner = Some(ToolOwner::capture(app));
     ctx.data_mut(|d| d.insert_temp(bridge_key(), b));
 }
 pub fn frame(app: &crate::PhotocraftApp, ctx: &egui::Context) {
@@ -521,10 +518,7 @@ pub fn frame(app: &crate::PhotocraftApp, ctx: &egui::Context) {
     if crate::shortcuts::canvas_keyboard_available(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         b.state.cancel();
     }
-    if b.owner.is_some_and(|t| t != app.ui.tool)
-        || b.persona.is_some_and(|p| p != app.session.prefs().toolbar.persona)
-        || b.module.is_some_and(|m| m != app.current_module)
-    {
+    if b.owner.is_some_and(|o| !o.is_current(app)) {
         b.state.cancel();
         b.tool = None;
     } else if !ctx.input(|i| i.focused) || !app.ui.dialogs.is_empty() {
@@ -542,7 +536,7 @@ pub fn route(app: &mut crate::PhotocraftApp, ui: &mut Ui, idx: usize, xf: &crate
     let mut b = bridge(&ctx);
     let tool = b
         .tool
-        .filter(|_| b.owner == Some(app.ui.tool))
+        .filter(|_| b.owner.is_some_and(|o| o.is_current(app)))
         .or_else(|| (app.ui.tool == crate::state::Tool::DirectSelection && ui.input(|i| i.modifiers.alt)).then_some(Tool::Node));
     if tool.is_none() && app.session.prefs().toolbar.persona != photocraft_engine::toolsets::Persona::Vector {
         b.state.cancel();

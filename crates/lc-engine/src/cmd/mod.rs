@@ -39,6 +39,8 @@ use serde_json::Value;
 
 use crate::{EngineError, Result, Session};
 
+pub(crate) use masks::SPOT_SIZE;
+
 // Command-model types specialised to this engine's Session.
 pub type Run = li_commands::Run<Session, EngineError>;
 pub type Enabled = li_commands::Enabled<Session>;

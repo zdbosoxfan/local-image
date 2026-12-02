@@ -1,8 +1,7 @@
-//! 3D LUT profiles: `.cube` files (the plain-text Cube LUT format: `LUT_3D_SIZE`, optional
-//! `DOMAIN_MIN` / `DOMAIN_MAX`, then size³ "r g b" lines with red changing fastest), applied to
-//! sRGB / Rec. 709 display-encoded colour whatever the output space, and blended by the profile
-//! amount. Profiles are registered here by id (`lut:…`) and found by the finishing stage; LUT
-//! profiles render on the CPU.
+//! 3D LUT profiles read from Cube, Autodesk 3DL or SpeedGrade Look files, applied to sRGB /
+//! Rec. 709 display-encoded colour whatever the output space, and blended by the profile amount.
+//! Profiles are registered here by id (`lut:…`) and found by the finishing stage; LUT profiles
+//! render on the CPU.
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -61,7 +60,7 @@ pub fn register(id: &str, lut: Lut3d) {
 
 /// The LUT registered for profile `id`.
 pub fn get(id: &str) -> Option<Arc<Lut3d>> {
-    if !id.starts_with("lut:") {
+    if !is_lut_profile(id) {
         return None;
     }
     registry().read().unwrap_or_else(|e| e.into_inner()).get(id).cloned()

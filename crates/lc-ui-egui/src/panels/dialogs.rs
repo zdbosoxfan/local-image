@@ -523,8 +523,8 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                     ui.data_mut(|d| d.insert_temp(tab_id, tab));
                     ui.separator();
                     match tab {
-                        1 => crate::credits::contributors_ui(app, ui),
-                        2 => crate::credits::models_ui(ui),
+                        1 => crate::panels::attributions::contributors(app, ui),
+                        2 => crate::panels::attributions::models(ui),
                         3 => crate::panels::attributions::body(app, ui, crate::panels::attributions::ABOUT),
                         _ => {
                             ui.label(egui::RichText::new("Local Image").font(t.semibold(20.0)).color(t.text));
@@ -533,7 +533,6 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                             ui.label(li_i18n::library::t("Lens data: LensFun database (CC BY-SA 3.0, lensfun.github.io) via the lensfun crate (LGPL-3.0)."));
                             ui.add_space(10.0);
                             for (label, url) in [
-                                ("Local Image website", crate::links::APP_PAGE),
                                 ("Source code on GitHub", crate::links::GITHUB),
                                 ("ArtCraft — more creative apps", crate::links::WEBSITE),
                             ] {

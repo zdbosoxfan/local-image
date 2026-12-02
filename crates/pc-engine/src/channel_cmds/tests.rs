@@ -473,6 +473,36 @@ fn merge_rejects_a_repeated_source_and_keeps_unrelated_documents() {
     assert!(s.documents().iter().any(|d| d.doc.id == keep));
 }
 
+/// Split and Merge close their sources. Edited Edit Contents that can't update their smart object
+/// refuse that close, so the command fails and no document closes or opens.
+#[test]
+fn split_and_merge_fail_when_a_source_cannot_update_its_smart_object() {
+    let mut s = session();
+    s.execute("layer.new.layer", json!({})).unwrap();
+    s.execute("edit.fill", json!({"color": "#ff8000"})).unwrap();
+    let so = s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap()["layer"].clone();
+    let child = s.execute("layer.smartObjects.editContents", json!({})).unwrap()["document"].as_u64().unwrap() as usize;
+    // Without the smart object's layer the contents have nowhere to go.
+    s.set_active(0);
+    s.execute("layer.delete", json!({"layer": so})).unwrap();
+    s.set_active(child);
+    s.execute("edit.fill", json!({"color": "#0080ff"})).unwrap();
+    let ids = |s: &Session| s.documents().iter().map(|d| d.doc.id).collect::<Vec<_>>();
+    let before = ids(&s);
+    assert!(s.execute("channel.split", json!({})).is_err());
+    assert_eq!(ids(&s), before, "a refused split closes and opens nothing");
+
+    s.execute("image.mode.grayscale", json!({})).unwrap();
+    let size = doc(&s).size;
+    for _ in 0..2 {
+        s.execute("file.new", json!({"width": size.width, "height": size.height, "mode": "gray"})).unwrap();
+    }
+    let before = ids(&s);
+    assert!(s.execute("channel.merge", json!({"mode": "rgb", "documents": [2, 3, child]})).is_err());
+    assert_eq!(ids(&s), before, "a refused merge closes and opens nothing");
+    assert!(s.documents()[child].is_dirty());
+}
+
 #[test]
 fn duplicate_to_other_document() {
     let mut s = session();

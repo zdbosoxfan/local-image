@@ -262,38 +262,52 @@ pub fn rasterize_warped(layout: &TextLayout, transform: &Affine, format: PixelFo
         }
         let mut cov = Coverage::new(sw, sh);
         draw(&part, &Xform([1.0, 0.0, 0.0, 1.0, -sub.x0 as f64, -sub.y0 as f64]).mul(&xf), &mut cov, Some(c), warp);
-        let comps = color_in(&format, c);
-        let a = c.alpha.clamp(0.0, 1.0);
-        for (row, cov) in cov.finish().chunks_exact(sw).enumerate() {
-            let start = ((sub.y0 as usize + row) * w + sub.x0 as usize) * stride;
-            for (px, &cv) in acc[start..start + sw * stride].chunks_exact_mut(stride).zip(cov) {
-                let cv = if antialias == AntiAlias::None { if cv >= 0.5 { 1.0 } else { 0.0 } } else { cv };
-                let s = cv * a;
-                if s <= 0.0 {
-                    continue;
-                }
-                let keep = 1.0 - s;
-                for j in 0..n {
-                    px[j] = comps[j] * s + px[j] * keep;
-                }
-                px[n] = s + px[n] * keep;
+        composite(&mut acc, w, sub, &cov.finish(), &color_in(&format, c), c.alpha.clamp(0.0, 1.0), antialias);
+    }
+    unpremultiply(&mut acc, n, format.sample);
+    surface.write_region(rect, &acc);
+    surface.prune();
+    Rendered { surface, rect }
+}
+
+/// Composites one paint run's coverage `cov`, which covers `sub` of a `width`-pixel-wide
+/// premultiplied accumulator, in colour `comps` at opacity `alpha`.
+pub(crate) fn composite(acc: &mut [f32], width: usize, sub: Rect, cov: &[f32], comps: &[f32], alpha: f32, antialias: AntiAlias) {
+    if sub.is_empty() {
+        return;
+    }
+    let n = comps.len();
+    let stride = n + 1;
+    let (sw, x0, y0) = (sub.width() as usize, sub.x0 as usize, sub.y0 as usize);
+    for (row, cov) in cov.chunks_exact(sw).enumerate() {
+        let start = ((y0 + row) * width + x0) * stride;
+        for (px, &cv) in acc[start..start + sw * stride].chunks_exact_mut(stride).zip(cov) {
+            let cv = if antialias == AntiAlias::None { if cv >= 0.5 { 1.0 } else { 0.0 } } else { cv };
+            let s = cv * alpha;
+            if s <= 0.0 {
+                continue;
             }
+            let keep = 1.0 - s;
+            for j in 0..n {
+                px[j] = comps[j] * s + px[j] * keep;
+            }
+            px[n] = s + px[n] * keep;
         }
     }
-    // Unpremultiply.
-    for px in acc.chunks_exact_mut(stride) {
+}
+
+/// Divides a premultiplied accumulator of `n` colour channels plus alpha back to straight colour.
+pub(crate) fn unpremultiply(acc: &mut [f32], n: usize, sample: SampleType) {
+    for px in acc.chunks_exact_mut(n + 1) {
         let a = px[n];
         if a > 0.0 {
             for v in &mut px[..n] {
                 let straight = *v / a;
                 // Float text can carry HDR and signed colours; integer output stays bounded.
-                *v = if format.sample == SampleType::F32 && straight.is_finite() { straight } else { straight.clamp(0.0, 1.0) };
+                *v = if sample == SampleType::F32 && straight.is_finite() { straight } else { straight.clamp(0.0, 1.0) };
             }
         }
     }
-    surface.write_region(rect, &acc);
-    surface.prune();
-    Rendered { surface, rect }
 }
 
 /// One element of a glyph outline in document space (see [`outlines`]).

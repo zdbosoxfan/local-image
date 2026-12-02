@@ -1,5 +1,5 @@
 //! Smart Sort's model boundary and prepared inputs. Catalog commands never expose tract types;
-//! mocks and future model families implement the same small embedding interface.
+//! CLIP and test mocks implement the same small embedding interface.
 
 pub mod bursts;
 pub mod classify;
@@ -41,7 +41,7 @@ pub struct ClipTagger {
 
 impl Tagger for ClipTagger {
     fn model_id(&self) -> &str {
-        "clip-b32-laion"
+        DEFAULT_MODEL
     }
     fn dim(&self) -> usize {
         self.model.dim()
@@ -189,13 +189,12 @@ pub struct Analysis {
     pub cancelled: bool,
 }
 
-/// Bounded batches keep memory small. Each batch is saved before the next; cancellation keeps
-/// all completed embeddings and a later run skips them. At most half the CPU cores decode/run.
+/// Analyse CLIP embeddings and sharpness for photos not cached yet.
 pub fn analyze(s: &mut Session, ids: &[PhotoId], cancel: &std::sync::atomic::AtomicBool, progress: &dyn Fn(usize, usize)) -> crate::Result<Analysis> {
-    use rayon::prelude::*;
     use std::sync::atomic::Ordering;
+    let save = |s: &mut Session| s.smart.store.save().map_err(|e| crate::EngineError::Other(format!("Smart Sort cache save: {e}")));
     if cancel.load(Ordering::Relaxed) {
-        s.smart.store.save().map_err(|e| crate::EngineError::Other(format!("Smart Sort cache save: {e}")))?;
+        save(s)?;
         return Ok(Analysis { cancelled: true, ..Default::default() });
     }
     let tagger = s.smart.tagger(s.quick_seg_dir.as_deref()).map_err(crate::EngineError::Other)?;
@@ -224,13 +223,46 @@ pub fn analyze(s: &mut Session, ids: &[PhotoId], cancel: &std::sync::atomic::Ato
         }
         todo.push(*id);
     }
-    // Indexing work: the shared low-priority background pool, not a
-    // private pool of its own.
-    for batch in todo.chunks(32) {
+    analyze_batches(
+        s,
+        &todo,
+        ids.len(),
+        &mut result,
+        cancel,
+        progress,
+        |input| input.analyze(tagger.as_ref()),
+        |s, key, (vector, sharpness)| {
+            s.smart.store.set_sharpness(key.clone(), sharpness);
+            s.smart.store.insert(&model, key, vector)
+        },
+        save,
+    )?;
+    result.cancelled = cancel.load(Ordering::Relaxed);
+    Ok(result)
+}
+
+/// Photos per analysis batch: small enough to bound memory, large enough to keep the pool busy.
+const BATCH: usize = 32;
+
+/// Run `work` over `todo` in bounded batches on the shared low-priority background pool, which
+/// uses at most half the CPU cores. `keep` stores each result and `save` persists the cache after
+/// every batch, so cancellation keeps all completed records and a later run skips them. The final
+/// save also flushes records whose earlier save failed, even when every photo was skipped.
+fn analyze_batches<T: Send>(
+    s: &mut Session,
+    todo: &[PhotoId],
+    total: usize,
+    result: &mut Analysis,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &dyn Fn(usize, usize),
+    work: impl Fn(InputJob) -> Result<T, String> + Sync,
+    mut keep: impl FnMut(&mut Session, String, T) -> Result<(), String>,
+    save: impl Fn(&mut Session) -> crate::Result<()>,
+) -> crate::Result<()> {
+    use rayon::prelude::*;
+    use std::sync::atomic::Ordering;
+    for batch in todo.chunks(BATCH) {
         if !lightcraft_sysmem::power::wait_background(&|| cancel.load(Ordering::Relaxed)) {
-            break;
-        }
-        if cancel.load(Ordering::Relaxed) {
             break;
         }
         let inputs = prepare_inputs(s, batch);
@@ -245,34 +277,24 @@ pub fn analyze(s: &mut Session, ids: &[PhotoId], cancel: &std::sync::atomic::Ato
                 .into_par_iter()
                 .map(|input| {
                     let (id, key) = (input.id, input.key.clone());
-                    if cancel.load(Ordering::Relaxed) {
-                        return (id, key, None);
-                    }
-                    let v = input.analyze(tagger.as_ref());
-                    (id, key, Some(v))
+                    let row = (!cancel.load(Ordering::Relaxed)).then(|| work(input));
+                    (id, key, row)
                 })
                 .collect()
         });
-        for (id, key, v) in rows {
-            let Some(v) = v else {
+        for (id, key, row) in rows {
+            let Some(row) = row else {
                 continue;
             };
-            match v.and_then(|(v, sharp)| {
-                s.smart.store.set_sharpness(key.clone(), sharp);
-                s.smart.store.insert(&model, key, v)
-            }) {
+            match row.and_then(|row| keep(s, key, row)) {
                 Ok(()) => result.analysed += 1,
                 Err(e) => result.failed.push((id, e)),
             }
         }
-        s.smart.store.save().map_err(|e| crate::EngineError::Other(format!("Smart Sort cache save: {e}")))?;
-        progress(result.analysed + result.skipped + result.failed.len(), ids.len());
+        save(s)?;
+        progress(result.analysed + result.skipped + result.failed.len(), total);
     }
-    // A prior save may have failed after embeddings were cached in memory. Even an entirely
-    // skipped retry (or cancellation) must flush that pending batch.
-    s.smart.store.save().map_err(|e| crate::EngineError::Other(format!("Smart Sort cache save: {e}")))?;
-    result.cancelled = cancel.load(Ordering::Relaxed);
-    Ok(result)
+    save(s)
 }
 
 /// Run prepared jobs without borrowing a Session. The UI applies each result and periodically
@@ -290,7 +312,7 @@ pub fn run_inputs(
         if !lightcraft_sysmem::power::wait_background(&|| cancel.load(std::sync::atomic::Ordering::Relaxed)) {
             break;
         }
-        let batch: Vec<_> = inputs.by_ref().take(32).collect();
+        let batch: Vec<_> = inputs.by_ref().take(BATCH).collect();
         if batch.is_empty() {
             break;
         }

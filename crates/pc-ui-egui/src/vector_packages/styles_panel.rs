@@ -231,5 +231,5 @@ pub fn display_doc(app: &crate::PhotocraftApp, idx: usize, ctx: &egui::Context) 
     if !engine::fresh(&app.session, pending) || app.session.active().is_none_or(|s| s.selected_layers() != pending.targets) {
         return None;
     }
-    Some((state.preview?, state.generation))
+    Some((state.preview?, crate::preview_key::Kind::GraphicStyles.key(state.generation)))
 }

@@ -118,7 +118,7 @@ fn request(app: &mut crate::LightcraftApp) {
 }
 
 #[test]
-fn ds2_missing_thumbnail_renders_committed_settings_once_during_interaction() {
+fn missing_thumbnail_renders_committed_settings_once_during_interaction() {
     let (mut app, work, ctx) = fixture();
     app.session.execute("library.select", &serde_json::json!({"ids":[1],"active":1})).unwrap();
     app.session.begin_interaction("Exposure").unwrap();

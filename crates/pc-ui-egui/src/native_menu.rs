@@ -313,7 +313,7 @@ fn state_hash(app: &PhotocraftApp, input: Option<u64>, modal: bool) -> u64 {
     }
     let ui = &app.ui;
     (&ui.recent_files, &ui.workspace, ui.palette_open, ui.transform.is_some(), ui.text_edit.is_some(), ui.dialogs.len()).hash(&mut h);
-    serde_json::to_string(&(&ui.panels, &ui.extras, &ui.view, ui.theme, ui.tool)).unwrap_or_default().hash(&mut h);
+    (&ui.panels, &ui.extras, &ui.view, ui.theme, ui.tool).hash(&mut h);
     s.prefs().interface.language.hash(&mut h);
     h.finish()
 }
@@ -700,6 +700,21 @@ mod tests {
         assert_eq!(app.ui.panels.layers, !before);
         let bar = synced.borrow().last().cloned().unwrap();
         assert_eq!(bar.find("window.panel.layers").unwrap().checked, Some(!before));
+    }
+
+    /// Hiding the panels from a script, with no click or key press that frame, still updates
+    /// View › Hide Panels: the menu state covers every view option, not only the saved ones.
+    #[test]
+    fn a_scripted_view_change_resyncs_the_menu() {
+        let synced = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut app = app(true);
+        let ctx = egui::Context::default();
+        app.services.native_menu = Some(NativeMenu::new(Box::new(Fake { synced: synced.clone(), events: Vec::new() })));
+        frame(&ctx, egui::RawInput::default(), |ui| sync(&mut app, ui.ctx()));
+        crate::menus::invoke(&mut app, &ctx, "view.togglePanels", json!({})).unwrap();
+        frame(&ctx, egui::RawInput::default(), |ui| sync(&mut app, ui.ctx()));
+        let bar = synced.borrow().last().cloned().unwrap();
+        assert_eq!(bar.find("view.togglePanels").unwrap().checked, Some(true));
     }
 
     /// With the Mac menu bar the title bar draws no menu titles: each title shows once fewer.

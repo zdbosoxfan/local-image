@@ -347,10 +347,20 @@ pub fn dir() -> PathBuf {
     crate::settings::data_root().join("workflows")
 }
 
+/// Saves `w` in `dir`, replacing the saved workflow of the same name. File names keep only
+/// letters, digits, `-` and `_`, so a different workflow already in the file `w` would get
+/// (`a/b` and `a_b`) is kept and `w` takes the next free numbered name.
 pub fn save(w: &CustomWorkflow, dir: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let stem: String = w.name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-    let path = dir.join(format!("{stem}.json"));
+    let mut stem: String = w.name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    if stem.is_empty() {
+        stem = "workflow".into();
+    }
+    let saved_name = |p: &Path| Some(serde_json::from_slice::<CustomWorkflow>(&std::fs::read(p).ok()?).ok()?.name);
+    let path = (1..)
+        .map(|n| dir.join(if n == 1 { format!("{stem}.json") } else { format!("{stem}-{n}.json") }))
+        .find(|p| !p.exists() || saved_name(p).is_some_and(|name| name == w.name))
+        .expect("an unbounded range always has a free name");
     li_fs::atomic_write(&path, &serde_json::to_vec_pretty(w)?)?;
     Ok(path)
 }
@@ -360,8 +370,18 @@ pub fn list(dir: &Path) -> Vec<CustomWorkflow> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter_map(|p| {
+            let read = std::fs::read(&p).map_err(anyhow::Error::from);
+            match read.and_then(|b| Ok(serde_json::from_slice(&b)?)) {
+                Ok(w) => Some(w),
+                Err(e) => {
+                    log::warn!("workflow {} is unreadable; skipped: {e}", p.display());
+                    None
+                }
+            }
+        })
         .collect();
     v.sort_by_key(|a| a.name.to_lowercase());
     v
@@ -490,6 +510,57 @@ mod tests {
         let w = from_api("My Upscaler / v2", api()).unwrap();
         save(&w, &dir).unwrap();
         assert_eq!(list(&dir), vec![w]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    thread_local! {
+        static WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    struct WarningLog;
+    impl log::Log for WarningLog {
+        fn enabled(&self, metadata: &log::Metadata) -> bool {
+            metadata.level() <= log::Level::Warn
+        }
+        fn log(&self, record: &log::Record) {
+            if self.enabled(record.metadata()) {
+                WARNINGS.with(|w| w.borrow_mut().push(record.args().to_string()));
+            }
+        }
+        fn flush(&self) {}
+    }
+
+    #[test]
+    fn corrupt_workflow_is_skipped_with_a_warning() {
+        static LOG: WarningLog = WarningLog;
+        let _ = log::set_logger(&LOG);
+        log::set_max_level(log::LevelFilter::Warn);
+        let dir = std::env::temp_dir().join(format!("li-wf-{}", uuid::Uuid::new_v4().simple()));
+        let w = from_api("Good", api()).unwrap();
+        save(&w, &dir).unwrap();
+        let bad = dir.join("broken.json");
+        std::fs::write(&bad, b"{not json").unwrap();
+        WARNINGS.with(|w| w.borrow_mut().clear());
+        assert_eq!(list(&dir), vec![w]);
+        let warnings = WARNINGS.with(|w| w.take());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains(&*bad.to_string_lossy()), "{warnings:?}");
+    }
+
+    #[test]
+    fn names_with_the_same_file_name_keep_both_workflows() {
+        let dir = std::env::temp_dir().join(format!("li-wf-{}", uuid::Uuid::new_v4().simple()));
+        let slash = from_api("a/b", api()).unwrap();
+        let underscore = from_api("a_b", api()).unwrap();
+        let first = save(&slash, &dir).unwrap();
+        let second = save(&underscore, &dir).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(list(&dir), vec![slash.clone(), underscore]);
+        assert_eq!(save(&slash, &dir).unwrap(), first, "saving the same name again replaces it");
+        assert_eq!(list(&dir).len(), 2);
+        save(&from_api("", api()).unwrap(), &dir).unwrap();
+        assert_eq!(list(&dir).len(), 3, "an empty name is still listed");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

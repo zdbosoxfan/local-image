@@ -13,7 +13,8 @@ use photocraft_doc::{BlendMode, DesignUnits, Document, Fill, FillRule, Layer, La
 use photocraft_export_common::validate::Preflight;
 use photocraft_export_common::{
     Clipping, clipping_base_independent, clipping_end, clipping_source_eligible, closed_isolated_group, effect_margin, in_clipping_chain,
-    mask_allocation_bytes, normalized_fill, painted_shapes, partial_backdrop_dependency, path_error, soft_mask_sampling_canvas,
+    mask_allocation_bytes, normalized_fill, painted_shapes, partial_backdrop_dependency, pass_through_needs_backdrop, path_error, rect_path,
+    soft_mask_sampling_canvas,
 };
 use photocraft_geom::Rect;
 use serde::{Deserialize, Serialize};
@@ -317,15 +318,6 @@ fn layer_bounds(layers: &[Layer], doc: &Document, cx: &mut ExportContext<'_>, ra
     Ok(rect)
 }
 
-fn rect_path(r: Rect) -> Path {
-    Path::new(vec![photocraft_doc::Subpath::polygon(&[
-        (r.x0 as f64, r.y0 as f64),
-        (r.x1 as f64, r.y0 as f64),
-        (r.x1 as f64, r.y1 as f64),
-        (r.x0 as f64, r.y1 as f64),
-    ])])
-}
-
 /// A pixel mask, or a vector mask that only an alpha image can carry (density, feather, or an
 /// inverted empty path), is written as an SVG soft mask.
 fn soft_mask_needed(layer: &Layer) -> bool {
@@ -355,38 +347,6 @@ impl std::io::Write for PngSink<'_> {
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
-}
-
-// A pass-through group paints its children straight onto the backdrop and then fades /
-// masks / clips that result against the same backdrop. When every visible descendant
-// composites with plain Normal (no blend modes, adjustments, effects, Blend If, channel
-// limits or text gamma), that equals an isolated group with the same opacity, mask and
-// clip, so it stays native (e.g. a Make Clipping Mask group keeps its `<clipPath>`).
-fn pass_through_matches_isolated(children: &[Layer]) -> bool {
-    children.iter().filter(|l| l.visible).all(|l| {
-        l.excluded_channels == 0
-            && l.blend_if.is_default()
-            && !photocraft_compose::effects::has_effects(l)
-            && photocraft_compose::text_gamma(l) == 1.0
-            && match &l.content {
-                LayerContent::Adjustment(_) => false,
-                LayerContent::Group(g) => {
-                    g.isolation != photocraft_doc::GroupIsolation::NonIsolated
-                        && match l.blend {
-                            BlendMode::Normal => true,
-                            BlendMode::PassThrough
-                                if g.isolation == photocraft_doc::GroupIsolation::Isolated
-                                    || (g.isolation == photocraft_doc::GroupIsolation::Auto && l.fill_opacity < 1.0) =>
-                            {
-                                true
-                            }
-                            BlendMode::PassThrough => pass_through_matches_isolated(&g.children),
-                            _ => false,
-                        }
-                }
-                _ => l.blend == BlendMode::Normal,
-            }
-    })
 }
 
 struct Writer<'a, 'b, 'c> {
@@ -461,19 +421,7 @@ impl Writer<'_, '_, '_> {
             self.raster_reason(layer);
             match &layer.content {
                 LayerContent::Group(g) => {
-                    flatten |= g.isolation == photocraft_doc::GroupIsolation::NonIsolated;
-                    if g.isolation == photocraft_doc::GroupIsolation::Auto
-                        && layer.blend == BlendMode::PassThrough
-                        && !closed_isolated_group(layer)
-                        && (layer.opacity != 1.0
-                            || layer.mask.is_some()
-                            || layer.vector_mask.as_ref().is_some_and(|m| m.enabled)
-                            || layer.vector.clip.is_some()
-                            || layer.effects.items.iter().any(|e| e.enabled()))
-                        && !pass_through_matches_isolated(&g.children)
-                    {
-                        flatten = true;
-                    }
+                    flatten |= g.isolation == photocraft_doc::GroupIsolation::NonIsolated || pass_through_needs_backdrop(layer);
                     let inside = self.scan(&g.children);
                     if inside && closed_isolated_group(layer) {
                         self.isolated_raster.insert(layer.id);
@@ -1058,19 +1006,6 @@ fn escape(s: &str) -> String {
     out
 }
 
-#[test]
-fn isolated_child_does_not_force_outer_passthrough_raster() {
-    let mut child =
-        photocraft_export_common::isolated_group("isolated", vec![Layer::new("multiply", LayerContent::Fill(Fill::Solid(photocraft_doc::Color::WHITE)))]);
-    child.children_mut().unwrap()[0].blend = BlendMode::Multiply;
-    child.blend = BlendMode::PassThrough;
-    assert!(pass_through_matches_isolated(&[child.clone()]));
-    let LayerContent::Group(g) = &mut child.content else { panic!() };
-    g.isolation = photocraft_doc::GroupIsolation::Auto;
-    assert!(!pass_through_matches_isolated(&[child.clone()]));
-    child.fill_opacity = 0.5;
-    assert!(pass_through_matches_isolated(&[child]));
-}
 #[test]
 fn native_blend_matches_shared_native_set() {
     for mode in BlendMode::LAYER_MODES.into_iter().chain([BlendMode::PassThrough]) {

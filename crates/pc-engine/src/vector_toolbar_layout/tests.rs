@@ -2,7 +2,7 @@
 use super::*;
 use std::collections::BTreeSet;
 #[test]
-fn toolbar46_presets_are_unique_and_switch_actual_lookup() {
+fn presets_are_unique_and_switch_actual_lookup() {
     for preset in [Preset::Illustrator, Preset::Affinity] {
         let mut keys = BTreeSet::new();
         for b in tool_bindings(preset).iter().chain(PROXY_KEYS).chain(ACCELERATORS) {
@@ -22,7 +22,7 @@ fn toolbar46_presets_are_unique_and_switch_actual_lookup() {
     assert_eq!(serde_json::from_str::<Settings>(r#"{"preset":"affinity"}"#).unwrap().preset, Preset::Affinity);
 }
 #[test]
-fn toolbar46_registered_tools_appear_once_with_stable_flyout_order() {
+fn registered_tools_appear_once_with_stable_flyout_order() {
     let mut registered: Vec<_> = crate::toolsets::VECTOR_TOOLS.iter().map(|t| t.id).collect();
     registered.extend(["Curvature", "GroupSelection", "VectorLasso", "Scale", "FutureTool", "Pen"]);
     let g = groups(&registered, None);
@@ -43,10 +43,10 @@ fn toolbar46_registered_tools_appear_once_with_stable_flyout_order() {
     assert!(!essentials.tools.contains(&"Scale".into()));
 }
 #[test]
-fn toolbar46_pixel_accelerator_snapshot_and_vector_channel_conflicts() {
+fn pixel_accelerator_snapshot_and_vector_channel_conflicts() {
     let pixel: Vec<(String, String)> = serde_json::from_str(include_str!("pixel-accelerators.json")).unwrap();
-    assert_eq!(command_bindings(Persona::Pixel, &pixel), pixel);
-    let vector = command_bindings(Persona::Vector, &pixel);
+    assert_eq!(command_bindings_for(Persona::Pixel, Preset::Illustrator, &pixel), pixel);
+    let vector = command_bindings_for(Persona::Vector, Preset::Illustrator, &pixel);
     assert_eq!(vector.iter().filter(|(_, key)| key == "Cmd+D").map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["vector.transform.again"]);
     for id in [
         "select.deselect",
@@ -72,7 +72,7 @@ fn toolbar46_pixel_accelerator_snapshot_and_vector_channel_conflicts() {
 }
 
 #[test]
-fn toolbar46_frozen_pixel_tool_keys_and_query_no_journal() {
+fn frozen_pixel_tool_keys_and_query_no_journal() {
     let expected: serde_json::Value = serde_json::from_str(include_str!("pixel-tool-keys.json")).unwrap();
     let actual: Vec<_> = crate::prefs::TOOL_SHORTCUTS.iter().map(|(id, _, key)| (*id, *key)).collect();
     assert_eq!(serde_json::json!(actual), expected);
@@ -86,7 +86,7 @@ fn toolbar46_frozen_pixel_tool_keys_and_query_no_journal() {
 }
 
 #[test]
-fn review_followup_vector_accelerators_preserve_custom_nonconflicting_chords() {
+fn vector_accelerators_preserve_custom_nonconflicting_chords() {
     let pixel = vec![("object.pasteBack".into(), "Shift+Cmd+V".into())];
-    assert!(command_bindings(Persona::Vector, &pixel).contains(&pixel[0]));
+    assert!(command_bindings_for(Persona::Vector, Preset::Illustrator, &pixel).contains(&pixel[0]));
 }

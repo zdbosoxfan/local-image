@@ -1,6 +1,8 @@
 name: Weekly upstream check
 # Runs the upstream review on GitHub's runners, so it needs no workstation or app to be up, and
-# keeps one open issue titled "Upstream check" with the latest report (docs/DEVELOPMENT.md).
+# keeps one open issue titled "Upstream check" with the latest report (docs/DEVELOPMENT.md). Git
+# only: it builds xtask alone and ports nothing; scripts/auto-port-run.sh does the porting. No
+# pull_request trigger.
 on:
   schedule:
     - cron: '17 12 * * 1'
@@ -34,7 +36,7 @@ jobs:
         id: run
         run: |
           mkdir -p report
-          # upstream-check clones every upstream blob-less into target/upstream; the other two
+          # upstream-check clones every upstream blob-less into target/upstream; the others
           # read those clones. Each keeps its output when it fails, so the issue shows why.
           set +e
           target/debug/xtask upstream-check > report/check.txt 2>&1
@@ -46,6 +48,8 @@ jobs:
           echo "rows=$?" >> "$GITHUB_OUTPUT"
           target/debug/xtask upstream-drift > report/drift.md 2>&1
           echo "drift=$?" >> "$GITHUB_OUTPUT"
+          target/debug/xtask upstream-status > report/status.txt 2>&1
+          echo "status=$?" >> "$GITHUB_OUTPUT"
       - name: Write the issue body
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -53,6 +57,7 @@ jobs:
           NEW: ${{ steps.run.outputs.new }}
           ROWS: ${{ steps.run.outputs.rows }}
           DRIFT: ${{ steps.run.outputs.drift }}
+          STATUS: ${{ steps.run.outputs.status }}
         run: |
           # Issue bodies hold 65536 characters; the long, unbounded parts are cut to fit and
           # the whole report stays in the run's artifact.
@@ -60,11 +65,19 @@ jobs:
           status() { [ "$1" = 0 ] && echo ok || echo "failed (exit $1)"; }
           {
             echo "Weekly report of $(date -u +%F), [run]($RUN_URL); full text in its \`upstream-report\` artifact."
-            echo "Commands: \`upstream-check\` $(status "$CHECK"), \`upstream-report\` $(status "$NEW"), \`upstream-report --rows 30\` $(status "$ROWS"), \`upstream-drift\` $(status "$DRIFT")."
+            echo "Commands: \`upstream-check\` $(status "$CHECK"), \`upstream-report\` $(status "$NEW"), \`upstream-report --rows 30\` $(status "$ROWS"), \`upstream-drift\` $(status "$DRIFT"), \`upstream-status\` $(status "$STATUS")."
             echo
             echo "## Storytold upstreams: commits past the review cutoffs"
             echo
-            fit report/new-issue.md 35000
+            fit report/new-issue.md 30000
+            echo
+            echo "## Auto-port status"
+            echo
+            echo "Ports and ledger rows count once merged into main; open auto-port pull requests carry the newer ones."
+            echo
+            echo '```text'
+            fit report/status.txt 5000
+            echo '```'
             echo
             echo "## Borrowed sources (docs/PORTS.md file rows)"
             echo

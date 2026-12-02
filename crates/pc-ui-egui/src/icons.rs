@@ -9,10 +9,6 @@
 use crate::state::Tool;
 use crate::theme::Tokens;
 use egui::{Color32, Rect, Response, Sense, Vec2};
-#[cfg(test)]
-use li_ui_kit::icon_data::ICONS;
-#[cfg(test)]
-use li_ui_kit::icons::exists;
 use li_ui_kit::icons::image;
 /// Paint an icon centred in `rect`.
 pub fn paint(ui: &egui::Ui, rect: Rect, name: &str, size: f32, tint: Color32) {
@@ -37,21 +33,25 @@ pub fn cursor(ctx: &egui::Context, name: &str, p: egui::Pos2, hot: Vec2, size: f
     });
 }
 
+/// The vector-persona icon drawn for `t`, if it has one.
+fn vector_icon(t: Tool) -> Option<&'static str> {
+    let id = format!("{t:?}");
+    li_ui_kit::vector_icon_data::ICONS.iter().find(|(tool, _, _)| *tool == id).map(|(_, name, _)| *name)
+}
+
 pub fn tool_icon_name_for(t: Tool, persona: photocraft_engine::toolsets::Persona) -> &'static str {
-    if persona == photocraft_engine::toolsets::Persona::Vector || t.key() == '\0' {
-        let id = format!("{t:?}");
-        if let Some((_, name, _)) = li_ui_kit::vector_icon_data::ICONS.iter().find(|(tool, _, _)| *tool == id) {
-            return name;
-        }
+    if persona == photocraft_engine::toolsets::Persona::Vector
+        && let Some(name) = vector_icon(t)
+    {
+        return name;
     }
     tool_icon_name(t)
 }
 pub fn tool_icon_name(t: Tool) -> &'static str {
-    if t.key() == '\0' {
-        let id = format!("{t:?}");
-        if let Some((_, name, _)) = li_ui_kit::vector_icon_data::ICONS.iter().find(|(tool, _, _)| *tool == id) {
-            return name;
-        }
+    if t.key() == '\0'
+        && let Some(name) = vector_icon(t)
+    {
+        return name;
     }
     match t {
         Tool::Move => "move",
@@ -270,6 +270,8 @@ pub fn tool_button(ui: &mut egui::Ui, name: &str, box_size: f32, selected: bool,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use li_ui_kit::icon_data::ICONS;
+    use li_ui_kit::icons::exists;
 
     #[test]
     fn cursor_hotspot_artwork_remains_separate_from_tool_artwork() {
@@ -289,7 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn ds_finding_disabled_monochrome_tool_has_faint_tint_and_ignores_click() {
+    fn disabled_monochrome_tool_has_faint_tint_and_ignores_click() {
         use egui_kittest::kittest::Queryable;
         let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(120., 80.)).build_ui_state(
             |ui, clicked: &mut bool| {
@@ -335,34 +337,33 @@ mod tests {
             assert!(!s.contains("currentColor"), "{name}");
         }
     }
-}
 
-#[cfg(test)]
-#[test]
-fn editor_icon_controls_keep_accessible_clicks_and_disabled_behavior() {
-    use egui_kittest::kittest::Queryable;
-    for kind in crate::theme::ThemeKind::ALL {
-        for colored in [false, true] {
-            let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(240., 100.)).build_ui_state(
-                |ui, clicked: &mut [usize; 3]| {
-                    crate::theme::apply(ui.ctx(), kind);
-                    li_ui_kit::color_icons::set_enabled(ui.ctx(), colored);
-                    ui.horizontal(|ui| {
-                        clicked[0] += usize::from(button(ui, "crop", 40., false, "Crop").clicked());
-                        clicked[1] += usize::from(tool_button(ui, "brush", 40., false, "Brush Tool").clicked());
-                        ui.add_enabled_ui(false, |ui| {
-                            clicked[2] += usize::from(tool_button(ui, "crop", 40., false, "Disabled tool").clicked());
+    #[test]
+    fn editor_icon_controls_keep_accessible_clicks_and_disabled_behavior() {
+        use egui_kittest::kittest::Queryable;
+        for kind in crate::theme::ThemeKind::ALL {
+            for colored in [false, true] {
+                let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(240., 100.)).build_ui_state(
+                    |ui, clicked: &mut [usize; 3]| {
+                        crate::theme::apply(ui.ctx(), kind);
+                        li_ui_kit::color_icons::set_enabled(ui.ctx(), colored);
+                        ui.horizontal(|ui| {
+                            clicked[0] += usize::from(button(ui, "crop", 40., false, "Crop").clicked());
+                            clicked[1] += usize::from(tool_button(ui, "brush", 40., false, "Brush Tool").clicked());
+                            ui.add_enabled_ui(false, |ui| {
+                                clicked[2] += usize::from(tool_button(ui, "crop", 40., false, "Disabled tool").clicked());
+                            });
                         });
-                    });
-                },
-                [0usize; 3],
-            );
-            h.run_steps(3);
-            for label in ["Crop", "Brush Tool", "Disabled tool"] {
-                h.get_by_label(label).click();
-                h.run_steps(2);
+                    },
+                    [0usize; 3],
+                );
+                h.run_steps(3);
+                for label in ["Crop", "Brush Tool", "Disabled tool"] {
+                    h.get_by_label(label).click();
+                    h.run_steps(2);
+                }
+                assert_eq!(*h.state(), [1, 1, 0], "{kind:?}/{colored}");
             }
-            assert_eq!(*h.state(), [1, 1, 0], "{kind:?}/{colored}");
         }
     }
 }

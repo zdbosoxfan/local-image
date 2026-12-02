@@ -52,7 +52,7 @@ pub fn project_display(state: &mut State, s: &Session, idx: usize, source: Arc<D
         && state.fresh(s)
         && let Some(preview) = &state.preview
     {
-        return Ok((preview.clone(), (1 << 47) | state.generation));
+        return Ok((preview.clone(), crate::preview_key::Kind::Blend.key(state.generation)));
     }
     Ok((state.project_display(source)?, key))
 }

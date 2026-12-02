@@ -51,16 +51,9 @@ pub fn wb_matrix_for(info: &SourceInfo, s: &DevelopSettings) -> Option<[[f32; 3]
     }
     let m = match info.camera_color {
         Some(camera) => camera.change(temp_tint_to_xy(t, tint)),
-        None => {
-            let set = wb_matrix(&REC2020, temp_tint_to_xy(t, tint));
-            let shot = wb_matrix(&REC2020, temp_tint_to_xy(info.as_shot_temp, info.as_shot_tint));
-            set.mul(&shot.inverse().unwrap_or(li_color::Mat3::IDENTITY))
-        }
+        None => white_change((info.as_shot_temp, info.as_shot_tint), (t, tint)),
     };
-    // Normalize so neutral luminance is preserved (WB shouldn't change exposure).
-    let g = m.apply([1.0, 1.0, 1.0]);
-    let y = li_color::luminance_2020_f64(g);
-    Some(m.mul(&li_color::Mat3::diag(1.0 / y, 1.0 / y, 1.0 / y)).to_f32())
+    Some(keep_neutral_luminance(m))
 }
 
 /// With colour calibration: undo the as-shot white balance, then (when it is linear) the
@@ -70,9 +63,7 @@ fn colorcal_matrix(info: &SourceInfo, cc: &crate::colorcal::ColorCal) -> [[f32; 
     let shot = wb_matrix(&REC2020, temp_tint_to_xy(info.as_shot_temp, info.as_shot_tint));
     let undo = shot.inverse().unwrap_or(li_color::Mat3::IDENTITY);
     let m = if cc.is_linear() { li_color::Mat3(cc.matrix.map(|r| r.map(f64::from))).mul(&undo) } else { undo };
-    let g = m.apply([1.0, 1.0, 1.0]);
-    let y = li_color::luminance_2020_f64(g);
-    m.mul(&li_color::Mat3::diag(1.0 / y, 1.0 / y, 1.0 / y)).to_f32()
+    keep_neutral_luminance(m)
 }
 
 /// The white-balance change from white `from` to white `to` (temperature K, tint), as
@@ -81,29 +72,80 @@ pub fn wb_change(from: (f64, f64), to: (f64, f64)) -> Option<[[f32; 3]; 3]> {
     if (from.0 - to.0).abs() < 1e-6 && (from.1 - to.1).abs() < 1e-6 {
         return None;
     }
+    Some(keep_neutral_luminance(white_change(from, to)))
+}
+
+/// The plain Rec.2020 white-balance change from white `from` to white `to` (temperature K, tint).
+fn white_change(from: (f64, f64), to: (f64, f64)) -> li_color::Mat3 {
     let set = wb_matrix(&REC2020, temp_tint_to_xy(to.0, to.1));
     let shot = wb_matrix(&REC2020, temp_tint_to_xy(from.0, from.1));
-    let m = set.mul(&shot.inverse().unwrap_or(li_color::Mat3::IDENTITY));
-    let g = m.apply([1.0, 1.0, 1.0]);
-    let y = li_color::luminance_2020_f64(g);
-    Some(m.mul(&li_color::Mat3::diag(1.0 / y, 1.0 / y, 1.0 / y)).to_f32())
+    set.mul(&shot.inverse().unwrap_or(li_color::Mat3::IDENTITY))
+}
+
+/// `m` scaled so neutral luminance is preserved (white balance does not change exposure).
+fn keep_neutral_luminance(m: li_color::Mat3) -> [[f32; 3]; 3] {
+    let y = li_color::luminance_2020_f64(m.apply([1.0, 1.0, 1.0]));
+    m.mul(&li_color::Mat3::diag(1.0 / y, 1.0 / y, 1.0 / y)).to_f32()
+}
+
+/// A camera profile's hue/saturation map and look table at the white balance in effect, as the
+/// white-balance stage applies them after its matrix.
+#[derive(Clone, Debug)]
+pub struct ProfileStage {
+    tables: li_color::profile::ProfileTables,
+    baseline: f32,
+    ev: f32,
+}
+
+impl ProfileStage {
+    /// `None` without a camera profile, or when it has neither table.
+    pub fn of(info: &SourceInfo, s: &DevelopSettings) -> Option<ProfileStage> {
+        let profile = info.camera_profile.as_ref()?;
+        let (t, tint) = effective_wb(info, s);
+        let weights =
+            info.camera_color.map_or([1.0, 0.0, 0.0], |camera| li_color::camera::illuminant_weights(&camera.color, temp_tint_to_xy(t, tint)));
+        let tables = li_color::profile::ProfileTables::new_weighted(profile, weights)?;
+        // The look table comes after the user's exposure (DNG spec): it sees the exposed values,
+        // which are scaled back so exposure itself still applies later. A negative's exposure
+        // follows its conversion instead.
+        let ev = if crate::negative::params(s).is_none() { (s.light.exposure as f32).exp2() } else { 1.0 };
+        Some(ProfileStage { tables, baseline: info.baseline_gain.max(1e-9), ev })
+    }
+
+    #[inline]
+    pub fn apply(&self, c: [f32; 3]) -> [f32; 3] {
+        self.tables.apply(c.map(|v| v / self.baseline), self.baseline * self.ev).map(|v| v / self.ev)
+    }
+
+    /// The device transcription of [`Self::apply`]: the parameter words and the tables' entries.
+    /// Parameters: baseline, exposure gain, the two ProPhoto matrices (row-major), then per table
+    /// (map, look) its hue, saturation and value divisions (0 hue divisions: no table), sRGB
+    /// value axis and first entry.
+    pub fn gpu_words(&self) -> (Vec<u32>, Vec<u32>) {
+        let t = &self.tables;
+        let mut p = vec![self.baseline.to_bits(), self.ev.to_bits()];
+        p.extend(t.to_prophoto.iter().chain(&t.from_prophoto).flatten().map(|v| v.to_bits()));
+        let mut entries = Vec::new();
+        for table in [&t.hue_sat, &t.look] {
+            match table {
+                Some(table) => {
+                    p.extend(
+                        [table.hue_divisions, table.sat_divisions, table.val_divisions, table.srgb_value.into(), entries.len() / 3].map(|v| v as u32),
+                    );
+                    entries.extend(table.data.iter().flatten().map(|v| v.to_bits()));
+                }
+                None => p.extend([0; 5]),
+            }
+        }
+        (p, entries)
+    }
 }
 
 fn wb_gain(img: &mut RgbFrame, info: &SourceInfo, s: &DevelopSettings, gain: f32) {
     let m = wb_matrix_for(info, s);
     // a non-linear colour calibration: its per-pixel part after the matrix
     let cc = crate::colorcal::of(info, s).filter(|c| !c.is_linear());
-    let tables = info.camera_profile.as_ref().and_then(|profile| {
-        let (t, tint) = effective_wb(info, s);
-        let weights =
-            info.camera_color.map_or([1.0, 0.0, 0.0], |camera| li_color::camera::illuminant_weights(&camera.color, temp_tint_to_xy(t, tint)));
-        li_color::profile::ProfileTables::new_weighted(profile, weights)
-    });
-    let baseline = info.baseline_gain.max(1e-9);
-    // The look table comes after the user's exposure (DNG spec): it sees the exposed values,
-    // which are scaled back so exposure itself still applies later. A negative's exposure
-    // follows its conversion instead.
-    let ev = if crate::negative::params(s).is_none() { (s.light.exposure as f32).exp2() } else { 1.0 };
+    let tables = ProfileStage::of(info, s);
     let w = img.width;
     for_rows(&mut img.data, w, |_, row| {
         for p in row.iter_mut() {
@@ -116,7 +158,7 @@ fn wb_gain(img: &mut RgbFrame, info: &SourceInfo, s: &DevelopSettings, gain: f32
                 ];
             }
             if let Some(tables) = &tables {
-                c = tables.apply(c.map(|v| v / baseline), baseline * ev).map(|v| v / ev);
+                c = tables.apply(c);
             }
             if let Some(cc) = &cc {
                 c = cc.apply(c);
@@ -197,15 +239,8 @@ pub fn guided_fast_step(sigma: f32) -> usize {
     (sigma / 3.0).floor().clamp(1.0, 16.0) as usize
 }
 
-/// Wavelet noise reduction at the output's original-pixel scale.
-pub fn denoise(img: &mut RgbFrame, s: &DevelopSettings, src_long: usize, px_per_long: f64, sensor_scale: f32) {
-    let scale = crate::detail::out_per_orig(px_per_long, src_long, sensor_scale);
-    if let Some(p) = crate::detail::nr_params(s, scale) {
-        crate::timed("wavelet NR", || crate::detail::denoise(img, &p));
-    }
-}
-
-/// Resolve the calibrated sensor model through the same WB matrix as the rendered pixels.
+/// Wavelet noise reduction at the output's original-pixel scale, profiled by the camera's noise
+/// calibration (through the same WB matrix as the rendered pixels) when there is one.
 pub fn denoise_source(img: &mut RgbFrame, s: &DevelopSettings, src_long: usize, px_per_long: f64, info: &SourceInfo) {
     let scale = crate::detail::out_per_orig(px_per_long, src_long, info.sensor_scale);
     let Some(p) = crate::detail::nr_params(s, scale) else {
@@ -596,7 +631,7 @@ mod nr_tests {
         let (v0, m0) = var(&img);
         let mut s = DevelopSettings::default();
         s.detail.nr_luminance = 80.0;
-        denoise(&mut img, &s, 64, 64.0, 1.0);
+        denoise_source(&mut img, &s, 64, 64.0, &SourceInfo::default());
 
         let (v1, m1) = var(&img);
         assert!(v1 < v0 * 0.5, "{v0} -> {v1}");

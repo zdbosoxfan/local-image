@@ -974,6 +974,59 @@ fn depth_model_finds_the_near_ground() {
     }
 }
 
+/// ONNX Runtime gives the masks tract gives, within one 8-bit level, on every provider the
+/// library offers: BiRefNet lite (Better Quality), and each other official mask model in
+/// `LI_SEG_TEST_MODELS`. Prints each provider's time.
+#[test]
+#[ignore = "needs ONNX Runtime (LOCAL_IMAGE_ORT_DYLIB) and BiRefNet lite in LI_SEG_TEST_MODELS"]
+fn onnx_runtime_masks_match_tract() {
+    let rt = ort::runtime().expect("LOCAL_IMAGE_ORT_DYLIB names an ONNX Runtime that loads");
+    let dir = PathBuf::from(std::env::var_os("LI_SEG_TEST_MODELS").expect("LI_SEG_TEST_MODELS"));
+    let (w, h) = (384, 288);
+    let img = ground_scene(w, h);
+    let masks = |seg: &Segmenter| {
+        let started = std::time::Instant::now();
+        let mask = match seg.cfg.task {
+            Task::Subject => seg.predict(&img, w, h).unwrap().expect("a clear subject"),
+            Task::Sky { .. } => seg.predict_sky(&img, w, h).unwrap(),
+            _ => seg.predict_depth(&img, w, h).unwrap(),
+        };
+        (mask, started.elapsed())
+    };
+    let mut checked = Vec::new();
+    for id in ["inspyrenet", "sky-mobileseg", "depth-anything-v2-small", BETTER_TIER] {
+        let spec = spec(id).unwrap();
+        let path = dir.join(spec.file);
+        if !path.is_file() {
+            continue;
+        }
+        let tract = Segmenter::on_tract(Config::of_spec(spec), |onnx| onnx.model_for_path(&path)).unwrap();
+        let (want, took) = masks(&tract);
+        eprintln!("{id}: tract {took:?}");
+        for &provider in rt.providers() {
+            let session = match ort::Session::open_on(rt, path.clone(), id, &[provider]) {
+                Ok(session) => session,
+                Err(e) if provider != ort::Provider::Cpu => {
+                    eprintln!("{id}: {} declines it: {e:#}", provider.name());
+                    continue;
+                }
+                Err(e) => panic!("{id}: the CPU provider must open it: {e:#}"),
+            };
+            let session = Arc::new(session);
+            let seg = Segmenter::on_ort(Config::of_spec(spec), Arc::clone(&session));
+            masks(&seg);
+            let (got, took) = masks(&seg);
+            assert_eq!(session.provider(), provider, "{id}: {} failed it and it moved to the CPU", provider.name());
+            assert_eq!(got.len(), want.len(), "{id} on {}: masks of different sizes", provider.name());
+            let worst = got.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+            eprintln!("{id}: ONNX Runtime {} {took:?} (warm), largest difference {worst:.5}", provider.name());
+            assert!(worst <= 1.0 / 255.0, "{id} on {}: differs from tract by {worst}", provider.name());
+        }
+        checked.push(id);
+    }
+    assert!(checked.contains(&BETTER_TIER), "{} is not in LI_SEG_TEST_MODELS", tier_spec(true).file);
+}
+
 #[test]
 fn flexible_depth_models_keep_the_photos_aspect_ratio() {
     assert_eq!(depth_input(518, 1536, 1024), (518, 784));
@@ -985,9 +1038,9 @@ fn flexible_depth_models_keep_the_photos_aspect_ratio() {
     // a fixed one stays square
     let dir = temp_models();
     let depth = ModelSpec { size: 28, ..*Group::Depth.official() };
-    let flexible = Segmenter::load(&depth, &picked(&dir, "flex.onnx", None, Out::Map)).unwrap();
-    let fixed = Segmenter::load(&depth, &picked(&dir, "fixed.onnx", Some((28, 28)), Out::Map)).unwrap();
-    let planned = || flexible.flexible.as_ref().unwrap().built.lock().unwrap().iter().map(|(at, _)| *at).collect::<Vec<_>>();
+    let flexible = on_tract(&depth, &picked(&dir, "flex.onnx", None, Out::Map));
+    let fixed = on_tract(&depth, &picked(&dir, "fixed.onnx", Some((28, 28)), Out::Map));
+    let planned = || flexible.plans.as_ref().unwrap().built.lock().unwrap().iter().map(|(at, _)| *at).collect::<Vec<_>>();
     assert_eq!(planned(), [], "nothing is planned before a photo comes");
     let (w, h) = (90, 60);
     assert_eq!((flexible.input_size(w, h), fixed.input_size(w, h)), ((28, 42), (28, 28)));
@@ -1315,13 +1368,18 @@ fn conv_onnx(s: u64, channels: u64, layers: usize) -> Vec<u8> {
     })
 }
 
-/// A Fast-tier style segmenter (probability output) over the conv net.
+/// `spec`'s model at `path` on tract, whether or not ONNX Runtime is installed.
+fn on_tract(spec: &ModelSpec, path: &Path) -> Segmenter {
+    Segmenter::load_cfg_with(Config::of_spec(spec), |onnx| onnx.model_for_path(path)).unwrap()
+}
+
+/// A Fast-tier style segmenter (probability output) over the conv net, on tract.
 fn conv_segmenter(dir: &Path, s: u64, channels: u64, layers: usize) -> Segmenter {
     let p = dir.join("picked").join(format!("conv-{s}-{channels}-{layers}.onnx"));
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(&p, conv_onnx(s, channels, layers)).unwrap();
     let model = ModelSpec { size: s as usize, ..*tier_spec(false) };
-    Segmenter::load(&model, &p).unwrap()
+    on_tract(&model, &p)
 }
 
 fn test_photo(w: usize, h: usize) -> Vec<u8> {
@@ -1378,7 +1436,7 @@ fn cancel_stops_predict_at_the_next_model_stage() {
     let sky_spec = ModelSpec { size: 32, ..*spec("sky-mobileseg").unwrap() };
     let Task::Sky { classes, .. } = sky_spec.task else { panic!("sky-mobileseg is a sky model") };
     let sky_path = picked(&dir, "sky.onnx", Some((32, 32)), Out::Classes(classes));
-    let sky = Segmenter::load(&sky_spec, &sky_path).unwrap();
+    let sky = on_tract(&sky_spec, &sky_path);
     sky.predict_sky(&photo, 40, 40).unwrap();
     assert!(is_cancelled(&sky.predict_sky_with_cancel(&photo, 40, 40, &cancelled).unwrap_err()));
     let _ = std::fs::remove_dir_all(dir);

@@ -299,7 +299,9 @@ fn general_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
 
 /// A preset picker: `None` = `none_label`. Returns the new choice when it changed.
 fn preset_combo(app: &LightcraftApp, ui: &mut egui::Ui, id: &str, current: Option<&str>, none_label: &str) -> Option<Option<String>> {
-    let name = |pid: &str| app.session.presets.iter().find(|p| p.id == pid).map(|p| p.name.clone()).unwrap_or_else(|| format!("{pid} (missing)"));
+    let name = |pid: &str| {
+        app.session.presets.iter().find(|p| p.id == pid).map(|p| p.name.clone()).unwrap_or_else(|| li_i18n::tr_format!("{pid} (missing)", pid = pid))
+    };
     let text = current.map(name).unwrap_or_else(|| none_label.to_string());
     let mut out = None;
     let r = crate::widgets::choice_menu(ui, id, &text, |ui| {
@@ -421,8 +423,8 @@ fn import_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
                     };
                     let mut pick = None;
                     let label = match current {
-                        Some(RAW_DEFAULT) => "Same as raw default".to_string(),
-                        None => "Local Image Default".to_string(),
+                        Some(RAW_DEFAULT) => li_i18n::library::t("Same as raw default").to_string(),
+                        None => li_i18n::library::t("Local Image Default").to_string(),
                         Some(pid) => app.session.presets.iter().find(|p| p.id == pid).map(|p| p.name.clone()).unwrap_or_else(|| pid.to_string()),
                     };
                     let id = format!("settingsCamera-{i}");
@@ -477,7 +479,7 @@ fn import_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
         row(ui, t, li_i18n::library::t("Metadata preset"), |ui| {
             let cur = d.metadata_preset.clone();
             let mut pick = None;
-            let r = crate::widgets::choice_menu(ui, "settingsMetaPreset", &cur.clone().unwrap_or_else(|| "None".into()), |ui| {
+            let r = crate::widgets::choice_menu(ui, "settingsMetaPreset", &cur.clone().unwrap_or_else(|| li_i18n::library::t("None").into()), |ui| {
                 if ui.selectable_label(cur.is_none(), li_i18n::library::t("None")).clicked() {
                     pick = Some(String::new());
                 }
@@ -514,7 +516,7 @@ fn import_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
             li_i18n::library::t("Photos that arrive in this folder (tethering, a scanner, a sync app) are added as soon as they're complete."),
         );
         row(ui, t, li_i18n::library::t("Watched folder"), |ui| {
-            ui.label(RichText::new(d.auto_folder.clone().unwrap_or_else(|| "Off".into())).color(t.text));
+            ui.label(RichText::new(d.auto_folder.clone().unwrap_or_else(|| li_i18n::library::t("Off").into())).color(t.text));
             let can = app.services.has_folder_picker();
             let r = ui.add_enabled_ui(can, |ui| crate::widgets::text_button(ui, "settingsAutoFolder", "Choose…", false)).inner;
             register(ui.ctx(), "button:settingsAutoFolder", r.rect);
@@ -567,10 +569,11 @@ fn performance_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
     let status = if !gpu::available() {
         match gpu::unavailable_reason() {
             Some(why) => li_i18n::tr_format!("Rendering on the CPU: {why}", why = why),
-            None => "No usable GPU found: rendering on the CPU".to_string(),
+            None => li_i18n::library::t("No usable GPU found: rendering on the CPU").to_string(),
         }
     } else {
-        format!("GPU: {}", gpu::adapter_name().unwrap_or_else(|| "starting…".into()))
+        let name = gpu::adapter_name().unwrap_or_else(|| li_i18n::library::t("starting…").into());
+        li_i18n::tr_format!("GPU: {name}", name = name)
     };
     hint(ui, t, &status);
     row(ui, t, li_i18n::library::t("Preview size"), |ui| {
@@ -595,7 +598,10 @@ fn performance_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
     });
     let used = app.session.media.rendered.disk().map(|d| d.size());
     row(ui, t, li_i18n::library::t("In use"), |ui| {
-        ui.label(RichText::new(used.map(|b| format!("{:.1} MB", b as f64 / 1048576.0)).unwrap_or_else(|| "memory only".into())).color(t.text));
+        ui.label(
+            RichText::new(used.map(|b| format!("{:.1} MB", b as f64 / 1048576.0)).unwrap_or_else(|| li_i18n::library::t("memory only").into()))
+                .color(t.text),
+        );
         let r = crate::widgets::text_button(ui, "settingsClearCache", "Clear Cache", false);
         register(ui.ctx(), "button:settingsClearCache", r.rect);
         if r.clicked() {
@@ -644,7 +650,7 @@ fn smart_previews(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
     let available = loc["available"].as_bool().unwrap_or(true);
     let custom = loc["custom"].as_bool().unwrap_or(false);
     row(ui, t, li_i18n::library::t("Folder"), |ui| {
-        let text = format!("{path}{}", if custom { "" } else { "  (library default)" });
+        let text = if custom { path.clone() } else { li_i18n::tr_format!("{path}  (library default)", path = path) };
         ui.add(egui::Label::new(RichText::new(text.clone()).color(if available { t.text } else { t.reject })).truncate()).on_hover_text(text);
     });
     let (count, bytes) = (loc["count"].as_u64().unwrap_or(0), loc["bytes"].as_u64().unwrap_or(0));
@@ -698,10 +704,9 @@ fn smart_previews(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
             Ok(v) => {
                 let failed = v["failed"].as_array().map_or(0, Vec::len);
                 let msg = match (existing, v["handled"].as_u64().unwrap_or(0)) {
-                    (_, 0) => "Smart previews folder changed".to_string(),
-                    ("move", n) => format!("Smart previews folder changed; moved {n}"),
-                    ("discard", n) => format!("Smart previews folder changed; deleted {n}"),
-                    _ => "Smart previews folder changed".to_string(),
+                    ("move", n) if n > 0 => li_i18n::tr_format!("Smart previews folder changed; moved {n}", n = n),
+                    ("discard", n) if n > 0 => li_i18n::tr_format!("Smart previews folder changed; deleted {n}", n = n),
+                    _ => li_i18n::library::t("Smart previews folder changed").to_string(),
                 };
                 app.toast(ui.ctx(), if failed > 0 { li_i18n::tr_format!("{msg} ({failed} failed)", failed = failed, msg = msg) } else { msg });
             }

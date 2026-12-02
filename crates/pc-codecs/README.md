@@ -5,6 +5,11 @@ type. Its workspace dependencies are `lightcraft-meta`, `lightcraft-tiff` and `l
 `photocraft-psd` and the optional `photocraft-heif` from craft-libs. It also builds for
 `wasm32-unknown-unknown` and does no I/O: decoders take `&[u8]` and encoders return `Vec<u8>`.
 
+This crate is Local Image's own copy. PhotoCraft moved the same code to craft-libs
+`craft-image-codecs` (PhotoCraft b0e0bcc6), and Local Image does not depend on that crate: it
+brings a second metadata stack (`craft-metadata` beside `lightcraft-meta`) and changes JPEG XL
+export and truncated-JPEG decoding. Upstream codec fixes are ported here by hand.
+
 It follows the "Avoiding GIMP's hole" rules in
 [`docs/upstream/photocraft/architecture.md`](../../docs/upstream/photocraft/architecture.md) §1.1:
 

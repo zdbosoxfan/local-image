@@ -12,7 +12,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::commands::CommandSpec;
+use crate::commands::{CommandSpec, always};
 use crate::prefs::ToolbarCustomization;
 use crate::{EngineError, Result, Session};
 
@@ -30,10 +30,6 @@ pub enum Persona {
 }
 
 impl Persona {
-    pub fn is_pixel(&self) -> bool {
-        *self == Self::Pixel
-    }
-
     pub fn default_set(self) -> &'static str {
         match self {
             Self::Pixel => DEFAULT_ID,
@@ -192,7 +188,6 @@ const RETOUCHING: &[&str] = &[
     "Zoom",
 ];
 
-// Quick Selection can use Subject Assist; the other retouch tools use pixel algorithms.
 const AI: &[&str] = &["Move", "ObjectSelection", "QuickSelection", "Crop", "AiRemove", "AiCutout", "Hand", "RotateView", "Zoom"];
 
 /// Registration supplied to the shell and feature packages. `package` owns the feature hook,
@@ -203,109 +198,107 @@ pub struct VectorTool {
     pub label: &'static str,
     pub icon: &'static str,
     pub package: Option<u8>,
-    /// Stable flyout family; adding tools never changes Pixel's slot identities.
-    pub slot: u8,
 }
 
 macro_rules! vector_tools {
-    ($(($id:literal, $label:literal, $icon:literal, $package:expr, $slot:literal)),* $(,)?) => {
-        pub const VECTOR_TOOLS: &[VectorTool] = &[$(VectorTool { id: $id, label: $label, icon: $icon, package: $package, slot: $slot }),*];
+    ($(($id:literal, $label:literal, $icon:literal, $package:expr)),* $(,)?) => {
+        pub const VECTOR_TOOLS: &[VectorTool] = &[$(VectorTool { id: $id, label: $label, icon: $icon, package: $package }),*];
     };
 }
 
 // Original Local Image registry. Icons alias the existing
 // colour/mono icon system; no upstream brand assets or tool implementation is copied.
 vector_tools![
-    ("Move", "Move Tool", "move", None, 0),
-    ("DirectSelection", "Direct Selection Tool", "direct-select", Some(3), 1),
-    ("PathSelection", "Path Selection Tool", "mouse-pointer-2", None, 1),
-    ("PointTransform", "Point Transform Tool", "vector-point-transform", Some(16), 2),
-    ("Pen", "Pen Tool", "pen-tool", Some(4), 3),
-    ("VectorPencil", "Vector Pencil Tool", "vector-pencil", Some(5), 4),
-    ("VectorBrush", "Vector Brush Tool", "vector-brush", Some(17), 4),
-    ("Smooth", "Smooth Tool", "vector-smooth", Some(10), 5),
-    ("PathEraser", "Path Eraser Tool", "vector-path-eraser", Some(10), 5),
-    ("Join", "Join Tool", "vector-join", Some(10), 5),
-    ("Corner", "Corner Tool", "vector-corner", Some(6), 6),
-    ("Rectangle", "Rectangle Tool", "rectangle-horizontal", Some(2), 7),
-    ("RoundedRectangle", "Rounded Rectangle Tool", "vector-rounded-rectangle", Some(2), 7),
-    ("EllipseShape", "Ellipse Tool", "circle", Some(2), 7),
-    ("Triangle", "Triangle Tool", "shape-triangle", Some(2), 7),
-    ("Polygon", "Polygon Tool", "shape-polygon", Some(2), 7),
-    ("Star", "Star Tool", "vector-star", Some(2), 7),
-    ("DoubleStar", "Double Star Tool", "vector-double-star", Some(2), 7),
-    ("SquareStar", "Square Star Tool", "vector-square-star", Some(2), 7),
-    ("Trapezoid", "Trapezoid Tool", "vector-trapezoid", Some(2), 7),
-    ("Diamond", "Diamond Tool", "vector-diamond", Some(2), 7),
-    ("Donut", "Donut Tool", "vector-donut", Some(2), 7),
-    ("Pie", "Pie Tool", "vector-pie", Some(2), 7),
-    ("Segment", "Segment Tool", "vector-segment", Some(2), 7),
-    ("Arrow", "Arrow Tool", "vector-arrow", Some(2), 7),
-    ("Callout", "Callout Tool", "vector-callout", Some(2), 7),
-    ("Cog", "Cog Tool", "vector-cog", Some(2), 7),
-    ("Heart", "Heart Tool", "vector-heart", Some(2), 7),
-    ("Tear", "Tear Tool", "vector-tear", Some(2), 7),
-    ("Crescent", "Crescent Tool", "vector-crescent", Some(2), 7),
-    ("Cloud", "Cloud Tool", "vector-cloud", Some(2), 7),
-    ("Spiral", "Spiral Tool", "vector-spiral", Some(2), 7),
-    ("Arc", "Arc Tool", "vector-arc", Some(2), 7),
-    ("Line", "Line Tool", "slash", Some(2), 7),
-    ("RectGrid", "Rectangular Grid Tool", "vector-rect-grid", Some(2), 7),
-    ("PolarGrid", "Polar Grid Tool", "vector-polar-grid", Some(2), 7),
-    ("CustomShape", "Custom Shape Tool", "star", None, 7),
-    ("VectorFill", "Vector Fill Tool", "blend", Some(8), 8),
-    ("Transparency", "Transparency Tool", "vector-transparency", Some(8), 8),
-    ("ShapeBuilder", "Shape Builder Tool", "vector-shape-builder", Some(10), 9),
-    ("Contour", "Contour Tool", "vector-contour", Some(10), 10),
-    ("Knife", "Knife Tool", "vector-knife", Some(10), 11),
-    ("Scissors", "Scissors Tool", "vector-scissors", Some(10), 11),
-    ("LineCut", "Line Cut Tool", "vector-line-cut", Some(10), 11),
-    ("Width", "Width Tool", "vector-width", Some(11), 12),
-    ("ArtText", "Artistic Text Tool", "type", Some(12), 13),
-    ("FrameText", "Frame Text Tool", "vector-frame-text", Some(12), 13),
-    ("TextOnPath", "Text on Path Tool", "vector-path-text", Some(12), 13),
-    ("Type", "Horizontal Type Tool", "type", None, 13),
-    ("VerticalType", "Vertical Type Tool", "type", None, 13),
-    ("Blend", "Blend Tool", "vector-blend", Some(18), 14),
-    ("Repeat", "Repeat Tool", "vector-repeat", Some(19), 14),
-    ("Envelope", "Envelope Tool", "vector-envelope", Some(20), 14),
-    ("VectorCrop", "Vector Crop Tool", "vector-crop", Some(16), 15),
-    ("Artboard", "Artboard Tool", "vector-artboard", Some(16), 16),
-    ("Crop", "Crop Tool", "crop", None, 17),
-    ("Eyedropper", "Eyedropper Tool", "pipette", None, 18),
-    ("Hand", "Hand Tool", "hand", None, 19),
-    ("RotateView", "Rotate View Tool", "rotate-view", None, 19),
-    ("Zoom", "Zoom Tool", "zoom-in", None, 20),
-    ("GroupSelection", "Group Selection Tool", "vector-group-select", Some(32), 1),
-    ("VectorMagicWand", "Vector Magic Wand Tool", "wand-sparkles", Some(32), 2),
-    ("VectorLasso", "Vector Lasso Tool", "vector-lasso", Some(32), 2),
-    ("Curvature", "Curvature Tool", "vector-curvature", Some(33), 3),
-    ("AddAnchor", "Add Anchor Tool", "vector-anchor-add", Some(33), 3),
-    ("DeleteAnchor", "Delete Anchor Tool", "vector-anchor-delete", Some(33), 3),
-    ("AnchorPoint", "Anchor Point Tool", "vector-anchor-point", Some(33), 3),
-    ("Rotate", "Rotate Tool", "vector-rotate", Some(34), 2),
-    ("Reflect", "Reflect Tool", "vector-reflect", Some(34), 2),
-    ("Scale", "Scale Tool", "vector-scale", Some(34), 2),
-    ("Shear", "Shear Tool", "vector-shear", Some(34), 2),
-    ("Reshape", "Reshape Tool", "vector-reshape", Some(34), 2),
-    ("FreeTransform", "Free Transform Tool", "vector-free-transform", Some(34), 2),
-    ("StylePicker", "Style Picker Tool", "vector-style-picker", Some(38), 18),
-    ("BlobBrush", "Blob Brush Tool", "vector-blob-brush", Some(40), 4),
-    ("VectorEraser", "Vector Eraser Tool", "vector-eraser", Some(40), 11),
-    ("VectorWarp", "Warp Tool", "forward-warp", Some(41), 12),
-    ("VectorTwirl", "Twirl Tool", "twirl-cw", Some(41), 12),
-    ("VectorPucker", "Pucker Tool", "pucker", Some(41), 12),
-    ("VectorBloat", "Bloat Tool", "bloat", Some(41), 12),
-    ("Scallop", "Scallop Tool", "vector-scallop", Some(41), 12),
-    ("Crystallize", "Crystallize Tool", "vector-crystallize", Some(41), 12),
-    ("Wrinkle", "Wrinkle Tool", "vector-wrinkle", Some(41), 12),
-    ("VectorPuppetWarp", "Puppet Warp Tool", "vector-puppet", Some(41), 12),
-    ("LivePaintBucket", "Live Paint Bucket Tool", "vector-live-paint", Some(42), 9),
-    ("VectorFloodFill", "Vector Flood Fill Tool", "vector-flood-fill", Some(42), 9),
-    ("LivePaintSelection", "Live Paint Selection Tool", "vector-live-select", Some(42), 9),
-    ("Mesh", "Mesh Tool", "vector-mesh", Some(43), 8),
-    ("Measure", "Measure Tool", "ruler", Some(44), 18),
-    ("Area", "Area Tool", "vector-area", Some(44), 18),
+    ("Move", "Move Tool", "move", None),
+    ("DirectSelection", "Direct Selection Tool", "direct-select", Some(3)),
+    ("PathSelection", "Path Selection Tool", "mouse-pointer-2", None),
+    ("PointTransform", "Point Transform Tool", "vector-point-transform", Some(16)),
+    ("Pen", "Pen Tool", "pen-tool", Some(4)),
+    ("VectorPencil", "Vector Pencil Tool", "vector-pencil", Some(5)),
+    ("VectorBrush", "Vector Brush Tool", "vector-brush", Some(17)),
+    ("Smooth", "Smooth Tool", "vector-smooth", Some(10)),
+    ("PathEraser", "Path Eraser Tool", "vector-path-eraser", Some(10)),
+    ("Join", "Join Tool", "vector-join", Some(10)),
+    ("Corner", "Corner Tool", "vector-corner", Some(6)),
+    ("Rectangle", "Rectangle Tool", "rectangle-horizontal", Some(2)),
+    ("RoundedRectangle", "Rounded Rectangle Tool", "vector-rounded-rectangle", Some(2)),
+    ("EllipseShape", "Ellipse Tool", "circle", Some(2)),
+    ("Triangle", "Triangle Tool", "shape-triangle", Some(2)),
+    ("Polygon", "Polygon Tool", "shape-polygon", Some(2)),
+    ("Star", "Star Tool", "vector-star", Some(2)),
+    ("DoubleStar", "Double Star Tool", "vector-double-star", Some(2)),
+    ("SquareStar", "Square Star Tool", "vector-square-star", Some(2)),
+    ("Trapezoid", "Trapezoid Tool", "vector-trapezoid", Some(2)),
+    ("Diamond", "Diamond Tool", "vector-diamond", Some(2)),
+    ("Donut", "Donut Tool", "vector-donut", Some(2)),
+    ("Pie", "Pie Tool", "vector-pie", Some(2)),
+    ("Segment", "Segment Tool", "vector-segment", Some(2)),
+    ("Arrow", "Arrow Tool", "vector-arrow", Some(2)),
+    ("Callout", "Callout Tool", "vector-callout", Some(2)),
+    ("Cog", "Cog Tool", "vector-cog", Some(2)),
+    ("Heart", "Heart Tool", "vector-heart", Some(2)),
+    ("Tear", "Tear Tool", "vector-tear", Some(2)),
+    ("Crescent", "Crescent Tool", "vector-crescent", Some(2)),
+    ("Cloud", "Cloud Tool", "vector-cloud", Some(2)),
+    ("Spiral", "Spiral Tool", "vector-spiral", Some(2)),
+    ("Arc", "Arc Tool", "vector-arc", Some(2)),
+    ("Line", "Line Tool", "slash", Some(2)),
+    ("RectGrid", "Rectangular Grid Tool", "vector-rect-grid", Some(2)),
+    ("PolarGrid", "Polar Grid Tool", "vector-polar-grid", Some(2)),
+    ("CustomShape", "Custom Shape Tool", "star", None),
+    ("VectorFill", "Vector Fill Tool", "blend", Some(8)),
+    ("Transparency", "Transparency Tool", "vector-transparency", Some(8)),
+    ("ShapeBuilder", "Shape Builder Tool", "vector-shape-builder", Some(10)),
+    ("Contour", "Contour Tool", "vector-contour", Some(10)),
+    ("Knife", "Knife Tool", "vector-knife", Some(10)),
+    ("Scissors", "Scissors Tool", "vector-scissors", Some(10)),
+    ("LineCut", "Line Cut Tool", "vector-line-cut", Some(10)),
+    ("Width", "Width Tool", "vector-width", Some(11)),
+    ("ArtText", "Artistic Text Tool", "type", Some(12)),
+    ("FrameText", "Frame Text Tool", "vector-frame-text", Some(12)),
+    ("TextOnPath", "Text on Path Tool", "vector-path-text", Some(12)),
+    ("Type", "Horizontal Type Tool", "type", None),
+    ("VerticalType", "Vertical Type Tool", "type", None),
+    ("Blend", "Blend Tool", "vector-blend", Some(18)),
+    ("Repeat", "Repeat Tool", "vector-repeat", Some(19)),
+    ("Envelope", "Envelope Tool", "vector-envelope", Some(20)),
+    ("VectorCrop", "Vector Crop Tool", "vector-crop", Some(16)),
+    ("Artboard", "Artboard Tool", "vector-artboard", Some(16)),
+    ("Crop", "Crop Tool", "crop", None),
+    ("Eyedropper", "Eyedropper Tool", "pipette", None),
+    ("Hand", "Hand Tool", "hand", None),
+    ("RotateView", "Rotate View Tool", "rotate-view", None),
+    ("Zoom", "Zoom Tool", "zoom-in", None),
+    ("GroupSelection", "Group Selection Tool", "vector-group-select", Some(32)),
+    ("VectorMagicWand", "Vector Magic Wand Tool", "wand-sparkles", Some(32)),
+    ("VectorLasso", "Vector Lasso Tool", "vector-lasso", Some(32)),
+    ("Curvature", "Curvature Tool", "vector-curvature", Some(33)),
+    ("AddAnchor", "Add Anchor Tool", "vector-anchor-add", Some(33)),
+    ("DeleteAnchor", "Delete Anchor Tool", "vector-anchor-delete", Some(33)),
+    ("AnchorPoint", "Anchor Point Tool", "vector-anchor-point", Some(33)),
+    ("Rotate", "Rotate Tool", "vector-rotate", Some(34)),
+    ("Reflect", "Reflect Tool", "vector-reflect", Some(34)),
+    ("Scale", "Scale Tool", "vector-scale", Some(34)),
+    ("Shear", "Shear Tool", "vector-shear", Some(34)),
+    ("Reshape", "Reshape Tool", "vector-reshape", Some(34)),
+    ("FreeTransform", "Free Transform Tool", "vector-free-transform", Some(34)),
+    ("StylePicker", "Style Picker Tool", "vector-style-picker", Some(38)),
+    ("BlobBrush", "Blob Brush Tool", "vector-blob-brush", Some(40)),
+    ("VectorEraser", "Vector Eraser Tool", "vector-eraser", Some(40)),
+    ("VectorWarp", "Warp Tool", "forward-warp", Some(41)),
+    ("VectorTwirl", "Twirl Tool", "twirl-cw", Some(41)),
+    ("VectorPucker", "Pucker Tool", "pucker", Some(41)),
+    ("VectorBloat", "Bloat Tool", "bloat", Some(41)),
+    ("Scallop", "Scallop Tool", "vector-scallop", Some(41)),
+    ("Crystallize", "Crystallize Tool", "vector-crystallize", Some(41)),
+    ("Wrinkle", "Wrinkle Tool", "vector-wrinkle", Some(41)),
+    ("VectorPuppetWarp", "Puppet Warp Tool", "vector-puppet", Some(41)),
+    ("LivePaintBucket", "Live Paint Bucket Tool", "vector-live-paint", Some(42)),
+    ("VectorFloodFill", "Vector Flood Fill Tool", "vector-flood-fill", Some(42)),
+    ("LivePaintSelection", "Live Paint Selection Tool", "vector-live-select", Some(42)),
+    ("Mesh", "Mesh Tool", "vector-mesh", Some(43)),
+    ("Measure", "Measure Tool", "ruler", Some(44)),
+    ("Area", "Area Tool", "vector-area", Some(44)),
 ];
 
 /// Pixel All Tools is [`ALL_TOOLS`] plus the shared tools. Vector All Tools is generated from its registry.
@@ -530,9 +523,6 @@ fn save_impl(s: &mut Session, p: &Value) -> R<Value> {
             Some(n) => Some(check_name(&c, set.persona, n, Some(id))?),
             None => None,
         };
-        if !c.sets.iter().any(|x| x.id == id) {
-            return Err("no such tool set".into());
-        }
         s.edit_prefs(|pr| {
             if let Some(set) = pr.toolbar.sets.iter_mut().find(|x| x.id == id) {
                 if let Some(t) = tools {
@@ -655,10 +645,6 @@ macro_rules! spec {
     ($id:literal, $label:literal, $params:literal, $run:expr, $journal:expr) => {
         CommandSpec { id: $id, label: $label, menu: &[], shortcut: None, params: $params, enabled: always, run: $run, journal: $journal }
     };
-}
-
-fn always(_: &Session) -> std::result::Result<(), String> {
-    Ok(())
 }
 
 /// The `toolset.*` command specs.

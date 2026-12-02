@@ -33,6 +33,9 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Changed
 
+- Photos developed with a DNG camera profile (.dcp) that carries a hue/saturation map or look
+  table stay on the GPU while you edit: white balance and the profile tables no longer copy the
+  image back to the CPU, so dragging Exposure on such a photo is faster.
 - Filter > Other > Frequency Separation now puts its Low and High Frequency layers in a
   "Frequency Separation" group above the source, in one undo step, and rebuilds the source
   exactly at 16 and 32 bits (within one level at 8 bits). It asks for a radius of 0.1 to 1000 px
@@ -47,6 +50,12 @@ All notable changes to Local Image are recorded here. The format follows
   Reconstruct. A raw's existing AI Denoise and AI mask results go stale once, because the source
   they were made from now decodes differently; run them again. AI Denoise and AI mask results of
   JPEGs and other rendered photos no longer depend on their unused Raw section.
+- Raw photos rebuild clipped highlights at the white balance you set instead of the camera's
+  as-shot one, so a blown highlight stays white after a large correction (a tungsten shot set to
+  daylight, say) instead of taking on a cast. Setting the white balance decodes the raw again;
+  while you drag Temperature or Tint the preview keeps the earlier highlights until you let go.
+  AI Denoise results are kept across white balance changes, with the highlights of the white they
+  were made at.
 
 ### Security
 

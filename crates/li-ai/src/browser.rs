@@ -41,6 +41,8 @@ pub struct Config {
     /// The official templates (`…/templates`, holding `index.json`, `{name}.json`,
     /// `{name}-1.webp`). The connected ComfyUI serves a version-matched copy at `/templates`.
     pub templates: String,
+    /// The model family profiles (`crate::family::update_from`).
+    pub families: String,
     pub hf_token: Option<String>,
     pub civitai_token: Option<String>,
 }
@@ -52,6 +54,7 @@ impl Default for Config {
             civitai: "https://civitai.com".into(),
             manager_list: "https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main/model-list.json".into(),
             templates: "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/main/templates".into(),
+            families: crate::family::REMOTE_BASE.into(),
             hf_token: None,
             civitai_token: None,
         }
@@ -60,8 +63,8 @@ impl Default for Config {
 
 impl Config {
     /// Defaults, overridden by `LOCAL_IMAGE_HF_BASE`, `LOCAL_IMAGE_CIVITAI_BASE`,
-    /// `LOCAL_IMAGE_MANAGER_LIST`, `LOCAL_IMAGE_TEMPLATES_BASE` (tests, mirrors) and the tokens
-    /// from the AI settings.
+    /// `LOCAL_IMAGE_MANAGER_LIST`, `LOCAL_IMAGE_TEMPLATES_BASE`, `LOCAL_IMAGE_FAMILIES_BASE`
+    /// (tests, mirrors) and the tokens from the AI settings.
     pub fn from_env(settings: &crate::settings::AiSettings) -> Self {
         let mut c = Self::default();
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
@@ -76,6 +79,9 @@ impl Config {
         }
         if let Some(v) = var("LOCAL_IMAGE_TEMPLATES_BASE") {
             c.templates = v;
+        }
+        if let Some(v) = var("LOCAL_IMAGE_FAMILIES_BASE") {
+            c.families = v;
         }
         c.hf_token = settings.extra_string("hf_token").or_else(|| var("HF_TOKEN"));
         c.civitai_token = settings.extra_string("civitai_token").or_else(|| var("CIVITAI_TOKEN"));
@@ -811,11 +817,9 @@ impl HttpNet {
     fn allowed(&self, url: &str) -> bool {
         let Some(candidate) = origin(url) else { return false };
         let c = &self.cfg;
-        let bases = [c.hf.as_str(), c.civitai.as_str(), c.manager_list.as_str(), c.templates.as_str()];
+        let bases = [c.hf.as_str(), c.civitai.as_str(), c.manager_list.as_str(), c.templates.as_str(), c.families.as_str()];
         bases.iter().any(|base| same_origin(url, base))
             || same_origin(url, "https://image.civitai.com")
-            || same_origin(url, crate::family::REMOTE_BASE)
-            || std::env::var("LOCAL_IMAGE_FAMILIES_BASE").is_ok_and(|base| same_origin(url, &base))
             || (candidate.scheme == "https" && candidate.port == 443 && crate::download::host_allowed(url))
     }
 

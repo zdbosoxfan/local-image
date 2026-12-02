@@ -459,7 +459,6 @@ pub fn show_floating(app: &mut PhotocraftApp, ctx: &egui::Context, mut body: imp
 }
 
 /// One floating panel: grip bar with close button, the tab group, a resize corner.
-#[allow(clippy::too_many_arguments)]
 fn panel(
     app: &mut PhotocraftApp,
     ctx: &egui::Context,

@@ -1,4 +1,4 @@
-//! Deterministic, file-free tagger used by engine and later headless UI tests.
+//! Deterministic, file-free tagger used by the engine and headless UI tests.
 
 use super::{Tagger, store::normalized};
 use li_raster::Rgba8;

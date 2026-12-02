@@ -156,7 +156,8 @@ fn apply(app: &mut PhotocraftApp, scope: Scope, action: Action) -> Result<(), St
     app.session.edit_prefs(|p| p.user_swatches.palette = b);
     Ok(())
 }
-fn targets(app: &PhotocraftApp, secondary: bool) -> Vec<PaintTarget> {
+/// The selected layers' paint locations: Fill, or Stroke when `secondary`.
+pub(crate) fn targets(app: &PhotocraftApp, secondary: bool) -> Vec<PaintTarget> {
     use photocraft_doc::{LayerContent, vector_design::appearance::AppearanceItem};
     let Some(st) = app.session.active() else { return vec![] };
     st.selected_layers()
@@ -201,7 +202,7 @@ fn select(app: &mut PhotocraftApp, s: &mut State, w: &Swatch, secondary: bool) -
     s.secondary = secondary;
     let ts = targets(app, secondary);
     if is_vector(app) && s.scope == Scope::Document && !ts.is_empty() {
-        command(app, if w.global { Action::Assign { targets: ts, swatch: w.id, tint: 100. } } else { Action::AssignPaint { targets: ts, swatch: w.id } })?;
+        command(app, assign(w, ts))?;
     } else if is_vector(app) {
         app.ui.fill_stroke_proxy.active = if secondary { ActivePaint::Stroke } else { ActivePaint::Fill };
         if let Fill::Solid(c) = w.paint {
@@ -210,10 +211,7 @@ fn select(app: &mut PhotocraftApp, s: &mut State, w: &Swatch, secondary: bool) -
             if s.scope == Scope::Document {
                 let ts = targets(app, secondary);
                 if !ts.is_empty() {
-                    command(
-                        app,
-                        if w.global { Action::Assign { targets: ts, swatch: w.id, tint: 100. } } else { Action::AssignPaint { targets: ts, swatch: w.id } },
-                    )?;
+                    command(app, assign(w, ts))?;
                 }
             }
         }
@@ -810,8 +808,8 @@ fn new_group(s: &mut State, b: &SwatchBook) -> Option<Action> {
 fn assign(w: &Swatch, ts: Vec<PaintTarget>) -> Action {
     if w.global { Action::Assign { targets: ts, swatch: w.id, tint: 100. } } else { Action::AssignPaint { targets: ts, swatch: w.id } }
 }
-/// Move Earlier / Move Later among `members`, then every folder.
-fn move_items(ui: &mut egui::Ui, b: &SwatchBook, id: SwatchId, folder: Option<u64>, members: &[SwatchId], action: &mut Option<Action>) {
+/// Move Earlier / Move Later among `members`, disabled at the ends.
+fn move_order(ui: &mut egui::Ui, id: SwatchId, folder: Option<u64>, members: &[SwatchId], action: &mut Option<Action>) {
     if let Some(at) = members.iter().position(|w| *w == id) {
         if ui.add_enabled(at > 0, egui::Button::new("Move Earlier")).on_disabled_hover_text("Already first in this folder").clicked() {
             *action = Some(Action::Move { id, group: folder, before: Some(members[at - 1]) });
@@ -822,7 +820,9 @@ fn move_items(ui: &mut egui::Ui, b: &SwatchBook, id: SwatchId, folder: Option<u6
             ui.close();
         }
     }
-    ui.separator();
+}
+/// One entry per folder, Ungrouped first.
+fn move_to_folder(ui: &mut egui::Ui, b: &SwatchBook, id: SwatchId, action: &mut Option<Action>) {
     for g in std::iter::once(None).chain(b.groups.iter().map(Some)) {
         if ui.button(g.map_or("Ungrouped", |g| g.name.as_str())).clicked() {
             *action = Some(Action::Move { id, group: g.map(|g| g.id), before: None });
@@ -864,10 +864,7 @@ fn panel_menu(app: &mut PhotocraftApp, ui: &mut egui::Ui, s: &mut State, b: &Swa
     ui.menu_button("Export Swatches", |ui| {
         for ext in ["ase", "aco", "gpl", "kpl"] {
             if ui
-                .add_enabled(
-                    (app.services.file_dialog.is_some() || (cfg!(not(target_arch = "wasm32")) && app.background_jobs)) && app.services.write.is_some(),
-                    egui::Button::new(format!("{}…", ext.to_ascii_uppercase())),
-                )
+                .add_enabled(palette_picker_available(app) && app.services.write.is_some(), egui::Button::new(format!("{}…", ext.to_ascii_uppercase())))
                 .on_disabled_hover_text("File saving unavailable")
                 .clicked()
             {
@@ -900,7 +897,9 @@ fn panel_menu(app: &mut PhotocraftApp, ui: &mut egui::Ui, s: &mut State, b: &Swa
             if let Some(id) = s.selected {
                 let folder = b.swatch(id).and_then(|w| w.group);
                 let members: Vec<_> = b.swatches.iter().filter(|w| w.group == folder).map(|w| w.id).collect();
-                move_items(ui, b, id, folder, &members, action);
+                move_order(ui, id, folder, &members, action);
+                ui.separator();
+                move_to_folder(ui, b, id, action);
             }
         });
     })
@@ -956,30 +955,11 @@ fn swatch_menu(
             ui.close();
         }
     }
-    ui.menu_button("Move to Folder", |ui| move_items(ui, b, w.id, gid, &[], action));
-    move_items_order(ui, w.id, gid, members, action);
+    ui.menu_button("Move to Folder", |ui| move_to_folder(ui, b, w.id, action));
+    move_order(ui, w.id, gid, members, action);
     ui.separator();
     if ui.button("Delete Swatch").clicked() {
         *action = Some(Action::Delete { ids: vec![w.id] });
-        ui.close();
-    }
-}
-/// The context menu's Move Earlier / Move Later among the visible (search-filtered) members.
-fn move_items_order(ui: &mut egui::Ui, id: SwatchId, gid: Option<u64>, members: &[SwatchId], action: &mut Option<Action>) {
-    if ui.button("Move Earlier").clicked() {
-        if let Some(i) = members.iter().position(|v| *v == id)
-            && i > 0
-        {
-            *action = Some(Action::Move { id, group: gid, before: Some(members[i - 1]) });
-        }
-        ui.close();
-    }
-    if ui.button("Move Later").clicked() {
-        if let Some(i) = members.iter().position(|v| *v == id)
-            && i + 1 < members.len()
-        {
-            *action = Some(Action::Move { id, group: gid, before: members.get(i + 2).copied() });
-        }
         ui.close();
     }
 }
@@ -1264,7 +1244,7 @@ pub(crate) fn panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let region = DropRegion { rect: ui.min_rect(), layer: ui.layer_id(), frame: ui.ctx().cumulative_frame_nr(), scope: s.scope };
     ui.data_mut(|d| d.insert_temp(drop_region_id(), region));
     // Standalone panel hosts also use the dispatch seam. The desktop shell must
-    // call it before its image-open dispatch (see report's prepared hook).
+    // call it before its image-open dispatch.
     let files = ui.input(|i| i.raw.dropped_files.clone());
     if !files.is_empty() {
         save(app, ui, s.clone());
@@ -1302,10 +1282,9 @@ pub(crate) fn route_drops(
     let region: Option<DropRegion> = ctx.data(|d| d.get_temp(drop_region_id()));
     let Some(region) = region else { return files };
     let frame = ctx.cumulative_frame_nr();
-    let Some(at) = at.filter(|at| region.rect.contains(*at) && region.frame.saturating_add(1) >= frame && ctx.layer_id_at(*at) == Some(region.layer)) else {
+    if !at.is_some_and(|at| region.rect.contains(at) && region.frame.saturating_add(1) >= frame && ctx.layer_id_at(at) == Some(region.layer)) {
         return files;
-    };
-    let _ = at;
+    }
     let mut state: State = ctx.data(|d| d.get_temp(state_id()).unwrap_or_default());
     let already = state.last_drop_frame == Some(frame);
     let mut remaining = Vec::new();
@@ -1414,7 +1393,7 @@ fn imported_now(r: Result<serde_json::Value, String>) -> Result<bool, String> {
     }
 }
 /// Export Swatches: asks where to write the `ext` palette `bytes`. Cancelling writes nothing.
-fn export_palette(app: &mut PhotocraftApp, ext: &str, bytes: Vec<u8>, warnings: Vec<String>) -> Result<(), String> {
+pub(crate) fn export_palette(app: &mut PhotocraftApp, ext: &str, bytes: Vec<u8>, warnings: Vec<String>) -> Result<(), String> {
     let write = move |app: &mut PhotocraftApp, path: String| -> Result<serde_json::Value, String> {
         app.services.write.as_mut().ok_or("File writer unavailable")?(&path, &bytes)?;
         app.ui.status = warnings.join("; ");

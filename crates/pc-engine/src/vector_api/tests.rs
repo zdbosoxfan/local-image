@@ -64,7 +64,7 @@ fn vector_transaction_errors_leave_history_pixels_and_journal_untouched() {
 }
 #[test]
 fn vector_transaction_rejects_inherited_locks_and_non_shapes() {
-    let (mut s, ids) = setup();
+    let (s, ids) = setup();
     let mut doc = (*s.active().unwrap().doc).clone();
     let mut parent = Layer::group("Locked", vec![doc.layers.remove(0)]);
     parent.locks.all = true;
@@ -74,7 +74,6 @@ fn vector_transaction_rejects_inherited_locks_and_non_shapes() {
     doc.layers.push(pixel);
     assert!(snapshot_shapes(&doc, &[ids[0]]).is_err());
     assert!(snapshot_shapes(&doc, &[pixel_id]).is_err());
-    s.active_mut().unwrap().doc = std::sync::Arc::new(doc);
 }
 #[test]
 fn vector_transaction_rejects_nonfinite_geometry_and_unrendered_edits() {

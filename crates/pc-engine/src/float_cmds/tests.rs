@@ -127,36 +127,6 @@ fn needs_a_selection_and_an_unlocked_pixel_layer() {
     assert!(s.is_enabled("select.float"));
 }
 
-/// Compare small-piece and full-frame Move previews with the same dev-profile harness.
-#[test]
-#[ignore]
-fn float_drag_bench() {
-    for (width, height, depth, select_all) in [(6000, 4000, 8, false), (9504, 6336, 16, true)] {
-        let mut session = Session::new();
-        session.execute("file.new", json!({"width": width, "height": height, "depth": depth, "background": "transparent"})).unwrap();
-        session.execute("layer.new.layer", json!({})).unwrap();
-        session
-            .edit("paint", |doc, active| {
-                doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap().fill_rect(Rect::new(0, 0, width, height), &[0.2, 0.4, 0.6, 1.0]);
-                Ok(())
-            })
-            .unwrap();
-        if select_all {
-            session.execute("select.all", json!({})).unwrap();
-        } else {
-            session.execute("select.rect", json!({"x": 1000, "y": 1000, "width": 500, "height": 400})).unwrap();
-        }
-        let start = std::time::Instant::now();
-        session.execute("select.float", json!({})).unwrap();
-        let cut = start.elapsed();
-        let start = std::time::Instant::now();
-        for i in 0..20 {
-            displayed(session.active().unwrap(), (i * 7, i * 3)).unwrap();
-        }
-        eprintln!("{width}x{height} {depth}-bit select_all={select_all}: cut {cut:?}, then {:?} per pointer move", start.elapsed() / 20);
-    }
-}
-
 #[test]
 fn ds2_move_pixels_does_not_drop_an_existing_floating_piece() {
     let (mut s, _) = session();

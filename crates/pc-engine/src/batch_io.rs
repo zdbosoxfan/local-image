@@ -5,9 +5,10 @@
 
 use std::path::{Path, PathBuf};
 
-/// Reads a whole file; the error is the IO error's message (for the status bar).
+/// Reads a whole file through [`photocraft_format::read_file`] (regular files within the import
+/// memory limit only); the error is the IO error's message (for the status bar).
 pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|e| e.to_string())
+    photocraft_format::read_file(path).map_err(|e| e.to_string())
 }
 
 /// The images in `dir` Local Image can open (readable extensions and `.pcraft`), in natural order.
@@ -65,15 +66,9 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-/// Reads a batch input photo, refusing files larger than the import memory limit
-/// ([`photocraft_format::read::MAX_FILE_BYTES`]) without reading past it.
+/// Reads a batch input photo through [`photocraft_format::read_file`].
 pub fn read_input(input: &Path) -> anyhow::Result<Vec<u8>> {
-    use std::io::Read;
-    let limit = photocraft_format::read::MAX_FILE_BYTES;
-    let mut bytes = Vec::new();
-    std::fs::File::open(input)?.take(limit + 1).read_to_end(&mut bytes)?;
-    anyhow::ensure!(bytes.len() as u64 <= limit, "Image exceeds the file memory limit");
-    Ok(bytes)
+    Ok(photocraft_format::read_file(input)?)
 }
 
 /// Where a batch output named `name` goes in `dir` when that file may already exist: `conflict`
@@ -169,6 +164,16 @@ mod tests {
         std::fs::write(&path, b"pixels").unwrap();
         assert_eq!(read_input(&path).unwrap(), b"pixels");
         assert!(read_input(&tmp.0.join("missing.png")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_refuse_devices_and_folders() {
+        let tmp = TempDir::new("devices");
+        for path in [Path::new("/dev/null"), tmp.0.as_path()] {
+            assert!(read_file(path).is_err(), "{}", path.display());
+            assert!(read_input(path).is_err(), "{}", path.display());
+        }
     }
 
     #[test]

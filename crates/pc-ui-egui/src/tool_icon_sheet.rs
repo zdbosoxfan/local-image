@@ -1,7 +1,109 @@
 //! Reproducible tool icon review sheets: `cargo xtask tool-icons`. No GUI, no GPU; resvg at the real
 //! pixel sizes, monochrome in the theme icon grey and colour mode's family tint, on dark and light.
 
-use li_ui_kit::tool_icon_data::{TOOL_ICONS, TOOL_LABELS};
+use li_ui_kit::tool_icon_data::TOOL_ICONS;
+
+/// Row titles on the review sheets; an id without a row is shown as itself.
+const TOOL_LABELS: &[(&str, &str)] = &[
+    ("activity", "History"),
+    ("arrow-left-right", "Content Aware Move"),
+    ("background-mask", "Background Mask"),
+    ("blend", "Gradient"),
+    ("bloat", "Bloat"),
+    ("blur", "Blur"),
+    ("brush", "Brush"),
+    ("circle", "Ellipse Shape"),
+    ("circle-dashed", "Ellipse Marquee"),
+    ("circle-dot", "Count"),
+    ("color-range", "Colour Range"),
+    ("crop", "Crop"),
+    ("custom-shape", "Custom Shape"),
+    ("depth-range", "Depth Range"),
+    ("develop-edit", "Develop Edit"),
+    ("direct-select", "Direct Selection"),
+    ("dodge", "Dodge"),
+    ("edit-toolbar", "Edit Toolbar"),
+    ("eraser", "Eraser"),
+    ("eraser-background", "Background Eraser"),
+    ("eraser-magic", "Magic Eraser"),
+    ("flame", "Burn"),
+    ("forward-warp", "Forward Warp"),
+    ("freeze", "Freeze Mask"),
+    ("freeze-all", "Freeze All"),
+    ("freeze-lasso", "Freeze Lasso"),
+    ("guided-upright", "Guided Upright"),
+    ("hand", "Hand"),
+    ("healing", "Healing"),
+    ("history-brush", "History Brush"),
+    ("info", "Info"),
+    ("invert-freeze", "Invert Freeze"),
+    ("keywords", "Keywords"),
+    ("landscape-mask", "Landscape Mask"),
+    ("lasso", "Lasso"),
+    ("lasso-magnetic", "Magnetic Lasso"),
+    ("lasso-select", "Patch"),
+    ("linear-mask", "Linear Mask"),
+    ("luminance-range", "Luminance Range"),
+    ("mask", "Masking"),
+    ("message-square", "Note"),
+    ("more", "More"),
+    ("mouse-pointer-2", "Path Selection"),
+    ("move", "Move"),
+    ("object-mask", "Object Mask"),
+    ("object-selection", "Object Selection"),
+    ("paint-bucket", "Paint Bucket"),
+    ("palette", "Mixer Brush"),
+    ("pen-tool", "Pen"),
+    ("pencil", "Pencil"),
+    ("pentagon", "Polygonal Lasso"),
+    ("people-mask", "People Mask"),
+    ("perspective-crop", "Perspective Crop"),
+    ("rotate-view", "Rotate View"),
+    ("wb-picker", "White Balance Selector"),
+    ("skin-picker", "Skin Tone Selector"),
+    ("defringe-picker", "Defringe"),
+    ("pipette", "Eyedropper"),
+    ("presets", "Presets"),
+    ("prompt-mask", "Prompt Mask"),
+    ("pucker", "Pucker"),
+    ("push-left", "Push Left"),
+    ("quick-mask", "Quick Mask"),
+    ("quick-selection", "Quick Selection"),
+    ("radial-mask", "Radial Mask"),
+    ("reconstruct", "Reconstruct"),
+    ("reconstruct-all", "Reconstruct All"),
+    ("rectangle-horizontal", "Rectangle Shape"),
+    ("red-eye", "Red Eye"),
+    ("remove", "Spot Removal"),
+    ("ruler", "Ruler"),
+    ("scissors", "AI Cutout"),
+    ("shape-polygon", "Polygon Shape"),
+    ("shape-triangle", "Triangle Shape"),
+    ("sharpen", "Sharpen"),
+    ("sky-mask", "Sky Mask"),
+    ("slash", "Line Shape"),
+    ("slice-knife", "Slice"),
+    ("slice-select", "Slice Select"),
+    ("smooth", "Smooth"),
+    ("smudge", "Smudge"),
+    ("sparkles", "AI Remove"),
+    ("sponge", "Sponge"),
+    ("spot-healing", "Spot Healing"),
+    ("square-dashed", "Rectangle Marquee"),
+    ("stamp", "Clone Stamp"),
+    ("straighten", "Straighten"),
+    ("subject-mask", "Subject Mask"),
+    ("thaw", "Thaw Mask"),
+    ("thaw-all", "Thaw All"),
+    ("twirl-ccw", "Twirl CCW"),
+    ("twirl-cw", "Twirl CW"),
+    ("targeted-adjust", "Targeted Adjustment"),
+    ("type", "Type"),
+    ("versions", "Versions"),
+    ("vertical-type", "Vertical Type"),
+    ("wand-sparkles", "Magic Wand"),
+    ("zoom-in", "Zoom"),
+];
 
 // A small original 5×7 label alphabet keeps the review artifact independent of host fonts.
 fn glyph(ch: char) -> [u8; 7] {
@@ -163,11 +265,25 @@ fn write_tool_icon_contact_sheet() {
         &rows,
         &[("old20", true, 20, true), ("old40", true, 40, true), ("new20", false, 20, false), ("new40", false, 40, false), ("col20", false, 20, true)],
     );
-    for (name, out) in [("tool-icons", current), ("tool-icons-before-after", comparison)] {
+    // Every vector tool, labelled by tool id, monochrome and colour mode.
+    let rows: Vec<_> = li_ui_kit::vector_icon_data::ICONS.iter().map(|(tool, name, mono)| (*tool, *name, None, *mono)).collect();
+    let vector = sheet(
+        "local image / vector tool icons",
+        &rows,
+        &[
+            ("mono16", false, 16, false),
+            ("mono20", false, 20, false),
+            ("mono40", false, 40, false),
+            ("col16", false, 16, true),
+            ("col20", false, 20, true),
+            ("col40", false, 40, true),
+        ],
+    );
+    for (name, out) in [("tool-icons", current), ("tool-icons-before-after", comparison), ("vector-tool-icons", vector)] {
         let path = root.join(format!("docs/design/{name}.png"));
         out.save(&path).unwrap();
         pages(&out, name, &root.join("target/icon-review"));
-        println!("{} tools, dark/light: {}", TOOL_ICONS.len(), path.display());
+        println!("dark/light: {}", path.display());
     }
     // target/icons-ux: every tool icon (Compositing, Develop, Liquify and Vector) at 16/20/40 px against
     // the previous artwork exported to target/icons-ux/before.
@@ -205,4 +321,32 @@ fn write_tool_icon_contact_sheet() {
         pages(&out, &format!("tools-before-after-{suffix}"), &ux.join("pages"));
         println!("{} tool icons before/after ({suffix}): {}", rows.len(), ux.display());
     }
+}
+
+/// A plain `cargo test` must not rewrite tracked review sheets: only ignored generators save into docs/design.
+#[test]
+fn only_ignored_tests_write_design_sheets() {
+    fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().map(Result::unwrap) {
+            let path = entry.path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    let mut writers = Vec::new();
+    for file in files {
+        let source = std::fs::read_to_string(&file).unwrap();
+        // Skip this test: its own needles would match.
+        for test in source.split("#[test]").skip(1).filter(|t| !t.contains("fn only_ignored_tests_write_design_sheets")) {
+            if test.contains("docs/design") && test.contains(".save(") && !test.trim_start().starts_with("#[ignore") {
+                writers.push(format!("{}: {}", file.display(), test.lines().find(|l| l.contains("fn ")).unwrap_or_default().trim()));
+            }
+        }
+    }
+    assert!(writers.is_empty(), "tests that rewrite docs/design without #[ignore]: {writers:#?}");
 }

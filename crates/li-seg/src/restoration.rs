@@ -1,4 +1,4 @@
-//! On-device Restore, FP32 ONNX through tract. No Python or external runtime in the app.
+//! On-device Restore, FP32 ONNX through ONNX Runtime when installed, else tract. No Python in the app.
 //!
 //! DDColor preprocessing follows piddnad/DDColor `ddcolor/pipeline.py` at
 //! 2adb63f2656ac41cbdf7b894cddd94121a3faf13 (Apache-2.0): resize RGB, Lab L to neutral
@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, ensure};
 use image::{GrayImage, RgbaImage};
+use lightcraft_sysmem::jobs::Cancelled;
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 use tract_onnx::prelude::*;
@@ -87,7 +88,7 @@ impl Pin {
             let mut buffer = vec![0u8; 1024 * 1024];
             loop {
                 if !keep_going() {
-                    return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
+                    return Err(std::io::Error::other(Cancelled));
                 }
                 let n = src.read(&mut buffer)?;
                 if n == 0 {
@@ -96,7 +97,8 @@ impl Pin {
                 out.write_all(&buffer[..n])?;
             }
             Ok(())
-        })?;
+        })
+        .map_err(|e| e.downcast::<Cancelled>().map_or_else(anyhow::Error::from, anyhow::Error::from))?;
         self.verify(staged.path())?;
         check(keep_going)?;
         staged.commit()?;
@@ -128,21 +130,36 @@ fn model(pin: Pin, dir: &Path, w: usize, h: usize) -> Result<Arc<Model>> {
     *cache = None;
     let channels = if pin.kind == Kind::Colourise { 3 } else { 1 };
     let out_channels = if pin.kind == Kind::Colourise { 2 } else { 1 };
-    crate::init_executor();
-    let plan = tract_onnx::onnx()
-        .model_for_path(&path)?
-        .with_input_fact(0, InferenceFact::dt_shape(f32::datum_type(), tvec!(1, channels, h, w)))?
-        .into_optimized()?
-        .into_runnable()?;
+    let id = if pin.kind == Kind::Colourise { "ddcolor-tiny" } else { "microsoft-scratches" };
+    let infer: Box<Run> = match crate::ort::session(path.clone(), id) {
+        Some(session) => Box::new(move |input| {
+            let shape = [1, channels, h, w].map(|d| d as i64);
+            let out = session.run(&[crate::ort::Input { data: &input, shape: &shape }], &|| false)?;
+            ensure!(out.shape == [1, out_channels, h, w], "invalid Restore output");
+            Ok(out.data)
+        }),
+        None => {
+            crate::init_executor();
+            let plan = tract_onnx::onnx()
+                .model_for_path(&path)?
+                .with_input_fact(0, InferenceFact::dt_shape(f32::datum_type(), tvec!(1, channels, h, w)))?
+                .into_optimized()?
+                .into_runnable()?;
+            Box::new(move |input| {
+                let t = tract_ndarray::Array4::from_shape_vec((1, channels, h, w), input)?.into_tensor();
+                let output = plan.run(tvec!(t.into()))?;
+                let a = output.first().context("Restore model returned nothing")?.to_plain_array_view::<f32>()?;
+                ensure!(a.shape() == [1, out_channels, h, w], "invalid Restore output");
+                Ok(a.iter().copied().collect())
+            })
+        }
+    };
     let m = Arc::new(Model {
         run: Box::new(move |input| {
             ensure!(input.len() == channels * w * h && input.iter().all(|v| v.is_finite()), "invalid Restore input");
-            let t = tract_ndarray::Array4::from_shape_vec((1, channels, h, w), input)?.into_tensor();
-            let id = if pin.kind == Kind::Colourise { "ddcolor-tiny" } else { "microsoft-scratches" };
-            let output = crate::estimate::run(id, (w * h) as u64, || plan.run(tvec!(t.into())))?;
-            let a = output.first().context("Restore model returned nothing")?.to_plain_array_view::<f32>()?;
-            ensure!(a.shape() == [1, out_channels, h, w] && a.iter().all(|v| v.is_finite()), "invalid Restore output");
-            Ok(a.iter().copied().collect())
+            let output = crate::estimate::run(id, (w * h) as u64, || infer(input))?;
+            ensure!(output.iter().all(|v| v.is_finite()), "invalid Restore output");
+            Ok(output)
         }),
     });
     *cache = Some((path, w, h, m.clone()));
@@ -150,8 +167,7 @@ fn model(pin: Pin, dir: &Path, w: usize, h: usize) -> Result<Arc<Model>> {
 }
 
 fn check(keep_going: &dyn Fn() -> bool) -> Result<()> {
-    ensure!(keep_going(), "cancelled");
-    Ok(())
+    crate::check(&|| !keep_going())
 }
 fn linear(v: f32) -> f32 {
     li_color::transfer::srgb_to_linear(v)
@@ -329,7 +345,7 @@ mod tests {
                 calls.get() < 5 // Cancel after the verified copy, immediately before publication.
             })
             .unwrap_err();
-        assert!(error.to_string().contains("cancelled"));
+        assert!(crate::is_cancelled(&error), "{error:#}");
         assert_eq!(calls.get(), 5);
         assert_eq!(std::fs::read(&dest).unwrap(), b"previous model");
         assert_eq!(std::fs::read_dir(dest.parent().unwrap()).unwrap().count(), 1);
@@ -358,6 +374,29 @@ mod tests {
         assert!(li_fs::syncs_on_this_thread() > before);
         assert_eq!(std::fs::read(&dest).unwrap(), bytes);
         assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn restore_cancel_is_reported_as_the_shared_cancelled_error() {
+        let dir = std::env::temp_dir().join(format!("restoration-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.onnx");
+        let bytes = b"verified restoration fixture";
+        std::fs::write(&source, bytes).unwrap();
+        let pin =
+            Pin { bytes: bytes.len() as u64, sha256: Box::leak(format!("{:x}", Sha256::digest(bytes)).into_boxed_str()), file: "fixture.onnx", ..DD_COLOR };
+        // Stop before verification, during the copy, and before publication.
+        for stop_at in [1, 3, 5] {
+            let calls = std::cell::Cell::new(0);
+            let error = pin
+                .install_checked(&source, &dir, &|| {
+                    calls.set(calls.get() + 1);
+                    calls.get() < stop_at
+                })
+                .unwrap_err();
+            assert!(crate::is_cancelled(&error), "stop at {stop_at}: {error:#}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -512,8 +551,8 @@ mod tests {
         assert!(DD_COLOR.install(&source, &dir).is_err());
         assert!(!DD_COLOR.path(&dir).exists());
         let image = RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]));
-        assert!(colourise(&dir, &image, &|| false).unwrap_err().to_string().contains("cancelled"));
-        assert!(scratches(&dir, &image, &|| false).unwrap_err().to_string().contains("cancelled"));
+        assert!(crate::is_cancelled(&colourise(&dir, &image, &|| false).unwrap_err()));
+        assert!(crate::is_cancelled(&scratches(&dir, &image, &|| false).unwrap_err()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

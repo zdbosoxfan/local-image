@@ -125,11 +125,11 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
             }
             ui.add(egui::Label::new(RichText::new(&problem.error).color(t.caution)).wrap());
             ui.label(
-                RichText::new(
+                RichText::new(li_i18n::library::t(
                     "Your photos and edits in it are untouched. You can try again (e.g. after closing another program that has it open \
                      or reconnecting its drive), open a different library or create a new one, or continue without a library — \
                      then nothing you do is saved.",
-                )
+                ))
                 .color(t.text_dim),
             );
             ui.add_space(4.0);

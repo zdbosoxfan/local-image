@@ -208,22 +208,6 @@ mod tests {
         assert_eq!(px(&s, 0, 0)[3], 0.0);
     }
 
-    /// `cargo test --release -p photocraft-engine --lib fill_keys_24mp -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn fill_keys_24mp() {
-        let mut s = Session::new();
-        s.execute("file.new", json!({"width": 6000, "height": 4000})).unwrap();
-        for (id, sel) in [("edit.fillForeground", false), ("edit.fillBackgroundPreserve", false), ("edit.fillForeground", true)] {
-            if sel {
-                s.execute("select.rect", json!({"x": 500, "y": 500, "width": 4000, "height": 3000})).unwrap();
-            }
-            let t = std::time::Instant::now();
-            s.execute(id, json!({})).unwrap();
-            println!("{id} 24 MP (selection: {sel}): {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
-        }
-    }
-
     #[test]
     fn registered_with_photoshop_default_shortcuts() {
         let sc = |id| crate::commands::find(id).and_then(|c| c.shortcut);

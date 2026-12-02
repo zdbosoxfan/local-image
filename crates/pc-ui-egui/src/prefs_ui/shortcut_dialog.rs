@@ -207,6 +207,8 @@ pub(super) fn shortcuts_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, f: &mut
     let mut capture = f.get("capture").and_then(Value::as_bool).unwrap_or(false);
     let mut conflict = f.get("conflict").filter(|value| value.is_object()).cloned();
     let mut message = f.get("message").and_then(Value::as_str).unwrap_or("").to_string();
+    // The last warning shown; any later message replaces `message` and so is drawn plainly.
+    let mut warning = f.get("warning").and_then(Value::as_str).unwrap_or("").to_string();
     let mut items = shortcut_items(app);
     if tab == 0 {
         let host = ui.ctx().data(|d| d.get_temp::<Vec<HostShortcutItem>>(egui::Id::new("host-shortcut-catalog"))).unwrap_or_default();
@@ -248,8 +250,7 @@ pub(super) fn shortcuts_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, f: &mut
         let library = scope == "library";
         let workspace = profiles.workspace_mut(library);
         let previous = workspace.active.clone();
-        let builtins = if library { ["Lightroom", "Capture One"] } else { ["Photoshop", "Affinity Photo"] };
-        let mut names: Vec<String> = builtins.iter().map(|name| (*name).into()).collect();
+        let mut names: Vec<String> = li_keys::profiles::builtin_profiles(library).map(String::from).into();
         names.extend(workspace.custom.keys().cloned());
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Profile").color(t.text_dim));
@@ -336,14 +337,17 @@ pub(super) fn shortcuts_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, f: &mut
             } else if let Some(sc) = shortcut_text(key, m) {
                 if reserved_system_shortcut(&sc) {
                     message = li_i18n::fmt(tl!("{shortcut} is reserved by the system and can't be assigned."), &[("shortcut", &crate::shortcuts::pretty(&sc))]);
+                    warning = message.clone();
                     capture = false;
                     conflict = None;
                 } else if let Some(action) = crate::keymaps::global_conflict(&sc) {
                     overrides.insert(selected.clone(), sc.clone());
                     message = format!("Conflict with Global: {action}. This binding is ignored.");
+                    warning = message.clone();
                     capture = false;
                 } else if let Some(action) = reserved_library_chord(&selected, &sc) {
                     message = reserved_message(action);
+                    warning = message.clone();
                     capture = false;
                 } else {
                     let holders: Vec<_> = items
@@ -377,11 +381,16 @@ pub(super) fn shortcuts_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, f: &mut
                         }
                     }
                     overrides.insert(selected.clone(), sc.clone());
-                    message = if clash.is_empty() {
-                        format!("{} assigned.", crate::shortcuts::pretty(&sc))
+                    if clash.is_empty() {
+                        message = format!("{} assigned.", crate::shortcuts::pretty(&sc));
                     } else {
-                        format!("{} is already in use by {} and will be removed from it when you click OK.", crate::shortcuts::pretty(&sc), clash.join(", "))
-                    };
+                        message = format!(
+                            "{} is already in use by {} and will be removed from it when you click OK.",
+                            crate::shortcuts::pretty(&sc),
+                            clash.join(", ")
+                        );
+                        warning = message.clone();
+                    }
                     capture = false;
                 }
             }
@@ -392,6 +401,7 @@ pub(super) fn shortcuts_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, f: &mut
         && let Some(action) = reserved_library_chord(&selected, chord)
     {
         message = format!("Saved binding retained. {}", reserved_message(action));
+        warning = message.clone();
     }
     let needle = filter.to_ascii_lowercase();
     let name_width = (ui.available_width() - 250.0).clamp(110.0, 440.0);
@@ -525,11 +535,7 @@ pub(super) fn shortcuts_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, f: &mut
         colors.clear();
     }
     if !message.is_empty() {
-        ui.label(RichText::new(&message).color(if message.contains("already in use") || message.contains("reserved") || message.contains("Conflict") {
-            t.warning
-        } else {
-            t.text_dim
-        }));
+        ui.label(RichText::new(&message).color(if message == warning { t.warning } else { t.text_dim }));
     }
     if conflict.as_ref().and_then(|c| c.get("state")).is_some_and(|state| state.as_u64() != Some(conflict_state(&overrides, &selected, &profiles))) {
         conflict = None;
@@ -599,6 +605,7 @@ pub(super) fn shortcuts_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, f: &mut
     f.insert("selected".into(), json!(selected));
     f.insert("capture".into(), json!(capture));
     f.insert("message".into(), json!(message));
+    f.insert("warning".into(), json!(warning));
 }
 
 /// Both the dialog and OK resolve defaults against the profile being edited.

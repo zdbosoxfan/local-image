@@ -1,4 +1,4 @@
-//! Big-LaMa's Apache-2.0 Carve export, unmodified FP32 ONNX through tract.
+//! Big-LaMa's Apache-2.0 Carve export, unmodified FP32 ONNX through ONNX Runtime when installed, else tract.
 //! Contract: NCHW RGB / 255, binary mask (1 = remove), output NCHW RGB in 0..255.
 //! https://huggingface.co/Carve/LaMa-ONNX/tree/c3c0c9e468934d62e79c329e35d82dd09ff8c444
 //! Large connected holes are resized as one context crop, preserving aspect and global
@@ -42,6 +42,8 @@ pub(crate) fn forget() {
     }
 }
 
+/// The network itself: NCHW RGB and mask in, the output's shape and values out.
+type Infer = dyn Fn(&[f32], &[f32], &dyn Fn() -> Result<()>) -> Result<(Vec<usize>, Vec<f32>)> + Send + Sync;
 /// Normalized encoded RGB in (512 × 512), hard mask, check → normalized RGB out.
 type Predict = dyn Fn(&Frame<[f32; 3]>, &GrayImage, &dyn Fn() -> Result<()>) -> Result<Frame<[f32; 3]>> + Send + Sync;
 #[derive(Clone)]
@@ -50,17 +52,41 @@ pub struct Lama {
 }
 
 impl Lama {
-    /// Compile an ONNX export with the documented 512-pixel contract. Used by reference tools.
+    /// Open an ONNX export with the documented 512-pixel contract, on ONNX Runtime when it is
+    /// installed and opens it, else compiled by tract. Used by reference tools.
     pub fn from_path(path: &Path) -> Result<Self> {
-        crate::init_executor();
-        let plan = tract_onnx::onnx()
-            .with_ignore_value_info(true)
-            .with_ignore_output_shapes(true)
-            .model_for_path(path)?
-            .with_input_fact(0, InferenceFact::dt_shape(f32::datum_type(), tvec!(1, 3, 512, 512)))?
-            .with_input_fact(1, InferenceFact::dt_shape(f32::datum_type(), tvec!(1, 1, 512, 512)))?
-            .into_optimized()?
-            .into_runnable()?;
+        const SHAPES: [[usize; 4]; 2] = [[1, 3, 512, 512], [1, 1, 512, 512]];
+        let infer: Box<Infer> = match crate::ort::session(path.to_owned(), MODEL_ID) {
+            Some(session) => Box::new(move |image, mask, check| {
+                let shapes = SHAPES.map(|s| s.map(|d| d as i64));
+                let inputs = [crate::ort::Input { data: image, shape: &shapes[0] }, crate::ort::Input { data: mask, shape: &shapes[1] }];
+                let out = session.run(&inputs, &|| check().is_err());
+                // a stopped run ends with the caller's own error
+                check()?;
+                let out = out?;
+                Ok((out.shape, out.data))
+            }),
+            None => {
+                crate::init_executor();
+                let plan = tract_onnx::onnx()
+                    .with_ignore_value_info(true)
+                    .with_ignore_output_shapes(true)
+                    .model_for_path(path)?
+                    .with_input_fact(0, InferenceFact::dt_shape(f32::datum_type(), tvec!(1, 3, 512, 512)))?
+                    .with_input_fact(1, InferenceFact::dt_shape(f32::datum_type(), tvec!(1, 1, 512, 512)))?
+                    .into_optimized()?
+                    .into_runnable()?;
+                Box::new(move |image, mask, check| {
+                    let inputs = tvec!(Tensor::from_shape(&SHAPES[0], image)?.into(), Tensor::from_shape(&SHAPES[1], mask)?.into());
+                    let out = plan.spawn()?.run_plan_with_eval(inputs, |context, state, node, inputs| {
+                        check()?;
+                        tract_onnx::tract_hir::tract_core::plan::eval(context, state, node, inputs)
+                    })?;
+                    let a = out[0].to_plain_array_view::<f32>()?;
+                    Ok((a.shape().to_vec(), a.iter().copied().collect()))
+                })
+            }
+        };
         // One inference at a time per cached plan bounds memory on any host, even with
         // simultaneous Develop/Compositing requests. Waiting remains cancellable.
         let lane = Mutex::new(());
@@ -74,17 +100,15 @@ impl Lama {
                         Err(_) => bail!("LaMa inference lock was poisoned"),
                     }
                 };
-                let image = tract_ndarray::Array4::from_shape_fn((1, 3, 512, 512), |(_, c, y, x)| rgb.get(x, y)[c]);
-                let mask = tract_ndarray::Array4::from_shape_fn((1, 1, 512, 512), |(_, _, y, x)| f32::from(mask.get_pixel(x as u32, y as u32)[0] > 0));
-                let out = plan.spawn()?.run_plan_with_eval(tvec!(image.into_tensor().into(), mask.into_tensor().into()), |context, state, node, inputs| {
-                    check()?;
-                    tract_onnx::tract_hir::tract_core::plan::eval(context, state, node, inputs)
-                })?;
-                let a = out[0].to_plain_array_view::<f32>()?;
-                ensure!(a.shape() == [1, 3, 512, 512], "Unexpected LaMa output shape: {:?}", a.shape());
+                let side = SIDE as usize;
+                let image: Vec<f32> = (0..3).flat_map(|c| (0..side * side).map(move |i| rgb.get(i % side, i / side)[c])).collect();
+                let mask: Vec<f32> = mask.pixels().map(|p| f32::from(p[0] > 0)).collect();
+                ensure!(mask.len() == side * side, "LaMa takes a 512 × 512 mask");
+                let (shape, a) = infer(&image, &mask, check)?;
+                ensure!(shape == SHAPES[0], "Unexpected LaMa output shape: {shape:?}");
                 ensure!(a.iter().all(|v| v.is_finite()), "LaMa returned non-finite pixels");
                 // Contract output is 0..255; keep its full float precision.
-                Ok(Frame::from_fn(SIDE as usize, SIDE as usize, |x, y| [0, 1, 2].map(|c| (a[[0, c, y, x]] / 255.0).clamp(0.0, 1.0))))
+                Ok(Frame::from_fn(side, side, |x, y| [0, 1, 2].map(|c| (a[(c * side + y) * side + x] / 255.0).clamp(0.0, 1.0))))
             }),
         })
     }
