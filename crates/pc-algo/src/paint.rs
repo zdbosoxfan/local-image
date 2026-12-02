@@ -140,6 +140,9 @@ pub fn paint_gradient(
     dither: bool,
     selection: Option<&Surface>,
 ) {
+    // 16-bit documents get no dither noise: Photoshop's dither on and off give the same smooth
+    // ramp there. 8 and 32 bit keep the one 8-bit step of noise.
+    let dither = dither && s.format().sample != photocraft_color::SampleType::U16;
     composite_area(
         s,
         area,
@@ -237,6 +240,10 @@ fn rim_ring(region: &crate::selection::Region) -> Vec<bool> {
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "gradient_dither_16bit_tests.rs"]
+mod gradient_dither_16bit_tests;
 
 #[cfg(test)]
 mod tests {

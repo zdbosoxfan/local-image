@@ -824,18 +824,28 @@ pub fn delete_selected(s: &mut Session) -> Result<Value> {
     Ok(json!({"deleted": sel.len()}))
 }
 
-/// Duplicate Layer with several layers selected: each copy goes above its original and the
-/// copies become the selection.
+/// Duplicate Layer with several layers selected: the copies of sibling layers form one block above
+/// the topmost selected original, in the originals' order, as Photoshop does; a selection spanning
+/// groups keeps each copy directly above its original, so no copy leaves its group, and so does a
+/// clipped layer copied without its base, so the copy keeps that base. The copies become the
+/// selection.
 pub fn duplicate_selected(s: &mut Session) -> Result<Value> {
     let sel = selected(s);
     let old_active = s.active().and_then(|d| d.active_layer);
     let (copies, active) = s.edit("Duplicate Layers", |doc, active| {
+        let ids = top_level(doc, &sel);
+        let block = same_siblings(doc, &ids)
+            && ids.iter().all(|id| doc.layer(*id).is_none_or(|l| !l.clipped || clip_base(doc, *id).is_some_and(|base| ids.contains(&base))));
+        let mut above = ids.last().copied();
         let mut copies = Vec::new();
         let mut new_active = None;
-        for id in top_level(doc, &sel) {
+        for id in ids {
             let mut dup = doc.layer(id).ok_or(EngineError::NoLayer(id))?.duplicate();
             dup.name = format!("{} copy", dup.name);
-            let nid = doc.insert_above(Some(id), dup);
+            let nid = doc.insert_above(if block { above } else { Some(id) }, dup);
+            if block {
+                above = Some(nid);
+            }
             if Some(id) == old_active {
                 new_active = Some(nid);
             }
@@ -848,6 +858,28 @@ pub fn duplicate_selected(s: &mut Session) -> Result<Value> {
     let out = copies.iter().map(|l| l.0).collect::<Vec<_>>();
     reselect(s, copies, active);
     Ok(json!({"layers": out}))
+}
+
+/// The layer a clipped `id` clips to: the nearest unclipped layer below it among its siblings.
+fn clip_base(doc: &Document, id: LayerId) -> Option<LayerId> {
+    let path = doc.path_of(id)?;
+    let (&idx, parent) = path.split_last()?;
+    let siblings = if parent.is_empty() { &doc.layers[..] } else { doc.layer_at(parent)?.children()? };
+    siblings[..idx].iter().rev().find(|l| !l.clipped).map(|l| l.id)
+}
+
+/// True when two or more layers in `ids` all share one parent. Fewer than two ids, or an id that
+/// is not in `doc`, means false.
+fn same_siblings(doc: &Document, ids: &[LayerId]) -> bool {
+    let [first, rest @ ..] = ids else { return false };
+    let Some(mut parent) = doc.path_of(*first) else { return false };
+    parent.pop();
+    !rest.is_empty()
+        && rest.iter().all(|id| {
+            let Some(mut path) = doc.path_of(*id) else { return false };
+            path.pop();
+            path == parent
+        })
 }
 
 /// Show/hide every selected layer in one step.

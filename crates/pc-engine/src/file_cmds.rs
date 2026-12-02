@@ -575,14 +575,19 @@ fn place_decoded_with(s: &mut Session, name: &str, bytes: Vec<u8>, linked: Optio
     }
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let (cw, ch) = (d.doc.size.width as f64, d.doc.size.height as f64);
+    let doc_ppi = f64::from(d.doc.resolution_dpi);
     let fmt = d.doc.pixel_format();
     let src = ctx.stage(0.05, 0.8, "Decoding", |ctl| photocraft_io::import_with(name, &bytes, ctl)).map_err(|e| EngineError::Other(e.to_string()))?.document;
     ctx.check()?;
     let (w, h) = (src.size.width as f64, src.size.height as f64);
+    // A file at a higher resolution than the document keeps its physical size (300 ppi into 72 ppi
+    // comes in at 0.24), before the fit to the canvas, which only a file still larger than the
+    // canvas at that size gets.
+    let base = physical_scale(f64::from(src.resolution_dpi), doc_ppi);
     let scale = match f64_param(p, "scale") {
         Some(k) => (k / 100.0).max(1e-4),
-        None if p.get("fit").and_then(Value::as_bool) != Some(false) && (w > cw || h > ch) => (cw / w).min(ch / h),
-        None => 1.0,
+        None if p.get("fit").and_then(Value::as_bool) != Some(false) && (w * base > cw || h * base > ch) => (cw / w).min(ch / h),
+        None => base,
     };
     let center = match p.get("center").and_then(Value::as_array) {
         Some(c) if c.len() == 2 => (c[0].as_f64().unwrap_or(cw / 2.0), c[1].as_f64().unwrap_or(ch / 2.0)),
@@ -620,6 +625,13 @@ fn place_decoded_with(s: &mut Session, name: &str, bytes: Vec<u8>, linked: Optio
         Ok(id)
     })?;
     Ok(json!({"layer": id.0, "scale": scale * 100.0, "bounds": [dx, dy, dx + w * scale, dy + h * scale]}))
+}
+
+/// The scale that gives a file at `src_ppi` its physical size in a document at `doc_ppi`: below 1
+/// for a file at the higher resolution, else 1 (a file at a lower resolution, or with none stored,
+/// places at its pixel size).
+fn physical_scale(src_ppi: f64, doc_ppi: f64) -> f64 {
+    if doc_ppi > 0.0 && src_ppi > doc_ppi && src_ppi.is_finite() { doc_ppi / src_ppi } else { 1.0 }
 }
 
 fn place(s: &mut Session, p: &Value, linked: bool) -> Result<Value> {
@@ -1412,6 +1424,10 @@ mod tests;
 #[cfg(test)]
 #[path = "file_cmds/open_as_smart_object_tests.rs"]
 mod open_as_smart_object_tests;
+
+#[cfg(test)]
+#[path = "file_cmds/place_resolution_tests.rs"]
+mod place_resolution_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
