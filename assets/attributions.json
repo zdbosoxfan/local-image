@@ -15973,6 +15973,174 @@
           "url": "https://github.com/storytold/photocraft/commit/8aa3b0668b9e7832b0542439c2cc55b75cd5690b"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Object Selection: run GrabCut until it settles (#6975)",
+          "commit": "dca6824c98281d5c953efb412f251231a8b5d5a4",
+          "ours": "crates/pc-algo/src/segment/grabcut.rs, crates/pc-algo/src/segment/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/dca6824c98281d5c953efb412f251231a8b5d5a4"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Small mask feathers spread as Photoshop's do (#9476) (adapted: feather_sigma lives in pc-compose masks.rs here, and the test blurs with its sampled Gaussian)",
+          "commit": "de014e1fd09dc12a99bc733faedb8019547e62da",
+          "ours": "crates/pc-compose/src/masks.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/de014e1fd09dc12a99bc733faedb8019547e62da"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Apply Image: a transparency-locked layer keeps its transparency (#14474)",
+          "commit": "a4fd4343fe36b2aa478e146f67c9d4b6e572d207",
+          "ours": "crates/pc-engine/src/channel_cmds.rs, crates/pc-engine/src/channel_cmds/apply_image_lock_transparency_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/a4fd4343fe36b2aa478e146f67c9d4b6e572d207"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "fix(retouch): match measured Sponge color response",
+          "commit": "4c80e88cc8848c080eb27f515eacad207bee7356",
+          "ours": "crates/pc-algo/src/retouch.rs, crates/pc-algo/src/retouch_sponge_desaturate_tests.rs, crates/pc-algo/src/retouch_sponge_saturate_tests.rs, crates/pc-engine/src/retouch_cmds.rs, crates/pc-engine/src/retouch_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/4c80e88cc8848c080eb27f515eacad207bee7356"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "fix(paint): premultiplied mix keeps the source exactly at full weight",
+          "commit": "d003380fee1b8348444bf5725f4753d14e19de09",
+          "ours": "crates/pc-paint/src/retouch.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/d003380fee1b8348444bf5725f4753d14e19de09"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "fix(paint): premultiplied mix weights alpha separately and keeps colour at tiny alpha",
+          "commit": "7cb7d48c6a0253e5c81ba4d63363ed6da0988b78",
+          "ours": "crates/pc-paint/src/retouch.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/7cb7d48c6a0253e5c81ba4d63363ed6da0988b78"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "fix(paint): History Brush restores transparency instead of painting over (#14701) (partial: no live retouch preview here, so the LiveRetouch hunk and its test are not ported)",
+          "commit": "4c586aba1f4464950df116cc8f9e3173bbbd5a6e",
+          "ours": "crates/pc-paint/src/retouch.rs, crates/pc-engine/src/retouch_cmds.rs, crates/pc-engine/src/retouch_cmds/history_brush_transparency_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/4c586aba1f4464950df116cc8f9e3173bbbd5a6e"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Quick Selection: transparency is an edge for the cut on a layer (#12921) (adapted: our geodesic cut stops at the ramp's 5-level steps on a click even on an opaque composite, so the three click tests are not ported; the drag, red-rectangle and composite tests are)",
+          "commit": "9845156cac138981371cda9d8061ed68f066a64a",
+          "ours": "crates/pc-algo/src/segment/quick.rs, crates/pc-algo/src/segment/quick_ramp_tests.rs, crates/pc-engine/src/smartselect_cmds.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/9845156cac138981371cda9d8061ed68f066a64a"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Quick Selection: a stroke drops the active layer's transparent pixels from the selection (#12919) (adapted: mask targeting is the target parameter here, not session state, and the result goes through combine_region; our cut takes the whole uniform Background on a click, so the Background test, which relies on upstream's brush-footprint model, is not ported)",
+          "commit": "6c795466063315f1c674128cf1fbe9751d970bc8",
+          "ours": "crates/pc-engine/src/smartselect_cmds.rs, crates/pc-engine/src/smartselect_cmds/quick_drop_transparent_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/6c795466063315f1c674128cf1fbe9751d970bc8"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Floating selection: a refused command leaves it floating (#13169) (adapted: admit is a private Session method in jobs.rs here, as there is no session/execute.rs; Undo here is only edit.undo and edit.stepBackward; there is no hidden-target check, so that test is not ported, and the Indexed Color test is not ported because the Indexed Background cannot float here)",
+          "commit": "92db56ab6a7d93aa9060a2586b0395e59981ba35",
+          "ours": "crates/pc-engine/src/float_cmds.rs, crates/pc-engine/src/float_cmds/tests.rs, crates/pc-engine/src/jobs.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/92db56ab6a7d93aa9060a2586b0395e59981ba35"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Content-Aware Fill with the whole canvas selected does nothing silently (#14253) (adapted: with the \"nothing to sample from\" guard of #6532, which was missing here; our source still holds the hole pixels, so the guard tests !hole && source; Edit > Fade skips a command that left its document as it was by a kept flag that dispatch and apply_job pass to Session::after_command, as there is no actions_record::Before here)",
+          "commit": "9d123fc382d74f80730f7ecaf7d6afe6a887ef39",
+          "ours": "crates/pc-engine/src/edit_menu_cmds.rs, crates/pc-engine/src/edit_menu_cmds/caf_select_all_tests.rs, crates/pc-engine/src/jobs.rs, crates/pc-engine/src/vector_packages/svg_import.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/9d123fc382d74f80730f7ecaf7d6afe6a887ef39"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "test(engine): Content-Aware Fill with an empty sampling area is refused and changes nothing (#6532)",
+          "commit": "36d6b669d40d1f86118c6e92831f4cd7dc73f5f8",
+          "ours": "crates/pc-engine/src/edit_menu_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/36d6b669d40d1f86118c6e92831f4cd7dc73f5f8"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",

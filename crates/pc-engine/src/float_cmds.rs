@@ -363,6 +363,19 @@ fn keeps_floating(id: &str) -> bool {
     matches!(id, "select.float" | "select.drop" | "select.movePixels") || ["view.", "window.", "help.", "prefs."].iter().any(|p| id.starts_with(p))
 }
 
+/// Commands that step the history over a floating piece instead of dropping it: Undo puts the
+/// piece back ([`before_command`]).
+fn steps_over_piece(id: &str) -> bool {
+    matches!(id, "edit.undo" | "edit.stepBackward")
+}
+
+/// Will [`before_command`] drop a floating piece for command `id`? `Session::dispatch` checks
+/// whether such a command may run before the drop, so a refused one leaves the piece floating:
+/// no drop, no History step, the selection where it was (#13169).
+pub(crate) fn drops_for(s: &Session, id: &str) -> bool {
+    s.active().is_some_and(|st| floating(st).is_some()) && !steps_over_piece(id) && !keeps_floating(id)
+}
+
 /// Before any command (`Session::dispatch`): Undo puts a floating piece back (and is used up:
 /// returns its result); every other command but the floating ones drops it first.
 pub(crate) fn before_command(s: &mut Session, id: &str) -> Result<Option<Value>> {
@@ -372,7 +385,7 @@ pub(crate) fn before_command(s: &mut Session, id: &str) -> Result<Option<Value>>
         return Ok(None);
     }
     match id {
-        "edit.undo" | "edit.stepBackward" => {
+        _ if steps_over_piece(id) => {
             st.floating = None;
             Ok(Some(json!({"floating": "returned"})))
         }
