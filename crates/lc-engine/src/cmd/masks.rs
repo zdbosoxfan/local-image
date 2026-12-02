@@ -433,10 +433,10 @@ pub fn specs() -> Vec<CommandSpec> {
                     .iter()
                     .rposition(|x| matches!(x.shape, MaskShape::Object { .. }))
                     .ok_or_else(|| bad(c, "the mask has no Object selection (add one first)"))?;
-                let Some(MaskShape::Object { hint, exclude: ex, edge, .. }) = m.components.get(k).map(|x| &x.shape) else {
+                let Some(MaskShape::Object { hint, exclude: ex, boxes, edge, .. }) = m.components.get(k).map(|x| &x.shape) else {
                     return Err(bad(c, "not an Object component"));
                 };
-                let (mut hint, mut ex, edge) = (hint.clone(), ex.clone(), *edge);
+                let (mut hint, mut ex, boxes, edge) = (hint.clone(), ex.clone(), boxes.clone(), *edge);
                 // clicks still on their way to the model count too
                 if let Some(pending) = s.segmenter.pending_clicks().filter(|q| (q.photo, q.mask, q.comp) == (id, mid, k)) {
                     (hint, ex) = (pending.hint.clone(), pending.exclude.clone());
@@ -459,7 +459,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 masks_edit(s, c, "Object Mask", |masks, _| {
                     let i = find(masks, mid, c)?;
                     if let Some(comp) = masks[i].components.get_mut(k) {
-                        comp.shape = MaskShape::Object { hint, exclude: ex, boxes: vec![], seg, detail: vec![], edge };
+                        comp.shape = MaskShape::Object { hint, exclude: ex, boxes, seg, detail: vec![], edge };
                     }
                     Ok(())
                 })?;
