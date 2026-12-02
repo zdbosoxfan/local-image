@@ -546,8 +546,8 @@ impl CosKernel {
 
 /// Select › Modify › Feather: Gaussian blur of the mask with `σ = radius`, the kernel truncated
 /// at `⌈3σ⌉` and normalized, zero beyond the canvas. Photoshop's feather radius is the Gaussian's
-/// σ (measured on Photoshop 27.11; the same mapping the mask feather uses, fitted on the
-/// psd-tools corpus in `photocraft_compose::masks::feather_sigma`).
+/// σ (measured on Photoshop 27.11). The mask feather (`photocraft_compose::masks::feather_sigma`)
+/// widens feathers under 1 px; this one does not.
 pub fn feather(m: &[f32], w: usize, h: usize, radius: f32) -> Vec<f32> {
     let n = w.saturating_mul(h);
     let sigma = if radius.is_finite() {
