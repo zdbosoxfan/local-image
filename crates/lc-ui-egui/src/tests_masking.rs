@@ -23,6 +23,27 @@ pub(crate) fn detail(panel: &str) -> Headless {
     h
 }
 
+/// The Masking panel's two steps: New Mask, then `kind` from the Add Shape menu.
+pub(crate) fn add_shape(h: &mut Headless, kind: &str) {
+    click_new_mask(h);
+    pick_shape(h, kind);
+}
+
+pub(crate) fn click_new_mask(h: &mut Headless) {
+    let r = h.request("ui.clickWidget", json!({"id": "button:maskNew:empty"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+}
+
+/// `kind` from the chosen mask's Add Shape menu.
+pub(crate) fn pick_shape(h: &mut Headless, kind: &str) {
+    for id in ["dropdown:maskAddShape".to_string(), format!("maskNew:{kind}")] {
+        let r = h.request("ui.clickWidget", json!({"id": id}), T);
+        assert_eq!(r["ok"], true, "{id}: {r}");
+        h.step();
+    }
+}
+
 pub(crate) fn exec(h: &mut Headless, command: &str, params: serde_json::Value) -> serde_json::Value {
     let r = h.request("engine.execute", json!({"command": command, "params": params}), T);
     assert_eq!(r["ok"], true, "{command}: {r}");
@@ -900,28 +921,170 @@ fn deleted_reference_photos_must_be_restored() {
     assert!(h.app.run("view.reference", json!({})).unwrap_err().contains("restore"));
 }
 
-/// Describe runs SAM 3 on ONNX Runtime, so every build offers it: its field lists the parts, and
-/// without the model picking one says why and adds no mask.
+/// The People menu lists the people model's parts in order, and without the model choosing one
+/// says why and adds nothing to the mask.
 #[test]
-fn describe_lists_the_parts_and_says_why_without_the_model() {
+fn people_lists_the_parts_and_says_why_without_the_model() {
     let mut h = detail("panel.masking");
     let dir = std::env::temp_dir().join(format!("lc-ui-no-sam3-people-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     h.app.session.quick_seg_dir = Some(dir.clone());
-    let r = h.request("ui.clickWidget", json!({"id": "maskNew:prompt"}), T);
-    assert_eq!(r["ok"], true, "{r}");
-    assert_eq!(h.app.ui.describe, Some(("new".into(), String::new())));
-    h.step();
-    let r = h.request("ui.clickWidget", json!({"id": "maskDescribeParts"}), T);
-    assert_eq!(r["ok"], true, "{r}");
-    h.step();
-    let ids: Vec<&str> = h.app.widgets.iter().map(|(id, _)| id.as_str()).filter(|id| id.starts_with("maskPart:")).collect();
-    assert_eq!(ids.len(), li_seg::sam3::PARTS.len(), "{ids:?}");
-    let r = h.request("ui.clickWidget", json!({"id": "maskPart:hair"}), T);
+    add_shape(&mut h, "people");
+    let ids: Vec<&str> = h.app.widgets.iter().map(|(id, _)| id.as_str()).filter(|id| id.starts_with("maskPeople:")).collect();
+    let parts: Vec<String> = li_seg::sam3::PARTS.iter().map(|(_, phrase)| format!("maskPeople:{phrase}")).collect();
+    assert_eq!(ids, parts, "every part, in the table's order");
+    let r = h.request("ui.clickWidget", json!({"id": "maskPeople:hair"}), T);
     assert_eq!(r["ok"], true, "{r}");
     h.step();
     let toast = h.app.ui.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
     assert!(toast.contains("not installed"), "{toast}");
-    assert!(develop(&h).masks.is_empty());
+    assert!(develop(&h).masks[0].components.is_empty());
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The Masking panel with the test masker answering for the models.
+fn masker() -> Headless {
+    let app = LightcraftApp::new(lightcraft_engine::Session::with_test_masker(), Services { png: None, ..Default::default() });
+    let mut h = Headless::new(app, [1200.0, 900.0], 1.0);
+    for (command, params) in [("ui.set", json!({"view": "detail"})), ("engine.execute", json!({"command": "panel.masking"}))] {
+        let r = h.request(command, params, T);
+        assert_eq!(r["ok"], true, "{r}");
+    }
+    h
+}
+
+fn click(h: &mut Headless, id: &str) {
+    let r = h.request("ui.clickWidget", json!({"id": id}), T);
+    assert_eq!(r["ok"], true, "{id}: {r}");
+    h.step();
+}
+
+fn has(h: &Headless, id: &str) -> bool {
+    h.app.widgets.iter().any(|(w, _)| w == id)
+}
+
+/// New Mask starts an empty mask with its name field in use; its first shape always adds and
+/// names it; the mode row, shown from then on, sets the next shape's op, and rows show the sign.
+#[test]
+fn new_mask_then_shapes_with_the_mode_row() {
+    let mut h = masker();
+    click_new_mask(&mut h);
+    let m = develop(&h).masks[0].clone();
+    assert!(m.components.is_empty());
+    assert_eq!(h.app.ui.mask.fresh_mask, Some(m.id));
+    assert_eq!(h.app.ui.renaming_mask, Some((m.id, m.name.clone())), "the name field is in use");
+    assert!(has(&h, "field:maskName"));
+    assert!(!has(&h, "button:maskMode-add"), "no mode row on an empty mask");
+    h.app.ui.mask.next_op = lightcraft_develop::MaskOp::Subtract;
+    pick_shape(&mut h, "subject");
+    assert!(h.settle(SETTLE));
+    let m = develop(&h).masks[0].clone();
+    assert_eq!(m.name, "Subject 1");
+    assert_eq!(m.components[0].op, lightcraft_develop::MaskOp::Add, "a mask's first shape adds");
+    assert!(matches!(m.components[0].shape, MaskShape::Subject { seg: Some(_) }));
+    assert_eq!(h.app.ui.mask.fresh_mask, None);
+    h.step();
+    assert!(crate::tests_develop_c::texts(&h).contains("+ Subject"));
+    click(&mut h, "button:maskMode-intersect");
+    pick_shape(&mut h, "linear");
+    let m = develop(&h).masks[0].clone();
+    assert_eq!(m.components[1].op, lightcraft_develop::MaskOp::Intersect);
+    assert_eq!((h.app.ui.tool.as_str(), h.app.ui.mask.chosen_component), ("linear", Some(1)));
+    h.step();
+    assert!(crate::tests_develop_c::texts(&h).contains("∩ Linear Gradient"));
+}
+
+/// The list row's dot shows and hides the mask; a component's dot turns it off and on, its
+/// buttons invert and delete it; hovering a row (or its dot) is noted for the overlay.
+#[test]
+fn list_and_component_rows() {
+    let mut h = masker();
+    exec(&mut h, "mask.add", json!({"kind": "radial"}));
+    exec(&mut h, "mask.addComponent", json!({"kind": "linear", "op": "subtract"}));
+    h.step();
+    let id = develop(&h).masks[0].id;
+    click(&mut h, &format!("maskVisible:{id}"));
+    assert!(!develop(&h).masks[0].visible);
+    click(&mut h, &format!("maskShapeDot:{id}:1"));
+    assert!(!develop(&h).masks[0].components[1].enabled);
+    click(&mut h, &format!("icon:maskShapeInvert:{id}:0"));
+    assert!(develop(&h).masks[0].components[0].invert);
+    click(&mut h, &format!("icon:maskShapeDelete:{id}:1"));
+    assert_eq!(develop(&h).masks[0].components.len(), 1);
+    let r = h.request("ui.hoverWidget", json!({"id": format!("mask:{id}")}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    assert_eq!((h.app.ui.mask.hover_mask, h.app.ui.mask.hover_dot), (Some(id), false));
+    let r = h.request("ui.hoverWidget", json!({"id": format!("maskVisible:{id}")}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    assert_eq!((h.app.ui.mask.hover_mask, h.app.ui.mask.hover_dot), (Some(id), true));
+}
+
+/// A part from the People menu adds a People component that selects it; the Part card changes it.
+#[test]
+fn people_part_from_the_menu_and_the_card() {
+    let mut h = masker();
+    add_shape(&mut h, "people");
+    click(&mut h, "maskPeople:facial skin");
+    assert!(h.settle(SETTLE));
+    let parts = |h: &Headless| match &develop(h).masks[0].components[0].shape {
+        MaskShape::People { parts, .. } => parts.clone(),
+        s => panic!("{s:?}"),
+    };
+    assert_eq!(parts(&h), ["facial skin"]);
+    let hair = li_seg::sam3::PARTS.iter().position(|(_, p)| *p == "hair").unwrap();
+    click(&mut h, "dropdown:maskPeoplePart");
+    click(&mut h, &format!("button:maskPeoplePart-{hair}"));
+    assert!(h.settle(SETTLE));
+    assert_eq!(parts(&h), ["hair"]);
+}
+
+/// A component whose run failed for good shows the retry triangle, which runs it again.
+#[test]
+fn a_failed_component_retries_from_its_row() {
+    let mut h = masker();
+    h.app.session.test_masker.as_ref().unwrap().fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    add_shape(&mut h, "subject");
+    assert!(h.settle(SETTLE));
+    let (photo, id) = (h.app.session.active().unwrap(), develop(&h).masks[0].id);
+    assert!(matches!(develop(&h).masks[0].components[0].shape, MaskShape::Subject { seg: None }));
+    h.app.ui.mask.failed.insert((photo, id, 0));
+    h.step();
+    click(&mut h, &format!("maskShapeRetry:{id}:0"));
+    assert!(h.app.ui.mask.failed.is_empty());
+    assert!(h.settle(SETTLE));
+    assert!(matches!(develop(&h).masks[0].components[0].shape, MaskShape::Subject { seg: Some(_) }));
+}
+
+/// With the brush in hand on its component the Add Shape menu still works: Subject puts the brush
+/// down and adds. Describe is not offered, in the panel or the layer bar.
+#[test]
+fn the_add_shape_menu_works_while_a_tool_is_held() {
+    let mut h = masker();
+    add_shape(&mut h, "brush");
+    assert_eq!(h.app.ui.tool, "brush");
+    assert!(!has(&h, "maskNew:prompt"));
+    pick_shape(&mut h, "subject");
+    assert!(h.app.ui.tool.is_empty() && h.app.ui.mask.placing.is_none());
+    assert!(matches!(develop(&h).masks[0].components[1].shape, MaskShape::Subject { .. }));
+    h.app.ui.right = RightPanel::Edit;
+    h.step();
+    click(&mut h, "button:layerNew");
+    let offered: Vec<&str> = lightcraft_develop::KINDS.iter().map(|k| k.id).filter(|k| *k != "prompt").collect();
+    for kind in &offered {
+        assert!(has(&h, &format!("maskNew:{kind}")), "{kind}");
+    }
+    assert!(!has(&h, "maskNew:prompt"));
+}
+
+/// A model too slow on this computer's CPU is refused with its estimate, and nothing is added.
+#[test]
+fn a_model_too_slow_on_the_cpu_is_refused() {
+    let mut h = masker();
+    h.app.session.test_masker.as_mut().unwrap().slow_cpu = true;
+    add_shape(&mut h, "subject");
+    assert!(develop(&h).masks[0].components.is_empty());
+    let estimate = h.app.session.cpu_estimate(li_seg::Group::Subject).unwrap().label();
+    assert_eq!(h.app.ui.toast.as_ref().map(|t| t.0.as_str()), Some(estimate.as_str()));
 }

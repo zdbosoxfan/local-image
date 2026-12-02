@@ -420,7 +420,33 @@ pub fn name_button(ui: &mut Ui, id: &str, name: &str, active: bool) -> Response 
 /// A segmented control: `labels` share the available width equally, `per_row` per row. Each segment is
 /// addressable as `button:{id}-{key}` (keys parallel to labels). Returns the clicked index.
 pub fn segmented(ui: &mut Ui, id: &str, items: &[(&str, &str)], active: Option<usize>, per_row: usize) -> Option<usize> {
-    li_ui_kit::widgets::segmented(ui, id, items, active, per_row, li_i18n::library::t)
+    // whole-point segments: egui rounds each segment's position, and fractional widths added up
+    // can end past the row, widening the panel
+    let gap = li_ui_kit::widget_style::SEGMENT_GAP;
+    let n = per_row.max(1) as f32;
+    let segment = ((ui.available_width() - gap * (n - 1.0)) / n).floor();
+    ui.scope(|ui| {
+        ui.set_max_width(segment * n + gap * (n - 1.0));
+        li_ui_kit::widgets::segmented(ui, id, items, active, per_row, li_i18n::library::t)
+    })
+    .inner
+}
+
+/// An on/off dot (a mask shown or hidden, a mask component on or off): filled when on, a ring
+/// when off, in a 16 pt square. `tooltip` is translated here and is also its accessible name.
+pub fn dot_toggle(ui: &mut Ui, id: &str, on: bool, tooltip: &str) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let tooltip = li_i18n::library::t(tooltip);
+    let (r, resp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, tooltip));
+    register(ui.ctx(), id, r);
+    let c = if resp.hovered() || resp.has_focus() { t.text } else { t.icon };
+    if on {
+        ui.painter().circle_filled(r.center(), 4.0, c);
+    } else {
+        ui.painter().circle_stroke(r.center(), 3.25, Stroke::new(1.5, c));
+    }
+    resp.on_hover_text(tooltip)
 }
 
 /// An icon-only button. `active` draws the selected background (tool strip).

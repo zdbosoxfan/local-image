@@ -1,18 +1,24 @@
 //! The Masking panel's menus: a mask row's, a component row's and the overlay options.
 
-use egui::{Sense, Stroke, vec2};
-use lightcraft_develop::{ControlSpec, Section, Track};
+use egui::vec2;
+use lightcraft_develop::{ControlSpec, MaskOp, Section, Track};
 use serde_json::json;
 
-use super::{OVERLAY_COLORS, component_menu};
+use super::OVERLAY_COLORS;
+use super::add::{AddTo, menu};
 use crate::LightcraftApp;
 use crate::theme::Tokens;
-use crate::widgets::register;
+use crate::widgets::{checkbox, color_swatch};
+
+/// One row of a menu, in the app's menu style.
+fn item(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+    li_commands::widgets::command_menu_item(ui, li_commands::widgets::menu_row_button(ui, label), label, enabled, None, |_, _, _, _| {})
+}
 
 /// The right-click menu of a mask in the Masks list.
 pub(super) fn mask_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, id: u32, name: &str, visible: bool, index: usize, count: usize) {
     let mut run = |ui: &mut egui::Ui, label: &str, enabled: bool, cmd: &str, p: serde_json::Value| {
-        if ui.add_enabled(enabled, egui::Button::new(li_i18n::library::t(label))).clicked() {
+        if item(ui, li_i18n::library::t(label), enabled).clicked() {
             let _ = app.run(cmd, p);
             ui.close();
         }
@@ -25,11 +31,11 @@ pub(super) fn mask_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, id: u32, nam
     run(ui, "Move Up", index > 0, "mask.move", json!({"id": id, "delta": -1}));
     run(ui, "Move Down", index + 1 < count, "mask.move", json!({"id": id, "delta": 1}));
     ui.separator();
-    if ui.button(li_i18n::library::t("Rename…")).clicked() {
+    if item(ui, li_i18n::library::t("Rename…"), true).clicked() {
         app.ui.renaming_mask = Some((id, name.to_string()));
         ui.close();
     }
-    if ui.button(li_i18n::library::t("Delete Mask")).clicked() {
+    if item(ui, li_i18n::library::t("Delete Mask"), true).clicked() {
         let _ = app.run("mask.delete", json!({"id": id}));
         ui.close();
     }
@@ -39,8 +45,7 @@ pub(super) fn mask_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, id: u32, nam
 pub(crate) fn overlay_options(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     use lightcraft_pipeline::MaskView;
     let t = Tokens::get(ui.ctx());
-    let r = ui.checkbox(&mut app.ui.mask_overlay_drawing_only, li_i18n::library::t("Only while drawing"));
-    register(ui.ctx(), "maskOverlayDrawingOnly", r.rect);
+    checkbox(ui, "maskOverlayDrawingOnly", &mut app.ui.mask_overlay_drawing_only, "Only while drawing");
     let view = MaskView::parse(&app.ui.mask_overlay_mode).unwrap_or_default();
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(li_i18n::library::t("Overlay")).color(t.text_dim));
@@ -57,13 +62,10 @@ pub(crate) fn overlay_options(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     if colored {
         ui.horizontal(|ui| {
             for c in OVERLAY_COLORS {
-                let (r, resp) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
-                register(ui.ctx(), format!("maskOverlayColor:{:02x}{:02x}{:02x}", c[0], c[1], c[2]), r);
-                ui.painter().rect_filled(r.shrink(2.0), 3.0, egui::Color32::from_rgb(c[0], c[1], c[2]));
-                if app.ui.mask_overlay_color == c {
-                    ui.painter().rect_stroke(r, 3.0, Stroke::new(1.5, t.text), egui::StrokeKind::Inside);
-                }
-                if resp.clicked() {
+                let id = format!("maskOverlayColor:{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+                let color = egui::Color32::from_rgb(c[0], c[1], c[2]);
+                let label = li_i18n::library::t("Overlay colour");
+                if color_swatch(ui, &id, color, vec2(18.0, 18.0), Some(app.ui.mask_overlay_color == c), label).clicked() {
                     let _ = app.run("view.maskOverlayColor", json!({"color": c}));
                 }
             }
@@ -92,7 +94,7 @@ pub(crate) fn overlay_options(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         app.ui.mask_overlay_opacity = v as f32;
     }
     let mut pins = app.ui.mask_pins;
-    if ui.checkbox(&mut pins, li_i18n::library::t("Show Pins")).changed() {
+    if checkbox(ui, "maskPins", &mut pins, "Show Pins").changed() {
         let _ = app.run("view.maskPins", json!({"show": pins}));
     }
 }
@@ -100,7 +102,7 @@ pub(crate) fn overlay_options(app: &mut LightcraftApp, ui: &mut egui::Ui) {
 /// The right-click / "…" menu of one component of the selected mask.
 pub(super) fn component_row_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, mask: u32, k: usize, label: &str, count: usize) {
     let mut run = |ui: &mut egui::Ui, text: &str, p: serde_json::Value| {
-        if ui.button(text).clicked() {
+        if item(ui, text, true).clicked() {
             let mut p = p;
             p["id"] = json!(mask);
             p["component"] = json!(k);
@@ -108,19 +110,19 @@ pub(super) fn component_row_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, mas
             ui.close();
         }
     };
-    run(ui, "Invert", json!({"action": "invert"}));
+    run(ui, li_i18n::library::t("Invert"), json!({"action": "invert"}));
     run(ui, &li_i18n::tr_format!("Duplicate \"{label}\"", label = label), json!({"action": "duplicate"}));
     if k > 0 {
         ui.menu_button(li_i18n::library::t("Mode"), |ui| {
             for (op, text) in [("add", "Add"), ("subtract", "Subtract"), ("intersect", "Intersect")] {
-                run(ui, text, json!({"action": "op", "op": op}));
+                run(ui, li_i18n::library::t(text), json!({"action": "op", "op": op}));
             }
         });
     }
-    ui.menu_button(li_i18n::library::t("Intersect with"), |ui| component_menu(app, ui, "intersect"));
-    ui.menu_button(li_i18n::library::t("Subtract"), |ui| component_menu(app, ui, "subtract"));
+    ui.menu_button(li_i18n::library::t("Intersect with"), |ui| menu(app, ui, AddTo::Mask(MaskOp::Intersect), "maskComp:intersect:"));
+    ui.menu_button(li_i18n::library::t("Subtract"), |ui| menu(app, ui, AddTo::Mask(MaskOp::Subtract), "maskComp:subtract:"));
     ui.separator();
-    if ui.button(li_i18n::library::t("Rename…")).clicked() {
+    if item(ui, li_i18n::library::t("Rename…"), true).clicked() {
         app.ui.renaming_component = Some((mask, k, label.to_string()));
         ui.close();
     }
@@ -129,7 +131,7 @@ pub(super) fn component_row_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, mas
     } else {
         li_i18n::tr_format!("Delete \"{label}\"", label = label)
     };
-    if ui.button(del).clicked() {
+    if item(ui, &del, true).clicked() {
         let _ = app.run("mask.component", json!({"id": mask, "component": k, "action": "delete"}));
         ui.close();
     }

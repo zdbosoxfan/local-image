@@ -46,7 +46,8 @@ fn setup(width: f32, dark: bool, ppp: f32) -> Headless {
 }
 fn new_layer(h: &mut Headless, kind: &str) {
     click(h, "button:layerNew");
-    click(h, &format!("button:maskNew:{kind}"));
+    // Filled and Empty Layer are buttons; the kinds below them are the Add Shape menu's rows
+    click(h, &if matches!(kind, "full" | "empty") { format!("button:maskNew:{kind}") } else { format!("maskNew:{kind}") });
 }
 fn pointer(h: &mut Headless, events: Value) {
     request(h, "ui.pointer", json!({"events":events}));
@@ -200,8 +201,9 @@ fn develop_a_empty_brush_overlay_reorder_delete_and_legacy() {
     assert_eq!(h.app.session.active_mask, None);
     exec(&mut h, "mask.select", json!({"id":1}));
     exec(&mut h, "panel.masking", json!({}));
-    assert!(!text(&h).contains("Lightroom local adjustments"));
-    assert!(!h.app.widgets.iter().any(|(id, _)| id == "slider:light.exposure"));
+    // the Masking panel shows the chosen mask's own sections under its card
+    assert!(text(&h).contains("Lightroom local adjustments"));
+    assert!(h.app.widgets.iter().any(|(id, _)| id == "section:layer-light"));
 }
 #[test]
 fn develop_a_layer_wb_curve_and_subtract_brush() {

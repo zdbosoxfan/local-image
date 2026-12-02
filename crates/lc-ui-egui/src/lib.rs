@@ -766,7 +766,6 @@ impl LightcraftApp {
             self.ui.pending_mask_shape = None;
             self.ui.pending_mask_origin = None;
             self.ui.dragging_layer = None;
-            self.ui.describe = None;
         }
         self.poll_file_dialog(ctx);
         if self.host_modal {

@@ -25,8 +25,13 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         };
         ui.spacing_mut().item_spacing.y = 0.0;
         // the file name and histogram stay put while the sections scroll under them
-        if app.ui.right == RightPanel::Edit {
-            super::edit::head(app, ui, id);
+        // the Masking panel's list notes the row under the pointer anew each frame
+        app.ui.mask.hover_mask = None;
+        app.ui.mask.hover_dot = false;
+        match app.ui.right {
+            RightPanel::Edit => super::edit::head(app, ui, id),
+            RightPanel::Masking => super::masking::list::show(app, ui, id),
+            _ => {}
         }
         egui::ScrollArea::vertical().id_salt("right-scroll").auto_shrink([false, false]).show(ui, |ui| {
             super::develop_tools::upright_progress(app, ui);

@@ -1,17 +1,102 @@
-//! The chosen component's settings in the Masking panel.
+//! The chosen mask's card (name, overlay, invert, Refine Edges, opacity) and its chosen
+//! component's settings.
 
 use egui::{Rect, Sense, Stroke, pos2, vec2};
-use lightcraft_develop::{ControlSpec, MaskShape, Section, Track};
+use lightcraft_develop::{ControlSpec, Mask, MaskShape, Section, Track};
 use serde_json::json;
 
 use crate::LightcraftApp;
+use crate::mask_ui::{self, Tool};
 use crate::panels::edit::apply_slider_out;
 use crate::theme::Tokens;
 use crate::widgets::{register, text_button};
 
-/// Controls for a range component: the selected range (two handles over a dark → light bar),
-/// Smoothness, and Show Luminance Map; colour ranges get Refine.
-pub(super) fn range_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, comp: usize, shape: &MaskShape) {
+/// The MASK card: the name (edited in place; New Mask and a double-click on the list focus it),
+/// Show Overlay, Invert, Refine Edges and the mask's opacity.
+pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, m: &Mask) {
+    let t = Tokens::get(ui.ctx());
+    let open = !app.ui.section_open("mask-card-collapsed");
+    let (resp, _) = crate::widgets::section_header(ui, "maskCard", "Mask", open, None);
+    if resp.clicked() {
+        app.ui.toggle_section("mask-card-collapsed");
+    }
+    if !open {
+        return;
+    }
+    egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top: 0, bottom: 6 }).show(ui, |ui| {
+        egui::Frame::NONE.fill(t.inset).corner_radius(4).inner_margin(egui::Margin { left: 10, right: 10, top: 8, bottom: 4 }).show(ui, |ui| {
+            name_field(app, ui, m);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                let mut overlay = app.ui.mask_overlay;
+                if crate::widgets::checkbox(ui, "maskShowOverlay", &mut overlay, "Show Overlay").changed() {
+                    app.ui.mask_overlay = overlay;
+                }
+                let mut invert = m.invert;
+                if crate::widgets::checkbox(ui, "maskInverted", &mut invert, "Invert").changed() {
+                    let _ = app.run("mask.invert", json!({"id": m.id}));
+                }
+            });
+            let refine = ControlSpec {
+                id: "refine",
+                label: "Refine Edges",
+                section: Section::Light,
+                min: 0.0,
+                max: 100.0,
+                default: 0.0,
+                step: 1.0,
+                decimals: 0,
+                track: Track::Plain,
+            };
+            let owner = crate::widgets::numeric_owner(app, ("mask-tools", m.id));
+            let out = crate::widgets::numeric_slider(ui, &refine, m.refine, true, None, owner);
+            apply_slider_out(app, &refine, out, |app, v| app.run("mask.refine", json!({"id": m.id, "value": v})));
+            let opacity = crate::panels::layer_bar::OPACITY;
+            let out =
+                crate::widgets::numeric_slider(ui, &opacity, m.opacity, true, None, crate::widgets::numeric_owner(app, ("layer-opacity", m.id)));
+            if out.value.is_some() {
+                mask_ui::overlay_off_for_look(app);
+            }
+            apply_slider_out(app, &opacity, out, |app, v| app.run("mask.setOpacity", json!({"id": m.id, "value": v})));
+        });
+    });
+}
+
+/// The mask's name: the field edits `UiState::renaming_mask` and renames on Enter or when it
+/// loses focus; Escape keeps the old name.
+fn name_field(app: &mut LightcraftApp, ui: &mut egui::Ui, m: &Mask) {
+    let t = Tokens::get(ui.ctx());
+    let editing = app.ui.renaming_mask.as_ref().filter(|(id, _)| *id == m.id).map(|(_, name)| name.clone());
+    let mut name = editing.clone().unwrap_or_else(|| m.name.clone());
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(li_i18n::library::t("Name")).color(t.text_dim));
+        let r = crate::widgets::text_field(ui, "maskName", &mut name, "Name");
+        if editing.is_none() {
+            if r.has_focus() {
+                app.ui.renaming_mask = Some((m.id, name));
+            }
+            return;
+        }
+        if !app.host_modal && !r.has_focus() && !r.lost_focus() {
+            r.request_focus();
+        }
+        if !app.host_modal && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            app.ui.renaming_mask = None;
+        } else if !app.host_modal && r.lost_focus() {
+            app.ui.renaming_mask = None;
+            let name = name.trim();
+            if !name.is_empty() && name != m.name {
+                let _ = app.run("mask.rename", json!({"id": m.id, "name": name}));
+            }
+        } else {
+            app.ui.renaming_mask = Some((m.id, name));
+        }
+    });
+}
+
+/// The chosen component's own settings (only kinds that have some): a range's draggable bar and
+/// its softness, Radial's Feather, Color Range's Pick and Refine, Object's Edge, People's Part.
+pub(super) fn shape_settings(app: &mut LightcraftApp, ui: &mut egui::Ui, mask: u32, comp: usize, shape: &MaskShape) {
     let t = Tokens::get(ui.ctx());
     let update = |app: &mut LightcraftApp, shape: MaskShape| {
         let _ = app.run("mask.update", json!({"component": comp, "shape": shape}));
@@ -43,8 +128,8 @@ pub(super) fn range_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, comp: u
                 egui::StrokeKind::Middle,
             );
             for v in [lo, hi] {
-                p.circle_filled(pos2(x(v), rect.center().y), 5.0, egui::Color32::WHITE);
-                p.circle_stroke(pos2(x(v), rect.center().y), 5.0, Stroke::new(1.0, egui::Color32::from_gray(40)));
+                p.circle_filled(pos2(x(v), rect.center().y), 5.0, t.overlay_fg);
+                p.circle_stroke(pos2(x(v), rect.center().y), 5.0, Stroke::new(1.0, t.overlay_bg));
             }
             // drag the nearer handle; one undo step per drag
             if resp.drag_started() {
@@ -86,8 +171,7 @@ pub(super) fn range_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, comp: u
                 app.run("mask.update", json!({"component": comp, "shape": MaskShape::LuminanceRange { lo, hi, lo_feather: f, hi_feather: f }}))
             });
             let mut map = app.ui.mask_overlay && app.ui.mask_overlay_mode == "colorOnBw";
-            let r = ui.checkbox(&mut map, li_i18n::library::t("Show Luminance Map"));
-            register(ui.ctx(), format!("check:lumMap{comp}"), r.rect);
+            let r = crate::widgets::checkbox(ui, &format!("lumMap{comp}"), &mut map, "Show Luminance Map");
             if r.changed() {
                 // the luminance map: the photo in black & white with the selected range tinted
                 if map {
@@ -105,7 +189,7 @@ pub(super) fn range_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, comp: u
             if seg.is_none() {
                 ui.label(
                     egui::RichText::new(li_i18n::library::t(
-                        "No depth map: install a depth model (Settings › Selection models) and add the mask again.",
+                        "No depth map: download the Depth model (Preferences › AI › On-device Tools) and add the mask again.",
                     ))
                     .color(t.text_dim)
                     .size(11.0),
@@ -136,8 +220,8 @@ pub(super) fn range_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, comp: u
                 egui::StrokeKind::Middle,
             );
             for v in [lo, hi] {
-                p.circle_filled(pos2(x(v), rect.center().y), 5.0, egui::Color32::WHITE);
-                p.circle_stroke(pos2(x(v), rect.center().y), 5.0, Stroke::new(1.0, egui::Color32::from_gray(40)));
+                p.circle_filled(pos2(x(v), rect.center().y), 5.0, t.overlay_fg);
+                p.circle_stroke(pos2(x(v), rect.center().y), 5.0, Stroke::new(1.0, t.overlay_bg));
             }
             let with = |lo: f64, hi: f64, feather: f64| MaskShape::DepthRange { lo, hi, feather, seg: seg.clone() };
             if resp.drag_started() {
@@ -154,8 +238,8 @@ pub(super) fn range_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, comp: u
                 let _ = app.run("develop.endInteraction", json!({}));
             }
             let smooth = ControlSpec {
-                id: "depthSmoothness",
-                label: "Smoothness",
+                id: "depthFeather",
+                label: "Feather",
                 section: Section::Light,
                 min: 0.0,
                 max: 100.0,
@@ -216,11 +300,15 @@ pub(super) fn range_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, comp: u
                     .color(t.text_dim)
                     .size(11.5),
                 );
-                let picking = app.ui.tool == "colorRange";
+                let picking = app.ui.tool == Tool::ColorPick.as_str();
                 let resp = text_button(ui, &format!("colorPick{comp}"), li_i18n::library::t("Pick"), picking);
                 crate::panels::tool_tips::attach(app.ui.settings.tool_tips, ui, &resp, crate::panels::tool_tips::StripTool::MaskColor);
                 if resp.clicked() {
-                    app.ui.tool = if picking { String::new() } else { "colorRange".into() };
+                    if picking {
+                        mask_ui::put_down(app);
+                    } else {
+                        super::hold(app, Tool::ColorPick, mask, comp);
+                    }
                 }
             });
             let spec = ControlSpec {
@@ -246,6 +334,48 @@ pub(super) fn range_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, comp: u
             apply_slider_out(app, &spec, out, |app, v| {
                 app.run("mask.update", json!({"component": comp, "shape": MaskShape::ColorRange { samples: samples.clone(), refine: v }}))
             });
+        }
+        MaskShape::Radial { feather, .. } => {
+            let spec = ControlSpec {
+                id: "radialFeather",
+                label: "Feather",
+                section: Section::Light,
+                min: 0.0,
+                max: 100.0,
+                default: 50.0,
+                step: 1.0,
+                decimals: 0,
+                track: Track::Plain,
+            };
+            let out = crate::widgets::numeric_slider(
+                ui,
+                &spec,
+                *feather,
+                true,
+                None,
+                crate::widgets::numeric_owner(app, ("mask-component", comp, app.session.catalog.revision)),
+            );
+            let base = shape.clone();
+            apply_slider_out(app, &spec, out, |app, v| {
+                let mut s = base.clone();
+                if let MaskShape::Radial { feather, .. } = &mut s {
+                    *feather = v;
+                }
+                app.run("mask.update", json!({"component": comp, "shape": s}))
+            });
+        }
+        MaskShape::People { parts, .. } => {
+            let mut phrase = parts.first().and_then(|p| li_seg::sam3::phrase_of(p)).unwrap_or_default();
+            let options: Vec<(&str, &str)> = li_seg::sam3::PARTS.iter().map(|(label, phrase)| (*phrase, *label)).collect();
+            let changed = ui
+                .horizontal(|ui| {
+                    ui.label(egui::RichText::new(li_i18n::library::t("Part")).color(t.text_dim));
+                    crate::widgets::choice(ui, "maskPeoplePart", &mut phrase, &options)
+                })
+                .inner;
+            if changed && let Err(e) = app.run("mask.people.set", json!({"id": mask, "component": comp, "phrase": phrase})) {
+                app.toast_error(ui.ctx(), e);
+            }
         }
         _ => {}
     }

@@ -2047,6 +2047,9 @@ fn develop_tool_tips_cover_mask_tiles_brush_modifiers_and_wb_picker() {
     let t = Duration::from_secs(10);
     h.request("ui.set", json!({"view": "detail"}), t);
     h.request("ui.clickWidget", json!({"id": "icon:masking"}), t);
+    crate::tests_masking::click_new_mask(&mut h);
+    h.request("ui.clickWidget", json!({"id": "dropdown:maskAddShape"}), t);
+    h.step();
     h.request("ui.hoverWidget", json!({"id": "maskNew:brush"}), t);
     assert!(h.step_until(t, |h| shown(&h.view.ctx).is_some_and(|s| s.tool == "brush")));
     let tip = shown(&h.view.ctx).unwrap();

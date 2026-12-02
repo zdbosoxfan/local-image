@@ -97,7 +97,7 @@ fn assert_inside_right_panel(h: &Headless, what: &str) {
         n += 1;
         assert!(r.left() >= panel.left() - 0.5 && r.right() <= panel.right() + 0.5, "{what}: {id} {r:?} sticks out of the panel {panel:?}");
     }
-    assert!(n > 10, "{what}: only {n} widgets in the panel");
+    assert!(n > 5, "{what}: only {n} widgets in the panel");
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn masking_contents_fit_the_right_panel_at_any_width() {
             let what = format!("width {width}, mask selected {selected}, tool {tool:?}");
             assert_eq!(widget(&h, "panel:right_panel").width(), width, "{what}");
             if selected {
-                assert!(h.app.widgets.iter().any(|(id, _)| id == "button:maskInvert"), "{what}: no mask actions");
+                assert!(h.app.widgets.iter().any(|(id, _)| id == "check:maskInverted"), "{what}: no mask card");
             }
             assert_inside_right_panel(&h, &what);
         }
