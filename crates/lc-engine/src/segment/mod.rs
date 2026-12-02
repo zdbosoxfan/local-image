@@ -1,8 +1,8 @@
 //! AI masks: Object selections from clicks and boxes, made by SAM 2.1 (`li_seg::sam`, Hiera
 //! small, the onnx-community export) on ONNX Runtime, in every build.
 //!
-//! **Nothing requires the model.** The user downloads it from Settings › AI tools or when the
-//! Masking panel offers it (`ai.model.download`). Without it, Object requests fail with a clear
+//! **Nothing requires the model.** The user downloads it from Preferences › AI › On-device Tools
+//! or when the Masking panel offers it (`ai.model.download`). Without it, Object requests fail with a clear
 //! "not installed" error; renders and exports never touch it (stored segmentations are plain
 //! data in the develop settings).
 //!
@@ -186,7 +186,7 @@ impl Session {
         }
         let dir = self.quick_seg_dir.clone().ok_or("no model folder is set for Object Selection")?;
         if li_seg::installed_bytes(&dir, li_seg::Group::Objects.official()).is_none() {
-            return Err(format!("{NOT_INSTALLED}: download it in Settings › AI tools, or when the Masking panel offers it."));
+            return Err(format!("{NOT_INSTALLED}: download it in Preferences › AI › On-device Tools, or when the Masking panel offers it."));
         }
         Ok(Model::Dir(dir))
     }

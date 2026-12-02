@@ -245,7 +245,7 @@ pub(crate) fn shared(models_dir: &Path) -> Result<Option<Arc<Sam>>> {
     {
         return Ok(Some(sam.clone()));
     }
-    ensure!(verified_bytes(models_dir, spec).is_some(), "SAM 2.1 failed verification: download Object Selection again in Settings › AI tools");
+    ensure!(verified_bytes(models_dir, spec).is_some(), "SAM 2.1 failed verification: download Object Selection again in Preferences › AI › On-device Tools");
     let sam = Arc::new(Sam::load(models_dir, spec)?);
     EMBEDDED.clear();
     *loaded = Some((identity, sam.clone()));

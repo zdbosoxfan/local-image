@@ -618,7 +618,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 let mut shape = MaskShape::Sky { seg: None, hint, exclude };
                 let quick = s.quick_start(id, &mut shape);
                 if let crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Nothing) = quick {
-                    return Err(ai_err("the sky model is not installed: download Sky in Settings › AI tools"));
+                    return Err(ai_err("the sky model is not installed: download Sky in Preferences › AI › On-device Tools"));
                 }
                 masks_edit(s, c, "Pick Sky", |masks, _| {
                     let i = find(masks, mid, c)?;
