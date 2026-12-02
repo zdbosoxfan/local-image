@@ -233,6 +233,24 @@ LOCAL_IMAGE_ORT_DYLIB=<libonnxruntime> LI_SEG_TEST_MODELS=<models folder> cargo 
   tests::onnx_runtime_masks_match_tract -- --ignored --exact --nocapture
 ```
 
+The masking models run on ONNX Runtime only, so their real-model checks need the library and the
+models too: BiRefNet lite finding a subject, EoMT-S finding a sky and no water, and SAM 2.1
+picking an object from a click and a box (`LI_SEG_TEST_MODELS`: a models folder holding each
+file, SAM 2.1 in its `segmentation/`). The Photocraft cutout timing runs Remove Background three
+times in the real app on a photo of your own and prints the seconds. Run them by hand when a
+masking model or `crates/li-seg/src/ort.rs` changes:
+
+```sh
+LOCAL_IMAGE_ORT_DYLIB=<libonnxruntime> LI_SEG_TEST_MODELS=<models folder> cargo test --locked -p li-seg --lib \
+  tests::birefnet::birefnet_finds_a_centred_subject_on_onnx_runtime -- --ignored --exact --nocapture
+LOCAL_IMAGE_ORT_DYLIB=<libonnxruntime> LI_SEG_TEST_MODELS=<models folder> cargo test --locked -p li-seg --lib \
+  tests::scene_model_finds_the_sky -- --ignored --exact --nocapture
+LOCAL_IMAGE_ORT_DYLIB=<libonnxruntime> LI_SEG_TEST_MODELS=<models folder> cargo test --locked -p photocraft-engine --lib \
+  smartselect_cmds::tests::sam_picks_the_disc_from_a_click_and_a_box -- --ignored --exact --nocapture
+LOCAL_IMAGE_ORT_DYLIB=<libonnxruntime> LOCAL_IMAGE_SEG_MODELS=<models folder> BGREMOVE_PHOTO=<photo> cargo test --locked \
+  -p photocraft-ui-egui --lib background_ui::tests::background_ui_real_app_timing -- --ignored --exact --nocapture
+```
+
 The colour chart report scores a real ColorChecker 24 raw in CIEDE2000 after the whole raw
 path. The raw never enters the repository; the grid is the chart's outer corners in pixels of
 the full-size developed image. Run it by hand when camera colour or the default tone changes:
