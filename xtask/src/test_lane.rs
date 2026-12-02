@@ -37,6 +37,10 @@ pub fn fast() -> Result<()> {
         "tests_updates::release_",
     ]);
     crate::run("fast: release service and UI interactions", &mut ui)?;
+    // The develop render goldens assert only on x86_64 Linux, so this lane is where they run.
+    let mut goldens = command();
+    goldens.args(["--lib", "-p", "lightcraft-pipeline", "--", "--exact", "tests_toolset::old_settings_load_and_match_detail_goldens"]);
+    crate::run("fast: develop render goldens", &mut goldens)?;
     println!("fast lane passed in {:.1}s (including incremental compilation)", start.elapsed().as_secs_f64());
     Ok(())
 }

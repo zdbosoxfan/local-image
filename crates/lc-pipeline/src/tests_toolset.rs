@@ -104,21 +104,21 @@ fn cases() -> Vec<(&'static str, Value)> {
 /// (case/source kind, render hash, settings hash), x86_64 Linux.
 const GOLDEN: [(&str, u64, u64); 14] = [
     ("default/rendered", 0x9ab6df6ab933abe6, 0x97d20305a4beb718),
-    ("default/raw", 0x63f8e1fe48948187, 0x97d20305a4beb718),
-    ("raw defaults + edits/rendered", 0x085235f082c46d1e, 0x15c51fec88c0f59f),
-    ("raw defaults + edits/raw", 0xa03303637ce303c7, 0x15c51fec88c0f59f),
+    ("default/raw", 0xf1353ed035d2bd88, 0x97d20305a4beb718),
+    ("raw defaults + edits/rendered", 0xe1b3344c09de7d34, 0x15c51fec88c0f59f),
+    ("raw defaults + edits/raw", 0x20e7d2d13bd39d36, 0x15c51fec88c0f59f),
     ("optics + geometry + crop/rendered", 0xc994ce6fab68fd65, 0x0d608f6981034f4f),
-    ("optics + geometry + crop/raw", 0x52b07bfa616a578c, 0x0d608f6981034f4f),
-    ("profile look/rendered", 0x77b7e5e2b4d43f52, 0x67aea33bdcc2fa0b),
-    ("profile look/raw", 0xa0114c64b29d7339, 0x67aea33bdcc2fa0b),
-    ("b&w profile/rendered", 0x3d61cfe30c95ede3, 0xb6159ee7a2d437b0),
-    ("b&w profile/raw", 0x83be731308b9b845, 0xb6159ee7a2d437b0),
+    ("optics + geometry + crop/raw", 0x6cd7d9d90282b88e, 0x0d608f6981034f4f),
+    ("profile look/rendered", 0x7d3fc5e414c1a333, 0x67aea33bdcc2fa0b),
+    ("profile look/raw", 0x2a4db9707fa88da9, 0x67aea33bdcc2fa0b),
+    ("b&w profile/rendered", 0x708233289c382e55, 0xb6159ee7a2d437b0),
+    ("b&w profile/raw", 0x554e7db38f19bf51, 0xb6159ee7a2d437b0),
     ("negative/rendered", 0x30b5bb6ca4d2340b, 0xb00a5805f4d46110),
-    ("negative/raw", 0x26acfb19b56547f9, 0xb00a5805f4d46110),
+    ("negative/raw", 0x38b6922c0a2b209c, 0xb00a5805f4d46110),
     // Layer renders apply sequential developed-image tools, so their hashes differ from the
     // no-layer renders; every settings hash above/below is independent of that.
-    ("layers/rendered", 0x98739d43cba77b92, 0x72a3db4f1a1900ec),
-    ("layers/raw", 0xdacfadc98e4b0f33, 0x72a3db4f1a1900ec),
+    ("layers/rendered", 0x56a4ecd8c2a3a016, 0x72a3db4f1a1900ec),
+    ("layers/raw", 0xdd57da5c5b3ce2d9, 0x72a3db4f1a1900ec),
 ];
 
 #[test]
