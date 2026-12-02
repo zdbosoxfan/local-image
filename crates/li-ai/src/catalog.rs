@@ -808,10 +808,10 @@ mod tests {
             raw.installed.iter().map(|f| (&*f.name, f.bytes)).collect::<Vec<_>>(),
             [("rawdenoise-nind-linear.onnx", 31053823), ("rawdenoise-nind-bayer.onnx", 31056425),]
         );
-        let lama = &on_device_files("big-lama").unwrap().installed[0];
+        let lama = &on_device_files(li_seg::lama::MODEL_ID).unwrap().installed[0];
         assert_eq!(
             (&*lama.name, lama.bytes, &*lama.sha256),
-            ("big-lama-fp32.onnx", 208044816, "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6")
+            ("big-lama-dynamic-fp32.onnx", 209024270, "5f39f5e80b91596fd50f3227858c97912dabc0ffbd4796f21ca688529abb8771")
         );
         assert_eq!(on_device_files("bsrgan-2x"), on_device_files("bsrgan-4x"));
         assert!(on_device_files("not-a-model").is_none());
@@ -869,9 +869,9 @@ fn lama_on_device_catalog_borrows_existing_registry_and_pins() {
     let cat = catalog();
     assert!(std::ptr::eq(cat.on_device.as_ptr(), li_seg::MODELS.as_ptr()));
     let model = on_device_default(li_seg::Group::Remove);
-    assert_eq!(model.id, "big-lama");
+    assert_eq!(model.id, "big-lama-dynamic-fp32");
     assert_eq!(model.sha256, li_seg::lama::MODEL.sha256);
-    assert_eq!(model.file, "big-lama-fp32.onnx");
+    assert_eq!(model.file, "big-lama-dynamic-fp32.onnx");
     assert_eq!(on_device_spec(model.id), Some(model));
     assert!(on_device_spec("missing-local-model").is_none());
     for group in li_seg::Group::ALL {

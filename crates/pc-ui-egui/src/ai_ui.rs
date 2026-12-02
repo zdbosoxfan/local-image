@@ -1150,7 +1150,9 @@ pub fn remove_ready(key: &str) -> Result<(), String> {
         if let Some(ready) = TEST_LAMA_READY.with(|r| *r.borrow()) {
             return if ready { Ok(()) } else { Err("Download AI Remove in Preferences › AI › On-device Tools first.".into()) };
         }
-        if li_seg::installed_bytes(&photocraft_engine::seg::models_dir(), catalog::on_device_default(li_seg::Group::Remove)).is_some() {
+        if let Some(why) = li_seg::masking_unavailable() {
+            Err(why)
+        } else if li_seg::installed_bytes(&photocraft_engine::seg::models_dir(), catalog::on_device_default(li_seg::Group::Remove)).is_some() {
             Ok(())
         } else {
             Err(tl!("Download AI Remove in Preferences › AI › On-device Tools first.").into())
