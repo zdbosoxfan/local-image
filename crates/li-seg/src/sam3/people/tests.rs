@@ -272,13 +272,3 @@ fn a_part_settles_on_its_own_photo_and_asks_elsewhere() {
     // On its own photo, its face read apart from it now: asked, that face the guess.
     assert_eq!(settle(Some(&other), second.at, true, &everyone), Choice::Ask { guess: Some(1) });
 }
-
-#[test]
-fn use_on_all_takes_the_guess_only_where_the_place_agrees() {
-    assert_eq!(taken(Choice::Person(0, 2.0), None, false), Some(0));
-    assert_eq!(taken(Choice::Person(0, 2.0), None, true), None, "picked out of a group: the place must agree");
-    assert_eq!(taken(Choice::Person(0, 2.0), Some(0), true), Some(0));
-    assert_eq!(taken(Choice::Ask { guess: Some(1) }, Some(1), true), Some(1));
-    assert_eq!(taken(Choice::Ask { guess: Some(1) }, Some(0), true), None);
-    assert_eq!(taken(Choice::Nobody, Some(0), false), None);
-}

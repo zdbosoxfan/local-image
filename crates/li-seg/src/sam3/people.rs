@@ -6,8 +6,8 @@
 //!
 //! Ported from Greycard's `crates/greycard-ai/src/sam3.rs` (`people`, `pair`, `person_mask`,
 //! `split`, `near_face`, the whole route's person, the signature and the match) and
-//! `crates/greycard-engine/src/ai/parts.rs` (`at_face`, `picked`, `settle`, `decided`, `taken`,
-//! `same_person`), GPL-3.0-or-later, see `docs/PORTS.md`. Local deviations: every mask is SAM 3's
+//! `crates/greycard-engine/src/ai/parts.rs` (`at_face`, `picked`, `settle`, `decided`),
+//! GPL-3.0-or-later, see `docs/PORTS.md`. Local deviations: every mask is SAM 3's
 //! own grid ([`MASK`] square over the photo stretched to the model's square), so nothing is
 //! resampled between grids; a Whole person keeps SAM 3's edge (Greycard's fill of unsure holes,
 //! its hardening and Subject's edge are not ported, as the part masks of everyone take none of
@@ -608,18 +608,6 @@ pub fn decided(choice: Choice, count: usize) -> Result<usize, Unresolved> {
         Choice::Nobody if count == 0 => Err(Unresolved::Nobody),
         Choice::Ask { guess } => Err(Unresolved::Ask { guess, someone_else: false }),
         Choice::Nobody => Err(Unresolved::Ask { guess: None, someone_else: true }),
-    }
-}
-
-/// Which face on another photo a person picked on one is, for "use this person on all": the face
-/// `choose` decides alone, else the guess when it is also the face where theirs was on the photo
-/// picked on (`placed`). On a group colours alone never decide, and neither does the place alone;
-/// a person picked out of a group (`group`) needs the place to agree even where one face is found.
-pub fn taken(choice: Choice, placed: Option<usize>, group: bool) -> Option<usize> {
-    match choice {
-        Choice::Person(i, _) if !group || placed == Some(i) => Some(i),
-        Choice::Ask { guess: Some(g) } if placed == Some(g) => Some(g),
-        Choice::Person(..) | Choice::Ask { .. } | Choice::Nobody => None,
     }
 }
 
