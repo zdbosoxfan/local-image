@@ -55,7 +55,9 @@ fn the_phrase_table_reads_from_a_file_and_refuses_a_damaged_one() {
 #[test]
 fn the_resample_is_pillows() {
     let pattern = |w: usize, h: usize| -> Vec<u8> {
-        (0..w * h).flat_map(|i| [((i % w * 37 + i / w * 11) % 256) as u8, ((i % w * 5 + i / w * 71 + 3) % 256) as u8, ((767 - i % w * 29 - i / w * 13) % 256) as u8]).collect()
+        (0..w * h)
+            .flat_map(|i| [((i % w * 37 + i / w * 11) % 256) as u8, ((i % w * 5 + i / w * 71 + 3) % 256) as u8, ((767 - i % w * 29 - i / w * 13) % 256) as u8])
+            .collect()
     };
     let planar = |rgb: &[u8]| -> Vec<u8> { (0..3).flat_map(|c| rgb.iter().skip(c).step_by(3).copied()).collect() };
     let cases: [((usize, usize), (usize, usize), Vec<u8>); 3] = [
@@ -73,8 +75,8 @@ fn the_resample_is_pillows() {
             (4, 6),
             vec![
                 31, 106, 172, 61, 31, 106, 172, 61, 35, 110, 176, 65, 38, 113, 179, 68, 42, 117, 183, 72, 42, 117, 183, 72, 7, 17, 29, 39, 7, 17, 29, 39, 31,
-                41, 53, 63, 54, 64, 76, 86, 78, 88, 100, 110, 78, 88, 100, 110, 231, 172, 106, 47, 231, 172, 106, 47, 227, 168, 102, 43, 222, 163, 97, 38,
-                218, 159, 93, 34, 218, 159, 93, 34,
+                41, 53, 63, 54, 64, 76, 86, 78, 88, 100, 110, 78, 88, 100, 110, 231, 172, 106, 47, 231, 172, 106, 47, 227, 168, 102, 43, 222, 163, 97, 38, 218,
+                159, 93, 34, 218, 159, 93, 34,
             ],
         ),
     ];
@@ -129,7 +131,12 @@ fn the_model_is_greycards_export_at_its_pinned_revision() {
     assert_eq!(
         files,
         [
-            ("sam3_image_encoder_fp16.onnx", format!("{at}sam3_image_encoder_fp16.onnx"), 908_762_234, "dd4733a6882264d0ab00599acd6ece3dd700f9b61b7976369b956ce41d88c23d"),
+            (
+                "sam3_image_encoder_fp16.onnx",
+                format!("{at}sam3_image_encoder_fp16.onnx"),
+                908_762_234,
+                "dd4733a6882264d0ab00599acd6ece3dd700f9b61b7976369b956ce41d88c23d"
+            ),
             ("sam3_decoder.onnx", format!("{at}sam3_decoder.onnx"), 129_854_990, "7c205232b0698d532731fd5fa206cdea694717de69c0d8e88997a14027425564"),
             ("sam3_presets.bin", format!("{at}sam3_presets.bin"), 524_962, "a1c205ef7e4374a6a9072928339d957eb78f78efa01b5cf170fe0f6ff92d6917"),
         ]

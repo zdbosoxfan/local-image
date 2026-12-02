@@ -145,7 +145,9 @@ impl Group {
             Group::Depth => {
                 "Estimates how far away each part of a photo is. Used by the Library's depth masks (e.g. to darken or blur the background, or pick the foreground by distance)."
             }
-            Group::People => "Finds people and parts of them, such as skin, hair or clothing, by name. Used by Describe in the Masking panel. Runs on ONNX Runtime.",
+            Group::People => {
+                "Finds people and parts of them, such as skin, hair or clothing, by name. Used by Describe in the Masking panel. Runs on ONNX Runtime."
+            }
         }
     }
 

@@ -834,7 +834,8 @@ pub(crate) fn start_object(app: &mut LightcraftApp, ctx: &egui::Context, op: &st
 /// Start an Object selection combined by `op` (new|add|subtract|intersect), after the model was
 /// installed.
 pub(crate) fn begin_object(app: &mut LightcraftApp, op: &str) -> Result<serde_json::Value, String> {
-    let r = if op == "new" { app.run("mask.add", json!({"kind": "object"})) } else { app.run("mask.addComponent", json!({"op": op, "kind": "object"})) }?;
+    let r =
+        if op == "new" { app.run("mask.add", json!({"kind": "object"})) } else { app.run("mask.addComponent", json!({"op": op, "kind": "object"})) }?;
     app.ui.tool = "object".into();
     Ok(r)
 }
@@ -861,7 +862,8 @@ pub(crate) fn describe_field(app: &mut LightcraftApp, ui: &mut egui::Ui, new_mas
     ui.label(li_i18n::library::t(prompt));
     let mut submit = false;
     ui.horizontal(|ui| {
-        let r = ui.add(egui::TextEdit::singleline(&mut text).hint_text("e.g. hair · skin · top, all clothing").desired_width(ui.available_width() - 120.0));
+        let r = ui
+            .add(egui::TextEdit::singleline(&mut text).hint_text("e.g. hair · skin · top, all clothing").desired_width(ui.available_width() - 120.0));
         register(ui.ctx(), "maskDescribe", r.rect);
         if !app.host_modal && !r.has_focus() && !r.lost_focus() && text.is_empty() {
             r.request_focus();
