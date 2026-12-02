@@ -72,7 +72,7 @@ pub(crate) fn run(app: &mut PhotocraftApp, layer: Option<u64>) -> Result<Value, 
 /// Installed, and ONNX Runtime is there to run it.
 pub(crate) fn model_ready() -> bool {
     #[cfg(test)]
-    if let Some(ready) = tests::TIER_READY.with(std::cell::Cell::get) {
+    if let Some(ready) = tests::MODEL_READY.with(std::cell::Cell::get) {
         return ready;
     }
     let spec = model();

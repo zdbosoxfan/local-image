@@ -16,7 +16,7 @@ use crate::state::Tool;
 
 thread_local! {
     /// Stands in for the installed on-device model, which tests must not depend on.
-    pub(super) static TIER_READY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    pub(super) static MODEL_READY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     static MATTE: RefCell<Option<Surface>> = const { RefCell::new(None) };
     static REQUESTS: RefCell<Vec<(String, Value)>> = const { RefCell::new(Vec::new()) };
 }
@@ -50,7 +50,7 @@ impl Ready {
         let lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let st = crate::ai_ui::EngineStatus { checked: true, connected: true, ..Default::default() };
         crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(st));
-        TIER_READY.with(|r| r.set(Some(true)));
+        MODEL_READY.with(|r| r.set(Some(true)));
         let mut matte = Surface::new(photocraft_color::PixelFormat::GRAY8);
         matte.write_region(ImageRect::new(2, 1, 8, 5), &[1.0; 24]);
         MATTE.with(|m| *m.borrow_mut() = Some(matte));
@@ -61,7 +61,7 @@ impl Ready {
 impl Drop for Ready {
     fn drop(&mut self) {
         crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = None);
-        TIER_READY.with(|r| r.set(None));
+        MODEL_READY.with(|r| r.set(None));
         MATTE.with(|m| *m.borrow_mut() = None);
         REQUESTS.with(|r| r.borrow_mut().clear());
     }
@@ -267,7 +267,7 @@ fn background_ui_colour_picker_and_blur_drag_reach_the_request() {
 
 #[test]
 fn background_ui_unready_model_disables_removal_and_sections_collapse() {
-    TIER_READY.with(|r| r.set(Some(false)));
+    MODEL_READY.with(|r| r.set(Some(false)));
     let mut h = harness();
     let disabled = |h: &Harness<'_, PhotocraftApp>, area: Rect| {
         let at = in_rect(h, "Remove Background", area);
@@ -282,7 +282,7 @@ fn background_ui_unready_model_disables_removal_and_sections_collapse() {
     h.run_steps(4);
     let toolbar = Rect::from_min_max(Pos2::ZERO, egui::pos2(3200.0, 80.0));
     assert!(disabled(&h, toolbar));
-    TIER_READY.with(|r| r.set(None));
+    MODEL_READY.with(|r| r.set(None));
 }
 
 #[test]
