@@ -46,6 +46,18 @@ All notable changes to Local Image are recorded here. The format follows
   average is mid grey looks as before; others, including existing edits, can change. A mask whose
   own Highlights or Shadows plus its adjustment goes past 100 is held at 100, where it could
   previously turn the tones over.
+- Color Calibration now starts from the White Balance section's balance, made in the camera's own
+  colour space, and adapts only from that white to its Illuminant, un-adapting with the same
+  CAT it adapts with. With the Illuminant at White Balance its adaptation leaves the picture as
+  White Balance renders it, whatever the Adaptation (Gamut Compression and Clip Negative RGB still
+  act), where it used to shift colours on turning it on. With Gamut Compression, Clip Negative
+  RGB or Full Bradford on, white is scaled back to its luminance after the adaptation, so another
+  Illuminant tints the picture without brightening or darkening it. Edits that use Color
+  Calibration may render differently.
+- The Color Mixer's bands sit at OkLab hues, and a pixel's band comes from the mean colour around
+  it, faded out toward grey, so noise in near-neutral areas no longer picks a band and speckles
+  under a band's Hue, Saturation or Luminance. Edits that use the Color Mixer or B&W Mix may render
+  differently.
 - Filter > Other > Frequency Separation now puts its Low and High Frequency layers in a
   "Frequency Separation" group above the source, in one undo step, and rebuilds the source
   exactly at 16 and 32 bits (within one level at 8 bits). It asks for a radius of 0.1 to 1000 px

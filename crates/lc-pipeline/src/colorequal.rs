@@ -1,22 +1,81 @@
 //! darktable color equalizer: UCS22, two-channel chromaticity-guided filters and Scharr
-//! halo suppression (733bd69f, GPL-3+). Extensions: node positions are Lightroom's eight
-//! hue bands, interpolated shape-preserving instead of upstream's periodic RBF; brightness
-//! changes exponentially within soft bounds; pixel radii scale with the original 6000px long
-//! edge. No fast/draft bypass of the colour filters.
+//! halo suppression (733bd69f, GPL-3+). Extensions: node positions are the eight hue bands at
+//! OkLab hues ([`crate::colorops::BAND_HUES`]), interpolated shape-preserving instead of
+//! upstream's periodic RBF; brightness changes exponentially within soft bounds; pixel radii
+//! scale with the original 6000px long edge. No fast/draft bypass of the colour filters.
+//!
+//! A pixel's band and how far the bands act on it come from the mean OkLab a, b about it, faded
+//! out toward grey by [`confidence`], so a near-neutral pixel's noisy hue picks no band: adapted
+//! from Greycard's `crates/greycard-edit/src/mixer.rs` (`confidence`) and
+//! `crates/greycard-render/src/finish.rs` (`mix_with`, `local_ab_at`), GPL-3.0-or-later, Jess
+//! Olmstead; see `docs/PORTS.md`.
+use crate::colorops::BAND_HUES;
 use crate::{eigf, ucs};
 use li_raster::RgbFrame;
-use lightcraft_develop::{DevelopSettings, MIXER_HUES};
+use lightcraft_develop::DevelopSettings;
 use std::f64::consts::{PI, TAU};
 use std::sync::OnceLock;
-pub fn hues() -> &'static [f32; 8] {
-    static H: OnceLock<[f32; 8]> = OnceLock::new();
-    H.get_or_init(|| MIXER_HUES.map(ucs::ucs_hue_of_srgb_hue))
+
+/// The OkLab chroma from which the bands trust a colour's hue fully; below it they fade out, to
+/// nothing at grey.
+pub const CHROMA_FULL: f32 = 0.03;
+
+/// Half-width, in pixels of a 6000 px long edge, of the box the hue reference is the mean over
+/// (a 5×5 box at that size).
+pub const REFERENCE_HALF: f32 = 2.5;
+
+/// How far the bands trust a hue read at OkLab chroma `chroma`: 0 at grey, 1 from
+/// [`CHROMA_FULL`], a smoothstep between.
+pub fn confidence(chroma: f32) -> f32 {
+    crate::primary::smooth(0., CHROMA_FULL, chroma)
+}
+
+/// The mean OkLab a, b of `img` over a box of half-width `half` px about each pixel (at least the
+/// pixel itself; taps the box covers in part count for that part; edges clamped).
+pub fn reference(img: &RgbFrame, half: f32) -> Vec<[f32; 2]> {
+    let (w, h) = (img.width, img.height);
+    let half = half.max(0.5);
+    let r = (half - 0.5).ceil() as isize;
+    let taps: Vec<f32> = (-r..=r).map(|d| (half + 0.5 - d.abs() as f32).clamp(0., 1.)).collect();
+    let ab: Vec<[f32; 2]> = img
+        .data
+        .iter()
+        .map(|&c| {
+            let lab = li_color::perceptual::oklab_from_2020(c);
+            [lab[1], lab[2]]
+        })
+        .collect();
+    let norm = 1. / (2. * half);
+    let mut rows = vec![[0f32; 2]; w * h];
+    crate::for_rows(&mut rows, w, |y, row| {
+        for (x, o) in row.iter_mut().enumerate() {
+            *o = box_mean(&ab, &taps, r, norm, |d| y * w + (x as isize + d).clamp(0, w as isize - 1) as usize);
+        }
+    });
+    let mut out = vec![[0f32; 2]; w * h];
+    crate::for_rows(&mut out, w, |y, row| {
+        for (x, o) in row.iter_mut().enumerate() {
+            *o = box_mean(&rows, &taps, r, norm, |d| (y as isize + d).clamp(0, h as isize - 1) as usize * w + x);
+        }
+    });
+    out
+}
+
+/// One pass of [`reference`]: the weighted taps of `src` at offsets `-r..=r`, located by `at`.
+fn box_mean(src: &[[f32; 2]], taps: &[f32], r: isize, norm: f32, at: impl Fn(isize) -> usize) -> [f32; 2] {
+    let mut acc = [0f32; 2];
+    for (d, k) in (-r..=r).zip(taps) {
+        let v = src[at(d)];
+        acc[0] += k * v[0];
+        acc[1] += k * v[1];
+    }
+    acc.map(|v| v * norm)
 }
 
 /// A periodic, shape-preserving hue curve through the band nodes, sampled at 512 hues from −π:
 /// a monotone cubic (PCHIP slopes) between neighbouring nodes, so it never leaves the range of
 /// the two nodes around a hue. Upstream's cosine RBF assumes evenly spaced nodes; on the uneven
-/// Lightroom bands it overshoots well past a node, beyond the slider's range.
+/// band centres it overshoots well past a node, beyond the slider's range.
 pub fn hue_curve(nodes: [f32; 8], positions: [f32; 8]) -> Vec<f32> {
     let mut order: [usize; 8] = std::array::from_fn(|i| i);
     order.sort_by(|&a, &b| positions[a].total_cmp(&positions[b]));
@@ -55,7 +114,7 @@ pub fn hue_curve(nodes: [f32; 8], positions: [f32; 8]) -> Vec<f32> {
 /// Each interpolates the bands' offsets from neutral, so an untouched band contributes nothing.
 pub fn luts(s: &DevelopSettings) -> [Vec<f32>; 4] {
     let bands = s.mixer.bands();
-    let curve = |v: [f32; 8]| hue_curve(v, *hues());
+    let curve = |v: [f32; 8]| hue_curve(v, BAND_HUES);
     let factor = |v: [f32; 8]| curve(v).into_iter().map(|d| 1. + d).collect();
     [
         curve(bands.map(|b| b.hue as f32 / 100. * 0.5)),
@@ -201,6 +260,7 @@ pub fn apply(img: &mut RgbFrame, s: &DevelopSettings, ppl: f64) {
         }
     });
     let saturation = blur(&saturation, w, h, 1, scale.max(0.5));
+    let reference = reference(img, REFERENCE_HALF * scale);
     let pre = guided_uv(&uv, &uv, w, h, (0.75 * scale).max(0.2), 1e-5, false);
     for i in 0..n {
         let wt = satweight(saturation[i] - 0.1);
@@ -226,9 +286,10 @@ pub fn apply(img: &mut RgbFrame, s: &DevelopSettings, ppl: f64) {
     for i in 0..n {
         let colour = hsb[i];
         if colour[3] > 1.525_878_9e-5 {
-            dh[i] = ucs::lookup_gamut(&hue, colour[0]);
-            corrections[2 * i] = ucs::lookup_gamut(&sat, colour[0]);
-            corrections[2 * i + 1] = colour[1] * (ucs::lookup_gamut(&bright, colour[0]) - 1.);
+            let band = reference[i][1].atan2(reference[i][0]);
+            dh[i] = ucs::lookup_gamut(&hue, band);
+            corrections[2 * i] = ucs::lookup_gamut(&sat, band);
+            corrections[2 * i + 1] = colour[1] * (ucs::lookup_gamut(&bright, band) - 1.);
         } else {
             corrections[2 * i] = 1.;
         }
@@ -240,14 +301,16 @@ pub fn apply(img: &mut RgbFrame, s: &DevelopSettings, ppl: f64) {
         for (x, pixel) in row.iter_mut().enumerate() {
             let i = y * w + x;
             let c = hsb[i];
+            let [ra, rb] = reference[i];
+            let trust = confidence(ra.hypot(rb));
             let mut h = [c[0], c[1], c[2]];
-            h[0] += dh[i];
-            h[1] = (h[1] * (1. + 2. * (corr[2 * i] - 1.) * satweight(saturation[i] - 0.1))).max(0.);
-            let ev = BRIGHTNESS_EV * corr[2 * i + 1] * (1. - grad[i].clamp(0., 1.)) * satweight(saturation[i] - 0.1 - 0.01 * max_b);
+            h[0] += dh[i] * trust;
+            h[1] = (h[1] * (1. + 2. * (corr[2 * i] - 1.) * satweight(saturation[i] - 0.1) * trust)).max(0.);
+            let ev = BRIGHTNESS_EV * corr[2 * i + 1] * (1. - grad[i].clamp(0., 1.)) * satweight(saturation[i] - 0.1 - 0.01 * max_b) * trust;
             h[2] = (h[2] * crate::primary::soft_bound(ev, BRIGHTNESS_MIN_EV, BRIGHTNESS_MAX_EV).exp2()).max(0.);
             if crate::is_bw(s) {
                 let y = ucs::l_star_to_y((h[2] * lw).clamp(0., ucs::L_STAR_UPPER));
-                let gain = (ucs::lookup_gamut(&bw, h[0]) * 1.3).exp2();
+                let gain = (ucs::lookup_gamut(&bw, rb.atan2(ra) + dh[i] * trust) * trust * 1.3).exp2();
                 *pixel = [y * gain; 3];
             } else {
                 let mut shifted = [h[0], c[1], c[2]];
