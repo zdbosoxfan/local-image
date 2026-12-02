@@ -397,14 +397,13 @@ fn not_now_on_landscape_says_where_the_model_is() {
 }
 
 /// A shape added without its model waits for the model, not for a run: while another run is under
-/// way the status line does not name it as being found.
+/// way the status line does not name it as being found until its model is there and it is made.
 #[test]
-fn a_declined_shape_is_not_named_as_being_found() {
+fn a_declined_shape_is_named_as_being_found_once_its_model_is_there() {
     use lightcraft_engine::enhance::{JobKind, Outcome};
     let (mut h, dir) = masked("declined-status");
     let masker = h.app.session.test_masker.take();
     h.app.run("mask.add", json!({"kind": "subject", "seg": lightcraft_develop::SegMask::nothing()})).unwrap();
-    h.app.session.test_masker = masker;
     let photo = h.app.session.active().unwrap();
     let (go, wait) = std::sync::mpsc::channel::<()>();
     h.app.session.enhance.spawn(
@@ -417,8 +416,13 @@ fn a_declined_shape_is_not_named_as_being_found() {
             Ok(Outcome::Masks(Vec::new()))
         }),
     );
-    let line = crate::panels::ai_status::line(&h.app, 0.0).map(|(text, _)| text);
-    assert_eq!(line.as_deref(), Some("Finding the mask…"));
+    let line = |h: &crate::headless::Headless| crate::panels::ai_status::line(&h.app, 0.0).map(|(text, _)| text);
+    assert_eq!(line(&h).as_deref(), Some("Finding the mask…"));
+    // (the end of a download makes what waited, in the background)
+    h.app.session.test_masker = masker;
+    let ctx = h.view.ctx.clone();
+    h.app.make_declined_masks(&ctx);
+    assert_eq!(line(&h).as_deref(), Some("Finding the subject…"));
     drop(go);
     assert!(h.step_until(SETTLE, |h| !h.app.session.enhance.busy()));
     std::fs::remove_dir_all(dir).unwrap();
