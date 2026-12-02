@@ -45,10 +45,25 @@ impl BlendRange {
     /// a split point. An unsplit black point at `b` shows `v >= b`; an unsplit white point at `w`
     /// shows `v <= w`.
     pub fn weight(&self, v: f32) -> f32 {
+        self.weight_at(v, false)
+    }
+
+    /// [`BlendRange::weight`] in an 8-bit document, where a split point counts both of its ends:
+    /// the black side shows `(v − low + 1) / (high − low + 1)` and the white side
+    /// `(high − v + 1) / (high − low + 1)`, as measured in Photoshop (upstream #14855): Gray 152
+    /// under a white point at 140/160 shows at 9/21, a value on the black point's low half already
+    /// at 1 / (high − low + 1). Unsplit points stay hard.
+    pub fn weight_8bit(&self, v: f32) -> f32 {
+        self.weight_at(v, true)
+    }
+
+    /// [`BlendRange::weight`], or [`BlendRange::weight_8bit`] when `levels`.
+    fn weight_at(&self, v: f32, levels: bool) -> f32 {
         let ramp = |lo: u8, hi: u8, x: f32| -> f32 {
-            // 0 at or below `lo`, 1 at or above `hi`.
+            // 0 at or below `lo` (below it on 8-bit levels), 1 at or above `hi`.
             let (lo, hi) = (f32::from(lo), f32::from(hi));
-            if hi <= lo { if x >= lo { 1.0 } else { 0.0 } } else { ((x - lo) / (hi - lo)).clamp(0.0, 1.0) }
+            let lo_end = if levels { lo - 1.0 } else { lo };
+            if hi <= lo { if x >= lo { 1.0 } else { 0.0 } } else { ((x - lo_end) / (hi - lo_end)).clamp(0.0, 1.0) }
         };
         let lo = ramp(self.black[0], self.black[1], v);
         // Mirror for the white point: 1 at or below its low half, 0 above its high half.
@@ -124,6 +139,27 @@ mod tests {
         assert!((r.weight(205.0) - 0.5).abs() < 1e-6);
         assert_eq!(r.weight(255.0), 0.0);
         assert!(!r.is_full());
+    }
+
+    #[test]
+    fn eight_bit_weight_counts_both_ends_of_a_split_point() {
+        // Black side (v − low + 1) / (high − low + 1): 0 only below the low half.
+        let black = BlendRange { black: [68, 136], white: [255, 255] };
+        assert_eq!(black.weight_8bit(67.0), 0.0);
+        assert_eq!(black.weight_8bit(68.0), 1.0 / 69.0);
+        assert_eq!(black.weight_8bit(85.0), 18.0 / 69.0);
+        assert_eq!(black.weight_8bit(136.0), 1.0);
+        // White side (high − v + 1) / (high − low + 1): 0 only above the high half.
+        let white = BlendRange { black: [0, 0], white: [140, 160] };
+        assert_eq!(white.weight_8bit(140.0), 1.0);
+        assert_eq!(white.weight_8bit(152.0), 9.0 / 21.0);
+        assert_eq!(white.weight_8bit(160.0), 1.0 / 21.0);
+        assert_eq!(white.weight_8bit(161.0), 0.0);
+        // Deep documents keep (v − low) / (high − low), and unsplit points are hard either way.
+        assert_eq!(white.weight(152.0), 0.4);
+        assert_eq!(black.weight(68.0), 0.0);
+        let hard = BlendRange { black: [152, 152], white: [152, 152] };
+        assert_eq!([hard.weight_8bit(151.0), hard.weight_8bit(152.0), hard.weight_8bit(153.0)], [0.0, 1.0, 0.0]);
     }
 
     #[test]

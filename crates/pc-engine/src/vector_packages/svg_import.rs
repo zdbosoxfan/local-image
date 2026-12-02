@@ -107,7 +107,7 @@ pub fn publish_prepared(session: &mut Session, request: &Place, scene: &Imported
     let params = serde_json::to_value(request).map_err(error)?;
     admit(session, command, &params)?;
     let result = commit_prepared(session, request, scene)?;
-    session.after_command(command, params, true);
+    session.after_command(command, params, true, false);
     Ok(result)
 }
 
@@ -148,7 +148,7 @@ pub fn publish_open(session: &mut Session, svg: String, scene: ImportedScene) ->
     let params = json!({"svg":svg});
     admit(session, command, &params)?;
     let result = add_opened(session, scene, &default_name());
-    session.after_command(command, params, true);
+    session.after_command(command, params, true, false);
     Ok(result)
 }
 pub(crate) fn specs() -> Vec<CommandSpec> {

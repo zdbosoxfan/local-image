@@ -57,6 +57,17 @@ All notable changes to Local Image are recorded here. The format follows
   AI Denoise results are kept across white balance changes, with the highlights of the white they
   were made at.
 
+### Fixed
+
+- Layer styles render closer to Photoshop. A Bevel & Emboss gloss contour no longer washes a
+  bevelled shape's flat face white. An Inner Shadow and a Softer Inner Glow at Size 1 draw their
+  one-pixel edge instead of nothing. Satin's Invert flips the result after the contour. Stroke
+  Emboss can be picked in the Bevel & Emboss Style menu.
+- Blend If split sliders in 8-bit RGB documents fade over both ends of the split, as in Photoshop.
+- A group's layer effects update when a text layer inside it is rasterized.
+- A 100 % Dissolve fill or vector appearance no longer leaves about one pixel in 65,536 unpainted.
+- Brightness/Contrast beyond +/-110 Brightness matches Photoshop up to +/-150.
+
 ### Security
 
 - HEIF decoding bounds metadata parsing, extent-record allocations, item reconstruction,
