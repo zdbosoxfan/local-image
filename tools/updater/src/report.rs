@@ -304,6 +304,19 @@ mod tests {
         assert!(!manual.auto && manual.commits.is_empty() && manual.cutoff_date.is_none());
     }
 
+    /// A trimmed copy of a real `auto-port --preview --json --limit 40` run (subjects and shas
+    /// replaced), so the window and xtask cannot drift apart on field names.
+    #[test]
+    fn xtask_preview_output_parses() {
+        let preview = parse_preview(include_str!("../tests/fixtures/preview-xtask.json")).unwrap();
+        let repos: Vec<(&str, bool, usize)> = preview.upstreams.iter().map(|u| (u.repo.as_str(), u.auto, u.commits.len())).collect();
+        assert_eq!(repos, [("photocraft", true, 6), ("lightcraft", true, 4), ("vectorcraft", false, 0), ("craft-libs", true, 5)]);
+        let listing = Listing::from_preview(&preview);
+        assert_eq!(listing.counts, [0, 0, 10, 4, 1]);
+        assert!(listing.changes.iter().filter(|c| c.category == Category::Skip).all(|c| c.parts.is_empty()));
+        assert_eq!(listing.parts.first().map(|p| p.name.as_str()), Some("photocraft-ui-egui"));
+    }
+
     #[test]
     fn listing_totals_and_groups_by_package_then_path() {
         let listing = Listing::from_preview(&preview());

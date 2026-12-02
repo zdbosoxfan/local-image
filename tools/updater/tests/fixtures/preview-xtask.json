@@ -1,0 +1,285 @@
+{
+  "kind": "preview",
+  "generated": "2026-12-02T08:00:00Z",
+  "our_head": "fc6f031cf6acf19bf3c7a6a2d82c4c8dcf8f1c06",
+  "upstreams": [
+    {
+      "repo": "photocraft",
+      "name": "PhotoCraft",
+      "auto": true,
+      "cutoff": "a7ca42664e96d1f0a2a17eec39020ecb1ab8df21",
+      "cutoff_date": "2026-11-15",
+      "head": "43feda7584b8962316c5a6d55d6b9eeb68eb0738",
+      "behind": 2552,
+      "walked": 6,
+      "error": null,
+      "counts": {
+        "update": 0,
+        "patch": 0,
+        "review": 4,
+        "skip": 1,
+        "blocked": 1
+      },
+      "commits": [
+        {
+          "sha": "9c13c49ba052aba9eaeb62c1804d5afae10d4ad7",
+          "subject": "Upstream change 1",
+          "date": "2026-11-06",
+          "expect": "review",
+          "reason": "size",
+          "detail": "24 file(s), 1371 changed line(s)",
+          "ours": [
+            "crates/pc-doc/src/frame.rs",
+            "crates/pc-doc/src/vector.rs",
+            "crates/pc-engine/src/cmd/vector_cmds.rs"
+          ],
+          "packages": [
+            "photocraft-doc",
+            "photocraft-engine",
+            "photocraft-format",
+            "photocraft-io",
+            "photocraft-ui-egui",
+            "photocraft-vector"
+          ]
+        },
+        {
+          "sha": "d31fa8433278027391d7c866e3d5dda1c317a805",
+          "subject": "Upstream change 2",
+          "date": "2026-11-08",
+          "expect": "review",
+          "reason": "gap",
+          "detail": "crates/ui-egui/src/tools/tool_reset.rs `macro_rules! reset {` also changed by unported 9c13c49ba052",
+          "ours": [
+            "crates/pc-ui-egui/src/tools/tool_reset.rs"
+          ],
+          "packages": [
+            "photocraft-ui-egui"
+          ]
+        },
+        {
+          "sha": "5a12f74c632a3657f31073f43b5689cbdb277ab2",
+          "subject": "Upstream change 3",
+          "date": "2026-11-08",
+          "expect": "skip",
+          "reason": "only-skipped-paths",
+          "detail": "",
+          "ours": [],
+          "packages": []
+        },
+        {
+          "sha": "674d8c8f7bce5b8f5f3c6c4ff15305927777f965",
+          "subject": "Upstream change 4",
+          "date": "2026-11-08",
+          "expect": "blocked",
+          "reason": "blocked-by",
+          "detail": "9c13c49ba052",
+          "ours": [
+            "crates/pc-ui-egui/src/panels/preset_panels.rs",
+            "crates/pc-ui-egui/src/tools/shape_stroke_ui.rs",
+            "crates/pc-ui-egui/src/tools/shape_stroke_ui/tests.rs"
+          ],
+          "packages": [
+            "photocraft-ui-egui"
+          ]
+        },
+        {
+          "sha": "ee3353f8babe47aa1e3b94d32a32e1de3a86c657",
+          "subject": "Upstream change 5",
+          "date": "2026-11-09",
+          "expect": "review",
+          "reason": "conflict",
+          "detail": "crates/pc-compose/src/shape_split.rs",
+          "ours": [
+            "crates/pc-compose/src/shape_split.rs"
+          ],
+          "packages": [
+            "photocraft-compose"
+          ]
+        },
+        {
+          "sha": "115129f54d7d01a18831a5d369b1a0ba5b951911",
+          "subject": "Upstream change 6",
+          "date": "2026-11-11",
+          "expect": "review",
+          "reason": "refused",
+          "detail": "cannot be applied without losing or guessing at our side; port by hand:\n  crates/ui-egui/src/tools/vector_ui/pen_enter_deselects_tests.rs: we have no crates/pc-ui-egui/src/tools/vector_ui/pen_enter_deselects_tests.rs",
+          "ours": [
+            "crates/pc-ui-egui/src/tools/vector_ui/pen_enter_deselects_tests.rs"
+          ],
+          "packages": [
+            "photocraft-ui-egui"
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "lightcraft",
+      "name": "LightCraft",
+      "auto": true,
+      "cutoff": "ba1aacc58eb322bf4a2e73f4ed003d12a6e26bfa",
+      "cutoff_date": "2026-11-15",
+      "head": "8b4c9fcc1786767baac87ce606cb304369e33306",
+      "behind": 742,
+      "walked": 4,
+      "error": null,
+      "counts": {
+        "update": 0,
+        "patch": 0,
+        "review": 3,
+        "skip": 1,
+        "blocked": 0
+      },
+      "commits": [
+        {
+          "sha": "5f0d88e773bc500ec3eb1c6dc46b9c5eaf54220a",
+          "subject": "Upstream change 7",
+          "date": "2026-11-15",
+          "expect": "review",
+          "reason": "refused",
+          "detail": "cannot be applied without losing or guessing at our side; port by hand:\n  crates/meta/src/mrw.rs: we have no crates/lc-meta/src/mrw.rs",
+          "ours": [
+            "crates/lc-meta/Cargo.toml",
+            "crates/lc-meta/src/mrw.rs"
+          ],
+          "packages": [
+            "lightcraft-meta"
+          ]
+        },
+        {
+          "sha": "d2a9b7b488e9de207851a9a313b31c633f2f34e0",
+          "subject": "Upstream change 8",
+          "date": "2026-11-15",
+          "expect": "review",
+          "reason": "gap",
+          "detail": "Cargo.lock `dependencies = [` also changed by unported 5f0d88e773bc",
+          "ours": [
+            "crates/lc-develop/Cargo.toml",
+            "crates/lc-develop/src/segmask.rs",
+            "crates/lc-engine/Cargo.toml"
+          ],
+          "packages": [
+            "li-ai",
+            "lightcraft-develop",
+            "lightcraft-engine",
+            "xtask"
+          ]
+        },
+        {
+          "sha": "c30dc82b4b73c502c3c7f6f35c28a55a13aa53d6",
+          "subject": "Upstream change 9",
+          "date": "2026-11-15",
+          "expect": "skip",
+          "reason": "only-skipped-paths",
+          "detail": "",
+          "ours": [],
+          "packages": []
+        },
+        {
+          "sha": "83976dde7ffe600b26af6b0a9be0410349a7e5ce",
+          "subject": "Upstream change 10",
+          "date": "2026-11-14",
+          "expect": "review",
+          "reason": "size",
+          "detail": "12 file(s), 1005 changed line(s)",
+          "ours": [
+            "crates/lc-codecs/Cargo.toml",
+            "crates/lc-codecs/README.md",
+            "crates/lc-codecs/examples/jpeg_bench.rs"
+          ],
+          "packages": [
+            "lightcraft-codecs"
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "vectorcraft",
+      "name": "VectorCraft",
+      "auto": false,
+      "cutoff": "2abce502b01c6d09e851303965555fbdfec0279d",
+      "cutoff_date": "2026-11-16",
+      "head": "b35251343f379eb565c48b9ddd569859d1839f8c",
+      "behind": 4603,
+      "walked": 0,
+      "error": null,
+      "counts": {
+        "update": 0,
+        "patch": 0,
+        "review": 0,
+        "skip": 0,
+        "blocked": 0
+      },
+      "commits": []
+    },
+    {
+      "repo": "craft-libs",
+      "name": "craft-libs",
+      "auto": true,
+      "cutoff": "203388ac85d30d6afc881448f49a651b939eceaf",
+      "cutoff_date": "2026-11-11",
+      "head": "10e55a35cab8ec54b1e33c29f0ed07c6b5cf72ad",
+      "behind": 8602,
+      "walked": 5,
+      "error": null,
+      "counts": {
+        "update": 0,
+        "patch": 0,
+        "review": 3,
+        "skip": 2,
+        "blocked": 0
+      },
+      "commits": [
+        {
+          "sha": "59709e979993b47e9f55c968f1189cf8bab86faf",
+          "subject": "Upstream change 11",
+          "date": "2026-11-11",
+          "expect": "review",
+          "reason": "size",
+          "detail": "63 file(s), 42556 changed line(s)",
+          "ours": [],
+          "packages": []
+        },
+        {
+          "sha": "565db14f4f9ce5ee6ae138d6e9a27ca0a5f28f8c",
+          "subject": "Upstream change 12",
+          "date": "2026-11-11",
+          "expect": "skip",
+          "reason": "feature-not-taken",
+          "detail": "crates/mesh/README.md: crate not used by Local Image; crates/mesh/src/gltf.rs: crate not used by Local Image; crates/mesh/src/ply.rs: crate not used by Local Image; crates/mesh/src/tests/gltf.rs: crate not used by Local Image; crates/mesh/src/tests/ply.rs: crate not used by Local Image",
+          "ours": [],
+          "packages": []
+        },
+        {
+          "sha": "db05ea63cb03061596d4381339ea691d8af81859",
+          "subject": "Upstream change 13",
+          "date": "2026-11-11",
+          "expect": "skip",
+          "reason": "only-skipped-paths",
+          "detail": "",
+          "ours": [],
+          "packages": []
+        },
+        {
+          "sha": "009e426b98e31ac56aa0c92ed3ea4eeed39d43e7",
+          "subject": "Upstream change 14",
+          "date": "2026-11-11",
+          "expect": "review",
+          "reason": "refused",
+          "detail": "touches paths that cannot be ported automatically:\n  crates/psd/README.md: taken from the fork by rev; see craft-libs-sync\n  crates/psd/src/head.rs: taken from the fork by rev; see craft-libs-sync",
+          "ours": [],
+          "packages": []
+        },
+        {
+          "sha": "cc902e4b0b45dbd70e20bd504f2f8c44b1e88da7",
+          "subject": "Upstream change 15",
+          "date": "2026-11-11",
+          "expect": "review",
+          "reason": "gap",
+          "detail": "Cargo.lock `dependencies = [` also changed by unported dc7aa088f20c",
+          "ours": [],
+          "packages": []
+        }
+      ]
+    }
+  ]
+}
