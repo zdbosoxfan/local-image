@@ -218,8 +218,12 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
     app.ai_masks_ran(ctx, std::mem::take(&mut p.landed), std::mem::take(&mut p.failed));
     if let Some(e) = p.errors.into_iter().last() {
         app.toast_error(ctx, e);
-    } else if let Some(done) = p.done.iter().rfind(|l| *l != lightcraft_engine::enhance::remove::HEAL_LABEL) {
-        // (a heal shows on the photo when it is done: no toast for each)
+    } else if let Some(done) = p.done.iter().rfind(|l| {
+        // (a heal shows on the photo when it is done, and a mask in the Masking panel's status
+        // line: no toast for each)
+        *l != lightcraft_engine::enhance::remove::HEAL_LABEL
+            && !(*l == lightcraft_engine::quickseg::QUICK_LABEL && app.ui.right == crate::state::RightPanel::Masking)
+    }) {
         app.toast(ctx, format!("{} ✓", li_i18n::library::t(done)));
     }
     if app.session.enhance.busy() {

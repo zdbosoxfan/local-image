@@ -20,6 +20,8 @@ use crate::widgets::{register, text_button};
 pub struct Status {
     /// How the last run ended, said until the app time `.1` (seconds).
     pub note: Option<(String, f64)>,
+    /// The note says a run failed.
+    failed: bool,
     /// The active photo's settings when failed shapes were last retried: a change retries them.
     pub(crate) seen: Option<Arc<DevelopSettings>>,
 }
@@ -27,7 +29,14 @@ pub struct Status {
 /// Say `text` in the status line for `secs` seconds, in place of what it said.
 pub fn say(app: &mut LightcraftApp, ctx: &egui::Context, text: impl Into<String>, secs: f64) {
     app.ai_status.note = Some((text.into(), ctx.input(|i| i.time) + secs));
+    app.ai_status.failed = false;
     ctx.request_repaint_after(Duration::from_secs_f64(secs));
+}
+
+/// [`say`] that a run failed: the text is drawn in the reject colour.
+pub fn say_failed(app: &mut LightcraftApp, ctx: &egui::Context, text: impl Into<String>, secs: f64) {
+    say(app, ctx, text, secs);
+    app.ai_status.failed = true;
 }
 
 /// What the status line says at app time `now`, if anything, and whether it offers Stop (a
@@ -71,8 +80,20 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     download(app, ui, &tokens);
     let now = ui.input(|i| i.time);
     let Some((text, stop)) = line(app, now) else { return };
+    let seg = &app.session.segmenter;
+    let working = stop || seg.analyzing() || seg.busy();
+    let failed = !working && app.ai_status.failed && app.ai_status.note.as_ref().is_some_and(|(note, _)| *note == text);
+    let label = RichText::new(text).color(if failed { tokens.reject } else { tokens.text_dim });
     ui.add_space(4.0);
-    let r = ui.label(RichText::new(text).color(tokens.text_dim));
+    let r = if working {
+        ui.horizontal_wrapped(|ui| {
+            ui.spinner();
+            ui.label(label)
+        })
+        .inner
+    } else {
+        ui.label(label)
+    };
     register(ui.ctx(), "maskStatus", r.rect);
     if stop
         && text_button(ui, "maskStop", "Stop", false).clicked()
@@ -80,8 +101,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     {
         app.toast_error(ui.ctx(), e);
     }
-    let seg = &app.session.segmenter;
-    if stop || seg.analyzing() || seg.busy() {
+    if working {
         ui.ctx().request_repaint_after(Duration::from_millis(250));
     }
 }

@@ -306,7 +306,7 @@ fn add(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo,
         }
     };
     if r["empty"] == true {
-        app.toast(ctx, li_i18n::library::t("No sky found in this photo."));
+        crate::panels::ai_status::say(app, ctx, li_i18n::library::t("No sky found in this photo."), 6.0);
         return;
     }
     let Some((mask, k)) = super::last_component(app) else { return };

@@ -618,11 +618,15 @@ impl LightcraftApp {
                 li_i18n::library::t("No {name} found in this photo.").replace("{name}", &l.name.to_lowercase())
             } else {
                 mask_ui::overlay_on_landed(self);
+                // (the CPU is the fallback: said as slower)
+                let found = match l.provider.as_deref() {
+                    Some("CPU") => "{name} found on {provider} in {secs} s (on CPU, slower)",
+                    _ => "{name} found on {provider} in {secs} s",
+                };
                 match (&l.provider, l.secs) {
-                    (Some(provider), Some(secs)) => li_i18n::library::t("{name} found on {provider} in {secs} s")
-                        .replace("{name}", &l.name)
-                        .replace("{provider}", provider)
-                        .replace("{secs}", &format!("{secs:.1}")),
+                    (Some(provider), Some(secs)) => {
+                        li_i18n::library::t(found).replace("{name}", &l.name).replace("{provider}", provider).replace("{secs}", &format!("{secs:.1}"))
+                    }
                     _ => li_i18n::library::t("{name} found.").replace("{name}", &l.name),
                 }
             };
@@ -646,7 +650,7 @@ impl LightcraftApp {
                     if self.ui.right != state::RightPanel::Masking {
                         self.toast_error(ctx, text.clone());
                     }
-                    panels::ai_status::say(self, ctx, text, 6.0);
+                    panels::ai_status::say_failed(self, ctx, text, 6.0);
                 }
             }
         }

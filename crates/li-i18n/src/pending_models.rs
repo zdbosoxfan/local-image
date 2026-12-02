@@ -22,6 +22,7 @@ pub const PENDING_MODEL_UI_TRANSLATIONS: &[&str] = &[
     "Click to add sky, right-click to remove; Esc to finish",
     "Right-click to remove sky (adding needs the Object model); Esc to finish",
     "{name} found on {provider} in {secs} s",
+    "{name} found on {provider} in {secs} s (on CPU, slower)",
     "{name} found.",
     "No {name} found in this photo.",
     "Mask: {message}",
@@ -34,4 +35,5 @@ pub const PENDING_MODEL_UI_TRANSLATIONS: &[&str] = &[
     "Remove old model files",
     "old model files",
     "mask",
+    "Nothing placed",
 ];
