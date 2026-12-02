@@ -451,22 +451,35 @@ fn spread(mask: &[bool], w: usize, h: usize, n: usize) -> Vec<[f32; 2]> {
 pub type Decode<'a> = dyn FnMut(&[Prompt]) -> Result<Vec<f32>> + 'a;
 
 /// The sky's outline, one or nothing at the prior's size: one decode per positive seed with
-/// every negative, the union clipped to the prior's sky grown by 12 px at 2048. No positive seed,
-/// or nothing left after the clip, and the prior's own labels are the outline. Call it only once
-/// the gate has passed.
-pub fn outline(prior: &Prior, seeds: &Seeds, decode: &mut Decode) -> Result<Vec<f32>> {
+/// every negative, the union clipped to the prior's sky grown by 12 px at 2048. `picks` are a
+/// person's own points, positive or not, in the preview's fractions: each positive one decodes
+/// too and is not clipped (it is theirs to ask), and each negative joins every decode. No
+/// positive seed, or nothing left after the clip, and the prior's own labels are the outline.
+/// Call it only once the gate has passed.
+pub fn outline(prior: &Prior, seeds: &Seeds, picks: &[([f32; 2], bool)], decode: &mut Decode) -> Result<Vec<f32>> {
     let (w, h) = (prior.width, prior.height);
-    let negatives: Vec<Prompt> = seeds.negative.iter().map(|p| Prompt::Point { x: p[0], y: p[1], positive: false }).collect();
-    let mut seeded = vec![false; w * h];
-    for p in &seeds.positive {
+    let negatives: Vec<Prompt> = seeds
+        .negative
+        .iter()
+        .copied()
+        .chain(picks.iter().filter(|p| !p.1).map(|p| p.0))
+        .map(|p| Prompt::Point { x: p[0], y: p[1], positive: false })
+        .collect();
+    let (mut seeded, mut picked) = (vec![false; w * h], vec![false; w * h]);
+    let positives = seeds.positive.iter().map(|&p| (p, false)).chain(picks.iter().filter(|p| p.1).map(|p| (p.0, true)));
+    for (p, theirs) in positives {
         let mut prompts = vec![Prompt::Point { x: p[0], y: p[1], positive: true }];
         prompts.extend(negatives.iter().copied());
-        seeded.iter_mut().zip(decode(&prompts)?).for_each(|(o, v)| *o |= v > 0.5);
+        let into = if theirs { &mut picked } else { &mut seeded };
+        into.iter_mut().zip(decode(&prompts)?).for_each(|(o, v)| *o |= v > 0.5);
     }
     let r = ((CLIP_GROWTH * scale(prior).1).round() as usize).max(1);
     let clip = dilate(&prior.sky.iter().map(|&p| p > 0.5).collect::<Vec<_>>(), w, h, r);
-    let out: Vec<f32> = seeded.iter().zip(&clip).map(|(a, b)| if *a && *b { 1.0 } else { 0.0 }).collect();
-    Ok(if out.iter().any(|&v| v > 0.0) { out } else { prior.labeled_sky() })
+    let mut out: Vec<bool> = seeded.iter().zip(&clip).map(|(a, b)| *a && *b).collect();
+    if !out.iter().any(|&v| v) {
+        out = prior.labeled_sky().iter().map(|&v| v > 0.5).collect();
+    }
+    Ok(out.iter().zip(&picked).map(|(o, p)| if *o || *p { 1.0 } else { 0.0 }).collect())
 }
 
 /// What the edge stage sees of the frame: the preview the models saw (sRGB, 0–255) and the
@@ -487,24 +500,35 @@ pub fn feathered(outline: &[f32], prior: &Prior, frame: &Frame) -> Vec<f32> {
 
 /// The edge of an outline (one or nothing at the prior's size) as the matte, `size` (width,
 /// height): the colour-line matte where it has something to go on, else the outline feathered.
-pub fn refine(outline: &[f32], prior: &Prior, frame: &Frame, hold: Hold, size: (usize, usize)) -> Vec<f32> {
-    color_line::color_line(outline, prior, frame.linear, &[], hold, size.0, size.1)
+/// Near one of `negatives` (a person's negative picks, in the preview's fractions) the matte
+/// never makes sky of what the outline left out.
+pub fn refine(outline: &[f32], prior: &Prior, frame: &Frame, negatives: &[[f32; 2]], hold: Hold, size: (usize, usize)) -> Vec<f32> {
+    color_line::color_line(outline, prior, frame.linear, negatives, hold, size.0, size.1)
         .unwrap_or_else(|| resampled(&feathered(outline, prior, frame), prior.width, prior.height, size.0, size.1))
 }
 
 /// Stages 2 to 4 on a prior already made: the gate, the outline from `decode` (called only once
 /// the gate has passed, so a frame with no sky never pays for SAM; without it, or if it fails,
 /// the prior's own labels), then the edge as a matte of `size`. `Err(why)` when there is no sky.
-pub fn find(prior: &Prior, frame: &Frame, decode: Option<&mut Decode>, size: (usize, usize)) -> std::result::Result<Vec<f32>, NoSky> {
+/// `picks` (see [`outline`]): a positive one needs SAM and adds nothing without it; a negative one
+/// holds in the matte either way. On a frame the gate refuses, picks add nothing.
+pub fn find(
+    prior: &Prior,
+    frame: &Frame,
+    picks: &[([f32; 2], bool)],
+    decode: Option<&mut Decode>,
+    size: (usize, usize),
+) -> std::result::Result<Vec<f32>, NoSky> {
     gate(prior)?;
     let mask = match decode {
-        Some(decode) => outline(prior, &seeds(prior), decode).unwrap_or_else(|e| {
+        Some(decode) => outline(prior, &seeds(prior), picks, decode).unwrap_or_else(|e| {
             log::warn!("Sky: SAM 2.1 failed ({e:#}); the scene labels are the outline");
             prior.labeled_sky()
         }),
         None => prior.labeled_sky(),
     };
-    Ok(refine(&mask, prior, frame, Hold::Sure, size))
+    let negatives: Vec<[f32; 2]> = picks.iter().filter(|p| !p.1).map(|p| p.0).collect();
+    Ok(refine(&mask, prior, frame, &negatives, Hold::Sure, size))
 }
 
 #[cfg(test)]

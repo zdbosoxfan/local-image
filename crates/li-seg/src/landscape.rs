@@ -210,7 +210,7 @@ pub(crate) fn find(scene: &Scene, part: Part, frame: &Frame, size: (usize, usize
     scene.gate(part)?;
     let outline = scene.labeled(part);
     let mut matte = if part.matted() {
-        sky::refine(&outline, &scene.as_sky(part), frame, Hold::None, size)
+        sky::refine(&outline, &scene.as_sky(part), frame, &[], Hold::None, size)
     } else {
         resampled(&sky::feathered(&outline, &scene.prior, frame), scene.prior.width, scene.prior.height, size.0, size.1)
     };
