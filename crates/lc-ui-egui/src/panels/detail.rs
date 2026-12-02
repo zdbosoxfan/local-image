@@ -836,7 +836,7 @@ pub(crate) fn view_overlay(app: &LightcraftApp, d: &DevelopSettings) -> lightcra
     .flatten();
     if sections
         && let Some(m) = hovered.or(chosen).and_then(|id| d.masks.iter().find(|m| m.id == id))
-        && !m.components.is_empty()
+        && !m.is_empty_live()
     {
         return Overlay::Mask {
             id: m.id.min(u16::MAX as u32) as u16,
