@@ -113,6 +113,7 @@ crates/li-ai           ComfyUI client, model families, detection, workflow build
                        workflows, presets, Model Browser data, verified downloads, mock server
 crates/li-ai/families  one JSON profile per model family, plus index.json (versions)
 crates/li-seg          the CPU segmentation model behind Quick selection and backgrounds
+tools/updater          the upstream updater window (`cargo updater`)
 ```
 
 ## Tests
@@ -202,6 +203,31 @@ every blocking hit; answer each report-only lead in the review with a fix or a o
 
 The checks block merging only while `main`'s branch protection requires the `slop-check` and
 `deslop-review` status checks, next to ci.yml's `result`.
+
+## Upstream updater
+
+`cargo updater` opens a small window over the upstream auto-port; on macOS, double-clicking
+`scripts/Local Image Updater.command` in Finder does the same. Nothing runs on a schedule: it works
+only when you press its buttons.
+
+- **Updater checkout** is a checkout kept for the updater alone, `~/local-image-auto-port` unless
+  you type another path. When it is missing, **Create it** adds it as a detached worktree of
+  origin/main of the repository the window was built from.
+- **Check for updates** moves that checkout to origin/main, downloads the locked crates, refreshes
+  the upstream clones and runs `cargo xtask auto-port --preview --json`, which changes nothing. The
+  window shows how many changes each upstream has past its cutoff, which parts of our code they
+  land on, and whether each updates cleanly, is patched with our add-ons, needs manual review, is
+  not relevant or waits on another change. Click a part or a category to filter the commit list;
+  a commit's hash opens it on GitHub. The last check is kept in the checkout
+  (`target/upstream/updater-preview.json`) and shown when the window opens.
+- **Auto update** asks first, then runs `scripts/auto-port-run.sh <checkout> --limit N` (with
+  `--no-push` when "Push and open draft pull requests" is off). It ports onto `auto-port/<upstream>`
+  branches, tests the packages each change touches, pushes those branches and opens or updates
+  draft pull requests. Nothing is merged. The button is off while a job runs and when the
+  checkout's disk has under 150 GB free; Cancel stops the run and every command it started. The
+  **Last run** view reads the reports in `target/upstream/auto-port-reports/`.
+
+`cargo updater --preview FILE` opens on a saved preview instead of the checkout's last check.
 
 ## Model family profiles
 
