@@ -97,6 +97,15 @@ impl Headless {
             }
             "doc.new" => self.command_run("file.new", p),
             "doc.save" => {
+                // A malformed Save As request must not become an implicit save to the stored path.
+                if !p.is_object() {
+                    return Err(bad("doc.save params must be an object"));
+                }
+                for key in ["path", "format"] {
+                    if p.get(key).is_some_and(|value| !value.is_null() && !value.is_string()) {
+                        return Err(bad(format!("`{key}` must be a string")));
+                    }
+                }
                 let tiff_bool = |key| photocraft_engine::file_cmds::tiff_bool_param(&p, key, "doc.save").map_err(|e| bad(e.to_string()));
                 let mut opts = photocraft_io::ExportOptions {
                     tiff_layers: p.get("tiffLayers").and_then(Value::as_bool).unwrap_or(false),
@@ -745,5 +754,29 @@ mod tests {
         assert_eq!(v["ok"], false);
         assert_eq!(v["error"], "authentication required");
         assert!(v.get("result").is_none());
+    }
+
+    #[test]
+    fn malformed_save_params_never_write_over_the_stored_file() {
+        let dir = std::env::temp_dir().join(format!("photocraft-rpc-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let layered = dir.join("layered.pcraft");
+        let h = session();
+        assert_eq!(respond(&h, r#"{"method":"doc.new","params":{"width":8,"height":8}}"#)["ok"], true);
+        let reply = respond(&h, &json!({"method": "doc.save", "params": {"path": layered}}).to_string());
+        assert_eq!(reply["ok"], true, "{reply}");
+        let saved = std::fs::read(&layered).unwrap();
+        assert_eq!(respond(&h, r#"{"method":"engine.execute","params":{"command":"layer.new.layer"}}"#)["ok"], true);
+        for params in [json!("out.png"), json!(["out.png"]), json!(5), json!({"path": 5}), json!({"path": ["out.png"]}), json!({"format": 7})] {
+            let reply = respond(&h, &json!({"method": "doc.save", "params": params}).to_string());
+            assert_eq!(reply["ok"], false, "{params}: {reply}");
+        }
+        assert_eq!(std::fs::read(&layered).unwrap(), saved, "a malformed request saved over the stored file");
+        // A null path still means the stored file.
+        let reply = respond(&h, r#"{"method":"doc.save","params":{"path":null}}"#);
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_ne!(std::fs::read(&layered).unwrap(), saved);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
