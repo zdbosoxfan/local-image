@@ -567,3 +567,20 @@ preserving the reference's tie/order behavior before a small remaining selection
 The RGB guide statistics are shared between both haze signs, reducing moment/box
 filter channels from 26 to 17. Normal renders have no statistics readbacks.
 Updated RTX timings, including the ≤300 ms dehaze target, are pending.
+
+## Camera-profile tables (2026-12-01; NVIDIA/Vulkan validation pending)
+
+A DCP's HueSatMap and LookTable no longer send the linear stage to the host. The
+`profile_tables` kernel (`wgsl/linear.wgsl`) runs `local::ProfileStage` between the
+white-balance matrix and colour calibration, with the same trilinear lookup, hue wrap,
+sRGB value axis and highlight headroom as `li_color::profile::HsvTable`. The tables go
+to the device as a storage buffer, not a filtered 3D texture, so the lookup matches the
+CPU's arithmetic. An Exposure drag on a photo with a LookTable still re-keys the linear
+stage (the table sees the exposed values), but it now re-runs on the device.
+
+`native_camera_profile_tables_match` compares the kernel with the CPU stage on grey,
+HDR, negative and near-red inputs, both value encodings and three exposure/baseline
+pairs (within 2e-4). `dual_illuminant_wb_and_dcp_inside_gpu_render` keeps mean <0.5 LSB
+and max ≤3 LSB (max 1 LSB on an Apple M4 Max, Metal) and fails if an exposure drag with a
+DCP reports the host `linear stage`. The fitted camera look (`SourceInfo::source_hue_sat`)
+still runs on the host.

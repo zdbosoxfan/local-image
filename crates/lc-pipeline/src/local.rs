@@ -116,6 +116,29 @@ impl ProfileStage {
     pub fn apply(&self, c: [f32; 3]) -> [f32; 3] {
         self.tables.apply(c.map(|v| v / self.baseline), self.baseline * self.ev).map(|v| v / self.ev)
     }
+
+    /// The device transcription of [`Self::apply`]: the parameter words and the tables' entries.
+    /// Parameters: baseline, exposure gain, the two ProPhoto matrices (row-major), then per table
+    /// (map, look) its hue, saturation and value divisions (0 hue divisions: no table), sRGB
+    /// value axis and first entry.
+    pub fn gpu_words(&self) -> (Vec<u32>, Vec<u32>) {
+        let t = &self.tables;
+        let mut p = vec![self.baseline.to_bits(), self.ev.to_bits()];
+        p.extend(t.to_prophoto.iter().chain(&t.from_prophoto).flatten().map(|v| v.to_bits()));
+        let mut entries = Vec::new();
+        for table in [&t.hue_sat, &t.look] {
+            match table {
+                Some(table) => {
+                    p.extend(
+                        [table.hue_divisions, table.sat_divisions, table.val_divisions, table.srgb_value.into(), entries.len() / 3].map(|v| v as u32),
+                    );
+                    entries.extend(table.data.iter().flatten().map(|v| v.to_bits()));
+                }
+                None => p.extend([0; 5]),
+            }
+        }
+        (p, entries)
+    }
 }
 
 fn wb_gain(img: &mut RgbFrame, info: &SourceInfo, s: &DevelopSettings, gain: f32) {

@@ -33,6 +33,9 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Changed
 
+- Photos developed with a DNG camera profile (.dcp) that carries a hue/saturation map or look
+  table stay on the GPU while you edit: white balance and the profile tables no longer copy the
+  image back to the CPU, so dragging Exposure on such a photo is faster.
 - Filter > Other > Frequency Separation now puts its Low and High Frequency layers in a
   "Frequency Separation" group above the source, in one undo step, and rebuilds the source
   exactly at 16 and 32 bits (within one level at 8 bits). It asks for a radius of 0.1 to 1000 px
