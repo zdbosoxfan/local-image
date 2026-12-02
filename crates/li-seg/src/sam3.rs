@@ -191,7 +191,7 @@ impl Presets {
             let mask = take(CONTEXT)?;
             ensure!(mask.iter().all(|&b| b <= 1), "{text}: a mask byte is not 0 or 1");
             let mask = mask.iter().map(|&b| b == 1).collect();
-            let features: Vec<f32> = take(CONTEXT * WIDTH * 4)?.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            let features: Vec<f32> = take(CONTEXT * WIDTH * 4)?.as_chunks::<4>().0.iter().map(|&c| f32::from_le_bytes(c)).collect();
             ensure!(features.iter().all(|v| v.is_finite()), "{text}: a feature is not finite");
             phrases.push(Phrase { text, mask, features });
         }
@@ -301,7 +301,7 @@ fn squash(rgb: &[u8], w: usize, h: usize) -> Vec<u8> {
     let sq = resample(rgb, w, h, SIDE, SIDE);
     let n = SIDE * SIDE;
     let mut planes = vec![0u8; 3 * n];
-    for (i, p) in sq.chunks_exact(3).enumerate() {
+    for (i, p) in sq.as_chunks::<3>().0.iter().enumerate() {
         for c in 0..3 {
             planes[c * n + i] = p[c];
         }
@@ -324,7 +324,7 @@ fn instances(scores: &[f32], masks: &[f32]) -> Result<Vec<Instance>> {
     let n = scores.len();
     ensure!(masks.len() == n * MASK * MASK, "SAM 3 gave {} mask values for {n} scores", masks.len());
     ensure!(scores.iter().all(|s| s.is_finite()), "SAM 3's scores are not finite");
-    Ok(scores.iter().zip(masks.chunks_exact(MASK * MASK)).map(|(&score, m)| Instance { score, mask: m.to_vec() }).collect())
+    Ok(scores.iter().zip(masks.as_chunks::<{ MASK * MASK }>().0).map(|(&score, m)| Instance { score, mask: m.to_vec() }).collect())
 }
 
 /// The instances over `cut` as one `MASK`² map: the most of their sigmoids at each cell, nothing
@@ -400,7 +400,7 @@ impl Sam3 {
         let asked: Vec<&Phrase> =
             phrases.iter().map(|p| self.presets.phrase(p).with_context(|| format!("“{p}” is not in SAM 3's phrase table"))).collect::<Result<_>>()?;
         ensure!(w > 0 && h > 0 && rgba.len() == w * h * 4, "a {w} × {h} picture of {} bytes", rgba.len());
-        let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
         let stop = || cancel.load(Ordering::Relaxed);
         let encoding = self.encode(&rgb, w, h, &stop)?;
         let mut found = Vec::new();

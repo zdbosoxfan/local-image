@@ -764,7 +764,7 @@ fn ai_masks_without_the_model_offer_the_download() {
         // a build without AI masks does not offer Object
         let ids: Vec<&str> = h.app.widgets.iter().map(|(id, _)| id.as_str()).collect();
         assert!(ids.contains(&"maskNew:subject"), "{ids:?}");
-        assert!(!ids.iter().any(|id| *id == "maskNew:object"), "{ids:?}");
+        assert!(!ids.contains(&"maskNew:object"), "{ids:?}");
         return;
     }
     let t = std::time::Instant::now();
