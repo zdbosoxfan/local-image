@@ -8,7 +8,7 @@ use crate::panels::detail::mask_tools::brush_target;
 use crate::theme::Tokens;
 use crate::widgets::{checkbox, segmented};
 
-/// The brush's mode (Add, Subtract, Erase), Auto Mask, then Size, Feather and Flow. Erase with no
+/// The brush's mode (Add, Subtract, Erase), Size, Feather and Flow, then Auto Mask. Erase with no
 /// brush component to paint in has nothing to erase from, and says so.
 pub(crate) fn brush_settings(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
@@ -21,13 +21,6 @@ pub(crate) fn brush_settings(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         }
         if app.ui.mask.brush_mode == BrushMode::Erase && !has_target(app) {
             ui.label(egui::RichText::new(li_i18n::library::t("Choose a brush component to erase from")).color(t.text_dim));
-        }
-        let mut auto = app.ui.brush_auto_mask;
-        if checkbox(ui, "brushAutoMask", &mut auto, "Auto Mask")
-            .on_hover_text(li_i18n::library::t("Paint only areas like the one under the brush"))
-            .changed()
-        {
-            app.ui.brush_auto_mask = auto;
         }
     });
     for (id, label, min, max, get) in [
@@ -46,6 +39,15 @@ pub(crate) fn brush_settings(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             }
         }
     }
+    egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top: 0, bottom: 0 }).show(ui, |ui| {
+        let mut auto = app.ui.brush_auto_mask;
+        if checkbox(ui, "brushAutoMask", &mut auto, "Auto Mask")
+            .on_hover_text(li_i18n::library::t("Paint only areas like the one under the brush"))
+            .changed()
+        {
+            app.ui.brush_auto_mask = auto;
+        }
+    });
 }
 
 /// Whether brush strokes have a component to erase from ([`brush_target`]).

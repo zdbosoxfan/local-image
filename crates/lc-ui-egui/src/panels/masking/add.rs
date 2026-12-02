@@ -157,6 +157,7 @@ fn landscape(app: &mut LightcraftApp, ui: &mut egui::Ui, kind: &MaskKind, id: &s
     let r = li_commands::widgets::command_menu_item(ui, button, label, true, None, |_, _, _, _| {});
     register(&ctx, id, r.rect);
     gutter_icon(ui, &r, kind.icon);
+    tip(app, ui, &r, kind);
     if finding {
         let w = ui.spacing().icon_width;
         let at = r.rect.right_center() - vec2(ui.spacing().button_padding.x + w / 2.0, 0.0);
@@ -242,6 +243,7 @@ fn submenu(
     });
     register(ui.ctx(), id, r.response.rect);
     gutter_icon(ui, &r.response, kind.icon);
+    tip(app, ui, &r.response, kind);
     if let Some(note) = model_note(app, kind) {
         r.response.on_hover_text(note);
     }
@@ -261,6 +263,13 @@ fn row(app: &LightcraftApp, ui: &mut egui::Ui, id: &str, label: &str, tool: Opti
     match model_note(app, kind) {
         Some(note) => r.on_hover_text(note),
         None => r,
+    }
+}
+
+/// The tip of a submenu row's kind (People, Landscape).
+fn tip(app: &LightcraftApp, ui: &egui::Ui, r: &egui::Response, kind: &MaskKind) {
+    if let Some(tool) = StripTool::mask_kind(kind.id) {
+        attach(app.ui.settings.tool_tips, ui, r, tool);
     }
 }
 
