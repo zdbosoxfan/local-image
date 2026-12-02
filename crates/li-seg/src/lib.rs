@@ -90,7 +90,7 @@ pub enum Group {
     RawDenoise,
     RgbDenoise,
     Remove,
-    /// People and parts of them, by name (the Masking panel's Describe).
+    /// People and parts of them, by name (the Masking panel's People).
     People,
 }
 
@@ -171,7 +171,7 @@ impl Group {
                 "Estimates how far away each part of a photo is. Used by the Library's depth masks (e.g. to darken or blur the background, or pick the foreground by distance)."
             }
             Group::People => {
-                "Finds people and parts of them, such as skin, hair or clothing, by name. Used by Describe in the Masking panel. Runs on ONNX Runtime."
+                "Finds people and parts of them, such as skin, hair or clothing, by name. Used by People in the Masking panel. Runs on ONNX Runtime."
             }
         }
     }
