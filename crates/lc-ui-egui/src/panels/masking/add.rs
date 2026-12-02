@@ -382,10 +382,10 @@ fn put_held_down(app: &mut LightcraftApp, ctx: &egui::Context) {
 
 /// Make a shape of `kind` (`extra`: its parameters) `to` the chosen mask or a new one, choose it,
 /// and put its tool in hand. The brush adds no shape until it paints: its strokes make the brush
-/// shape of the mode's op, as K's do; only Intersect, which no brush mode paints, adds its brush
-/// first, and the strokes paint into it.
+/// shape of the mode's op, as K's do, and on Intersect, which no brush mode paints, Add's strokes
+/// make and paint an Intersect brush.
 fn make(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo, extra: Value) {
-    if kind.id == "brush" && to != AddTo::Mask(MaskOp::Intersect) {
+    if kind.id == "brush" {
         let held = match (to, app.session.active_mask) {
             (AddTo::NewMask, _) => crate::panels::detail::mask_tools::new_mask_with(app, Tool::Brush).map(drop),
             (AddTo::Mask(_), Some(mask)) => {
@@ -401,6 +401,9 @@ fn make(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo
         // a mask's first shape always adds
         let subtracts = to == AddTo::Mask(MaskOp::Subtract) && super::last_component(app).is_some();
         app.ui.mask.brush_mode = if subtracts { BrushMode::Subtract } else { BrushMode::Add };
+        if let Some(p) = app.ui.mask.placing.as_mut() {
+            p.intersect = to == AddTo::Mask(MaskOp::Intersect);
+        }
         return;
     }
     let drawn = matches!(kind.id, "linear" | "radial");

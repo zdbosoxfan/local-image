@@ -694,7 +694,8 @@ pub(crate) fn brush_target(app: &LightcraftApp, d: &DevelopSettings) -> Option<(
 
 /// Paint `points` with `mode`: Add and Subtract paint into the target brush component when its
 /// op is the mode's, else into a new brush component with that op, which becomes the chosen one
-/// (one undo step with the stroke); Erase erases inside the target, and says so when there is none.
+/// (one undo step with the stroke); a brush taken up on Intersect paints Add as Intersect. Erase
+/// erases inside the target, and says so when there is none.
 fn stroke(app: &mut LightcraftApp, ctx: &egui::Context, mode: BrushMode, target: Option<(usize, MaskOp)>, points: &[Point]) {
     let op = match mode {
         BrushMode::Erase if target.is_none() => {
@@ -702,6 +703,7 @@ fn stroke(app: &mut LightcraftApp, ctx: &egui::Context, mode: BrushMode, target:
             return;
         }
         BrushMode::Erase => None,
+        BrushMode::Add if app.ui.mask.placing.as_ref().is_some_and(|p| p.intersect) => Some(MaskOp::Intersect),
         BrushMode::Add => Some(MaskOp::Add),
         BrushMode::Subtract => Some(MaskOp::Subtract),
     };

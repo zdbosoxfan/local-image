@@ -98,6 +98,8 @@ pub struct Placing {
     pub press: Option<Point>,
     /// The press travelled far enough to be a box.
     pub boxed: bool,
+    /// The brush's Add strokes make and paint an Intersect brush (Add Shape › Brush on Intersect).
+    pub intersect: bool,
 }
 
 /// What picking a person makes.
@@ -191,7 +193,7 @@ pub fn take_tool(app: &mut LightcraftApp, tool: Tool, mask: u32, component: Opti
     let kept = app.ui.mask.placing.as_ref().and(app.ui.mask.overlay_kept).unwrap_or(app.ui.mask_overlay);
     app.ui.mask.overlay_kept = Some(kept);
     app.ui.mask_overlay = true;
-    app.ui.mask.placing = Some(Placing { tool, mask, component, press: None, boxed: false });
+    app.ui.mask.placing = Some(Placing { tool, mask, component, press: None, boxed: false, intersect: false });
     app.ui.tool = tool.as_str().to_string();
 }
 

@@ -411,7 +411,8 @@ fn new_mask_and_an_undrawn_gradient_put_down_leave_nothing() {
 }
 
 /// Add Shape › Brush adds no shape before it paints: on a new mask the first stroke adds,
-/// whatever op was set on another mask; with Intersect the strokes paint the Intersect brush.
+/// whatever op was set on another mask; with Intersect the first stroke adds the Intersect brush
+/// and the strokes paint it, and Esc before a stroke leaves nothing.
 #[test]
 fn the_brush_from_add_shape_paints_the_shape_its_op_makes() {
     let stroke = |h: &mut Headless| {
@@ -431,10 +432,18 @@ fn the_brush_from_add_shape_paints_the_shape_its_op_makes() {
     key(&mut h, "Escape", false);
     h.app.ui.mask.next_op = MaskOp::Intersect;
     pick_shape(&mut h, "brush");
+    assert_eq!(develop(&h).masks[0].components.len(), 1, "nothing added before a stroke");
     stroke(&mut h);
     let comps = develop(&h).masks[0].components.clone();
     assert_eq!(comps.len(), 2, "{comps:?}");
     assert!(comps[1].op == MaskOp::Intersect && matches!(&comps[1].shape, MaskShape::Brush { strokes } if strokes.len() == 1), "{comps:?}");
+
+    key(&mut h, "Escape", false);
+    let undo = h.app.session.undo.len();
+    pick_shape(&mut h, "brush");
+    key(&mut h, "Escape", false);
+    assert_eq!(develop(&h).masks[0].components.len(), 2, "Esc leaves nothing");
+    assert_eq!(h.app.session.undo.len(), undo, "History is as it was");
 }
 
 fn click_widget(h: &mut Headless, id: &str) {
