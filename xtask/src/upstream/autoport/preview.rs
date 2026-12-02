@@ -29,7 +29,8 @@ const DIR: &str = "target/upstream/preview";
 /// Changes when what the cache holds changes meaning.
 const CACHE_FORMAT: &str = "preview-cache 1";
 /// Dry runs between saves of the cache, so that a long first preview that is stopped keeps
-/// most of its work; and commits between progress lines on stderr.
+/// most of its work; and commits between progress lines on stderr, printed only while dry runs
+/// are being made.
 const SAVE_EVERY: usize = 25;
 const PROGRESS_EVERY: usize = 100;
 /// What the judgements rest on besides the commit and the files of ours it reads.
@@ -261,6 +262,8 @@ struct Predict<'a> {
     /// The private index the base tree is built in, and the tree once built.
     index: PathBuf,
     tree: Option<String>,
+    /// Dry runs made by this preview rather than read from the cache.
+    fresh: usize,
 }
 
 impl<'a> Predict<'a> {
@@ -290,6 +293,7 @@ impl<'a> Predict<'a> {
             pending: Vec::new(),
             index: dir.join(format!("{}.index", upstream.key)),
             tree: None,
+            fresh: 0,
         })
     }
 
@@ -316,9 +320,11 @@ impl<'a> Predict<'a> {
         self.read_touches(range[..end].iter().map(|(sha, ..)| sha.as_str()).filter(|sha| !ported.contains(sha)))?;
 
         let mut open: Vec<(usize, Touches)> = Vec::new();
+        let mut reported = 0;
         for (i, (sha, date, subject)) in range[..end].iter().enumerate() {
-            if i > 0 && i.is_multiple_of(PROGRESS_EVERY) {
-                eprintln!("{}: judged {i} of {end} commit(s)", self.upstream.name);
+            if i.is_multiple_of(PROGRESS_EVERY) && self.fresh > reported {
+                eprintln!("{}: judged {i} of {end} commit(s), {} dry run(s) made", self.upstream.name, self.fresh);
+                reported = self.fresh;
             }
             if ported.contains(sha) {
                 continue;
@@ -379,7 +385,8 @@ impl<'a> Predict<'a> {
             None => {
                 let dry = self.dry_run(sha, touches, retried)?;
                 self.cache.dry_runs.insert(sha.to_string(), dry.clone());
-                if self.cache.dry_runs.len().is_multiple_of(SAVE_EVERY) {
+                self.fresh += 1;
+                if self.fresh.is_multiple_of(SAVE_EVERY) {
                     self.save()?;
                 }
                 dry
