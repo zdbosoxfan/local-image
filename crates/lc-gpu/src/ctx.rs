@@ -102,6 +102,8 @@ const MODULES: &[Module] = &[
             "p_uv_apply",
             "p_equal_uv",
             "p_equal_hsb",
+            "p_equal_ab",
+            "p_equal_box",
             "p_equal_corr",
             "p_equal_finish",
             "p_skin_pre",

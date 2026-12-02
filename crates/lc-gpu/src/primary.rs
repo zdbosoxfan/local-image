@@ -415,15 +415,24 @@ fn equalizer(cx: &mut Cx<'_>, img: &Buf, s: &DevelopSettings, w: usize, h: usize
         cache.put(uv_slot, ik, out)
     };
     let hsb = cache.get(format!("{scope}/equal-hsb"), ik, || run(cx, "p_equal_hsb", n, &[], [Some(&uv), Some(&l), None, None, None], n * 4));
+    let reference = cache.get(format!("{scope}/equal-reference"), ik, || {
+        let half = f((colorequal::REFERENCE_HALF * scale).max(0.5));
+        let ab = one(cx, "p_equal_ab", n, &[], img, n * 2);
+        let rows = one(cx, "p_equal_box", n, &[0, w as u32, h as u32, half], &ab, n * 2);
+        one(cx, "p_equal_box", n, &[1, w as u32, h as u32, half], &rows, n * 2)
+    });
     let max_b = s.mixer.bands().iter().map(|b| (b.lum as f32 / 200.).abs()).fold(0., f32::max);
-    let corr = run(cx, "p_equal_corr", n, &[0, w as u32, h as u32, f(max_b), f(scale)], [Some(&hsb), Some(&sat), None, None, Some(&tab)], n * 2);
-    let dh = run(cx, "p_equal_corr", n, &[1, w as u32, h as u32, f(max_b), f(scale)], [Some(&hsb), Some(&sat), None, None, Some(&tab)], n);
+    let corr =
+        run(cx, "p_equal_corr", n, &[0, w as u32, h as u32, f(max_b), f(scale)], [Some(&hsb), Some(&sat), Some(&reference), None, Some(&tab)], n * 2);
+    let dh =
+        run(cx, "p_equal_corr", n, &[1, w as u32, h as u32, f(max_b), f(scale)], [Some(&hsb), Some(&sat), Some(&reference), None, Some(&tab)], n);
     let grad = run(cx, "p_equal_corr", n, &[2, w as u32, h as u32, f(max_b), f(scale)], [Some(&hsb), Some(&sat), None, None, Some(&tab)], n);
     let grad = deriche(cx, &grad, w, h, 1, scale.max(0.5), None, 1e9);
     let corr = uv_guided_cached(cx, &uv, &corr, w, h, (0.5 * scale).max(0.2), 1e-6, true, cache, ik, &format!("{scope}/correction"));
-    let extra = cx.gpu.buffer(n * 2);
+    let extra = cx.gpu.buffer(n * 4);
     cx.copy_into(&dh, &extra, 0);
     cx.copy_into(&grad, &extra, n);
+    cx.copy_into(&reference, &extra, 2 * n);
     run(
         cx,
         "p_equal_finish",
@@ -434,6 +443,7 @@ fn equalizer(cx: &mut Cx<'_>, img: &Buf, s: &DevelopSettings, w: usize, h: usize
             f(colorequal::BRIGHTNESS_EV),
             f(colorequal::BRIGHTNESS_MIN_EV),
             f(colorequal::BRIGHTNESS_MAX_EV),
+            f(colorequal::CHROMA_FULL),
         ],
         [Some(&hsb), Some(&corr), Some(&sat), Some(&extra), Some(&tab)],
         n * 3,
@@ -912,6 +922,41 @@ pub(crate) mod tests {
         let out: Vec<f32> = cx.read(&out, w * h * 2);
         let cpu = lightcraft_pipeline::colorequal::guided_uv(&uv, &uv, w, h, 7.3, 1e-5, false);
         assert!(error(&out, &cpu) < 5e-6, "UV guided {}", error(&out, &cpu));
+    }
+    #[test]
+    fn native_equalizer_matches_cpu_at_full_size() {
+        let gpu_device = device();
+        let g = &*gpu_device;
+        let _scope = crate::ctx::RenderScope::new(g);
+        let mut cx = Cx::new(g);
+        // full-size pixels (a 6000 px long edge): the hue reference spans a 5x5 box
+        let (w, h, ppl) = (64, 48, 6000.);
+        let img = RgbFrame::from_fn(w, h, |x, y| {
+            let n = |k: u32| 1. + 0.12 * (((x * 7 + y * 13) as u32 ^ k.wrapping_mul(2_654_435_761)) % 97) as f32 / 48.5 - 0.12;
+            if x < w / 2 {
+                [0.18 * n(1), 0.18 * n(2), 0.18 * n(3)]
+            } else {
+                [0.05 + 0.4 * y as f32 / h as f32, 0.12, 0.3 - 0.25 * (x - w / 2) as f32 / w as f32]
+            }
+        });
+        let buf = g.upload(img.data.as_flattened());
+        let mut s = DevelopSettings::default();
+        s.mixer.orange.hue = 30.;
+        s.mixer.blue.sat = -60.;
+        s.mixer.orange.lum = 20.;
+        s.mixer.purple.lum = -40.;
+        for bw in [false, true] {
+            if bw {
+                s.treatment = lightcraft_develop::Treatment::Bw;
+                s.bw_mix.blue = 60.;
+            }
+            let out = equalizer(&mut cx, &buf, &s, w, h, ppl, &mut Cache::default(), 0, "test");
+            let out: Vec<f32> = cx.read(&out, w * h * 3);
+            let mut cpu = img.clone();
+            lightcraft_pipeline::colorequal::apply(&mut cpu, &s, ppl);
+            let e = error(&out, cpu.data.as_flattened());
+            assert!(e < 1e-4, "B&W {bw}: {e}");
+        }
     }
     #[test]
     fn native_primary_render_matches_cpu() {

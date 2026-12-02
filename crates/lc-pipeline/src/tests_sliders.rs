@@ -486,9 +486,57 @@ fn hsl_saturation_and_luminance_keep_the_oklab_hue() {
     }
 }
 
+/// A deterministic hash in −1..1.
+fn hash(x: usize, y: usize, k: u32) -> f32 {
+    let mut v = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ k.wrapping_mul(0xcb1a_b31f);
+    v ^= v >> 13;
+    v = v.wrapping_mul(0x5bd1_e995);
+    v ^= v >> 15;
+    (v & 0xffff) as f32 / 32768.0 - 1.0
+}
+
+#[test]
+fn noisy_grey_does_not_shift_under_any_mixer_band() {
+    // full-size pixels (a 6000 px long edge), where noise is at its strongest
+    let (w, h, ppl) = (96, 64, 6000.);
+    let grey = RgbFrame::from_fn(w, h, |x, y| std::array::from_fn(|c| 0.18 * (1. + 0.12 * hash(x, y, c as u32))));
+    let lab = li_color::perceptual::oklab_from_2020;
+    let mean = |img: &RgbFrame| -> [f32; 3] { std::array::from_fn(|k| img.data.iter().map(|p| lab(*p)[k]).sum::<f32>() / img.data.len() as f32) };
+    // each pixel's own hue is noise the bands would otherwise act on
+    let own = grey.data.iter().map(|p| lab(*p)[1].hypot(lab(*p)[2])).sum::<f32>() / (w * h) as f32;
+    assert!(own > 0.012, "{own}");
+    let before = mean(&grey);
+    let mut red = RgbFrame::filled(w, h, [0.3, 0.05, 0.04]);
+    for band in 0..8 {
+        for (slider, value) in [(0, 100.), (1, 100.), (2, 100.), (0, -100.), (1, -100.), (2, -100.)] {
+            let mut s = DevelopSettings::default();
+            let m = &mut s.mixer;
+            let b = [&mut m.red, &mut m.orange, &mut m.yellow, &mut m.green, &mut m.aqua, &mut m.blue, &mut m.purple, &mut m.magenta]
+                .into_iter()
+                .nth(band)
+                .unwrap();
+            *[&mut b.hue, &mut b.sat, &mut b.lum][slider] = value;
+            let mut out = grey.clone();
+            colorequal::apply(&mut out, &s, ppl);
+            let after = mean(&out);
+            let shift = before.iter().zip(after).map(|(p, q)| (p - q).abs()).fold(0., f32::max);
+            assert!(shift < 2.5e-4, "band {band} slider {slider} {value}: the patch moved {shift} in OkLab");
+            // a pixel's lightness speckle (the equalizer's own chroma smoothing moves L by about 3e-3)
+            let speckle = grey.data.iter().zip(&out.data).map(|(p, q)| (lab(*p)[0] - lab(*q)[0]).abs()).fold(0., f32::max);
+            assert!(speckle < 5e-3, "band {band} slider {slider} {value}: a pixel's lightness moved {speckle}");
+            if band == 0 && slider == 0 && value > 0. {
+                let h0 = lab(red.data[0]);
+                colorequal::apply(&mut red, &s, ppl);
+                let h1 = lab(red.data[0]);
+                assert!((h1[2].atan2(h1[1]) - h0[2].atan2(h0[1])).abs() > 0.1, "Red hue +100 turns red: {h0:?} -> {h1:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn hue_band_curves_stay_between_their_nodes() {
-    let hues = colorequal::hues();
+    let hues = colorops::BAND_HUES;
     let at = |lut: &[f32], hue: f32| crate::ucs::lookup_gamut(lut, hue);
     for band in 0..8 {
         for value in [-100., 100.] {

@@ -259,7 +259,7 @@ pub fn finish_block(fp: &FinishParams, masks: &[[f32; MASK_TERMS]], present: &Pr
         p.f("BALANCE", *balance);
     }
     p.f("SKIN", ops.skin);
-    p.fs("BANDH", lightcraft_pipeline::colorops::band_hues());
+    p.fs("BANDH", &lightcraft_pipeline::colorops::BAND_HUES);
 
     if let Some(v) = &fp.vig {
         p.b("VIG", true);
