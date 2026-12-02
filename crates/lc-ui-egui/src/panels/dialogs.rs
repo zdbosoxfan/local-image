@@ -896,24 +896,29 @@ fn licence(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &li_seg::ModelSpec)
 }
 
 /// The model dialog was closed without the model: a shape made at once, or the People part
-/// chosen, is added anyway, selecting nothing (as in Greycard) until the model is there, and the
-/// status line says where to get the model.
+/// chosen, is added anyway, selecting nothing (as in Greycard) until the model is there; a shape
+/// with nothing to add yet (Landscape's class, Object's clicks) adds nothing. Either way the status
+/// line says where to get the model.
 fn without_model(app: &mut LightcraftApp, ctx: &egui::Context, model: &str, kind: &str, op: &str, part: Option<&str>) {
     let status = app.model_status(model);
+    if status["installed"] == true || status["download"]["running"] == true {
+        return;
+    }
     let at_once = lightcraft_develop::mask_kind::kind(kind).is_some_and(|k| k.making == lightcraft_develop::mask_kind::Making::AtOnce);
-    if status["installed"] == true || status["download"]["running"] == true || !(at_once || part.is_some()) {
-        return;
-    }
-    let mut p = json!({"kind": kind, "seg": lightcraft_develop::SegMask::nothing()});
-    if let Some(phrase) = part {
-        p["phrase"] = json!(phrase);
-    }
-    if let Err(e) = app.add_by_op(p, op) {
-        app.toast_error(ctx, e);
-        return;
-    }
-    let text = li_i18n::library::t("Without the {model} model this component masks nothing. Preferences › AI › On-device Tools downloads it.")
-        .replace("{model}", model_name(model, Some(kind)));
+    let said = if at_once || part.is_some() {
+        let mut p = json!({"kind": kind, "seg": lightcraft_develop::SegMask::nothing()});
+        if let Some(phrase) = part {
+            p["phrase"] = json!(phrase);
+        }
+        if let Err(e) = app.add_by_op(p, op) {
+            app.toast_error(ctx, e);
+            return;
+        }
+        "Without the {model} model this component masks nothing. Preferences › AI › On-device Tools downloads it."
+    } else {
+        "Without the {model} model nothing was added. Preferences › AI › On-device Tools downloads it."
+    };
+    let text = li_i18n::library::t(said).replace("{model}", model_name(model, Some(kind)));
     super::ai_status::say(app, ctx, text, 6.0);
 }
 

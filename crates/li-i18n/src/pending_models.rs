@@ -27,6 +27,7 @@ pub const PENDING_MODEL_UI_TRANSLATIONS: &[&str] = &[
     "No {name} found in this photo.",
     "Mask: {message}",
     "Without the {model} model this component masks nothing. Preferences › AI › On-device Tools downloads it.",
+    "Without the {model} model nothing was added. Preferences › AI › On-device Tools downloads it.",
     "Needs the {model} model ({size}, downloaded on first use)",
     "Download all masking models",
     "{size} in all",

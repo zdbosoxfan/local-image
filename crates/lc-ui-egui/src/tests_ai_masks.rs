@@ -377,6 +377,24 @@ fn continue_puts_the_landscape_class_where_it_was_asked_for() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Not Now on Landscape's download adds nothing (no class was chosen) and says where the model
+/// is, as for every other shape.
+#[test]
+fn not_now_on_landscape_says_where_the_model_is() {
+    let (mut h, dir) = masked("landscape-not-now");
+    h.app.session.test_masker = None;
+    h.app.offer_model_download(li_seg::Group::Sky.official().id, Some(("landscape", "new")));
+    h.step();
+    let r = h.request("ui.key", json!({"key": "Escape"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    assert_eq!(h.app.ui.dialog, None);
+    assert!(develop(&h).masks.is_empty());
+    let note = h.app.ai_status.note.clone().map(|(text, _)| text).unwrap_or_default();
+    assert_eq!(note, "Without the Landscape model nothing was added. Preferences › AI › On-device Tools downloads it.");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A shape added without its model waits for the model, not for a run: while another run is under
 /// way the status line does not name it as being found.
 #[test]
