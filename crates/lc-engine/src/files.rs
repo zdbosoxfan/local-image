@@ -532,6 +532,8 @@ fn load_bytes_now(bytes: std::borrow::Cow<'_, [u8]>, max_edge: usize, opts: &Raw
             }
             Err(e) => return Err(e.to_string()),
         };
+        // Automatic keeps a file's own profile (a DNG's) and fills only an empty one from a DCP.
+        let own_profile = opts.camera_profile == 0 && !raw.color.profile.is_empty();
         let t = prepare_sensor(&mut raw, opts);
         let xy = lightcraft_raw::color::as_shot_white_xy(&raw);
         // Keep the actual source uncorrected. Only the private camera-look
@@ -693,10 +695,13 @@ fn load_bytes_now(bytes: std::borrow::Cow<'_, [u8]>, max_edge: usize, opts: &Raw
                 relative_wb: relative,
                 camera_tone,
                 look_curve: camera_look.as_ref().map(|p| p.tone).or_else(|| {
-                    lightcraft_pipeline::basecurves::camera(
-                        raw.metadata.make.as_deref().unwrap_or_default(),
-                        raw.metadata.model.as_deref().unwrap_or_default(),
-                    )
+                    let own = raw.color.profile.tone_curve.as_ref().filter(|c| own_profile && !c.is_identity());
+                    own.and_then(dng_tone_curve).or_else(|| {
+                        lightcraft_pipeline::basecurves::camera(
+                            raw.metadata.make.as_deref().unwrap_or_default(),
+                            raw.metadata.model.as_deref().unwrap_or_default(),
+                        )
+                    })
                 }),
                 profile_curve: raw.color.profile.tone_curve.as_ref().and_then(dng_tone_curve),
                 camera_profile: (!raw.color.profile.is_empty()).then(|| Arc::new(raw.color.profile.clone())),

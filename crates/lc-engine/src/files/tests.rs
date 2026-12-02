@@ -166,6 +166,10 @@ fn dng_profile_look_is_applied() {
     assert!((0.8..1.1).contains(&(mean(&after) / mean(&before))), "{} vs {}", mean(&after), mean(&before));
     let tone = info.camera_tone.expect("the DNG tone curve becomes the camera tone");
     assert!((tone.apply(0.18) - 0.3).abs() < 0.01, "{}", tone.apply(0.18));
+    // the Camera look under Automatic follows it, not the maker's curve
+    let camera = lightcraft_develop::DevelopSettings { look: lightcraft_develop::Look::Camera, ..Default::default() };
+    let grey = lightcraft_pipeline::tone2::tone_map(&camera, &info, 0.0, 0.0, 0.0).apply(0.18);
+    assert!((grey - 0.3).abs() < 0.01, "{grey}");
     // a look table alone changes the render too (applied after exposure)
     raw.color.profile = ProfileLook {
         look_table: Some(HsvTable { hue_divisions: 1, sat_divisions: 2, val_divisions: 1, data: vec![[0.0, 1.0, 0.5]; 2], srgb_value: false }),

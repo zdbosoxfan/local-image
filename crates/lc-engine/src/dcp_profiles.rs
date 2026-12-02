@@ -639,6 +639,29 @@ mod tests {
         assert_eq!(old, raw.color);
     }
 
+    #[test]
+    fn a_picked_profiles_tone_curve_renders_grey_at_its_samples() {
+        // a bundled profile with a 1025-sample ProfileToneCurve, picked as a user profile
+        let d = Dcp::parse(include_bytes!("../../lc-raw/data/dcp/Canon_EOS_RP.dcp")).unwrap();
+        let samples = d.color.profile.tone_curve.clone().expect("the profile's tone curve").points;
+        assert_eq!(samples.len(), 1025);
+        let mut reg = Registry::default();
+        let info = ProfileInfo { id: "dcp:rp".into(), name: "Standard".into(), model: d.model.clone(), group: "Test".into(), path: PathBuf::new() };
+        reg.profiles.insert("dcp:rp".into(), (info, Arc::new(d)));
+        let mut raw = lightcraft_raw::decode(&crate::tests_xmp::synthetic_dng_with(None, Default::default())).unwrap();
+        raw.metadata.make = Some("Canon".into());
+        raw.metadata.model = Some("EOS RP".into());
+        apply_from(&mut raw, selection_key("dcp:rp"), &reg);
+        let source = lightcraft_pipeline::SourceInfo { raw: true, camera_profile: Some(Arc::new(raw.color.profile.clone())), ..Default::default() };
+        let settings = lightcraft_develop::DevelopSettings { camera_profile: "dcp:rp".into(), ..Default::default() };
+        let tone = lightcraft_pipeline::tone2::tone_map(&settings, &source, 0.0, 0.0, 0.0);
+        let method = tone.method();
+        for [x, y] in samples.iter().skip(64).step_by(64).copied() {
+            let grey = lightcraft_pipeline::tone2::tone_px(&tone, &method, [x; 3]);
+            assert!(grey.iter().all(|v| (v - y).abs() <= 1.0 / 255.0), "{x}: {grey:?} for the profile's {y}");
+        }
+    }
+
     /// DNG: total exposure = BaselineExposure + the selected profile's BaselineExposureOffset. A
     /// DNG's embedded-profile offset must not survive a switch to another profile.
     #[test]

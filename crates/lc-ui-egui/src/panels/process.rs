@@ -49,7 +49,7 @@ fn style_row(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
     }
 }
 
-/// The Tone picker (Soft Film · Sigmoid · Camera · AgX), base curve and hue preservation of a raw.
+/// The Tone picker (Profile Curve · Soft Film · Sigmoid · Camera · AgX), base curve and hue preservation of a raw.
 fn look_row(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
     let t = Tokens::get(ui.ctx());
     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -113,6 +113,7 @@ fn look_row(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
 /// What each tone does (tooltips, the Settings hint).
 pub fn look_hint(l: Look) -> &'static str {
     match l {
+        Look::Profile => "The tone curve of the camera profile you picked; Soft Film when it has none",
         Look::Adobe => "Bright midtones, a soft toe and a long highlight shoulder",
         Look::Sigmoid => "darktable's neutral scene-referred sigmoid curve, hue preserving",
         Look::Camera => "Matches the camera's own JPEG (or a maker-style curve when the file has no preview)",

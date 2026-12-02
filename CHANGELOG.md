@@ -72,6 +72,13 @@ All notable changes to Local Image are recorded here. The format follows
   Reconstruct. A raw's existing AI Denoise and AI mask results go stale once, because the source
   they were made from now decodes differently; run them again. AI Denoise and AI mask results of
   JPEGs and other rendered photos no longer depend on their unused Raw section.
+- Develop: a new Look, Profile Curve, is the default for raw photos. When you pick a camera
+  profile that carries its own tone curve (Adobe Standard and most other DCPs), that curve is the
+  base curve, read through the profile's own samples. With no picked profile, or one whose curve
+  is missing or the identity, it renders as Soft Film. Soft Film, the old default, was never
+  written to a photo's edit, so photos on it move to Profile Curve and change only where a DCP with
+  a curve is picked; photos set to Sigmoid or Camera keep them. Soft Film chosen from now on is
+  kept. The Settings > Import default look keeps the value it is set to.
 - Raw photos rebuild clipped highlights at the white balance you set instead of the camera's
   as-shot one, so a blown highlight stays white after a large correction (a tungsten shot set to
   daylight, say) instead of taking on a cast. Setting the white balance decodes the raw again;
@@ -100,6 +107,12 @@ All notable changes to Local Image are recorded here. The format follows
 - A group's layer effects update when a text layer inside it is rasterized.
 - A 100 % Dissolve fill or vector appearance no longer leaves about one pixel in 65,536 unpainted.
 - Brightness/Contrast beyond +/-110 Brightness matches Photoshop up to +/-150.
+
+### Fixed
+
+- Develop, Camera look: a DNG with its own camera profile (DJI drone DNGs, Lightroom-converted
+  DNGs) follows that profile's tone curve under the Automatic profile when the camera's JPEG gives
+  no curve, instead of a generic or maker curve. An identity curve still falls back to the maker's.
 
 ### Security
 

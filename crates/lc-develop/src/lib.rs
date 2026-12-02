@@ -413,6 +413,16 @@ mod tests {
     }
 
     #[test]
+    fn settings_without_a_look_take_profile_curve_and_a_saved_soft_film_stays() {
+        assert_eq!(DevelopSettings::from_json(&json!({"version": 1})).unwrap().look, Look::Profile);
+        let soft = DevelopSettings::from_json(&json!({"look": "adobe"})).unwrap();
+        assert_eq!(soft.look, Look::Adobe);
+        assert_eq!(soft.to_json()["look"], "adobe");
+        assert_eq!(DevelopSettings::from_json(&soft.to_json()).unwrap(), soft);
+        assert!(DevelopSettings::default().to_json().get("look").is_none());
+    }
+
+    #[test]
     fn toolset_sections_default_off_and_left_out_of_old_json() {
         let old = json!({"version": 1, "light": {"exposure": 0.3}, "optics": {"lens_profile": true}, "disabled_sections": []});
         let s = DevelopSettings::from_json(&old).unwrap();

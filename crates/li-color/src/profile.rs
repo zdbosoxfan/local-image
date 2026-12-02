@@ -194,6 +194,11 @@ impl ToneCurve {
         ok.then_some(ToneCurve { points })
     }
 
+    /// Whether every sample maps to itself (many profiles carry this in place of a curve).
+    pub fn is_identity(&self) -> bool {
+        self.points.iter().all(|p| p[0] == p[1])
+    }
+
     /// The curve at `x` (0..=1): monotone cubic (Fritsch–Carlson) through the samples.
     pub fn eval(&self, x: f32) -> f32 {
         let p = &self.points;
