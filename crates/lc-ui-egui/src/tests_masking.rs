@@ -1120,3 +1120,17 @@ fn pick_object_and_pick_sky_continue_the_chosen_shape() {
     pick_shape(&mut h, "brush");
     assert_eq!((in_hand(&h), develop(&h).masks[0].components.len()), (None, 3), "Brush again puts the brush down, adding nothing");
 }
+
+/// A small part (Lips) from the People menu lands as a zoomed-in patch, and the status line
+/// says it was found.
+#[test]
+fn a_small_people_part_lands_as_a_patch() {
+    let mut h = masker();
+    add_shape(&mut h, "people");
+    click(&mut h, "maskPeople:lips");
+    assert!(h.settle(SETTLE));
+    let MaskShape::People { parts, detail, .. } = develop(&h).masks[0].components[0].shape.clone() else { panic!("a People shape") };
+    assert_eq!((parts, detail.len()), (vec!["lips".to_string()], 1));
+    let note = h.app.ai_status.note.as_ref().map(|(text, _)| text.clone()).unwrap_or_default();
+    assert!(note.starts_with("Lips found on test"), "{note}");
+}
