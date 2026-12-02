@@ -5,11 +5,12 @@
 catalog; the runner accepts that descriptor. `download_seg_files` is the only
 installer for this model.
 
-Preferences → AI → On-device Tools → AI Remove downloads big-LaMa (208 MB) and
+Preferences → AI → On-device Tools → AI Remove downloads big-LaMa (209 MB) and
 verifies its pinned size and SHA-256. Manage offers the shared remove/download
-controls. No ComfyUI, Python, external inference runtime, GPU or internet connection
-is needed after installation. The model lives in the AI model folder's
-`segmentation/big-lama-fp32.onnx`.
+controls. It runs on ONNX Runtime (on the GPU where ONNX Runtime has one, never Core ML);
+no ComfyUI, Python or internet connection is needed after installation. Without ONNX
+Runtime, AI Remove says so instead of running. The model lives in the AI model folder's
+`segmentation/big-lama-dynamic-fp32.onnx`.
 
 Compositing and Develop offer **Automatic**, **On-device · LaMa** and FLUX.2 Klein.
 Automatic uses LaMa when the background poller reports ComfyUI disconnected, and
@@ -23,56 +24,49 @@ so regenerate with the same mask/model has the same pixels (a new seed has no ef
 
 ## Model and contract
 
-The original [LaMa](https://github.com/advimman/lama) and
-[Carve FP32 export](https://huggingface.co/Carve/LaMa-ONNX/blob/c3c0c9e468934d62e79c329e35d82dd09ff8c444/README.md)
-are Apache-2.0. The exporter recommends FP32; it replaces Fourier operations with
-ordinary ONNX mathematics. Local Image loads the unmodified graph with the
-tract 0.23.8 runtime.
-License and attribution: `licenses/lama-*` and the app's Attributions list.
+The original [LaMa](https://github.com/advimman/lama) is Apache-2.0. The model is
+Greycard's export (`tools/ai/lama_export.py`, published at
+[jessolmstead/greycard-lama](https://huggingface.co/jessolmstead/greycard-lama)): the
+big-lama generator with its Fourier transforms written as matrix products, LaMa's own
+masking and compositing around it, the weights untouched. It replaced Carve's fixed 512
+export. License and attribution: `licenses/lama-*` and the app's Attributions list.
 
-- Revision: `c3c0c9e468934d62e79c329e35d82dd09ff8c444`.
-- File: `lama_fp32.onnx`, 208,044,816 bytes.
-- SHA-256: `1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6`.
-- Inputs: float32 `image [1,3,512,512]` RGB / 255 and `mask [1,1,512,512]`
-  (1 removes, 0 keeps).
-- Output: float32 RGB `[1,3,512,512]`, **0–255**, rounded/clamped to display RGB.
+- Revision: `935b224346521b6202d45d482b82a04b30d9c92d`.
+- File: `big-lama-dynamic-fp32.onnx`, 209,024,270 bytes.
+- SHA-256: `5f39f5e80b91596fd50f3227858c97912dabc0ffbd4796f21ca688529abb8771`.
+- Inputs: float32 `image [1,3,H,W]` RGB in 0–1 and `mask [1,1,H,W]` (1 removes,
+  0 keeps), H and W any multiples of 8 from 32.
+- Output: float32 RGB `[1,3,H,W]` in 0–1: the answer inside the hole, the image outside.
 
-UI readiness reads file metadata only. Downloads use the shared verified atomic
-publisher; inference workers check the hash and cache the optimized plan by file
-path/size/modification stamp. Removing a model releases the cached plan; a running
-job keeps its own reference. Inference checks cancellation between tract nodes,
-before/after each context crop and while compositing; no partial patch is published.
-The callback API accepts the shared `JobControl` check/progress methods directly
-and can use a borrowed `pc-raster::Interrupt` check/progress view. A shared inference
-lane bounds concurrency and memory. Thread count follows the shared Rayon executor; no PC-specific worker count is hard-coded.
+UI readiness reads file metadata and whether ONNX Runtime loaded. Downloads use the shared
+verified atomic publisher; inference workers check the hash and cache the session by file
+path/size/modification stamp. Removing a model releases the cached session; a running job
+keeps its own reference. Inference checks cancellation while the model runs, between holes
+and while compositing; no partial patch is published. A shared inference lane bounds
+concurrency and memory.
 
 ## Large photographs
 
-Separate distant holes at empty bands at least 64 pixels wide; at most 32 context
-crops, retaining all remaining holes in a larger crop. Around each region use a
-square context side `max(512, 2 × max(mask width, mask height) + 128)`, clamped to the
-photo. Fit that crop inside 512×512 **without changing aspect ratio** or enlarging
-small images; use Lanczos RGB and conservative mask footprint pooling, then
-symmetrically reflect-pad. Undo cropping/padding after inference and resize the
-repair to source coordinates. Only the original coverage is published. Soft
-coverage is applied once by the patch/layer compositor.
-
-A connected large object is resized as a whole, so it cannot acquire incompatible
-structures across independent tiles. This bounds inference memory on any hardware,
-but very large removals lose fine detail. Nearby edits should use small masks with
-adequate surrounding texture. The crop policy is an original adaptation for the
-fixed export, selected by a measured bake-off.
-LaMa can blur/reinvent hidden lines or texture; the FLUX.2 Klein engine remains
-useful when semantic reconstruction is needed.
+Separate distant holes at empty bands at least 64 pixels wide; at most 32 holes, retaining
+all remaining ones in a larger window. Each hole is filled at the photo's own pixels in a
+window round its box (half its longer side each way, at least 32 and at most twice its
+depth), grown to multiples of 8 inside the photo; a side that is no multiple of 8 is
+mirrored out to one and cut back. A hole deeper than 64 pixels from its known edge is filled
+at the scale that brings it to 64 and taken back up under the hole alone; a window over
+1024 a side is filled in tiles overlapping by at least 64 and blended across the overlap. An
+answer that changed the picture outside the hole is refused. Only the original coverage is
+published; soft coverage is applied once by the patch/layer compositor. The window, depth,
+scale and tiles are Greycard's (`crates/greycard-ai/src/fill.rs`, see `docs/PORTS.md`).
+LaMa can blur/reinvent hidden lines or texture; the FLUX.2 Klein engine remains useful when
+semantic reconstruction is needed.
 
 ## Reproduce
 
 Use CC0 photos and keep inputs and outputs under `target/` or outside the repository.
-`MODELS_DIR` is a models root holding `segmentation/big-lama-fp32.onnx`. Python/ONNX
-Runtime reference tools, if used, are never application dependencies.
+`MODELS_DIR` is a models root holding `segmentation/big-lama-dynamic-fp32.onnx`, and
+`LOCAL_IMAGE_ORT_DYLIB` names ONNX Runtime where it is not found by itself.
 
 ```sh
-cargo +1.98.1 run --offline -p li-seg --example lama_eval -- MODEL.onnx OUTPUT_DIR IMAGE...
 LOCAL_IMAGE_SEG_MODELS=MODELS_DIR \
   cargo +1.98.1 run --offline -p photocraft-engine --example lama_real -- IMAGE OUTPUT
 LOCAL_IMAGE_SEG_MODELS=MODELS_DIR \

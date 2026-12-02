@@ -61,7 +61,7 @@ RapidRAW (AGPL-3.0) was a design reference only; none of its code was copied.
 |---|---|---|---|---|---|
 | Brush, linear, radial, colour and luminance range masks | Existing | Existing | LightCraft | MIT OR Apache-2.0 | `crates/lc-pipeline/src/masks.rs` |
 | Object and Describe masks (SAM 3, optional) | Existing | Model | LightCraft's SAM 3 integration | per model | `crates/lc-engine/src/segment/` |
-| Quick Subject and Background | Built | Model | IS-Net (Qin et al. 2022), file from the rembg release; or a custom ONNX model the user picks (Settings › Local AI) | Apache-2.0 | `crates/li-seg`, `crates/lc-engine/src/quickseg.rs` |
+| Quick Subject and Background | Built | Model | BiRefNet lite fp16 (Zheng et al.) on ONNX Runtime, the GPU rewrite by Greycard where ONNX Runtime has a GPU; or a custom ONNX model the user picks (Settings › Local AI) | MIT | `crates/li-seg`, `crates/lc-engine/src/quickseg.rs` |
 | Quick Sky | Built | Model | PP-MobileSeg (PaddleSeg, trained on ADE20K) | Apache-2.0 | `crates/li-seg` |
 | Depth masks | Built | Model | Depth Anything V2 Small (Yang et al. 2024; ONNX export by fabio-sim) | Apache-2.0 | `crates/li-seg`, `crates/lc-engine/src/quickseg.rs` |
 | Capture One-style develop layers (any tool per mask, opacity) | Built | Concept | Capture One's layers. Blending inspired by darktable's "any module is maskable" | ours | `crates/lc-pipeline/src/layers.rs`, `crates/lc-develop` |
@@ -72,7 +72,7 @@ RapidRAW (AGPL-3.0) was a design reference only; none of its code was copied.
 |---|---|---|---|---|---|
 | Clone, Heal, Remove (classical), dust finder, red eye | Existing | Existing | LightCraft | MIT OR Apache-2.0 | `crates/lc-pipeline/src/spots.rs` |
 | AI Remove in Develop | Built | Our own + Concept | Reuses Compositing's AI Remove engines (FLUX.2 Klein via ComfyUI, or on-device LaMa). The patch store follows Lightroom's idea of keeping AI results beside the catalog instead of in TIFF copies | ours | `crates/lc-engine/src/enhance/`, `crates/lc-pipeline/src/patches.rs` |
-| On-device AI Remove engine | Built | Model | big-LaMa, FP32 ONNX export by Carve ([details](LAMA-MODELS.md)) | Apache-2.0 | `crates/li-seg/src/lama.rs`, `crates/li-ai/src/ops.rs` |
+| On-device AI Remove engine | Built | Model | big-LaMa, FP32 ONNX export by Greycard at any multiple of 8, on ONNX Runtime ([details](LAMA-MODELS.md)) | Apache-2.0 | `crates/li-seg/src/lama.rs`, `crates/li-ai/src/ops.rs` |
 
 ### Develop ↔ Compositing
 

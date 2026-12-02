@@ -50,8 +50,6 @@ pub struct AiOptions {
     /// Apply a painted removal stroke on release. Off by default (owner decision): the user brushes,
     /// adjusts the mask, then confirms with Remove.
     pub remove_immediately: bool,
-    /// Shared single/batch cutout tier: `fast` or `better`.
-    pub cutout_engine: String,
     pub cutout_refine: bool,
     pub cutout_decontaminate: bool,
     /// Shared output for Properties, the AI Cutout options bar and the contextual task bar.
@@ -78,7 +76,6 @@ impl Default for AiOptions {
             settings_families: Default::default(),
             remove_engine: "auto".into(),
             remove_immediately: false,
-            cutout_engine: "fast".into(),
             cutout_refine: true,
             cutout_decontaminate: false,
             cutout_output: "mask".into(),
@@ -217,7 +214,6 @@ pub(crate) fn watch_resources(ctx: &egui::Context) {
 
 /// Ask the poller to check again now.
 pub fn refresh() {
-    dialogs_mut(|d| d.subject_quality = None);
     shared().refresh.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
@@ -653,13 +649,12 @@ fn seg_rows(ui: &mut egui::Ui, t: &Tokens, dls: &BTreeMap<String, Download>, dir
     for method in li_ai::enhance::Method::ALL {
         enhance_settings::row(ui, t, dls, dir, method);
     }
-    model_function_row(ui, t, dls, dir, li_seg::Group::Subject, li_seg::tier_spec(true), false);
 }
 
 /// One function: its name and what it does, the model in use, and the custom-model controls.
 #[cfg(test)]
 fn function_row(ui: &mut egui::Ui, t: &Tokens, dls: &BTreeMap<String, Download>, dir: &std::path::Path, group: li_seg::Group) {
-    model_function_row(ui, t, dls, dir, group, group.official(), true);
+    model_function_row(ui, t, dls, dir, group, group.official());
 }
 
 fn model_function_row(
@@ -669,24 +664,20 @@ fn model_function_row(
     dir: &std::path::Path,
     group: li_seg::Group,
     spec: &'static li_seg::ModelSpec,
-    custom_controls_enabled: bool,
 ) {
     let key = format!("seg:{}", spec.id);
     let dl = dls.get(&key);
     let installed = li_seg::installed_bytes(dir, spec);
-    let custom = if custom_controls_enabled { li_seg::custom(dir, group) } else { None };
+    let custom = li_seg::custom(dir, group);
     let official_in_use = matches!(group.in_use(dir), Some(li_seg::InUse::Official(active)) if active.id == spec.id);
     let frame = egui::Frame::NONE.fill(t.field).corner_radius(t.radius).inner_margin(egui::Margin::symmetric(10, 8));
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        let title = if custom_controls_enabled { group.label() } else { crate::background_ui::MODELS[1].1 };
-        ui.label(RichText::new(tl!(title)).size(13.0).strong().color(t.text));
+        ui.label(RichText::new(tl!(group.label())).size(13.0).strong().color(t.text));
         if !matches!(group, li_seg::Group::RawDenoise | li_seg::Group::RgbDenoise) {
             widgets::cpu_estimate(ui, li_seg::estimate::estimate(spec.id, (spec.size * spec.size) as u64));
         }
-        if custom_controls_enabled {
-            ui.label(RichText::new(tl!(group.about())).color(t.text_dim).size(11.5));
-        }
+        ui.label(RichText::new(tl!(group.about())).color(t.text_dim).size(11.5));
         ui.add_space(4.0);
         if let Some(c) = &custom {
             ui.horizontal(|ui| {
@@ -772,7 +763,7 @@ fn model_function_row(
         if let Some(err) = dl.and_then(|d| d.error.as_ref()) {
             ui.label(RichText::new(err).color(t.danger).size(11.5));
         }
-        if custom_controls_enabled && group.supports_custom() {
+        if group.supports_custom() {
             ui.add_space(4.0);
             custom_controls(ui, t, dir, group);
         }
@@ -1159,7 +1150,9 @@ pub fn remove_ready(key: &str) -> Result<(), String> {
         if let Some(ready) = TEST_LAMA_READY.with(|r| *r.borrow()) {
             return if ready { Ok(()) } else { Err("Download AI Remove in Preferences › AI › On-device Tools first.".into()) };
         }
-        if li_seg::installed_bytes(&photocraft_engine::seg::models_dir(), catalog::on_device_default(li_seg::Group::Remove)).is_some() {
+        if let Some(why) = li_seg::onnx_runtime_missing() {
+            Err(why)
+        } else if li_seg::installed_bytes(&photocraft_engine::seg::models_dir(), catalog::on_device_default(li_seg::Group::Remove)).is_some() {
             Ok(())
         } else {
             Err(tl!("Download AI Remove in Preferences › AI › On-device Tools first.").into())
@@ -1228,7 +1221,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool) -> bo
         }
         Tool::AiCutout => {
             crate::background_ui::remove_button(app, ui, None, 0.0);
-            crate::background_ui::readiness(app, ui);
+            crate::background_ui::readiness(ui);
             crate::background_ui::settings(app, ui, true);
             widgets::vline(ui, 22.0);
             opt(ui, tl!("Refine:"));
@@ -1269,7 +1262,6 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool) -> bo
 
 #[derive(Default)]
 struct Dialogs {
-    subject_quality: Option<String>,
     background: bool,
     fill: bool,
     fill_target: Option<crate::command_feedback::SelectionTarget>,
@@ -1300,14 +1292,6 @@ pub fn open_local_ai(app: &mut PhotocraftApp) {
 /// Floating windows: Local AI, Generate Background, Generative Fill, AI Enhance, batch.
 pub fn windows(app: &mut PhotocraftApp, ctx: &egui::Context) {
     li_seg::init_executor();
-    // the saved on-device subject tier, until one is picked in this session
-    if dialogs_mut(|d| d.subject_quality.is_none()) && app.ui.ai.cutout_engine == "fast" && li_seg::subject_quality(&photocraft_engine::seg::models_dir()) {
-        app.ui.ai.cutout_engine = "better".into();
-    }
-    let changed = dialogs_mut(|d| subject_quality_changed(&mut d.subject_quality, &app.ui.ai.cutout_engine));
-    if changed && matches!(app.ui.ai.cutout_engine.as_str(), "fast" | "better") {
-        li_seg::set_subject_quality(&photocraft_engine::seg::models_dir(), app.ui.ai.cutout_engine == "better");
-    }
     if dialogs_mut(|d| d.background) {
         prompt_dialog(app, ctx, tl!("Generate Background"), tl!("Describe the empty scene behind your subject"), true);
     }
@@ -1805,22 +1789,14 @@ mod tests {
         for title in ["Subject & Background", "Sky", "Depth", "Smart Sort (scenes)", "Faces", "Raw Denoise", "RGB Denoise", "AI Remove"] {
             h.get_by_label(title);
         }
-        for model in [
-            "Fast · InSPyReNet SwinB Plus-Ultra",
-            "Better Quality · BiRefNet lite",
-            "PP-MobileSeg",
-            "Depth Anything V2 Small",
-            "CLIP ViT-B-32 LAION",
-            "YuNet + SFace",
-            "LaMa · On-device",
-        ] {
+        for model in ["BiRefNet lite", "PP-MobileSeg", "Depth Anything V2 Small", "CLIP ViT-B-32 LAION", "YuNet + SFace", "LaMa · On-device"] {
             h.get_by_label(model);
         }
         for gone in ["IS-Net general", "U²-Net small", "U²-Net", "TinySkyNet", "MiDaS v2.1 small"] {
             assert!(h.query_by_label(gone).is_none(), "{gone} is still listed");
         }
         assert_eq!(h.get_all_by_label("Custom model…").count(), 3);
-        assert_eq!(h.get_all_by_label("Download").count(), 9);
+        assert_eq!(h.get_all_by_label("Download").count(), 8);
         for title in ["Upscale Faithful", "Upscale Rescue", "Generative"] {
             h.get_by_label(title);
         }
@@ -2351,27 +2327,6 @@ fn reasons_ux_generative_fill_real_click_submits_captured_selection_to_existing_
     assert_eq!(result.generation.as_ref().unwrap()["bounds"], json!([8, 10, 20, 16]));
 }
 
-fn subject_quality_changed(previous: &mut Option<String>, engine: &str) -> bool {
-    if previous.as_deref() == Some(engine) {
-        return false;
-    }
-    *previous = Some(engine.to_owned());
-    true
-}
-
-#[test]
-fn dsfix_subject_quality_refresh_is_change_driven() {
-    let mut previous = None;
-    assert!(subject_quality_changed(&mut previous, "fast"));
-    for _ in 0..120 {
-        assert!(!subject_quality_changed(&mut previous, "fast"));
-    }
-    assert!(subject_quality_changed(&mut previous, "better"));
-    assert!(!subject_quality_changed(&mut previous, "better"));
-    previous = None; // Local AI settings refresh invalidates the cache.
-    assert!(subject_quality_changed(&mut previous, "better"));
-}
-
 #[cfg(test)]
 mod lama_screens {
     use super::*;
@@ -2402,7 +2357,6 @@ mod lama_screens {
                                 std::path::Path::new("/nonexistent-lama-screens"),
                                 li_seg::Group::Remove,
                                 &li_seg::lama::MODEL,
-                                true,
                             );
                         });
                     h.run_steps(6);

@@ -37,6 +37,15 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Changed
 
+- Select Subject, Remove Background, the Object Selection tool's click mode and the Library's
+  Subject and Background masks use one model, BiRefNet lite in half precision (115 MB), run on
+  ONNX Runtime, on the GPU where ONNX Runtime has one. The Fast and Better Quality choice is gone,
+  and the old InSPyReNet and BiRefNet lite downloads are no longer used: download the new model
+  in Local AI. Without ONNX Runtime the subject tools say so instead of running.
+- On-device AI Remove uses Greycard's export of LaMa, which fills each brushed area at the photo's
+  own pixels instead of squeezing it into 512 × 512, so large photos keep their detail; a deep
+  hole is filled at a smaller scale and a very wide one in blended tiles. It runs on ONNX
+  Runtime. Download AI Remove again in Local AI: the old file is no longer used.
 - Photos developed with a DNG camera profile (.dcp) that carries a hue/saturation map or look
   table stay on the GPU while you edit: white balance and the profile tables no longer copy the
   image back to the CPU, so dragging Exposure on such a photo is faster.

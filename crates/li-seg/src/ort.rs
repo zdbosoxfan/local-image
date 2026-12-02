@@ -191,6 +191,12 @@ impl Provider {
     }
 }
 
+/// `given` without Core ML, for a model its provider cannot take: its static shapes send a free
+/// size to the CPU, and its ML Program builder refuses BiRefNet's dilated convolutions.
+pub(crate) fn without_core_ml(given: &[Provider]) -> Vec<Provider> {
+    given.iter().copied().filter(|p| *p != Provider::CoreMl).collect()
+}
+
 /// The loaded library.
 pub(crate) struct Runtime {
     api: Api,

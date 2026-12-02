@@ -49,6 +49,7 @@ impl Custom {
             activation: self.activation,
             metric: self.group == Group::Depth && self.class == 1,
             keeps_aspect: false,
+            onnx_only: false,
         }
     }
 }

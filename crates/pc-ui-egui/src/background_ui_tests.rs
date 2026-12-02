@@ -41,15 +41,13 @@ pub(super) fn injected_result(app: &mut PhotocraftApp, cmd: &str, p: &Value) -> 
     })())
 }
 
-/// Holds the AI test lock: the subject tier is shared by every test thread, and these tests
-/// start from Fast and may switch to Better Quality.
+/// Holds the AI test lock, with the engine status and the model readiness stood in for.
 struct Ready {
     _lock: std::sync::MutexGuard<'static, ()>,
 }
 impl Ready {
     fn new() -> Self {
         let lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        li_seg::set_subject_quality(&photocraft_engine::seg::models_dir(), false);
         let st = crate::ai_ui::EngineStatus { checked: true, connected: true, ..Default::default() };
         crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(st));
         TIER_READY.with(|r| r.set(Some(true)));
@@ -62,7 +60,6 @@ impl Ready {
 }
 impl Drop for Ready {
     fn drop(&mut self) {
-        li_seg::set_subject_quality(&photocraft_engine::seg::models_dir(), false);
         crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = None);
         TIER_READY.with(|r| r.set(None));
         MATTE.with(|m| *m.borrow_mut() = None);
@@ -80,7 +77,6 @@ fn app() -> PhotocraftApp {
     let mut s = photocraft_engine::Session::new();
     s.add_document(doc, None);
     let mut app = PhotocraftApp::new(s, crate::Services::default());
-    app.ui.ai.cutout_engine = "fast".into();
     app.ui.tool = Tool::Move;
     for group in
         [crate::dock::Group::Color, crate::dock::Group::Character, crate::dock::Group::Navigator, crate::dock::Group::History, crate::dock::Group::Layers]
@@ -143,9 +139,6 @@ fn background_ui_properties_clicks_every_output_and_undoes_once() {
     let _ready = Ready::new();
     for (key, label) in OUTPUTS {
         let mut h = harness();
-        let area = properties_rect(&h);
-        choose(&mut h, "Fast", "Better Quality", area);
-        assert_eq!(h.state().ui.ai.cutout_engine, "better");
         if key != "mask" {
             let area = properties_rect(&h);
             choose(&mut h, "Layer mask", label, area);
@@ -158,7 +151,6 @@ fn background_ui_properties_clicks_every_output_and_undoes_once() {
         click(&mut h, at);
         let (cmd, p) = REQUESTS.with(|r| r.borrow().last().unwrap().clone());
         assert_eq!(cmd, "layer.removeBackground");
-        assert_eq!(p["tier"], "better");
         assert_eq!(p["output"], key);
         assert_eq!(p["layer"], id.0);
         let s = &h.state().session;
@@ -189,11 +181,8 @@ fn background_ui_surfaces_share_settings_and_requests() {
     h.state_mut().ui.tool = Tool::AiCutout;
     h.run_steps(4);
     let area = properties_rect(&h);
-    choose(&mut h, "Fast", "Better Quality", area);
-    let area = properties_rect(&h);
     choose(&mut h, "Layer mask", "White background", area);
     let toolbar = Rect::from_min_max(Pos2::ZERO, egui::pos2(3200.0, 80.0));
-    in_rect(&h, "Better Quality", toolbar);
     in_rect(&h, "White background", toolbar);
     // Changing the options bar immediately updates Properties.
     choose(&mut h, "White background", "Blur background", toolbar);
@@ -201,22 +190,6 @@ fn background_ui_surfaces_share_settings_and_requests() {
     in_rect(&h, "Blur background", properties_rect(&h));
     h.state_mut().ui.tool = Tool::Move;
     h.run_steps(4);
-    let at = h.get_by_label("Background removal options").rect().center();
-    click(&mut h, at);
-    let popup = h
-        .ctx
-        .memory(|m| {
-            m.areas()
-                .visible_layer_ids()
-                .into_iter()
-                .filter(|l| l.order == egui::Order::Foreground && l.id != egui::Id::new("li-context-bar"))
-                .find_map(|l| m.area_rect(l.id))
-        })
-        .unwrap();
-    in_rect(&h, "Better Quality", popup);
-    let at = in_rect(&h, "Fast", popup);
-    click(&mut h, at);
-    in_rect(&h, "Fast", properties_rect(&h));
     let at = h.get_by_label("Background removal options").rect().center();
     click(&mut h, at);
     let at = h.get_by_label("Cutout on a new layer").rect().center();
@@ -230,7 +203,6 @@ fn background_ui_surfaces_share_settings_and_requests() {
     click(&mut h, at);
     let (_, p) = REQUESTS.with(|r| r.borrow().last().unwrap().clone());
     assert_eq!(p["output"], "newLayer");
-    assert_eq!(p["tier"], "fast");
     let st = h.state().session.active().unwrap();
     assert_eq!(st.doc.layers.len(), 2);
     assert!(!st.doc.layers[0].visible);
@@ -238,13 +210,11 @@ fn background_ui_surfaces_share_settings_and_requests() {
     h.state_mut().session.undo();
     h.state_mut().ui.tool = Tool::AiCutout;
     h.run_steps(4);
-    in_rect(&h, "Fast", toolbar);
     in_rect(&h, "Cutout on a new layer", toolbar);
     let at = in_rect(&h, "Remove Background", toolbar);
     click(&mut h, at);
     let (_, p) = REQUESTS.with(|r| r.borrow().last().unwrap().clone());
     assert_eq!(p["output"], "newLayer");
-    assert_eq!(p["tier"], "fast");
     assert_eq!(h.state().session.active().unwrap().doc.layers.len(), 2);
 }
 
@@ -355,21 +325,17 @@ fn background_ui_background_and_studio_properties_offer_removal() {
 }
 
 #[test]
-fn background_ui_requests_keep_tier_and_output_parameters() {
+fn background_ui_requests_keep_output_parameters() {
     let mut ai = crate::ai_ui::AiOptions { cutout_color: [0.2, 0.3, 0.4], cutout_blur: 23.0, ..Default::default() };
-    for (model, _) in MODELS {
-        ai.cutout_engine = model.into();
-        for (output, _) in OUTPUTS {
-            ai.cutout_output = output.into();
-            let (cmd, p) = request(&ai, Some(7));
-            assert_eq!(cmd, "layer.removeBackground");
-            assert_eq!(p["engine"], "learned");
-            assert_eq!(p["tier"], model);
-            assert_eq!(p["output"], output);
-            assert_eq!(p["layer"], 7);
-            assert_eq!(p.get("color").cloned(), if output == "color" { Some(json!(ai.cutout_color)) } else { None });
-            assert_eq!(p.get("amount").cloned(), if output == "blur" { Some(json!(ai.cutout_blur)) } else { None });
-        }
+    for (output, _) in OUTPUTS {
+        ai.cutout_output = output.into();
+        let (cmd, p) = request(&ai, Some(7));
+        assert_eq!(cmd, "layer.removeBackground");
+        assert_eq!(p["engine"], "learned");
+        assert_eq!(p["output"], output);
+        assert_eq!(p["layer"], 7);
+        assert_eq!(p.get("color").cloned(), if output == "color" { Some(json!(ai.cutout_color)) } else { None });
+        assert_eq!(p.get("amount").cloned(), if output == "blur" { Some(json!(ai.cutout_blur)) } else { None });
     }
 }
 
@@ -379,56 +345,40 @@ fn background_ui_old_settings_load_and_new_settings_roundtrip() {
     assert_eq!(ai.cutout_output, "mask");
     assert_eq!(ai.cutout_blur, 12.0);
     assert_eq!(ai.cutout_color, [1.0; 3]);
-    assert_eq!(tier(&ai).id, li_seg::tier_spec(false).id, "a retired engine runs the Fast tier");
     let ai = crate::ai_ui::AiOptions { cutout_output: "color".into(), cutout_color: [0.1, 0.2, 0.3], ..ai };
     assert_eq!(serde_json::from_value::<crate::ai_ui::AiOptions>(serde_json::to_value(&ai).unwrap()).unwrap(), ai);
 }
 
 #[test]
-fn background_ui_engine_values_are_not_aliased_and_defaults() {
-    // engine values are read as saved (no renamed-value aliases); the settings fall back to Fast
-    // for a value this build doesn't offer
-    let options: crate::ai_ui::AiOptions = serde_json::from_value(json!({"cutout_engine":"quick"})).unwrap();
-    assert_eq!(options.cutout_engine, "quick");
+fn background_ui_option_defaults() {
     let options: crate::ai_ui::AiOptions = serde_json::from_value(json!({})).unwrap();
-    assert_eq!(options.cutout_engine, "fast");
     assert!(options.cutout_refine);
     assert!(!options.cutout_decontaminate);
-    assert_eq!(crate::ai_ui::AiOptions::default().cutout_engine, "fast");
+}
+
+/// Preferences saved with the Fast / Better Quality choice load, and every one of them runs the
+/// Subject function's model, with no tier in the request.
+#[test]
+fn background_ui_old_tier_settings_load_and_run_the_subject_model() {
+    for engine in ["fast", "better", "qwen-bf16"] {
+        let ai: crate::ai_ui::AiOptions = serde_json::from_value(json!({"cutout_engine": engine, "cutout_output": "white"})).unwrap();
+        assert_eq!(ai.cutout_output, "white", "{engine}");
+        let (_, p) = request(&ai, None);
+        assert!(p.get("tier").is_none(), "{engine}");
+        assert!(serde_json::to_value(&ai).unwrap().get("cutout_engine").is_none(), "{engine} is not saved again");
+    }
+    assert_eq!(model().group, Some(li_seg::Group::Subject));
 }
 
 #[test]
-fn background_ui_single_and_batch_click_every_shared_engine() {
+fn background_ui_batch_binds_the_saved_options() {
     let _ready = Ready::new();
     let mut h = harness();
-    for (key, label) in MODELS {
-        let old = MODELS.iter().find(|(k, _)| *k == h.state().ui.ai.cutout_engine).unwrap().1;
-        let area = properties_rect(&h);
-        choose(&mut h, old, label, area);
-        assert_eq!(h.state().ui.ai.cutout_engine, key);
-    }
     crate::generate_ui::open_batch();
     h.run_steps(6);
     // Batch and Properties both bind to exactly the same saved AiOptions.
     let batch_area =
         h.query_all_by_label("Remove Backgrounds").map(|n| n.rect()).max_by(|a, b| (a.width() * a.height()).total_cmp(&(b.width() * b.height()))).unwrap();
-    for (key, label) in MODELS {
-        let old = MODELS.iter().find(|(k, _)| *k == h.state().ui.ai.cutout_engine).unwrap().1;
-        // Find the foreground batch window's control (Properties is behind it).
-        let control = h.query_all_by_label(old).chain(h.query_all_by_value(old)).map(|n| n.rect()).find(|r| batch_area.contains(r.center()));
-        let at = control
-            .unwrap_or_else(|| h.query_all_by_label(old).chain(h.query_all_by_value(old)).map(|n| n.rect()).find(|r| r.center().x < 1100.0).unwrap())
-            .center();
-        click(&mut h, at);
-        let at = h
-            .query_all_by_label(label)
-            .map(|n| n.rect())
-            .find(|r| h.ctx.layer_id_at(r.center()).is_some_and(|l| l.order == egui::Order::Foreground))
-            .unwrap()
-            .center();
-        click(&mut h, at);
-        assert_eq!(h.state().ui.ai.cutout_engine, key);
-    }
     let at = h.query_all_by_label(EDGE_REFINEMENT.0).map(|n| n.rect()).find(|r| batch_area.contains(r.center())).unwrap().center();
     click(&mut h, at);
     assert!(!h.state().ui.ai.cutout_refine);
@@ -444,24 +394,21 @@ fn background_ui_single_and_batch_click_every_shared_engine() {
 }
 
 #[test]
-#[ignore = "opt-in real app cutout timing, LOCAL_IMAGE_SEG_MODELS and BGREMOVE_PHOTO"]
-fn background_ui_real_app_tier_timing() {
+#[ignore = "opt-in real app cutout timing, LOCAL_IMAGE_SEG_MODELS, LOCAL_IMAGE_ORT_DYLIB and BGREMOVE_PHOTO"]
+fn background_ui_real_app_timing() {
     let path = std::path::PathBuf::from(std::env::var_os("BGREMOVE_PHOTO").expect("BGREMOVE_PHOTO"));
     let image = photocraft_engine::ai_cmds::file_rgba_srgb(&path).unwrap();
-    for engine in ["fast", "better"] {
-        let mut times = Vec::new();
-        for _ in 0..3 {
-            let mut doc = Document::new("Timing", Size::new(image.width(), image.height()), ColorMode::Rgb, SampleType::U8);
-            let layer = photocraft_engine::ai_cmds::layer_from_rgba(&doc, "Photo", &image, 0, 0).unwrap();
-            let id = doc.insert_above(None, layer);
-            let options = crate::ai_ui::AiOptions { cutout_engine: engine.into(), ..Default::default() };
-            let start = std::time::Instant::now();
-            apply_cutout(&mut doc, id, &options, &JobCtl::new()).unwrap();
-            times.push(start.elapsed().as_secs_f64());
-            assert!(doc.layer(id).unwrap().mask.is_some());
-        }
-        println!("REAL_APP {engine} threads={:?} seconds={times:?}", std::env::var("LOCAL_IMAGE_SEG_THREADS"));
+    let mut times = Vec::new();
+    for _ in 0..3 {
+        let mut doc = Document::new("Timing", Size::new(image.width(), image.height()), ColorMode::Rgb, SampleType::U8);
+        let layer = photocraft_engine::ai_cmds::layer_from_rgba(&doc, "Photo", &image, 0, 0).unwrap();
+        let id = doc.insert_above(None, layer);
+        let start = std::time::Instant::now();
+        apply_cutout(&mut doc, id, &crate::ai_ui::AiOptions::default(), &JobCtl::new()).unwrap();
+        times.push(start.elapsed().as_secs_f64());
+        assert!(doc.layer(id).unwrap().mask.is_some());
     }
+    println!("REAL_APP {} seconds={times:?}", model().id);
 }
 
 #[test]

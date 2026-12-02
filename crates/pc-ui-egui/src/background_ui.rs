@@ -5,20 +5,11 @@ use serde_json::{Value, json};
 
 use crate::{PhotocraftApp, widgets};
 
-pub(crate) const MODELS: [(&str, &str); 2] = [("fast", "Fast"), ("better", "Better Quality")];
-
-/// The tier a saved engine runs: anything but `better` (older or hand-edited values) is Fast.
-fn better(engine: &str) -> bool {
-    engine == "better"
+/// The subject model Remove Background runs, or offers to download, on this computer.
+fn model() -> &'static li_seg::ModelSpec {
+    li_seg::subject::spec_for(&photocraft_engine::seg::models_dir())
 }
 
-fn tier(ai: &crate::ai_ui::AiOptions) -> &'static li_seg::ModelSpec {
-    li_seg::tier_spec(better(&ai.cutout_engine))
-}
-
-fn tooltip(engine: &str) -> String {
-    li_seg::estimate::estimate(li_seg::tier_spec(better(engine)).id, 1024 * 1024).label()
-}
 // Option label and hover help; both are translated where they are drawn.
 const EDGE_REFINEMENT: (&str, &str) = ("Refine", "Resolve soft hair and fur edges against the original photo. Adds processing time.");
 const COLOUR_CLEANUP: (&str, &str) = ("Color Decontaminate", "Replace background colour spill along the subject edge with nearby foreground colours.");
@@ -39,7 +30,6 @@ pub(crate) fn request(ai: &crate::ai_ui::AiOptions, layer: Option<u64>) -> (&'st
         "output": ai.cutout_output,
         "refine": ai.cutout_refine,
         "decontaminate": ai.cutout_decontaminate,
-        "tier": ai.cutout_engine,
     });
     if let Some(layer) = layer {
         p["layer"] = json!(layer);
@@ -61,9 +51,8 @@ pub(crate) fn run(app: &mut PhotocraftApp, layer: Option<u64>) -> Result<Value, 
         }
     }
     if !can_remove(app) {
-        return Err("Select an unlocked pixel layer and install the selected model first.".into());
+        return Err("Select an unlocked pixel layer and install the background-removal model first.".into());
     }
-    li_seg::set_subject_quality(&photocraft_engine::seg::models_dir(), better(&app.ui.ai.cutout_engine));
     let options = app.ui.ai.clone();
     let state = app.session.active().ok_or("No document open")?;
     let id = layer.map(photocraft_doc::LayerId).or(state.active_layer).ok_or("No layer selected")?;
@@ -80,31 +69,33 @@ pub(crate) fn run(app: &mut PhotocraftApp, layer: Option<u64>) -> Result<Value, 
     .map_err(|e| e.to_string())
 }
 
-pub(crate) fn model_ready(ai: &crate::ai_ui::AiOptions) -> bool {
+/// Installed, and ONNX Runtime is there to run it.
+pub(crate) fn model_ready() -> bool {
     #[cfg(test)]
     if let Some(ready) = tests::TIER_READY.with(std::cell::Cell::get) {
         return ready;
     }
-    let spec = tier(ai);
-    li_seg::installed_bytes(&photocraft_engine::seg::models_dir(), spec) == Some(spec.bytes)
+    let spec = model();
+    li_seg::onnx_runtime_missing().is_none() && li_seg::installed_bytes(&photocraft_engine::seg::models_dir(), spec) == Some(spec.bytes)
 }
 
 pub(crate) fn can_remove(app: &PhotocraftApp) -> bool {
-    let spec = tier(&app.ui.ai);
-    model_ready(&app.ui.ai)
+    let spec = model();
+    model_ready()
         && li_seg::estimate::estimate(spec.id, (spec.size * spec.size) as u64).allowed()
         && app.session.is_enabled("layer.removeBackground")
         && app.session.active().and_then(|d| d.active_layer.map(|id| d.doc.effective_locks(id))).is_some_and(|locks| !locks.pixels && !locks.all)
 }
 
 /// The verified model download flow, inline at first use and in Local AI.
-pub(crate) fn tier_download(ui: &mut egui::Ui, spec: &'static li_seg::ModelSpec) {
+fn model_download(ui: &mut egui::Ui, spec: &'static li_seg::ModelSpec) {
     // Styled as Local AI's model rows (`ai_ui::model_function_row`).
     let t = crate::theme::Tokens::get(ui.ctx());
     let dir = photocraft_engine::seg::models_dir();
-    ui.label(
-        egui::RichText::new(format!("{} · CPU · {} · {}", spec.label, li_ai::download::human_bytes(spec.bytes), spec.licence)).color(t.text_faint).size(11.0),
-    );
+    ui.label(egui::RichText::new(format!("{} · {} · {}", spec.label, li_ai::download::human_bytes(spec.bytes), spec.licence)).color(t.text_faint).size(11.0));
+    if let Some(why) = li_seg::onnx_runtime_missing() {
+        ui.label(egui::RichText::new(tl!("Needs ONNX Runtime")).color(t.danger).size(11.5)).on_hover_text(why);
+    }
     if li_seg::installed_bytes(&dir, spec) == Some(spec.bytes) {
         return;
     }
@@ -130,29 +121,16 @@ pub(crate) fn tier_download(ui: &mut egui::Ui, spec: &'static li_seg::ModelSpec)
     }
 }
 
-pub(crate) fn readiness(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
-    let spec = tier(&app.ui.ai);
+pub(crate) fn readiness(ui: &mut egui::Ui) {
+    let spec = model();
     widgets::cpu_estimate(ui, li_seg::estimate::estimate(spec.id, (spec.size * spec.size) as u64));
-    tier_download(ui, spec);
+    model_download(ui, spec);
 }
 
 /// Inline controls for the options bar; field rows for Properties and the task-bar popup.
 pub(crate) fn settings(app: &mut PhotocraftApp, ui: &mut egui::Ui, inline: bool) {
-    // a value this build doesn't offer (hand-edited preferences) shows as the default model
-    if !MODELS.iter().any(|(k, _)| *k == app.ui.ai.cutout_engine) {
-        app.ui.ai.cutout_engine = "fast".into();
-    }
-    let tips: Vec<_> = MODELS.iter().map(|(k, _)| tooltip(k)).collect();
-    let models: Vec<_> = MODELS.iter().zip(&tips).map(|((k, l), tip)| ((*k).to_owned(), *l, tip.as_str())).collect();
     let outputs: Vec<_> = OUTPUTS.iter().map(|(k, l)| ((*k).to_owned(), *l)).collect();
     let mut fields = |ui: &mut egui::Ui| {
-        row(ui, inline, tl!("Model"), |ui, width| {
-            let previous = app.ui.ai.cutout_engine.clone();
-            widgets::dropdown_with_tooltips(ui, "cutout-model", &mut app.ui.ai.cutout_engine, &models, width);
-            if previous != app.ui.ai.cutout_engine {
-                li_seg::set_subject_quality(&photocraft_engine::seg::models_dir(), better(&app.ui.ai.cutout_engine));
-            }
-        });
         widgets::checkbox(ui, &mut app.ui.ai.cutout_refine, EDGE_REFINEMENT.0).on_hover_text(tl!(EDGE_REFINEMENT.1));
         widgets::checkbox(ui, &mut app.ui.ai.cutout_decontaminate, COLOUR_CLEANUP.0).on_hover_text(tl!(COLOUR_CLEANUP.1));
         row(ui, inline, tl!("Output"), |ui, width| {
@@ -183,15 +161,6 @@ pub(crate) fn settings(app: &mut PhotocraftApp, ui: &mut egui::Ui, inline: bool)
 
 /// The task-bar menu uses direct choices so it never nests a ComboBox inside another popup.
 pub(crate) fn menu(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
-    widgets::section_label(ui, tl!("Model"));
-    for (key, label) in MODELS {
-        if ui.selectable_label(app.ui.ai.cutout_engine == key, tl!(label)).on_hover_text(tooltip(key)).clicked() {
-            app.ui.ai.cutout_engine = key.into();
-            li_seg::set_subject_quality(&photocraft_engine::seg::models_dir(), better(key));
-            ui.close();
-        }
-    }
-    widgets::hairline(ui);
     widgets::section_label(ui, tl!("Output"));
     for (key, label) in OUTPUTS {
         if ui.selectable_label(app.ui.ai.cutout_output == key, tl!(label)).clicked() {
@@ -231,7 +200,7 @@ pub(crate) fn section(app: &mut PhotocraftApp, ui: &mut egui::Ui, layer: u64) {
 
 pub(crate) fn properties(app: &mut PhotocraftApp, ui: &mut egui::Ui, layer: u64) {
     settings(app, ui, false);
-    readiness(app, ui);
+    readiness(ui);
     ui.add_space(crate::theme::ROW_GAP);
     remove_button(app, ui, Some(layer), ui.available_width());
 }
@@ -256,7 +225,7 @@ pub(crate) fn apply_cutout(
     layer.opacity = 1.0;
     let img = ai_cmds::selected_layer_rgba(doc, &layer, bounds)?;
     let dir = li_ai::AiSettings::cached_model_dir();
-    let mut alpha = ai_cmds::bridged(ctx, |ctl| li_ai::ops::cpu_cutout(&img, better(&options.cutout_engine), &dir, ctl))?;
+    let mut alpha = ai_cmds::bridged(ctx, |ctl| li_ai::ops::cutout(&img, &dir, ctl))?;
     ctx.check()?;
     if options.cutout_refine {
         ctx.report(0.9, "Refining edges");

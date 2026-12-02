@@ -136,7 +136,7 @@ pub fn batch_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
                     }
                 });
                 crate::background_ui::settings(app, ui, false);
-                crate::background_ui::readiness(app, ui);
+                crate::background_ui::readiness(ui);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(tl!("File Naming")).color(t.text_dim));
                     ui.text_edit_singleline(&mut b.template).on_hover_text(format!("{}: {{name}}, {{counter}}", tl!("File Naming")));
@@ -220,7 +220,7 @@ pub fn batch_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
                         ui.ctx().request_repaint_after(Duration::from_millis(250));
                     } else {
                         let ok =
-                            !b.files.is_empty() && crate::background_ui::model_ready(&app.ui.ai) && batch_name(&b.template, &example, 1, &b.format).is_ok();
+                            !b.files.is_empty() && crate::background_ui::model_ready() && batch_name(&b.template, &example, 1, &b.format).is_ok();
                         if ui.add_enabled_ui(ok, |ui| widgets::primary_button(ui, tl!("Remove Backgrounds"), 0.0)).inner.clicked() {
                             b.run = Some(start_batch(b, &app.ui.ai));
                         }

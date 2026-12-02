@@ -152,6 +152,48 @@
         },
         {
           "name": "Greycard",
+          "used_for": "Which BiRefNet lite file Subject uses (what is installed first; the GPU rewrite where a GPU provider runs it), that it is never offered Core ML, and the tests of that choice.",
+          "upstream": "crates/greycard-ai/src/subject.rs",
+          "commit": "f6d2ca2089c1a67ec7ffa932d1722b8a11e91638",
+          "ours": "crates/li-seg/src/subject.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/f6d2ca2089c1a67ec7ffa932d1722b8a11e91638/crates/greycard-ai/src/subject.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The LaMa fill: the window round a hole, its chamfer depth and the scale that brings it to 64, the overlapped tiles and their ramps, the mirror padding to multiples of 8 and the check that the picture outside the hole came back unchanged. Local deviation: the separate holes of a mask are found as before (regions), the picture is shrunk with our box filter and taken back up bilinearly, and the run is on our ONNX Runtime session.",
+          "upstream": "crates/greycard-ai/src/fill.rs",
+          "commit": "9bc87e271289944dd2cceae77ac08200dbe5e585",
+          "ours": "crates/li-seg/src/lama.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/9bc87e271289944dd2cceae77ac08200dbe5e585/crates/greycard-ai/src/fill.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The window, depth, scale, tile, ramp, mirror and outside-check tests of the LaMa fill.",
+          "upstream": "crates/greycard-ai/src/fill.rs",
+          "commit": "9bc87e271289944dd2cceae77ac08200dbe5e585",
+          "ours": "crates/li-seg/src/lama/tests.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/9bc87e271289944dd2cceae77ac08200dbe5e585/crates/greycard-ai/src/fill.rs"
+        },
+        {
+          "name": "Greycard",
           "used_for": "The ONNX Runtime library the packages ship: pyke's pinned archives, the raw LZMA2 tar unpacking, and the per-platform link that exports OrtGetApiBase alone, with its tests. Local deviation: Python on pinned_fetch.py, files copied rather than linked, and the Visual C++ runtime copied beside it on Windows.",
           "upstream": "crates/ort-dylib/src/main.rs",
           "commit": "cb140e96970dd7dfbc49be5824ccb0f8d38df6df",
@@ -159,6 +201,7 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/cb140e96970dd7dfbc49be5824ccb0f8d38df6df/crates/ort-dylib/src/main.rs"
@@ -20954,18 +20997,18 @@
       "intro": "Downloaded only when you ask for them, never shipped with Local Image. Each model keeps its own licence.",
       "entries": [
         {
-          "name": "Fast · InSPyReNet SwinB Plus-Ultra",
-          "author": "InSPyReNet, plemeri; community ONNX conversion by OS-Software",
-          "used_for": "Subject masks: Select Subject and Remove Background.",
-          "licence": "MIT",
-          "url": "https://huggingface.co/OS-Software/InSPyReNet-SwinB-Plus-Ultra-ONNX"
-        },
-        {
-          "name": "Better Quality · BiRefNet lite",
-          "author": "BiRefNet, ZhengPeng7; ONNX conversion by onnx-community",
+          "name": "BiRefNet lite",
+          "author": "BiRefNet, ZhengPeng7; ONNX export by onnx-community",
           "used_for": "Subject masks: Select Subject and Remove Background.",
           "licence": "MIT",
           "url": "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX"
+        },
+        {
+          "name": "BiRefNet lite · GPU",
+          "author": "BiRefNet, ZhengPeng7; ONNX export by onnx-community, rewritten for the GPU by Greycard",
+          "used_for": "Subject masks: Select Subject and Remove Background.",
+          "licence": "MIT",
+          "url": "https://huggingface.co/jessolmstead/BiRefNet_lite-ONNX-webgpu"
         },
         {
           "name": "PP-MobileSeg",
@@ -21274,15 +21317,15 @@
         },
         {
           "name": "LaMa · On-device",
-          "author": "Samsung Research; Carve-Photos ONNX export",
-          "used_for": "On-device AI Remove in Compositing and Develop: unmodified FP32 big-LaMa ONNX through tract, with brush → adjust → confirm and the existing undo/patch store. Downloaded separately; no weights bundled.",
+          "author": "Samsung Research (big-LaMa, Suvorov et al.); ONNX export by Greycard",
+          "used_for": "On-device AI Remove in Compositing and Develop: FP32 big-LaMa at any size that is a multiple of 8, on ONNX Runtime, with brush → adjust → confirm and the existing undo/patch store. Downloaded separately; no weights bundled.",
           "ours": "crates/li-seg/src/lama.rs; crates/li-ai/src/ops.rs",
           "licence": "Apache-2.0",
           "licence_files": [
             "licenses/lama-Apache-2.0.txt",
             "licenses/lama-NOTICE.md"
           ],
-          "url": "https://huggingface.co/Carve/LaMa-ONNX/tree/c3c0c9e468934d62e79c329e35d82dd09ff8c444"
+          "url": "https://huggingface.co/jessolmstead/greycard-lama"
         }
       ]
     },

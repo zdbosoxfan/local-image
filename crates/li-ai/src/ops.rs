@@ -972,24 +972,16 @@ fn prepare_refs(f: &Family, refs: &[RgbaImage]) -> Result<Vec<Vec<u8>>> {
         .collect()
 }
 
-/// CPU cutout on the real service path. No ComfyUI inventory or GPU is involved.
-pub fn cpu_cutout(image: &RgbaImage, better: bool, dir: &std::path::Path, ctl: &JobControl) -> Result<GrayImage> {
+/// Subject cutout on this computer, through the on-device subject model on ONNX Runtime. No
+/// ComfyUI inventory is involved.
+pub fn cutout(image: &RgbaImage, dir: &std::path::Path, ctl: &JobControl) -> Result<GrayImage> {
     ctl.check()?;
     ctl.set_stage(Stage::Preparing);
-    let start = std::time::Instant::now();
-    let seg = li_seg::shared_tier(dir, better)?.context("Install the selected background-removal model in Local AI")?;
+    let seg = li_seg::shared_subject(dir)?.context("Install the background-removal model in Local AI")?;
     ctl.check()?;
     let p = seg.predict(image.as_raw(), image.width() as usize, image.height() as usize)?.context("No subject found")?;
     ctl.check()?;
-    let elapsed = start.elapsed().as_secs_f32();
-    CUTOUT_SECONDS[usize::from(better)].store(elapsed.to_bits(), std::sync::atomic::Ordering::Relaxed);
     Ok(GrayImage::from_fn(image.width(), image.height(), |x, y| Luma([(p[(y * image.width() + x) as usize] * 255.0).round() as u8])))
-}
-
-static CUTOUT_SECONDS: [std::sync::atomic::AtomicU32; 2] = [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
-pub fn cutout_seconds(better: bool) -> Option<f32> {
-    let v = f32::from_bits(CUTOUT_SECONDS[usize::from(better)].load(std::sync::atomic::Ordering::Relaxed));
-    (v > 0.0).then_some(v)
 }
 
 #[cfg(test)]
@@ -1034,21 +1026,17 @@ mod tests {
     }
 
     #[test]
-    fn bg_cutout_cancelled_tiers_never_load_models() {
+    fn bg_cutout_cancelled_never_loads_models() {
         let ctl = JobControl::new();
         ctl.cancel();
-        for better in [false, true] {
-            let error = cpu_cutout(&RgbaImage::new(4, 4), better, std::path::Path::new("/not-a-local-image-model-directory"), &ctl).unwrap_err();
-            assert!(error.is::<lightcraft_sysmem::jobs::Cancelled>());
-        }
+        let error = cutout(&RgbaImage::new(4, 4), std::path::Path::new("/not-a-local-image-model-directory"), &ctl).unwrap_err();
+        assert!(error.is::<lightcraft_sysmem::jobs::Cancelled>());
     }
     #[test]
-    fn bg_cutout_cpu_missing_model_is_local_error() {
+    fn bg_cutout_missing_model_is_local_error() {
         let dir = std::path::Path::new("/not-a-local-image-model-directory");
-        for better in [false, true] {
-            let error = cpu_cutout(&RgbaImage::new(4, 4), better, dir, &JobControl::new()).unwrap_err();
-            assert!(error.to_string().contains("Install the selected"));
-        }
+        let error = cutout(&RgbaImage::new(4, 4), dir, &JobControl::new()).unwrap_err();
+        assert!(error.to_string().contains("Install the background-removal model"));
     }
 
     #[test]

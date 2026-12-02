@@ -200,14 +200,14 @@
         },
         {
           "name": "LaMa \u00b7 On-device",
-          "author": "Samsung Research; Carve-Photos ONNX export",
-          "used_for": "On-device AI Remove in Compositing and Develop: unmodified FP32 big-LaMa ONNX through tract, with brush \u2192 adjust \u2192 confirm and the existing undo/patch store. Downloaded separately; no weights bundled.",
+          "author": "Samsung Research (big-LaMa, Suvorov et al.); ONNX export by Greycard",
+          "used_for": "On-device AI Remove in Compositing and Develop: FP32 big-LaMa at any size that is a multiple of 8, on ONNX Runtime, with brush \u2192 adjust \u2192 confirm and the existing undo/patch store. Downloaded separately; no weights bundled.",
           "licence": "Apache-2.0",
           "licence_files": [
             "licenses/lama-Apache-2.0.txt",
             "licenses/lama-NOTICE.md"
           ],
-          "url": "https://huggingface.co/Carve/LaMa-ONNX/tree/c3c0c9e468934d62e79c329e35d82dd09ff8c444",
+          "url": "https://huggingface.co/jessolmstead/greycard-lama",
           "ours": "crates/li-seg/src/lama.rs; crates/li-ai/src/ops.rs"
         }
       ]

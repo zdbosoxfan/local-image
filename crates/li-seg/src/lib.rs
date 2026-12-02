@@ -1,14 +1,14 @@
-//! Local segmentation on the CPU: InSPyReNet (Fast) or BiRefNet lite (Better Quality) for the subject,
+//! Local segmentation: BiRefNet lite for the subject on ONNX Runtime only ([`subject`]), and
 //! PP-MobileSeg for the sky, Depth Anything V2 Small for depth, run with `tract` (pure Rust), or a
 //! custom `.onnx` file the user picks for a function. Where an ONNX Runtime library is installed,
-//! these models, LaMa and Restore run on it instead (on the GPU when it can), with
-//! tract as the fallback (`src/ort.rs`). Powers
-//! Select › Subject and Sky, Remove Background (Fast / Better Quality), the Object Selection tool's click mode,
+//! the tract models and Restore run on it instead (on the GPU when it can), with tract as the
+//! fallback (`src/ort.rs`); LaMa ([`lama`]) runs on ONNX Runtime only. Powers
+//! Select › Subject and Sky, Remove Background, the Object Selection tool's click mode,
 //! and the Library's Subject / Sky / Background / Depth masks — small, quick models that need no
 //! AI server. Smart Sort uses a paired CLIP image/text bundle through [`Clip`].
 //!
-//! Pre-processing uses premultiplied square resize and the model's RGB mean/std. The new
-//! subject tiers use x/255 and clamped probabilities (after a sigmoid for BiRefNet's logits); custom IS-Net and U²-Net style
+//! Pre-processing uses premultiplied square resize and the model's RGB mean/std. BiRefNet
+//! uses x/255 and its logits through a sigmoid; custom IS-Net and U²-Net style
 //! models use peak scaling and min–max output, after a sigmoid when they output logits (found
 //! when the model is added). Maps are bilinearly resized to the photo.
 #![expect(clippy::let_underscore_must_use, clippy::map_err_ignore, reason = "baseline 2026-10-25: unreviewed")]
@@ -38,6 +38,7 @@ pub mod lama;
 mod ort;
 pub mod restoration;
 pub mod restoration_graph;
+pub mod subject;
 
 /// Another file required by a multi-file model (weights or tokenizer data).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,7 +73,7 @@ pub struct ModelSpec {
 /// A function the on-device models serve (Settings › Local AI lists one row per function).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Group {
-    /// The salient subject: Select Subject, Remove Background (Fast / Better Quality), Object Selection.
+    /// The salient subject: Select Subject, Remove Background, Object Selection.
     Subject,
     Sky,
     Depth,
@@ -122,7 +123,7 @@ impl Group {
     pub fn about(self) -> &'static str {
         match self {
             Group::Subject => {
-                "Finds the main subject of a photo. Used by Select › Subject, Remove Background (Fast / Better Quality), the Object Selection tool's click mode, and the Library's Subject and Background masks."
+                "Finds the main subject of a photo. Used by Select › Subject, Remove Background, the Object Selection tool's click mode, and the Library's Subject and Background masks."
             }
             Group::Sky => "Finds the sky. Used by Select › Sky and the Library's sky masks.",
             Group::Tagging => {
@@ -145,7 +146,7 @@ impl Group {
     /// The official model of this function.
     pub fn official(self) -> &'static ModelSpec {
         let id = match self {
-            Group::Subject => FAST_TIER,
+            Group::Subject => subject::CPU_ID,
             Group::Sky => "sky-mobileseg",
             Group::Depth => "depth-anything-v2-small",
             Group::Tagging => "clip-b32-laion",
@@ -305,47 +306,38 @@ pub enum Task {
     },
 }
 
-/// The background-removal tiers' model ids (Fast / Better Quality). Both licences allow
-/// commercial use of the masks.
-const FAST_TIER: &str = "inspyrenet";
-const BETTER_TIER: &str = "birefnet-lite";
-
-/// The model of a background-removal tier: `better` = Better Quality.
-pub fn tier_spec(better: bool) -> &'static ModelSpec {
-    spec(if better { BETTER_TIER } else { FAST_TIER }).expect("both tier models are in MODELS")
-}
-
 pub const MODELS: &[ModelSpec] = &[
     lama::MODEL,
+    // Subject: BiRefNet lite in fp16, Greycard's `SUBJECT` and `SUBJECT_WEBGPU` (`subject`).
     ModelSpec {
-        id: "inspyrenet",
-        label: "Fast · InSPyReNet SwinB Plus-Ultra",
-        file: "inspyrenet-swinb-plus-ultra.onnx",
+        id: subject::CPU_ID,
+        label: "BiRefNet lite",
+        file: "birefnet-lite-fp16.onnx",
         companions: &[],
-        bytes: 395316574,
-        sha256: "c108dd92b3ddfe3a2d9e9ac2b74730cc5acbb2ddc7ea863330c43f56ae832aa3",
-        url: "https://huggingface.co/OS-Software/InSPyReNet-SwinB-Plus-Ultra-ONNX/resolve/fe628d2d1465f775c707368a80248a2d5b5ad71f/onnx/model.onnx",
+        bytes: 114538221,
+        sha256: "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402",
+        url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx",
         size: 1024,
         isnet: false,
-        licence: "MIT (InSPyReNet, plemeri; community ONNX conversion by OS-Software)",
+        licence: "MIT (BiRefNet, ZhengPeng7; ONNX export by onnx-community)",
         task: Task::Subject,
         group: Some(Group::Subject),
-        about: "Fine hair, fur and branch detail. About 8–15 s per photo on CPU, including model load; no GPU or AI server needed.",
+        about: "Clean edges around the subject, with hair, fur and fine detail. A few seconds per photo on ONNX Runtime; no AI server needed.",
     },
     ModelSpec {
-        id: "birefnet-lite",
-        label: "Better Quality · BiRefNet lite",
-        file: "birefnet-lite.onnx",
+        id: subject::GPU_ID,
+        label: "BiRefNet lite · GPU",
+        file: "birefnet-lite-fp16-webgpu.onnx",
         companions: &[],
-        bytes: 224005088,
-        sha256: "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
-        url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx",
+        bytes: 113778088,
+        sha256: "0a019d6ba73c9cedc9a251f8c9390b196ff6399acd281a2872692861abbd78c2",
+        url: "https://huggingface.co/jessolmstead/BiRefNet_lite-ONNX-webgpu/resolve/0333e93b8f3f76f89ae7c6942b0d53ac1ed21318/model_fp16_webgpu.onnx",
         size: 1024,
         isnet: false,
-        licence: "MIT (BiRefNet, ZhengPeng7; ONNX conversion by onnx-community)",
+        licence: "MIT (BiRefNet, ZhengPeng7; ONNX export by onnx-community, rewritten for the GPU by Greycard)",
         task: Task::Subject,
         group: Some(Group::Subject),
-        about: "Cleaner edges around objects, and less of the background picked up. About 20–30 s per photo on CPU; no GPU or AI server needed.",
+        about: "The same model rewritten so a GPU runs all of it, with the same masks. Offered where ONNX Runtime has a GPU; no AI server needed.",
     },
     // Sky: PaddleSeg's PP-MobileSeg-Base trained on ADE20K (sky = class 2), ONNX opset 13.
     ModelSpec {
@@ -661,7 +653,7 @@ fn never() -> bool {
 }
 
 /// Subject output contract. Custom IS-Net/U²-Net style models use min–max;
-/// the two background-removal tiers already output probabilities.
+/// BiRefNet's map is a probability once through its sigmoid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Post {
     MinMax,
@@ -681,20 +673,23 @@ struct Config {
     metric: bool,
     /// Depth Anything V2: a flexible-input export sees the photo with its own aspect ratio.
     keeps_aspect: bool,
+    /// Runs on ONNX Runtime only, on the providers [`subject::offered`] (BiRefNet).
+    onnx_only: bool,
 }
 
 impl Config {
     fn of_spec(spec: &ModelSpec) -> Self {
-        let tier = matches!(spec.id, FAST_TIER | BETTER_TIER);
+        let birefnet = subject::is_birefnet(spec.id);
         Self {
             id: spec.id.to_owned(),
             size: spec.size,
             norm: if spec.isnet { Norm::IsNet } else { Norm::ImageNet },
             task: spec.task,
-            post: if tier { Post::Probability } else { Post::MinMax },
-            activation: if matches!(spec.task, Task::Sky { .. }) || spec.id == BETTER_TIER { Activation::Logits } else { Activation::Probability },
+            post: if birefnet { Post::Probability } else { Post::MinMax },
+            activation: if matches!(spec.task, Task::Sky { .. }) || birefnet { Activation::Logits } else { Activation::Probability },
             metric: false,
             keeps_aspect: spec.task == Task::Depth,
+            onnx_only: birefnet,
         }
     }
 }
@@ -791,9 +786,15 @@ impl Segmenter {
         Self::load_cfg(Config::of_spec(spec), path)
     }
 
-    /// On ONNX Runtime when it is there and opens the model, else on tract.
+    /// On ONNX Runtime when it is there and opens the model, else on tract; an ONNX-only model
+    /// fails with the reason ONNX Runtime is missing.
     fn load_cfg(cfg: Config, path: &Path) -> Result<Self> {
         admit(&cfg)?;
+        if cfg.onnx_only {
+            let rt = ort::required()?;
+            let session = ort::Session::open_on(rt, path.to_owned(), &cfg.id, &subject::offered(rt.providers()))?;
+            return Ok(Self::on_ort(cfg, Arc::new(session)));
+        }
         match ort::session(path.to_owned(), &cfg.id) {
             Some(session) => Ok(Self::on_ort(cfg, Arc::new(session))),
             None => Self::on_tract(cfg, |onnx| onnx.model_for_path(path).with_context(|| format!("Could not read the segmentation model {}", path.display()))),
@@ -1170,7 +1171,6 @@ impl ModelSnapshot {
     /// load or would take too long on this CPU.
     pub fn segmenter(&self) -> Result<Option<Segmenter>> {
         let slot = match self.cfg.task {
-            Task::Subject if self.cfg.id == BETTER_TIER => &BETTER,
             Task::Subject => &SUBJECT,
             Task::Sky { .. } => &SKY,
             Task::Depth => &DEPTH,
@@ -1190,13 +1190,7 @@ fn active(group: Group, models_dir: &Path) -> Option<ModelSnapshot> {
         let key = format!("custom:{}:{}:{}:{}:{}:{}:{len}", c.file, c.size, c.norm.key(), c.classes, c.class, c.activation.key());
         return ModelSnapshot::new(key, c.path(models_dir), c.config(), InUse::Custom(c));
     }
-    let spec = if group == Group::Subject {
-        // the chosen tier, else the other one when only it is installed
-        let tiers = if subject_quality(models_dir) { [BETTER_TIER, FAST_TIER] } else { [FAST_TIER, BETTER_TIER] };
-        tiers.into_iter().filter_map(spec).find(|s| installed_bytes(models_dir, s).is_some())?
-    } else {
-        group.official()
-    };
+    let spec = if group == Group::Subject { subject::spec_for(models_dir) } else { group.official() };
     let path = model_path(models_dir, spec);
     installed_bytes(models_dir, spec)?;
     ModelSnapshot::new(spec.id.to_owned(), path, Config::of_spec(spec), InUse::Official(spec))
@@ -1213,47 +1207,16 @@ pub fn shared_depth(models_dir: &Path) -> Result<Option<Segmenter>> {
     active(Group::Depth, models_dir).map_or(Ok(None), |a| cached(a, &DEPTH))
 }
 
-/// The last CPU tier chosen in the shared cutout widget also serves Select Subject,
-/// Object Selection and Library subject masks. It is kept in the models folder
-/// (`segmentation/subject-tier.txt`); Fast until one is chosen.
-static SUBJECT_QUALITY: std::sync::Mutex<Vec<(PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
-
-fn subject_tier_file(models_dir: &Path) -> PathBuf {
-    models_dir.join("segmentation").join("subject-tier.txt")
-}
-
-pub fn set_subject_quality(models_dir: &Path, better: bool) {
-    let mut choices = SUBJECT_QUALITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if choices.iter().any(|(dir, choice)| dir == models_dir && *choice == better) {
-        return;
-    }
-    choices.retain(|(dir, _)| dir != models_dir);
-    choices.push((models_dir.to_owned(), better));
-    let file = subject_tier_file(models_dir);
-    if file.parent().is_some_and(Path::is_dir)
-        && let Err(e) = li_fs::write_atomic(&file, if better { b"better" } else { b"fast" })
-    {
-        log::warn!("Could not save the subject model tier in {}: {e}", file.display());
-    }
-}
-
-/// The subject tier chosen for `models_dir` (the saved one after a restart): `true` = Better Quality.
-pub fn subject_quality(models_dir: &Path) -> bool {
-    let mut choices = SUBJECT_QUALITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((_, better)) = choices.iter().find(|(dir, _)| dir == models_dir) {
-        return *better;
-    }
-    let better = std::fs::read_to_string(subject_tier_file(models_dir)).is_ok_and(|t| t.trim() == "better");
-    choices.push((models_dir.to_owned(), better));
-    better
-}
-
 /// A process-wide cache of the loaded subject model (loading takes a moment).
 /// `Ok(None)`: no subject model is installed; `Err`: the one set failed to load.
 pub fn shared(models_dir: &Path) -> Result<Option<Segmenter>> {
-    let Some(active) = active(Group::Subject, models_dir) else { return Ok(None) };
-    let slot = if active.cfg.id == BETTER_TIER { &BETTER } else { &SUBJECT };
-    cached(active, slot)
+    active(Group::Subject, models_dir).map_or(Ok(None), |a| cached(a, &SUBJECT))
+}
+
+/// Why the models that run on ONNX Runtime only (Subject, AI Remove) cannot run on this
+/// computer, or `None` when they can.
+pub fn onnx_runtime_missing() -> Option<String> {
+    ort::required().err().map(|e| format!("Needs ONNX Runtime: {e:#}"))
 }
 
 /// A process-wide cache of the loaded sky model. `Ok(None)`: none is installed; `Err`: the one
@@ -1385,7 +1348,7 @@ fn forget(spec: &ModelSpec) {
     if matches!(spec.task, Task::ImageText) {
         clip::forget();
     }
-    for slot in [&SUBJECT, &BETTER, &SKY, &DEPTH] {
+    for slot in [&SUBJECT, &SKY, &DEPTH] {
         let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if g.as_ref().is_some_and(|(key, _)| key.model == spec.id) {
             *g = None;
@@ -1437,19 +1400,18 @@ pub fn init_executor() {
     });
 }
 
-/// Verified, cached tier model, also used by the single and batch cutout paths.
-/// `Ok(None)`: the tier's model is not installed; `Err`: it is installed but failed to load.
-pub fn shared_tier(models_dir: &Path, better: bool) -> Result<Option<Segmenter>> {
-    let spec = tier_spec(better);
+/// The verified, cached official subject model of the single and batch cutout paths.
+/// `Ok(None)`: it is not installed; `Err`: it is installed but failed to load.
+pub fn shared_subject(models_dir: &Path) -> Result<Option<Segmenter>> {
+    let spec = subject::spec_for(models_dir);
     if !spec.files().all(|file| file_installed(models_dir, file)) {
         return Ok(None);
     }
     let Some(snapshot) = ModelSnapshot::new(spec.id.into(), model_path(models_dir, spec), Config::of_spec(spec), InUse::Official(spec)) else {
         return Ok(None);
     };
-    cached(snapshot, if better { &BETTER } else { &SUBJECT })
+    cached(snapshot, &SUBJECT)
 }
-static BETTER: Slot = std::sync::Mutex::new(None);
 
 #[derive(Clone, PartialEq, Eq)]
 struct CacheKey {
