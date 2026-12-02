@@ -14010,7 +14010,7 @@
           "name": "PhotoCraft",
           "used_for": "Map the bevel's shading through its gloss contour, not its light (#7360)",
           "commit": "a42e831698eb495a39a8c7226ab1a59b76062e23",
-          "ours": "crates/pc-compose/src/effects.rs, crates/pc-compose/src/tests/effect_tests.rs, crates/pc-gpu/src/compose.wgsl, crates/pc-gpu/tests/gpu/parity.rs",
+          "ours": "crates/pc-compose/src/effects.rs, crates/pc-compose/src/tests/effect_tests.rs, crates/pc-gpu/src/compose.wgsl",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",
@@ -14036,7 +14036,7 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "fix(compose): Inner Shadow size 1 draws the measured pixel",
+          "used_for": "fix(compose): Inner Shadow size 1 draws the measured pixel (adapted: upstream's whole-map bit hashes are not ported, the coverage pins are)",
           "commit": "b8524c8827231270f527a23de0d53198b3431739",
           "ours": "crates/pc-compose/src/effects.rs, crates/pc-compose/src/effects/inner_shadow_size_one_tests.rs, crates/pc-gpu/src/fx.rs",
           "licence": "MIT OR Apache-2.0",
@@ -14050,7 +14050,7 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "fix(compose): render Size 1 Softer Inner Glow at edges",
+          "used_for": "fix(compose): render Size 1 Softer Inner Glow at edges (adapted: the CMYK and Precise Size 1 pins are not ported; a local GPU parity case covers the new arm)",
           "commit": "378c31c92b363bb579859a9d0fa96fd717a30ca3",
           "ours": "crates/pc-compose/src/effects.rs, crates/pc-compose/src/effects/inner_glow_size_one_tests.rs, crates/pc-gpu/src/fx.rs, crates/pc-gpu/tests/gpu/parity.rs",
           "licence": "MIT OR Apache-2.0",
@@ -14064,7 +14064,7 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "Layer Style: Satin's Invert flips the result after the contour (#14981)",
+          "used_for": "Layer Style: Satin's Invert flips the result after the contour (#14981) (adapted: the GPU satin stage asks fs_mfinish for a new after-contour invert, p0.y = 2; our contours have no corner flags, so the Gaussian test checks the opposite relation instead of upstream's measured column)",
           "commit": "b84eb0fc744c88e8546aa353b95294118af539ad",
           "ours": "crates/pc-compose/src/effects.rs, crates/pc-compose/src/effects/satin_invert_contour_tests.rs, crates/pc-gpu/src/fx.rs, crates/pc-gpu/src/compose.wgsl",
           "licence": "MIT OR Apache-2.0",
@@ -14106,7 +14106,7 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "fix(compose): fade split Blend If points over both ends in 8-bit documents (#14855)",
+          "used_for": "fix(compose): fade split Blend If points over both ends in 8-bit documents (#14855) (adapted: to our Blend If kernel, the 8-bit flag rides in p0.y, not p4.z)",
           "commit": "9841d0f88606cc0e09cf7f2f2630620b9d6487c3",
           "ours": "crates/pc-doc/src/blend_if.rs, crates/pc-compose/src/lib.rs, crates/pc-compose/src/tests.rs, crates/pc-gpu/src/compose.wgsl, crates/pc-gpu/src/plan.rs",
           "licence": "MIT OR Apache-2.0",
@@ -14134,7 +14134,7 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "fix(color): keep shared dither noise below one",
+          "used_for": "fix(color): keep shared dither noise below one (adapted: the WGSL dither_noise also divides by 65536, which upstream left at 65535, so GPU gradients keep matching the CPU)",
           "commit": "473b0a6d74e52b7f9c48a39be49d3ee4f7ff03ee",
           "ours": "crates/pc-color/src/lib.rs, crates/pc-gpu/src/compose.wgsl",
           "licence": "MIT OR Apache-2.0",
@@ -14148,7 +14148,7 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "fix(engine): retain centered profile dither bins",
+          "used_for": "fix(engine): retain centered profile dither bins (adapted: the threshold moves into its own threshold function with a test of the lowest and highest bins)",
           "commit": "3109c80fc6669721e5960ff5a6275a3c3e8bfb41",
           "ours": "crates/pc-engine/src/color_cmds/profile_dither.rs",
           "licence": "MIT OR Apache-2.0",
@@ -14173,6 +14173,20 @@
             "licenses/photocraft-NOTICE"
           ],
           "url": "https://github.com/storytold/photocraft/commit/3da8da9955407461be55f031468404231d85d794"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "GPU parity: a bevel gloss contour that starts at 100 % (#7360)",
+          "commit": "46d48523a7f2e1f90e4c0cc3f479e40df52a41c6",
+          "ours": "crates/pc-gpu/tests/gpu/parity.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/46d48523a7f2e1f90e4c0cc3f479e40df52a41c6"
         },
         {
           "name": "LightCraft",
