@@ -223,6 +223,28 @@ fn five_commits_end_with_two_ports_a_conflict_a_test_failure_and_a_blocked_commi
 }
 
 #[test]
+fn a_branch_main_moved_away_from_is_cut_again_from_main_with_the_same_ports() -> Result<()> {
+    let f = Fixture::new("auto-port-diverged");
+    let [clean, merged, ..] = five_commits(&f);
+    f.auto_port(&mut FakeChecks::default())?;
+    write_file(&f.ours, "notes.txt", "merged while the pull request was open\n");
+    let main = commit_all(&f.ours, "Unrelated merge");
+    git(&f.ours, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+    let (_, needs_help) = f.auto_port(&mut FakeChecks::default())?;
+    assert!(needs_help);
+    assert_eq!(git(&f.ours, &["merge-base", BRANCH, "origin/main"]), main, "the branch starts at the new main");
+    let ported = format!(
+        "Record PhotoCraft commits auto-port did not port\nPort photocraft {}: Fix blur start\nPort photocraft {}: Fix sharpen start",
+        &merged[..12],
+        &clean[..12]
+    );
+    assert_eq!(git(&f.ours, &["log", "--format=%s", &format!("origin/main..{BRANCH}")]), ported);
+    assert_eq!(f.ledger().len(), 3, "{:?}", f.ledger());
+    Ok(())
+}
+
+#[test]
 fn a_run_killed_during_a_batch_ends_as_an_uninterrupted_run_once_rerun() -> Result<()> {
     let f = Fixture::new("auto-port-killed");
     let commits = five_commits(&f);

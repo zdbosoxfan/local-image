@@ -203,9 +203,10 @@ fn auto_port(root: &Path, upstream: &'static Upstream, options: &Options, checks
 }
 
 /// Checks out `auto-port/<repo>` and returns the branch start (the `BASE` commit) and its last
-/// tested commit. The branch is cut from `BASE` unless it already descends from it, and one that
-/// `BASE` has merged moves up to it. Ports after the last tested commit are dropped; without a
-/// tested commit between `BASE` and the tip, every port is.
+/// tested commit. The branch is cut from `BASE` unless it already descends from it: one that
+/// `BASE` has merged moves up to it, and one that has diverged from it is cut again, its ports and
+/// ledger rows walked again from the ledger on `BASE`. Ports after the last tested commit are
+/// dropped; without a tested commit between `BASE` and the tip, every port is.
 fn enter_branch(root: &Path, upstream: &Upstream) -> Result<(String, String)> {
     let key = upstream.key;
     let branch = format!("auto-port/{key}");
@@ -226,8 +227,6 @@ fn enter_branch(root: &Path, upstream: &Upstream) -> Result<(String, String)> {
             reset_hard(root, &tested)?;
             tested
         }
-        // Its ledger rows and ports live only on the branch; a new one walks their commits again.
-        Some(tip) if !is_ancestor(root, &tip, &base)? => bail!("{branch} has diverged from {BASE}; delete it, then rerun"),
         _ => {
             git_out(root, &["checkout", "--quiet", "-B", &branch, &base])?;
             base.clone()

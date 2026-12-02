@@ -18,7 +18,8 @@
 #
 # A branch on origin is replaced only when that loses nothing: it is missing, the new branch or
 # origin/main contains it, or it is what this checkout last pushed (refs/auto-port-pushed/<repo>;
-# auto-port rewrites a branch when it drops a port that broke tests). A branch with commits someone
+# auto-port rewrites a branch when it drops a port that broke tests, and cuts it again from
+# origin/main when main moved on without merging it). A branch with commits someone
 # else pushed is left as it is, and the script exits 1 after delivering the others.
 set -euo pipefail
 
