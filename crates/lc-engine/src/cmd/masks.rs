@@ -999,7 +999,9 @@ pub fn specs() -> Vec<CommandSpec> {
                     s.quick_segment_later(id, vec![(mid, k, *run)], true);
                     out["pending"] = json!(true);
                 }
-                if p.get("at").is_some() && let Some(offer) = s.offer_use_on_all(id, (mid, k), &carried) {
+                if p.get("at").is_some()
+                    && let Some(offer) = s.offer_use_on_all(id, (mid, k), &carried)
+                {
                     out["useOnAll"] = json!({"photos": offer.others.iter().map(|p| p.0).collect::<Vec<_>>(), "count": offer.others.len() + 1});
                 }
                 Ok(out)

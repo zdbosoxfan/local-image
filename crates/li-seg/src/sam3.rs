@@ -58,8 +58,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context, Result, ensure};
 
 use crate::ort::{self, Data, Output, Session, Tensor};
-use people::Person;
 use crate::{ArtifactIdentity, Companion, Group, ModelSpec, Task, companion_path, installed_bytes, model_path, verified_bytes};
+use people::Person;
 
 /// The model's square.
 pub const SIDE: usize = 1008;

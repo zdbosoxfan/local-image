@@ -235,7 +235,9 @@ impl QuickRun {
             _ => None,
         };
         let seg = match &seen {
-            Some((seen, _)) if !whole.is_empty() => model.find(seen, &whole, who.as_ref().map(|(all, i, _)| (all, *i)), cancel).map_err(|e| format!("{e:#}"))?,
+            Some((seen, _)) if !whole.is_empty() => {
+                model.find(seen, &whole, who.as_ref().map(|(all, i, _)| (all, *i)), cancel).map_err(|e| format!("{e:#}"))?
+            }
             _ => None,
         };
         let detail = match self.detail_render {
@@ -625,7 +627,20 @@ impl Session {
                     Err(why) => (Err(why), vec![], None),
                 };
                 let (provider, secs) = model.ran(started);
-                fills.push(crate::enhance::MaskFill { geometry, source, raw, shape, mask, comp, seg, detail, person, provider, secs, new_mask: new_masks });
+                fills.push(crate::enhance::MaskFill {
+                    geometry,
+                    source,
+                    raw,
+                    shape,
+                    mask,
+                    comp,
+                    seg,
+                    detail,
+                    person,
+                    provider,
+                    secs,
+                    new_mask: new_masks,
+                });
             }
             Ok(crate::enhance::Outcome::Masks(fills))
         });
@@ -659,13 +674,19 @@ impl Session {
             let Some(PersonRan::Asks(ask)) = &f.person else { continue };
             self.mask_people.asks.insert((id, f.mask, f.comp), ask.clone());
             let (provider, secs, asked) = (f.provider.clone(), f.secs, f.new_mask);
-            asks.push(Landed { photo: id, mask: f.mask, comp: f.comp, name: shape_name(&f.shape), provider, secs, asked, empty: true, ask: Some(ask.clone()) });
+            asks.push(Landed {
+                photo: id,
+                mask: f.mask,
+                comp: f.comp,
+                name: shape_name(&f.shape),
+                provider,
+                secs,
+                asked,
+                empty: true,
+                ask: Some(ask.clone()),
+            });
         }
-        let no_sky: Vec<(u32, usize)> = fills
-            .iter()
-            .filter(|f| no_sky_found(f) && unchanged(f))
-            .map(|f| (f.mask, f.comp))
-            .collect();
+        let no_sky: Vec<(u32, usize)> = fills.iter().filter(|f| no_sky_found(f) && unchanged(f)).map(|f| (f.mask, f.comp)).collect();
         let (changed, errors) = self.apply_mask_fills(id, fills);
         let d = self.develop_of(id).unwrap_or_default();
         let shape_at = |mask: u32, comp: usize| d.masks.iter().find(|m| m.id == mask).and_then(|m| m.components.get(comp)).map(|c| &c.shape);
@@ -820,7 +841,8 @@ impl TestMasker {
                     })
                     .collect();
                 let band = |rgb| Band { mean: lab(rgb), std: [2.0; 3], fill: 0.8 };
-                let signature = Signature::colors([band([220, 180, 150]), band(p.clothes), band(p.clothes)], fw.hypot(fh) / 2f32.sqrt()).expect("finite");
+                let signature =
+                    Signature::colors([band([220, 180, 150]), band(p.clothes), band(p.clothes)], fw.hypot(fh) / 2f32.sqrt()).expect("finite");
                 Person { face: p.face, score: 0.9, body: Some(body), signature, at: [(x0 + x1) / 2.0, (y0 + y1) / 2.0] }
             })
             .collect()

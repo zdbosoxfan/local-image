@@ -220,10 +220,7 @@ fn a_part_of_one_person_keeps_to_them() {
     let over: Vec<&Instance> = bodies.iter().collect();
     let everyone = people(&faces, &over, &img, (400, 400));
     // Each one's top, and a top found over both of them.
-    let tops = vec![
-        body([0.15, 0.25, 0.35, 0.95], [0.15, 0.25, 0.35, 0.95], 0.9),
-        body([0.65, 0.25, 0.85, 0.95], [0.65, 0.25, 0.85, 0.95], 0.9),
-    ];
+    let tops = vec![body([0.15, 0.25, 0.35, 0.95], [0.15, 0.25, 0.35, 0.95], 0.9), body([0.65, 0.25, 0.85, 0.95], [0.65, 0.25, 0.85, 0.95], 0.9)];
     let first = kept("upper body clothing", &tops, &faces, &over, &everyone, &everyone[0]);
     assert!(value_at(&first, [0.25, 0.5]) > 0.8 && value_at(&first, [0.75, 0.5]) < 0.1);
     let second = kept("upper body clothing", &tops, &faces, &over, &everyone, &everyone[1]);

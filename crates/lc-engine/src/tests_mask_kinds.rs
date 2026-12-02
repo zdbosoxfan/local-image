@@ -351,7 +351,12 @@ fn a_people_part_is_of_the_person_picked() {
     assert!((pick.at.x - 0.75).abs() < 1e-6 && (pick.at.y - 0.25).abs() < 1e-6, "the click on the body takes their face: {:?}", pick.at);
     assert!(pick.signature.is_some());
     assert_eq!(pick.picture, Some(crate::enhance::source_hash(s.catalog.photo(id).unwrap())));
-    assert!(s.execute("mask.addComponent", &json!({"kind": "people", "phrase": "hair", "at": [0.5, 0.1]})).unwrap_err().to_string().contains("no one there"));
+    assert!(
+        s.execute("mask.addComponent", &json!({"kind": "people", "phrase": "hair", "at": [0.5, 0.1]}))
+            .unwrap_err()
+            .to_string()
+            .contains("no one there")
+    );
 
     s.execute("mask.people.set", &json!({"component": 0, "at": [0.25, 0.25]})).unwrap();
     assert_eq!(s.undo_entry().unwrap().label, "Change Person");

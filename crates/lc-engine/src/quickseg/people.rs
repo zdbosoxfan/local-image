@@ -146,7 +146,8 @@ impl Session {
         if let Some(seen) = self.mask_people.seen.as_ref().filter(|seen| seen.photo == id && seen.key == key) {
             return Ok(Some(faces(&seen.people, seen.aspect)));
         }
-        let model = self.quick_model(super::Kind::Parts).ok_or("The SAM 3 people model is not installed: download it in Settings › AI › On-device Tools")?;
+        let model =
+            self.quick_model(super::Kind::Parts).ok_or("The SAM 3 people model is not installed: download it in Settings › AI › On-device Tools")?;
         settings.spots.clear();
         let render = self.preview_job(id, super::INPUT_EDGE, super::INPUT_EDGE, false, &settings).ok_or("no such photo")?;
         if !self.segmenter.background {
@@ -181,7 +182,11 @@ impl Session {
     pub fn people_asks(&self, id: PhotoId) -> Vec<(u32, usize, &PeopleAsk)> {
         let d = self.develop_of(id).unwrap_or_default();
         let asking = |m: u32, c: usize| {
-            d.masks.iter().find(|x| x.id == m).and_then(|x| x.components.get(c)).is_some_and(|x| matches!(x.shape, MaskShape::People { seg: None, .. }))
+            d.masks
+                .iter()
+                .find(|x| x.id == m)
+                .and_then(|x| x.components.get(c))
+                .is_some_and(|x| matches!(x.shape, MaskShape::People { seg: None, .. }))
         };
         let mut asks: Vec<_> =
             self.mask_people.asks.iter().filter(|((p, m, c), _)| *p == id && asking(*m, *c)).map(|((_, m, c), a)| (*m, *c, a)).collect();
@@ -218,7 +223,8 @@ impl Session {
     /// is settled there as for any pasted shape. The photos changed.
     pub(crate) fn use_person_on_all(&mut self, (mask, comp): (u32, usize)) -> Result<Vec<PhotoId>, String> {
         let id = self.active().ok_or("no active photo")?;
-        let offer = self.mask_people.offer.clone().filter(|o| (o.photo, o.mask, o.comp) == (id, mask, comp)).ok_or("no person to use on other photos")?;
+        let offer =
+            self.mask_people.offer.clone().filter(|o| (o.photo, o.mask, o.comp) == (id, mask, comp)).ok_or("no person to use on other photos")?;
         let d = self.develop_of(id).ok_or("no such photo")?;
         let shape = d.masks.iter().find(|m| m.id == mask).and_then(|m| m.components.get(comp)).map(|c| c.shape.clone());
         let Some(MaskShape::People { pick: Some(pick), .. }) = shape else { return Err("the component has no person".into()) };
