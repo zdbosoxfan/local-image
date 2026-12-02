@@ -66,6 +66,9 @@ pub(crate) enum Tag {
     /// Object clicks and boxes on component `comp` of mask `mask`. `live`: a box still being
     /// dragged; the last result of a drag ends its one undo step.
     Clicks { photo: PhotoId, mask: u32, comp: usize, hint: Vec<Point>, exclude: Vec<Point>, boxes: Vec<[Point; 2]>, live: bool },
+    /// An Object's clicks and boxes pasted, synced or applied from a preset onto their photo:
+    /// filled in while the component still holds them and nothing selected.
+    Transferred(PendingClicks),
 }
 
 /// Object clicks and boxes sent to the worker and not applied yet (background mode): further
@@ -272,6 +275,15 @@ impl Session {
         Ok(())
     }
 
+    /// Background mode: queue the Object `picks` pasted, synced or applied from a preset; the
+    /// selection is filled in by [`Session::segment_poll`] (one "AI Mask" step), so the app's
+    /// thread never waits for the model.
+    pub(crate) fn segment_transferred_later(&mut self, picks: PendingClicks) -> Result<(), String> {
+        self.object_model()?;
+        let kind = worker::Kind::Prompts(prompts(&clicks_of(&picks.hint, &picks.exclude), &picks.boxes));
+        self.segment_queue(picks.photo, kind, Tag::Transferred(picks))
+    }
+
     /// Apply finished background requests (to masks that haven't changed since) and collect
     /// their messages. Cheap when nothing is pending: call it every frame.
     pub fn segment_poll(&mut self) -> Polled {
@@ -321,7 +333,36 @@ impl Session {
                     polled.messages.push(e);
                 }
             }
+            Tag::Transferred(picks) => {
+                let filled = o.result.and_then(|seg| match seg {
+                    Some(seg) => self.fill_transferred(picks, seg).map_err(|e| e.to_string()),
+                    None => Ok(false),
+                });
+                match filled {
+                    Ok(filled) => polled.changed |= filled,
+                    // as when the recompute waited: the source photo's selection does not fit, so it stays empty
+                    Err(e) => log::warn!("{}: {e}", crate::quickseg::QUICK_LABEL),
+                }
+            }
         }
+    }
+
+    /// Fill a transferred Object with `seg` when its component still holds `picks` and nothing
+    /// selected. Whether it did.
+    fn fill_transferred(&mut self, picks: PendingClicks, seg: SegMask) -> crate::Result<bool> {
+        let Some(d) = self.develop_of(picks.photo) else { return Ok(false) };
+        let mut d = (*d).clone();
+        let Some(c) = d.masks.iter_mut().find(|m| m.id == picks.mask).and_then(|m| m.components.get_mut(picks.comp)) else { return Ok(false) };
+        match &mut c.shape {
+            MaskShape::Object { hint, exclude, boxes, seg: s @ None, .. }
+                if *hint == picks.hint && *exclude == picks.exclude && *boxes == picks.boxes =>
+            {
+                *s = Some(seg);
+            }
+            _ => return Ok(false),
+        }
+        self.set_develop(picks.photo, d, crate::quickseg::QUICK_LABEL)?;
+        Ok(true)
     }
 
     /// Component `comp` of mask `mask` on photo `id` becomes the Object `picks` and `seg` select

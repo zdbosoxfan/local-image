@@ -358,7 +358,8 @@ impl QuickStart {
 
 impl Session {
     /// Recompute only incoming AI selections on this photo. Existing target masks stay intact.
-    /// In background mode the quick models run as one job and fill the masks when it is done.
+    /// In background mode the quick models run as one job and fill the masks when it is done, and
+    /// Object selections are found on the SAM 2.1 worker.
     pub(crate) fn refresh_transferred_masks(&mut self, id: PhotoId, settings: &mut lightcraft_develop::DevelopSettings, first: usize) {
         let input_settings = settings.clone();
         let mut later = Vec::new();
@@ -388,8 +389,20 @@ impl Session {
                 if hint.is_empty() && boxes.is_empty() {
                     continue;
                 }
-                let clicks = crate::segment::clicks_of(hint, exclude);
-                if let Err(why) = self.segment_clicks(id, &clicks, boxes).map(|s| *seg = Some(s)) {
+                let done = if self.segmenter.background {
+                    let picks = crate::segment::PendingClicks {
+                        photo: id,
+                        mask: mask.id,
+                        comp: index,
+                        hint: hint.clone(),
+                        exclude: exclude.clone(),
+                        boxes: boxes.clone(),
+                    };
+                    self.segment_transferred_later(picks)
+                } else {
+                    self.segment_clicks(id, &crate::segment::clicks_of(hint, exclude), boxes).map(|s| *seg = Some(s))
+                };
+                if let Err(why) = done {
                     log::warn!("{QUICK_LABEL}: {why}");
                 }
             }

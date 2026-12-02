@@ -232,6 +232,26 @@ fn pasted_people_parts_are_found_again() {
     assert_eq!(s.develop_of(a).unwrap().masks[0].components[0].shape, *pasted);
 }
 
+/// In the app a pasted Object is found again on the model's worker: the paste does not wait for
+/// it, and the selection lands after.
+#[test]
+fn a_pasted_object_is_found_again_in_the_background() {
+    let mut s = Session::with_test_masker();
+    let b = lightcraft_catalog::PhotoId(2);
+    s.execute("mask.add", &json!({"kind": "object", "points": [[0.5, 0.5]]})).unwrap();
+    s.segmenter.background = true;
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    s.selection = crate::Selection::single(b);
+    s.execute("develop.paste", &json!({})).unwrap();
+    let object = |s: &Session| s.develop_of(b).unwrap().masks[0].components[0].shape.clone();
+    assert!(matches!(object(&s), MaskShape::Object { seg: None, .. }));
+    while s.segmenter.busy() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(s.segment_poll().changed);
+    assert!(matches!(object(&s), MaskShape::Object { seg: Some(_), .. }));
+}
+
 /// The on-device models are listed with their group and whether they are installed.
 #[test]
 fn on_device_models_are_listed() {
