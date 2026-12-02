@@ -87,10 +87,30 @@ fn keyboard_blocked(app: &LightcraftApp, ctx: &egui::Context) -> bool {
         || app.ui.people.merge.is_some()
 }
 
+/// The pointer coming onto the photo takes the keyboard back from a panel widget (a value field
+/// left open, a Tab-focused control), so shortcuts act on the photo again (Greycard note 064).
+/// This runs before the panels draw, so an open value field sees the blur and commits as on a
+/// click elsewhere. Only on entry: a guide focused on the photo keeps its keys.
+fn take_keys_on_entry(app: &LightcraftApp, ctx: &egui::Context, blocked: bool) {
+    let on_photo = (app.ui.fullscreen || matches!(app.ui.view, crate::state::ViewMode::Detail))
+        && app.canvas_rect.is_some_and(|r| ctx.rect_contains_pointer(egui::LayerId::background(), r));
+    let was = ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(egui::Id::new("pointerOnPhoto")), on_photo));
+    if on_photo
+        && !was
+        && !blocked
+        && !crate::panels::detail::guided::focused(app, ctx)
+        && let Some(focused) = ctx.memory(|m| m.focused())
+    {
+        ctx.memory_mut(|m| m.surrender_focus(focused));
+    }
+}
+
 pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
     // Space held over a tool ends when the key is up, whoever has the keyboard by then
     crate::space_hand::tick(app, ctx);
-    if keyboard_blocked(app, ctx) {
+    let blocked = keyboard_blocked(app, ctx);
+    take_keys_on_entry(app, ctx, blocked);
+    if blocked {
         return;
     }
     crate::panels::layer_bar::keyboard(app, ctx);
