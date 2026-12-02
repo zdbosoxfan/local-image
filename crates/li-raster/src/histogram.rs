@@ -186,8 +186,8 @@ pub fn clipping(pixel: [f32; 4]) -> (u8, u8) {
     (shadows, highlights)
 }
 
-/// Histogram of a display-encoded 8-bit image (what Develop's Histogram panel shows): the
-/// [`RgbHistogram::from_srgb8_preview`] counts as `u32` bins plus summary statistics.
+/// Histogram of a display-encoded image as `u32` bins plus summary statistics: of an 8-bit
+/// stand-in ([`Histogram::of_srgb8`]) or of a render's unquantized values ([`crate::scope`]).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Histogram {
     pub r: Vec<u32>,
@@ -201,7 +201,10 @@ impl Histogram {
     pub const BINS: usize = BINS;
 
     pub fn of_srgb8(img: &Rgba8) -> Histogram {
-        let h = RgbHistogram::from_srgb8_preview(&img.data, img.width, img.height);
+        Histogram::of_rgb(&RgbHistogram::from_srgb8_preview(&img.data, img.width, img.height))
+    }
+
+    pub fn of_rgb(h: &RgbHistogram) -> Histogram {
         let counts = |bins: &[u64]| bins.iter().map(|&count| u32::try_from(count).unwrap_or(u32::MAX)).collect();
         Histogram {
             r: counts(&h.channels[0]),

@@ -430,7 +430,7 @@ fn library_navigation_held_original_draws_before_then_returns_to_edit() {
         h.app
             .renderer
             .textures
-            .insert(slot, Tex { key: 0, photo: PhotoId(1), tex, size: [60, 40], histogram: None, ms: 0., quick: None, pixels: Some(pixels) });
+            .insert(slot, Tex { key: 0, photo: PhotoId(1), tex, size: [60, 40], histogram: None, vectorscope: None, ms: 0., quick: None, pixels: Some(pixels) });
     }
     let pixel = |h: &Harness| {
         let c = h.app.canvas_rect.unwrap().center();

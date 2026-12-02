@@ -139,6 +139,7 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     // in grids S expands/collapses stacks (the engine command it shadows)
     ("view.softProof", "Soft Proofing", Some("S"), "View"),
     ("view.histogram", "Histogram", None, "View"),
+    ("view.vectorscope", "Vectorscope", None, "View"),
     ("view.maskOverlay", "Show Mask Overlay", Some("O"), "View"),
     // Shift+O in the Masking panel (elsewhere it cycles the crop overlay)
     ("view.maskOverlayMode", "Cycle Mask Overlay Mode", None, "View"),
@@ -630,6 +631,10 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
         }
         "view.histogram" => {
             app.ui.histogram = !app.ui.histogram;
+            Ok(Value::Null)
+        }
+        "view.vectorscope" => {
+            app.ui.vectorscope = !app.ui.vectorscope;
             Ok(Value::Null)
         }
         "view.maskOverlay" => {

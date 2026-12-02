@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 
 use li_raster::Histogram;
+use li_raster::vectorscope::Vectorscope;
 use lightcraft_catalog::PhotoId;
 use lightcraft_engine::Session;
 use lightcraft_engine::media::{QuickJob, QuickSource, RenderJob, RenderResult};
@@ -83,6 +84,7 @@ pub struct Tex {
     pub tex: egui::TextureHandle,
     pub size: [usize; 2],
     pub histogram: Option<Histogram>,
+    pub vectorscope: Option<Vectorscope>,
     pub ms: f64,
     /// Set for stand-ins: where the image came from.
     pub quick: Option<QuickSource>,
@@ -796,6 +798,7 @@ impl Renderer {
                     t.photo = r.photo;
                     t.size = [img.width, img.height];
                     t.histogram = Some(rendered.histogram);
+                    t.vectorscope = Some(rendered.vectorscope);
                     t.ms = ms;
                     t.quick = r.quick;
                 }
@@ -809,6 +812,7 @@ impl Renderer {
                             tex,
                             size: [img.width, img.height],
                             histogram: Some(rendered.histogram),
+                            vectorscope: Some(rendered.vectorscope),
                             ms,
                             quick: r.quick,
                             pixels,

@@ -19,7 +19,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Weak};
 
-use li_raster::{Histogram, RgbFrame, Rgba8};
+use li_raster::{RgbFrame, Rgba8};
 use lightcraft_catalog::{MediaKind, Photo, PhotoId, Source};
 use lightcraft_develop::{DevelopSettings, Upright};
 use lightcraft_geom::Homography;
@@ -686,14 +686,13 @@ impl RenderJob {
             && let Some(img) = cache.get_at(self.cache_generation, *key)
         {
             let image = Arc::unwrap_or_clone(img);
-            let histogram = Histogram::of_srgb8(&image);
             return RenderResult {
                 request_id: self.request_id,
                 source_key: self.source_key,
                 photo: self.photo,
                 level: self.level,
                 key: self.key,
-                rendered: Ok(Rendered { image, histogram, deep: None }),
+                rendered: Ok(Rendered::stand_in(image)),
                 loaded: None,
                 quick: None,
                 proof_monitor: None,
@@ -940,10 +939,7 @@ impl QuickJob {
             quick,
             proof_monitor: None,
         };
-        let rendered = |image: Rgba8| {
-            let histogram = Histogram::of_srgb8(&image);
-            Ok(Rendered { image, histogram, deep: None })
-        };
+        let rendered = |image: Rgba8| Ok(Rendered::stand_in(image));
         for (cache, k) in &self.cached {
             if let Some(img) = cache.get(*k) {
                 return done(rendered(Arc::unwrap_or_clone(img)), Some(QuickSource::Cached));

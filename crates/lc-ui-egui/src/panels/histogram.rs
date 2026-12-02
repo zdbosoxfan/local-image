@@ -7,7 +7,12 @@ use lightcraft_catalog::PhotoId;
 use lightcraft_develop::{ControlSpec, controls};
 use serde_json::json;
 
-use crate::{LightcraftApp, render::Slot, theme::Tokens, widgets::register};
+use crate::{
+    LightcraftApp,
+    render::{Slot, Tex},
+    theme::Tokens,
+    widgets::register,
+};
 
 pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     let t = Tokens::get(ui.ctx());
@@ -31,13 +36,7 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
         ui.painter().rect_filled(active.zone.rect(plot), 0.0, tint.gamma_multiply(if active.dragging { 0.75 } else { 0.45 }));
     }
     // Borrow cached bins: no image-sized work or per-frame histogram allocation.
-    let hist = app
-        .renderer
-        .textures
-        .get(&Slot::Main)
-        .filter(|t| t.photo == id)
-        .and_then(|t| t.histogram.as_ref())
-        .or_else(|| app.renderer.textures.get(&Slot::Thumb(id)).and_then(|t| t.histogram.as_ref()));
+    let hist = shown(app, id, |t| t.histogram.as_ref());
     let view = hist.map(|h| li_ui_kit::histogram::Histogram::u32([&h.r, &h.g, &h.b], Some(&h.luma)));
     li_ui_kit::histogram::paint_library_contents(ui, r, view, hist.map_or((0.0, 0.0), |h| h.clipping()), app.ui.show_clipping);
     let p = ui.painter();
@@ -62,6 +61,24 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             p.text(pos2(x, y), align, s, t.font(12.5), t.text_label);
         }
     }
+}
+
+/// The vectorscope of the render the histogram reads: hue around the circle, saturation outwards,
+/// in the view's output primaries.
+pub(super) fn vectorscope(app: &LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
+    let width = ui.available_width().max(1.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, width.min(VECTORSCOPE_HEIGHT)), egui::Sense::hover());
+    register(ui.ctx(), "vectorscope", rect);
+    let tokens = li_ui_kit::library::get(ui.ctx());
+    li_ui_kit::vectorscope::paint(ui.painter(), rect, shown(app, id, |t| t.vectorscope.as_ref()), false, true, &tokens);
+}
+
+const VECTORSCOPE_HEIGHT: f32 = 200.0;
+
+/// `field` of the main view's render of `id`, else of its thumbnail.
+fn shown<'a, T>(app: &'a LightcraftApp, id: PhotoId, field: impl Fn(&'a Tex) -> Option<&'a T>) -> Option<&'a T> {
+    let main = app.renderer.textures.get(&Slot::Main).filter(|t| t.photo == id).and_then(&field);
+    main.or_else(|| app.renderer.textures.get(&Slot::Thumb(id)).and_then(&field))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

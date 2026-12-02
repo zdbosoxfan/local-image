@@ -68,6 +68,7 @@ pub mod patches;
 pub mod primary;
 pub mod profiles;
 pub mod redeye;
+mod scope;
 pub mod source_color;
 pub mod spots;
 pub mod straighten;
@@ -87,6 +88,8 @@ use std::any::Any;
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
+use li_raster::vectorscope::Vectorscope;
+use scope::ScopeSamples;
 use li_raster::{GrayFrame, Histogram, RgbFrame, Rgba8, par_rows};
 
 pub use tone::ToneMap;
@@ -348,9 +351,20 @@ impl RenderRequest {
 pub struct Rendered {
     /// The result, 8-bit (for deep renders: `deep` reduced to 8 bits, display-encoded).
     pub image: Rgba8,
+    /// Histogram and vectorscope of the display values before 8-bit quantization (see
+    /// [`li_raster::scope`]); of `image` itself only for a [`Rendered::stand_in`].
     pub histogram: Histogram,
+    pub vectorscope: Vectorscope,
     /// The high-bit-depth result when [`RenderRequest::depth`] asks for one.
     pub deep: Option<DeepImage>,
+}
+
+impl Rendered {
+    /// An 8-bit image that stands in for a render (a cached or quick result), with scopes of its
+    /// own pixels.
+    pub fn stand_in(image: Rgba8) -> Rendered {
+        Rendered { histogram: Histogram::of_srgb8(&image), vectorscope: li_raster::scope::vectorscope_of_rgba8(&image), image, deep: None }
+    }
 }
 
 /// Everything the per-pixel stage needs, precomputed at output resolution.
@@ -791,9 +805,7 @@ pub fn render_cached_checked(
 }
 
 fn empty_render() -> Rendered {
-    let image = Rgba8::new(0, 0);
-    let histogram = Histogram::of_srgb8(&image);
-    Rendered { image, histogram, deep: None }
+    Rendered::stand_in(Rgba8::new(0, 0))
 }
 
 enum Src<'a> {
@@ -915,13 +927,15 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
 fn finish_stack(prep: &Prepared, plan: &Plan<'_>, info: &SourceInfo, req: &RenderRequest, diagnostic: Option<&GrayFrame>) -> Rendered {
     // the photo's LUT profile: the Output pass doesn't apply it again, but leaves out the output knee
     let neutral = DevelopSettings { profile: plan.settings.profile.clone(), ..DevelopSettings::default() };
-    let deep = (req.depth != OutputDepth::U8)
-        .then(|| finish::finish_deep_mode(prep, &neutral, &plan.frame, info, req.space, req.depth, req.proof.clone(), finish::FinishMode::Output));
+    let samples = ScopeSamples::new(plan.w, plan.h);
+    let deep = (req.depth != OutputDepth::U8).then(|| {
+        finish::finish_deep_mode(prep, &neutral, &plan.frame, info, req.space, req.depth, req.proof.clone(), finish::FinishMode::Output, Some(&samples))
+    });
     let mut image = deep.as_ref().map_or_else(
-        || finish::finish_mode(prep, &neutral, &plan.frame, info, req.space, req.proof.clone(), finish::FinishMode::Output),
+        || finish::finish_mode(prep, &neutral, &plan.frame, info, req.space, req.proof.clone(), finish::FinishMode::Output, Some(&samples)),
         DeepImage::to_rgba8,
     );
-    let histogram = Histogram::of_srgb8(&image);
+    let (histogram, vectorscope) = samples.scopes(req.space);
     if req.depth == OutputDepth::U8 {
         let mask = if diagnostic.is_some() {
             None
@@ -938,24 +952,23 @@ fn finish_stack(prep: &Prepared, plan: &Plan<'_>, info: &SourceInfo, req: &Rende
         };
         visualize::apply(&mut image, req.overlay, plan, diagnostic.or(mask.as_ref()));
     }
-    Rendered { image, histogram, deep }
+    Rendered { image, histogram, vectorscope, deep }
 }
 
 fn finish_prepared(prep: &Prepared, plan: &Plan<'_>, info: &SourceInfo, req: &RenderRequest) -> Rendered {
     let s = &*plan.settings;
     let frame = &plan.frame;
+    let samples = ScopeSamples::new(plan.w, plan.h);
     if req.depth != OutputDepth::U8 {
-        let deep = finish::finish_deep(prep, s, frame, info, req.space, req.depth, req.proof.clone());
-        let image = deep.to_rgba8();
-        let histogram = Histogram::of_srgb8(&image);
-        return Rendered { image, histogram, deep: Some(deep) };
+        let deep = finish::finish_deep(prep, s, frame, info, req.space, req.depth, req.proof.clone(), Some(&samples));
+        let (histogram, vectorscope) = samples.scopes(req.space);
+        return Rendered { image: deep.to_rgba8(), histogram, vectorscope, deep: Some(deep) };
     }
-    let image = finish::finish(prep, s, frame, info, req.space, req.proof.clone());
-    let histogram = Histogram::of_srgb8(&image);
-    let mut image = image;
+    let mut image = finish::finish(prep, s, frame, info, req.space, req.proof.clone(), Some(&samples));
+    let (histogram, vectorscope) = samples.scopes(req.space);
     let mask = overlay_alpha(req.overlay, plan, prep, info);
     visualize::apply(&mut image, req.overlay, plan, mask.as_ref());
-    Rendered { image, histogram, deep: None }
+    Rendered { image, histogram, vectorscope, deep: None }
 }
 
 /// The colour a colour-range mask would sample at normalized image point `p` (OkLab of the
