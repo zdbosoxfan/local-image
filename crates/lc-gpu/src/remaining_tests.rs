@@ -498,6 +498,62 @@ fn native_calibration_negative_hdr_and_zero_luminance_match() {
 }
 
 #[test]
+fn native_camera_profile_tables_match() {
+    use li_color::profile::{HsvTable, ProfileLook};
+    use lightcraft_pipeline::local::ProfileStage;
+    let gpu_device = device();
+    let g = &*gpu_device;
+    let _scope = crate::ctx::RenderScope::new(g);
+    // The value scale does not depend on hue, which is undefined at grey.
+    let table = |h: usize, s: usize, v: usize, srgb_value: bool, k: f32| HsvTable {
+        hue_divisions: h,
+        sat_divisions: s,
+        val_divisions: v,
+        data: (0..v)
+            .flat_map(|vi| (0..h).flat_map(move |hi| (0..s).map(move |si| (vi, hi, si))))
+            .map(|(vi, hi, si)| [k * (hi as f32 - 2.0), 0.8 + 0.07 * ((hi + si) % 5) as f32, 0.85 + 0.06 * ((vi + si) % 4) as f32])
+            .collect(),
+        srgb_value,
+    };
+    let samples = [
+        [0.0; 3],
+        [0.18; 3],
+        [1e-6; 3],
+        [0.95, 0.97, 0.99],
+        [0.9, 0.05, 0.06],
+        [0.2, 0.05, 0.3],
+        [0.3, 0.6, 0.1],
+        [-0.2, 0.1, 0.3],
+        [3.0, 1.0, 0.2],
+        [8.0, 2.0, -0.5],
+    ];
+    let mut cx = Cx::new(g);
+    let img = g.upload(samples.as_flattened());
+    for srgb_value in [false, true] {
+        let look = ProfileLook {
+            hue_sat_map: [Some(table(6, 4, 3, srgb_value, 4.0)), None],
+            look_table: Some(table(5, 3, 4, srgb_value, -6.0)),
+            ..Default::default()
+        };
+        for (exposure, baseline_gain) in [(0.0, 1.0), (-1.0, 1.6), (1.5, 0.7)] {
+            let info = SourceInfo { raw: true, baseline_gain, camera_profile: Some(Arc::new(look.clone())), ..Default::default() };
+            let s = DevelopSettings { light: lightcraft_develop::Light { exposure, ..Default::default() }, ..Default::default() };
+            let stage = ProfileStage::of(&info, &s).expect("a profile with both tables");
+            let (p, entries) = stage.gpu_words();
+            let tables = g.upload(&entries);
+            let out = g.buffer(samples.len() * 3);
+            map(&mut cx, "profile_tables", samples.len(), &p, [Some(&img), Some(&tables), None], &out);
+            for (rgb, actual) in samples.iter().zip(cx.read_rgb(&out, samples.len(), 1).data) {
+                let expected = stage.apply(*rgb);
+                for (a, b) in expected.into_iter().zip(actual) {
+                    assert!((a - b).abs() <= 2e-4 * a.abs().max(1.0), "sRGB axis {srgb_value}, {exposure} EV, {rgb:?}: {expected:?} vs {actual:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn hidden_mask_overlay_uses_primary_image() {
     let gpu_device = crate::test_device().unwrap_or_else(device);
     let g = &*gpu_device;

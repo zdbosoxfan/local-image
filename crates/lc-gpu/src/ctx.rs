@@ -39,7 +39,7 @@ const MODULES: &[Module] = &[
     Module {
         src: include_str!("wgsl/linear.wgsl"),
         bindings: &[("a", false, "f32"), ("b", false, "f32"), ("c", false, "f32"), ("dst", true, "f32")],
-        entries: &["colour_cal", "patch_apply", "patch_shrink"],
+        entries: &["colour_cal", "profile_tables", "patch_apply", "patch_shrink"],
     },
     Module {
         src: include_str!("wgsl/nr_stats.wgsl"),
