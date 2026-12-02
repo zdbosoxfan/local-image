@@ -664,18 +664,26 @@ pub fn layers_need_cpu(_s: &DevelopSettings) -> bool {
     false
 }
 
-/// The white-balanced, negative-converted, defringed, retouched image (before noise reduction):
-/// the CPU part of the scene-linear stage, in place.
+/// The source stage of the resampled image, in place, before [`lin_cpu`]: AI removal patches,
+/// then noise reduction ([`denoise_sampled`]).
+///
+/// Patches are cut from the resampled source without the camera's look or NR
+/// ([`patches::transformed`]), so they go in first and get denoised like the pixels around them.
+pub fn source_stage(img: &mut RgbFrame, info: &SourceInfo, p: &Plan<'_>) {
+    patches::apply_spots(img, &p.settings.spots, &p.frame);
+    denoise_sampled(img, &p.frame, &p.settings, p.src_long, p.px_per_long, info);
+}
+
+/// The white-balanced, negative-converted, defringed, retouched image: the CPU part of the
+/// scene-linear stage, in place, after [`source_stage`].
 ///
 /// The negative conversion comes right after white balance: like darktable's negadoctor it reads
 /// the scan's scene-linear transmittance (white-balanced, in the working space), and everything
-/// after it (defringe's purple/green hues, retouching, noise reduction, tone and colour) has to see
-/// the positive image.
+/// after it (defringe's purple/green hues, retouching, tone and colour) has to see the positive
+/// image.
 pub fn lin_cpu(img: &mut RgbFrame, info: &SourceInfo, p: &Plan<'_>) {
     let s = &*p.settings;
     local::source_look(img, info);
-    // AI removals first: their patches are in the source's own light (before white balance)
-    patches::apply_spots(img, &s.spots, &p.frame);
     local::white_balance(img, info, s);
     negative::apply(img, s);
     optics::defringe(img, s, p.px_per_long / optics::DEFRINGE_REF_LONG);
@@ -683,11 +691,14 @@ pub fn lin_cpu(img: &mut RgbFrame, info: &SourceInfo, p: &Plan<'_>) {
     redeye::apply(img, &p.eyes);
 }
 
-/// Noise reduction of the resampled image ([`local::denoise_source`]). The lens warp has already
-/// brightened vignetted corners by up to a few stops, but the noise models assume one noise level
-/// per signal level across the frame, which would leave the corners up to twice their share of
-/// grain. The gain is divided out around the denoiser (a per-pixel scale, it commutes with white
-/// balance and the colour matrices), so the corners are denoised as their raw noise is.
+/// Noise reduction of the resampled image ([`local::denoise_source`]), first in the scene-linear
+/// stage: before white balance and the camera's tables the pixels are a linear map of the
+/// sensor's, so the camera's calibrated noise model holds whichever profile is picked.
+///
+/// The lens warp has already brightened vignetted corners by up to a few stops, but the noise
+/// models assume one noise level per signal level across the frame, which would leave the corners
+/// up to twice their share of grain. The gain is divided out around the denoiser (a per-pixel
+/// scale, it commutes with the colour matrices), so the corners are denoised as their raw noise is.
 pub fn denoise_sampled(img: &mut RgbFrame, frame: &geometry::Frame, s: &DevelopSettings, src_long: usize, px_per_long: f64, info: &SourceInfo) {
     let scale = detail::out_per_orig(px_per_long, src_long, info.sensor_scale);
     let gain = detail::nr_params(s, scale).and_then(|_| frame.vignette_gain(img.width, img.height));
@@ -702,7 +713,7 @@ pub fn denoise_sampled(img: &mut RgbFrame, frame: &geometry::Frame, s: &DevelopS
     if let Some(k) = &gain {
         scale_by(img, k, true);
     }
-    local::denoise_source(img, s, src_long, px_per_long, info);
+    local::denoise_source(img, s, src_long, px_per_long, info, info.camera_noise);
     if let Some(k) = &gain {
         scale_by(img, k, false);
     }
@@ -835,7 +846,6 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
     let stack_base_key = layers::background_key(&plan, info, req.quality);
     let Plan { w, h, px_per_long, src_long, geo, lin_key, .. } = plan;
     let frame = plan.frame.clone();
-    let s = &*plan.settings;
 
     let shared = match (&src, cache) {
         (Src::Shared(a), Some(c)) => Some((*a, c)),
@@ -853,8 +863,8 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
         None => {
             // Without a cache the resampled buffer is ours: work on it in place.
             let mut img = if shared.is_some() { (*sampled).clone() } else { Arc::unwrap_or_clone(sampled.clone()) };
+            source_stage(&mut img, info, &plan);
             lin_cpu(&mut img, info, &plan);
-            denoise_sampled(&mut img, &frame, s, src_long, px_per_long, info);
             Arc::new(img)
         }
     };
@@ -970,6 +980,7 @@ pub fn color_range_sample(
 ) -> Option<[f64; 3]> {
     let plan = plan(src, info, s, req);
     let mut img = plan.frame.sample(src, plan.w, plan.h);
+    patches::apply_spots(&mut img, &plan.settings.spots, &plan.frame);
     lin_cpu(&mut img, info, &plan);
     let o = plan.frame.norm_to_out(plan.w, plan.h).apply(p);
     let (cx, cy) = (o.x.floor() as i64, o.y.floor() as i64);
@@ -1008,6 +1019,7 @@ pub fn skin_reference_sample(
     }
     let plan = plan(src, info, &settings, req);
     let mut img = plan.frame.sample(src, plan.w, plan.h);
+    patches::apply_spots(&mut img, &plan.settings.spots, &plan.frame);
     lin_cpu(&mut img, info, &plan);
     if primary::active(&plan.settings) {
         let proxy = if primary::needs_proxy(&plan.settings) { primary::proxy_for(src, info, &plan) } else { RgbFrame::new(0, 0) };

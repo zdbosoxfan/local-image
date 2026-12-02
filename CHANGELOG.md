@@ -61,6 +61,12 @@ All notable changes to Local Image are recorded here. The format follows
   smooth area of one colour, such as a blue sky or a painted wall, no longer pulls the white
   toward its own colour. Photos already set to Auto keep their stored numbers until Auto is
   applied again; a picture with fewer than 300 usable pixels keeps its as-shot white.
+- Raw noise reduction runs before white balance and the camera profile's tables, so picking an
+  Adobe or embedded DNG camera profile keeps the camera's measured noise model instead of falling
+  back to estimating noise from the picture. Noise reduction of every photo now renders a little
+  differently, as does a film negative's, which is now reduced before the conversion. AI Remove
+  and Heal patches go in before noise reduction, so they are denoised like the rest of the photo
+  and now also take a fitted camera look.
 
 ### Security
 

@@ -204,8 +204,8 @@ fn layer_input(src: &RgbFrame, info: &SourceInfo, plan: &mut crate::Plan<'_>, re
     let stack = crate::layers::active(&plan.settings).then(|| plan.settings.clone().into_owned());
     plan.settings = Cow::Owned(crate::layers::background(&plan.settings));
     let mut img = plan.frame.sample(src, plan.w, plan.h);
+    crate::source_stage(&mut img, info, plan);
     crate::lin_cpu(&mut img, info, plan);
-    crate::denoise_sampled(&mut img, &plan.frame, &plan.settings, plan.src_long, plan.px_per_long, info);
     let lin = std::sync::Arc::new(img);
     let (prepared, selection) = if crate::primary::active(&plan.settings) {
         let proxy = if crate::primary::needs_proxy(&plan.settings) { crate::primary::proxy_for(src, info, plan) } else { RgbFrame::new(0, 0) };
@@ -581,7 +581,7 @@ mod pick_tests {
         let gain = plan.frame.vignette_gain(w, h).expect("the profile corrects vignetting");
         let got = layer_input(&src, &info, &mut plan, &req);
         let mut want = src.clone();
-        crate::local::denoise_source(&mut want, &s, w, w as f64, &info);
+        crate::local::denoise_source(&mut want, &s, w, w as f64, &info, info.camera_noise);
         let want = want.zip_map(&gain, |p, k| p.map(|v| v * k));
         let std = |img: &RgbFrame, x0: usize, y0: usize| {
             let v: Vec<f64> = (y0..y0 + 30).flat_map(|y| (x0..x0 + 40).map(move |x| (x, y))).map(|(x, y)| f64::from(img.get(x, y)[1])).collect();

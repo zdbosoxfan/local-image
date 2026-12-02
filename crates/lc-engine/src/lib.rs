@@ -985,6 +985,8 @@ mod test_log;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_camera_noise;
+#[cfg(test)]
 mod tests_color;
 #[cfg(test)]
 mod tests_enhance;
