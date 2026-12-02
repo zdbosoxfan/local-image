@@ -134,14 +134,14 @@ impl Segmenter {
         self.pending.as_ref()
     }
 
-    /// Where a box of component (`photo`, `mask`, `comp`) goes in `boxes`: it replaces the last
-    /// one while that is still being dragged, else it is added. `live`: this box is still being
-    /// dragged.
     /// Whether a box for `at` takes the place of the last of `boxes`: the box still being dragged.
     pub(crate) fn replaces_live_box(&self, at: (PhotoId, u32, usize), boxes: &[[Point; 2]]) -> bool {
         self.live_box == Some(at) && !boxes.is_empty()
     }
 
+    /// Where a box of component (`photo`, `mask`, `comp`) goes in `boxes`: it replaces the last
+    /// one while that is still being dragged, else it is added. `live`: this box is still being
+    /// dragged.
     pub(crate) fn place_box(&mut self, at: (PhotoId, u32, usize), boxes: &mut Vec<[Point; 2]>, new: [Point; 2], live: bool) {
         if self.replaces_live_box(at, boxes) {
             boxes.pop();
