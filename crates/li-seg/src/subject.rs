@@ -30,7 +30,7 @@ pub(crate) fn offered(given: &[Provider]) -> Vec<Provider> {
 
 /// Whether ONNX Runtime offers Subject a GPU here.
 fn gpu() -> bool {
-    ort::runtime().is_some_and(|rt| offered(rt.providers()).iter().any(|p| *p != Provider::Cpu))
+    ort::runtime().is_ok_and(|rt| offered(rt.providers()).iter().any(|p| *p != Provider::Cpu))
 }
 
 /// The Subject file to use, or to offer to download, for `models_dir`: see [`pick`].

@@ -791,7 +791,7 @@ impl Segmenter {
     fn load_cfg(cfg: Config, path: &Path) -> Result<Self> {
         admit(&cfg)?;
         if cfg.onnx_only {
-            let rt = ort::required()?;
+            let rt = ort::runtime()?;
             let session = ort::Session::open_on(rt, path.to_owned(), &cfg.id, &subject::offered(rt.providers()))?;
             return Ok(Self::on_ort(cfg, Arc::new(session)));
         }
@@ -1216,7 +1216,7 @@ pub fn shared(models_dir: &Path) -> Result<Option<Segmenter>> {
 /// Why the models that run on ONNX Runtime only (Subject, AI Remove) cannot run on this
 /// computer, or `None` when they can.
 pub fn onnx_runtime_missing() -> Option<String> {
-    ort::required().err().map(|e| format!("Needs ONNX Runtime: {e:#}"))
+    ort::runtime().err().map(|why| format!("Needs ONNX Runtime: {why}"))
 }
 
 /// A process-wide cache of the loaded sky model. `Ok(None)`: none is installed; `Err`: the one

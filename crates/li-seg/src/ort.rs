@@ -75,6 +75,8 @@ impl fmt::Display for Unavailable {
     }
 }
 
+impl std::error::Error for Unavailable {}
+
 /// The library to load: the one `env` names, taken on its word (relative to the executable when
 /// there is a file there); else the first of `exe`'s [`candidates`] and `system` that `exists`.
 pub(crate) fn decide(env: Option<&OsStr>, exe: Option<&Path>, system: &[PathBuf], exists: impl Fn(&Path) -> bool) -> Result<PathBuf, Unavailable> {

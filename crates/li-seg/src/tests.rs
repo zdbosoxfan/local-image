@@ -1239,11 +1239,11 @@ fn birefnet_needs_onnx_runtime_and_says_why_without_it() {
     let path = picked(&dir, "sigmoid.onnx", Some((8, 8)), Out::Map);
     let model = ModelSpec { size: 8, ..*spec(subject::CPU_ID).unwrap() };
     match (ort::runtime(), Segmenter::load(&model, &path)) {
-        (None, Err(e)) => assert!(format!("{e:#}").contains("ONNX Runtime"), "{e:#}"),
-        (None, Ok(_)) => panic!("BiRefNet ran without ONNX Runtime"),
-        (Some(_), loaded) => assert!(loaded.is_ok(), "ONNX Runtime opens a plain model"),
+        (Err(_), Err(e)) => assert!(format!("{e:#}").contains("ONNX Runtime"), "{e:#}"),
+        (Err(_), Ok(_)) => panic!("BiRefNet ran without ONNX Runtime"),
+        (Ok(_), loaded) => assert!(loaded.is_ok(), "ONNX Runtime opens a plain model"),
     }
-    assert_eq!(onnx_runtime_missing().is_some(), ort::runtime().is_none());
+    assert_eq!(onnx_runtime_missing().is_some(), ort::runtime().is_err());
     let _ = std::fs::remove_dir_all(dir);
 }
 

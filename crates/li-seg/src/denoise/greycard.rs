@@ -158,8 +158,7 @@ fn session(path: PathBuf, label: &str) -> Result<Arc<ort::Session>> {
         return Ok(s.clone());
     }
     *open = None;
-    let rt = ort::runtime().context("Greycard denoise runs on ONNX Runtime, which did not load on this computer.")?;
-    let session = Arc::new(ort::Session::open_on(rt, path.clone(), label, rt.providers()).with_context(|| format!("ONNX Runtime could not open {label}"))?);
+    let session = Arc::new(ort::required(path.clone(), label, None)?);
     *open = Some((path, session.clone()));
     Ok(session)
 }

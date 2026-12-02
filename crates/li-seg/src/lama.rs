@@ -90,7 +90,7 @@ struct Window {
 impl Lama {
     /// Open the export on ONNX Runtime, on its first provider other than Core ML that takes it.
     pub fn from_path(path: &Path) -> Result<Self> {
-        let rt = crate::ort::required().context("AI Remove runs on ONNX Runtime")?;
+        let rt = crate::ort::runtime().context("AI Remove runs on ONNX Runtime")?;
         let session = crate::ort::Session::open_on(rt, path.to_owned(), MODEL_ID, &crate::ort::without_core_ml(rt.providers()))?;
         Ok(Self::with(move |image, mask, (h, w), check| {
             let shapes = [[1, 3, h, w], [1, 1, h, w]].map(|s| s.map(|d| d as i64));
