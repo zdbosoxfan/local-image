@@ -17268,6 +17268,34 @@
           "url": "https://github.com/storytold/photocraft/commit/27d3634239237b5837bc111ba0a0b546391a872c"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "refactor(engine): split layer_multi_cmds.rs into layer_multi_cmds/",
+          "commit": "8a2750cf346f0512bf6b29105cf19404d68e2974",
+          "ours": "crates/pc-engine/src/layer_multi_cmds/align.rs, crates/pc-engine/src/layer_multi_cmds/damage.rs, crates/pc-engine/src/layer_multi_cmds/moves.rs, crates/pc-engine/src/layer_multi_cmds/selection.rs, crates/pc-engine/src/layer_multi_cmds/structure.rs, crates/pc-engine/src/layer_multi_cmds.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/8a2750cf346f0512bf6b29105cf19404d68e2974"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "refactor(engine): split retouch_cmds.rs into retouch_cmds/",
+          "commit": "f27203643265a3ae5610f0090899b92c0fc62320",
+          "ours": "crates/pc-engine/src/retouch_cmds/clone.rs, crates/pc-engine/src/retouch_cmds/dab.rs, crates/pc-engine/src/retouch_cmds/heal.rs, crates/pc-engine/src/retouch_cmds/sampling.rs, crates/pc-engine/src/retouch_cmds.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/f27203643265a3ae5610f0090899b92c0fc62320"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
