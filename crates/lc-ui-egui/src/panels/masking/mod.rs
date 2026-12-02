@@ -156,22 +156,10 @@ pub(crate) fn hold(app: &mut LightcraftApp, tool: Tool, mask: u32, k: usize) {
     mask_ui::take_tool(app, tool, mask, Some(k));
 }
 
-/// Whether SAM 2.1 for Object cannot run (no model folder, or not installed in it): then the
-/// download is offered (to start the Object selection combined by `op` afterwards) instead.
-fn needs_model(app: &mut LightcraftApp, op: &str) -> bool {
-    let missing = app.session.object_ready().is_err();
-    if missing {
-        app.offer_model_download(li_seg::Group::Objects.official().id, Some(("object", op)));
-    }
-    missing
-}
-
-/// Start an Object selection (SAM 2.1 clicks and boxes): a new mask (`op` "new"), or a component
-/// of the chosen one combined by `op`; the photo is analyzed meanwhile (in the background).
+/// Start an Object selection (SAM 2.1 clicks and boxes), its model there: a new mask (`op`
+/// "new"), or a component of the chosen one combined by `op`; the photo is analyzed meanwhile (in
+/// the background).
 pub(crate) fn start_object(app: &mut LightcraftApp, ctx: &egui::Context, op: &str) {
-    if needs_model(app, op) {
-        return;
-    }
     match begin_object(app, op) {
         Ok(_) => app.toast(ctx, li_i18n::library::t("Click the object to select it · ⌥-click leaves a part out")),
         Err(e) => app.ai_error(ctx, e, Some(("object", op))),
@@ -181,8 +169,7 @@ pub(crate) fn start_object(app: &mut LightcraftApp, ctx: &egui::Context, op: &st
 /// Start an Object selection combined by `op` (new|add|subtract|intersect), after the model was
 /// installed.
 pub(crate) fn begin_object(app: &mut LightcraftApp, op: &str) -> Result<serde_json::Value, String> {
-    let r =
-        if op == "new" { app.run("mask.add", json!({"kind": "object"})) } else { app.run("mask.addComponent", json!({"op": op, "kind": "object"})) }?;
+    let r = app.add_by_op(json!({"kind": "object"}), op)?;
     if let Some((mask, k)) = last_component(app) {
         hold(app, Tool::Object, mask, k);
     }

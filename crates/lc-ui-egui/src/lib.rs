@@ -593,7 +593,10 @@ impl LightcraftApp {
         match download["error"].as_str() {
             Some("Cancelled") => self.toast(ctx, say("The {label} download stopped.")),
             Some(e) => self.toast_error(ctx, say("The {label} download failed: {error}").replace("{error}", e)),
-            None if status["installed"] == true => self.toast(ctx, say("{label} is ready")),
+            None if status["installed"] == true => {
+                self.toast(ctx, say("{label} is ready"));
+                self.make_declined_masks();
+            }
             None => {}
         }
     }
@@ -613,7 +616,7 @@ impl LightcraftApp {
     pub fn offer_model_download(&mut self, model: &str, then: Option<(&str, &str)>) {
         if self.ui.dialog.is_none() || matches!(self.ui.dialog, Some(state::Dialog::ModelDownload { .. })) {
             self.ui.dialog =
-                Some(state::Dialog::ModelDownload { model: model.into(), then: then.map(|(k, o)| (k.to_string(), o.to_string())), error: None });
+                Some(state::Dialog::ModelDownload { model: model.into(), then: then.map(|(k, o)| (k.to_string(), o.to_string())), part: None, error: None });
         }
     }
 

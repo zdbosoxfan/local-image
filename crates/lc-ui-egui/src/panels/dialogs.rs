@@ -507,7 +507,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                 Dialog::Import { opts } => crate::import::body(app, ui, opts),
                 Dialog::ProofSheet { opts, folder, name } => crate::proof_sheet::body(app, ui, opts, folder, name),
                 Dialog::Settings { tab } => crate::panels::settings::body(app, ui, tab),
-                Dialog::ModelDownload { model, then, error } => model_body(app, ui, model, then.as_ref(), error.as_deref()),
+                Dialog::ModelDownload { model, then, error, .. } => model_body(app, ui, model, then.as_ref(), error.as_deref()),
                 Dialog::ConfirmDelete { count, .. } => {
                     let what = if *count == 1 { li_i18n::library::t("this photo").to_string() } else { li_i18n::tr_format!("these {count} photos", count = count) };
                     ui.label(li_i18n::library::t("Remove {what} from the Library or delete from disk?").replace("{what}", &what));
@@ -705,8 +705,8 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
             Ok(_) => close = true,
         }
     }
-    if dismissed && let Dialog::ModelDownload { model, then: Some((kind, op)), .. } = &dlg {
-        without_model(app, ctx, model, kind, op);
+    if dismissed && let Dialog::ModelDownload { model, then: Some((kind, op)), part, .. } = &dlg {
+        without_model(app, ctx, model, kind, op, part.as_deref());
     }
     app.ui.dialog = if close { None } else { Some(dlg) };
 }
@@ -895,27 +895,20 @@ fn licence(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &li_seg::ModelSpec)
     }
 }
 
-/// The model dialog was closed without the model: a shape made at once is added anyway, selecting
-/// nothing (as in Greycard), and the status line says where to get the model.
-fn without_model(app: &mut LightcraftApp, ctx: &egui::Context, model: &str, kind: &str, op: &str) {
+/// The model dialog was closed without the model: a shape made at once, or the People part
+/// chosen, is added anyway, selecting nothing (as in Greycard) until the model is there, and the
+/// status line says where to get the model.
+fn without_model(app: &mut LightcraftApp, ctx: &egui::Context, model: &str, kind: &str, op: &str, part: Option<&str>) {
     let status = app.model_status(model);
-    let making = lightcraft_develop::mask_kind::kind(kind).map(|k| k.making);
-    if status["installed"] == true || status["download"]["running"] == true || making != Some(lightcraft_develop::mask_kind::Making::AtOnce) {
+    let at_once = lightcraft_develop::mask_kind::kind(kind).is_some_and(|k| k.making == lightcraft_develop::mask_kind::Making::AtOnce);
+    if status["installed"] == true || status["download"]["running"] == true || !(at_once || part.is_some()) {
         return;
     }
-    let mut p = json!({"kind": kind});
-    // Subject, Background and Sky render a classical estimate without a segmentation: they get
-    // one that selects nothing (Depth without its map selects nothing already)
-    if matches!(kind, "subject" | "background" | "sky") {
-        p["seg"] = json!(lightcraft_develop::SegMask::nothing());
+    let mut p = json!({"kind": kind, "seg": lightcraft_develop::SegMask::nothing()});
+    if let Some(phrase) = part {
+        p["phrase"] = json!(phrase);
     }
-    let r = if op == "new" {
-        app.run("mask.add", p)
-    } else {
-        p["op"] = json!(op);
-        app.run("mask.addComponent", p)
-    };
-    if let Err(e) = r {
+    if let Err(e) = app.add_by_op(p, op) {
         app.toast_error(ctx, e);
         return;
     }
@@ -927,11 +920,11 @@ fn without_model(app: &mut LightcraftApp, ctx: &egui::Context, model: &str, kind
 pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_json::Value, String> {
     match dlg {
         Dialog::SmartSort { .. } => Ok(serde_json::Value::Null),
-        Dialog::ModelDownload { model, then, .. } => {
+        Dialog::ModelDownload { model, then, part, .. } => {
             if app.model_status(model)["installed"] == true {
                 // installed: start what the user was doing
                 if let Some((kind, op)) = then {
-                    app.make_held_shape(kind, op)?;
+                    app.make_held_shape(kind, op, part.as_deref())?;
                 }
                 return Ok(serde_json::Value::Null);
             }

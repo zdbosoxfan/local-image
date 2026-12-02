@@ -660,10 +660,12 @@ pub enum Dialog {
     },
     /// A mask needs a model that isn't installed: offer to download `model` (size, licence,
     /// progress). `then`: the shape to start once it is there (`kind`, `op`
-    /// new|add|subtract|intersect).
+    /// new|add|subtract|intersect), and `part` the People part (its phrase) it is of.
     ModelDownload {
         model: String,
         then: Option<(String, String)>,
+        #[serde(default)]
+        part: Option<String>,
         /// Why the download couldn't start (shown in the dialog).
         #[serde(default)]
         error: Option<String>,

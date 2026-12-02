@@ -344,7 +344,12 @@ fn add(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo,
         super::hold(app, tool, mask, k);
         return;
     }
+    let phrase = extra["phrase"].as_str().unwrap_or_default();
     if app.model_gate(kind.id, to.op_name()) {
+        // the People part chosen is found once the model is there
+        if let Some(crate::state::Dialog::ModelDownload { part, .. }) = &mut app.ui.dialog {
+            *part = (kind.id == "people").then(|| phrase.to_string());
+        }
         return;
     }
     if kind.id == "people" {
@@ -352,7 +357,9 @@ fn add(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo,
             AddTo::NewMask => (None, MaskOp::Add),
             AddTo::Mask(op) => (app.session.active_mask, op),
         };
-        super::people::part(app, ctx, extra["phrase"].as_str().unwrap_or_default(), mask, op);
+        if let Err(e) = super::people::part(app, phrase, mask, op) {
+            app.toast_error(ctx, e);
+        }
         return;
     }
     if kind.id == "object" {
@@ -400,14 +407,7 @@ fn make(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo
     }
     let mut p = extra;
     p["kind"] = json!(kind.id);
-    let r = match to {
-        AddTo::NewMask => app.run("mask.add", p),
-        AddTo::Mask(op) => {
-            p["op"] = json!(op);
-            app.run("mask.addComponent", p)
-        }
-    };
-    let r = match r {
+    let r = match app.add_by_op(p, to.op_name()) {
         Ok(r) => r,
         Err(e) => {
             if drawn {

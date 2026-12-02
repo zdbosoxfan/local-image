@@ -16,7 +16,7 @@ fn ai_masks_without_the_model_offer_the_download() {
     let t = std::time::Instant::now();
     crate::tests_masking::add_shape(&mut h, "object");
     assert!(develop(&h).masks[0].components.is_empty());
-    assert_eq!(h.app.ui.dialog, Some(Dialog::ModelDownload { model: model.into(), then: Some(("object".into(), "add".into())), error: None }));
+    assert_eq!(h.app.ui.dialog, Some(Dialog::ModelDownload { model: model.into(), then: Some(("object".into(), "add".into())), part: None, error: None }));
     assert_eq!(h.app.model_status(model)["download"], serde_json::Value::Null, "nothing downloads without a yes");
     // no model folder: no Download button (only Close), and an agent confirming anyway gets the
     // reason; the dialog stays
@@ -135,6 +135,59 @@ fn continue_after_the_download_finds_the_landscape() {
     assert_eq!(r["ok"], true, "{r}");
     assert!(h.step_until(SETTLE, |h| has_widget(h, "maskLandscape:foliage")), "the find's offers open");
     assert!(develop(&h).masks[0].components.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Whether the chosen mask holds a People part of `phrase` that selects something (`made`) or
+/// nothing yet.
+fn people_part(h: &crate::headless::Headless, phrase: &str, made: bool) -> bool {
+    use lightcraft_develop::{MaskShape, SegMask};
+    develop(h).masks.iter().flat_map(|m| &m.components).any(|c| {
+        matches!(&c.shape, MaskShape::People { parts, seg: Some(seg), .. } if parts == &[phrase] && (*seg != SegMask::nothing()) == made)
+    })
+}
+
+fn choose_people_part(h: &mut crate::headless::Headless, phrase: &str) {
+    crate::tests_masking::add_shape(h, "people");
+    let r = h.request("ui.clickWidget", json!({"id": format!("maskPeople:{phrase}")}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+}
+
+/// People without its model keeps the part chosen with the download, and Continue (once the model
+/// is there) finds the person for that part and makes it.
+#[test]
+fn continue_after_the_download_makes_the_people_part_chosen() {
+    use crate::state::Dialog;
+    let (mut h, dir) = masked("people-continue");
+    let masker = h.app.session.test_masker.take();
+    choose_people_part(&mut h, "hair");
+    let Some(Dialog::ModelDownload { then, part, .. }) = h.app.ui.dialog.clone() else { panic!("{:?}", h.app.ui.dialog) };
+    assert_eq!((then, part.as_deref()), (Some(("people".into(), "add".into())), Some("hair")));
+    h.app.session.test_masker = masker;
+    // (what Continue runs once the model is installed: SAM 3's files are too large to fake here)
+    h.app.ui.dialog = None;
+    h.app.make_held_shape("people", "add", Some("hair")).unwrap();
+    assert!(h.step_until(SETTLE, |h| people_part(h, "hair", true)), "the part is made");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Not Now on People's download adds the part chosen, selecting nothing; once the model is there
+/// the part is made.
+#[test]
+fn not_now_adds_the_people_part_and_the_model_makes_it_later() {
+    let (mut h, dir) = masked("people-not-now");
+    let masker = h.app.session.test_masker.take();
+    choose_people_part(&mut h, "hair");
+    // (a frame with the dialog laid out, so its buttons are where they are drawn)
+    h.step();
+    let r = h.request("ui.clickWidget", json!({"id": "button:dialogCancel"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(people_part(&h, "hair", false), "{:?}", develop(&h).masks);
+    // (the test masker answers for the model again, and the end of a download makes what waited)
+    h.app.session.test_masker = masker;
+    h.app.make_declined_masks();
+    assert!(h.step_until(SETTLE, |h| people_part(h, "hair", true)), "made once the model is there");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

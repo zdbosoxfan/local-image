@@ -314,6 +314,26 @@ impl LightcraftApp {
                 self.ui.mask.tries.remove(&key);
             }
         }
+        self.make_declined_masks();
+    }
+
+    /// The active photo's shapes added without their model (Not Now) are made once it is there
+    /// (one whose run failed since is the retries' to ask for).
+    pub(crate) fn make_declined_masks(&mut self) {
+        let Some(id) = self.session.active() else { return };
+        let Some(d) = self.session.develop_of(id) else { return };
+        let mut due = Vec::new();
+        for m in &d.masks {
+            for (k, c) in m.components.iter().enumerate() {
+                let kind = lightcraft_develop::kind_of(&c.shape).id;
+                if lightcraft_engine::quickseg::declined(&c.shape) && !self.ui.mask.tries.contains_key(&(id, m.id, k)) && self.missing_model(kind).is_none() {
+                    due.push((m.id, k));
+                }
+            }
+        }
+        for (mask, k) in due {
+            let _ = self.run("mask.retry", serde_json::json!({"id": mask, "component": k}));
+        }
     }
 
     /// Find what the Landscape menu offers on the active photo (`seen`: the pass the menu that
@@ -379,10 +399,21 @@ impl LightcraftApp {
         true
     }
 
+    /// Add shape `p` (its kind and parameters) by `op`: a new mask ("new"), else a component of
+    /// the chosen mask combined by it (add|subtract|intersect).
+    pub(crate) fn add_by_op(&mut self, mut p: Value, op: &str) -> Result<Value, String> {
+        if op == "new" {
+            return self.run("mask.add", p);
+        }
+        p["op"] = serde_json::json!(op);
+        self.run("mask.addComponent", p)
+    }
+
     /// Make the shape the model dialog held back (`op`: new|add|subtract|intersect): a shape
-    /// made at once is added, an Object selection starts, Landscape starts its find; People
-    /// waits for its menu. Refused, with the reason, when the model would take too long on the CPU.
-    pub fn make_held_shape(&mut self, kind: &str, op: &str) -> Result<Value, String> {
+    /// made at once is added, an Object selection starts, Landscape starts its find, and a People
+    /// `part` finds its person. Refused, with the reason, when the model would take too long on
+    /// the CPU.
+    pub fn make_held_shape(&mut self, kind: &str, op: &str, part: Option<&str>) -> Result<Value, String> {
         let Some(k) = lightcraft_develop::mask_kind::kind(kind) else { return Ok(Value::Null) };
         let groups = li_seg::Group::ALL.into_iter().filter(|g| k.models.required.contains(&g.key()));
         if let Some(e) = groups.filter_map(|g| self.session.cpu_estimate(g)).find(|e| !e.allowed()) {
@@ -394,9 +425,15 @@ impl LightcraftApp {
         if kind == "landscape" {
             return self.find_landscape(None).map(|()| Value::Null);
         }
+        if let Some(phrase) = part.filter(|_| kind == "people") {
+            let (mask, op) = match op {
+                "new" => (None, MaskOp::Add),
+                op => (self.session.active_mask, serde_json::from_value(serde_json::json!(op)).map_err(|e| e.to_string())?),
+            };
+            return crate::panels::masking::people::part(self, phrase, mask, op).map(|()| Value::Null);
+        }
         match k.making {
-            lightcraft_develop::mask_kind::Making::AtOnce if op == "new" => self.run("mask.add", serde_json::json!({"kind": kind})),
-            lightcraft_develop::mask_kind::Making::AtOnce => self.run("mask.addComponent", serde_json::json!({"kind": kind, "op": op})),
+            lightcraft_develop::mask_kind::Making::AtOnce => self.add_by_op(serde_json::json!({"kind": kind}), op),
             _ => Ok(Value::Null),
         }
     }

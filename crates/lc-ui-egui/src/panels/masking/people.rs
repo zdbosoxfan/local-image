@@ -22,10 +22,11 @@ pub(crate) fn words(ask: &PeopleAsk) -> &'static str {
     })
 }
 
-/// A part of `phrase` chosen from the People menu, into mask `mask` by `op` (`None`: a new
-/// mask): the people on the photo are found first, at once when known, else in the background.
-pub(crate) fn part(app: &mut LightcraftApp, ctx: &egui::Context, phrase: &str, mask: Option<u32>, op: MaskOp) {
-    find(app, ctx, PersonFor::Part { phrase: phrase.to_string(), mask, op });
+/// A part of `phrase` chosen from the People menu (or after its model's download), into mask
+/// `mask` by `op` (`None`: a new mask): the people on the photo are found first, at once when
+/// known, else in the background.
+pub(crate) fn part(app: &mut LightcraftApp, phrase: &str, mask: Option<u32>, op: MaskOp) -> Result<(), String> {
+    find(app, PersonFor::Part { phrase: phrase.to_string(), mask, op })
 }
 
 /// Person › Change…: People component `comp` of mask `mask` takes the person picked next; when its
@@ -38,7 +39,11 @@ pub(crate) fn change(app: &mut LightcraftApp, ctx: &egui::Context, mask: u32, co
             let ask = ask.clone();
             arm(app, Choosing { photo, of, ask: Some(ask) });
         }
-        None => find(app, ctx, of),
+        None => {
+            if let Err(e) = find(app, of) {
+                app.toast_error(ctx, e);
+            }
+        }
     }
 }
 
@@ -54,8 +59,8 @@ pub(crate) fn asked(app: &mut LightcraftApp, ctx: &egui::Context, mask: u32, com
     }
 }
 
-fn find(app: &mut LightcraftApp, ctx: &egui::Context, of: PersonFor) {
-    let Some(photo) = app.session.active() else { return };
+fn find(app: &mut LightcraftApp, of: PersonFor) -> Result<(), String> {
+    let photo = app.session.active().ok_or("no active photo")?;
     app.ui.mask.choosing = Some(Choosing { photo, of, ask: None });
     let faces = app.run("mask.people.find", json!({})).and_then(|r| {
         if r["pending"] == true {
@@ -64,11 +69,11 @@ fn find(app: &mut LightcraftApp, ctx: &egui::Context, of: PersonFor) {
         serde_json::from_value::<Vec<Face>>(r["faces"].clone()).map(Some).map_err(|e| e.to_string())
     });
     match faces {
-        Ok(Some(faces)) => found(app, ctx, faces),
-        Ok(None) => {}
+        Ok(Some(faces)) => found(app, faces),
+        Ok(None) => Ok(()),
         Err(e) => {
             app.ui.mask.choosing = None;
-            app.toast_error(ctx, e);
+            Err(e)
         }
     }
 }
@@ -87,8 +92,10 @@ pub(crate) fn polled(app: &mut LightcraftApp, ctx: &egui::Context, people: Vec<(
         app.ui.mask.choosing = None;
     }
     for (photo, faces) in people {
-        if app.ui.mask.choosing.as_ref().is_some_and(|c| c.photo == photo && c.ask.is_none()) {
-            found(app, ctx, faces);
+        if app.ui.mask.choosing.as_ref().is_some_and(|c| c.photo == photo && c.ask.is_none())
+            && let Err(e) = found(app, faces)
+        {
+            app.toast_error(ctx, e);
         }
     }
     let finding = |photo| app.session.enhance.running_for(photo).any(|j| j.kind == lightcraft_engine::enhance::JobKind::Masks);
@@ -100,19 +107,13 @@ pub(crate) fn polled(app: &mut LightcraftApp, ctx: &egui::Context, people: Vec<(
 /// The people on the photo, for the part waiting on them: with none or one a new part is made at
 /// once (theirs, or everyone's); otherwise the people are outlined to pick from, the one a
 /// component is of now as the guess.
-fn found(app: &mut LightcraftApp, ctx: &egui::Context, faces: Vec<Face>) {
-    let Some(mut c) = app.ui.mask.choosing.take() else { return };
+fn found(app: &mut LightcraftApp, faces: Vec<Face>) -> Result<(), String> {
+    let Some(mut c) = app.ui.mask.choosing.take() else { return Ok(()) };
     match &mut c.of {
-        PersonFor::Part { .. } if faces.len() < 2 => {
-            make(app, ctx, &c, faces.first().map(|f| f.at));
-            return;
-        }
+        PersonFor::Part { .. } if faces.len() < 2 => return make(app, &c, faces.first().map(|f| f.at)),
         PersonFor::Part { mask: mask @ None, op, .. } => {
             // the part's new mask waits for the pick, and Esc takes it back
-            if let Err(e) = app.run("mask.add", json!({"kind": "empty"})) {
-                app.toast_error(ctx, e);
-                return;
-            }
+            app.run("mask.add", json!({"kind": "empty"}))?;
             *mask = app.session.active_mask;
             *op = MaskOp::Add;
             app.ui.mask.fresh_mask = *mask;
@@ -125,6 +126,7 @@ fn found(app: &mut LightcraftApp, ctx: &egui::Context, faces: Vec<Face>) {
     };
     c.ask = Some(PeopleAsk { faces, guess, someone_else: false });
     arm(app, c);
+    Ok(())
 }
 
 /// Where the person of People component `comp` of mask `mask` was clicked, when one was picked.
@@ -159,14 +161,17 @@ fn arm(app: &mut LightcraftApp, c: Choosing) {
 /// one is there, and the pick stays in hand.
 pub(crate) fn pick(app: &mut LightcraftApp, ctx: &egui::Context, at: Option<[f64; 2]>) {
     let Some(c) = app.ui.mask.choosing.clone() else { return };
-    if make(app, ctx, &c, at) {
-        app.ui.mask.fresh_mask = None;
-        mask_ui::put_down(app);
+    match make(app, &c, at) {
+        Ok(()) => {
+            app.ui.mask.fresh_mask = None;
+            mask_ui::put_down(app);
+        }
+        Err(e) => crate::panels::ai_status::say_failed(app, ctx, e, 6.0),
     }
 }
 
-/// Make what `c` picks a person for, of the person at `at` (`None`: everyone); whether it was made.
-fn make(app: &mut LightcraftApp, ctx: &egui::Context, c: &Choosing, at: Option<[f64; 2]>) -> bool {
+/// Make what `c` picks a person for, of the person at `at` (`None`: everyone).
+fn make(app: &mut LightcraftApp, c: &Choosing, at: Option<[f64; 2]>) -> Result<(), String> {
     // (a new part without `at` is everyone's; a placed one is told so with `all`)
     let (command, mut p) = match &c.of {
         PersonFor::Part { phrase, mask: None, .. } => ("mask.add", json!({"kind": "people", "phrase": phrase})),
@@ -176,14 +181,7 @@ fn make(app: &mut LightcraftApp, ctx: &egui::Context, c: &Choosing, at: Option<[
     if let Some(at) = at {
         p["at"] = json!(at);
     }
-    let r = app.run(command, p);
-    let r = match r {
-        Ok(r) => r,
-        Err(e) => {
-            crate::panels::ai_status::say_failed(app, ctx, e, 6.0);
-            return false;
-        }
-    };
+    let r = app.run(command, p)?;
     match &c.of {
         PersonFor::Part { .. } => {
             if let Some((_, k)) = super::last_component(app) {
@@ -195,7 +193,7 @@ fn make(app: &mut LightcraftApp, ctx: &egui::Context, c: &Choosing, at: Option<[
                 r["useOnAll"]["count"].as_u64().map(|count| UseOnAll { photo: c.photo, mask: *mask, comp: *comp, count: count as usize });
         }
     }
-    true
+    Ok(())
 }
 
 /// Under the People component a person was picked for after a paste or a sync: "Use this person
