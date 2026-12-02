@@ -87,7 +87,7 @@ fn foliage_is_cut_by_the_found_sky() {
     let preview: Vec<[f32; 3]> = linear.iter().map(|p| p.map(|v| li_color::transfer::linear_to_srgb(v) * 255.0)).collect();
     let linear = RgbImage::borrowed(w, h, &linear);
     let frame = Frame { preview: &preview, linear: &linear };
-    let sky = sky::find(&scene.prior, &frame, None, (w, h)).expect("the sky is found");
+    let sky = sky::find(&scene.prior, &frame, &[], None, (w, h)).expect("the sky is found");
     let mean = |m: &[f32], gaps: bool| {
         let v: Vec<f32> = (90..110).flat_map(|y| (20..300).filter(|x| x % 6 >= 2 && x % 6 <= 3 && gap(*x) == gaps).map(move |x| m[y * w + x])).collect();
         v.iter().sum::<f32>() / v.len() as f32

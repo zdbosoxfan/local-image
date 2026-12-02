@@ -1404,13 +1404,8 @@ fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respons
             }
             let n = map.norm(q);
             let exclude = ui.input(|i| i.modifiers.alt);
-            match app.run("mask.objectPoint", json!({"x": n.x, "y": n.y, "exclude": exclude})) {
-                Ok(_) => {
-                    if let Some(mid) = app.session.active_mask {
-                        app.ui.detail_due = Some((ui.input(|i| i.time) + 1.0, mid));
-                    }
-                }
-                Err(e) => app.ai_error(ui.ctx(), e, Some(("object", "new"))),
+            if let Err(e) = app.run("mask.objectPoint", json!({"x": n.x, "y": n.y, "exclude": exclude})) {
+                app.ai_error(ui.ctx(), e, Some(("object", "new")));
             }
         }
         return;
@@ -1478,7 +1473,7 @@ fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respons
         {
             let pts: Vec<[f64; 2]> = points.iter().map(|q| [q.x, q.y]).collect();
             // holding ⌥ (Alt) paints with the other mode: Erase while adding, Add while erasing
-            let erase = app.ui.brush_erase != resp.ctx.input(|i| i.modifiers.alt);
+            let erase = (app.ui.mask.brush_mode == crate::mask_ui::BrushMode::Erase) != resp.ctx.input(|i| i.modifiers.alt);
             let _ = app.run(
                 "mask.brushStroke",
                 json!({"points": pts, "size": app.ui.brush_size, "feather": app.ui.brush_feather, "flow": app.ui.brush_flow,

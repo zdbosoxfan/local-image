@@ -1,7 +1,7 @@
 # macOS on Apple Silicon
 
 Local Image 2 supports Apple Silicon (M1 or later) on macOS 13 or later. The native ARM64
-package needs no Rosetta, Python, Homebrew or Rust at runtime. HEIC/HEIF support is enabled in the macOS package; SAM 3 is off by default and model weights
+package needs no Rosetta, Python, Homebrew or Rust at runtime. HEIC/HEIF support is enabled in the macOS package; model weights
 are separate downloads.
 
 ## Install
@@ -26,9 +26,6 @@ validate it using `xcrun stapler staple <package>` and `spctl -a -t install -vv 
   Capture sharpening uses reference CPU control planes to preserve zero-mask decisions, while
   its deconvolution iterations run on Metal. Unsupported operations keep their existing CPU paths.
   ARM64 SIMD and the shared Rayon thread pool accelerate CPU processing; the application respects the unified memory budget.
-* Optional builds with the `sam` feature can run the candle SAM 3 Object masks through Candle
-  Metal; default packages leave it out. Download/licence acceptance is required before using the
-  actual checkpoint. Describe runs Greycard's SAM 3 export on ONNX Runtime in every build.
 * The masking models (Subject, Sky and Landscape, SAM 2.1, SAM 3) and AI Remove run on the ONNX
   Runtime shipped in `Contents/Frameworks`, on WebGPU (Metal) or, for the sky model, Core ML,
   else its CPU kernels. Depth, Restore and custom models run on it too, or on tract's ARM64 CPU

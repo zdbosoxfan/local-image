@@ -20,22 +20,34 @@ const INPUT_EDGE: usize = 1024;
 const GRID: usize = 256;
 /// Side of the stored logit grid for subject maps (their 1024 px models resolve twice as fine).
 const SUBJECT_GRID: usize = 512;
+/// Long edge of the photo the iris, the lips and the teeth are cropped from.
+const SMALL_PART_EDGE: usize = 4096;
+
+/// A model's selection: the whole-photo grid and zoomed-in patches over small parts.
+pub(crate) type Selection = (SegMask, Vec<SegMask>);
 /// Refine Edges (0..100) of a new mask a model made: its edges follow the photo's instead of the
 /// stored grid's (masks already in documents keep theirs).
 pub const MODEL_EDGE_REFINE: f64 = 30.0;
 
-/// Whether `shape` holds a model's segmentation (Subject, Background, Sky, Landscape, Depth Range or
-/// Describe).
+/// Whether `shape` holds a segmentation a model made: its kind needs a model
+/// ([`lightcraft_develop::MaskKind::models`]) and the shape holds the result.
 pub fn is_model_mask(shape: &MaskShape) -> bool {
-    matches!(
-        shape,
-        MaskShape::Subject { seg: Some(_) }
-            | MaskShape::Background { seg: Some(_) }
-            | MaskShape::Sky { seg: Some(_) }
-            | MaskShape::Landscape { seg: Some(_), .. }
-            | MaskShape::DepthRange { seg: Some(_), .. }
-            | MaskShape::Prompt { seg: Some(_), .. }
-    )
+    held_seg(shape).is_some() && !lightcraft_develop::kind_of(shape).models.required.is_empty()
+}
+
+/// The segmentation `shape` holds.
+fn held_seg(shape: &MaskShape) -> Option<&SegMask> {
+    match shape {
+        MaskShape::Subject { seg }
+        | MaskShape::Background { seg }
+        | MaskShape::Sky { seg, .. }
+        | MaskShape::Landscape { seg, .. }
+        | MaskShape::DepthRange { seg, .. }
+        | MaskShape::Object { seg, .. }
+        | MaskShape::Prompt { seg, .. }
+        | MaskShape::People { seg, .. } => seg.as_ref(),
+        _ => None,
+    }
 }
 
 /// What a quick model made of a mask shape.
@@ -64,10 +76,10 @@ impl Kind {
     fn of(shape: &MaskShape) -> Option<Kind> {
         match shape {
             MaskShape::Subject { seg: None } | MaskShape::Background { seg: None } => Some(Kind::Subject),
-            MaskShape::Sky { seg: None } => Some(Kind::Sky),
+            MaskShape::Sky { seg: None, .. } => Some(Kind::Sky),
             MaskShape::Landscape { class, seg: None } => li_seg::landscape::Part::of_key(class).map(Kind::Landscape),
             MaskShape::DepthRange { seg: None, .. } => Some(Kind::Depth),
-            MaskShape::Prompt { seg: None, .. } => Some(Kind::Parts),
+            MaskShape::Prompt { seg: None, .. } | MaskShape::People { seg: None, .. } => Some(Kind::Parts),
             _ => None,
         }
     }
@@ -104,6 +116,26 @@ fn mask_geometry(s: &lightcraft_develop::DevelopSettings) -> String {
         .to_string()
 }
 
+/// What answers a model run: the models in a folder, or in tests the [`TestMasker`].
+#[derive(Clone)]
+pub(crate) enum Model {
+    Dir(std::path::PathBuf),
+    #[cfg(any(test, feature = "test-masker"))]
+    Test(TestMasker),
+}
+
+impl Model {
+    /// The provider a run that started at `started` finished on, and how long it took (the test
+    /// masker: "test" and 0.01 s). Asked on the thread that ran it.
+    fn ran(&self, started: std::time::Instant) -> (Option<String>, Option<f32>) {
+        match self {
+            Model::Dir(_) => (li_seg::take_provider().map(str::to_owned), Some(started.elapsed().as_secs_f32())),
+            #[cfg(any(test, feature = "test-masker"))]
+            Model::Test(_) => (Some("test".into()), Some(0.01)),
+        }
+    }
+}
+
 /// A quick-model run prepared on the session's thread; [`QuickRun::run`] does the work anywhere.
 pub(crate) struct QuickRun {
     geometry: String,
@@ -112,8 +144,10 @@ pub(crate) struct QuickRun {
     shape: MaskShape,
     kind: Kind,
     invert: bool,
-    dir: std::path::PathBuf,
+    model: Model,
     render: crate::media::RenderJob,
+    /// The photo rendered large, for the small parts a People or Describe shape names.
+    detail_render: Option<crate::media::RenderJob>,
 }
 
 /// Quick-model runs in the background take turns: each holds a model and a rendered photo.
@@ -122,12 +156,17 @@ static QUICK_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 impl QuickRun {
     /// Renders the photo and runs the model: the shape's segmentation, `Ok(None)` when no model
     /// serves the function any more. `cancel` stops the model at its next stage.
-    fn run(self, cancel: &std::sync::atomic::AtomicBool) -> Result<Option<SegMask>, String> {
+    fn run(self, cancel: &std::sync::atomic::AtomicBool) -> Result<Option<Selection>, String> {
+        let dir = match &self.model {
+            Model::Dir(dir) => dir.clone(),
+            #[cfg(any(test, feature = "test-masker"))]
+            Model::Test(masker) => return masker.run(&self.shape, self.kind, self.invert),
+        };
         let model = match self.kind {
-            Kind::Subject => li_seg::shared(&self.dir),
-            Kind::Sky | Kind::Landscape(_) => li_seg::shared_sky(&self.dir),
-            Kind::Depth => li_seg::shared_depth(&self.dir),
-            Kind::Parts => return self.run_parts(cancel),
+            Kind::Subject => li_seg::shared(&dir),
+            Kind::Sky | Kind::Landscape(_) => li_seg::shared_sky(&dir),
+            Kind::Depth => li_seg::shared_depth(&dir),
+            Kind::Parts => return self.run_parts(&dir, cancel),
         };
         let Some(model) = model.map_err(|e| format!("{e:#}"))? else { return Ok(None) };
         let img = self.render.run().rendered?.image;
@@ -136,28 +175,85 @@ impl QuickRun {
         let prob = match self.kind {
             // stored as distance (0 = nearest), the scale the depth range reads
             Kind::Depth => model.predict_depth_with_cancel(&rgba, w, h, cancel).map(|near| near.iter().map(|n| 1.0 - n).collect()),
-            Kind::Sky => model.predict_sky_with_cancel(&rgba, w, h, cancel),
+            Kind::Sky => model.predict_sky_picked(&rgba, w, h, &sky_picks(&self.shape), cancel),
             Kind::Landscape(part) => model.predict_landscape_with_cancel(&rgba, w, h, part, cancel),
             // No clear subject: an empty subject (a full background).
             _ => model.predict_with_cancel(&rgba, w, h, cancel).map(|p| p.unwrap_or_else(|| vec![0.0; w * h])),
         }
         .map_err(|e| format!("{e:#}"))?;
-        Ok(Some(to_segmask(&prob, w, h, self.invert, if self.kind == Kind::Subject { SUBJECT_GRID } else { GRID })))
+        Ok(Some((to_segmask(&prob, w, h, self.invert, if self.kind == Kind::Subject { SUBJECT_GRID } else { GRID }), vec![])))
     }
 
-    /// Describe: everything the parts `text` names, on SAM 3's own grid (the photo stretched to
-    /// its square, as stored masks are).
-    fn run_parts(self, cancel: &std::sync::atomic::AtomicBool) -> Result<Option<SegMask>, String> {
-        let MaskShape::Prompt { text, .. } = &self.shape else { return Ok(None) };
-        let phrases = li_seg::sam3::phrases(text)?;
-        let model = li_seg::sam3::shared(&self.dir).map_err(|e| format!("{e:#}"))?;
-        let img = self.render.run().rendered?.image;
-        let rgba: Vec<u8> = img.data.iter().flatten().copied().collect();
+    /// People and Describe: everything the parts name, on SAM 3's own grid (the photo stretched
+    /// to its square, as stored masks are), and the small parts (the iris, the lips, the teeth)
+    /// in one zoomed-in patch from the crop cascade. A People part found nowhere selects nothing;
+    /// a description that matches nothing is an error.
+    fn run_parts(self, dir: &std::path::Path, cancel: &std::sync::atomic::AtomicBool) -> Result<Option<Selection>, String> {
+        // (the description, for the error when it matches nothing)
+        let (phrases, described) = match &self.shape {
+            MaskShape::Prompt { text, .. } => (li_seg::sam3::phrases(text)?, Some(text.as_str())),
+            MaskShape::People { parts, .. } => (parts.iter().filter_map(|p| li_seg::sam3::phrase_of(p)).collect(), None),
+            _ => return Ok(None),
+        };
+        let model = li_seg::sam3::shared(dir).map_err(|e| format!("{e:#}"))?;
+        let (small, whole): (Vec<&str>, Vec<&str>) =
+            phrases.into_iter().partition(|p| li_seg::sam3::crops::route(p) != li_seg::sam3::crops::Route::Whole);
+        let seg = if whole.is_empty() {
+            None
+        } else {
+            let img = self.render.run().rendered?.image;
+            let rgba: Vec<u8> = img.data.iter().flatten().copied().collect();
+            model.find(&rgba, img.width, img.height, &whole, cancel).map_err(|e| format!("{e:#}"))?
+        };
+        let detail = match self.detail_render {
+            Some(job) if !small.is_empty() => {
+                let img = job.run().rendered?.image;
+                let rgba: Vec<u8> = img.data.iter().flatten().copied().collect();
+                let mut pieces = Vec::new();
+                for phrase in small {
+                    pieces.extend(model.find_small(&rgba, img.width, img.height, phrase, cancel).map_err(|e| format!("{e:#}"))?);
+                }
+                patch(&pieces, (img.width, img.height)).into_iter().collect()
+            }
+            _ => vec![],
+        };
         let side = li_seg::sam3::MASK;
-        match model.find(&rgba, img.width, img.height, &phrases, cancel).map_err(|e| format!("{e:#}"))? {
-            Some(prob) => Ok(Some(to_segmask(&prob, side, side, false, side))),
-            None => Err(format!("nothing matching “{text}” was found in this photo")),
+        match (seg, described) {
+            (None, Some(text)) if detail.is_empty() => Err(format!("nothing matching “{text}” was found in this photo")),
+            (seg, _) => Ok(Some((seg.map_or_else(|| to_segmask(&[0.0], 1, 1, false, 1), |prob| to_segmask(&prob, side, side, false, side)), detail))),
         }
+    }
+}
+
+/// Crop-cascade pieces of a photo of `size` (pixels) as one zoomed-in patch over the box that
+/// holds them all, at most [`lightcraft_develop::segmask::MAX_SIDE`] a side; `None` without pieces.
+fn patch(pieces: &[li_seg::sam3::crops::Piece], size: (usize, usize)) -> Option<SegMask> {
+    use li_seg::sam3::crops::{Piece, Rect};
+    let first = pieces.first()?.rect;
+    let b =
+        pieces.iter().fold(first, |b, p| Rect { x0: b.x0.min(p.rect.x0), y0: b.y0.min(p.rect.y0), x1: b.x1.max(p.rect.x1), y1: b.y1.max(p.rect.y1) });
+    let side = b.width().max(b.height()).clamp(1, lightcraft_develop::segmask::MAX_SIDE);
+    let shifted: Vec<Piece> = pieces
+        .iter()
+        .map(|p| Piece { rect: Rect { x0: p.rect.x0 - b.x0, y0: p.rect.y0 - b.y0, x1: p.rect.x1 - b.x0, y1: p.rect.y1 - b.y0 }, ..p.clone() })
+        .collect();
+    let prob = li_seg::sam3::crops::draw(&shifted, (b.width(), b.height()), (side, side));
+    let logits: Vec<f32> = prob.iter().map(|p| p.clamp(1e-6, 1.0 - 1e-6)).map(|p| (p / (1.0 - p)).ln()).collect();
+    let (w, h) = (size.0 as f64, size.1 as f64);
+    Some(SegMask::from_logits_in(side, &logits, [b.x0 as f64 / w, b.y0 as f64 / h, b.x1 as f64 / w, b.y1 as f64 / h]))
+}
+
+/// A Sky shape's Pick Sky clicks, for the sky model: (point, adds sky).
+fn sky_picks(shape: &MaskShape) -> Vec<([f32; 2], bool)> {
+    let MaskShape::Sky { hint, exclude, .. } = shape else { return vec![] };
+    let at = |p: &lightcraft_geom::Point| [p.x as f32, p.y as f32];
+    hint.iter().map(|p| (at(p), true)).chain(exclude.iter().map(|p| (at(p), false))).collect()
+}
+
+/// Gives a People or Describe shape its zoomed-in patches.
+fn fill_detail(shape: &mut MaskShape, patches: Vec<SegMask>) {
+    if let MaskShape::People { detail, .. } | MaskShape::Prompt { detail, .. } = shape {
+        *detail = patches;
     }
 }
 
@@ -166,14 +262,68 @@ fn fill(shape: &mut MaskShape, seg: SegMask) -> bool {
     match shape {
         MaskShape::Subject { seg: s @ None }
         | MaskShape::Background { seg: s @ None }
-        | MaskShape::Sky { seg: s @ None }
+        | MaskShape::Sky { seg: s @ None, .. }
         | MaskShape::Landscape { seg: s @ None, .. }
         | MaskShape::DepthRange { seg: s @ None, .. }
-        | MaskShape::Prompt { seg: s @ None, .. } => {
+        | MaskShape::Prompt { seg: s @ None, .. }
+        | MaskShape::People { seg: s @ None, .. } => {
             *s = Some(seg);
             true
         }
         _ => false,
+    }
+}
+
+/// A model-made shape whose selection arrived from a background run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Landed {
+    pub photo: PhotoId,
+    pub mask: u32,
+    pub comp: usize,
+    /// What the shape selects, for messages: its part ("Hair"), class ("Water") or kind ("Subject").
+    pub name: String,
+    /// The execution provider the model ran on ("WebGPU", "CPU"…), when known.
+    pub provider: Option<String>,
+    /// How long the run took.
+    pub secs: Option<f32>,
+    /// The user asked for it now (a new shape or a retry), not a recompute after a paste or sync.
+    pub asked: bool,
+    /// The model found nothing: the shape selects nothing.
+    pub empty: bool,
+}
+
+/// A model-made shape whose background run failed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failed {
+    pub photo: PhotoId,
+    pub mask: u32,
+    pub comp: usize,
+    pub message: String,
+}
+
+/// Whether `seg` selects nothing anywhere (a model found nothing).
+pub fn selects_nothing(seg: &SegMask) -> bool {
+    seg.logits().is_some_and(|l| l.iter().all(|v| *v <= 0.0))
+}
+
+/// Whether `shape` is a sky the model found none of: it is not added.
+pub(crate) fn no_sky(shape: &MaskShape) -> bool {
+    matches!(shape, MaskShape::Sky { seg: Some(seg), .. } if selects_nothing(seg))
+}
+
+/// What `shape` selects, for messages: a People part by its label, a landscape class, else
+/// the kind.
+pub fn shape_name(shape: &MaskShape) -> String {
+    match shape {
+        MaskShape::People { parts, .. } => {
+            let label = |phrase: &String| li_seg::sam3::PARTS.iter().find(|(_, p)| p == phrase).map_or(phrase.clone(), |(l, _)| (*l).to_string());
+            parts.iter().map(label).collect::<Vec<_>>().join(", ")
+        }
+        MaskShape::Landscape { class, .. } => {
+            let mut c = class.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+        }
+        _ => lightcraft_develop::kind_of(shape).label.to_string(),
     }
 }
 
@@ -211,8 +361,7 @@ impl Session {
                 if let MaskShape::Prompt { text, seg, detail, .. } = shape {
                     *seg = None;
                     detail.clear();
-                    let dir = self.quick_seg_dir.as_deref().ok_or_else(|| "no model folder is set for SAM 3".to_string());
-                    if let Err(why) = dir.and_then(|dir| li_seg::sam3::ready(dir, text)) {
+                    if let Err(why) = self.parts_ready(text) {
                         log::warn!("{QUICK_LABEL}: {why}");
                         continue;
                     }
@@ -225,18 +374,14 @@ impl Session {
                     log::warn!("{QUICK_LABEL}: {why}");
                 }
                 // A failed recompute leaves the selection empty: the source photo's does not fit this one.
-                let MaskShape::Object { hint, exclude, seg, detail, .. } = shape else { continue };
+                let MaskShape::Object { hint, exclude, boxes, seg, detail, .. } = shape else { continue };
                 *seg = None;
                 detail.clear();
-                if hint.is_empty() {
+                if hint.is_empty() && boxes.is_empty() {
                     continue;
                 }
-                let clicks = hint
-                    .iter()
-                    .map(|p| crate::segment::Click { at: *p, include: true })
-                    .chain(exclude.iter().map(|p| crate::segment::Click { at: *p, include: false }))
-                    .collect::<Vec<_>>();
-                if let Err(why) = self.segment_clicks(id, &clicks).map(|s| *seg = Some(s)) {
+                let clicks = crate::segment::clicks_of(hint, exclude);
+                if let Err(why) = self.segment_clicks(id, &clicks, boxes).map(|s| *seg = Some(s)) {
                     log::warn!("{QUICK_LABEL}: {why}");
                 }
             }
@@ -280,8 +425,10 @@ impl Session {
     ) -> Quick {
         let Some(run) = self.quick_run(id, shape, settings) else { return Quick::Nothing };
         match run.run(&std::sync::atomic::AtomicBool::new(false)) {
-            Ok(Some(seg)) => {
-                fill(shape, seg);
+            Ok(Some((seg, detail))) => {
+                if fill(shape, seg) {
+                    fill_detail(shape, detail);
+                }
                 Quick::Filled
             }
             Ok(None) => Quick::Nothing,
@@ -306,13 +453,20 @@ impl Session {
     /// for it, or the photo can't be rendered).
     pub(crate) fn quick_run(&mut self, id: PhotoId, shape: &MaskShape, settings: Option<&lightcraft_develop::DevelopSettings>) -> Option<QuickRun> {
         let kind = Kind::of(shape)?;
-        let dir = self.quick_seg_dir.clone()?;
-        if !li_seg::available(kind.group(), &dir) {
-            return None;
-        }
+        let model = self.quick_model(kind)?;
         let mut settings = settings?.clone();
         settings.masks.clear();
         let render = self.preview_job(id, INPUT_EDGE, INPUT_EDGE, false, &settings)?;
+        let phrases: Vec<&str> = match shape {
+            MaskShape::People { parts, .. } => parts.iter().filter_map(|p| li_seg::sam3::phrase_of(p)).collect(),
+            MaskShape::Prompt { text, .. } => li_seg::sam3::phrases(text).unwrap_or_default(),
+            _ => vec![],
+        };
+        let detail_render = phrases
+            .iter()
+            .any(|p| li_seg::sam3::crops::route(p) != li_seg::sam3::crops::Route::Whole)
+            .then(|| self.preview_job(id, SMALL_PART_EDGE, SMALL_PART_EDGE, false, &settings))
+            .flatten();
         let p = self.catalog.photo(id)?;
         Some(QuickRun {
             geometry: mask_geometry(&settings),
@@ -321,9 +475,43 @@ impl Session {
             shape: shape.clone(),
             kind,
             invert: matches!(shape, MaskShape::Background { .. }),
-            dir,
+            model,
             render,
+            detail_render,
         })
+    }
+
+    /// Whether the people model can find the parts `text` names now: they are parts of its
+    /// table, and it is installed (or the test masker answers). Why not, for the user.
+    pub(crate) fn parts_ready(&self, text: &str) -> Result<(), String> {
+        #[cfg(any(test, feature = "test-masker"))]
+        if self.test_masker.is_some() {
+            return li_seg::sam3::phrases(text).map(drop);
+        }
+        let dir = self.quick_seg_dir.as_deref().ok_or("no model folder is set for SAM 3")?;
+        li_seg::sam3::ready(dir, text).map(drop)
+    }
+
+    /// What answers runs of `kind`: the test masker when one is set, else the model folder when
+    /// a model for it is installed.
+    fn quick_model(&self, kind: Kind) -> Option<Model> {
+        #[cfg(any(test, feature = "test-masker"))]
+        if let Some(masker) = &self.test_masker {
+            return Some(Model::Test(masker.clone()));
+        }
+        let dir = self.quick_seg_dir.clone()?;
+        li_seg::available(kind.group(), &dir).then_some(Model::Dir(dir))
+    }
+
+    /// The CPU estimate of the model that serves `group` (`None`: none installed), as the
+    /// Masking panel shows it and admits a run by.
+    pub fn cpu_estimate(&self, group: li_seg::Group) -> Option<li_seg::estimate::Estimate> {
+        #[cfg(any(test, feature = "test-masker"))]
+        if let Some(masker) = &self.test_masker {
+            let seconds = if masker.slow_cpu { 2.0 * li_seg::estimate::REFUSE_SECONDS } else { 0.1 };
+            return Some(li_seg::estimate::Estimate { seconds, measured: true });
+        }
+        Some(group.in_use(self.quick_seg_dir.as_deref()?)?.cpu_estimate())
     }
 
     /// Runs `runs` (component `.1` of mask `.0` on photo `id`) as one background job, after any
@@ -341,20 +529,59 @@ impl Session {
             for (i, (mask, comp, run)) in runs.into_iter().enumerate() {
                 ctl.check()?;
                 ctl.report(i as f32 / total as f32, "Finding the mask");
-                fills.push(crate::enhance::MaskFill {
-                    geometry: run.geometry.clone(),
-                    source: run.source.clone(),
-                    raw: run.raw,
-                    shape: run.shape.clone(),
-                    mask,
-                    comp,
-                    seg: run.run(ctl.cancel_flag()),
-                    new_mask: new_masks,
-                });
+                let started = std::time::Instant::now();
+                li_seg::take_provider();
+                let (geometry, source, raw, shape, model) = (run.geometry.clone(), run.source.clone(), run.raw, run.shape.clone(), run.model.clone());
+                let (seg, detail) = match run.run(ctl.cancel_flag()) {
+                    Ok(Some((seg, detail))) => (Ok(Some(seg)), detail),
+                    other => (other.map(|_| None), vec![]),
+                };
+                let (provider, secs) = model.ran(started);
+                fills.push(crate::enhance::MaskFill { geometry, source, raw, shape, mask, comp, seg, detail, provider, secs, new_mask: new_masks });
             }
             Ok(crate::enhance::Outcome::Masks(fills))
         });
         self.enhance.spawn(id, crate::enhance::JobKind::Masks, QUICK_LABEL, false, work);
+    }
+
+    /// Fills the masks of photo `id` that a background quick job made, as
+    /// [`Session::apply_mask_fills`] does, and says which shapes got their selection and which
+    /// runs failed.
+    pub(crate) fn land_mask_fills(&mut self, id: PhotoId, fills: Vec<crate::enhance::MaskFill>) -> (bool, Vec<String>, Vec<Landed>, Vec<Failed>) {
+        let failures: Vec<(u32, usize, MaskShape, String)> = fills
+            .iter()
+            .filter_map(|f| match &f.seg {
+                Err(why) if why != crate::enhance::CANCELLED => Some((f.mask, f.comp, f.shape.clone(), why.clone())),
+                _ => None,
+            })
+            .collect();
+        let made: Vec<(u32, usize, bool, SegMask, bool, Option<String>, Option<f32>)> = fills
+            .iter()
+            .filter_map(|f| {
+                f.seg.as_ref().ok().cloned().flatten().map(|seg| (f.mask, f.comp, f.new_mask, seg, f.detail.is_empty(), f.provider.clone(), f.secs))
+            })
+            .collect();
+        let (changed, errors) = self.apply_mask_fills(id, fills);
+        let d = self.develop_of(id).unwrap_or_default();
+        let shape_at = |mask: u32, comp: usize| d.masks.iter().find(|m| m.id == mask).and_then(|m| m.components.get(comp)).map(|c| &c.shape);
+        // (a shape changed or removed meanwhile is not the one that failed)
+        let failed = failures
+            .into_iter()
+            .filter(|(mask, comp, shape, _)| shape_at(*mask, *comp) == Some(shape))
+            .map(|(mask, comp, _, message)| Failed { photo: id, mask, comp, message })
+            .collect();
+        let landed = made
+            .into_iter()
+            .filter_map(|(mask, comp, asked, seg, no_detail, provider, secs)| {
+                let shape = shape_at(mask, comp)?;
+                if held_seg(shape) != Some(&seg) {
+                    return None;
+                }
+                let empty = selects_nothing(&seg) && no_detail;
+                Some(Landed { photo: id, mask, comp, name: shape_name(shape), provider, secs, asked, empty })
+            })
+            .collect();
+        (changed, errors, landed, failed)
     }
 
     /// Fills the masks of photo `id` that a background quick job made, on the masks as they are
@@ -382,6 +609,7 @@ impl Session {
             match f.seg {
                 Ok(Some(seg)) => {
                     if fill(&mut c.shape, seg) {
+                        fill_detail(&mut c.shape, f.detail);
                         changed = true;
                         if f.new_mask && single && m.refine == 0.0 {
                             m.refine = MODEL_EDGE_REFINE;
@@ -398,6 +626,78 @@ impl Session {
             changed = false;
         }
         (changed, errors)
+    }
+}
+
+/// Answers model runs at once and the same way every time, for tests without the models:
+/// Subject a centred ellipse (Background its complement), Sky the top third (with a disc added
+/// round each Pick Sky click that adds and taken out round each that removes), an Object
+/// ([`TestMasker::object`]) discs round its clicks and its boxes, a landscape part the
+/// bottom third, Depth a ramp from far at the top to near at the bottom, and a part of people a
+/// disc in the centre, except "shoes", which is found nowhere. `fail` makes the next run fail;
+/// `slow_cpu` makes every CPU estimate too slow to admit ([`Session::cpu_estimate`]).
+#[cfg(any(test, feature = "test-masker"))]
+#[derive(Clone, Debug, Default)]
+pub struct TestMasker {
+    pub fail: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub slow_cpu: bool,
+}
+
+#[cfg(any(test, feature = "test-masker"))]
+impl TestMasker {
+    fn run(&self, shape: &MaskShape, kind: Kind, invert: bool) -> Result<Option<Selection>, String> {
+        const SIDE: usize = 64;
+        if self.fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return Err("the test masker failed".into());
+        }
+        let map = |f: &dyn Fn(f32, f32) -> f32| -> Vec<f32> {
+            (0..SIDE * SIDE).map(|i| f(((i % SIDE) as f32 + 0.5) / SIDE as f32, ((i / SIDE) as f32 + 0.5) / SIDE as f32)).collect()
+        };
+        let inside = |yes: bool| if yes { 0.95 } else { 0.05 };
+        let shoes = matches!(shape, MaskShape::People { parts, .. } if parts.iter().any(|p| p == "shoes"));
+        let small = matches!(shape, MaskShape::People { parts, .. } if parts.iter().any(|p| li_seg::sam3::crops::route(p) != li_seg::sam3::crops::Route::Whole));
+        if small {
+            // the small part a patch over the centre, the whole photo's grid empty
+            let patch = SegMask::from_logits_in(
+                SIDE,
+                &map(&|x, y| inside((x - 0.5).hypot(y - 0.5) < 0.3)).iter().map(|p| (p / (1.0 - p)).ln()).collect::<Vec<_>>(),
+                [0.45, 0.45, 0.55, 0.55],
+            );
+            return Ok(Some((to_segmask(&[0.0], 1, 1, false, 1), vec![patch])));
+        }
+        let prob = match kind {
+            Kind::Subject => map(&|x, y| inside(((x - 0.5) / 0.3).powi(2) + ((y - 0.5) / 0.35).powi(2) < 1.0)),
+            Kind::Sky => {
+                let picks = sky_picks(shape);
+                let near = |x: f32, y: f32, want: bool| picks.iter().any(|(p, adds)| *adds == want && (x - p[0]).hypot(y - p[1]) < 0.05);
+                map(&|x, y| inside((y < 1.0 / 3.0 || near(x, y, true)) && !near(x, y, false)))
+            }
+            Kind::Landscape(_) => map(&|_, y| inside(y > 2.0 / 3.0)),
+            Kind::Depth => map(&|_, y| 1.0 - y),
+            Kind::Parts => map(&|x, y| inside(!shoes && (x - 0.5).hypot(y - 0.5) < 0.15)),
+        };
+        Ok(Some((to_segmask(&prob, SIDE, SIDE, invert, SIDE), vec![])))
+    }
+
+    /// An Object selection: a disc of radius 0.05 around each click that includes and inside
+    /// each box, less a disc around each click that excludes.
+    pub(crate) fn object(&self, prompts: &[li_seg::sam::Prompt]) -> SegMask {
+        use li_seg::sam::Prompt;
+        const SIDE: usize = 64;
+        let near = |x: f32, y: f32, px: f32, py: f32| (x - px).hypot(y - py) < 0.05;
+        let prob: Vec<f32> = (0..SIDE * SIDE)
+            .map(|i| {
+                let (x, y) = (((i % SIDE) as f32 + 0.5) / SIDE as f32, ((i / SIDE) as f32 + 0.5) / SIDE as f32);
+                let has = |want: bool| {
+                    prompts.iter().any(|p| match *p {
+                        Prompt::Point { x: px, y: py, positive } => positive == want && near(x, y, px, py),
+                        Prompt::Box { x0, y0, x1, y1 } => want && (x0..=x1).contains(&x) && (y0..=y1).contains(&y),
+                    })
+                };
+                if has(true) && !has(false) { 0.95 } else { 0.05 }
+            })
+            .collect();
+        to_segmask(&prob, SIDE, SIDE, false, SIDE)
     }
 }
 
@@ -420,6 +720,19 @@ pub fn to_segmask(prob: &[f32], w: usize, h: usize, invert: bool, side: usize) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crop_pieces_become_one_patch_over_the_box_that_holds_them() {
+        use li_seg::sam3::crops::{Piece, Rect};
+        let piece = |x0, y0| Piece { rect: Rect { x0, y0, x1: x0 + 100, y1: y0 + 100 }, w: 50, h: 50, mask: vec![0.9; 2500] };
+        assert!(patch(&[], (2000, 1000)).is_none());
+        let p = patch(&[piece(200, 100), piece(500, 300)], (2000, 1000)).unwrap();
+        assert_eq!(p.bounds(), Some([0.1, 0.1, 0.3, 0.4]));
+        assert_eq!(p.side, 400);
+        let logits = p.logits().unwrap();
+        assert!(logits[50 * 400 + 50] > 0.0, "inside the first piece");
+        assert!(logits[50 * 400 + 350] < 0.0, "between the pieces, nothing");
+    }
 
     /// The stored grid keeps the probabilities' sides: high where the map is high, low elsewhere,
     /// and Background is its complement.
@@ -489,7 +802,7 @@ mod tests {
     fn model_masks_follow_a_roofline_at_full_resolution() {
         use lightcraft_develop::{Mask, MaskComponent, MaskOp};
         let mask = |shape: MaskShape, refine: f64| Mask {
-            components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape }],
+            components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape }],
             refine,
             ..Default::default()
         };
@@ -501,7 +814,11 @@ mod tests {
             let log_l = img.map(lightcraft_pipeline::local::log_lum);
             let frame = lightcraft_pipeline::geometry::Frame::new(w, h, &Default::default(), true);
             let error = |seg: SegMask, refine: f64| {
-                let shape = if soft.is_some() { MaskShape::Sky { seg: Some(seg) } } else { MaskShape::Subject { seg: Some(seg) } };
+                let shape = if soft.is_some() {
+                    MaskShape::Sky { seg: Some(seg), hint: vec![], exclude: vec![] }
+                } else {
+                    MaskShape::Subject { seg: Some(seg) }
+                };
                 edge_error(&lightcraft_pipeline::masks::evaluate_one(&mask(shape, refine), &frame, w, h, &img, &log_l, 0.0), &edge)
             };
             let before = error(to_segmask(&prob, mw, mh, false, GRID), 0.0);
@@ -520,7 +837,7 @@ mod tests {
         let seg = serde_json::to_value(to_segmask(&prob, 64, 32, false, GRID)).unwrap();
         let last = |s: &Session| s.develop_of(id).unwrap().masks.last().cloned().unwrap();
         s.execute("mask.add", &json!({"kind": "sky", "seg": seg})).unwrap();
-        assert!(matches!(last(&s).components[0].shape, MaskShape::Sky { seg: Some(_) }));
+        assert!(matches!(last(&s).components[0].shape, MaskShape::Sky { seg: Some(_), .. }));
         assert_eq!(last(&s).refine, MODEL_EDGE_REFINE);
         s.execute("mask.add", &json!({"kind": "radial"})).unwrap();
         assert_eq!(last(&s).refine, 0.0, "only model-made masks");
@@ -585,18 +902,18 @@ mod tests {
         let warning = out["aiWarning"].as_str().expect("the failure is reported");
         assert!(warning.contains("broken.onnx") && warning.contains("estimate"), "{warning}");
         let sky = |s: &Session| s.develop_of(id).unwrap().masks.last().unwrap().components[0].shape.clone();
-        assert_eq!(sky(&s), MaskShape::Sky { seg: None });
+        assert_eq!(sky(&s), MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] });
         // in the app the model runs in the background: the mask is there at once, the failure follows
         s.segmenter.background = true;
         let out = s.execute("mask.add", &json!({"kind": "sky"})).unwrap();
         assert_eq!(out["aiPending"], json!(true));
-        assert_eq!(sky(&s), MaskShape::Sky { seg: None });
+        assert_eq!(sky(&s), MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] });
         while s.enhance.busy() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let polled = s.enhance_poll();
         assert!(polled.errors.iter().any(|e| e.starts_with(QUICK_LABEL) && e.contains("broken.onnx")), "{:?}", polled.errors);
-        assert_eq!(sky(&s), MaskShape::Sky { seg: None });
+        assert_eq!(sky(&s), MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] });
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -605,10 +922,15 @@ mod tests {
         use lightcraft_develop::{Mask, MaskComponent, MaskOp};
         let mut s = Session::with_demo();
         let id = s.active().unwrap();
-        s.segmenter.dir = Some(std::env::temp_dir().join(format!("li-quickseg-no-sam-{}", std::process::id())));
-        let component = |shape| MaskComponent { name: None, op: MaskOp::Add, invert: false, shape };
-        let object =
-            MaskShape::Object { hint: vec![lightcraft_geom::Point { x: 0.5, y: 0.5 }], exclude: vec![], seg: None, detail: vec![], edge: 0.0 };
+        let component = |shape| MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape };
+        let object = MaskShape::Object {
+            hint: vec![lightcraft_geom::Point { x: 0.5, y: 0.5 }],
+            exclude: vec![],
+            boxes: vec![],
+            seg: None,
+            detail: vec![],
+            edge: 0.0,
+        };
         let prompt = MaskShape::Prompt { text: "sky".into(), seg: None, detail: vec![], edge: 0.0 };
         let mut settings = lightcraft_develop::DevelopSettings {
             masks: vec![Mask { components: vec![component(object), component(prompt)], ..Default::default() }],
@@ -634,10 +956,13 @@ mod tests {
             geometry: mask_geometry(&s.develop_of(id).unwrap()),
             source: crate::enhance::source_hash(s.catalog.photo(id).unwrap()),
             raw: crate::enhance::denoise::source_options(&s.develop_of(id).unwrap(), false),
-            shape: MaskShape::Sky { seg: None },
+            shape: MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] },
             mask,
             comp: 0,
             seg: Ok(Some(to_segmask(&[0.9; 64], 8, 8, false, GRID))),
+            detail: vec![],
+            provider: None,
+            secs: None,
             new_mask: true,
         };
         s.execute("mask.update", &json!({"id": mask, "shape": {"kind": "subject"}})).unwrap();
@@ -659,10 +984,13 @@ mod tests {
             geometry: mask_geometry(&s.develop_of(id).unwrap()),
             source: crate::enhance::source_hash(&photo),
             raw: crate::enhance::denoise::source_options(&photo.develop, photo.develops_raw()),
-            shape: MaskShape::Sky { seg: None },
+            shape: MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] },
             mask: photo.develop.masks.last().unwrap().id,
             comp: 0,
             seg: Ok(Some(to_segmask(&[0.9; 64], 8, 8, false, GRID))),
+            detail: vec![],
+            provider: None,
+            secs: None,
             new_mask: true,
         };
         s.catalog
@@ -677,7 +1005,7 @@ mod tests {
             .unwrap();
         let (changed, errors) = s.apply_mask_fills(id, vec![pending]);
         assert!(!changed && errors.is_empty(), "late coverage belongs to the original source");
-        assert_eq!(s.develop_of(id).unwrap().masks[0].components[0].shape, MaskShape::Sky { seg: None });
+        assert_eq!(s.develop_of(id).unwrap().masks[0].components[0].shape, MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] });
     }
 
     #[test]
@@ -703,10 +1031,13 @@ mod tests {
                 geometry: mask_geometry(&original),
                 source: crate::enhance::source_hash(s.catalog.photo(id).unwrap()),
                 raw: crate::enhance::denoise::source_options(&original, develops_raw),
-                shape: MaskShape::Sky { seg: None },
+                shape: MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] },
                 mask: original.masks[0].id,
                 comp: 0,
                 seg: Ok(Some(to_segmask(&[0.9; 64], 8, 8, false, GRID))),
+                detail: vec![],
+                provider: None,
+                secs: None,
                 new_mask: true,
             };
             let mut edited = (*original).clone();
@@ -720,7 +1051,7 @@ mod tests {
             s.set_develop(id, edited, "Edit").unwrap();
             let (changed, errors) = s.apply_mask_fills(id, vec![pending]);
             assert!(!changed && errors.is_empty(), "late coverage must not survive changed {change}");
-            assert_eq!(s.develop_of(id).unwrap().masks[0].components[0].shape, MaskShape::Sky { seg: None });
+            assert_eq!(s.develop_of(id).unwrap().masks[0].components[0].shape, MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] });
         }
     }
 
@@ -746,6 +1077,9 @@ mod tests {
                 mask: original.masks[0].id,
                 comp: 0,
                 seg: Ok(Some(seg.clone())),
+                detail: vec![],
+                provider: None,
+                secs: None,
                 new_mask: true,
             };
             let mut edited = original;
@@ -800,17 +1134,20 @@ mod tests {
                     .iter()
                     .find(|m| m.id == mask)
                     .map(|m| m.components[0].shape.clone())
-                    .unwrap_or(MaskShape::Sky { seg: None }),
+                    .unwrap_or(MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] }),
                 mask,
                 comp: 0,
                 seg: Ok(Some(seg.clone())),
+                detail: vec![],
+                provider: None,
+                secs: None,
                 new_mask: true,
             })
             .to_vec();
         let (changed, errors) = s.apply_mask_fills(id, fills);
         assert!(changed && errors.is_empty());
         let d = s.develop_of(id).unwrap();
-        assert_eq!(d.masks[0].components[0].shape, MaskShape::Sky { seg: Some(seg.clone()) });
+        assert_eq!(d.masks[0].components[0].shape, MaskShape::Sky { seg: Some(seg.clone()), hint: vec![], exclude: vec![] });
         assert_eq!(d.masks[1].components[0].shape, MaskShape::Subject { seg: Some(seg.clone()) });
         assert!(d.masks[..2].iter().all(|m| m.refine == MODEL_EDGE_REFINE), "filled model masks get edge refinement");
         assert!(!is_model_mask(&d.masks[2].components[0].shape) && d.masks[2].refine == 0.0, "a radial mask is not a model's");
@@ -822,15 +1159,18 @@ mod tests {
                 geometry: mask_geometry(&s.develop_of(id).unwrap()),
                 source: source.clone(),
                 raw,
-                shape: MaskShape::Sky { seg: None },
+                shape: MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] },
                 mask: ids[0],
                 comp: 0,
                 seg: Ok(Some(other)),
+                detail: vec![],
+                provider: None,
+                secs: None,
                 new_mask: true,
             }],
         );
         assert!(!changed);
-        assert_eq!(s.develop_of(id).unwrap().masks[0].components[0].shape, MaskShape::Sky { seg: Some(seg.clone()) });
+        assert_eq!(s.develop_of(id).unwrap().masks[0].components[0].shape, MaskShape::Sky { seg: Some(seg.clone()), hint: vec![], exclude: vec![] });
         // a mask pasted, synced or applied from a preset keeps its own Refine Edges
         s.execute("mask.add", &json!({"kind": "sky"})).unwrap();
         let pasted = s.develop_of(id).unwrap().masks.last().unwrap().id;
@@ -840,10 +1180,13 @@ mod tests {
                 geometry: mask_geometry(&s.develop_of(id).unwrap()),
                 source: source.clone(),
                 raw,
-                shape: MaskShape::Sky { seg: None },
+                shape: MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] },
                 mask: pasted,
                 comp: 0,
                 seg: Ok(Some(seg)),
+                detail: vec![],
+                provider: None,
+                secs: None,
                 new_mask: false,
             }],
         );

@@ -163,7 +163,7 @@ fn the_outline_is_sams_clipped_to_the_prior() {
     let s = seeds(&prior);
     let mut decodes = 0;
     let mut sam = fake_sam(300, 200, |_, v| v < 0.7);
-    let mask = outline(&prior, &s, &mut |p: &[Prompt]| {
+    let mask = outline(&prior, &s, &[], &mut |p: &[Prompt]| {
         decodes += 1;
         sam(p)
     })
@@ -180,7 +180,7 @@ fn the_outline_is_sams_clipped_to_the_prior() {
         }
     }
     // SAM finding nothing within the clip: the prior's own labels.
-    let mask = outline(&prior, &s, &mut fake_sam(300, 200, |_, v| v > 0.9)).unwrap();
+    let mask = outline(&prior, &s, &[], &mut fake_sam(300, 200, |_, v| v > 0.9)).unwrap();
     assert_eq!(mask, prior.labeled_sky());
 }
 
@@ -197,15 +197,35 @@ fn find_makes_a_matte_on_the_sky_and_never_runs_sam_on_a_frame_without() {
     let linear = RgbImage::borrowed(w, h, &linear);
     let frame = Frame { preview: &preview, linear: &linear };
     let never: &mut Decode = &mut |_| panic!("SAM on a frame with no sky");
-    assert!(matches!(find(&prior_of(w, h, |_, _| 0.04), &frame, Some(never), (w, h)), Err(NoSky::NoCore(_))));
+    assert!(matches!(find(&prior_of(w, h, |_, _| 0.04), &frame, &[], Some(never), (w, h)), Err(NoSky::NoCore(_))));
     let prior = prior_of(w, h, |_, y| if y < h / 3 { 0.96 } else { 0.03 });
     let mut sam = fake_sam(w, h, |_, v| v < 0.34);
-    let matte = find(&prior, &frame, Some(&mut sam), (w, h)).expect("a sky");
+    let matte = find(&prior, &frame, &[], Some(&mut sam), (w, h)).expect("a sky");
     assert_eq!(matte.len(), w * h);
     assert!(matte[10 * w + 120] > 0.95 && matte[150 * w + 120] < 0.05);
-    let matte = find(&prior, &frame, None, (w, h)).expect("a sky without SAM");
+    let matte = find(&prior, &frame, &[], None, (w, h)).expect("a sky without SAM");
     assert!(matte[10 * w + 120] > 0.95 && matte[150 * w + 120] < 0.05);
     // a failing SAM leaves the prior's labels as the outline
     let failing: &mut Decode = &mut |_| anyhow::bail!("no memory");
-    assert!(find(&prior, &frame, Some(failing), (w, h)).is_ok());
+    assert!(find(&prior, &frame, &[], Some(failing), (w, h)).is_ok());
+}
+
+/// A person's positive pick decodes on its own and is kept outside the prior's sky; a negative
+/// pick goes with every decode (Greycard's picks).
+#[test]
+fn picks_add_sky_unclipped_and_negatives_join_every_decode() {
+    let prior = sky_over_block(300, 200);
+    let s = seeds(&prior);
+    let negative = [0.5f32, 0.9f32];
+    let picks = [([0.1f32, 0.8f32], true), (negative, false)];
+    let mut sam = fake_sam(300, 200, |_, v| v < 0.3);
+    let mut pick = fake_sam(300, 200, |u, v| u < 0.2 && v > 0.7);
+    let mask = outline(&prior, &s, &picks, &mut |p: &[Prompt]| {
+        assert!(p.contains(&Prompt::Point { x: negative[0], y: negative[1], positive: false }), "the negative pick joins {p:?}");
+        if p[0] == (Prompt::Point { x: 0.1, y: 0.8, positive: true }) { pick(p) } else { sam(p) }
+    })
+    .unwrap();
+    assert_eq!(mask[10 * 300 + 150], 1.0, "the seeded sky");
+    assert_eq!(mask[180 * 300 + 30], 1.0, "the picked part, far outside the prior's sky");
+    assert_eq!(mask[180 * 300 + 250], 0.0);
 }

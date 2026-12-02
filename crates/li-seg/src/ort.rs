@@ -194,6 +194,16 @@ impl Provider {
     }
 }
 
+thread_local! {
+    static LAST_PROVIDER: std::cell::Cell<Option<Provider>> = const { std::cell::Cell::new(None) };
+}
+
+/// The name of the provider ("WebGPU", "CPU"…) the last model run on this thread finished on,
+/// and forgets it: `None` when no model ran on ONNX Runtime here since the last call.
+pub fn take_provider() -> Option<&'static str> {
+    LAST_PROVIDER.take().map(Provider::name)
+}
+
 /// `given` without Core ML, for the models it cannot take: its static shapes send a free size (a
 /// denoise tile, a LaMa window) to the CPU, its ML Program builder refuses BiRefNet's dilated
 /// convolutions, and the SAM models would only gain extra sessions and warm runs at every load.
@@ -592,6 +602,7 @@ impl Session {
                 (self.run_on(&open, inputs, outputs, stop)?, Provider::Cpu)
             }
         };
+        LAST_PROVIDER.set(Some(provider));
         let ms = started.elapsed().as_millis();
         if self.timed.swap(true, Ordering::Relaxed) {
             log::debug!("{} ran on ONNX Runtime ({}) in {ms} ms", self.label, provider.name());

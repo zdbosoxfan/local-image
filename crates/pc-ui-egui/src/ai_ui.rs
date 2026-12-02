@@ -136,19 +136,12 @@ static CHILD: owned_engine::OwnedEngine = owned_engine::OwnedEngine::new();
 struct Shared {
     status: Mutex<EngineStatus>,
     refresh: std::sync::atomic::AtomicBool,
-    downloads: Mutex<BTreeMap<String, Download>>,
+    /// The downloads every surface shares ([`jobs`]).
+    downloads: &'static Mutex<BTreeMap<String, Download>>,
     ctx: Mutex<Option<egui::Context>>,
 }
 
-#[derive(Clone, Default)]
-pub struct Download {
-    pub done: u64,
-    pub total: u64,
-    pub file: String,
-    pub error: Option<String>,
-    pub finished: bool,
-    pub ctl: JobControl,
-}
+pub use li_ai::download::jobs::{self, Download};
 
 fn shared() -> &'static Arc<Shared> {
     static S: OnceLock<Arc<Shared>> = OnceLock::new();
@@ -156,7 +149,7 @@ fn shared() -> &'static Arc<Shared> {
         let s = Arc::new(Shared {
             status: Mutex::new(EngineStatus::default()),
             refresh: std::sync::atomic::AtomicBool::new(true),
-            downloads: Mutex::new(BTreeMap::new()),
+            downloads: jobs::jobs(),
             ctx: Mutex::new(None),
         });
         let w = s.clone();
@@ -377,66 +370,23 @@ pub fn start_download(preset_id: &str) {
         return;
     }
     let Some(preset) = catalog::presets().iter().find(|p| p.id() == preset_id) else { return };
-    let ctl = JobControl::new();
-    if let Ok(mut d) = shared().downloads.lock() {
-        if d.get(preset_id).is_some_and(|x| !x.finished) {
-            return;
-        }
-        d.insert(preset_id.to_owned(), Download { total: preset.total_bytes(), ctl: ctl.clone(), ..Default::default() });
-    }
     let id = preset_id.to_owned();
-    let _ = std::thread::Builder::new().name("model-download".into()).spawn(move || {
-        lightcraft_sysmem::set_current_thread_class(lightcraft_sysmem::ThreadClass::Background);
-        let dir = AiSettings::load().model_dir();
-        let id2 = id.clone();
-        let r = li_ai::download::download_preset(&dir, preset, &ctl, &|p| {
-            if let Ok(mut d) = shared().downloads.lock()
-                && let Some(x) = d.get_mut(&id2)
-            {
+    let work = move |ctl: &JobControl| {
+        li_ai::download::download_preset(&AiSettings::load().model_dir(), preset, ctl, &|p| {
+            jobs::update(&id, |x| {
                 x.done = p.done_bytes;
                 x.total = p.total_bytes;
                 x.file = p.file;
-            }
-        });
-        if let Ok(mut d) = shared().downloads.lock()
-            && let Some(x) = d.get_mut(&id)
-        {
-            x.finished = true;
-            x.error = r.err().map(|e| format!("{e:#}"));
-        }
-        refresh();
-    });
+            });
+        })
+    };
+    jobs::spawn(preset_id.to_owned(), Download { total: preset.total_bytes(), ..Default::default() }, "model-download", work, refresh);
 }
 
 /// Downloads an official on-device model or bundle into `<model folder>/segmentation/`; keyed
 /// `seg:<id>` in [`downloads`].
 pub fn start_seg_download(spec: &'static li_seg::ModelSpec) {
-    let key = format!("seg:{}", spec.id);
-    let ctl = JobControl::new();
-    if let Ok(mut d) = shared().downloads.lock() {
-        if d.get(&key).is_some_and(|x| !x.finished) {
-            return;
-        }
-        d.insert(key.clone(), Download { total: spec.download_bytes(), file: spec.file.to_owned(), ctl: ctl.clone(), ..Default::default() });
-    }
-    let models_dir = photocraft_engine::seg::models_dir();
-    let _ = std::thread::Builder::new().name("seg-download".into()).spawn(move || {
-        lightcraft_sysmem::set_current_thread_class(lightcraft_sysmem::ThreadClass::Background);
-        let r = download_seg_files(spec, &models_dir, &ctl, &|done| {
-            if let Ok(mut d) = shared().downloads.lock()
-                && let Some(x) = d.get_mut(&key)
-            {
-                x.done = done;
-            }
-        });
-        if let Ok(mut d) = shared().downloads.lock()
-            && let Some(x) = d.get_mut(&key)
-        {
-            x.finished = true;
-            x.error = r.err().map(|e| format!("{e:#}"));
-        }
-        refresh();
-    });
+    jobs::start_on_device(spec, photocraft_engine::seg::models_dir(), refresh);
 }
 
 /// Compatibility adapter: bundle verification, progress and installation live in the registry.

@@ -76,10 +76,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     header(ui, "Mask");
     egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top: 0, bottom: 10 }).show(ui, |ui| {
         ui.label(egui::RichText::new(li_i18n::library::t("Create New Mask")).color(t.text_dim));
-        if let Some(dir) = &app.session.quick_seg_dir
-            && let Some(model) = li_seg::Group::Subject.in_use(dir)
-        {
-            crate::widgets::cpu_estimate(ui, model.cpu_estimate());
+        if let Some(estimate) = app.session.cpu_estimate(li_seg::Group::Subject) {
+            crate::widgets::cpu_estimate(ui, estimate);
         }
         ui.add_space(6.0);
         for (kind, label) in [("full", "New Filled Layer"), ("empty", "New Empty Layer")] {
@@ -107,7 +105,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
         // four 52 pt tiles a row when they fit, else as many as fit (at least three, shrunk)
         let (cols, tile) = tile_layout(ui.available_width());
         egui::Grid::new("mask-tiles").spacing(vec2(TILE_GAP, TILE_GAP)).show(ui, |ui| {
-            for (i, (kind, label, icon)) in tiles.iter().filter(|(kind, ..)| offered(kind)).enumerate() {
+            for (i, (kind, label, icon)) in tiles.iter().enumerate() {
                 let (r, resp) = ui.allocate_exact_size(vec2(tile, 52.0), Sense::click());
                 register(ui.ctx(), format!("maskNew:{kind}"), r);
                 if let Some(tool) = super::tool_tips::StripTool::mask_kind(kind) {
@@ -129,7 +127,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                     "depth" => Some(li_seg::Group::Depth),
                     _ => None,
                 };
-                let estimate = group.and_then(|g| app.session.quick_seg_dir.as_ref().and_then(|dir| g.in_use(dir))).map(|m| m.cpu_estimate());
+                let estimate = group.and_then(|g| app.session.cpu_estimate(g));
                 let allowed = estimate.is_none_or(|e| e.allowed());
                 let resp = match (estimate, group) {
                     (Some(e), _) => resp.on_hover_text(e.label()),
@@ -164,36 +162,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             }
         });
         describe_field(app, ui, true);
-        let seg = &app.session.segmenter;
-        let status = if seg.analyzing() {
-            Some("Analyzing the photo for AI masks…")
-        } else if seg.busy() {
-            Some("Selecting…")
-        } else if seg.detail_busy() || app.ui.detail_due.is_some() {
-            Some("Refining the mask's detail…")
-        } else {
-            None
-        };
-        if let Some(status) = status {
-            ui.add_space(4.0);
-            ui.label(egui::RichText::new(li_i18n::library::t(status)).color(t.text_dim));
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
-        }
-        // the model download, while its dialog is closed
-        let download = seg.download_status();
-        if download.running && app.ui.dialog.is_none() {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let pct = if download.total > 0 { download.done as f64 / download.total as f64 } else { 0.0 };
-                let r = ui.add(
-                    egui::ProgressBar::new(pct as f32).desired_width(ui.available_width() - 70.0).text(format!("SAM 3: {} %", (pct * 100.0).floor())),
-                );
-                register(ui.ctx(), "maskSamProgress", r.rect);
-                if text_button(ui, "maskSamDetails", li_i18n::library::t("Details"), false).clicked() {
-                    app.offer_sam_download(None);
-                }
-            });
-        }
+        super::ai_status::show(app, ui);
     });
     divider(ui);
     // mask list
@@ -801,24 +770,17 @@ fn component_row_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, mask: u32, k: 
     }
 }
 
-/// Whether a mask `kind` is offered: Object needs the candle SAM 3, which only some builds can
-/// run. Describe (SAM 3 on ONNX Runtime) is offered in every build and says why when it can't run.
-pub(crate) fn offered(kind: &str) -> bool {
-    lightcraft_engine::segment::Segmenter::AVAILABLE || kind != "object"
-}
-
-/// Whether the SAM 3 model for Object is missing in a build that could use it: then the download
-/// is offered (to start the Object selection combined by `op` afterwards) instead.
+/// Whether SAM 2.1 for Object cannot run (no model folder, or not installed in it): then the
+/// download is offered (to start the Object selection combined by `op` afterwards) instead.
 fn needs_model(app: &mut LightcraftApp, op: &str) -> bool {
-    let seg = &app.session.segmenter;
-    let missing = lightcraft_engine::segment::Segmenter::AVAILABLE && seg.dir.is_some() && !seg.installed();
+    let missing = app.session.object_ready().is_err();
     if missing {
-        app.offer_sam_download(Some(("object", op)));
+        app.offer_model_download(li_seg::Group::Objects.official().id, Some(("object", op)));
     }
     missing
 }
 
-/// Start an Object selection (SAM 3 clicks): a new mask, or a component of the selected one
+/// Start an Object selection (SAM 2.1 clicks and boxes): a new mask, or a component of the selected one
 /// combined by `op`; the photo is analyzed meanwhile (in the background).
 pub(crate) fn start_object(app: &mut LightcraftApp, ctx: &egui::Context, op: &str) {
     if needs_model(app, op) {
@@ -911,19 +873,15 @@ pub(crate) fn describe_field(app: &mut LightcraftApp, ui: &mut egui::Ui, new_mas
 }
 
 pub(crate) fn component_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, op: &str) {
-    if offered("object") {
-        let b = ui.button(li_i18n::library::t("Object"));
-        register(ui.ctx(), format!("maskComp:{op}:object"), b.rect);
-        if b.clicked() {
-            start_object(app, ui.ctx(), op);
-        }
+    let b = ui.button(li_i18n::library::t("Object"));
+    register(ui.ctx(), format!("maskComp:{op}:object"), b.rect);
+    if b.clicked() {
+        start_object(app, ui.ctx(), op);
     }
-    if offered("prompt") {
-        let b = ui.button(li_i18n::library::t("Describe…"));
-        register(ui.ctx(), format!("maskComp:{op}:prompt"), b.rect);
-        if b.clicked() {
-            start_describe(app, op);
-        }
+    let b = ui.button(li_i18n::library::t("Describe…"));
+    register(ui.ctx(), format!("maskComp:{op}:prompt"), b.rect);
+    if b.clicked() {
+        start_describe(app, op);
     }
     for (kind, label) in [
         ("brush", "Brush"),
@@ -943,7 +901,7 @@ pub(crate) fn component_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, op: &st
             if kind == "brush" {
                 app.ui.tool = "brush".into();
                 let _ = app.run("mask.addComponent", json!({"kind":"brush","op":op}));
-                app.ui.brush_erase = false;
+                app.ui.mask.brush_mode = crate::mask_ui::BrushMode::Add;
             } else {
                 if matches!(kind, "linear" | "radial") {
                     let _ = app.run("develop.beginInteraction", json!({"label":"Draw Mask","mask":app.session.active_mask}));
@@ -971,11 +929,11 @@ pub(crate) fn brush_settings(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top: 6, bottom: 0 }).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(li_i18n::library::t("Brush")).font(t.semibold(13.0)));
-            if text_button(ui, "brushAdd", li_i18n::library::t("Add"), !app.ui.brush_erase).clicked() {
-                app.ui.brush_erase = false;
+            if text_button(ui, "brushAdd", li_i18n::library::t("Add"), app.ui.mask.brush_mode != crate::mask_ui::BrushMode::Erase).clicked() {
+                app.ui.mask.brush_mode = crate::mask_ui::BrushMode::Add;
             }
-            if text_button(ui, "brushErase", li_i18n::library::t("Erase"), app.ui.brush_erase).clicked() {
-                app.ui.brush_erase = true;
+            if text_button(ui, "brushErase", li_i18n::library::t("Erase"), app.ui.mask.brush_mode == crate::mask_ui::BrushMode::Erase).clicked() {
+                app.ui.mask.brush_mode = crate::mask_ui::BrushMode::Erase;
             }
         });
         let mut auto = app.ui.brush_auto_mask;

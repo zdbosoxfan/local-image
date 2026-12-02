@@ -38,6 +38,7 @@ pub mod faces;
 pub mod lama;
 pub mod landscape;
 mod ort;
+pub use ort::take_provider;
 pub mod remove;
 pub mod restoration;
 pub mod restoration_graph;
@@ -91,7 +92,7 @@ pub enum Group {
     RawDenoise,
     RgbDenoise,
     Remove,
-    /// People and parts of them, by name (the Masking panel's Describe).
+    /// People and parts of them, by name (the Masking panel's People).
     People,
 }
 
@@ -174,7 +175,7 @@ impl Group {
                 "Estimates how far away each part of a photo is. Used by the Library's depth masks (e.g. to darken or blur the background, or pick the foreground by distance)."
             }
             Group::People => {
-                "Finds people and parts of them, such as skin, hair or clothing, by name. Used by Describe in the Masking panel. Runs on ONNX Runtime."
+                "Finds people and parts of them, such as skin, hair or clothing, by name. Used by People in the Masking panel. Runs on ONNX Runtime."
             }
         }
     }
@@ -1025,21 +1026,28 @@ impl Segmenter {
     /// Sky probability (0–1) for an RGBA8 image, at the image's size (a sky model). Raw
     /// probabilities, not stretched: a photo without sky stays near zero.
     pub fn predict_sky(&self, rgba: &[u8], w: usize, h: usize) -> Result<Vec<f32>> {
-        self.predict_sky_checked(rgba, w, h, &never)
+        self.predict_sky_checked(rgba, w, h, &[], &never)
     }
 
     /// [`Segmenter::predict_sky`] that stops within one model stage once `cancel` is set (see
     /// [`Segmenter::predict_with_cancel`]).
     pub fn predict_sky_with_cancel(&self, rgba: &[u8], w: usize, h: usize, cancel: &AtomicBool) -> Result<Vec<f32>> {
-        self.predict_sky_checked(rgba, w, h, &|| cancel.load(Ordering::Relaxed))
+        self.predict_sky_checked(rgba, w, h, &[], &|| cancel.load(Ordering::Relaxed))
     }
 
-    fn predict_sky_checked(&self, rgba: &[u8], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<Vec<f32>> {
+    /// [`Segmenter::predict_sky_with_cancel`] corrected by a person's `picks`: points in image
+    /// fractions on sky the model missed (positive) or on what is not sky (see [`sky::outline`]).
+    /// Only the official scene model takes picks; a custom sky model ignores them.
+    pub fn predict_sky_picked(&self, rgba: &[u8], w: usize, h: usize, picks: &[([f32; 2], bool)], cancel: &AtomicBool) -> Result<Vec<f32>> {
+        self.predict_sky_checked(rgba, w, h, picks, &|| cancel.load(Ordering::Relaxed))
+    }
+
+    fn predict_sky_checked(&self, rgba: &[u8], w: usize, h: usize, picks: &[([f32; 2], bool)], stop: &dyn Fn() -> bool) -> Result<Vec<f32>> {
         if self.cfg.task == Task::Scene {
             let (scene, preview) = self.scene(rgba, w, h, stop)?;
             let linear = linear_rgb(rgba, w, h);
             let frame = sky::Frame { preview: &preview, linear: &linear };
-            return Ok(self.found_sky(&scene, &frame, (w, h), stop)?.unwrap_or_else(|| vec![0.0; w * h]));
+            return Ok(self.found_sky(&scene, &frame, picks, (w, h), stop)?.unwrap_or_else(|| vec![0.0; w * h]));
         }
         let Task::Sky { classes, class, margin } = self.cfg.task else { bail!("not a sky model") };
         anyhow::ensure!(classes > 0 && class < classes, "sky class is outside the model output");
@@ -1081,7 +1089,7 @@ impl Segmenter {
         let (scene, preview) = self.scene(rgba, w, h, &stop)?;
         let linear = linear_rgb(rgba, w, h);
         let frame = sky::Frame { preview: &preview, linear: &linear };
-        let sky = if part == landscape::Part::Foliage { self.found_sky(&scene, &frame, (w, h), &stop)? } else { None };
+        let sky = if part == landscape::Part::Foliage { self.found_sky(&scene, &frame, &[], (w, h), &stop)? } else { None };
         check(&stop)?;
         Ok(landscape::find(&scene, part, &frame, (w, h), sky.as_deref()).unwrap_or_else(|why| {
             log::info!("{}: no {} ({why:?})", self.cfg.id, part.key());
@@ -1107,9 +1115,16 @@ impl Segmenter {
         Ok((landscape::Scene::of(sky::labeled(&logits, (boxed.width, boxed.height), pw, ph)), preview))
     }
 
-    /// The sky's matte at `size`, traced by SAM 2.1 when it is installed and runs; `None` when
-    /// the gate finds no sky.
-    fn found_sky(&self, scene: &landscape::Scene, frame: &sky::Frame, size: (usize, usize), stop: &dyn Fn() -> bool) -> Result<Option<Vec<f32>>> {
+    /// The sky's matte at `size`, traced by SAM 2.1 when it is installed and runs, with `picks`;
+    /// `None` when the gate finds no sky.
+    fn found_sky(
+        &self,
+        scene: &landscape::Scene,
+        frame: &sky::Frame,
+        picks: &[([f32; 2], bool)],
+        size: (usize, usize),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<f32>>> {
         let (pw, ph) = (scene.prior.width, scene.prior.height);
         let sam = match self.models_dir.as_deref().map(sam::shared) {
             Some(Ok(sam)) => sam,
@@ -1128,7 +1143,7 @@ impl Segmenter {
             Ok(sam::to_image(&mask, pw, ph))
         };
         let mut traced = sam.as_deref().map(|sam| move |prompts: &[sam::Prompt]| decode(sam, prompts));
-        let found = sky::find(&scene.prior, frame, traced.as_mut().map(|d| d as &mut sky::Decode), size);
+        let found = sky::find(&scene.prior, frame, picks, traced.as_mut().map(|d| d as &mut sky::Decode), size);
         check(stop)?;
         Ok(found.inspect_err(|why| log::info!("{}: no sky ({why})", self.cfg.id)).ok())
     }

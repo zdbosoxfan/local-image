@@ -105,7 +105,6 @@ skip = ["docs/", "README.md", "CHANGELOG.md", "Cargo.lock", ".github/", "nix/", 
 "crates/preview/" = "crates/lc-preview/"
 "crates/raw/" = "crates/lc-raw/"
 "crates/scenes/" = "crates/lc-scenes/"
-"crates/segment/" = "crates/lc-segment/"
 "crates/sysmem/" = "crates/lc-sysmem/"
 "crates/ui-egui/" = "crates/lc-ui-egui/"
 

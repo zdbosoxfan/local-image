@@ -131,17 +131,27 @@ fn copied_masks_drop_segmentation_and_detail_but_keep_their_shape() {
     let seg = SegMask::from_logits(2, &[4.0; 4]);
     let shapes = vec![
         MaskShape::Subject { seg: Some(seg.clone()) },
-        MaskShape::Sky { seg: Some(seg.clone()) },
+        MaskShape::Sky { seg: Some(seg.clone()), hint: vec![], exclude: vec![] },
         MaskShape::Background { seg: Some(seg.clone()) },
         MaskShape::DepthRange { lo: 0.2, hi: 0.8, feather: 0.1, seg: Some(seg.clone()) },
-        MaskShape::Object { hint: vec![Point::new(0.2, 0.3)], exclude: vec![], seg: Some(seg.clone()), detail: vec![seg.clone()], edge: 4.0 },
+        MaskShape::Object {
+            hint: vec![Point::new(0.2, 0.3)],
+            exclude: vec![],
+            boxes: vec![],
+            seg: Some(seg.clone()),
+            detail: vec![seg.clone()],
+            edge: 4.0,
+        },
         MaskShape::Prompt { text: "the tree".into(), seg: Some(seg.clone()), detail: vec![seg], edge: 4.0 },
         MaskShape::Linear { start: Point::new(0.0, 0.0), end: Point::new(1.0, 1.0) },
     ];
     let source = DevelopSettings {
         masks: vec![Mask {
             id: 1,
-            components: shapes.into_iter().map(|shape| MaskComponent { name: None, op: Default::default(), invert: false, shape }).collect(),
+            components: shapes
+                .into_iter()
+                .map(|shape| MaskComponent { enabled: true, name: None, op: Default::default(), invert: false, shape })
+                .collect(),
             ..Default::default()
         }],
         ..Default::default()
@@ -166,7 +176,7 @@ fn reapplying_an_adaptive_preset_keeps_the_target_mask_once() {
     let mut mask = Mask {
         id: 1,
         name: "Subject".into(),
-        components: vec![MaskComponent { name: None, op: Default::default(), invert: false, shape: MaskShape::Subject { seg: None } }],
+        components: vec![MaskComponent { enabled: true, name: None, op: Default::default(), invert: false, shape: MaskShape::Subject { seg: None } }],
         ..Default::default()
     };
     let source = DevelopSettings { masks: vec![mask.clone()], ..Default::default() };
@@ -174,4 +184,96 @@ fn reapplying_an_adaptive_preset_keeps_the_target_mask_once() {
     mask.components[0].shape = MaskShape::Subject { seg: Some(SegMask::from_logits(2, &[4.0; 4])) };
     let target = DevelopSettings { masks: vec![mask], ..Default::default() };
     assert_eq!(preset.apply(&target, 1.0).masks, target.masks, "recomputed target masks retain their cache and do not duplicate");
+}
+
+/// Masks written before per-shape switches, people selections and pick boxes (one component per
+/// shape kind, and a first component that subtracts) read and write back byte for byte, so the
+/// new fields are invisible until used.
+#[test]
+fn older_mask_components_write_back_unchanged() {
+    use crate::MaskComponent;
+    let seg = serde_json::to_string(&crate::SegMask::from_logits(1, &[2.0])).unwrap();
+    let shapes = [
+        // Full is written as an empty brush (keys sorted: it is written through a JSON value)
+        r#"{"full":true,"kind":"brush","strokes":[]}"#.to_string(),
+        r#"{"kind":"brush","strokes":[{"points":[{"x":0.2,"y":0.3}],"size":0.03,"feather":50.0,"flow":100.0,"density":100.0,"erase":false,"auto_mask":false}]}"#.into(),
+        r#"{"kind":"linear","start":{"x":0.5,"y":0.25},"end":{"x":0.5,"y":0.6}}"#.into(),
+        r#"{"kind":"radial","center":{"x":0.5,"y":0.5},"rx":0.22,"ry":0.16,"angle":0.0,"feather":50.0,"invert":false}"#.into(),
+        r#"{"kind":"colorRange","samples":[[0.5,0.1,-0.1]],"refine":50.0}"#.into(),
+        r#"{"kind":"luminanceRange","lo":0.6,"hi":1.0,"lo_feather":0.1,"hi_feather":0.1}"#.into(),
+        format!(r#"{{"kind":"depthRange","lo":0.0,"hi":0.45,"feather":0.15,"seg":{seg}}}"#),
+        format!(r#"{{"kind":"subject","seg":{seg}}}"#),
+        format!(r#"{{"kind":"sky","seg":{seg}}}"#),
+        r#"{"kind":"sky"}"#.into(),
+        format!(r#"{{"kind":"background","seg":{seg}}}"#),
+        format!(r#"{{"kind":"object","hint":[{{"x":0.4,"y":0.5}}],"exclude":[{{"x":0.6,"y":0.5}}],"seg":{seg},"detail":[{seg}],"edge":-20.0}}"#),
+        format!(r#"{{"kind":"prompt","text":"hair","seg":{seg}}}"#),
+        r#"{"kind":"people","person":1,"parts":["face","hair"]}"#.into(),
+        format!(r#"{{"kind":"landscape","class":"water","seg":{seg}}}"#),
+    ];
+    for (i, shape) in shapes.iter().enumerate() {
+        let op = if i == 0 { "subtract" } else { "add" };
+        let old = format!(r#"{{"op":"{op}","invert":false,"shape":{shape}}}"#);
+        let component: MaskComponent = serde_json::from_str(&old).unwrap();
+        assert!(component.enabled, "{old}");
+        assert_eq!(serde_json::to_string(&component).unwrap(), old);
+    }
+}
+
+/// A switched-off component, a people selection with its person and detail, sky picks and object
+/// boxes round-trip; the switch is written only when off.
+#[test]
+fn new_mask_fields_round_trip() {
+    use crate::{MaskComponent, MaskShape, PersonPick, PersonSignature, SegMask};
+    use lightcraft_geom::Point;
+    let seg = SegMask::from_logits(2, &[4.0; 4]);
+    let shapes = [
+        MaskShape::People {
+            person: 0,
+            parts: vec!["facial skin".into()],
+            seg: Some(seg.clone()),
+            pick: Some(PersonPick {
+                at: Point::new(0.3, 0.4),
+                signature: Some(PersonSignature { kind: "a later kind".into(), values: vec![0.5, -1.0] }),
+                picture: Some("ab".repeat(16)),
+            }),
+            detail: vec![seg.clone()],
+        },
+        MaskShape::Sky { seg: Some(seg.clone()), hint: vec![Point::new(0.1, 0.1)], exclude: vec![Point::new(0.9, 0.2)] },
+        MaskShape::Object {
+            hint: vec![],
+            exclude: vec![],
+            boxes: vec![[Point::new(0.1, 0.2), Point::new(0.5, 0.6)]],
+            seg: Some(seg),
+            detail: vec![],
+            edge: 0.0,
+        },
+    ];
+    for shape in shapes {
+        for enabled in [true, false] {
+            let component = MaskComponent { name: None, op: Default::default(), invert: false, enabled, shape: shape.clone() };
+            let json = serde_json::to_value(&component).unwrap();
+            assert_eq!(json.get("enabled"), (!enabled).then_some(&serde_json::json!(false)));
+            assert_eq!(serde_json::from_value::<MaskComponent>(json).unwrap(), component);
+        }
+    }
+}
+
+/// Reapplying an adaptive preset compares people selections without their cached pixels.
+#[test]
+fn reapplying_a_people_preset_ignores_the_cached_selection() {
+    use crate::{Mask, MaskComponent, MaskShape, SegMask};
+    let people = |seg: Option<SegMask>, detail: Vec<SegMask>| MaskShape::People { person: 0, parts: vec!["hair".into()], seg, pick: None, detail };
+    let mut mask = Mask {
+        id: 1,
+        name: "Hair".into(),
+        components: vec![MaskComponent { enabled: true, name: None, op: Default::default(), invert: false, shape: people(None, vec![]) }],
+        ..Default::default()
+    };
+    let source = DevelopSettings { masks: vec![mask.clone()], ..Default::default() };
+    let preset = crate::Preset::from_settings("people", "People", "User", &source, &[SettingsGroup::Masks]);
+    let seg = SegMask::from_logits(2, &[4.0; 4]);
+    mask.components[0].shape = people(Some(seg.clone()), vec![seg]);
+    let target = DevelopSettings { masks: vec![mask], ..Default::default() };
+    assert_eq!(preset.apply(&target, 1.0).masks, target.masks);
 }

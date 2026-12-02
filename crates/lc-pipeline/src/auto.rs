@@ -423,7 +423,7 @@ mod pick_tests {
                     s.color.saturation = saturation;
                     s.masks.push(Mask {
                         id: 7,
-                        components: vec![MaskComponent { name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
+                        components: vec![MaskComponent { enabled: true, name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
                         ..Default::default()
                     });
                     let (temp, tint) = wb_pick(&src, &info, &s, Point::new(0.5, 0.5), WbTarget::Mask(7)).expect("a grey card");
@@ -450,7 +450,7 @@ mod pick_tests {
             for &(id, temp) in whites {
                 let mut m = Mask {
                     id,
-                    components: vec![MaskComponent { name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
+                    components: vec![MaskComponent { enabled: true, name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
                     ..Default::default()
                 };
                 m.tools.wb = temp.map(|temp| WhiteBalance { mode: WbMode::Custom, temp, tint: 0.0 });

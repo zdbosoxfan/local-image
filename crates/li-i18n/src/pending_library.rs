@@ -309,6 +309,7 @@ pub const PENDING_LIBRARY_UX_TRANSLATIONS: &[&str] = &[
 /// Develop's Rendering block and its renamed rows awaiting translation.
 pub const PENDING_RENDERING_TRANSLATIONS: &[&str] = &[
     "Rendering",
+    "DCP Curve",
     "Style",
     "Styles",
     "Browse Styles",

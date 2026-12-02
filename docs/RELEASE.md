@@ -89,7 +89,7 @@ needs glibc 2.38 or newer to link and to load, so the Linux release job runs on 
 
 macOS: `packaging/macos/release.sh` invokes the existing `cargo +1.98.1 xtask package macos`.
 It packages the native app, a drag-to-Applications `.dmg`, the existing `.pkg`, and a bundle ZIP.
-The candle SAM 3 (`sam` feature) stays off; ONNX Runtime ships in `Contents/Frameworks`; models are separate downloads. Without credentials it creates an ad-hoc test
+ONNX Runtime ships in `Contents/Frameworks`; models are separate downloads. Without credentials it creates an ad-hoc test
 bundle and reports that signing/notarization was skipped. Such a build is not a notarized public
 release and can trigger Gatekeeper. Secrets are read only by the manual release job:
 

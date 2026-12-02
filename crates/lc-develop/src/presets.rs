@@ -364,11 +364,13 @@ fn mask_components_without_cache(mask: &crate::Mask) -> Vec<crate::MaskComponent
     for component in &mut components {
         match &mut component.shape {
             crate::MaskShape::Subject { seg }
-            | crate::MaskShape::Sky { seg }
+            | crate::MaskShape::Sky { seg, .. }
             | crate::MaskShape::Landscape { seg, .. }
             | crate::MaskShape::Background { seg }
             | crate::MaskShape::DepthRange { seg, .. } => *seg = None,
-            crate::MaskShape::Object { seg, detail, .. } | crate::MaskShape::Prompt { seg, detail, .. } => {
+            crate::MaskShape::Object { seg, detail, .. }
+            | crate::MaskShape::Prompt { seg, detail, .. }
+            | crate::MaskShape::People { seg, detail, .. } => {
                 *seg = None;
                 detail.clear();
             }

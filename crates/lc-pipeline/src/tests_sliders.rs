@@ -150,6 +150,7 @@ fn modes_structure_skin_layers_and_cache_changes() {
     layer.masks.push(Mask {
         tools,
         components: vec![MaskComponent {
+            enabled: true,
             name: None,
             op: MaskOp::Add,
             invert: false,
@@ -326,6 +327,7 @@ fn every_neutral_primary_control_skips_its_stage() {
     // A zero tool section on a layer also leaves the entire primary stage inactive.
     s.masks.push(Mask {
         components: vec![MaskComponent {
+            enabled: true,
             name: None,
             op: MaskOp::Add,
             invert: false,
@@ -654,7 +656,7 @@ fn highlights_and_shadows_ignore_unrelated_dark_corners() {
 }
 
 fn mask_of(shape: MaskShape, adjust: lightcraft_develop::LocalAdjustments) -> Mask {
-    Mask { id: 1, components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape }], adjust, ..Default::default() }
+    Mask { id: 1, components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape }], adjust, ..Default::default() }
 }
 
 #[test]
@@ -732,7 +734,7 @@ fn hidden_masks_overlay_the_selection_they_make_when_shown() {
             let light = lightcraft_develop::Light { exposure: 2., ..Default::default() };
             s.masks.push(Mask {
                 id: 2,
-                components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Full }],
+                components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Full }],
                 tools: lightcraft_develop::LayerTools { light: Some(light), ..Default::default() },
                 ..Default::default()
             });

@@ -1,40 +1,30 @@
-//! The SAM 3 worker thread: it owns the model and the last encoded photo, and runs every
-//! request (load, render the model input, encode, clicks, detail passes) in
-//! turn. The session only sends jobs and receives outcomes over channels, so no thread ever
-//! waits on a lock the model holds, and the UI thread never runs the model.
+//! The Object Selection worker thread: it holds the last photo rendered for the model and runs
+//! every request (render the model input, embed it, decode clicks and boxes) in turn. The
+//! session only sends jobs and receives outcomes over channels, so no thread ever waits on a lock
+//! the model holds, and the UI thread never runs the model.
 //!
-//! Every job runs under `catch_unwind`: a panic inside candle becomes an error outcome, drops
-//! the (possibly inconsistent) model and leaves the worker ready for the next job. The busy
-//! counters are decremented by drop guards, so they can't stay stuck. The model is unloaded
-//! after [`IDLE_UNLOAD`] without requests (it holds several GB).
+//! Every job runs under `catch_unwind`: a panic becomes an error outcome and leaves the worker
+//! ready for the next job. The busy counter is decremented by a drop guard, so it can't stay
+//! stuck. SAM 2.1 and its last embedding are kept by `li_seg::sam`.
 
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::sync::mpsc;
 
 use lightcraft_develop::SegMask;
-use lightcraft_segment::{Encoded, Sam3};
 
-use super::{Click, Input, Tag};
+use super::{GRID, NOT_INSTALLED, Tag};
 use crate::media::RenderJob;
-
-/// Unload the model after this long without a request.
-pub const IDLE_UNLOAD: Duration = Duration::from_secs(10 * 60);
+use crate::quickseg::Model;
 
 /// What to compute.
 pub enum Kind {
-    /// Load the model and encode the photo (so the first click is fast).
+    /// Load the model and embed the photo (so the first click is fast).
     Prepare,
-    Clicks(Vec<lightcraft_segment::Click>),
-    /// A zoomed-in pass over `region` (normalized) of the photo, rendered by the job's `render`.
-    Detail {
-        clicks: Vec<Click>,
-        region: [f64; 4],
-    },
+    /// Clicks and boxes.
+    Prompts(Vec<li_seg::sam::Prompt>),
     /// Panics (tests of the worker's recovery).
     #[cfg(test)]
     Panic,
@@ -42,11 +32,10 @@ pub enum Kind {
 
 /// One request.
 pub struct Job {
-    /// The model folder.
-    pub dir: PathBuf,
-    /// Which photo and look the request is about (the encode cache's key).
+    pub model: Model,
+    /// Which photo and look the request is about (the key of the photo's embedding).
     pub key: u64,
-    /// Renders the model input when the cache doesn't hold `key` (always for a detail pass).
+    /// Renders the model input when the worker doesn't hold `key`'s.
     pub render: Option<RenderJob>,
     /// The photo's file, when it is missing on disk (for a clearer error if rendering fails).
     pub missing: Option<String>,
@@ -66,13 +55,9 @@ pub struct Outcome {
 /// Counters the session reads without locking.
 #[derive(Default)]
 pub struct Shared {
-    /// Requests other than detail passes, queued or running.
+    /// Requests queued or running.
     pub pending: AtomicUsize,
-    /// Detail passes queued or running.
-    pub detail: AtomicUsize,
-    /// The model is in memory.
-    pub loaded: AtomicBool,
-    /// Loading the model or encoding a photo right now (the slow parts).
+    /// Loading the model or embedding a photo right now (the slow parts).
     pub encoding: AtomicBool,
 }
 
@@ -111,10 +96,6 @@ pub struct Worker {
 }
 
 impl Worker {
-    fn counter(&self, job: &Job) -> &AtomicUsize {
-        if matches!(job.kind, Kind::Detail { .. }) { &self.shared.detail } else { &self.shared.pending }
-    }
-
     /// Whether the thread has ended (it never should); its counters are then meaningless.
     fn dead(&self) -> bool {
         self.thread.as_ref().is_some_and(|t| t.is_finished())
@@ -124,16 +105,8 @@ impl Worker {
         if self.dead() { 0 } else { self.shared.pending.load(Ordering::SeqCst) }
     }
 
-    pub fn detail(&self) -> usize {
-        if self.dead() { 0 } else { self.shared.detail.load(Ordering::SeqCst) }
-    }
-
     pub fn encoding(&self) -> bool {
         !self.dead() && self.shared.encoding.load(Ordering::SeqCst)
-    }
-
-    pub fn loaded(&self) -> bool {
-        !self.dead() && self.shared.loaded.load(Ordering::SeqCst)
     }
 
     /// Queue `job`; returns at once.
@@ -144,7 +117,7 @@ impl Worker {
             self.thread = None;
             self.shared = Arc::new(Shared::default());
         }
-        self.counter(&job).fetch_add(1, Ordering::SeqCst);
+        self.shared.pending.fetch_add(1, Ordering::SeqCst);
         let job = match &self.tx {
             Some(tx) => match tx.send(job) {
                 Ok(()) => return Ok(()),
@@ -155,25 +128,32 @@ impl Worker {
         // (re)start the thread
         let (tx, rx) = mpsc::channel();
         let shared = self.shared.clone();
-        match std::thread::Builder::new().name("sam3".into()).spawn(move || run(&rx, &shared, IDLE_UNLOAD)) {
+        match std::thread::Builder::new().name("sam2".into()).spawn(move || run(&rx, &shared)) {
             Ok(t) => {
                 self.thread = Some(t);
                 self.tx = Some(tx.clone());
                 tx.send(job).map_err(|_| "the AI mask worker stopped".to_string())
             }
             Err(e) => {
-                let _ = self.counter(&job).try_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n.saturating_sub(1)));
+                let _ = self.shared.pending.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n.saturating_sub(1)));
                 Err(format!("could not start the AI mask worker: {e}"))
             }
         }
     }
 }
 
-/// The model and the last encoded photo.
+/// The model input: 8-bit RGBA.
+struct Input {
+    rgba: Vec<u8>,
+    w: usize,
+    h: usize,
+}
+
+/// The last photo rendered for the model, and the key last embedded.
 #[derive(Default)]
 struct State {
-    model: Option<(PathBuf, Sam3)>,
-    cache: Option<(u64, Encoded)>,
+    input: Option<(u64, Input)>,
+    embedded: Option<u64>,
 }
 
 /// Whether `later` makes `job` pointless (it asks for the same selection again).
@@ -181,35 +161,25 @@ fn supersedes(later: &Job, job: &Job) -> bool {
     match (&later.tag, &job.tag) {
         (Tag::Prepare, Tag::Prepare) => later.key == job.key,
         (Tag::Clicks { photo: a, mask: am, comp: ac, .. }, Tag::Clicks { photo: b, mask: bm, comp: bc, .. }) => (a, am, ac) == (b, bm, bc),
-        (Tag::Detail { photo: a, mask: am, comp: ac, .. }, Tag::Detail { photo: b, mask: bm, comp: bc, .. }) => (a, am, ac) == (b, bm, bc),
         _ => false,
     }
 }
 
-fn run(rx: &mpsc::Receiver<Job>, shared: &Shared, idle: Duration) {
+fn run(rx: &mpsc::Receiver<Job>, shared: &Shared) {
     let mut state = State::default();
     let mut queue: VecDeque<Job> = VecDeque::new();
     loop {
         if queue.is_empty() {
-            match rx.recv_timeout(idle) {
+            match rx.recv() {
                 Ok(j) => queue.push_back(j),
-                Err(RecvTimeoutError::Timeout) => {
-                    if state.model.is_some() {
-                        state = State::default();
-                        shared.loaded.store(false, Ordering::SeqCst);
-                        log::info!("SAM 3 unloaded after {} minutes without use", idle.as_secs() / 60);
-                    }
-                    continue;
-                }
-                Err(RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvError) => return,
             }
         }
         while let Ok(j) = rx.try_recv() {
             queue.push_back(j);
         }
         let Some(mut job) = queue.pop_front() else { continue };
-        let is_detail = matches!(job.kind, Kind::Detail { .. });
-        let _done = Done(if is_detail { &shared.detail } else { &shared.pending });
+        let _done = Done(&shared.pending);
         if queue.iter().any(|later| supersedes(later, &job)) {
             let _ = job.reply.send(Outcome { tag: job.tag, result: Ok(None), superseded: true });
             continue;
@@ -218,112 +188,72 @@ fn run(rx: &mpsc::Receiver<Job>, shared: &Shared, idle: Duration) {
             Ok(r) => r,
             Err(p) => {
                 let why = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
-                log::error!("SAM 3 panicked: {why}");
-                // don't trust what the model kept: load it again next time
+                log::error!("Object Selection panicked: {why}");
                 state = State::default();
-                Err("the AI model failed unexpectedly (it will be reloaded on the next try)".to_string())
+                Err("the AI model failed unexpectedly (it will be tried again on the next click)".to_string())
             }
         };
-        if result.is_err() && !is_detail {
-            state.cache = None;
+        if result.is_err() {
+            state = State::default();
         }
-        shared.loaded.store(state.model.is_some(), Ordering::SeqCst);
         let _ = job.reply.send(Outcome { tag: job.tag, result, superseded: false });
     }
 }
 
-/// The model for `dir`, loading it when needed.
-fn model<'a>(state: &'a mut State, shared: &Shared, dir: &std::path::Path) -> Result<&'a mut Sam3, String> {
-    if state.model.as_ref().is_none_or(|(d, _)| d != dir) {
-        state.model = None;
-        state.cache = None;
-        let _busy = Flag::raise(&shared.encoding);
-        let t = web_time::Instant::now();
-        let m = Sam3::load(dir).map_err(|e| e.to_string())?;
-        log::info!("SAM 3 loaded in {:?}", t.elapsed());
-        state.model = Some((dir.to_path_buf(), m));
-        shared.loaded.store(true, Ordering::SeqCst);
+/// The model input for `job.key`, rendering it when the worker doesn't hold it.
+fn input<'a>(state: &'a mut State, job: &mut Job) -> Result<&'a Input, String> {
+    if state.input.as_ref().is_none_or(|(k, _)| *k != job.key) {
+        state.input = None;
+        let r = job.render.take().ok_or("the photo is not available")?.run();
+        let img = match r.rendered {
+            Ok(r) => r.image,
+            Err(e) => {
+                return Err(match &job.missing {
+                    Some(path) => format!(
+                        "This photo's file is missing (moved or deleted), so it can't be analyzed for AI masks: {path}. Library ▸ Find Missing Photos can relink it."
+                    ),
+                    None => format!("couldn't render the photo for AI masks: {e}"),
+                });
+            }
+        };
+        let rgba = img.data.iter().flatten().copied().collect();
+        state.input = Some((job.key, Input { rgba, w: img.width, h: img.height }));
     }
-    state.model.as_mut().map(|(_, m)| m).ok_or_else(|| "the model did not load".to_string())
-}
-
-/// Render the model input.
-fn render(job: &mut Job) -> Result<Input, String> {
-    let r = job.render.take().ok_or("the photo is not available")?.run();
-    let img = match r.rendered {
-        Ok(r) => r.image,
-        Err(e) => {
-            return Err(match &job.missing {
-                Some(path) => format!(
-                    "This photo's file is missing (moved or deleted), so it can't be analyzed for AI masks: {path}. Library ▸ Find Missing Photos can relink it."
-                ),
-                None => format!("couldn't render the photo for AI masks: {e}"),
-            });
-        }
-    };
-    let rgb = img.data.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
-    Ok(Input { rgb, w: img.width, h: img.height })
-}
-
-/// The model and the encoded photo `job.key` (rendering and encoding it when needed).
-fn encoded<'a>(state: &'a mut State, shared: &Shared, job: &mut Job) -> Result<(&'a mut Sam3, &'a mut Encoded), String> {
-    model(state, shared, &job.dir)?;
-    if state.cache.as_ref().is_none_or(|(k, _)| *k != job.key) {
-        state.cache = None;
-        let input = render(job)?;
-        let _busy = Flag::raise(&shared.encoding);
-        let m = state.model.as_mut().map(|(_, m)| m).ok_or("the model did not load")?;
-        let t = web_time::Instant::now();
-        let mut enc = m.encode(&input.rgb, input.w, input.h).map_err(|e| e.to_string())?;
-        m.prepare_clicks(&mut enc).map_err(|e| e.to_string())?;
-        log::info!("SAM 3 encoded {}×{} in {:?}", input.w, input.h, t.elapsed());
-        state.cache = Some((job.key, enc));
-    }
-    let State { model, cache } = state;
-    match (model.as_mut(), cache.as_mut()) {
-        (Some((_, m)), Some((_, e))) => Ok((m, e)),
-        _ => Err("the model is not ready".into()),
-    }
+    state.input.as_ref().map(|(_, i)| i).ok_or_else(|| "the photo is not available".into())
 }
 
 fn run_job(state: &mut State, shared: &Shared, job: &mut Job) -> Result<Option<SegMask>, String> {
-    let side = lightcraft_segment::MASK_SIDE;
-    match std::mem::replace(&mut job.kind, Kind::Prepare) {
-        Kind::Prepare => {
-            encoded(state, shared, job)?;
-            Ok(None)
-        }
-        Kind::Clicks(clicks) => {
-            let (m, enc) = encoded(state, shared, job)?;
-            let p = m.segment_clicks(enc, &clicks).map_err(|e| e.to_string())?;
-            Ok(Some(SegMask::from_logits(side, &p.logits)))
-        }
-        #[cfg(test)]
-        #[allow(clippy::panic)]
-        Kind::Panic => panic!("a test panic"),
-        Kind::Detail { clicks, region } => {
-            let input = render(job)?;
-            let m = model(state, shared, &job.dir)?;
-            let t = web_time::Instant::now();
-            let mut enc = m.encode(&input.rgb, input.w, input.h).map_err(|e| e.to_string())?;
-            let (rw, rh) = (region[2] - region[0], region[3] - region[1]);
-            if !(rw > 0.0 && rh > 0.0) {
-                return Ok(None);
-            }
-            let inside: Vec<lightcraft_segment::Click> = clicks
-                .iter()
-                .map(|c| ((c.at.x - region[0]) / rw, (c.at.y - region[1]) / rh, c.include))
-                .filter(|(x, y, _)| (0.0..=1.0).contains(x) && (0.0..=1.0).contains(y))
-                .map(|(x, y, positive)| lightcraft_segment::Click { x: x as f32, y: y as f32, positive })
-                .collect();
-            if !inside.iter().any(|c| c.positive) {
-                return Ok(None);
-            }
-            let logits = m.segment_clicks(&mut enc, &inside).map_err(|e| e.to_string())?.logits;
-            log::info!("SAM 3 detail pass ({}×{}) in {:?}", input.w, input.h, t.elapsed());
-            Ok(Some(SegMask::from_logits_in(side, &logits, region)))
-        }
+    let kind = std::mem::replace(&mut job.kind, Kind::Prepare);
+    #[cfg(test)]
+    #[allow(clippy::panic)]
+    if matches!(kind, Kind::Panic) {
+        panic!("a test panic");
     }
+    let dir = match &job.model {
+        Model::Dir(dir) => dir.clone(),
+        #[cfg(any(test, feature = "test-masker"))]
+        Model::Test(masker) => {
+            return Ok(match kind {
+                Kind::Prompts(prompts) => Some(masker.object(&prompts)),
+                _ => None,
+            });
+        }
+    };
+    let key = job.key;
+    let _busy = (state.embedded != Some(key)).then(|| Flag::raise(&shared.encoding));
+    let never = AtomicBool::new(false);
+    let Input { rgba, w, h } = input(state, job)?;
+    let (w, h) = (*w, *h);
+    let out = match kind {
+        Kind::Prepare => li_seg::sam::prepare(&dir, key, rgba, w, h, &never).map(|installed| installed.then_some(None)),
+        Kind::Prompts(prompts) => li_seg::sam::select(&dir, key, rgba, w, h, &prompts, &never)
+            .map(|prob| prob.map(|prob| Some(crate::quickseg::to_segmask(&prob, w, h, false, GRID)))),
+        #[cfg(test)]
+        Kind::Panic => Ok(Some(None)),
+    };
+    let out = out.map_err(|e| format!("{e:#}"))?.ok_or_else(|| NOT_INSTALLED.to_string())?;
+    state.embedded = Some(key);
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -331,28 +261,28 @@ mod tests {
     use super::*;
 
     fn job(tag: Tag, reply: &mpsc::Sender<Outcome>) -> Job {
-        // an empty folder: loading fails with an error (no model files)
-        let dir = std::env::temp_dir().join(format!("lc-sam3-worker-none-{}", std::process::id()));
-        Job { dir, key: 1, render: None, missing: None, kind: Kind::Prepare, tag, reply: reply.clone() }
+        // an empty folder: the model is not installed there
+        let dir = std::env::temp_dir().join(format!("lc-sam2-worker-none-{}", std::process::id()));
+        Job { model: Model::Dir(dir), key: 1, render: None, missing: None, kind: Kind::Prepare, tag, reply: reply.clone() }
     }
 
     #[test]
-    fn errors_come_back_and_the_counters_return_to_zero() {
+    fn errors_come_back_and_the_counter_returns_to_zero() {
         let mut w = Worker::default();
         let (tx, rx) = mpsc::channel();
         for _ in 0..3 {
             w.submit(job(Tag::Wait, &tx)).unwrap();
         }
         for _ in 0..3 {
-            let o = rx.recv_timeout(Duration::from_secs(30)).unwrap();
-            assert!(o.result.unwrap_err().contains("not found"));
+            let o = rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+            assert!(o.result.unwrap_err().contains("not available"));
         }
-        let t = web_time::Instant::now();
-        while w.pending() > 0 && t.elapsed() < Duration::from_secs(5) {
+        let t = std::time::Instant::now();
+        while w.pending() > 0 && t.elapsed() < std::time::Duration::from_secs(5) {
             std::thread::yield_now();
         }
         assert_eq!(w.pending(), 0);
-        assert!(!w.encoding() && !w.loaded());
+        assert!(!w.encoding());
     }
 
     #[test]
@@ -360,13 +290,13 @@ mod tests {
         let shared = Shared::default();
         let (tx, rx) = mpsc::channel();
         let (jtx, jrx) = mpsc::channel();
-        let mut j = job(Tag::Wait, &tx);
-        j.kind = Kind::Panic;
-        jtx.send(j).unwrap();
+        let mut panics = job(Tag::Wait, &tx);
+        panics.kind = Kind::Panic;
+        jtx.send(panics).unwrap();
         jtx.send(job(Tag::Wait, &tx)).unwrap();
         shared.pending.store(2, Ordering::SeqCst);
         drop(jtx);
-        run(&jrx, &shared, Duration::from_secs(60));
+        run(&jrx, &shared);
         let first = rx.recv().unwrap();
         assert!(first.result.unwrap_err().contains("failed unexpectedly"));
         let second = rx.recv().unwrap();
@@ -385,6 +315,8 @@ mod tests {
             comp: 0,
             hint: vec![lightcraft_geom::Point::new(0.5, 0.5); n],
             exclude: vec![],
+            boxes: vec![],
+            live: false,
         };
         for n in 1..=3 {
             jtx.send(job(clicks(n), &tx)).unwrap();
@@ -392,7 +324,7 @@ mod tests {
         drop(jtx);
         let shared = Shared::default();
         shared.pending.store(3, Ordering::SeqCst);
-        run(&jrx, &shared, Duration::from_secs(60));
+        run(&jrx, &shared);
         let out: Vec<Outcome> = rx.try_iter().collect();
         assert_eq!(out.len(), 3);
         assert!(out[0].superseded && out[1].superseded && !out[2].superseded);

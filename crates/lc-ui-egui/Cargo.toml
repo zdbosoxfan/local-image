@@ -47,6 +47,8 @@ rayon = { workspace = true }
 egui-wgpu = { version = "0.36", default-features = false }
 
 [dev-dependencies]
+# Session::with_test_masker: the masking tests run without the models.
+lightcraft-engine = { workspace = true, features = ["test-masker"] }
 photocraft-cms = { workspace = true }
 li-gpu = { workspace = true }
 li-testkit = { workspace = true, features = ["gpu"] }

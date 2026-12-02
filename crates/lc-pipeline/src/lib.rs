@@ -211,7 +211,7 @@ pub struct SourceInfo {
     /// profile tone curve under Automatic, else the maker's base curve). Set by raw decodes.
     pub look_curve: Option<tone::CameraTone>,
     /// A DNG profile's tone curve (`ProfileToneCurve`), available as a Camera fallback.
-    /// Soft Film always keeps its own curve; Profile Curve reads `camera_profile`'s at its own
+    /// Soft Film always keeps its own curve; DCP Curve reads `camera_profile`'s at its own
     /// samples. Set by raw decodes.
     pub profile_curve: Option<tone::CameraTone>,
 }
@@ -1205,7 +1205,7 @@ fn develop_c_full_overlay_keeps_scalar_alpha_even_when_hidden() {
         masks: vec![Mask {
             id: 1,
             opacity: 50.0,
-            components: vec![MaskComponent { name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
+            components: vec![MaskComponent { enabled: true, name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
             ..Default::default()
         }],
         ..Default::default()

@@ -9,10 +9,10 @@ use crate::headless::Headless;
 use crate::state::{RightPanel, SpotOverlay};
 use crate::{LightcraftApp, Services};
 
-const T: Duration = Duration::from_secs(20);
-const SETTLE: Duration = Duration::from_secs(120);
+pub(crate) const T: Duration = Duration::from_secs(20);
+pub(crate) const SETTLE: Duration = Duration::from_secs(120);
 
-fn detail(panel: &str) -> Headless {
+pub(crate) fn detail(panel: &str) -> Headless {
     let services = Services { png: None, ..Default::default() };
     let app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), services);
     let mut h = Headless::new(app, [1200.0, 800.0], 1.0);
@@ -23,7 +23,7 @@ fn detail(panel: &str) -> Headless {
     h
 }
 
-fn exec(h: &mut Headless, command: &str, params: serde_json::Value) -> serde_json::Value {
+pub(crate) fn exec(h: &mut Headless, command: &str, params: serde_json::Value) -> serde_json::Value {
     let r = h.request("engine.execute", json!({"command": command, "params": params}), T);
     assert_eq!(r["ok"], true, "{command}: {r}");
     r["result"].clone()
@@ -34,7 +34,7 @@ fn pointer(h: &mut Headless, events: serde_json::Value) {
     assert_eq!(r["ok"], true, "{r}");
 }
 
-fn develop(h: &Headless) -> lightcraft_develop::DevelopSettings {
+pub(crate) fn develop(h: &Headless) -> lightcraft_develop::DevelopSettings {
     let id = h.app.session.active().expect("active photo");
     (*h.app.session.develop_of(id).unwrap_or_default()).clone()
 }
@@ -103,7 +103,8 @@ fn object_and_describe_masks_show_pins_that_select_but_do_not_move() {
     // a 16 × 16 segmentation found in columns 2..=5, rows 10..=13: centred on (0.25, 0.75)
     let blob: Vec<f32> = (0..16 * 16).map(|i| if (2..=5).contains(&(i % 16)) && (10..=13).contains(&(i / 16)) { 8.0 } else { -8.0 }).collect();
     let seg = SegMask::from_logits(16, &blob);
-    let object = MaskShape::Object { hint: vec![Point::new(0.6, 0.5)], exclude: vec![], seg: Some(seg.clone()), detail: vec![], edge: 0.0 };
+    let object =
+        MaskShape::Object { hint: vec![Point::new(0.6, 0.5)], exclude: vec![], boxes: vec![], seg: Some(seg.clone()), detail: vec![], edge: 0.0 };
     let prompt = MaskShape::Prompt { text: "the boat".into(), seg: Some(seg), detail: vec![], edge: 0.0 };
     exec(&mut h, "mask.add", json!({"kind": "radial", "center": [0.5, 0.5], "rx": 0.1, "ry": 0.1}));
     exec(&mut h, "mask.update", json!({"id": 1, "shape": object}));
@@ -142,11 +143,10 @@ fn object_and_describe_masks_show_pins_that_select_but_do_not_move() {
 fn the_object_tool_selects_the_mask_whose_pin_is_clicked() {
     use lightcraft_geom::Point;
     let mut h = detail("panel.masking");
-    // no SAM 3 model here: a stray Object click would offer the download or show an error
+    // no Object model here: a stray Object click would offer the download or show an error
     let dir = std::env::temp_dir().join(format!("lc-ui-pin-object-{}", std::process::id()));
-    h.app.session.segmenter.dir = Some(dir.clone());
-    h.app.session.segmenter.mirrors_file = Some(dir.join("none.txt"));
-    let object = |at: Point| MaskShape::Object { hint: vec![at], exclude: vec![], seg: None, detail: vec![], edge: 0.0 };
+    h.app.session.quick_seg_dir = Some(dir.clone());
+    let object = |at: Point| MaskShape::Object { hint: vec![at], exclude: vec![], boxes: vec![], seg: None, detail: vec![], edge: 0.0 };
     let radial = json!({"kind": "radial", "center": [0.5, 0.5], "rx": 0.1, "ry": 0.1});
     exec(&mut h, "mask.add", radial.clone());
     exec(&mut h, "mask.update", json!({"id": 1, "shape": object(Point::new(0.6, 0.5))}));
@@ -202,7 +202,7 @@ fn brush_strokes_carry_auto_mask() {
     let MaskShape::Brush { strokes } = &d.masks[0].components[0].shape else { panic!("brush") };
     assert_eq!(strokes.len(), 2, "{strokes:?}");
     assert!(strokes[1].erase, "⌥ erases");
-    assert!(!h.app.ui.brush_erase, "the brush mode is unchanged");
+    assert_ne!(h.app.ui.mask.brush_mode, crate::mask_ui::BrushMode::Erase, "the brush mode is unchanged");
     h.settle(SETTLE);
 }
 
@@ -749,80 +749,6 @@ fn soft_proofing_flags_out_of_gamut_colours_and_makes_proof_copies() {
     assert_ne!(h.app.session.catalog.stack_of(copy.id).unwrap().collapsed, stack.collapsed, "S toggled the stack");
 }
 
-/// Object without the SAM 3 model: the download is offered (never started without a
-/// yes), the dialog says why it can't start when no mirror is configured, nothing freezes and no
-/// empty mask is left behind.
-#[test]
-fn ai_masks_without_the_model_offer_the_download() {
-    use crate::state::Dialog;
-    use lightcraft_engine::segment::Segmenter;
-    let mut h = detail("panel.masking");
-    let dir = std::env::temp_dir().join(format!("lc-ui-no-sam3-{}", std::process::id()));
-    h.app.session.segmenter.dir = Some(dir.clone());
-    h.app.session.segmenter.mirrors_file = Some(dir.join("none.txt"));
-    if !Segmenter::AVAILABLE {
-        // a build without AI masks does not offer Object
-        let ids: Vec<&str> = h.app.widgets.iter().map(|(id, _)| id.as_str()).collect();
-        assert!(ids.contains(&"maskNew:subject"), "{ids:?}");
-        assert!(!ids.contains(&"maskNew:object"), "{ids:?}");
-        return;
-    }
-    let t = std::time::Instant::now();
-    let r = h.request("ui.clickWidget", json!({"id": "maskNew:object"}), T);
-    assert_eq!(r["ok"], true, "{r}");
-    assert!(develop(&h).masks.is_empty());
-    assert_eq!(h.app.ui.dialog, Some(Dialog::SamModel { then: Some(("object".into(), "new".into())), error: None }));
-    assert!(!h.app.session.segmenter.download_status().running, "nothing downloads without a yes");
-    if h.app.session.segmenter.mirrors().is_empty() {
-        // no location configured in this build: no Download button (only Close), and an agent
-        // confirming anyway gets the reason; the dialog stays
-        h.step();
-        let r = h.request("ui.clickWidget", json!({"id": "button:dialogOk"}), T);
-        assert_eq!(r["ok"], false, "{r}");
-        let r = h.request("ui.dialog.confirm", json!({}), T);
-        assert_eq!(r["ok"], false, "{r}");
-        assert!(r["error"].as_str().unwrap_or_default().contains("LIGHTCRAFT_SAM3_MIRRORS"), "{r}");
-        assert!(matches!(h.app.ui.dialog, Some(Dialog::SamModel { .. })), "stays open");
-    } else {
-        // with a mirror: Download starts it in the background (here it fails: nothing listens)
-        let r = h.request("ui.clickWidget", json!({"id": "button:dialogOk"}), T);
-        assert_eq!(r["ok"], true, "{r}");
-    }
-    // (a frame with the message laid out, so the buttons are where they are drawn)
-    h.step();
-    h.step();
-    let r = h.request("ui.clickWidget", json!({"id": "button:dialogCancel"}), T);
-    assert_eq!(r["ok"], true, "{r}");
-    assert_eq!(h.app.ui.dialog, None);
-    // a click command from an agent gets the not-installed error at once, and the app offers the model
-    let e = h.app.run("mask.add", json!({"kind": "object", "points": [[0.5, 0.5]]})).unwrap_err();
-    assert!(e.starts_with(lightcraft_engine::segment::NOT_INSTALLED), "{e}");
-    assert!(develop(&h).masks.is_empty());
-    assert!(t.elapsed() < SETTLE, "{:?}", t.elapsed());
-}
-
-/// A build without SAM 3 offers no Object component under a mask's + and − menus either; the
-/// menus' other components stay.
-#[test]
-fn a_build_without_ai_masks_offers_no_object_or_describe_component() {
-    if lightcraft_engine::segment::Segmenter::AVAILABLE {
-        return;
-    }
-    let mut h = detail("panel.masking");
-    exec(&mut h, "mask.add", json!({"kind": "radial"}));
-    h.step();
-    for (button, op) in [("button:maskPlus:1", "add"), ("button:maskMinus:1", "subtract")] {
-        let r = h.request("ui.clickWidget", json!({"id": button}), T);
-        assert_eq!(r["ok"], true, "{r}");
-        h.step();
-        let ids: Vec<&str> = h.app.widgets.iter().map(|(id, _)| id.as_str()).filter(|id| id.starts_with("maskComp:")).collect();
-        assert!(ids.contains(&format!("maskComp:{op}:brush").as_str()), "{ids:?}");
-        assert!(!ids.iter().any(|id| id.ends_with(":object")), "{ids:?}");
-        h.request("ui.key", json!({"key": "Escape"}), T);
-        h.step();
-    }
-}
-
 /// Develop layers: a selected mask shows its opacity, the "only tools this layer uses" filter and
 /// the full tool sections, which edit the layer (a dot marks sections it sets).
 #[test]
@@ -910,7 +836,7 @@ fn dsfix_gpu_stack_preserves_background_range_overlay() {
     li_testkit::gpu::assert_adapter(&adapter);
     eprintln!("Background overlay adapter: {adapter:?}");
     let source = Arc::new(li_raster::RgbFrame::from_fn(64, 32, |x, _| [0.01 + x as f32 / 128.0; 3]));
-    let component = |shape| MaskComponent { shape, name: None, op: Default::default(), invert: false };
+    let component = |shape| MaskComponent { enabled: true, shape, name: None, op: Default::default(), invert: false };
     let settings = lightcraft_develop::DevelopSettings {
         masks: vec![
             Mask {

@@ -285,7 +285,7 @@ fn edge_refined_masks_render_on_the_gpu() {
         s.masks.push(Mask {
             refine: 50.0,
             adjust: LocalAdjustments { exposure: 1.0, ..Default::default() },
-            components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape }],
+            components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape }],
             ..Default::default()
         });
         let cpu = lightcraft_pipeline::render(&src, &info, &s, &req).image;
@@ -377,6 +377,7 @@ fn native_tone_equalizer_layers_and_depth_use_engine_gpu_stages() {
     s.tone_eq.ev2 = -0.7;
     s.masks.push(Mask {
         components: vec![MaskComponent {
+            enabled: true,
             name: None,
             op: MaskOp::Add,
             invert: false,

@@ -264,13 +264,26 @@ pub(crate) fn forget() {
 /// the run (an error for which [`crate::is_cancelled`] is true).
 pub fn select(models_dir: &Path, key: u64, rgba: &[u8], w: usize, h: usize, prompts: &[Prompt], cancel: &AtomicBool) -> Result<Option<Vec<f32>>> {
     let Some(sam) = shared(models_dir)? else { return Ok(None) };
-    ensure!(rgba.len() == w * h * 4, "image buffer size mismatch");
     let stop = || cancel.load(Ordering::Relaxed);
-    let embedding = EMBEDDED.get(key, || {
-        let rgb: Vec<[f32; 3]> = rgba.as_chunks::<4>().0.iter().map(|p| [p[0], p[1], p[2]].map(f32::from)).collect();
-        sam.embed(&rgb, w, h, &stop)
-    })?;
+    let embedding = embedded(&sam, key, rgba, w, h, &stop)?;
     Ok(Some(to_image(&sam.decode(&embedding, prompts, &stop)?, w, h)))
+}
+
+/// Loads SAM 2.1 and embeds the image under `key` (see [`select`]) ahead of the first prompt, so
+/// that one runs only the decoder. `Ok(false)`: SAM 2.1 is not installed.
+pub fn prepare(models_dir: &Path, key: u64, rgba: &[u8], w: usize, h: usize, cancel: &AtomicBool) -> Result<bool> {
+    let Some(sam) = shared(models_dir)? else { return Ok(false) };
+    embedded(&sam, key, rgba, w, h, &|| cancel.load(Ordering::Relaxed))?;
+    Ok(true)
+}
+
+/// The embedding of the RGBA8 image under `key`: the kept one, or made now.
+fn embedded(sam: &Sam, key: u64, rgba: &[u8], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<Arc<Embedding>> {
+    ensure!(rgba.len() == w * h * 4, "image buffer size mismatch");
+    EMBEDDED.get(key, || {
+        let rgb: Vec<[f32; 3]> = rgba.as_chunks::<4>().0.iter().map(|p| [p[0], p[1], p[2]].map(f32::from)).collect();
+        sam.embed(&rgb, w, h, stop)
+    })
 }
 
 #[cfg(test)]

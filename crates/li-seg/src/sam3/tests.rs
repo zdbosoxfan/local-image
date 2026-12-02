@@ -98,15 +98,15 @@ fn decoder_outputs_become_instances_united_over_the_cut() {
     let map = |f: &dyn Fn(usize) -> f32| -> Vec<f32> { (0..side).map(|i| f(i % MASK)).collect() };
     let scores = [0.9, 0.7, 0.4];
     let masks: Vec<f32> = [map(&|x| if x < 100 { 0.8 } else { 0.0 }), map(&|x| if (50..150).contains(&x) { 0.6 } else { 0.1 }), map(&|_| 1.0)].concat();
-    let found = instances(&scores, &masks).unwrap();
+    let found = instances(&scores, &[0.0; 12], &masks).unwrap();
     assert_eq!(found.iter().map(|i| i.score).collect::<Vec<_>>(), scores);
     let u = union(&found, CUT);
     assert_eq!((u[10], u[60], u[120], u[200]), (0.8, 0.8, 0.6, 0.1), "the most of those over the cut; the third is under it");
-    assert!(union(&instances(&[0.5], &map(&|_| 1.0)).unwrap(), CUT).iter().all(|&v| v == 0.0), "the cut itself is not over it");
+    assert!(union(&instances(&[0.5], &[0.0; 4], &map(&|_| 1.0)).unwrap(), CUT).iter().all(|&v| v == 0.0), "the cut itself is not over it");
     // outputs that do not fit together, or are not finite, are refused
-    assert!(instances(&scores, &masks[..2 * side]).is_err());
-    assert!(instances(&[f32::NAN], &map(&|_| 0.5)).is_err());
-    assert!(instances(&[], &[]).unwrap().is_empty());
+    assert!(instances(&scores, &[0.0; 12], &masks[..2 * side]).is_err());
+    assert!(instances(&[f32::NAN], &[0.0; 4], &map(&|_| 0.5)).is_err());
+    assert!(instances(&[], &[], &[]).unwrap().is_empty());
 }
 
 /// Descriptions written for the model Describe used before (any phrase) still work when they name a
