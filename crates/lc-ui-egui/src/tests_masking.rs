@@ -1242,6 +1242,27 @@ fn a_people_find_that_fails_lets_its_part_go() {
     assert_ne!(status(&h), "Finding the people…");
 }
 
+/// A People find that ends while a slider is dragged keeps its part waiting (the results wait for
+/// the drag to end), and the people are outlined once it does.
+#[test]
+fn a_people_find_that_ends_during_a_drag_still_lands() {
+    let mut h = masker();
+    people_are(&h, &[LEFT, RIGHT]);
+    add_shape(&mut h, "people");
+    h.app.session.begin_interaction("Exposure").unwrap();
+    click(&mut h, "maskPeople:hair");
+    let ended = |h: &Headless| {
+        let jobs = h.app.session.enhance.jobs();
+        !jobs.is_empty() && jobs.iter().all(|j| j.finished())
+    };
+    assert!(h.step_until(SETTLE, ended), "the find ends");
+    h.step();
+    assert!(h.app.ui.mask.choosing.is_some(), "the part still waits");
+    h.app.session.end_interaction().unwrap();
+    assert!(h.settle(SETTLE));
+    assert_eq!(h.app.ui.tool, "person");
+}
+
 /// The chosen People part's Person › Change… outlines the people again, the person it is of as
 /// the guess; a click on another changes it in one step, and the part is found on them.
 #[test]

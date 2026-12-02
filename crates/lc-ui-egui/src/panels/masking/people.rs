@@ -78,9 +78,10 @@ fn find(app: &mut LightcraftApp, of: PersonFor) -> Result<(), String> {
     }
 }
 
-/// Each frame: a person waited for on a photo no longer shown is let go; the people a find in the background reported go to the part waiting on them; and a find
-/// that ended without them (it failed, was stopped, or the photo changed meanwhile) lets its part
-/// go.
+/// Each frame: a person waited for on a photo no longer shown is let go; the people a find in the
+/// background reported go to the part waiting on them; and a find that ended without them (it
+/// failed, was stopped, or the photo changed meanwhile) lets its part go. A find that ended with
+/// its result not yet taken (a slider drag holds results back) is still waited for.
 pub(crate) fn polled(app: &mut LightcraftApp, ctx: &egui::Context, people: Vec<(PhotoId, Vec<Face>)>) {
     let active = app.session.active();
     if app.ui.mask.choosing.as_ref().is_some_and(|c| Some(c.photo) != active) {
@@ -98,7 +99,7 @@ pub(crate) fn polled(app: &mut LightcraftApp, ctx: &egui::Context, people: Vec<(
             app.toast_error(ctx, e);
         }
     }
-    let finding = |photo| app.session.enhance.running_for(photo).any(|j| j.kind == lightcraft_engine::enhance::JobKind::Masks);
+    let finding = |photo| app.session.enhance.jobs().iter().any(|j| j.photo == photo && j.kind == lightcraft_engine::enhance::JobKind::Masks);
     if app.ui.mask.choosing.as_ref().is_some_and(|c| c.ask.is_none() && !finding(c.photo)) {
         app.ui.mask.choosing = None;
     }

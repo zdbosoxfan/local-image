@@ -380,7 +380,9 @@ impl LightcraftApp {
             Some(seen) => seen + 1 < ctx.cumulative_pass_nr(),
             None => self.ui.right != crate::state::RightPanel::Masking,
         };
-        let ended = f.offers.is_none() && !self.session.enhance.running_for(f.photo).any(|j| j.kind == lightcraft_engine::enhance::JobKind::Masks);
+        // (a job that ended keeps its result until it is taken, which a slider drag holds back)
+        let ended = f.offers.is_none()
+            && !self.session.enhance.jobs().iter().any(|j| j.photo == f.photo && j.kind == lightcraft_engine::enhance::JobKind::Masks);
         if closed || ended || Some(f.photo) != self.session.active() {
             self.ui.mask.landscape = None;
         } else if f.offers.as_ref().is_some_and(Vec::is_empty) {
