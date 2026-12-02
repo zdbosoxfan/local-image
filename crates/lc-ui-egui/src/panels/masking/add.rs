@@ -179,8 +179,11 @@ fn landscape(app: &mut LightcraftApp, ui: &mut egui::Ui, kind: &MaskKind, id: &s
     };
     // (the class goes where Landscape was chosen: this menu's, or the one before a download)
     let Some((offers, open, to)) = offers else {
-        if r.clicked() && !finding && press_landscape(app, &ctx, kind, to, pass) {
-            open_sub(ui);
+        if r.clicked() && !finding {
+            add(app, &ctx, kind, to, json!({}));
+            if app.ui.mask.landscape.as_ref().is_some_and(|f| f.seen == Some(pass)) {
+                open_sub(ui);
+            }
         }
         return false;
     };
@@ -224,27 +227,6 @@ pub(crate) fn class_label(class: Class) -> &'static str {
     match class {
         Class::Sky => "Sky",
         Class::Part(part) => part.label(),
-    }
-}
-
-/// The Landscape row of a menu adding `to` pressed (`pass`: the frame's): the model offered when
-/// it is missing, refused when it is too slow on this CPU, else the find starts. True when it
-/// started.
-fn press_landscape(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo, pass: u64) -> bool {
-    if let Some(estimate) = group_of(kind).and_then(|g| app.session.cpu_estimate(g)).filter(|e| !e.allowed()) {
-        app.toast_error(ctx, estimate.label());
-        return false;
-    }
-    put_held_down(app, ctx);
-    if app.model_gate(kind.id, to.op_name()) {
-        return false;
-    }
-    match app.find_landscape(to, Some(pass)) {
-        Ok(()) => true,
-        Err(e) => {
-            app.toast_error(ctx, e);
-            false
-        }
     }
 }
 
@@ -350,8 +332,8 @@ fn tool_of(kind: &MaskKind) -> Option<Tool> {
     })
 }
 
-/// Add a shape of `kind` (`extra`: People's phrase), or, for a Sky or Object
-/// chosen, pick more of it. A missing model is offered for download first (the shape is made
+/// Add a shape of `kind` (`extra`: People's phrase), or, for a Sky or Object chosen, pick more of
+/// it; Landscape starts its find. A missing model is offered for download first (the shape is made
 /// after it, or without it on Not Now); a model too slow on this computer's CPU is refused with
 /// its estimate.
 fn add(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo, extra: Value) {
@@ -394,6 +376,13 @@ fn add(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo,
     }
     if kind.id == "object" {
         super::start_object(app, ctx, to.op_name());
+        return;
+    }
+    // what Landscape offers is found first, for the menu drawn this frame
+    if kind.id == "landscape" {
+        if let Err(e) = app.find_landscape(to, Some(ctx.cumulative_pass_nr())) {
+            app.toast_error(ctx, e);
+        }
         return;
     }
     make(app, ctx, kind, to, extra);
