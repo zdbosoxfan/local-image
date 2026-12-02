@@ -1,0 +1,226 @@
+//! The landscape: the picture's water, foliage, mountains and buildings, from the Sky's own scene
+//! labels (EoMT-S, COCO panoptic, [`crate::sky`]), and nothing where the model is not sure of
+//! them. The model runs once for the sky and all four.
+//!
+//! Ported from Greycard's `crates/greycard-ai/src/landscape.rs` (GPL-3.0-or-later, Jess Olmstead;
+//! see `docs/PORTS.md`). The stages:
+//!
+//! 1. **The parts** ([`Part`]): Water is sea, river and water-other; Foliage is tree-merged;
+//!    Mountain is mountain-merged; Building is building-other-merged, house and roof.
+//! 2. **The gate** ([`Scene::gate`]): the mean winning class probability over the part's
+//!    labelled pixels at or above the part's own bar, and a core of a quarter of a percent of the
+//!    frame after an erosion of one percent of the long side.
+//! 3. **The outline**: the prior's own labels of the part (SAM seeding on a canopy or a hillside
+//!    gets one tree or one slope, so it is not used here).
+//! 4. **The edge** ([`find`]): the colour-line matte for Water and Foliage, the part standing as
+//!    the sky; Foliage then cut by the found sky, which takes the sky between its branches; the
+//!    labels feathered for Mountain and Building.
+
+use li_matte::color_line::{FLOWER_CLASS, Hold, Prior, SKY_CLASS, TREE_CLASS, erode, resampled};
+
+use crate::sky::{self, Frame, Labeled, nearest};
+
+/// The gate's core, as the sky's.
+const MIN_CORE: f32 = 0.0025;
+const CONFIDENT: f32 = 0.8;
+const CORE_EROSION: f32 = 0.01;
+
+/// A part of the landscape the scene labels offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Part {
+    Water,
+    Foliage,
+    Mountain,
+    Building,
+}
+
+impl Part {
+    pub const ALL: [Part; 4] = [Part::Water, Part::Foliage, Part::Mountain, Part::Building];
+
+    /// Its classes among the model's (detectron2's contiguous COCO panoptic ids).
+    pub fn classes(self) -> &'static [u8] {
+        match self {
+            // river, sea, water-other
+            Part::Water => &[99, 103, 113],
+            Part::Foliage => &[TREE_CLASS],
+            // mountain-merged
+            Part::Mountain => &[124],
+            // building-other-merged, house, roof
+            Part::Building => &[129, 91, 101],
+        }
+    }
+
+    /// The gate's bar on the mean class probability over its pixels: each sits in the gap
+    /// Greycard's 135-frame trial found between its wrong frames and its right ones.
+    pub fn bar(self) -> f32 {
+        match self {
+            Part::Water => 0.85,
+            Part::Foliage | Part::Mountain => 0.93,
+            Part::Building => 0.90,
+        }
+    }
+
+    /// Whether the colour-line matte makes its edge (else the labels feathered): its guards were
+    /// tuned for a bright sky and spread a mountain over a wooded hillside of nearly its colours.
+    fn matted(self) -> bool {
+        matches!(self, Part::Water | Part::Foliage)
+    }
+
+    /// Its stored name (a mask's `class`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Part::Water => "water",
+            Part::Foliage => "foliage",
+            Part::Mountain => "mountain",
+            Part::Building => "building",
+        }
+    }
+
+    pub fn of_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|g| g.key() == key)
+    }
+
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// What the labels say of a part: the share of the frame labelled it, the mean winning class
+/// probability over those pixels, and the share of the frame its eroded core covers.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Measure {
+    pub area: f32,
+    pub mean: f32,
+    pub core: f32,
+}
+
+/// Why the gate refused a part.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Why {
+    Absent,
+    /// The mean class probability over the part, under its bar.
+    Unsure(f32),
+    /// The share of the frame its eroded core covered.
+    NoCore(f32),
+}
+
+/// The gate on a part's measure.
+pub fn gate(part: Part, m: Measure) -> Result<(), Why> {
+    if m.area <= 0.0 {
+        return Err(Why::Absent);
+    }
+    if m.mean < part.bar() {
+        return Err(Why::Unsure(m.mean));
+    }
+    if m.core < MIN_CORE {
+        return Err(Why::NoCore(m.core));
+    }
+    Ok(())
+}
+
+/// Everything one labelling pass says of a picture: the sky's prior, every part's measure, and
+/// the parts' soft maps at the size the labels were made at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scene {
+    pub prior: Prior,
+    work: (usize, usize),
+    soft: Vec<Vec<f32>>,
+    measures: [Measure; 4],
+}
+
+impl Scene {
+    pub fn of(l: Labeled) -> Self {
+        let prior = l.prior;
+        let (w, h) = (prior.width, prior.height);
+        let n = (w * h).max(1) as f32;
+        let win = nearest(&l.win, l.work.0, l.work.1, w, h);
+        let r = ((CORE_EROSION * w.max(h) as f32).round() as usize).max(1);
+        let mut measures = [Measure::default(); 4];
+        for g in Part::ALL {
+            let classes = g.classes();
+            let (count, sum) =
+                prior.labels.iter().zip(&win).filter(|(l, _)| classes.contains(l)).fold((0usize, 0.0f64), |(c, s), (_, &p)| (c + 1, s + p as f64));
+            if count == 0 {
+                continue;
+            }
+            let soft = bring(&l.parts[g.index()], l.work, (w, h));
+            let confident: Vec<bool> = soft.iter().zip(&prior.labels).map(|(&p, l)| p > CONFIDENT && classes.contains(l)).collect();
+            let core = erode(&confident, w, h, r).iter().filter(|&&v| v).count() as f32 / n;
+            measures[g.index()] = Measure { area: count as f32 / n, mean: (sum / count as f64) as f32, core };
+        }
+        Self { prior, work: l.work, soft: l.parts, measures }
+    }
+
+    pub fn measure(&self, part: Part) -> Measure {
+        self.measures[part.index()]
+    }
+
+    pub fn gate(&self, part: Part) -> Result<(), Why> {
+        gate(part, self.measure(part))
+    }
+
+    /// The part's labels, one or nothing, at the picture's size: its outline.
+    pub fn labeled(&self, part: Part) -> Vec<f32> {
+        let classes = part.classes();
+        self.prior.labels.iter().map(|l| if classes.contains(l) { 1.0 } else { 0.0 }).collect()
+    }
+
+    /// The prior as the matte reads one for `part`: the part's soft map as the sky's, its classes
+    /// labelled sky, the real sky, tree and flower moved to stuff ids nothing treats specially.
+    pub fn as_sky(&self, part: Part) -> Prior {
+        let classes = part.classes();
+        let soft = bring(&self.soft[part.index()], self.work, (self.prior.width, self.prior.height));
+        let labels = self
+            .prior
+            .labels
+            .iter()
+            .map(|&c| match c {
+                c if classes.contains(&c) => SKY_CLASS,
+                SKY_CLASS => 202,
+                TREE_CLASS => 200,
+                FLOWER_CLASS => 201,
+                c => c,
+            })
+            .collect();
+        Prior { width: self.prior.width, height: self.prior.height, sky: soft.clone(), sky_kept: soft, labels, sure: self.measure(part).mean }
+    }
+}
+
+fn bring(map: &[f32], from: (usize, usize), to: (usize, usize)) -> Vec<f32> {
+    if from == to { map.to_vec() } else { resampled(map, from.0, from.1, to.0, to.1) }
+}
+
+/// Where the sky's share reaches `SKY_CUT.0` the cut starts, and by `SKY_CUT.1` nothing of the
+/// part is left.
+const SKY_CUT: (f32, f32) = (0.2, 0.55);
+
+/// `matte` cut by `sky` (the same size): at most one minus the sky's share brought up by the ramp
+/// `SKY_CUT`.
+pub fn cap(matte: &mut [f32], sky: &[f32]) {
+    assert_eq!(matte.len(), sky.len());
+    let (a, b) = SKY_CUT;
+    for (m, &s) in matte.iter_mut().zip(sky) {
+        *m = m.min(1.0 - ((s - a) / (b - a)).clamp(0.0, 1.0).max(s));
+    }
+}
+
+/// The gate, then the edge from the labels, as a matte of `size`; Foliage cut by `sky` (the found
+/// sky at the same size) when there is one. `Err(why)` when the part is not there.
+pub fn find(scene: &Scene, part: Part, frame: &Frame, size: (usize, usize), sky: Option<&[f32]>) -> Result<Vec<f32>, Why> {
+    scene.gate(part)?;
+    let outline = scene.labeled(part);
+    let mut matte = if part.matted() {
+        sky::refine(&outline, &scene.as_sky(part), frame, Hold::None, size)
+    } else {
+        resampled(&sky::feathered(&outline, &scene.prior, frame), scene.prior.width, scene.prior.height, size.0, size.1)
+    };
+    if part == Part::Foliage
+        && let Some(sky) = sky
+    {
+        cap(&mut matte, sky);
+    }
+    Ok(matte)
+}
+
+#[cfg(test)]
+mod tests;

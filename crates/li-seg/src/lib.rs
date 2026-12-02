@@ -1,11 +1,12 @@
-//! Local segmentation: BiRefNet lite for the subject on ONNX Runtime only ([`subject`]), and
-//! PP-MobileSeg for the sky, Depth Anything V2 Small for depth, run with `tract` (pure Rust), or a
-//! custom `.onnx` file the user picks for a function. Where an ONNX Runtime library is installed,
-//! the tract models and Restore run on it instead (on the GPU when it can), with tract as the
-//! fallback (`src/ort.rs`); LaMa ([`lama`]) runs on ONNX Runtime only. Powers
-//! Select › Subject and Sky, Remove Background, the Object Selection tool's click mode,
-//! and the Library's Subject / Sky / Background / Depth masks — small, quick models that need no
-//! AI server. Smart Sort uses a paired CLIP image/text bundle through [`Clip`].
+//! Local segmentation: BiRefNet lite for the subject ([`subject`]) and Depth Anything V2 Small for
+//! depth, run with `tract` (pure Rust), or a custom `.onnx` file the user picks for a function.
+//! Where an ONNX Runtime library is installed, the tract models and Restore run on it instead (on
+//! the GPU when it can), with tract as the fallback (`src/ort.rs`). The subject, LaMa ([`lama`]),
+//! the sky and the landscape's parts (EoMT-S, [`sky`], [`landscape`]) and click-and-box objects
+//! (SAM 2.1, [`sam`]) run on ONNX Runtime only. Powers Select › Subject and Sky, Remove
+//! Background, the Object Selection tool's click mode, and the Library's Subject / Sky /
+//! Landscape / Background / Depth masks — models that need no AI server. Smart Sort uses a paired
+//! CLIP image/text bundle through [`Clip`].
 //!
 //! Pre-processing uses premultiplied square resize and the model's RGB mean/std. BiRefNet
 //! uses x/255 and its logits through a sigmoid; custom IS-Net and U²-Net style
@@ -26,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use tract_onnx::prelude::*;
 use tract_onnx::tract_hir::infer::Factoid;
 
@@ -35,9 +36,12 @@ pub mod estimate;
 mod external_data;
 pub mod faces;
 pub mod lama;
+pub mod landscape;
 mod ort;
 pub mod restoration;
 pub mod restoration_graph;
+pub mod sam;
+pub mod sky;
 pub mod subject;
 
 /// Another file required by a multi-file model (weights or tokenizer data).
@@ -75,7 +79,10 @@ pub struct ModelSpec {
 pub enum Group {
     /// The salient subject: Select Subject, Remove Background, Object Selection.
     Subject,
+    /// The sky and the landscape's parts (water, foliage, mountains, buildings).
     Sky,
+    /// Click-and-box selection of objects; it also seeds the sky's outline.
+    Objects,
     Depth,
     Tagging,
     Faces,
@@ -85,12 +92,14 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 8] = [Group::Subject, Group::Sky, Group::Depth, Group::Tagging, Group::Faces, Group::RawDenoise, Group::RgbDenoise, Group::Remove];
+    pub const ALL: [Group; 9] =
+        [Group::Subject, Group::Sky, Group::Objects, Group::Depth, Group::Tagging, Group::Faces, Group::RawDenoise, Group::RgbDenoise, Group::Remove];
 
     pub fn label(self) -> &'static str {
         match self {
             Group::Subject => "Subject & Background",
             Group::Sky => "Sky",
+            Group::Objects => "Objects",
             Group::Depth => "Depth",
             Group::Tagging => "Smart Sort (scenes)",
             Group::Faces => "Faces",
@@ -105,6 +114,7 @@ impl Group {
         match self {
             Group::Subject => "subject",
             Group::Sky => "sky",
+            Group::Objects => "objects",
             Group::Depth => "depth",
             Group::Tagging => "tagging",
             Group::Faces => "faces",
@@ -125,7 +135,12 @@ impl Group {
             Group::Subject => {
                 "Finds the main subject of a photo. Used by Select › Subject, Remove Background, the Object Selection tool's click mode, and the Library's Subject and Background masks."
             }
-            Group::Sky => "Finds the sky. Used by Select › Sky and the Library's sky masks.",
+            Group::Sky => {
+                "Finds the sky. Also finds water, foliage, mountains and buildings, and nothing where a photo has none. Used by Select › Sky and the Library's Sky and Landscape masks. Needs ONNX Runtime."
+            }
+            Group::Objects => {
+                "Selects the object you click or drag a box around, and traces the sky's outline. Used by the Object Selection tool and the Library's Object masks. Needs ONNX Runtime."
+            }
             Group::Tagging => {
                 "Recognises what a photo shows (speakers, audience, details…) so Smart Sort can put it in the right folder. Runs on the CPU; photos never leave this computer."
             }
@@ -147,7 +162,8 @@ impl Group {
     pub fn official(self) -> &'static ModelSpec {
         let id = match self {
             Group::Subject => subject::CPU_ID,
-            Group::Sky => "sky-mobileseg",
+            Group::Sky => SCENE_ID,
+            Group::Objects => SAM_ID,
             Group::Depth => "depth-anything-v2-small",
             Group::Tagging => "clip-b32-laion",
             Group::Faces => "sface",
@@ -297,6 +313,10 @@ pub enum Task {
     /// Greycard's learned raw denoise and demosaic, one tier: the Bayer network, and its X-Trans
     /// twin as the companion ([`denoise::greycard`]).
     MosaicDenoise,
+    /// EoMT's COCO panoptic scene labels: the sky and the landscape's parts ([`sky`]).
+    Scene,
+    /// SAM 2.1's encoder and decoder, through [`sam`].
+    Objects,
     /// A verified ONNX inside an official darktable-ai ZIP package.
     Denoise {
         companion_inners: &'static [&'static str],
@@ -305,6 +325,10 @@ pub enum Task {
         inner_sha256: &'static str,
     },
 }
+
+/// The sky and landscape model, and the object model.
+const SCENE_ID: &str = "eomt-s-coco-panoptic-640";
+const SAM_ID: &str = "sam2.1-hiera-small";
 
 pub const MODELS: &[ModelSpec] = &[
     lama::MODEL,
@@ -339,21 +363,60 @@ pub const MODELS: &[ModelSpec] = &[
         group: Some(Group::Subject),
         about: "The same model rewritten so a GPU runs all of it, with the same masks. Offered where ONNX Runtime has a GPU; no AI server needed.",
     },
-    // Sky: PaddleSeg's PP-MobileSeg-Base trained on ADE20K (sky = class 2), ONNX opset 13.
+    // Sky and landscape: EoMT-S (Kerssies et al.), COCO panoptic at a fixed 640, Greycard's ONNX
+    // export of the published weights (DINOv2 backbone, Apache-2.0). Values from Greycard's
+    // `crates/greycard-ai/src/registry.rs` (`SKY`).
     ModelSpec {
-        id: "sky-mobileseg",
-        label: "PP-MobileSeg",
-        file: "pp_mobileseg_base_ade20k_512.onnx",
+        id: SCENE_ID,
+        label: "EoMT-S",
+        file: "eomt-s-coco-640.onnx",
         companions: &[],
-        bytes: 23711565,
-        sha256: "63c15451d3907472410de9417cabf2f121b62006d50b980fb2f774ceddaeec7a",
-        url: "https://raw.githubusercontent.com/kisakutanaka/SkySegmentation/4f1715a9517e065d2867a724b4dc6aad914f0aca/models/pp_mobileseg_base_ade20k_512.onnx",
-        size: 512,
+        bytes: 96_025_182,
+        sha256: "805ed0fb363784811a7f3979335c2c64a7d40f91ae943326f79a56ff477f372d",
+        url: "https://huggingface.co/jessolmstead/greycard-sky/resolve/c30732066a8e738b971a458906af01ca02174728/eomt-s-coco-640.onnx",
+        size: sky::SIZE,
         isnet: false,
-        licence: "Apache-2.0 (PaddleSeg PP-MobileSeg; trained on ADE20K)",
-        task: Task::Sky { classes: 150, class: 2, margin: 2.0 },
+        licence: "MIT (EoMT, Mobile Perception Systems Lab at TU/e; DINOv2 backbone Apache-2.0, Meta; ONNX export by Greycard)",
+        task: Task::Scene,
         group: Some(Group::Sky),
-        about: "Finds the sky precisely, including around trees, buildings and the horizon. A scene-parsing model that knows 150 kinds of things, so tricky skies work well. Takes a second or two per photo.",
+        about: "Labels everything in a photo to find the sky, water, foliage, mountains and buildings, and makes no mask where the photo has none. With SAM 2.1 installed it traces the sky's outline too. Under a second with a GPU, about two seconds on the CPU.",
+    },
+    // Objects: SAM 2.1 Hiera small (Meta), the onnx-community export. Values from Greycard's
+    // `crates/greycard-ai/src/registry.rs` (`SAM`); the `.onnx_data` files keep the names the
+    // graphs refer to.
+    ModelSpec {
+        id: SAM_ID,
+        label: "SAM 2.1 Hiera small",
+        file: "vision_encoder.onnx",
+        companions: &[
+            Companion {
+                file: "vision_encoder.onnx_data",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/vision_encoder.onnx_data",
+                bytes: 162_476_288,
+                sha256: "260fd1f0a34e72a3dc79a739e563b4facc0ba75504818b433a1f808e66637456",
+            },
+            Companion {
+                file: "prompt_encoder_mask_decoder.onnx",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/prompt_encoder_mask_decoder.onnx",
+                bytes: 213_114,
+                sha256: "079c59b261f723ff5c6a125e69b0170a957b21c58738c28d2b0394ecd0587d7f",
+            },
+            Companion {
+                file: "prompt_encoder_mask_decoder.onnx_data",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/prompt_encoder_mask_decoder.onnx_data",
+                bytes: 20_958_208,
+                sha256: "f9e59a584ab8ced21fa812c211bc01084204db1c9e92a5ef4fb3a49972b4e864",
+            },
+        ],
+        bytes: 467_440,
+        sha256: "aacf1f7137bb6fffcf6bf166abcfabe28f57a76059254f3fb611c4a64a208119",
+        url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/vision_encoder.onnx",
+        size: sam::SIZE,
+        isnet: false,
+        licence: "Apache-2.0 (SAM 2.1, Meta; ONNX export by onnx-community)",
+        task: Task::Objects,
+        group: Some(Group::Objects),
+        about: "Selects the object you click, or the one in a box you drag, in a fraction of a second once the photo is analysed. Includes the image encoder and the prompt decoder.",
     },
     // Depth: Depth Anything V2 Small (Yang et al. 2024; the Small weights are Apache-2.0, the
     // larger ones are not), the TorchScript ONNX export of fabio-sim/Depth-Anything-ONNX
@@ -718,6 +781,8 @@ pub struct Segmenter {
     flexible: bool,
     /// tract's plans of a flexible model, by input size.
     plans: Option<Arc<Plans>>,
+    /// A scene model's models folder, where SAM 2.1 is looked for to trace the sky's outline.
+    models_dir: Option<PathBuf>,
 }
 
 /// Depth Anything V2's patch: its flexible export takes sides that are multiples of it.
@@ -795,6 +860,18 @@ impl Segmenter {
             let session = ort::Session::open_on(rt, path.to_owned(), &cfg.id, &subject::offered(rt.providers()))?;
             return Ok(Self::on_ort(cfg, Arc::new(session)));
         }
+        if cfg.task == Task::Scene {
+            let session = Arc::new(ort::required(path.to_owned(), &cfg.id, None)?);
+            let run = move |t: Tensor, stop: &dyn Fn() -> bool| -> TractResult<TVec<TValue>> {
+                let shape: Vec<i64> = t.shape().iter().map(|d| *d as i64).collect();
+                let out =
+                    session.run_named(&[ort::Input { data: ort::Data::F32(t.try_as_plain_ram()?.as_slice::<f32>()?), shape: &shape }], &sky::OUTPUTS, stop)?;
+                out.into_iter().map(|o| Ok(Tensor::from_shape(&o.shape, &o.data)?.into())).collect()
+            };
+            // `<models>/segmentation/<file>`
+            let models_dir = path.parent().and_then(Path::parent).map(Path::to_owned);
+            return Ok(Self { cfg, run: Arc::new(run), flexible: false, plans: None, models_dir });
+        }
         match ort::session(path.to_owned(), &cfg.id) {
             Some(session) => Ok(Self::on_ort(cfg, Arc::new(session))),
             None => Self::on_tract(cfg, |onnx| onnx.model_for_path(path).with_context(|| format!("Could not read the segmentation model {}", path.display()))),
@@ -810,10 +887,10 @@ impl Segmenter {
         let flexible = cfg.keeps_aspect && session.input_dims(0).get(2..4).is_some_and(|hw| hw.iter().all(|d| *d < 0));
         let run = move |t: Tensor, stop: &dyn Fn() -> bool| -> TractResult<TVec<TValue>> {
             let shape: Vec<i64> = t.shape().iter().map(|d| *d as i64).collect();
-            let out = session.run(&[ort::Input { data: t.try_as_plain_ram()?.as_slice::<f32>()?, shape: &shape }], stop)?;
+            let out = session.run(&[ort::Input { data: ort::Data::F32(t.try_as_plain_ram()?.as_slice::<f32>()?), shape: &shape }], stop)?;
             Ok(tvec!(Tensor::from_shape(&out.shape, &out.data)?.into()))
         };
-        Self { cfg, run: Arc::new(run), flexible, plans: None }
+        Self { cfg, run: Arc::new(run), flexible, plans: None, models_dir: None }
     }
 
     fn on_tract(cfg: Config, load: impl FnOnce(tract_onnx::Onnx) -> Result<InferenceModel>) -> Result<Self> {
@@ -833,6 +910,7 @@ impl Segmenter {
                 run: Arc::new(move |t: Tensor, stop: &dyn Fn() -> bool| run_checked(&plan, tvec!(t.into()), stop)),
                 flexible: false,
                 plans: None,
+                models_dir: None,
             });
         }
         let plans = Arc::new(Plans { model, input, built: Default::default() });
@@ -841,7 +919,7 @@ impl Segmenter {
             let size = (t.shape().get(2).copied().unwrap_or(s), t.shape().get(3).copied().unwrap_or(s));
             run_checked(&at.at(size)?, tvec!(t.into()), stop)
         };
-        Ok(Self { cfg, run: Arc::new(run), flexible: true, plans: Some(plans) })
+        Ok(Self { cfg, run: Arc::new(run), flexible: true, plans: Some(plans), models_dir: None })
     }
 
     /// The input (height, width) this model gets for a `w × h` photo.
@@ -927,6 +1005,12 @@ impl Segmenter {
     }
 
     fn predict_sky_checked(&self, rgba: &[u8], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<Vec<f32>> {
+        if self.cfg.task == Task::Scene {
+            let (scene, preview) = self.scene(rgba, w, h, stop)?;
+            let linear = linear_rgb(rgba, w, h);
+            let frame = sky::Frame { preview: &preview, linear: &linear };
+            return Ok(self.found_sky(&scene, &frame, (w, h), stop)?.unwrap_or_else(|| vec![0.0; w * h]));
+        }
         let Task::Sky { classes, class, margin } = self.cfg.task else { bail!("not a sky model") };
         anyhow::ensure!(classes > 0 && class < classes, "sky class is outside the model output");
         check(stop)?;
@@ -956,6 +1040,67 @@ impl Segmenter {
                 .collect()
         };
         Ok(upscale(&prob, ow, oh, w, h))
+    }
+
+    /// A landscape part's coverage (0–1) for an RGBA8 image, at the image's size (the scene
+    /// model): nothing where the photo has none of it. Stops once `cancel` is set (see
+    /// [`Segmenter::predict_with_cancel`]).
+    pub fn predict_landscape_with_cancel(&self, rgba: &[u8], w: usize, h: usize, part: landscape::Part, cancel: &AtomicBool) -> Result<Vec<f32>> {
+        let stop = || cancel.load(Ordering::Relaxed);
+        ensure!(self.cfg.task == Task::Scene, "Landscape masks need the official EoMT-S model; a custom sky model finds only the sky");
+        let (scene, preview) = self.scene(rgba, w, h, &stop)?;
+        let linear = linear_rgb(rgba, w, h);
+        let frame = sky::Frame { preview: &preview, linear: &linear };
+        let sky = if part == landscape::Part::Foliage { self.found_sky(&scene, &frame, (w, h), &stop)? } else { None };
+        check(&stop)?;
+        Ok(landscape::find(&scene, part, &frame, (w, h), sky.as_deref()).unwrap_or_else(|why| {
+            log::info!("{}: no {} ({why:?})", self.cfg.id, part.key());
+            vec![0.0; w * h]
+        }))
+    }
+
+    /// The scene model's labels of an RGBA8 image, made on a preview at most [`SCENE_PREVIEW`]
+    /// on its long side, and that preview (0–255).
+    fn scene(&self, rgba: &[u8], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<(landscape::Scene, Vec<[f32; 3]>)> {
+        ensure!(rgba.len() == w * h * 4 && w > 0 && h > 0, "image buffer size mismatch");
+        check(stop)?;
+        let s = (SCENE_PREVIEW as f64 / w.max(h) as f64).min(1.0);
+        let (pw, ph) = (((w as f64 * s).round() as usize).max(1), ((h as f64 * s).round() as usize).max(1));
+        let preview: Vec<[f32; 3]> = resize_premultiplied(rgba, w, h, pw, ph).into_iter().map(|p| p.map(|v| v * 255.0)).collect();
+        let boxed = sky::letterbox(&preview, pw, ph);
+        let input = tract_ndarray::Array4::from_shape_vec((1, 3, sky::SIZE, sky::SIZE), boxed.planes)?;
+        let out = estimate::run(&self.cfg.id, (sky::SIZE * sky::SIZE) as u64, || (self.run)(input.into(), stop))?;
+        check(stop)?;
+        ensure!(out.len() == 2, "the scene model gave {} outputs", out.len());
+        let take = |t: &TValue| -> Result<Vec<f32>> { Ok(t.to_plain_array_view::<f32>()?.iter().copied().collect()) };
+        let logits = sky::Logits::checked(take(&out[0])?, take(&out[1])?)?;
+        Ok((landscape::Scene::of(sky::labeled(&logits, (boxed.width, boxed.height), pw, ph)), preview))
+    }
+
+    /// The sky's matte at `size`, traced by SAM 2.1 when it is installed and runs; `None` when
+    /// the gate finds no sky.
+    fn found_sky(&self, scene: &landscape::Scene, frame: &sky::Frame, size: (usize, usize), stop: &dyn Fn() -> bool) -> Result<Option<Vec<f32>>> {
+        let (pw, ph) = (scene.prior.width, scene.prior.height);
+        let sam = match self.models_dir.as_deref().map(sam::shared) {
+            Some(Ok(sam)) => sam,
+            Some(Err(e)) => {
+                log::warn!("Sky: SAM 2.1 is not used ({e:#}); the scene labels are the outline");
+                None
+            }
+            None => None,
+        };
+        let mut embedding = None;
+        let mut decode = |sam: &sam::Sam, prompts: &[sam::Prompt]| -> Result<Vec<f32>> {
+            if embedding.is_none() {
+                embedding = Some(sam.embed(frame.preview, pw, ph, stop)?);
+            }
+            let mask = sam.decode(embedding.as_ref().context("embedded above")?, prompts, stop)?;
+            Ok(sam::to_image(&mask, pw, ph))
+        };
+        let mut traced = sam.as_deref().map(|sam| move |prompts: &[sam::Prompt]| decode(sam, prompts));
+        let found = sky::find(&scene.prior, frame, traced.as_mut().map(|d| d as &mut sky::Decode), size);
+        check(stop)?;
+        Ok(found.inspect_err(|why| log::info!("{}: no sky ({why})", self.cfg.id)).ok())
     }
 
     /// [`Segmenter::predict_depth`] that stops within one model stage once `cancel` is set (see
@@ -1010,9 +1155,18 @@ impl Segmenter {
     }
 }
 
+/// The long side of the preview the scene model, SAM's outline and the matte's trimap work at.
+const SCENE_PREVIEW: usize = 2048;
+
+/// An RGBA8 image's linear sRGB values.
+fn linear_rgb(rgba: &[u8], w: usize, h: usize) -> li_matte::RgbImage<'static> {
+    let px = rgba.as_chunks::<4>().0.iter().map(|p| [p[0], p[1], p[2]].map(li_color::transfer::decode_srgb8)).collect::<Vec<_>>();
+    li_matte::RgbImage { w, h, px: std::borrow::Cow::Owned(px) }
+}
+
 /// Refuses what [`Segmenter`] does not run, and what would take too long on this CPU.
 fn admit(cfg: &Config) -> Result<()> {
-    if matches!(cfg.task, Task::ImageText | Task::FaceDetect | Task::FaceEmbed | Task::Upscale | Task::Inpaint | Task::Denoise { .. } | Task::MosaicDenoise) {
+    if matches!(cfg.task, Task::ImageText | Task::FaceDetect | Task::FaceEmbed | Task::Upscale | Task::Inpaint | Task::Denoise { .. } | Task::MosaicDenoise | Task::Objects) {
         bail!("use the dedicated embedding or face inference API");
     }
     estimate::estimate(&cfg.id, (cfg.size as u64).saturating_mul(cfg.size as u64)).check()
@@ -1172,7 +1326,7 @@ impl ModelSnapshot {
     pub fn segmenter(&self) -> Result<Option<Segmenter>> {
         let slot = match self.cfg.task {
             Task::Subject => &SUBJECT,
-            Task::Sky { .. } => &SKY,
+            Task::Sky { .. } | Task::Scene => &SKY,
             Task::Depth => &DEPTH,
             _ => return Ok(None),
         };
@@ -1348,6 +1502,9 @@ fn forget(spec: &ModelSpec) {
     if matches!(spec.task, Task::ImageText) {
         clip::forget();
     }
+    if spec.task == Task::Objects {
+        sam::forget();
+    }
     for slot in [&SUBJECT, &SKY, &DEPTH] {
         let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if g.as_ref().is_some_and(|(key, _)| key.model == spec.id) {
@@ -1360,6 +1517,10 @@ fn forget(spec: &ModelSpec) {
 fn forget_group(group: Group) {
     if group == Group::Tagging {
         clip::forget();
+        return;
+    }
+    if group == Group::Objects {
+        sam::forget();
         return;
     }
     let Some(slot) = slot(group) else { return };
@@ -1428,7 +1589,7 @@ fn slot(group: Group) -> Option<&'static Slot> {
         Group::Subject => Some(&SUBJECT),
         Group::Sky => Some(&SKY),
         Group::Depth => Some(&DEPTH),
-        Group::Tagging | Group::Faces | Group::RawDenoise | Group::RgbDenoise | Group::Remove => None,
+        Group::Objects | Group::Tagging | Group::Faces | Group::RawDenoise | Group::RgbDenoise | Group::Remove => None,
     }
 }
 

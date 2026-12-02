@@ -1,6 +1,6 @@
-//! local-image: quick **Subject**, **Background**, **Sky** and **Depth** masks from small models
-//! that run on the CPU with no AI server (`li-seg`: IS-Net for the subject, PP-MobileSeg for the sky,
-//! Depth Anything V2 Small for depth, or a custom model for any of them). The model looks at the photo as developed, uncropped and without masks
+//! local-image: quick **Subject**, **Background**, **Sky**, **Landscape** and **Depth** masks from
+//! small models that need no AI server (`li-seg`: IS-Net for the subject, EoMT-S for the sky and the
+//! landscape's parts, Depth Anything V2 Small for depth, or a custom model for any but the landscape). The model looks at the photo as developed, uncropped and without masks
 //! (as SAM 3 does for Object masks), once, when the mask is added; the result is stored in the
 //! mask as a [`SegMask`] (resolution-independent logits), so renders and exports never run the
 //! model and the mask stays put when the photo is cropped later. Without a model the mask keeps
@@ -22,13 +22,14 @@ const SUBJECT_GRID: usize = 512;
 /// stored grid's (masks already in documents keep theirs).
 pub const MODEL_EDGE_REFINE: f64 = 30.0;
 
-/// Whether `shape` holds a model's segmentation (Subject, Background, Sky or Depth Range).
+/// Whether `shape` holds a model's segmentation (Subject, Background, Sky, Landscape or Depth Range).
 pub fn is_model_mask(shape: &MaskShape) -> bool {
     matches!(
         shape,
         MaskShape::Subject { seg: Some(_) }
             | MaskShape::Background { seg: Some(_) }
             | MaskShape::Sky { seg: Some(_) }
+            | MaskShape::Landscape { seg: Some(_), .. }
             | MaskShape::DepthRange { seg: Some(_), .. }
     )
 }
@@ -49,6 +50,7 @@ pub enum Quick {
 enum Kind {
     Subject,
     Sky,
+    Landscape(li_seg::landscape::Part),
     Depth,
 }
 
@@ -57,6 +59,7 @@ impl Kind {
         match shape {
             MaskShape::Subject { seg: None } | MaskShape::Background { seg: None } => Some(Kind::Subject),
             MaskShape::Sky { seg: None } => Some(Kind::Sky),
+            MaskShape::Landscape { class, seg: None } => li_seg::landscape::Part::of_key(class).map(Kind::Landscape),
             MaskShape::DepthRange { seg: None, .. } => Some(Kind::Depth),
             _ => None,
         }
@@ -65,7 +68,7 @@ impl Kind {
     fn group(self) -> li_seg::Group {
         match self {
             Kind::Subject => li_seg::Group::Subject,
-            Kind::Sky => li_seg::Group::Sky,
+            Kind::Sky | Kind::Landscape(_) => li_seg::Group::Sky,
             Kind::Depth => li_seg::Group::Depth,
         }
     }
@@ -114,7 +117,7 @@ impl QuickRun {
     fn run(self, cancel: &std::sync::atomic::AtomicBool) -> Result<Option<SegMask>, String> {
         let model = match self.kind {
             Kind::Subject => li_seg::shared(&self.dir),
-            Kind::Sky => li_seg::shared_sky(&self.dir),
+            Kind::Sky | Kind::Landscape(_) => li_seg::shared_sky(&self.dir),
             Kind::Depth => li_seg::shared_depth(&self.dir),
         };
         let Some(model) = model.map_err(|e| format!("{e:#}"))? else { return Ok(None) };
@@ -125,6 +128,7 @@ impl QuickRun {
             // stored as distance (0 = nearest), the scale the depth range reads
             Kind::Depth => model.predict_depth_with_cancel(&rgba, w, h, cancel).map(|near| near.iter().map(|n| 1.0 - n).collect()),
             Kind::Sky => model.predict_sky_with_cancel(&rgba, w, h, cancel),
+            Kind::Landscape(part) => model.predict_landscape_with_cancel(&rgba, w, h, part, cancel),
             // No clear subject: an empty subject (a full background).
             Kind::Subject => model.predict_with_cancel(&rgba, w, h, cancel).map(|p| p.unwrap_or_else(|| vec![0.0; w * h])),
         }
@@ -139,6 +143,7 @@ fn fill(shape: &mut MaskShape, seg: SegMask) -> bool {
         MaskShape::Subject { seg: s @ None }
         | MaskShape::Background { seg: s @ None }
         | MaskShape::Sky { seg: s @ None }
+        | MaskShape::Landscape { seg: s @ None, .. }
         | MaskShape::DepthRange { seg: s @ None, .. } => {
             *s = Some(seg);
             true
@@ -505,6 +510,25 @@ mod tests {
         let linear = last(&s).id;
         s.execute("mask.addComponent", &json!({"id": linear, "kind": "subject", "seg": seg})).unwrap();
         assert_eq!(last(&s).refine, 0.0);
+    }
+
+    /// A landscape part is a mask kind of its own name, or `landscape` with its class: it keeps a
+    /// stored segmentation and gets the model masks' edge; an unknown part is refused.
+    #[test]
+    fn landscape_parts_are_masks_with_their_segmentation() {
+        use serde_json::json;
+        let mut s = Session::with_demo();
+        let id = s.active().unwrap();
+        let prob: Vec<f32> = (0..64 * 32).map(|i| if i / 64 >= 16 { 0.95 } else { 0.05 }).collect();
+        let seg = serde_json::to_value(to_segmask(&prob, 64, 32, false, GRID)).unwrap();
+        let last = |s: &Session| s.develop_of(id).unwrap().masks.last().cloned().unwrap();
+        s.execute("mask.add", &json!({"kind": "water", "seg": seg})).unwrap();
+        assert!(matches!(&last(&s).components[0].shape, MaskShape::Landscape { class, seg: Some(_) } if class == "water"));
+        assert_eq!((last(&s).name.as_str(), last(&s).refine), ("Water 1", MODEL_EDGE_REFINE));
+        s.execute("mask.add", &json!({"kind": "landscape", "class": "building"})).unwrap();
+        assert!(matches!(&last(&s).components[0].shape, MaskShape::Landscape { class, seg: None } if class == "building"));
+        assert!(s.execute("mask.add", &json!({"kind": "landscape", "class": "sky"})).is_err());
+        assert_eq!(Kind::of(&MaskShape::Landscape { class: "foliage".into(), seg: None }), Some(Kind::Landscape(li_seg::landscape::Part::Foliage)));
     }
 
     #[test]

@@ -26,6 +26,13 @@ fn shape_from(kind: &str, p: &Value, c: &str) -> Result<MaskShape> {
             invert: bool_or(p, "invert", false),
         },
         "sky" => MaskShape::Sky { seg: seg_param(p) },
+        // local-image: a part of the landscape, by its own name or as `landscape` with a `class`
+        "water" | "foliage" | "mountain" | "building" | "landscape" => {
+            let class = if kind == "landscape" { str_param(p, "class").unwrap_or_default() } else { kind };
+            let part = li_seg::landscape::Part::of_key(class)
+                .ok_or_else(|| bad(c, format!("unknown landscape class `{class}` (water|foliage|mountain|building)")))?;
+            MaskShape::Landscape { class: part.key().into(), seg: seg_param(p) }
+        }
         "subject" => MaskShape::Subject { seg: seg_param(p) },
         "background" => MaskShape::Background { seg: seg_param(p) },
         // local-image: near (0) … far (1) band of the depth model's distance map (`quick_segment`)
@@ -58,7 +65,9 @@ fn shape_from(kind: &str, p: &Value, c: &str) -> Result<MaskShape> {
         other => {
             return Err(bad(
                 c,
-                format!("unknown mask kind `{other}` (brush|linear|radial|sky|subject|background|luminanceRange|colorRange|object|prompt)"),
+                format!(
+                    "unknown mask kind `{other}` (brush|linear|radial|sky|water|foliage|mountain|building|subject|background|luminanceRange|colorRange|object|prompt)"
+                ),
             ));
         }
     })
@@ -195,7 +204,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Create New Mask",
             [],
             None,
-            "{kind: full|empty|brush|linear|radial|sky|subject|background|depth|luminanceRange|colorRange|object|prompt, ...shape params (start/end, center/rx/ry/angle/feather, lo/hi…; object: points/exclude [[x,y],…]; prompt: text; sky/subject/background/depth/object/prompt: seg? a stored segmentation, no model needed), name?} — object and prompt need the SAM 3 model; in the app a prompt returns {pending} and the mask appears when found. A new model-made mask gets Refine Edges 30",
+            "{kind: full|empty|brush|linear|radial|sky|water|foliage|mountain|building|subject|background|depth|luminanceRange|colorRange|object|prompt, ...shape params (start/end, center/rx/ry/angle/feather, lo/hi…; object: points/exclude [[x,y],…]; prompt: text; sky/water/foliage/mountain/building/subject/background/depth/object/prompt: seg? a stored segmentation, no model needed), name?} — object and prompt need the SAM 3 model; in the app a prompt returns {pending} and the mask appears when found. A new model-made mask gets Refine Edges 30",
             has_active,
             |s, p| {
                 let kind = str_param(p, "kind").unwrap_or("radial").to_string();
@@ -210,6 +219,11 @@ pub fn specs() -> Vec<CommandSpec> {
                     "linear" => ("Linear Gradient", "Add Mask"),
                     "radial" => ("Radial Gradient", "Add Mask"),
                     "sky" => ("Sky", "Add Mask"),
+                    "water" => ("Water", "Add Mask"),
+                    "foliage" => ("Foliage", "Add Mask"),
+                    "mountain" => ("Mountain", "Add Mask"),
+                    "building" => ("Building", "Add Mask"),
+                    "landscape" => ("Landscape", "Add Mask"),
                     "subject" => ("Subject", "Add Mask"),
                     "background" => ("Background", "Add Mask"),
                     "depth" | "depthRange" => ("Depth Range", "Add Mask"),

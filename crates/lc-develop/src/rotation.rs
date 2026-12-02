@@ -95,7 +95,11 @@ impl DevelopSettings {
                             segmentation(seg, turn);
                         }
                     }
-                    MaskShape::Subject { seg } | MaskShape::Sky { seg } | MaskShape::Background { seg } | MaskShape::DepthRange { seg, .. } => {
+                    MaskShape::Subject { seg }
+                    | MaskShape::Sky { seg }
+                    | MaskShape::Landscape { seg, .. }
+                    | MaskShape::Background { seg }
+                    | MaskShape::DepthRange { seg, .. } => {
                         if let Some(seg) = seg {
                             segmentation(seg, turn);
                         }

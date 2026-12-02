@@ -136,6 +136,10 @@ pub fn new_menu(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         ("sky", "AI Sky"),
         ("background", "AI Background"),
         ("depth", "Depth Range"),
+        ("water", "AI Water"),
+        ("foliage", "AI Foliage"),
+        ("mountain", "AI Mountain"),
+        ("building", "AI Building"),
     ] {
         if !super::masking::offered(kind) {
             continue;

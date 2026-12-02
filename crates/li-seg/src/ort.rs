@@ -385,16 +385,54 @@ fn order(offered: &[Provider], first: Option<Provider>) -> Vec<Provider> {
     out
 }
 
-/// One `f32` input tensor.
+/// An input tensor's values.
+#[derive(Clone, Copy)]
+pub(crate) enum Data<'a> {
+    F32(&'a [f32]),
+    I64(&'a [i64]),
+}
+
+impl Data<'_> {
+    fn element(self) -> c_int {
+        match self {
+            Self::F32(_) => api::FLOAT,
+            Self::I64(_) => api::INT64,
+        }
+    }
+
+    fn len(self) -> usize {
+        match self {
+            Self::F32(d) => d.len(),
+            Self::I64(d) => d.len(),
+        }
+    }
+
+    fn bytes(self) -> (*mut c_void, usize) {
+        match self {
+            Self::F32(d) => (d.as_ptr().cast_mut().cast(), size_of_val(d)),
+            Self::I64(d) => (d.as_ptr().cast_mut().cast(), size_of_val(d)),
+        }
+    }
+}
+
+/// One input tensor.
 pub(crate) struct Input<'a> {
-    pub data: &'a [f32],
+    pub data: Data<'a>,
     pub shape: &'a [i64],
 }
 
-/// A model's first output.
+/// One `f32` output tensor.
 pub(crate) struct Output {
     pub shape: Vec<usize>,
     pub data: Vec<f32>,
+}
+
+/// How much ONNX Runtime rewrites a graph before running it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Optimise {
+    /// Constant folding and redundant nodes only: for exports the full set of rewrites breaks.
+    Basic,
+    All,
 }
 
 /// A model open on one provider.
@@ -403,9 +441,11 @@ struct Raw {
     provider: Provider,
     threads: c_int,
     inputs: Vec<CString>,
+    /// Each input's element type (float32 or int64).
+    input_types: Vec<c_int>,
     /// Each input's dimensions; -1 for a free one.
     input_dims: Vec<Vec<i64>>,
-    output: CString,
+    outputs: Vec<CString>,
 }
 
 /// A model open in ONNX Runtime. It moves to the CPU, for good, when another provider fails a
@@ -415,6 +455,7 @@ pub(crate) struct Session {
     rt: &'static Runtime,
     label: String,
     path: PathBuf,
+    optimise: Optimise,
     open: RwLock<Raw>,
     timed: AtomicBool,
 }
@@ -447,11 +488,16 @@ fn open_required(rt: Result<&'static Runtime, &Unavailable>, path: PathBuf, labe
 impl Session {
     /// The model at `path` open on the first of `providers` that takes it.
     pub(crate) fn open_on(rt: &'static Runtime, path: PathBuf, label: &str, providers: &[Provider]) -> Result<Self> {
+        Self::open_with(rt, path, label, providers, Optimise::All)
+    }
+
+    /// [`Session::open_on`] with the graph rewritten only as far as `optimise` says.
+    pub(crate) fn open_with(rt: &'static Runtime, path: PathBuf, label: &str, providers: &[Provider], optimise: Optimise) -> Result<Self> {
         let mut failed = anyhow!("no provider to try");
         let threads = threads(lightcraft_sysmem::power::conserving());
         for &provider in providers {
-            match Raw::open(rt, &path, provider, threads) {
-                Ok(raw) => return Ok(Self { rt, label: label.to_owned(), path, open: RwLock::new(raw), timed: AtomicBool::new(false) }),
+            match Raw::open(rt, &path, provider, threads, optimise) {
+                Ok(raw) => return Ok(Self { rt, label: label.to_owned(), path, optimise, open: RwLock::new(raw), timed: AtomicBool::new(false) }),
                 Err(e) => {
                     log::info!("{label}: {} could not open it: {e:#}", provider.name());
                     failed = e;
@@ -467,7 +513,7 @@ impl Session {
         let provider = if to_cpu { Provider::Cpu } else { open.provider };
         if (open.provider, open.threads) != (provider, threads) {
             log::info!("{}: opening it again on {} with {threads} threads", self.label, provider.name());
-            *open = Raw::open(self.rt, &self.path, provider, threads)?;
+            *open = Raw::open(self.rt, &self.path, provider, threads, self.optimise)?;
         }
         Ok(())
     }
@@ -486,6 +532,17 @@ impl Session {
     /// Runs the model on `inputs` (in the model's order) for its first output. `stop()` is asked
     /// while it runs, and `true` ends the run with [`Cancelled`].
     pub(crate) fn run(&self, inputs: &[Input<'_>], stop: &dyn Fn() -> bool) -> Result<Output> {
+        let first = self.open.read().unwrap_or_else(PoisonError::into_inner).outputs[0].clone();
+        Ok(self.run_outputs(inputs, &[first], stop)?.swap_remove(0))
+    }
+
+    /// [`Session::run`] for the outputs `names`, in that order.
+    pub(crate) fn run_named(&self, inputs: &[Input<'_>], names: &[&str], stop: &dyn Fn() -> bool) -> Result<Vec<Output>> {
+        let names = names.iter().map(|n| CString::new(*n)).collect::<Result<Vec<_>, _>>()?;
+        self.run_outputs(inputs, &names, stop)
+    }
+
+    fn run_outputs(&self, inputs: &[Input<'_>], names: &[CString], stop: &dyn Fn() -> bool) -> Result<Vec<Output>> {
         let started = Instant::now();
         let threads = threads(lightcraft_sysmem::power::conserving());
         if self.open.read().unwrap_or_else(PoisonError::into_inner).threads != threads {
@@ -493,10 +550,10 @@ impl Session {
         }
         let (ran, provider) = {
             let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
-            (self.run_on(&open, inputs, stop), open.provider)
+            (self.run_on(&open, inputs, names, stop), open.provider)
         };
         let ran = match ran {
-            Ok(out) if provider != Provider::Cpu && !out.data.iter().all(|v| v.is_finite()) => Err(anyhow!("its output is not finite")),
+            Ok(out) if provider != Provider::Cpu && !out.iter().all(|o| o.data.iter().all(|v| v.is_finite())) => Err(anyhow!("its output is not finite")),
             other => other,
         };
         let (out, provider) = match ran {
@@ -506,7 +563,7 @@ impl Session {
                 log::warn!("{}: {} failed it ({e:#}); it runs on the CPU from now on", self.label, provider.name());
                 self.reopen(true, threads)?;
                 let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
-                (self.run_on(&open, inputs, stop)?, Provider::Cpu)
+                (self.run_on(&open, inputs, names, stop)?, Provider::Cpu)
             }
         };
         let ms = started.elapsed().as_millis();
@@ -518,7 +575,7 @@ impl Session {
         Ok(out)
     }
 
-    fn run_on(&self, raw: &Raw, inputs: &[Input<'_>], stop: &dyn Fn() -> bool) -> Result<Output> {
+    fn run_on(&self, raw: &Raw, inputs: &[Input<'_>], names: &[CString], stop: &dyn Fn() -> bool) -> Result<Vec<Output>> {
         let api = self.rt.api;
         ensure!(inputs.len() == raw.inputs.len(), "the model takes {} inputs, not {}", raw.inputs.len(), inputs.len());
         // SAFETY (unmarked blocks below): API calls on live objects this function owns, with
@@ -527,38 +584,32 @@ impl Session {
         check(api, unsafe { api.create_cpu_memory_info(api::ARENA, api::MEM_DEFAULT, &mut memory) })?;
         let memory = Owned::new(api, memory, Api::release_memory_info);
         let mut values = Vec::with_capacity(inputs.len());
-        for input in inputs {
+        for (input, (name, element)) in inputs.iter().zip(raw.inputs.iter().zip(&raw.input_types)) {
             let len: i64 = input.shape.iter().product();
             ensure!(usize::try_from(len).ok() == Some(input.data.len()), "an input of {} values given the shape {:?}", input.data.len(), input.shape);
+            ensure!(input.data.element() == *element, "input {} takes another element type", name.to_string_lossy());
+            let (bytes, size) = input.data.bytes();
             let mut value = null_mut();
             // SAFETY: the tensor borrows `input.data`, which outlives the run; ONNX Runtime does
             // not write to inputs.
-            check(api, unsafe {
-                api.create_tensor_with_data(
-                    memory.ptr,
-                    input.data.as_ptr().cast_mut().cast(),
-                    size_of_val(input.data),
-                    input.shape.as_ptr(),
-                    input.shape.len(),
-                    api::FLOAT,
-                    &mut value,
-                )
-            })?;
+            check(api, unsafe { api.create_tensor_with_data(memory.ptr, bytes, size, input.shape.as_ptr(), input.shape.len(), *element, &mut value) })?;
             values.push(Owned::new(api, value, Api::release_value));
         }
         let mut options = null_mut();
         check(api, unsafe { api.create_run_options(&mut options) })?;
         let options = Owned::new(api, options, Api::release_run_options);
-        let names: Vec<*const c_char> = raw.inputs.iter().map(|n| n.as_ptr()).collect();
+        let input_names: Vec<*const c_char> = raw.inputs.iter().map(|n| n.as_ptr()).collect();
         let tensors: Vec<*const OrtValue> = values.iter().map(|v| v.ptr.cast_const()).collect();
+        let wanted: Vec<*const c_char> = names.iter().map(|n| n.as_ptr()).collect();
         let call = Call {
             api,
             session: raw.session.ptr,
             options: options.ptr,
-            names: names.as_ptr(),
+            names: input_names.as_ptr(),
             tensors: tensors.as_ptr(),
             count: tensors.len(),
-            output: raw.output.as_ptr(),
+            outputs: wanted.as_ptr(),
+            wanted: wanted.len(),
         };
         // The run goes on another thread, so a stop can end it from this one.
         let mut stopped = false;
@@ -581,12 +632,16 @@ impl Session {
             }
             worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         });
-        let out = Owned::new(api, out, Api::release_value);
+        let out: Vec<Owned<OrtValue>> = out.into_iter().map(|v| Owned::new(api, v, Api::release_value)).collect();
         let status = check(api, status);
         if stopped {
             return Err(anyhow::Error::new(Cancelled));
         }
         status?;
+        out.iter().map(|value| Self::output(api, value)).collect()
+    }
+
+    fn output(api: Api, out: &Owned<OrtValue>) -> Result<Output> {
         ensure!(!out.ptr.is_null(), "the model returned nothing");
         let mut info = null_mut();
         check(api, unsafe { api.tensor_type_and_shape(out.ptr, &mut info) })?;
@@ -612,11 +667,12 @@ struct Call {
     names: *const *const c_char,
     tensors: *const *const OrtValue,
     count: usize,
-    output: *const c_char,
+    outputs: *const *const c_char,
+    wanted: usize,
 }
 
-/// `Run`'s status and output.
-struct Ran(Status, *mut OrtValue);
+/// `Run`'s status and outputs.
+struct Ran(Status, Vec<*mut OrtValue>);
 
 // SAFETY: `Run` may be called from any thread; everything `Call` points to outlives the scoped
 // thread that uses it, and `Ran` is handed back to the thread that releases it.
@@ -625,22 +681,26 @@ unsafe impl Send for Ran {}
 
 impl Call {
     fn run(self) -> Ran {
-        let mut out = null_mut();
-        // SAFETY: names and tensors are `count` long; one output is asked for.
-        let status = unsafe { self.api.run(self.session, self.options, self.names, self.tensors, self.count, &self.output, 1, &mut out) };
+        let mut out = vec![null_mut(); self.wanted];
+        // SAFETY: names and tensors are `count` long, output names and `out` `wanted` long.
+        let status = unsafe { self.api.run(self.session, self.options, self.names, self.tensors, self.count, self.outputs, self.wanted, out.as_mut_ptr()) };
         Ran(status, out)
     }
 }
 
 impl Raw {
-    fn open(rt: &Runtime, path: &Path, provider: Provider, threads: c_int) -> Result<Self> {
+    fn open(rt: &Runtime, path: &Path, provider: Provider, threads: c_int, optimise: Optimise) -> Result<Self> {
         let api = rt.api;
         // SAFETY (unmarked blocks below): API calls on the live options and session made here,
         // with out-pointers to locals; each object is released by its `Owned`.
         let mut options = null_mut();
         check(api, unsafe { api.create_session_options(&mut options) })?;
         let options = Owned::new(api, options, Api::release_session_options);
-        check(api, unsafe { api.set_graph_optimization_level(options.ptr, api::OPTIMIZE_ALL) })?;
+        let level = match optimise {
+            Optimise::Basic => api::OPTIMIZE_BASIC,
+            Optimise::All => api::OPTIMIZE_ALL,
+        };
+        check(api, unsafe { api.set_graph_optimization_level(options.ptr, level) })?;
         check(api, unsafe { api.set_intra_op_threads(options.ptr, threads) })?;
         rt.append(options.ptr, provider)?;
         let path = path_arg(path)?;
@@ -669,17 +729,20 @@ impl Raw {
         };
         let mut count = 0;
         check(api, unsafe { api.session_input_count(session.ptr, &mut count) })?;
-        let (mut inputs, mut input_dims) = (Vec::with_capacity(count), Vec::with_capacity(count));
+        let (mut inputs, mut input_types, mut input_dims) = (Vec::with_capacity(count), Vec::with_capacity(count), Vec::with_capacity(count));
         for i in 0..count {
             let input = name(Api::session_input_name, i)?;
             let (element, dims) = typed(Api::session_input_type_info, i)?;
-            ensure!(element == api::FLOAT, "input {} is not float32", input.to_string_lossy());
+            ensure!(element == api::FLOAT || element == api::INT64, "input {} is not float32 or int64", input.to_string_lossy());
             inputs.push(input);
+            input_types.push(element);
             input_dims.push(dims);
         }
-        let output = name(Api::session_output_name, 0)?;
-        ensure!(typed(Api::session_output_type_info, 0)?.0 == api::FLOAT, "output {} is not float32", output.to_string_lossy());
-        Ok(Self { session, provider, threads, inputs, input_dims, output })
+        check(api, unsafe { api.session_output_count(session.ptr, &mut count) })?;
+        let outputs = (0..count).map(|i| name(Api::session_output_name, i)).collect::<Result<Vec<_>>>()?;
+        ensure!(!outputs.is_empty(), "the model has no output");
+        ensure!(typed(Api::session_output_type_info, 0)?.0 == api::FLOAT, "output {} is not float32", outputs[0].to_string_lossy());
+        Ok(Self { session, provider, threads, inputs, input_types, input_dims, outputs })
     }
 }
 

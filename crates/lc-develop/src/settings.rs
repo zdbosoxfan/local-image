@@ -1196,8 +1196,12 @@ pub enum MaskShape {
         person: u32,
         parts: Vec<String>,
     },
+    /// A part of the landscape (`class`: water, foliage, mountain or building), found by the scene
+    /// model (local-image: `li-seg`) when the mask is added; `seg` holds it. Without it, nothing.
     Landscape {
         class: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seg: Option<crate::SegMask>,
     },
 }
 

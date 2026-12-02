@@ -844,7 +844,7 @@ fn custom_controls(ui: &mut egui::Ui, t: &Tokens, dir: &std::path::Path, group: 
             li_seg::Group::RawDenoise => {
                 ui.label(tl!("Custom Raw Denoise models use three-channel linear Rec.2020 input and output."));
             }
-            li_seg::Group::Tagging | li_seg::Group::Faces | li_seg::Group::Remove => {}
+            li_seg::Group::Objects | li_seg::Group::Tagging | li_seg::Group::Faces | li_seg::Group::Remove => {}
         }
         if job == Some(CustomJob::Testing) {
             ui.horizontal(|ui| {
@@ -1789,14 +1789,14 @@ mod tests {
         for title in ["Subject & Background", "Sky", "Depth", "Smart Sort (scenes)", "Faces", "Raw Denoise", "RGB Denoise", "AI Remove"] {
             h.get_by_label(title);
         }
-        for model in ["BiRefNet lite", "PP-MobileSeg", "Depth Anything V2 Small", "CLIP ViT-B-32 LAION", "YuNet + SFace", "LaMa · On-device"] {
+        for model in ["BiRefNet lite", "EoMT-S", "Depth Anything V2 Small", "CLIP ViT-B-32 LAION", "YuNet + SFace", "LaMa · On-device"] {
             h.get_by_label(model);
         }
         for gone in ["IS-Net general", "U²-Net small", "U²-Net", "TinySkyNet", "MiDaS v2.1 small"] {
             assert!(h.query_by_label(gone).is_none(), "{gone} is still listed");
         }
         assert_eq!(h.get_all_by_label("Custom model…").count(), 3);
-        assert_eq!(h.get_all_by_label("Download").count(), 8);
+        assert_eq!(h.get_all_by_label("Download").count(), 9);
         for title in ["Upscale Faithful", "Upscale Rescue", "Generative"] {
             h.get_by_label(title);
         }

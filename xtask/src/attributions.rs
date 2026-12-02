@@ -455,7 +455,8 @@ fn li_seg_entries(root: &Path) -> Result<Vec<Entry>> {
             };
             let used_for = match task.as_str() {
                 "Subject" => "Subject masks: Select Subject and Remove Background.",
-                "Sky" => "Sky masks: Select Sky.",
+                "Scene" => "Sky and Landscape masks: Select Sky and the Library's Sky and Landscape masks.",
+                "Objects" => "Object selection: click an object or drag a box around it; it also traces the sky's outline.",
                 "Depth" => "Depth masks in Develop.",
                 "ImageText" => "Smart Sort: sorting photos into folders by what they show.",
                 "FaceDetect" | "FaceEmbed" => "Smart Sort: finding faces and recognising people (opt-in).",
