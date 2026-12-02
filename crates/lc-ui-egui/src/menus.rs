@@ -441,8 +441,6 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             } else if app.ui.fullscreen {
                 app.ui.fullscreen = false;
                 app.ui.slideshow = None;
-            } else if app.ui.mask.landscape.is_some() {
-                app.ui.mask.landscape = None;
             } else if mask_tool_in_hand(app) {
                 tool_down(app, &ctx);
             } else if !app.ui.tool.is_empty() {

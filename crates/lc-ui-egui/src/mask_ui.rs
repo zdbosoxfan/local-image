@@ -94,24 +94,11 @@ pub struct Placing {
     pub boxed: bool,
 }
 
-/// The landscape classes found on the photo, offered for a new Landscape shape.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LandscapeOffer {
-    pub mask: u32,
-    pub op: MaskOp,
-    /// Each class with its share of the photo.
-    pub offers: Vec<(String, f32)>,
-}
-
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MaskUi {
     #[serde(skip)]
     pub placing: Option<Placing>,
-    #[serde(skip)]
-    pub landscape: Option<LandscapeOffer>,
-    #[serde(skip)]
-    pub landscape_pending: bool,
     /// The op of the next shape added (Add / Subtract / Intersect).
     #[serde(skip)]
     pub next_op: MaskOp,
