@@ -55,7 +55,7 @@ pub use tracker::Click;
 pub enum Error {
     #[error("SAM 3 model: {0}")]
     Model(String),
-    #[error("SAM 3 model files not found in {0} (expected model.safetensors, vocab.json, merges.txt)")]
+    #[error("SAM 3 model file not found in {0} (expected model.safetensors)")]
     Missing(PathBuf),
     #[cfg(not(target_arch = "wasm32"))]
     #[error(transparent)]
@@ -76,7 +76,7 @@ pub const WEIGHTS_FILE: &str = "model.safetensors";
 
 /// Whether `dir` holds a usable checkpoint.
 pub fn is_model_dir(dir: &Path) -> bool {
-    dir.join(WEIGHTS_FILE).is_file() && dir.join("vocab.json").is_file() && dir.join("merges.txt").is_file()
+    dir.join(WEIGHTS_FILE).is_file()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -117,7 +117,7 @@ pub struct Prediction {
 #[cfg(not(target_arch = "wasm32"))]
 impl Sam3 {
     /// Load from a directory holding `model.safetensors` (the `facebook/sam3` checkpoint in
-    /// Hugging Face format), `vocab.json` and `merges.txt`.
+    /// Hugging Face format).
     pub fn load(dir: &Path) -> Result<Self> {
         Self::load_on(dir, best_device())
     }

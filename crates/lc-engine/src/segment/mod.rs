@@ -31,7 +31,7 @@ use crate::Session;
 
 /// Long edge of the image the model sees.
 pub const INPUT_EDGE: usize = 1008;
-/// Download size of the model (`model.safetensors`; the tokenizer files add ~2 MB).
+/// Download size of the model (`model.safetensors`).
 pub const MODEL_BYTES: u64 = 3_439_938_512;
 /// The model's licence (not LightCraft's): shown before downloading.
 pub const LICENSE_NAME: &str = "SAM License (Meta)";
@@ -231,7 +231,7 @@ impl Segmenter {
             return Err(format!("{NOT_INSTALLED} yet: it is downloading ({pct} %)."));
         }
         Err(format!(
-            "{NOT_INSTALLED}. Download it (about {:.1} GB, {LICENSE_NAME}) when Local Image offers it, with `segment.model.download {{\"acknowledged\": true}}`, or put model.safetensors, vocab.json and merges.txt in {}.",
+            "{NOT_INSTALLED}. Download it (about {:.1} GB, {LICENSE_NAME}) when Local Image offers it, with `segment.model.download {{\"acknowledged\": true}}`, or put model.safetensors in {}.",
             MODEL_BYTES as f64 / 1e9,
             dir.display()
         ))

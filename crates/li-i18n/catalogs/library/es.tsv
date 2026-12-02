@@ -1425,7 +1425,7 @@
 	Theme	Tema
 	They can be restored from Recently Deleted until it is emptied.	Se pueden restaurar desde Eliminados recientemente hasta que se vacíe.
 	Thirds	Tercios
-	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Esta versión aún no puede descargar el modelo. Para instalarlo a mano, coloque model.safetensors, vocab.json y merges.txt de facebook/sam3 (Meta) en la carpeta de arriba: Objeto y Describir funcionan en cuanto estén allí.
+	This build can't download the model yet. To install it by hand, put model.safetensors from Meta's facebook/sam3 in the folder above: Object masks work as soon as it is there.	Esta versión aún no puede descargar el modelo. Para instalarlo a mano, coloque model.safetensors de facebook/sam3 (Meta) en la carpeta de arriba: las máscaras de Objeto funcionan en cuanto esté allí.
 	This can't be undone: the backup is the way back.	Esto no se puede deshacer: la copia de seguridad es la manera de volver atrás.
 	This folder is not available (drive disconnected?). Smart previews are not built or used until it is back or you choose another folder.	Esta carpeta no está disponible (¿unidad desconectada?). Las vistas previas inteligentes no se crean ni se usan hasta que vuelva o elija otra carpeta.
 	This photo can't be opened	Esta foto no se puede abrir

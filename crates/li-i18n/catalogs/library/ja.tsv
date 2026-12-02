@@ -1445,7 +1445,7 @@
 	The SAM 3 model is installed: Object and Describe masks are ready.	SAM 3 モデルがインストールされています：オブジェクトマスクと記述マスクの準備ができています。
 	The download didn't work:	ダウンロードに失敗しました：
 	The edited photo is saved over it at full size as	編集済みの写真はフルサイズで上書き保存されます：
-	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	このビルドではまだモデルをダウンロードできません。手動でインストールするには、Meta の facebook/sam3 の model.safetensors、vocab.json、merges.txt を上のフォルダに置いてください。置いた時点で「オブジェクト」と「説明で選択」が使えるようになります。
+	This build can't download the model yet. To install it by hand, put model.safetensors from Meta's facebook/sam3 in the folder above: Object masks work as soon as it is there.	このビルドではまだモデルをダウンロードできません。手動でインストールするには、Meta の facebook/sam3 の model.safetensors を上のフォルダに置いてください。置いた時点で「オブジェクト」マスクが使えるようになります。
 	This can't be undone: the backup is the way back.	この操作は元に戻せません：バックアップが復元手段です。
 	Toggle Keyword from Set	キーワードセットから切り替え
 	Toggle Section	セクションを切り替え

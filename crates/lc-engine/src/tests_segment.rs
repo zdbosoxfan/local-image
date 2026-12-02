@@ -22,8 +22,6 @@ fn damaged_model(name: &str) -> std::path::PathBuf {
     let d = tmp(name);
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("model.safetensors"), b"\x10\x00\x00\x00\x00\x00\x00\x00{not json at all}").unwrap();
-    std::fs::write(d.join("vocab.json"), b"{}").unwrap();
-    std::fs::write(d.join("merges.txt"), b"#version: 0.2\n").unwrap();
     d
 }
 
@@ -112,26 +110,15 @@ fn a_failing_download_ends_with_an_error_and_never_blocks() {
         }
         s.segmenter.download_status()
     };
-    // The shared downloader (li-ai) never fetches the unpinned tokenizer files…
-    let st = wait(&mut s);
-    assert!(!st.finished);
-    let e = st.error.unwrap();
-    assert!(e.contains("vocab.json") && e.contains("model folder"), "{e}");
-    // …and with them in place, the weights only come from an allow-listed host (this local
-    // plain-http mirror is not one), with nothing left behind
-    std::fs::write(dir.join("vocab.json"), b"{}").unwrap();
-    std::fs::write(dir.join("merges.txt"), b"#version: 0.2\n").unwrap();
-    assert_eq!(s.execute("segment.model.download", &json!({"acknowledged": true})).unwrap()["started"], true);
+    // The weights only come from an allow-listed host (this local plain-http mirror is not one),
+    // with nothing left behind
     let st = wait(&mut s);
     assert!(!st.finished);
     let e = st.error.unwrap();
     assert!(e.contains("unexpected host"), "{e}");
     assert!(!s.segmenter.installed());
-    // nothing was left behind under a real name, and no error page was saved
-    for f in std::fs::read_dir(&dir).unwrap() {
-        let name = f.unwrap().file_name().to_string_lossy().into_owned();
-        assert!(name == "vocab.json" || name == "merges.txt", "{name}");
-    }
+    // nothing was left behind, and no error page was saved
+    assert!(std::fs::read_dir(&dir).map_or(true, |mut d| d.next().is_none()), "files left in {}", dir.display());
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_file(&mirrors);
 }

@@ -1,8 +1,6 @@
 //! Downloading the SAM 3 model, only when the user asked for it. The `mirror` submodule walks the
 //! mirror list and downloads through the app's one downloader (`li-ai::download`: host allow-list,
-//! mandatory size + SHA-256); this module says what SAM 3 needs and where it may come from. Files
-//! without a pinned hash (the two tokenizer files, below) are never downloaded: the user puts them
-//! in the model folder.
+//! mandatory size + SHA-256); this module says what SAM 3 needs and where it may come from.
 //!
 //! The weights are never part of LightCraft (SAM License); where they are
 //! downloaded from is configured by [`DEFAULT_MIRRORS`] and the user's own list.
@@ -13,23 +11,14 @@ pub use mirror::{DownloadError, FileSpec, Options, Progress, download};
 
 use std::path::Path;
 
-/// The `facebook/sam3` checkpoint files [`crate::Sam3::load`] needs.
-///
-/// `model.safetensors` is pinned to the official checkpoint (Hugging Face LFS SHA-256). The two
-/// tokenizer files are small text files without a pinned hash yet: they are only parsed by the
-/// tokenizer (never executed) and capped in size.
-// TODO(maintainer): pin `vocab.json` and `merges.txt` (size + SHA-256) when the files are
-// uploaded to LightCraft's CDN.
-pub const SAM3_FILES: &[FileSpec] = &[
-    FileSpec { name: "vocab.json", size: None, sha256: None, max: 16 << 20 },
-    FileSpec { name: "merges.txt", size: None, sha256: None, max: 16 << 20 },
-    FileSpec {
+/// The `facebook/sam3` checkpoint file [`crate::Sam3::load`] needs, pinned to the official
+/// checkpoint (Hugging Face LFS SHA-256).
+pub const SAM3_FILES: &[FileSpec] = &[FileSpec {
         name: crate::WEIGHTS_FILE,
         size: Some(SAM3_WEIGHTS_SIZE),
         sha256: Some("6d06f0a5f84e435071fe6603e61d0b4cc7b40e0d39d487cfd4d67d8cc11cc14a"),
-        max: SAM3_WEIGHTS_SIZE,
-    },
-];
+    max: SAM3_WEIGHTS_SIZE,
+}];
 
 /// Size of the official `model.safetensors` (3.44 GB).
 pub const SAM3_WEIGHTS_SIZE: u64 = 3_439_938_512;
@@ -58,7 +47,7 @@ pub fn mirrors(env: Option<&str>, file: Option<&Path>) -> Vec<String> {
 /// What to tell the user when there is no mirror for the SAM 3 model.
 pub fn no_mirrors_message() -> String {
     format!(
-        "no download location is configured for the SAM 3 model in this build (set {MIRRORS_ENV}, or put model.safetensors, vocab.json and merges.txt from facebook/sam3 in the model folder yourself)"
+        "no download location is configured for the SAM 3 model in this build (set {MIRRORS_ENV}, or put model.safetensors from facebook/sam3 in the model folder yourself)"
     )
 }
 
