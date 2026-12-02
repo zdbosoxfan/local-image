@@ -29,6 +29,26 @@ const CLEAR: Color32 = Color32::from_rgb(12, 12, 12);
 /// Simulated frame interval (deterministic animation time).
 const FRAME_DT: f64 = 1.0 / 60.0;
 
+/// The pixel size of a `size` (points) viewport at `pixels_per_point`, or why it cannot be drawn:
+/// edges under one point, non-finite values, or more than a CPU screenshot can hold.
+pub(crate) fn viewport_pixels(size: [f32; 2], pixels_per_point: f32) -> Result<[usize; 2], String> {
+    if size.iter().any(|edge| !edge.is_finite() || *edge < 1.0) || !pixels_per_point.is_finite() || pixels_per_point <= 0.0 {
+        return Err("viewport dimensions must be at least one finite point, at a positive scale".into());
+    }
+    let axis = |points: f32| {
+        let pixels = (points * pixels_per_point).round();
+        if !(1.0..=softpaint::MAX_IMAGE_EDGE as f32).contains(&pixels) {
+            return Err(format!("scaled viewport edges must be between 1 and {} pixels", softpaint::MAX_IMAGE_EDGE));
+        }
+        Ok(pixels as usize)
+    };
+    let (w, h) = (axis(size[0])?, axis(size[1])?);
+    if w * h > softpaint::MAX_IMAGE_PIXELS {
+        return Err(format!("scaled viewport exceeds {} pixels", softpaint::MAX_IMAGE_PIXELS));
+    }
+    Ok([w, h])
+}
+
 /// An offscreen egui context with our fonts and theme, and a CPU mirror of its textures.
 pub struct HeadlessView {
     pub ctx: egui::Context,
@@ -173,7 +193,7 @@ impl Headless {
                     let image = Arc::new(self.paint());
                     self.events.push(egui::Event::Screenshot { viewport_id: ViewportId::ROOT, user_data, image });
                 }
-                ViewportCommand::InnerSize(s) if s.x >= 1.0 && s.y >= 1.0 => self.size = s,
+                ViewportCommand::InnerSize(s) if viewport_pixels([s.x, s.y], self.pixels_per_point).is_ok() => self.size = s,
                 ViewportCommand::Close => self.quit = true,
                 _ => {}
             }
@@ -190,7 +210,6 @@ impl Headless {
             || self.app.import.is_some()
             || !self.app.import_preview_queue.is_empty()
             || self.app.export.is_some()
-            || self.app.proof.is_some()
             || self.app.smart_sort.is_some()
             || self.app.people_task.is_some()
             || !self.app.tasks.is_empty()

@@ -40,11 +40,14 @@ pub fn has_pixel_selection(app: &PhotocraftApp) -> bool {
     app.session.active().is_some_and(|st| st.doc.selection.as_ref().is_some_and(|mask| !mask.content_bounds().intersect(&st.doc.bounds()).is_empty()))
 }
 
-/// Shared reason resolver for disabled main, panel and canvas menu entries. Call only for
+/// Shared reason resolver for disabled main, panel and canvas menu entries and shortcuts. Call only for
 /// a disabled row, including rows whose contextual precondition is stricter than the registry.
 pub fn disabled_reason(app: &PhotocraftApp, id: &str) -> String {
     if !crate::menus::is_live(id) {
         return tl!("This command is not available in this build.").into();
+    }
+    if matches!(id, "tools.decreaseBrushHardness" | "tools.increaseBrushHardness") {
+        return tl!("Choose a brush tool first.").into();
     }
     if matches!(id, crate::overwrite_original::SAVE_ID | crate::overwrite_original::RETURN_ID)
         && let Some(why) = app.session.active().and_then(|d| crate::overwrite_original::disabled_reason(app, d.doc.id))

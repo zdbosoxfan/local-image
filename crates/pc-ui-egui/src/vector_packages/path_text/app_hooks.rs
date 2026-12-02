@@ -126,7 +126,7 @@ pub fn display_doc(app: &PhotocraftApp, index: usize) -> Option<(Arc<photocraft_
     {
         return None;
     }
-    Some((Arc::new(state.preview.as_ref()?.clone()), state.generation | (1 << 62)))
+    Some((Arc::new(state.preview.as_ref()?.clone()), crate::preview_key::Kind::PathText.key(state.generation)))
 }
 pub fn context(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     synchronize(app);

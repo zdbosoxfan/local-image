@@ -266,8 +266,6 @@ fn commit(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // Caches and all validation finish before the sole edit/history publication.
     let (prepared, id) = prepare(s, &c)?;
-    check_fresh(s, c.document, c.revision)?;
-    check_target(&s.active().ok_or(EngineError::NoDocument)?.doc, &c.target)?;
     if let Target::NewShape { above } = c.target {
         let id = id.ok_or_else(|| error("missing prepared Pen layer"))?;
         let layer = prepared.layer(id).ok_or(EngineError::NoLayer(id))?.clone();

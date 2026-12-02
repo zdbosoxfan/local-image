@@ -242,7 +242,7 @@ fn review_regression_live_paint42_flood_mesh_rejects_without_discarding_native_p
     let mesh =
         photocraft_vector::mesh_paint::Mesh::regular([16., 24., 96., 104.], 1, 1, photocraft_vector::mesh_paint::Appearance::Flat, 0., |_| [1., 0., 0., 1.])
             .unwrap();
-    (super::super::mesh::NATIVE.write)(&mut edit, &mesh.into()).unwrap();
+    (super::super::mesh::NATIVE.write)(&mut edit, &(&mesh).into()).unwrap();
     Arc::make_mut(&mut s.active_mut().unwrap().doc).layer_mut(ids[0]).unwrap().vector = edit.vector;
     let before = s.active().unwrap().doc.clone();
     let g = Gesture::begin(&s, &ids).unwrap();

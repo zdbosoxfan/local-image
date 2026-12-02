@@ -60,7 +60,7 @@ impl State {
         match result {
             Ok(doc) => {
                 self.epoch = self.epoch.wrapping_add(1);
-                self.preview = Some((Arc::new(doc), (1 << 53) | self.epoch));
+                self.preview = Some((Arc::new(doc), crate::preview_key::Kind::Symbols.key(self.epoch)));
                 self.error = None;
             }
             Err(e) => {

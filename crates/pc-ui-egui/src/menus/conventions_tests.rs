@@ -1,4 +1,4 @@
-//! Menus/task U018–U022/U031: drive the actual title bar, menu tree and tool flyouts.
+//! Drive the actual title bar, menu tree and tool flyouts with pointer and keyboard input.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use super::*;
 use egui_kittest::{
@@ -324,12 +324,9 @@ fn renderer() -> egui_kittest::wgpu::WgpuTestRenderer {
     let mut setup = WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = wgpu::Backends::VULKAN;
     setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
-        let adapter = adapters
-            .iter()
-            .find(|a| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu && a.get_info().name.contains("5090"))
-            .ok_or("RTX 5090 required")?;
+        let adapter = li_testkit::gpu::select_adapter(adapters)?;
         eprintln!("menus UX screenshots: {:?}", adapter.get_info());
-        Ok(adapter.clone())
+        Ok(adapter)
     }));
     egui_kittest::wgpu::WgpuTestRenderer::from_setup(WgpuSetup::CreateNew(setup))
 }

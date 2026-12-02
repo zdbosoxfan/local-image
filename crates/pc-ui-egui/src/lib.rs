@@ -125,7 +125,6 @@ pub mod command_feedback;
 pub mod comps_ui;
 pub mod context_bar;
 pub mod control;
-pub mod credits;
 pub mod crop_ui;
 pub mod develop_filter_ui;
 pub mod develop_layer;
@@ -206,6 +205,7 @@ pub mod point_curve;
 pub mod prefs_ui;
 pub mod preset_files_ui;
 pub mod preset_panels;
+mod preview_key;
 mod save_worker;
 // local-image: Preferences › Tools › Pen pressure curve.
 pub mod keymaps;
@@ -710,8 +710,10 @@ pub struct PhotocraftApp {
     pub(crate) crop: crop_ui::CropState,
     /// Type tool layout cache: ((doc, revision, layer), layout).
     pub(crate) type_layout: Option<((u64, u64, u64), std::sync::Arc<photocraft_text::TextLayout>)>,
+    /// Text-on-path layout cache, keyed like `type_layout`.
+    pub(crate) type_path_layout: Option<((u64, u64, u64), std::sync::Arc<photocraft_text::on_path::PathLayout>)>,
     /// Channel thumbnails for one document snapshot; view-only revisions reuse their pixels.
-    channel_thumbs: Option<(DocId, std::sync::Weak<Document>, Vec<egui::TextureHandle>)>,
+    channel_thumbs: Option<(DocId, std::sync::Weak<Document>, bool, Vec<egui::TextureHandle>)>,
     /// Channels panel overlays / channel views drawn over the canvas, per document id.
     pub(crate) channel_views: HashMap<u64, channel_view::Cache>,
     /// Selection outline keyed by (document, mask identity × step × visible region).
@@ -851,6 +853,7 @@ impl PhotocraftApp {
             channel_thumbs: None,
             channel_views: HashMap::new(),
             type_layout: None,
+            type_path_layout: None,
             guide_drag: None,
             crop: Default::default(),
             hover_doc: None,
@@ -1218,13 +1221,14 @@ impl PhotocraftApp {
         let (index, color) = self.session.open_document_deferred(doc, None);
         let document = self.session.documents()[index].doc.id;
         if let Some(error) = color.get("error").and_then(Value::as_str) {
-            warnings.push(format!("Colour conversion was not applied: {error}"));
+            warnings.push(li_i18n::fmt(tl!("Colour conversion was not applied: {error}"), &[("error", error)]));
         }
         let color_target = prefs_ui::mismatch_target(&self.session);
         self.sync_views();
-        self.ui.status = format!("Opened {name}");
+        let opened = li_i18n::fmt(tl!("Opened {name}"), &[("name", name)]);
+        self.ui.status = opened.clone();
         self.ui.status_error = false;
-        notices::io_warnings(self, &format!("Opened {name}"), &warnings);
+        notices::io_warnings(self, &opened, &warnings);
         // Script events bound to "Open Document".
         photocraft_engine::automate_cmds::document_opened(&mut self.session);
         self.sync_views();
@@ -1268,9 +1272,10 @@ impl PhotocraftApp {
         // The caller records the path it read from.
         self.session.add_document(doc, None);
         self.sync_views();
-        self.ui.status = format!("Opened {name}");
+        let opened = li_i18n::fmt(tl!("Opened {name}"), &[("name", name)]);
+        self.ui.status = opened.clone();
         self.ui.status_error = false;
-        notices::io_warnings(self, &format!("Opened {name}"), &warnings);
+        notices::io_warnings(self, &opened, &warnings);
         Ok(warnings)
     }
 
@@ -1998,7 +2003,8 @@ impl PhotocraftApp {
         // View-only commands bump revision without changing pixels. Keeping a Weak pins allocation
         // identity against address reuse without retaining the document's pixel data.
         let snapshot = std::sync::Arc::downgrade(&doc);
-        if !matches!(&self.channel_thumbs, Some((d, old, _)) if *d == id && old.ptr_eq(&snapshot)) {
+        let show_color = self.session.prefs().interface.show_channels_in_color;
+        if !matches!(&self.channel_thumbs, Some((d, old, in_color, _)) if *d == id && old.ptr_eq(&snapshot) && *in_color == show_color) {
             let comp = photocraft_compose::thumbnail(&doc, 56);
             let (w, h) = (comp.width as usize, comp.height as usize);
             let side = w.max(h);
@@ -2024,7 +2030,7 @@ impl PhotocraftApp {
                             let rgba = [p[0], p[1], p[2], 255].map(|v| f32::from(v) / 255.0);
                             let x = photocraft_raster::from_rgba(&fmt, rgba)[k];
                             let g = if cmyk { 1.0 - x } else { x };
-                            egui::Color32::from_gray((g.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
+                            channel_view::thumb_tint(fmt.mode, k, (g.clamp(0.0, 1.0) * 255.0 + 0.5) as u8, show_color)
                         },
                         &format!("c{k}"),
                     ));
@@ -2045,9 +2051,9 @@ impl PhotocraftApp {
                 }
                 texs.push(ctx.load_texture(format!("chan-a{i}"), egui::ColorImage::new([side, side], px), egui::TextureOptions::LINEAR));
             }
-            self.channel_thumbs = Some((id, snapshot, texs));
+            self.channel_thumbs = Some((id, snapshot, show_color, texs));
         }
-        self.channel_thumbs.as_ref().map(|(_, _, t)| t.iter().map(|t| t.id()).collect()).unwrap_or_default()
+        self.channel_thumbs.as_ref().map(|(_, _, _, t)| t.iter().map(|t| t.id()).collect()).unwrap_or_default()
     }
 }
 
@@ -2101,22 +2107,35 @@ impl PhotocraftApp {
                 "Paste",
                 lock,
                 move |ctx| {
+                    // The first file that failed to read or decode explains an empty result.
+                    let mut failure = None;
                     for path in files.into_iter().take(256) {
                         ctx.check()?;
-                        let Ok(bytes) = photocraft_format::read_file(std::path::Path::new(&path)) else { continue };
+                        let file = std::path::Path::new(&path);
+                        let note = |e: &dyn std::fmt::Display| format!("Couldn't paste {}: {e}", file_open::display_name(&path));
+                        let bytes = match photocraft_format::read_file(file) {
+                            Ok(bytes) => bytes,
+                            Err(e) => {
+                                failure.get_or_insert_with(|| note(&e));
+                                continue;
+                            }
+                        };
                         if photocraft_codecs::detect(&bytes) == Some(photocraft_codecs::Format::Tga)
-                            && !std::path::Path::new(&path).extension().is_some_and(|e| e.eq_ignore_ascii_case("tga"))
+                            && !file.extension().is_some_and(|e| e.eq_ignore_ascii_case("tga"))
                         {
                             continue;
                         }
                         let imported = match photocraft_io::import(&path, &bytes) {
                             Ok(imported) => imported,
-                            Err(_) => continue,
+                            Err(e) => {
+                                failure.get_or_insert_with(|| note(&e));
+                                continue;
+                            }
                         };
                         ctx.check()?;
                         return photocraft_engine::edit_cmds::Clip::from_document_checked(&imported.document, || Ok(ctx.check()?));
                     }
-                    Err(photocraft_engine::EngineError::Other("The copied files contain no readable image".into()))
+                    Err(photocraft_engine::EngineError::Other(failure.unwrap_or_else(|| "The copied files contain no readable image".into())))
                 },
                 move |session, clip| {
                     if clipboard_ui::clipboard(session) != clipboard_before {

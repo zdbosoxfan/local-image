@@ -371,12 +371,8 @@ pub fn widget(ui: &mut Ui, state: &mut State, s: &mut Session, ids: &[LayerId], 
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, tl!("Paint colour hex")));
             if ui.button(tl!("Apply paint colour")).clicked() {
                 result = (|| {
-                    let text = state.hex.trim().trim_start_matches('#');
-                    if text.len() != 6 {
-                        return Err(error("Enter six hexadecimal digits"));
-                    }
-                    let value = u32::from_str_radix(text, 16).map_err(|_| error("Enter six hexadecimal digits"))?;
-                    let colour = Color::rgb(((value >> 16) & 255) as f32 / 255., ((value >> 8) & 255) as f32 / 255., (value & 255) as f32 / 255.);
+                    let rgb = li_color::Rgb8::from_hex(state.hex.trim()).ok_or_else(|| error("Enter six hexadecimal digits"))?;
+                    let colour = Color::rgb(rgb.0 as f32 / 255., rgb.1 as f32 / 255., rgb.2 as f32 / 255.);
                     if state.gesture.is_none() {
                         return Err(error("The gesture was cancelled; try again"));
                     }

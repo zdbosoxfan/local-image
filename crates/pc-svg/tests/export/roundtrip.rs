@@ -1,5 +1,4 @@
-//! Dependency gate: needs the public SVG importer.
-//! This never supplies a substitute importer.
+//! Export, re-import through the public SVG importer, and compare.
 use super::*;
 use photocraft_doc::vector_design::exchange::ImportOptions;
 fn imported(bytes: &[u8]) -> Document {

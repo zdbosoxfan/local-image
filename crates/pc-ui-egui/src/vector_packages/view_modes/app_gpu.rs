@@ -9,26 +9,15 @@ use photocraft_doc::{Color, ColorMode, Fill, SampleType, ShapeLayer, Size};
 use photocraft_engine::{Session, toolsets::Persona};
 use std::{sync::Arc, time::Instant};
 type H = Harness<'static, PhotocraftApp>;
-static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn harness(count: usize) -> H {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    setup.instance_descriptor.backends = if cfg!(target_os = "macos") { eframe::wgpu::Backends::METAL } else { eframe::wgpu::Backends::VULKAN };
+    setup.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
     setup.native_adapter_selector = Some(Arc::new(|adapters, _| {
-        let adapter = adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == eframe::wgpu::Backend::Metal && i.device_type != eframe::wgpu::DeviceType::Cpu
-                } else {
-                    i.name.contains("RTX 5090") && i.backend == eframe::wgpu::Backend::Vulkan && i.device_type == eframe::wgpu::DeviceType::DiscreteGpu
-                }
-            })
-            .ok_or_else(|| "view37 requires RTX 5090 / Vulkan / discrete adapter".to_string())?;
-        assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(adapter), eframe::wgpu::TextureFormat::Rgba32Float);
-        assert!(crate::gpu_canvas::supports_f16_canvas(adapter));
+        let adapter = li_testkit::gpu::select_adapter(adapters)?;
+        assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(&adapter), eframe::wgpu::TextureFormat::Rgba32Float);
+        assert!(crate::gpu_canvas::supports_f16_canvas(&adapter));
         eprintln!("view37 GPU hardware {:?}", adapter.get_info());
-        Ok(adapter.clone())
+        Ok(adapter)
     }));
     let mut setup = eframe::egui_wgpu::WgpuSetup::CreateNew(setup);
     crate::gpu_canvas::use_adapter_limits_with(&mut setup, |_| {});
@@ -103,12 +92,11 @@ fn canvas_pixels(h: &mut H) -> image::RgbaImage {
 #[test]
 fn view37_full_app_gpu_outline_deterministic_pixels_and_pixel_preview_cpu_parity() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(2);
     let source = h.state().session.active().unwrap().doc.clone();
     let rev = h.state().session.active().unwrap().revision;
     toggle(&mut h, false);
-    assert_eq!(crate::isolation::bridge(&h.ctx).views.mode, Mode::Outline, "00 shortcut route is required");
+    assert_eq!(crate::isolation::bridge(&h.ctx).views.mode, Mode::Outline, "shortcut must switch the view to Outline");
     let first = canvas_pixels(&mut h);
     h.step();
     let second = canvas_pixels(&mut h);
@@ -169,7 +157,6 @@ fn view37_full_app_gpu_outline_deterministic_pixels_and_pixel_preview_cpu_parity
 #[test]
 fn view37_full_app_gpu_isolate_live_rectangle_cancel_release_escape_and_persona_switch() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(2);
     h.state_mut().ui.tool = Tool::PathSelection;
     h.step();
@@ -177,7 +164,7 @@ fn view37_full_app_gpu_isolate_live_rectangle_cancel_release_escape_and_persona_
     let group = before.layers[0].id;
     let rev = h.state().session.active().unwrap().revision;
     double_click(&mut h, [50., 50.]);
-    assert!(crate::isolation::bridge(&h.ctx).isolation.scope.current().is_some(), "00 double-click route required");
+    assert!(crate::isolation::bridge(&h.ctx).isolation.scope.current().is_some(), "double-click must enter group isolation");
     h.state_mut().ui.tool = Tool::Rectangle;
     h.step();
     pointer(&mut h, [150., 140.], Some(true));
@@ -223,7 +210,6 @@ fn view37_full_app_gpu_isolate_live_rectangle_cancel_release_escape_and_persona_
 fn view37_full_app_gpu_5000_paths_warm_pointer_frames_under_16ms_release() {
     let _gpu_gate = crate::gpu_test_support::lock();
     assert!(!cfg!(debug_assertions), "performance gate requires release profile");
-    let _lock = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(5000);
     toggle(&mut h, false);
     assert_eq!(crate::isolation::bridge(&h.ctx).views.mode, Mode::Outline);

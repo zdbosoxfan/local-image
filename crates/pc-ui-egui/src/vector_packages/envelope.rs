@@ -59,7 +59,7 @@ impl State {
         }
     }
     pub fn display_document(&self, s: &Session) -> Option<(Arc<Document>, u64)> {
-        if self.pending.as_ref()?.is_current(s) { Some((self.preview.clone()?, self.preview_key)) } else { None }
+        if self.pending.as_ref()?.is_current(s) { Some((self.preview.clone()?, crate::preview_key::Kind::Envelope.key(self.preview_key))) } else { None }
     }
     pub fn display_for_document(&mut self, s: &Session, index: usize) -> Result<Option<(Arc<Document>, u64)>, String> {
         let Some(st) = s.documents().get(index) else { return Ok(None) };
@@ -98,7 +98,7 @@ impl State {
         let doc = engine::preview_document(s, &candidate.request).map_err(|e| e.to_string())?;
         self.pending = Some(candidate);
         self.preview = Some(Arc::new(doc));
-        self.preview_key = self.preview_key.wrapping_add(1) | (1 << 56);
+        self.preview_key = self.preview_key.wrapping_add(1);
         Ok(())
     }
     fn apply(&mut self, s: &mut Session) -> Result<(), String> {

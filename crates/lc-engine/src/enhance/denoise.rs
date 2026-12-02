@@ -1,14 +1,13 @@
 //! AI denoise at the source stage, before Develop geometry/tone/detail. Model loading, decoding,
 //! inference and result writing run in Enhance workers. Strength mixes the cached source result.
 use super::store::{self, Kind};
-use super::{CANCELLED, Job, JobCtl, JobKind, Outcome};
+use super::{CANCELLED, Job, JobCtl, JobKind, Outcome, source_hash};
 use crate::{Session, media::SourceLevel};
 use li_raster::RgbFrame;
 use li_raster::resample::Filter;
 use li_seg::denoise::Variant;
 use lightcraft_catalog::{PhotoId, Source};
 use lightcraft_develop::DenoiseModel;
-use lightcraft_preview::Hasher128;
 use std::sync::{Arc, Mutex, Weak};
 
 pub const PREVIEW_EDGE: usize = 2560;
@@ -43,9 +42,6 @@ pub struct DenoiseDone {
 }
 pub fn model_tag() -> String {
     format!("{}@df957efa", li_seg::denoise::DENOISE_ID)
-}
-pub fn source_hash(p: &lightcraft_catalog::Photo) -> String {
-    Hasher128::new().str(&crate::media::content_key(p)).finish().to_string()
 }
 pub fn result_key(source: &str, model: &str) -> String {
     store::key_of(&["denoise-v2", source, model])
@@ -88,19 +84,7 @@ pub fn infer(
     gpu: bool,
     progress: &(dyn Fn(usize, usize) -> bool + Sync),
 ) -> Result<Vec<[f32; 3]>, String> {
-    infer_for(kind.spec().group.ok_or("model has no function")?, dir, kind, pixels, w, h, gpu, progress)
-}
-fn infer_for(
-    group: li_seg::Group,
-    dir: &std::path::Path,
-    kind: Variant,
-    pixels: &[f32],
-    w: usize,
-    h: usize,
-    gpu: bool,
-    progress: &(dyn Fn(usize, usize) -> bool + Sync),
-) -> Result<Vec<[f32; 3]>, String> {
-    let custom = li_seg::custom(dir, group);
+    let custom = li_seg::custom(dir, kind.spec().group.ok_or("model has no function")?);
     infer_selected(dir, kind, custom.as_ref(), pixels, w, h, gpu, progress)
 }
 fn infer_selected(
@@ -127,7 +111,7 @@ fn infer_selected(
     let metadata = std::fs::metadata(&path).map_err(|e| e.to_string())?;
     let stamp = (metadata.len(), metadata.modified().ok());
     #[cfg(not(target_arch = "wasm32"))]
-    if gpu && lightcraft_gpu::enabled() {
+    if lightcraft_gpu::enabled() {
         let mut cache = GPU_MODEL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if cache.as_ref().is_none_or(|(p, k, st, d)| p != &path || *k != kind || *st != stamp || !d.is_current()) {
             *cache = None;
@@ -150,8 +134,6 @@ fn infer_selected(
             }
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    let _ = gpu;
     Err("AI Denoise requires an available GPU/NPU. Retry after other GPU jobs finish.".into())
 }
 impl Session {
@@ -547,10 +529,6 @@ fn from_display_change(original: &RgbFrame, out: &mut [[f32; 3]]) {
     use rayon::prelude::*;
     let to_linear = li_color::REC2020.from_xyz().mul(&li_color::SRGB.to_xyz());
     let to_srgb = li_color::SRGB.from_xyz().mul(&li_color::REC2020.to_xyz());
-    let smoothstep = |a: f32, b: f32, x: f32| {
-        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
     let (w, h) = (original.width, original.height);
     let area_mean = |x: usize, y: usize| {
         let (x0, x1) = (x.saturating_sub(CLIP_AREA), (x + CLIP_AREA + 1).min(w));
@@ -577,9 +555,9 @@ fn from_display_change(original: &RgbFrame, out: &mut [[f32; 3]]) {
                 continue;
             }
             let area = area_mean(x, y);
-            let gamut = smoothstep(0.01, 0.05, -area.iter().fold(0.0f32, |a, v| a.min(*v)));
+            let gamut = super::remove::smooth(0.01, 0.05, -area.iter().fold(0.0f32, |a, v| a.min(*v)));
             let cut = to_linear.apply_f32(v.map(|v| v.min(0.0)));
-            let white = if over { smoothstep(0.95, 1.0, area.iter().fold(f32::MIN, |a, v| a.max(*v))) } else { 0.0 };
+            let white = if over { super::remove::smooth(0.95, 1.0, area.iter().fold(f32::MIN, |a, v| a.max(*v))) } else { 0.0 };
             *px = std::array::from_fn(|i| {
                 let d = model[i] + cut[i] * gamut;
                 d + (o[i] - d) * white
@@ -849,7 +827,6 @@ mod tests {
         write_dng(&raw, &Default::default()).unwrap()
     }
 
-    /// A stand-in Bayer model: each 2×2 block becomes [R, mean G, B] scaled by `gain`.
     /// The mosaic the Bayer model reads has the source decode's hot and dead photosites replaced,
     /// so a stuck site does not reach the model (and its denoised output) as a coloured dot.
     #[test]
@@ -865,6 +842,7 @@ mod tests {
         assert!((site - f32::from(around)).abs() < 50.0, "the hot site reads {site}, its surroundings {around}");
     }
 
+    /// A stand-in Bayer model: each 2×2 block becomes [R, mean G, B] scaled by `gain`.
     fn bayer_stub(gain: f32) -> impl FnOnce(&[f32], usize, usize) -> Result<Vec<[f32; 3]>, String> {
         move |packed, w, h| {
             let mut out = vec![[0.0; 3]; w * h * 4];
@@ -1156,11 +1134,7 @@ mod tests {
         assert_eq!(s.enhance.take_finished().pop().map(|(_, r)| r), Some(Err(CANCELLED.to_string())));
         assert!(s.start_denoise(PhotoId(u64::MAX), true).is_err());
     }
-}
 
-#[cfg(test)]
-mod integration_tests {
-    use super::*;
     #[test]
     fn ai_denoise_auto_routes_a_rendered_file_through_display_rgb() {
         let path = std::env::temp_dir().join(format!("li-denoise-rgb-{}.png", std::process::id()));
@@ -1318,10 +1292,7 @@ mod integration_tests {
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
-}
 
-#[cfg(test)]
-mod gpu_only_tests {
     #[test]
     fn denoise_cpu_request_refused_before_model_loading() {
         let error = super::infer_selected(std::path::Path::new("not-installed"), li_seg::denoise::Variant::Rgb, None, &[], 1, 1, false, &|_, _| true)

@@ -53,8 +53,8 @@ color-managed Develop export renderer, with a 300 dpi cell target and lossless s
 Captions use the existing text engine and vector outlines, with up to three lines and an ellipsis;
 fonts and shaping follow the app's available fonts. The worker uses the shared memory admission
 policy and renders one photo at a time. If retained PDF data would exceed current memory headroom,
-export stops with a request to use a smaller selection, preserving print quality. Export is cancellable and never overwrites an existing
-file. No partial PDF becomes visible after a failed write.
+export stops with a request to use a smaller selection, preserving print quality. Export runs in the Library's background task panel, can be cancelled there and
+never overwrites an existing file. No partial PDF becomes visible after a failed write.
 
 The workflow and terminology follow Adobe's official
 [import options](https://helpx.adobe.com/lightroom-classic/desktop/import-photos/photo-video-import-options.html),

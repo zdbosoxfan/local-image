@@ -7,7 +7,7 @@ fn session() -> Session {
 }
 
 #[test]
-fn bugfix_save_o046_bad_enum_keeps_valid_nested_preferences() {
+fn bad_enum_keeps_valid_nested_preferences() {
     let mut s = session();
     let r = s.load_prefs_json(r##"{"interface":{"theme":"retired-theme","uiFontSize":"large"},"general":{"beepWhenDone":true},"colorSettings":{"workingRgb":"removed-profile","blendTextGamma":1.25}}"##);
     assert!(r.is_err(), "report the repaired field");
@@ -358,7 +358,7 @@ fn ds_finding_repeated_toolbar_edits_and_unique_bindings() {
 }
 
 #[test]
-fn review_regression_vector_toolbar_defaults_are_addressable_by_preferences_api() {
+fn vector_toolbar_defaults_are_addressable_by_preferences_api() {
     let mut s = session();
     for (key, value) in [
         ("toolbar.persona", json!("vector")),
@@ -372,7 +372,7 @@ fn review_regression_vector_toolbar_defaults_are_addressable_by_preferences_api(
     }
 }
 #[test]
-fn review_regression_edit_toolbar_uses_and_resets_current_persona_set() {
+fn edit_toolbar_uses_and_resets_current_persona_set() {
     let mut s = session();
     let pixel = s.prefs().toolbar.active_set.clone();
     s.edit_prefs(|p| p.toolbar.persona = crate::toolsets::Persona::Vector);
@@ -550,4 +550,13 @@ fn gpu_memory_preference_defaults_for_old_files_and_round_trips() {
     assert_eq!(restored.prefs().performance.gpu_memory_mb, 12288);
     restored.execute("prefs.reset", json!({"path":"performance"})).unwrap();
     assert_eq!(restored.prefs().performance.gpu_memory_mb, 0);
+}
+
+#[test]
+fn colour_preferences_take_only_plain_hex_digits() {
+    for bad in ["#+f+f+f", "##0f0f0f", "#0f0f+f", "#gg0000", "#0f0f0"] {
+        assert_eq!(parse_hex(bad), None, "{bad:?}");
+    }
+    assert_eq!(parse_hex(" #0f80ff "), Some([0x0f, 0x80, 0xff]));
+    assert_eq!(parse_hex("0F80FF"), Some([0x0f, 0x80, 0xff]));
 }

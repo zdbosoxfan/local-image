@@ -1,10 +1,11 @@
 //! Exact production hook implementations. No fields added to shared app/UI state.
 use super::*;
+use crate::vector_packages::tool_owner::ToolOwner;
 use crate::{PhotocraftApp, direct_select::PathRef};
 #[derive(Clone, Default)]
 pub struct Bridge {
     pub state: State,
-    owner: Option<(crate::state::Tool, photocraft_engine::toolsets::Persona, crate::Module)>,
+    owner: Option<ToolOwner>,
 }
 fn key() -> egui::Id {
     egui::Id::new("object-path-36")
@@ -44,12 +45,12 @@ fn selection(app: &PhotocraftApp) -> (Vec<LayerId>, Vec<Anchors>) {
 /// Call before normal shortcut dispatch; true means Vector consumed a shortcut.
 pub fn frame(app: &mut PhotocraftApp, ctx: &egui::Context) -> bool {
     let mut b = bridge(ctx);
-    let owner = (app.ui.tool, app.session.prefs().toolbar.persona, app.current_module);
+    let owner = ToolOwner::capture(app);
     if b.owner.is_some_and(|previous| previous != owner) {
         b.state.cancel();
     }
     b.owner = Some(owner);
-    let vector = owner.1 == photocraft_engine::toolsets::Persona::Vector && owner.2 == crate::Module::Compositing;
+    let vector = app.session.prefs().toolbar.persona == photocraft_engine::toolsets::Persona::Vector && app.current_module == crate::Module::Compositing;
     let foreign_owner = !app.ui.dialogs.is_empty()
         || app.camera_raw.is_some()
         || app.develop_filter.prompting()

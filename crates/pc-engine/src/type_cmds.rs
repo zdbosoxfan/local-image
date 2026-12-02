@@ -1167,40 +1167,6 @@ mod tests {
         assert_eq!(text_layer(&s, id).runs, before.runs);
     }
 
-    /// Cost of one Alt+←/→ press (`kernPair`: two measuring layouts + the edit's re-render) on
-    /// a headline and on a 2000-character paragraph. Release timings for the dev log:
-    /// `cargo test --release -p photocraft-engine kern_pair_cost -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn kern_pair_cost() {
-        let para = "The quick brown fox jumps over the lazy dog. ".repeat(45);
-        for (name, text, size, bx, kerning) in [
-            ("headline", "AVATAR Wave", 72, false, "metrics"),
-            ("paragraph", para.as_str(), 12, true, "metrics"),
-            ("optical paragraph", para.as_str(), 12, true, "optical"),
-        ] {
-            let mut s = Session::new();
-            s.execute("file.new", json!({"width": 2000, "height": 1500})).unwrap();
-            let mut p = json!({"x": 20, "y": 100, "text": text, "size": size, "font": "Inter", "kerning": kerning});
-            if bx {
-                p["box"] = json!([20, 20, 900, 1400]);
-            }
-            let id = s.execute("type.create", p).unwrap()["layer"].as_u64().unwrap();
-            let n = 20;
-            let t0 = std::time::Instant::now();
-            for i in 0..n {
-                s.execute("type.edit", json!({"layer": id, "kernPair": {"at": 1 + i % 3, "by": 20}})).unwrap();
-            }
-            let per = t0.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
-            let t1 = std::time::Instant::now();
-            for i in 0..n {
-                s.execute("type.setStyle", json!({"layer": id, "range": [1 + i % 3, 2 + i % 3], "tracking": i})).unwrap();
-            }
-            let base = t1.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
-            eprintln!("{name} ({} chars): kernPair {per:.2} ms/press; a plain style edit {base:.2} ms", text.chars().count());
-        }
-    }
-
     /// Photoshop's Alt+←/→: the pair before the caret becomes manual, starting from the kerning
     /// it shows (the font's pair kerning for "AV"), ±20 per press, one history step each.
     #[test]

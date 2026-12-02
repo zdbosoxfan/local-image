@@ -14,7 +14,7 @@ use std::sync::Arc;
 use egui::{Color32, Stroke, TextureHandle, pos2};
 use photocraft_doc::{Document, LayerId};
 use photocraft_geom::Rect;
-use photocraft_geom::cage::{CageCoords, CageMap, point_in_polygon};
+use photocraft_geom::cage::{CageCoords, CageMap};
 use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
@@ -87,9 +87,7 @@ impl CageSession {
                 return Err(tl!("The cage can't cross itself").into());
             }
         }
-        let mut next = self.cage.clone();
-        next.push(p);
-        self.cage = next;
+        self.cage.push(p);
         self.target = self.cage.clone();
         Ok(())
     }
@@ -102,10 +100,10 @@ impl CageSession {
         if self.cage.len() < 3 {
             return Err(tl!("A cage needs at least three points").into());
         }
-        CageMap::new(&self.cage, &self.cage, self.coords).map_err(|e| e.to_string())?;
+        let map = CageMap::new(&self.cage, &self.cage, self.coords).map_err(|e| e.to_string())?;
         self.closed = true;
         self.target = self.cage.clone();
-        self.rebuild_map();
+        self.map = Some(map);
         if let Some(ctx) = ctx {
             self.previews = Some(self.build_previews(ctx));
         }
@@ -419,11 +417,6 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             app.distort.cage = None;
         }
     });
-}
-
-/// Is `p` inside the cage being drawn or deformed (for the cursor)?
-pub fn inside(s: &CageSession, p: [f64; 2]) -> bool {
-    s.cage.len() >= 3 && point_in_polygon(if s.closed { &s.target } else { &s.cage }, p)
 }
 
 #[cfg(test)]

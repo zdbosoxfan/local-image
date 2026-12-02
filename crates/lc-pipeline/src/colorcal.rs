@@ -57,9 +57,6 @@ pub enum Standard {
 }
 
 impl Standard {
-    pub const ALL: [Standard; 9] =
-        [Standard::A, Standard::D50, Standard::D55, Standard::D65, Standard::D75, Standard::F2, Standard::F7, Standard::F11, Standard::E];
-
     pub fn xy(self) -> Xy {
         match self {
             Standard::A => Xy::new(0.44757, 0.40745),
@@ -73,31 +70,6 @@ impl Standard {
             Standard::E => Xy::new(1.0 / 3.0, 1.0 / 3.0),
         }
     }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Standard::A => "A (incandescent)",
-            Standard::D50 => "D50",
-            Standard::D55 => "D55",
-            Standard::D65 => "D65",
-            Standard::D75 => "D75",
-            Standard::F2 => "F2 (cool white fluorescent)",
-            Standard::F7 => "F7 (daylight fluorescent)",
-            Standard::F11 => "F11 (tri-band fluorescent)",
-            Standard::E => "E (equal energy)",
-        }
-    }
-}
-
-/// CIE daylight locus chromaticity at correlated colour temperature `t` (4000–25000 K, clamped).
-pub fn daylight_xy(t: f64) -> Xy {
-    let t = t.clamp(4000.0, 25000.0);
-    let x = if t <= 7000.0 {
-        -4.6070e9 / t.powi(3) + 2.9678e6 / t.powi(2) + 0.09911e3 / t + 0.244063
-    } else {
-        -2.0064e9 / t.powi(3) + 1.9018e6 / t.powi(2) + 0.24748e3 / t + 0.237040
-    };
-    Xy::new(x, -3.0 * x * x + 2.87 * x - 0.275)
 }
 
 /// A colour calibration for one render.
@@ -106,7 +78,6 @@ pub struct ColorCal {
     /// Linear Rec.2020 → linear Rec.2020: the whole adaptation when it is linear; for the full
     /// Bradford only RGB → XYZ.
     pub matrix: [[f32; 3]; 3],
-    cat: Cat,
     /// Full Bradford: the source white in Bradford LMS, its blue exponent, the D65 white in LMS.
     full: Option<([f32; 3], f32, [f32; 3])>,
     to_xyz: [[f32; 3]; 3],
@@ -140,26 +111,8 @@ impl ColorCal {
         p
     }
     /// Adapt from `illuminant` to D65 with `cat`; `gamut` 0..12 (darktable's slider: 0 = off,
-    /// 1 = default), `clip` negative RGB.
-    pub fn new(cat: Cat, illuminant: Xy, gamut: f64, clip: bool) -> ColorCal {
-        Self::try_new(cat, illuminant, gamut, clip).unwrap_or_else(|| {
-            // Legacy infallible callers receive an identity transform for malformed
-            // external whites. Production settings use try_new and reject them.
-            ColorCal {
-                matrix: Mat3::IDENTITY.to_f32(),
-                cat: Cat::Xyz,
-                full: None,
-                to_xyz: REC2020.to_xyz().to_f32(),
-                from_xyz: REC2020.from_xyz().to_f32(),
-                lms: Mat3::IDENTITY.to_f32(),
-                lms_inv: Mat3::IDENTITY.to_f32(),
-                compression: 0.0,
-                clip: false,
-            }
-        })
-    }
-
-    /// Reject invalid illuminants before ratios/fractional powers can create NaNs.
+    /// 1 = default), `clip` negative RGB. `None` when the illuminant or `gamut` would make the
+    /// adaptation non-finite.
     pub fn try_new(cat: Cat, illuminant: Xy, gamut: f64, clip: bool) -> Option<ColorCal> {
         if !valid_adaptation_white([illuminant.x, illuminant.y], &cat.lms().0) || !gamut.is_finite() {
             return None;
@@ -184,7 +137,6 @@ impl ColorCal {
         });
         Some(ColorCal {
             matrix: matrix.to_f32(),
-            cat,
             full,
             to_xyz: to_xyz.to_f32(),
             from_xyz: from_xyz.to_f32(),
@@ -226,10 +178,6 @@ impl ColorCal {
         }
         let rgb = mul(&self.from_xyz, xyz);
         if self.clip { rgb.map(|v| v.max(0.0)) } else { rgb }
-    }
-
-    pub fn cat(&self) -> Cat {
-        self.cat
     }
 }
 
@@ -301,6 +249,10 @@ pub fn of(info: &crate::SourceInfo, s: &lightcraft_develop::DevelopSettings) -> 
 mod tests {
     use super::*;
 
+    fn calibration(cat: Cat, illuminant: Xy, gamut: f64, clip: bool) -> ColorCal {
+        ColorCal::try_new(cat, illuminant, gamut, clip).expect("a valid standard illuminant")
+    }
+
     fn rgb_of(xy: Xy) -> [f32; 3] {
         let v = xy.to_xyz();
         let v = [v[0] / v[1], 1.0, v[2] / v[1]];
@@ -311,7 +263,7 @@ mod tests {
     fn the_illuminant_becomes_white() {
         for cat in [Cat::Cat16, Cat::LinearBradford, Cat::FullBradford, Cat::Xyz] {
             for il in [Standard::A, Standard::F11, Standard::D50] {
-                let cc = ColorCal::new(cat, il.xy(), 0.0, false);
+                let cc = calibration(cat, il.xy(), 0.0, false);
                 let w = cc.apply(rgb_of(il.xy()));
                 for c in w {
                     assert!((c - 1.0).abs() < 2e-3, "{cat:?} {il:?}: {w:?}");
@@ -322,25 +274,25 @@ mod tests {
 
     #[test]
     fn d65_is_the_identity_and_methods_differ_off_white() {
-        let cc = ColorCal::new(Cat::Cat16, REC2020.white, 0.0, false);
+        let cc = calibration(Cat::Cat16, REC2020.white, 0.0, false);
         assert!(cc.is_linear());
         let p = [0.2, 0.5, 0.1];
         let q = cc.apply(p);
         assert!(p.iter().zip(q).all(|(a, b)| (a - b).abs() < 1e-5), "{q:?}");
-        let a = ColorCal::new(Cat::Cat16, Standard::A.xy(), 0.0, false).apply([0.6, 0.2, 0.1]);
-        let b = ColorCal::new(Cat::Xyz, Standard::A.xy(), 0.0, false).apply([0.6, 0.2, 0.1]);
+        let a = calibration(Cat::Cat16, Standard::A.xy(), 0.0, false).apply([0.6, 0.2, 0.1]);
+        let b = calibration(Cat::Xyz, Standard::A.xy(), 0.0, false).apply([0.6, 0.2, 0.1]);
         assert!(a.iter().zip(b).any(|(x, y)| (x - y).abs() > 1e-3));
         // the linear methods are one matrix
-        let m = ColorCal::new(Cat::LinearBradford, Standard::A.xy(), 0.0, false);
+        let m = calibration(Cat::LinearBradford, Standard::A.xy(), 0.0, false);
         let lin = mul(&m.matrix, [0.6, 0.2, 0.1]);
         assert!(lin.iter().zip(m.apply([0.6, 0.2, 0.1])).all(|(x, y)| (x - y).abs() < 1e-5));
-        assert!(!ColorCal::new(Cat::FullBradford, Standard::A.xy(), 0.0, false).is_linear());
+        assert!(!calibration(Cat::FullBradford, Standard::A.xy(), 0.0, false).is_linear());
     }
 
     #[test]
     fn gamut_compression_tames_saturated_colours_only() {
-        let off = ColorCal::new(Cat::Cat16, REC2020.white, 0.0, false);
-        let on = ColorCal::new(Cat::Cat16, REC2020.white, 1.0, true);
+        let off = calibration(Cat::Cat16, REC2020.white, 0.0, false);
+        let on = calibration(Cat::Cat16, REC2020.white, 1.0, true);
         // a neutral is unchanged
         let g = on.apply([0.3, 0.3, 0.3]);
         assert!(g.iter().all(|v| (v - 0.3).abs() < 1e-4), "{g:?}");
@@ -351,13 +303,11 @@ mod tests {
         // a saturated colour moves towards white, its luminance kept
         let y = |c: [f32; 3]| li_color::luminance_2020(c);
         let chroma = |c: [f32; 3]| (c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])) / c[0].max(c[1]).max(c[2]);
-        let soft = ColorCal::new(Cat::Cat16, REC2020.white, 1.0, false);
+        let soft = calibration(Cat::Cat16, REC2020.white, 1.0, false);
         let red = [0.9, 0.05, 0.05];
         let r = soft.apply(red);
         assert!(chroma(r) < chroma(red) && chroma(r) > 0.3, "{r:?}");
         assert!((y(r) - y(red)).abs() < 1e-4, "{} {}", y(r), y(red));
-        assert!((daylight_xy(6504.0).x - 0.3127).abs() < 2e-3);
-        assert_eq!(Standard::ALL.len(), 9);
     }
 }
 
@@ -384,7 +334,6 @@ mod refvec_tests {
                 } else {
                     Mat3::diag(f64::from(dst[0] / src[0]), f64::from(dst[1] / src[1]), f64::from(dst[2] / src[2])).to_f32()
                 },
-                cat: if nonlinear { Cat::FullBradford } else { Cat::Cat16 },
                 full: nonlinear.then(|| (src, (src[2] / dst[2]).powf(0.0834), dst)),
                 to_xyz: identity,
                 from_xyz: identity,
@@ -402,7 +351,7 @@ mod refvec_tests {
 }
 
 #[cfg(test)]
-mod domain_regression {
+mod custom_white_tests {
     use super::*;
     #[test]
     fn custom_white_domain_never_constructs_nonfinite_adaptation() {

@@ -7,7 +7,6 @@ mod palette_trace;
 mod preprocess;
 mod recognize;
 mod symmetry;
-mod topology;
 
 use crate::{Error, Fitter, Image, Params, Preset, Trace};
 use photocraft_geom::Affine;

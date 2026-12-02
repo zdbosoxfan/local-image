@@ -2,7 +2,7 @@
 //! checked with LibRaw 0.22.2; the NEF/ARW rows lock our native decoders' existing output.
 //! Fetch CC0 data with scripts/rawdecode_samples.py; the large sample tests are explicitly ignored.
 //! Run these decoder-only goldens with --features testgen; camera calibration has its own audit.
-use lightcraft_raw::{RawData, RawFormat, Rect};
+use lightcraft_raw::{RawData, Rect};
 #[cfg(not(feature = "testgen"))]
 use lightcraft_raw::{decode, probe_info};
 #[cfg(feature = "testgen")]
@@ -156,10 +156,7 @@ proptest! {
     }
 }
 #[test]
-fn rawler_contract_container_support_is_attempted_without_model_lists() {
-    assert!(RawFormat::Cr3.is_supported());
-    assert!(RawFormat::Orf.is_supported());
-    assert!(RawFormat::OtherTiff.is_supported());
+fn rawler_contract_malformed_cr3_is_corrupt_not_preview_only() {
     // Malformed CR3 does not quietly claim preview-only support.
     assert!(matches!(decode(b"\0\0\0\x18ftypcrx \0\0\0\x01"), Err(lightcraft_raw::RawError::Corrupt(_))));
 }

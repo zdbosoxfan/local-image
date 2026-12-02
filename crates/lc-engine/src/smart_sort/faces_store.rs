@@ -1,5 +1,6 @@
-//! Sensitive face data stays in the library's AI directory. Atomic append batches leave the
-//! previous file intact on failure; a malformed file is discarded completely before a rebuild.
+//! Sensitive face data stays in the library's AI directory. Each batch atomically publishes an
+//! immutable segment beside the baseline and readers take the last value for a key, so a failed
+//! batch leaves earlier files intact. A malformed baseline or segment discards the whole cache.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -125,24 +126,13 @@ impl FacesStore {
             if m.pending.is_empty() {
                 continue;
             }
-            let path = dir.join(format!("faces-{model}.bin"));
-            let original = if m.append {
-                match std::fs::File::open(&path) {
-                    Ok(f) => Some(f),
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-                    Err(e) => return Err(e),
-                }
-            } else {
-                None
-            };
-            let append = original.is_some();
+            let base = dir.join(format!("faces-{model}.bin"));
+            let segments = base.with_extension("d");
+            // A lost baseline is rebuilt from memory; segments never stand in for it.
+            let append = m.append && base.try_exists()?;
             let keys: Vec<_> = if append { m.pending.iter().collect() } else { m.values.keys().collect() };
-            li_fs::write_atomic_with(&path, &mut |w| {
-                if let Some(f) = &original {
-                    std::io::copy(&mut f.try_clone()?, w)?;
-                } else {
-                    writeln!(w, "LIFACE1 {}", serde_json::json!({"model":model,"dim":DIM}))?;
-                }
+            let mut encode = |w: &mut dyn io::Write| -> io::Result<()> {
+                writeln!(w, "LIFACE1 {}", serde_json::json!({"model":model,"dim":DIM}))?;
                 for key in &keys {
                     w.write_all(&(key.len() as u16).to_le_bytes())?;
                     w.write_all(key.as_bytes())?;
@@ -154,7 +144,15 @@ impl FacesStore {
                     }
                 }
                 Ok(())
-            })?;
+            };
+            if append {
+                super::store::publish_segment(&segments, "bin", &mut encode)?;
+            } else {
+                for path in super::store::segment_paths(&segments, "bin")? {
+                    std::fs::remove_file(path)?;
+                }
+                li_fs::write_atomic_with(&base, &mut encode)?;
+            }
             m.pending.clear();
             m.append = true;
         }
@@ -172,6 +170,8 @@ impl FacesStore {
                         let name = name.to_string_lossy();
                         if (name.starts_with("faces-") && (name.ends_with(".bin") || name.contains(".bin."))) || li_fs::temp_owner(&name).is_some() {
                             std::fs::remove_file(entry.path())?;
+                        } else if name.starts_with("faces-") && name.ends_with(".d") {
+                            std::fs::remove_dir_all(entry.path())?;
                         }
                     }
                 }
@@ -187,6 +187,14 @@ impl FacesStore {
 
 type Values = BTreeMap<String, Vec<StoredFace>>;
 fn read(path: &Path, model: &str) -> io::Result<Option<Values>> {
+    let Some(mut values) = read_file(path, model)? else { return Ok(None) };
+    for segment in super::store::segment_paths(&path.with_extension("d"), "bin")? {
+        let rows = read_file(&segment, model)?.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing face cache segment"))?;
+        values.extend(rows);
+    }
+    Ok(Some(values))
+}
+fn read_file(path: &Path, model: &str) -> io::Result<Option<Values>> {
     let f = match std::fs::File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),

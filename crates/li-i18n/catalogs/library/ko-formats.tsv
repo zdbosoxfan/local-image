@@ -40,7 +40,8 @@
 	Exported {} point curve preset{}	포인트 커브 프리셋 {}개 내보냄{1:.0}
 	Exported {} preset{}	프리셋 {}개 내보냄{1:.0}
 	Exporting {} of {total}	내보내는 중 {} / {total}
-	Filter bar — {active} active filter{}	필터 막대 — 활성 필터 {active}개{0:.0}
+	Filter bar — {active} active filter	필터 막대 — 활성 필터 {active}개
+	Filter bar — {active} active filters	필터 막대 — 활성 필터 {active}개
 	Follows {name}	{name} 팔로우
 	Healed {n} dust spot{}	먼지 반점 {n}개 복구됨{0:.0}
 	Import cancelled · {} photo{} added	가져오기 취소됨 · 사진 {}장 추가됨{1:.0}
@@ -50,6 +51,7 @@
 	Imported {} photo{}	사진 {}장 가져옴{1:.0}
 	Label Set: {name}	레이블 세트: {name}
 	Learned from {n} corrections	보정 {n}개에서 학습함
+	Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.	Local Image는 아직 이 RAW 변형({})을 디코딩할 수 없습니다. 카메라에 내장된 JPEG 미리 보기를 편집하고 있으며, 여기에는 카메라의 사진 스타일(예: 흑백)과 화이트 밸런스가 이미 반영되어 있습니다.
 	Matches: {}	일치: {}
 	Merging… {stage} {:.0}%	병합 중… {stage} {:.0}%
 	Move {what} to Recently Deleted?	{what}을(를) 최근 삭제된 항목으로 이동하시겠습니까?
@@ -132,7 +134,8 @@
 	Delete "{label}"	"{label}" 삭제
 	Delete "{label}" (and the mask)	"{label}" 삭제 (마스크 포함)
 	Duplicate "{label}"	"{label}" 복제
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n}개의 변경 사항{0:.0}이 메모리에만 있고 디스크에 기록되지 않았습니다: {e}\nLocal Image가 자동으로 다시 시도합니다. 지금 종료하면 변경 사항이 손실됩니다.{1:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n}개의 변경 사항이 메모리에만 있고 디스크에 기록되지 않았습니다: {e}\nLocal Image가 자동으로 다시 시도합니다. 지금 종료하면 변경 사항이 손실됩니다.
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n}개의 변경 사항이 메모리에만 있고 디스크에 기록되지 않았습니다: {e}\nLocal Image가 자동으로 다시 시도합니다. 지금 종료하면 변경 사항이 손실됩니다.
 	{start}–{end} · {n} photos	{start}–{end} · 사진 {n}장
 	Skipped {n} headshots without exactly one face	Skipped {n} headshots without exactly one face
 	Faces: {done} of {total}	Faces: {done} of {total}
@@ -161,3 +164,26 @@
 	{} HDR merges added	HDR 병합 {}개 추가됨
 	{} photos · exposures {} EV	사진 {}장 · 노출 {} EV
 	{groups} bracket sets · {skipped} ungrouped photos	브라케팅 세트 {groups}개 · 그룹에 속하지 않은 사진 {skipped}장
+	{task} cancelled	{task} 취소됨
+	{task} failed	{task} 실패
+	Assisted Culling complete: {scored} scored, {failed} failed	보조 컬링 완료: {scored}장 평가, {failed}장 실패
+	Couldn't open Compositing: {e}	합성을 열 수 없습니다: {e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	사진 {count}장에 저장되지 않은 합성 작업이 있으며, 이 내보내기에는 포함되지 않습니다. 먼저 합성에서 저장하십시오.
+	{count} files already exist in the destination. What should the export do?	대상에 파일 {count}개가 이미 있습니다. 내보내기를 어떻게 할까요?
+	Moved; {n} photo(s) relinked	이동함; 사진 {n}장 다시 연결됨
+	{op}{label} (inverted)	{op}{label} (반전됨)
+	{n} samples	샘플 {n}개
+	Pet Eye {i} of {n}	반려동물 눈 {i}/{n}
+	Red Eye {i} of {n}	적목 {i}/{n}
+	Virtual copy “{name}” of {of}	{of}의 가상 사본 “{name}”
+	Focus {score:.0}	초점 {score:.0}
+	{percent:.0}% clipped	{percent:.0}% 클리핑
+	{pid} (missing)	{pid} (없음)
+	GPU: {name}	GPU: {name}
+	{path}  (library default)	{path}  (라이브러리 기본값)
+	Smart previews folder changed; moved {n}	스마트 미리 보기 폴더가 변경됨; {n}개 이동
+	Smart previews folder changed; deleted {n}	스마트 미리 보기 폴더가 변경됨; {n}개 삭제
+	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	변경 사항 1개를 디스크에 쓸 수 없습니다: {e}\n지금 종료하면 사라집니다.
+	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	변경 사항 {n}개를 디스크에 쓸 수 없습니다: {e}\n지금 종료하면 사라집니다.
+	{name} — show their photos	{name} — 이 사람의 사진 보기
+	Showing recent results; {n} older notices were removed from this session history.	최근 결과를 표시합니다. 이전 알림 {n}개가 이 세션 기록에서 제거되었습니다.

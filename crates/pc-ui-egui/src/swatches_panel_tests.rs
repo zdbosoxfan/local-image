@@ -199,56 +199,6 @@ fn shared_swatches_live_edit_shape_in_pixel_mode_undo_and_stale_editor() {
     h.run();
     assert!(h.query_by_label("Save Swatch").is_none());
 }
-#[test]
-fn shared_swatches_gpu_screenshots_dark_light_narrow_normal() {
-    let _gpu_gate = crate::gpu_test_support::lock();
-    use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
-    use eframe::wgpu;
-    let mut setup = WgpuSetupCreateNew::without_display_handle();
-    setup.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
-    setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
-        let a = adapters
-            .iter()
-            .find(|a| {
-                let info = a.get_info();
-                if cfg!(target_os = "macos") {
-                    info.backend == wgpu::Backend::Metal && info.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    info.device_type == wgpu::DeviceType::DiscreteGpu && info.name.contains("5090")
-                }
-            })
-            .ok_or("hardware Metal (macOS) or RTX 5090 required")?;
-        eprintln!("Swatches renderer: {:?}", a.get_info());
-        Ok(a.clone())
-    }));
-    let renderer = egui_kittest::wgpu::WgpuTestRenderer::from_setup(WgpuSetup::CreateNew(setup));
-    // Reuse the real hardware renderer for all four captures; no GUI window.
-    let mut h = Harness::builder().with_size(egui::vec2(520., 760.)).renderer(renderer).build_ui_state(
-        |ui, app| {
-            ui.set_min_height(ui.available_height());
-            panel(app, ui);
-        },
-        app(),
-    );
-    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/swatches-ux");
-    std::fs::create_dir_all(&output).unwrap();
-    for (theme, name) in [(crate::theme::ThemeKind::Studio, "dark"), (crate::theme::ThemeKind::StudioLight, "light")] {
-        crate::theme::apply(&h.ctx, theme);
-        for width in [250., 520.] {
-            h.set_size(egui::vec2(width, 760.));
-            h.run();
-            h.render().unwrap().save(output.join(format!("{name}-{}.png", width as u32))).unwrap();
-        }
-    }
-    let start = std::time::Instant::now();
-    h.get_by_label("New Swatch").click();
-    h.run();
-    let _ = h.render().unwrap();
-    let ms = start.elapsed().as_secs_f64() * 1000.;
-    std::fs::write(output.join("runtime.txt"), format!("{}\nWarm Add Current Colour click, real panel + preference update + GPU render/readback: {ms:.3} ms\nHeadless UI diagnostic, not a desktop frame-rate or compositor benchmark.\n", if cfg!(target_os = "macos") { "hardware Metal" } else { "RTX 5090 / Vulkan" })).unwrap();
-    eprintln!("Swatches warm click + GPU readback: {ms:.3} ms");
-}
-
 #[derive(Debug)]
 struct MemoryDrop {
     path: std::path::PathBuf,
@@ -384,67 +334,6 @@ fn shared_swatches_pixel_foreground_explicit_apply_and_vector_selected_fill() {
     assert_eq!(photocraft_engine::vector_packages::colours::color(&h.state().session.active().unwrap().doc, &target).unwrap(), Color::rgb(0., 0., 1.));
 }
 
-/// UX-polish screenshots: 250/400 pt docks, dark/light, 1×/1.5×, into `target/ux-polish/`.
-/// `UX_POLISH_PHASE` names the set (before/after). Real RTX 5090 renderer, no window.
-#[test]
-fn ux_polish_swatches_screens() {
-    let _gpu_gate = crate::gpu_test_support::lock();
-    use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
-    use eframe::wgpu;
-    let phase = std::env::var("UX_POLISH_PHASE").unwrap_or_else(|_| "after".into());
-    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ux-polish");
-    std::fs::create_dir_all(&output).unwrap();
-    for ppp in [1.0f32, 1.5] {
-        let mut setup = WgpuSetupCreateNew::without_display_handle();
-        setup.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
-        setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
-            let a = adapters
-                .iter()
-                .find(|a| {
-                    let info = a.get_info();
-                    if cfg!(target_os = "macos") {
-                        info.backend == wgpu::Backend::Metal && info.device_type != wgpu::DeviceType::Cpu
-                    } else {
-                        info.device_type == wgpu::DeviceType::DiscreteGpu && info.name.contains("5090")
-                    }
-                })
-                .ok_or("hardware Metal (macOS) or RTX 5090 required")?;
-            Ok(a.clone())
-        }));
-        let renderer = egui_kittest::wgpu::WgpuTestRenderer::from_setup(WgpuSetup::CreateNew(setup));
-        let mut h = Harness::builder().with_size(egui::vec2(250., 900.)).with_pixels_per_point(ppp).renderer(renderer).build_ui_state(
-            |ui, app| {
-                egui_extras::install_image_loaders(ui.ctx());
-                ui.set_min_height(ui.available_height());
-                panel(app, ui);
-            },
-            app(),
-        );
-        for (theme, name) in [(crate::theme::ThemeKind::Studio, "dark"), (crate::theme::ThemeKind::StudioLight, "light")] {
-            crate::theme::apply(&h.ctx, theme);
-            for width in [250., 400.] {
-                h.set_size(egui::vec2(width, 900.));
-                h.run();
-                h.render().unwrap().save(output.join(format!("{phase}-swatches-{name}-{}-{ppp}x.png", width as u32))).unwrap();
-            }
-        }
-        // After-only states: the panel menu and a swatch context menu (dark, 250 pt).
-        crate::theme::apply(&h.ctx, crate::theme::ThemeKind::Studio);
-        h.set_size(egui::vec2(250., 900.));
-        h.run();
-        if h.query_by_label("Swatches panel menu").is_some() {
-            h.get_by_label("Swatches panel menu").click();
-            h.run();
-            h.render().unwrap().save(output.join(format!("{phase}-swatches-menu-dark-250-{ppp}x.png"))).unwrap();
-            h.key_press(egui::Key::Escape);
-            h.run();
-            h.get_by_label("Starter 2").click_secondary();
-            h.run();
-            h.render().unwrap().save(output.join(format!("{phase}-swatches-context-dark-250-{ppp}x.png"))).unwrap();
-        }
-    }
-}
-
 fn disabled(h: &Harness<'_, PhotocraftApp>, label: &str) -> bool {
     use egui_kittest::kittest::NodeT;
     h.get_by_label(label).accesskit_node().is_disabled()
@@ -565,6 +454,21 @@ fn ux_swatches_context_menus_on_swatch_and_group() {
     h.run();
     click(&mut h, "Delete Folder and Swatches");
     assert!(user_book(&h).groups.is_empty());
+}
+#[test]
+fn swatch_context_menu_disables_move_past_folder_ends() {
+    let mut h = harness(app());
+    h.run();
+    h.get_by_label("Starter 1").click_secondary();
+    h.run();
+    assert!(disabled(&h, "Move Earlier"), "first in its folder");
+    assert!(!disabled(&h, "Move Later"));
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.get_by_label("Starter 40").click_secondary();
+    h.run();
+    assert!(!disabled(&h, "Move Earlier"));
+    assert!(disabled(&h, "Move Later"), "last in its folder");
 }
 #[test]
 fn ux_swatches_segmented_scope_search_clear_and_hints_in_tooltips() {

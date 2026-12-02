@@ -29,7 +29,7 @@ fn valid(t: &Trace) {
     for l in &t.layers {
         assert!(metrics::is_finite(&l.path));
         assert!(l.path.subpaths.iter().all(|s| s.closed && s.knots.len() >= 2));
-        assert!(metrics::self_intersections(&l.path).is_empty());
+        assert_eq!(metrics::self_intersections(&l.path), Ok(vec![]));
     }
 }
 fn exact_oracle(map: &LabelMap, t: &Trace) {

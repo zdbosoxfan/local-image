@@ -6,9 +6,9 @@
 //! cancelled and dropped when the library changes.
 //!
 //! Used for commands whose file-system work can take long on a slow or offline drive (Find
-//! Missing Photos, listing the auto-import folder…) and Assisted Culling. Export, Smart Sort and
-//! face analysis stream their results through their own tasks, but on the same `JobCtl`, and all
-//! of them show in one task panel ([`progress`], the shared `li_ui_kit::progress` widget).
+//! Missing Photos, listing the auto-import folder…), Assisted Culling and the proof sheet PDF.
+//! Export, Smart Sort and face analysis stream their results through their own tasks, but on the
+//! same `JobCtl`, and all of them show in one task panel ([`progress`], the shared `li_ui_kit::progress` widget).
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -156,7 +156,7 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
             Ok(finish) => {
                 let task = app.tasks.running.remove(i);
                 if task.job.is_cancelled() {
-                    app.toast(ctx, format!("{} cancelled", li_i18n::library::t(&task.label)));
+                    app.toast(ctx, li_i18n::tr_format!("{task} cancelled", task = li_i18n::library::t(&task.label)));
                 } else {
                     finish(app, ctx);
                 }
@@ -165,7 +165,7 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
             Err(TryRecvError::Disconnected) => {
                 // the worker died (a panic, already logged)
                 let t = app.tasks.running.remove(i);
-                app.toast(ctx, format!("{} failed", t.label));
+                app.toast(ctx, li_i18n::tr_format!("{task} failed", task = li_i18n::library::t(&t.label)));
             }
         }
     }
@@ -286,8 +286,8 @@ fn rows(app: &LightcraftApp, now: f64) -> Vec<Row> {
     rows
 }
 
-/// The Library's task panel: one row per running background task (culling, export, Smart Sort,
-/// faces, slow file-system tasks) with its progress and Cancel, drawn with the shared
+/// The Library's task panel: one row per running background task (culling, proof sheet, export,
+/// Smart Sort, faces, slow file-system tasks) with its progress and Cancel, drawn with the shared
 /// `li_ui_kit::progress` widget. Results are collected by the polls, not here.
 pub fn progress(app: &mut LightcraftApp, ctx: &egui::Context) {
     let rows = rows(app, ctx.input(|i| i.time));
@@ -361,7 +361,7 @@ pub fn wait(app: &mut LightcraftApp, ctx: &egui::Context, timeout: std::time::Du
 /// unchanged.
 pub fn start_culling(app: &mut LightcraftApp, params: Value) -> Result<Value, String> {
     if app.tasks.is_running(CULLING) {
-        return Err("Assisted Culling is already running".into());
+        return Err(li_i18n::library::t("Assisted Culling is already running").to_string());
     }
     let work = lightcraft_engine::cmd::cull::prepare(&mut app.session, &params).map_err(|e| match e {
         lightcraft_engine::EngineError::BadParams { msg, .. } => format!("invalid parameters for `photo.analyze`: {msg}"),
@@ -376,10 +376,10 @@ pub fn start_culling(app: &mut LightcraftApp, params: Value) -> Result<Value, St
                 Ok(r) if r["discarded"] != true => {
                     app.toast(
                         ctx,
-                        format!(
-                            "Assisted Culling complete: {} scored, {} failed",
-                            r["photos"].as_array().map_or(0, Vec::len),
-                            r["failed"].as_array().map_or(0, Vec::len)
+                        li_i18n::tr_format!(
+                            "Assisted Culling complete: {scored} scored, {failed} failed",
+                            scored = r["photos"].as_array().map_or(0, Vec::len),
+                            failed = r["failed"].as_array().map_or(0, Vec::len)
                         ),
                     );
                 }
@@ -392,9 +392,9 @@ pub fn start_culling(app: &mut LightcraftApp, params: Value) -> Result<Value, St
     Ok(json!({"running":true}))
 }
 #[cfg(test)]
-mod bugfix_develop_tests {
+mod culling_tests {
     #[test]
-    fn bugfix_develop_culling_runs_as_cancellable_background_task() {
+    fn culling_runs_as_cancellable_background_task() {
         let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
         super::start_culling(&mut app, serde_json::json!({})).unwrap();
         assert!(app.tasks.is_running("Assisted Culling"));
@@ -567,5 +567,29 @@ mod jobs_runner_tests {
         assert!(export.is_cancelled(), "the panel, the export and the renderer share one job");
         app.tasks.cancel(Some(CULLING));
         assert!(wait(&mut app, &ctx, std::time::Duration::from_secs(20)));
+    }
+
+    #[test]
+    fn task_toasts_and_culling_messages_follow_the_ui_language() {
+        li_i18n::set_current(li_i18n::Lang::Ja);
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+        let ctx = egui::Context::default();
+        let timeout = std::time::Duration::from_secs(60);
+        let toast = |app: &LightcraftApp| app.ui.toast.as_ref().unwrap().0.clone();
+
+        start_culling(&mut app, json!({})).unwrap();
+        assert_eq!(start_culling(&mut app, json!({})).unwrap_err(), "写真の選別補助はすでに実行中です");
+        app.tasks.cancel(Some(CULLING));
+        assert!(wait(&mut app, &ctx, timeout));
+        assert_eq!(toast(&app), "写真の選別を補助：キャンセルしました");
+
+        start_culling(&mut app, json!({})).unwrap();
+        assert!(wait(&mut app, &ctx, timeout));
+        assert!(toast(&app).starts_with("写真の選別補助が完了しました："), "{}", toast(&app));
+
+        spawn(&mut app, "Find Missing Photos", || panic!("the worker died"), |_, _, ()| {}).unwrap();
+        assert!(wait(&mut app, &ctx, timeout));
+        assert_eq!(toast(&app), "見つからない写真を検索：失敗しました");
+        li_i18n::set_current(li_i18n::Lang::En);
     }
 }

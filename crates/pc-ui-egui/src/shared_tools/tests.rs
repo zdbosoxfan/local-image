@@ -529,6 +529,23 @@ fn shared47_shape_snap_failure_cancels_without_edit_in_both_personas() {
 }
 
 #[test]
+fn shared_tool_errors_reach_the_command_error_history() {
+    for persona in [Persona::Pixel, Persona::Vector] {
+        let mut h = harness(host("Rectangle", persona));
+        point_event(&mut h, [40., 40.], Some(true), Modifiers::NONE);
+        point_event(&mut h, [120., 100.], None, Modifiers::NONE);
+        h.state_mut().tools.snapping.grid_step = 0.;
+        let pos = h.state().rect.min + egui::vec2(130., 110.);
+        h.event(egui::Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        h.step();
+        let ui = &h.state().app.ui;
+        let notice = ui.notice_history.last().expect("the failure is kept in Details / History");
+        assert!(notice.error);
+        assert_eq!(ui.status, crate::command_feedback::message(&notice.lines[0]));
+    }
+}
+
+#[test]
 fn shared47_node_persona_switch_cancels_existing_capture_in_both_personas() {
     for persona in [Persona::Pixel, Persona::Vector] {
         let mut host = host("DirectSelection", persona);

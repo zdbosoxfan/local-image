@@ -111,7 +111,8 @@ See [RELEASE.md](RELEASE.md) for the full nightly and mandatory hardware GPU lan
 `li-ai`'s tests run every AI operation against an in-process mock of ComfyUI's HTTP API that also
 serves stand-ins for Hugging Face, Civitai, the ComfyUI-Manager list and the official workflow
 templates (fixtures in `crates/li-ai/tests/fixtures/templates`). For demos and screenshots, run it
-as a server and point the app at it:
+as a server and point a debug build of the app at it (model installs from the mock need
+`LOCAL_IMAGE_TEST_DOWNLOAD_HOST`, which release builds ignore):
 
 ```sh
 cargo run --release -p li-ai --example mock_comfy -- 8199 /tmp/li-models &
@@ -119,7 +120,7 @@ export LOCAL_IMAGE_COMFY=127.0.0.1:8199 LOCAL_IMAGE_TEST_DOWNLOAD_HOST=127.0.0.1
   LOCAL_IMAGE_HF_BASE=http://127.0.0.1:8199/hf LOCAL_IMAGE_CIVITAI_BASE=http://127.0.0.1:8199/civitai \
   LOCAL_IMAGE_MANAGER_LIST=http://127.0.0.1:8199/manager/model-list.json \
   LOCAL_IMAGE_MODELS_DIR=/tmp/li-models LOCAL_IMAGE_DATA_DIR=/tmp/li-data
-cargo run --release -p local-image
+cargo run -p local-image
 ```
 
 ### Screenshots
@@ -228,7 +229,8 @@ Packaging is Rust too (`xtask/`, run through the `cargo xtask` alias):
   `sudo /usr/local/bin/local-image --uninstall --system` to remove a system install.
 * **Windows:** `cargo xtask package windows --arch x64` builds with a static CRT, checks the PE
   headers, and writes an MSI (WiX v5: `dotnet tool install -g wix`) and a portable zip
-  (`portable.txt` keeps settings and AI data in `LocalImageData\` beside the exe). Both are signed when
+  (`portable.txt` keeps settings and AI data in `LocalImageData\` beside the exe). Both carry the
+  README, licences and all referenced attribution texts, and both are signed when
   `WINDOWS_CERTIFICATE` or the Azure Trusted Signing variables are set (`cargo xtask sign`).
 * `cargo xtask check-icons` checks the MSI's shortcut icons (ICE50) without building.
 * `cargo xtask deps-native` rejects native-code crates across all platforms unless

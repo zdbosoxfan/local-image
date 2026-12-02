@@ -72,13 +72,13 @@ def fetch_pinned(url, dest, sha256, reuse=None):
     download_pinned(url, dest, sha256)
 
 
-def rawpixls_cc0(snapshot):
+def rawpixls_cc0(snapshot, refresh=False):
     """Yield `(row, sample)` for each CC0 entry of the raw.pixls.us repository listing cached at `snapshot`.
 
-    The listing is downloaded once when `snapshot` is missing. `row` is the listing's column list;
-    `sample` holds the file's `id`, unescaped `url` and `sha256`.
+    The listing is downloaded when `snapshot` is missing or `refresh` is set. `row` is the listing's
+    column list; `sample` holds the file's `id`, unescaped `url` and `sha256`.
     """
-    if not snapshot.exists():
+    if refresh or not snapshot.exists():
         snapshot.parent.mkdir(parents=True, exist_ok=True)
         with open_url(RAWPIXLS_REPOSITORY) as response:
             write_atomic(snapshot, response.read())

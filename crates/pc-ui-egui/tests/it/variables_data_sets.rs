@@ -17,7 +17,7 @@ fn app_with_variables_dialog(cur: u64) -> PhotocraftApp {
             "align": "center",
             "clip": false
         }],
-        "dataSets": [{"name": "A", "values": []}]
+        "dataSets": [{"name": "A", "values": []}, {"name": "B", "values": []}]
     });
     let mut fields = Map::new();
     fields.insert("__variables".into(), state);
@@ -54,6 +54,10 @@ fn out_of_range_data_set_index_is_clamped_before_delete() {
     let mut h = harness(app_with_variables_dialog(999));
     h.get_by_label("Delete").click();
     h.run_steps(2);
+    let fields = &h.state().ui.dialogs.last().unwrap().fields;
+    let names: Vec<_> = fields["__variables"]["dataSets"].as_array().unwrap().iter().map(|s| s["name"].clone()).collect();
+    assert_eq!(names, [json!("B")], "the clamped index 0 is the set deleted");
+    assert_eq!(fields["__cur"], json!(0));
 }
 
 /// `ui.dialog.set` can store any JSON in `__variables`; the editors write into its entries.

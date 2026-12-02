@@ -122,14 +122,7 @@ fn composite_frame(doc: &Document, rect: Rect) -> Result<RgbFrame> {
 
 /// Read a file through the bounded, profile-preserving importer, then convert for an AI model.
 pub fn file_rgba_srgb(path: &std::path::Path) -> Result<RgbaImage> {
-    use std::io::Read;
-    let limit = photocraft_format::read::MAX_FILE_BYTES;
-    let file = std::fs::File::open(path).map_err(|e| EngineError::Other(format!("Could not read {}: {e}", path.display())))?;
-    let mut bytes = Vec::new();
-    file.take(limit + 1).read_to_end(&mut bytes).map_err(|e| EngineError::Other(format!("Could not read {}: {e}", path.display())))?;
-    if bytes.len() as u64 > limit {
-        return Err(EngineError::Other("Image exceeds the file memory limit.".into()));
-    }
+    let bytes = photocraft_format::read_file(path).map_err(|e| EngineError::Other(format!("Could not read {}: {e}", path.display())))?;
     let imported = photocraft_io::import(&path.to_string_lossy(), &bytes).map_err(|e| EngineError::Other(e.to_string()))?;
     flatten_rgba(&imported.document)
 }
@@ -232,8 +225,8 @@ fn add_layer_above(doc: &mut Document, active: &mut Option<LayerId>, layer: Laye
     id
 }
 
-/// The stroke's coverage (brush footprint) from `points` and the brush params.
-/// Brush coverage used by the removal preview and the final command.
+/// The stroke's coverage (brush footprint) from `points` and the brush params, used by the
+/// removal preview and the final command.
 pub fn stroke_mask(s: &Session, p: &Value, cmd: &str) -> Result<(Rect, Vec<f32>)> {
     let pts: Vec<StrokePoint> = p
         .get("points")
@@ -267,10 +260,11 @@ fn mask_index(width: u32, x: u32, y: u32) -> usize {
     y as usize * width as usize + x as usize
 }
 
-#[test]
-#[cfg(target_pointer_width = "64")]
-fn ds_finding_mask_index_exceeds_u32_without_wrapping() {
-    assert_eq!(mask_index(70_000, 69_999, 69_999), 4_899_999_999usize);
+/// The part of a full-document `mask` inside `region`, as the model's mask image.
+fn region_mask(mask: &[u8], size: Size, region: Rect) -> GrayImage {
+    GrayImage::from_fn(region.width(), region.height(), |x, y| {
+        Luma([mask[(region.y0 as usize + y as usize) * size.width as usize + region.x0 as usize + x as usize]])
+    })
 }
 
 /// The removal area: stroke coverage, else the selection. Returns (bbox, full-doc mask).
@@ -346,9 +340,7 @@ fn ai_remove(s: &mut Session, p: &Value) -> Result<Value> {
         true,
         move |ctx| {
             let rgb = composite_frame(&doc, region)?;
-            let local = GrayImage::from_fn(region.width(), region.height(), |x, y| {
-                Luma([mask[(region.y0 as usize + y as usize) * size.width as usize + region.x0 as usize + x as usize]])
-            });
+            let local = region_mask(&mask, size, region);
             let out = bridged(ctx, |ctl| li_ai::service().remove_patch_frame(&rgb, &local, &engine, seed, ctl))?;
             // Only the cleaned selection changed; its coverage becomes the new layer's alpha.
             let cleaned = li_ai::imaging::clean_selection_mask(&local);
@@ -412,9 +404,7 @@ fn generative_fill(s: &mut Session, p: &Value) -> Result<Value> {
         true,
         move |ctx| {
             let rgb = composite_frame(&doc, region)?;
-            let local = GrayImage::from_fn(region.width(), region.height(), |x, y| {
-                Luma([mask[(region.y0 as usize + y as usize) * size.width as usize + region.x0 as usize + x as usize]])
-            });
+            let local = region_mask(&mask, size, region);
             let out = bridged(ctx, |ctl| li_ai::service().fill_frame(&rgb, &local, &prompt, seed, ctl))?;
             surface_from(&doc, region, &out, |x, y| local.get_pixel(x, y)[0] as f32 / 255.0)
         },
@@ -507,8 +497,9 @@ fn enhance(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let doc = s.active().ok_or(EngineError::NoDocument)?.doc.clone();
     let (sw, sh) = (doc.size.width, doc.size.height);
+    let dim = |key: &str, v: u64| u32::try_from(v).map_err(|_| bad(CMD, &format!("`{key}` = {v} is too large")));
     let (mut w, mut h) = match (p.get("width").and_then(Value::as_u64), p.get("height").and_then(Value::as_u64)) {
-        (Some(w), Some(h)) => (w as u32, h as u32),
+        (Some(w), Some(h)) => (dim("width", w)?, dim("height", h)?),
         _ => {
             let factor = p.get("scale").and_then(Value::as_f64).unwrap_or(2.0).clamp(1.1, 4.0);
             ((sw as f64 * factor) as u32, (sh as f64 * factor) as u32)
@@ -730,6 +721,13 @@ mod tests {
         assert_ne!(flatten_rgba(&untagged).unwrap(), expected, "fixture distinguishes the document's CMYK context");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn ai_file_references_refuse_device_paths() {
+        let err = file_rgba_srgb(std::path::Path::new("/dev/null")).unwrap_err().to_string();
+        assert!(err.contains("device"), "{err}");
+    }
+
     #[test]
     fn ai_colour_tagged_file_references_match_open_document_and_generated_placement() {
         let doc = colour_document(photocraft_cms::Builtin::LinearSrgb, [0.5, 0.25, 0.0, 0.5]).unwrap();
@@ -759,7 +757,13 @@ mod tests {
     }
 
     #[test]
-    fn final_review_bridge_stops_on_unwind_and_preserves_results() {
+    #[cfg(target_pointer_width = "64")]
+    fn mask_index_exceeds_u32_without_wrapping() {
+        assert_eq!(mask_index(70_000, 69_999, 69_999), 4_899_999_999usize);
+    }
+
+    #[test]
+    fn bridge_stops_on_unwind_and_preserves_results() {
         let ctx = JobCtl::new();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _: Result<()> = bridged(&ctx, |_| {
@@ -817,6 +821,15 @@ mod tests {
     }
 
     #[test]
+    fn enhance_rejects_sizes_beyond_u32_instead_of_wrapping() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 67, "height": 49})).unwrap();
+        let huge = (1u64 << 32) + 10;
+        let err = s.execute("ai.enhance", json!({"width": huge, "height": huge})).unwrap_err();
+        assert!(matches!(&err, EngineError::BadParams { msg, .. } if msg.contains("`width`")), "{err}");
+    }
+
+    #[test]
     fn placed_generated_images_keep_their_generation_settings() {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let path = std::env::temp_dir().join(format!("pc-generated-{}-{stamp}.png", std::process::id()));
@@ -836,20 +849,9 @@ mod tests {
 
     /// The real flows against the mock ComfyUI: a stroke becomes an "AI Remove" layer, Generative
     /// Fill adds a layer, Enhance opens a document.
-    /// Like the UI's mock-server tests, skip when the sandbox denies local sockets.
     #[test]
     fn ai_commands_against_the_mock_server() {
-        let server = match li_ai::mock::MockComfy::start() {
-            Ok(server) => server,
-            Err(e)
-                if e.kind() == std::io::ErrorKind::PermissionDenied
-                    || e.get_ref().and_then(|e| e.downcast_ref::<std::io::Error>()).is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) =>
-            {
-                eprintln!("skipped: sandbox denies sockets for the mock HTTP server");
-                return;
-            }
-            Err(e) => panic!("mock server: {e}"),
-        };
+        let server = li_ai::mock::MockComfy::start().expect("mock ComfyUI server");
         server.delay_ms.store(10, Ordering::SeqCst);
         li_ai::set_service_override(Some(server.host().to_owned()));
         let mut s = Session::new();
@@ -959,7 +961,7 @@ fn lama_real_rtx5090_patch_undo_redo_parity() {
 mod deep_document_tests {
     use super::*;
 
-    /// A 16-bit sRGB document holding a deep gradient: about six 8-bit levels across 512 px.
+    /// An sRGB document of the given depth holding a deep gradient: about six 8-bit levels across 512 px.
     fn deep_document(sample: SampleType, fmt: PixelFormat) -> Document {
         let mut doc = Document::new("Deep", Size::new(512, 2), ColorMode::Rgb, sample);
         doc.icc_profile = Some(photocraft_cms::Builtin::Srgb.profile().to_bytes());
@@ -980,15 +982,6 @@ mod deep_document_tests {
             let before = surface_from(&doc, rect, &RgbFrame::from_rgb8(&composite_frame(&doc, rect).unwrap().to_rgb8()), |_, _| 1.0).unwrap().read_region(rect);
             let after = surface_from(&doc, rect, &composite_frame(&doc, rect).unwrap(), |_, _| 1.0).unwrap().read_region(rect);
             let err = |v: &[f32]| v.iter().zip(&source).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max) * 65535.0;
-            let levels = |v: &[f32]| v.as_chunks::<4>().0.iter().map(|p| (p[0] * 65535.0).round() as u32).collect::<std::collections::BTreeSet<_>>().len();
-            eprintln!(
-                "editor AI boundary {sample:?}: max error before {:.1}, after {:.2} 16-bit levels; distinct red levels before {}, after {} (source {})",
-                err(&before),
-                err(&after),
-                levels(&before),
-                levels(&after),
-                levels(&source)
-            );
             assert!(err(&after) <= 1.0, "{sample:?}: no 8-bit step remains ({})", err(&after));
             assert!(err(&before) > 50.0);
         }

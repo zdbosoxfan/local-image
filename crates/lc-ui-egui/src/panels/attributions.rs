@@ -1,13 +1,34 @@
 //! Settings › Attributions and About › Attributions: the shared page of [`li_attributions`] (every
-//! project, model, asset and crate Local Image uses, with licences), with links opened through
-//! this app's link service. Automation ids: `field:attributionsSearch` and `attribution:{name}`
-//! for each entry drawn.
+//! project, model, asset and crate Local Image uses, with licences), and About › Contributors and
+//! Models from [`li_attributions::credits`], with links opened through this app's link service.
+//! Automation ids: `field:attributionsSearch`, `attribution:{name}` for each entry drawn, and
+//! `button:creditsGrabBag` / `button:creditsTable`.
 
 use crate::LightcraftApp;
 
 /// State keys of the two places the page appears.
 pub const SETTINGS: &str = "lc-settings";
 pub const ABOUT: &str = "lc-about";
+
+/// Height of the About window's scrolling credits lists (the dialog is a fixed-size, centred window).
+const CREDITS_HEIGHT: f32 = 360.0;
+
+/// About › Contributors.
+pub fn contributors(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    let out = li_attributions::credits::contributors(ui, CREDITS_HEIGHT);
+    if let Some(r) = out.grab_bag {
+        crate::widgets::register(ui.ctx(), "button:creditsGrabBag", r);
+    }
+    if let Some(r) = out.table {
+        crate::widgets::register(ui.ctx(), "button:creditsTable", r);
+    }
+    open(app, out.open_url);
+}
+
+/// About › Models.
+pub fn models(ui: &mut egui::Ui) {
+    li_attributions::credits::models(ui, CREDITS_HEIGHT);
+}
 
 /// Draw the page; `salt` is [`SETTINGS`] or [`ABOUT`].
 pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, salt: &str) {
@@ -19,7 +40,11 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, salt: &str) {
     for (name, rect) in out.rows {
         crate::widgets::register(ui.ctx(), format!("attribution:{name}"), rect);
     }
-    if let Some(url) = out.open_url
+    open(app, out.open_url);
+}
+
+fn open(app: &mut LightcraftApp, url: Option<String>) {
+    if let Some(url) = url
         && let Err(e) = crate::links::open(app, &url)
     {
         log::warn!("could not open {url}: {e}");

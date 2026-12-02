@@ -43,7 +43,8 @@
 	Exported {} point curve preset{}	Export de {} préréglage{} de courbe de points
 	Exported {} preset{}	Export de {} préréglage{}
 	Exporting {} of {total}	Export en cours : {} sur {total}
-	Filter bar — {active} active filter{}	Barre de filtres — {active} filtre{} actif(s)
+	Filter bar — {active} active filter	Barre de filtres — {active} filtre actif
+	Filter bar — {active} active filters	Barre de filtres — {active} filtres actifs
 	Follows {name}	Suit {name}
 	Healed {n} dust spot{}	Correction de {n} tache{} de poussière
 	Import cancelled · {} photo{} added	Import annulé · {} photo{} ajoutée(s)
@@ -53,6 +54,7 @@
 	Imported {} photo{}	Import de {} photo{}
 	Label Set: {name}	Jeu d’étiquettes : {name}
 	Learned from {n} corrections	Appris de {n} corrections
+	Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.	Local Image ne peut pas encore décoder cette variante RAW ({}). Vous modifiez l’aperçu JPEG intégré de l’appareil photo, qui inclut déjà le style d’image (par ex. monochrome) et la balance des blancs de l’appareil.
 	Matches: {}	Correspondances : {}
 	Merging… {stage} {:.0}%	Fusion en cours… {stage} {:.0} %
 	Move {what} to Recently Deleted?	Déplacer {what} vers Supprimées récemment ?
@@ -132,7 +134,8 @@
 	· {dups} already in the library	· {dups} déjà dans la bibliothèque
 	· {n} photo{}	· {n} photo{}
 	… and {more} more	… et {more} autres
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n} modification(s){0:.0} en mémoire, non écrite(s) sur le disque : {e}\nLocal Image réessaie automatiquement ; quitter maintenant les ferait perdre.{1:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n} modification en mémoire, non écrite sur le disque : {e}\nLocal Image réessaie automatiquement ; quitter maintenant la ferait perdre.
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n} modifications en mémoire, non écrites sur le disque : {e}\nLocal Image réessaie automatiquement ; quitter maintenant les ferait perdre.
 	{start}–{end} · {n} photos	{start}–{end} · {n} photos
 	Skipped {n} headshots without exactly one face	Skipped {n} headshots without exactly one face
 	Faces: {done} of {total}	Faces: {done} of {total}
@@ -161,3 +164,26 @@
 	{} HDR merges added	{} fusion(s) HDR ajoutée(s)
 	{} photos · exposures {} EV	{} photos · expositions {} EV
 	{groups} bracket sets · {skipped} ungrouped photos	{groups} série(s) de bracketing · {skipped} photo(s) non groupée(s)
+	{task} cancelled	{task} : annulé
+	{task} failed	{task} : échec
+	Assisted Culling complete: {scored} scored, {failed} failed	Sélection assistée terminée : {scored} notée(s), {failed} en échec
+	Couldn't open Compositing: {e}	Impossible d’ouvrir le compositing : {e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count} photos comportent un travail de compositing non enregistré, que cette exportation laisse de côté. Enregistrez-le d'abord dans le compositing.
+	{count} files already exist in the destination. What should the export do?	{count} fichiers existent déjà dans la destination. Que doit faire l'exportation ?
+	Moved; {n} photo(s) relinked	Déplacé ; {n} photo(s) reliée(s)
+	{op}{label} (inverted)	{op}{label} (inversé)
+	{n} samples	{n} échantillons
+	Pet Eye {i} of {n}	Œil d'animal {i} sur {n}
+	Red Eye {i} of {n}	Yeux rouges {i} sur {n}
+	Virtual copy “{name}” of {of}	Copie virtuelle « {name} » de {of}
+	Focus {score:.0}	Netteté {score:.0}
+	{percent:.0}% clipped	{percent:.0} % écrêté
+	{pid} (missing)	{pid} (manquant)
+	GPU: {name}	GPU : {name}
+	{path}  (library default)	{path}  (par défaut de la bibliothèque)
+	Smart previews folder changed; moved {n}	Dossier des aperçus intelligents modifié ; {n} déplacés
+	Smart previews folder changed; deleted {n}	Dossier des aperçus intelligents modifié ; {n} supprimés
+	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	1 modification n'a pas pu être écrite sur le disque : {e}\nSi vous quittez maintenant, elle sera perdue.
+	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	{n} modifications n'ont pas pu être écrites sur le disque : {e}\nSi vous quittez maintenant, elles seront perdues.
+	{name} — show their photos	{name} — afficher ses photos
+	Showing recent results; {n} older notices were removed from this session history.	Résultats récents affichés ; {n} notifications plus anciennes ont été retirées de l'historique de cette session.

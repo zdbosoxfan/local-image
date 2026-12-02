@@ -1,5 +1,5 @@
 //! Channel display on the canvas: alpha / spot / Quick Mask colour overlays, single colour
-//! channel views (grayscale) and hidden colour channels.
+//! channel views (grayscale, or tinted under Show Channels in Color) and hidden colour channels.
 //!
 //! The document composite (GPU or CPU) is untouched. When the Channels panel shows anything other
 //! than the plain composite, one extra texture is drawn over it: transparent overlay pixels when
@@ -111,8 +111,10 @@ pub fn render(doc: &Document, v: &ChannelView, r: Rect, factor: u32, in_color: b
                 }
                 for (k, x) in native[..colors].iter_mut().enumerate() {
                     if !v.color_visible(k) {
-                        // Hidden channels contribute nothing (Lab: neutral a/b).
-                        *x = if mode == ColorMode::Lab && k > 0 { 0.5 } else { 0.0 };
+                        // Hidden channels contribute nothing (Lab: neutral a/b, and a neutral
+                        // Lightness under Show Channels in Color, so an isolated a/b channel
+                        // tints over mid gray instead of black, as Photoshop does).
+                        *x = if mode == ColorMode::Lab && (k > 0 || in_color) { 0.5 } else { 0.0 };
                     }
                 }
                 let c = to_rgba(&fmt, &native);
@@ -177,6 +179,24 @@ fn mask_px(s: &Surface, r: Rect, factor: u32, color: impl Fn(f32) -> Color32 + S
     px
 }
 
+/// A Channels panel thumbnail pixel of colour channel `k` whose lightness is `byte` (255 = full
+/// light, no ink). Show Channels in Color tints RGB channels from black to their primary and CMYK
+/// inks from white to the ink, as Photoshop does; otherwise, and for other channels, gray.
+pub(crate) fn thumb_tint(mode: ColorMode, k: usize, byte: u8, in_color: bool) -> Color32 {
+    if !in_color {
+        return Color32::from_gray(byte);
+    }
+    match (mode, k) {
+        (ColorMode::Rgb, 0) => Color32::from_rgb(byte, 0, 0),
+        (ColorMode::Rgb, 1) => Color32::from_rgb(0, byte, 0),
+        (ColorMode::Rgb, 2) => Color32::from_rgb(0, 0, byte),
+        (ColorMode::Cmyk, 0) => Color32::from_rgb(byte, 255, 255),
+        (ColorMode::Cmyk, 1) => Color32::from_rgb(255, byte, 255),
+        (ColorMode::Cmyk, 2) => Color32::from_rgb(255, 255, byte),
+        _ => Color32::from_gray(byte),
+    }
+}
+
 /// A float in 0..=1 as an 8-bit channel value.
 fn q(x: f32) -> u8 {
     (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
@@ -200,7 +220,10 @@ pub fn ensure(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize) -> Optio
         }
         return None;
     }
-    let in_color = false;
+    // Interface ▸ Show Channels in Color tints single colour channel views on the canvas as well
+    // as the panel thumbnails (#2385). The view key carries the flag, so toggling it rebuilds the
+    // texture.
+    let in_color = app.session.prefs().interface.show_channels_in_color;
     let key = view_key(&view, in_color);
     // Never exceed what the GPU accepts (egui panics on oversized textures).
     let max_side = (ctx.input(|i| i.max_texture_side) as u32).clamp(256, MAX_SIDE);
@@ -337,6 +360,92 @@ mod tests {
             }
             println!("24 MP mask view {mode}: {best:.1} ms (render at 1/{factor})");
         }
+    }
+
+    /// Interface ▸ Show Channels in Color (#2385): a solo RGB / CMYK channel tints the canvas
+    /// instead of staying gray, like the panel thumbnails.
+    #[test]
+    fn show_channels_in_color_tints_the_canvas() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 4, "height": 4, "mode": "rgb"})).unwrap();
+        s.execute("edit.fill", json!({"color": "#4080c0"})).unwrap();
+        s.execute("channel.target", json!({"channel": "green"})).unwrap();
+        let st = s.active().unwrap();
+        assert_eq!(render(&st.doc, &st.channel_view, st.doc.bounds(), 1, true).unwrap()[0], Color32::from_rgb(0, 128, 0));
+
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 4, "height": 4, "mode": "cmyk"})).unwrap();
+        s.execute("edit.fill", json!({"color": "#4080c0"})).unwrap();
+        s.execute("channel.target", json!({"channel": "cyan"})).unwrap();
+        let st = s.active().unwrap();
+        let px = render(&st.doc, &st.channel_view, st.doc.bounds(), 1, true).unwrap()[0];
+        assert!(px.r() < 100 && px.g() > 150 && px.b() > 150, "cyan ink, not gray: {px:?}");
+        let gray = render(&st.doc, &st.channel_view, st.doc.bounds(), 1, false).unwrap()[0];
+        assert_eq!(gray.r(), gray.g(), "off stays grayscale");
+    }
+
+    /// Lab: a and b tint over a neutral Lightness; Lightness itself stays gray (Adobe's exception).
+    #[test]
+    fn show_channels_in_color_lab_lightness_stays_gray() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 4, "height": 4, "mode": "lab"})).unwrap();
+        // Strongly positive a*, so the isolated a channel is a clear magenta tint.
+        s.execute("edit.fill", json!({"color": "#ff0080"})).unwrap();
+        let b = s.active().unwrap().doc.bounds();
+        s.execute("channel.target", json!({"channel": {"color": 0}})).unwrap();
+        let st = s.active().unwrap();
+        let px = render(&st.doc, &st.channel_view, b, 1, true).unwrap()[0];
+        let spread = px.r().max(px.g().max(px.b())) as i32 - px.r().min(px.g().min(px.b())) as i32;
+        assert!(spread <= 3, "Lightness stays gray: {px:?}");
+        s.execute("channel.target", json!({"channel": {"color": 1}})).unwrap();
+        let st = s.active().unwrap();
+        let px = render(&st.doc, &st.channel_view, b, 1, true).unwrap()[0];
+        let mean = (px.r() as i32 + px.g() as i32 + px.b() as i32) / 3;
+        assert!((88..=168).contains(&mean), "a channel sits over mid-gray Lightness, not black: {px:?}");
+        assert!(px.r() as i32 > px.g() as i32 + 60, "a channel is tinted toward magenta: {px:?}");
+    }
+
+    #[test]
+    fn thumb_tint_takes_rgb_from_black_and_cmyk_inks_from_white() {
+        assert_eq!(thumb_tint(ColorMode::Rgb, 0, 255, true), Color32::from_rgb(255, 0, 0));
+        assert_eq!(thumb_tint(ColorMode::Rgb, 2, 0, true), Color32::BLACK);
+        // CMYK: no ink is white, full ink is the ink's colour; K stays gray.
+        assert_eq!(thumb_tint(ColorMode::Cmyk, 0, 255, true), Color32::WHITE);
+        assert_eq!(thumb_tint(ColorMode::Cmyk, 0, 0, true), Color32::from_rgb(0, 255, 255));
+        assert_eq!(thumb_tint(ColorMode::Cmyk, 1, 0, true), Color32::from_rgb(255, 0, 255));
+        assert_eq!(thumb_tint(ColorMode::Cmyk, 2, 0, true), Color32::from_rgb(255, 255, 0));
+        assert_eq!(thumb_tint(ColorMode::Cmyk, 3, 0, true), Color32::BLACK);
+        assert_eq!(thumb_tint(ColorMode::Grayscale, 0, 77, true), Color32::from_gray(77));
+        assert_eq!(thumb_tint(ColorMode::Rgb, 0, 77, false), Color32::from_gray(77));
+    }
+
+    /// The panel thumbnails are cached per preference value, so toggling it rebuilds them.
+    #[test]
+    fn channel_thumbs_honour_show_channels_in_color() {
+        let mut app = PhotocraftApp::new(Session::new(), crate::Services::default());
+        app.run("file.new", json!({"width": 8, "height": 8})).unwrap();
+        let ctx = egui::Context::default();
+        let gray = app.channel_thumbs(&ctx);
+        app.session.execute("prefs.set", json!({"values": {"interface.showChannelsInColor": true}})).unwrap();
+        let color = app.channel_thumbs(&ctx);
+        assert_eq!(gray.len(), color.len());
+        assert_ne!(gray[2], color[2], "the green channel thumbnail is rebuilt");
+    }
+
+    /// The canvas texture cache is keyed by the preference, so toggling it rebuilds the view.
+    #[test]
+    fn ensure_honours_show_channels_in_color() {
+        let mut app = PhotocraftApp::new(Session::new(), crate::Services::default());
+        app.run("file.new", json!({"width": 8, "height": 8})).unwrap();
+        app.sync_views();
+        app.run("channel.target", json!({"channel": "green"})).unwrap();
+        let ctx = egui::Context::default();
+        assert!(ensure(&mut app, &ctx, 0).is_some());
+        let key_off = app.channel_views.values().next().unwrap().key;
+        app.session.execute("prefs.set", json!({"values": {"interface.showChannelsInColor": true}})).unwrap();
+        assert!(ensure(&mut app, &ctx, 0).is_some());
+        let key_on = app.channel_views.values().next().unwrap().key;
+        assert_ne!(key_off, key_on, "the preference changes the cached view key");
     }
 
     #[test]
