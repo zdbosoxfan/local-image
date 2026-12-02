@@ -138,6 +138,11 @@ const MODULES: &[Module] = &[
         entries: &["main", "select_colour"],
     },
     Module {
+        src: include_str!("wgsl/present.wgsl"),
+        bindings: &[("src", false, "u32"), ("bins", true, "atomic<u32>"), ("dst", true, "u32")],
+        entries: &["present_view"],
+    },
+    Module {
         src: include_str!("wgsl/blur.wgsl"),
         bindings: &[("src", false, "f32"), ("dst", true, "f32")],
         entries: &["box_h", "box_v", "conv_h", "conv_v", "extrema", "mean_box"],

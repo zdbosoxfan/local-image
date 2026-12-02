@@ -752,6 +752,7 @@ impl RenderJob {
                 }
                 if let Some((cache, key)) = &self.view_cache
                     && self.request.quality == Quality::Full
+                    && !rendered.on_gpu()
                 {
                     cache.put_deferred_at(self.cache_generation, *key, Arc::new(rendered.image.clone()));
                 }

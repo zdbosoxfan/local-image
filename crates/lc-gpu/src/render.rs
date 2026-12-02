@@ -26,6 +26,8 @@ pub struct GpuStages {
     source: Mutex<Option<Source>>,
     primary_dispatches: std::sync::atomic::AtomicUsize,
     stack_renders: Mutex<(usize, usize)>,
+    /// The last view draft rendered for display on the GPU ([`RenderRequest::to_texture`]).
+    view: Mutex<Option<wgpu::Texture>>,
 }
 
 type CapturedSource = (CaptureParams, Option<Arc<lightcraft_pipeline::ClipConfidence>>, Arc<Buf>);
@@ -215,10 +217,38 @@ impl GpuStages {
         total
     }
 
-    /// Drop everything (e.g. when memory is needed).
+    /// Drop everything (e.g. when memory is needed). A view texture on screen stays alive with
+    /// the frontend's reference.
     pub fn clear(&self) {
         self.lock().clear();
         *self.source.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.view.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// The texture of the last view draft rendered for display ([`RenderRequest::to_texture`]).
+    pub fn view_texture(&self) -> Option<wgpu::Texture> {
+        self.view.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The view texture for a `w × h` draft: the last one when it has that size.
+    fn view_target(&self, gpu: &Gpu, w: usize, h: usize) -> wgpu::Texture {
+        let mut view = self.view.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = view.as_ref().filter(|t| (t.width() as usize, t.height() as usize) == (w, h)) {
+            return t.clone();
+        }
+        let t = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("develop view"),
+            size: wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            // the bytes an uploaded egui image holds: sRGB-encoded, sampled as linear light
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        *view = Some(t.clone());
+        t
     }
 
     pub(crate) fn try_clear(&self) -> bool {
@@ -230,6 +260,9 @@ impl GpuStages {
         };
         entries.clear();
         *source = None;
+        if let Ok(mut view) = self.view.try_lock() {
+            *view = None;
+        }
         true
     }
 
@@ -336,6 +369,19 @@ impl<'a> Cx<'a> {
     pub fn copy_into(&mut self, src: &Buf, dst: &Buf, offset: usize) {
         let enc = self.enc.get_or_insert_with(|| self.gpu.encoder());
         enc.copy_buffer_to_buffer(src.raw(), 0, dst.raw(), (offset * 4) as u64, (src.len * 4) as u64);
+    }
+
+    /// Copy `b`, rows of `stride` RGBA8 pixels, into all of `tex` (recorded).
+    pub fn copy_to_texture(&mut self, b: &Buf, stride: usize, tex: &wgpu::Texture) {
+        let enc = self.enc.get_or_insert_with(|| self.gpu.encoder());
+        enc.copy_buffer_to_texture(
+            wgpu::TexelCopyBufferInfo {
+                buffer: b.raw(),
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride as u32 * 4), rows_per_image: None },
+            },
+            tex.as_image_copy(),
+            tex.size(),
+        );
     }
 
     pub fn read_rgb(&mut self, b: &Buf, w: usize, h: usize) -> RgbFrame {
@@ -964,6 +1010,12 @@ pub fn render(
 
     // 5. per-pixel stage
     let (out, masks) = finish_pass(&mut cx, &prepared_lin, &prep, &plan, info, req, stage_masks, FinishMode::Display, fault, None);
+    if let Some(stages) = stages.filter(|_| req.to_texture && req.depth == lightcraft_pipeline::OutputDepth::U8 && req.overlay == lightcraft_pipeline::Overlay::None)
+    {
+        let r = present(&mut cx, &out, w, h, stages);
+        lap("finish + present", &mut t, &mut cx);
+        return r;
+    }
     // the alpha a mask overlay shows: copied out before the readback below submits
     let overlay_mask = if let Some(skin) = req.overlay.skin(s).filter(|skin| skin.reference.is_some()) {
         Some(Ok(skin_range(&mut cx, &prepared_lin, skin, n, (s.light.exposure as f32).exp2())))
@@ -1020,6 +1072,40 @@ pub fn render(
     });
     lightcraft_pipeline::visualize::apply(&mut image, req.overlay, &plan, overlay_mask.as_ref());
     Some(Rendered { image, histogram, deep })
+}
+
+/// Words `present_view` counts into: R, G, B and luma bins, the sample count, unwritten pixels.
+const PRESENT_BINS: usize = 4 * Histogram::BINS + 2;
+
+/// Put the view draft `out` (`w × h` RGBA8) into the view texture of `stages`. Only its
+/// histogram is read back, with the checks the readback path makes on the pixels.
+fn present(cx: &mut Cx<'_>, out: &Buf, w: usize, h: usize, stages: &GpuStages) -> Option<Rendered> {
+    let n = w * h;
+    let stride = w.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize / 4);
+    let rows = cx.gpu.buffer(stride * h);
+    let bins = cx.zeroed(PRESENT_BINS);
+    let step = li_raster::histogram::preview_stride(n) as u32;
+    cx.run("present_view", &[w as u32, h as u32, stride as u32, step], &[Some(out), Some(&bins), Some(&rows)], groups2(w, h, [16, 16]));
+    let bins: Vec<u32> = cx.read(&bins, PRESENT_BINS);
+    if crate::ctx::failed() {
+        return None;
+    }
+    let unwritten = bins[PRESENT_BINS - 1];
+    if unwritten > 0 {
+        fail(FailKind::Fatal, format!("the GPU returned an incomplete image ({unwritten} of {n} pixels unwritten)"));
+        return None;
+    }
+    let channel = |c: usize| bins[c * Histogram::BINS..(c + 1) * Histogram::BINS].to_vec();
+    let histogram = Histogram { r: channel(0), g: channel(1), b: channel(2), luma: channel(3), total: bins[PRESENT_BINS - 2] };
+    if n >= 4096 && [&histogram.r, &histogram.g, &histogram.b].iter().all(|c| c.first() == Some(&histogram.total)) {
+        fail(FailKind::Blank, "the GPU result is entirely black; rendering it on the CPU to be sure".into());
+        return None;
+    }
+    // copied only once checked: the texture may be the one on screen
+    let target = stages.view_target(cx.gpu, w, h);
+    cx.copy_to_texture(&rows, stride, &target);
+    cx.flush();
+    Some(Rendered { image: Rgba8 { width: w, height: h, data: Vec::new() }, histogram, deep: None })
 }
 
 fn source_buffer(cx: &mut Cx<'_>, src: &Arc<RgbFrame>, capture: Option<CaptureParams>, stages: Option<&GpuStages>, info: &SourceInfo) -> Arc<Buf> {
