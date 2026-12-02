@@ -1243,7 +1243,7 @@ fn birefnet_needs_onnx_runtime_and_says_why_without_it() {
         (None, Ok(_)) => panic!("BiRefNet ran without ONNX Runtime"),
         (Some(_), loaded) => assert!(loaded.is_ok(), "ONNX Runtime opens a plain model"),
     }
-    assert_eq!(masking_unavailable().is_some(), ort::runtime().is_none());
+    assert_eq!(onnx_runtime_missing().is_some(), ort::runtime().is_none());
     let _ = std::fs::remove_dir_all(dir);
 }
 

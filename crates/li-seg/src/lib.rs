@@ -1148,8 +1148,9 @@ pub fn shared(models_dir: &Path) -> Result<Option<Segmenter>> {
     active(Group::Subject, models_dir).map_or(Ok(None), |a| cached(a, &SUBJECT))
 }
 
-/// Why the masking models cannot run on this computer (they need ONNX Runtime), or `None`.
-pub fn masking_unavailable() -> Option<String> {
+/// Why the models that run on ONNX Runtime only (Subject, AI Remove) cannot run on this
+/// computer, or `None` when they can.
+pub fn onnx_runtime_missing() -> Option<String> {
     ort::required().err().map(|e| format!("Needs ONNX Runtime: {e:#}"))
 }
 
