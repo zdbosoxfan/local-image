@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use egui::containers::menu::{MenuState, SubMenu, SubMenuButton};
 use egui::{Rect, Vec2, vec2};
+use li_seg::landscape::{Class, Offer};
 use lightcraft_develop::{KINDS, MaskKind, MaskOp, MaskShape};
 use serde_json::{Value, json};
 
@@ -189,17 +190,20 @@ fn landscape(app: &mut LightcraftApp, ui: &mut egui::Ui, kind: &MaskKind, id: &s
     let shown = SubMenu::new().show(ui, &r, |ui| {
         ui.set_min_width(170.0);
         let mut chose = false;
-        for (class, share) in offers {
-            let made = if class == "sky" { lightcraft_develop::mask_kind::kind("sky") } else { Some(kind) };
+        for Offer { class, share } in offers {
+            let (made, params) = match class {
+                Class::Sky => (lightcraft_develop::mask_kind::kind("sky"), json!({})),
+                Class::Part(part) => (Some(kind), json!({"class": part.key()})),
+            };
             let Some(made) = made else { continue };
-            let label = li_i18n::library::t(li_seg::landscape::label_of(&class).unwrap_or(&class));
+            let label = li_i18n::library::t(class_label(class));
             let button = li_commands::widgets::menu_row_button(ui, label).shortcut_text(format!("{} %", ((share * 100.0).round() as u32).max(1)));
             let r = li_commands::widgets::command_menu_item(ui, button, label, true, None, |_, _, _, _| {});
-            register(ui.ctx(), format!("maskLandscape:{class}"), r.rect);
+            register(ui.ctx(), format!("maskLandscape:{}", class.key()), r.rect);
             gutter_icon(ui, &r, made.icon);
             if r.clicked() {
                 app.ui.mask.landscape = None;
-                make(app, ui.ctx(), made, to, if made.id == "sky" { json!({}) } else { json!({"class": class}) });
+                make(app, ui.ctx(), made, to, params);
                 chose = true;
             }
         }
@@ -213,6 +217,14 @@ fn landscape(app: &mut LightcraftApp, ui: &mut egui::Ui, kind: &MaskKind, id: &s
         f.open = true;
     }
     shown.is_some_and(|s| s.inner)
+}
+
+/// What the menus call a class Landscape offers ("Sky", "Water").
+pub(crate) fn class_label(class: Class) -> &'static str {
+    match class {
+        Class::Sky => "Sky",
+        Class::Part(part) => part.label(),
+    }
 }
 
 /// The Landscape row of a menu adding `to` pressed (`pass`: the frame's): the model offered when

@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use li_seg::landscape::{Class, Offer, Part};
 use lightcraft_catalog::PhotoId;
 use lightcraft_develop::MaskOp;
 use lightcraft_geom::Point;
@@ -137,8 +138,8 @@ pub struct LandscapeFind {
     pub photo: PhotoId,
     /// Where the class chosen goes: where Landscape was chosen, in a menu or before the download.
     pub(crate) to: AddTo,
-    /// What it found: (class, share of the frame), the largest first; `None` while it runs.
-    pub offers: Option<Vec<(String, f32)>>,
+    /// What it found, the largest first; `None` while it runs.
+    pub offers: Option<Vec<Offer>>,
     /// The offers' submenu opens by itself the first time it is drawn.
     pub open: bool,
     /// The last pass an Add Shape menu drew the Landscape row on (`None`: started by Continue in
@@ -367,9 +368,7 @@ impl LightcraftApp {
     pub(crate) fn find_landscape(&mut self, to: AddTo, seen: Option<u64>) -> Result<(), String> {
         let photo = self.session.active().ok_or("no active photo")?;
         let r = self.run("mask.landscape.find", serde_json::json!({}))?;
-        let offers = r["offers"]
-            .as_array()
-            .map(|list| list.iter().filter_map(|o| Some((o["class"].as_str()?.to_string(), o["share"].as_f64()? as f32))).collect());
+        let offers = r["offers"].as_array().map(|list| list.iter().filter_map(offer_of).collect());
         self.ui.mask.landscape = Some(LandscapeFind { photo, to, offers, open: true, seen });
         Ok(())
     }
@@ -384,7 +383,7 @@ impl LightcraftApp {
         if f.offers.is_none()
             && let Some(o) = offers.filter(|o| o.photo == f.photo)
         {
-            f.offers = Some(o.offers.iter().map(|o| (o.class.key().to_string(), o.share)).collect());
+            f.offers = Some(o.offers);
         }
         let f = f.clone();
         let closed = f.seen.is_some_and(|seen| seen + 1 < ctx.cumulative_pass_nr());
@@ -401,7 +400,7 @@ impl LightcraftApp {
         } else if let Some(offers) = f.offers.filter(|_| f.seen.is_none() && !self.add_shape_shown()) {
             self.ui.mask.landscape = None;
             let found: Vec<String> =
-                offers.iter().map(|(class, _)| li_i18n::library::t(li_seg::landscape::label_of(class).unwrap_or(class)).to_lowercase()).collect();
+                offers.iter().map(|o| li_i18n::library::t(crate::panels::masking::add::class_label(o.class)).to_lowercase()).collect();
             let text = li_i18n::library::t("Landscape found {found}: choose Landscape again to add one.").replace("{found}", &found.join(", "));
             self.toast_for(ctx, text, 6.0);
         }
@@ -475,6 +474,15 @@ impl LightcraftApp {
             _ => Ok(Value::Null),
         }
     }
+}
+
+/// One offer in `mask.landscape.find`'s reply.
+fn offer_of(o: &Value) -> Option<Offer> {
+    let class = match o["class"].as_str()? {
+        "sky" => Class::Sky,
+        key => Class::Part(Part::of_key(key)?),
+    };
+    Some(Offer { class, share: o["share"].as_f64()? as f32 })
 }
 
 #[cfg(test)]
