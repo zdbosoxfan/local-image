@@ -666,7 +666,7 @@ mod thumb_tests {
 
     fn mask(shapes: Vec<(MaskOp, MaskShape)>) -> Mask {
         Mask {
-            components: shapes.into_iter().map(|(op, shape)| MaskComponent { name: None, op, invert: false, shape }).collect(),
+            components: shapes.into_iter().map(|(op, shape)| MaskComponent { enabled: true, name: None, op, invert: false, shape }).collect(),
             ..Default::default()
         }
     }
@@ -694,7 +694,7 @@ mod thumb_tests {
         hole.invert = true;
         assert_eq!(coverage(&hole, p(0.5, 0.5), 1.5), Some(1.0));
         // image-dependent masks don't pretend: the row shows their kind icon instead
-        assert_eq!(coverage(&mask(vec![(MaskOp::Add, MaskShape::Sky { seg: None })]), p(0.5, 0.5), 1.5), None);
+        assert_eq!(coverage(&mask(vec![(MaskOp::Add, MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] })]), p(0.5, 0.5), 1.5), None);
     }
 }
 
@@ -710,8 +710,14 @@ fn mixed_mask_badge_uses_image_dependent_component() {
     use lightcraft_develop::MaskComponent;
     let mask = Mask {
         components: vec![
-            MaskComponent { shape: MaskShape::Full, name: None, op: Default::default(), invert: false },
-            MaskComponent { shape: MaskShape::Sky { seg: None }, name: None, op: Default::default(), invert: false },
+            MaskComponent { enabled: true, shape: MaskShape::Full, name: None, op: Default::default(), invert: false },
+            MaskComponent {
+                enabled: true,
+                shape: MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] },
+                name: None,
+                op: Default::default(),
+                invert: false,
+            },
         ],
         ..Default::default()
     };

@@ -1156,20 +1156,29 @@ pub enum MaskShape {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seg: Option<crate::SegMask>,
     },
+    /// The sky. `hint` and `exclude` are clicks that correct the model's sky (Pick Sky: sky it
+    /// missed, and what is not sky); they are kept for the outline model and empty until then.
     Sky {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seg: Option<crate::SegMask>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hint: Vec<Point>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        exclude: Vec<Point>,
     },
     Background {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seg: Option<crate::SegMask>,
     },
-    /// One object picked by clicks (SAM 3 point prompts): `hint` holds the clicks that include,
-    /// `exclude` the ones that exclude; `seg` the segmentation computed from them.
+    /// One object picked by clicks and boxes: `hint` holds the clicks that include, `exclude` the
+    /// ones that exclude, `boxes` the boxes dragged around it (two opposite corners); `seg` the
+    /// segmentation computed from them.
     Object {
         hint: Vec<Point>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         exclude: Vec<Point>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        boxes: Vec<[Point; 2]>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seg: Option<crate::SegMask>,
         /// Zoomed-in passes over parts of the image (higher resolution than `seg`), used
@@ -1192,9 +1201,19 @@ pub enum MaskShape {
         #[serde(default, skip_serializing_if = "is_zero")]
         edge: f64,
     },
+    /// A part of people (`parts`: one phrase of the people model's table, such as "facial skin"),
+    /// found on everyone in the photo, or on the person `pick` names once people are told apart.
+    /// `seg` holds the selection, `detail` zoomed-in passes over small parts. `person` is read from
+    /// documents that have it and unused (0) in new masks.
     People {
         person: u32,
         parts: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seg: Option<crate::SegMask>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pick: Option<PersonPick>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::segmask::de_detail")]
+        detail: Vec<crate::SegMask>,
     },
     /// A part of the landscape (`class`: water, foliage, mountain or building), found by the scene
     /// model (local-image: `li-seg`) when the mask is added; `seg` holds it. Without it, nothing.
@@ -1205,6 +1224,32 @@ pub enum MaskShape {
     },
 }
 
+/// The person a People shape is of: where their face was on the photo it was made on (`at`,
+/// turned with the photo), what they are known by (`signature`), and that photo's content hash
+/// (`picture`), so a pasted mask knows it is on another photo. Format from Greycard's `Person`
+/// (`crates/greycard-edit/src/mask.rs`, GPL-3.0-or-later).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PersonPick {
+    pub at: Point,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<PersonSignature>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+}
+
+/// A person's signature as the people model writes it: its kind by name and its values, kept as
+/// they came so a kind this build does not know loads and is written back unchanged.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PersonSignature {
+    pub kind: String,
+    pub values: Vec<f32>,
+}
+
+/// One shape of a mask, joined to the ones above it by `op`.
+///
+/// A build older than the per-shape switch ignores `enabled` and renders a switched-off shape
+/// as on, and ignores the People, Sky and Object fields it does not know (People then renders
+/// its estimate); nothing else is lost on read.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MaskComponent {
     /// A name given in the Masking panel (Rename); `None` shows the shape's kind.
@@ -1214,6 +1259,9 @@ pub struct MaskComponent {
     pub op: MaskOp,
     #[serde(default)]
     pub invert: bool,
+    /// Off: left out of the mask. Left out of the JSON when on.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub enabled: bool,
     #[serde(with = "compatible_mask_shape")]
     pub shape: MaskShape,
 }
@@ -1268,12 +1316,32 @@ fn is_zero(v: &f64) -> bool {
     *v == 0.0
 }
 
+fn yes() -> bool {
+    true
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
 fn is_hundred(v: &f64) -> bool {
     *v == 100.0
 }
 
 fn is_normal_orientation(value: &Orientation) -> bool {
     *value == Orientation::Normal
+}
+
+impl Mask {
+    /// The components that take part in the mask (switched on), with their index.
+    pub fn live(&self) -> impl Iterator<Item = (usize, &MaskComponent)> {
+        self.components.iter().enumerate().filter(|(_, c)| c.enabled)
+    }
+
+    /// No component takes part: the mask has no effect, whatever its invert says.
+    pub fn is_empty_live(&self) -> bool {
+        self.live().next().is_none()
+    }
 }
 
 impl Default for Mask {
@@ -1766,7 +1834,7 @@ mod tests {
     fn full_document_loads_when_new_marker_is_unknown() {
         let d = DevelopSettings {
             masks: vec![Mask {
-                components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Full }],
+                components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Full }],
                 ..Default::default()
             }],
             ..Default::default()

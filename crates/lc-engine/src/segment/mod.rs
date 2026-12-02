@@ -567,7 +567,7 @@ impl Session {
                 let mut d = (*d).clone();
                 let Some(c) = d.masks.iter_mut().find(|m| m.id == mask).and_then(|m| m.components.get_mut(comp)) else { return };
                 let MaskShape::Object { edge, .. } = c.shape else { return };
-                c.shape = MaskShape::Object { hint: latest.hint, exclude: latest.exclude, seg: Some(seg), detail: vec![], edge };
+                c.shape = MaskShape::Object { hint: latest.hint, exclude: latest.exclude, boxes: vec![], seg: Some(seg), detail: vec![], edge };
                 match self.set_develop(photo, d, "Object Mask") {
                     Ok(()) => {
                         polled.changed = true;

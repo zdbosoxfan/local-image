@@ -1157,6 +1157,7 @@ pub(crate) mod tests {
             opacity: 65.,
             adjust: lightcraft_develop::LocalAdjustments { temp: 15., tint: -20., amount: 150., ..Default::default() },
             components: vec![MaskComponent {
+                enabled: true,
                 name: None,
                 op: MaskOp::Add,
                 invert: false,
@@ -1175,6 +1176,7 @@ pub(crate) mod tests {
             ..Default::default()
         });
         s.masks[0].components.push(MaskComponent {
+            enabled: true,
             name: None,
             op: MaskOp::Intersect,
             invert: false,

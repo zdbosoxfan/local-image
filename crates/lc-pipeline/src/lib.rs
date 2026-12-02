@@ -1205,7 +1205,7 @@ fn develop_c_full_overlay_keeps_scalar_alpha_even_when_hidden() {
         masks: vec![Mask {
             id: 1,
             opacity: 50.0,
-            components: vec![MaskComponent { name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
+            components: vec![MaskComponent { enabled: true, name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
             ..Default::default()
         }],
         ..Default::default()

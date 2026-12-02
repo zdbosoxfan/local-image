@@ -509,7 +509,11 @@ mod tests {
         let info = SourceInfo::default();
         let shape = MaskShape::Radial { center: Point::new(0.25, 0.5), rx: 0.15, ry: 0.15, angle: 0.0, feather: 10.0, invert: false };
         let mut s = DevelopSettings::default();
-        s.masks.push(Mask { id: 7, components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape }], ..Default::default() });
+        s.masks.push(Mask {
+            id: 7,
+            components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape }],
+            ..Default::default()
+        });
         let plain = render(&src, &info, &s, &RenderRequest::fit(80, 40)).image;
         let shot = |s: &DevelopSettings, view: MaskView| {
             let o = Overlay::Mask { id: 7, view, color: [255, 0, 0], opacity: 100 };
@@ -659,7 +663,7 @@ fn skin_range_uses_scene_reference_and_preserves_targeted_layer() {
     assert_eq!(blue[1], blue[2]);
     let mask = Mask {
         id: 9,
-        components: vec![MaskComponent { name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
+        components: vec![MaskComponent { enabled: true, name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
         tools: LayerTools { skin_tone: Some(s.skin_tone), ..Default::default() },
         ..Default::default()
     };

@@ -25,7 +25,7 @@ fn shape_from(kind: &str, p: &Value, c: &str) -> Result<MaskShape> {
             feather: f64_or(p, "feather", 50.0),
             invert: bool_or(p, "invert", false),
         },
-        "sky" => MaskShape::Sky { seg: seg_param(p) },
+        "sky" => MaskShape::Sky { seg: seg_param(p), hint: vec![], exclude: vec![] },
         // local-image: a part of the landscape, by its own name or as `landscape` with a `class`
         "water" | "foliage" | "mountain" | "building" | "landscape" => {
             let class = if kind == "landscape" { str_param(p, "class").unwrap_or_default() } else { kind };
@@ -58,7 +58,14 @@ fn shape_from(kind: &str, p: &Value, c: &str) -> Result<MaskShape> {
                 .unwrap_or_default();
             MaskShape::ColorRange { samples, refine: f64_or(p, "refine", 50.0) }
         }
-        "object" => MaskShape::Object { hint: points(p, "points"), exclude: points(p, "exclude"), seg: seg_param(p), detail: vec![], edge: 0.0 },
+        "object" => MaskShape::Object {
+            hint: points(p, "points"),
+            exclude: points(p, "exclude"),
+            boxes: vec![],
+            seg: seg_param(p),
+            detail: vec![],
+            edge: 0.0,
+        },
         "prompt" => {
             MaskShape::Prompt { text: str_param(p, "text").unwrap_or_default().trim().to_string(), seg: seg_param(p), detail: vec![], edge: 0.0 }
         }
@@ -234,7 +241,11 @@ pub fn specs() -> Vec<CommandSpec> {
                     masks.push(Mask {
                         id: next,
                         name,
-                        components: if kind == "empty" { vec![] } else { vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape }] },
+                        components: if kind == "empty" {
+                            vec![]
+                        } else {
+                            vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape }]
+                        },
                         refine,
                         ..Default::default()
                     });
@@ -274,7 +285,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 let model_made = crate::quickseg::is_model_mask(&shape);
                 let mut out = masks_edit(s, "mask.addComponent", "Edit Mask", |masks, _| {
                     let i = find(masks, mid, "mask.addComponent")?;
-                    masks[i].components.push(MaskComponent { name: None, op, invert: bool_or(p, "invert", false), shape });
+                    masks[i].components.push(MaskComponent { enabled: true, name: None, op, invert: bool_or(p, "invert", false), shape });
                     comp = masks[i].components.len() - 1;
                     // an empty layer's first model-made shape: refined as a new model mask would be
                     if comp == 0 && model_made && masks[i].refine == 0.0 {
@@ -332,6 +343,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         strokes.push(stroke);
                     } else {
                         m.components.push(MaskComponent {
+                            enabled: true,
                             name: None,
                             op: MaskOp::Add,
                             invert: false,
@@ -447,7 +459,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 masks_edit(s, c, "Object Mask", |masks, _| {
                     let i = find(masks, mid, c)?;
                     if let Some(comp) = masks[i].components.get_mut(k) {
-                        comp.shape = MaskShape::Object { hint, exclude: ex, seg, detail: vec![], edge };
+                        comp.shape = MaskShape::Object { hint, exclude: ex, boxes: vec![], seg, detail: vec![], edge };
                     }
                     Ok(())
                 })?;

@@ -211,10 +211,11 @@ fn object_clicks_are_capped() {
     d.masks.push(lightcraft_develop::Mask {
         id: 1,
         components: vec![lightcraft_develop::MaskComponent {
+            enabled: true,
             name: None,
             op: lightcraft_develop::MaskOp::Add,
             invert: false,
-            shape: lightcraft_develop::MaskShape::Object { hint: many, exclude: vec![], seg: None, detail: vec![], edge: 0.0 },
+            shape: lightcraft_develop::MaskShape::Object { hint: many, exclude: vec![], boxes: vec![], seg: None, detail: vec![], edge: 0.0 },
         }],
         ..Default::default()
     });

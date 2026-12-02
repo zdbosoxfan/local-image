@@ -360,6 +360,7 @@ fn develop_a_layer_drag_interactive_gpu_budget() {
                 id: i,
                 name: format!("Benchmark {i}"),
                 components: vec![MaskComponent {
+                    enabled: true,
                     name: None,
                     op: Default::default(),
                     invert: false,

@@ -31,7 +31,7 @@ pub fn is_model_mask(shape: &MaskShape) -> bool {
         shape,
         MaskShape::Subject { seg: Some(_) }
             | MaskShape::Background { seg: Some(_) }
-            | MaskShape::Sky { seg: Some(_) }
+            | MaskShape::Sky { seg: Some(_), .. }
             | MaskShape::Landscape { seg: Some(_), .. }
             | MaskShape::DepthRange { seg: Some(_), .. }
             | MaskShape::Prompt { seg: Some(_), .. }
@@ -64,7 +64,7 @@ impl Kind {
     fn of(shape: &MaskShape) -> Option<Kind> {
         match shape {
             MaskShape::Subject { seg: None } | MaskShape::Background { seg: None } => Some(Kind::Subject),
-            MaskShape::Sky { seg: None } => Some(Kind::Sky),
+            MaskShape::Sky { seg: None, .. } => Some(Kind::Sky),
             MaskShape::Landscape { class, seg: None } => li_seg::landscape::Part::of_key(class).map(Kind::Landscape),
             MaskShape::DepthRange { seg: None, .. } => Some(Kind::Depth),
             MaskShape::Prompt { seg: None, .. } => Some(Kind::Parts),
@@ -166,7 +166,7 @@ fn fill(shape: &mut MaskShape, seg: SegMask) -> bool {
     match shape {
         MaskShape::Subject { seg: s @ None }
         | MaskShape::Background { seg: s @ None }
-        | MaskShape::Sky { seg: s @ None }
+        | MaskShape::Sky { seg: s @ None, .. }
         | MaskShape::Landscape { seg: s @ None, .. }
         | MaskShape::DepthRange { seg: s @ None, .. }
         | MaskShape::Prompt { seg: s @ None, .. } => {
@@ -489,7 +489,7 @@ mod tests {
     fn model_masks_follow_a_roofline_at_full_resolution() {
         use lightcraft_develop::{Mask, MaskComponent, MaskOp};
         let mask = |shape: MaskShape, refine: f64| Mask {
-            components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape }],
+            components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape }],
             refine,
             ..Default::default()
         };
@@ -501,7 +501,11 @@ mod tests {
             let log_l = img.map(lightcraft_pipeline::local::log_lum);
             let frame = lightcraft_pipeline::geometry::Frame::new(w, h, &Default::default(), true);
             let error = |seg: SegMask, refine: f64| {
-                let shape = if soft.is_some() { MaskShape::Sky { seg: Some(seg) } } else { MaskShape::Subject { seg: Some(seg) } };
+                let shape = if soft.is_some() {
+                    MaskShape::Sky { seg: Some(seg), hint: vec![], exclude: vec![] }
+                } else {
+                    MaskShape::Subject { seg: Some(seg) }
+                };
                 edge_error(&lightcraft_pipeline::masks::evaluate_one(&mask(shape, refine), &frame, w, h, &img, &log_l, 0.0), &edge)
             };
             let before = error(to_segmask(&prob, mw, mh, false, GRID), 0.0);
@@ -520,7 +524,7 @@ mod tests {
         let seg = serde_json::to_value(to_segmask(&prob, 64, 32, false, GRID)).unwrap();
         let last = |s: &Session| s.develop_of(id).unwrap().masks.last().cloned().unwrap();
         s.execute("mask.add", &json!({"kind": "sky", "seg": seg})).unwrap();
-        assert!(matches!(last(&s).components[0].shape, MaskShape::Sky { seg: Some(_) }));
+        assert!(matches!(last(&s).components[0].shape, MaskShape::Sky { seg: Some(_), .. }));
         assert_eq!(last(&s).refine, MODEL_EDGE_REFINE);
         s.execute("mask.add", &json!({"kind": "radial"})).unwrap();
         assert_eq!(last(&s).refine, 0.0, "only model-made masks");
@@ -585,18 +589,18 @@ mod tests {
         let warning = out["aiWarning"].as_str().expect("the failure is reported");
         assert!(warning.contains("broken.onnx") && warning.contains("estimate"), "{warning}");
         let sky = |s: &Session| s.develop_of(id).unwrap().masks.last().unwrap().components[0].shape.clone();
-        assert_eq!(sky(&s), MaskShape::Sky { seg: None });
+        assert_eq!(sky(&s), MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] });
         // in the app the model runs in the background: the mask is there at once, the failure follows
         s.segmenter.background = true;
         let out = s.execute("mask.add", &json!({"kind": "sky"})).unwrap();
         assert_eq!(out["aiPending"], json!(true));
-        assert_eq!(sky(&s), MaskShape::Sky { seg: None });
+        assert_eq!(sky(&s), MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] });
         while s.enhance.busy() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let polled = s.enhance_poll();
         assert!(polled.errors.iter().any(|e| e.starts_with(QUICK_LABEL) && e.contains("broken.onnx")), "{:?}", polled.errors);
-        assert_eq!(sky(&s), MaskShape::Sky { seg: None });
+        assert_eq!(sky(&s), MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] });
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -606,9 +610,15 @@ mod tests {
         let mut s = Session::with_demo();
         let id = s.active().unwrap();
         s.segmenter.dir = Some(std::env::temp_dir().join(format!("li-quickseg-no-sam-{}", std::process::id())));
-        let component = |shape| MaskComponent { name: None, op: MaskOp::Add, invert: false, shape };
-        let object =
-            MaskShape::Object { hint: vec![lightcraft_geom::Point { x: 0.5, y: 0.5 }], exclude: vec![], seg: None, detail: vec![], edge: 0.0 };
+        let component = |shape| MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape };
+        let object = MaskShape::Object {
+            hint: vec![lightcraft_geom::Point { x: 0.5, y: 0.5 }],
+            exclude: vec![],
+            boxes: vec![],
+            seg: None,
+            detail: vec![],
+            edge: 0.0,
+        };
         let prompt = MaskShape::Prompt { text: "sky".into(), seg: None, detail: vec![], edge: 0.0 };
         let mut settings = lightcraft_develop::DevelopSettings {
             masks: vec![Mask { components: vec![component(object), component(prompt)], ..Default::default() }],
@@ -634,7 +644,7 @@ mod tests {
             geometry: mask_geometry(&s.develop_of(id).unwrap()),
             source: crate::enhance::source_hash(s.catalog.photo(id).unwrap()),
             raw: crate::enhance::denoise::source_options(&s.develop_of(id).unwrap(), false),
-            shape: MaskShape::Sky { seg: None },
+            shape: MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] },
             mask,
             comp: 0,
             seg: Ok(Some(to_segmask(&[0.9; 64], 8, 8, false, GRID))),
@@ -659,7 +669,7 @@ mod tests {
             geometry: mask_geometry(&s.develop_of(id).unwrap()),
             source: crate::enhance::source_hash(&photo),
             raw: crate::enhance::denoise::source_options(&photo.develop, photo.develops_raw()),
-            shape: MaskShape::Sky { seg: None },
+            shape: MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] },
             mask: photo.develop.masks.last().unwrap().id,
             comp: 0,
             seg: Ok(Some(to_segmask(&[0.9; 64], 8, 8, false, GRID))),
@@ -677,7 +687,7 @@ mod tests {
             .unwrap();
         let (changed, errors) = s.apply_mask_fills(id, vec![pending]);
         assert!(!changed && errors.is_empty(), "late coverage belongs to the original source");
-        assert_eq!(s.develop_of(id).unwrap().masks[0].components[0].shape, MaskShape::Sky { seg: None });
+        assert_eq!(s.develop_of(id).unwrap().masks[0].components[0].shape, MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] });
     }
 
     #[test]
@@ -703,7 +713,7 @@ mod tests {
                 geometry: mask_geometry(&original),
                 source: crate::enhance::source_hash(s.catalog.photo(id).unwrap()),
                 raw: crate::enhance::denoise::source_options(&original, develops_raw),
-                shape: MaskShape::Sky { seg: None },
+                shape: MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] },
                 mask: original.masks[0].id,
                 comp: 0,
                 seg: Ok(Some(to_segmask(&[0.9; 64], 8, 8, false, GRID))),
@@ -720,7 +730,7 @@ mod tests {
             s.set_develop(id, edited, "Edit").unwrap();
             let (changed, errors) = s.apply_mask_fills(id, vec![pending]);
             assert!(!changed && errors.is_empty(), "late coverage must not survive changed {change}");
-            assert_eq!(s.develop_of(id).unwrap().masks[0].components[0].shape, MaskShape::Sky { seg: None });
+            assert_eq!(s.develop_of(id).unwrap().masks[0].components[0].shape, MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] });
         }
     }
 
@@ -800,7 +810,7 @@ mod tests {
                     .iter()
                     .find(|m| m.id == mask)
                     .map(|m| m.components[0].shape.clone())
-                    .unwrap_or(MaskShape::Sky { seg: None }),
+                    .unwrap_or(MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] }),
                 mask,
                 comp: 0,
                 seg: Ok(Some(seg.clone())),
@@ -810,7 +820,7 @@ mod tests {
         let (changed, errors) = s.apply_mask_fills(id, fills);
         assert!(changed && errors.is_empty());
         let d = s.develop_of(id).unwrap();
-        assert_eq!(d.masks[0].components[0].shape, MaskShape::Sky { seg: Some(seg.clone()) });
+        assert_eq!(d.masks[0].components[0].shape, MaskShape::Sky { seg: Some(seg.clone()), hint: vec![], exclude: vec![] });
         assert_eq!(d.masks[1].components[0].shape, MaskShape::Subject { seg: Some(seg.clone()) });
         assert!(d.masks[..2].iter().all(|m| m.refine == MODEL_EDGE_REFINE), "filled model masks get edge refinement");
         assert!(!is_model_mask(&d.masks[2].components[0].shape) && d.masks[2].refine == 0.0, "a radial mask is not a model's");
@@ -822,7 +832,7 @@ mod tests {
                 geometry: mask_geometry(&s.develop_of(id).unwrap()),
                 source: source.clone(),
                 raw,
-                shape: MaskShape::Sky { seg: None },
+                shape: MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] },
                 mask: ids[0],
                 comp: 0,
                 seg: Ok(Some(other)),
@@ -830,7 +840,7 @@ mod tests {
             }],
         );
         assert!(!changed);
-        assert_eq!(s.develop_of(id).unwrap().masks[0].components[0].shape, MaskShape::Sky { seg: Some(seg.clone()) });
+        assert_eq!(s.develop_of(id).unwrap().masks[0].components[0].shape, MaskShape::Sky { seg: Some(seg.clone()), hint: vec![], exclude: vec![] });
         // a mask pasted, synced or applied from a preset keeps its own Refine Edges
         s.execute("mask.add", &json!({"kind": "sky"})).unwrap();
         let pasted = s.develop_of(id).unwrap().masks.last().unwrap().id;
@@ -840,7 +850,7 @@ mod tests {
                 geometry: mask_geometry(&s.develop_of(id).unwrap()),
                 source: source.clone(),
                 raw,
-                shape: MaskShape::Sky { seg: None },
+                shape: MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] },
                 mask: pasted,
                 comp: 0,
                 seg: Ok(Some(seg)),

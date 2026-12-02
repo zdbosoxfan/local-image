@@ -989,11 +989,11 @@ fn ai_masks_without_the_model_explain_themselves() {
     assert!(!e.contains("invalid parameters"), "shown as is: {e}");
     assert!(s.develop_of(id).unwrap().masks.is_empty());
     // an empty Object component (as an older document may hold) still takes clicks
-    let shape = lightcraft_develop::MaskShape::Object { hint: vec![], exclude: vec![], seg: None, detail: vec![], edge: 0.0 };
+    let shape = lightcraft_develop::MaskShape::Object { hint: vec![], exclude: vec![], boxes: vec![], seg: None, detail: vec![], edge: 0.0 };
     let mut d = (*s.develop_of(id).unwrap()).clone();
     d.masks.push(lightcraft_develop::Mask {
         id: 1,
-        components: vec![lightcraft_develop::MaskComponent { name: None, op: lightcraft_develop::MaskOp::Add, invert: false, shape }],
+        components: vec![lightcraft_develop::MaskComponent { enabled: true, name: None, op: lightcraft_develop::MaskOp::Add, invert: false, shape }],
         ..Default::default()
     });
     s.set_develop(id, d, "test").unwrap();
@@ -1157,6 +1157,7 @@ fn bugfix_develop_settings_transfer_recomputes_photo_bound_masks() {
     d.masks.push(Mask {
         name: "Subject".into(),
         components: vec![MaskComponent {
+            enabled: true,
             name: None,
             op: MaskOp::Add,
             invert: false,
@@ -1287,7 +1288,7 @@ fn an_over_budget_brush_mask_fails_the_render() {
     let id = s.active().unwrap();
     let far = BrushStroke { points: vec![Point::new(-4000.0, 0.5), Point::new(4000.0, 0.5)], size: 0.05, ..Default::default() };
     let brush = |strokes| Mask {
-        components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Brush { strokes } }],
+        components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Brush { strokes } }],
         ..Default::default()
     };
     let mut d = active_dev(&s);

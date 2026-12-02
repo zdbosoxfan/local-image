@@ -17,6 +17,7 @@ fn cr_gpu_float_output_spaces_layers_and_limits() {
     settings.grain.seed = 42;
     let mut mask = lightcraft_develop::Mask::default();
     mask.components.push(lightcraft_develop::MaskComponent {
+        enabled: true,
         name: None,
         op: lightcraft_develop::MaskOp::Add,
         invert: false,

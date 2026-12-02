@@ -573,6 +573,7 @@ fn layer_sharpen_radius_and_sensor_scale_are_used() {
     d.sharpen_amount = 100.0;
     s.masks = vec![Mask {
         components: vec![MaskComponent {
+            enabled: true,
             shape: MaskShape::Radial { center: Point::new(0.5, 0.5), rx: 2.0, ry: 2.0, angle: 0.0, feather: 0.0, invert: false },
             name: None,
             op: lightcraft_develop::MaskOp::Add,

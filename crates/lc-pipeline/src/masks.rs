@@ -193,7 +193,7 @@ pub fn uses_subject_matting(m: &Mask) -> bool {
     }
     let [c] = m.components.as_slice() else { return false };
     match &c.shape {
-        MaskShape::Subject { seg } | MaskShape::Sky { seg } | MaskShape::Landscape { seg, .. } | MaskShape::Background { seg } => seg.is_some(),
+        MaskShape::Subject { seg } | MaskShape::Sky { seg, .. } | MaskShape::Landscape { seg, .. } | MaskShape::Background { seg } => seg.is_some(),
         MaskShape::Object { seg, detail, .. } | MaskShape::Prompt { seg, detail, .. } => seg.is_some() || !detail.is_empty(),
         _ => false,
     }
@@ -285,7 +285,7 @@ pub fn shape_alpha_tone(
         }
         // local-image: the quick segmentation model's result, when the mask was added with one.
         MaskShape::Subject { seg: Some(seg) }
-        | MaskShape::Sky { seg: Some(seg) }
+        | MaskShape::Sky { seg: Some(seg), .. }
         | MaskShape::Landscape { seg: Some(seg), .. }
         | MaskShape::Background { seg: Some(seg) } => {
             sample_seg(Some(seg), &[], 1.0, frame, w, h, None, &mut out);
@@ -751,11 +751,12 @@ mod tests {
         let img = RgbFrame::new(100, 100);
         let l = GrayFrame::new(100, 100);
         let shape = MaskShape::Radial { center: Point::new(0.5, 0.5), rx: 0.2, ry: 0.2, angle: 0.0, feather: 20.0, invert: false };
-        let m = Mask { components: vec![MaskComponent { name: None, op: MaskOp::Intersect, invert: false, shape }], ..Default::default() };
+        let m =
+            Mask { components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Intersect, invert: false, shape }], ..Default::default() };
         let a = evaluate_one(&m, &f, 100, 100, &img, &l, 0.0);
         assert!(a.get(50, 50) > 0.99 && a.get(5, 5) < 0.01, "intersect first: {} {}", a.get(50, 50), a.get(5, 5));
         let full = Mask {
-            components: vec![MaskComponent { name: None, op: MaskOp::Intersect, invert: false, shape: MaskShape::Full }],
+            components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Intersect, invert: false, shape: MaskShape::Full }],
             ..Default::default()
         };
         assert_eq!(scalar_alpha(&full), Some(1.0));
@@ -838,6 +839,7 @@ mod tests {
                 .collect();
             let mask = Mask {
                 components: vec![MaskComponent {
+                    enabled: true,
                     name: None,
                     op: MaskOp::Add,
                     invert: false,
@@ -892,6 +894,7 @@ mod tests {
         assert!(!uses_subject_matting(&old));
         let depth = Mask {
             components: vec![MaskComponent {
+                enabled: true,
                 name: None,
                 op: MaskOp::Add,
                 invert: false,
@@ -940,7 +943,14 @@ mod tests {
         let logits: Vec<f32> = (0..side * side).map(|i| if i % side < side / 2 { 12.0 } else { -12.0 }).collect();
         let seg = SegMask::from_logits(side, &logits);
         for shape in [
-            MaskShape::Object { hint: vec![Point::new(0.25, 0.5)], exclude: vec![], seg: Some(seg.clone()), detail: vec![], edge: 0.0 },
+            MaskShape::Object {
+                hint: vec![Point::new(0.25, 0.5)],
+                exclude: vec![],
+                boxes: vec![],
+                seg: Some(seg.clone()),
+                detail: vec![],
+                edge: 0.0,
+            },
             MaskShape::Prompt { text: "left".into(), seg: Some(seg.clone()), detail: vec![], edge: 0.0 },
         ] {
             for (w, h) in [(40, 20), (400, 200)] {
@@ -1024,7 +1034,8 @@ mod tests {
         let side = 16;
         let l: Vec<f32> = (0..side * side).map(|i| if i % side < side / 2 { 12.0 } else { -12.0 }).collect();
         let patch = SegMask::from_logits_in(side, &l, [0.5, 0.0, 1.0, 1.0]);
-        let shape = MaskShape::Object { hint: vec![Point::new(0.6, 0.5)], exclude: vec![], seg: Some(coarse), detail: vec![patch], edge: 0.0 };
+        let shape =
+            MaskShape::Object { hint: vec![Point::new(0.6, 0.5)], exclude: vec![], boxes: vec![], seg: Some(coarse), detail: vec![patch], edge: 0.0 };
         let (w, h) = (200, 100);
         let a = shape_alpha(&shape, &frame(w, h), w, h, &RgbFrame::new(w, h), &GrayFrame::new(w, h), 0.0);
         assert!(a.get(20, 50) < 0.01, "outside the patch: the coarse mask");
@@ -1039,7 +1050,8 @@ mod tests {
         let side = 1024;
         let l: Vec<f32> = vec![12.0; side * side];
         let patch = SegMask::from_logits_in(side, &l, [0.0, 0.0, 0.5, 1.0]);
-        let shape = MaskShape::Object { hint: vec![Point::new(0.2, 0.5)], exclude: vec![], seg: None, detail: vec![patch; 20_000], edge: 0.0 };
+        let shape =
+            MaskShape::Object { hint: vec![Point::new(0.2, 0.5)], exclude: vec![], boxes: vec![], seg: None, detail: vec![patch; 20_000], edge: 0.0 };
         let (w, h) = (64, 32);
         let t = std::time::Instant::now();
         let a = shape_alpha(&shape, &frame(w, h), w, h, &RgbFrame::new(w, h), &GrayFrame::new(w, h), 0.0);
@@ -1068,7 +1080,7 @@ mod tests {
         let f = frame(30, 30);
         let (img, l) = (RgbFrame::new(30, 30), GrayFrame::new(30, 30));
         for shape in [
-            MaskShape::Object { hint: vec![], exclude: vec![], seg: None, detail: vec![], edge: 0.0 },
+            MaskShape::Object { hint: vec![], exclude: vec![], boxes: vec![], seg: None, detail: vec![], edge: 0.0 },
             MaskShape::Prompt { text: "sky".into(), seg: None, detail: vec![], edge: 0.0 },
             MaskShape::Prompt { text: "sky".into(), seg: Some(SegMask { side: 4, data: "damaged!".into(), rect: None }), detail: vec![], edge: 0.0 },
         ] {
@@ -1084,7 +1096,7 @@ mod tests {
         let shape = MaskShape::Radial { center: Point::new(0.5, 0.5), rx: 0.2, ry: 0.2, angle: 0.0, feather: 20.0, invert: false };
         let a = shape_alpha(&shape, &f, 100, 100, &img, &l, 0.0);
         assert!(a.get(50, 50) > 0.99 && a.get(5, 5) < 0.01);
-        let m = Mask { components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: true, shape }], ..Default::default() };
+        let m = Mask { components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: true, shape }], ..Default::default() };
         let e = evaluate(&[m], &f, 100, 100, &img, &l, 0.0);
         assert!(e[0].alpha.get(50, 50) < 0.01);
     }
@@ -1097,7 +1109,13 @@ mod tests {
         let stroke = BrushStroke { points: vec![Point::new(0.1, 0.5), Point::new(0.9, 0.5)], size: 0.05, ..Default::default() };
         let erase = BrushStroke { points: vec![Point::new(0.5, 0.5)], size: 0.05, erase: true, feather: 0.0, ..Default::default() };
         let m = Mask {
-            components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Brush { strokes: vec![stroke, erase] } }],
+            components: vec![MaskComponent {
+                enabled: true,
+                name: None,
+                op: MaskOp::Add,
+                invert: false,
+                shape: MaskShape::Brush { strokes: vec![stroke, erase] },
+            }],
             ..Default::default()
         };
         let e = evaluate(&[m], &f, 200, 100, &img, &l, 0.0);
@@ -1148,6 +1166,7 @@ mod tests {
         let f = Frame::new(w, h, &Default::default(), true);
         let soft = Mask {
             components: vec![MaskComponent {
+                enabled: true,
                 name: None,
                 op: MaskOp::Add,
                 invert: false,
@@ -1169,6 +1188,7 @@ mod tests {
         let mask = Mask {
             refine: 100.,
             components: vec![MaskComponent {
+                enabled: true,
                 name: None,
                 op: Default::default(),
                 invert: false,

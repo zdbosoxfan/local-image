@@ -321,6 +321,7 @@ fn final_review_paste_sync_auto_sync_and_presets_recompute_ai_masks() {
         id: 1,
         name: "Subject".into(),
         components: vec![MaskComponent {
+            enabled: true,
             name: None,
             op: Default::default(),
             invert: false,
@@ -344,7 +345,7 @@ fn final_review_paste_sync_auto_sync_and_presets_recompute_ai_masks() {
     check(&s);
     s.auto_sync = true;
     let mut modified = source.clone();
-    modified.masks[0].components[0].shape = MaskShape::Sky { seg: Some(SegMask::from_logits(2, &[8.0; 4])) };
+    modified.masks[0].components[0].shape = MaskShape::Sky { seg: Some(SegMask::from_logits(2, &[8.0; 4])), hint: vec![], exclude: vec![] };
     s.set_develop(a, modified, "AI mask edit").unwrap();
     // Auto Sync never carries layers: B keeps its own, not A's Sky mask
     check(&s);
@@ -361,7 +362,7 @@ fn final_review_paste_sync_auto_sync_and_presets_recompute_ai_masks() {
     s.set_develop(b, DevelopSettings::default(), "Reset target").unwrap();
     s.execute("preset.apply", &json!({"id":"review-ai", "ids":[b.0]})).unwrap();
     check(&s);
-    assert!(matches!(s.develop_of(a).unwrap().masks[0].components[0].shape, MaskShape::Sky { seg: Some(_) }), "source retains its selection");
+    assert!(matches!(s.develop_of(a).unwrap().masks[0].components[0].shape, MaskShape::Sky { seg: Some(_), .. }), "source retains its selection");
 }
 
 #[test]

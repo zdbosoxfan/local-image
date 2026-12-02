@@ -16,6 +16,7 @@ fn oversized_color_range_matches_the_bounded_cpu_and_gpu() {
     settings.masks.push(Mask {
         adjust: LocalAdjustments { exposure: 1.0, ..Default::default() },
         components: vec![MaskComponent {
+            enabled: true,
             name: None,
             op: MaskOp::Add,
             invert: false,
