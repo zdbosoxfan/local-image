@@ -3823,7 +3823,6 @@ fn shared_shell_capture_retains_existing_library_dialog_and_field_drafts() {
     let photo = lib.session.active().unwrap();
     lib.ui.renaming_mask = Some((mid, "Kept name".into()));
     lib.ui.renaming_component = Some((mid, 0, "Kept component".into()));
-    lib.ui.describe = Some(("new".into(), "Kept prompt".into()));
     lib.run("app.shortcuts", json!({})).unwrap();
     for _ in 0..3 {
         h.step(vec![]);
@@ -3838,14 +3837,12 @@ fn shared_shell_capture_retains_existing_library_dialog_and_field_drafts() {
         let lib = h.host.library.as_ref().unwrap();
         assert_eq!(lib.ui.renaming_mask, Some((mid, "Kept name".into())));
         assert_eq!(lib.ui.renaming_component, Some((mid, 0, "Kept component".into())));
-        assert_eq!(lib.ui.describe, Some(("new".into(), "Kept prompt".into())));
         assert_eq!(lib.session.develop_of(photo).unwrap(), develop);
     }
     photocraft_ui_egui::dialogs::cancel(&mut h.host.editor, id).unwrap();
     let lib = h.host.library.as_mut().unwrap();
     lib.ui.renaming_mask = None;
     lib.ui.renaming_component = None;
-    lib.ui.describe = None;
     lib.run("panel.keywords", json!({})).unwrap();
     for _ in 0..3 {
         h.step(vec![]);
