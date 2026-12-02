@@ -21,13 +21,12 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoveEngine {
-    /// Stable key (`auto`, `lama`, `klein`).
+    /// Stable key (`greycard`, `greycard-fast`, `klein`).
     pub key: String,
     pub label: String,
     /// Why it can't run now (the AI engine isn't running, a model is missing…); `None`: ready.
     pub problem: Option<String>,
-    /// Runs on this computer with a downloaded model rather than through the AI engine; for an
-    /// engine that picks one (Automatic), the one it picks now.
+    /// Runs on this computer with a downloaded model rather than through the AI engine.
     pub on_device: bool,
 }
 

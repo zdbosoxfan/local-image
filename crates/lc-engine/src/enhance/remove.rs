@@ -87,7 +87,8 @@ fn new_seed(salt: u64) -> u64 {
 }
 
 impl Session {
-    /// The AI Remove engine to use: `wanted` if the host has it, else the first ready one.
+    /// The AI Remove engine to use: `wanted` if the host offers it, else its first, the default a
+    /// key it no longer offers (an older edit's) runs as; with none wanted, the first ready one.
     pub fn ai_remove_engine(&self, wanted: Option<&str>) -> Result<String, String> {
         if wanted == Some(LOCAL) {
             return Ok(LOCAL.into());
@@ -95,7 +96,7 @@ impl Session {
         let host = self.enhance.host.as_ref().ok_or(NO_HOST)?;
         let engines = host.remove_engines();
         let e = match wanted {
-            Some(w) => engines.iter().find(|e| e.key == w).ok_or_else(|| format!("unknown AI Remove engine `{w}`"))?,
+            Some(w) => engines.iter().find(|e| e.key == w).or(engines.first()).ok_or(NO_HOST)?,
             None => engines.iter().find(|e| e.problem.is_none()).or(engines.first()).ok_or(NO_HOST)?,
         };
         match &e.problem {
