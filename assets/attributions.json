@@ -15976,7 +15976,7 @@
           "name": "LightCraft",
           "used_for": "#2284: date files and the session clock in the host's time zone",
           "commit": "da275f9c6c0ea197025d278e9a76f80d5e70a250",
-          "ours": "crates/li-i18n/src/zone.rs, crates/li-i18n/src/calendar.rs, crates/lc-engine/src/import.rs, crates/lc-catalog/src/rules.rs, crates/li-ai/src/trash.rs",
+          "ours": "crates/li-i18n/src/zone.rs, crates/li-i18n/src/calendar.rs, crates/lc-engine/src/import.rs, crates/lc-catalog/src/rules.rs, crates/li-fs/src/trash.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
