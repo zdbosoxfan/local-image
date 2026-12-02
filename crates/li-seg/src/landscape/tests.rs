@@ -51,6 +51,15 @@ fn every_part_is_measured_from_the_one_labelling() {
 }
 
 #[test]
+fn the_offer_is_what_passes_its_gate_largest_first() {
+    let offers = coast(0.9).offers();
+    let classes: Vec<Class> = offers.iter().map(|o| o.class).collect();
+    assert_eq!(classes, [Class::Part(Part::Water), Class::Part(Part::Mountain), Class::Sky]);
+    assert!(offers.windows(2).all(|w| w[0].share >= w[1].share));
+    assert!(!coast(0.8).offers().iter().any(|o| o.class == Class::Part(Part::Water)), "a sea under its bar is not offered");
+}
+
+#[test]
 fn a_part_under_its_bar_is_not_there() {
     let scene = coast(0.8);
     assert!(matches!(scene.gate(Part::Water), Err(Why::Unsure(m)) if (m - 0.8).abs() < 1e-3));
