@@ -216,8 +216,13 @@ fn coverage(m: &Mask, p: lightcraft_geom::Point, aspect: f64) -> Option<f64> {
     let long = |q: lightcraft_geom::Point| (q.x * sx, q.y * sy);
     let (px, py) = long(p);
     let mut alpha = 0.0;
-    let mut first = true;
-    for c in &m.components {
+    // the pipeline's join (`lightcraft_pipeline::masks::evaluate_one`): live components only, a
+    // first live one that subtracts or intersects after components that are off cuts nothing
+    for (rank, (i, c)) in m.live().enumerate() {
+        let taken = rank == 0 && (i == 0 || c.op == MaskOp::Add);
+        if rank == 0 && !taken {
+            continue;
+        }
         let mut a = match &c.shape {
             MaskShape::Full => 1.0,
             MaskShape::Linear { start, end } => {
@@ -256,7 +261,7 @@ fn coverage(m: &Mask, p: lightcraft_geom::Point, aspect: f64) -> Option<f64> {
         if c.invert {
             a = 1.0 - a;
         }
-        alpha = if first {
+        alpha = if taken {
             a
         } else {
             match c.op {
@@ -265,7 +270,6 @@ fn coverage(m: &Mask, p: lightcraft_geom::Point, aspect: f64) -> Option<f64> {
                 MaskOp::Intersect => alpha * a,
             }
         };
-        first = false;
     }
     Some(if m.invert { 1.0 - alpha } else { alpha })
 }
@@ -286,7 +290,7 @@ fn mask_thumb(ui: &egui::Ui, r: Rect, m: Option<&Mask>, aspect: f64, visible: bo
         return;
     };
     let fade = if visible { 1.0 } else { 0.45 };
-    if m.components.is_empty() {
+    if m.is_empty_live() {
         p.rect_filled(r, 2.0, Color32::BLACK.gamma_multiply(fade));
         p.rect_stroke(r, 2.0, frame_stroke, egui::StrokeKind::Inside);
         return;
@@ -696,12 +700,26 @@ mod thumb_tests {
         // image-dependent masks don't pretend: the row shows their kind icon instead
         assert_eq!(coverage(&mask(vec![(MaskOp::Add, MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] })]), p(0.5, 0.5), 1.5), None);
     }
+
+    /// Components that are off are left out: a switched-off image-dependent shape leaves the
+    /// geometry drawn, and a subtraction after a switched-off first shape cuts nothing.
+    #[test]
+    fn thumbnail_coverage_leaves_out_components_that_are_off() {
+        let p = Point::new;
+        let radial = MaskShape::Radial { center: p(0.5, 0.5), rx: 0.2, ry: 0.2, angle: 0.0, feather: 10.0, invert: false };
+        let mut m = mask(vec![(MaskOp::Add, MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] }), (MaskOp::Add, radial.clone())]);
+        m.components[0].enabled = false;
+        assert_eq!(coverage(&m, p(0.5, 0.5), 1.5), Some(1.0));
+        let mut m = mask(vec![(MaskOp::Add, MaskShape::Full), (MaskOp::Subtract, radial)]);
+        m.components[0].enabled = false;
+        assert_eq!(coverage(&m, p(0.05, 0.05), 1.5), Some(0.0));
+        assert_eq!(coverage(&m, p(0.5, 0.5), 1.5), Some(0.0));
+    }
 }
 
 fn image_dependent_shape(mask: &Mask) -> Option<&MaskShape> {
-    mask.components
-        .iter()
-        .map(|c| &c.shape)
+    mask.live()
+        .map(|(_, c)| &c.shape)
         .find(|shape| !matches!(shape, MaskShape::Full | MaskShape::Linear { .. } | MaskShape::Radial { .. } | MaskShape::Brush { .. }))
 }
 

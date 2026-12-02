@@ -52,12 +52,21 @@ impl Alpha {
 /// Constant coverage after component/layer inversion, amount and opacity. Refining a constant
 /// cannot change its edges, so it also needs no plane.
 pub fn scalar_alpha(m: &Mask) -> Option<f32> {
-    let [c] = m.components.as_slice() else { return None };
+    let (_, c) = single_live(m)?;
     if !matches!(c.shape, MaskShape::Full) {
         return None;
     }
     let a = if c.invert { 0.0 } else { 1.0 };
     Some((if m.invert { 1.0 - a } else { a }) * mask_scale(m))
+}
+
+/// The mask's one live component, when exactly one is on.
+fn single_live(m: &Mask) -> Option<(usize, &lightcraft_develop::MaskComponent)> {
+    let mut live = m.live();
+    match (live.next(), live.next()) {
+        (Some(c), None) => Some(c),
+        _ => None,
+    }
 }
 
 #[inline]
@@ -66,7 +75,7 @@ fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// The visible masks with components, evaluated in order.
+/// The visible masks with live components, evaluated in order.
 pub fn evaluate(masks: &[Mask], frame: &Frame, w: usize, h: usize, img: &RgbFrame, log_l: &GrayFrame, ev: f32) -> Vec<Evaluated> {
     evaluate_all(masks, frame, w, h, img, log_l, ev, None)
 }
@@ -105,7 +114,7 @@ fn evaluate_all(
 ) -> Vec<Evaluated> {
     masks
         .iter()
-        .filter(|m| m.visible && !m.components.is_empty())
+        .filter(|m| m.visible && !m.is_empty_live())
         .map(|m| Evaluated {
             id: m.id,
             alpha: scalar_alpha(m).map(Alpha::Scalar).unwrap_or_else(|| Alpha::Spatial(evaluate_one_tone(m, frame, w, h, img, log_l, ev, tone))),
@@ -114,8 +123,12 @@ fn evaluate_all(
         .collect()
 }
 
-/// The alpha plane of mask `m` (whether visible or not): its components combined, inverted and
-/// scaled by its amount and opacity ([`mask_scale`]).
+/// The alpha plane of mask `m` (whether visible or not): its live components combined, inverted
+/// and scaled by its amount and opacity ([`mask_scale`]).
+///
+/// The first live component is taken as it is when it is the first component or adds; when the
+/// components before it are off and it subtracts or intersects, it has nothing to cut and the
+/// mask starts empty (as in Greycard's join). Each later one applies its op.
 pub fn evaluate_one(m: &Mask, frame: &Frame, w: usize, h: usize, img: &RgbFrame, log_l: &GrayFrame, ev: f32) -> GrayFrame {
     evaluate_one_tone(m, frame, w, h, img, log_l, ev, None)
 }
@@ -134,15 +147,17 @@ pub fn evaluate_one_tone(
         return GrayFrame::from_fn(w, h, |_, _| a);
     }
     let mut alpha = GrayFrame::new(w, h);
-    let mut first = true;
-    for comp in &m.components {
+    for (rank, (i, comp)) in m.live().enumerate() {
+        let taken = rank == 0 && (i == 0 || comp.op == MaskOp::Add);
+        if rank == 0 && !taken {
+            continue;
+        }
         let mut c = shape_alpha_tone(&comp.shape, frame, w, h, img, log_l, ev, tone);
         if comp.invert {
             c.data.iter_mut().for_each(|v| *v = 1.0 - *v);
         }
-        if first {
+        if taken {
             alpha = c;
-            first = false;
             continue;
         }
         for (a, c) in alpha.data.iter_mut().zip(&c.data) {
@@ -152,7 +167,6 @@ pub fn evaluate_one_tone(
                 MaskOp::Intersect => *a * c,
             };
         }
-        first = false;
     }
     if m.refine > 0.0 {
         // Refine Edges: the mask's edges follow the photo's (window up to ~4 % of the long edge,
@@ -191,10 +205,12 @@ pub fn uses_subject_matting(m: &Mask) -> bool {
     if m.refine <= 0.0 || !m.refine.is_finite() {
         return false;
     }
-    let [c] = m.components.as_slice() else { return false };
+    let Some((_, c)) = single_live(m) else { return false };
     match &c.shape {
         MaskShape::Subject { seg } | MaskShape::Sky { seg, .. } | MaskShape::Landscape { seg, .. } | MaskShape::Background { seg } => seg.is_some(),
-        MaskShape::Object { seg, detail, .. } | MaskShape::Prompt { seg, detail, .. } => seg.is_some() || !detail.is_empty(),
+        MaskShape::Object { seg, detail, .. } | MaskShape::Prompt { seg, detail, .. } | MaskShape::People { seg, detail, .. } => {
+            seg.is_some() || !detail.is_empty()
+        }
         _ => false,
     }
 }
@@ -313,6 +329,9 @@ pub fn shape_alpha_tone(
             if *edge > 0.0 {
                 out.data = li_matte::refine::feather_edge(&out.data, w, h, *edge, frame_px(frame, w));
             }
+        }
+        MaskShape::People { seg, detail, .. } if seg.is_some() || !detail.is_empty() => {
+            sample_seg(seg.as_ref(), detail, 1.0, frame, w, h, Some(log_l), &mut out);
         }
         // not computed yet (no clicks, or a build without the model): nothing selected
         MaskShape::Object { hint, .. } if hint.is_empty() => {}
@@ -760,6 +779,44 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(scalar_alpha(&full), Some(1.0));
+    }
+
+    /// Components that are off are left out of the join: a subtraction after a switched-off
+    /// first shape has nothing to cut, a live shape after it still adds, and a mask with every
+    /// component off is not evaluated at all, inverted or not.
+    #[test]
+    fn components_that_are_off_are_left_out() {
+        let f = frame(100, 100);
+        let (img, l) = (RgbFrame::new(100, 100), GrayFrame::new(100, 100));
+        let radial = |x| MaskShape::Radial { center: Point::new(x, 0.5), rx: 0.1, ry: 0.1, angle: 0.0, feather: 1.0, invert: false };
+        let c = |op, enabled, shape| MaskComponent { enabled, name: None, op, invert: false, shape };
+        let m = Mask { components: vec![c(MaskOp::Add, false, MaskShape::Full), c(MaskOp::Subtract, true, radial(0.5))], ..Default::default() };
+        assert_eq!(scalar_alpha(&m), None);
+        assert!(evaluate_one(&m, &f, 100, 100, &img, &l, 0.0).data.iter().all(|v| *v == 0.0));
+        let m = Mask {
+            components: vec![c(MaskOp::Add, false, MaskShape::Full), c(MaskOp::Intersect, true, radial(0.3)), c(MaskOp::Add, true, radial(0.7))],
+            ..Default::default()
+        };
+        let a = evaluate_one(&m, &f, 100, 100, &img, &l, 0.0);
+        assert!(a.get(30, 50) < 0.01 && a.get(70, 50) > 0.99, "{} {}", a.get(30, 50), a.get(70, 50));
+        // a single live Full is still a constant
+        let m = Mask { components: vec![c(MaskOp::Add, false, radial(0.5)), c(MaskOp::Add, true, MaskShape::Full)], ..Default::default() };
+        assert_eq!(scalar_alpha(&m), Some(1.0));
+        let off = Mask { components: vec![c(MaskOp::Add, false, MaskShape::Full)], invert: true, ..Default::default() };
+        assert!(off.is_empty_live());
+        assert!(evaluate(&[off], &f, 100, 100, &img, &l, 0.0).is_empty());
+    }
+
+    /// A people selection renders its stored segmentation; without one, the estimate as before.
+    #[test]
+    fn people_render_their_segmentation() {
+        let f = frame(40, 40);
+        let (img, l) = (RgbFrame::new(40, 40), GrayFrame::new(40, 40));
+        let people = |seg| MaskShape::People { person: 0, parts: vec!["hair".into()], seg, pick: None, detail: vec![] };
+        let a = shape_alpha(&people(Some(SegMask::from_logits(2, &[8.0, -8.0, 8.0, -8.0]))), &f, 40, 40, &img, &l, 0.0);
+        assert!(a.get(5, 20) > 0.99 && a.get(34, 20) < 0.01, "{} {}", a.get(5, 20), a.get(34, 20));
+        let estimate = shape_alpha(&people(None), &f, 40, 40, &img, &l, 0.0);
+        assert_eq!(estimate.data, shape_alpha(&MaskShape::Subject { seg: None }, &f, 40, 40, &img, &l, 0.0).data);
     }
 
     /// A caller that will not look past its own threshold builds to that threshold, not to the

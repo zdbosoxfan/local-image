@@ -82,7 +82,7 @@ pub fn calibration(s: &DevelopSettings) -> Option<(Option<[[f32; 3]; 3]>, f32)> 
 pub fn needs_proxy(s: &DevelopSettings) -> bool {
     Stages::of(s).proxy()
         || s.masks.iter().any(|m| {
-            m.visible && !m.components.is_empty() && {
+            m.visible && !m.is_empty_live() && {
                 let mut d = m.tools.view((6500., 0.));
                 d.light.highlights += m.adjust.highlights;
                 d.light.shadows += m.adjust.shadows;
@@ -311,12 +311,12 @@ fn layer_settings(s: &DevelopSettings, m: &lightcraft_develop::Mask) -> DevelopS
 pub fn layers_active(s: &DevelopSettings) -> bool {
     s.masks.iter().any(|m| {
         m.visible
-            && !m.components.is_empty()
+            && !m.is_empty_live()
             && (Stages::of(&layer_settings(s, m)).any() || m.tools.wb.is_some() || m.adjust.temp != 0. || m.adjust.tint != 0.)
     })
 }
 pub fn needs_clip(s: &DevelopSettings) -> bool {
-    s.light.highlights < 0. || s.masks.iter().any(|m| m.visible && !m.components.is_empty() && layer_settings(s, m).light.highlights < 0.)
+    s.light.highlights < 0. || s.masks.iter().any(|m| m.visible && !m.is_empty_live() && layer_settings(s, m).light.highlights < 0.)
 }
 pub fn active(s: &DevelopSettings) -> bool {
     Stages::of(s).any() || layers_active(s)
@@ -427,7 +427,7 @@ pub fn process(img: &RgbFrame, proxy: &RgbFrame, info: &SourceInfo, plan: &Plan<
         crate::detail::out_per_orig(plan.px_per_long, plan.src_long, info.sensor_scale),
     );
     apply_colour(&mut out, s, plan.px_per_long);
-    for (m, alpha) in s.masks.iter().filter(|m| m.visible && !m.components.is_empty()).zip(&masks) {
+    for (m, alpha) in s.masks.iter().filter(|m| m.visible && !m.is_empty_live()).zip(&masks) {
         let mut d = m.tools.view(crate::local::effective_wb(info, s));
         d.light.highlights += m.adjust.highlights;
         d.light.shadows += m.adjust.shadows;

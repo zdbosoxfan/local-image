@@ -721,7 +721,7 @@ pub(crate) fn process(
     let (next, mut ik) = colour(cx, img, s, plan, cache, ik, "global");
     img = next;
     let layout = crate::render::alpha_layout(s, n);
-    for (mi, m) in s.masks.iter().filter(|m| m.visible && !m.components.is_empty()).enumerate() {
+    for (mi, m) in s.masks.iter().filter(|m| m.visible && !m.is_empty_live()).enumerate() {
         let scope = format!("layer/{mi}");
         let mut d = m.tools.view(lightcraft_pipeline::local::effective_wb(info, s));
         d.light.highlights += m.adjust.highlights;

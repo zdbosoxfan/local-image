@@ -485,6 +485,40 @@ fn gpu_matches_cpu() {
     eprintln!("worst: mean {:.4} LSB, max {} LSB", worst.0, worst.1);
 }
 
+/// Components that are off are left out on the GPU as on the CPU: a subtraction after a
+/// switched-off first shape cuts nothing, a later live shape still adds, and a mask whose
+/// components are all off has no effect even inverted.
+#[test]
+fn switched_off_mask_components_match() {
+    let _gpu = crate::support::lock();
+    require_gpu();
+    let src = scene(0, 960, 640);
+    let raw = SourceInfo { raw: true, ..Default::default() };
+    let req = RenderRequest::fit(720, 720);
+    let radial = |x| MaskShape::Radial { center: Point::new(x, 0.5), rx: 0.2, ry: 0.2, angle: 0.0, feather: 40.0, invert: false };
+    let component = |op, enabled, shape| MaskComponent { enabled, name: None, op, invert: false, shape };
+    let adjust = lightcraft_develop::LocalAdjustments { exposure: -1.0, ..Default::default() };
+    let mut s = DevelopSettings::default();
+    s.masks = vec![
+        Mask {
+            components: vec![component(MaskOp::Add, false, MaskShape::Full), component(MaskOp::Subtract, true, radial(0.3))],
+            adjust,
+            ..Default::default()
+        },
+        Mask {
+            components: vec![
+                component(MaskOp::Add, false, MaskShape::Linear { start: Point::new(0.5, 0.0), end: Point::new(0.5, 0.9) }),
+                component(MaskOp::Subtract, true, radial(0.5)),
+                component(MaskOp::Add, true, radial(0.7)),
+            ],
+            adjust,
+            ..Default::default()
+        },
+        Mask { components: vec![component(MaskOp::Add, false, MaskShape::Full)], adjust, invert: true, ..Default::default() },
+    ];
+    check("switched-off components", &src, &raw, &s, &req);
+}
+
 #[test]
 fn masked_dehaze_unit_transmission_is_identity() {
     let _gpu = crate::support::lock();
