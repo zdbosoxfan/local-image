@@ -39,7 +39,7 @@ impl DevelopSettings {
 
     /// [`Self::to_json`] plus the fields it leaves out while at their defaults (the camera and
     /// lens profiles, `negative`, `raw`, `lens_db`, `tone_eq`, `color_cal`, `skin_tone`, the
-    /// Enhance denoise strength and model, the Effects structure and clarity mode, `look`,
+    /// Enhance denoise strength, model and raw denoiser, the Effects structure and clarity mode, `look`,
     /// `look_options` and the curve mode), for code that compares or copies settings key by key
     /// (copy/paste groups, preset amounts, Auto Sync deltas).
     pub fn to_json_full(&self) -> Value {
@@ -56,6 +56,7 @@ impl DevelopSettings {
             if let Some(Value::Object(e)) = o.get_mut("enhance") {
                 e.entry("denoise").or_insert_with(|| serde_json::json!(self.enhance.denoise));
                 e.entry("denoise_model").or_insert_with(|| serde_json::json!(self.enhance.denoise_model));
+                e.entry("raw_denoiser").or_insert_with(|| serde_json::json!(self.enhance.raw_denoiser));
             }
             if let Some(Value::Object(e)) = o.get_mut("effects") {
                 e.entry("structure").or_insert_with(|| serde_json::json!(self.effects.structure));

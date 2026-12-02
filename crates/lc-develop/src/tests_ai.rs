@@ -113,6 +113,18 @@ fn ai_denoise_settings_roundtrip_and_copies_keep_only_controls() {
 }
 
 #[test]
+fn raw_denoiser_choice_persists_copies_and_defaults_to_rawnind() {
+    use crate::RawDenoiser;
+    let mut s = DevelopSettings::default();
+    assert_eq!(DevelopSettings::from_json(&old_json()).unwrap().enhance.raw_denoiser, RawDenoiser::RawNind, "an older edit runs RawNIND");
+    assert!(s.to_json()["enhance"].get("raw_denoiser").is_none(), "the default is not written");
+    s.enhance.raw_denoiser = RawDenoiser::GreycardBest;
+    assert_eq!(s.to_json()["enhance"]["raw_denoiser"], "greycardBest");
+    assert_eq!(DevelopSettings::from_json(&s.to_json()).unwrap(), s);
+    assert_eq!(extract_groups(&s, &[SettingsGroup::Detail])["enhance"]["raw_denoiser"], "greycardBest");
+}
+
+#[test]
 fn copied_masks_drop_segmentation_and_detail_but_keep_their_shape() {
     use crate::{Mask, MaskComponent, MaskShape, SegMask};
     use lightcraft_geom::Point;
