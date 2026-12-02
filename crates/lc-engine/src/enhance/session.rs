@@ -22,6 +22,10 @@ pub struct Polled {
     pub done: Vec<String>,
     /// Errors of failed jobs.
     pub errors: Vec<String>,
+    /// Model-made mask shapes whose selection arrived.
+    pub landed: Vec<crate::quickseg::Landed>,
+    /// Model-made mask shapes whose run failed (also in `errors`).
+    pub failed: Vec<crate::quickseg::Failed>,
     pub(crate) job_errors: Vec<(u64, String)>,
 }
 
@@ -56,11 +60,13 @@ impl Session {
                 if job.ctl.is_cancelled() {
                     continue;
                 }
-                let (changed, errors) = self.apply_mask_fills(photo, fills);
+                let (changed, errors, landed, failed) = self.land_mask_fills(photo, fills);
                 polled.changed |= changed;
                 for e in errors {
                     polled.fail(job.id, &job.label, e);
                 }
+                polled.landed.extend(landed);
+                polled.failed.extend(failed);
                 continue;
             }
             // A reloaded/replaced photo must never receive the old worker's result.

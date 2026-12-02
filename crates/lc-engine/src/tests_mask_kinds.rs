@@ -1,0 +1,173 @@
+//! The mask kind table and the mask commands that read it, run against the test masker (no
+//! models): naming, the first shape's op, People parts, per-shape switches, retries, taking back
+//! a fresh mask, and the on-device model list.
+
+use lightcraft_develop::{KINDS, MaskOp, MaskShape, SegMask};
+use serde_json::json;
+
+use crate::Session;
+
+fn masks(s: &Session) -> Vec<lightcraft_develop::Mask> {
+    s.develop_of(s.active().unwrap()).unwrap().masks.clone()
+}
+
+/// Waits for the background mask runs and applies them.
+fn settle(s: &mut Session) -> crate::enhance::Polled {
+    while s.enhance.busy() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    s.enhance_poll()
+}
+
+/// Every model a kind names is a function of `li_seg`, and every kind can be made by the
+/// commands.
+#[test]
+fn kinds_name_real_model_groups_and_every_kind_can_be_made() {
+    let keys: Vec<&str> = li_seg::Group::ALL.iter().map(|g| g.key()).collect();
+    for k in KINDS {
+        for key in k.models.required.iter().chain(k.models.optional) {
+            assert!(keys.contains(key), "{}: {key}", k.id);
+        }
+    }
+    let mut s = Session::with_test_masker();
+    for k in KINDS {
+        let p = match k.id {
+            "landscape" => json!({"kind": k.id, "class": "water"}),
+            "people" => json!({"kind": k.id, "phrase": "hair"}),
+            "prompt" => json!({"kind": k.id, "text": "hair"}),
+            "object" => json!({"kind": k.id, "seg": SegMask::from_logits(1, &[3.0])}),
+            _ => json!({"kind": k.id}),
+        };
+        s.execute("mask.add", &p).unwrap_or_else(|e| panic!("{}: {e}", k.id));
+        let last = masks(&s).last().cloned().unwrap();
+        assert_eq!(lightcraft_develop::kind_of(&last.components[0].shape).id, k.id);
+    }
+    assert!(s.execute("mask.add", &json!({"kind": "lasso"})).unwrap_err().to_string().contains("people"), "the error lists the kinds");
+}
+
+/// An empty layer's first shape adds whatever the op asked, and takes the shape's name; a name
+/// the user gave stays.
+#[test]
+fn a_first_shape_adds_and_names_its_placeholder_mask() {
+    let mut s = Session::with_test_masker();
+    s.execute("mask.add", &json!({"kind": "empty"})).unwrap();
+    s.execute("mask.addComponent", &json!({"kind": "subject", "op": "subtract"})).unwrap();
+    s.execute("mask.addComponent", &json!({"kind": "radial", "op": "subtract"})).unwrap();
+    let m = &masks(&s)[0];
+    assert_eq!(m.name, "Subject 1");
+    assert_eq!((m.components[0].op, m.components[1].op), (MaskOp::Add, MaskOp::Subtract));
+    s.execute("mask.add", &json!({"kind": "empty"})).unwrap();
+    s.execute("mask.rename", &json!({"name": "Faces"})).unwrap();
+    s.execute("mask.addComponent", &json!({"kind": "sky"})).unwrap();
+    assert_eq!(masks(&s)[1].name, "Faces");
+}
+
+/// People parts are found by the people model on everyone (here the test masker): one stored
+/// selection, the model mask's edge refinement, a part changed in place as one step, a part found
+/// nowhere selecting nothing, and an unknown part refused with the parts named.
+#[test]
+fn people_parts_are_found_changed_and_reported() {
+    let mut s = Session::with_test_masker();
+    s.execute("mask.add", &json!({"kind": "people", "phrase": "Facial skin"})).unwrap();
+    let m = masks(&s)[0].clone();
+    assert!(matches!(&m.components[0].shape, MaskShape::People { parts, seg: Some(_), .. } if parts == &["facial skin"]));
+    assert!(crate::quickseg::is_model_mask(&m.components[0].shape));
+    assert_eq!((m.name.as_str(), m.refine), ("People 1", crate::quickseg::MODEL_EDGE_REFINE));
+    let e = s.execute("mask.add", &json!({"kind": "people", "phrase": "the red car"})).unwrap_err().to_string();
+    assert!(e.contains("upper body clothing"), "{e}");
+
+    s.segmenter.background = true;
+    let out = s.execute("mask.people.set", &json!({"component": 0, "phrase": "shoes"})).unwrap();
+    assert_eq!(out["pending"], true);
+    assert_eq!(s.undo_entry().unwrap().label, "Change Part");
+    let polled = settle(&mut s);
+    let landed = &polled.landed[0];
+    assert_eq!((landed.mask, landed.comp, landed.name.as_str(), landed.asked, landed.empty), (m.id, 0, "Shoes", true, true));
+    let MaskShape::People { seg: Some(seg), .. } = &masks(&s)[0].components[0].shape else { panic!("filled") };
+    assert!(crate::quickseg::selects_nothing(seg));
+}
+
+/// A component switched off is one step, and a mask's sky the model finds none of is not added.
+#[test]
+fn switching_a_component_off_is_one_step_and_an_empty_sky_is_not_added() {
+    let mut s = Session::with_test_masker();
+    s.execute("mask.add", &json!({"kind": "subject"})).unwrap();
+    s.execute("mask.addComponent", &json!({"kind": "radial", "op": "add"})).unwrap();
+    s.execute("mask.component", &json!({"component": 0, "action": "enabled", "enabled": false})).unwrap();
+    assert!(!masks(&s)[0].components[0].enabled && masks(&s)[0].components[1].enabled);
+    assert_eq!(s.undo_entry().unwrap().label, "Turn Component On/Off");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(masks(&s)[0].components[0].enabled);
+    let nothing = SegMask::from_logits(2, &[-4.0; 4]);
+    let out = s.execute("mask.add", &json!({"kind": "sky", "seg": nothing})).unwrap();
+    assert_eq!(out["empty"], true);
+    assert_eq!(masks(&s).len(), 1);
+}
+
+/// A run that fails is reported with its component, and a retry fills it.
+#[test]
+fn a_failed_run_is_reported_and_retried() {
+    let mut s = Session::with_test_masker();
+    s.segmenter.background = true;
+    s.test_masker.as_ref().unwrap().fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    s.execute("mask.add", &json!({"kind": "subject"})).unwrap();
+    let polled = settle(&mut s);
+    let id = masks(&s)[0].id;
+    assert_eq!((polled.failed[0].mask, polled.failed[0].comp), (id, 0));
+    assert!(polled.failed[0].message.contains("test masker"), "{:?}", polled.failed);
+    assert_eq!(masks(&s)[0].components[0].shape, MaskShape::Subject { seg: None });
+    assert_eq!(s.execute("mask.retry", &json!({"id": id, "component": 0})).unwrap()["pending"], true);
+    assert_eq!(settle(&mut s).landed.len(), 1);
+    assert!(crate::quickseg::is_model_mask(&masks(&s)[0].components[0].shape));
+    assert!(s.execute("mask.retry", &json!({"id": id, "component": 0})).is_err(), "it has its selection");
+}
+
+/// A new mask nothing was added to is taken back with its step, which is not redone; one that
+/// was touched, or with another step on top, stays.
+#[test]
+fn a_fresh_mask_is_taken_back_with_its_step() {
+    let mut s = Session::with_test_masker();
+    s.execute("mask.add", &json!({"kind": "radial"})).unwrap();
+    let before = masks(&s);
+    let id = s.execute("mask.add", &json!({"kind": "empty"})).unwrap()["activeMask"].as_u64().unwrap();
+    assert_eq!(s.execute("mask.discardFresh", &json!({"id": id})).unwrap()["discarded"], true);
+    assert_eq!(masks(&s), before);
+    assert!(s.redo_entry().is_none(), "nothing to redo");
+    let id = s.execute("mask.add", &json!({"kind": "empty"})).unwrap()["activeMask"].as_u64().unwrap();
+    s.execute("mask.setOpacity", &json!({"id": id, "value": 50})).unwrap();
+    assert_eq!(s.execute("mask.discardFresh", &json!({"id": id})).unwrap()["discarded"], false);
+    let other = s.execute("mask.add", &json!({"kind": "empty"})).unwrap()["activeMask"].as_u64().unwrap();
+    s.execute("mask.add", &json!({"kind": "empty"})).unwrap();
+    assert_eq!(s.execute("mask.discardFresh", &json!({"id": other})).unwrap()["discarded"], false, "another step is on top");
+    assert_eq!(masks(&s).len(), 4);
+}
+
+/// A pasted People part is found again on the photo it lands on (the copy carries no selection;
+/// the test masker finds the same one everywhere).
+#[test]
+fn pasted_people_parts_are_found_again() {
+    let mut s = Session::with_test_masker();
+    let a = s.active().unwrap();
+    let b = lightcraft_catalog::PhotoId(2);
+    s.execute("mask.add", &json!({"kind": "people", "phrase": "hair"})).unwrap();
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    s.selection = crate::Selection::single(b);
+    s.execute("develop.paste", &json!({})).unwrap();
+    let pasted = &s.develop_of(b).unwrap().masks[0].components[0].shape;
+    assert!(matches!(pasted, MaskShape::People { parts, seg: Some(_), .. } if parts == &["hair"]), "{pasted:?}");
+    assert_eq!(s.develop_of(a).unwrap().masks[0].components[0].shape, *pasted);
+}
+
+/// The on-device models are listed with their group and whether they are installed.
+#[test]
+fn on_device_models_are_listed() {
+    let mut s = Session::new();
+    let dir = std::env::temp_dir().join(format!("lc-mask-kinds-models-{}", std::process::id()));
+    s.quick_seg_dir = Some(dir);
+    let all = s.execute("ai.model.status", &json!({})).unwrap();
+    assert_eq!(all["models"].as_array().unwrap().len(), li_seg::MODELS.len());
+    let people = s.execute("ai.model.status", &json!({"model": li_seg::sam3::MODEL.id})).unwrap();
+    assert_eq!(people["models"][0]["group"], "people");
+    assert_eq!((&people["models"][0]["installed"], &people["models"][0]["custom"]), (&json!(false), &json!(false)));
+    assert!(s.execute("ai.model.status", &json!({"model": "nope"})).is_err());
+}

@@ -10,10 +10,27 @@ use crate::segment::{Click, MAX_CLICKS};
 use crate::{Result, Session};
 use lightcraft_pipeline::masks::MAX_COLOR_RANGE_SAMPLES;
 
+/// A layer starter (`full`, `empty`), a landscape class named as the kind (`water`, …) or a kind
+/// of [`lightcraft_develop::KINDS`], with its parameters.
 fn shape_from(kind: &str, p: &Value, c: &str) -> Result<MaskShape> {
-    Ok(match kind {
-        "full" => MaskShape::Full,
-        "brush" | "empty" => MaskShape::Brush { strokes: vec![] },
+    let landscape = |class: &str| {
+        let part = li_seg::landscape::Part::of_key(class)
+            .ok_or_else(|| bad(c, format!("unknown landscape class `{class}` (water|foliage|mountain|building)")))?;
+        Ok(MaskShape::Landscape { class: part.key().into(), seg: seg_param(p) })
+    };
+    match kind {
+        "full" => return Ok(MaskShape::Full),
+        "empty" => return Ok(MaskShape::Brush { strokes: vec![] }),
+        // local-image: a part of the landscape by its own name
+        "water" | "foliage" | "mountain" | "building" => return landscape(kind),
+        _ => {}
+    }
+    let Some(found) = lightcraft_develop::mask_kind::kind(kind) else {
+        let ids: Vec<&str> = lightcraft_develop::KINDS.iter().map(|k| k.id).collect();
+        return Err(bad(c, format!("unknown mask kind `{kind}` (full|empty|{}|water|foliage|mountain|building)", ids.join("|"))));
+    };
+    Ok(match found.id {
+        "brush" => MaskShape::Brush { strokes: vec![] },
         "linear" => {
             MaskShape::Linear { start: point(p, "start").unwrap_or(Point::new(0.5, 0.25)), end: point(p, "end").unwrap_or(Point::new(0.5, 0.6)) }
         }
@@ -26,17 +43,11 @@ fn shape_from(kind: &str, p: &Value, c: &str) -> Result<MaskShape> {
             invert: bool_or(p, "invert", false),
         },
         "sky" => MaskShape::Sky { seg: seg_param(p), hint: vec![], exclude: vec![] },
-        // local-image: a part of the landscape, by its own name or as `landscape` with a `class`
-        "water" | "foliage" | "mountain" | "building" | "landscape" => {
-            let class = if kind == "landscape" { str_param(p, "class").unwrap_or_default() } else { kind };
-            let part = li_seg::landscape::Part::of_key(class)
-                .ok_or_else(|| bad(c, format!("unknown landscape class `{class}` (water|foliage|mountain|building)")))?;
-            MaskShape::Landscape { class: part.key().into(), seg: seg_param(p) }
-        }
+        "landscape" => return landscape(str_param(p, "class").unwrap_or_default()),
         "subject" => MaskShape::Subject { seg: seg_param(p) },
         "background" => MaskShape::Background { seg: seg_param(p) },
         // local-image: near (0) … far (1) band of the depth model's distance map (`quick_segment`)
-        "depth" | "depthRange" => {
+        "depth" => {
             MaskShape::DepthRange { lo: f64_or(p, "lo", 0.0), hi: f64_or(p, "hi", 0.45), feather: f64_or(p, "feather", 0.15), seg: seg_param(p) }
         }
         "luminanceRange" => MaskShape::LuminanceRange {
@@ -66,18 +77,41 @@ fn shape_from(kind: &str, p: &Value, c: &str) -> Result<MaskShape> {
             detail: vec![],
             edge: 0.0,
         },
-        "prompt" => {
-            MaskShape::Prompt { text: str_param(p, "text").unwrap_or_default().trim().to_string(), seg: seg_param(p), detail: vec![], edge: 0.0 }
-        }
-        other => {
-            return Err(bad(
-                c,
-                format!(
-                    "unknown mask kind `{other}` (brush|linear|radial|sky|water|foliage|mountain|building|subject|background|luminanceRange|colorRange|object|prompt)"
-                ),
-            ));
-        }
+        "people" => MaskShape::People { person: 0, parts: vec![people_phrase(p, c)?.into()], seg: seg_param(p), pick: None, detail: vec![] },
+        _ => MaskShape::Prompt { text: str_param(p, "text").unwrap_or_default().trim().to_string(), seg: seg_param(p), detail: vec![], edge: 0.0 },
     })
+}
+
+/// The part a People shape selects (`phrase`: a phrase or label of the people model's table).
+fn people_phrase(p: &Value, c: &str) -> Result<&'static str> {
+    let asked = str_param(p, "phrase").unwrap_or_default();
+    li_seg::sam3::phrase_of(asked).ok_or_else(|| {
+        let parts: Vec<&str> = li_seg::sam3::PARTS.iter().map(|(_, phrase)| *phrase).collect();
+        bad(c, format!("`{asked}` is not a part of people the model knows ({})", parts.join(", ")))
+    })
+}
+
+/// What a new mask of `kind` is called before its number ("Subject" → "Subject 1").
+fn name_prefix(kind: &str, shape: &MaskShape) -> &'static str {
+    match kind {
+        "empty" => "Empty Layer",
+        "water" => "Water",
+        "foliage" => "Foliage",
+        "mountain" => "Mountain",
+        "building" => "Building",
+        _ => lightcraft_develop::kind_of(shape).label,
+    }
+}
+
+/// Whether `name` is the one `mask.add {kind: "empty"}` gave a mask ("Empty Layer 2").
+fn is_placeholder(name: &str) -> bool {
+    name.strip_prefix("Empty Layer ").is_some_and(|n| n.parse::<u32>().is_ok())
+}
+
+/// `prefix` with the first number no mask in `masks` is named with.
+fn numbered(masks: &[Mask], prefix: &str) -> String {
+    let taken = |n: &u32| masks.iter().any(|m| m.name == format!("{prefix} {n}"));
+    format!("{prefix} {}", (1..).find(|n| !taken(n)).unwrap_or(1))
 }
 
 /// `[[x, y], …]` normalized points under `key`.
@@ -108,7 +142,7 @@ fn resolve_ai(s: &mut Session, shape: &mut MaskShape, c: &str) -> Result<Later> 
     let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
     let background = s.segmenter.background;
     match shape {
-        MaskShape::Object { seg: Some(_), .. } | MaskShape::Prompt { seg: Some(_), .. } => {}
+        MaskShape::Object { seg: Some(_), .. } | MaskShape::Prompt { seg: Some(_), .. } | MaskShape::People { seg: Some(_), .. } => {}
         MaskShape::Object { hint, exclude, .. } if !hint.is_empty() && background => {
             s.segmenter.model_dir().map_err(ai_err)?;
             return Ok(Later::Clicks(std::mem::take(hint), std::mem::take(exclude)));
@@ -124,10 +158,8 @@ fn resolve_ai(s: &mut Session, shape: &mut MaskShape, c: &str) -> Result<Later> 
                 s.segment_prepare(id).map_err(ai_err)?;
             }
         }
-        MaskShape::Prompt { text, .. } => {
-            let dir = s.quick_seg_dir.as_deref().ok_or_else(|| ai_err("no model folder is set for SAM 3"))?;
-            li_seg::sam3::ready(dir, text).map_err(ai_err)?;
-        }
+        MaskShape::Prompt { text, .. } => s.parts_ready(text).map_err(ai_err)?,
+        MaskShape::People { parts, seg: None, .. } => s.parts_ready(&parts.join(", ")).map_err(ai_err)?,
         _ => {}
     }
     Ok(Later::Nothing)
@@ -202,38 +234,25 @@ pub fn specs() -> Vec<CommandSpec> {
             "Create New Mask",
             [],
             None,
-            "{kind: full|empty|brush|linear|radial|sky|water|foliage|mountain|building|subject|background|depth|luminanceRange|colorRange|object|prompt, ...shape params (start/end, center/rx/ry/angle/feather, lo/hi…; object: points/exclude [[x,y],…]; prompt: text, parts of people (person, face, skin, hair, top, all clothing…, comma-separated); sky/water/foliage/mountain/building/subject/background/depth/object/prompt: seg? a stored segmentation, no model needed), name?} — object needs the SAM 3 model, prompt the SAM 3 people model on ONNX Runtime; in the app a prompt returns {aiPending} and is filled when found. A new model-made mask gets Refine Edges 30",
+            "{kind: full|empty|brush|linear|radial|sky|landscape|water|foliage|mountain|building|subject|background|depth|luminanceRange|colorRange|object|people|prompt, ...shape params (start/end, center/rx/ry/angle/feather, lo/hi…; object: points/exclude [[x,y],…]; prompt: text, parts of people (person, face, skin, hair, top, all clothing…, comma-separated); sky/water/foliage/mountain/building/subject/background/depth/object/prompt: seg? a stored segmentation, no model needed), name?} — object needs the SAM 3 model, people (phrase: a part of people, face, hair, upper body clothing…) and prompt the SAM 3 people model on ONNX Runtime; in the app they return {aiPending} and are filled when found. A sky with none in the photo is not added ({empty: true}). A new model-made mask gets Refine Edges 30",
             has_active,
             |s, p| {
                 let kind = str_param(p, "kind").unwrap_or("radial").to_string();
                 let mut shape = shape_from(&kind, p, "mask.add")?;
                 let later = resolve_ai(s, &mut shape, "mask.add")?;
-                // local-image: Subject / Background / Sky / Depth / Describe from the quick models when installed.
+                // local-image: Subject / Background / Sky / Depth / People / Describe from the quick models when installed.
                 let quick = s.active().map(|id| s.quick_start(id, &mut shape));
-                let (prefix, label) = match kind.as_str() {
-                    "full" => ("Filled Layer", "New Filled Layer"),
-                    "empty" => ("Empty Layer", "New Empty Layer"),
-                    "brush" => ("Brush", "Add Mask"),
-                    "linear" => ("Linear Gradient", "Add Mask"),
-                    "radial" => ("Radial Gradient", "Add Mask"),
-                    "sky" => ("Sky", "Add Mask"),
-                    "water" => ("Water", "Add Mask"),
-                    "foliage" => ("Foliage", "Add Mask"),
-                    "mountain" => ("Mountain", "Add Mask"),
-                    "building" => ("Building", "Add Mask"),
-                    "landscape" => ("Landscape", "Add Mask"),
-                    "subject" => ("Subject", "Add Mask"),
-                    "background" => ("Background", "Add Mask"),
-                    "depth" | "depthRange" => ("Depth Range", "Add Mask"),
-                    "luminanceRange" => ("Luminance Range", "Add Mask"),
-                    "colorRange" => ("Color Range", "Add Mask"),
-                    "object" => ("Object", "Add Mask"),
-                    _ => ("Describe", "Add Mask"),
+                if crate::quickseg::no_sky(&shape) {
+                    return Ok(json!({"empty": true}));
+                }
+                let label = match kind.as_str() {
+                    "full" => "New Filled Layer",
+                    "empty" => "New Empty Layer",
+                    _ => "Add Mask",
                 };
                 let name = str_param(p, "name").map(str::to_string).unwrap_or_else(|| {
-                    let d = s.active().and_then(|id| s.develop_of(id));
-                    let number = (1..).find(|n| d.as_ref().is_none_or(|d| !d.masks.iter().any(|m| m.name == format!("{prefix} {n}")))).unwrap();
-                    format!("{prefix} {number}")
+                    let masks = s.active().and_then(|id| s.develop_of(id)).map(|d| d.masks.clone()).unwrap_or_default();
+                    numbered(&masks, name_prefix(&kind, &shape))
                 });
                 let next = s.active().and_then(|id| s.develop_of(id)).map(|d| d.next_mask_id()).unwrap_or(1);
                 let refine = if crate::quickseg::is_model_mask(&shape) { crate::quickseg::MODEL_EDGE_REFINE } else { 0.0 };
@@ -266,7 +285,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add/Subtract/Intersect Mask",
             [],
             None,
-            "{id?: maskId, op: add|subtract|intersect, kind, ...shape params}",
+            "{id?: maskId, op: add|subtract|intersect, kind, ...shape params (as mask.add)} — a mask's first shape always adds, and an Empty Layer's placeholder name becomes the shape's (\"Subject 1\")",
             has_active,
             |s, p| {
                 let kind = str_param(p, "kind").unwrap_or("brush").to_string();
@@ -281,10 +300,20 @@ pub fn specs() -> Vec<CommandSpec> {
                 let mut shape = shape_from(&kind, p, "mask.addComponent")?;
                 let later = resolve_ai(s, &mut shape, "mask.addComponent")?;
                 let quick = s.quick_start(id, &mut shape);
+                if crate::quickseg::no_sky(&shape) {
+                    return Ok(json!({"empty": true}));
+                }
                 let mut comp = 0;
                 let model_made = crate::quickseg::is_model_mask(&shape);
+                let prefix = name_prefix(&kind, &shape);
                 let mut out = masks_edit(s, "mask.addComponent", "Edit Mask", |masks, _| {
                     let i = find(masks, mid, "mask.addComponent")?;
+                    // a mask's first shape adds, whatever the op asked; a placeholder name takes its kind's
+                    let first = masks[i].components.is_empty();
+                    if first && is_placeholder(&masks[i].name) {
+                        masks[i].name = numbered(masks, prefix);
+                    }
+                    let op = if first { MaskOp::Add } else { op };
                     masks[i].components.push(MaskComponent { enabled: true, name: None, op, invert: bool_or(p, "invert", false), shape });
                     comp = masks[i].components.len() - 1;
                     // an empty layer's first model-made shape: refined as a new model mask would be
@@ -769,7 +798,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Edit Mask Component",
             [],
             None,
-            "{id?, component: index, action: invert|duplicate|delete|rename|op, name? (rename; empty clears), op?: add|subtract|intersect} — one component of a mask (deleting the last one deletes the mask)",
+            "{id?, component: index, action: invert|duplicate|delete|rename|op|enabled, name? (rename; empty clears), op?: add|subtract|intersect, enabled?: bool} — one component of a mask (deleting the last one deletes the mask; one that is off is left out of it)",
             has_active,
             |s, p| {
                 let c = "mask.component";
@@ -786,7 +815,8 @@ pub fn specs() -> Vec<CommandSpec> {
                     "delete" => "Delete Component",
                     "rename" => "Rename Component",
                     "op" => "Change Component Mode",
-                    a => return Err(bad(c, format!("unknown action {a:?} (invert|duplicate|delete|rename|op)"))),
+                    "enabled" => "Turn Component On/Off",
+                    a => return Err(bad(c, format!("unknown action {a:?} (invert|duplicate|delete|rename|op|enabled)"))),
                 };
                 masks_edit(s, c, label, |masks, active| {
                     let i = find(masks, mid, c)?;
@@ -796,6 +826,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         "invert" => comp.invert = !comp.invert,
                         "rename" => comp.name = str_param(p, "name").map(str::trim).filter(|n| !n.is_empty()).map(str::to_string),
                         "op" => comp.op = op.ok_or_else(|| bad(c, "missing op"))?,
+                        "enabled" => comp.enabled = p.get("enabled").and_then(Value::as_bool).ok_or_else(|| bad(c, "missing enabled"))?,
                         "duplicate" => {
                             let copy = comp.clone();
                             comps.insert(k + 1, copy);
@@ -812,6 +843,164 @@ pub fn specs() -> Vec<CommandSpec> {
                     }
                     Ok(())
                 })
+            }
+        ),
+        cmd!(
+            "mask.people.set",
+            "Change Part",
+            [],
+            None,
+            "{id?, component: index, phrase} — the part of people a People component selects (a phrase or label of the people model's table: face, hair, upper body clothing…); found again by the model → {pending?}",
+            has_active,
+            |s, p| {
+                let c = "mask.people.set";
+                let mid = mask_id(p, s.active_mask, c)?;
+                let k = optional_index(p, "component", c)?.ok_or_else(|| bad(c, "missing component"))?;
+                let phrase = people_phrase(p, c)?;
+                let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
+                let d = s.develop_of(id).unwrap_or_default();
+                let old = d.masks.iter().find(|m| m.id == mid).and_then(|m| m.components.get(k)).ok_or_else(|| bad(c, "no such component"))?;
+                let MaskShape::People { person, pick, .. } = &old.shape else { return Err(bad(c, "not a People component")) };
+                let mut shape = MaskShape::People { person: *person, parts: vec![phrase.into()], seg: None, pick: pick.clone(), detail: vec![] };
+                resolve_ai(s, &mut shape, c)?;
+                let quick = s.quick_start(id, &mut shape);
+                let mut out = masks_edit(s, c, "Change Part", |masks, _| {
+                    let i = find(masks, mid, c)?;
+                    masks[i].components[k].shape = shape;
+                    Ok(())
+                })?;
+                quick.report(&mut out);
+                if let crate::quickseg::QuickStart::Later(run) = quick {
+                    s.quick_segment_later(id, vec![(mid, k, *run)], true);
+                    out["pending"] = json!(true);
+                }
+                Ok(out)
+            }
+        ),
+        cmd!(
+            "mask.retry",
+            "Retry AI Mask",
+            [],
+            None,
+            "{id?, component: index} — run the model again for a model-made component that has no selection (its run failed) → {pending?}",
+            has_active,
+            |s, p| {
+                let c = "mask.retry";
+                let mid = mask_id(p, s.active_mask, c)?;
+                let k = optional_index(p, "component", c)?.ok_or_else(|| bad(c, "missing component"))?;
+                let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
+                let d = s.develop_of(id).unwrap_or_default();
+                let mut shape =
+                    d.masks.iter().find(|m| m.id == mid).and_then(|m| m.components.get(k)).ok_or_else(|| bad(c, "no such component"))?.shape.clone();
+                if crate::quickseg::is_model_mask(&shape) {
+                    return Err(bad(c, "the component has its selection already"));
+                }
+                resolve_ai(s, &mut shape, c)?;
+                match s.quick_start(id, &mut shape) {
+                    crate::quickseg::QuickStart::Later(run) => {
+                        s.quick_segment_later(id, vec![(mid, k, *run)], true);
+                        Ok(json!({"pending": true}))
+                    }
+                    crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Filled) => {
+                        masks_edit(s, c, crate::quickseg::QUICK_LABEL, |masks, _| {
+                            let i = find(masks, mid, c)?;
+                            masks[i].components[k].shape = shape;
+                            Ok(())
+                        })?;
+                        Ok(json!({"pending": false}))
+                    }
+                    crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Failed(why)) => Err(ai_err(why)),
+                    crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Nothing) => {
+                        Err(ai_err("no model is installed for this component, or it is not made by a model"))
+                    }
+                }
+            }
+        ),
+        cmd!(
+            "mask.discardFresh",
+            "Discard New Mask",
+            [],
+            None,
+            "{id} — take back the New Mask step that made mask `id` when nothing was added to it since (no shapes, its placeholder name, no other change): the step is dropped, not put on the redo list → {discarded}",
+            has_active,
+            |s, p| {
+                let c = "mask.discardFresh";
+                let mid = opt_mask_id(p, c)?.ok_or_else(|| bad(c, "missing id"))?;
+                let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
+                let before = s.develop_of(id).unwrap_or_default();
+                let fresh = Mask { id: mid, name: String::new(), ..Default::default() };
+                let untouched = before
+                    .masks
+                    .iter()
+                    .find(|m| m.id == mid)
+                    .is_some_and(|m| is_placeholder(&m.name) && m.components.is_empty() && Mask { name: String::new(), ..m.clone() } == fresh);
+                if !untouched || s.undo_entry().map(|e| e.label.as_str()) != Some("New Empty Layer") {
+                    return Ok(json!({"discarded": false}));
+                }
+                s.end_interaction()?;
+                s.undo_step()?;
+                let mut expected = (*before).clone();
+                expected.masks.retain(|m| m.id != mid);
+                if s.develop_of(id).as_deref() != Some(&expected) {
+                    // the step was not this mask's New Mask: put it back
+                    s.redo_step()?;
+                    return Ok(json!({"discarded": false}));
+                }
+                s.redo.pop();
+                Ok(json!({"discarded": true}))
+            }
+        ),
+        cmd!(
+            query "mask.cancel",
+            "Stop AI Mask",
+            [],
+            None,
+            "{} — stop the active photo's AI mask runs that are in progress (their results are dropped) → {cancelled}",
+            has_active,
+            |s, _| {
+                let id = s.active().ok_or_else(|| bad("mask.cancel", "no active photo"))?;
+                let jobs: Vec<u64> =
+                    s.enhance.running_for(id).filter(|j| j.kind == crate::enhance::JobKind::Masks).map(|j| j.id).collect();
+                let cancelled = jobs.iter().map(|j| s.enhance.cancel(Some(*j))).sum::<usize>();
+                Ok(json!({"cancelled": cancelled > 0}))
+            }
+        ),
+        cmd!(
+            query "ai.model.status",
+            "On-device Model Status",
+            [],
+            None,
+            "{model?: id} — the on-device models (all, or one): {models: [{id, label, group, installed, custom, bytes, url, licence, dir}]}; `custom`: a model the user picked serves its group instead",
+            super::always,
+            |s, p| {
+                let c = "ai.model.status";
+                let dir = s.quick_seg_dir.clone();
+                let want = str_param(p, "model");
+                if let Some(id) = want
+                    && li_seg::spec(id).is_none()
+                {
+                    return Err(bad(c, format!("no on-device model `{id}`")));
+                }
+                let models: Vec<Value> = li_seg::MODELS
+                    .iter()
+                    .filter(|m| want.is_none_or(|id| id == m.id))
+                    .map(|m| {
+                        let group = m.group.map(li_seg::Group::key);
+                        let custom = m.group.zip(dir.as_deref()).and_then(|(g, dir)| g.in_use(dir)).is_some_and(|u| matches!(u, li_seg::InUse::Custom(_)));
+                        json!({
+                            "id": m.id,
+                            "label": m.label,
+                            "group": group,
+                            "installed": dir.as_deref().is_some_and(|dir| li_seg::installed_bytes(dir, m).is_some()),
+                            "custom": custom,
+                            "bytes": m.download_bytes(),
+                            "url": m.url,
+                            "licence": m.licence,
+                            "dir": dir.as_ref().map(|d| d.display().to_string()),
+                        })
+                    })
+                    .collect();
+                Ok(json!({"models": models}))
             }
         ),
         cmd!("mask.move", "Move Mask", [], None, "{id?, to?: index (0 = top), delta?: ±n} — reorder the masks list", has_active, |s, p| {

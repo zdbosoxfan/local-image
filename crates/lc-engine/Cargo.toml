@@ -55,6 +55,8 @@ photocraft-raster = { workspace = true }
 # AI masks with SAM 3 (Object / Describe). Off by owner decision: no default build enables it
 # (`local-image --features sam` opts in; the crate stays buildable).
 sam = ["dep:lightcraft-segment"]
+# `Session::with_test_masker`: deterministic stand-ins for the quick models, for other crates' tests.
+test-masker = []
 
 [dev-dependencies]
 libc = { workspace = true }
