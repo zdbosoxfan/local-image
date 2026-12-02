@@ -49,7 +49,13 @@ pub const MODEL_EDGE_REFINE: f64 = 30.0;
 /// Whether `shape` holds a segmentation a model made: its kind needs a model
 /// ([`lightcraft_develop::MaskKind::models`]) and the shape holds the result.
 pub fn is_model_mask(shape: &MaskShape) -> bool {
-    held_seg(shape).is_some() && !lightcraft_develop::kind_of(shape).models.required.is_empty()
+    held_seg(shape).is_some_and(|seg| *seg != SegMask::nothing()) && !lightcraft_develop::kind_of(shape).models.required.is_empty()
+}
+
+/// Whether `shape` was added without its model (Not Now): it selects nothing, and is made once
+/// the model is there (`mask.retry`, a paste or a sync).
+pub fn declined(shape: &MaskShape) -> bool {
+    held_seg(shape).is_some_and(|seg| *seg == SegMask::nothing())
 }
 
 /// The segmentation `shape` holds.
@@ -93,13 +99,17 @@ enum Kind {
 }
 
 impl Kind {
+    /// What makes `shape`'s selection, while it has none (or was added without its model).
     fn of(shape: &MaskShape) -> Option<Kind> {
+        if held_seg(shape).is_some() && !declined(shape) {
+            return None;
+        }
         match shape {
-            MaskShape::Subject { seg: None } | MaskShape::Background { seg: None } => Some(Kind::Subject),
-            MaskShape::Sky { seg: None, .. } => Some(Kind::Sky),
-            MaskShape::Landscape { class, seg: None } => li_seg::landscape::Part::of_key(class).map(Kind::Landscape),
-            MaskShape::DepthRange { seg: None, .. } => Some(Kind::Depth),
-            MaskShape::Prompt { seg: None, .. } | MaskShape::People { seg: None, .. } => Some(Kind::Parts),
+            MaskShape::Subject { .. } | MaskShape::Background { .. } => Some(Kind::Subject),
+            MaskShape::Sky { .. } => Some(Kind::Sky),
+            MaskShape::Landscape { class, .. } => li_seg::landscape::Part::of_key(class).map(Kind::Landscape),
+            MaskShape::DepthRange { .. } => Some(Kind::Depth),
+            MaskShape::Prompt { .. } | MaskShape::People { .. } => Some(Kind::Parts),
             _ => None,
         }
     }
@@ -313,16 +323,19 @@ fn fill_detail(shape: &mut MaskShape, patches: Vec<SegMask>, found: Option<light
     }
 }
 
-/// Fills `shape`'s segmentation with `seg`, when it is still the quick-model shape it was.
+/// Fills `shape`'s segmentation with `seg`, when it is still the quick-model shape it was (without
+/// a selection, or added without its model).
 fn fill(shape: &mut MaskShape, seg: SegMask) -> bool {
     match shape {
-        MaskShape::Subject { seg: s @ None }
-        | MaskShape::Background { seg: s @ None }
-        | MaskShape::Sky { seg: s @ None, .. }
-        | MaskShape::Landscape { seg: s @ None, .. }
-        | MaskShape::DepthRange { seg: s @ None, .. }
-        | MaskShape::Prompt { seg: s @ None, .. }
-        | MaskShape::People { seg: s @ None, .. } => {
+        MaskShape::Subject { seg: s }
+        | MaskShape::Background { seg: s }
+        | MaskShape::Sky { seg: s, .. }
+        | MaskShape::Landscape { seg: s, .. }
+        | MaskShape::DepthRange { seg: s, .. }
+        | MaskShape::Prompt { seg: s, .. }
+        | MaskShape::People { seg: s, .. }
+            if s.as_ref().is_none_or(|s| *s == SegMask::nothing()) =>
+        {
             *s = Some(seg);
             true
         }

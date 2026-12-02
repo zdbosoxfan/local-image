@@ -462,3 +462,17 @@ fn the_landscape_find_offers_what_it_found_and_its_shapes_need_no_second_run() {
     let offers = settle(&mut s).offers.expect("the offer");
     assert_eq!((offers.photo, offers.offers, offers.provider.as_deref()), (s.active().unwrap(), vec![], Some("test")));
 }
+
+/// A shape added without its model (Not Now) selects nothing; once the model is there,
+/// `mask.retry` makes it.
+#[test]
+fn a_shape_added_without_its_model_is_made_on_retry() {
+    let mut s = Session::with_test_masker();
+    let masker = s.test_masker.take();
+    s.execute("mask.add", &json!({"kind": "subject", "seg": SegMask::nothing()})).unwrap();
+    assert!(crate::quickseg::declined(&masks(&s)[0].components[0].shape));
+    s.test_masker = masker;
+    s.execute("mask.retry", &json!({"component": 0})).unwrap();
+    let shape = &masks(&s)[0].components[0].shape;
+    assert!(crate::quickseg::is_model_mask(shape) && !crate::quickseg::declined(shape), "{shape:?}");
+}
