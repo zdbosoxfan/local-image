@@ -315,6 +315,17 @@ fn background_row(app: &mut LightcraftApp, ui: &mut egui::Ui, aspect: f64, trail
     });
 }
 
+/// A layer row clicked: the mask tool in hand goes down as Esc puts it down (a gradient never
+/// drawn is taken back), and layer `id` is chosen.
+fn choose_layer(app: &mut LightcraftApp, ctx: &egui::Context, id: u32) {
+    app.ui.layer_bar_focus = true;
+    super::masking::put_down(app, ctx);
+    app.ui.tool.clear();
+    if let Err(e) = app.run("mask.select", json!({"id": id})) {
+        app.toast_error(ctx, e);
+    }
+}
+
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     app.session.resolve_active_mask();
     if app.ui.pending_mask_shape.is_some_and(|(mid, _)| app.session.active_mask != Some(mid)) {
@@ -389,11 +400,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                                 format!("Mask: {what}{}", if m.invert { " (inverted)" } else { "" })
                             };
                             if tresp.on_hover_text(tip).clicked() {
-                                app.ui.layer_bar_focus = true;
-                                let _ = app.session.end_interaction();
-                                let _ = app.run("mask.select", json!({"id":m.id}));
-                                app.ui.tool.clear();
-                                app.ui.pending_mask_shape = None;
+                                choose_layer(app, ui.ctx(), m.id);
                             }
                             let room = (ui.available_width() - 72.0).max(30.0);
                             if let Some((_, name)) = app.ui.renaming_mask.as_mut().filter(|(id, _)| *id == m.id) {
@@ -428,11 +435,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                                 let r = r.on_hover_text(&m.name);
                                 register(ui.ctx(), format!("mask:{}", m.id), nr);
                                 if r.clicked() {
-                                    app.ui.layer_bar_focus = true;
-                                    let _ = app.session.end_interaction();
-                                    let _ = app.run("mask.select", json!({"id":m.id}));
-                                    app.ui.tool.clear();
-                                    app.ui.pending_mask_shape = None;
+                                    choose_layer(app, ui.ctx(), m.id);
                                     r.request_focus();
                                 }
                                 if r.double_clicked() || (r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {

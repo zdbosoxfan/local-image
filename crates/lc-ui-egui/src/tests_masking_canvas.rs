@@ -473,3 +473,25 @@ fn deleting_a_component_from_its_menu_puts_the_tool_down() {
     assert_eq!(comps.len(), 1, "{comps:?}");
     assert!(matches!(&comps[0].shape, MaskShape::Radial { center, .. } if center.x > 0.5), "the deleted one stays deleted: {comps:?}");
 }
+
+/// A gradient taken up from the layer bar's Mask ▾ and never drawn is taken back when another
+/// layer is clicked, as Esc takes it back: the layer keeps what it had and History is as it was.
+#[test]
+fn an_undrawn_gradient_is_taken_back_when_another_layer_is_clicked() {
+    let mut h = canvas(RightPanel::Edit);
+    exec(&mut h, "mask.add", json!({"kind": "radial", "center": [0.3, 0.4], "rx": 0.1, "ry": 0.1}));
+    exec(&mut h, "mask.add", json!({"kind": "radial", "center": [0.7, 0.4], "rx": 0.1, "ry": 0.1}));
+    h.step();
+    let masks = develop(&h).masks;
+    let (first, second) = (masks[0].id, masks[1].id);
+    let undo = h.app.session.undo.len();
+    for id in [format!("button:maskPlus:{second}"), "layerOp:add".into(), "maskComp:add:linear".into()] {
+        click_widget(&mut h, &id);
+    }
+    assert_eq!(h.app.ui.tool, "linear");
+    click_widget(&mut h, &format!("mask:{first}"));
+    h.step();
+    assert_eq!(develop(&h).masks[1].components.len(), 1, "no gradient left behind");
+    assert_eq!(h.app.session.undo.len(), undo, "History is as it was");
+    assert!(h.app.ui.tool.is_empty());
+}
