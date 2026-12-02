@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use tract_onnx::prelude::*;
 use tract_onnx::tract_hir::infer::Factoid;
 
@@ -45,6 +45,7 @@ pub mod restoration_graph;
 pub mod retired;
 pub mod sam;
 pub mod sam3;
+mod scene;
 mod sky;
 pub mod subject;
 
@@ -189,8 +190,8 @@ impl Group {
     pub fn official(self) -> &'static ModelSpec {
         let id = match self {
             Group::Subject => subject::CPU_ID,
-            Group::Sky => SCENE_ID,
-            Group::Objects => SAM_ID,
+            Group::Sky => sky::MODEL.id,
+            Group::Objects => sam::MODEL.id,
             Group::Depth => "depth-anything-v2-small",
             Group::Tagging => "clip-b32-laion",
             Group::Faces => "sface",
@@ -356,101 +357,15 @@ pub enum Task {
     },
 }
 
-/// The sky and landscape model, and the object model.
-const SCENE_ID: &str = "eomt-s-coco-panoptic-640";
-const SAM_ID: &str = "sam2.1-hiera-small";
-
 pub const MODELS: &[ModelSpec] = &[
     lama::MODEL,
     remove::MODEL,
     remove::FAST,
     sam3::MODEL,
-    // Subject: BiRefNet lite in fp16, Greycard's `SUBJECT` and `SUBJECT_WEBGPU` (`subject`).
-    ModelSpec {
-        id: subject::CPU_ID,
-        label: "BiRefNet lite",
-        file: "birefnet-lite-fp16.onnx",
-        companions: &[],
-        bytes: 114538221,
-        sha256: "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402",
-        url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx",
-        size: 1024,
-        isnet: false,
-        licence: "MIT (BiRefNet, ZhengPeng7; ONNX export by onnx-community)",
-        task: Task::Subject,
-        group: Some(Group::Subject),
-        about: "Clean edges around the subject, with hair, fur and fine detail. A few seconds per photo on ONNX Runtime; no AI server needed.",
-    },
-    ModelSpec {
-        id: subject::GPU_ID,
-        label: "BiRefNet lite · GPU",
-        file: "birefnet-lite-fp16-webgpu.onnx",
-        companions: &[],
-        bytes: 113778088,
-        sha256: "0a019d6ba73c9cedc9a251f8c9390b196ff6399acd281a2872692861abbd78c2",
-        url: "https://huggingface.co/jessolmstead/BiRefNet_lite-ONNX-webgpu/resolve/0333e93b8f3f76f89ae7c6942b0d53ac1ed21318/model_fp16_webgpu.onnx",
-        size: 1024,
-        isnet: false,
-        licence: "MIT (BiRefNet, ZhengPeng7; ONNX export by onnx-community, rewritten for the GPU by Greycard)",
-        task: Task::Subject,
-        group: Some(Group::Subject),
-        about: "The same model rewritten so a GPU runs all of it, with the same masks. Offered where ONNX Runtime has a GPU; no AI server needed.",
-    },
-    // Sky and landscape: EoMT-S (Kerssies et al.), COCO panoptic at a fixed 640, Greycard's ONNX
-    // export of the published weights (DINOv2 backbone, Apache-2.0). Values from Greycard's
-    // `crates/greycard-ai/src/registry.rs` (`SKY`).
-    ModelSpec {
-        id: SCENE_ID,
-        label: "EoMT-S",
-        file: "eomt-s-coco-640.onnx",
-        companions: &[],
-        bytes: 96_025_182,
-        sha256: "805ed0fb363784811a7f3979335c2c64a7d40f91ae943326f79a56ff477f372d",
-        url: "https://huggingface.co/jessolmstead/greycard-sky/resolve/c30732066a8e738b971a458906af01ca02174728/eomt-s-coco-640.onnx",
-        size: sky::SIZE,
-        isnet: false,
-        licence: "MIT (EoMT, Mobile Perception Systems Lab at TU/e; DINOv2 backbone Apache-2.0, Meta; ONNX export by Greycard)",
-        task: Task::Scene,
-        group: Some(Group::Sky),
-        about: "Labels everything in a photo to find the sky, water, foliage, mountains and buildings, and makes no mask where the photo has none. With SAM 2.1 installed it traces the sky's outline too. Under a second with a GPU, about two seconds on the CPU.",
-    },
-    // Objects: SAM 2.1 Hiera small (Meta), the onnx-community export. Values from Greycard's
-    // `crates/greycard-ai/src/registry.rs` (`SAM`); the `.onnx_data` files keep the names the
-    // graphs refer to.
-    ModelSpec {
-        id: SAM_ID,
-        label: "SAM 2.1 Hiera small",
-        file: "vision_encoder.onnx",
-        companions: &[
-            Companion {
-                file: "vision_encoder.onnx_data",
-                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/vision_encoder.onnx_data",
-                bytes: 162_476_288,
-                sha256: "260fd1f0a34e72a3dc79a739e563b4facc0ba75504818b433a1f808e66637456",
-            },
-            Companion {
-                file: "prompt_encoder_mask_decoder.onnx",
-                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/prompt_encoder_mask_decoder.onnx",
-                bytes: 213_114,
-                sha256: "079c59b261f723ff5c6a125e69b0170a957b21c58738c28d2b0394ecd0587d7f",
-            },
-            Companion {
-                file: "prompt_encoder_mask_decoder.onnx_data",
-                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/prompt_encoder_mask_decoder.onnx_data",
-                bytes: 20_958_208,
-                sha256: "f9e59a584ab8ced21fa812c211bc01084204db1c9e92a5ef4fb3a49972b4e864",
-            },
-        ],
-        bytes: 467_440,
-        sha256: "aacf1f7137bb6fffcf6bf166abcfabe28f57a76059254f3fb611c4a64a208119",
-        url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/vision_encoder.onnx",
-        size: sam::SIZE,
-        isnet: false,
-        licence: "Apache-2.0 (SAM 2.1, Meta; ONNX export by onnx-community)",
-        task: Task::Objects,
-        group: Some(Group::Objects),
-        about: "Selects the object you click, or the one in a box you drag, in a fraction of a second once the photo is analysed. Includes the image encoder and the prompt decoder.",
-    },
+    subject::CPU,
+    subject::GPU,
+    sky::MODEL,
+    sam::MODEL,
     // Depth: Depth Anything V2 Small (Yang et al. 2024; the Small weights are Apache-2.0, the
     // larger ones are not), the TorchScript ONNX export of fabio-sim/Depth-Anything-ONNX
     // (Apache-2.0) release v2.0.0 — plain opset-17 operators that tract runs (that release's
@@ -644,68 +559,9 @@ pub const MODELS: &[ModelSpec] = &[
         group: Some(Group::RgbDenoise),
         about: "Local denoising for JPEG, TIFF and edited RGB images. Requires a GPU.",
     },
-    // Greycard's learned raw denoise, one spec per tier: the Bayer network and its X-Trans twin
-    // (Greycard's registry.rs, DENOISE_*).
-    ModelSpec {
-        id: "greycard-denoise-fast-v19",
-        label: "Greycard Fast",
-        file: "denoise-v19.onnx",
-        companions: &[Companion {
-            file: "xtrans-fast.onnx",
-            url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/39bced6dec9a9d61ff07b888d55c814fa3cc9064/xtrans-fast.onnx",
-            bytes: 4959937,
-            sha256: "ee4100d7899ee523b73b4c1dcc874455d088969ef04484f3c6f7b3fd34a0138f",
-        }],
-        bytes: 4932834,
-        sha256: "319d024a39d3e31c95e99c91bb5c089691707cbf13f4f077c1c6e49d10235c49",
-        url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/0b468a819b7eb3e40280b52d1475713bff3d373b/denoise-v19.onnx",
-        size: 1024,
-        isnet: false,
-        licence: "GPL-3.0-or-later (Greycard denoise, Jess Olmstead)",
-        task: Task::MosaicDenoise,
-        group: None,
-        about: "Greycard's learned raw denoise and demosaic, the speed tier (v19). Bayer and X-Trans raws; runs on ONNX Runtime.",
-    },
-    ModelSpec {
-        id: "greycard-denoise-balanced-v15",
-        label: "Greycard Balanced",
-        file: "denoise-v15.onnx",
-        companions: &[Companion {
-            file: "xtrans-balanced.onnx",
-            url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/39bced6dec9a9d61ff07b888d55c814fa3cc9064/xtrans-balanced.onnx",
-            bytes: 9071315,
-            sha256: "4e171a34abda0cfd2db683138e8b459b9ce3227b2ab494a361a4cf10cb271ed5",
-        }],
-        bytes: 9037296,
-        sha256: "f5845119e0b0ee63c57aad38129aed1c8925e60ec9b7838c6b7a0fa23a84a546",
-        url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/0b468a819b7eb3e40280b52d1475713bff3d373b/denoise-v15.onnx",
-        size: 1024,
-        isnet: false,
-        licence: "GPL-3.0-or-later (Greycard denoise, Jess Olmstead)",
-        task: Task::MosaicDenoise,
-        group: None,
-        about: "Greycard's learned raw denoise and demosaic, the middle tier (v15). Bayer and X-Trans raws; runs on ONNX Runtime.",
-    },
-    ModelSpec {
-        id: "greycard-denoise-best-v20",
-        label: "Greycard Best",
-        file: "denoise-v20.onnx",
-        companions: &[Companion {
-            file: "xtrans-best.onnx",
-            url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/39bced6dec9a9d61ff07b888d55c814fa3cc9064/xtrans-best.onnx",
-            bytes: 20345043,
-            sha256: "3b483e25841561db314c9f864df3c6179271a9c278f18bdf83e25d9ac02654f0",
-        }],
-        bytes: 20297204,
-        sha256: "c20aed71a45b2a984570e09d8456c54ce8eff43a334b54c7ebb480c21518f9be",
-        url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/0b468a819b7eb3e40280b52d1475713bff3d373b/denoise-v20.onnx",
-        size: 1024,
-        isnet: false,
-        licence: "GPL-3.0-or-later (Greycard denoise, Jess Olmstead)",
-        task: Task::MosaicDenoise,
-        group: None,
-        about: "Greycard's learned raw denoise and demosaic, the quality tier (v20). Bayer and X-Trans raws; runs on ONNX Runtime.",
-    },
+    denoise::greycard::FAST,
+    denoise::greycard::BALANCED,
+    denoise::greycard::BEST,
 ];
 
 pub fn spec(id: &str) -> Option<&'static ModelSpec> {
@@ -1028,156 +884,6 @@ impl Segmenter {
         Ok(Some(upscale(&norm, ow, oh, w, h)))
     }
 
-    /// Sky probability (0–1) for an RGBA8 image, at the image's size (a sky model). Raw
-    /// probabilities, not stretched: a photo without sky stays near zero.
-    pub fn predict_sky(&self, rgba: &[u8], w: usize, h: usize) -> Result<Vec<f32>> {
-        self.predict_sky_checked(rgba, w, h, &[], &never)
-    }
-
-    /// [`Segmenter::predict_sky`] that stops within one model stage once `cancel` is set (see
-    /// [`Segmenter::predict_with_cancel`]).
-    pub fn predict_sky_with_cancel(&self, rgba: &[u8], w: usize, h: usize, cancel: &AtomicBool) -> Result<Vec<f32>> {
-        self.predict_sky_checked(rgba, w, h, &[], &|| cancel.load(Ordering::Relaxed))
-    }
-
-    /// [`Segmenter::predict_sky_with_cancel`] corrected by a person's `picks`: points in image
-    /// fractions on sky the model missed (positive) or on what is not sky (see [`sky::outline`]).
-    /// Only the official scene model takes picks; a custom sky model ignores them.
-    pub fn predict_sky_picked(&self, rgba: &[u8], w: usize, h: usize, picks: &[([f32; 2], bool)], cancel: &AtomicBool) -> Result<Vec<f32>> {
-        self.predict_sky_checked(rgba, w, h, picks, &|| cancel.load(Ordering::Relaxed))
-    }
-
-    fn predict_sky_checked(&self, rgba: &[u8], w: usize, h: usize, picks: &[([f32; 2], bool)], stop: &dyn Fn() -> bool) -> Result<Vec<f32>> {
-        if self.cfg.task == Task::Scene {
-            return self.sky_in(&self.labels(rgba, w, h, stop)?, picks, stop);
-        }
-        let Task::Sky { classes, class, margin } = self.cfg.task else { bail!("not a sky model") };
-        anyhow::ensure!(classes > 0 && class < classes, "sky class is outside the model output");
-        check(stop)?;
-        let input = self.input(rgba, w, h, false)?;
-        let out = estimate::run(&self.cfg.id, (self.cfg.size * self.cfg.size) as u64, || (self.run)(input.into(), stop))?;
-        check(stop)?;
-        let map = out[0].to_plain_array_view::<f32>()?;
-        let shape = map.shape().to_vec();
-        let (oh, ow) = match shape.as_slice() {
-            [_, c, oh, ow] if *c == classes => (*oh, *ow),
-            other => bail!("unexpected sky model output {other:?}"),
-        };
-        let vals: Vec<f32> = map.iter().copied().collect();
-        let plane = oh * ow;
-        let logits = self.cfg.activation == Activation::Logits;
-        let prob: Vec<f32> = if classes == 1 {
-            vals[..plane].iter().map(|v| if logits { sigmoid(*v) } else { v.clamp(0.0, 1.0) }).collect()
-        } else {
-            // class probabilities lead each other by their log ratio, as logits do by their difference
-            let logit = |v: f32| if logits { v } else { v.max(1e-6).ln() };
-            (0..plane)
-                .map(|i| {
-                    let sky = logit(vals[class * plane + i]);
-                    let other = (0..classes).filter(|c| *c != class).map(|c| logit(vals[c * plane + i])).fold(f32::MIN, f32::max);
-                    sigmoid(sky - other - margin)
-                })
-                .collect()
-        };
-        Ok(upscale(&prob, ow, oh, w, h))
-    }
-
-    /// A landscape part's coverage (0–1) for an RGBA8 image, at the image's size (the scene
-    /// model): nothing where the photo has none of it. Stops once `cancel` is set (see
-    /// [`Segmenter::predict_with_cancel`]).
-    pub fn predict_landscape_with_cancel(&self, rgba: &[u8], w: usize, h: usize, part: landscape::Part, cancel: &AtomicBool) -> Result<Vec<f32>> {
-        self.landscape_part(&self.landscape_labels(rgba, w, h, cancel)?, part, cancel)
-    }
-
-    /// The scene model's labels of an RGBA8 image, kept to make its sky and each of its
-    /// landscape's parts without running the model again: what the Landscape menu offers
-    /// ([`landscape::Labels::offers`]). Stops once `cancel` is set.
-    pub fn landscape_labels(&self, rgba: &[u8], w: usize, h: usize, cancel: &AtomicBool) -> Result<landscape::Labels> {
-        self.labels(rgba, w, h, &|| cancel.load(Ordering::Relaxed))
-    }
-
-    /// A landscape part's coverage (0–1) at the labelled photo's size, made from its `labels`:
-    /// nothing where the photo has none of it. Stops once `cancel` is set.
-    pub fn landscape_part(&self, labels: &landscape::Labels, part: landscape::Part, cancel: &AtomicBool) -> Result<Vec<f32>> {
-        let stop = || cancel.load(Ordering::Relaxed);
-        let (frame, size) = (labels.frame(), labels.size());
-        let sky = if part == landscape::Part::Foliage { self.found_sky(&labels.scene, &frame, &[], size, &stop)? } else { None };
-        check(&stop)?;
-        Ok(landscape::find(&labels.scene, part, &frame, size, sky.as_deref()).unwrap_or_else(|why| {
-            log::info!("{}: no {} ({why:?})", self.cfg.id, part.key());
-            vec![0.0; size.0 * size.1]
-        }))
-    }
-
-    /// The sky's coverage (0–1) at the labelled photo's size, made from its `labels` and corrected
-    /// by `picks` (see [`Segmenter::predict_sky_picked`]): nothing where the gate finds no sky.
-    /// Stops once `cancel` is set.
-    pub fn sky_of(&self, labels: &landscape::Labels, picks: &[([f32; 2], bool)], cancel: &AtomicBool) -> Result<Vec<f32>> {
-        self.sky_in(labels, picks, &|| cancel.load(Ordering::Relaxed))
-    }
-
-    fn sky_in(&self, labels: &landscape::Labels, picks: &[([f32; 2], bool)], stop: &dyn Fn() -> bool) -> Result<Vec<f32>> {
-        let (w, h) = labels.size();
-        Ok(self.found_sky(&labels.scene, &labels.frame(), picks, (w, h), stop)?.unwrap_or_else(|| vec![0.0; w * h]))
-    }
-
-    fn labels(&self, rgba: &[u8], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<landscape::Labels> {
-        ensure!(self.cfg.task == Task::Scene, "Landscape masks need the official EoMT-S model; a custom sky model finds only the sky");
-        let (scene, preview) = self.scene(rgba, w, h, stop)?;
-        Ok(landscape::Labels { scene, preview, linear: linear_rgb(rgba, w, h) })
-    }
-
-    /// The scene model's labels of an RGBA8 image, made on a preview at most [`SCENE_PREVIEW`]
-    /// on its long side, and that preview (0–255).
-    fn scene(&self, rgba: &[u8], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<(landscape::Scene, Vec<[f32; 3]>)> {
-        ensure!(rgba.len() == w * h * 4 && w > 0 && h > 0, "image buffer size mismatch");
-        check(stop)?;
-        let s = (SCENE_PREVIEW as f64 / w.max(h) as f64).min(1.0);
-        let (pw, ph) = (((w as f64 * s).round() as usize).max(1), ((h as f64 * s).round() as usize).max(1));
-        let preview: Vec<[f32; 3]> = resize_premultiplied(rgba, w, h, pw, ph).into_iter().map(|p| p.map(|v| v * 255.0)).collect();
-        let boxed = sky::letterbox(&preview, pw, ph);
-        let input = tract_ndarray::Array4::from_shape_vec((1, 3, sky::SIZE, sky::SIZE), boxed.planes)?;
-        let out = estimate::run(&self.cfg.id, (sky::SIZE * sky::SIZE) as u64, || (self.run)(input.into(), stop))?;
-        check(stop)?;
-        ensure!(out.len() == 2, "the scene model gave {} outputs", out.len());
-        let take = |t: &TValue| -> Result<Vec<f32>> { Ok(t.to_plain_array_view::<f32>()?.iter().copied().collect()) };
-        let logits = sky::Logits::checked(take(&out[0])?, take(&out[1])?)?;
-        Ok((landscape::Scene::of(sky::labeled(&logits, (boxed.width, boxed.height), pw, ph)), preview))
-    }
-
-    /// The sky's matte at `size`, traced by SAM 2.1 when it is installed and runs, with `picks`;
-    /// `None` when the gate finds no sky.
-    fn found_sky(
-        &self,
-        scene: &landscape::Scene,
-        frame: &sky::Frame,
-        picks: &[([f32; 2], bool)],
-        size: (usize, usize),
-        stop: &dyn Fn() -> bool,
-    ) -> Result<Option<Vec<f32>>> {
-        let (pw, ph) = (scene.prior.width, scene.prior.height);
-        let sam = match self.models_dir.as_deref().map(sam::shared) {
-            Some(Ok(sam)) => sam,
-            Some(Err(e)) => {
-                log::warn!("Sky: SAM 2.1 is not used ({e:#}); the scene labels are the outline");
-                None
-            }
-            None => None,
-        };
-        let mut embedding = None;
-        let mut decode = |sam: &sam::Sam, prompts: &[sam::Prompt]| -> Result<Vec<f32>> {
-            if embedding.is_none() {
-                embedding = Some(sam.embed(frame.preview, pw, ph, stop)?);
-            }
-            let mask = sam.decode(embedding.as_ref().context("embedded above")?, prompts, stop)?;
-            Ok(sam::to_image(&mask, pw, ph))
-        };
-        let mut traced = sam.as_deref().map(|sam| move |prompts: &[sam::Prompt]| decode(sam, prompts));
-        let found = sky::find(&scene.prior, frame, picks, traced.as_mut().map(|d| d as &mut sky::Decode), size);
-        check(stop)?;
-        Ok(found.inspect_err(|why| log::info!("{}: no sky ({why})", self.cfg.id)).ok())
-    }
-
     /// [`Segmenter::predict_depth`] that stops within one model stage once `cancel` is set (see
     /// [`Segmenter::predict_with_cancel`]).
     pub fn predict_depth_with_cancel(&self, rgba: &[u8], w: usize, h: usize, cancel: &AtomicBool) -> Result<Vec<f32>> {
@@ -1228,15 +934,6 @@ impl Segmenter {
         let norm: Vec<f32> = vals.iter().map(|v| if v.is_finite() { (v - lo) / (hi - lo) } else { 0.0 }).collect();
         Ok(upscale(&norm, ow, oh, w, h))
     }
-}
-
-/// The long side of the preview the scene model, SAM's outline and the matte's trimap work at.
-const SCENE_PREVIEW: usize = 2048;
-
-/// An RGBA8 image's linear sRGB values.
-fn linear_rgb(rgba: &[u8], w: usize, h: usize) -> li_matte::RgbImage<'static> {
-    let px = rgba.as_chunks::<4>().0.iter().map(|p| [p[0], p[1], p[2]].map(li_color::transfer::decode_srgb8)).collect::<Vec<_>>();
-    li_matte::RgbImage { w, h, px: std::borrow::Cow::Owned(px) }
 }
 
 /// Refuses what [`Segmenter`] does not run, and what would take too long on this CPU.

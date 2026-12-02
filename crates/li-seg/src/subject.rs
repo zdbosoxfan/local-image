@@ -15,6 +15,39 @@ pub const CPU_ID: &str = "birefnet-lite-2024-fp16";
 /// Greycard's rewrite of it, for a GPU provider.
 pub const GPU_ID: &str = "birefnet-lite-2024-fp16-webgpu";
 
+// Subject: BiRefNet lite in fp16, Greycard's `SUBJECT` and `SUBJECT_WEBGPU`.
+pub(crate) const CPU: ModelSpec = ModelSpec {
+    id: CPU_ID,
+    label: "BiRefNet lite",
+    file: "birefnet-lite-fp16.onnx",
+    companions: &[],
+    bytes: 114538221,
+    sha256: "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402",
+    url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx",
+    size: 1024,
+    isnet: false,
+    licence: "MIT (BiRefNet, ZhengPeng7; ONNX export by onnx-community)",
+    task: crate::Task::Subject,
+    group: Some(crate::Group::Subject),
+    about: "Clean edges around the subject, with hair, fur and fine detail. A few seconds per photo on ONNX Runtime; no AI server needed.",
+};
+
+pub(crate) const GPU: ModelSpec = ModelSpec {
+    id: GPU_ID,
+    label: "BiRefNet lite · GPU",
+    file: "birefnet-lite-fp16-webgpu.onnx",
+    companions: &[],
+    bytes: 113778088,
+    sha256: "0a019d6ba73c9cedc9a251f8c9390b196ff6399acd281a2872692861abbd78c2",
+    url: "https://huggingface.co/jessolmstead/BiRefNet_lite-ONNX-webgpu/resolve/0333e93b8f3f76f89ae7c6942b0d53ac1ed21318/model_fp16_webgpu.onnx",
+    size: 1024,
+    isnet: false,
+    licence: "MIT (BiRefNet, ZhengPeng7; ONNX export by onnx-community, rewritten for the GPU by Greycard)",
+    task: crate::Task::Subject,
+    group: Some(crate::Group::Subject),
+    about: "The same model rewritten so a GPU runs all of it, with the same masks. Offered where ONNX Runtime has a GPU; no AI server needed.",
+};
+
 pub(crate) fn is_birefnet(id: &str) -> bool {
     id == CPU_ID || id == GPU_ID
 }

@@ -34,6 +34,71 @@ use crate::{ArtifactIdentity, ort};
 /// network and its one companion the X-Trans twin.
 pub const TIERS: [&str; 3] = ["greycard-denoise-fast-v19", "greycard-denoise-balanced-v15", "greycard-denoise-best-v20"];
 
+// Greycard's learned raw denoise, one spec per tier: the Bayer network and its X-Trans twin
+// (Greycard's registry.rs, DENOISE_*).
+pub(crate) const FAST: crate::ModelSpec = crate::ModelSpec {
+    id: "greycard-denoise-fast-v19",
+    label: "Greycard Fast",
+    file: "denoise-v19.onnx",
+    companions: &[crate::Companion {
+        file: "xtrans-fast.onnx",
+        url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/39bced6dec9a9d61ff07b888d55c814fa3cc9064/xtrans-fast.onnx",
+        bytes: 4959937,
+        sha256: "ee4100d7899ee523b73b4c1dcc874455d088969ef04484f3c6f7b3fd34a0138f",
+    }],
+    bytes: 4932834,
+    sha256: "319d024a39d3e31c95e99c91bb5c089691707cbf13f4f077c1c6e49d10235c49",
+    url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/0b468a819b7eb3e40280b52d1475713bff3d373b/denoise-v19.onnx",
+    size: 1024,
+    isnet: false,
+    licence: "GPL-3.0-or-later (Greycard denoise, Jess Olmstead)",
+    task: crate::Task::MosaicDenoise,
+    group: None,
+    about: "Greycard's learned raw denoise and demosaic, the speed tier (v19). Bayer and X-Trans raws; runs on ONNX Runtime.",
+};
+
+pub(crate) const BALANCED: crate::ModelSpec = crate::ModelSpec {
+    id: "greycard-denoise-balanced-v15",
+    label: "Greycard Balanced",
+    file: "denoise-v15.onnx",
+    companions: &[crate::Companion {
+        file: "xtrans-balanced.onnx",
+        url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/39bced6dec9a9d61ff07b888d55c814fa3cc9064/xtrans-balanced.onnx",
+        bytes: 9071315,
+        sha256: "4e171a34abda0cfd2db683138e8b459b9ce3227b2ab494a361a4cf10cb271ed5",
+    }],
+    bytes: 9037296,
+    sha256: "f5845119e0b0ee63c57aad38129aed1c8925e60ec9b7838c6b7a0fa23a84a546",
+    url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/0b468a819b7eb3e40280b52d1475713bff3d373b/denoise-v15.onnx",
+    size: 1024,
+    isnet: false,
+    licence: "GPL-3.0-or-later (Greycard denoise, Jess Olmstead)",
+    task: crate::Task::MosaicDenoise,
+    group: None,
+    about: "Greycard's learned raw denoise and demosaic, the middle tier (v15). Bayer and X-Trans raws; runs on ONNX Runtime.",
+};
+
+pub(crate) const BEST: crate::ModelSpec = crate::ModelSpec {
+    id: "greycard-denoise-best-v20",
+    label: "Greycard Best",
+    file: "denoise-v20.onnx",
+    companions: &[crate::Companion {
+        file: "xtrans-best.onnx",
+        url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/39bced6dec9a9d61ff07b888d55c814fa3cc9064/xtrans-best.onnx",
+        bytes: 20345043,
+        sha256: "3b483e25841561db314c9f864df3c6179271a9c278f18bdf83e25d9ac02654f0",
+    }],
+    bytes: 20297204,
+    sha256: "c20aed71a45b2a984570e09d8456c54ce8eff43a334b54c7ebb480c21518f9be",
+    url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/0b468a819b7eb3e40280b52d1475713bff3d373b/denoise-v20.onnx",
+    size: 1024,
+    isnet: false,
+    licence: "GPL-3.0-or-later (Greycard denoise, Jess Olmstead)",
+    task: crate::Task::MosaicDenoise,
+    group: None,
+    about: "Greycard's learned raw denoise and demosaic, the quality tier (v20). Bayer and X-Trans raws; runs on ONNX Runtime.",
+};
+
 /// Mosaic samples on a tile's side, before the margin.
 const DEFAULT_TILE: usize = 1024;
 /// Mosaic samples of margin on every side of a tile: more than the network's reach, so seams do
