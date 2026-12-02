@@ -1,6 +1,7 @@
 //! local-image: quick **Subject**, **Background**, **Sky** and **Depth** masks from small models
 //! that run on the CPU with no AI server (`li-seg`: IS-Net for the subject, PP-MobileSeg for the sky,
-//! Depth Anything V2 Small for depth, or a custom model for any of them). The model looks at the photo as developed, uncropped and without masks
+//! Depth Anything V2 Small for depth, or a custom model for any of them), and **Describe** (people
+//! and parts of them) from Greycard's SAM 3 export on ONNX Runtime (`li_seg::sam3`). The model looks at the photo as developed, uncropped and without masks
 //! (as SAM 3 does for Object masks), once, when the mask is added; the result is stored in the
 //! mask as a [`SegMask`] (resolution-independent logits), so renders and exports never run the
 //! model and the mask stays put when the photo is cropped later. Without a model the mask keeps
@@ -22,7 +23,7 @@ const SUBJECT_GRID: usize = 512;
 /// stored grid's (masks already in documents keep theirs).
 pub const MODEL_EDGE_REFINE: f64 = 30.0;
 
-/// Whether `shape` holds a model's segmentation (Subject, Background, Sky or Depth Range).
+/// Whether `shape` holds a model's segmentation (Subject, Background, Sky, Depth Range or Describe).
 pub fn is_model_mask(shape: &MaskShape) -> bool {
     matches!(
         shape,
@@ -30,6 +31,7 @@ pub fn is_model_mask(shape: &MaskShape) -> bool {
             | MaskShape::Background { seg: Some(_) }
             | MaskShape::Sky { seg: Some(_) }
             | MaskShape::DepthRange { seg: Some(_), .. }
+            | MaskShape::Prompt { seg: Some(_), .. }
     )
 }
 
@@ -50,6 +52,8 @@ enum Kind {
     Subject,
     Sky,
     Depth,
+    /// People and parts of them, by name (SAM 3).
+    Parts,
 }
 
 impl Kind {
@@ -58,6 +62,7 @@ impl Kind {
             MaskShape::Subject { seg: None } | MaskShape::Background { seg: None } => Some(Kind::Subject),
             MaskShape::Sky { seg: None } => Some(Kind::Sky),
             MaskShape::DepthRange { seg: None, .. } => Some(Kind::Depth),
+            MaskShape::Prompt { seg: None, .. } => Some(Kind::Parts),
             _ => None,
         }
     }
@@ -67,6 +72,7 @@ impl Kind {
             Kind::Subject => li_seg::Group::Subject,
             Kind::Sky => li_seg::Group::Sky,
             Kind::Depth => li_seg::Group::Depth,
+            Kind::Parts => li_seg::Group::People,
         }
     }
 }
@@ -116,6 +122,7 @@ impl QuickRun {
             Kind::Subject => li_seg::shared(&self.dir),
             Kind::Sky => li_seg::shared_sky(&self.dir),
             Kind::Depth => li_seg::shared_depth(&self.dir),
+            Kind::Parts => return self.run_parts(cancel),
         };
         let Some(model) = model.map_err(|e| format!("{e:#}"))? else { return Ok(None) };
         let img = self.render.run().rendered?.image;
@@ -126,10 +133,25 @@ impl QuickRun {
             Kind::Depth => model.predict_depth_with_cancel(&rgba, w, h, cancel).map(|near| near.iter().map(|n| 1.0 - n).collect()),
             Kind::Sky => model.predict_sky_with_cancel(&rgba, w, h, cancel),
             // No clear subject: an empty subject (a full background).
-            Kind::Subject => model.predict_with_cancel(&rgba, w, h, cancel).map(|p| p.unwrap_or_else(|| vec![0.0; w * h])),
+            _ => model.predict_with_cancel(&rgba, w, h, cancel).map(|p| p.unwrap_or_else(|| vec![0.0; w * h])),
         }
         .map_err(|e| format!("{e:#}"))?;
         Ok(Some(to_segmask(&prob, w, h, self.invert, if self.kind == Kind::Subject { SUBJECT_GRID } else { GRID })))
+    }
+
+    /// Describe: everything the parts `text` names, on SAM 3's own grid (the photo stretched to
+    /// its square, as stored masks are).
+    fn run_parts(self, cancel: &std::sync::atomic::AtomicBool) -> Result<Option<SegMask>, String> {
+        let MaskShape::Prompt { text, .. } = &self.shape else { return Ok(None) };
+        let phrases = li_seg::sam3::phrases(text)?;
+        let model = li_seg::sam3::shared(&self.dir).map_err(|e| format!("{e:#}"))?;
+        let img = self.render.run().rendered?.image;
+        let rgba: Vec<u8> = img.data.iter().flatten().copied().collect();
+        let side = li_seg::sam3::MASK;
+        match model.find(&rgba, img.width, img.height, &phrases, cancel).map_err(|e| format!("{e:#}"))? {
+            Some(prob) => Ok(Some(to_segmask(&prob, side, side, false, side))),
+            None => Err(format!("nothing matching “{text}” was found in this photo")),
+        }
     }
 }
 
@@ -139,7 +161,8 @@ fn fill(shape: &mut MaskShape, seg: SegMask) -> bool {
         MaskShape::Subject { seg: s @ None }
         | MaskShape::Background { seg: s @ None }
         | MaskShape::Sky { seg: s @ None }
-        | MaskShape::DepthRange { seg: s @ None, .. } => {
+        | MaskShape::DepthRange { seg: s @ None, .. }
+        | MaskShape::Prompt { seg: s @ None, .. } => {
             *s = Some(seg);
             true
         }
@@ -177,6 +200,11 @@ impl Session {
         for mask in settings.masks.iter_mut().skip(first) {
             for (index, component) in mask.components.iter_mut().enumerate() {
                 let shape = &mut component.shape;
+                // A transferred selection does not fit this photo: computed again, or left empty.
+                if let MaskShape::Prompt { seg, detail, .. } = shape {
+                    *seg = None;
+                    detail.clear();
+                }
                 if self.segmenter.background {
                     if let Some(run) = self.quick_run(id, shape, Some(&input_settings)) {
                         later.push((mask.id, index, run));
@@ -185,28 +213,18 @@ impl Session {
                     log::warn!("{QUICK_LABEL}: {why}");
                 }
                 // A failed recompute leaves the selection empty: the source photo's does not fit this one.
-                let result = match shape {
-                    MaskShape::Object { hint, exclude, seg, detail, .. } => {
-                        *seg = None;
-                        detail.clear();
-                        if hint.is_empty() {
-                            continue;
-                        }
-                        let clicks = hint
-                            .iter()
-                            .map(|p| crate::segment::Click { at: *p, include: true })
-                            .chain(exclude.iter().map(|p| crate::segment::Click { at: *p, include: false }))
-                            .collect::<Vec<_>>();
-                        self.segment_clicks(id, &clicks).map(|s| *seg = Some(s))
-                    }
-                    MaskShape::Prompt { text, seg, detail, .. } => {
-                        *seg = None;
-                        detail.clear();
-                        self.segment_text(id, text).map(|s| *seg = s)
-                    }
-                    _ => continue,
-                };
-                if let Err(why) = result {
+                let MaskShape::Object { hint, exclude, seg, detail, .. } = shape else { continue };
+                *seg = None;
+                detail.clear();
+                if hint.is_empty() {
+                    continue;
+                }
+                let clicks = hint
+                    .iter()
+                    .map(|p| crate::segment::Click { at: *p, include: true })
+                    .chain(exclude.iter().map(|p| crate::segment::Click { at: *p, include: false }))
+                    .collect::<Vec<_>>();
+                if let Err(why) = self.segment_clicks(id, &clicks).map(|s| *seg = Some(s)) {
                     log::warn!("{QUICK_LABEL}: {why}");
                 }
             }
@@ -802,5 +820,25 @@ mod tests {
         let d = s.develop_of(id).unwrap();
         let m = d.masks.last().unwrap();
         assert!(is_model_mask(&m.components[0].shape) && m.refine == 0.0, "a transferred mask is filled but keeps refine {}", m.refine);
+    }
+
+    /// A Describe mask written for the model Describe used before (any text, a stored selection
+    /// and a detail patch) loads as it was, and is computed again by the people model when its text
+    /// names a part.
+    #[test]
+    fn an_old_describe_mask_loads_and_maps_to_the_people_model() {
+        let seg = serde_json::to_value(SegMask::from_logits(4, &[5.0; 16])).unwrap();
+        let old = |text: &str| -> MaskShape {
+            let c = serde_json::json!({"op": "add", "shape": {"kind": "prompt", "text": text, "seg": seg, "detail": [seg], "edge": 4.0}});
+            serde_json::from_value::<lightcraft_develop::MaskComponent>(c).unwrap().shape
+        };
+        let shape = old("The Hair");
+        assert!(is_model_mask(&shape) && Kind::of(&shape).is_none(), "it keeps what it stored");
+        let MaskShape::Prompt { text, .. } = &shape else { panic!("a Describe mask") };
+        let again = MaskShape::Prompt { text: text.clone(), seg: None, detail: vec![], edge: 4.0 };
+        assert_eq!(Kind::of(&again).map(Kind::group), Some(li_seg::Group::People));
+        assert_eq!(li_seg::sam3::phrases(text), Ok(vec!["hair"]));
+        let MaskShape::Prompt { text, .. } = old("the red car") else { panic!("a Describe mask") };
+        assert!(li_seg::sam3::phrases(&text).is_err(), "no part: computing it again is refused, with the parts named");
     }
 }

@@ -1,5 +1,6 @@
-//! AI masks: Object (clicks) and Describe (text) selections computed with SAM 3
-//! (`lightcraft-segment`, cargo feature `sam`; off by owner decision: no default build enables it).
+//! AI masks: Object (clicks) selections computed with SAM 3 (`lightcraft-segment`, cargo feature
+//! `sam`; off by owner decision: no default build enables it). Describe runs Greycard's SAM 3
+//! export on ONNX Runtime instead, as a quick model (`quickseg`).
 //!
 //! **Nothing requires the model.** It is not part of LightCraft (SAM License); the user
 //! downloads it when they first use an AI mask and agree to (`segment.model.download`), or
@@ -10,7 +11,7 @@
 //! The model sees the photo as developed, uncropped and without masks, at 1008 px — the frame
 //! mask coordinates live in — so a stored segmentation lines up with the photo at any size.
 //! Everything that touches the model (loading it, rendering and encoding the photo, clicks,
-//! descriptions, detail passes) runs on one worker thread ([`worker`]); the session talks to it
+//! detail passes) runs on one worker thread ([`worker`]); the session talks to it
 //! over channels and never waits on a lock. With [`Segmenter::background`] (the desktop app)
 //! commands return at once and [`Session::segment_poll`] applies the results; without it (CLI,
 //! MCP, tests) they wait for the worker.
@@ -60,8 +61,6 @@ pub(crate) enum Tag {
     Prepare,
     /// Object clicks on component `comp` of mask `mask`.
     Clicks { photo: PhotoId, mask: u32, comp: usize, hint: Vec<Point>, exclude: Vec<Point> },
-    /// A Describe selection: a new mask (`mask: None`) or a component combined by `op`.
-    NewPrompt { photo: PhotoId, mask: Option<u32>, op: String, name: Option<String>, text: String },
     /// A zoomed-in pass for a component, computed from `shape` (without its detail).
     Detail { photo: PhotoId, mask: u32, comp: usize, shape: MaskShape },
 }
@@ -72,13 +71,6 @@ pub(crate) struct Input {
     rgb: Vec<u8>,
     w: usize,
     h: usize,
-}
-
-/// What a detail pass re-runs.
-#[cfg_attr(not(feature = "sam"), allow(dead_code))]
-pub(crate) enum Prompt {
-    Clicks(Vec<Click>),
-    Text(String),
 }
 
 /// Object clicks sent to the worker and not applied yet (background mode): further clicks add
@@ -338,7 +330,7 @@ pub fn detail_region(seg: &SegMask, aspect: f64) -> Option<[f64; 4]> {
 #[cfg_attr(not(feature = "sam"), allow(dead_code))]
 fn strip_detail(mut shape: MaskShape) -> MaskShape {
     // (nor its edge setting: moving the slider meanwhile keeps the pass)
-    if let MaskShape::Object { detail, edge, .. } | MaskShape::Prompt { detail, edge, .. } = &mut shape {
+    if let MaskShape::Object { detail, edge, .. } = &mut shape {
         detail.clear();
         *edge = 0.0;
     }
@@ -461,25 +453,6 @@ impl Session {
         }
     }
 
-    /// Segment everything `text` describes on photo `id`, waiting for the model; `Ok(None)`
-    /// when nothing matches.
-    pub fn segment_text(&mut self, id: PhotoId, text: &str) -> Result<Option<SegMask>, String> {
-        self.segmenter.model_dir()?;
-        let text = text.trim();
-        if text.is_empty() {
-            return Err("describe what to select".into());
-        }
-        #[cfg(feature = "sam")]
-        {
-            self.segment_wait(id, worker::Kind::Text(text.to_string()), None)
-        }
-        #[cfg(not(feature = "sam"))]
-        {
-            let _ = id;
-            Err("AI masks are not available in this build".into())
-        }
-    }
-
     /// Background mode: queue Object clicks for component `comp` of mask `mask`; the result
     /// (clicks and segmentation, one undo step) is applied by [`Session::segment_poll`].
     pub(crate) fn segment_clicks_later(&mut self, id: PhotoId, mask: u32, comp: usize, hint: Vec<Point>, exclude: Vec<Point>) -> Result<(), String> {
@@ -502,28 +475,8 @@ impl Session {
         }
     }
 
-    /// Background mode: queue a Describe selection; the mask (or component, combined by `op`
-    /// into mask `mask`) is created by [`Session::segment_poll`] when something matches.
-    pub(crate) fn segment_text_later(&mut self, id: PhotoId, mask: Option<u32>, op: &str, name: Option<String>, text: &str) -> Result<(), String> {
-        self.segmenter.model_dir()?;
-        let text = text.trim();
-        if text.is_empty() {
-            return Err("describe what to select".into());
-        }
-        #[cfg(feature = "sam")]
-        {
-            let tag = Tag::NewPrompt { photo: id, mask, op: op.to_string(), name, text: text.to_string() };
-            self.segment_queue(id, worker::Kind::Text(text.to_string()), tag, None)
-        }
-        #[cfg(not(feature = "sam"))]
-        {
-            let _ = (id, mask, op, name);
-            Err("AI masks are not available in this build".into())
-        }
-    }
-
-    /// Start a zoomed-in pass for component `comp` of mask `mask` on photo `id` (an Object or
-    /// Describe selection): the photo around the selection is rendered at a higher resolution
+    /// Start a zoomed-in pass for component `comp` of mask `mask` on photo `id` (an Object
+    /// selection): the photo around the selection is rendered at a higher resolution
     /// and segmented again. In background mode [`Session::segment_poll`] applies the result;
     /// otherwise it is applied before this returns. `Ok(false)` when there is nothing to
     /// refine (no selection yet, or it is most of the photo) or a pass is running already.
@@ -531,12 +484,11 @@ impl Session {
         self.segmenter.model_dir()?;
         let d = self.develop_of(id).ok_or("no such photo")?;
         let shape = d.masks.iter().find(|m| m.id == mask).and_then(|m| m.components.get(comp)).map(|c| c.shape.clone()).ok_or("no such mask")?;
-        let (seg, prompt) = match &shape {
+        let (seg, clicks) = match &shape {
             // (a document with absurdly many clicks isn't run through the model)
             MaskShape::Object { hint, exclude, seg: Some(seg), .. } if !hint.is_empty() && hint.len() + exclude.len() <= MAX_CLICKS => {
-                (seg.clone(), Prompt::Clicks(clicks_of(hint, exclude)))
+                (seg.clone(), clicks_of(hint, exclude))
             }
-            MaskShape::Prompt { text, seg: Some(seg), .. } => (seg.clone(), Prompt::Text(text.clone())),
             _ => return Ok(false),
         };
         let p = self.catalog.photo(id).ok_or("no such photo")?;
@@ -545,7 +497,7 @@ impl Session {
         let Some(region) = detail_region(&seg, aspect) else { return Ok(false) };
         #[cfg(feature = "sam")]
         {
-            let kind = worker::Kind::Detail { prompt, region };
+            let kind = worker::Kind::Detail { clicks, region };
             let tag = Tag::Detail { photo: id, mask, comp, shape: strip_detail(shape) };
             if self.segmenter.background {
                 if self.segmenter.detail_busy() {
@@ -562,7 +514,7 @@ impl Session {
         }
         #[cfg(not(feature = "sam"))]
         {
-            let _ = (prompt, region, mask);
+            let _ = (clicks, region, mask);
             Ok(false)
         }
     }
@@ -624,39 +576,6 @@ impl Session {
                     Err(e) => polled.messages.push(e.to_string()),
                 }
             }
-            Tag::NewPrompt { photo, mask, op, name, text } => {
-                let seg = match o.result {
-                    Ok(Some(seg)) => seg,
-                    Ok(None) => return polled.messages.push(format!("Nothing matching “{text}” was found in this photo.")),
-                    Err(e) => return polled.messages.push(e),
-                };
-                if self.active() != Some(photo) {
-                    return polled.messages.push(format!("The photo changed before “{text}” was found; try again."));
-                }
-                let Ok(seg) = serde_json::to_value(seg) else { return };
-                let mut p = serde_json::json!({"kind": "prompt", "text": text, "seg": seg});
-                if let Some(n) = name {
-                    p["name"] = serde_json::json!(n);
-                }
-                let r = match mask {
-                    None => self.execute("mask.add", &p),
-                    Some(m) => {
-                        if !self.develop_of(photo).is_some_and(|d| d.masks.iter().any(|x| x.id == m)) {
-                            return polled.messages.push("The mask was removed before the selection was found.".into());
-                        }
-                        self.active_mask = Some(m);
-                        p["op"] = serde_json::json!(op);
-                        self.execute("mask.addComponent", &p)
-                    }
-                };
-                match r {
-                    Ok(_) => {
-                        polled.changed = true;
-                        polled.refine = self.active_mask;
-                    }
-                    Err(e) => polled.messages.push(e.to_string()),
-                }
-            }
             Tag::Detail { photo, mask, comp, shape } => {
                 let patch = match o.result {
                     Ok(Some(p)) => p,
@@ -669,10 +588,8 @@ impl Session {
                 if strip_detail(c.shape.clone()) != shape {
                     return; // clicked again meanwhile: a newer pass will follow
                 }
-                match &mut c.shape {
-                    MaskShape::Object { detail, .. } | MaskShape::Prompt { detail, .. } => *detail = vec![patch],
-                    _ => return,
-                }
+                let MaskShape::Object { detail, .. } = &mut c.shape else { return };
+                *detail = vec![patch];
                 match self.set_develop(photo, d, "AI Mask Detail") {
                     Ok(()) => polled.changed = true,
                     Err(e) => log::warn!("AI mask detail: {e}"),
