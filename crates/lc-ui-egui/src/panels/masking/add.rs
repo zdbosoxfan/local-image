@@ -1,10 +1,11 @@
 //! Add to Mask: the mode row for the next shape (Add / Subtract / Intersect) and the one Add Shape
 //! menu. The menu's rows come from the kind table (`lightcraft_develop::KINDS`) in three groups
-//! (drawn, AI, ranges), each with its tool icon, People and Landscape as submenus; the layer bar's
-//! "+" and "Mask ▾" menus show the same rows.
+//! (drawn, AI, ranges), each with its tool icon, People as a submenu and Landscape as the submenu
+//! of what its find found; the layer bar's "+" and "Mask ▾" menus show the same rows.
 
 use std::ops::Range;
 
+use egui::containers::menu::{MenuState, SubMenu, SubMenuButton};
 use egui::{Rect, Vec2, vec2};
 use lightcraft_develop::{KINDS, MaskKind, MaskOp, MaskShape};
 use serde_json::{Value, json};
@@ -74,13 +75,17 @@ pub(super) fn block(app: &mut LightcraftApp, ui: &mut egui::Ui, m: &lightcraft_d
             ui.add_space(4.0);
         }
         let shape = dropdown(ui, "maskAddShape", li_i18n::library::t("Add Shape"), t.font(12.5), t.text_label);
+        // a find Continue started in the model dialog: its offers open here
+        if app.ui.mask.landscape.as_ref().is_some_and(|f| f.seen.is_none() && f.offers.as_ref().is_some_and(|o| !o.is_empty())) {
+            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&shape));
+        }
         egui::Popup::menu(&shape).show(|ui| menu(app, ui, AddTo::Mask(app.ui.mask.next_op), "maskNew:"));
     });
 }
 
 /// The Add Shape menu's rows, each adding its kind `to` the chosen mask or a new one; rows are
-/// registered as `{id_prefix}{kind}` (People's parts as `maskPeople:{phrase}`, Landscape's
-/// classes as `maskLandscape:{class}`). True when a row was chosen.
+/// registered as `{id_prefix}{kind}` (People's parts as `maskPeople:{phrase}`, what Landscape
+/// found as `maskLandscape:{class}`). True when a row was chosen.
 pub(crate) fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, to: AddTo, id_prefix: &str) -> bool {
     ui.set_min_width(190.0);
     let chosen_kind = chosen_shape(app).map(|s| lightcraft_develop::kind_of(&s).id).filter(|_| to != AddTo::NewMask);
@@ -111,16 +116,7 @@ pub(crate) fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, to: AddTo, id_pre
                 }
                 chose
             }),
-            "landscape" => submenu(app, ui, kind, &id, |app, ui| {
-                let mut chose = false;
-                for class in li_seg::landscape::Part::ALL.map(|p| p.key()) {
-                    if row(app, ui, &format!("maskLandscape:{class}"), li_i18n::library::t(&title(class)), None, kind, false).clicked() {
-                        add(app, ui.ctx(), kind, to, json!({"class": class}));
-                        chose = true;
-                    }
-                }
-                chose
-            }),
+            "landscape" => landscape(app, ui, kind, &id, to),
             _ => {
                 let pick = picks(kind, chosen_kind);
                 let label = match pick {
@@ -143,7 +139,94 @@ pub(crate) fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, to: AddTo, id_pre
     picked
 }
 
-/// A submenu row (People, Landscape) with its icon; `body` returns whether one of its rows was
+/// The Landscape row: pressed, it finds what the photo holds, with a spinner on the row while the
+/// model runs, then opens the submenu of only what was found, each with its share of the frame.
+/// Nothing found opens nothing ([`LightcraftApp::landscape_poll`] says so). True when a class was
+/// chosen.
+fn landscape(app: &mut LightcraftApp, ui: &mut egui::Ui, kind: &MaskKind, id: &str, to: AddTo) -> bool {
+    let ctx = ui.ctx().clone();
+    let pass = ctx.cumulative_pass_nr();
+    let find = app.ui.mask.landscape.as_mut().filter(|f| Some(f.photo) == app.session.active());
+    let finding = find.as_ref().is_some_and(|f| f.offers.is_none());
+    let offers = find.and_then(|f| {
+        f.seen = Some(pass);
+        f.offers.clone().filter(|o| !o.is_empty()).map(|o| (o, std::mem::take(&mut f.open)))
+    });
+    let label = li_i18n::library::t(kind.label);
+    let button = li_commands::widgets::menu_row_button(ui, label).right_text(if finding { "" } else { SubMenuButton::RIGHT_ARROW });
+    let r = li_commands::widgets::command_menu_item(ui, button, label, true, None, |_, _, _, _| {});
+    register(&ctx, id, r.rect);
+    gutter_icon(ui, &r, kind.icon);
+    if finding {
+        let w = ui.spacing().icon_width;
+        let at = r.rect.right_center() - vec2(ui.spacing().button_padding.x + w / 2.0, 0.0);
+        egui::Spinner::new().paint_at(ui, Rect::from_center_size(at, Vec2::splat(w)));
+    }
+    let r = match model_note(app, kind) {
+        Some(note) => r.on_hover_text(note),
+        None => r,
+    };
+    // egui keeps a menu open while one of its submenus is: the submenu is marked open for the
+    // press (the menu stays for the spinner) and when the offers first show
+    let sub = SubMenu::id_from_widget_id(r.id);
+    let open_sub = |ui: &egui::Ui| {
+        MenuState::mark_shown(ui.ctx(), sub);
+        MenuState::from_ui(ui, |s, _| s.open_item = Some(sub));
+    };
+    let Some((offers, open)) = offers else {
+        if r.clicked() && !finding && press_landscape(app, &ctx, kind, to, pass) {
+            open_sub(ui);
+        }
+        return false;
+    };
+    if open {
+        open_sub(ui);
+    }
+    let shown = SubMenu::new().show(ui, &r, |ui| {
+        ui.set_min_width(170.0);
+        let mut chose = false;
+        for (class, share) in offers {
+            let made = if class == "sky" { lightcraft_develop::mask_kind::kind("sky") } else { Some(kind) };
+            let Some(made) = made else { continue };
+            let name = title(&class);
+            let label = li_i18n::library::t(&name);
+            let button = li_commands::widgets::menu_row_button(ui, label).shortcut_text(format!("{} %", ((share * 100.0).round() as u32).max(1)));
+            let r = li_commands::widgets::command_menu_item(ui, button, label, true, None, |_, _, _, _| {});
+            register(ui.ctx(), format!("maskLandscape:{class}"), r.rect);
+            gutter_icon(ui, &r, made.icon);
+            if r.clicked() {
+                app.ui.mask.landscape = None;
+                make(app, ui.ctx(), made, to, if made.id == "sky" { json!({}) } else { json!({"class": class}) });
+                chose = true;
+            }
+        }
+        chose
+    });
+    shown.is_some_and(|s| s.inner)
+}
+
+/// The Landscape row of a menu adding `to` pressed (`pass`: the frame's): the model offered when
+/// it is missing, refused when it is too slow on this CPU, else the find starts. True when it
+/// started.
+fn press_landscape(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo, pass: u64) -> bool {
+    if let Some(estimate) = group_of(kind).and_then(|g| app.session.cpu_estimate(g)).filter(|e| !e.allowed()) {
+        app.toast_error(ctx, estimate.label());
+        return false;
+    }
+    put_held_down(app, ctx);
+    if app.model_gate(kind.id, to.op_name()) {
+        return false;
+    }
+    match app.find_landscape(Some(pass)) {
+        Ok(()) => true,
+        Err(e) => {
+            app.toast_error(ctx, e);
+            false
+        }
+    }
+}
+
+/// A submenu row (People) with its icon; `body` returns whether one of its rows was
 /// chosen, and so does this.
 fn submenu(
     app: &mut LightcraftApp,
@@ -237,7 +320,7 @@ fn tool_of(kind: &MaskKind) -> Option<Tool> {
     })
 }
 
-/// Add a shape of `kind` (`extra`: People's phrase, Landscape's class), or, for a Sky or Object
+/// Add a shape of `kind` (`extra`: People's phrase), or, for a Sky or Object
 /// chosen, pick more of it. A missing model is offered for download first (the shape is made
 /// after it, or without it on Not Now); a model too slow on this computer's CPU is refused with
 /// its estimate.
@@ -253,12 +336,7 @@ fn add(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo,
         tool_down(app, ctx);
         return;
     }
-    if app.ui.mask.placing.is_some() {
-        // another row puts the tool in hand down; a mask New Mask made stays for this shape
-        let fresh = app.ui.mask.fresh_mask.take();
-        tool_down(app, ctx);
-        app.ui.mask.fresh_mask = fresh;
-    }
+    put_held_down(app, ctx);
     if let (Some(tool), Some(mask), Some(k)) = (pick, app.session.active_mask, app.ui.mask.chosen_component) {
         if tool == Tool::Object && !object_ready(app, ctx) {
             return;
@@ -273,6 +351,21 @@ fn add(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo,
         super::start_object(app, ctx, to.op_name());
         return;
     }
+    make(app, ctx, kind, to, extra);
+}
+
+/// Another row puts the tool in hand down; a mask New Mask made stays for the row's shape.
+fn put_held_down(app: &mut LightcraftApp, ctx: &egui::Context) {
+    if app.ui.mask.placing.is_some() {
+        let fresh = app.ui.mask.fresh_mask.take();
+        tool_down(app, ctx);
+        app.ui.mask.fresh_mask = fresh;
+    }
+}
+
+/// Make a shape of `kind` (`extra`: its parameters) `to` the chosen mask or a new one, choose it,
+/// and put its tool in hand.
+fn make(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo, extra: Value) {
     let drawn = matches!(kind.id, "linear" | "radial");
     if drawn {
         let _ = app.run("develop.beginInteraction", json!({"label": "Draw Mask", "mask": app.session.active_mask}));

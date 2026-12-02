@@ -62,11 +62,14 @@ pub fn line(app: &LightcraftApp, now: f64) -> Option<(String, bool)> {
     Some((text.to_string(), false))
 }
 
-/// The shape a model is finding on the active photo, in lower case ("subject", "hair"), while
-/// one is.
+/// The shape a model is finding on the active photo, in lower case ("subject", "hair", or
+/// "landscape" for the Landscape find), while one is.
 fn finding(app: &LightcraftApp) -> Option<String> {
     let id = app.session.active()?;
     app.session.enhance.running_for(id).any(|j| j.kind == lightcraft_engine::enhance::JobKind::Masks).then_some(())?;
+    if app.ui.mask.landscape.as_ref().is_some_and(|f| f.photo == id && f.offers.is_none()) {
+        return Some(t("landscape").to_string());
+    }
     let d = app.session.develop_of(id)?;
     let waiting = d.masks.iter().flat_map(|m| &m.components).map(|c| &c.shape).find(|shape| {
         let kind = lightcraft_develop::kind_of(shape);

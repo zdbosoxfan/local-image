@@ -118,6 +118,26 @@ fn ai_masks_continue_after_the_download_and_say_what_they_found() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Landscape without its model opens the Sky model's download; once it finished, Continue runs
+/// the find and the Add Shape menu opens with what it found.
+#[test]
+fn continue_after_the_download_finds_the_landscape() {
+    use crate::state::Dialog;
+    let (mut h, dir) = masked("landscape");
+    let masker = h.app.session.test_masker.take();
+    crate::tests_masking::add_shape(&mut h, "landscape");
+    let Some(Dialog::ModelDownload { model, then, .. }) = h.app.ui.dialog.clone() else { panic!("{:?}", h.app.ui.dialog) };
+    assert_eq!((model.as_str(), then), (li_seg::Group::Sky.official().id, Some(("landscape".into(), "add".into()))));
+    h.app.session.test_masker = masker;
+    install(&dir, li_seg::Group::Sky.official());
+    h.step();
+    let r = h.request("ui.dialog.confirm", json!({}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(h.step_until(SETTLE, |h| has_widget(h, "maskLandscape:foliage")), "the find's offers open");
+    assert!(develop(&h).masks[0].components.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A custom model the user picked for a function counts as its model: no download is offered.
 #[test]
 fn a_custom_model_counts_as_installed() {

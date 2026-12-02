@@ -2,7 +2,7 @@
 //! mode, the overlay state to restore when the tool goes down, retries of model-made shapes, and
 //! the hooks the panel, the photo and the model status share ([`take_tool`], [`put_down`],
 //! [`overlay_on_landed`], [`overlay_off_for_look`]); and the app's side of model-made shapes:
-//! landed and failed runs, retries, and the models they need.
+//! landed and failed runs, retries, the Landscape find, and the models they need.
 
 use std::collections::{HashMap, HashSet};
 
@@ -96,6 +96,20 @@ pub struct Placing {
     pub boxed: bool,
 }
 
+/// The Landscape find an Add Shape menu (or Continue in the model dialog) started on a photo.
+#[derive(Clone, Debug)]
+pub struct LandscapeFind {
+    pub photo: PhotoId,
+    /// What it found: (class, share of the frame), the largest first; `None` while it runs.
+    pub offers: Option<Vec<(String, f32)>>,
+    /// The offers' submenu opens by itself the first time it is drawn.
+    pub open: bool,
+    /// The last pass an Add Shape menu drew the Landscape row on (`None`: started from the model
+    /// dialog, so the Masking panel's menu opens for the offers): a find whose menu closed is let
+    /// go.
+    pub seen: Option<u64>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MaskUi {
@@ -126,6 +140,8 @@ pub struct MaskUi {
     /// Shapes whose runs failed for good: their rows offer a retry.
     #[serde(skip)]
     pub failed: HashSet<(PhotoId, u32, usize)>,
+    #[serde(skip)]
+    pub landscape: Option<LandscapeFind>,
     pub list_folded: bool,
 }
 
@@ -251,6 +267,45 @@ impl LightcraftApp {
         }
     }
 
+    /// Find what the Landscape menu offers on the active photo (`seen`: the pass the menu that
+    /// asked was drawn on): at once when this look was found before, else when
+    /// [`LightcraftApp::landscape_poll`] has the offer.
+    pub fn find_landscape(&mut self, seen: Option<u64>) -> Result<(), String> {
+        let photo = self.session.active().ok_or("no active photo")?;
+        let r = self.run("mask.landscape.find", serde_json::json!({}))?;
+        let offers = r["offers"]
+            .as_array()
+            .map(|list| list.iter().filter_map(|o| Some((o["class"].as_str()?.to_string(), o["share"].as_f64()? as f32))).collect());
+        self.ui.mask.landscape = Some(LandscapeFind { photo, offers, open: true, seen });
+        Ok(())
+    }
+
+    /// Each frame, after the AI jobs were polled: the find's offer lands (`offers`); a find whose
+    /// menu closed, that ended without an offer (it failed or was stopped) or is of another photo
+    /// is let go; and when nothing was found the status line says so and no menu opens.
+    pub fn landscape_poll(&mut self, ctx: &egui::Context, offers: Option<lightcraft_engine::quickseg::Offers>) {
+        let Some(f) = self.ui.mask.landscape.as_mut() else { return };
+        if f.offers.is_none()
+            && let Some(o) = offers.filter(|o| o.photo == f.photo)
+        {
+            f.offers = Some(o.offers.iter().map(|o| (o.class.key().to_string(), o.share)).collect());
+        }
+        let f = f.clone();
+        let closed = match f.seen {
+            Some(seen) => seen + 1 < ctx.cumulative_pass_nr(),
+            None => self.ui.right != crate::state::RightPanel::Masking,
+        };
+        let ended = f.offers.is_none() && !self.session.enhance.running_for(f.photo).any(|j| j.kind == lightcraft_engine::enhance::JobKind::Masks);
+        if closed || ended || Some(f.photo) != self.session.active() {
+            self.ui.mask.landscape = None;
+        } else if f.offers.as_ref().is_some_and(Vec::is_empty) {
+            self.ui.mask.landscape = None;
+            egui::Popup::close_all(ctx);
+            let text = li_i18n::library::t("No water, foliage, mountain, building or sky found in this photo.");
+            crate::panels::ai_status::say(self, ctx, text, 6.0);
+        }
+    }
+
     /// What `ai.model.status` says of on-device model `model` (`Null` when it is unknown).
     pub fn model_status(&mut self, model: &str) -> serde_json::Value {
         self.session.execute("ai.model.status", &serde_json::json!({"model": model})).map(|r| r["models"][0].clone()).unwrap_or_default()
@@ -276,8 +331,8 @@ impl LightcraftApp {
     }
 
     /// Make the shape the model dialog held back (`op`: new|add|subtract|intersect): a shape
-    /// made at once is added, an Object selection starts; a kind chosen from a menu waits for
-    /// the menu. Refused, with the reason, when the model would take too long on the CPU.
+    /// made at once is added, an Object selection starts, Landscape starts its find; People
+    /// waits for its menu. Refused, with the reason, when the model would take too long on the CPU.
     pub fn make_held_shape(&mut self, kind: &str, op: &str) -> Result<Value, String> {
         let Some(k) = lightcraft_develop::mask_kind::kind(kind) else { return Ok(Value::Null) };
         let groups = li_seg::Group::ALL.into_iter().filter(|g| k.models.required.contains(&g.key()));
@@ -286,6 +341,9 @@ impl LightcraftApp {
         }
         if kind == "object" {
             return crate::panels::masking::begin_object(self, op);
+        }
+        if kind == "landscape" {
+            return self.find_landscape(None).map(|()| Value::Null);
         }
         match k.making {
             lightcraft_develop::mask_kind::Making::AtOnce if op == "new" => self.run("mask.add", serde_json::json!({"kind": kind})),
