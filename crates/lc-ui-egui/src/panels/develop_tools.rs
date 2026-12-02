@@ -47,9 +47,10 @@ fn tool(
     };
     let open = app.ui.section_open(id);
     let (resp, toggled) = section_header(ui, id, title, open, enabled.then_some(on));
+    let reset = super::edit::reset_arrow(app, ui, d, &resp, id, title);
     if let Some(v) = toggled {
         set_on(app, v);
-    } else if resp.clicked() {
+    } else if !reset && resp.clicked() {
         app.ui.toggle_section(id);
     }
     if open {
@@ -127,9 +128,10 @@ pub fn raw_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettin
     let open = app.ui.section_open(id);
     let changed = !d.raw.is_default();
     let (resp, toggled) = section_header(ui, id, "Raw Processing", open, changed.then_some(d.section_enabled(id)));
+    let reset = super::edit::reset_arrow(app, ui, d, &resp, id, "Raw Processing");
     if let Some(on) = toggled {
         let _ = app.run("develop.sectionEnabled", json!({"section": id, "enabled": on}));
-    } else if resp.clicked() {
+    } else if !reset && resp.clicked() {
         app.ui.toggle_section(id);
     }
     if !open {

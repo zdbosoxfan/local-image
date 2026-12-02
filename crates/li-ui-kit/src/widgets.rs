@@ -396,6 +396,7 @@ pub enum HeaderGlyph {
     Open,
     Closed,
     Eye,
+    Reset,
 }
 /// Library header's reusable disclosure/enable controls; facade supplies sourced icon paint.
 pub fn library_header(
@@ -429,4 +430,17 @@ pub fn library_header(
         }
     }
     (resp, toggled)
+}
+
+/// The reset arrow left of a [`library_header`]'s eye, for a section that is off its defaults.
+/// `header` is the header's response; `label` names the arrow for screen readers.
+pub fn header_reset(ui: &Ui, header: &Response, id: &str, label: &str, paint: impl Fn(&Ui, Rect, HeaderGlyph, Color32)) -> Response {
+    let t = Profile::Library.tokens(ui.ctx());
+    let r = header.rect;
+    let arrow = Rect::from_center_size(pos2(r.right() - m::HEADER_RESET_INSET, r.center().y), Vec2::splat(m::HEADER_RESET_SIZE));
+    let resp = ui.interact(arrow, ui.id().with(("reset", id)), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+    register(ui.ctx(), format!("sectionReset:{id}"), arrow);
+    paint(ui, arrow, HeaderGlyph::Reset, if resp.hovered() { t.text } else { t.icon });
+    resp
 }

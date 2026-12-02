@@ -446,6 +446,24 @@ fn resetting_a_control_uses_the_photos_own_default() {
     assert_eq!((d.detail.sharpen_amount, d.detail.nr_color, d.detail.nr_luminance), (40.0, 25.0, 0.0));
 }
 
+/// A section header's reset (Basic: white balance, Light and the tone curve) is one undo step back
+/// to the photo's own defaults, and leaves the sections it does not name alone.
+#[test]
+fn resetting_a_header_resets_its_sections_in_one_step() {
+    let (mut s, id) = imported_raw();
+    s.execute("develop.set", &json!({"values": {"wb.temp": 3000, "light.exposure": 0.7, "curve.lights": 20, "color.vibrance": 15}})).unwrap();
+    let edited = s.develop_of(id).unwrap();
+    s.execute("develop.resetSection", &json!({"sections": ["whiteBalance", "light", "curve"]})).unwrap();
+    let d = s.develop_of(id).unwrap();
+    assert_eq!((d.wb.mode, d.wb.temp, d.wb.tint), (lightcraft_develop::WbMode::AsShot, 5200.0, 4.0));
+    assert_eq!((d.light.exposure, d.curve.lights, d.color.vibrance), (0.0, 0.0, 15.0));
+    assert_eq!(s.undo_entry().unwrap().label, "Reset White Balance, Light, Tone Curve");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(s.develop_of(id).unwrap(), edited);
+    assert!(s.execute("develop.resetSection", &json!({"sections": []})).is_err());
+    assert!(s.execute("develop.resetSection", &json!({"section": "light", "sections": ["curve"]})).is_err());
+}
+
 #[test]
 fn resetting_a_rendered_photo_keeps_the_generic_defaults() {
     let mut s = Session::new();

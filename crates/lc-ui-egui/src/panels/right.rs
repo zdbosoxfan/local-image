@@ -23,8 +23,12 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             super::empty_message(ui, r, "No photo selected", "Select a photo to edit");
             return;
         };
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // the file name and histogram stay put while the sections scroll under them
+        if app.ui.right == RightPanel::Edit {
+            super::edit::head(app, ui, id);
+        }
         egui::ScrollArea::vertical().id_salt("right-scroll").auto_shrink([false, false]).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
             super::develop_tools::upright_progress(app, ui);
             match app.ui.right {
                 RightPanel::Edit => super::edit::show(app, ui, id),
