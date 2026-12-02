@@ -79,7 +79,7 @@ lightcraft-tiff = { path = "crates/lc-tiff" }
 craft-tiff = { git = "https://github.com/zdbosoxfan/craft-libs", rev = "229a3faa28898b6c3bb707c27d485c50e70ee004" }
 lightcraft-ui-egui = { path = "crates/lc-ui-egui" }
 log = { version = "0.4" }
-miniz_oxide = { version = "0.8" }
+miniz_oxide = { version = "0.9" }
 photocraft-algo = { path = "crates/pc-algo" }
 photocraft-automation = { path = "crates/pc-automation" }
 # Wraps craft-cms from the craft-libs fork (see photocraft-heif), pinned to the same rev.
