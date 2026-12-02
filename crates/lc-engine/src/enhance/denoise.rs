@@ -429,7 +429,7 @@ fn greycard_camera(
     Ok(RgbFrame { width: n.width, height: n.height, data })
 }
 /// The Greycard tier `choice` names; `None` for RawNIND.
-fn greycard_tier(choice: RawDenoiser) -> Option<&'static li_seg::ModelSpec> {
+pub fn greycard_tier(choice: RawDenoiser) -> Option<&'static li_seg::ModelSpec> {
     let [fast, balanced, best] = li_seg::denoise::greycard::TIERS;
     li_seg::spec(match choice {
         RawDenoiser::RawNind => return None,

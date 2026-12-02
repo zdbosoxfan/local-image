@@ -226,7 +226,8 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
 
 /// Source-stage AI denoise. A quick proxy and a full result are distinct undoable operations.
 pub fn denoise_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
-    use lightcraft_develop::DenoiseModel;
+    use lightcraft_develop::{DenoiseModel, RawDenoiser};
+    use lightcraft_engine::enhance::denoise::greycard_tier;
     let Some(id) = app.session.active() else {
         return;
     };
@@ -251,6 +252,24 @@ pub fn denoise_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopS
         });
         if model != d.enhance.denoise_model {
             let _ = app.run("develop.merge", json!({"settings":{"enhance":{"denoise_model":model}},"label":"AI Denoise model"}));
+        }
+        let raw = model == DenoiseModel::Raw || (model == DenoiseModel::Auto && app.session.source_info(id).raw);
+        let raw_model = |m: RawDenoiser| greycard_tier(m).map_or("RawNIND", |spec| spec.label);
+        let mut raw_denoiser = d.enhance.raw_denoiser;
+        if raw {
+            ui.horizontal(|ui| {
+                ui.label("Raw model");
+                let r = egui::ComboBox::from_id_salt("rawDenoiser").selected_text(raw_model(raw_denoiser)).show_ui(ui, |ui| {
+                    for m in [RawDenoiser::RawNind, RawDenoiser::GreycardFast, RawDenoiser::GreycardBalanced, RawDenoiser::GreycardBest] {
+                        let r = ui.selectable_value(&mut raw_denoiser, m, raw_model(m));
+                        register(ui.ctx(), format!("button:rawDenoiser{}", raw_model(m)), r.rect);
+                    }
+                });
+                register(ui.ctx(), "button:rawDenoiser", r.response.rect);
+            });
+        }
+        if raw_denoiser != d.enhance.raw_denoiser {
+            let _ = app.run("develop.merge", json!({"settings":{"enhance":{"raw_denoiser":raw_denoiser}},"label":"AI Denoise raw model"}));
         }
         super::edit::control(app, ui, d, "enhance.denoise", true);
         let jobs: Vec<_> = app
@@ -305,10 +324,10 @@ pub fn denoise_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopS
                 app.toast_error(ui.ctx(), e);
             }
         }
-        let family = if model == DenoiseModel::Rgb || (model == DenoiseModel::Auto && !app.session.source_info(id).raw) {
+        let family = if !raw {
             "denoise-nind"
         } else {
-            "rawdenoise-nind"
+            greycard_tier(raw_denoiser).map_or("rawdenoise-nind", |spec| spec.id)
         };
         denoise_download(app, ui, family);
     });
