@@ -308,7 +308,7 @@ fn install_unloadable(dir: &Path, spec: &ModelSpec) {
         let path = companion_path(dir, file.file);
         std::fs::File::create(&path).unwrap().set_len(file.bytes).unwrap();
         let modified = std::fs::metadata(&path).unwrap().modified().ok();
-        VERIFIED_FILES.lock().unwrap().push(((path, file.bytes, modified, file.sha256), true));
+        installed::VERIFIED_FILES.lock().unwrap().push(((path, file.bytes, modified, file.sha256), true));
     }
 }
 
