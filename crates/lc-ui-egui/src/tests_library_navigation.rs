@@ -464,9 +464,10 @@ fn library_navigation_two_mask_components_keep_independent_numeric_fields() {
     let id = h.app.session.active().unwrap();
     let before = h.app.session.develop_of(id).unwrap().masks[0].components.clone();
     let fields: Vec<_> = h.app.widgets.iter().filter(|(key, _)| key == "value:smoothness").map(|(_, r)| *r).collect();
-    assert_eq!(fields.len(), 2);
-    let pos = fields[1].center();
-    assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, h.size).contains_rect(fields[1]));
+    // the Masking panel shows the chosen component's settings only: the second, added last
+    assert_eq!(fields.len(), 1);
+    let pos = fields[0].center();
+    assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, h.size).contains_rect(fields[0]));
     h.step(vec![
         egui::Event::PointerMoved(pos),
         egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },

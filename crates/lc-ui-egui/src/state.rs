@@ -371,10 +371,6 @@ pub struct UiState {
     /// A mask being renamed in the Masks list: its id and the edited name.
     #[serde(skip)]
     pub renaming_mask: Option<(u32, String)>,
-    /// The Describe field (AI mask from a text prompt) while open: how the selection combines
-    /// (`new` mask, or `add`/`subtract`/`intersect` on the selected one) and the text typed.
-    #[serde(skip)]
-    pub describe: Option<(String, String)>,
     /// The model download started from the app (its id, to report its end once).
     #[serde(skip)]
     pub model_downloading: Option<&'static str>,
@@ -749,7 +745,6 @@ impl Default for UiState {
             search: String::new(),
             focus_search: false,
             renaming_mask: None,
-            describe: None,
             model_downloading: None,
             renaming_component: None,
             quit: false,

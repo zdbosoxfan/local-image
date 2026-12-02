@@ -13,6 +13,8 @@ use crate::{
 use egui::{Align2, Color32, Rect, Sense, pos2, vec2};
 use lightcraft_catalog::PhotoId;
 use lightcraft_develop::{ControlSpec, Mask, MaskOp, MaskShape, Section, Track};
+
+use super::masking::add::AddTo;
 use serde_json::json;
 
 pub const OPACITY: ControlSpec = ControlSpec {
@@ -121,50 +123,22 @@ fn background_link(ui: &mut egui::Ui) -> egui::Response {
     ui.link(egui::RichText::new(li_i18n::library::t("Select Background")).size(12.0).color(c))
 }
 
+/// The "+" menu: a Filled or Empty Layer, or a new mask made of any kind (the Masking panel's
+/// Add Shape rows).
 pub fn new_menu(app: &mut LightcraftApp, ui: &mut egui::Ui) {
-    for (kind, label) in [
-        ("full", "New Filled Layer"),
-        ("empty", "New Empty Layer"),
-        ("brush", "Brush"),
-        ("linear", "Linear Gradient"),
-        ("radial", "Radial Gradient"),
-        ("colorRange", "Color Range"),
-        ("luminanceRange", "Luminance Range"),
-        ("object", "AI Object"),
-        ("prompt", "Describe…"),
-        ("subject", "AI Subject"),
-        ("sky", "AI Sky"),
-        ("background", "AI Background"),
-        ("depth", "Depth Range"),
-        ("water", "AI Water"),
-        ("foliage", "AI Foliage"),
-        ("mountain", "AI Mountain"),
-        ("building", "AI Building"),
-    ] {
-        if text_button(ui, &format!("maskNew:{kind}"), label, false).clicked() {
+    for (kind, label) in [("full", "New Filled Layer"), ("empty", "New Empty Layer")] {
+        if text_button(ui, &format!("maskNew:{kind}"), label, false).clicked() && app.run("mask.add", json!({"kind": kind})).is_ok() {
+            app.ui.tool.clear();
+            app.ui.layer_components_open = kind == "empty";
             app.ui.layer_bar_collapsed = false;
             app.ui.mask_overlay = true;
-            if matches!(kind, "linear" | "radial") {
-                let _ = app.run("develop.beginInteraction", json!({"label":label}));
-            }
-            app.ui.tool.clear();
-            if kind == "object" {
-                super::masking::start_object(app, ui.ctx(), "new");
-            } else if kind == "prompt" {
-                super::masking::start_describe(app, "new");
-            } else if app.run("mask.add", json!({"kind":kind})).is_ok() {
-                if matches!(kind, "brush" | "linear" | "radial" | "colorRange") {
-                    app.ui.tool = kind.into();
-                }
-                if matches!(kind, "linear" | "radial") {
-                    app.ui.pending_mask_shape = app.session.active_mask.map(|id| (id, 0));
-                }
-                app.ui.layer_components_open = kind == "empty";
-                app.ui.layer_bar_collapsed = false;
-                app.ui.mask_overlay = true;
-            }
             ui.close();
         }
+    }
+    ui.separator();
+    if super::masking::add::menu(app, ui, AddTo::NewMask, "maskNew:") {
+        app.ui.layer_bar_collapsed = false;
+        app.ui.mask_overlay = true;
     }
 }
 
@@ -178,26 +152,6 @@ fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, m: &lightcraft_develop::Mask
     if text_button(ui, "layerMenu:Rename", "Rename…", false).clicked() {
         app.ui.renaming_mask = Some((m.id, m.name.clone()));
         ui.close();
-    }
-}
-
-/// What a mask is, for the thumbnail tooltip.
-fn kind(shape: &MaskShape) -> &'static str {
-    match shape {
-        MaskShape::Full => "Filled",
-        MaskShape::Brush { .. } => "Brush",
-        MaskShape::Linear { .. } => "Linear Gradient",
-        MaskShape::Radial { .. } => "Radial Gradient",
-        MaskShape::ColorRange { .. } => "Color Range",
-        MaskShape::LuminanceRange { .. } => "Luminance Range",
-        MaskShape::DepthRange { .. } => "Depth Range",
-        MaskShape::Subject { .. } => "AI Subject",
-        MaskShape::Sky { .. } => "AI Sky",
-        MaskShape::Background { .. } => "AI Background",
-        MaskShape::Object { .. } => "AI Object",
-        MaskShape::Prompt { .. } => "Describe",
-        MaskShape::People { .. } => "People",
-        MaskShape::Landscape { .. } => "Landscape",
     }
 }
 
@@ -423,7 +377,12 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                             let (tr, tresp) = ui.allocate_exact_size(THUMB + vec2(2.0, 4.0), Sense::click());
                             register(ui.ctx(), format!("layerThumb:{}", m.id), tr);
                             mask_thumb(ui, Rect::from_center_size(tr.center(), THUMB), Some(m), aspect, m.visible);
-                            let what = m.components.iter().map(|c| kind(&c.shape)).collect::<Vec<_>>().join(" + ");
+                            let what = m
+                                .components
+                                .iter()
+                                .map(|c| li_i18n::library::t(lightcraft_develop::kind_of(&c.shape).label))
+                                .collect::<Vec<_>>()
+                                .join(" + ");
                             let tip = if what.is_empty() {
                                 "No mask yet: add one with Mask ▾".to_string()
                             } else {
@@ -547,7 +506,6 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                 }
             });
         }
-        super::masking::describe_field(app, ui, true);
         // the selected layer's controls, under the list: opacity, then Mask ▾ · Overlay · filter
         if let Some(m) = d.masks.iter().find(|m| Some(m.id) == app.session.active_mask) {
             ui.add_space(2.0);
@@ -563,16 +521,13 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                     app.ui.layer_components_open = false;
                 }
                 egui::Popup::menu(&plus).show(|ui| {
-                    for op in ["add", "subtract", "intersect"] {
-                        let response = ui.menu_button(
-                            match op {
-                                "add" => "Add",
-                                "subtract" => "Subtract",
-                                _ => "Intersect",
-                            },
-                            |ui| super::masking::component_menu(app, ui, op),
-                        );
-                        register(ui.ctx(), format!("layerOp:{op}"), response.response.rect);
+                    for (op, name, label) in
+                        [(MaskOp::Add, "add", "Add"), (MaskOp::Subtract, "subtract", "Subtract"), (MaskOp::Intersect, "intersect", "Intersect")]
+                    {
+                        let response = ui.menu_button(li_i18n::library::t(label), |ui| {
+                            super::masking::add::menu(app, ui, AddTo::Mask(op), &format!("maskComp:{name}:"))
+                        });
+                        register(ui.ctx(), format!("layerOp:{name}"), response.response.rect);
                     }
                     if text_button(ui, "layerIntersectLuma", "Intersect with Luminance Range", false).clicked() {
                         let _ = app.run("mask.addComponent", json!({"kind":"luminanceRange","op":"intersect"}));
@@ -593,7 +548,6 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                 register(ui.ctx(), "layerUsedOnly", r.rect);
                 r.on_hover_text("Show only tools this layer uses");
             });
-            super::masking::describe_field(app, ui, false);
         }
         if ui.input(|i| i.pointer.any_released()) {
             app.ui.dragging_layer = None;

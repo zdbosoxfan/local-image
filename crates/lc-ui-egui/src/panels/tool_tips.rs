@@ -49,7 +49,8 @@ pub enum StripTool {
     Heal,
     Clone,
     MaskObject,
-    MaskPrompt,
+    MaskPeople,
+    MaskLandscape,
     MaskSubject,
     MaskSky,
     MaskBackground,
@@ -65,8 +66,24 @@ pub enum StripTool {
     FilmBase,
 }
 
+/// The mask kinds with a tip, in the kind table's order (`lightcraft_develop::KINDS`).
+const MASKS: [StripTool; 12] = [
+    StripTool::MaskLinear,
+    StripTool::MaskRadial,
+    StripTool::MaskBrush,
+    StripTool::MaskSubject,
+    StripTool::MaskBackground,
+    StripTool::MaskSky,
+    StripTool::MaskLandscape,
+    StripTool::MaskObject,
+    StripTool::MaskPeople,
+    StripTool::MaskLuminance,
+    StripTool::MaskColor,
+    StripTool::MaskDepth,
+];
+
 impl StripTool {
-    pub const ALL: [StripTool; 33] = [
+    pub const ALL: [StripTool; 34] = [
         StripTool::Presets,
         StripTool::Edit,
         StripTool::Crop,
@@ -86,7 +103,8 @@ impl StripTool {
         StripTool::Heal,
         StripTool::Clone,
         StripTool::MaskObject,
-        StripTool::MaskPrompt,
+        StripTool::MaskPeople,
+        StripTool::MaskLandscape,
         StripTool::MaskSubject,
         StripTool::MaskSky,
         StripTool::MaskBackground,
@@ -124,7 +142,8 @@ impl StripTool {
             StripTool::Heal => "heal",
             StripTool::Clone => "clone",
             StripTool::MaskObject => "object",
-            StripTool::MaskPrompt => "prompt",
+            StripTool::MaskPeople => "people",
+            StripTool::MaskLandscape => "landscape",
             StripTool::MaskSubject => "subject",
             StripTool::MaskSky => "sky",
             StripTool::MaskBackground => "background",
@@ -184,7 +203,8 @@ impl StripTool {
             StripTool::Heal => Icon::Brush,
             StripTool::Clone => Icon::Brush,
             StripTool::MaskObject => Icon::Subject,
-            StripTool::MaskPrompt => Icon::Subject,
+            StripTool::MaskPeople => Icon::Subject,
+            StripTool::MaskLandscape => Icon::Sky,
             StripTool::MaskSubject => Icon::Subject,
             StripTool::MaskSky => Icon::Sky,
             StripTool::MaskBackground => Icon::Subject,
@@ -222,17 +242,18 @@ impl StripTool {
             StripTool::RemovePixels => "Remove",
             StripTool::Heal => "Heal",
             StripTool::Clone => "Clone",
-            StripTool::MaskObject => "Object",
-            StripTool::MaskPrompt => "Describe",
-            StripTool::MaskSubject => "Subject",
-            StripTool::MaskSky => "Sky",
-            StripTool::MaskBackground => "Background",
-            StripTool::MaskDepth => "Depth Range",
-            StripTool::MaskBrush => "Brush",
-            StripTool::MaskLinear => "Linear Gradient",
-            StripTool::MaskRadial => "Radial Gradient",
-            StripTool::MaskLuminance => "Luminance Range",
-            StripTool::MaskColor => "Color Range",
+            StripTool::MaskObject
+            | StripTool::MaskPeople
+            | StripTool::MaskLandscape
+            | StripTool::MaskSubject
+            | StripTool::MaskSky
+            | StripTool::MaskBackground
+            | StripTool::MaskDepth
+            | StripTool::MaskBrush
+            | StripTool::MaskLinear
+            | StripTool::MaskRadial
+            | StripTool::MaskLuminance
+            | StripTool::MaskColor => lightcraft_develop::mask_kind::kind(self.id()).map_or("", |k| k.label),
             StripTool::Target => "Targeted Adjustment Tool",
             StripTool::PointColor => "Point Color Picker",
             StripTool::PetEye => "Pet Eye",
@@ -240,27 +261,13 @@ impl StripTool {
         }
     }
 
-    /// The mask tiles and retouch mode buttons share these named groups.
+    /// The Add Shape menu's kinds and the retouch mode buttons share these named groups.
     pub fn group(self) -> &'static [Self] {
         use StripTool::*;
         if [RemoveAi, RemovePixels, Heal, Clone].contains(&self) {
             &[RemoveAi, RemovePixels, Heal, Clone]
-        } else if [
-            MaskObject,
-            MaskPrompt,
-            MaskSubject,
-            MaskSky,
-            MaskBackground,
-            MaskDepth,
-            MaskBrush,
-            MaskLinear,
-            MaskRadial,
-            MaskLuminance,
-            MaskColor,
-        ]
-        .contains(&self)
-        {
-            &[MaskObject, MaskPrompt, MaskSubject, MaskSky, MaskBackground, MaskDepth, MaskBrush, MaskLinear, MaskRadial, MaskLuminance, MaskColor]
+        } else if MASKS.contains(&self) {
+            &MASKS
         } else if [RedEye, PetEye].contains(&self) {
             &[RedEye, PetEye]
         } else {
@@ -269,7 +276,7 @@ impl StripTool {
     }
 
     pub fn mask_kind(kind: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|t| !t.group().is_empty() && t.id() == kind)
+        MASKS.into_iter().find(|t| t.id() == kind)
     }
 
     /// The shortcut in this platform's notation: from the command table, `None` when unbound.
@@ -375,9 +382,13 @@ pub fn entry(tool: StripTool) -> Entry {
             blurb: "Selects an object for local adjustments with AI.",
             how: &["Click the object or draw a box around it.", "Use Add or Subtract to refine the mask."],
         },
-        StripTool::MaskPrompt => Entry {
-            blurb: "Selects parts of the photo from your description.",
-            how: &["Type what you want to select, then click Select.", "Use Add or Subtract to refine the mask."],
+        StripTool::MaskPeople => Entry {
+            blurb: "Selects a part of the people in the photo with AI.",
+            how: &["Choose a part from the menu: face, skin, hair, clothing and more.", "The part is selected on everyone in the photo."],
+        },
+        StripTool::MaskLandscape => Entry {
+            blurb: "Selects water, foliage, mountains or buildings with AI.",
+            how: &["Choose what to select from the menu.", "Use Add, Subtract or Intersect to refine the mask."],
         },
         StripTool::MaskSubject | StripTool::MaskSky | StripTool::MaskBackground | StripTool::MaskDepth => Entry {
             blurb: "Creates an automatic mask for local adjustments.",
@@ -439,12 +450,17 @@ pub fn shown(ctx: &egui::Context) -> Option<Shown> {
     (s.frame + 1 >= ctx.cumulative_pass_nr()).then_some(s)
 }
 
-/// Attach the tip of `tool` to its strip button.
+/// Attach the tip of `tool` to its strip button (or its row in a menu).
 pub fn attach(mode: ToolTipMode, ui: &egui::Ui, resp: &Response, tool: StripTool) {
     let title = li_i18n::library::t(tool.title());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, resp.enabled(), title));
-    if mode == ToolTipMode::Off || ui.ctx().input(|i| i.pointer.any_down()) || egui::Popup::is_any_open(ui.ctx()) {
+    if mode == ToolTipMode::Off || ui.ctx().input(|i| i.pointer.any_down()) {
         forget(ui.ctx());
+        return;
+    }
+    // an open popup hides the tips of the buttons under it, but not those of its own rows (the
+    // Add Shape menu), so the buttons under it leave the hover memory alone
+    if egui::Popup::is_any_open(ui.ctx()) && resp.layer_id.order != Order::Foreground {
         return;
     }
     if mode == ToolTipMode::Simple {
