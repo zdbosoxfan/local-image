@@ -162,7 +162,13 @@ impl Headless {
                 let i = index_of(&p)?.ok_or_else(|| bad("doc.select needs `index`"))?;
                 self.select(i)
             }
-            "doc.close" => self.close(index_of(&p)?),
+            "doc.close" => {
+                // A non-object would look like a missing index and close the active document.
+                if !p.is_object() {
+                    return Err(bad("doc.close params must be an object"));
+                }
+                self.close(index_of(&p)?)
+            }
             "batch" => self.batch(&p),
             "methods" => Ok(json!(METHODS)),
             other => Err(bad(format!("unknown method `{other}` (try `methods`)"))),
@@ -805,6 +811,23 @@ mod tests {
         // A valid index still closes that document.
         let reply = respond(&h, r#"{"method":"doc.close","params":{"index":0}}"#);
         assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(count(&h), 1);
+    }
+
+    #[test]
+    fn close_params_that_are_not_an_object_close_nothing() {
+        let h = session();
+        for _ in 0..2 {
+            assert_eq!(respond(&h, r#"{"method":"doc.new","params":{"width":8,"height":8}}"#)["ok"], true);
+        }
+        let count = |h: &Mutex<Headless>| h.lock().unwrap().session_list()["documents"].as_array().unwrap().len();
+        for params in [json!([0]), json!(5), json!("x"), json!(true)] {
+            let reply = respond(&h, &json!({"method": "doc.close", "params": params}).to_string());
+            assert_eq!(reply["ok"], false, "{params}: {reply}");
+            assert_eq!(count(&h), 2, "params {params} closed a document");
+        }
+        // Null params still close the active document.
+        assert_eq!(respond(&h, r#"{"method":"doc.close","params":null}"#)["ok"], true);
         assert_eq!(count(&h), 1);
     }
 }
