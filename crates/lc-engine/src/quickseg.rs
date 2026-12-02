@@ -20,6 +20,11 @@ const INPUT_EDGE: usize = 1024;
 const GRID: usize = 256;
 /// Side of the stored logit grid for subject maps (their 1024 px models resolve twice as fine).
 const SUBJECT_GRID: usize = 512;
+/// Long edge of the photo the iris, the lips and the teeth are cropped from.
+const SMALL_PART_EDGE: usize = 4096;
+
+/// A model's selection: the whole-photo grid and zoomed-in patches over small parts.
+pub(crate) type Selection = (SegMask, Vec<SegMask>);
 /// Refine Edges (0..100) of a new mask a model made: its edges follow the photo's instead of the
 /// stored grid's (masks already in documents keep theirs).
 pub const MODEL_EDGE_REFINE: f64 = 30.0;
@@ -141,6 +146,8 @@ pub(crate) struct QuickRun {
     invert: bool,
     model: Model,
     render: crate::media::RenderJob,
+    /// The photo rendered large, for the small parts a People or Describe shape names.
+    detail_render: Option<crate::media::RenderJob>,
 }
 
 /// Quick-model runs in the background take turns: each holds a model and a rendered photo.
@@ -149,7 +156,7 @@ static QUICK_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 impl QuickRun {
     /// Renders the photo and runs the model: the shape's segmentation, `Ok(None)` when no model
     /// serves the function any more. `cancel` stops the model at its next stage.
-    fn run(self, cancel: &std::sync::atomic::AtomicBool) -> Result<Option<SegMask>, String> {
+    fn run(self, cancel: &std::sync::atomic::AtomicBool) -> Result<Option<Selection>, String> {
         let dir = match &self.model {
             Model::Dir(dir) => dir.clone(),
             #[cfg(any(test, feature = "test-masker"))]
@@ -174,13 +181,14 @@ impl QuickRun {
             _ => model.predict_with_cancel(&rgba, w, h, cancel).map(|p| p.unwrap_or_else(|| vec![0.0; w * h])),
         }
         .map_err(|e| format!("{e:#}"))?;
-        Ok(Some(to_segmask(&prob, w, h, self.invert, if self.kind == Kind::Subject { SUBJECT_GRID } else { GRID })))
+        Ok(Some((to_segmask(&prob, w, h, self.invert, if self.kind == Kind::Subject { SUBJECT_GRID } else { GRID }), vec![])))
     }
 
     /// People and Describe: everything the parts name, on SAM 3's own grid (the photo stretched
-    /// to its square, as stored masks are). A People part found nowhere selects nothing; a
-    /// description that matches nothing is an error.
-    fn run_parts(self, dir: &std::path::Path, cancel: &std::sync::atomic::AtomicBool) -> Result<Option<SegMask>, String> {
+    /// to its square, as stored masks are), and the small parts (the iris, the lips, the teeth)
+    /// in one zoomed-in patch from the crop cascade. A People part found nowhere selects nothing;
+    /// a description that matches nothing is an error.
+    fn run_parts(self, dir: &std::path::Path, cancel: &std::sync::atomic::AtomicBool) -> Result<Option<Selection>, String> {
         // (the description, for the error when it matches nothing)
         let (phrases, described) = match &self.shape {
             MaskShape::Prompt { text, .. } => (li_seg::sam3::phrases(text)?, Some(text.as_str())),
@@ -188,17 +196,49 @@ impl QuickRun {
             _ => return Ok(None),
         };
         let model = li_seg::sam3::shared(dir).map_err(|e| format!("{e:#}"))?;
-        let img = self.render.run().rendered?.image;
-        let rgba: Vec<u8> = img.data.iter().flatten().copied().collect();
+        let (small, whole): (Vec<&str>, Vec<&str>) = phrases.into_iter().partition(|p| li_seg::sam3::crops::route(p) != li_seg::sam3::crops::Route::Whole);
+        let seg = if whole.is_empty() {
+            None
+        } else {
+            let img = self.render.run().rendered?.image;
+            let rgba: Vec<u8> = img.data.iter().flatten().copied().collect();
+            model.find(&rgba, img.width, img.height, &whole, cancel).map_err(|e| format!("{e:#}"))?
+        };
+        let detail = match self.detail_render {
+            Some(job) if !small.is_empty() => {
+                let img = job.run().rendered?.image;
+                let rgba: Vec<u8> = img.data.iter().flatten().copied().collect();
+                let mut pieces = Vec::new();
+                for phrase in small {
+                    pieces.extend(model.find_small(&rgba, img.width, img.height, phrase, cancel).map_err(|e| format!("{e:#}"))?);
+                }
+                patch(&pieces, (img.width, img.height)).into_iter().collect()
+            }
+            _ => vec![],
+        };
         let side = li_seg::sam3::MASK;
-        match model.find(&rgba, img.width, img.height, &phrases, cancel).map_err(|e| format!("{e:#}"))? {
-            Some(prob) => Ok(Some(to_segmask(&prob, side, side, false, side))),
-            None => match described {
-                Some(text) => Err(format!("nothing matching “{text}” was found in this photo")),
-                None => Ok(Some(to_segmask(&[0.0], 1, 1, false, 1))),
-            },
+        match (seg, described) {
+            (None, Some(text)) if detail.is_empty() => Err(format!("nothing matching “{text}” was found in this photo")),
+            (seg, _) => Ok(Some((seg.map_or_else(|| to_segmask(&[0.0], 1, 1, false, 1), |prob| to_segmask(&prob, side, side, false, side)), detail))),
         }
     }
+}
+
+/// Crop-cascade pieces of a photo of `size` (pixels) as one zoomed-in patch over the box that
+/// holds them all, at most [`lightcraft_develop::segmask::MAX_SIDE`] a side; `None` without pieces.
+fn patch(pieces: &[li_seg::sam3::crops::Piece], size: (usize, usize)) -> Option<SegMask> {
+    use li_seg::sam3::crops::{Piece, Rect};
+    let first = pieces.first()?.rect;
+    let b = pieces.iter().fold(first, |b, p| Rect { x0: b.x0.min(p.rect.x0), y0: b.y0.min(p.rect.y0), x1: b.x1.max(p.rect.x1), y1: b.y1.max(p.rect.y1) });
+    let side = b.width().max(b.height()).clamp(1, lightcraft_develop::segmask::MAX_SIDE);
+    let shifted: Vec<Piece> = pieces
+        .iter()
+        .map(|p| Piece { rect: Rect { x0: p.rect.x0 - b.x0, y0: p.rect.y0 - b.y0, x1: p.rect.x1 - b.x0, y1: p.rect.y1 - b.y0 }, ..p.clone() })
+        .collect();
+    let prob = li_seg::sam3::crops::draw(&shifted, (b.width(), b.height()), (side, side));
+    let logits: Vec<f32> = prob.iter().map(|p| p.clamp(1e-6, 1.0 - 1e-6)).map(|p| (p / (1.0 - p)).ln()).collect();
+    let (w, h) = (size.0 as f64, size.1 as f64);
+    Some(SegMask::from_logits_in(side, &logits, [b.x0 as f64 / w, b.y0 as f64 / h, b.x1 as f64 / w, b.y1 as f64 / h]))
 }
 
 /// A Sky shape's Pick Sky clicks, for the sky model: (point, adds sky).
@@ -206,6 +246,13 @@ fn sky_picks(shape: &MaskShape) -> Vec<([f32; 2], bool)> {
     let MaskShape::Sky { hint, exclude, .. } = shape else { return vec![] };
     let at = |p: &lightcraft_geom::Point| [p.x as f32, p.y as f32];
     hint.iter().map(|p| (at(p), true)).chain(exclude.iter().map(|p| (at(p), false))).collect()
+}
+
+/// Gives a People or Describe shape its zoomed-in patches.
+fn fill_detail(shape: &mut MaskShape, patches: Vec<SegMask>) {
+    if let MaskShape::People { detail, .. } | MaskShape::Prompt { detail, .. } = shape {
+        *detail = patches;
+    }
 }
 
 /// Fills `shape`'s segmentation with `seg`, when it is still the quick-model shape it was.
@@ -376,8 +423,10 @@ impl Session {
     ) -> Quick {
         let Some(run) = self.quick_run(id, shape, settings) else { return Quick::Nothing };
         match run.run(&std::sync::atomic::AtomicBool::new(false)) {
-            Ok(Some(seg)) => {
-                fill(shape, seg);
+            Ok(Some((seg, detail))) => {
+                if fill(shape, seg) {
+                    fill_detail(shape, detail);
+                }
                 Quick::Filled
             }
             Ok(None) => Quick::Nothing,
@@ -406,6 +455,16 @@ impl Session {
         let mut settings = settings?.clone();
         settings.masks.clear();
         let render = self.preview_job(id, INPUT_EDGE, INPUT_EDGE, false, &settings)?;
+        let phrases: Vec<&str> = match shape {
+            MaskShape::People { parts, .. } => parts.iter().filter_map(|p| li_seg::sam3::phrase_of(p)).collect(),
+            MaskShape::Prompt { text, .. } => li_seg::sam3::phrases(text).unwrap_or_default(),
+            _ => vec![],
+        };
+        let detail_render = phrases
+            .iter()
+            .any(|p| li_seg::sam3::crops::route(p) != li_seg::sam3::crops::Route::Whole)
+            .then(|| self.preview_job(id, SMALL_PART_EDGE, SMALL_PART_EDGE, false, &settings))
+            .flatten();
         let p = self.catalog.photo(id)?;
         Some(QuickRun {
             geometry: mask_geometry(&settings),
@@ -416,6 +475,7 @@ impl Session {
             invert: matches!(shape, MaskShape::Background { .. }),
             model,
             render,
+            detail_render,
         })
     }
 
@@ -470,7 +530,10 @@ impl Session {
                 let started = std::time::Instant::now();
                 li_seg::take_provider();
                 let (geometry, source, raw, shape, model) = (run.geometry.clone(), run.source.clone(), run.raw, run.shape.clone(), run.model.clone());
-                let seg = run.run(ctl.cancel_flag());
+                let (seg, detail) = match run.run(ctl.cancel_flag()) {
+                    Ok(Some((seg, detail))) => (Ok(Some(seg)), detail),
+                    other => (other.map(|_| None), vec![]),
+                };
                 let (provider, secs) = model.ran(started);
                 fills.push(crate::enhance::MaskFill {
                     geometry,
@@ -480,6 +543,7 @@ impl Session {
                     mask,
                     comp,
                     seg,
+                    detail,
                     provider,
                     secs,
                     new_mask: new_masks,
@@ -501,9 +565,9 @@ impl Session {
                 _ => None,
             })
             .collect();
-        let made: Vec<(u32, usize, bool, SegMask, Option<String>, Option<f32>)> = fills
+        let made: Vec<(u32, usize, bool, SegMask, bool, Option<String>, Option<f32>)> = fills
             .iter()
-            .filter_map(|f| f.seg.as_ref().ok().cloned().flatten().map(|seg| (f.mask, f.comp, f.new_mask, seg, f.provider.clone(), f.secs)))
+            .filter_map(|f| f.seg.as_ref().ok().cloned().flatten().map(|seg| (f.mask, f.comp, f.new_mask, seg, f.detail.is_empty(), f.provider.clone(), f.secs)))
             .collect();
         let (changed, errors) = self.apply_mask_fills(id, fills);
         let d = self.develop_of(id).unwrap_or_default();
@@ -516,12 +580,13 @@ impl Session {
             .collect();
         let landed = made
             .into_iter()
-            .filter_map(|(mask, comp, asked, seg, provider, secs)| {
+            .filter_map(|(mask, comp, asked, seg, no_detail, provider, secs)| {
                 let shape = shape_at(mask, comp)?;
                 if held_seg(shape) != Some(&seg) {
                     return None;
                 }
-                Some(Landed { photo: id, mask, comp, name: shape_name(shape), provider, secs, asked, empty: selects_nothing(&seg) })
+                let empty = selects_nothing(&seg) && no_detail;
+                Some(Landed { photo: id, mask, comp, name: shape_name(shape), provider, secs, asked, empty })
             })
             .collect();
         (changed, errors, landed, failed)
@@ -552,6 +617,7 @@ impl Session {
             match f.seg {
                 Ok(Some(seg)) => {
                     if fill(&mut c.shape, seg) {
+                        fill_detail(&mut c.shape, f.detail);
                         changed = true;
                         if f.new_mask && single && m.refine == 0.0 {
                             m.refine = MODEL_EDGE_REFINE;
@@ -587,7 +653,7 @@ pub struct TestMasker {
 
 #[cfg(any(test, feature = "test-masker"))]
 impl TestMasker {
-    fn run(&self, shape: &MaskShape, kind: Kind, invert: bool) -> Result<Option<SegMask>, String> {
+    fn run(&self, shape: &MaskShape, kind: Kind, invert: bool) -> Result<Option<Selection>, String> {
         const SIDE: usize = 64;
         if self.fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
             return Err("the test masker failed".into());
@@ -597,6 +663,12 @@ impl TestMasker {
         };
         let inside = |yes: bool| if yes { 0.95 } else { 0.05 };
         let shoes = matches!(shape, MaskShape::People { parts, .. } if parts.iter().any(|p| p == "shoes"));
+        let small = matches!(shape, MaskShape::People { parts, .. } if parts.iter().any(|p| li_seg::sam3::crops::route(p) != li_seg::sam3::crops::Route::Whole));
+        if small {
+            // the small part a patch over the centre, the whole photo's grid empty
+            let patch = SegMask::from_logits_in(SIDE, &map(&|x, y| inside((x - 0.5).hypot(y - 0.5) < 0.3)).iter().map(|p| (p / (1.0 - p)).ln()).collect::<Vec<_>>(), [0.45, 0.45, 0.55, 0.55]);
+            return Ok(Some((to_segmask(&[0.0], 1, 1, false, 1), vec![patch])));
+        }
         let prob = match kind {
             Kind::Subject => map(&|x, y| inside(((x - 0.5) / 0.3).powi(2) + ((y - 0.5) / 0.35).powi(2) < 1.0)),
             Kind::Sky => {
@@ -608,7 +680,7 @@ impl TestMasker {
             Kind::Depth => map(&|_, y| 1.0 - y),
             Kind::Parts => map(&|x, y| inside(!shoes && (x - 0.5).hypot(y - 0.5) < 0.15)),
         };
-        Ok(Some(to_segmask(&prob, SIDE, SIDE, invert, SIDE)))
+        Ok(Some((to_segmask(&prob, SIDE, SIDE, invert, SIDE), vec![])))
     }
 
     /// An Object selection: a disc of radius 0.05 around each click that includes and inside
@@ -652,6 +724,19 @@ pub fn to_segmask(prob: &[f32], w: usize, h: usize, invert: bool, side: usize) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crop_pieces_become_one_patch_over_the_box_that_holds_them() {
+        use li_seg::sam3::crops::{Piece, Rect};
+        let piece = |x0, y0| Piece { rect: Rect { x0, y0, x1: x0 + 100, y1: y0 + 100 }, w: 50, h: 50, mask: vec![0.9; 2500] };
+        assert!(patch(&[], (2000, 1000)).is_none());
+        let p = patch(&[piece(200, 100), piece(500, 300)], (2000, 1000)).unwrap();
+        assert_eq!(p.bounds(), Some([0.1, 0.1, 0.3, 0.4]));
+        assert_eq!(p.side, 400);
+        let logits = p.logits().unwrap();
+        assert!(logits[50 * 400 + 50] > 0.0, "inside the first piece");
+        assert!(logits[50 * 400 + 350] < 0.0, "between the pieces, nothing");
+    }
 
     /// The stored grid keeps the probabilities' sides: high where the map is high, low elsewhere,
     /// and Background is its complement.
@@ -879,6 +964,7 @@ mod tests {
             mask,
             comp: 0,
             seg: Ok(Some(to_segmask(&[0.9; 64], 8, 8, false, GRID))),
+            detail: vec![],
             provider: None,
             secs: None,
             new_mask: true,
@@ -906,6 +992,7 @@ mod tests {
             mask: photo.develop.masks.last().unwrap().id,
             comp: 0,
             seg: Ok(Some(to_segmask(&[0.9; 64], 8, 8, false, GRID))),
+            detail: vec![],
             provider: None,
             secs: None,
             new_mask: true,
@@ -952,6 +1039,7 @@ mod tests {
                 mask: original.masks[0].id,
                 comp: 0,
                 seg: Ok(Some(to_segmask(&[0.9; 64], 8, 8, false, GRID))),
+                detail: vec![],
                 provider: None,
                 secs: None,
                 new_mask: true,
@@ -993,6 +1081,7 @@ mod tests {
                 mask: original.masks[0].id,
                 comp: 0,
                 seg: Ok(Some(seg.clone())),
+                detail: vec![],
                 provider: None,
                 secs: None,
                 new_mask: true,
@@ -1053,6 +1142,7 @@ mod tests {
                 mask,
                 comp: 0,
                 seg: Ok(Some(seg.clone())),
+                detail: vec![],
                 provider: None,
                 secs: None,
                 new_mask: true,
@@ -1077,6 +1167,7 @@ mod tests {
                 mask: ids[0],
                 comp: 0,
                 seg: Ok(Some(other)),
+                detail: vec![],
                 provider: None,
                 secs: None,
                 new_mask: true,
@@ -1097,6 +1188,7 @@ mod tests {
                 mask: pasted,
                 comp: 0,
                 seg: Ok(Some(seg)),
+                detail: vec![],
                 provider: None,
                 secs: None,
                 new_mask: false,

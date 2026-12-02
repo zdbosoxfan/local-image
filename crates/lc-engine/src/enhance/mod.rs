@@ -136,6 +136,8 @@ pub struct MaskFill {
     pub mask: u32,
     pub comp: usize,
     pub seg: Result<Option<lightcraft_develop::SegMask>, String>,
+    /// Zoomed-in patches over small parts (the iris, the lips, the teeth) that go with `seg`.
+    pub detail: Vec<lightcraft_develop::SegMask>,
     /// The execution provider the model ran on ("WebGPU", "CPU"…), when it ran on ONNX Runtime.
     pub provider: Option<String>,
     /// How long the run took, rendering the photo included.

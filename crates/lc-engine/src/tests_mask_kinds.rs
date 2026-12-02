@@ -215,3 +215,19 @@ fn on_device_model_downloads_are_shared_and_cancelled() {
     assert_eq!(download(&mut s), json!({"running": false, "done": 7, "total": 9, "error": "Cancelled", "finished": true}));
     jobs::jobs().lock().unwrap().remove(&key);
 }
+
+/// A small part (the iris) is found by the crop cascade: the whole photo's grid selects nothing
+/// and a zoomed-in patch holds the part, so the shape is made and its landing is not empty.
+#[test]
+fn small_parts_land_as_zoomed_in_patches() {
+    let mut s = Session::with_test_masker();
+    s.segmenter.background = true;
+    s.execute("mask.add", &json!({"kind": "people", "phrase": "Iris"})).unwrap();
+    let polled = settle(&mut s);
+    assert_eq!((polled.landed[0].name.as_str(), polled.landed[0].empty), ("Iris", false));
+    let MaskShape::People { parts, seg: Some(seg), detail, .. } = &masks(&s)[0].components[0].shape else { panic!("filled") };
+    assert_eq!(parts, &["iris of the eye"]);
+    assert!(crate::quickseg::selects_nothing(seg) && detail.len() == 1);
+    assert_eq!(detail[0].bounds(), Some([0.45, 0.45, 0.55, 0.55]));
+    assert!(crate::quickseg::is_model_mask(&masks(&s)[0].components[0].shape));
+}
