@@ -269,6 +269,14 @@ fn add(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo,
     if app.model_gate(kind.id, to.op_name()) {
         return;
     }
+    if kind.id == "people" {
+        let (mask, op) = match to {
+            AddTo::NewMask => (None, MaskOp::Add),
+            AddTo::Mask(op) => (app.session.active_mask, op),
+        };
+        super::people::part(app, ctx, extra["phrase"].as_str().unwrap_or_default(), mask, op);
+        return;
+    }
     if kind.id == "object" {
         super::start_object(app, ctx, to.op_name());
         return;

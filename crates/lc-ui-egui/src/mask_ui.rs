@@ -1,8 +1,9 @@
 //! The Masking panel's UI state (`UiState::mask`): the tool in hand and what it adds to, the brush
 //! mode, the overlay state to restore when the tool goes down, retries of model-made shapes, and
 //! the hooks the panel, the photo and the model status share ([`take_tool`], [`put_down`],
-//! [`overlay_on_landed`], [`overlay_off_for_look`]); and the app's side of model-made shapes:
-//! landed and failed runs, retries, and the models they need.
+//! [`overlay_on_landed`], [`overlay_off_for_look`]); the person a People part is of while one is
+//! picked ([`Choosing`]); and the app's side of model-made shapes: landed and failed runs,
+//! retries, and the models they need.
 
 use std::collections::{HashMap, HashSet};
 
@@ -27,10 +28,12 @@ pub enum Tool {
     Object,
     SkyPick,
     ColorPick,
+    /// The people outlined on the photo: a click picks the one a People part is of.
+    Person,
 }
 
 impl Tool {
-    const NAMES: [(Tool, &'static str); 7] = [
+    const NAMES: [(Tool, &'static str); 8] = [
         (Tool::None, ""),
         (Tool::Brush, "brush"),
         (Tool::Linear, "linear"),
@@ -38,6 +41,7 @@ impl Tool {
         (Tool::Object, "object"),
         (Tool::SkyPick, "skyPick"),
         (Tool::ColorPick, "colorRange"),
+        (Tool::Person, "person"),
     ];
 
     /// The tool's name in `UiState::tool`.
@@ -96,6 +100,34 @@ pub struct Placing {
     pub boxed: bool,
 }
 
+/// What picking a person makes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PersonFor {
+    /// A new People part of `phrase`, into mask `mask` by `op` (`None`: a new mask).
+    Part { phrase: String, mask: Option<u32>, op: MaskOp },
+    /// The person of People component `comp` of mask `mask`.
+    Component { mask: u32, comp: usize },
+}
+
+/// A person to be picked on photo `photo`, as Greycard's chooser has it: `ask` holds the people
+/// there (`None` while they are being found).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choosing {
+    pub photo: PhotoId,
+    pub of: PersonFor,
+    pub ask: Option<lightcraft_engine::quickseg::PeopleAsk>,
+}
+
+/// "Use this person on all N pictures", offered under People component `comp` of mask `mask` on
+/// `photo` once a person was picked for it after a paste or a sync; `count` counts `photo` too.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UseOnAll {
+    pub photo: PhotoId,
+    pub mask: u32,
+    pub comp: usize,
+    pub count: usize,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MaskUi {
@@ -126,6 +158,11 @@ pub struct MaskUi {
     /// Shapes whose runs failed for good: their rows offer a retry.
     #[serde(skip)]
     pub failed: HashSet<(PhotoId, u32, usize)>,
+    /// A People part waiting for its person.
+    #[serde(skip)]
+    pub choosing: Option<Choosing>,
+    #[serde(skip)]
+    pub use_on_all: Option<UseOnAll>,
     pub list_folded: bool,
 }
 
@@ -139,8 +176,10 @@ pub fn take_tool(app: &mut LightcraftApp, tool: Tool, mask: u32, component: Opti
     app.ui.tool = tool.as_str().to_string();
 }
 
-/// Put the tool in hand down: the overlay goes back to how it was.
+/// Put the tool in hand down: the overlay goes back to how it was, and a person waited for is let
+/// go.
 pub fn put_down(app: &mut LightcraftApp) {
+    app.ui.mask.choosing = None;
     let Some(placing) = app.ui.mask.placing.take() else { return };
     if let Some(kept) = app.ui.mask.overlay_kept.take() {
         app.ui.mask_overlay = kept;
@@ -181,6 +220,10 @@ impl LightcraftApp {
         for l in landed {
             self.ui.mask.tries.remove(&(l.photo, l.mask, l.comp));
             self.ui.mask.failed.remove(&(l.photo, l.mask, l.comp));
+            if let Some(ask) = l.ask.filter(|_| Some(l.photo) == active) {
+                crate::panels::masking::people::asked(self, ctx, l.mask, l.comp, ask);
+                continue;
+            }
             if !l.asked || Some(l.photo) != active {
                 continue;
             }

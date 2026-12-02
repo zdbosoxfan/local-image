@@ -1,6 +1,8 @@
 //! The chosen mask's components: one row each with its on/off dot, its sign (+ − ∩) and kind,
-//! a retry triangle when its model run failed for good, invert and delete. Clicking a row
-//! chooses it (its settings show under the list); a double-click renames it.
+//! a retry triangle when its model run failed for good, a face to pick its person by when a
+//! People part asks which person it is of, invert and delete. Clicking a row chooses it (its
+//! settings show under the list); a double-click renames it. Under them, the offer to use a person
+//! just picked on the other photos the shape went to.
 
 use egui::{Sense, vec2};
 use lightcraft_catalog::PhotoId;
@@ -23,6 +25,7 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, m
     for (k, c) in m.components.iter().enumerate() {
         ui.push_id(("maskShape", m.id, k), |ui| row(app, ui, photo, m, k, c));
     }
+    super::people::use_on_all_row(app, ui, photo, m.id);
     ui.add_space(6.0);
 }
 
@@ -93,7 +96,14 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, m: &Mask, k: 
                 if icon_button(ui, &id("maskShapeInvert"), Icon::Invert, vec2(22.0, 22.0), c.invert, true, "Invert component").clicked() {
                     let _ = app.run("mask.component", json!({"id": m.id, "component": k, "action": "invert"}));
                 }
-                if app.ui.mask.failed.contains(&(photo, m.id, k)) && retry_button(ui, &id("maskShapeRetry")).clicked() {
+                let ask = app.session.people_asks(photo).into_iter().find(|(mid, i, _)| (*mid, *i) == (m.id, k)).map(|(_, _, a)| a.clone());
+                if let Some(ask) = ask
+                    && marker(ui, &id("maskShapeAsk"), Icon::FaceBox, t.caution, super::people::words(&ask)).clicked()
+                {
+                    super::people::change(app, ui.ctx(), m.id, k);
+                }
+                let tip = li_i18n::library::t("This mask could not be made. Click to try again.");
+                if app.ui.mask.failed.contains(&(photo, m.id, k)) && marker(ui, &id("maskShapeRetry"), Icon::Warning, t.reject, tip).clicked() {
                     app.ui.mask.failed.remove(&(photo, m.id, k));
                     app.ui.mask.tries.remove(&(photo, m.id, k));
                     if let Err(e) = app.run("mask.retry", json!({"id": m.id, "component": k})) {
@@ -122,13 +132,13 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, m: &Mask, k: 
     });
 }
 
-/// The failed-for-good triangle: clicking it runs the component's model again.
-fn retry_button(ui: &mut egui::Ui, id: &str) -> egui::Response {
+/// A row's state that a click acts on, drawn as `icon` in `colour`: the failed-for-good triangle
+/// (the model runs again) or the face of a People part asking for its person (the people show).
+fn marker(ui: &mut egui::Ui, id: &str, icon: Icon, colour: egui::Color32, tip: &str) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    let tip = li_i18n::library::t("This mask could not be made. Click to try again.");
     let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
     register(ui.ctx(), id, r);
-    paint(ui.painter(), r.shrink(4.0), Icon::Warning, if resp.hovered() { t.text } else { t.reject });
+    paint(ui.painter(), r.shrink(4.0), icon, if resp.hovered() { t.text } else { colour });
     resp.on_hover_text(tip)
 }

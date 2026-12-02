@@ -1,5 +1,6 @@
 //! The AI masking status under the Masking panel's mask buttons: a model download in progress,
-//! what a model is finding, the hint of the tool in hand, and how the last run ended.
+//! what a model is finding (the people on the photo included), the hint of the tool in hand, and
+//! how the last run ended.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -56,6 +57,11 @@ pub fn line(app: &LightcraftApp, now: f64) -> Option<(String, bool)> {
             // without the Object model a click cannot add sky, only take out what is not sky
             Tool::SkyPick if app.missing_model("object").is_some() => t("Right-click to remove sky (adding needs the Object model); Esc to finish"),
             Tool::SkyPick => t("Click to add sky, right-click to remove; Esc to finish"),
+            // (a pick refused says why until the note runs out)
+            Tool::Person => {
+                let note = app.ai_status.note.as_ref().filter(|(_, until)| now < *until).map(|(text, _)| text.as_str());
+                note.or_else(|| app.ui.mask.choosing.as_ref()?.ask.as_ref().map(crate::panels::masking::people::words))?
+            }
             _ => return app.ai_status.note.as_ref().filter(|(_, until)| now < *until).map(|(text, _)| (text.clone(), false)),
         }
     };
@@ -67,6 +73,9 @@ pub fn line(app: &LightcraftApp, now: f64) -> Option<(String, bool)> {
 fn finding(app: &LightcraftApp) -> Option<String> {
     let id = app.session.active()?;
     app.session.enhance.running_for(id).any(|j| j.kind == lightcraft_engine::enhance::JobKind::Masks).then_some(())?;
+    if app.ui.mask.choosing.as_ref().is_some_and(|c| c.ask.is_none()) {
+        return Some(t("people").to_string());
+    }
     let d = app.session.develop_of(id)?;
     let waiting = d.masks.iter().flat_map(|m| &m.components).map(|c| &c.shape).find(|shape| {
         let kind = lightcraft_develop::kind_of(shape);

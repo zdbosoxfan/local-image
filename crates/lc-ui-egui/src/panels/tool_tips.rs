@@ -384,7 +384,10 @@ pub fn entry(tool: StripTool) -> Entry {
         },
         StripTool::MaskPeople => Entry {
             blurb: "Selects a part of the people in the photo with AI.",
-            how: &["Choose a part from the menu: face, skin, hair, clothing and more.", "The part is selected on everyone in the photo."],
+            how: &[
+                "Choose a part from the menu: face, skin, hair, clothing and more.",
+                "With two or more people in the photo, click the one it is for, or All people.",
+            ],
         },
         StripTool::MaskLandscape => Entry {
             blurb: "Selects water, foliage, mountains or buildings with AI.",

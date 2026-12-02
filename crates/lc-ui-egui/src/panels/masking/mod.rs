@@ -1,6 +1,7 @@
 //! The Masking panel, in Greycard's layout: the mask list pinned at the top ([`list`]), then the
 //! chosen mask's card ([`card`]), its components ([`components`]), the brush while it is in hand
-//! ([`brush`]), Add to Mask ([`add`]) and the mask's own develop sections.
+//! ([`brush`]), Add to Mask ([`add`]) and the mask's own develop sections; [`people`] picks the
+//! person a People part is of.
 
 use lightcraft_catalog::PhotoId;
 use lightcraft_develop::{ControlSpec, LocalAdjustments, Section, Track};
@@ -12,6 +13,7 @@ mod card;
 mod components;
 pub(crate) mod list;
 mod menus;
+pub(crate) mod people;
 
 pub(crate) use brush::brush_settings;
 pub(crate) use menus::overlay_options;
