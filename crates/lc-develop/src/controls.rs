@@ -12,6 +12,7 @@ use crate::settings::DevelopSettings;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Section {
+    WhiteBalance,
     Light,
     Curve,
     Color,
@@ -29,7 +30,7 @@ pub enum Section {
     PointColor,
     RedEye,
     Negative,
-    /// Raw processing (demosaic, highlights, capture sharpening).
+    /// Raw (Advanced): demosaic and capture sharpening (its reset keeps the highlight mode).
     Raw,
     LensDb,
     ToneEq,
@@ -40,6 +41,7 @@ pub enum Section {
 impl Section {
     pub fn label(self) -> &'static str {
         match self {
+            Section::WhiteBalance => "White Balance",
             Section::Light => "Light",
             Section::Curve => "Tone Curve",
             Section::Color => "Color",
@@ -168,8 +170,8 @@ use Track::*;
 
 controls! {
     "profile.amount" => profile.amount, "Amount", Profile, 0, 200, 100, 1, 0, Plain;
-    "wb.temp" => wb.temp, "Temp", Color, 2000, 50000, 6500, 50, 0, Kelvin;
-    "wb.tint" => wb.tint, "Tint", Color, -150, 150, 0, 1, 0, Tint;
+    "wb.temp" => wb.temp, "Temp", WhiteBalance, 2000, 50000, 6500, 50, 0, Kelvin;
+    "wb.tint" => wb.tint, "Tint", WhiteBalance, -150, 150, 0, 1, 0, Tint;
     "light.exposure" => light.exposure, "Exposure", Light, -5, 5, 0, 0.01, 2, Centered;
     "light.contrast" => light.contrast, "Contrast", Light, -100, 100, 0, 1, 0, Centered;
     "light.highlights" => light.highlights, "Highlights", Light, -100, 100, 0, 1, 0, Centered;

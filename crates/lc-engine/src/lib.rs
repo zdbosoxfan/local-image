@@ -730,6 +730,18 @@ impl Session {
         self.catalog.photo(id).map(|p| p.develop.clone())
     }
 
+    /// What Reset returns photo `id` to: what import gave it (a raw's camera defaults, or its
+    /// default preset's look), with As Shot labelled by the as-shot white balance the source
+    /// reports now (a catalog made by an older inference may hold another).
+    pub fn reset_base(&self, id: PhotoId) -> Option<DevelopSettings> {
+        let mut base = self.catalog.photo(id)?.import_defaults();
+        if base.wb.mode == lightcraft_develop::WbMode::AsShot {
+            let info = self.source_info(id);
+            (base.wb.temp, base.wb.tint) = (info.as_shot_temp, info.as_shot_tint);
+        }
+        Some(base)
+    }
+
     /// Change a photo's develop settings. During an interaction the change is previewed without an
     /// undo step; otherwise it is committed with a history entry.
     pub fn set_develop(&mut self, id: PhotoId, settings: DevelopSettings, label: &str) -> Result<()> {

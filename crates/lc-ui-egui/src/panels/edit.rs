@@ -1,5 +1,5 @@
-//! The Edit panel: histogram, Auto/B&W, profile, and the Light / Color / Effects / Detail / Optics
-//! sections, built from the engine's control specs.
+//! The Edit panel: a pinned head (file name, histogram), then Auto/B&W, profile, and the Light /
+//! Color / Effects / Detail / Optics sections, built from the engine's control specs.
 
 use egui::epaint::{Mesh, Vertex};
 use egui::{Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, pos2, vec2};
@@ -439,6 +439,25 @@ fn rel_to_k(r: f64) -> f64 {
     1e6 / (1e6 / 6500.0 - r * 0.8)
 }
 
+/// The head pinned above the Edit panel's scrolling sections: the file name, then the histogram
+/// with its shot line and the vectorscope.
+pub fn head(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
+    let t = Tokens::get(ui.ctx());
+    if let Some(p) = app.session.catalog.photo(id) {
+        egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top: 10, bottom: 6 }).show(ui, |ui| {
+            let name = ui.add(egui::Label::new(RichText::new(&p.file_name).font(t.semibold(13.0)).color(t.text)).truncate());
+            register(ui.ctx(), "editHead:fileName", name.rect);
+        });
+    }
+    if app.ui.histogram {
+        super::histogram::show(app, ui, id);
+    }
+    if app.ui.vectorscope {
+        super::histogram::vectorscope(app, ui, id);
+    }
+    divider(ui);
+}
+
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     let t = Tokens::get(ui.ctx());
     super::layer_bar::show(app, ui, id);
@@ -454,12 +473,6 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     }
     let preview_only = app.session.catalog.photo(id).and_then(|p| p.preview_only.clone());
 
-    if app.ui.histogram {
-        super::histogram::show(app, ui, id);
-    }
-    if app.ui.vectorscope {
-        super::histogram::vectorscope(app, ui, id);
-    }
     if app.ui.soft_proof {
         soft_proofing(app, ui, id);
     }
@@ -654,9 +667,10 @@ fn negative_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSetti
     // (the eye shows once a conversion is set up: most photos are not negatives, and a crossed-out
     // eye on every one of them would read as a hidden section)
     let (resp, toggled) = section_header(ui, "negative", "Negative", open, n.enabled.then_some(on));
+    let reset = reset_arrow(app, ui, d, &resp, "negative", "Negative");
     if let Some(v) = toggled {
         set_on(app, v);
-    } else if resp.clicked() {
+    } else if !reset && resp.clicked() {
         app.ui.toggle_section("negative");
     }
     if !open {
@@ -803,15 +817,45 @@ fn section(
     }
     let open = app.ui.section_open(id);
     let (resp, toggled) = section_header(ui, id, title, open, Some(d.section_enabled(id)));
+    let reset = reset_arrow(app, ui, d, &resp, id, title);
     if let Some(on) = toggled {
         let _ = app.run("develop.sectionEnabled", json!({"section": id, "enabled": on}));
-    } else if resp.clicked() {
+    } else if !reset && resp.clicked() {
         app.ui.toggle_section(id);
     }
     if open {
         body(app, ui, d);
     }
     divider(ui);
+}
+
+/// The develop sections under each Edit header: what its reset arrow returns to the photo's
+/// defaults. Basic holds the white balance, Color the mixers and grading.
+fn header_sections(id: &str) -> &'static [Section] {
+    match id {
+        "light" => &[Section::WhiteBalance, Section::Light, Section::Curve],
+        "color" => &[Section::Color, Section::Mixer, Section::BwMix, Section::Grading, Section::SkinTone],
+        "effects" => &[Section::Effects, Section::Vignette, Section::Grain],
+        "detail" => &[Section::Detail],
+        "optics" => &[Section::Optics, Section::LensDb],
+        "calibration" => &[Section::ColorCal, Section::Calibration],
+        "toneEq" => &[Section::ToneEq],
+        "raw" => &[Section::Raw],
+        "negative" => &[Section::Negative],
+        _ => &[],
+    }
+}
+
+/// The reset arrow on header `id`, drawn while its sections are off the photo's defaults; a click
+/// resets them in one undo step. Returns whether it was clicked.
+pub(super) fn reset_arrow(app: &mut LightcraftApp, ui: &egui::Ui, d: &DevelopSettings, header: &egui::Response, id: &str, title: &str) -> bool {
+    let sections = header_sections(id);
+    let Some(base) = app.session.active().and_then(|photo| app.session.reset_base(photo)) else { return false };
+    if sections.is_empty() || d.at_defaults(sections, &base) || !crate::widgets::section_reset(ui, header, id, title) {
+        return false;
+    }
+    let _ = app.run("develop.resetSection", json!({"sections": sections}));
+    true
 }
 
 // soft proofing

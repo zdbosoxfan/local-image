@@ -47,9 +47,10 @@ fn tool(
     };
     let open = app.ui.section_open(id);
     let (resp, toggled) = section_header(ui, id, title, open, enabled.then_some(on));
+    let reset = super::edit::reset_arrow(app, ui, d, &resp, id, title);
     if let Some(v) = toggled {
         set_on(app, v);
-    } else if resp.clicked() {
+    } else if !reset && resp.clicked() {
         app.ui.toggle_section(id);
     }
     if open {
@@ -131,9 +132,10 @@ pub fn raw_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettin
     let open = app.ui.section_open(id);
     let changed = !RawProcessing { highlights: RawProcessing::default().highlights, ..d.raw }.is_default();
     let (resp, toggled) = section_header(ui, id, "Raw (Advanced)", open, changed.then_some(d.section_enabled(id)));
+    let reset = super::edit::reset_arrow(app, ui, d, &resp, id, "Raw (Advanced)");
     if let Some(on) = toggled {
         let _ = app.run("develop.sectionEnabled", json!({"section": id, "enabled": on}));
-    } else if resp.clicked() {
+    } else if !reset && resp.clicked() {
         app.ui.toggle_section(id);
     }
     if !open {
@@ -314,13 +316,14 @@ pub fn calibration_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &Devel
     let open = app.ui.section_open(id);
     let on = PARTS.iter().all(|p| d.section_enabled(p));
     let (resp, toggled) = section_header(ui, id, "Calibration", open, Some(on));
+    let reset = super::edit::reset_arrow(app, ui, d, &resp, id, "Calibration");
     if let Some(v) = toggled {
         let mut off: Vec<&str> = d.disabled_sections.iter().map(String::as_str).filter(|s| !PARTS.contains(s)).collect();
         if !v {
             off.extend(PARTS);
         }
         merge(app, json!({"disabled_sections": off}), "Calibration");
-    } else if resp.clicked() {
+    } else if !reset && resp.clicked() {
         app.ui.toggle_section(id);
     }
     if open {
