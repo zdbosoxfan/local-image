@@ -38,7 +38,7 @@ impl Custom {
             Group::Depth => Task::Depth,
             Group::Tagging => Task::ImageText,
             Group::Faces => Task::FaceEmbed,
-            Group::RawDenoise | Group::RgbDenoise | Group::Remove => self.group.official().task,
+            Group::Objects | Group::RawDenoise | Group::RgbDenoise | Group::Remove => self.group.official().task,
         };
         Config {
             id: format!("custom:{}", self.file),

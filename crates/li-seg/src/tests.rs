@@ -170,7 +170,7 @@ fn object_flood_keeps_the_clicked_region_only() {
 /// One official model per function, each explained in plain language.
 #[test]
 fn one_official_model_per_function() {
-    assert_eq!(MODELS.iter().filter(|m| m.group.is_some()).count(), 10);
+    assert_eq!(MODELS.iter().filter(|m| m.group.is_some()).count(), 11);
     assert_eq!(MODELS.iter().filter(|m| m.task == Task::Upscale).count(), 4);
     assert!(MODELS.iter().filter(|m| m.task == Task::Upscale).all(|m| m.group.is_none()));
     for g in Group::ALL {
@@ -188,10 +188,8 @@ fn one_official_model_per_function() {
         assert!(!available(g, Path::new("/nonexistent")));
     }
     assert_eq!(Group::Subject.official().id, "inspyrenet");
-    assert_eq!(Group::Sky.official().id, "sky-mobileseg");
     assert_eq!(Group::Depth.official().id, "depth-anything-v2-small");
     assert_eq!(Group::Subject.official().task, Task::Subject);
-    assert!(matches!(Group::Sky.official().task, Task::Sky { .. }));
     assert_eq!(Group::Depth.official().task, Task::Depth);
     assert_eq!(Group::Tagging.official().task, Task::ImageText);
     assert_eq!(Group::Tagging.official().files().count(), 4);
@@ -205,7 +203,7 @@ fn one_official_model_per_function() {
 #[test]
 fn remove_deletes_only_that_model_and_reports_the_size() {
     let dir = temp_models();
-    let (subject, sky) = (spec("inspyrenet").unwrap(), spec("sky-mobileseg").unwrap());
+    let (subject, sky) = (spec("inspyrenet").unwrap(), Group::Sky.official());
     std::fs::write(model_path(&dir, sky), vec![1u8; 1234]).unwrap();
     std::fs::write(model_path(&dir, subject), vec![2u8; 99]).unwrap();
     assert_eq!(Group::Subject.in_use(&dir), Some(InUse::Official(subject)));
@@ -894,32 +892,6 @@ fn the_fast_tier_finds_a_centred_subject() {
     assert!(p[5 * w + 5] < 0.5, "corner {}", p[5 * w + 5]);
 }
 
-/// The sky model on a synthetic landscape when available (`LI_SEG_TEST_MODELS` holding the
-/// PP-MobileSeg file).
-#[test]
-fn sky_model_finds_the_sky() {
-    let Some(dir) = std::env::var_os("LI_SEG_TEST_MODELS") else { return };
-    let spec = spec("sky-mobileseg").unwrap();
-    let path = Path::new(&dir).join(spec.file);
-    if !path.is_file() {
-        return;
-    }
-    let seg = Segmenter::load(spec, &path).unwrap();
-    let (w, h) = (320, 240);
-    let mut img = vec![0u8; w * h * 4];
-    for y in 0..h {
-        for x in 0..w {
-            let i = (y * w + x) * 4;
-            let c = if y < 110 { [90 + (y / 3) as u8, 150 + (y / 4) as u8, 230] } else { [70 + (x % 13) as u8, 110 + (y % 7) as u8, 50] };
-            img[i..i + 3].copy_from_slice(&c);
-            img[i + 3] = 255;
-        }
-    }
-    let p = seg.predict_sky(&img, w, h).unwrap();
-    assert!(p[30 * w + 160] > 0.5, "sky {}", p[30 * w + 160]);
-    assert!(p[200 * w + 160] < 0.5, "ground {}", p[200 * w + 160]);
-}
-
 /// A photo-like scene with depth cues: a checkered ground plane receding to the horizon
 /// (in perspective) under a plain sky, and a box standing on the near ground.
 fn ground_scene(w: usize, h: usize) -> Vec<u8> {
@@ -994,7 +966,7 @@ fn onnx_runtime_masks_match_tract() {
         (mask, started.elapsed())
     };
     let mut checked = Vec::new();
-    for id in ["inspyrenet", "sky-mobileseg", "depth-anything-v2-small", BETTER_TIER] {
+    for id in ["inspyrenet", "depth-anything-v2-small", BETTER_TIER] {
         let spec = spec(id).unwrap();
         let path = dir.join(spec.file);
         if !path.is_file() {
@@ -1268,7 +1240,7 @@ fn bg_real_model_compatibility() {
         ("modnet.onnx", 512, false, Task::Subject),
         ("inspyrenet-swinb-plus-ultra.onnx", 1024, false, Task::Subject),
         ("birefnet-lite.onnx", 1024, false, Task::Subject),
-        ("pp_mobileseg_base_ade20k_512.onnx", 512, false, spec("sky-mobileseg").unwrap().task),
+        ("pp_mobileseg_base_ade20k_512.onnx", 512, false, Task::Sky { classes: 150, class: 2, margin: 2.0 }),
         ("depth_anything_v2_vits_dynamic.onnx", 518, false, Task::Depth),
     ] {
         let model = ModelSpec { id: file, file, size, isnet, task, ..*tier_spec(false) };
@@ -1433,8 +1405,8 @@ fn cancel_stops_predict_at_the_next_model_stage() {
     assert!(is_cancelled(&seg.predict_with_cancel(&photo, 40, 40, &cancelled).unwrap_err()));
     let fresh = AtomicBool::new(false);
     assert!(seg.predict_with_cancel(&photo, 40, 40, &fresh).unwrap().is_some());
-    let sky_spec = ModelSpec { size: 32, ..*spec("sky-mobileseg").unwrap() };
-    let Task::Sky { classes, .. } = sky_spec.task else { panic!("sky-mobileseg is a sky model") };
+    let sky_spec = ModelSpec { id: "sky-classes", size: 32, task: Task::Sky { classes: 150, class: 2, margin: 2.0 }, group: Some(Group::Sky), ..*tier_spec(false) };
+    let Task::Sky { classes, .. } = sky_spec.task else { panic!("a sky model") };
     let sky_path = picked(&dir, "sky.onnx", Some((32, 32)), Out::Classes(classes));
     let sky = on_tract(&sky_spec, &sky_path);
     sky.predict_sky(&photo, 40, 40).unwrap();
@@ -1475,4 +1447,67 @@ fn shared_matte_entrypoint_needs_no_model() {
     let params = li_matte::RefineParams::default();
     assert_eq!(li_matte::matting::refine_buffer(None, &mask, 6, 4, &params), mask);
     assert_eq!(li_matte::refine::MAX_SOLVE_EDGE, 1024);
+}
+
+/// The sky and object models are the files Greycard publishes and pins: the same addresses,
+/// sizes and SHA-256 as its `crates/greycard-ai/src/registry.rs` at 808317f7 (`SKY`, `SAM`).
+#[test]
+fn scene_and_object_models_match_greycards_registry() {
+    let sky = Group::Sky.official();
+    assert_eq!((sky.task, sky.file, sky.size), (Task::Scene, "eomt-s-coco-640.onnx", 640));
+    assert_eq!(
+        sky.files().map(|f| (f.url, f.bytes, f.sha256)).collect::<Vec<_>>(),
+        [(
+            "https://huggingface.co/jessolmstead/greycard-sky/resolve/c30732066a8e738b971a458906af01ca02174728/eomt-s-coco-640.onnx",
+            96_025_182,
+            "805ed0fb363784811a7f3979335c2c64a7d40f91ae943326f79a56ff477f372d"
+        )]
+    );
+    let sam = Group::Objects.official();
+    let base = "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/";
+    let files: Vec<(String, u64, &str)> = sam.files().map(|f| (f.url.strip_prefix(base).unwrap_or(f.url).to_owned(), f.bytes, f.sha256)).collect();
+    assert_eq!(
+        files,
+        [
+            ("vision_encoder.onnx".to_owned(), 467_440, "aacf1f7137bb6fffcf6bf166abcfabe28f57a76059254f3fb611c4a64a208119"),
+            ("vision_encoder.onnx_data".to_owned(), 162_476_288, "260fd1f0a34e72a3dc79a739e563b4facc0ba75504818b433a1f808e66637456"),
+            ("prompt_encoder_mask_decoder.onnx".to_owned(), 213_114, "079c59b261f723ff5c6a125e69b0170a957b21c58738c28d2b0394ecd0587d7f"),
+            ("prompt_encoder_mask_decoder.onnx_data".to_owned(), 20_958_208, "f9e59a584ab8ced21fa812c211bc01084204db1c9e92a5ef4fb3a49972b4e864"),
+        ]
+    );
+    // the external data keeps the name the graph refers to
+    assert!(sam.files().all(|f| f.url.ends_with(f.file)));
+    assert_eq!(sam.download_bytes(), 467_440 + 162_476_288 + 213_114 + 20_958_208);
+    assert!(!Group::Objects.supports_custom());
+}
+
+/// Without ONNX Runtime the sky model says why it cannot run, and nothing panics.
+#[test]
+fn the_scene_model_needs_onnx_runtime_and_says_so() {
+    if ort::runtime().is_some() {
+        return;
+    }
+    let dir = temp_models();
+    let spec = Group::Sky.official();
+    std::fs::write(model_path(&dir, spec), b"not a model").unwrap();
+    let err = shared_sky(&dir).unwrap_err();
+    assert!(format!("{err:#}").contains("ONNX Runtime"), "{err:#}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// EoMT-S finds the sky of a synthetic landscape and no water in it (`LI_SEG_TEST_MODELS`
+/// holding `eomt-s-coco-640.onnx`, ONNX Runtime from `LOCAL_IMAGE_ORT_DYLIB`).
+#[test]
+#[ignore = "needs ONNX Runtime and eomt-s-coco-640.onnx in LI_SEG_TEST_MODELS"]
+fn scene_model_finds_the_sky() {
+    let dir = PathBuf::from(std::env::var_os("LI_SEG_TEST_MODELS").expect("LI_SEG_TEST_MODELS"));
+    let spec = Group::Sky.official();
+    let seg = Segmenter::load(spec, &dir.join(spec.file)).unwrap();
+    let (w, h) = (384, 288);
+    let img = ground_scene(w, h);
+    let p = seg.predict_sky(&img, w, h).unwrap();
+    assert!(p[10 * w + w / 2] > 0.5, "sky {}", p[10 * w + w / 2]);
+    assert!(p[(h - 10) * w + w / 2] < 0.5, "ground {}", p[(h - 10) * w + w / 2]);
+    let water = seg.predict_landscape_with_cancel(&img, w, h, landscape::Part::Water, &AtomicBool::new(false)).unwrap();
+    assert!(water.iter().all(|v| *v < 0.5));
 }
