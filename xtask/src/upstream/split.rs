@@ -1,9 +1,367 @@
-//! Split following (not implemented yet): places a change to a file the upstream split out of one
-//! we still hold whole, or refuses it.
+//! Split following: places a change to a file the upstream split out of one we still hold whole.
+//! The file's history is followed back through exact renames to the commit that created it. The
+//! one file that commit took most of its lines from is the donor, and each hunk of the change
+//! goes into our copy of the donor where its context occurs exactly once. Any doubt is a refusal.
 
-use anyhow::{Result, bail};
+use std::collections::HashSet;
+use std::path::Path;
 
-#[expect(dead_code, reason = "port calls it once it is implemented")]
-pub(super) fn hook() -> Result<()> {
-    bail!("split following is not implemented yet")
+use anyhow::{Context, Result, bail};
+
+use super::follow::follow_log;
+use super::git::{cat_blobs, git, output_with_stdin, prefetch, raw_changes};
+use super::pathmap::{PATH_MAP, PathMap, Route};
+use super::port::{Change, Local, local_state};
+
+/// The share of a split file's distinct non-blank lines its donor must have lost in the split.
+const DONOR_SHARE: usize = 90;
+/// The context lines a pure addition needs on the one side that places it.
+const ANCHOR_LINES: usize = 3;
+
+/// One hunk of a unified diff: the text after its second `@@` and its lines, each with its
+/// prefix (`' '`, `'-'`, `'+'` or `'\\'`) and its content up to and including the newline.
+#[derive(Clone, Debug)]
+struct Hunk {
+    label: String,
+    lines: Vec<(u8, Vec<u8>)>,
 }
+
+impl Hunk {
+    /// The lines the hunk expects before it applies: context and removed lines.
+    fn preimage(&self) -> Vec<&[u8]> {
+        self.lines.iter().filter(|(p, _)| *p != b'+').map(|(_, l)| l.as_slice()).collect()
+    }
+
+    fn postimage_len(&self) -> usize {
+        self.lines.iter().filter(|(p, _)| *p != b'-').count()
+    }
+
+    /// The content of the lines with `prefix`, joined.
+    fn lines_with(&self, prefix: u8) -> Vec<u8> {
+        self.lines.iter().filter(|(p, _)| *p == prefix).flat_map(|(_, l)| l.iter().copied()).collect()
+    }
+}
+
+/// A hunk placed in our file: it applies at the 0-based line `at`.
+#[derive(Debug)]
+struct Landed {
+    at: usize,
+    hunk: Hunk,
+}
+
+/// The modified files of the commit whose mapped path we lack and that `follow_renames` did not
+/// refuse (`gave_up` holds those it did), by index.
+fn unplaced(root: &Path, gave_up: &[usize], changes: &[Change]) -> Result<Vec<usize>> {
+    let mut wanted = Vec::new();
+    for (i, c) in changes.iter().enumerate() {
+        if c.status == 'M' && !gave_up.contains(&i) && local_state(root, &c.ours, "")? == Local::Missing {
+            wanted.push(i);
+        }
+    }
+    Ok(wanted)
+}
+
+/// To record a port made by hand: each file `unplaced` names that the upstream split out of a file
+/// we have takes our copy's path. Any other is left as it is.
+pub(super) fn record_splits(
+    root: &Path,
+    clone: &Path,
+    sha: &str,
+    map: &PathMap,
+    moved_since: &dyn Fn(&str) -> Result<bool>,
+    gave_up: &[usize],
+    changes: &mut [Change],
+) -> Result<()> {
+    for i in unplaced(root, gave_up, changes)? {
+        if let Ok(ours) = our_copy(root, clone, sha, map, moved_since, &changes[i].from)? {
+            changes[i].ours = ours;
+        }
+    }
+    Ok(())
+}
+
+/// Places each file `unplaced` names. When the upstream split it out of a file we have, its hunks
+/// go into our copy, and `split` holds the patch block `mapped_patch` uses in place of the
+/// upstream's: the first change on a file of ours carries the block for all of them, the others an
+/// empty one. Anything else is refused, naming the file and why.
+pub(super) fn follow_splits(
+    root: &Path,
+    clone: &Path,
+    sha: &str,
+    map: &PathMap,
+    moved_since: &dyn Fn(&str) -> Result<bool>,
+    gave_up: &[usize],
+    changes: &mut [Change],
+    refused: &mut Vec<String>,
+) -> Result<()> {
+    let wanted = unplaced(root, gave_up, changes)?;
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let blobs = raw_changes(clone, sha, None)?;
+    prefetch(
+        clone,
+        blobs.iter().filter(|(_, path, ..)| wanted.iter().any(|&i| changes[i].from == *path)).flat_map(|(_, _, pre, post)| [pre.as_str(), post.as_str()]),
+    )?;
+    // (our file, the changes placed there, all their hunks)
+    let mut placed: Vec<(String, Vec<usize>, Vec<Landed>)> = Vec::new();
+    for i in wanted {
+        let c = &changes[i];
+        match place(root, clone, sha, map, moved_since, &c.from)? {
+            Ok((ours, landed)) => match placed.iter_mut().find(|(o, ..)| *o == ours) {
+                Some((_, at, all)) => {
+                    at.push(i);
+                    all.extend(landed);
+                }
+                None => placed.push((ours, vec![i], landed)),
+            },
+            Err(why) => refused.push(format!("{}: we have no {}; {why}", c.from, c.ours)),
+        }
+    }
+    for (ours, at, mut landed) in placed {
+        let first = &changes[at[0]].from;
+        if let Some(other) = changes.iter().enumerate().find(|(j, o)| !at.contains(j) && o.ours == ours) {
+            refused.push(format!("{} and {first} both land on our {ours}", other.1.from));
+            continue;
+        }
+        landed.sort_by_key(|l| l.at);
+        if let Some(w) = landed.windows(2).find(|w| w[0].at + w[0].hunk.preimage().len() > w[1].at) {
+            refused.push(format!("{first}: split: two hunks overlap at line {} of our {ours}", w[1].at + 1));
+            continue;
+        }
+        let block = patch_block(&ours, &landed);
+        let check = output_with_stdin(git(root).args(["apply", "--check", "--whitespace=nowarn"]), block.clone())?;
+        if !check.status.success() {
+            refused.push(format!("{first}: split: the hunks placed in our {ours} do not apply: {}", String::from_utf8_lossy(&check.stderr).trim()));
+            continue;
+        }
+        for (n, &i) in at.iter().enumerate() {
+            changes[i].ours = ours.clone();
+            changes[i].split = Some(if n == 0 { block.clone() } else { Vec::new() });
+        }
+    }
+    Ok(())
+}
+
+/// Our committed copy of the file the upstream split `from` out of, as of `sha`, or why not.
+fn our_copy(root: &Path, clone: &Path, sha: &str, map: &PathMap, moved_since: &dyn Fn(&str) -> Result<bool>, from: &str) -> Result<Result<String, String>> {
+    let (split, name) = match origin(clone, sha, from)? {
+        Ok(origin) => origin,
+        Err(why) => return Ok(Err(why)),
+    };
+    let donor = match donor(clone, &split, &name)? {
+        Ok(donor) => donor,
+        Err(why) => return Ok(Err(why)),
+    };
+    Ok(match map.route(&donor, moved_since)? {
+        Route::To(ours) if local_state(root, &ours, "")? != Local::Missing => Ok(ours),
+        Route::To(ours) => Err(format!("upstream split it from {donor} in {split}, and we have no {ours} either")),
+        _ => Err(format!("upstream split it from {donor} in {split}, which {PATH_MAP} does not place in our tree")),
+    })
+}
+
+/// Our file that `from`'s change goes into and the change's hunks placed there, or why not.
+fn place(
+    root: &Path,
+    clone: &Path,
+    sha: &str,
+    map: &PathMap,
+    moved_since: &dyn Fn(&str) -> Result<bool>,
+    from: &str,
+) -> Result<Result<(String, Vec<Landed>), String>> {
+    let ours = match our_copy(root, clone, sha, map, moved_since, from)? {
+        Ok(ours) => ours,
+        Err(why) => return Ok(Err(why)),
+    };
+    let text = show(root, &format!("HEAD:{ours}"))?;
+    let lines: Vec<&[u8]> = text.split_inclusive(|&b| b == b'\n').collect();
+    let diff = git(clone).args(["diff-tree", "-p", "--no-renames", "--no-commit-id", "--no-color", sha, "--", from]).output()?;
+    if !diff.status.success() {
+        bail!("git diff-tree {sha} -- {from}: {}", String::from_utf8_lossy(&diff.stderr).trim());
+    }
+    let hunks = hunks(&diff.stdout)?;
+    if hunks.is_empty() {
+        return Ok(Err(format!("split: {from} has no text hunks to place")));
+    }
+    let mut landed = Vec::new();
+    for (n, hunk) in hunks.into_iter().enumerate() {
+        match land(&lines, hunk) {
+            Ok(l) => landed.push(l),
+            Err(why) => return Ok(Err(format!("split: {from} hunk {} not placed in our {ours}: {why}", n + 1))),
+        }
+    }
+    Ok(Ok((ours, landed)))
+}
+
+/// The commit where the history of `path` before `sha` began, following exact renames, and the
+/// name the file had there, or why not. A copy is refused: the history before it is that of the
+/// file copied, not this one's.
+fn origin(clone: &Path, sha: &str, path: &str) -> Result<Result<(String, String), String>> {
+    let log = follow_log(clone, "-M100%", &format!("{sha}^"), path)?;
+    // A commit id on its own line, then `<status>\t<path>` lines; `R|C<score>\t<old>\t<new>` at a rename or copy.
+    let mut commit = "";
+    for line in log.lines().filter(|l| !l.is_empty()) {
+        match line.split('\t').collect::<Vec<_>>()[..] {
+            [id] => commit = id,
+            ["A", name] => return Ok(Ok((commit.to_string(), name.to_string()))),
+            [status, old, _] if status.starts_with('C') => return Ok(Err(format!("upstream copied it from {old} in {commit}"))),
+            _ => {}
+        }
+    }
+    Ok(Err(format!("could not find where upstream's {path} began")))
+}
+
+/// The one file `split` modified or deleted that lost at least `DONOR_SHARE` percent of the
+/// distinct non-blank lines (whitespace trimmed) `name` had when `split` created it, or why there
+/// is not exactly one.
+fn donor(clone: &Path, split: &str, name: &str) -> Result<Result<String, String>> {
+    let changed = raw_changes(clone, split, None)?;
+    let Some((.., blob)) = changed.iter().find(|(status, path, ..)| status == "A" && path == name) else {
+        return Ok(Err(format!("upstream's {name} is not added in {split} against its first parent")));
+    };
+    let sources: Vec<&(String, String, String, String)> = changed.iter().filter(|(status, ..)| status == "M" || status == "D").collect();
+    prefetch(clone, sources.iter().flat_map(|(_, _, pre, post)| [pre.as_str(), post.as_str()]).chain([blob.as_str()]))?;
+    let created = cat_blobs(clone, [blob.as_str()].into_iter())?.remove(blob).with_context(|| format!("git cat-file: no blob {blob} for {split}:{name}"))?;
+    let wanted = trimmed_lines(&created);
+    if wanted.is_empty() {
+        return Ok(Err(format!("upstream created {name} empty in {split}")));
+    }
+    let mut donors = Vec::new();
+    for (_, path, ..) in &sources {
+        let diff = git(clone).args(["diff", "--no-renames", "--no-color", "-U0", &format!("{split}^"), split, "--", path]).output()?;
+        if !diff.status.success() {
+            bail!("git diff {split}^ {split} -- {path}: {}", String::from_utf8_lossy(&diff.stderr).trim());
+        }
+        let removed: HashSet<Vec<u8>> = hunks(&diff.stdout)?.iter().flat_map(|h| trimmed_lines(&h.lines_with(b'-'))).collect();
+        if wanted.iter().filter(|l| removed.contains(*l)).count() * 100 >= wanted.len() * DONOR_SHARE {
+            donors.push(path.as_str());
+        }
+    }
+    Ok(match donors.as_slice() {
+        [donor] => Ok(donor.to_string()),
+        [] => Err(format!("upstream created {name} in {split}, not by splitting another file")),
+        many => Err(format!("upstream split {name} from more than one file in {split}: {}", many.join(", "))),
+    })
+}
+
+/// The distinct non-blank lines of `text` with surrounding whitespace removed.
+fn trimmed_lines(text: &[u8]) -> HashSet<Vec<u8>> {
+    text.split(|&b| b == b'\n').map(<[u8]>::trim_ascii).filter(|l| !l.is_empty()).map(<[u8]>::to_vec).collect()
+}
+
+/// The contents of `object` (`<rev>:<path>`) in `repo`.
+fn show(repo: &Path, object: &str) -> Result<Vec<u8>> {
+    let out = git(repo).args(["cat-file", "blob", object]).output()?;
+    if !out.status.success() {
+        bail!("git cat-file blob {object} in {}: {}", repo.display(), String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(out.stdout)
+}
+
+/// The hunks of a one-file unified diff, in order.
+fn hunks(diff: &[u8]) -> Result<Vec<Hunk>> {
+    let mut hunks: Vec<Hunk> = Vec::new();
+    for line in diff.split_inclusive(|&b| b == b'\n') {
+        if line.starts_with(b"@@ ") {
+            let text = String::from_utf8_lossy(line);
+            let Some((_, label)) = text[3..].split_once(" @@") else { bail!("unexpected hunk header {}", text.trim_end()) };
+            hunks.push(Hunk { label: label.trim_end_matches('\n').to_string(), lines: Vec::new() });
+        } else if let (Some(hunk), Some(&prefix)) = (hunks.last_mut(), line.first())
+            && matches!(prefix, b' ' | b'-' | b'+' | b'\\')
+        {
+            hunk.lines.push((prefix, line[1..].to_vec()));
+        }
+    }
+    Ok(hunks)
+}
+
+/// Where `hunk` goes in `ours`: where its preimage occurs exactly once. A hunk that only adds one
+/// block of lines may instead rest on the context of one side, at least `ANCHOR_LINES` long, when
+/// that side alone occurs exactly once; the hunk then keeps that side and takes the lines of ours
+/// on the other as context. On failure, why not.
+fn land(ours: &[&[u8]], hunk: Hunk) -> Result<Landed, String> {
+    if hunk.lines.iter().any(|(p, _)| *p == b'\\') {
+        return Err("it touches the end of the upstream file".to_string());
+    }
+    if hunk.lines.iter().filter(|(p, _)| *p != b' ').all(|(_, l)| header_line(l)) {
+        return Err("it changes only the split file's own `use` and `mod` lines".to_string());
+    }
+    let found = occurrences(ours, &hunk.preimage());
+    if let [at] = found[..] {
+        return Ok(Landed { at, hunk });
+    }
+    let first = hunk.lines.iter().position(|(p, _)| *p == b'+');
+    let last = hunk.lines.iter().rposition(|(p, _)| *p == b'+');
+    let (Some(first), Some(last)) = (first, last) else { return Err(format!("its context occurs {} times", found.len())) };
+    let one_addition = hunk.lines.iter().enumerate().all(|(i, (p, _))| *p == if (first..=last).contains(&i) { b'+' } else { b' ' });
+    if !found.is_empty() || !one_addition {
+        return Err(format!("its context occurs {} times", found.len()));
+    }
+    let side = |lines: &[(u8, Vec<u8>)]| {
+        let context: Vec<&[u8]> = lines.iter().map(|(_, l)| l.as_slice()).collect();
+        match occurrences(ours, &context)[..] {
+            [at] if context.len() >= ANCHOR_LINES => Some(at),
+            _ => None,
+        }
+    };
+    // git apply pins a hunk without context on one side to that end of the file, so our own
+    // lines become the context of the side the upstream's does not match.
+    let context = |lines: &[&[u8]]| lines.iter().map(|l| (b' ', l.to_vec())).collect::<Vec<_>>();
+    let label = hunk.label.clone();
+    match (side(&hunk.lines[..first]), side(&hunk.lines[last + 1..])) {
+        (Some(at), None) => {
+            let end = at + first;
+            let mut lines = hunk.lines[..=last].to_vec();
+            lines.extend(context(&ours[end..ours.len().min(end + ANCHOR_LINES)]));
+            Ok(Landed { at, hunk: Hunk { label, lines } })
+        }
+        (None, Some(at)) => {
+            let start = at.saturating_sub(ANCHOR_LINES);
+            let mut lines = context(&ours[start..at]);
+            lines.extend_from_slice(&hunk.lines[first..]);
+            Ok(Landed { at: start, hunk: Hunk { label, lines } })
+        }
+        (Some(_), Some(_)) => Err("its context before and after the addition sit apart".to_string()),
+        (None, None) => Err(format!("its context occurs 0 times, and neither side of the addition ({ANCHOR_LINES} lines or more) occurs exactly once")),
+    }
+}
+
+/// Whether a changed line belongs to a file's header: blank, or a `use` or `mod` item.
+fn header_line(line: &[u8]) -> bool {
+    let line = String::from_utf8_lossy(line);
+    let item = line.trim();
+    let item = match item.strip_prefix("pub") {
+        Some(rest) if rest.starts_with([' ', '(']) => rest.split_once(' ').map_or("", |(_, item)| item.trim_start()),
+        _ => item,
+    };
+    item.is_empty() || item.starts_with("use ") || item.starts_with("mod ")
+}
+
+/// The 0-based lines of `text` where `block` starts; none for an empty block.
+fn occurrences(text: &[&[u8]], block: &[&[u8]]) -> Vec<usize> {
+    if block.is_empty() {
+        return Vec::new();
+    }
+    text.windows(block.len()).enumerate().filter(|(_, w)| w == &block).map(|(i, _)| i).collect()
+}
+
+/// A patch of `ours` holding `landed` (sorted, not overlapping) at their lines. It names no
+/// blobs, so `git apply --3way` applies it as it is or not at all.
+fn patch_block(ours: &str, landed: &[Landed]) -> Vec<u8> {
+    let mut block = format!("diff --git a/{ours} b/{ours}\n--- a/{ours}\n+++ b/{ours}\n").into_bytes();
+    let mut shift = 0isize;
+    for Landed { at, hunk } in landed {
+        let (old, new) = (hunk.preimage().len(), hunk.postimage_len());
+        let start = *at as isize + 1;
+        block.extend_from_slice(format!("@@ -{start},{old} +{},{new} @@{}\n", start + shift, hunk.label).as_bytes());
+        for (prefix, line) in &hunk.lines {
+            block.push(*prefix);
+            block.extend_from_slice(line);
+        }
+        shift += new as isize - old as isize;
+    }
+    block
+}
+
+#[cfg(test)]
+mod tests;

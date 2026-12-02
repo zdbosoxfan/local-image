@@ -48,7 +48,8 @@ fn parent(path: &str) -> &str {
 /// A modified or deleted lineage file is always traced, and refused when no earlier name leads to
 /// a file of ours; a new one that follows no move needs the directory its mapped path is in, and
 /// no file of ours at that path.
-/// Adds each file it places to `followed` as it finds it.
+/// Adds each file it places to `followed` as it finds it. Returns the indices of the modified or
+/// deleted files it refused for their earlier names.
 pub(super) fn follow_renames(
     root: &Path,
     clone: &Path,
@@ -58,9 +59,9 @@ pub(super) fn follow_renames(
     changes: &mut [Change],
     refused: &mut Vec<String>,
     followed: &mut Vec<Followed>,
-) -> Result<()> {
-    let mut moves: Vec<DirMove> = Vec::new();
-    for c in changes.iter_mut().filter(|c| c.status != 'A') {
+) -> Result<Vec<usize>> {
+    let (mut moves, mut gave_up): (Vec<DirMove>, Vec<usize>) = (Vec::new(), Vec::new());
+    for (i, c) in changes.iter_mut().enumerate().filter(|(_, c)| c.status != 'A') {
         // A lineage file's mapped path may hold another file of the same name: only its renames
         // say which file of ours it is.
         if !c.lineage && local_state(root, &c.ours, "")? != Local::Missing {
@@ -70,11 +71,15 @@ pub(super) fn follow_renames(
             Ok(names) => names,
             Err(why) => {
                 refused.push(format!("{}: {why}", c.from));
+                gave_up.push(i);
                 continue;
             }
         };
         match names.as_slice() {
-            [] if c.lineage => refused.push(format!("{}: {PATH_MAP} places it only by its upstream renames, and none leads to a file of ours", c.from)),
+            [] if c.lineage => {
+                refused.push(format!("{}: {PATH_MAP} places it only by its upstream renames, and none leads to a file of ours", c.from));
+                gave_up.push(i);
+            }
             [] => {}
             [Earlier { name: before, ours, moved_in }] => {
                 followed.push(Followed { from: c.from.clone(), before: before.clone(), now: None });
@@ -87,6 +92,7 @@ pub(super) fn follow_renames(
             many => {
                 let names: Vec<String> = many.iter().map(|e| format!("{} (our {})", e.name, e.ours)).collect();
                 refused.push(format!("{}: earlier upstream names match more than one file of ours: {}", c.from, names.join(", ")));
+                gave_up.push(i);
             }
         }
     }
@@ -139,7 +145,7 @@ pub(super) fn follow_renames(
             refused.push(format!("{} and {} both land on our {}", other.from, c.from, c.ours));
         }
     }
-    Ok(())
+    Ok(gave_up)
 }
 
 /// Whether the upstream had `now` just before each of `moves` into it.
@@ -598,7 +604,7 @@ impl Step<'_> {
 /// version. This one keeps the old walk: the commits in `git rev-list` order, one name for all
 /// lines, changed only where a commit adds the name as a rename or copy of another file, which
 /// `git log --follow` of that one commit pairs the same in every version.
-fn follow_log(clone: &Path, renames: &str, pre: &str, path: &str) -> Result<String> {
+pub(super) fn follow_log(clone: &Path, renames: &str, pre: &str, path: &str) -> Result<String> {
     let walk = git_out(clone, &["rev-list", pre])?;
     let (mut name, mut from, mut out) = (path.to_string(), 0, String::new());
     'names: loop {

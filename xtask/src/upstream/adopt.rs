@@ -129,7 +129,7 @@ fn adopt_move(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result<
                 } else {
                     // Declaration edits go through the patch, not the ident shim.
                     let (pre, post) = (pre.clone(), post.clone());
-                    placed.push(Change { status: 'M', from: path.clone(), ours, pre, post, contents_only: false, lineage: false });
+                    placed.push(Change { status: 'M', from: path.clone(), ours, pre, post, contents_only: false, lineage: false, split: None });
                 }
             }
         }
