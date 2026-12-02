@@ -1,7 +1,7 @@
 //! `cargo xtask port-sample`: a real `port` of each commit of a sample list, each on a fresh
 //! throwaway worktree of HEAD, tabulated by how it ended. It measures how far `port` gets on a fixed
-//! sample and is rerun after each change to it; docs/upstream/sample-69.txt is both the list and
-//! the last table.
+//! sample and is rerun after each change to it; docs/upstream/sample-unported.txt is both the list
+//! and the last table. docs/upstream/sample-69.txt is historical: every commit in it is ported.
 //!
 //! Our branch and the upstream clones stay as they were. The ports run in `target/port-sample/tree`
 //! against stand-ins for the clones that borrow their objects through git alternates and have no
@@ -14,12 +14,11 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use super::git::{git, git_out, output_with_stdin};
-use super::port::{Outcome, PortMode, PortOptions, port};
-use super::shim::Merge;
+use super::port::{Outcome, Placed, PortMode, PortOptions, port};
 use super::{by_key, is_full_sha};
 
 /// The sample measured after each change to `port`.
-pub const SAMPLE: &str = "docs/upstream/sample-69.txt";
+pub const SAMPLE: &str = "docs/upstream/sample-unported.txt";
 
 /// How one commit of the sample ended.
 struct Row {
@@ -34,9 +33,9 @@ struct Row {
 /// How the port of a commit ended.
 #[derive(Clone, Copy, PartialEq)]
 enum Ending {
-    /// The patch applies as it is, and the shim merged no file around our local changes.
+    /// Every file of ours it changes was still the upstream's file before the commit.
     Clean,
-    /// The patch applies only three-way, or the shim merged a file around our local changes.
+    /// It merged around local changes of ours (`Placed::keeps_ours`).
     Merged,
     Conflict,
     Refused,
@@ -127,13 +126,12 @@ fn stand_in(clone: &Path, clones: &Path, key: &str) -> Result<()> {
     Ok(())
 }
 
-/// Ports `sha` for real; when that applies, the shim's merges and a dry run on the reset tree tell
-/// whether the change applied as it is or needed a three-way merge.
+/// Ports `sha` for real; when that applies, whether a file of ours differed from the upstream's
+/// before the commit tells whether the change applied as it is or merged around our changes.
 fn port_one(tree: &Path, clones: &Path, key: &str, sha: &str) -> Result<Row> {
     let row = |outcome, followed, detail| Row { key: key.to_string(), sha: sha.to_string(), outcome, followed, detail };
     let error = |e: anyhow::Error| row(Ending::Error, 0, format!("{e:#}").lines().last().unwrap_or_default().to_string());
-    let options = PortOptions::default();
-    let verdict = match port(tree, key, sha, clones, PortMode::Apply, &options) {
+    let verdict = match port(tree, key, sha, clones, PortMode::Apply, &PortOptions::default()) {
         Ok(verdict) => verdict,
         Err(e) => return Ok(error(e)),
     };
@@ -144,15 +142,8 @@ fn port_one(tree: &Path, clones: &Path, key: &str, sha: &str) -> Result<Row> {
         Outcome::Conflicts { unmerged, .. } => row(Ending::Conflict, followed, unmerged.lines().collect::<Vec<_>>().join(" ")),
         Outcome::Applied { .. } => {
             let changes = verdict.plan.map(|plan| plan.changes).unwrap_or_default();
-            let files = format!("{} files", changes.len());
-            let shim_merged = changes.iter().any(|c| c.merge == Some(Merge::Merged));
-            reset(tree)?;
-            match port(tree, key, sha, clones, PortMode::DryRun, &options).map(|dry| dry.outcome) {
-                Ok(Outcome::Checked { failed: None, .. }) if !shim_merged => row(Ending::Clean, followed, files),
-                Ok(Outcome::Checked { .. }) => row(Ending::Merged, followed, files),
-                Ok(other) => row(Ending::Error, followed, format!("the dry run after the port ended {other:?}")),
-                Err(e) => error(e),
-            }
+            let ending = if changes.iter().any(Placed::keeps_ours) { Ending::Merged } else { Ending::Clean };
+            row(ending, followed, format!("{} files", changes.len()))
         }
         other => bail!("a real port of {sha} ended {other:?}"),
     })

@@ -1,82 +1,81 @@
-# cargo xtask port-sample at d413a45a: a real `port` of each commit on a throwaway worktree.
-# 69 commits: 1 clean, 3 merged, 21 conflict, 41 refused, 1 not-taken, 2 error; 24 placed a file by following a rename.
+# cargo xtask port-sample at 15f3a30b: a real `port` of each commit on a throwaway worktree.
+# 69 commits: 0 clean, 0 merged, 0 conflict, 69 refused, 0 not-taken, 0 error; 0 placed a file by following a rename.
 # upstream  commit        outcome   renames  detail
 photocraft  c3fa1c57de    refused         0  is already recorded in the commit table of docs/PORTS.md (as c3fa1c57de6b35824050d6ca16976dd2c040c0b3)
 photocraft  79335e9df9fc  refused         0  is already recorded in the commit table of docs/PORTS.md (as 79335e9df9fc4e31a788a058d297cd1917568162)
 photocraft  d1bf7129be32  refused         0  is already recorded in the commit table of docs/PORTS.md (as d1bf7129be3295cd7b12077f92e514fd10dfc37f)
 lightcraft  b7994e8f6062  refused         0  is already recorded in the commit table of docs/PORTS.md (as b7994e8f60623529e1962837ce38b51e4eeabb0e)
-photocraft  d35d05daccc2  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/retouch_cmds/dab.rs: we have no crates/pc-engine/src/cmd/retouch_cmds/dab.rs
-photocraft  c64cab2e1716  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/retouch_cmds/dab.rs: we have no crates/pc-engine/src/cmd/retouch_cmds/dab.rs
+photocraft  d35d05daccc2  refused         0  is already recorded in the commit table of docs/PORTS.md (as d35d05daccc26b742e8d27b39ff905d8f9435555)
+photocraft  c64cab2e1716  refused         0  is already recorded in the commit table of docs/PORTS.md (as c64cab2e17166697885840f26af4e06a34c9ae05)
 photocraft  d355ed8310fe  refused         0  is already recorded in the commit table of docs/PORTS.md (as d355ed8310fe43b2875637d6f17e12b88bf8ce2f)
-lightcraft  2eef428d407a  conflict        0  crates/lc-engine/src/import.rs crates/lc-engine/src/sidecar.rs
-lightcraft  ffede6c9f78a  conflict        0  crates/lc-engine/src/files.rs crates/lc-engine/src/import.rs crates/lc-engine/src/sidecar.rs crates/lc-engine/src/tests_import.rs crates/lc-meta/src/exif.rs
-lightcraft  f42001560582  refused         1  touches paths that cannot be ported automatically; crates/ui-egui/src/dialogs/import.rs: upstream rewrote crates/ui-egui/src/dialogs/import.rs in 20c26b83c849c9eb57bcb7895ecea2cb503ce3ce; what came before is another file's history; port by hand
-lightcraft  6d4c305f5c68  refused         1  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/import/commit.rs: we have no crates/lc-engine/src/import/commit.rs; crates/engine/src/import/job.rs: we have no crates/lc-engine/src/import/job.rs; crates/engine/src/import/scan.rs: we have no crates/lc-engine/src/import/scan.rs
-lightcraft  55673bd1d639  refused         0  touches paths that cannot be ported automatically; crates/ui-egui/src/panels/keyword_list.rs: partly in a feature we never took (keyword list panel not taken)
-lightcraft  90b3e0489b36  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/tests_folders.rs: we have no crates/lc-engine/src/tests_folders.rs
-lightcraft  da275f9c6c0e  refused         0  touches paths that cannot be ported automatically; Cargo.toml: new dependency jiff (never added automatically: add it by hand, then run cargo deny check)
-lightcraft  08179b9bc3f7  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/develop/src/tests_process.rs: we have no crates/lc-develop/src/tests_process.rs; crates/pipeline/src/light_v3.rs: we have no crates/lc-pipeline/src/light_v3.rs; crates/pipeline/src/tests_grain.rs: we have no crates/lc-pipeline/src/tests_grain.rs
-lightcraft  b2929857804b  conflict        0  crates/lc-develop/src/presets.rs
-lightcraft  88f6e67f58a1  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/ui-egui/src/panels/detail/crop.rs: we have no crates/lc-ui-egui/src/panels/detail/crop.rs
-lightcraft  d0929d9ddd89  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/ui-egui/src/panels/detail/info.rs: we have no crates/lc-ui-egui/src/panels/detail/info.rs
-lightcraft  2bbf8eccef    refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/ui-egui/src/shortcuts/tests.rs: we have no crates/lc-ui-egui/src/shortcuts/tests.rs
-photocraft  4bab77a1f39f  conflict        0  crates/pc-io/src/adjust_map.rs
-photocraft  07e43045f987  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/print_cmds/paths_export_smooth_operators_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-photocraft  9d123fc382d7  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/edit_menu_cmds/caf_select_all_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-photocraft  92db56ab6a7d  refused         2  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/session/execute.rs: we have no crates/pc-engine/src/session/execute.rs
-photocraft  4c586aba1f    refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/retouch_cmds/history_brush_transparency_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-photocraft  6c7954660633  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/smartselect_cmds/quick_drop_transparent_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-photocraft  9845156cac13  conflict        1  crates/pc-algo/src/segment/quick.rs crates/pc-engine/src/smartselect_cmds.rs
-photocraft  dca6824c9828  conflict        0  crates/pc-algo/src/segment/tests.rs
-photocraft  4c80e88cc884  refused         1  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/retouch_cmds/dab.rs: we have no crates/pc-engine/src/cmd/retouch_cmds/dab.rs
-photocraft  a4fd4343fe    refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/channel_cmds/apply_image_lock_transparency_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-photocraft  de014e1fd09d  not-taken       0  only features we never took; crates/vector/src/feather.rs: vector feather not taken
-photocraft  33c2c1128ab9  refused         1  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/edit_cmds/tests.rs: we have no crates/pc-engine/src/cmd/edit_cmds/tests.rs; crates/engine/src/cmd/layer_multi_cmds/structure.rs: we have no crates/pc-engine/src/cmd/layer_multi_cmds/structure.rs
-photocraft  1cbd6afd3b1a  error           0  git -C target/port-sample/upstream/photocraft diff-tree -z -M --name-status deb0e7712d68140581f47c6d36092ec63c7c9f0a 4871a910773e09c243c9123ef6e87b77a961a3b7: fatal: unable to read 3abcee848afc3c08ac371190b2e0d8d1b3546890
-photocraft  9dfc375dc8b0  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/file_cmds/place_resolution_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-photocraft  d044a83b077c  conflict        1  crates/pc-engine/src/image_cmds.rs
-photocraft  a5ccbf018520  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/rotate_canvas_right_angle_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-photocraft  fca3fba90920  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/ui-egui/src/tools/transform_tool/commit.rs: we have no crates/pc-ui-egui/src/tools/transform_tool/commit.rs
-photocraft  02d1cbed9f3c  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/analysis_straighten_selection_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-photocraft  66f05c25d5a6  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/align_cmds/auto_blend_background_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-photocraft  f5ee04545a00  conflict        1  crates/pc-engine/src/align_cmds.rs crates/pc-engine/tests/it/main.rs
-photocraft  8b531863a362  conflict        0  crates/pc-algo/src/paint.rs
-photocraft  e8c30125539f  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/compose/src/effects/bevel.rs: we have no crates/pc-compose/src/effects/bevel.rs; crates/compose/src/effects/tests.rs: we have no crates/pc-compose/src/effects/tests.rs
-photocraft  b8524c8827    refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/compose/src/effects/blur.rs: we have no crates/pc-compose/src/effects/blur.rs; crates/compose/src/effects/paint.rs: we have no crates/pc-compose/src/effects/paint.rs; crates/gpu/src/fx/builders.rs: we have no crates/pc-gpu/src/fx/builders.rs; 1 more
-photocraft  378c31c92b36  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/compose/src/effects/paint.rs: we have no crates/pc-compose/src/effects/paint.rs; crates/gpu/src/fx/builders.rs: we have no crates/pc-gpu/src/fx/builders.rs
-photocraft  b84eb0fc744c  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/compose/src/effects/bevel.rs: we have no crates/pc-compose/src/effects/bevel.rs
-photocraft  d2dec04f01e1  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/compose/src/fx_cache.rs: we have no crates/pc-compose/src/fx_cache.rs
-photocraft  14e4067fc76e  refused         1  cannot be applied without losing or guessing at our side; port by hand; crates/ui-egui/src/dialogs/layer_style/tests.rs: we have no crates/pc-ui-egui/src/dialogs/layer_style/tests.rs
-photocraft  9841d0f88606  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/compose/src/blend_if_split_fade_tests.rs: we have no crates/pc-compose/src/blend_if_split_fade_tests.rs; crates/compose/src/composite.rs: we have no crates/pc-compose/src/composite.rs; crates/gpu/src/plan/planner.rs: we have no crates/pc-gpu/src/plan/planner.rs; 1 more
-photocraft  473b0a6d74e5  conflict        0  crates/pc-color/src/lib.rs
-photocraft  3da8da995540  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/compose/src/adjust/tone.rs: we have no crates/pc-compose/src/adjust/tone.rs; crates/compose/tests/it/main.rs: we have no crates/pc-compose/tests/it/main.rs
-photocraft  8d1a37a6f81d  conflict        1  crates/pc-paint/src/lib.rs crates/pc-paint/src/mixer.rs
-photocraft  7c850fb9b9e5  conflict        0  crates/pc-paint/src/dynamics.rs crates/pc-paint/src/lib.rs
-photocraft  0a44e0fc94da  conflict        0  crates/pc-paint/src/lib.rs
-photocraft  e45cbb106bf6  conflict        0  crates/pc-paint/src/lib.rs
-photocraft  0e2e4a29835a  conflict        0  crates/pc-paint/src/lib.rs
-photocraft  311ae8f46a43  conflict        0  crates/pc-paint/src/lib.rs
-photocraft  6b728336b207  refused         0  touches paths that cannot be ported automatically; crates/paint/src/render/reference.rs: partly in a feature we never took (scalar reference rasterizer (a test oracle) not taken)
-photocraft  92bfcce4e3    clean           0  1 files
-photocraft  aedf6224f040  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/file_cmds/batch_run.rs: we have no crates/pc-engine/src/cmd/file_cmds/batch_run.rs
-photocraft  687ded0284ce  conflict        0  crates/pc-automation/src/rpc.rs
-photocraft  79ce13a573d9  conflict        0  crates/pc-automation/src/rpc.rs
-photocraft  5fc50313ee    refused         2  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/file_cmds/export.rs: we have no crates/pc-engine/src/cmd/file_cmds/export.rs
-photocraft  2f0ac3215f75  refused         1  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/artboard_cmds/file_types_tests.rs: we have no crates/pc-engine/src/cmd/artboard_cmds/file_types_tests.rs
-photocraft  b1caae664d67  conflict        1  crates/pc-engine/src/artboard_cmds.rs
-photocraft  cd253ee5d14e  merged          2  2 files
-photocraft  006484af3650  error           0  git -C target/port-sample/upstream/photocraft diff-tree -z -M --name-status 1c184994c33e7447b0b81a65a412e45833402676 75d172ffc78477603a23914a64828484e5dcea33: fatal: unable to read e19118b264052598a138a930ff6d1d421b1ebddb
-photocraft  20ff6bc6052a  merged          1  1 files
-photocraft  e31b356c63a6  merged          0  1 files
-photocraft  481872835b    conflict        0  apps/local-image/src/linux_libs.rs
-photocraft  0bb74aff0bcc  conflict        0  crates/pc-text/src/fonts.rs crates/pc-text/src/tests.rs
-# Same outcome for every commit as the table at 138c7fcc below. The 2 errors are the same two
-# commits: the photocraft clone is a blob:none partial clone, rename detection there needs blobs
-# it never fetched, and the stand-in has no remote to fetch them from. The error lines print the
-# worktree's absolute path; it is shortened here to the path under the repo.
+lightcraft  2eef428d407a  refused         0  is already recorded in the commit table of docs/PORTS.md (as 2eef428d407a6954bd692466508dca9de622f498)
+lightcraft  ffede6c9f78a  refused         0  is already recorded in the commit table of docs/PORTS.md (as ffede6c9f78ae4697f6135b4634df9f74a04ec0e)
+lightcraft  f42001560582  refused         0  is already recorded in the commit table of docs/PORTS.md (as f42001560582c828e71caacd2f7c57d99af1daee)
+lightcraft  6d4c305f5c68  refused         0  is already recorded in the commit table of docs/PORTS.md (as 6d4c305f5c68e90da15eeb191c4345ca4668d8a9)
+lightcraft  55673bd1d639  refused         0  is already recorded in the commit table of docs/PORTS.md (as 55673bd1d639d3f091a053cdfa1de018bfa89e1e)
+lightcraft  90b3e0489b36  refused         0  is already recorded in the commit table of docs/PORTS.md (as 90b3e0489b3684fdda3636ef2a91e4ba8fdda0fb)
+lightcraft  da275f9c6c0e  refused         0  is already recorded in the commit table of docs/PORTS.md (as da275f9c6c0ea197025d278e9a76f80d5e70a250)
+lightcraft  08179b9bc3f7  refused         0  is already recorded in the commit table of docs/PORTS.md (as 08179b9bc3f75dc54134b1ce402cfd2d0a841b38)
+lightcraft  b2929857804b  refused         0  is already recorded in the commit table of docs/PORTS.md (as b2929857804be4db3ba55cb5370ab31ff36af04f)
+lightcraft  88f6e67f58a1  refused         0  is already recorded in the commit table of docs/PORTS.md (as 88f6e67f58a1b70ea527ec92bc7a60d61487823f)
+lightcraft  d0929d9ddd89  refused         0  is already recorded in the commit table of docs/PORTS.md (as d0929d9ddd8936b3a0247b1e2a52a83ec15f6bec)
+lightcraft  2bbf8eccef    refused         0  is already recorded in the commit table of docs/PORTS.md (as 2bbf8eccef4ce397af8e04756e589ee017847dc6)
+photocraft  4bab77a1f39f  refused         0  is already recorded in the commit table of docs/PORTS.md (as 4bab77a1f39f64dca757767d3bbb5bf7548eb1a2)
+photocraft  07e43045f987  refused         0  is already recorded in the commit table of docs/PORTS.md (as 07e43045f9877842648a56360efd7bb994bc52c8)
+photocraft  9d123fc382d7  refused         0  is already recorded in the commit table of docs/PORTS.md (as 9d123fc382d74f80730f7ecaf7d6afe6a887ef39)
+photocraft  92db56ab6a7d  refused         0  is already recorded in the commit table of docs/PORTS.md (as 92db56ab6a7d93aa9060a2586b0395e59981ba35)
+photocraft  4c586aba1f    refused         0  is already recorded in the commit table of docs/PORTS.md (as 4c586aba1f4464950df116cc8f9e3173bbbd5a6e)
+photocraft  6c7954660633  refused         0  is already recorded in the commit table of docs/PORTS.md (as 6c795466063315f1c674128cf1fbe9751d970bc8)
+photocraft  9845156cac13  refused         0  is already recorded in the commit table of docs/PORTS.md (as 9845156cac138981371cda9d8061ed68f066a64a)
+photocraft  dca6824c9828  refused         0  is already recorded in the commit table of docs/PORTS.md (as dca6824c98281d5c953efb412f251231a8b5d5a4)
+photocraft  4c80e88cc884  refused         0  is already recorded in the commit table of docs/PORTS.md (as 4c80e88cc8848c080eb27f515eacad207bee7356)
+photocraft  a4fd4343fe    refused         0  is already recorded in the commit table of docs/PORTS.md (as a4fd4343fe36b2aa478e146f67c9d4b6e572d207)
+photocraft  de014e1fd09d  refused         0  is already recorded in the commit table of docs/PORTS.md (as de014e1fd09dc12a99bc733faedb8019547e62da)
+photocraft  33c2c1128ab9  refused         0  is already recorded in the commit table of docs/PORTS.md (as 33c2c1128ab99b81df7356f1d06a3527792d01fd)
+photocraft  1cbd6afd3b1a  refused         0  is already recorded in the commit table of docs/PORTS.md (as 1cbd6afd3b1a07a4eaadf1d2e98706fc0f49d40e)
+photocraft  9dfc375dc8b0  refused         0  is already recorded in the commit table of docs/PORTS.md (as 9dfc375dc8b0173e0965f9d212b403dee9a07784)
+photocraft  d044a83b077c  refused         0  is already recorded in the commit table of docs/PORTS.md (as d044a83b077c09003b4f04e3595282f09e6d2f60)
+photocraft  a5ccbf018520  refused         0  is already recorded in the commit table of docs/PORTS.md (as a5ccbf01852023207e21939e2e00f432f1a3ec5d)
+photocraft  fca3fba90920  refused         0  is already recorded in the commit table of docs/PORTS.md (as fca3fba90920fada11f227b5f8020b1e91fe397d)
+photocraft  02d1cbed9f3c  refused         0  is already recorded in the commit table of docs/PORTS.md (as 02d1cbed9f3c4d1f646ede383aa90f95fd67e67c)
+photocraft  66f05c25d5a6  refused         0  is already recorded in the commit table of docs/PORTS.md (as 66f05c25d5a6867aa7dd403528339d0254f01a33)
+photocraft  f5ee04545a00  refused         0  is already recorded in the commit table of docs/PORTS.md (as f5ee04545a00e05f1b5c201e7fd022fec4471c95)
+photocraft  8b531863a362  refused         0  is already recorded in the commit table of docs/PORTS.md (as 8b531863a362427bb07bae57c06318373161fba1)
+photocraft  e8c30125539f  refused         0  is already recorded in the commit table of docs/PORTS.md (as e8c30125539f4f3fe75cc9335a21b729d2c85f48)
+photocraft  b8524c8827    refused         0  is already recorded in the commit table of docs/PORTS.md (as b8524c8827231270f527a23de0d53198b3431739)
+photocraft  378c31c92b36  refused         0  is already recorded in the commit table of docs/PORTS.md (as 378c31c92b363bb579859a9d0fa96fd717a30ca3)
+photocraft  b84eb0fc744c  refused         0  is already recorded in the commit table of docs/PORTS.md (as b84eb0fc744c88e8546aa353b95294118af539ad)
+photocraft  d2dec04f01e1  refused         0  is already recorded in the commit table of docs/PORTS.md (as d2dec04f01e1c8732b8fa099bdddd719356dcc6b)
+photocraft  14e4067fc76e  refused         0  is already recorded in the commit table of docs/PORTS.md (as 14e4067fc76e317bbeaad2406ff0786c8cd8f03f)
+photocraft  9841d0f88606  refused         0  is already recorded in the commit table of docs/PORTS.md (as 9841d0f88606cc0e09cf7f2f2630620b9d6487c3)
+photocraft  473b0a6d74e5  refused         0  is already recorded in the commit table of docs/PORTS.md (as 473b0a6d74e52b7f9c48a39be49d3ee4f7ff03ee)
+photocraft  3da8da995540  refused         0  is already recorded in the commit table of docs/PORTS.md (as 3da8da9955407461be55f031468404231d85d794)
+photocraft  8d1a37a6f81d  refused         0  is already recorded in the commit table of docs/PORTS.md (as 8d1a37a6f81d28a52eaf302f61ece229abe35dc1)
+photocraft  7c850fb9b9e5  refused         0  is already recorded in the commit table of docs/PORTS.md (as 7c850fb9b9e5a8c7fadc38cdbcb34ab60032293f)
+photocraft  0a44e0fc94da  refused         0  is already recorded in the commit table of docs/PORTS.md (as 0a44e0fc94da1024ed272672422edb0adec74072)
+photocraft  e45cbb106bf6  refused         0  is already recorded in the commit table of docs/PORTS.md (as e45cbb106bf601a4c496a60eadefd2ac7accd88a)
+photocraft  0e2e4a29835a  refused         0  is already recorded in the commit table of docs/PORTS.md (as 0e2e4a29835a3e2ad72a9faaa05ed7ecca69f3d2)
+photocraft  311ae8f46a43  refused         0  is already recorded in the commit table of docs/PORTS.md (as 311ae8f46a43a4bb3a6461927bdf4107c31f1e5e)
+photocraft  6b728336b207  refused         0  is already recorded in the commit table of docs/PORTS.md (as 6b728336b20703968b477fbe25622588040a0308)
+photocraft  92bfcce4e3    refused         0  is already recorded in the commit table of docs/PORTS.md (as 92bfcce4e35b63aca882f8be57fa2134a0b38628)
+photocraft  aedf6224f040  refused         0  is already recorded in the commit table of docs/PORTS.md (as aedf6224f0408ff186b1ec7641e1b130d4330d53)
+photocraft  687ded0284ce  refused         0  is already recorded in the commit table of docs/PORTS.md (as 687ded0284ce3d22a1aa0de4b6d3cf849bc4b406)
+photocraft  79ce13a573d9  refused         0  is already recorded in the commit table of docs/PORTS.md (as 79ce13a573d9781a55a52269d9e687a510cd3bcc)
+photocraft  5fc50313ee    refused         0  is already recorded in the commit table of docs/PORTS.md (as 5fc50313ee98bbd3e1ebe50ffec5fa10e2e8c40d)
+photocraft  2f0ac3215f75  refused         0  is already recorded in the commit table of docs/PORTS.md (as 2f0ac3215f75af77dbdb4d08052c26f4aeefaf99)
+photocraft  b1caae664d67  refused         0  is already recorded in the commit table of docs/PORTS.md (as b1caae664d67068107a7f22865b2c0ca25304d63)
+photocraft  cd253ee5d14e  refused         0  is already recorded in the commit table of docs/PORTS.md (as cd253ee5d14e943edcc80d3716da5dffe6341fd7)
+photocraft  006484af3650  refused         0  is already recorded in the commit table of docs/PORTS.md (as 006484af36502141e871a80606cb44a466a3824e)
+photocraft  20ff6bc6052a  refused         0  is already recorded in the commit table of docs/PORTS.md (as 20ff6bc6052a3e7285ca103e5b1285a2e7bad5de)
+photocraft  e31b356c63a6  refused         0  is already recorded in the commit table of docs/PORTS.md (as e31b356c63a6be853c16536c11d9f85611692b75)
+photocraft  481872835b    refused         0  is already recorded in the commit table of docs/PORTS.md (as 481872835bee46f5a8eb8728b1392b4008b0b32a)
+photocraft  0bb74aff0bcc  refused         0  is already recorded in the commit table of docs/PORTS.md (as 0bb74aff0bcc2bf1accc19af53b523dfd1a2e111)
+# Every commit is refused as already recorded in docs/PORTS.md (5 were at d413a45a; the other 64
+# were ported on main since), so this table no longer measures `port`. A fresh sample of commits not
+# yet ported is needed for the next before/after.
 #
-# The table at 138c7fcc, kept for comparison:
-# # cargo xtask port-sample at 138c7fcc: a real `port` of each commit on a throwaway worktree.
+# The table at d413a45a, kept for comparison:
+# # cargo xtask port-sample at d413a45a: a real `port` of each commit on a throwaway worktree.
 # # 69 commits: 1 clean, 3 merged, 21 conflict, 41 refused, 1 not-taken, 2 error; 24 placed a file by following a rename.
 # # upstream  commit        outcome   renames  detail
 # photocraft  c3fa1c57de    refused         0  is already recorded in the commit table of docs/PORTS.md (as c3fa1c57de6b35824050d6ca16976dd2c040c0b3)
@@ -110,7 +109,7 @@ photocraft  0bb74aff0bcc  conflict        0  crates/pc-text/src/fonts.rs crates/
 # photocraft  a4fd4343fe    refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/channel_cmds/apply_image_lock_transparency_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
 # photocraft  de014e1fd09d  not-taken       0  only features we never took; crates/vector/src/feather.rs: vector feather not taken
 # photocraft  33c2c1128ab9  refused         1  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/edit_cmds/tests.rs: we have no crates/pc-engine/src/cmd/edit_cmds/tests.rs; crates/engine/src/cmd/layer_multi_cmds/structure.rs: we have no crates/pc-engine/src/cmd/layer_multi_cmds/structure.rs
-# photocraft  1cbd6afd3b1a  error           0  git -C target/port-sample/upstream/photocraft diff-tree -z -M --name-status c44b06368c85f0fd3439131f20c516ffaea94023 90084980962c4ccc54c1a865a15db3c3ebb0d2cd: fatal: unable to read 495b0f135ab14454e949fe1e81526b76afdb6829
+# photocraft  1cbd6afd3b1a  error           0  git -C target/port-sample/upstream/photocraft diff-tree -z -M --name-status deb0e7712d68140581f47c6d36092ec63c7c9f0a 4871a910773e09c243c9123ef6e87b77a961a3b7: fatal: unable to read 3abcee848afc3c08ac371190b2e0d8d1b3546890
 # photocraft  9dfc375dc8b0  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/file_cmds/place_resolution_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
 # photocraft  d044a83b077c  conflict        1  crates/pc-engine/src/image_cmds.rs
 # photocraft  a5ccbf018520  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/rotate_canvas_right_angle_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
@@ -143,82 +142,8 @@ photocraft  0bb74aff0bcc  conflict        0  crates/pc-text/src/fonts.rs crates/
 # photocraft  2f0ac3215f75  refused         1  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/artboard_cmds/file_types_tests.rs: we have no crates/pc-engine/src/cmd/artboard_cmds/file_types_tests.rs
 # photocraft  b1caae664d67  conflict        1  crates/pc-engine/src/artboard_cmds.rs
 # photocraft  cd253ee5d14e  merged          2  2 files
-# photocraft  006484af3650  error           0  git -C target/port-sample/upstream/photocraft diff-tree -z -M --name-status 1c184994c33e7447b0b81a65a412e45833402676 75d172ffc78477603a23914a64828484e5dcea33: fatal: unable to read 5c13b2ed3d48181fe1f1173279e4d3fd916f3654
+# photocraft  006484af3650  error           0  git -C target/port-sample/upstream/photocraft diff-tree -z -M --name-status 1c184994c33e7447b0b81a65a412e45833402676 75d172ffc78477603a23914a64828484e5dcea33: fatal: unable to read e19118b264052598a138a930ff6d1d421b1ebddb
 # photocraft  20ff6bc6052a  merged          1  1 files
 # photocraft  e31b356c63a6  merged          0  1 files
-# photocraft  481872835b    conflict        0  apps/local-image/src/linux_libs.rs
-# photocraft  0bb74aff0bcc  conflict        0  crates/pc-text/src/fonts.rs crates/pc-text/src/tests.rs
-#
-# The table before both, at 7b2fd243, kept for comparison:
-# # cargo xtask port-sample at 7b2fd243: a real `port` of each commit on a throwaway worktree.
-# # 69 commits: 2 clean, 2 merged, 19 conflict, 46 refused, 0 error; 23 placed a file by following a rename.
-# # upstream  commit        outcome   renames  detail
-# photocraft  c3fa1c57de    refused         0  is already recorded in the commit table of docs/PORTS.md (as c3fa1c57de6b35824050d6ca16976dd2c040c0b3)
-# photocraft  79335e9df9fc  refused         0  is already recorded in the commit table of docs/PORTS.md (as 79335e9df9fc4e31a788a058d297cd1917568162)
-# photocraft  d1bf7129be32  refused         0  is already recorded in the commit table of docs/PORTS.md (as d1bf7129be3295cd7b12077f92e514fd10dfc37f)
-# lightcraft  b7994e8f6062  refused         0  is already recorded in the commit table of docs/PORTS.md (as b7994e8f60623529e1962837ce38b51e4eeabb0e)
-# photocraft  d35d05daccc2  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/retouch_cmds/dab.rs: we have no crates/pc-engine/src/cmd/retouch_cmds/dab.rs
-# photocraft  c64cab2e1716  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/retouch_cmds/dab.rs: we have no crates/pc-engine/src/cmd/retouch_cmds/dab.rs
-# photocraft  d355ed8310fe  refused         0  is already recorded in the commit table of docs/PORTS.md (as d355ed8310fe43b2875637d6f17e12b88bf8ce2f)
-# lightcraft  2eef428d407a  conflict        0  crates/lc-engine/src/import.rs crates/lc-engine/src/sidecar.rs
-# lightcraft  ffede6c9f78a  conflict        0  crates/lc-engine/src/files.rs crates/lc-engine/src/import.rs crates/lc-engine/src/sidecar.rs crates/lc-engine/src/tests_import.rs crates/lc-meta/src/exif.rs
-# lightcraft  f42001560582  refused         1  touches paths that cannot be ported automatically; crates/ui-egui/src/dialogs/import.rs: upstream rewrote crates/ui-egui/src/dialogs/import.rs in 20c26b83c849c9eb57bcb7895ecea2cb503ce3ce; what came before is another file's history; port by hand
-# lightcraft  6d4c305f5c68  refused         1  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/import/commit.rs: we have no crates/lc-engine/src/import/commit.rs; crates/engine/src/import/job.rs: we have no crates/lc-engine/src/import/job.rs; crates/engine/src/import/scan.rs: we have no crates/lc-engine/src/import/scan.rs
-# lightcraft  55673bd1d639  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/tests_keyword_list.rs: we have no crates/lc-engine/src/tests_keyword_list.rs; crates/ui-egui/src/panels/keyword_list.rs: we have no crates/lc-ui-egui/src/panels/keyword_list.rs; crates/ui-egui/src/tests_keyword_sidebar.rs: we have no crates/lc-ui-egui/src/tests_keyword_sidebar.rs
-# lightcraft  90b3e0489b36  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/tests_folders.rs: we have no crates/lc-engine/src/tests_folders.rs
-# lightcraft  da275f9c6c0e  refused         0  touches paths that cannot be ported automatically; Cargo.toml: workspace dependencies change only through our gates
-# lightcraft  08179b9bc3f7  refused         0  touches paths that cannot be ported automatically; crates/color/src/cct.rs: merged into li-color; port by hand
-# lightcraft  b2929857804b  conflict        0  crates/lc-develop/src/presets.rs
-# lightcraft  88f6e67f58a1  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/ui-egui/src/panels/detail/crop.rs: we have no crates/lc-ui-egui/src/panels/detail/crop.rs; crates/ui-egui/src/tests/crop_tool.rs: we have no crates/lc-ui-egui/src/tests/crop_tool.rs
-# lightcraft  d0929d9ddd89  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/ui-egui/src/panels/detail/info.rs: we have no crates/lc-ui-egui/src/panels/detail/info.rs
-# lightcraft  2bbf8eccef    refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/ui-egui/src/shortcuts/tests.rs: we have no crates/lc-ui-egui/src/shortcuts/tests.rs
-# photocraft  4bab77a1f39f  conflict        0  crates/pc-io/src/adjust_map.rs
-# photocraft  07e43045f987  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/print_cmds/paths_export_smooth_operators_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-# photocraft  9d123fc382d7  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/edit_menu_cmds/caf_select_all_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-# photocraft  92db56ab6a7d  refused         2  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/session/execute.rs: we have no crates/pc-engine/src/session/execute.rs
-# photocraft  4c586aba1f    refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/retouch_cmds/history_brush_transparency_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-# photocraft  6c7954660633  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/smartselect_cmds/quick_drop_transparent_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-# photocraft  9845156cac13  conflict        1  crates/pc-algo/src/segment/quick.rs crates/pc-engine/src/smartselect_cmds.rs
-# photocraft  dca6824c9828  conflict        0  crates/pc-algo/src/segment/tests.rs
-# photocraft  4c80e88cc884  refused         1  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/retouch_cmds/dab.rs: we have no crates/pc-engine/src/cmd/retouch_cmds/dab.rs
-# photocraft  a4fd4343fe    refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/channel_cmds/apply_image_lock_transparency_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-# photocraft  de014e1fd09d  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/vector/src/feather.rs: we have no crates/pc-vector/src/feather.rs
-# photocraft  33c2c1128ab9  refused         1  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/edit_cmds/tests.rs: we have no crates/pc-engine/src/cmd/edit_cmds/tests.rs; crates/engine/src/cmd/layer_multi_cmds/structure.rs: we have no crates/pc-engine/src/cmd/layer_multi_cmds/structure.rs
-# photocraft  1cbd6afd3b1a  refused         0  touches paths that cannot be ported automatically; crates/engine-core/src/cmd/extra_cmds.rs: not in docs/upstream-paths.toml; add it there
-# photocraft  9dfc375dc8b0  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/file_cmds/place_resolution_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-# photocraft  d044a83b077c  conflict        1  crates/pc-engine/src/image_cmds.rs
-# photocraft  a5ccbf018520  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/rotate_canvas_right_angle_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-# photocraft  fca3fba90920  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/ui-egui/src/tools/transform_tool/commit.rs: we have no crates/pc-ui-egui/src/tools/transform_tool/commit.rs
-# photocraft  02d1cbed9f3c  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/analysis_straighten_selection_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-# photocraft  66f05c25d5a6  refused         1  touches paths that cannot be ported automatically; crates/engine/src/cmd/align_cmds/auto_blend_background_tests.rs: upstream moved crates/engine/src/frequency_separation_cmds.rs into crates/engine/src/cmd/ in 93f11e42aa1b7b37fe83c36b2cd44097d219720a, after it moved crates/engine/src/ there in 501b7f3459c2645cae7d5d8a06cdc92ac8a59d17; place it by hand
-# photocraft  f5ee04545a00  refused         0  touches paths that cannot be ported automatically; crates/engine-vector/src/cmd/align_cmds.rs: not in docs/upstream-paths.toml; add it there
-# photocraft  8b531863a362  conflict        0  crates/pc-algo/src/paint.rs
-# photocraft  e8c30125539f  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/compose/src/effects/bevel.rs: we have no crates/pc-compose/src/effects/bevel.rs; crates/compose/src/effects/tests.rs: we have no crates/pc-compose/src/effects/tests.rs; crates/gpu/tests/it/parity.rs: we have no crates/pc-gpu/tests/it/parity.rs
-# photocraft  b8524c8827    refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/compose/src/effects/blur.rs: we have no crates/pc-compose/src/effects/blur.rs; crates/compose/src/effects/paint.rs: we have no crates/pc-compose/src/effects/paint.rs; crates/gpu/src/fx/builders.rs: we have no crates/pc-gpu/src/fx/builders.rs; 1 more
-# photocraft  378c31c92b36  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/compose/src/effects/paint.rs: we have no crates/pc-compose/src/effects/paint.rs; crates/gpu/src/fx/builders.rs: we have no crates/pc-gpu/src/fx/builders.rs
-# photocraft  b84eb0fc744c  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/compose/src/effects/bevel.rs: we have no crates/pc-compose/src/effects/bevel.rs
-# photocraft  d2dec04f01e1  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/compose/src/fx_cache.rs: we have no crates/pc-compose/src/fx_cache.rs
-# photocraft  14e4067fc76e  refused         1  cannot be applied without losing or guessing at our side; port by hand; crates/ui-egui/src/dialogs/layer_style/tests.rs: we have no crates/pc-ui-egui/src/dialogs/layer_style/tests.rs
-# photocraft  9841d0f88606  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/compose/src/blend_if_split_fade_tests.rs: we have no crates/pc-compose/src/blend_if_split_fade_tests.rs; crates/compose/src/composite.rs: we have no crates/pc-compose/src/composite.rs; crates/gpu/src/plan/planner.rs: we have no crates/pc-gpu/src/plan/planner.rs; 1 more
-# photocraft  473b0a6d74e5  conflict        0  crates/pc-color/src/lib.rs
-# photocraft  3da8da995540  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/compose/src/adjust/tone.rs: we have no crates/pc-compose/src/adjust/tone.rs; crates/compose/tests/it/main.rs: we have no crates/pc-compose/tests/it/main.rs
-# photocraft  8d1a37a6f81d  refused         1  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/brush_cmds/mixer_live_tests.rs: we have no crates/pc-engine/src/cmd/brush_cmds/mixer_live_tests.rs; crates/paint/src/mixer/reference_tests.rs: we have no crates/pc-paint/src/mixer/reference_tests.rs
-# photocraft  7c850fb9b9e5  conflict        0  crates/pc-paint/src/dynamics.rs crates/pc-paint/src/lib.rs
-# photocraft  0a44e0fc94da  conflict        0  crates/pc-paint/src/lib.rs
-# photocraft  e45cbb106bf6  conflict        0  crates/pc-paint/src/lib.rs
-# photocraft  0e2e4a29835a  conflict        0  crates/pc-paint/src/lib.rs
-# photocraft  311ae8f46a43  conflict        0  crates/pc-paint/src/lib.rs
-# photocraft  6b728336b207  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/paint/src/render/reference.rs: we have no crates/pc-paint/src/render/reference.rs
-# photocraft  92bfcce4e3    clean           0  1 files
-# photocraft  aedf6224f040  refused         0  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/file_cmds/batch_run.rs: we have no crates/pc-engine/src/cmd/file_cmds/batch_run.rs
-# photocraft  687ded0284ce  conflict        0  crates/pc-automation/src/rpc.rs
-# photocraft  79ce13a573d9  conflict        0  crates/pc-automation/src/rpc.rs
-# photocraft  5fc50313ee    refused         2  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/file_cmds/export.rs: we have no crates/pc-engine/src/cmd/file_cmds/export.rs
-# photocraft  2f0ac3215f75  refused         1  cannot be applied without losing or guessing at our side; port by hand; crates/engine/src/cmd/artboard_cmds/file_types_tests.rs: we have no crates/pc-engine/src/cmd/artboard_cmds/file_types_tests.rs
-# photocraft  b1caae664d67  conflict        1  crates/pc-engine/src/artboard_cmds.rs
-# photocraft  cd253ee5d14e  merged          2  2 files
-# photocraft  006484af3650  refused         0  touches paths that cannot be ported automatically; crates/engine-core/src/bitmap_new_channel_tests.rs: not in docs/upstream-paths.toml; add it there; crates/engine-core/src/cmd/channel_cmds.rs: not in docs/upstream-paths.toml; add it there; crates/engine-core/src/lib.rs: not in docs/upstream-paths.toml; add it there; 1 more
-# photocraft  20ff6bc6052a  merged          1  1 files
-# photocraft  e31b356c63a6  clean           0  1 files
 # photocraft  481872835b    conflict        0  apps/local-image/src/linux_libs.rs
 # photocraft  0bb74aff0bcc  conflict        0  crates/pc-text/src/fonts.rs crates/pc-text/src/tests.rs

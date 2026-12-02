@@ -58,8 +58,8 @@
 //!     the row, after a port finished by hand and committed; --files names our files when the map
 //!     cannot place the commit's paths. Unknown arguments are an error.
 //! cargo xtask port-sample [--upstream-dir DIR] [--list FILE]
-//!     a real `port` of each commit of FILE (default docs/upstream/sample-69.txt, `<repo> <sha>`
-//!     per line) on a throwaway worktree of HEAD, printed as a table: clean, merged (three-way),
+//!     a real `port` of each commit of FILE (default docs/upstream/sample-unported.txt,
+//!     `<repo> <sha>` per line) on a throwaway worktree of HEAD, printed as a table: clean, merged (three-way),
 //!     conflict, refused or error, and files placed by following renames. Run it after each change
 //!     to `port` and compare with the file. Writes nothing to our branch or the clones; never fetches.
 //! cargo xtask upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV] [--by-file | --cosmetic | --shim | --list-upstream-only]
@@ -75,7 +75,7 @@
 //! cargo xtask upstream-report [--upstream-dir DIR] [--rows N]
 //!     markdown: each storytold upstream's commits past its review cutoff, as `port` would take
 //!     them (mapped, unmapped, skipped paths only, already ported); --rows lists only the oldest N
-//!     to port. Run weekly by .github/workflows/upstream-check.yml. Writes nothing.
+//!     to port. Run by .github/workflows/upstream-check.yml when started by hand. Writes nothing.
 //! cargo xtask upstream-fetch [--upstream-dir DIR]
 //!     clones each storytold upstream blob-less into DIR/<repo>, or fetches the clone already there.
 //! cargo xtask auto-port [--repo R] [--limit N] [--retry-needs-help] [--upstream-dir DIR] [--report DIR]
@@ -84,7 +84,15 @@
 //!     local branch auto-port/<repo> (cut from origin/main), and records the others in
 //!     docs/upstream/ledger/<repo>.tsv. Without --repo, every upstream with a review cutoff and an
 //!     [<repo>.auto] table in docs/upstream-paths.toml. Prints the report, each upstream's also to
-//!     DIR/<repo>.txt; never fetches or pushes. Exit 0 all handled, 4 some need help, 1 error.
+//!     DIR/<repo>.txt and, for the updater window, DIR/<repo>.json; never fetches or pushes.
+//!     Exit 0 all handled, 4 some need help, 1 error. Run by hand (the updater window or
+//!     scripts/auto-port-run.sh), never on a schedule.
+//! cargo xtask auto-port --preview [--json] [--repo R] [--limit N] [--upstream-dir DIR]
+//!     what the next run would leave of each commit (updates cleanly, patched with our add-ons,
+//!     needs manual review, not relevant, waiting on another change) and the packages it lands
+//!     in, by the run's rules with dry runs and no build; a table, or JSON for the updater
+//!     window. Writes nothing to the tree, index, refs, ledger or PORTS.md; caches in
+//!     target/upstream/preview/.
 //! cargo xtask assets
 //!     audit asset attribution rows and referenced licence files.
 //! cargo xtask tool-icons
@@ -659,6 +667,7 @@ const USAGE: &str = "usage: cargo xtask <task>
   upstream-report [--upstream-dir DIR] [--rows N]
   upstream-fetch [--upstream-dir DIR]
   auto-port [--repo R] [--limit N] [--retry-needs-help] [--upstream-dir DIR] [--report DIR]
+  auto-port --preview [--json] [--repo R] [--limit N] [--upstream-dir DIR]
   assets
   icons
   tool-icons
@@ -748,10 +757,8 @@ fn print_port(key: &str, verdict: &upstream::Verdict) {
         upstream::Outcome::Refused(why) => eprintln!("refused: {why}"),
         upstream::Outcome::NotTaken(paths) => println!("skipped, a feature we never took:\n  {}", paths.join("\n  ")),
         upstream::Outcome::Recorded { row } => println!("recorded in docs/PORTS.md:\n{row}"),
-        upstream::Outcome::Checked { row, failed: None } => println!("{row}\ngit apply --check: applies cleanly"),
-        upstream::Outcome::Checked { row, failed: Some(said) } => {
-            println!("{row}\ngit apply --check: does not apply cleanly (a real run merges three-way):\n{said}")
-        }
+        upstream::Outcome::Checked { row, failed: None } => println!("{row}\nmerges cleanly"),
+        upstream::Outcome::Checked { row, failed: Some(said) } => println!("{row}\na real run would leave conflicts:\n{said}"),
         upstream::Outcome::Applied { row, said } => {
             if !said.is_empty() {
                 eprintln!("{said}");

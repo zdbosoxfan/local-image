@@ -29,6 +29,17 @@ mod clone_sampling;
 mod content_aware_move;
 mod patch;
 pub use patch::preview as patch_preview;
+mod clone;
+mod dab;
+mod heal;
+mod sampling;
+#[cfg(test)]
+use clone::clone_sample;
+use clone::{clamp_samples, clone_stamp};
+use dab::{color_dab, per_dab, tone_range, tone_stroke};
+use heal::{heal_region, healing_brush, history_brush, spot_healing};
+use sampling::{AllLayers, sample, sample_all_layers, sample_layers};
+pub(crate) use sampling::{SampleLayers, composite_region};
 
 fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
     EngineError::BadParams { cmd: cmd.into(), msg: msg.into() }
@@ -192,53 +203,6 @@ fn damage_json(r: Rect) -> Value {
     json!([r.x0, r.y0, r.width(), r.height()])
 }
 
-// Sampling sources
-
-/// Which pixels Clone Stamp / Healing Brush sample.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SampleLayers {
-    Current,
-    CurrentAndBelow,
-    All,
-}
-
-fn sample_layers(p: &Value, cmd: &str) -> Result<SampleLayers> {
-    match string(p, "sampleLayer", "current") {
-        "current" => Ok(SampleLayers::Current),
-        "currentAndBelow" => Ok(SampleLayers::CurrentAndBelow),
-        "all" => Ok(SampleLayers::All),
-        o => Err(bad(cmd, format!("unknown sampleLayer `{o}` (current|currentAndBelow|all)"))),
-    }
-}
-
-/// Composite pixels of `rect` in `fmt` (native channels): the whole document, or the target layer
-/// and everything below it.
-fn composite_region(pre: &Document, id: Option<LayerId>, which: SampleLayers, rect: Rect, fmt: PixelFormat) -> Region {
-    let mut doc = pre.clone();
-    if which == SampleLayers::CurrentAndBelow
-        && let Some(id) = id
-    {
-        // Hide everything composited after (above) the target in the bottom-to-top walk.
-        let walk: Vec<(Vec<usize>, LayerId)> = pre.walk().into_iter().map(|(p, _, l)| (p, l.id)).collect();
-        if let Some(pos) = walk.iter().position(|(_, l)| *l == id) {
-            for (path, _) in &walk[pos + 1..] {
-                if let Some(l) = doc.layer_at_mut(path) {
-                    l.visible = false;
-                }
-            }
-        }
-    }
-    let buf = photocraft_compose::render(&doc, rect);
-    let n = fmt.channels();
-    let mut out = Region::new(rect, n);
-    let mut enc = [0.0f32; 8];
-    for (i, px) in buf.px.iter().enumerate() {
-        from_rgba_into(&fmt, *px, &mut enc);
-        out.data[i * n..(i + 1) * n].copy_from_slice(&enc[..n]);
-    }
-    out
-}
-
 /// local-image: what shows under layer `id` at `rect`, in `fmt` (native channels): the layers
 /// below it composited, without it and anything above it.
 pub(crate) fn composite_under(pre: &Document, id: LayerId, rect: Rect, fmt: PixelFormat) -> Region {
@@ -249,160 +213,8 @@ pub(crate) fn composite_under(pre: &Document, id: LayerId, rect: Rect, fmt: Pixe
     composite_region(&doc, Some(id), SampleLayers::CurrentAndBelow, rect, fmt)
 }
 
-/// Pixels to sample at `rect` (document coordinates, already offset to the source position).
-fn sample(pre: &Document, id: Option<LayerId>, surf: &Surface, which: SampleLayers, rect: Rect) -> Region {
-    match which {
-        SampleLayers::Current => Region::read(surf, rect),
-        _ => composite_region(pre, id, which, rect, surf.format()),
-    }
-}
-
-/// Where a clone stroke samples: `offset` / `source` params, else the active Clone Source slot,
-/// with the slot's (or the call's) scale, rotation and flips (see `presets::clone_source`).
-fn clone_mapping(s: &Session, p: &Value, stroke: &Stroke, cmd: &str) -> Result<crate::presets::clone_source::Mapping> {
-    let f = stroke.points[0];
-    crate::presets::clone_source::resolve(s, p, (f.x, f.y), cmd)
-}
-
 /// Most source pixels one clone sample may read (an 8192 x 8192 window); real strokes stay far below.
 const MAX_CLONE_SOURCE_PIXELS: u64 = 1 << 26;
-
-/// Source pixels for destination `rect`: a translated read, or a bilinear resample when the
-/// clone source is scaled, rotated or flipped.
-fn clone_sample(
-    pre: &Document,
-    id: Option<LayerId>,
-    surf: &Surface,
-    which: SampleLayers,
-    source: &clone_sampling::CloneFrom,
-    rect: Rect,
-    map: &crate::presets::clone_source::Mapping,
-    cmd: &str,
-) -> Result<Region> {
-    if map.is_translation() {
-        let off = map.offset();
-        let src = rect.translate(off.0, off.1);
-        // Upstream af3c99d8 (#1111): `translate` saturates at the i32 edges, so a far source yields
-        // a window smaller than `rect`; relabelling that as `rect` would index past the sampled pixels.
-        if src.width() != rect.width() || src.height() != rect.height() {
-            return Err(bad(cmd, format!("source offset [{}, {}] is too far: the sample window leaves the coordinate range", off.0, off.1)));
-        }
-        let mut r = source.sample(pre, id, surf, which, src, cmd)?;
-        r.rect = rect;
-        return Ok(r);
-    }
-    // A small W/H scale makes the source window enormous for a bounded destination: refuse it
-    // before the dense read allocates it.
-    let sr = map.source_rect(rect);
-    if u64::from(sr.width()) * u64::from(sr.height()) > MAX_CLONE_SOURCE_PIXELS {
-        return Err(bad(cmd, "the scaled clone source covers too large an area; raise the clone source's W/H or use a smaller brush"));
-    }
-    let src = source.sample(pre, id, surf, which, sr, cmd)?;
-    Ok(crate::presets::clone_source::resample(&src, rect, map, alpha_index(&source.sample_format(surf))))
-}
-
-/// Result JSON shared by Clone Stamp and Healing Brush: the offset used and where the next stroke
-/// should sample from if the UI keeps Photoshop's "Aligned" semantics.
-fn clone_result(dmg: Rect, off: (i32, i32), aligned: bool, p: &Value, stroke: &Stroke) -> Value {
-    let f = stroke.points[0];
-    let source = point(p, "source").unwrap_or((f.x + off.0 as f64, f.y + off.1 as f64));
-    // Aligned: the offset persists (next stroke samples at its own first point + offset).
-    // Non-aligned: every stroke restarts at the original source point.
-    json!({ "damage": damage_json(dmg), "offset": [off.0, off.1], "aligned": aligned, "nextSource": if aligned { Value::Null } else { json!([source.0, source.1]) } })
-}
-
-fn blend_param(p: &Value, cmd: &str) -> Result<BlendMode> {
-    match p.get("mode").and_then(Value::as_str) {
-        None => Ok(BlendMode::Normal),
-        Some(m) => blend_from_str(m).ok_or_else(|| bad(cmd, format!("unknown blend mode `{m}`"))),
-    }
-}
-
-/// Clamp results into the storable range: integer depths to 0..1, float depths only below at 0;
-/// alpha always 0..1.
-fn clamp_samples(fmt: &PixelFormat, data: &mut [f32]) {
-    let n = fmt.channels();
-    let a = alpha_index(fmt);
-    let float = fmt.sample == SampleType::F32;
-    for px in data.chunks_exact_mut(n) {
-        for (c, v) in px.iter_mut().enumerate() {
-            *v = if Some(c) == a || !float { v.clamp(0.0, 1.0) } else { v.max(0.0) };
-        }
-    }
-}
-
-// Clone Stamp / Healing Brush / History Brush
-
-fn clone_stamp(s: &mut Session, p: &Value) -> Result<Value> {
-    const CMD: &str = "paint.cloneStamp";
-    let (stroke, id) = parse_brush(s, p, CMD)?;
-    reject_huge_stroke(CMD, &stroke)?;
-    let which = sample_layers(p, CMD)?;
-    let mode = blend_param(p, CMD)?;
-    let aligned = flag(p, "aligned", true);
-    let seamless = flag(p, "seamless", false);
-    let source = clone_sampling::resolve(s, p, CMD)?;
-    let map = clone_mapping(s, p, &stroke, CMD)?;
-    let off = map.offset();
-    let dmg = run_stroke(s, "Clone Stamp", id, p, |pre, surf, sel, lock| {
-        let (bounds, cov) = coverage(CMD, &stroke)?;
-        if seamless {
-            // local-image: Seamless: the cloned pixels take the colour around the stroke (mean
-            // value coordinates), as GIMP's seamless clone.
-            let (g, cov) = pad_coverage(bounds, &cov, 2);
-            let (fmt, native) = (source.sample_format(surf), surf.format());
-            let src = clone_sample(pre, id, surf, which, &source, g, &map, CMD)?;
-            let dst = if which == SampleLayers::Current { Region::read(surf, g) } else { composite_region(pre, id, which, g, native) };
-            let dst = if fmt.alpha && !native.alpha { clone_sampling::opaque_alpha(dst, native) } else { dst };
-            let mask: Vec<bool> = cov.iter().map(|c| *c > 0.0).collect();
-            let paint = mvc_region(&fmt, &src, &dst, &mask);
-            return Ok(clone_sampling::apply_clone_coverage(surf, g, &cov, stroke.brush.opacity, sel, lock, &paint, mode));
-        }
-        // Samples come from the pre-stroke state, so pixels painted earlier in the stroke are never re-cloned.
-        let paint = clone_sample(pre, id, surf, which, &source, bounds, &map, CMD)?;
-        Ok(clone_sampling::apply_clone_coverage(surf, bounds, &cov, stroke.brush.opacity, sel, lock, &paint, mode))
-    })?;
-    crate::presets::clone_source::remember_mapping(s, p, &map);
-    Ok(clone_result(dmg, off, aligned, p, &stroke))
-}
-
-/// Grow a stroke's coverage map by `m` pixels of zero coverage (a Dirichlet boundary for the solve).
-fn pad_coverage(bounds: Rect, cov: &[f32], m: i32) -> (Rect, Vec<f32>) {
-    let g = bounds.inflate(m);
-    let (w, gw) = (bounds.width() as usize, g.width() as usize);
-    let mut out = vec![0.0f32; gw * g.height() as usize];
-    for (i, c) in cov.iter().enumerate() {
-        let (x, y) = (i % w + m as usize, i / w + m as usize);
-        out[y * gw + x] = *c;
-    }
-    (g, out)
-}
-
-/// Seamless-clone `src` into `dst` over the mask (both regions cover the same rect). The solve runs
-/// only on the mask's bounding box plus a one-pixel Dirichlet ring; the rest is `dst`.
-fn heal_region(fmt: &PixelFormat, src: &Region, dst: &Region, mask: &[bool]) -> Region {
-    let w = dst.width();
-    let bbox = mask.iter().enumerate().filter(|(_, m)| **m).fold(Rect::EMPTY, |r, (i, _)| {
-        let (x, y) = (dst.rect.x0 + (i % w) as i32, dst.rect.y0 + (i / w) as i32);
-        r.union(&Rect::new(x, y, x + 1, y + 1))
-    });
-    let mut out = dst.clone();
-    if bbox.is_empty() {
-        return out;
-    }
-    let r = bbox.inflate(1).intersect(&dst.rect);
-    let (s, d) = (src.crop(r), dst.crop(r));
-    let m: Vec<bool> = (r.y0..r.y1).flat_map(|y| (r.x0..r.x1).map(move |x| (x, y))).map(|(x, y)| mask[dst.index(x, y)]).collect();
-    let mut data = poisson::seamless_clone(d.width(), d.height(), d.ch, &s.data, &d.data, &m);
-    clamp_samples(fmt, &mut data);
-    let (n, rw) = (dst.ch, r.width() as usize);
-    for y in r.y0..r.y1 {
-        let o = out.index(r.x0, y) * n;
-        let i = (y - r.y0) as usize * rw * n;
-        out.data[o..o + rw * n].copy_from_slice(&data[i..i + rw * n]);
-    }
-    out
-}
 
 /// local-image: [`heal_region`] with mean value coordinates (Farbman et al. 2009, see
 /// `photocraft_algo::seamless`): `src` plus the interpolated border mismatch, over the mask. The
@@ -433,207 +245,6 @@ pub(crate) fn mvc_region(fmt: &PixelFormat, src: &Region, dst: &Region, mask: &[
     out
 }
 
-fn healing_brush(s: &mut Session, p: &Value) -> Result<Value> {
-    const CMD: &str = "paint.healingBrush";
-    let (stroke, id) = parse_brush(s, p, CMD)?;
-    reject_huge_stroke(CMD, &stroke)?;
-    let which = sample_layers(p, CMD)?;
-    let mode = blend_param(p, CMD)?;
-    let aligned = flag(p, "aligned", true);
-    let source = clone_sampling::resolve(s, p, CMD)?;
-    let map = clone_mapping(s, p, &stroke, CMD)?;
-    let off = map.offset();
-    let dmg = run_stroke(s, "Healing Brush", id, p, |pre, surf, sel, lock| {
-        let (bounds, cov) = coverage(CMD, &stroke)?;
-        let (g, cov) = pad_coverage(bounds, &cov, 2);
-        let (fmt, native) = (source.sample_format(surf), surf.format());
-        let src = clone_sample(pre, id, surf, which, &source, g, &map, CMD)?;
-        // The destination the texture is fitted to: the layer itself, or what the user sees when
-        // sampling several layers (so healing onto an empty layer matches the composite).
-        let dst = if which == SampleLayers::Current { Region::read(surf, g) } else { composite_region(pre, id, which, g, native) };
-        let dst = if fmt.alpha && !native.alpha { clone_sampling::opaque_alpha(dst, native) } else { dst };
-        let mask: Vec<bool> = cov.iter().map(|c| *c > 0.0).collect();
-        let healed = heal_region(&fmt, &src, &dst, &mask);
-        Ok(clone_sampling::apply_clone_coverage(surf, g, &cov, stroke.brush.opacity, sel, lock, &healed, mode))
-    })?;
-    crate::presets::clone_source::remember_mapping(s, p, &map);
-    Ok(clone_result(dmg, off, aligned, p, &stroke))
-}
-
-fn history_brush(s: &mut Session, p: &Value) -> Result<Value> {
-    const CMD: &str = "paint.historyBrush";
-    let (stroke, id) = parse_brush(s, p, CMD)?;
-    reject_huge_stroke(CMD, &stroke)?;
-    let mode = blend_param(p, CMD)?;
-    let st = s.active().ok_or(EngineError::NoDocument)?;
-    let explicit = p.get("state").and_then(Value::as_u64).map(|v| v as usize);
-    let source_doc = match explicit {
-        Some(i) if i == st.history.past_len() => st.doc.clone(),
-        Some(i) => st.history.state(i).ok_or_else(|| bad(CMD, format!("no history state {i} (0..={})", st.history.past_len())))?,
-        // Default: the oldest state still held (the "Open" snapshot unless it was trimmed).
-        None => st.history.state(0).unwrap_or_else(|| st.doc.clone()),
-    };
-    // The same target (pixels, mask, channel) as it was in that state.
-    let src_surface = crate::channel_cmds::read_target_surface(&source_doc, id, p)
-        .cloned()
-        .map_err(|_| EngineError::Other("the target did not exist (as pixels, a mask or a channel) in that history state".into()))?;
-    let dmg = run_stroke(s, "History Brush", id, p, |_, surf, sel, lock| {
-        let fmt = surf.format();
-        let src = if src_surface.format() == fmt { src_surface } else { src_surface.convert(fmt) };
-        let (bounds, cov) = coverage(CMD, &stroke)?;
-        let paint = Region::read(&src, bounds);
-        Ok(restore_coverage(surf, bounds, &cov, stroke.brush.opacity, sel, lock, &paint, mode))
-    })?;
-    Ok(json!({ "damage": damage_json(dmg) }))
-}
-
-// Spot Healing
-
-/// Dilate a mask by `r` pixels (square structuring element).
-fn dilate(w: usize, h: usize, m: &[bool], r: usize) -> Vec<bool> {
-    let mut tmp = vec![false; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            if m[y * w + x] {
-                for xx in x.saturating_sub(r)..(x + r + 1).min(w) {
-                    tmp[y * w + xx] = true;
-                }
-            }
-        }
-    }
-    let mut out = vec![false; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            if tmp[y * w + x] {
-                for yy in y.saturating_sub(r)..(y + r + 1).min(h) {
-                    out[yy * w + x] = true;
-                }
-            }
-        }
-    }
-    out
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SpotType {
-    ContentAware,
-    CreateTexture,
-    ProximityMatch,
-}
-
-/// Fill the stroke area with no source, then gradient-domain blend it into its surroundings. With
-/// `all` (Sample All Layers) it heals what is visible, so it works on an empty layer above the image.
-fn spot_heal_surface(surf: &mut Surface, pre: &Document, stroke: &Stroke, kind: SpotType, all: bool, sel: Option<&Surface>, lock: bool) -> Result<Rect> {
-    let (bounds, cov) = coverage("paint.spotHealing", stroke)?;
-    let size = stroke.brush.size;
-    // local-image: look much further for matching texture (was size + 8 px, which pasted
-    // unrelated texture into anything larger than a blemish).
-    let margin = ((size.max(8.0) * 3.0).ceil() as i32).clamp(48, 600);
-    let region_rect = bounds.inflate(margin).intersect(&pre.bounds());
-    if region_rect.is_empty() {
-        return Ok(Rect::EMPTY);
-    }
-    let fmt = surf.format();
-    let img = if all { composite_region(pre, None, SampleLayers::All, region_rect, fmt) } else { Region::read(surf, region_rect) };
-    let (w, h, ch) = (img.width(), img.height(), img.ch);
-    let bw = bounds.width() as usize;
-    let mut stroke_cov = vec![0.0f32; w * h];
-    for (i, c) in cov.iter().enumerate() {
-        let (x, y) = (bounds.x0 + (i % bw) as i32, bounds.y0 + (i / bw) as i32);
-        if region_rect.contains(x, y) {
-            stroke_cov[img.index(x, y)] = *c;
-        }
-    }
-    let hole: Vec<bool> = stroke_cov.iter().map(|c| *c > 0.0).collect();
-    if !hole.iter().any(|h| *h) {
-        return Ok(Rect::EMPTY);
-    }
-    // Synthesise over a slightly larger domain than the Poisson region, so the solve's boundary pixels
-    // carry synthesised values that differ from the untouched surroundings: that mismatch is what the
-    // membrane corrects (otherwise the Dirichlet data would be all zero and the blend a no-op).
-    let domain = dilate(w, h, &hole, 2);
-    let heal_mask = dilate(w, h, &hole, 1);
-    let content_aware =
-        |img: &[f32]| inpaint::complete(w, h, ch, img, &domain, &CompleteParams::default()).unwrap_or_else(|| poisson::membrane_fill(w, h, ch, img, &domain));
-    let filled = match kind {
-        SpotType::ContentAware => content_aware(&img.data),
-        SpotType::CreateTexture => inpaint::synthesize(w, h, ch, &img.data, &domain, (size / 4.0).clamp(6.0, 32.0) as usize, 0x5eed),
-        SpotType::ProximityMatch => {
-            let ring = (size / 8.0).clamp(3.0, 16.0) as usize;
-            match inpaint::best_offset(w, h, ch, &img.data, &domain, ring, margin) {
-                Some((dx, dy)) => {
-                    let mut out = img.data.clone();
-                    for y in 0..h {
-                        for x in 0..w {
-                            if domain[y * w + x] {
-                                let (i, j) = ((y * w + x) * ch, (((y as i32 + dy) as usize) * w + (x as i32 + dx) as usize) * ch);
-                                out.copy_within(j..j + ch, i);
-                            }
-                        }
-                    }
-                    out
-                }
-                None => content_aware(&img.data),
-            }
-        }
-    };
-    let src = Region { rect: region_rect, ch, data: filled };
-    let healed = heal_region(&fmt, &src, &img, &heal_mask);
-    let dmg = bounds.intersect(&region_rect);
-    let dmg_cov: Vec<f32> = (dmg.y0..dmg.y1).flat_map(|y| (dmg.x0..dmg.x1).map(move |x| (x, y))).map(|(x, y)| stroke_cov[img.index(x, y)]).collect();
-    Ok(apply_coverage(surf, dmg, &dmg_cov, stroke.brush.opacity, sel, lock, &healed, BlendMode::Normal))
-}
-
-fn spot_healing(s: &mut Session, p: &Value) -> Result<Value> {
-    const CMD: &str = "paint.spotHealing";
-    let (stroke, id) = parse_brush(s, p, CMD)?;
-    reject_huge_stroke(CMD, &stroke)?;
-    let kind = match string(p, "type", "contentAware") {
-        "contentAware" => SpotType::ContentAware,
-        "createTexture" => SpotType::CreateTexture,
-        "proximityMatch" => SpotType::ProximityMatch,
-        o => return Err(bad(CMD, format!("unknown type `{o}` (contentAware|createTexture|proximityMatch)"))),
-    };
-    let all = sample_all_layers(p);
-    let dmg = run_stroke(s, "Spot Healing Brush", id, p, |pre, surf, sel, lock| spot_heal_surface(surf, pre, &stroke, kind, all, sel, lock))?;
-    Ok(json!({ "damage": damage_json(dmg) }))
-}
-
-// Toning (Dodge / Burn / Sponge) and focus (Blur / Sharpen), Smudge
-
-/// Per-dab strength such that one pass over a point totals roughly `e`, whatever the spacing
-/// (about `1/spacing` dabs overlap each point on the stroke's centre line).
-#[inline]
-fn per_dab(e: f32, spacing: f32) -> f32 {
-    1.0 - (1.0 - e.clamp(0.0, 1.0)).powf(spacing.clamp(0.01, 1.0))
-}
-
-/// Apply an RGB colour transform `f(rgb, strength)` to each covered pixel of a dab (through straight
-/// RGBA, so it works for Gray/CMYK/Lab too; untouched pixels are never round-tripped).
-fn color_dab(fmt: &PixelFormat, work: &mut Region, fp: &Footprint, strength: f32, spacing: f32, f: impl Fn([f32; 3], f32) -> [f32; 3]) {
-    let r = fp.rect.intersect(&work.rect);
-    let n = fmt.channels();
-    let mut enc = [0.0f32; 8];
-    for y in r.y0..r.y1 {
-        for x in r.x0..r.x1 {
-            let k = per_dab(fp.at(x, y) * strength, spacing);
-            if k <= 0.0 {
-                continue;
-            }
-            let px = work.px_mut(x, y);
-            let rgba = to_rgba(fmt, px);
-            let o = f([rgba[0], rgba[1], rgba[2]], k);
-            from_rgba_into(fmt, [o[0], o[1], o[2], rgba[3]], &mut enc);
-            let a = alpha_index(fmt);
-            for c in 0..n {
-                if Some(c) != a {
-                    px[c] = enc[c];
-                }
-            }
-        }
-    }
-}
-
 /// Dodge or Burn of a 32-bit colour with the curve the other bit depths use, except that light above
 /// white isn't clipped: Protect Tones scales such a colour to its new luma without gamut
 /// compression, which would pull it back to 1.0 (#12687, #12674). Such a colour whose luma isn't
@@ -651,77 +262,6 @@ fn dodge_burn_float(c: [f32; 3], e: f32, range: ToneRange, burn: bool, protect: 
         return dodge_burn(c, e, range, burn, false);
     }
     dodge_burn(c, e, range, burn, protect)
-}
-
-/// Dodge and Burn: a stroke tones each pixel once, from its original colour, mixed in by the
-/// stroke's coverage there (`toned` is the full-exposure colour). Dabs build up coverage as in a
-/// brush stroke, capped at full coverage, so Exposure caps a stroke the way Opacity caps a paint
-/// stroke: overlapping dabs and passes within one stroke don't compound the tone curve, and a
-/// new stroke builds on the last.
-fn tone_stroke(fmt: PixelFormat, toned: impl Fn([f32; 3]) -> [f32; 3]) -> impl FnMut(&mut Region, &Footprint) {
-    /// Side of the cells that remember, per touched pixel, the coverage applied so far and the
-    /// original pixel (copied from the working pixels the first time a dab reaches it). Dense
-    /// cells rather than a map per pixel: a map lookup per covered pixel made long strokes with
-    /// large brushes over ten times slower.
-    const CELL: i32 = 64;
-    struct Cell {
-        cov: Vec<f32>,
-        orig: Vec<f32>,
-    }
-    let mut cells: std::collections::HashMap<(i32, i32), Cell> = std::collections::HashMap::new();
-    let a = alpha_index(&fmt);
-    let n = fmt.channels();
-    move |work: &mut Region, fp: &Footprint| {
-        let r = fp.rect.intersect(&work.rect);
-        if r.is_empty() {
-            return;
-        }
-        let mut enc = [0.0f32; 8];
-        for cy in r.y0.div_euclid(CELL)..=(r.y1 - 1).div_euclid(CELL) {
-            for cx in r.x0.div_euclid(CELL)..=(r.x1 - 1).div_euclid(CELL) {
-                let cr = Rect::new(cx * CELL, cy * CELL, cx * CELL + CELL, cy * CELL + CELL);
-                let part = r.intersect(&cr);
-                if part.is_empty() {
-                    continue;
-                }
-                let len = (CELL * CELL) as usize;
-                // Coverage -1: not touched yet, so `orig` isn't filled in for that pixel.
-                let cell = cells.entry((cx, cy)).or_insert_with(|| Cell { cov: vec![-1.0; len], orig: vec![0.0; len * n] });
-                for y in part.y0..part.y1 {
-                    for x in part.x0..part.x1 {
-                        let k = fp.at(x, y).clamp(0.0, 1.0);
-                        if k <= 0.0 {
-                            continue;
-                        }
-                        let i = ((y - cr.y0) * CELL + (x - cr.x0)) as usize;
-                        let (Some(prev), Some(src)) = (cell.cov.get_mut(i), cell.orig.get_mut(i * n..i * n + n)) else { continue };
-                        if *prev < 0.0 {
-                            // First touch: the working pixel is still the original.
-                            src.copy_from_slice(work.px(x, y));
-                            *prev = 0.0;
-                        }
-                        // Dabs build up the stroke's coverage as a brush stroke's do (flow), up
-                        // to full coverage; the tone is applied once, from the original.
-                        let k = *prev + k * (1.0 - *prev);
-                        if k <= *prev {
-                            continue;
-                        }
-                        *prev = k;
-                        let o = to_rgba(&fmt, src);
-                        let t = toned([o[0], o[1], o[2]]);
-                        let m = [o[0] + (t[0] - o[0]) * k, o[1] + (t[1] - o[1]) * k, o[2] + (t[2] - o[2]) * k];
-                        from_rgba_into(&fmt, [m[0], m[1], m[2], o[3]], &mut enc);
-                        let px = work.px_mut(x, y);
-                        for c in 0..n {
-                            if Some(c) != a {
-                                px[c] = enc[c];
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// Strength of [`linear_midtones`] per unit of Exposure.
@@ -745,15 +285,6 @@ fn linear_midtones(v: f32, e: f32, burn: bool) -> f32 {
 /// The 32-bit reference was measured at Exposure 50 % only (#12687, #12674); other exposures keep
 /// the gamma curve.
 const MEASURED_LINEAR_EXPOSURE: f32 = 0.5;
-
-fn tone_range(p: &Value, cmd: &str) -> Result<ToneRange> {
-    match string(p, "range", "midtones") {
-        "shadows" => Ok(ToneRange::Shadows),
-        "midtones" => Ok(ToneRange::Midtones),
-        "highlights" => Ok(ToneRange::Highlights),
-        o => Err(bad(cmd, format!("unknown range `{o}` (shadows|midtones|highlights)"))),
-    }
-}
 
 fn dodge_burn_cmd(s: &mut Session, p: &Value, burn: bool) -> Result<Value> {
     let cmd = if burn { "paint.burn" } else { "paint.dodge" };
@@ -810,45 +341,6 @@ fn sponge_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         apply_dab_stroke(surf, &stroke, sel, lock, 0, |work, fp| color_dab(&fmt, work, fp, 0.5, sp, tone)).map_err(|e| bad(CMD, e.to_string()))
     })?;
     Ok(json!({ "damage": damage_json(dmg) }))
-}
-
-/// "Sample All Layers" for Spot Healing, Blur, Sharpen and Smudge (layer pixels only: a mask or
-/// channel has nothing to sample from other layers).
-fn sample_all_layers(p: &Value) -> bool {
-    flag(p, "sampleAllLayers", false) && targets_pixels(p)
-}
-
-/// Sample All Layers for the sequential-dab tools: each dab's effect runs on a copy of the visible
-/// composite (kept across dabs, so a dab sees the earlier ones), and the result is laid onto the
-/// layer under the dab. An empty layer above the image so picks up the blurred or smudged picture,
-/// and pixels the effect didn't change look as before (they are what was already visible).
-struct AllLayers<'a> {
-    pre: &'a Document,
-    fmt: PixelFormat,
-    visible: Option<Region>,
-}
-
-impl<'a> AllLayers<'a> {
-    fn new(pre: &'a Document, fmt: PixelFormat) -> Self {
-        Self { pre, fmt, visible: None }
-    }
-
-    fn dab(&mut self, work: &mut Region, fp: &Footprint, effect: impl FnOnce(&mut Region, &Footprint)) {
-        let (pre, fmt) = (self.pre, self.fmt);
-        let visible = self.visible.get_or_insert_with(|| composite_region(pre, None, SampleLayers::All, work.rect, fmt));
-        if visible.rect != work.rect || visible.ch != work.ch {
-            return effect(work, fp);
-        }
-        effect(visible, fp);
-        let r = fp.rect.intersect(&work.rect);
-        for y in r.y0..r.y1 {
-            for x in r.x0..r.x1 {
-                if fp.at(x, y) > 0.0 {
-                    work.px_mut(x, y).copy_from_slice(visible.px(x, y));
-                }
-            }
-        }
-    }
 }
 
 /// Blur (`sharpen = false`) or Sharpen each dab's footprint in the working copy.

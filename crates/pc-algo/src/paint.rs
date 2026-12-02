@@ -140,8 +140,8 @@ pub fn paint_gradient(
     dither: bool,
     selection: Option<&Surface>,
 ) {
-    // 16-bit documents get no dither noise: Photoshop's dither on and off give the same smooth
-    // ramp there. 8 and 32 bit keep the one 8-bit step of noise.
+    // 16-bit documents get no dither noise: the reference's dither on and off give the same
+    // smooth ramp there (#17544). 8 and 32 bit keep the one 8-bit step of noise.
     let dither = dither && s.format().sample != photocraft_color::SampleType::U16;
     composite_area(
         s,

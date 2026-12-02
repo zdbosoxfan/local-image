@@ -596,7 +596,7 @@ fn parse_lock(text: &str) -> Result<Vec<LockPackage>> {
 pub(crate) fn member_manifests(root: &Path) -> HashMap<String, PathBuf> {
     let mut out = HashMap::new();
     let mut dirs: Vec<PathBuf> = vec![root.join("xtask")];
-    for parent in ["crates", "apps"] {
+    for parent in ["crates", "apps", "tools"] {
         dirs.extend(std::fs::read_dir(root.join(parent)).into_iter().flatten().flatten().map(|e| e.path()));
     }
     for d in dirs {

@@ -1,8 +1,24 @@
 //! Dates without a date crate.
 
-/// Today's UTC date, `YYYY-MM-DD`: days since the epoch to y-m-d (civil-from-days).
+/// Today's UTC date, `YYYY-MM-DD`.
 pub fn utc_date() -> String {
-    let days = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) / 86_400) as i64;
+    date_of(now_secs())
+}
+
+/// The UTC time now, `YYYY-MM-DDTHH:MM:SSZ`.
+pub fn utc_timestamp() -> String {
+    let secs = now_secs();
+    let day = secs % 86_400;
+    format!("{}T{:02}:{:02}:{:02}Z", date_of(secs), day / 3600, day / 60 % 60, day % 60)
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// The UTC date of `secs` since the epoch: days since the epoch to y-m-d (civil-from-days).
+fn date_of(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
