@@ -1147,6 +1147,8 @@ fn dual_illuminant_wb_and_dcp_inside_gpu_render() {
             s.light.exposure = exposure;
             check(&format!("look table at {exposure} EV, DCP {use_profile}"), &src, &info, &s, &req);
             let cached = gpu_render(&src, &info, &s, &req, Some(&stages));
+            let host = lightcraft_gpu::last_cpu_stages();
+            assert!(!host.contains(&"linear stage"), "an exposure drag with a DCP ran the linear stage on the host: {host:?}");
             let fresh = gpu_render(&src, &info, &s, &req, None);
             assert_eq!(cached.data, fresh.data, "exposure/look table cache invalidation");
         }
