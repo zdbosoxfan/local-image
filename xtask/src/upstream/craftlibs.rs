@@ -1,6 +1,8 @@
 //! `cargo xtask craft-libs-sync`: rebases our craft-libs fork's patches onto upstream craft-libs
 //! and, when the fork's tests and ours pass, moves every craft-libs pin in the root Cargo.toml to
-//! the rebased tip, as one commit on the local branch `auto-port/craft-libs`.
+//! the rebased tip, as one commit on the local branch `auto-port/craft-libs-pins`. It is not
+//! `auto-port/craft-libs`: `auto-port` owns that branch for the ports into pc-codecs and
+//! pc-affinity, which are not in the fork.
 //!
 //! The fork clone (`--fork-dir`) has the fork as `origin` and storytold/craft-libs as `upstream`,
 //! both fetched beforehand: like the other upstream tools this one never fetches. It never pushes
@@ -27,7 +29,7 @@ const UPSTREAM_MAIN: &str = "upstream/main";
 /// The fork branch that receives the rebased patches.
 const NEXT: &str = "local-image-next";
 /// Our branch that receives the pin bump, and the commit it starts from.
-const BRANCH: &str = "auto-port/craft-libs";
+const BRANCH: &str = "auto-port/craft-libs-pins";
 const BASE: &str = "origin/main";
 const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 /// Members tested with the fork's users although they reach the fork only through another member:

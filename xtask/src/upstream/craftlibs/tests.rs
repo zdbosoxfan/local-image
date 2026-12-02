@@ -164,6 +164,21 @@ fn call(line: &str) -> (String, Vec<&str>) {
 }
 
 #[test]
+fn a_sync_leaves_the_auto_port_branch_of_craft_libs_alone() {
+    let f = Fixture::new("craftlibs-auto-port-branch");
+    let ports = "auto-port/craft-libs";
+    write_file(&f.ours, "crates/pc-codecs/src/lib.rs", "ported\n");
+    let port = commit_all(&f.ours, "Port craft-libs 0123456789ab: Fix codecs");
+    git(&f.ours, &["branch", ports, &port]);
+    git(&f.ours, &["reset", "--quiet", "--hard", "HEAD^"]);
+    f.upstream_commits(&psd("fast()", ""));
+
+    let (result, _) = f.sync(None);
+    assert!(matches!(result.unwrap(), Synced::Bumped(_)));
+    assert_eq!(git(&f.ours, &["rev-parse", ports]), port, "auto-port's branch keeps its port");
+}
+
+#[test]
 fn a_clean_rebase_moves_every_pin_to_the_rebased_tip_on_our_branch() {
     let f = Fixture::new("craftlibs-clean");
     let onto = f.upstream_commits(&psd("fast()", ""));
