@@ -358,3 +358,28 @@ fn moving_a_layer_to_another_artboard_keeps_its_place_on_the_board() {
     s.execute("layer.moveTo", json!({"layer": red.0, "target": a.0, "position": "into"})).unwrap();
     assert_eq!((doc(&s).artboard_of(red), content(&s)), (Some(a), locked_at), "a locked layer stays put");
 }
+
+/// #10258: with the active layer on an artboard (the board, or a layer inside it), Select All
+/// selects that board, as Photoshop does; with no artboard involved, the whole canvas.
+#[test]
+fn select_all_selects_the_active_artboard() {
+    let mut s = session(8);
+    add_square(&mut s, Rect::new(10, 10, 30, 30), [1.0, 0.0, 0.0, 1.0]);
+    let first = LayerId(s.execute("layer.new.artboardFromLayers", json!({"name": "Board"})).unwrap()["layer"].as_u64().unwrap());
+    s.execute("layer.artboard.set", json!({"width": 40, "height": 40})).unwrap();
+    let r = s.execute("layer.new.artboard", json!({"rect": [150, 10, 40, 40]})).unwrap();
+    let second = LayerId(r["layer"].as_u64().unwrap());
+    let selected = |s: &Session, x: i32, y: i32| doc(s).selection.as_ref().map_or(0.0, |m| m.sample_channel(x, y, 0));
+    let inner = doc(&s).layer(first).unwrap().children().and_then(|c| c.first()).map(|l| l.id).unwrap();
+    for (layer, inside, outside) in [(second, (155, 15), (15, 15)), (first, (15, 15), (155, 15)), (inner, (15, 15), (155, 15))] {
+        s.execute("layer.select", json!({"layer": layer.0, "mode": "replace"})).unwrap();
+        s.execute("select.all", json!({})).unwrap();
+        assert_eq!((selected(&s, inside.0, inside.1), selected(&s, outside.0, outside.1)), (1.0, 0.0), "{layer:?}");
+        assert_eq!(selected(&s, 100, 15), 0.0, "{layer:?}: not the gap between the boards");
+    }
+    // A document without artboards selects its whole canvas.
+    let mut plain = session(8);
+    plain.execute("select.all", json!({})).unwrap();
+    let (w, h) = (doc(&plain).size.width as i32, doc(&plain).size.height as i32);
+    assert_eq!((selected(&plain, 0, 0), selected(&plain, w - 1, h - 1)), (1.0, 1.0));
+}
