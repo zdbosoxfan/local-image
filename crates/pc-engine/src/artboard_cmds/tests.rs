@@ -85,6 +85,48 @@ fn from_layers_and_group_then_compose_clips() {
     }
 }
 
+/// Artboard from Group sizes the board to the group's visible layers: a hidden layer, or the
+/// layers of a hidden group inside, don't widen it but stay in it. A group whose layers are all
+/// hidden gets the canvas, as an empty group does.
+#[test]
+fn artboard_from_group_is_sized_by_the_visible_layers() {
+    // Above the Background: a red square, a hidden one, and a hidden group holding a third.
+    let mut s = session(8);
+    add_square(&mut s, Rect::new(10, 10, 20, 20), [1.0, 0.0, 0.0, 1.0]);
+    let hidden = add_square(&mut s, Rect::new(60, 50, 70, 60), [0.0, 0.0, 1.0, 1.0]);
+    add_square(&mut s, Rect::new(80, 0, 90, 5), [0.0, 1.0, 0.0, 1.0]);
+    let group_above_background = |s: &mut Session, hide: &[usize]| {
+        s.edit("group", |doc, active| {
+            let mut layers: Vec<Layer> = doc.layers.drain(1..).collect();
+            for &i in hide {
+                layers[i].visible = false;
+            }
+            doc.layers.push(Layer::group("Group", layers));
+            *active = Some(doc.layers[1].id);
+            Ok(doc.layers[1].id)
+        })
+        .unwrap()
+    };
+    s.edit("inner group", |doc, _| {
+        let inner = doc.layers.pop().unwrap();
+        let mut group = Layer::group("Inner", vec![inner]);
+        group.visible = false;
+        doc.layers.push(group);
+        Ok(())
+    })
+    .unwrap();
+    let g = group_above_background(&mut s, &[1]);
+    let r = s.execute("layer.new.artboardFromGroup", json!({"layer": g.0})).unwrap();
+    assert_eq!(r["rect"], json!([10, 10, 10, 10]));
+    assert_eq!(doc(&s).artboard_of(hidden), Some(g), "the hidden layer stays on the board");
+
+    let mut s = session(8);
+    add_square(&mut s, Rect::new(10, 10, 20, 20), [1.0, 0.0, 0.0, 1.0]);
+    let g = group_above_background(&mut s, &[0]);
+    let r = s.execute("layer.new.artboardFromGroup", json!({"layer": g.0})).unwrap();
+    assert_eq!(r["rect"], json!([0, 0, 100, 80]));
+}
+
 #[test]
 fn clear_artboard_guides_only_inside() {
     let mut s = session(8);
