@@ -163,7 +163,9 @@ impl Group {
             Group::RawDenoise => {
                 "Removes noise from raw photos locally, using RawNIND UtNet2. Includes Bayer demosaic and linear Rec.2020 models. Requires a GPU."
             }
-            Group::Remove => "Repairs brushed areas with LaMa on this computer. No AI server needed; photos stay on this device.",
+            Group::Remove => {
+                "Repairs brushed areas on this computer with Greycard Remove: RORem on a GPU through WebGPU, LaMa elsewhere. No AI server needed; photos stay on this device."
+            }
             Group::RgbDenoise => "Removes noise from JPEG, TIFF and edited RGB images locally with NIND UNet.",
             Group::Faces => {
                 "Finds faces and recognises the same person across photos. Off until you turn it on in Smart Sort. Face data stays in your library."
