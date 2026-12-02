@@ -231,6 +231,23 @@ fn build_env(cmd: &mut Command) {
     cmd.env("PHOTOCRAFT_BUILD_DATE", date::utc_date());
 }
 
+/// The ONNX Runtime the packages ship, built or reused by `scripts/ort_runtime.py` and put in
+/// `dir` beside the executable: the paths of the files it put there.
+fn onnx_runtime(dir: &Path) -> Result<Vec<PathBuf>> {
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    println!("==> ONNX Runtime");
+    let out = Command::new(python)
+        .arg(root().join("scripts").join("ort_runtime.py"))
+        .arg(dir)
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .with_context(|| format!("ONNX Runtime: could not start {python}"))?;
+    if !out.status.success() {
+        bail!("scripts/ort_runtime.py failed ({})", out.status);
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).lines().map(|name| dir.join(name)).collect())
+}
+
 /// README, licence and every notice an unpacked release must carry, at their repository paths.
 fn stage_notices(dest: &Path) -> Result<()> {
     std::fs::create_dir_all(dest)?;
@@ -291,6 +308,9 @@ fn package_linux(skip_build: bool) -> Result<()> {
     std::fs::create_dir_all(&stage)?;
     let from = target_dir().join("release").join("local-image");
     std::fs::copy(&from, stage.join("local-image")).with_context(|| format!("{} (build first, or drop --skip-build)", from.display()))?;
+    for lib in onnx_runtime(&target_dir().join("release"))? {
+        std::fs::copy(&lib, stage.join(lib.file_name().context("a library file name")?))?;
+    }
     let debug_name = format!("{name}.debug");
     let debug = dist()?.join(&debug_name);
     split_debug_info(&stage.join("local-image"), &debug)?;
@@ -398,6 +418,15 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
         std::fs::copy(bin.join(e.file_name().expect("file name")), e)?;
     }
     sign(&exes)?;
+    // Only an x64 archive of ONNX Runtime exists: the x86 and ARM64 packages have no masking tools.
+    let mut files = exes.clone();
+    if arch == "x64" {
+        for lib in onnx_runtime(&bin)? {
+            let to = stage.join(lib.file_name().context("a library file name")?);
+            std::fs::copy(&lib, &to)?;
+            files.push(to);
+        }
+    }
     let notices = stage.join("notices");
     stage_notices(&notices)?;
 
@@ -428,7 +457,7 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
 
     let name = format!("local-image-{v}-windows-{arch}-portable");
     let zip_path = dist()?.join(format!("{name}.zip"));
-    write_portable_zip(&zip_path, &name, &exes, &notices)?;
+    write_portable_zip(&zip_path, &name, &files, &notices)?;
 
     let host_arm = std::env::consts::ARCH == "aarch64";
     if arch != "arm64" || host_arm {
@@ -440,9 +469,9 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
     Ok(())
 }
 
-/// Portable zip: the executables, portable.txt (settings beside the exe) and every file under
-/// `notices`, all inside `name/`.
-fn write_portable_zip(out: &Path, name: &str, exes: &[PathBuf], notices: &Path) -> Result<()> {
+/// Portable zip: the executables and the libraries beside them, portable.txt (settings beside the
+/// exe) and every file under `notices`, all inside `name/`.
+fn write_portable_zip(out: &Path, name: &str, files: &[PathBuf], notices: &Path) -> Result<()> {
     let mut z = zip::ZipWriter::new(std::fs::File::create(out)?);
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut add = |rel: &str, path: &Path| -> Result<()> {
@@ -450,8 +479,8 @@ fn write_portable_zip(out: &Path, name: &str, exes: &[PathBuf], notices: &Path) 
         std::io::copy(&mut std::fs::File::open(path)?, &mut z)?;
         Ok(())
     };
-    for e in exes {
-        add(&e.file_name().expect("file name").to_string_lossy(), e)?;
+    for f in files {
+        add(&f.file_name().expect("file name").to_string_lossy(), f)?;
     }
     add("portable.txt", &root().join("packaging").join("windows").join("portable.txt"))?;
     let mut dirs = vec![notices.to_path_buf()];

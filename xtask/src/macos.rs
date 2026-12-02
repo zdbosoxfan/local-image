@@ -36,6 +36,15 @@ pub fn package(skip_build: bool) -> Result<()> {
     std::fs::copy(&source, &exe).with_context(|| format!("{}: build the release binary first", source.display()))?;
     run("verify arm64 executable", Command::new("lipo").arg(&exe).args(["-verify_arch", "arm64"]))?;
     verify_libraries(&exe)?;
+    // ONNX Runtime and Dawn, which it finds through @loader_path, where li-seg looks in a bundle.
+    let frameworks = contents.join("Frameworks");
+    std::fs::create_dir_all(&frameworks)?;
+    let mut libraries = Vec::new();
+    for lib in crate::onnx_runtime(&target_dir().join("release"))? {
+        let to = frameworks.join(lib.file_name().context("a library file name")?);
+        std::fs::copy(&lib, &to)?;
+        libraries.push(to);
+    }
     // The release profile strips the executable and packs its line tables into a .dSYM beside it
     // (`split-debuginfo = "packed"`); the .dSYM ships next to the installer, not in the bundle.
     // Cargo's `target/release/local-image.dSYM` is a symlink into `deps/`: stage the real bundle.
@@ -56,7 +65,11 @@ pub fn package(skip_build: bool) -> Result<()> {
     // Ad-hoc signing makes arm64 code valid locally. Developer ID signing is available to
     // distributors; a Developer ID installer identity can independently sign the .pkg below.
     let identity = std::env::var("MACOS_SIGN_IDENTITY").unwrap_or_else(|_| "-".into());
-    // The CLI is a symlink, not code: signing the executable and then the bundle seals it.
+    // The CLI is a symlink, not code: signing the libraries, the executable and then the bundle
+    // seals it.
+    for lib in &libraries {
+        sign(lib, &identity)?;
+    }
     sign(&exe, &identity)?;
     sign(&app, &identity)?;
     run("verify app signature", Command::new("codesign").args(["--verify", "--deep", "--strict", "--verbose=2"]).arg(&app))?;
