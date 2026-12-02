@@ -104,7 +104,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/6f94c3e31abee990831ba40de2bc52461f562a38/crates/greycard-render/src/gamut.rs"
         },
@@ -118,7 +119,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/a7092dd47e41ef69c24967d9297ecba963260da9/crates/greycard-render/src/gamut/tests.rs"
         },
@@ -132,7 +134,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73/crates/greycard-viewport/src/viewport.wgsl"
         },
@@ -146,7 +149,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/cb140e96970dd7dfbc49be5824ccb0f8d38df6df/crates/greycard-ai/src/runtime/dylib.rs"
         },
@@ -160,7 +164,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/cb140e96970dd7dfbc49be5824ccb0f8d38df6df/crates/ort-dylib/src/main.rs"
         },
@@ -174,7 +179,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/f6d2ca2089c1a67ec7ffa932d1722b8a11e91638/crates/greycard-ai/src/subject.rs"
         },
@@ -188,7 +194,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/9bc87e271289944dd2cceae77ac08200dbe5e585/crates/greycard-ai/src/fill.rs"
         },
@@ -202,7 +209,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/9bc87e271289944dd2cceae77ac08200dbe5e585/crates/greycard-ai/src/fill.rs"
         },
@@ -216,7 +224,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/34a8c5e2f6ab123245cc0ba3e5ff72cccf08542b/crates/greycard-core/src/color.rs"
         },
@@ -230,7 +239,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/361d42077f959e8a623fd27e553599010c47e73f/crates/greycard-render/src/agx.rs"
         },
@@ -244,7 +254,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/7ea647ab71382d82f671b9b993e2d2b5b4bf4b1f/crates/greycard-render/tests/fixtures/agx-oracle.txt"
         },
@@ -258,7 +269,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73/crates/greycard-viewport/src/viewport.wgsl"
         },
@@ -272,7 +284,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/d8ea4d03b107e0dbfcfb515d4e2829fa0309c695/crates/greycard-render/src/finish.rs"
         },
@@ -286,7 +299,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/d20cb6c489b8abd8cf1bfbdd7d49d9e9a64794aa/crates/greycard-edit/src/mixer.rs"
         },
@@ -300,7 +314,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/331207bff3ec8bc35e5dcf96892a58fb60a34600/crates/greycard-ai/src/matte.rs"
         },
@@ -314,7 +329,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/dd99695d0fc9d3a91f73db1bffd293205f0a858b/crates/greycard-ai/src/sky.rs"
         },
@@ -328,7 +344,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/af794d4710dfacbc67bf7a6c899552ca5ce79929/crates/greycard-ai/src/landscape.rs"
         },
@@ -342,7 +359,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/9bc87e271289944dd2cceae77ac08200dbe5e585/crates/greycard-ai/src/sam.rs"
         },
@@ -356,7 +374,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/d20cb6c489b8abd8cf1bfbdd7d49d9e9a64794aa/crates/greycard-edit/src/mixer.rs"
         },
@@ -370,7 +389,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/d8ea4d03b107e0dbfcfb515d4e2829fa0309c695/crates/greycard-render/src/finish.rs"
         },
@@ -384,7 +404,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/9099a154516e3a81d3bf9f1c107277eee4a43702/crates/greycard-ai/src/denoise.rs"
         },
@@ -398,7 +419,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/ab60066105426a123405b8f0c64d27c77da11c3c/crates/greycard-core/src/develop/denoise.rs"
         },
@@ -412,7 +434,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/63b6dd87da66b19e7bb0d5fec1a75c07d5a2ff16/crates/greycard-core/src/develop/noise.rs"
         },
@@ -426,7 +449,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/85584e6dd7eb636feefb1f807d1d147e31bf3b2b/crates/greycard-core/src/develop/sites.rs"
         },
@@ -440,7 +464,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/55434ff1b22ab872396debf201755597ae3eeb53/crates/greycard-ai/src/registry.rs"
         },
@@ -454,7 +479,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/dd99695d0fc9d3a91f73db1bffd293205f0a858b/crates/greycard-ai/src/sam3.rs"
         },
@@ -468,7 +494,8 @@
           "licence_files": [
             "licenses/greycard-LICENSE",
             "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/dd99695d0fc9d3a91f73db1bffd293205f0a858b/crates/greycard-ai/src/sam3.rs"
         },
