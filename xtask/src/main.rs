@@ -417,7 +417,6 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
     for e in &exes {
         std::fs::copy(bin.join(e.file_name().expect("file name")), e)?;
     }
-    sign(&exes)?;
     // Only an x64 archive of ONNX Runtime exists: the x86 and ARM64 packages have no masking tools.
     let mut files = exes.clone();
     if arch == "x64" {
@@ -427,6 +426,10 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
             files.push(to);
         }
     }
+    // onnxruntime.dll is linked here, so it is signed with the executables; the other libraries
+    // come signed by their vendors, or as pyke ships them.
+    let ours: Vec<PathBuf> = files.iter().filter(|f| exes.contains(f) || f.file_name().is_some_and(|n| n == "onnxruntime.dll")).cloned().collect();
+    sign(&ours)?;
     let notices = stage.join("notices");
     stage_notices(&notices)?;
 
