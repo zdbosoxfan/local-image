@@ -1,19 +1,20 @@
 //! Small parts of people by crop cascade: the iris, the lips and the teeth are too small for the
 //! model's 1008 square over a whole photo, so they are asked of crops at the photo's own
-//! resolution: faces on the photo, the eyes (or the mouth) in a crop of each face, the part in a
-//! crop of each eye (or the mouth). Each crop's mask is refined against the crop's luma and handed
-//! back with its place ([`Piece`]); [`draw`] puts pieces into one raster.
+//! resolution: the face of the person asked for, or every face on the photo, the eyes (or the
+//! mouth) in a crop of each face, the part in a crop of each eye (or the mouth). Each crop's mask
+//! is refined against the crop's luma and handed back with its place ([`Piece`]); [`draw`] puts
+//! pieces into one raster.
 //!
 //! Ported from Greycard's `crates/greycard-ai/src/sam3.rs` (GPL-3.0-or-later, see
 //! `docs/PORTS.md`): the routes, the crop rule ([`square`]), the eyes split into their parts
 //! ([`components`]), faces found twice kept once ([`distinct`]), the refine of each crop and
-//! [`draw`]. Local deviation: everyone on the photo, never one person (people are not told apart
-//! here); the crops come from one rendering of the photo the caller makes, not the editor's
-//! full-resolution regions; no encodings are kept between calls.
+//! [`draw`]. Local deviation: the crops come from one rendering of the photo the caller makes,
+//! not the editor's full-resolution regions; no encodings are kept between calls.
 
 use anyhow::Result;
 use li_matte::color_line::resampled;
 
+use super::people::FACE;
 use super::{CUT, Instance, MASK};
 
 /// How a part's phrase is asked.
@@ -40,7 +41,6 @@ pub fn route(phrase: &str) -> Route {
 }
 
 /// The phrases the routes ask for themselves.
-const FACE: &str = "face";
 const EYES: &str = "eyes";
 const MOUTH: &str = "mouth";
 
@@ -118,7 +118,7 @@ pub fn components(mask: &[f32], w: usize, h: usize, cut: f32) -> Vec<[usize; 4]>
 }
 
 /// Two face boxes overlapping by more than this (intersection over union) are one face found twice.
-const SAME_FACE: f32 = 0.5;
+pub(super) const SAME_FACE: f32 = 0.5;
 
 /// `instances`, best first, without any that overlaps a better one kept by more than
 /// `SAME_FACE`: a face found twice would be cropped twice.
@@ -134,7 +134,7 @@ pub(super) fn distinct(mut instances: Vec<Instance>) -> Vec<Instance> {
 }
 
 /// Two boxes' intersection over their union.
-fn iou(a: [f32; 4], b: [f32; 4]) -> f32 {
+pub(super) fn iou(a: [f32; 4], b: [f32; 4]) -> f32 {
     let w = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0);
     let h = (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
     let inter = w * h;
@@ -244,15 +244,19 @@ fn union(instances: &[Instance]) -> Vec<f32> {
     out
 }
 
-/// `phrase`, asked by `route` (an eye or mouth route) of everyone on `picture`: the masks, each
-/// over its place. Faces found twice are cropped once.
-pub(super) fn find<S: Segment>(sam: &S, picture: &Picture, route: Route, phrase: &str) -> Result<Vec<Piece>> {
+/// `phrase`, asked by `route` (an eye or mouth route) of the face `who` (a box in fractions of
+/// the photo) or of everyone on `picture`: the masks, each over its place. Faces found twice are
+/// cropped once.
+pub(super) fn find<S: Segment>(sam: &S, picture: &Picture, route: Route, phrase: &str, who: Option<[f32; 4]>) -> Result<Vec<Piece>> {
     let (w, h) = picture.size;
-    let faces = distinct(sam.decode(&sam.encode(picture.rgb, w, h)?, FACE)?.into_iter().filter(|i| i.score > CUT).collect());
+    let faces = match who {
+        Some(face) => vec![face],
+        None => distinct(sam.decode(&sam.encode(picture.rgb, w, h)?, FACE)?.into_iter().filter(|i| i.score > CUT).collect()).iter().map(|f| f.bbox).collect(),
+    };
     let all = picture.whole();
     let mut pieces = Vec::new();
     for face in faces {
-        let fcrop = square(all.place(face.bbox), FACE_CROP.0, picture.size, FACE_CROP.1);
+        let fcrop = square(all.place(face), FACE_CROP.0, picture.size, FACE_CROP.1);
         let encoded = sam.encode(&picture.crop(fcrop), fcrop.width(), fcrop.height())?;
         let parts: Vec<([f32; 4], (f32, f32))> = match route {
             Route::Eye => {
@@ -427,7 +431,7 @@ mod tests {
             encodes: std::cell::Cell::new(0),
         };
         let picture = Picture { rgb: &rgb, size };
-        let lips = find(&fake, &picture, Route::Mouth, "lips").unwrap();
+        let lips = find(&fake, &picture, Route::Mouth, "lips", None).unwrap();
         assert_eq!(lips.len(), 1, "one mouth, on the face that has one");
         let r = lips[0].rect;
         assert!(r.x0 <= 232 && r.x1 >= 268 && r.y0 <= 296 && r.y1 >= 309 && r.width() == r.height(), "{r:?}");
@@ -435,14 +439,19 @@ mod tests {
         assert!(raster[302 * 1000 + 250] > 0.5 && raster[400 * 1000 + 250] < 0.01, "the lips and nothing else");
         assert_eq!(fake.encodes.get(), 1 + 2 + 1, "the photo, two faces, one mouth");
         // the eyes split in two: one crop for each, each finding its own iris
-        let irises = find(&fake, &picture, Route::Eye, "iris of the eye").unwrap();
+        let irises = find(&fake, &picture, Route::Eye, "iris of the eye", None).unwrap();
         assert_eq!(irises.len(), 2);
         assert!(irises[0].rect.x0 < irises[1].rect.x0, "left to right");
         let raster = draw(&irises, size, size);
         assert!(raster[247 * 1000 + 225] > 0.5 && raster[247 * 1000 + 275] > 0.5 && raster[247 * 1000 + 250] < 0.01);
+        // one person asked for: their face alone is cropped, the photo not searched for faces
+        fake.encodes.set(0);
+        assert!(find(&fake, &picture, Route::Mouth, "lips", Some([0.7, 0.375, 0.79, 0.525])).unwrap().is_empty(), "the second face has no mouth");
+        assert_eq!(find(&fake, &picture, Route::Eye, "iris of the eye", Some([0.2, 0.25, 0.3, 0.4125])).unwrap().len(), 2);
+        assert_eq!(fake.encodes.get(), 1 + 1 + 2, "a face, the second face and two eyes");
         // nobody on the photo: nothing
         let empty = Fake { things: vec![], size, encodes: std::cell::Cell::new(0) };
-        assert!(find(&empty, &picture, Route::Eye, "iris of the eye").unwrap().is_empty());
+        assert!(find(&empty, &picture, Route::Eye, "iris of the eye", None).unwrap().is_empty());
     }
 
     #[test]

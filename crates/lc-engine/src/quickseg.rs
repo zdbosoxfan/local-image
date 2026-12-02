@@ -204,7 +204,8 @@ impl QuickRun {
         } else {
             let img = self.render.run().rendered?.image;
             let rgba: Vec<u8> = img.data.iter().flatten().copied().collect();
-            model.find(&rgba, img.width, img.height, &whole, cancel).map_err(|e| format!("{e:#}"))?
+            let seen = model.see(&rgba, img.width, img.height, cancel).map_err(|e| format!("{e:#}"))?;
+            model.find(&seen, &whole, None, cancel).map_err(|e| format!("{e:#}"))?
         };
         let detail = match self.detail_render {
             Some(job) if !small.is_empty() => {
@@ -212,7 +213,7 @@ impl QuickRun {
                 let rgba: Vec<u8> = img.data.iter().flatten().copied().collect();
                 let mut pieces = Vec::new();
                 for phrase in small {
-                    pieces.extend(model.find_small(&rgba, img.width, img.height, phrase, cancel).map_err(|e| format!("{e:#}"))?);
+                    pieces.extend(model.find_small(&rgba, img.width, img.height, phrase, None, cancel).map_err(|e| format!("{e:#}"))?);
                 }
                 patch(&pieces, (img.width, img.height)).into_iter().collect()
             }
