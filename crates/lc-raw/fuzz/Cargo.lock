@@ -842,7 +842,7 @@ dependencies = [
  "lightcraft-meta",
  "lightcraft-tiff",
  "log",
- "miniz_oxide 0.8.9",
+ "miniz_oxide 0.9.1",
  "photocraft-codecs",
  "quick-xml",
  "rawler",
