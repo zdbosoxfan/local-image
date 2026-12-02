@@ -98,7 +98,7 @@ fn dodge_in_a_32_bit_srgb_document_does_not_take_the_linear_curve() {
     let mut s = patches(8);
     s.execute("image.mode.bits32", json!({})).unwrap();
     let got: Vec<_> = dodge_each(&mut s, json!({})).into_iter().map(|c| c.map(|v| (v * 255.0).round() as i32)).collect();
-    // Today: grey 128 -> 143 (linear curve on gamma values); 8-bit gives 161.
+    // Before the gate fix: grey 128 -> 143 (linear curve on gamma values); 8-bit gives 161.
     for (g, w) in got.iter().zip(&want) {
         assert!(g.iter().zip(w).all(|(g, w)| (g - w).abs() <= 1), "32-bit sRGB Dodge got {got:?}, the sRGB document's curve gives {want:?}");
     }
@@ -211,6 +211,7 @@ fn dodge_keeps_tones_in_order_in_32_bit() {
     let mut s = Session::new();
     s.execute("file.new", json!({"width": 256, "height": 8, "depth": 32, "mode": "rgb"})).unwrap();
     s.edit("ramp", |doc, active| {
+        doc.icc_profile = Some(Builtin::LinearSrgb.profile().to_bytes());
         let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
         let fmt = surf.format();
         let data: Vec<f32> = (0..8).flat_map(|_| (0..256).flat_map(|x| photocraft_raster::from_rgba(&fmt, [x as f32 / 255.0; 4]))).collect();
