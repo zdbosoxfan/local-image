@@ -95,8 +95,18 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 10] =
-        [Group::Subject, Group::Sky, Group::Objects, Group::Depth, Group::Tagging, Group::Faces, Group::RawDenoise, Group::RgbDenoise, Group::Remove, Group::People];
+    pub const ALL: [Group; 10] = [
+        Group::Subject,
+        Group::Sky,
+        Group::Objects,
+        Group::Depth,
+        Group::Tagging,
+        Group::Faces,
+        Group::RawDenoise,
+        Group::RgbDenoise,
+        Group::Remove,
+        Group::People,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -876,8 +886,11 @@ impl Segmenter {
             let session = Arc::new(ort::required(path.to_owned(), &cfg.id, None)?);
             let run = move |t: Tensor, stop: &dyn Fn() -> bool| -> TractResult<TVec<TValue>> {
                 let shape: Vec<i64> = t.shape().iter().map(|d| *d as i64).collect();
-                let out =
-                    session.run_named(&[ort::Tensor { name: sky::INPUT, data: ort::Data::F32(t.try_as_plain_ram()?.as_slice::<f32>()?), shape: &shape }], &sky::OUTPUTS, stop)?;
+                let out = session.run_named(
+                    &[ort::Tensor { name: sky::INPUT, data: ort::Data::F32(t.try_as_plain_ram()?.as_slice::<f32>()?), shape: &shape }],
+                    &sky::OUTPUTS,
+                    stop,
+                )?;
                 out.into_iter().map(|o| Ok(Tensor::from_shape(&o.shape, &o.data)?.into())).collect()
             };
             // `<models>/segmentation/<file>`
@@ -1178,7 +1191,18 @@ fn linear_rgb(rgba: &[u8], w: usize, h: usize) -> li_matte::RgbImage<'static> {
 
 /// Refuses what [`Segmenter`] does not run, and what would take too long on this CPU.
 fn admit(cfg: &Config) -> Result<()> {
-    if matches!(cfg.task, Task::ImageText | Task::FaceDetect | Task::FaceEmbed | Task::Upscale | Task::Inpaint | Task::Phrase | Task::Denoise { .. } | Task::MosaicDenoise | Task::Objects) {
+    if matches!(
+        cfg.task,
+        Task::ImageText
+            | Task::FaceDetect
+            | Task::FaceEmbed
+            | Task::Upscale
+            | Task::Inpaint
+            | Task::Phrase
+            | Task::Denoise { .. }
+            | Task::MosaicDenoise
+            | Task::Objects
+    ) {
         bail!("use the dedicated embedding or face inference API");
     }
     estimate::estimate(&cfg.id, (cfg.size as u64).saturating_mul(cfg.size as u64)).check()

@@ -219,8 +219,7 @@ pub fn batch_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
                         }
                         ui.ctx().request_repaint_after(Duration::from_millis(250));
                     } else {
-                        let ok =
-                            !b.files.is_empty() && crate::background_ui::model_ready() && batch_name(&b.template, &example, 1, &b.format).is_ok();
+                        let ok = !b.files.is_empty() && crate::background_ui::model_ready() && batch_name(&b.template, &example, 1, &b.format).is_ok();
                         if ui.add_enabled_ui(ok, |ui| widgets::primary_button(ui, tl!("Remove Backgrounds"), 0.0)).inner.clicked() {
                             b.run = Some(start_batch(b, &app.ui.ai));
                         }
