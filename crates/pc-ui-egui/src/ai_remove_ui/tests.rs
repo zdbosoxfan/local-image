@@ -28,6 +28,8 @@ fn harness_mode(immediate: bool) -> Harness<'static, PhotocraftApp> {
         PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
         let mut app = PhotocraftApp::new(s, crate::Services::default());
         app.ui.tool = Tool::AiRemove;
+        // These tests drive ComfyUI's engine, which runs only when picked.
+        app.ui.ai.remove_engine = li_ai::RemoveEngine::KLEIN.into();
         app.ui.ai.remove_immediately = immediate;
         app.session.tools.brush.size = 24.0;
         app.session.tools.brush.hardness = 1.0;
@@ -719,6 +721,7 @@ fn reasons_ux_selection_context_remove_adjusts_then_confirms_captured_mask() {
 #[test]
 fn lama_offline_brush_adjust_confirm_and_explicit_klein_choice() {
     let mut h = harness();
+    h.state_mut().ui.ai.remove_engine = li_ai::RemoveEngine::GREYCARD.into();
     crate::ai_ui::TEST_STATUS.with(|s| s.borrow_mut().as_mut().unwrap().connected = false);
     crate::ai_ui::TEST_LAMA_READY.with(|r| *r.borrow_mut() = Some(true));
     let calls = std::rc::Rc::new(std::cell::Cell::new(0));
@@ -754,6 +757,7 @@ fn lama_offline_brush_adjust_confirm_and_explicit_klein_choice() {
 #[test]
 fn lama_missing_download_preserves_painted_mask_and_opens_tools() {
     let mut h = harness();
+    h.state_mut().ui.ai.remove_engine = li_ai::RemoveEngine::GREYCARD.into();
     crate::ai_ui::TEST_STATUS.with(|s| s.borrow_mut().as_mut().unwrap().connected = false);
     crate::ai_ui::TEST_LAMA_READY.with(|r| *r.borrow_mut() = Some(false));
     stroke(&mut h, 60.0, 80.0, Modifiers::NONE);
