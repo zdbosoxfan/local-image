@@ -129,7 +129,7 @@ fn object_requests_without_the_model_fail_at_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The photo's embedding is kept for its pixels: a mask or crop edit keeps the key, an edit that
+/// The photo's embedding is kept for its pixels: a mask edit keeps the key, an edit that
 /// changes the pixels the model sees does not.
 #[test]
 fn the_embedding_key_follows_the_pixels_the_model_sees() {
