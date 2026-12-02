@@ -1,10 +1,10 @@
-//! Shared building blocks: attention, MLPs, layer norms, sine position encodings.
+//! Shared building blocks: attention, MLPs, layer norms.
 //!
 //! Modified work (Apache License 2.0, §4(b)): ported by the LightCraft contributors in 2026 from
 //! the Python/PyTorch SAM 3 code of Hugging Face Transformers (`models/sam3/modeling_sam3.py`, `models/sam3_tracker`), Copyright The HuggingFace
 //! Team and Meta Platforms, Inc.; translated to Rust on candle and restructured. See NOTICE.
 
-use candle_core::{D, DType, Device, Module, Tensor};
+use candle_core::{DType, Module, Tensor};
 use candle_nn::{LayerNorm, Linear, VarBuilder};
 
 use crate::Result;
@@ -109,12 +109,6 @@ impl Attention {
     }
 }
 
-/// An additive key-padding bias `[1, 1, 1, L]` (0 for valid tokens, the f32 minimum for padding).
-pub fn padding_bias(valid: &[bool], device: &Device) -> Result<Tensor> {
-    let v: Vec<f32> = valid.iter().map(|&ok| if ok { 0.0 } else { f32::MIN }).collect();
-    Ok(Tensor::from_vec(v, (1, 1, 1, valid.len()), device)?)
-}
-
 /// `Sam3MLP`: fc1 → activation → fc2.
 pub struct Mlp {
     fc1: Linear,
@@ -131,33 +125,6 @@ impl Mlp {
         let x = self.fc1.forward(x)?;
         let x = if self.gelu { x.gelu_erf()? } else { x.relu()? };
         Ok(self.fc2.forward(&x)?)
-    }
-}
-
-/// `Sam3DecoderMLP`: `layer1 … layerN` with ReLU between (2 or 3 layers).
-pub struct DecoderMlp {
-    layers: Vec<Linear>,
-}
-
-impl DecoderMlp {
-    pub fn new(input: usize, hidden: usize, output: usize, n: usize, vb: VarBuilder) -> Result<Self> {
-        let mut layers = Vec::with_capacity(n);
-        for i in 0..n {
-            let (a, b) = (if i == 0 { input } else { hidden }, if i + 1 == n { output } else { hidden });
-            layers.push(linear(a, b, vb.pp(format!("layer{}", i + 1)))?);
-        }
-        Ok(Self { layers })
-    }
-
-    pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        let mut x = x.clone();
-        for (i, l) in self.layers.iter().enumerate() {
-            x = l.forward(&x)?;
-            if i + 1 < self.layers.len() {
-                x = x.relu()?;
-            }
-        }
-        Ok(x)
     }
 }
 
@@ -192,48 +159,6 @@ impl FeedForward {
 pub fn ln_channels(x: &Tensor, norm: &LayerNorm) -> Result<Tensor> {
     let x = x.permute((0, 2, 3, 1))?;
     Ok(norm.forward(&x)?.permute((0, 3, 1, 2))?.contiguous()?)
-}
-
-/// The DETR sine embedding of an `h × w` grid, normalized (`Sam3SinePositionEmbedding` with
-/// `normalize=True`, scale 2π): `[1, 2·feats, h, w]`, y features first.
-pub fn sine_grid(h: usize, w: usize, feats: usize, device: &Device) -> Result<Tensor> {
-    let scale = 2.0 * std::f64::consts::PI;
-    let dim_t: Vec<f64> = (0..feats).map(|i| 10000f64.powf(2.0 * (i / 2) as f64 / feats as f64)).collect();
-    let mut out = vec![0f32; 2 * feats * h * w];
-    for y in 0..h {
-        let ye = (y + 1) as f64 / (h as f64 + 1e-6) * scale;
-        for x in 0..w {
-            let xe = (x + 1) as f64 / (w as f64 + 1e-6) * scale;
-            for (i, d) in dim_t.iter().enumerate() {
-                let (py, px) = (ye / d, xe / d);
-                let (vy, vx) = if i % 2 == 0 { (py.sin(), px.sin()) } else { (py.cos(), px.cos()) };
-                if let Some(v) = out.get_mut((i * h + y) * w + x) {
-                    *v = vy as f32;
-                }
-                if let Some(v) = out.get_mut(((feats + i) * h + y) * w + x) {
-                    *v = vx as f32;
-                }
-            }
-        }
-    }
-    Ok(Tensor::from_vec(out, (1, 2 * feats, h, w), device)?)
-}
-
-/// `inverse_sigmoid` with the reference's clamping (eps 1e-3).
-pub fn inverse_sigmoid(x: &Tensor) -> Result<Tensor> {
-    let x = x.clamp(0f32, 1f32)?;
-    let x1 = x.clamp(1e-3f32, f32::MAX)?;
-    let x2 = (1.0 - &x)?.clamp(1e-3f32, f32::MAX)?;
-    Ok((x1 / x2)?.log()?)
-}
-
-/// `[..., 4]` boxes (cx, cy, w, h) → (x0, y0, x1, y1).
-pub fn cxcywh_to_xyxy(b: &Tensor) -> Result<Tensor> {
-    let cx = b.narrow(D::Minus1, 0, 1)?;
-    let cy = b.narrow(D::Minus1, 1, 1)?;
-    let w = (b.narrow(D::Minus1, 2, 1)? * 0.5)?;
-    let h = (b.narrow(D::Minus1, 3, 1)? * 0.5)?;
-    Ok(Tensor::cat(&[(&cx - &w)?, (&cy - &h)?, (&cx + &w)?, (&cy + &h)?], D::Minus1)?)
 }
 
 /// A tensor's values as `f32` on the CPU.

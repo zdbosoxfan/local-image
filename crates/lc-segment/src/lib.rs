@@ -1,12 +1,9 @@
-//! SAM 3 (Segment Anything with Concepts, Meta, 2025) inference in pure Rust on candle.
-//!
-//! - **Point prompts** ([`Sam3::segment_clicks`]): positive and negative clicks select one
-//!   object, via SAM 3's interactive (SAM 2 style) prompt encoder and mask decoder.
-//! - **Text prompts** ([`Sam3::segment_text`]): a noun phrase ("the red car", "sky") selects
-//!   every instance of that concept, via the CLIP text encoder and the DETR detector.
+//! SAM 3 (Segment Anything with Concepts, Meta, 2025) inference in pure Rust on candle, for point
+//! prompts ([`Sam3::segment_clicks`]): positive and negative clicks select one object, via SAM 3's
+//! interactive (SAM 2 style) prompt encoder and mask decoder.
 //!
 //! The expensive part, the 32-layer ViT over the 1008 × 1008 input, runs once per image
-//! ([`Sam3::encode`]); each click or prompt then reuses the [`Encoded`] features.
+//! ([`Sam3::encode`]); each click then reuses the [`Encoded`] features.
 //!
 //! On macOS the model runs on the GPU through Metal; elsewhere (for now) on the CPU. The
 //! weights are not part of LightCraft: they are the `facebook/sam3` checkpoint (SAM License),
@@ -29,17 +26,12 @@
 #![cfg_attr(test, expect(clippy::let_underscore_must_use, reason = "baseline 2026-10-25: unreviewed"))]
 
 #[cfg(not(target_arch = "wasm32"))]
-mod clip;
-#[cfg(not(target_arch = "wasm32"))]
-mod detector;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod fetch;
 pub mod mask;
 #[cfg(not(target_arch = "wasm32"))]
 mod neck;
 #[cfg(not(target_arch = "wasm32"))]
 mod nn;
-pub mod tokenizer;
 #[cfg(not(target_arch = "wasm32"))]
 mod tracker;
 #[cfg(not(target_arch = "wasm32"))]
@@ -98,24 +90,20 @@ pub fn best_device() -> Device {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-/// A loaded model. The vision backbone loads with it; the point and text heads load on first use.
+/// A loaded model. The vision backbone loads with it; the point head loads on first use.
 pub struct Sam3 {
-    dir: PathBuf,
     device: Device,
     weights: Arc<weights::Weights>,
     backbone: vit::Vit,
     tracker_neck: Option<neck::Neck>,
     tracker: Option<tracker::Tracker>,
-    detector: Option<detector::Detector>,
-    tokenizer: Option<tokenizer::Tokenizer>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-/// An image run through the backbone, with the head-specific features computed on demand.
+/// An image run through the backbone, with the point head's features computed on demand.
 pub struct Encoded {
     backbone: Tensor,
     tracker: Option<tracker::Features>,
-    detector: Option<detector::Features>,
 }
 
 /// A predicted mask: `MASK_SIDE²` logits over the model's square input (which the image was
@@ -140,7 +128,7 @@ impl Sam3 {
         }
         let weights = weights::Weights::open(&dir.join(WEIGHTS_FILE))?;
         let backbone = vit::Vit::new(Self::vb(&weights, &device).pp("detector_model.vision_encoder.backbone"))?;
-        Ok(Self { dir: dir.to_path_buf(), device, weights, backbone, tracker_neck: None, tracker: None, detector: None, tokenizer: None })
+        Ok(Self { device, weights, backbone, tracker_neck: None, tracker: None })
     }
 
     fn vb<'a>(w: &Arc<weights::Weights>, device: &Device) -> VarBuilder<'a> {
@@ -161,7 +149,7 @@ impl Sam3 {
 
     /// Run the backbone on preprocessed pixels `[1, 3, 1008, 1008]` (−1..1).
     pub fn encode_pixels(&self, pixels: &Tensor) -> Result<Encoded> {
-        Ok(Encoded { backbone: self.backbone.forward(&pixels.to_device(&self.device)?)?, tracker: None, detector: None })
+        Ok(Encoded { backbone: self.backbone.forward(&pixels.to_device(&self.device)?)?, tracker: None })
     }
 
     fn tracker_parts(&mut self) -> Result<(&neck::Neck, &tracker::Tracker)> {
@@ -202,44 +190,6 @@ impl Sam3 {
         let p = tracker.predict(f, clicks, clicks.len() == 1)?;
         Ok(Prediction { logits: p.logits, score: p.iou * sigmoid(p.object_score) })
     }
-
-    fn detector_parts(&mut self) -> Result<(&detector::Detector, &tokenizer::Tokenizer)> {
-        if self.detector.is_none() {
-            self.detector = Some(detector::Detector::new(Self::vb(&self.weights, &self.device).pp("detector_model"))?);
-        }
-        if self.tokenizer.is_none() {
-            self.tokenizer = Some(tokenizer::Tokenizer::load(&self.dir)?);
-        }
-        match (&self.detector, &self.tokenizer) {
-            (Some(d), Some(t)) => Ok((d, t)),
-            _ => Err(Error::Model("detector failed to load".into())),
-        }
-    }
-
-    /// Segment every instance of the concept `text` names. Instances scoring above
-    /// `threshold` (0..1, 0.5 is the reference default) are merged into one mask; `None` when
-    /// nothing matches.
-    pub fn segment_text(&mut self, enc: &mut Encoded, text: &str, threshold: f32) -> Result<Option<Prediction>> {
-        let (det, tok) = self.detector_parts()?;
-        if enc.detector.is_none() {
-            enc.detector = Some(det.features(&enc.backbone)?);
-        }
-        let f = enc.detector.as_ref().ok_or_else(|| Error::Model("detector features".into()))?;
-        let (ids, valid) = tok.encode(text);
-        let out = det.predict(f, &ids, &valid)?;
-        detector::merge(&out, threshold)
-    }
-
-    /// Raw detector outputs for `text` (tests and tools).
-    pub fn detect(&mut self, enc: &mut Encoded, text: &str) -> Result<detector::Output> {
-        let (det, tok) = self.detector_parts()?;
-        if enc.detector.is_none() {
-            enc.detector = Some(det.features(&enc.backbone)?);
-        }
-        let f = enc.detector.as_ref().ok_or_else(|| Error::Model("detector features".into()))?;
-        let (ids, valid) = tok.encode(text);
-        det.predict(f, &ids, &valid)
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -254,9 +204,6 @@ impl Encoded {
 fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-pub use detector::Output as DetectorOutput;
 
 #[cfg(not(target_arch = "wasm32"))]
 /// Wait for queued GPU work to finish (benchmarks).

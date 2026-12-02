@@ -3,7 +3,7 @@ name = "lightcraft-segment"
 version.workspace = true
 edition.workspace = true
 license = "Apache-2.0"
-description = "LightCraft segmentation: SAM 3 (Segment Anything with Concepts) inference in pure Rust (L3)"
+description = "LightCraft segmentation: SAM 3 (Segment Anything with Concepts) point prompts in pure Rust (L3)"
 
 [lints]
 workspace = true
@@ -22,8 +22,6 @@ candle-nn = { workspace = true }
 li-ai = { workspace = true }
 # the shared cancellation type the downloader reports
 lightcraft-sysmem = { workspace = true }
-# the shared CLIP BPE tokenizer (li_seg::bpe) for text prompts
-li-seg = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 candle-core = { workspace = true, features = ["metal"] }

@@ -16,10 +16,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let e = t.elapsed();
         let t = std::time::Instant::now();
         let p = model.segment_clicks(&mut enc, &[lightcraft_segment::Click { x: 0.5, y: 0.5, positive: true }])?;
-        let c = t.elapsed();
-        let t = std::time::Instant::now();
-        let d = model.segment_text(&mut enc, "sky", 0.5)?;
-        eprintln!("run {run}: encode {e:?}, click {c:?} (score {:.2}), text {:?} ({})", p.score, t.elapsed(), d.is_some());
+        eprintln!("run {run}: encode {e:?}, click {:?} (score {:.2})", t.elapsed(), p.score);
     }
     Ok(())
 }
