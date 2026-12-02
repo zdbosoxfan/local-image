@@ -2066,7 +2066,7 @@ fn develop_tool_tips_cover_mask_tiles_brush_modifiers_and_wb_picker() {
     assert!(!h.app.session.develop_of(h.app.session.active().unwrap()).unwrap().masks.is_empty());
     assert!(shown(&h.view.ctx).is_none(), "no tip remains after a canvas drag");
     h.request("ui.clickWidget", json!({"id": "icon:edit"}), t);
-    assert!(h.app.widgets.iter().any(|(id, _)| id == "slider:ui.brushSize"), "brush settings remain available in Edit");
+    assert!(!h.app.widgets.iter().any(|(id, _)| id == "slider:ui.brushSize"), "another panel puts the brush down");
     assert_eq!(h.request("ui.clickWidget", json!({"id": "section:layer-light"}), t)["ok"], true);
     assert_eq!(h.request("ui.hoverWidget", json!({"id": "icon:wbPicker"}), t)["ok"], true);
     assert!(h.step_until(t, |h| shown(&h.view.ctx).is_some_and(|s| s.tool == "wbPicker")));
@@ -2210,7 +2210,7 @@ fn bugfix_develop_classic_keys_and_sync_button_execute() {
         ("d", crate::state::RightPanel::Edit),
         ("r", crate::state::RightPanel::Crop),
         ("q", crate::state::RightPanel::Remove),
-        ("k", crate::state::RightPanel::Edit),
+        ("k", crate::state::RightPanel::Masking),
     ] {
         h.request("ui.key", json!({"key":key}), t);
         assert_eq!(h.app.ui.view, crate::state::ViewMode::Detail);

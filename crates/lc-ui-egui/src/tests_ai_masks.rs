@@ -14,10 +14,9 @@ fn ai_masks_without_the_model_offer_the_download() {
     let model = li_seg::Group::Objects.official().id;
     h.app.session.quick_seg_dir = None;
     let t = std::time::Instant::now();
-    let r = h.request("ui.clickWidget", json!({"id": "maskNew:object"}), T);
-    assert_eq!(r["ok"], true, "{r}");
-    assert!(develop(&h).masks.is_empty());
-    assert_eq!(h.app.ui.dialog, Some(Dialog::ModelDownload { model: model.into(), then: Some(("object".into(), "new".into())), error: None }));
+    crate::tests_masking::add_shape(&mut h, "object");
+    assert!(develop(&h).masks[0].components.is_empty());
+    assert_eq!(h.app.ui.dialog, Some(Dialog::ModelDownload { model: model.into(), then: Some(("object".into(), "add".into())), error: None }));
     assert_eq!(h.app.model_status(model)["download"], serde_json::Value::Null, "nothing downloads without a yes");
     // no model folder: no Download button (only Close), and an agent confirming anyway gets the
     // reason; the dialog stays
@@ -38,7 +37,7 @@ fn ai_masks_without_the_model_offer_the_download() {
     h.app.session.quick_seg_dir = Some(dir);
     let e = h.app.run("mask.add", json!({"kind": "object", "points": [[0.5, 0.5]]})).unwrap_err();
     assert!(e.starts_with(lightcraft_engine::segment::NOT_INSTALLED), "{e}");
-    assert!(develop(&h).masks.is_empty());
+    assert_eq!(develop(&h).masks.len(), 1, "the refused Object left no mask");
     assert!(t.elapsed() < SETTLE, "{:?}", t.elapsed());
 }
 
