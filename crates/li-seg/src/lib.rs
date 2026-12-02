@@ -38,6 +38,7 @@ pub mod faces;
 pub mod lama;
 pub mod landscape;
 mod ort;
+pub use ort::take_provider;
 pub mod restoration;
 pub mod restoration_graph;
 pub mod sam;

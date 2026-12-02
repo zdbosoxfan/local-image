@@ -136,6 +136,10 @@ pub struct MaskFill {
     pub mask: u32,
     pub comp: usize,
     pub seg: Result<Option<lightcraft_develop::SegMask>, String>,
+    /// The execution provider the model ran on ("WebGPU", "CPU"…), when it ran on ONNX Runtime.
+    pub provider: Option<String>,
+    /// How long the run took, rendering the photo included.
+    pub secs: Option<f32>,
     /// The mask was just added (not pasted, synced or applied from a preset): it takes the
     /// default Refine Edges of a model mask.
     pub new_mask: bool,

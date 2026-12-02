@@ -90,6 +90,17 @@ fn people_parts_are_found_changed_and_reported() {
     assert!(crate::quickseg::selects_nothing(seg));
 }
 
+/// A shape a background run filled says which provider ran the model and how long it took.
+#[test]
+fn a_landed_shape_names_its_provider_and_time() {
+    let mut s = Session::with_test_masker();
+    s.segmenter.background = true;
+    s.execute("mask.add", &json!({"kind": "subject"})).unwrap();
+    let polled = settle(&mut s);
+    let landed = &polled.landed[0];
+    assert_eq!((landed.name.as_str(), landed.provider.as_deref(), landed.secs), ("Subject", Some("test"), Some(0.01)));
+}
+
 /// A component switched off is one step, and a mask's sky the model finds none of is not added.
 #[test]
 fn switching_a_component_off_is_one_step_and_an_empty_sky_is_not_added() {

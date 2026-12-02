@@ -119,6 +119,18 @@ enum Model {
     Test(TestMasker),
 }
 
+impl Model {
+    /// The provider a run that started at `started` finished on, and how long it took (the test
+    /// masker: "test" and 0.01 s). Asked on the thread that ran it.
+    fn ran(&self, started: std::time::Instant) -> (Option<String>, Option<f32>) {
+        match self {
+            Model::Dir(_) => (li_seg::take_provider().map(str::to_owned), Some(started.elapsed().as_secs_f32())),
+            #[cfg(any(test, feature = "test-masker"))]
+            Model::Test(_) => (Some("test".into()), Some(0.01)),
+        }
+    }
+}
+
 /// A quick-model run prepared on the session's thread; [`QuickRun::run`] does the work anywhere.
 pub(crate) struct QuickRun {
     geometry: String,
@@ -214,6 +226,10 @@ pub struct Landed {
     pub comp: usize,
     /// What the shape selects, for messages: its part ("Hair"), class ("Water") or kind ("Subject").
     pub name: String,
+    /// The execution provider the model ran on ("WebGPU", "CPU"…), when known.
+    pub provider: Option<String>,
+    /// How long the run took.
+    pub secs: Option<f32>,
     /// The user asked for it now (a new shape or a retry), not a recompute after a paste or sync.
     pub asked: bool,
     /// The model found nothing: the shape selects nothing.
@@ -448,14 +464,21 @@ impl Session {
             for (i, (mask, comp, run)) in runs.into_iter().enumerate() {
                 ctl.check()?;
                 ctl.report(i as f32 / total as f32, "Finding the mask");
+                let started = std::time::Instant::now();
+                li_seg::take_provider();
+                let (geometry, source, raw, shape, model) = (run.geometry.clone(), run.source.clone(), run.raw, run.shape.clone(), run.model.clone());
+                let seg = run.run(ctl.cancel_flag());
+                let (provider, secs) = model.ran(started);
                 fills.push(crate::enhance::MaskFill {
-                    geometry: run.geometry.clone(),
-                    source: run.source.clone(),
-                    raw: run.raw,
-                    shape: run.shape.clone(),
+                    geometry,
+                    source,
+                    raw,
+                    shape,
                     mask,
                     comp,
-                    seg: run.run(ctl.cancel_flag()),
+                    seg,
+                    provider,
+                    secs,
                     new_mask: new_masks,
                 });
             }
@@ -475,8 +498,10 @@ impl Session {
                 _ => None,
             })
             .collect();
-        let made: Vec<(u32, usize, bool, SegMask)> =
-            fills.iter().filter_map(|f| f.seg.as_ref().ok().cloned().flatten().map(|seg| (f.mask, f.comp, f.new_mask, seg))).collect();
+        let made: Vec<(u32, usize, bool, SegMask, Option<String>, Option<f32>)> = fills
+            .iter()
+            .filter_map(|f| f.seg.as_ref().ok().cloned().flatten().map(|seg| (f.mask, f.comp, f.new_mask, seg, f.provider.clone(), f.secs)))
+            .collect();
         let (changed, errors) = self.apply_mask_fills(id, fills);
         let d = self.develop_of(id).unwrap_or_default();
         let shape_at = |mask: u32, comp: usize| d.masks.iter().find(|m| m.id == mask).and_then(|m| m.components.get(comp)).map(|c| &c.shape);
@@ -488,12 +513,12 @@ impl Session {
             .collect();
         let landed = made
             .into_iter()
-            .filter_map(|(mask, comp, asked, seg)| {
+            .filter_map(|(mask, comp, asked, seg, provider, secs)| {
                 let shape = shape_at(mask, comp)?;
                 if held_seg(shape) != Some(&seg) {
                     return None;
                 }
-                Some(Landed { photo: id, mask, comp, name: shape_name(shape), asked, empty: selects_nothing(&seg) })
+                Some(Landed { photo: id, mask, comp, name: shape_name(shape), provider, secs, asked, empty: selects_nothing(&seg) })
             })
             .collect();
         (changed, errors, landed, failed)
@@ -825,6 +850,8 @@ mod tests {
             mask,
             comp: 0,
             seg: Ok(Some(to_segmask(&[0.9; 64], 8, 8, false, GRID))),
+            provider: None,
+            secs: None,
             new_mask: true,
         };
         s.execute("mask.update", &json!({"id": mask, "shape": {"kind": "subject"}})).unwrap();
@@ -850,6 +877,8 @@ mod tests {
             mask: photo.develop.masks.last().unwrap().id,
             comp: 0,
             seg: Ok(Some(to_segmask(&[0.9; 64], 8, 8, false, GRID))),
+            provider: None,
+            secs: None,
             new_mask: true,
         };
         s.catalog
@@ -894,6 +923,8 @@ mod tests {
                 mask: original.masks[0].id,
                 comp: 0,
                 seg: Ok(Some(to_segmask(&[0.9; 64], 8, 8, false, GRID))),
+                provider: None,
+                secs: None,
                 new_mask: true,
             };
             let mut edited = (*original).clone();
@@ -933,6 +964,8 @@ mod tests {
                 mask: original.masks[0].id,
                 comp: 0,
                 seg: Ok(Some(seg.clone())),
+                provider: None,
+                secs: None,
                 new_mask: true,
             };
             let mut edited = original;
@@ -991,6 +1024,8 @@ mod tests {
                 mask,
                 comp: 0,
                 seg: Ok(Some(seg.clone())),
+                provider: None,
+                secs: None,
                 new_mask: true,
             })
             .to_vec();
@@ -1013,6 +1048,8 @@ mod tests {
                 mask: ids[0],
                 comp: 0,
                 seg: Ok(Some(other)),
+                provider: None,
+                secs: None,
                 new_mask: true,
             }],
         );
@@ -1031,6 +1068,8 @@ mod tests {
                 mask: pasted,
                 comp: 0,
                 seg: Ok(Some(seg)),
+                provider: None,
+                secs: None,
                 new_mask: false,
             }],
         );
