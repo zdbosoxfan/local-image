@@ -33,7 +33,7 @@ mod tests {
         for (key, tool, erase) in [("b", "brush", false), ("e", "brush", true), ("b", "brush", false), ("g", "linear", false)] {
             h.request("ui.key", json!({"key":key}), time);
             assert_eq!(h.app.ui.tool, tool, "{key}");
-            assert_eq!(h.app.ui.brush_erase, erase, "{key}");
+            assert_eq!(h.app.ui.mask.brush_mode == crate::mask_ui::BrushMode::Erase, erase, "{key}");
         }
         let before = h.app.ui.mask_overlay;
         h.request("ui.key", json!({"key":"m"}), time);

@@ -124,7 +124,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
         Dialog::Merge { opts } => opts.title(),
         Dialog::Settings { .. } => "Preferences",
         Dialog::ConfirmDelete { .. } => "Delete Photos",
-        Dialog::SamModel { .. } => "Download the SAM 3 Model?",
+        Dialog::ModelDownload { .. } => "Download the SAM 3 Model?",
         Dialog::About => "About Local Image",
         Dialog::Shortcuts => "Keyboard Shortcuts",
     }
@@ -502,7 +502,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                 Dialog::Import { opts } => crate::import::body(app, ui, opts),
                 Dialog::ProofSheet { opts, folder, name } => crate::proof_sheet::body(app, ui, opts, folder, name),
                 Dialog::Settings { tab } => crate::panels::settings::body(app, ui, tab),
-                Dialog::SamModel { error, .. } => sam_model_body(app, ui, error.as_deref()),
+                Dialog::ModelDownload { error, .. } => sam_model_body(app, ui, error.as_deref()),
                 Dialog::ConfirmDelete { count, .. } => {
                     let what = if *count == 1 { li_i18n::library::t("this photo").to_string() } else { li_i18n::tr_format!("these {count} photos", count = count) };
                     ui.label(li_i18n::library::t("Remove {what} from the Library or delete from disk?").replace("{what}", &what));
@@ -564,8 +564,8 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                 // no download location in this build: nothing to offer but the manual install
                 let sam_nowhere = !sam_installed && !sam_running && sam.mirrors().is_empty();
                 let cancel = match &dlg {
-                    Dialog::SamModel { .. } if sam_running || sam_installed || sam_nowhere => "Close",
-                    Dialog::SamModel { .. } => "Not Now",
+                    Dialog::ModelDownload { .. } if sam_running || sam_installed || sam_nowhere => "Close",
+                    Dialog::ModelDownload { .. } => "Not Now",
                     _ => "Cancel",
                 };
                 if !informational {
@@ -608,10 +608,10 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                     Dialog::SaveOverOriginal { plan, .. } if plan["mode"] == "beside" => "Save JPEG Beside",
                     Dialog::SaveOverOriginal { .. } => "Overwrite",
                     Dialog::ConfirmDelete { .. } => "Remove from Library",
-                    Dialog::SamModel { then: Some(_), .. } if sam_installed => "Continue",
-                    Dialog::SamModel { .. } if sam_installed || sam_running || sam_nowhere => "",
-                    Dialog::SamModel { error, .. } if error.is_some() || sam_failed => "Try Again",
-                    Dialog::SamModel { .. } => "Download",
+                    Dialog::ModelDownload { then: Some(_), .. } if sam_installed => "Continue",
+                    Dialog::ModelDownload { .. } if sam_installed || sam_running || sam_nowhere => "",
+                    Dialog::ModelDownload { error, .. } if error.is_some() || sam_failed => "Try Again",
+                    Dialog::ModelDownload { .. } => "Download",
                     _ if informational => "Close",
                     _ => "OK",
                 };
@@ -678,14 +678,14 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
             // does Export (e.g. no folder chosen) so the choices aren't lost
             Err(e) if matches!(dlg, Dialog::Import { .. } | Dialog::Export { .. } | Dialog::SaveOverOriginal { .. }) => app.toast_error(ctx, e),
             // the SAM 3 dialog stays open to show the download (or why it can't start)
-            Err(e) if matches!(dlg, Dialog::SamModel { .. }) => {
-                if let Dialog::SamModel { error, .. } = &mut dlg {
+            Err(e) if matches!(dlg, Dialog::ModelDownload { .. }) => {
+                if let Dialog::ModelDownload { error, .. } = &mut dlg {
                     *error = Some(e);
                 }
             }
             // asked again next time
             Ok(_) if keeps_open(app, &dlg) => {
-                if let Dialog::SamModel { error, .. } = &mut dlg {
+                if let Dialog::ModelDownload { error, .. } = &mut dlg {
                     *error = None;
                 }
             }
@@ -775,7 +775,7 @@ fn save_over_body(ui: &mut egui::Ui, plan: &serde_json::Value, dont_ask: &mut bo
 /// Whether a dialog stays open after its action succeeded (the SAM 3 dialog while the model
 /// downloads).
 pub fn keeps_open(app: &LightcraftApp, dlg: &Dialog) -> bool {
-    matches!(dlg, Dialog::SamModel { .. }) && !app.session.segmenter.installed()
+    matches!(dlg, Dialog::ModelDownload { .. }) && !app.session.segmenter.installed()
 }
 
 /// The SAM 3 dialog: what the model is, its size and licence, and the download's progress.
@@ -843,7 +843,7 @@ fn sam_model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, error: Option<&str
 pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_json::Value, String> {
     match dlg {
         Dialog::SmartSort { .. } => Ok(serde_json::Value::Null),
-        Dialog::SamModel { then, .. } => {
+        Dialog::ModelDownload { then, .. } => {
             if app.session.segmenter.installed() {
                 // installed: start what the user was doing
                 if let Some((_, op)) = then {
@@ -853,7 +853,7 @@ pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_jso
             }
             let r = app.run("segment.model.download", json!({"acknowledged": true}));
             if r.is_ok() {
-                app.ui.sam_downloading = true;
+                app.ui.model_downloading = Some(lightcraft_engine::segment::MODEL_ID);
             }
             r
         }

@@ -323,7 +323,7 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context, req: &ControlRequest
                             | crate::state::Dialog::Import { .. }
                             | crate::state::Dialog::Export { .. }
                             | crate::state::Dialog::SaveOverOriginal { .. }
-                            | crate::state::Dialog::SamModel { .. }
+                            | crate::state::Dialog::ModelDownload { .. }
                     ))
                     || (r.is_ok() && crate::panels::dialogs::keeps_open(app, &d))
                 {

@@ -203,7 +203,7 @@ fn brush_strokes_carry_auto_mask() {
     let MaskShape::Brush { strokes } = &d.masks[0].components[0].shape else { panic!("brush") };
     assert_eq!(strokes.len(), 2, "{strokes:?}");
     assert!(strokes[1].erase, "⌥ erases");
-    assert!(!h.app.ui.brush_erase, "the brush mode is unchanged");
+    assert_ne!(h.app.ui.mask.brush_mode, crate::mask_ui::BrushMode::Erase, "the brush mode is unchanged");
     h.settle(SETTLE);
 }
 
@@ -772,7 +772,10 @@ fn ai_masks_without_the_model_offer_the_download() {
     let r = h.request("ui.clickWidget", json!({"id": "maskNew:object"}), T);
     assert_eq!(r["ok"], true, "{r}");
     assert!(develop(&h).masks.is_empty());
-    assert_eq!(h.app.ui.dialog, Some(Dialog::SamModel { then: Some(("object".into(), "new".into())), error: None }));
+    assert_eq!(
+        h.app.ui.dialog,
+        Some(Dialog::ModelDownload { model: lightcraft_engine::segment::MODEL_ID.into(), then: Some(("object".into(), "new".into())), error: None })
+    );
     assert!(!h.app.session.segmenter.download_status().running, "nothing downloads without a yes");
     if h.app.session.segmenter.mirrors().is_empty() {
         // no location configured in this build: no Download button (only Close), and an agent
@@ -783,7 +786,7 @@ fn ai_masks_without_the_model_offer_the_download() {
         let r = h.request("ui.dialog.confirm", json!({}), T);
         assert_eq!(r["ok"], false, "{r}");
         assert!(r["error"].as_str().unwrap_or_default().contains("LIGHTCRAFT_SAM3_MIRRORS"), "{r}");
-        assert!(matches!(h.app.ui.dialog, Some(Dialog::SamModel { .. })), "stays open");
+        assert!(matches!(h.app.ui.dialog, Some(Dialog::ModelDownload { .. })), "stays open");
     } else {
         // with a mirror: Download starts it in the background (here it fails: nothing listens)
         let r = h.request("ui.clickWidget", json!({"id": "button:dialogOk"}), T);

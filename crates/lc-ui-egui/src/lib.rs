@@ -27,6 +27,7 @@ mod keymap_tests;
 pub mod library_labels;
 mod library_safety_ui;
 pub mod links;
+pub mod mask_ui;
 pub mod menubar;
 pub mod menus;
 pub mod merge;
@@ -577,9 +578,9 @@ impl LightcraftApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
         // a download finishing while its dialog is closed: say so once
-        if self.ui.sam_downloading && !download.running {
-            self.ui.sam_downloading = false;
-            let open = matches!(self.ui.dialog, Some(state::Dialog::SamModel { .. }));
+        if self.ui.model_downloading.is_some() && !download.running {
+            self.ui.model_downloading = None;
+            let open = matches!(self.ui.dialog, Some(state::Dialog::ModelDownload { .. }));
             match (&download.error, open) {
                 (_, true) => {}
                 (Some(e), false) if e.contains("cancelled") => {
@@ -620,8 +621,12 @@ impl LightcraftApp {
 
     /// Open the dialog offering the SAM 3 download (never downloads by itself).
     pub fn offer_sam_download(&mut self, then: Option<(&str, &str)>) {
-        if self.ui.dialog.is_none() || matches!(self.ui.dialog, Some(state::Dialog::SamModel { .. })) {
-            self.ui.dialog = Some(state::Dialog::SamModel { then: then.map(|(k, o)| (k.to_string(), o.to_string())), error: None });
+        if self.ui.dialog.is_none() || matches!(self.ui.dialog, Some(state::Dialog::ModelDownload { .. })) {
+            self.ui.dialog = Some(state::Dialog::ModelDownload {
+                model: lightcraft_engine::segment::MODEL_ID.into(),
+                then: then.map(|(k, o)| (k.to_string(), o.to_string())),
+                error: None,
+            });
         }
     }
 

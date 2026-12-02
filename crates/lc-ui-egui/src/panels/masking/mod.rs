@@ -76,10 +76,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     header(ui, "Mask");
     egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top: 0, bottom: 10 }).show(ui, |ui| {
         ui.label(egui::RichText::new(li_i18n::library::t("Create New Mask")).color(t.text_dim));
-        if let Some(dir) = &app.session.quick_seg_dir
-            && let Some(model) = li_seg::Group::Subject.in_use(dir)
-        {
-            crate::widgets::cpu_estimate(ui, model.cpu_estimate());
+        if let Some(estimate) = app.session.cpu_estimate(li_seg::Group::Subject) {
+            crate::widgets::cpu_estimate(ui, estimate);
         }
         ui.add_space(6.0);
         for (kind, label) in [("full", "New Filled Layer"), ("empty", "New Empty Layer")] {
@@ -129,7 +127,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                     "depth" => Some(li_seg::Group::Depth),
                     _ => None,
                 };
-                let estimate = group.and_then(|g| app.session.quick_seg_dir.as_ref().and_then(|dir| g.in_use(dir))).map(|m| m.cpu_estimate());
+                let estimate = group.and_then(|g| app.session.cpu_estimate(g));
                 let allowed = estimate.is_none_or(|e| e.allowed());
                 let resp = match (estimate, group) {
                     (Some(e), _) => resp.on_hover_text(e.label()),
@@ -914,7 +912,7 @@ pub(crate) fn component_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, op: &st
             if kind == "brush" {
                 app.ui.tool = "brush".into();
                 let _ = app.run("mask.addComponent", json!({"kind":"brush","op":op}));
-                app.ui.brush_erase = false;
+                app.ui.mask.brush_mode = crate::mask_ui::BrushMode::Add;
             } else {
                 if matches!(kind, "linear" | "radial") {
                     let _ = app.run("develop.beginInteraction", json!({"label":"Draw Mask","mask":app.session.active_mask}));
@@ -942,11 +940,11 @@ pub(crate) fn brush_settings(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top: 6, bottom: 0 }).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(li_i18n::library::t("Brush")).font(t.semibold(13.0)));
-            if text_button(ui, "brushAdd", li_i18n::library::t("Add"), !app.ui.brush_erase).clicked() {
-                app.ui.brush_erase = false;
+            if text_button(ui, "brushAdd", li_i18n::library::t("Add"), app.ui.mask.brush_mode != crate::mask_ui::BrushMode::Erase).clicked() {
+                app.ui.mask.brush_mode = crate::mask_ui::BrushMode::Add;
             }
-            if text_button(ui, "brushErase", li_i18n::library::t("Erase"), app.ui.brush_erase).clicked() {
-                app.ui.brush_erase = true;
+            if text_button(ui, "brushErase", li_i18n::library::t("Erase"), app.ui.mask.brush_mode == crate::mask_ui::BrushMode::Erase).clicked() {
+                app.ui.mask.brush_mode = crate::mask_ui::BrushMode::Erase;
             }
         });
         let mut auto = app.ui.brush_auto_mask;

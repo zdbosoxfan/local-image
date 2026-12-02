@@ -31,6 +31,8 @@ use crate::Session;
 
 /// Long edge of the image the model sees.
 pub const INPUT_EDGE: usize = 1008;
+/// The model's name: its folder under the models root, and what the download dialog offers.
+pub const MODEL_ID: &str = "sam3";
 /// Download size of the model (`model.safetensors`).
 pub const MODEL_BYTES: u64 = 3_439_938_512;
 /// The model's licence (not LightCraft's): shown before downloading.
@@ -152,7 +154,7 @@ impl Segmenter {
     /// Whether the model's files are in place.
     pub fn installed(&self) -> bool {
         #[cfg(feature = "sam")]
-        return lightcraft_segment::is_model_dir(&self.dir.clone().unwrap_or_else(|| lightcraft_sysmem::app_dirs::models_root().join("sam3")));
+        return lightcraft_segment::is_model_dir(&self.dir.clone().unwrap_or_else(|| lightcraft_sysmem::app_dirs::models_root().join(MODEL_ID)));
         #[cfg(not(feature = "sam"))]
         false
     }
@@ -221,7 +223,7 @@ impl Segmenter {
         if !Self::AVAILABLE {
             return Err("AI masks are not available in this build".into());
         }
-        let dir = self.dir.clone().unwrap_or_else(|| lightcraft_sysmem::app_dirs::models_root().join("sam3"));
+        let dir = self.dir.clone().unwrap_or_else(|| lightcraft_sysmem::app_dirs::models_root().join(MODEL_ID));
         if self.installed() {
             return Ok(dir);
         }
@@ -243,7 +245,7 @@ impl Segmenter {
         if !Self::AVAILABLE {
             return Err("AI masks are not available in this build".into());
         }
-        let dir = self.dir.clone().unwrap_or_else(|| lightcraft_sysmem::app_dirs::models_root().join("sam3"));
+        let dir = self.dir.clone().unwrap_or_else(|| lightcraft_sysmem::app_dirs::models_root().join(MODEL_ID));
         if self.installed() {
             return Ok(false);
         }
