@@ -1083,7 +1083,7 @@ fn the_add_shape_menu_works_while_a_tool_is_held() {
     assert!(!has(&h, "maskNew:prompt"));
     pick_shape(&mut h, "subject");
     assert!(h.app.ui.tool.is_empty() && h.app.ui.mask.placing.is_none());
-    assert!(matches!(develop(&h).masks[0].components[1].shape, MaskShape::Subject { .. }));
+    assert!(matches!(develop(&h).masks[0].components[0].shape, MaskShape::Subject { .. }));
     h.app.ui.right = RightPanel::Edit;
     h.step();
     click(&mut h, "button:layerNew");
@@ -1132,9 +1132,9 @@ fn pick_object_and_pick_sky_continue_the_chosen_shape() {
     let hint = "Click to add sky, right-click to remove; Esc to finish";
     assert!(h.step_until(T, |h| crate::panels::ai_status::line(&h.app, 0.0).is_some_and(|(text, _)| text == hint)));
     pick_shape(&mut h, "brush");
-    assert_eq!(in_hand(&h), Some((Tool::Brush, Some(2))));
+    assert_eq!(in_hand(&h), Some((Tool::Brush, None)));
     pick_shape(&mut h, "brush");
-    assert_eq!((in_hand(&h), develop(&h).masks[0].components.len()), (None, 3), "Brush again puts the brush down, adding nothing");
+    assert_eq!((in_hand(&h), develop(&h).masks[0].components.len()), (None, 2), "Brush again puts the brush down, adding nothing");
 }
 
 /// A small part (Lips) from the People menu lands as a zoomed-in patch, and the status line
