@@ -220,15 +220,25 @@ fn older_mask_components_write_back_unchanged() {
     }
 }
 
-/// A switched-off component, a people selection with its detail, sky picks and object
+/// A switched-off component, a people selection with its person and detail, sky picks and object
 /// boxes round-trip; the switch is written only when off.
 #[test]
 fn new_mask_fields_round_trip() {
-    use crate::{MaskComponent, MaskShape, SegMask};
+    use crate::{MaskComponent, MaskShape, PersonPick, PersonSignature, SegMask};
     use lightcraft_geom::Point;
     let seg = SegMask::from_logits(2, &[4.0; 4]);
     let shapes = [
-        MaskShape::People { person: 0, parts: vec!["facial skin".into()], seg: Some(seg.clone()), detail: vec![seg.clone()] },
+        MaskShape::People {
+            person: 0,
+            parts: vec!["facial skin".into()],
+            seg: Some(seg.clone()),
+            pick: Some(PersonPick {
+                at: Point::new(0.3, 0.4),
+                signature: Some(PersonSignature { kind: "a later kind".into(), values: vec![0.5, -1.0] }),
+                picture: Some("ab".repeat(16)),
+            }),
+            detail: vec![seg.clone()],
+        },
         MaskShape::Sky { seg: Some(seg.clone()), hint: vec![Point::new(0.1, 0.1)], exclude: vec![Point::new(0.9, 0.2)] },
         MaskShape::Object {
             hint: vec![],
@@ -253,7 +263,7 @@ fn new_mask_fields_round_trip() {
 #[test]
 fn reapplying_a_people_preset_ignores_the_cached_selection() {
     use crate::{Mask, MaskComponent, MaskShape, SegMask};
-    let people = |seg: Option<SegMask>, detail: Vec<SegMask>| MaskShape::People { person: 0, parts: vec!["hair".into()], seg, detail };
+    let people = |seg: Option<SegMask>, detail: Vec<SegMask>| MaskShape::People { person: 0, parts: vec!["hair".into()], seg, pick: None, detail };
     let mut mask = Mask {
         id: 1,
         name: "Hair".into(),

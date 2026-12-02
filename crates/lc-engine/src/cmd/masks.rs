@@ -77,7 +77,7 @@ fn shape_from(kind: &str, p: &Value, c: &str) -> Result<MaskShape> {
             detail: vec![],
             edge: 0.0,
         },
-        "people" => MaskShape::People { person: 0, parts: vec![people_phrase(p, c)?.into()], seg: seg_param(p), detail: vec![] },
+        "people" => MaskShape::People { person: 0, parts: vec![people_phrase(p, c)?.into()], seg: seg_param(p), pick: None, detail: vec![] },
         "prompt" => {
             MaskShape::Prompt { text: str_param(p, "text").unwrap_or_default().trim().to_string(), seg: seg_param(p), detail: vec![], edge: 0.0 }
         }
@@ -916,8 +916,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
                 let d = s.develop_of(id).unwrap_or_default();
                 let old = d.masks.iter().find(|m| m.id == mid).and_then(|m| m.components.get(k)).ok_or_else(|| bad(c, "no such component"))?;
-                let MaskShape::People { person, .. } = &old.shape else { return Err(bad(c, "not a People component")) };
-                let mut shape = MaskShape::People { person: *person, parts: vec![phrase.into()], seg: None, detail: vec![] };
+                let MaskShape::People { person, pick, .. } = &old.shape else { return Err(bad(c, "not a People component")) };
+                let mut shape = MaskShape::People { person: *person, parts: vec![phrase.into()], seg: None, pick: pick.clone(), detail: vec![] };
                 resolve_ai(s, &mut shape, c)?;
                 let quick = s.quick_start(id, &mut shape);
                 let mut out = masks_edit(s, c, "Change Part", |masks, _| {
