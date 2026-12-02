@@ -277,3 +277,34 @@ fn reapplying_a_people_preset_ignores_the_cached_selection() {
     let target = DevelopSettings { masks: vec![mask], ..Default::default() };
     assert_eq!(preset.apply(&target, 1.0).masks, target.masks);
 }
+
+/// A preset saved from a People part picked on one person selects the part on everyone: the
+/// person (their signature and the photo's hash) stays with the photo, as Copy keeps it for paste
+/// and sync. Reapplied where a person was picked on its mask, it adds no second one.
+#[test]
+fn a_people_preset_leaves_the_person_behind() {
+    use crate::{Mask, MaskComponent, MaskShape, PersonPick, PersonSignature};
+    let pick = PersonPick {
+        at: lightcraft_geom::Point::new(0.4, 0.3),
+        signature: Some(PersonSignature { kind: "colors-1".into(), values: vec![0.5; 4] }),
+        picture: Some("source".into()),
+    };
+    let people = |pick| MaskShape::People { person: 0, parts: vec!["hair".into()], seg: None, pick, detail: vec![] };
+    let hair = |pick| Mask {
+        id: 1,
+        name: "Hair".into(),
+        components: vec![MaskComponent { enabled: true, name: None, op: Default::default(), invert: false, shape: people(pick) }],
+        ..Default::default()
+    };
+    let source = DevelopSettings { masks: vec![hair(Some(pick.clone()))], ..Default::default() };
+    let copied = extract_groups(&source, &[SettingsGroup::Masks]);
+    assert!(copied["masks"][0]["components"][0]["shape"]["pick"].is_object());
+    let preset = crate::Preset::from_settings("hair", "Hair", "User", &source, &[SettingsGroup::Masks]);
+    assert!(preset.settings["masks"][0]["components"][0]["shape"].get("pick").is_none());
+    // a preset saved with the person still leaves it behind when applied
+    let older = crate::Preset { settings: copied, ..preset.clone() };
+    let applied = older.apply(&DevelopSettings::default(), 1.0);
+    assert_eq!(applied.masks[0].components[0].shape, people(None));
+    let target = DevelopSettings { masks: vec![hair(Some(pick))], ..Default::default() };
+    assert_eq!(preset.apply(&target, 1.0).masks, target.masks);
+}

@@ -113,7 +113,7 @@ fn pair(faces: &[[f32; 4]], bodies: &[&Instance]) -> Vec<Option<usize>> {
         .collect()
 }
 
-// --- A part kept to one person --------------------------------------------------------------
+// A part kept to one person
 
 /// What `found` (the instances `phrase` found) selects of `who` alone, as a `MASK` square map:
 /// - the `person` phrase: their whole self ([`person_mask`]);
@@ -273,7 +273,7 @@ fn near_face<'a>(instances: &'a [Instance], face: [f32; 4], bodies: &[&Instance]
         .collect()
 }
 
-// --- The signature and the match --------------------------------------------------------------
+// The signature and the match
 
 /// What a [`Signature`]'s values are, stored with them by name so another kind (a face embedding,
 /// say) can take over without a change of format. A kind this build does not know is kept as it
@@ -429,7 +429,7 @@ fn signature(rgb: &[u8], (w, h): (usize, usize), body: &[f32], face: [f32; 4]) -
         band.fill = (nf / ((b - a) * (x1 - x0)) as f64) as f32;
     }
     // Finite from finite boxes; a box that is not gives a signature compared with nothing.
-    Signature::colors(bands, size).or_else(|| Signature::colors([Band::default(); 3], 0.0)).expect("zeros are finite")
+    Signature::colors(bands, size).or_else(|| Signature::colors([Band::default(); 3], 0.0)).expect("a signature of zeros is finite")
 }
 
 /// The bands' weights, head, upper and lower, and the size's.
@@ -528,7 +528,7 @@ fn choose(wanted: &Signature, at: [f32; 2], people: &[(Signature, [f32; 2])]) ->
     Choice::Ask { guess }
 }
 
-// --- Settling a shape's person on a photo -----------------------------------------------------
+// Settling a shape's person on a photo
 
 /// Which of `people` is the face at `at` (width units) on the photo a person was picked on: the
 /// nearest within about its own face's width.

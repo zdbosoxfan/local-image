@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use tract_onnx::prelude::*;
 use tract_onnx::tract_hir::infer::Factoid;
 
@@ -35,6 +35,9 @@ pub mod denoise;
 pub mod estimate;
 mod external_data;
 pub mod faces;
+mod installed;
+use installed::{bundle_bytes, forget_group};
+pub use installed::{file_installed, installed_bytes, remove, remove_bundle_with, remove_with, shared_models, verified_bytes};
 pub mod lama;
 pub mod landscape;
 mod ort;
@@ -45,6 +48,7 @@ pub mod restoration_graph;
 pub mod retired;
 pub mod sam;
 pub mod sam3;
+mod scene;
 mod sky;
 pub mod subject;
 
@@ -1028,156 +1032,6 @@ impl Segmenter {
         Ok(Some(upscale(&norm, ow, oh, w, h)))
     }
 
-    /// Sky probability (0–1) for an RGBA8 image, at the image's size (a sky model). Raw
-    /// probabilities, not stretched: a photo without sky stays near zero.
-    pub fn predict_sky(&self, rgba: &[u8], w: usize, h: usize) -> Result<Vec<f32>> {
-        self.predict_sky_checked(rgba, w, h, &[], &never)
-    }
-
-    /// [`Segmenter::predict_sky`] that stops within one model stage once `cancel` is set (see
-    /// [`Segmenter::predict_with_cancel`]).
-    pub fn predict_sky_with_cancel(&self, rgba: &[u8], w: usize, h: usize, cancel: &AtomicBool) -> Result<Vec<f32>> {
-        self.predict_sky_checked(rgba, w, h, &[], &|| cancel.load(Ordering::Relaxed))
-    }
-
-    /// [`Segmenter::predict_sky_with_cancel`] corrected by a person's `picks`: points in image
-    /// fractions on sky the model missed (positive) or on what is not sky (see [`sky::outline`]).
-    /// Only the official scene model takes picks; a custom sky model ignores them.
-    pub fn predict_sky_picked(&self, rgba: &[u8], w: usize, h: usize, picks: &[([f32; 2], bool)], cancel: &AtomicBool) -> Result<Vec<f32>> {
-        self.predict_sky_checked(rgba, w, h, picks, &|| cancel.load(Ordering::Relaxed))
-    }
-
-    fn predict_sky_checked(&self, rgba: &[u8], w: usize, h: usize, picks: &[([f32; 2], bool)], stop: &dyn Fn() -> bool) -> Result<Vec<f32>> {
-        if self.cfg.task == Task::Scene {
-            return self.sky_in(&self.labels(rgba, w, h, stop)?, picks, stop);
-        }
-        let Task::Sky { classes, class, margin } = self.cfg.task else { bail!("not a sky model") };
-        anyhow::ensure!(classes > 0 && class < classes, "sky class is outside the model output");
-        check(stop)?;
-        let input = self.input(rgba, w, h, false)?;
-        let out = estimate::run(&self.cfg.id, (self.cfg.size * self.cfg.size) as u64, || (self.run)(input.into(), stop))?;
-        check(stop)?;
-        let map = out[0].to_plain_array_view::<f32>()?;
-        let shape = map.shape().to_vec();
-        let (oh, ow) = match shape.as_slice() {
-            [_, c, oh, ow] if *c == classes => (*oh, *ow),
-            other => bail!("unexpected sky model output {other:?}"),
-        };
-        let vals: Vec<f32> = map.iter().copied().collect();
-        let plane = oh * ow;
-        let logits = self.cfg.activation == Activation::Logits;
-        let prob: Vec<f32> = if classes == 1 {
-            vals[..plane].iter().map(|v| if logits { sigmoid(*v) } else { v.clamp(0.0, 1.0) }).collect()
-        } else {
-            // class probabilities lead each other by their log ratio, as logits do by their difference
-            let logit = |v: f32| if logits { v } else { v.max(1e-6).ln() };
-            (0..plane)
-                .map(|i| {
-                    let sky = logit(vals[class * plane + i]);
-                    let other = (0..classes).filter(|c| *c != class).map(|c| logit(vals[c * plane + i])).fold(f32::MIN, f32::max);
-                    sigmoid(sky - other - margin)
-                })
-                .collect()
-        };
-        Ok(upscale(&prob, ow, oh, w, h))
-    }
-
-    /// A landscape part's coverage (0–1) for an RGBA8 image, at the image's size (the scene
-    /// model): nothing where the photo has none of it. Stops once `cancel` is set (see
-    /// [`Segmenter::predict_with_cancel`]).
-    pub fn predict_landscape_with_cancel(&self, rgba: &[u8], w: usize, h: usize, part: landscape::Part, cancel: &AtomicBool) -> Result<Vec<f32>> {
-        self.landscape_part(&self.landscape_labels(rgba, w, h, cancel)?, part, cancel)
-    }
-
-    /// The scene model's labels of an RGBA8 image, kept to make its sky and each of its
-    /// landscape's parts without running the model again: what the Landscape menu offers
-    /// ([`landscape::Labels::offers`]). Stops once `cancel` is set.
-    pub fn landscape_labels(&self, rgba: &[u8], w: usize, h: usize, cancel: &AtomicBool) -> Result<landscape::Labels> {
-        self.labels(rgba, w, h, &|| cancel.load(Ordering::Relaxed))
-    }
-
-    /// A landscape part's coverage (0–1) at the labelled photo's size, made from its `labels`:
-    /// nothing where the photo has none of it. Stops once `cancel` is set.
-    pub fn landscape_part(&self, labels: &landscape::Labels, part: landscape::Part, cancel: &AtomicBool) -> Result<Vec<f32>> {
-        let stop = || cancel.load(Ordering::Relaxed);
-        let (frame, size) = (labels.frame(), labels.size());
-        let sky = if part == landscape::Part::Foliage { self.found_sky(&labels.scene, &frame, &[], size, &stop)? } else { None };
-        check(&stop)?;
-        Ok(landscape::find(&labels.scene, part, &frame, size, sky.as_deref()).unwrap_or_else(|why| {
-            log::info!("{}: no {} ({why:?})", self.cfg.id, part.key());
-            vec![0.0; size.0 * size.1]
-        }))
-    }
-
-    /// The sky's coverage (0–1) at the labelled photo's size, made from its `labels` and corrected
-    /// by `picks` (see [`Segmenter::predict_sky_picked`]): nothing where the gate finds no sky.
-    /// Stops once `cancel` is set.
-    pub fn sky_of(&self, labels: &landscape::Labels, picks: &[([f32; 2], bool)], cancel: &AtomicBool) -> Result<Vec<f32>> {
-        self.sky_in(labels, picks, &|| cancel.load(Ordering::Relaxed))
-    }
-
-    fn sky_in(&self, labels: &landscape::Labels, picks: &[([f32; 2], bool)], stop: &dyn Fn() -> bool) -> Result<Vec<f32>> {
-        let (w, h) = labels.size();
-        Ok(self.found_sky(&labels.scene, &labels.frame(), picks, (w, h), stop)?.unwrap_or_else(|| vec![0.0; w * h]))
-    }
-
-    fn labels(&self, rgba: &[u8], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<landscape::Labels> {
-        ensure!(self.cfg.task == Task::Scene, "Landscape masks need the official EoMT-S model; a custom sky model finds only the sky");
-        let (scene, preview) = self.scene(rgba, w, h, stop)?;
-        Ok(landscape::Labels { scene, preview, linear: linear_rgb(rgba, w, h) })
-    }
-
-    /// The scene model's labels of an RGBA8 image, made on a preview at most [`SCENE_PREVIEW`]
-    /// on its long side, and that preview (0–255).
-    fn scene(&self, rgba: &[u8], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<(landscape::Scene, Vec<[f32; 3]>)> {
-        ensure!(rgba.len() == w * h * 4 && w > 0 && h > 0, "image buffer size mismatch");
-        check(stop)?;
-        let s = (SCENE_PREVIEW as f64 / w.max(h) as f64).min(1.0);
-        let (pw, ph) = (((w as f64 * s).round() as usize).max(1), ((h as f64 * s).round() as usize).max(1));
-        let preview: Vec<[f32; 3]> = resize_premultiplied(rgba, w, h, pw, ph).into_iter().map(|p| p.map(|v| v * 255.0)).collect();
-        let boxed = sky::letterbox(&preview, pw, ph);
-        let input = tract_ndarray::Array4::from_shape_vec((1, 3, sky::SIZE, sky::SIZE), boxed.planes)?;
-        let out = estimate::run(&self.cfg.id, (sky::SIZE * sky::SIZE) as u64, || (self.run)(input.into(), stop))?;
-        check(stop)?;
-        ensure!(out.len() == 2, "the scene model gave {} outputs", out.len());
-        let take = |t: &TValue| -> Result<Vec<f32>> { Ok(t.to_plain_array_view::<f32>()?.iter().copied().collect()) };
-        let logits = sky::Logits::checked(take(&out[0])?, take(&out[1])?)?;
-        Ok((landscape::Scene::of(sky::labeled(&logits, (boxed.width, boxed.height), pw, ph)), preview))
-    }
-
-    /// The sky's matte at `size`, traced by SAM 2.1 when it is installed and runs, with `picks`;
-    /// `None` when the gate finds no sky.
-    fn found_sky(
-        &self,
-        scene: &landscape::Scene,
-        frame: &sky::Frame,
-        picks: &[([f32; 2], bool)],
-        size: (usize, usize),
-        stop: &dyn Fn() -> bool,
-    ) -> Result<Option<Vec<f32>>> {
-        let (pw, ph) = (scene.prior.width, scene.prior.height);
-        let sam = match self.models_dir.as_deref().map(sam::shared) {
-            Some(Ok(sam)) => sam,
-            Some(Err(e)) => {
-                log::warn!("Sky: SAM 2.1 is not used ({e:#}); the scene labels are the outline");
-                None
-            }
-            None => None,
-        };
-        let mut embedding = None;
-        let mut decode = |sam: &sam::Sam, prompts: &[sam::Prompt]| -> Result<Vec<f32>> {
-            if embedding.is_none() {
-                embedding = Some(sam.embed(frame.preview, pw, ph, stop)?);
-            }
-            let mask = sam.decode(embedding.as_ref().context("embedded above")?, prompts, stop)?;
-            Ok(sam::to_image(&mask, pw, ph))
-        };
-        let mut traced = sam.as_deref().map(|sam| move |prompts: &[sam::Prompt]| decode(sam, prompts));
-        let found = sky::find(&scene.prior, frame, picks, traced.as_mut().map(|d| d as &mut sky::Decode), size);
-        check(stop)?;
-        Ok(found.inspect_err(|why| log::info!("{}: no sky ({why})", self.cfg.id)).ok())
-    }
-
     /// [`Segmenter::predict_depth`] that stops within one model stage once `cancel` is set (see
     /// [`Segmenter::predict_with_cancel`]).
     pub fn predict_depth_with_cancel(&self, rgba: &[u8], w: usize, h: usize, cancel: &AtomicBool) -> Result<Vec<f32>> {
@@ -1228,15 +1082,6 @@ impl Segmenter {
         let norm: Vec<f32> = vals.iter().map(|v| if v.is_finite() { (v - lo) / (hi - lo) } else { 0.0 }).collect();
         Ok(upscale(&norm, ow, oh, w, h))
     }
-}
-
-/// The long side of the preview the scene model, SAM's outline and the matte's trimap work at.
-const SCENE_PREVIEW: usize = 2048;
-
-/// An RGBA8 image's linear sRGB values.
-fn linear_rgb(rgba: &[u8], w: usize, h: usize) -> li_matte::RgbImage<'static> {
-    let px = rgba.as_chunks::<4>().0.iter().map(|p| [p[0], p[1], p[2]].map(li_color::transfer::decode_srgb8)).collect::<Vec<_>>();
-    li_matte::RgbImage { w, h, px: std::borrow::Cow::Owned(px) }
 }
 
 /// Refuses what [`Segmenter`] does not run, and what would take too long on this CPU.
@@ -1474,164 +1319,6 @@ pub fn shared_sky(models_dir: &Path) -> Result<Option<Segmenter>> {
     active(Group::Sky, models_dir).map_or(Ok(None), |a| cached(a, &SKY))
 }
 
-type FileStamp = (std::path::PathBuf, u64, Option<std::time::SystemTime>, &'static str);
-static VERIFIED_FILES: std::sync::Mutex<Vec<(FileStamp, bool)>> = std::sync::Mutex::new(Vec::new());
-
-fn verified_file(stamp: FileStamp) -> bool {
-    use sha2::{Digest, Sha256};
-    let mut cache = VERIFIED_FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((_, valid)) = cache.iter().find(|(s, _)| *s == stamp) {
-        return *valid;
-    }
-    let valid = if stamp.3.is_empty() {
-        true
-    } else {
-        std::fs::File::open(&stamp.0).is_ok_and(|mut f| {
-            let mut digest = Sha256::new();
-            std::io::copy(&mut f, &mut digest).is_ok() && format!("{:x}", digest.finalize()) == stamp.3
-        })
-    };
-    // Only keep the current metadata of each file, avoiding growth after repeated reinstalls.
-    cache.retain(|(s, _)| s.0 != stamp.0);
-    cache.push((stamp, valid));
-    valid
-}
-
-/// Verified files from an interrupted bundle download can be retained on retry. Metadata
-/// invalidates the checksum cache when a file changes, so Settings need not hash weights per frame.
-pub fn file_installed(models_dir: &Path, file: Companion) -> bool {
-    let path = companion_path(models_dir, file.file);
-    let Ok(m) = std::fs::metadata(&path) else {
-        return false;
-    };
-    m.is_file() && m.len() == file.bytes && verified_file((path, m.len(), m.modified().ok(), file.sha256))
-}
-
-/// Size of the installed copy of `spec`, when it is installed. Settings paints with it, so the
-/// large bundles (restoration, LaMa, SAM 2.1, SAM 3) are only measured here; their loaders hash
-/// them with [`verified_bytes`].
-pub fn installed_bytes(models_dir: &Path, spec: &ModelSpec) -> Option<u64> {
-    bundle_bytes(models_dir, spec, !matches!(spec.task, Task::Denoise { .. } | Task::MosaicDenoise | Task::Inpaint | Task::Objects | Task::Phrase))
-}
-/// [`installed_bytes`] with every file's hash checked: on the inference or download worker, never
-/// the Settings paint thread.
-pub fn verified_bytes(models_dir: &Path, spec: &ModelSpec) -> Option<u64> {
-    bundle_bytes(models_dir, spec, true)
-}
-fn bundle_bytes(models_dir: &Path, spec: &ModelSpec, verify: bool) -> Option<u64> {
-    let mut total = 0;
-    let mut stamp = Vec::new();
-    for file in spec.files() {
-        let path = companion_path(models_dir, file.file);
-        let m = std::fs::metadata(&path).ok()?;
-        if !m.is_file() || ((!spec.companions.is_empty() || matches!(spec.task, Task::Upscale | Task::Inpaint | Task::Denoise { .. })) && m.len() != file.bytes)
-        {
-            return None;
-        }
-        total += m.len();
-        stamp.push((path, m.len(), m.modified().ok(), file.sha256));
-    }
-    if verify
-        && (!spec.companions.is_empty() || matches!(spec.task, Task::Upscale | Task::Inpaint | Task::Denoise { .. }))
-        && !stamp.into_iter().all(verified_file)
-    {
-        return None;
-    }
-    Some(total)
-}
-
-/// Removes an installed model, deleting its file. See [`remove_with`].
-pub fn remove(models_dir: &Path, spec: &ModelSpec) -> Result<u64> {
-    remove_with(models_dir, spec, &|p| std::fs::remove_file(p))
-}
-
-/// Removes an installed model: `dispose` gets its file (to move it to the Trash, or delete it),
-/// and the loaded copy is forgotten so nothing keeps using it. Returns the bytes freed (0 when it
-/// wasn't installed).
-pub fn remove_with(models_dir: &Path, spec: &ModelSpec, dispose: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<u64> {
-    let shared = shared_models(spec);
-    if shared.iter().any(|other| {
-        other.id != spec.id && other.files().any(|file| spec.files().any(|own| own.file == file.file) && companion_path(models_dir, file.file).is_file())
-    }) {
-        anyhow::bail!("This model shares files with another installed model; remove the shared bundle instead.");
-    }
-    remove_bundle_with(models_dir, spec, dispose)
-}
-
-/// Independent models backed by the same physical files (for example both BSRGAN scales).
-/// Components of one grouped function, such as SFace/YuNet, are already a single bundle.
-pub fn shared_models(spec: &ModelSpec) -> Vec<&'static ModelSpec> {
-    MODELS
-        .iter()
-        .filter(|other| {
-            (other.id == spec.id || spec.group.is_none() || spec.group != other.group) && other.files().any(|a| spec.files().any(|b| a.file == b.file))
-        })
-        .collect()
-}
-
-/// Explicitly remove the whole shared bundle, after showing all affected models to the user.
-pub fn remove_bundle_with(models_dir: &Path, spec: &ModelSpec, dispose: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<u64> {
-    for other in shared_models(spec) {
-        forget(other);
-    }
-    forget(spec);
-    let mut bytes = 0;
-    // Also remove a partially installed bundle, so failed downloads can be cleaned up.
-    for file in spec.files() {
-        let path = companion_path(models_dir, file.file);
-        match std::fs::metadata(&path) {
-            Ok(m) if m.is_file() => {
-                dispose(&path).with_context(|| format!("Could not remove {}", path.display()))?;
-                bytes += m.len();
-            }
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(bytes)
-}
-
-/// Drops the process-wide loaded copy of `spec` (after it is removed).
-fn forget(spec: &ModelSpec) {
-    if spec.task == Task::Inpaint {
-        lama::forget();
-    }
-    if matches!(spec.task, Task::ImageText) {
-        clip::forget();
-    }
-    if spec.task == Task::Objects {
-        sam::forget();
-    }
-    if spec.task == Task::Phrase {
-        sam3::forget();
-    }
-    if spec.task == Task::MosaicDenoise {
-        denoise::greycard::forget();
-    }
-    for slot in [&SUBJECT, &SKY, &DEPTH] {
-        let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if g.as_ref().is_some_and(|(key, _)| key.model == spec.id) {
-            *g = None;
-        }
-    }
-}
-
-/// Drops the loaded copy of whatever serves `group`.
-fn forget_group(group: Group) {
-    if group == Group::Tagging {
-        clip::forget();
-        return;
-    }
-    if group == Group::Objects {
-        sam::forget();
-        return;
-    }
-    let Some(slot) = slot(group) else { return };
-    let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    *g = None;
-}
-
 /// Configure tract once, before the first model runs (every loader calls this; the app also calls
 /// it at start-up). tract's matrix kernels run on rayon: on whichever pool the calling thread belongs
 /// to, i.e. the app's one sized compute pool (`lightcraft_sysmem::init`), or the background pool for
@@ -1718,22 +1405,6 @@ fn cached(a: ModelSnapshot, slot: &Slot) -> Result<Option<Segmenter>> {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-#[test]
-fn ds2_shared_model_removal_requires_explicit_bundle() {
-    let dir = std::env::temp_dir().join(format!("ds2-shared-model-{}", std::process::id()));
-    let spec = spec("bsrgan-2x").unwrap();
-    let path = model_path(&dir, spec);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, b"shared weights").unwrap();
-    assert!(remove(&dir, spec).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), b"shared weights");
-    assert_eq!(shared_models(spec).iter().map(|s| s.id).collect::<Vec<_>>(), ["bsrgan-2x", "bsrgan-4x"]);
-    assert_eq!(remove_bundle_with(&dir, spec, &|p| std::fs::remove_file(p)).unwrap(), 14);
-    assert!(!path.exists());
-    std::fs::remove_dir_all(dir).unwrap();
-}
 
 /// Lower the tract matmul budget on battery without changing its process-wide executor.
 /// The override is scoped to this inference; foreground/global settings stay intact.
