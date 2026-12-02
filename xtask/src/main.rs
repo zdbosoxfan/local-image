@@ -1039,6 +1039,15 @@ fallback = "f"
             parse_native_deps("[[native]]\ncrate = \"x\"\nreason = \"r\"\nlicence = \" \"\nplatforms = \"p\"\nshipping = \"s\"\n").err().expect("refused");
         assert!(err.to_string().contains("x lacks licence, fallback"), "{err}");
     }
+
+    /// The committed list parses, and ONNX Runtime's entry is the shipped runtime's.
+    #[test]
+    fn the_list_records_onnx_runtime_as_shipped() {
+        let ort = approved_native_deps().unwrap().into_iter().find(|d| d.name == "li-seg").expect("ONNX Runtime's entry");
+        assert_eq!(ort.licence.as_deref(), Some("MIT"));
+        assert!(ort.shipping.as_deref().is_some_and(|s| s.contains("scripts/ort_runtime.py") && s.contains("beside the executable")), "{:?}", ort.shipping);
+        assert!(ort.fallback.as_deref().is_some_and(|f| f.contains("masking tools are unavailable")), "{:?}", ort.fallback);
+    }
 }
 
 // upstream-check
