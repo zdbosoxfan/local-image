@@ -895,15 +895,27 @@ fn licence(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &li_seg::ModelSpec)
     }
 }
 
-/// The model dialog was closed without the model: a shape made at once is added anyway (it
-/// selects nothing until the model is there), and the status line says where to get it.
+/// The model dialog was closed without the model: a shape made at once is added anyway, selecting
+/// nothing (as in Greycard), and the status line says where to get the model.
 fn without_model(app: &mut LightcraftApp, ctx: &egui::Context, model: &str, kind: &str, op: &str) {
     let status = app.model_status(model);
     let making = lightcraft_develop::mask_kind::kind(kind).map(|k| k.making);
     if status["installed"] == true || status["download"]["running"] == true || making != Some(lightcraft_develop::mask_kind::Making::AtOnce) {
         return;
     }
-    if let Err(e) = app.make_held_shape(kind, op) {
+    let mut p = json!({"kind": kind});
+    // Subject, Background and Sky render a classical estimate without a segmentation: they get
+    // one that selects nothing (Depth without its map selects nothing already)
+    if matches!(kind, "subject" | "background" | "sky") {
+        p["seg"] = json!(lightcraft_develop::SegMask::nothing());
+    }
+    let r = if op == "new" {
+        app.run("mask.add", p)
+    } else {
+        p["op"] = json!(op);
+        app.run("mask.addComponent", p)
+    };
+    if let Err(e) = r {
         app.toast_error(ctx, e);
         return;
     }

@@ -27,7 +27,7 @@ pub(crate) enum AddTo {
 }
 
 impl AddTo {
-    /// The op name the Object download dialog continues with.
+    /// The op name the model download dialog continues with.
     fn op_name(self) -> &'static str {
         match self {
             AddTo::NewMask => "new",
@@ -247,7 +247,9 @@ fn tool_of(kind: &MaskKind) -> Option<Tool> {
 }
 
 /// Add a shape of `kind` (`extra`: People's phrase, Landscape's class), or, for a Sky or Object
-/// chosen, pick more of it. A model too slow on this computer's CPU is refused with its estimate.
+/// chosen, pick more of it. A missing model is offered for download first (the shape is made
+/// after it, or without it on Not Now); a model too slow on this computer's CPU is refused with
+/// its estimate.
 fn add(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo, extra: Value) {
     if let Some(estimate) = group_of(kind).and_then(|g| app.session.cpu_estimate(g)).filter(|e| !e.allowed()) {
         app.toast_error(ctx, estimate.label());
@@ -271,6 +273,9 @@ fn add(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo,
             return;
         }
         super::hold(app, tool, mask, k);
+        return;
+    }
+    if app.model_gate(kind.id, to.op_name()) {
         return;
     }
     if kind.id == "object" {

@@ -32,6 +32,13 @@ impl SegMask {
         SegMask { side: side as u32, data: base64_encode(&z), rect: None }
     }
 
+    /// A selection of nothing, with no grid: what a model-made shape holds when its model was
+    /// declined, so it masks nothing (as in Greycard) instead of the classical estimate a shape
+    /// without a segmentation renders. No model result looks like it.
+    pub fn nothing() -> SegMask {
+        SegMask { side: 0, data: String::new(), rect: None }
+    }
+
     /// From `side × side` logits over the part `rect` of the image.
     pub fn from_logits_in(side: usize, logits: &[f32], rect: [f64; 4]) -> SegMask {
         SegMask { rect: Some(rect), ..SegMask::from_logits(side, logits) }

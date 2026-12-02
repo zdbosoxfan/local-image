@@ -331,13 +331,14 @@ pub fn shape_alpha_tone(
                 out.data = li_matte::refine::feather_edge(&out.data, w, h, *edge, frame_px(frame, w));
             }
         }
-        MaskShape::People { seg, detail, .. } if seg.is_some() || !detail.is_empty() => {
+        MaskShape::People { seg, detail, .. } => {
+            // (without them it is not found yet: nothing selected)
             sample_seg(seg.as_ref(), detail, 1.0, frame, w, h, Some(log_l), &mut out);
         }
         // not computed yet (no clicks, or a build without the model): nothing selected
         MaskShape::Object { hint, .. } if hint.is_empty() => {}
         MaskShape::Prompt { .. } => {}
-        MaskShape::Subject { .. } | MaskShape::Object { .. } | MaskShape::People { .. } => {
+        MaskShape::Subject { .. } | MaskShape::Object { .. } => {
             // Without a stored segmentation, a saliency heuristic: centre-weighted local contrast.
             let m = frame.out_to_norm(w, h);
             let blur = crate::blur::gaussian(log_l, 0.03 * frame_px(frame, w));
@@ -820,7 +821,21 @@ mod tests {
         assert!(evaluate_one(&m, &f, 20, 20, &img, &l, 0.0).data.iter().all(|v| *v == 0.0));
     }
 
-    /// A people selection renders its stored segmentation; without one, the estimate as before.
+    /// A shape whose model was declined holds a selection of nothing: no classical estimate.
+    #[test]
+    fn a_selection_of_nothing_renders_nothing() {
+        let f = frame(20, 20);
+        let (img, l) = (RgbFrame::new(20, 20), GrayFrame::new(20, 20));
+        for shape in [
+            MaskShape::Subject { seg: Some(SegMask::nothing()) },
+            MaskShape::Background { seg: Some(SegMask::nothing()) },
+            MaskShape::Sky { seg: Some(SegMask::nothing()), hint: vec![], exclude: vec![] },
+        ] {
+            assert!(shape_alpha(&shape, &f, 20, 20, &img, &l, 0.0).data.iter().all(|v| *v == 0.0), "{shape:?}");
+        }
+    }
+
+    /// A people selection renders its stored segmentation; without one, nothing.
     #[test]
     fn people_render_their_segmentation() {
         let f = frame(40, 40);
@@ -828,8 +843,7 @@ mod tests {
         let people = |seg| MaskShape::People { person: 0, parts: vec!["hair".into()], seg, detail: vec![] };
         let a = shape_alpha(&people(Some(SegMask::from_logits(2, &[8.0, -8.0, 8.0, -8.0]))), &f, 40, 40, &img, &l, 0.0);
         assert!(a.get(5, 20) > 0.99 && a.get(34, 20) < 0.01, "{} {}", a.get(5, 20), a.get(34, 20));
-        let estimate = shape_alpha(&people(None), &f, 40, 40, &img, &l, 0.0);
-        assert_eq!(estimate.data, shape_alpha(&MaskShape::Subject { seg: None }, &f, 40, 40, &img, &l, 0.0).data);
+        assert!(shape_alpha(&people(None), &f, 40, 40, &img, &l, 0.0).data.iter().all(|v| *v == 0.0));
     }
 
     /// A caller that will not look past its own threshold builds to that threshold, not to the

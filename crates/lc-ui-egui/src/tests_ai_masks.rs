@@ -187,6 +187,25 @@ fn the_model_dialog_links_each_licence() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Add Shape with the model missing opens its download; Not Now adds the shape selecting nothing,
+/// not the classical estimate.
+#[test]
+fn a_declined_model_leaves_a_shape_that_masks_nothing() {
+    use crate::state::Dialog;
+    let (mut h, dir) = masked("declined");
+    h.app.session.test_masker = None;
+    crate::tests_masking::add_shape(&mut h, "subject");
+    let Some(Dialog::ModelDownload { then, .. }) = h.app.ui.dialog.clone() else { panic!("{:?}", h.app.ui.dialog) };
+    assert_eq!(then, Some(("subject".into(), "add".into())));
+    assert!(develop(&h).masks[0].components.is_empty());
+    h.step();
+    let r = h.request("ui.clickWidget", json!({"id": "button:dialogCancel"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    let shape = develop(&h).masks[0].components[0].shape.clone();
+    assert_eq!(shape, lightcraft_develop::MaskShape::Subject { seg: Some(lightcraft_develop::SegMask::nothing()) });
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A failed run is said once, retried quietly after each change to the photo's settings, and
 /// after three retries its row offers one.
 #[test]
