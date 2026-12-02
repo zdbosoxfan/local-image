@@ -38,6 +38,7 @@ mod test_vectors;
 #[cfg(test)]
 mod tests_lenscorr_merge;
 
+pub mod agx;
 pub mod auto;
 pub mod balance;
 pub mod blur;
