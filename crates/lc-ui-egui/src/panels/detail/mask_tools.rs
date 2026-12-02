@@ -709,9 +709,11 @@ fn stroke(app: &mut LightcraftApp, ctx: &egui::Context, mode: BrushMode, target:
     let mut paint = json!({"points": pts, "size": app.ui.brush_size, "feather": app.ui.brush_feather, "flow": app.ui.brush_flow,
                        "erase": mode == BrushMode::Erase, "autoMask": app.ui.brush_auto_mask});
     // a new shape is needed when the target paints the other way, or there is none on a mask
-    // that has shapes (an empty mask takes the stroke's own first shape, always an Add)
+    // that has shapes (an empty mask takes the stroke's own first shape, always an Add); an
+    // Intersect brush, which no mode paints, takes Add's strokes
     let empty = crate::panels::masking::last_component(app).is_none();
-    let new_shape = op.filter(|op| app.session.active_mask.is_some() && target.map_or(!empty || *op != MaskOp::Add, |(_, o)| o != *op));
+    let paints = |o: MaskOp, op: MaskOp| o == op || (o, op) == (MaskOp::Intersect, MaskOp::Add);
+    let new_shape = op.filter(|op| app.session.active_mask.is_some() && target.map_or(!empty || *op != MaskOp::Add, |(_, o)| !paints(o, *op)));
     let r = match new_shape {
         Some(op) => {
             let label = app.session.layer_label("Brush", app.session.active_mask);

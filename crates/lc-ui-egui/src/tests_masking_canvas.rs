@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::headless::Headless;
 use crate::mask_ui::{self, BrushMode, Tool};
 use crate::state::{RightPanel, ViewMode};
-use crate::tests_masking::{T, develop, exec, pick_shape};
+use crate::tests_masking::{T, click_new_mask, develop, exec, pick_shape};
 use crate::theme::Tokens;
 use crate::{LightcraftApp, Services};
 
@@ -395,4 +395,44 @@ fn an_undrawn_gradient_is_taken_back_when_another_row_is_chosen() {
     h.step();
     assert_eq!(develop(&h).masks[0].components.len(), 1, "no gradient left behind");
     assert_eq!(h.app.session.undo.len(), undo, "History is as it was");
+}
+
+/// New Mask, then a gradient from Add Shape put down undrawn: the mask goes again, as with M.
+#[test]
+fn new_mask_and_an_undrawn_gradient_put_down_leave_nothing() {
+    let mut h = canvas(RightPanel::Masking);
+    let undo = h.app.session.undo.len();
+    click_new_mask(&mut h);
+    pick_shape(&mut h, "linear");
+    key(&mut h, "Escape", false);
+    assert!(develop(&h).masks.is_empty(), "nothing placed, the mask goes");
+    assert_eq!(h.app.session.undo.len(), undo, "History is as it was");
+    assert_eq!(h.app.ui.toast.as_ref().map(|t| t.0.as_str()), Some("Nothing placed"));
+}
+
+/// Add Shape › Brush adds no shape before it paints: on a new mask the first stroke adds,
+/// whatever op was set on another mask; with Intersect the strokes paint the Intersect brush.
+#[test]
+fn the_brush_from_add_shape_paints_the_shape_its_op_makes() {
+    let stroke = |h: &mut Headless| {
+        pointer(h, json!([{"kind": "down", "x": 0.3, "y": 0.6}, {"kind": "move", "x": 0.4, "y": 0.6}, {"kind": "up", "x": 0.5, "y": 0.6}]), json!({}))
+    };
+    let mut h = canvas(RightPanel::Masking);
+    h.app.ui.mask.next_op = MaskOp::Subtract;
+    click_new_mask(&mut h);
+    pick_shape(&mut h, "brush");
+    assert_eq!(h.app.ui.tool, "brush");
+    assert!(develop(&h).masks[0].components.is_empty(), "nothing added before a stroke");
+    stroke(&mut h);
+    let comps = develop(&h).masks[0].components.clone();
+    assert_eq!(comps.len(), 1);
+    assert!(comps[0].op == MaskOp::Add && matches!(&comps[0].shape, MaskShape::Brush { strokes } if strokes.len() == 1), "{comps:?}");
+
+    key(&mut h, "Escape", false);
+    h.app.ui.mask.next_op = MaskOp::Intersect;
+    pick_shape(&mut h, "brush");
+    stroke(&mut h);
+    let comps = develop(&h).masks[0].components.clone();
+    assert_eq!(comps.len(), 2, "{comps:?}");
+    assert!(comps[1].op == MaskOp::Intersect && matches!(&comps[1].shape, MaskShape::Brush { strokes } if strokes.len() == 1), "{comps:?}");
 }

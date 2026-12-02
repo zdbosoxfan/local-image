@@ -300,11 +300,11 @@ fn picks(kind: &MaskKind, chosen: Option<&str>) -> Option<Tool> {
     }
 }
 
-/// Whether `tool` is in hand on the chosen component of the chosen mask: its row shows selected,
-/// and choosing it again puts the tool down.
+/// Whether `tool` is in hand on the chosen component of the chosen mask, or on the mask itself (the
+/// brush before it paints): its row shows selected, and choosing it again puts the tool down.
 fn in_hand(app: &LightcraftApp, tool: Option<Tool>) -> bool {
     app.ui.mask.placing.as_ref().is_some_and(|p| {
-        Some(p.tool) == tool && Some(p.mask) == app.session.active_mask && p.component.is_some() && p.component == app.ui.mask.chosen_component
+        Some(p.tool) == tool && Some(p.mask) == app.session.active_mask && (p.component.is_none() || p.component == app.ui.mask.chosen_component)
     })
 }
 
@@ -372,8 +372,28 @@ fn put_held_down(app: &mut LightcraftApp, ctx: &egui::Context) {
 }
 
 /// Make a shape of `kind` (`extra`: its parameters) `to` the chosen mask or a new one, choose it,
-/// and put its tool in hand.
+/// and put its tool in hand. The brush adds no shape until it paints: its strokes make the brush
+/// shape of the mode's op, as K's do; only Intersect, which no brush mode paints, adds its brush
+/// first, and the strokes paint into it.
 fn make(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo, extra: Value) {
+    if kind.id == "brush" && to != AddTo::Mask(MaskOp::Intersect) {
+        let held = match (to, app.session.active_mask) {
+            (AddTo::NewMask, _) => crate::panels::detail::mask_tools::new_mask_with(app, Tool::Brush).map(drop),
+            (AddTo::Mask(_), Some(mask)) => {
+                crate::mask_ui::take_tool(app, Tool::Brush, mask, None);
+                Ok(())
+            }
+            (AddTo::Mask(_), None) => Ok(()),
+        };
+        if let Err(e) = held {
+            app.toast_error(ctx, e);
+            return;
+        }
+        // a mask's first shape always adds
+        let subtracts = to == AddTo::Mask(MaskOp::Subtract) && super::last_component(app).is_some();
+        app.ui.mask.brush_mode = if subtracts { BrushMode::Subtract } else { BrushMode::Add };
+        return;
+    }
     let drawn = matches!(kind.id, "linear" | "radial");
     if drawn {
         let _ = app.run("develop.beginInteraction", json!({"label": "Draw Mask", "mask": app.session.active_mask}));
@@ -402,11 +422,14 @@ fn make(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo
         return;
     }
     let Some((mask, k)) = super::last_component(app) else { return };
-    app.ui.mask.fresh_mask = None;
+    // a gradient is placed only once drawn: Esc before that takes a New Mask's mask back too
+    if !drawn {
+        app.ui.mask.fresh_mask = None;
+    }
     app.ui.mask.chosen_component = Some(k);
     let Some(tool) = tool_of(kind) else { return };
     match tool {
-        Tool::Brush => app.ui.mask.brush_mode = if to == AddTo::Mask(MaskOp::Subtract) { BrushMode::Subtract } else { BrushMode::Add },
+        Tool::Brush => app.ui.mask.brush_mode = BrushMode::Add,
         Tool::Linear | Tool::Radial => app.ui.pending_mask_shape = Some((mask, k)),
         Tool::ColorPick => app.toast(ctx, li_i18n::library::t("Click the photo to pick a colour · ⇧-click adds more")),
         _ => {}
