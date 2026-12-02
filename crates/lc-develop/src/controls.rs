@@ -52,15 +52,15 @@ impl Section {
             Section::Detail => "Detail",
             Section::Optics => "Optics",
             Section::Geometry => "Geometry",
-            Section::Profile => "Profile",
+            Section::Profile => "Style",
             Section::Calibration => "Calibration",
             Section::PointColor => "Point Color",
             Section::RedEye => "Red Eye",
             Section::Negative => "Negative",
-            Section::Raw => "Raw Processing",
-            Section::LensDb => "Lens Profile",
+            Section::Raw => "Raw (Advanced)",
+            Section::LensDb => "Lens Corrections",
             Section::ToneEq => "Tone Equalizer",
-            Section::ColorCal => "Color Calibration",
+            Section::ColorCal => "Chromatic Adaptation",
             Section::SkinTone => "Skin Tone",
         }
     }
@@ -263,8 +263,8 @@ controls! {
     "optics.distortion" => optics.distortion, "Distortion", Optics, -100, 100, 0, 1, 0, Centered;
     "optics.vignetting" => optics.vignetting, "Vignetting", Optics, -100, 100, 0, 1, 0, Centered;
     "optics.vignettingMidpoint" => optics.vignetting_midpoint, "Midpoint", Optics, 0, 100, 50, 1, 0, Plain;
-    "optics.profileDistortion" => optics.profile_distortion, "Profile Distortion", Optics, 0, 200, 100, 1, 0, Plain;
-    "optics.profileVignetting" => optics.profile_vignetting, "Profile Vignetting", Optics, 0, 200, 100, 1, 0, Plain;
+    "optics.profileDistortion" => optics.profile_distortion, "Lens Distortion", Optics, 0, 200, 100, 1, 0, Plain;
+    "optics.profileVignetting" => optics.profile_vignetting, "Lens Vignetting", Optics, 0, 200, 100, 1, 0, Plain;
     "optics.defringePurple" => optics.defringe_purple_amount, "Purple Amount", Optics, 0, 20, 0, 1, 0, Gradient { from: "#7a7a7a", to: "#a040d0" };
     "optics.defringePurpleHueLo" => optics.defringe_purple_hue_lo, "Purple Hue Low", Optics, 0, 90, 30, 1, 0, Gradient { from: "#6040e0", to: "#d040b0" };
     "optics.defringePurpleHueHi" => optics.defringe_purple_hue_hi, "Purple Hue High", Optics, 10, 100, 70, 1, 0, Gradient { from: "#6040e0", to: "#d040b0" };

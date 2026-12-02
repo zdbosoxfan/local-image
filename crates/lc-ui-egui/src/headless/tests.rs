@@ -254,7 +254,7 @@ fn profile_browser_previews_on_hover_and_applies_on_click() {
     h.settle(SETTLE);
     // the hover render can land after a quiet spell on a loaded machine (FreeBSD CI): wait for it
     h.step_until(SETTLE, |h| h.app.loupe_shown.map(|l| l.1) == Some("hover"));
-    assert_eq!(h.app.hover_preview.as_ref().map(|p| p.label.as_str()), Some("Profile: Vivid"));
+    assert_eq!(h.app.hover_preview.as_ref().map(|p| p.label.as_str()), Some("Style: Vivid"));
     assert_eq!(h.app.loupe_shown.map(|l| l.1), Some("hover"));
     let hover = h.app.renderer.textures.get(&crate::render::Slot::Hover).expect("hover render");
     assert_eq!(hover.photo, id);

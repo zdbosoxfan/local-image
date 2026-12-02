@@ -524,7 +524,7 @@ fn ux_layer_bar_one_line_thumbnails_and_whole_image_group() {
     assert_eq!(h.app.session.active_mask, None);
     click(&mut h, "mask:1");
     click(&mut h, "layerGlobalGroup");
-    for name in ["Profile & RAW", "Negative", "Tone Equalizer", "Optics", "Calibration"] {
+    for name in ["Rendering & Raw", "Negative", "Tone Equalizer", "Optics", "Calibration"] {
         assert!(text(&h).contains(name), "{name}");
     }
     click(&mut h, "layerBackground:optics");
