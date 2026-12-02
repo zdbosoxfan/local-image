@@ -823,15 +823,9 @@ fn model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, model: &str, then: Opt
             .replace("{size}", &super::ai_status::size(status["bytes"].as_u64().unwrap_or(0)))
             .replace("{host}", host),
     );
-    ui.label(
-        egui::RichText::new(format!(
-            "{} {} — {}",
-            li_i18n::library::t("Licence:"),
-            status["licence"].as_str().unwrap_or_default(),
-            li_i18n::library::t("its terms, not Local Image's. Downloading it means accepting them.")
-        ))
-        .color(t.text_label),
-    );
+    if let Some(spec) = spec {
+        licence(app, ui, spec);
+    }
     if let Some(dir) = status["dir"].as_str() {
         ui.label(
             egui::RichText::new(li_i18n::library::t("Kept in {dir} (Preferences › AI › On-device Tools).").replace("{dir}", dir)).color(t.text_dim),
@@ -847,9 +841,7 @@ fn model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, model: &str, then: Opt
         let fraction = li_ui_kit::progress::fraction(download["done"].as_u64().unwrap_or(0), download["total"].as_u64().unwrap_or(0));
         let r = li_ui_kit::progress::bar_with_percent(ui, 240.0, fraction, &kit);
         crate::widgets::register(ui.ctx(), "progress:modelDownload", r);
-        let r = ui.button(li_i18n::library::t("Cancel Download"));
-        crate::widgets::register(ui.ctx(), "button:modelCancel", r.rect);
-        if r.clicked() {
+        if crate::widgets::text_button(ui, "modelCancel", "Cancel Download", false).clicked() {
             let _ = app.run("ai.model.cancel", json!({"model": model}));
         }
         ui.label(egui::RichText::new(li_i18n::library::t("You can close this: the download continues.")).color(t.text_dim));
@@ -883,6 +875,23 @@ fn model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, model: &str, then: Opt
                 app.toast_error(ui.ctx(), e);
             }
         });
+        licence(app, ui, better);
+    }
+}
+
+/// Model `spec`'s licence, then the link to its terms: the page of the repository it comes from.
+fn licence(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &li_seg::ModelSpec) {
+    let t = Tokens::get(ui.ctx());
+    let text = li_i18n::library::t("Licence: {licence}, not Local Image's. Downloading it means accepting its terms.");
+    ui.label(egui::RichText::new(text.replace("{licence}", spec.licence)).color(t.text_label));
+    if let Some(page) = spec.page() {
+        let r = ui.link(li_i18n::library::t("Read the licence")).on_hover_text(&page);
+        crate::widgets::register(ui.ctx(), format!("link:modelLicence:{}", spec.id), r.rect);
+        if r.clicked()
+            && let Err(e) = crate::links::open(app, &page)
+        {
+            app.toast_error(ui.ctx(), e);
+        }
     }
 }
 

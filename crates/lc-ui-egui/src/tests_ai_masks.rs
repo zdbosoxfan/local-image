@@ -172,6 +172,21 @@ fn not_now_adds_the_shape_and_says_where_the_model_is() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The model dialog names each model's licence and links to its terms, the optional one's too.
+#[test]
+fn the_model_dialog_links_each_licence() {
+    let (mut h, dir) = masked("licence");
+    let (sky, objects) = (li_seg::Group::Sky.official(), li_seg::Group::Objects.official());
+    h.app.offer_model_download(sky.id, Some(("sky", "new")));
+    h.step();
+    h.step();
+    for spec in [sky, objects] {
+        assert!(has_widget(&h, &format!("link:modelLicence:{}", spec.id)), "{}", spec.id);
+        assert!(spec.page().is_some_and(|page| spec.url.starts_with(&page)), "{}", spec.id);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A failed run is said once, retried quietly after each change to the photo's settings, and
 /// after three retries its row offers one.
 #[test]

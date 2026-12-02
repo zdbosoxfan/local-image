@@ -1324,6 +1324,15 @@ impl ModelSpec {
         std::iter::once(Companion { file: self.file, url: self.url, bytes, sha256 }).chain(self.companions.iter().copied())
     }
 
+    /// The page of the repository the model comes from, which states its licence: the Hugging
+    /// Face model or the GitHub repository its `url` is in (`None` for other hosts).
+    pub fn page(&self) -> Option<String> {
+        let mut parts = self.url.strip_prefix("https://")?.split('/');
+        let host = parts.next().filter(|h| matches!(*h, "huggingface.co" | "github.com"))?;
+        let (owner, repo) = (parts.next()?, parts.next()?);
+        Some(format!("https://{host}/{owner}/{repo}"))
+    }
+
     pub fn download_bytes(&self) -> u64 {
         if matches!(self.task, Task::Denoise { .. }) { self.bytes } else { self.files().map(|f| f.bytes).sum() }
     }
