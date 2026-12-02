@@ -474,6 +474,27 @@ fn deleting_a_component_from_its_menu_puts_the_tool_down() {
     assert!(matches!(&comps[0].shape, MaskShape::Radial { center, .. } if center.x > 0.5), "the deleted one stays deleted: {comps:?}");
 }
 
+/// A mask made by the layer bar's "+" › Brush stays, with the brush in hand, when its own row is
+/// double-clicked: its name can be edited before a stroke.
+#[test]
+fn double_clicking_a_fresh_mask_s_own_row_renames_it() {
+    let mut h = canvas(RightPanel::Edit);
+    click_widget(&mut h, "button:layerNew");
+    click_widget(&mut h, "maskNew:brush");
+    let id = h.app.session.active_mask.expect("the new mask");
+    // (a pause, so egui does not count the menu's clicks with the double-click)
+    for _ in 0..60 {
+        h.step();
+    }
+    let r = h.request("ui.clickWidget", json!({"id": format!("mask:{id}"), "count": 2}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    assert_eq!(develop(&h).masks.len(), 1, "the mask stays");
+    assert_eq!(h.app.session.active_mask, Some(id));
+    assert_eq!(h.app.ui.tool, "brush");
+    assert_eq!(h.app.ui.renaming_mask.as_ref().map(|(m, _)| *m), Some(id), "its name is edited");
+}
+
 /// A gradient taken up from the layer bar's Mask ▾ and never drawn is taken back when another
 /// layer is clicked, as Esc takes it back: the layer keeps what it had and History is as it was.
 #[test]

@@ -316,9 +316,13 @@ fn background_row(app: &mut LightcraftApp, ui: &mut egui::Ui, aspect: f64, trail
 }
 
 /// A layer row clicked: the mask tool in hand goes down as Esc puts it down (a gradient never
-/// drawn is taken back), and layer `id` is chosen.
+/// drawn is taken back), and layer `id` is chosen. The chosen layer's own row keeps the tool in
+/// hand, as the Masking panel's rows do, so a mask just made for it can be renamed.
 fn choose_layer(app: &mut LightcraftApp, ctx: &egui::Context, id: u32) {
     app.ui.layer_bar_focus = true;
+    if app.session.active_mask == Some(id) {
+        return;
+    }
     super::masking::tool_down_if_held(app, ctx);
     app.ui.tool.clear();
     if let Err(e) = app.run("mask.select", json!({"id": id})) {
