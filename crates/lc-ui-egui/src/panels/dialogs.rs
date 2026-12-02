@@ -794,7 +794,12 @@ fn model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, model: &str, error: Op
     let gb = |b: &serde_json::Value| b.as_f64().unwrap_or(0.0) / 1e9;
     ui.label(li_i18n::library::t(li_seg::spec(model).map_or("", |s| s.about)));
     let dir = status["dir"].as_str().unwrap_or_default();
-    ui.label(format!("{} {:.1} GB, {} {dir}", li_i18n::library::t("A one-time download of about"), gb(&status["bytes"]), li_i18n::library::t("saved in")));
+    ui.label(format!(
+        "{} {:.1} GB, {} {dir}",
+        li_i18n::library::t("A one-time download of about"),
+        gb(&status["bytes"]),
+        li_i18n::library::t("saved in")
+    ));
     ui.label(
         egui::RichText::new(format!(
             "{} {} — {}",

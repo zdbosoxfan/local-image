@@ -196,7 +196,8 @@ impl QuickRun {
             _ => return Ok(None),
         };
         let model = li_seg::sam3::shared(dir).map_err(|e| format!("{e:#}"))?;
-        let (small, whole): (Vec<&str>, Vec<&str>) = phrases.into_iter().partition(|p| li_seg::sam3::crops::route(p) != li_seg::sam3::crops::Route::Whole);
+        let (small, whole): (Vec<&str>, Vec<&str>) =
+            phrases.into_iter().partition(|p| li_seg::sam3::crops::route(p) != li_seg::sam3::crops::Route::Whole);
         let seg = if whole.is_empty() {
             None
         } else {
@@ -229,7 +230,8 @@ impl QuickRun {
 fn patch(pieces: &[li_seg::sam3::crops::Piece], size: (usize, usize)) -> Option<SegMask> {
     use li_seg::sam3::crops::{Piece, Rect};
     let first = pieces.first()?.rect;
-    let b = pieces.iter().fold(first, |b, p| Rect { x0: b.x0.min(p.rect.x0), y0: b.y0.min(p.rect.y0), x1: b.x1.max(p.rect.x1), y1: b.y1.max(p.rect.y1) });
+    let b =
+        pieces.iter().fold(first, |b, p| Rect { x0: b.x0.min(p.rect.x0), y0: b.y0.min(p.rect.y0), x1: b.x1.max(p.rect.x1), y1: b.y1.max(p.rect.y1) });
     let side = b.width().max(b.height()).clamp(1, lightcraft_develop::segmask::MAX_SIDE);
     let shifted: Vec<Piece> = pieces
         .iter()
@@ -535,19 +537,7 @@ impl Session {
                     other => (other.map(|_| None), vec![]),
                 };
                 let (provider, secs) = model.ran(started);
-                fills.push(crate::enhance::MaskFill {
-                    geometry,
-                    source,
-                    raw,
-                    shape,
-                    mask,
-                    comp,
-                    seg,
-                    detail,
-                    provider,
-                    secs,
-                    new_mask: new_masks,
-                });
+                fills.push(crate::enhance::MaskFill { geometry, source, raw, shape, mask, comp, seg, detail, provider, secs, new_mask: new_masks });
             }
             Ok(crate::enhance::Outcome::Masks(fills))
         });
@@ -567,7 +557,9 @@ impl Session {
             .collect();
         let made: Vec<(u32, usize, bool, SegMask, bool, Option<String>, Option<f32>)> = fills
             .iter()
-            .filter_map(|f| f.seg.as_ref().ok().cloned().flatten().map(|seg| (f.mask, f.comp, f.new_mask, seg, f.detail.is_empty(), f.provider.clone(), f.secs)))
+            .filter_map(|f| {
+                f.seg.as_ref().ok().cloned().flatten().map(|seg| (f.mask, f.comp, f.new_mask, seg, f.detail.is_empty(), f.provider.clone(), f.secs))
+            })
             .collect();
         let (changed, errors) = self.apply_mask_fills(id, fills);
         let d = self.develop_of(id).unwrap_or_default();
@@ -666,7 +658,11 @@ impl TestMasker {
         let small = matches!(shape, MaskShape::People { parts, .. } if parts.iter().any(|p| li_seg::sam3::crops::route(p) != li_seg::sam3::crops::Route::Whole));
         if small {
             // the small part a patch over the centre, the whole photo's grid empty
-            let patch = SegMask::from_logits_in(SIDE, &map(&|x, y| inside((x - 0.5).hypot(y - 0.5) < 0.3)).iter().map(|p| (p / (1.0 - p)).ln()).collect::<Vec<_>>(), [0.45, 0.45, 0.55, 0.55]);
+            let patch = SegMask::from_logits_in(
+                SIDE,
+                &map(&|x, y| inside((x - 0.5).hypot(y - 0.5) < 0.3)).iter().map(|p| (p / (1.0 - p)).ln()).collect::<Vec<_>>(),
+                [0.45, 0.45, 0.55, 0.55],
+            );
             return Ok(Some((to_segmask(&[0.0], 1, 1, false, 1), vec![patch])));
         }
         let prob = match kind {

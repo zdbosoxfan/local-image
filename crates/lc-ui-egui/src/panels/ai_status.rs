@@ -32,9 +32,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         let (done, total) = (download["done"].as_f64().unwrap_or(0.0), download["total"].as_f64().unwrap_or(0.0));
         let pct = if total > 0.0 { done / total } else { 0.0 };
         let label = status["label"].as_str().unwrap_or(model);
-        let r = ui.add(
-            egui::ProgressBar::new(pct as f32).desired_width(ui.available_width() - 70.0).text(format!("{label}: {} %", (pct * 100.0).floor())),
-        );
+        let r = ui
+            .add(egui::ProgressBar::new(pct as f32).desired_width(ui.available_width() - 70.0).text(format!("{label}: {} %", (pct * 100.0).floor())));
         register(ui.ctx(), "maskModelProgress", r.rect);
         if text_button(ui, "maskModelDetails", li_i18n::library::t("Details"), false).clicked() {
             app.offer_model_download(model, None);

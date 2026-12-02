@@ -111,7 +111,11 @@ fn object_requests_without_the_model_fail_at_once() {
     s.quick_seg_dir = Some(dir.clone());
     for background in [false, true] {
         s.segmenter.background = background;
-        for (cmd, p) in [("mask.add", json!({"kind": "object"})), ("mask.add", json!({"kind": "object", "boxes": [[[0.1, 0.1], [0.4, 0.4]]]})), ("segment.prepare", json!({}))] {
+        for (cmd, p) in [
+            ("mask.add", json!({"kind": "object"})),
+            ("mask.add", json!({"kind": "object", "boxes": [[[0.1, 0.1], [0.4, 0.4]]]})),
+            ("segment.prepare", json!({})),
+        ] {
             let t = Instant::now();
             let e = s.execute(cmd, &p).unwrap_err().to_string();
             assert!(t.elapsed() < Duration::from_millis(500), "{cmd}");

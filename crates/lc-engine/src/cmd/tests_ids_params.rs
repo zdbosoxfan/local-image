@@ -185,9 +185,7 @@ fn mask_components_refuse_values_that_are_not_indexes() {
     let commits = s.undo.len();
     let shape = serde_json::to_value(&s.develop_of(s.active().unwrap()).unwrap().masks[0].components[0].shape).unwrap();
     for bad in [json!("1"), json!(-1), json!(1.5), json!([1])] {
-        for (cmd, mut params) in
-            [("mask.update", json!({"shape": shape})), ("mask.component", json!({"action": "invert"}))]
-        {
+        for (cmd, mut params) in [("mask.update", json!({"shape": shape})), ("mask.component", json!({"action": "invert"}))] {
             params["component"] = bad.clone();
             let e = s.execute(cmd, &params).unwrap_err();
             assert!(e.to_string().contains("`component`"), "{cmd} {bad}: {e}");

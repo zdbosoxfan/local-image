@@ -534,7 +534,11 @@ pub fn specs() -> Vec<CommandSpec> {
                 let at = point_param(p, c)?;
                 let exclude = bool_or(p, "exclude", false);
                 let mut o = object_picks(s, p, c)?;
-                if exclude { o.exclude.push(at) } else { o.hint.push(at) }
+                if exclude {
+                    o.exclude.push(at)
+                } else {
+                    o.hint.push(at)
+                }
                 let out = json!({"include": o.hint.len(), "exclude": o.exclude.len()});
                 pick_object(s, o, false, out, c)
             }
@@ -580,12 +584,18 @@ pub fn specs() -> Vec<CommandSpec> {
                     .iter()
                     .rposition(|x| matches!(x.shape, MaskShape::Sky { .. }))
                     .ok_or_else(|| bad(c, "the mask has no Sky (add one first)"))?;
-                let Some(MaskShape::Sky { hint, exclude, .. }) = m.components.get(k).map(|x| &x.shape) else { return Err(bad(c, "not a Sky component")) };
+                let Some(MaskShape::Sky { hint, exclude, .. }) = m.components.get(k).map(|x| &x.shape) else {
+                    return Err(bad(c, "not a Sky component"));
+                };
                 let (mut hint, mut exclude) = (hint.clone(), exclude.clone());
                 if hint.len() + exclude.len() >= MAX_CLICKS {
                     return Err(ai_err(format!("a Sky takes at most {MAX_CLICKS} picks")));
                 }
-                if bool_or(p, "exclude", false) { exclude.push(at) } else { hint.push(at) }
+                if bool_or(p, "exclude", false) {
+                    exclude.push(at)
+                } else {
+                    hint.push(at)
+                }
                 let mut out = json!({"hint": hint.len(), "exclude": exclude.len()});
                 let mut shape = MaskShape::Sky { seg: None, hint, exclude };
                 let quick = s.quick_start(id, &mut shape);

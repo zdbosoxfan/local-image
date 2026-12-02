@@ -289,7 +289,8 @@ fn crop_piece<S: Segment>(sam: &S, picture: &Picture, rect: Rect, phrase: &str) 
     if !found.iter().any(|i| i.score > CUT) {
         return Ok(None);
     }
-    let luma: Vec<f32> = crop.as_chunks::<3>().0.iter().map(|p| (0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2])) / 255.0).collect();
+    let luma: Vec<f32> =
+        crop.as_chunks::<3>().0.iter().map(|p| (0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2])) / 255.0).collect();
     let mask = resampled(&union(&found), MASK, MASK, w, h);
     let radius = (w.max(h) / 128).max(2);
     let refined = li_matte::matting::guided_filter_gray(&luma, &mask, w, h, radius, 1e-3).into_iter().map(|v| v.clamp(0.0, 1.0)).collect();

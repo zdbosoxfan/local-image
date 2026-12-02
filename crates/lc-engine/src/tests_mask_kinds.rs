@@ -207,7 +207,9 @@ fn on_device_model_downloads_are_shared_and_cancelled() {
         }
         ctl.check()
     };
-    assert!(jobs::spawn(key.clone(), jobs::Download { done: 7, total: 9, ..Default::default() }, "test-download", work, move || ended_tx.send(()).unwrap()));
+    assert!(jobs::spawn(key.clone(), jobs::Download { done: 7, total: 9, ..Default::default() }, "test-download", work, move || ended_tx
+        .send(())
+        .unwrap()));
     let download = |s: &mut Session| s.execute("ai.model.status", &json!({"model": id})).unwrap()["models"][0]["download"].clone();
     assert_eq!(download(&mut s), json!({"running": true, "done": 7, "total": 9, "error": null, "finished": false}));
     assert_eq!(s.execute("ai.model.cancel", &json!({"model": id})).unwrap()["cancelled"], true);

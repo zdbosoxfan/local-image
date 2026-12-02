@@ -189,7 +189,13 @@ impl Session {
 
     /// A worker request about photo `id` (the render job for its model input goes along; the
     /// worker runs it only when it doesn't hold the photo already).
-    fn segment_job(&mut self, id: PhotoId, kind: worker::Kind, tag: Tag, reply: std::sync::mpsc::Sender<worker::Outcome>) -> Result<worker::Job, String> {
+    fn segment_job(
+        &mut self,
+        id: PhotoId,
+        kind: worker::Kind,
+        tag: Tag,
+        reply: std::sync::mpsc::Sender<worker::Outcome>,
+    ) -> Result<worker::Job, String> {
         let model = self.object_model()?;
         let (key, d) = self.segment_key(id).ok_or("no such photo")?;
         let p = self.catalog.photo(id).ok_or("no such photo")?;

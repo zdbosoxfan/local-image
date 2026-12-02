@@ -458,13 +458,8 @@ pub type Decode<'a> = dyn FnMut(&[Prompt]) -> Result<Vec<f32>> + 'a;
 /// Call it only once the gate has passed.
 pub fn outline(prior: &Prior, seeds: &Seeds, picks: &[([f32; 2], bool)], decode: &mut Decode) -> Result<Vec<f32>> {
     let (w, h) = (prior.width, prior.height);
-    let negatives: Vec<Prompt> = seeds
-        .negative
-        .iter()
-        .copied()
-        .chain(picks.iter().filter(|p| !p.1).map(|p| p.0))
-        .map(|p| Prompt::Point { x: p[0], y: p[1], positive: false })
-        .collect();
+    let negatives: Vec<Prompt> =
+        seeds.negative.iter().copied().chain(picks.iter().filter(|p| !p.1).map(|p| p.0)).map(|p| Prompt::Point { x: p[0], y: p[1], positive: false }).collect();
     let (mut seeded, mut picked) = (vec![false; w * h], vec![false; w * h]);
     let positives = seeds.positive.iter().map(|&p| (p, false)).chain(picks.iter().filter(|p| p.1).map(|p| (p.0, true)));
     for (p, theirs) in positives {
