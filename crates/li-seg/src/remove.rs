@@ -919,12 +919,13 @@ impl Rorem {
 }
 
 /// `image` repaired under `mask` by Greycard Remove: each hole's window made up by `rorem` from
-/// `seed` (each hole its own seed after it), or by `lama` past [`FACTOR`] × [`MAX`] a side. By the
-/// mask's coverage when `blend`, else whole where it is nonzero (patch pixels for a compositor
-/// that applies the coverage itself). Progress counts holes.
+/// `seed` (each hole its own seed after it), or past [`FACTOR`] × [`MAX`] a side by the LaMa
+/// `lama` loads when the first such window comes. By the mask's coverage when `blend`, else whole
+/// where it is nonzero (patch pixels for a compositor that applies the coverage itself). Progress
+/// counts holes.
 pub fn repair(
     rorem: &Rorem,
-    lama: Option<&Lama>,
+    lama: &dyn Fn() -> Result<Lama>,
     image: &Rgb,
     mask: &GrayImage,
     seed: u64,
@@ -936,11 +937,7 @@ pub fn repair(
     lama::repair(image, mask, check, progress, blend, |crop, hole, deep| {
         let (w, h) = crop.dimensions();
         holes += 1;
-        match (fits(w, h), lama) {
-            (true, _) => rorem.remove_window(crop, hole, seed.wrapping_add(holes - 1), check),
-            (false, Some(lama)) => lama.fill_window(crop, hole, deep, check),
-            (false, None) => bail!("An area over {} pixels across is filled by LaMa: download it in Preferences › AI › On-device Tools.", FACTOR * MAX),
-        }
+        if fits(w, h) { rorem.remove_window(crop, hole, seed.wrapping_add(holes - 1), check) } else { lama()?.fill_window(crop, hole, deep, check) }
     })
 }
 
