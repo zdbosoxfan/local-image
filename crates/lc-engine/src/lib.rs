@@ -997,6 +997,10 @@ mod tests_gpu;
 #[cfg(test)]
 mod tests_import;
 #[cfg(test)]
+mod tests_import_browsed;
+#[cfg(test)]
+mod tests_import_embedded;
+#[cfg(test)]
 mod tests_import_move;
 #[cfg(test)]
 mod tests_import_profiles;
