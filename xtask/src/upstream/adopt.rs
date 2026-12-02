@@ -182,16 +182,17 @@ fn not_declarations(patch: &str) -> Vec<String> {
     found.into_values().collect()
 }
 
+/// `item` without a leading `pub` or `pub(...)`; None when its `pub(` is not closed.
+pub(super) fn without_visibility(item: &str) -> Option<&str> {
+    match item.strip_prefix("pub(") {
+        Some(rest) => rest.split_once(')').map(|(_, rest)| rest.trim_start()),
+        None => Some(item.strip_prefix("pub ").map_or(item, str::trim_start)),
+    }
+}
+
 /// Whether `line` only declares or imports a module, or is blank, an attribute or a comment.
 fn declares(line: &str) -> bool {
-    let line = line.trim();
-    let line = match line.strip_prefix("pub(") {
-        Some(rest) => match rest.split_once(')') {
-            Some((_, rest)) => rest.trim_start(),
-            None => return false,
-        },
-        None => line.strip_prefix("pub ").unwrap_or(line),
-    };
+    let Some(line) = without_visibility(line.trim()) else { return false };
     line.is_empty() || line.starts_with("#[") || line.starts_with("//") || ((line.starts_with("mod ") || line.starts_with("use ")) && line.ends_with(';'))
 }
 

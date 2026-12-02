@@ -8,10 +8,12 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
+use super::adopt::without_visibility;
 use super::follow::follow_log;
 use super::git::{cat_blobs, git, output_with_stdin, prefetch, raw_changes};
 use super::pathmap::{PATH_MAP, PathMap, Route};
 use super::port::{Change, Local, local_state};
+use super::shim::our_file;
 
 /// The share of a split file's distinct non-blank lines its donor must have lost in the split.
 const DONOR_SHARE: usize = 90;
@@ -153,10 +155,14 @@ fn our_copy(root: &Path, clone: &Path, sha: &str, map: &PathMap, moved_since: &d
         Ok(donor) => donor,
         Err(why) => return Ok(Err(why)),
     };
+    let from = format!("upstream split it from {donor} in {split}");
     Ok(match map.route(&donor, moved_since)? {
         Route::To(ours) if local_state(root, &ours, "")? != Local::Missing => Ok(ours),
-        Route::To(ours) => Err(format!("upstream split it from {donor} in {split}, and we have no {ours} either")),
-        _ => Err(format!("upstream split it from {donor} in {split}, which {PATH_MAP} does not place in our tree")),
+        Route::To(ours) => Err(format!("{from}, and we have no {ours} either")),
+        Route::Lineage(_) => Err(format!("{from}, which {PATH_MAP} places only by following upstream renames, and a split donor is not followed")),
+        Route::NotTaken(why) => Err(format!("{from}, part of a feature we never took: {why}")),
+        Route::Refuse(why) => Err(format!("{from}: {why}")),
+        Route::Skip => Err(format!("{from}, which {PATH_MAP} skips")),
     })
 }
 
@@ -173,8 +179,8 @@ fn place(
         Ok(ours) => ours,
         Err(why) => return Ok(Err(why)),
     };
-    let text = show(root, &format!("HEAD:{ours}"))?;
-    let lines: Vec<&[u8]> = text.split_inclusive(|&b| b == b'\n').collect();
+    let Some(file) = our_file(root, &ours)? else { return Ok(Err(format!("split: our {ours} is not a regular file"))) };
+    let lines: Vec<&[u8]> = file.text.split_inclusive(|&b| b == b'\n').collect();
     let diff = git(clone).args(["diff-tree", "-p", "--no-renames", "--no-commit-id", "--no-color", sha, "--", from]).output()?;
     if !diff.status.success() {
         bail!("git diff-tree {sha} -- {from}: {}", String::from_utf8_lossy(&diff.stderr).trim());
@@ -221,24 +227,25 @@ fn donor(clone: &Path, split: &str, name: &str) -> Result<Result<String, String>
     };
     let sources: Vec<&(String, String, String, String)> = changed.iter().filter(|(status, ..)| status == "M" || status == "D").collect();
     prefetch(clone, sources.iter().flat_map(|(_, _, pre, post)| [pre.as_str(), post.as_str()]).chain([blob.as_str()]))?;
+    let is_source = |path: &[u8]| sources.iter().any(|(_, source, ..)| source.as_bytes() == path);
     let created = cat_blobs(clone, [blob.as_str()].into_iter())?.remove(blob).with_context(|| format!("git cat-file: no blob {blob} for {split}:{name}"))?;
     let wanted = trimmed_lines(&created);
     if wanted.is_empty() {
         return Ok(Err(format!("upstream created {name} empty in {split}")));
     }
+    let diff = git(clone).args(["diff-tree", "-p", "-U0", "--no-renames", "--no-commit-id", "--no-color", &format!("{split}^"), split]).output()?;
+    if !diff.status.success() {
+        bail!("git diff-tree -p {split}^ {split}: {}", String::from_utf8_lossy(&diff.stderr).trim());
+    }
     let mut donors = Vec::new();
-    for (_, path, ..) in &sources {
-        let diff = git(clone).args(["diff", "--no-renames", "--no-color", "-U0", &format!("{split}^"), split, "--", path]).output()?;
-        if !diff.status.success() {
-            bail!("git diff {split}^ {split} -- {path}: {}", String::from_utf8_lossy(&diff.stderr).trim());
-        }
-        let removed: HashSet<Vec<u8>> = hunks(&diff.stdout)?.iter().flat_map(|h| trimmed_lines(&h.lines_with(b'-'))).collect();
+    for (path, patch) in file_patches(&diff.stdout).into_iter().filter(|(path, _)| is_source(path)) {
+        let removed: HashSet<Vec<u8>> = hunks(patch)?.iter().flat_map(|h| trimmed_lines(&h.lines_with(b'-'))).collect();
         if wanted.iter().filter(|l| removed.contains(*l)).count() * 100 >= wanted.len() * DONOR_SHARE {
-            donors.push(path.as_str());
+            donors.push(String::from_utf8_lossy(path).into_owned());
         }
     }
     Ok(match donors.as_slice() {
-        [donor] => Ok(donor.to_string()),
+        [donor] => Ok(donor.clone()),
         [] => Err(format!("upstream created {name} in {split}, not by splitting another file")),
         many => Err(format!("upstream split {name} from more than one file in {split}: {}", many.join(", "))),
     })
@@ -249,13 +256,23 @@ fn trimmed_lines(text: &[u8]) -> HashSet<Vec<u8>> {
     text.split(|&b| b == b'\n').map(<[u8]>::trim_ascii).filter(|l| !l.is_empty()).map(<[u8]>::to_vec).collect()
 }
 
-/// The contents of `object` (`<rev>:<path>`) in `repo`.
-fn show(repo: &Path, object: &str) -> Result<Vec<u8>> {
-    let out = git(repo).args(["cat-file", "blob", object]).output()?;
-    if !out.status.success() {
-        bail!("git cat-file blob {object} in {}: {}", repo.display(), String::from_utf8_lossy(&out.stderr).trim());
+/// Each file's part of a `git diff-tree -p` output, by the path it had before (from its
+/// `--- a/<path>` line). An added file has no such line and is left out.
+fn file_patches(diff: &[u8]) -> Vec<(&[u8], &[u8])> {
+    let mut starts: Vec<usize> = Vec::new();
+    let mut at = 0;
+    for line in diff.split_inclusive(|&b| b == b'\n') {
+        if line.starts_with(b"diff --git ") {
+            starts.push(at);
+        }
+        at += line.len();
     }
-    Ok(out.stdout)
+    starts.push(diff.len());
+    starts
+        .windows(2)
+        .map(|w| &diff[w[0]..w[1]])
+        .filter_map(|part| Some((part.split(|&b| b == b'\n').find_map(|line| line.strip_prefix(b"--- a/"))?, part)))
+        .collect()
 }
 
 /// The hunks of a one-file unified diff, in order.
@@ -328,13 +345,7 @@ fn land(ours: &[&[u8]], hunk: Hunk) -> Result<Landed, String> {
 
 /// Whether a changed line belongs to a file's header: blank, or a `use` or `mod` item.
 fn header_line(line: &[u8]) -> bool {
-    let line = String::from_utf8_lossy(line);
-    let item = line.trim();
-    let item = match item.strip_prefix("pub") {
-        Some(rest) if rest.starts_with([' ', '(']) => rest.split_once(' ').map_or("", |(_, item)| item.trim_start()),
-        _ => item,
-    };
-    item.is_empty() || item.starts_with("use ") || item.starts_with("mod ")
+    without_visibility(String::from_utf8_lossy(line).trim()).is_some_and(|item| item.is_empty() || item.starts_with("use ") || item.starts_with("mod "))
 }
 
 /// The 0-based lines of `text` where `block` starts; none for an empty block.

@@ -122,7 +122,7 @@ impl fmt::Display for Merge {
 pub(super) struct OurFile {
     mode: String,
     id: String,
-    text: Vec<u8>,
+    pub(super) text: Vec<u8>,
 }
 
 /// Our file at `path`; None for a symlink or a submodule, which the patch carries.

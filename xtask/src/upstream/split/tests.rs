@@ -273,6 +273,65 @@ fn port_refuses_an_edit_to_a_copy_of_a_split_file() {
     assert!(why.contains(&format!("{z}: we have no crates/pc-algo/src/a/z.rs; upstream copied it from {X} in")), "{why}");
 }
 
+/// Moves `eta` out of `donor`, which held `eta` and `theta`, into `crates/algo/src/r.rs`, then
+/// edits it; returns the edit's commit.
+fn split_eta_out_of(f: &SplitFixture, donor: &str) -> String {
+    let r = "crates/algo/src/r.rs";
+    f.write(&f.clone, donor, &format!("use algo::r::eta;\n\n{}", function("theta")));
+    f.write(&f.clone, r, &function("eta"));
+    f.commit_upstream("refactor: eta moves to algo");
+    f.write(&f.clone, r, &function("eta").replace("let eta4 = 4;", "let eta4 = 40;"));
+    f.commit_upstream("fix(eta): eta4")
+}
+
+#[test]
+fn port_refusal_names_the_path_map_reason_of_an_unmapped_donor() {
+    let f = SplitFixture::new("split-unmapped-donor", &ours_a());
+    f.write(&f.clone, "crates/raw/src/lib.rs", &functions(&["eta", "theta"]));
+    f.commit_upstream("raw: eta and theta");
+    let sha = split_eta_out_of(&f, "crates/raw/src/lib.rs");
+
+    let why = f.refused(&sha);
+    assert!(why.contains("upstream split it from crates/raw/src/lib.rs in"), "{why}");
+    assert!(why.contains(": reads RAW elsewhere"), "{why}");
+}
+
+#[test]
+fn port_refusal_names_the_lineage_rule_of_a_lineage_donor() {
+    let f = SplitFixture::new("split-lineage-donor", &ours_a());
+    let donor = "crates/core/src/c.rs";
+    f.write(&f.clone, donor, &functions(&["eta", "theta"]));
+    let since = f.commit_upstream("core: eta and theta");
+    let lineage = format!("[photocraft.lineage]\n\"crates/core/\" = {{ from = \"crates/algo/\", since = \"{since}\" }}\n");
+    f.write(&f.ours, "docs/upstream-paths.toml", &(f.read("docs/upstream-paths.toml") + &lineage));
+    f.commit_ours("map: core follows algo");
+    let sha = split_eta_out_of(&f, donor);
+
+    let why = f.refused(&sha);
+    assert!(why.contains(&format!("upstream split it from {donor} in")), "{why}");
+    assert!(why.contains("places only by following upstream renames"), "{why}");
+}
+
+#[test]
+fn port_finds_the_donor_when_the_clone_sets_an_external_diff() {
+    let f = SplitFixture::new("split-external-diff", &ours_a());
+    git(&f.clone, &["config", "diff.external", "false"]);
+    f.split();
+    f.write(&f.clone, X, &f.upstream(X).replace("let beta4 = 4;", "let beta4 = 40;"));
+    let sha = f.commit_upstream("fix(beta): beta4");
+
+    let outcome = f.port(&sha, PortMode::Apply);
+    assert!(matches!(outcome, Outcome::Applied { .. }), "{outcome:?}");
+}
+
+#[test]
+fn header_line_reads_a_restricted_use_as_a_header() {
+    assert!(header_line(b"pub(in crate::a) use b;\n"));
+    assert!(header_line(b"pub mod c;\n"));
+    assert!(header_line(b"\n"));
+    assert!(!header_line(b"pub(crate) fn d() {}\n"));
+}
+
 #[test]
 fn land_rests_a_pure_addition_on_one_unique_side_only() {
     let hunk = |lines: &[(u8, &str)]| Hunk { label: String::new(), lines: lines.iter().map(|(p, l)| (*p, format!("{l}\n").into_bytes())).collect() };
