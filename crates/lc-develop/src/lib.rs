@@ -7,6 +7,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod controls;
+pub mod mask_kind;
 pub mod presets;
 mod rotation;
 pub mod segmask;
@@ -14,6 +15,7 @@ pub mod settings;
 pub mod tools;
 
 pub use controls::{CONTROLS, ControlSpec, Section, Track};
+pub use mask_kind::{KINDS, MaskKind, kind_of};
 pub use presets::{Preset, SettingsGroup, apply_partial, extract_groups};
 pub use segmask::SegMask;
 pub use settings::*;
