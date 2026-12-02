@@ -775,6 +775,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         out[n + 3u*i + 2u] = bitcast<u32>(q.z);
     }
     e = vec3<f32>(out_encode(e.x), out_encode(e.y), out_encode(e.z));
+    let st = P[F_SCOPE];
+    if (st != 0u && x % st == 0u && y % st == 0u) {
+        // the unquantized value for the scopes (`li_raster::scope`)
+        let k = P[F_SCOPE + 2u] + 3u * ((y / st) * P[F_SCOPE + 1u] + x / st);
+        out[k] = bitcast<u32>(e.x);
+        out[k + 1u] = bitcast<u32>(e.y);
+        out[k + 2u] = bitcast<u32>(e.z);
+    }
     let pixel = vec2(x, y);
     out[i] = li_dither8(e.x, pixel) | (li_dither8(e.y, pixel) << 8u) | (li_dither8(e.z, pixel) << 16u) | (255u << 24u);
     if (P[F_DEPTH] == 1u) {

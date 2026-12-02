@@ -76,7 +76,6 @@ pub mod tone;
 pub mod transform;
 pub mod trap;
 pub mod vanishing;
-pub mod vectorscope;
 mod video;
 pub mod warp;
 pub mod wideangle;

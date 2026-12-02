@@ -5,7 +5,8 @@
 use std::sync::{Arc, Mutex};
 
 use li_raster::resample::Filter;
-use li_raster::{GrayFrame, Histogram, RgbFrame, Rgba8};
+use li_raster::scope::ScopeGrid;
+use li_raster::{GrayFrame, RgbFrame, Rgba8};
 use lightcraft_develop::DevelopSettings;
 use lightcraft_geom::Orientation;
 use lightcraft_pipeline::capture::CaptureParams;
@@ -981,10 +982,7 @@ pub fn render(
             }
         })
     };
-    let words: Vec<u32> = cx.read(&out, output_words(req.depth) * n);
-    let data = words.iter().take(n).map(|p| p.to_le_bytes()).collect();
-    let deep = deep_image(&words[n..], w, h, req);
-    let image = Rgba8 { width: w, height: h, data };
+    let Output { image, deep, scope } = read_output(&mut cx, &out, w, h, req);
     lap("finish + readback", &mut t, &mut cx);
     if crate::ctx::failed() {
         return None;
@@ -997,8 +995,8 @@ pub fn render(
         fail(FailKind::Fatal, format!("the GPU returned an incomplete image ({unwritten} of {n} pixels unwritten)"));
         return None;
     }
-    let histogram = Histogram::of_srgb8(&image);
-    lap("histogram", &mut t, &mut cx);
+    let (histogram, vectorscope) = li_raster::scope::scopes(&scope, req.space);
+    lap("scopes", &mut t, &mut cx);
     // An entirely black result (upstream work that did not run would give that too): redo it on
     // the CPU, which costs time only for the rare photo that really is black.
     if n >= 4096 && [&histogram.r, &histogram.g, &histogram.b].iter().all(|c| c.first() == Some(&histogram.total)) {
@@ -1019,7 +1017,7 @@ pub fn render(
         }
     });
     lightcraft_pipeline::visualize::apply(&mut image, req.overlay, &plan, overlay_mask.as_ref());
-    Some(Rendered { image, histogram, deep })
+    Some(Rendered { image, histogram, vectorscope, deep })
 }
 
 fn source_buffer(cx: &mut Cx<'_>, src: &Arc<RgbFrame>, capture: Option<CaptureParams>, stages: Option<&GpuStages>, info: &SourceInfo) -> Arc<Buf> {
@@ -1050,6 +1048,25 @@ fn output_depth(depth: lightcraft_pipeline::OutputDepth) -> u32 {
         lightcraft_pipeline::OutputDepth::F32Linear => 2,
     }
 }
+/// A final finish pass's readback: the 8-bit picture, the deep one if asked for, and the scope
+/// grid's display values (see the `SCOPE` parameter).
+struct Output {
+    image: Rgba8,
+    deep: Option<lightcraft_pipeline::DeepImage>,
+    scope: Vec<[f32; 4]>,
+}
+
+fn read_output(cx: &mut Cx<'_>, out: &Buf, w: usize, h: usize, req: &RenderRequest) -> Output {
+    let n = w * h;
+    let picture = output_words(req.depth) * n;
+    let words: Vec<u32> = cx.read(out, picture + 3 * ScopeGrid::new(w, h).len());
+    let (picture, scope) = words.split_at(picture.min(words.len()));
+    let image = Rgba8 { width: w, height: h, data: picture.iter().take(n).map(|p| p.to_le_bytes()).collect() };
+    let deep = deep_image(picture.get(n..).unwrap_or_default(), w, h, req);
+    let scope = scope.as_chunks::<3>().0.iter().map(|c| c.map(f32::from_bits)).map(|[r, g, b]| [r, g, b, 1.0]).collect();
+    Output { image, deep, scope }
+}
+
 fn deep_image(words: &[u32], w: usize, h: usize, req: &RenderRequest) -> Option<lightcraft_pipeline::DeepImage> {
     use lightcraft_pipeline::{DeepImage, DeepSamples, OutputDepth};
     let samples = match req.depth {
@@ -2230,7 +2247,14 @@ fn finish_pass(
     if let Some(i) = crate::params::index("DEPTH") {
         p[i] = if final_output { output_depth(req.depth) } else { 0 };
     }
-    let out = cx.zeroed(n * if final_output { output_words(req.depth) } else { 3 });
+    let scope = final_output.then(|| ScopeGrid::new(w, h));
+    if let (Some(i), Some(grid)) = (crate::params::index("SCOPE"), scope) {
+        p[i..i + 3].copy_from_slice(&[grid.stride, grid.cols, n * output_words(req.depth)].map(|v| v as u32));
+    }
+    let out = cx.zeroed(match scope {
+        Some(grid) => n * output_words(req.depth) + 3 * grid.len(),
+        None => n * 3,
+    });
     if fault == Some(crate::Fault::Validation) {
         // a dispatch the device rejects (too many workgroups)
         cx.run("box_h", &[0; 5], &[Some(&aux), Some(&out)], [gpu.device.limits().max_compute_workgroups_per_dimension + 1, 1, 1]);
@@ -2475,22 +2499,19 @@ fn render_stack(
     let op = layer_plan(plan, DevelopSettings::default(), 0);
     let masks = finish_masks(cx, input, prep, &op, &mut Host::default(), info);
     let (out, _) = finish_pass(cx, input, prep, &op, info, req, masks, FinishMode::Output, fault, None);
-    let output_words = output_words(req.depth);
-    let words: Vec<u32> = cx.read(&out, output_words * n);
+    let Output { mut image, deep, scope } = read_output(cx, &out, w, h, req);
     if crate::ctx::failed() {
         return (None, keep, counts);
     }
-    let mut image = Rgba8 { width: w, height: h, data: words.iter().take(n).map(|p| p.to_le_bytes()).collect() };
     if unwritten(&image.data) > 0 {
         fail(FailKind::Fatal, "incomplete GPU layer stack".into());
         return (None, keep, counts);
     }
-    let deep = deep_image(&words[n..], w, h, req);
-    let histogram = Histogram::of_srgb8(&image);
+    let (histogram, vectorscope) = li_raster::scope::scopes(&scope, req.space);
     let overlay = overlay.as_ref().map(|b| cx.read_plane(b, w, h));
     let vp = Plan { settings: std::borrow::Cow::Borrowed(original), ..op };
     lightcraft_pipeline::visualize::apply(&mut image, req.overlay, &vp, overlay.as_ref());
-    (Some(Rendered { image, histogram, deep }), keep, counts)
+    (Some(Rendered { image, histogram, vectorscope, deep }), keep, counts)
 }
 
 /// Bound retained device state per output size. Preview prefixes fit this budget; large exports

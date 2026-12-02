@@ -8,6 +8,8 @@ pub mod frame;
 pub mod histogram;
 pub mod resample;
 pub mod resize_u8;
+pub mod scope;
+pub mod vectorscope;
 pub use frame::{Edge, Frame, GrayFrame, RgbFrame, Rgba8, RgbaFrame, quantize_u8};
 pub use histogram::Histogram;
 pub use resample::{Filter, Pixel};

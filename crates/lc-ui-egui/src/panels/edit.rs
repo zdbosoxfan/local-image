@@ -457,6 +457,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     if app.ui.histogram {
         super::histogram::show(app, ui, id);
     }
+    if app.ui.vectorscope {
+        super::histogram::vectorscope(app, ui, id);
+    }
     if app.ui.soft_proof {
         soft_proofing(app, ui, id);
     }

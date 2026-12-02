@@ -103,6 +103,9 @@ const FIELDS: &[(&str, usize)] = &[
     ("Y0", 1),
     // 0: 8-bit preview, 1: also write exact 16-bit RGB, 2: linear float RGB.
     ("DEPTH", 1),
+    // The scopes' sample grid (`li_raster::scope::ScopeGrid`): stride (0: none), columns, and the
+    // word in `out` where the grid's encoded RGB floats start.
+    ("SCOPE", 3),
 ];
 
 /// `(name, index)` of every field (for the WGSL constants).

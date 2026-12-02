@@ -3959,6 +3959,7 @@ dependencies = [
  "egui",
  "egui_extras",
  "li-color",
+ "li-raster",
  "log",
  "photocraft-text",
  "serde",

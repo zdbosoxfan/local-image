@@ -682,9 +682,8 @@ fn source_profile_encoding_converts_pixels_and_stays_out_of_presets() {
     let working = source.to_working().apply(linear).map(|v| v as f32).to_vec();
     let image = Rgba8::new(1, 1);
     let render = lightcraft_pipeline::Rendered {
-        histogram: li_raster::Histogram::of_srgb8(&image),
-        image,
         deep: Some(DeepImage { width: 1, height: 1, space: OutputSpace::Rec2020, samples: DeepSamples::F32(working) }),
+        ..lightcraft_pipeline::Rendered::stand_in(image)
     };
     let options = ExportOptions {
         format: ExportFormat::Png,

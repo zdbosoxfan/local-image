@@ -248,7 +248,7 @@ fn oversized_images_fit_the_largest_texture() {
         photo: PhotoId(1),
         level: lightcraft_engine::media::SourceLevel::Thumb,
         key: 0,
-        rendered: Ok(lightcraft_engine::pipeline::Rendered { histogram: Histogram::of_srgb8(&image), image, deep: None }),
+        rendered: Ok(lightcraft_engine::pipeline::Rendered::stand_in(image)),
         loaded: None,
         quick: None,
         proof_monitor: None,
