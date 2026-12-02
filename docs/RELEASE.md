@@ -79,6 +79,14 @@ AppDir's `usr/bin`. The tarball remains available for direct CLI use. Windows (e
 still ships two executables: the app is a GUI-subsystem program, so it cannot also be the
 console CLI.
 
+ONNX Runtime: every `xtask package` runs `scripts/ort_runtime.py` for the release build, which
+fetches pyke's pinned ONNX Runtime 1.28.0 archive (once, into `target/ort-runtime/`) and links the
+shared library with the host's C++ toolchain; the package carries it with Dawn beside the
+executable (`Contents/Frameworks` on macOS). Windows x64 needs a Visual Studio x64 developer prompt
+(toolset 14.51.36231 or newer), which also supplies the Visual C++ runtime DLLs shipped beside it;
+the x86 and ARM64 packages carry no runtime and have no masking tools. The Linux x86-64 archive
+needs glibc 2.38 or newer to link and to load, above the Ubuntu 22.04 baseline above.
+
 macOS: `packaging/macos/release.sh` invokes the existing `cargo +1.98.1 xtask package macos`.
 It packages the native app, a drag-to-Applications `.dmg`, the existing `.pkg`, and a bundle ZIP.
 SAM stays off; models are separate downloads. Without credentials it creates an ad-hoc test

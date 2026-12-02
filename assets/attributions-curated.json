@@ -213,6 +213,51 @@
       ]
     },
     {
+      "id": "native",
+      "title": "Native libraries",
+      "intro": "Shipped beside the executable and loaded when an on-device AI model first runs; not compiled into the app.",
+      "entries": [
+        {
+          "name": "ONNX Runtime",
+          "version": "1.28.0",
+          "author": "Microsoft Corporation",
+          "used_for": "Runs the on-device AI models (the masking models on it alone) on CUDA, Core ML, WebGPU or the CPU. Linked by scripts/ort_runtime.py from pyke's static build (https://github.com/pykeio/ort): with WebGPU on Linux x86-64, Windows x64 and Apple silicon (with Core ML there), the CPU alone on ARM64 Linux.",
+          "licence": "MIT",
+          "licence_files": [
+            "licenses/onnxruntime-LICENSE",
+            "licenses/onnxruntime-ThirdPartyNotices.txt"
+          ],
+          "url": "https://github.com/microsoft/onnxruntime"
+        },
+        {
+          "name": "Dawn",
+          "author": "The Dawn & Tint Authors",
+          "used_for": "WebGPU for ONNX Runtime on Vulkan, Metal or Direct3D 12 (Linux x86-64, Windows x64, macOS on Apple silicon), from the same pyke build.",
+          "licence": "BSD-3-Clause",
+          "licence_files": [
+            "licenses/dawn-LICENSE"
+          ],
+          "url": "https://dawn.googlesource.com/dawn"
+        },
+        {
+          "name": "DirectX Shader Compiler",
+          "author": "Microsoft Corporation",
+          "used_for": "dxcompiler.dll and dxil.dll, which Dawn loads to compile shaders for Direct3D 12 (Windows x64), from the same pyke build.",
+          "licence": "NCSA",
+          "licence_files": [
+            "licenses/directx-shader-compiler-LICENSE.txt"
+          ],
+          "url": "https://github.com/microsoft/DirectXShaderCompiler"
+        },
+        {
+          "name": "Microsoft Visual C++ runtime",
+          "author": "Microsoft Corporation",
+          "used_for": "msvcp140.dll, msvcp140_1.dll, msvcp140_atomic_wait.dll, vcruntime140.dll and vcruntime140_1.dll, which ONNX Runtime and Dawn need on Windows x64: redistributable files of Visual Studio, shipped beside the app as their licence terms allow.",
+          "licence": "Microsoft Visual C++ redistributable licence (not open source)"
+        }
+      ]
+    },
+    {
       "id": "assets",
       "title": "Assets",
       "entries": [

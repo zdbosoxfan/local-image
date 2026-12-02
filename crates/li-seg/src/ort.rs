@@ -1,12 +1,15 @@
-//! ONNX Runtime as an optional, faster way to run the models tract runs: Core ML on a Mac and
-//! CUDA on Linux when the loaded library offers them, its CPU kernels otherwise. Nothing of it is
-//! linked or downloaded. The shared library is opened the first time a model loads, from
-//! `LOCAL_IMAGE_ORT_DYLIB`, beside the executable, or where a system package installs it; with no
-//! library, or one that will not load, every model runs on tract as before.
+//! ONNX Runtime, the app's runtime for its models: CUDA on Linux and Core ML on a Mac when the
+//! loaded library offers them, then WebGPU, then its CPU kernels. The packages ship the library
+//! beside the executable (`scripts/ort_runtime.py` builds it); nothing of it is linked. It is
+//! opened the first time a model loads, from `LOCAL_IMAGE_ORT_DYLIB`, beside the executable, or
+//! where a system package installs it. Masking models run on it alone ([`required`]); with no
+//! library, or one that will not load, they are unavailable with the reason, and the other models
+//! run on tract.
 //!
-//! Where the library is looked for, and that a library named by hand is taken on its word (and
-//! one named but missing turns the runtime off rather than falling back to another copy), is
-//! ported from Greycard's `crates/greycard-ai/src/runtime/dylib.rs` (GPL-3.0-or-later, see
+//! Where the library is looked for, that a library named by hand is taken on its word (and one
+//! named but missing turns the runtime off rather than falling back to another copy), and that the
+//! shipped library is left alone on an x86-64 processor without the instructions it was built for,
+//! are ported from Greycard's `crates/greycard-ai/src/runtime/dylib.rs` (GPL-3.0-or-later, see
 //! docs/PORTS.md). Trying the providers in order and moving a model that fails on one to the CPU
 //! follows the idea of its `runtime.rs`.
 //!
@@ -49,6 +52,8 @@ pub(crate) enum Unavailable {
     NotAt(PathBuf),
     /// No library in any of these places.
     NotFound(Vec<PathBuf>),
+    /// The shipped library needs instructions this processor lacks, and no system one is there.
+    Processor(Vec<&'static str>),
     WouldNotLoad {
         path: PathBuf,
         why: String,
@@ -64,6 +69,7 @@ impl fmt::Display for Unavailable {
                 let places: Vec<String> = looked.iter().map(|p| p.display().to_string()).collect();
                 write!(f, "no ONNX Runtime library (looked for {})", places.join(", "))
             }
+            Self::Processor(missing) => write!(f, "this processor lacks {}, which the bundled ONNX Runtime needs", missing.join(", ")),
             Self::WouldNotLoad { path, why } => write!(f, "ONNX Runtime at {} would not load: {why}", path.display()),
         }
     }
@@ -117,11 +123,51 @@ fn system() -> Vec<PathBuf> {
     dirs.iter().flat_map(|d| names.iter().map(move |n| Path::new(d).join(n))).collect()
 }
 
+/// [`decide`], when the processor lacks the `missing` instructions the shipped library was built
+/// for: then only a library named by hand or a system one is taken, never one beside `exe`.
+fn decide_for(
+    missing: Vec<&'static str>,
+    env: Option<&OsStr>,
+    exe: Option<&Path>,
+    system: &[PathBuf],
+    exists: impl Fn(&Path) -> bool,
+) -> Result<PathBuf, Unavailable> {
+    if missing.is_empty() || env.is_some_and(|e| !e.is_empty()) {
+        return decide(env, exe, system, exists);
+    }
+    let shipped = exe.map(candidates).unwrap_or_default().iter().any(|p| exists(p));
+    decide(None, None, system, exists).map_err(|e| if shipped { Unavailable::Processor(missing) } else { e })
+}
+
+/// The x86-64-v3 instructions the shipped Linux and Windows library is built for (pyke's build of
+/// ONNX Runtime, and Dawn's with it) that this processor lacks. Loading it there would end the
+/// process on an illegal instruction. The Apple silicon and ARM64 Linux builds assume nothing a
+/// machine of theirs lacks.
+fn missing_instructions() -> Vec<&'static str> {
+    #[cfg(all(target_arch = "x86_64", not(target_os = "macos")))]
+    {
+        let mut missing = Vec::new();
+        macro_rules! want {
+            ($($feature:tt => $name:literal),*) => {
+                $(if !std::arch::is_x86_feature_detected!($feature) {
+                    missing.push($name);
+                })*
+            };
+        }
+        want!("avx" => "AVX", "avx2" => "AVX2", "bmi1" => "BMI1", "bmi2" => "BMI2", "f16c" => "F16C", "fma" => "FMA", "lzcnt" => "LZCNT", "movbe" => "MOVBE");
+        missing
+    }
+    #[cfg(not(all(target_arch = "x86_64", not(target_os = "macos"))))]
+    {
+        Vec::new()
+    }
+}
+
 fn probe() -> Result<PathBuf, Unavailable> {
     let env = std::env::var_os(ENV);
     // Followed through links: the library sits beside the file, not beside a link to it.
     let exe = std::env::current_exe().ok().map(|e| if cfg!(unix) { std::fs::canonicalize(&e).unwrap_or(e) } else { e });
-    decide(env.as_deref(), exe.as_deref(), &system(), Path::is_file)
+    decide_for(missing_instructions(), env.as_deref(), exe.as_deref(), &system(), Path::is_file)
 }
 
 /// An execution provider, in the order they are tried.
@@ -129,6 +175,8 @@ fn probe() -> Result<PathBuf, Unavailable> {
 pub(crate) enum Provider {
     Cuda,
     CoreMl,
+    /// Any Vulkan, Metal or Direct3D 12 GPU through Dawn, in a library built with it.
+    WebGpu,
     Cpu,
 }
 
@@ -137,6 +185,7 @@ impl Provider {
         match self {
             Self::Cuda => "CUDA",
             Self::CoreMl => "Core ML",
+            Self::WebGpu => "WebGPU",
             Self::Cpu => "CPU",
         }
     }
@@ -156,28 +205,18 @@ pub(crate) struct Runtime {
 unsafe impl Send for Runtime {}
 unsafe impl Sync for Runtime {}
 
-/// The process's ONNX Runtime, found and loaded on first use; `None` when there is none to use
-/// (said once in the log).
-pub(crate) fn runtime() -> Option<&'static Runtime> {
-    static RUNTIME: OnceLock<Option<Runtime>> = OnceLock::new();
+/// The process's ONNX Runtime, found and loaded on first use, or why there is none to use (said
+/// once in the log).
+pub(crate) fn runtime() -> Result<&'static Runtime, &'static Unavailable> {
+    static RUNTIME: OnceLock<Result<Runtime, Unavailable>> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {
             let loaded = probe().and_then(|path| Runtime::load(&path).map_err(|e| Unavailable::WouldNotLoad { path, why: format!("{e:#}") }));
-            match loaded {
-                Ok(rt) => Some(rt),
-                Err(Unavailable::Off) => {
-                    log::debug!("{}; the AI models run on tract", Unavailable::Off);
-                    None
-                }
-                Err(why @ Unavailable::NotFound(_)) => {
-                    log::info!("{why}; the AI models run on tract");
-                    None
-                }
-                Err(why) => {
-                    log::warn!("{why}; the AI models run on tract");
-                    None
-                }
+            if let Err(why) = &loaded {
+                let level = if *why == Unavailable::Off { log::Level::Debug } else { log::Level::Warn };
+                log::log!(level, "{why}; the masking tools are unavailable and the other models run on tract");
             }
+            loaded
         })
         .as_ref()
 }
@@ -274,6 +313,10 @@ impl Runtime {
                 // SAFETY: `options` is a live session options object.
                 check(self.api, unsafe { append(options, FLAGS) })
             }
+            Provider::WebGpu => {
+                // SAFETY: no options, so empty arrays.
+                check(self.api, unsafe { self.api.append_execution_provider(options, c"WebGPU".as_ptr(), null(), null(), 0) })
+            }
             Provider::Cuda => {
                 type AppendCuda = unsafe extern "system" fn(*mut OrtSessionOptions, c_int) -> Status;
                 // SAFETY: the provider factory's exported function, `cuda_provider_factory.h`.
@@ -291,8 +334,7 @@ fn at_least(version: &str, min: (u32, u32)) -> bool {
     matches!((parts.next().flatten(), parts.next().flatten()), (Some(major), Some(minor)) if (major, minor) >= min)
 }
 
-/// The providers the library offers on this platform, and the CPU. Core ML only from 1.20 on:
-/// 1.18's provider aborts the process on the flags asked for (an Objective-C exception).
+/// The providers the library offers on this platform, and the CPU.
 fn offered(api: Api, core_ml: bool) -> Result<Vec<Provider>> {
     let (mut names, mut count) = (null_mut(), 0);
     // SAFETY: here and below, out-pointers to locals; the array is released once, after reading.
@@ -303,6 +345,13 @@ fn offered(api: Api, core_ml: bool) -> Result<Vec<Provider>> {
         have.push(unsafe { CStr::from_ptr(*names.add(i)) }.to_string_lossy().into_owned());
     }
     check(api, unsafe { api.release_available_providers(names, count) })?;
+    Ok(choose(&have, core_ml))
+}
+
+/// Of the providers named in `have`, those used on this platform, fastest first, and the CPU last.
+/// Core ML only when `core_ml` (version 1.20 on): 1.18's provider aborts the process on the flags
+/// asked for (an Objective-C exception).
+fn choose(have: &[String], core_ml: bool) -> Vec<Provider> {
     let has = |name: &str| have.iter().any(|h| h == name);
     let mut providers = Vec::new();
     if cfg!(target_os = "linux") && has("CUDAExecutionProvider") {
@@ -311,8 +360,21 @@ fn offered(api: Api, core_ml: bool) -> Result<Vec<Provider>> {
     if cfg!(target_os = "macos") && core_ml && has("CoreMLExecutionProvider") {
         providers.push(Provider::CoreMl);
     }
+    if has("WebGpuExecutionProvider") {
+        providers.push(Provider::WebGpu);
+    }
     providers.push(Provider::Cpu);
-    Ok(providers)
+    providers
+}
+
+/// `offered` with `first` moved to the front when it is among them.
+fn order(offered: &[Provider], first: Option<Provider>) -> Vec<Provider> {
+    let mut out = offered.to_vec();
+    if let Some(at) = first.and_then(|f| out.iter().position(|p| *p == f)) {
+        let p = out.remove(at);
+        out.insert(0, p);
+    }
+    out
 }
 
 /// One `f32` input tensor.
@@ -358,8 +420,20 @@ fn threads(conserving: bool) -> c_int {
 /// The model at `path` open on the first provider of the runtime's that takes it, or `None` (said in the
 /// log) when there is no runtime or none takes it: the caller then runs the model on tract.
 pub(crate) fn session(path: PathBuf, label: &str) -> Option<Session> {
-    let rt = runtime()?;
-    Session::open_on(rt, path, label, rt.providers()).inspect_err(|e| log::warn!("{label}: ONNX Runtime could not open it ({e:#}); running it on tract")).ok()
+    runtime().ok()?;
+    required(path, label, None).inspect_err(|e| log::warn!("{e:#}; running it on tract")).ok()
+}
+
+/// The model at `path` open on ONNX Runtime, trying `first` (a GPU provider, say) before the
+/// others when the library offers it; else an error that says why in plain words. Masking models
+/// open through this alone: they never run on tract.
+pub(crate) fn required(path: PathBuf, label: &str, first: Option<Provider>) -> Result<Session> {
+    open_required(runtime(), path, label, first)
+}
+
+fn open_required(rt: Result<&'static Runtime, &Unavailable>, path: PathBuf, label: &str, first: Option<Provider>) -> Result<Session> {
+    let rt = rt.map_err(|why| anyhow!("{label} needs ONNX Runtime: {why}"))?;
+    Session::open_on(rt, path, label, &order(rt.providers(), first)).with_context(|| format!("{label}: ONNX Runtime could not open it"))
 }
 
 impl Session {
@@ -666,6 +740,65 @@ mod tests {
         if cfg!(target_os = "macos") {
             assert_eq!(bundled[1], Path::new("/Applications/Local Image.app/Contents/Frameworks").join(LIBRARY));
         }
+    }
+
+    #[test]
+    fn the_library_a_package_ships_is_found_in_the_installed_folder() {
+        let root = std::env::temp_dir().join(format!("li-seg-ort-package-{}", std::process::id()));
+        let (exe, library) = if cfg!(target_os = "macos") {
+            let contents = root.join("Local Image.app/Contents");
+            (contents.join("MacOS/local-image"), contents.join("Frameworks").join(LIBRARY))
+        } else {
+            (root.join("local-image").join("local-image"), root.join("local-image").join(LIBRARY))
+        };
+        for file in [&exe, &library] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"").unwrap();
+        }
+        assert_eq!(decide_for(Vec::new(), None, Some(&exe), &[], Path::is_file), Ok(library));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_shipped_library_is_left_alone_on_a_processor_it_cannot_run_on() {
+        let exe = Path::new("/opt/li/local-image");
+        let shipped = Path::new("/opt/li").join(LIBRARY);
+        let system = [PathBuf::from("/usr/lib").join(LIBRARY)];
+        let missing = || vec!["AVX2", "FMA"];
+        assert_eq!(decide_for(missing(), None, Some(exe), &system, |p| p == shipped), Err(Unavailable::Processor(missing())));
+        assert_eq!(decide_for(missing(), None, Some(exe), &system, |p| p == shipped || p == system[0]), Ok(system[0].clone()));
+        assert_eq!(decide_for(missing(), None, Some(exe), &system, |_| false), Err(Unavailable::NotFound(system.to_vec())));
+        let named = PathBuf::from("/srv/libonnxruntime.so");
+        assert_eq!(decide_for(missing(), Some(named.as_os_str()), Some(exe), &system, |p| p == named), Ok(named.clone()));
+        assert_eq!(decide_for(Vec::new(), None, Some(exe), &system, |p| p == shipped), Ok(shipped));
+        assert!(Unavailable::Processor(missing()).to_string().contains("AVX2, FMA"));
+    }
+
+    #[test]
+    fn providers_run_on_the_gpu_first_and_end_on_the_cpu() {
+        let have = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let all = have(&["CUDAExecutionProvider", "CoreMLExecutionProvider", "WebGpuExecutionProvider", "CPUExecutionProvider"]);
+        let gpu = if cfg!(target_os = "linux") {
+            vec![Provider::Cuda]
+        } else if cfg!(target_os = "macos") {
+            vec![Provider::CoreMl]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(choose(&all, true), [gpu.as_slice(), &[Provider::WebGpu, Provider::Cpu]].concat());
+        assert!(!choose(&all, false).contains(&Provider::CoreMl), "Core ML waits for 1.20");
+        assert_eq!(choose(&have(&["CPUExecutionProvider"]), true), [Provider::Cpu]);
+        let offered = [Provider::CoreMl, Provider::WebGpu, Provider::Cpu];
+        assert_eq!(order(&offered, None), offered);
+        assert_eq!(order(&offered, Some(Provider::WebGpu)), [Provider::WebGpu, Provider::CoreMl, Provider::Cpu]);
+        assert_eq!(order(&offered, Some(Provider::Cuda)), offered, "a provider the library lacks changes nothing");
+    }
+
+    #[test]
+    fn a_masking_model_without_onnx_runtime_is_refused_with_the_reason() {
+        let missing = Unavailable::NotFound(vec![PathBuf::from("/opt/li").join(LIBRARY)]);
+        let err = open_required(Err(&missing), PathBuf::from("/models/subject.onnx"), "Subject", Some(Provider::WebGpu)).err().expect("no tract fallback");
+        assert_eq!(err.to_string(), format!("Subject needs ONNX Runtime: {missing}"));
     }
 
     #[test]

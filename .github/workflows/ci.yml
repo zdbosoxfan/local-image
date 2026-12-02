@@ -132,6 +132,8 @@ jobs:
         run: python3 -B -m unittest discover -s scripts/tests -p test_release_packaging.py -v
       - name: Auto-port delivery script
         run: python3 -B -m unittest discover -s scripts/tests -p test_auto_port_run.py -v
+      - name: ONNX Runtime build step
+        run: python3 -B -m unittest discover -s scripts/tests -p test_ort_runtime.py -v
       - name: Asset and dependency gates
         run: |
           cargo xtask assets
