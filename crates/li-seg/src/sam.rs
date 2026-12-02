@@ -270,7 +270,7 @@ pub fn select(models_dir: &Path, key: u64, rgba: &[u8], w: usize, h: usize, prom
     ensure!(rgba.len() == w * h * 4, "image buffer size mismatch");
     let stop = || cancel.load(Ordering::Relaxed);
     let embedding = EMBEDDED.get(key, || {
-        let rgb: Vec<[f32; 3]> = rgba.chunks_exact(4).map(|p| [p[0], p[1], p[2]].map(f32::from)).collect();
+        let rgb: Vec<[f32; 3]> = rgba.as_chunks::<4>().0.iter().map(|p| [p[0], p[1], p[2]].map(f32::from)).collect();
         sam.embed(&rgb, w, h, &stop)
     })?;
     Ok(Some(to_image(&sam.decode(&embedding, prompts, &stop)?, w, h)))

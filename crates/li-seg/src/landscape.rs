@@ -138,7 +138,8 @@ impl Scene {
         let mut measures = [Measure::default(); 4];
         for g in Part::ALL {
             let classes = g.classes();
-            let (count, sum) = prior.labels.iter().zip(&win).filter(|(l, _)| classes.contains(l)).fold((0usize, 0.0f64), |(c, s), (_, &p)| (c + 1, s + p as f64));
+            let (count, sum) =
+                prior.labels.iter().zip(&win).filter(|(l, _)| classes.contains(l)).fold((0usize, 0.0f64), |(c, s), (_, &p)| (c + 1, s + p as f64));
             if count == 0 {
                 continue;
             }

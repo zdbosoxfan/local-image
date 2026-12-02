@@ -213,7 +213,9 @@ struct Query {
 
 fn queries(class: &[f32]) -> Vec<Query> {
     class
-        .chunks_exact(CLASSES)
+        .as_chunks::<CLASSES>()
+        .0
+        .iter()
         .map(|logits| {
             let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
             let exp: Vec<f32> = logits.iter().map(|l| (l - max).exp()).collect();
@@ -223,7 +225,11 @@ fn queries(class: &[f32]) -> Vec<Query> {
             let label = label as u8;
             let kept = best >= KEEP;
             let sure_sky = kept && label == SKY_CLASS && best >= SURE;
-            let part = Part::ALL.iter().position(|g| g.classes().contains(&label)).filter(|_| kept).map(|g| (g, Part::ALL[g].classes().iter().map(|&c| p[c as usize]).sum()));
+            let part = Part::ALL
+                .iter()
+                .position(|g| g.classes().contains(&label))
+                .filter(|_| kept)
+                .map(|g| (g, Part::ALL[g].classes().iter().map(|&c| p[c as usize]).sum()));
             Query {
                 part,
                 sky: p[SKY_CLASS as usize],

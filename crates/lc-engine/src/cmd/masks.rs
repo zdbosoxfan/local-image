@@ -29,7 +29,8 @@ fn shape_from(kind: &str, p: &Value, c: &str) -> Result<MaskShape> {
         // local-image: a part of the landscape, by its own name or as `landscape` with a `class`
         "water" | "foliage" | "mountain" | "building" | "landscape" => {
             let class = if kind == "landscape" { str_param(p, "class").unwrap_or_default() } else { kind };
-            let part = li_seg::landscape::Part::of_key(class).ok_or_else(|| bad(c, format!("unknown landscape class `{class}` (water|foliage|mountain|building)")))?;
+            let part = li_seg::landscape::Part::of_key(class)
+                .ok_or_else(|| bad(c, format!("unknown landscape class `{class}` (water|foliage|mountain|building)")))?;
             MaskShape::Landscape { class: part.key().into(), seg: seg_param(p) }
         }
         "subject" => MaskShape::Subject { seg: seg_param(p) },
@@ -64,7 +65,9 @@ fn shape_from(kind: &str, p: &Value, c: &str) -> Result<MaskShape> {
         other => {
             return Err(bad(
                 c,
-                format!("unknown mask kind `{other}` (brush|linear|radial|sky|water|foliage|mountain|building|subject|background|luminanceRange|colorRange|object|prompt)"),
+                format!(
+                    "unknown mask kind `{other}` (brush|linear|radial|sky|water|foliage|mountain|building|subject|background|luminanceRange|colorRange|object|prompt)"
+                ),
             ));
         }
     })

@@ -59,7 +59,10 @@ impl Lama {
         let infer: Box<Infer> = match crate::ort::session(path.to_owned(), MODEL_ID) {
             Some(session) => Box::new(move |image, mask, check| {
                 let shapes = SHAPES.map(|s| s.map(|d| d as i64));
-                let inputs = [crate::ort::Input { data: crate::ort::Data::F32(image), shape: &shapes[0] }, crate::ort::Input { data: crate::ort::Data::F32(mask), shape: &shapes[1] }];
+                let inputs = [
+                    crate::ort::Input { data: crate::ort::Data::F32(image), shape: &shapes[0] },
+                    crate::ort::Input { data: crate::ort::Data::F32(mask), shape: &shapes[1] },
+                ];
                 let out = session.run(&inputs, &|| check().is_err());
                 // a stopped run ends with the caller's own error
                 check()?;

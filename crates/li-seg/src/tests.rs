@@ -1405,7 +1405,8 @@ fn cancel_stops_predict_at_the_next_model_stage() {
     assert!(is_cancelled(&seg.predict_with_cancel(&photo, 40, 40, &cancelled).unwrap_err()));
     let fresh = AtomicBool::new(false);
     assert!(seg.predict_with_cancel(&photo, 40, 40, &fresh).unwrap().is_some());
-    let sky_spec = ModelSpec { id: "sky-classes", size: 32, task: Task::Sky { classes: 150, class: 2, margin: 2.0 }, group: Some(Group::Sky), ..*tier_spec(false) };
+    let sky_spec =
+        ModelSpec { id: "sky-classes", size: 32, task: Task::Sky { classes: 150, class: 2, margin: 2.0 }, group: Some(Group::Sky), ..*tier_spec(false) };
     let Task::Sky { classes, .. } = sky_spec.task else { panic!("a sky model") };
     let sky_path = picked(&dir, "sky.onnx", Some((32, 32)), Out::Classes(classes));
     let sky = on_tract(&sky_spec, &sky_path);

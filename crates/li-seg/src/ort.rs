@@ -509,9 +509,7 @@ impl Session {
             let mut value = null_mut();
             // SAFETY: the tensor borrows `input.data`, which outlives the run; ONNX Runtime does
             // not write to inputs.
-            check(api, unsafe {
-                api.create_tensor_with_data(memory.ptr, bytes, size, input.shape.as_ptr(), input.shape.len(), *element, &mut value)
-            })?;
+            check(api, unsafe { api.create_tensor_with_data(memory.ptr, bytes, size, input.shape.as_ptr(), input.shape.len(), *element, &mut value) })?;
             values.push(Owned::new(api, value, Api::release_value));
         }
         let mut options = null_mut();

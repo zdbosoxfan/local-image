@@ -798,7 +798,8 @@ impl Segmenter {
             let session = Arc::new(ort::Session::open_on(rt, path.to_owned(), &cfg.id, rt.providers())?);
             let run = move |t: Tensor, stop: &dyn Fn() -> bool| -> TractResult<TVec<TValue>> {
                 let shape: Vec<i64> = t.shape().iter().map(|d| *d as i64).collect();
-                let out = session.run_named(&[ort::Input { data: ort::Data::F32(t.try_as_plain_ram()?.as_slice::<f32>()?), shape: &shape }], &sky::OUTPUTS, stop)?;
+                let out =
+                    session.run_named(&[ort::Input { data: ort::Data::F32(t.try_as_plain_ram()?.as_slice::<f32>()?), shape: &shape }], &sky::OUTPUTS, stop)?;
                 out.into_iter().map(|o| Ok(Tensor::from_shape(&o.shape, &o.data)?.into())).collect()
             };
             // `<models>/segmentation/<file>`
@@ -1093,7 +1094,7 @@ const SCENE_PREVIEW: usize = 2048;
 
 /// An RGBA8 image's linear sRGB values.
 fn linear_rgb(rgba: &[u8], w: usize, h: usize) -> li_matte::RgbImage<'static> {
-    let px = rgba.chunks_exact(4).map(|p| [p[0], p[1], p[2]].map(li_color::transfer::decode_srgb8)).collect::<Vec<_>>();
+    let px = rgba.as_chunks::<4>().0.iter().map(|p| [p[0], p[1], p[2]].map(li_color::transfer::decode_srgb8)).collect::<Vec<_>>();
     li_matte::RgbImage { w, h, px: std::borrow::Cow::Owned(px) }
 }
 

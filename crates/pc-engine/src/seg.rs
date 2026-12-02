@@ -305,7 +305,8 @@ pub fn mock_sky_model_on_thread(model: Option<Arc<MockModel>>) {
 pub fn sky_probability_with(model: &SkyModel, doc: &Document, layer: Option<LayerId>, all_layers: bool, cancel: &AtomicBool) -> Option<(Rect, Vec<f32>)> {
     let (area, rgba) = rgba8(doc, layer, all_layers);
     let (w, h) = (area.width() as usize, area.height() as usize);
-    let matted = matches!(&model.0, ModelKind::Installed(snapshot) if matches!(snapshot.in_use(), li_seg::InUse::Official(spec) if spec.task == li_seg::Task::Scene));
+    let matted =
+        matches!(&model.0, ModelKind::Installed(snapshot) if matches!(snapshot.in_use(), li_seg::InUse::Official(spec) if spec.task == li_seg::Task::Scene));
     let prob = match &model.0 {
         ModelKind::Mock(mock) => mock.predict(&rgba, w, h, cancel).ok()??,
         ModelKind::Installed(snapshot) => {
