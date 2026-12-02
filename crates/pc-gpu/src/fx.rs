@@ -245,17 +245,14 @@ impl B {
         v.lut = Some(w);
         self.push(v)
     }
-    /// `invert` flips the coverage after the contour (`fs_mfinish` p0.y = 2), as `satin_map` does
-    /// (upstream #14981); a glow's `finish_lut` inverts before its LUT.
+    /// `invert` flips the coverage after the contour, as `satin_map` does (upstream #14981).
     fn finish(&mut self, a: In, b: Option<In>, invert: bool, contour: &Contour, times_shape: bool, out: usize) {
-        self.finish_lut(a, b, false, contour_lut(contour), times_shape, out);
-        if invert && let Some(s) = self.stages.last_mut() {
-            s.p0[1] = 2.0;
-        }
+        let invert = if invert { Invert::AfterLut } else { Invert::No };
+        self.finish_lut(a, b, invert, contour_lut(contour), times_shape, out);
     }
-    fn finish_lut(&mut self, a: In, b: Option<In>, invert: bool, lut: Option<Vec<f32>>, times_shape: bool, out: usize) {
+    fn finish_lut(&mut self, a: In, b: Option<In>, invert: Invert, lut: Option<Vec<f32>>, times_shape: bool, out: usize) {
         let flag = |v: bool| f32::from(u8::from(v));
-        let mut s = stage(Kernel::MFinish, Some(a), b, [flag(b.is_some()), flag(invert), flag(lut.is_some()), flag(times_shape)], 0);
+        let mut s = stage(Kernel::MFinish, Some(a), b, [flag(b.is_some()), invert as u8 as f32, flag(lut.is_some()), flag(times_shape)], 0);
         s.lut = lut.map(Arc::new);
         if times_shape {
             s.s = Some(In::Shape);
@@ -263,6 +260,14 @@ impl B {
         s.out = Some(out);
         self.stages.push(s);
     }
+}
+
+/// Where `fs_mfinish` flips the coverage (its p0.y): glows invert before their LUT, Satin after.
+#[derive(Clone, Copy)]
+enum Invert {
+    No = 0,
+    BeforeLut = 1,
+    AfterLut = 2,
 }
 
 /// Distance up to which a field must be exact for a band / dilation of width `w`
@@ -347,7 +352,7 @@ pub(crate) fn program_with(e: &Effect, light: &GlobalLight, vector_shape: bool, 
                     let solid = g.size * g.spread;
                     let soft = (g.size - solid).max(1e-3);
                     let m = b.push(stage(Kernel::MGlow, Some(d), None, [solid, soft, f32::from(u8::from(center)), 0.0], 0));
-                    b.finish_lut(m, None, false, photocraft_compose::effects::glow_paint_lut(g, inner), inner, 0);
+                    b.finish_lut(m, None, Invert::No, photocraft_compose::effects::glow_paint_lut(g, inner), inner, 0);
                 }
                 GlowTechnique::Softer => {
                     // Inner glows (edge, and centre as 1 - the edge result) spread 1 - alpha.
@@ -360,7 +365,8 @@ pub(crate) fn program_with(e: &Effect, light: &GlobalLight, vector_shape: bool, 
                     }
                     // Upstream #14924: the CPU's Size 1 taps for a Softer edge Inner Glow (`glow_map`).
                     let m = if edge && g.size == 1.0 && g.spread == 0.0 { b.conv(m, photocraft_compose::effects::size_one_kernel()) } else { b.blur(m, bw) };
-                    b.finish_lut(m, None, center, photocraft_compose::effects::glow_paint_lut(g, inner), inner, 0);
+                    let invert = if center { Invert::BeforeLut } else { Invert::No };
+                    b.finish_lut(m, None, invert, photocraft_compose::effects::glow_paint_lut(g, inner), inner, 0);
                 }
             }
             b.noise(g.noise);
