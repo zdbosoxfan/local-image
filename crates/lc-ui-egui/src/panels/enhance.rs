@@ -324,11 +324,7 @@ pub fn denoise_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopS
                 app.toast_error(ui.ctx(), e);
             }
         }
-        let family = if !raw {
-            "denoise-nind"
-        } else {
-            greycard_tier(raw_denoiser).map_or("rawdenoise-nind", |spec| spec.id)
-        };
+        let family = if !raw { "denoise-nind" } else { greycard_tier(raw_denoiser).map_or("rawdenoise-nind", |spec| spec.id) };
         denoise_download(app, ui, family);
     });
 }

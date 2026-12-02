@@ -404,7 +404,10 @@ const CLIP_GROW: usize = 4;
 const CLIP_FEATHER: usize = 2;
 /// RawNIND's Bayer model on a normalized mosaic: `infer` turns the packed RGGB planes (`w × h`,
 /// four values per pixel) into camera RGB at twice their size.
-fn rawnind_camera(n: &lightcraft_raw::Normalized, infer: impl FnOnce(&[f32], usize, usize) -> Result<Vec<[f32; 3]>, String>) -> Result<RgbFrame, String> {
+fn rawnind_camera(
+    n: &lightcraft_raw::Normalized,
+    infer: impl FnOnce(&[f32], usize, usize) -> Result<Vec<[f32; 3]>, String>,
+) -> Result<RgbFrame, String> {
     let (packed, w, h, offset) = pack_bayer(n)?;
     let out = infer(&packed, w, h)?;
     drop(packed);
@@ -988,7 +991,8 @@ mod tests {
         use lightcraft_raw::*;
         let (w, h) = (96usize, 72usize);
         let cfa = Cfa::xtrans().shifted(2, 5);
-        let data = (0..w * h).map(|i| (256.0 + (0.2 + 0.3 * (i % w) as f32 / w as f32 + 0.1 * ((i / w) as f32 * 0.3).sin()) * 15000.0) as u16).collect();
+        let data =
+            (0..w * h).map(|i| (256.0 + (0.2 + 0.3 * (i % w) as f32 / w as f32 + 0.1 * ((i / w) as f32 * 0.3).sin()) * 15000.0) as u16).collect();
         let raw = RawImage {
             format: RawFormat::Dng,
             width: w,

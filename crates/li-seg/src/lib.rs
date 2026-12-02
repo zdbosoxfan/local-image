@@ -555,7 +555,8 @@ pub const MODELS: &[ModelSpec] = &[
         },
         group: Some(Group::RgbDenoise),
         about: "Local denoising for JPEG, TIFF and edited RGB images. Requires a GPU.",
-    },    // Greycard's learned raw denoise, one spec per tier: the Bayer network and its X-Trans twin
+    },
+    // Greycard's learned raw denoise, one spec per tier: the Bayer network and its X-Trans twin
     // (Greycard's registry.rs, DENOISE_*).
     ModelSpec {
         id: "greycard-denoise-fast-v19",

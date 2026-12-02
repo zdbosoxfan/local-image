@@ -265,10 +265,7 @@ fn of_color(m: &Mosaic, row: usize, col: usize, color: usize, radius: usize) -> 
     let r = radius as isize;
     // read the pattern at positive positions: whole periods added keep every offset in range
     let (y, x) = ((row + m.cfa_height() * (radius + 1)) as isize, (col + m.cfa_width * (radius + 1)) as isize);
-    (-r..=r)
-        .flat_map(|dy| (-r..=r).map(move |dx| (dy, dx)))
-        .filter(|&d| d != (0, 0) && m.color((x + d.1) as usize, (y + d.0) as usize) == color)
-        .collect()
+    (-r..=r).flat_map(|dy| (-r..=r).map(move |dx| (dy, dx))).filter(|&d| d != (0, 0) && m.color((x + d.1) as usize, (y + d.0) as usize) == color).collect()
 }
 
 /// The weights of least sum of squares that make a weighted sum of the samples at `offsets`

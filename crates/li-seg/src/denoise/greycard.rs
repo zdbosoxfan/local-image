@@ -80,9 +80,9 @@ impl Mosaic<'_> {
         if (self.cfa_width, self.cfa_height()) != (N, N) {
             return None;
         }
-        (0..N).flat_map(|dy| (0..N).map(move |dx| (dx, dy))).find(|&(dx, dy)| {
-            (0..N).all(|y| (0..N).all(|x| self.color(x + dx, y + dy) == target[y][x] as usize))
-        })
+        (0..N)
+            .flat_map(|dy| (0..N).map(move |dx| (dx, dy)))
+            .find(|&(dx, dy)| (0..N).all(|y| (0..N).all(|x| self.color(x + dx, y + dy) == target[y][x] as usize)))
     }
 }
 
@@ -231,9 +231,8 @@ fn run_tiles(
     progress: &(dyn Fn(usize, usize) -> bool + Sync),
 ) -> Result<Vec<[f32; 3]>> {
     let noise = noise.after_gains(gains);
-    let vst: [Vst; 3] = std::array::from_fn(|c| {
-        if noise.a[c] <= 0.0 && noise.b[c] <= 0.0 { Vst::new(0.0, SILENT_B) } else { Vst::new(noise.a[c], noise.b[c]) }
-    });
+    let vst: [Vst; 3] =
+        std::array::from_fn(|c| if noise.a[c] <= 0.0 && noise.b[c] <= 0.0 { Vst::new(0.0, SILENT_B) } else { Vst::new(noise.a[c], noise.b[c]) });
     let mut out = match layout {
         Layout::Bayer => run_bayer(m, gains, &vst, tiling, net, progress)?,
         Layout::XTrans => run_xtrans(m, gains, &vst, tiling, net, progress)?,
