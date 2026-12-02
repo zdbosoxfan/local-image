@@ -599,6 +599,21 @@ mod bounds {
             }
         }
     }
+
+    /// An artboard whose outline cannot be read is clipped to its rectangle; the warning says
+    /// whether it was a curve (an artboard converted to curves) or a shape.
+    #[test]
+    fn unreadable_artboard_outlines_warn_by_kind() {
+        for (class, warning) in [
+            (b"PCrv", "a converted artboard outline could not be read (clipped to its rectangle)"),
+            (b"ShpN", "an artboard whose outline could not be read (clipped to its rectangle)"),
+        ] {
+            let bytes = document(vec![F::Obj(tag(class), vec![(tag(b"ABEn"), F::Bool(true)), (tag(b"ShpB"), F::F64s(vec![0., 0., 20., 20.]))])]);
+            let doc = crate::read(&bytes, Limits::default()).unwrap();
+            assert!(matches!(doc.spreads[0].nodes[0].kind, crate::model::Kind::Artboard { .. }));
+            assert!(doc.warnings.iter().any(|w| w.contains(warning)), "{:?}", doc.warnings);
+        }
+    }
 }
 
 mod embedded {

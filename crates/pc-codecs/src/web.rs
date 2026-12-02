@@ -284,6 +284,8 @@ pub fn decode_wbmp(bytes: &[u8]) -> Result<(u32, u32, Vec<bool>), CodecError> {
 
 /// JPEG from 8-bit RGB (`rgb.len() == 3·w·h`): quality 1..=100, optional progressive scans and
 /// optimised Huffman tables (Save for Web's "Optimized"), optional ICC profile, density and XMP.
+/// XMP that doesn't fit in one segment loses its layered-document properties, else is left out,
+/// as on the other JPEG paths.
 #[allow(clippy::too_many_arguments)]
 pub fn encode_jpeg_rgb8(
     width: u32,
@@ -315,9 +317,7 @@ pub fn encode_jpeg_rgb8(
         let v = d.round().min(65535.0) as u16;
         enc.set_density(jpeg_encoder::PixelDensity::dpi(v));
     }
-    if let Some(x) = xmp {
-        let mut seg = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
-        seg.extend_from_slice(x.as_bytes());
+    if let Some(seg) = xmp.and_then(crate::codecs::jpeg::xmp_segment) {
         enc.add_app_segment(1, seg).map_err(e)?;
     }
     if let Some(icc) = icc {
@@ -337,6 +337,25 @@ mod tests {
         let img = crate::decode(bytes).unwrap();
         let (w, h) = img.dimensions();
         (w, h, img.convert(crate::ChannelLayout::Rgba, crate::SampleType::U8).data().to_vec())
+    }
+
+    /// XMP past one APP1 segment loses its layered-document properties, and a packet still too
+    /// large is left out; the JPEG is written either way.
+    #[test]
+    fn web_jpeg_oversized_xmp_is_trimmed_or_left_out() {
+        let rgb = vec![100u8; 8 * 8 * 3];
+        let ancestors = format!(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:Description dc:title=\"kept\"><photoshop:DocumentAncestors>{}</photoshop:DocumentAncestors></rdf:Description></x:xmpmeta>",
+            "<rdf:li>id</rdf:li>".repeat(5_000)
+        );
+        assert!(ancestors.len() > 70_000);
+        let out = encode_jpeg_rgb8(8, 8, &rgb, 80, false, false, None, Some(72.0), Some(&ancestors)).unwrap();
+        let xmp = crate::decode(&out).unwrap().meta.xmp.unwrap_or_default();
+        assert!(xmp.contains("dc:title=\"kept\"") && !xmp.contains("DocumentAncestors"), "{xmp}");
+        let big = format!("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><!-- {} --></x:xmpmeta>", "x".repeat(70_000));
+        let out = encode_jpeg_rgb8(8, 8, &rgb, 80, false, false, None, Some(72.0), Some(&big)).unwrap();
+        let img = crate::decode(&out).unwrap();
+        assert_eq!((img.dimensions(), img.meta.xmp), ((8, 8), None), "written without the XMP");
     }
 
     fn pattern(w: usize, h: usize, n: usize) -> Vec<u8> {
