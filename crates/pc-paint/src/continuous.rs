@@ -3,9 +3,10 @@
 //!
 //! A stamped stroke builds coverage dab by dab: `c ← c + v·(ceil − c)`, i.e. one minus the
 //! product of the dabs' transmittances `Π (1 − flow·cov(x − pᵢ))` over dabs `Δ` apart (`Δ` = the
-//! brush's spacing times its diameter). Along a straight run that product is
-//! `exp Σ ln(1 − flow·cov(x − pᵢ))`; its continuous equivalent replaces the sum by the integral of
-//! the same density per unit length, `exp (1/Δ) ∫ ln(1 − flow·cov(x − p(s))) ds`. That keeps
+//! brush's spacing times the tip's short axis, as the dab generator spaces dabs). Along a straight
+//! run that product is `exp Σ ln(1 − flow·cov(x − pᵢ))`; its continuous equivalent replaces the
+//! sum by the integral of the same density per unit length,
+//! `exp (1/Δ) ∫ ln(1 − flow·cov(x − p(s))) ds`. That keeps
 //! Photoshop's density behaviour (tighter spacing, at flow below 100 %, builds more paint; the mean
 //! coverage matches the stamped stroke at the same spacing) but has no beading or banding: every
 //! pixel sees the exact integral, evaluated per stroke segment with Gauss–Legendre quadrature over
@@ -18,6 +19,7 @@
 
 use photocraft_geom::Rect;
 
+use crate::dynamics::spacing_step;
 use crate::{Dab, dab_coverage};
 
 /// Gauss–Legendre nodes and weights on `[-1, 1]` (6 points).
@@ -79,12 +81,6 @@ pub fn dab_reach(d: &Dab) -> Rect {
     let rr = ((0..=10).map(|h| crate::tip_reach(d.radius, h as f32 / 10.0)).fold(d.radius, f32::max).ceil() as i32).saturating_add(1);
     let (cx, cy) = (d.center.x.floor() as i32, d.center.y.floor() as i32);
     Rect::new(cx.saturating_sub(rr), cy.saturating_sub(rr), cx.saturating_add(rr).saturating_add(1), cy.saturating_add(rr).saturating_add(1))
-}
-
-/// Spacing step (pixels) at diameter `diameter`: as the dab generator spaces dabs.
-#[inline]
-fn step_px(diameter: f32, spacing: f32) -> f64 {
-    f64::from(diameter.max(1.0) * spacing.max(0.01)).max(0.5)
 }
 
 /// A half dab (`v = 1 − √(1 − flow·cov)`) at a stroke end, over [`dab_reach`] into `out`.
@@ -214,7 +210,7 @@ pub(crate) fn segment_interruptible(
                     }
                     let v = (flow * f64::from(c)).min(MAX_V);
                     // ds = len·dt; density 1/Δ per unit length.
-                    part += gw * (1.0 - v).ln() * len / step_px(2.0 * r, spacing);
+                    part += gw * (1.0 - v).ln() * len / spacing_step(2.0 * r, ro, spacing);
                 }
                 integral += part * rad;
             }
@@ -327,7 +323,7 @@ impl LineTable {
             return;
         }
         let (nx, ny) = (vx / lt, vy / lt);
-        let k = len / (lt * step_px(2.0 * a.radius, spacing));
+        let k = len / (lt * spacing_step(2.0 * a.radius, a.roundness, spacing));
         let row = |yy: usize, row: &mut [f32], _: Option<&mut [f32]>| {
             if cancelled(cancel) {
                 return;

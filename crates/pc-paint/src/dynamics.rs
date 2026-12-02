@@ -476,9 +476,12 @@ pub fn base_diameter(b: &BrushSettings, s: &StepInput) -> f32 {
 /// Distance after dab `step` at `p`: its current pre-jitter short axis times the spacing.
 fn step_len_for(brush: &BrushSettings, p: &StrokePoint, step: u64) -> f64 {
     let s = StepInput { point: *p, direction: 0.0, initial_direction: 0.0, step };
-    let d = base_diameter(brush, &s).max(1.0);
-    let short_axis = d * brush.roundness.clamp(0.01, 1.0);
-    f64::from(short_axis * brush.spacing.max(0.01)).max(0.5)
+    spacing_step(base_diameter(brush, &s), brush.roundness, brush.spacing)
+}
+
+/// Dab pitch (pixels) for a tip of `diameter` and `roundness`: its short axis times `spacing`.
+pub(crate) fn spacing_step(diameter: f32, roundness: f32, spacing: f32) -> f64 {
+    f64::from(diameter.max(1.0) * roundness.clamp(0.01, 1.0) * spacing.max(0.01)).max(0.5)
 }
 
 /// Builds the primary dabs of a step (Shape Dynamics, Scattering, Transfer, Color, Texture depth).

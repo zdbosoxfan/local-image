@@ -988,6 +988,18 @@ fn continuous_coverage_matches_the_stamped_density_without_beading() {
 }
 
 #[test]
+fn continuous_coverage_matches_the_stamped_density_for_elliptical_tips() {
+    for roundness in [0.5, 0.2] {
+        let b = BrushSettings { roundness, ..soft(0.1, 0.2) };
+        let (c, s) = (stroke(&b, false), stroke(&b, true));
+        assert!(c.is_continuous() && !s.is_continuous());
+        let (cm, _) = row_stats(&c, 50, 120, 280);
+        let (sm, _) = row_stats(&s, 50, 120, 280);
+        assert!((cm - sm).abs() <= 0.02 * sm.max(0.05), "roundness {roundness}: continuous {cm} vs stamped {sm}");
+    }
+}
+
+#[test]
 fn continuous_click_is_one_dab_and_chunking_is_invariant() {
     let b = soft(0.1, 0.6);
     let mut c = StrokeRenderer::new(&b, None, 1.0);

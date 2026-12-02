@@ -14064,9 +14064,9 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "Use the brush short axis for dab spacing",
+          "used_for": "Use the brush short axis for dab spacing (adapted: the continuous-coverage path's step follows the short axis too)",
           "commit": "e45cbb106bf601a4c496a60eadefd2ac7accd88a",
-          "ours": "crates/pc-paint/src/brush_spacing_elliptic_tip_tests.rs, crates/pc-paint/src/dynamics.rs, crates/pc-paint/src/lib.rs",
+          "ours": "crates/pc-paint/src/brush_spacing_elliptic_tip_tests.rs, crates/pc-paint/src/dynamics.rs, crates/pc-paint/src/continuous.rs, crates/pc-paint/src/brush_tests.rs, crates/pc-paint/src/lib.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",
@@ -14092,7 +14092,7 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "Keep roundness jitter within the measured tip range",
+          "used_for": "Keep roundness jitter within the measured tip range (adapted: the test reads Fade through control_value)",
           "commit": "0e2e4a29835a3e2ad72a9faaa05ed7ecca69f3d2",
           "ours": "crates/pc-paint/src/brush_roundness_jitter_tests.rs, crates/pc-paint/src/dynamics.rs, crates/pc-paint/src/lib.rs",
           "licence": "MIT OR Apache-2.0",
@@ -14134,7 +14134,7 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "Make brush Noise a light seeded grain (adapted: upstream's render/reference.rs has no counterpart here)",
+          "used_for": "Make brush Noise a light seeded grain (adapted: our BrushContext::rasterize is upstream's render/reference.rs; upstream's GeneralTip has no counterpart)",
           "commit": "6b728336b20703968b477fbe25622588040a0308",
           "ours": "crates/pc-paint/src/render.rs, crates/pc-paint/src/brush_tests.rs, crates/pc-paint/src/brush_noise_strength_tests.rs, crates/pc-paint/src/lib.rs",
           "licence": "MIT OR Apache-2.0",
