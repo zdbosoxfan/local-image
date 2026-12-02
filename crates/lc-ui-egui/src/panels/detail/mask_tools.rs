@@ -97,7 +97,7 @@ pub(crate) fn take_eraser(app: &mut LightcraftApp, ctx: &egui::Context) {
             tool_down(app, ctx);
         }
         let Some(mask) = app.session.active_mask else {
-            app.toast(ctx, li_i18n::library::t("Choose a brush component to erase from"));
+            app.toast(ctx, li_i18n::library::t("Choose a mask, or New Mask to start one."));
             return;
         };
         app.ui.right = RightPanel::Masking;

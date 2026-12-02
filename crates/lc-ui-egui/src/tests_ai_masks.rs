@@ -38,7 +38,7 @@ fn ai_masks_without_the_model_offer_the_download() {
     h.app.session.quick_seg_dir = Some(dir);
     let e = h.app.run("mask.add", json!({"kind": "object", "points": [[0.5, 0.5]]})).unwrap_err();
     assert!(e.starts_with(lightcraft_engine::segment::NOT_INSTALLED), "{e}");
-    assert_eq!(develop(&h).masks.len(), 1, "the refused Object left no mask");
+    assert_eq!(develop(&h).masks.len(), 1, "the refused Object added no mask");
     assert!(t.elapsed() < SETTLE, "{:?}", t.elapsed());
 }
 
