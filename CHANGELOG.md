@@ -40,6 +40,12 @@ All notable changes to Local Image are recorded here. The format follows
 - Photos developed with a DNG camera profile (.dcp) that carries a hue/saturation map or look
   table stay on the GPU while you edit: white balance and the profile tables no longer copy the
   image back to the CPU, so dragging Exposure on such a photo is faster.
+- Develop: Highlights and Shadows follow the photo. Where they meet now tracks the frame's
+  average brightness (up to two stops either side of mid grey), so on a dark photo Highlights
+  reaches its brightest areas and on a bright one Shadows reaches its middle. A photo whose
+  average is mid grey looks as before; others, including existing edits, can change. A mask whose
+  own Highlights or Shadows plus its adjustment goes past 100 is held at 100, where it could
+  previously turn the tones over.
 - Filter > Other > Frequency Separation now puts its Low and High Frequency layers in a
   "Frequency Separation" group above the source, in one undo step, and rebuilds the source
   exactly at 16 and 32 bits (within one level at 8 bits). It asks for a radius of 0.1 to 1000 px

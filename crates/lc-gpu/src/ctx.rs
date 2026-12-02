@@ -75,6 +75,7 @@ const MODULES: &[Module] = &[
             "p_band",
             "p_ll_reduce",
             "p_ll_remap",
+            "p_sum",
             "p_ll_acc",
             "p_ll_assemble",
             "p_ll_gain",
