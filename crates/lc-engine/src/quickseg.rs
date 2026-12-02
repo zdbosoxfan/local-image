@@ -879,8 +879,8 @@ impl TestMasker {
                     })
                     .collect();
                 let band = |rgb| Band { mean: lab(rgb), std: [2.0; 3], fill: 0.8 };
-                let signature =
-                    Signature::colors([band([220, 180, 150]), band(p.clothes), band(p.clothes)], fw.hypot(fh) / 2f32.sqrt()).expect("finite");
+                let signature = Signature::colors([band([220, 180, 150]), band(p.clothes), band(p.clothes)], fw.hypot(fh) / 2f32.sqrt())
+                    .expect("a test person's colours and face size are finite");
                 Person { face: p.face, body: Some(body), signature, at: [(x0 + x1) / 2.0, (y0 + y1) / 2.0] }
             })
             .collect()

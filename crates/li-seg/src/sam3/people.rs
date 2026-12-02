@@ -429,7 +429,7 @@ fn signature(rgb: &[u8], (w, h): (usize, usize), body: &[f32], face: [f32; 4]) -
         band.fill = (nf / ((b - a) * (x1 - x0)) as f64) as f32;
     }
     // Finite from finite boxes; a box that is not gives a signature compared with nothing.
-    Signature::colors(bands, size).or_else(|| Signature::colors([Band::default(); 3], 0.0)).expect("zeros are finite")
+    Signature::colors(bands, size).or_else(|| Signature::colors([Band::default(); 3], 0.0)).expect("a signature of zeros is finite")
 }
 
 /// The bands' weights, head, upper and lower, and the size's.
