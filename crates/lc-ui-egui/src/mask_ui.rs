@@ -44,7 +44,7 @@ impl Tool {
     }
 
     /// The mask tool `UiState::tool` names (`None` for another tool, or none).
-    pub fn from_str(name: &str) -> Tool {
+    pub fn of(name: &str) -> Tool {
         Self::NAMES.iter().find(|(_, n)| *n == name).map_or(Tool::None, |(t, _)| *t)
     }
 }
@@ -156,7 +156,7 @@ pub fn put_down(app: &mut LightcraftApp) {
     if let Some(kept) = app.ui.mask.overlay_kept.take() {
         app.ui.mask_overlay = kept;
     }
-    if Tool::from_str(&app.ui.tool) == placing.tool {
+    if Tool::of(&app.ui.tool) == placing.tool {
         app.ui.tool.clear();
     }
 }
@@ -185,9 +185,9 @@ mod tests {
     #[test]
     fn tools_map_to_the_tool_names() {
         for (tool, name) in Tool::NAMES {
-            assert_eq!((tool.as_str(), Tool::from_str(name)), (name, tool));
+            assert_eq!((tool.as_str(), Tool::of(name)), (name, tool));
         }
-        assert_eq!(Tool::from_str("wbPicker"), Tool::None);
+        assert_eq!(Tool::of("wbPicker"), Tool::None);
     }
 
     /// Settings written with the two-mode brush load into the three modes.

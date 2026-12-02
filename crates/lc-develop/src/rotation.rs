@@ -202,11 +202,16 @@ mod tests {
                 edge: 0.0,
             },
         ];
-        let mut settings = DevelopSettings::default();
-        settings.masks = vec![Mask {
-            components: shapes.into_iter().map(|shape| MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape }).collect(),
+        let mut settings = DevelopSettings {
+            masks: vec![Mask {
+                components: shapes
+                    .into_iter()
+                    .map(|shape| MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape })
+                    .collect(),
+                ..Default::default()
+            }],
             ..Default::default()
-        }];
+        };
         let before = settings.masks.clone();
         settings.rotate_content(true);
         let shapes: Vec<_> = settings.masks[0].components.iter().map(|c| &c.shape).collect();

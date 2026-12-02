@@ -498,24 +498,26 @@ fn switched_off_mask_components_match() {
     let radial = |x| MaskShape::Radial { center: Point::new(x, 0.5), rx: 0.2, ry: 0.2, angle: 0.0, feather: 40.0, invert: false };
     let component = |op, enabled, shape| MaskComponent { enabled, name: None, op, invert: false, shape };
     let adjust = lightcraft_develop::LocalAdjustments { exposure: -1.0, ..Default::default() };
-    let mut s = DevelopSettings::default();
-    s.masks = vec![
-        Mask {
-            components: vec![component(MaskOp::Add, false, MaskShape::Full), component(MaskOp::Subtract, true, radial(0.3))],
-            adjust,
-            ..Default::default()
-        },
-        Mask {
-            components: vec![
-                component(MaskOp::Add, false, MaskShape::Linear { start: Point::new(0.5, 0.0), end: Point::new(0.5, 0.9) }),
-                component(MaskOp::Subtract, true, radial(0.5)),
-                component(MaskOp::Add, true, radial(0.7)),
-            ],
-            adjust,
-            ..Default::default()
-        },
-        Mask { components: vec![component(MaskOp::Add, false, MaskShape::Full)], adjust, invert: true, ..Default::default() },
-    ];
+    let s = DevelopSettings {
+        masks: vec![
+            Mask {
+                components: vec![component(MaskOp::Add, false, MaskShape::Full), component(MaskOp::Subtract, true, radial(0.3))],
+                adjust,
+                ..Default::default()
+            },
+            Mask {
+                components: vec![
+                    component(MaskOp::Add, false, MaskShape::Linear { start: Point::new(0.5, 0.0), end: Point::new(0.5, 0.9) }),
+                    component(MaskOp::Subtract, true, radial(0.5)),
+                    component(MaskOp::Add, true, radial(0.7)),
+                ],
+                adjust,
+                ..Default::default()
+            },
+            Mask { components: vec![component(MaskOp::Add, false, MaskShape::Full)], adjust, invert: true, ..Default::default() },
+        ],
+        ..Default::default()
+    };
     check("switched-off components", &src, &raw, &s, &req);
 }
 
