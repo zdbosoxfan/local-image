@@ -1202,16 +1202,13 @@ pub enum MaskShape {
         edge: f64,
     },
     /// A part of people (`parts`: one phrase of the people model's table, such as "facial skin"),
-    /// found on everyone in the photo, or on the person `pick` names once people are told apart.
-    /// `seg` holds the selection, `detail` zoomed-in passes over small parts. `person` is read from
-    /// documents that have it and unused (0) in new masks.
+    /// found on everyone in the photo. `seg` holds the selection, `detail` zoomed-in passes over
+    /// small parts. `person` is read from documents that have it and unused (0) in new masks.
     People {
         person: u32,
         parts: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seg: Option<crate::SegMask>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pick: Option<PersonPick>,
         #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::segmask::de_detail")]
         detail: Vec<crate::SegMask>,
     },
@@ -1222,27 +1219,6 @@ pub enum MaskShape {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seg: Option<crate::SegMask>,
     },
-}
-
-/// The person a People shape is of: where their face was on the photo it was made on (`at`,
-/// turned with the photo), what they are known by (`signature`), and that photo's content hash
-/// (`picture`), so a pasted mask knows it is on another photo. Format from Greycard's `Person`
-/// (`crates/greycard-edit/src/mask.rs`, GPL-3.0-or-later).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PersonPick {
-    pub at: Point,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub signature: Option<PersonSignature>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub picture: Option<String>,
-}
-
-/// A person's signature as the people model writes it: its kind by name and its values, kept as
-/// they came so a kind this build does not know loads and is written back unchanged.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PersonSignature {
-    pub kind: String,
-    pub values: Vec<f32>,
 }
 
 /// One shape of a mask, joined to the ones above it by `op`.

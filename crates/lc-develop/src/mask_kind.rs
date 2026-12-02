@@ -118,7 +118,7 @@ mod tests {
         assert_eq!(kind("depthRange").map(|k| k.id), Some("depth"));
         assert_eq!(kind_of(&MaskShape::Full), &FILLED);
         assert_eq!(kind_of(&MaskShape::Subject { seg: None }).label, "Subject");
-        let people = MaskShape::People { person: 0, parts: vec![], seg: None, pick: None, detail: vec![] };
+        let people = MaskShape::People { person: 0, parts: vec![], seg: None, detail: vec![] };
         assert_eq!(kind_of(&people).models.required, ["people"]);
     }
 }

@@ -812,7 +812,7 @@ mod tests {
     fn people_render_their_segmentation() {
         let f = frame(40, 40);
         let (img, l) = (RgbFrame::new(40, 40), GrayFrame::new(40, 40));
-        let people = |seg| MaskShape::People { person: 0, parts: vec!["hair".into()], seg, pick: None, detail: vec![] };
+        let people = |seg| MaskShape::People { person: 0, parts: vec!["hair".into()], seg, detail: vec![] };
         let a = shape_alpha(&people(Some(SegMask::from_logits(2, &[8.0, -8.0, 8.0, -8.0]))), &f, 40, 40, &img, &l, 0.0);
         assert!(a.get(5, 20) > 0.99 && a.get(34, 20) < 0.01, "{} {}", a.get(5, 20), a.get(34, 20));
         let estimate = shape_alpha(&people(None), &f, 40, 40, &img, &l, 0.0);
