@@ -476,3 +476,23 @@ fn a_shape_added_without_its_model_is_made_on_retry() {
     let shape = &masks(&s)[0].components[0].shape;
     assert!(crate::quickseg::is_model_mask(shape) && !crate::quickseg::declined(shape), "{shape:?}");
 }
+
+/// A background People run whose photo was turned while it ran lands nothing: neither its
+/// selection nor its ask, whose faces were found where they no longer are.
+#[test]
+fn a_people_ask_made_before_the_photo_turned_is_dropped() {
+    let mut s = Session::with_test_masker();
+    let b = lightcraft_catalog::PhotoId(2);
+    s.segmenter.background = true;
+    people_are(&s, &[LEFT, RIGHT]);
+    s.execute("mask.add", &json!({"kind": "people", "phrase": "hair", "at": [0.25, 0.25]})).unwrap();
+    settle(&mut s);
+    people_are(&s, &[([0.45, 0.2, 0.55, 0.3], [30, 50, 160])]);
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    s.execute("develop.paste", &json!({"ids": [b.0]})).unwrap();
+    s.selection = crate::Selection::single(b);
+    s.execute("develop.set", &json!({"control": "geometry.rotate", "value": 5.0})).unwrap();
+    let polled = settle(&mut s);
+    assert!(polled.landed.iter().all(|l| l.ask.is_none()), "{:?}", polled.landed);
+    assert!(s.people_asks(b).is_empty());
+}

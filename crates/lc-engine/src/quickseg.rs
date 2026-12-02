@@ -694,8 +694,10 @@ impl Session {
             })
             .collect();
         let before = self.develop_of(id).unwrap_or_default();
+        let fits = self.fill_fits(id);
+        // (made for the photo as it is now, its shape as it was)
         let unchanged = |f: &crate::enhance::MaskFill| {
-            before.masks.iter().find(|m| m.id == f.mask).and_then(|m| m.components.get(f.comp)).is_some_and(|c| c.shape == f.shape)
+            fits(f) && before.masks.iter().find(|m| m.id == f.mask).and_then(|m| m.components.get(f.comp)).is_some_and(|c| c.shape == f.shape)
         };
         // (whose person is not settled here: they select nothing, and ask)
         let mut asks = Vec::new();
@@ -751,19 +753,27 @@ impl Session {
         (changed, errors, landed, failed)
     }
 
-    /// Fills the masks of photo `id` that a background quick job made, on the masks as they are
-    /// now (a mask removed or changed meanwhile is left alone). The models' errors.
-    pub(crate) fn apply_mask_fills(&mut self, id: PhotoId, fills: Vec<crate::enhance::MaskFill>) -> (bool, Vec<String>) {
-        let Some(d) = self.develop_of(id) else { return (false, vec![]) };
+    /// Whether a background fill was made from photo `id` as it is now: its source, raw decoding
+    /// and geometry.
+    fn fill_fits(&self, id: PhotoId) -> impl Fn(&crate::enhance::MaskFill) -> bool + use<> {
+        let d = self.develop_of(id).unwrap_or_default();
         let photo = self.catalog.photo(id);
         let source = photo.map(|p| crate::enhance::source_hash(p));
         let raw = crate::enhance::denoise::source_options(&d, photo.is_some_and(|p| p.develops_raw()));
         let geometry = mask_geometry(&d);
+        move |f| source.as_ref() == Some(&f.source) && raw == f.raw && geometry == f.geometry
+    }
+
+    /// Fills the masks of photo `id` that a background quick job made, on the masks as they are
+    /// now (a mask removed or changed meanwhile is left alone). The models' errors.
+    pub(crate) fn apply_mask_fills(&mut self, id: PhotoId, fills: Vec<crate::enhance::MaskFill>) -> (bool, Vec<String>) {
+        let Some(d) = self.develop_of(id) else { return (false, vec![]) };
+        let fits = self.fill_fits(id);
         let mut d = (*d).clone();
         let (mut changed, mut errors) = (false, Vec::new());
         let mut no_sky = Vec::new();
         for f in fills {
-            if source.as_ref() != Some(&f.source) || raw != f.raw || geometry != f.geometry {
+            if !fits(&f) {
                 continue;
             }
             if no_sky_found(&f) {
