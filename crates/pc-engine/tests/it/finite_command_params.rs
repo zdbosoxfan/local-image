@@ -1,4 +1,4 @@
-//! Rejecting an overflowing f32 parameter must leave a saveable document and history.
+//! #6424: rejecting an overflowing f32 parameter must leave a saveable document and history.
 use photocraft_engine::{EngineError, Session};
 use serde_json::{Value, json};
 
