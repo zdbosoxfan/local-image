@@ -41,7 +41,7 @@ use crate::ort::{self, Data, Input, Provider, Session, Tensor};
 use crate::{Companion, ModelSpec, Task};
 
 mod start;
-pub(crate) use start::prefilled;
+use start::prefilled;
 
 /// RORem-mixed in Greycard's fp16 export: the UNet at 1024 and 512 over one data file, the VAE's
 /// encoder and decoder at each size, and the empty prompt's embeddings (`prompt_embeds.f16`
@@ -153,11 +153,11 @@ pub const FAST: ModelSpec = ModelSpec {
 const LICENCE: &str = "CreativeML Open RAIL++-M, with use restrictions (RORem, Li et al.; ONNX export by Greycard)";
 
 /// The longest side of a window run as it is, the larger export's.
-pub const MAX: usize = 1024;
+const MAX: usize = 1024;
 /// The square sizes the graphs are exported at.
 const SIZES: [usize; 2] = [512, 1024];
 /// The most a window is taken down by: past [`FACTOR`] × [`MAX`] a side, LaMa fills it.
-pub const FACTOR: usize = 4;
+const FACTOR: usize = 4;
 /// The decoder's tiles at 1024, the smaller export's, and how far neighbours overlap.
 const TILE: usize = 512;
 const OVERLAP: usize = 256;
