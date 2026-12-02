@@ -1,6 +1,6 @@
-//! AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai, and
-//! Greycard's learned raw denoise ([`greycard`]).
-//! The GPU runs the models; this module holds their contracts, the tiler and gain matching it
+//! AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai.
+//! Greycard's learned raw denoise, the other raw choice, is in [`greycard`].
+//! The GPU runs the darktable-ai models; this module holds their contracts, the tiler and gain matching it
 //! uses, model package installs, and a CPU `tract` runner for single tiles that checks custom
 //! models and serves as the reference for GPU output.
 //!

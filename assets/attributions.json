@@ -376,7 +376,7 @@
         },
         {
           "name": "Greycard",
-          "used_for": "The learned raw denoise's wrapper: phase-keeping tiles and mirrors, the Bayer packing, the X-Trans canonical phase and the plausibility check. Local deviation: ONNX Runtime through src/ort.rs with one tiling on every provider; the samples come before white balance with the gains beside them and the answer goes back before it; no fp16 Core ML files and no result cache.",
+          "used_for": "The learned raw denoise's wrapper: phase-keeping tiles and mirrors, the Bayer packing, the X-Trans canonical phase and the plausibility check. Local deviation: ONNX Runtime through src/ort.rs with one tiling on every provider but Core ML; the samples come before white balance with the gains beside them and the answer goes back before it; no fp16 Core ML files and no result cache.",
           "upstream": "crates/greycard-ai/src/denoise.rs",
           "commit": "9099a154516e3a81d3bf9f1c107277eee4a43702",
           "ours": "crates/li-seg/src/denoise/greycard.rs",
@@ -474,7 +474,7 @@
         },
         {
           "name": "darktable-ai",
-          "used_for": "AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai, and Greycard's learned raw denoise ([greycard]).",
+          "used_for": "AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai.",
           "upstream": "models/rawdenoise-nind/demo.py (local deviation: no CPU whole-image tiler; the tiling and gain matching are in run_tiled_channels, axis_weight, match_gain and match_variant_gain)",
           "commit": "f1a46e2d3feebc917a94f14705d128316fcf8114",
           "ours": "crates/li-seg/src/denoise.rs",
@@ -2538,7 +2538,7 @@
         {
           "name": "LightCraft",
           "used_for": "Downloading the SAM 3 model, only when the user asked for it.",
-          "upstream": "crates/segment/src/fetch/mod.rs (local deviation: the no-mirror message names model.safetensors, vocab.json and merges.txt)",
+          "upstream": "crates/segment/src/fetch/mod.rs (local deviation: SAM3_FILES is model.safetensors alone, the tokenizer files having gone with the text-prompt path, and the no-mirror message names it)",
           "commit": "7fa7506db46d69d609e85e39b338f33786ed0293",
           "ours": "crates/lc-segment/src/fetch/mod.rs",
           "licence": "Apache-2.0",
@@ -2552,7 +2552,7 @@
         {
           "name": "LightCraft",
           "used_for": "SAM 3 (Segment Anything with Concepts, Meta, 2025) inference in pure Rust on candle, for point prompts.",
-          "upstream": "crates/segment/src/lib.rs (local deviation: point prompts only; the text-prompt path is removed)",
+          "upstream": "crates/segment/src/lib.rs (local deviation: point prompts only; the text-prompt path is removed, and a model folder needs model.safetensors alone)",
           "commit": "b52f43d1d50f156f262d61356d50d3010f4acaf7",
           "ours": "crates/lc-segment/src/lib.rs",
           "licence": "Apache-2.0",
