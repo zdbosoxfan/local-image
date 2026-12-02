@@ -139,7 +139,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                             // an empty colour range; clicking the photo samples it
                             let _ = app.run("mask.add", json!({"kind": "colorRange"}));
                             app.ui.tool = "colorRange".into();
-                            app.toast(ui.ctx(), "Click the photo to pick a colour · ⇧-click adds more");
+                            app.toast(ui.ctx(), li_i18n::library::t("Click the photo to pick a colour · ⇧-click adds more"));
                         }
                         "object" => start_object(app, ui.ctx(), "new"),
                         "prompt" => start_describe(app, "new"),
@@ -330,7 +330,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                     return;
                 }
                 // a long name is cut short (with …) before the options button, not past the panel
-                let text = format!("{op}{label}{}", if c.invert { " (inverted)" } else { "" });
+                let text = if c.invert { li_i18n::tr_format!("{op}{label} (inverted)", op = op, label = label) } else { format!("{op}{label}") };
                 let room = (ui.available_width() - 30.0).max(0.0);
                 let resp = ui.scope(|ui| {
                     ui.set_max_width(room);
@@ -429,7 +429,7 @@ pub(crate) fn local_section(app: &mut LightcraftApp, ui: &mut egui::Ui, m: &ligh
 /// The right-click menu of a mask in the Masks list.
 fn mask_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, id: u32, name: &str, visible: bool, index: usize, count: usize) {
     let mut run = |ui: &mut egui::Ui, label: &str, enabled: bool, cmd: &str, p: serde_json::Value| {
-        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+        if ui.add_enabled(enabled, egui::Button::new(li_i18n::library::t(label))).clicked() {
             let _ = app.run(cmd, p);
             ui.close();
         }
@@ -459,7 +459,7 @@ pub const OVERLAY_COLORS: [[u8; 3]; 5] = [[230, 30, 40], [40, 200, 70], [40, 110
 pub(crate) fn overlay_options(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     use lightcraft_pipeline::MaskView;
     let t = Tokens::get(ui.ctx());
-    let r = ui.checkbox(&mut app.ui.mask_overlay_drawing_only, "Only while drawing");
+    let r = ui.checkbox(&mut app.ui.mask_overlay_drawing_only, li_i18n::library::t("Only while drawing"));
     register(ui.ctx(), "maskOverlayDrawingOnly", r.rect);
     let view = MaskView::parse(&app.ui.mask_overlay_mode).unwrap_or_default();
     ui.horizontal(|ui| {
@@ -716,9 +716,13 @@ fn range_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, comp: usize, shape
         MaskShape::ColorRange { samples, refine } => {
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new(format!("{} sample{}", samples.len(), if samples.len() == 1 { "" } else { "s" }))
-                        .color(t.text_dim)
-                        .size(11.5),
+                    egui::RichText::new(if samples.len() == 1 {
+                        li_i18n::library::t("1 sample").to_string()
+                    } else {
+                        li_i18n::tr_format!("{n} samples", n = samples.len())
+                    })
+                    .color(t.text_dim)
+                    .size(11.5),
                 );
                 let picking = app.ui.tool == "colorRange";
                 let resp = text_button(ui, &format!("colorPick{comp}"), li_i18n::library::t("Pick"), picking);
@@ -821,7 +825,7 @@ pub(crate) fn start_object(app: &mut LightcraftApp, ctx: &egui::Context, op: &st
     match r {
         Ok(_) => {
             app.ui.tool = "object".into();
-            app.toast(ctx, "Click the object to select it · ⌥-click leaves a part out");
+            app.toast(ctx, li_i18n::library::t("Click the object to select it · ⌥-click leaves a part out"));
         }
         Err(e) => app.ai_error(ctx, e, Some(("object", op))),
     }
@@ -929,7 +933,7 @@ pub(crate) fn component_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, op: &st
         ("depth", "Depth"),
         ("luminanceRange", "Luminance Range"),
     ] {
-        let r = ui.button(label);
+        let r = ui.button(li_i18n::library::t(label));
         register(ui.ctx(), format!("maskComp:{op}:{kind}"), r.rect);
         if r.clicked() {
             app.ui.tool.clear();

@@ -1,6 +1,6 @@
 //! Engine tests: the language registry, catalog parsing and lookups of both catalogs, plural
-//! rules, locale tags, the compile-checked format strings, and the parity goldens. Coverage
-//! tests that need a shell's own sources or windows live in that shell's crate.
+//! rules, locale tags and the compile-checked format strings. Coverage tests that need a
+//! shell's own sources or windows live in that shell's crate.
 
 use crate::catalog::{Catalog, parse_entries, placeholders};
 use crate::*;
@@ -446,11 +446,9 @@ fn builtin_labels_translate_only_stock_names() {
     });
 }
 
-// parity: one engine, every string as before
-
 /// The two catalogs stay separate, so a string both halves show keeps each half's wording
-/// (Japanese "Exposure" reads 露出 in Develop and 露光量 in Compositing, as before the merge), and
-/// a string only one half translates is not borrowed by the other (no new translations).
+/// (Japanese "Exposure" reads 露出 in Develop and 露光量 in Compositing), and a string only one
+/// half translates is not borrowed by the other.
 #[test]
 fn each_half_keeps_its_own_catalog() {
     assert_eq!(library::tr(Lang::Ja, "Exposure"), "露出");
@@ -470,8 +468,7 @@ fn each_half_keeps_its_own_catalog() {
     }
 }
 
-/// The one language registry keeps both old lookups' answers for every code and the tags
-/// each engine resolved, and the settings file still stores the code.
+/// The language registry round-trips every code and tag, and the settings file stores the code.
 #[test]
 fn one_registry_resolves_both_engines_codes() {
     for language in Lang::ALL {
@@ -482,7 +479,7 @@ fn one_registry_resolves_both_engines_codes() {
         assert_eq!(saved, format!("\"{}\"", language.code()));
         assert_eq!(serde_json::from_str::<Lang>(&saved).expect("deserialize"), language);
     }
-    // Lenient codes in saved settings, as the Library accepted them.
+    // Saved settings accept a lenient region tag.
     assert_eq!(serde_json::from_str::<Lang>("\"zh-TW\"").expect("tag"), Lang::ZhHant);
     assert!(serde_json::from_str::<Lang>("\"xx\"").is_err());
     // The registry rows are indexed by variant: `ALL`, the rows and the variants agree.

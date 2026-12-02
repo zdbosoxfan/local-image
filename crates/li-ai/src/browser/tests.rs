@@ -337,6 +337,7 @@ fn browse_and_install_against_the_mock() {
         civitai: format!("http://{host}/civitai"),
         manager_list: format!("http://{host}/manager/model-list.json"),
         templates: format!("http://{host}/templates"),
+        families: crate::family::REMOTE_BASE.into(),
         hf_token: None,
         civitai_token: None,
     };

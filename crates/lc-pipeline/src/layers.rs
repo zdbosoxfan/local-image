@@ -277,8 +277,8 @@ pub fn exposure_only(m: &Mask) -> Option<f32> {
 }
 
 /// Shared rolling cache keys for CPU and device-resident stack prefixes.
-pub fn background_key(plan: &crate::Plan<'_>, info: &SourceInfo, quality: crate::Quality, method: crate::primary::HsMethod) -> u64 {
-    crate::hash_of((crate::primary::key_for(plan, info, method), format!("{:?}", plan.settings), quality == crate::Quality::Draft))
+pub fn background_key(plan: &crate::Plan<'_>, info: &SourceInfo, quality: crate::Quality) -> u64 {
+    crate::hash_of((crate::primary::key(plan, info), format!("{:?}", plan.settings), quality == crate::Quality::Draft))
 }
 pub fn key(input: u64, m: &Mask) -> u64 {
     crate::hash_of((input, format!("{:?}", (&m.tools, &m.components, m.invert, m.refine)), crate::masks::mask_scale(m).to_bits()))
@@ -303,14 +303,12 @@ pub(crate) struct Stacked {
     pub diagnostic: Option<li_raster::GrayFrame>,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn stack(
     prep: &crate::Prepared,
     plan: &crate::Plan<'_>,
     original: &DevelopSettings,
     info: &SourceInfo,
     req: &crate::RenderRequest,
-    method: crate::primary::HsMethod,
     base_key: u64,
     cache: &mut Cache,
 ) -> Stacked {
@@ -421,7 +419,7 @@ pub(crate) fn stack(
                     } else {
                         RgbFrame::new(0, 0)
                     };
-                    tool_input = crate::primary::process(&tool_input, &proxy, &layer_info, &lp, method);
+                    tool_input = crate::primary::process(&tool_input, &proxy, &layer_info, &lp);
                     d = crate::primary::remaining(&d);
                     lp.settings = std::borrow::Cow::Owned(d.clone());
                 }

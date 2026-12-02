@@ -1294,7 +1294,7 @@ fn split(s: &mut Session, p: &Value) -> Result<Value> {
         docs.push(gray_document(&format!("{}_{}", doc.name, ch.name), &doc, &read_plane(&ch.surface, area)));
     }
     if p.get("closeOriginal").and_then(Value::as_bool).unwrap_or(true) {
-        s.close(idx);
+        s.close(idx)?;
     }
     let made: Vec<usize> = docs.into_iter().map(|d| s.add_document(d, None)).collect();
     Ok(json!({ "documents": made }))
@@ -1371,10 +1371,14 @@ fn merge(s: &mut Session, p: &Value) -> Result<Value> {
     for (k, pl) in planes[cc..].iter().enumerate() {
         out.channels.push(AlphaChannel::new(format!("Alpha {}", k + 1), plane_surface(pl, area, cf)));
     }
+    // A source that can't update its smart object refuses before any source closes.
+    for &i in &srcs {
+        crate::smart_cmds::commit_if_edited(s, i)?;
+    }
     let mut close: Vec<usize> = srcs.clone();
     close.sort_unstable();
     for i in close.into_iter().rev() {
-        s.close(i);
+        s.close(i)?;
     }
     let i = s.add_document(out, None);
     Ok(json!({ "document": i }))

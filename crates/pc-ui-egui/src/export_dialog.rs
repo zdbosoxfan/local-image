@@ -134,9 +134,6 @@ pub(crate) fn complete(app: &mut PhotocraftApp) {
     app.ui.svg_export.cancel();
     app.ui.pdf_export.cancel();
 }
-pub(crate) fn cancel(app: &mut PhotocraftApp) {
-    complete(app);
-}
 fn capture_current(app: &PhotocraftApp, f: &Map<String, Value>) -> Result<(), String> {
     if let Some(document) = f.get("__document").and_then(Value::as_u64) {
         let active = app.session.active().ok_or(tl!("Export document is closed; reopen Export As"))?;

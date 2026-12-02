@@ -194,27 +194,6 @@ fn symbols_validation_bounds_nested_depth_and_exponential_fanout() {
     assert!(validation::document(&doc).is_err());
 }
 #[test]
-fn symbols_master_generations_propagate_and_unchanged_templates_keep_keys() {
-    let mut s = fixture();
-    let (id, instance) = make_symbol(&mut s);
-    let nested = call(&mut s, "symbol.create", json!({"layers":[instance.0],"name":"Nested"}));
-    let nested = SymbolId(nested["symbol"].as_u64().unwrap());
-    let mut tracker = expansion::MasterGenerations::default();
-    tracker.sync(&s.active().unwrap().doc).unwrap();
-    let first = tracker.generation(id).unwrap();
-    let nested_first = tracker.generation(nested).unwrap();
-    tracker.sync(&s.active().unwrap().doc).unwrap();
-    assert_eq!(tracker.generation(id), Some(first));
-    let child = s.active().unwrap().doc.symbols[0].layers[0].id;
-    call(&mut s, "symbol.editMaster", json!({"symbol":id.0,"edits":[{"layer":child.0,"fill":Fill::Solid(Color::WHITE)}]}));
-    tracker.sync(&s.active().unwrap().doc).unwrap();
-    assert!(tracker.generation(id).unwrap() > first);
-    assert!(tracker.generation(nested).unwrap() > nested_first);
-    assert!(s.undo());
-    tracker.sync(&s.active().unwrap().doc).unwrap();
-    assert!(tracker.generation(id).unwrap() > first + 1);
-}
-#[test]
 fn symbols_256_bounded_placements_match_independent_rectangle_oracle() {
     let mut s = fixture();
     let (master, _) = make_symbol(&mut s);

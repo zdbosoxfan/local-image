@@ -964,7 +964,7 @@ pub(crate) mod tests {
     /// Independent Adobe SDK coordinate vectors: non-central optical centre and
     /// half-pixel GainMap origin expose errors hidden by identity transforms.
     #[test]
-    fn sony_dji_sdk_opcode_coordinates() {
+    fn opcode_coordinates_follow_the_adobe_sdk() {
         let (w, h) = (8, 6);
         let ramp = RgbFrame::from_fn(w, h, |x, y| [x as f32, y as f32, (x + y) as f32]);
         let warped = warp_rectilinear(&ramp, &[[0.5, 0.0, 0.0, 0.0, 0.0, 0.0]], [0.25, 0.75]);

@@ -3,6 +3,7 @@
 //! Copyright (c) 2026 ArtCraft Team and the VectorCraft contributors.
 //! See licenses/vectorcraft-LICENSE-{MIT,APACHE} and vectorcraft-NOTICE.
 //! Painter overlays never enter the document, raster cache, export or settings model.
+use crate::vector_packages::tool_owner::ToolOwner;
 use egui::{Color32, Pos2, Rect, Response, Stroke, Ui};
 use photocraft_doc::vector_design::structure::DesignUnits;
 use photocraft_doc::{DocId, Document, LayerId};
@@ -337,21 +338,11 @@ pub struct Bridge {
     pub mode: Option<Mode>,
     pub scale: DrawingScale,
     pub settings: Settings,
-    owner: Option<crate::state::Tool>,
-    persona: Option<photocraft_engine::toolsets::Persona>,
-    module: Option<crate::Module>,
+    owner: Option<ToolOwner>,
 }
 impl Default for Bridge {
     fn default() -> Self {
-        Self {
-            state: State::default(),
-            mode: None,
-            scale: DrawingScale::default(),
-            settings: Settings { curves: true, ..Default::default() },
-            owner: None,
-            persona: None,
-            module: None,
-        }
+        Self { state: State::default(), mode: None, scale: DrawingScale::default(), settings: Settings { curves: true, ..Default::default() }, owner: None }
     }
 }
 fn key() -> egui::Id {
@@ -360,13 +351,11 @@ fn key() -> egui::Id {
 pub fn bridge(ctx: &egui::Context) -> Bridge {
     ctx.data(|d| d.get_temp(key())).unwrap_or_default()
 }
-pub fn activate(app: &crate::PhotocraftApp, ctx: &egui::Context, mode: Mode) {
+pub(crate) fn activate(app: &crate::PhotocraftApp, ctx: &egui::Context, mode: Mode) {
     let mut b = bridge(ctx);
     b.state.cancel();
     b.mode = Some(mode);
-    b.owner = Some(app.ui.tool);
-    b.persona = Some(app.session.prefs().toolbar.persona);
-    b.module = Some(app.current_module);
+    b.owner = Some(ToolOwner::capture(app));
     ctx.data_mut(|d| d.insert_temp(key(), b));
 }
 pub fn set_scale(ctx: &egui::Context, scale: DrawingScale) -> Result<()> {
@@ -379,10 +368,7 @@ pub fn set_scale(ctx: &egui::Context, scale: DrawingScale) -> Result<()> {
 /// Before canvas dispatch. Tool/persona/module changes cancel previews and deactivate.
 pub fn frame(app: &crate::PhotocraftApp, ctx: &egui::Context) {
     let mut b = bridge(ctx);
-    if b.owner.is_some_and(|t| t != app.ui.tool)
-        || b.persona.is_some_and(|p| p != app.session.prefs().toolbar.persona)
-        || b.module.is_some_and(|m| m != app.current_module)
-    {
+    if b.owner.is_some_and(|o| !o.is_current(app)) {
         b.state.cancel();
         b.mode = None;
     }

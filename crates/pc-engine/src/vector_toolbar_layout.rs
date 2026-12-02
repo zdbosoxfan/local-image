@@ -267,6 +267,7 @@ pub const ACCELERATORS: &[Binding] = &[
     b("Cmd+Alt+7", "object.clippingMask.release"),
     b("Cmd+8", "object.compoundPath.make"),
     b("Cmd+Alt+Shift+8", "object.compoundPath.release"),
+    b("Cmd+Alt+X", "ui.vector.livePaint.make"),
 ];
 pub fn tool_bindings(preset: Preset) -> &'static [Binding] {
     match preset {
@@ -313,15 +314,6 @@ pub fn command_bindings_for(persona: Persona, preset: Preset, pixel: &[(String, 
     }
     let commands = if preset == Preset::Illustrator { ACCELERATORS } else { AFFINITY_ACCELERATORS };
     let overrides: Vec<_> = commands.iter().chain(PROXY_KEYS).collect();
-    let mut out: Vec<_> = pixel.iter().filter(|(_, key)| !overrides.iter().any(|b| b.key == key)).cloned().collect();
-    out.extend(overrides.into_iter().map(|b| (b.target.into(), b.key.into())));
-    out
-}
-pub fn command_bindings(persona: Persona, pixel: &[(String, String)]) -> Vec<(String, String)> {
-    if persona == Persona::Pixel {
-        return pixel.to_vec();
-    }
-    let overrides: Vec<_> = ACCELERATORS.iter().chain(PROXY_KEYS).collect();
     let mut out: Vec<_> = pixel.iter().filter(|(_, key)| !overrides.iter().any(|b| b.key == key)).cloned().collect();
     out.extend(overrides.into_iter().map(|b| (b.target.into(), b.key.into())));
     out

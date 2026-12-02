@@ -540,18 +540,6 @@ pub fn stage_bytes(stages: &StageCache) -> usize {
 /// Render `src` with `s` on the GPU, reusing the device-resident stages kept with `stages` (the
 /// view's CPU stage cache). `None`: render on the CPU instead.
 pub fn render(src: &Arc<RgbFrame>, info: &SourceInfo, s: &DevelopSettings, req: &RenderRequest, stages: Option<&StageCache>) -> Option<Rendered> {
-    render_hs_candidate(src, info, s, req, stages, lightcraft_pipeline::primary::DEFAULT_HS_METHOD)
-}
-
-/// Internal owner-review/testing entry point; the choice is not persisted or exposed in UI.
-pub fn render_hs_candidate(
-    src: &Arc<RgbFrame>,
-    info: &SourceInfo,
-    s: &DevelopSettings,
-    req: &RenderRequest,
-    stages: Option<&StageCache>,
-    method: lightcraft_pipeline::primary::HsMethod,
-) -> Option<Rendered> {
     CPU_STAGES.with(|stages| stages.borrow_mut().clear());
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -582,7 +570,7 @@ pub fn render_hs_candidate(
         let (r, scoped) = {
             let _scope = ctx::RenderScope::new(&gpu);
             let errors = ctx::ErrorScopes::push(&gpu);
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render::render(&gpu, src, info, s, req, ext.as_deref(), fault, method)));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render::render(&gpu, src, info, s, req, ext.as_deref(), fault)));
             (r, errors.pop())
         };
         // An error the device raised explains the readback failures that follow it; a buffer
@@ -616,7 +604,7 @@ pub fn render_hs_candidate(
                 if f.kind == ctx::FailKind::OutOfMemory && req.depth == lightcraft_pipeline::OutputDepth::U16 && gpu.limit() > RETRY_BINDING_BYTES {
                     gpu.trim(0);
                     let _limit = ctx::LimitOverride::new(RETRY_BINDING_BYTES);
-                    return render_hs_candidate(src, info, s, req, stages, method);
+                    return render(src, info, s, req, stages);
                 }
                 let what = match &r {
                     Some(r) => format!("{}×{}", r.image.width, r.image.height),
@@ -862,7 +850,7 @@ mod shared_tests {
         let request = RenderRequest::fit(192, 128);
         let reference = {
             let _scope = ctx::RenderScope::new(&baseline);
-            render::render(&baseline, &src, &info, &settings, &request, None, None, lightcraft_pipeline::primary::DEFAULT_HS_METHOD).unwrap()
+            render::render(&baseline, &src, &info, &settings, &request, None, None).unwrap()
         };
         let cpu = lightcraft_pipeline::render(&src, &info, &settings, &request);
         let stages = StageCache::default();

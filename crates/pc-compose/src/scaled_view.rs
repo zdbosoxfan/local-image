@@ -404,7 +404,7 @@ impl ProjectionCache {
                     c.surface = sample_surface(&c.surface, scale, clip)?;
                     scale_paint(&mut c.fill, scale);
                 }
-                l.content = if let Some(surface) = photocraft_compose::mosaic::surface(source, clip, scale, doc.pixel_format()) {
+                l.content = if let Some(surface) = crate::mosaic::surface(source, clip, scale, doc.pixel_format()) {
                     l.vector.mosaic = None;
                     LayerContent::Raster(surface)
                 } else {

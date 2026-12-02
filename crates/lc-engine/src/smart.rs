@@ -259,7 +259,7 @@ pub fn load(path: &Path) -> Result<crate::media::DecodedSource, String> {
         image: Arc::new(image),
         info,
         camera_tone,
-        raw_key: 0,
+        raw: Default::default(),
         proxy: true,
     })
 }

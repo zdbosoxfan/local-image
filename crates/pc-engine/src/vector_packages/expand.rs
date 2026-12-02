@@ -62,7 +62,7 @@ pub fn project_shape_base(layer: &Layer) -> Result<ShapeLayer> {
         return Err(bad("shape has incompatible live metadata"));
     }
     if layer.vector.clip.is_some() {
-        return Err(bad("vector clip projection requires the integrated clip provider (35)"));
+        return Err(bad("vector-clipped layers are not supported"));
     }
     let mut shape = source.clone();
     if let Some(design) = &layer.vector.live_shape {
@@ -96,10 +96,10 @@ pub(crate) fn refresh_tree(doc: &Document, layer: &mut Layer, bytes: &mut u128) 
 }
 fn outline(path: &Path, stroke: &StrokeItem) -> Result<Path> {
     if stroke.start_arrow.is_some() || stroke.end_arrow.is_some() || stroke.dash_align || stroke.gradient_mode != Default::default() {
-        return Err(bad("arrowheads, aligned dashes and stroke gradient expansion require the appearance owner (08)"));
+        return Err(bad("expanding arrowheads, aligned dashes or stroke gradients is not supported"));
     }
     if !matches!(stroke.base.paint, Fill::Solid(_)) {
-        return Err(bad("stroke gradient/pattern expansion requires paint-coordinate baking (08)"));
+        return Err(bad("expanding gradient or pattern stroke paint is not supported"));
     }
     if stroke.profile.is_some() || stroke.brush.is_some() {
         Projection.outline(path, stroke).map_err(bad)
@@ -214,7 +214,7 @@ fn expand_layer(doc: &Document, source: &Layer, options: Options, appearance: bo
         return Err(bad("expansion exceeds group depth"));
     }
     if source.vector.clip.is_some() {
-        return Err(bad("vector clip projection requires the integrated clip provider (35)"));
+        return Err(bad("vector-clipped layers are not supported"));
     }
     if matches!(source.content, LayerContent::Group(_))
         && (source.vector.appearance.is_some() || source.vector.live_shape.is_some() || !source.vector.corners.is_empty())
@@ -274,7 +274,7 @@ fn expand_layer(doc: &Document, source: &Layer, options: Options, appearance: bo
     } else if matches!(l.content, LayerContent::Shape(_)) {
         shape_expansion(&l, options, appearance)
     } else {
-        Err(bad("this object's public path expander is unavailable (12/42/45)"))
+        Err(bad("this kind of object cannot be expanded"))
     }
 }
 pub fn prepare(s: &Session, request: &Request) -> Result<Prepared> {

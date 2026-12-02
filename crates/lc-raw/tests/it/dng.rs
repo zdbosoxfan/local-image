@@ -467,7 +467,7 @@ fn colour_transform_from_decoded_dng() {
     assert!((t.wb[0] / t.wb[1] - 2.0).abs() < 1e-3, "{:?}", t.wb);
     assert!((t.wb[2] / t.wb[1] - 1.0 / 0.7).abs() < 1e-3);
     assert!((t.baseline_exposure - 0.35).abs() < 1e-6);
-    let (m, _) = lightcraft_raw::color::camera_to_rec2020(&raw, D65);
+    let m = lightcraft_raw::color::camera_transform(&raw, D65).matrix;
     let o = m.apply([1.0; 3]);
     assert!(o.iter().all(|v| (v - 1.0).abs() < 1e-9));
 }
@@ -494,7 +494,7 @@ fn rejects_unsupported_and_broken() {
     let mut raw = base_ifd(w, h, 8, 1, true);
     raw.set(t::COMPRESSION, Value::Short(vec![compression::LOSSY_JPEG]));
     raw.set_image(ImageData::Strips { rows_per_strip: 8, strips: vec![vec![0; 10]] });
-    // lossy JPEG DNGs decode now; a strip that isn't a JPEG is reported as corrupt
+    // a lossy JPEG DNG whose strip isn't a JPEG is reported as corrupt
     assert!(matches!(decode(&dng(raw, ByteOrder::Little)), Err(lightcraft_raw::RawError::Corrupt(_))));
     let mut raw = base_ifd(w, h, 16, 1, true);
     raw.set(t::CFA_PATTERN_EP, Value::Byte(vec![0, 1, 3, 1]));

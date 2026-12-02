@@ -4,7 +4,7 @@
 //! Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors.
 use super::layout::TextLayout;
 use super::raster::{Coverage, LineSink, Xform};
-use super::render::{color_in, draw};
+use super::render::{color_in, composite, draw, unpremultiply};
 use super::warp::Warp;
 use photocraft_color::Color;
 use photocraft_color::PixelFormat;
@@ -114,8 +114,8 @@ fn project_lines(layout: &TextLayout, transform: &Affine, warp: Option<&Warp>) -
 fn rasterize_tile(projected: &[ProjectedColor], format: PixelFormat, antialias: AntiAlias, rect: Rect) -> Vec<f32> {
     let (w, h) = (rect.width() as usize, rect.height() as usize);
     let n = format.mode.color_channels();
-    let stride = n + 1;
-    let mut acc = vec![0.0; w * h * stride];
+    let mut acc = vec![0.0; w * h * (n + 1)];
+    let whole = Rect::new(0, 0, w as i32, h as i32);
     for group in projected {
         let c = group.color;
         let mut cov = Coverage::new(w, h);
@@ -126,36 +126,35 @@ fn rasterize_tile(projected: &[ProjectedColor], format: PixelFormat, antialias: 
             let local = |p: (f64, f64)| (p.0 - f64::from(rect.x0), p.1 - f64::from(rect.y0));
             cov.line(local(line.a), local(line.b));
         }
-        let cov = cov.finish();
-        let comps = color_in(&format, &c);
-        let alpha = c.alpha.clamp(0.0, 1.0);
-        for (i, cv) in cov.into_iter().enumerate() {
-            let cv = if antialias == AntiAlias::None { if cv >= 0.5 { 1.0 } else { 0.0 } } else { cv };
-            let a = cv * alpha;
-            if a <= 0.0 {
-                continue;
-            }
-            let px = &mut acc[i * stride..(i + 1) * stride];
-            for j in 0..n {
-                px[j] = comps[j] * a + px[j] * (1.0 - a);
-            }
-            px[n] = a + px[n] * (1.0 - a);
-        }
+        composite(&mut acc, w, whole, &cov.finish(), &color_in(&format, &c), c.alpha.clamp(0.0, 1.0), antialias);
     }
-    for px in acc.chunks_exact_mut(stride) {
-        let a = px[n];
-        if a > 0.0 {
-            for v in &mut px[..n] {
-                *v = (*v / a).clamp(0.0, 1.0);
-            }
-        }
-    }
+    unpremultiply(&mut acc, n, format.sample);
     acc
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rasterizes `layout` along a straight line at y = 30, so it lands where the view draws it.
+    fn on_path_surface(layout: &super::super::TextLayout, antialias: AntiAlias, clip: Rect) -> Surface {
+        struct Line;
+        impl super::super::on_path::Curve for Line {
+            fn length(&self) -> f64 {
+                200.
+            }
+            fn closed(&self) -> bool {
+                false
+            }
+            fn sample(&self, s: f64) -> (photocraft_geom::Point, photocraft_geom::Point) {
+                (photocraft_geom::Point::new(s, 30.), photocraft_geom::Point::new(1., 0.))
+            }
+        }
+        let options = photocraft_doc::vector_design::text::PathText { path: Default::default(), start: 0., end: 1., flip: false, align: Default::default() };
+        let placed = super::super::on_path::place(layout.clone(), &Line, &options, photocraft_doc::text::TextAlign::Left).unwrap();
+        super::super::on_path::rasterize(&placed, &Affine::IDENTITY, PixelFormat::RGBA32F, antialias, clip).unwrap().surface
+    }
+
     #[test]
     fn scaled_type_matches_shaped_document_with_post_transform_and_preserves_source() {
         let mut engine = super::super::TextEngine::new();
@@ -196,28 +195,38 @@ mod tests {
             let clip = Rect::new(0, 0, 64, 64);
             let view = render_layout_view(&layout, &layer, PixelFormat::RGBA32F, clip, 1.).unwrap();
             let native = super::super::render::rasterize(&layout, &layer.transform, PixelFormat::RGBA32F, layer.antialias).surface;
-            struct Line;
-            impl super::super::on_path::Curve for Line {
-                fn length(&self) -> f64 {
-                    200.
-                }
-                fn closed(&self) -> bool {
-                    false
-                }
-                fn sample(&self, s: f64) -> (photocraft_geom::Point, photocraft_geom::Point) {
-                    (photocraft_geom::Point::new(s, 30.), photocraft_geom::Point::new(1., 0.))
-                }
-            }
-            let options =
-                photocraft_doc::vector_design::text::PathText { path: Default::default(), start: 0., end: 1., flip: false, align: Default::default() };
-            let on_path = super::super::on_path::place(layout.clone(), &Line, &options, photocraft_doc::text::TextAlign::Left).unwrap();
-            let on_path = super::super::on_path::rasterize(&on_path, &Affine::IDENTITY, PixelFormat::RGBA32F, layer.antialias, clip).unwrap().surface;
+            let on_path = on_path_surface(&layout, layer.antialias, clip);
             for surface in [view, native, on_path] {
                 let pixels = surface.read_region(clip);
                 let solid: Vec<_> = pixels.as_chunks::<4>().0.iter().filter(|p| p[3] > if alpha == 1. { 0.999 } else { 0.87 }).collect();
                 assert!(!solid.is_empty());
                 for p in solid {
                     assert!((p[0] - if alpha == 1. { 1. } else { 5. / 7. }).abs() < 0.001, "{p:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn view_and_on_path_keep_hdr_and_signed_float_text_colors() {
+        use photocraft_doc::text::{CharStyle, TextRun};
+        let mut engine = super::super::TextEngine::new();
+        for alpha in [1., 0.4] {
+            let color = Color::rgba(2.5, -0.25, 0.5, alpha);
+            let style = CharStyle { size_pt: 24., color, ..Default::default() };
+            let layer = TextLayer { text: "HDR".into(), runs: vec![TextRun { len: 3, style }], transform: Affine::translate(0., 30.), ..Default::default() };
+            let layout = engine.layout(&layer, 72.);
+            let clip = Rect::new(0, 0, 128, 64);
+            let view = render_layout_view(&layout, &layer, PixelFormat::RGBA32F, clip, 1.).unwrap();
+            let on_path = on_path_surface(&layout, layer.antialias, clip);
+            for (name, surface) in [("view", view), ("on_path", on_path)] {
+                let pixels = surface.read_region(clip);
+                let covered: Vec<_> = pixels.as_chunks::<4>().0.iter().filter(|p| p[3] > 0.01).collect();
+                assert!(covered.len() > 50, "{name}: {} covered pixels", covered.len());
+                for p in covered {
+                    for channel in 0..3 {
+                        assert!((p[channel] - color.c[channel]).abs() < 1e-5, "{name}, alpha={alpha}, pixel={p:?}");
+                    }
                 }
             }
         }

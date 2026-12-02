@@ -62,8 +62,10 @@ metadata, the shared `SourceInfo.sony_lens` boundary and DNG numeric tags to the
 lens corrections described below.
 
 LibRaw ARW6 references require the pinned external master revision because LibRaw 0.22.2,
-darktable 5.6.2 and RawTherapee 5.13 lack that codec. No external reference tool or
-C/-sys library enters the Cargo build.
+darktable 5.6.2 and RawTherapee 5.13 lack that codec. `--references` compiles its LibRaw harness
+against the LibRaw that `pkg-config libraw` finds (point `PKG_CONFIG_PATH` at that build), embeds
+that library directory as the harness's run-time search path, and downloads nothing. No external
+reference tool or C/-sys library enters the Cargo build.
 
 ## Exact update procedure
 
@@ -128,7 +130,7 @@ represented without changing opcode order. Built-in DJI, mixed, repeated, or
 per-plane DNG lens operations stay in camera-RGB raw development. The render
 source records that they are baked and suppresses automatic profile fallbacks.
 Rectilinear and GainMap follow the Adobe DNG SDK coordinates (non-central optical centre,
-half-pixel GainMap origin; test `sony_dji_sdk_opcode_coordinates`). Calibrated
+half-pixel GainMap origin; test `opcode_coordinates_follow_the_adobe_sdk`). Calibrated
 CA samples camera planes before colour mixing; the fitted nonlinear camera look
 runs afterwards.
 Camera data calibration is applied after this decoder boundary. The `testgen` contract uses

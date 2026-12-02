@@ -148,8 +148,13 @@ fn sources_are_cached_per_raw_options() {
     assert_ne!(a.data, b.data);
     let p = s.catalog.photo(id).unwrap().clone();
     assert!(matches!(s.media.source_ref(&p, crate::SourceLevel::Preview), crate::media::SourceRef::Loaded(_)), "and cached");
+    // another white balance decodes again; a draft render meanwhile shows the source at the old one
+    s.execute("develop.merge", &json!({"settings": {"wb": {"mode": "custom", "temp": 3200.0, "tint": 0.0}}})).unwrap();
+    let p = s.catalog.photo(id).unwrap().clone();
+    assert!(matches!(s.media.source_ref(&p, crate::SourceLevel::Preview), crate::media::SourceRef::RawFile { stand_in: Some(_), .. }));
+    assert!(matches!(s.render_job(id, 640, 480, false, true).unwrap().draft().source, crate::media::SourceRef::Loaded(_)));
     // back to the defaults: the original render
-    s.execute("develop.merge", &json!({"settings": {"raw": {"demosaic": "auto", "highlights": "reconstruct"}}})).unwrap();
+    s.execute("develop.merge", &json!({"settings": {"raw": {"demosaic": "auto", "highlights": "reconstruct"}, "wb": {"mode": "asShot"}}})).unwrap();
     assert_eq!(s.render_now(id, 640, 480).unwrap().image.data, a.data);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -228,4 +233,118 @@ fn automatic_demosaic_matches_measured_noise_selection() {
         crate::files::load_bytes_with(&bytes, usize::MAX, &crate::files::RawOptions { demosaic: method, dual_threshold: 0.2, ..Default::default() })
             .unwrap();
     assert_eq!(auto.data, manual.data);
+}
+
+/// A 512 × 128 Bayer DNG lit by tungsten (as-shot white 3200 K). Left of x = 96 a white patch is
+/// clipped in every channel; right of x = 128 a warm object brightens from 0.3 to 4 times the
+/// sensor's white, so its channels clip one after another (red, green, then blue).
+fn tungsten_dng() -> Vec<u8> {
+    use lightcraft_raw::*;
+    let (w, h) = (512usize, 128usize);
+    let cfa = Cfa::bayer("RGGB").unwrap();
+    let mut raw = RawImage {
+        format: RawFormat::Dng,
+        width: w,
+        height: h,
+        cpp: 1,
+        data: RawData::U16(Vec::new()),
+        cfa: Some(cfa.clone()),
+        bits: 14,
+        black: BlackLevel::uniform(256.0),
+        white: vec![16000.0],
+        active_area: Rect::new(0, 0, w, h),
+        crop: Rect::new(0, 0, w, h),
+        orientation: Orientation::Normal,
+        color: ColorData {
+            illuminant: [17, 21],
+            color_matrix: [
+                Some(li_color::Mat3([[0.9, 0.2, -0.15], [-0.3, 1.25, 0.08], [0.02, -0.12, 0.85]])),
+                Some(li_color::Mat3([[0.7, 0.3, -0.1], [-0.35, 1.3, 0.1], [0.05, -0.2, 1.0]])),
+            ],
+            ..Default::default()
+        },
+        wb_multipliers: None,
+        linearized: false,
+        vendor_lens: None,
+        opcodes: Default::default(),
+        metadata: Default::default(),
+    };
+    let wb = color::camera_transform(&raw, li_color::cct::temp_tint_to_xy(3200.0, 0.0)).wb;
+    let neutral = wb.map(|m| 1.0 / m as f64);
+    let top = neutral.iter().cloned().fold(0.0, f64::max);
+    let neutral = neutral.map(|v| v / top);
+    raw.color.as_shot_neutral = Some(neutral);
+    let object = [1.0, 0.8, 0.6];
+    raw.data = RawData::U16(
+        (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let c = cfa.color_at(x, y) as usize;
+                let v = match x {
+                    0..96 => 2.0,
+                    96..128 => 0.05 * neutral[c],
+                    _ => 0.3 * (12.0f64 / 0.3).powf((x - 128) as f64 / (w - 129) as f64) * neutral[c] * object[c],
+                };
+                (256.0 + v.min(1.0) * (16000.0 - 256.0)).round() as u16
+            })
+            .collect(),
+    );
+    write_dng(&raw, &Default::default()).unwrap()
+}
+
+#[test]
+fn clipped_highlights_are_rebuilt_at_the_photos_white_balance() {
+    use lightcraft_develop::{DevelopSettings, HighlightMode, WbMode, WhiteBalance};
+    let dng = tungsten_dng();
+    let s = DevelopSettings { wb: WhiteBalance { mode: WbMode::Custom, temp: 6500.0, tint: 0.0 }, ..Default::default() };
+    let opts = crate::files::RawOptions::of(&s);
+    assert_eq!((opts.highlights, opts.white), (HighlightMode::Opposed, Some((6500.0, 0.0))));
+    for edge in [usize::MAX, 256] {
+        let (img, info) = crate::files::load_bytes_with(&dng, edge, &opts).unwrap();
+        let m = lightcraft_pipeline::local::wb_matrix_for(&info, &s).unwrap();
+        let balanced = |p: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| m[i][0] * p[0] + m[i][1] * p[1] + m[i][2] * p[2]) };
+        let chroma = |lab: [f32; 3]| lab[1].hypot(lab[2]);
+        let k = img.width as f32 / 512.0;
+        let rows = (img.height / 8)..(img.height * 7 / 8);
+
+        // the clipped patch, each pixel scaled to diffuse white
+        for y in rows.clone() {
+            for x in (16.0 * k) as usize..(80.0 * k) as usize {
+                let p = balanced(img.data[y * img.width + x]);
+                let luma = li_color::luminance_2020_f64(p.map(f64::from)) as f32;
+                let c = chroma(li_color::perceptual::oklab_from_2020(p.map(|v| v / luma)));
+                assert!(c < 0.01, "at {edge}: the clipped patch has Oklab chroma {c} at ({x}, {y})");
+            }
+        }
+
+        // the warm ramp into the clip, by column: brighter all the way, keeping its hue family
+        // while it has colour, then desaturating into a neutral clip without coming back
+        let ramp: Vec<[f32; 3]> = ((136.0 * k) as usize..(504.0 * k) as usize)
+            .map(|x| {
+                let sum = rows.clone().fold([0f32; 3], |a, y| {
+                    let p = balanced(img.data[y * img.width + x]);
+                    [a[0] + p[0], a[1] + p[1], a[2] + p[2]]
+                });
+                li_color::perceptual::oklab_from_2020(sum.map(|v| v / rows.len() as f32))
+            })
+            .collect();
+        let hue = |lab: &[f32; 3]| lab[2].atan2(lab[1]).to_degrees();
+        let peak = (0..ramp.len()).max_by(|&a, &b| chroma(ramp[a]).total_cmp(&chroma(ramp[b]))).unwrap();
+        for (i, pair) in ramp.windows(2).enumerate() {
+            assert!(pair[1][0] >= pair[0][0] - 1e-4, "at {edge}: lightness falls at column {i}: {pair:?}");
+            if i >= peak {
+                assert!(chroma(pair[1]) <= chroma(pair[0]) + 2e-3, "at {edge}: colour comes back at column {i}: {pair:?}");
+            }
+        }
+        for (i, lab) in ramp.iter().enumerate().filter(|(_, lab)| chroma(**lab) > 0.02) {
+            let turn = (hue(lab) - hue(&ramp[0]) + 540.0) % 360.0 - 180.0;
+            assert!(turn.abs() < 30.0, "at {edge}: the hue turns {turn} degrees at column {i}");
+        }
+        assert!(chroma(ramp[ramp.len() - 1]) < 0.01, "at {edge}: the fully clipped end is neutral");
+    }
+
+    // an edit that stored its mode keeps it at any white balance
+    let stored = serde_json::json!({"raw": {"highlights": "reconstruct"}, "wb": {"mode": "custom", "temp": 6500.0, "tint": 0.0}});
+    let stored = crate::files::RawOptions::of(&DevelopSettings::from_json(&stored).unwrap());
+    assert_eq!(stored, crate::files::RawOptions { highlights: HighlightMode::Reconstruct, ..opts });
 }

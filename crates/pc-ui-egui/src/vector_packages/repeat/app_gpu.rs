@@ -7,32 +7,18 @@ use egui::{Event, Modifiers, PointerButton};
 use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::json;
 type H = Harness<'static, PhotocraftApp>;
-static GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn harness() -> H {
     use eframe::{
         egui_wgpu::{WgpuSetup, WgpuSetupCreateNew},
         wgpu,
     };
     let mut setup = WgpuSetupCreateNew::without_display_handle();
-    setup.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
+    setup.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
     setup.native_adapter_selector = Some(Arc::new(|adapters, _| {
-        let a = adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == wgpu::Backend::Metal && i.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    i.backend == wgpu::Backend::Vulkan && i.device_type == wgpu::DeviceType::DiscreteGpu && i.name.contains("5090")
-                }
-            })
-            .ok_or_else(|| {
-                (if cfg!(target_os = "macos") { "hardware Metal non-CPU adapter required" } else { "repeat19 requires RTX 5090 Vulkan discrete adapter" })
-                    .to_string()
-            })?;
-        assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(a), wgpu::TextureFormat::Rgba32Float);
+        let a = li_testkit::gpu::select_adapter(adapters)?;
+        assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(&a), wgpu::TextureFormat::Rgba32Float);
         eprintln!("repeat19 full-app adapter {:?}", a.get_info());
-        Ok(a.clone())
+        Ok(a)
     }));
     let mut h = Harness::builder().with_size(egui::vec2(1280., 900.)).with_max_steps(64).wgpu_setup(WgpuSetup::CreateNew(setup)).build_eframe(|cc| {
         PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
@@ -93,7 +79,6 @@ fn parity(h: &mut H) {
 #[test]
 fn repeat19_full_app_gpu_live_preview_cancel_release_expand_undo_source_edit_rtx5090() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness();
     // This click requires frame() to be installed in the production app. No substitute host.
     h.get_by_label("Grid Repeat").click();
@@ -106,7 +91,7 @@ fn repeat19_full_app_gpu_live_preview_cancel_release_expand_undo_source_edit_rtx
     pointer(&mut h, p, Some(true));
     pointer(&mut h, Point::new(56., 35.), None);
     h.run_steps(2);
-    assert!(app_hooks::bridge(&h.ctx).state.preview.is_some(), "00 repeat canvas route is required");
+    assert!(app_hooks::bridge(&h.ctx).state.preview.is_some(), "repeat canvas route must produce a preview");
     assert_eq!(h.state().session.active().unwrap().doc, live);
     assert_eq!(h.state().session.active().unwrap().revision, rev);
     assert_eq!(h.state().session.journal.len(), j);

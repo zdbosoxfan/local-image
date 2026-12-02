@@ -308,10 +308,10 @@ impl ProfileLook {
 /// The tables resolved for one white balance, applied to linear Rec.2020 D65 pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProfileTables {
-    hue_sat: Option<HsvTable>,
-    look: Option<HsvTable>,
-    to_prophoto: [[f32; 3]; 3],
-    from_prophoto: [[f32; 3]; 3],
+    pub hue_sat: Option<HsvTable>,
+    pub look: Option<HsvTable>,
+    pub to_prophoto: [[f32; 3]; 3],
+    pub from_prophoto: [[f32; 3]; 3],
 }
 
 impl ProfileTables {

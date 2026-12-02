@@ -228,3 +228,39 @@ fn word_boundaries() {
     assert_eq!(word_boundary("hello big world", 7, false), 6);
     assert_eq!(word_boundary("hello big world", 15, false), 10);
 }
+
+#[test]
+fn text_on_a_path_is_projected_once_per_revision() {
+    use photocraft_engine::vector_packages::path_text::{Commit, Edit, Target};
+    let mut app = app();
+    let curve = app
+        .run("shape.create", json!({"kind":"path","path":{"subpaths":[{"closed":true,"knots":[{"anchor":[40,40]},{"anchor":[350,40]},{"anchor":[350,150]},{"anchor":[40,150]}]}]},"fill":"#4488cc"}))
+        .unwrap()["layer"]
+        .as_u64()
+        .unwrap();
+    let st = app.session.active().unwrap();
+    let LayerContent::Shape(shape) = &st.doc.layer(LayerId(curve)).unwrap().content else { panic!("not a shape") };
+    let commit = Commit {
+        document: st.doc.id.0,
+        revision: st.revision,
+        edits: vec![Edit {
+            target: Target::New { curve: LayerId(curve) },
+            path: photocraft_doc::vector_design::text::PathText { path: shape.path.clone(), start: 0., end: 1., flip: false, align: Default::default() },
+            text: Some("ABC".into()),
+            style: Some(photocraft_doc::text::CharStyle { font_family: "Inter".into(), size_pt: 20., ..Default::default() }),
+            orientation: None,
+            paragraph: None,
+        }],
+    };
+    let id = LayerId(app.run("type.path.commit", serde_json::to_value(commit).unwrap()).unwrap()["layers"][0].as_u64().unwrap());
+
+    let (first, ..) = path_layout(&mut app, id).unwrap();
+    let (again, ..) = path_layout(&mut app, id).unwrap();
+    assert!(!first.clusters.is_empty());
+    assert_eq!(first.clusters.as_ptr(), again.clusters.as_ptr(), "an unchanged document reuses the projected layout");
+
+    app.run("type.edit", json!({"layer": id.0, "text": "ABCD"})).unwrap();
+    let (edited, _, text) = path_layout(&mut app, id).unwrap();
+    assert_eq!(text, "ABCD");
+    assert_eq!(edited.clusters.len(), 4, "an edit projects the layout again");
+}

@@ -531,7 +531,7 @@ fn path_stroke_rejects_oversized_brush_before_rendering() {
 }
 
 #[test]
-fn bugfix_vector_legacy_paint_edits_update_appearance_and_rasterize_clears_metadata() {
+fn legacy_paint_edits_update_appearance_and_rasterize_clears_metadata() {
     use photocraft_doc::vector_design::appearance::{Appearance, AppearanceItem, FillItem};
     let mut s = session(100, 100, 8);
     let id = s.execute("shape.create", json!({"kind":"rect","rect":[10,10,40,40],"fill":"#ff0000"})).unwrap()["layer"].as_u64().unwrap();
@@ -553,7 +553,7 @@ fn bugfix_vector_legacy_paint_edits_update_appearance_and_rasterize_clears_metad
 }
 
 #[test]
-fn bugfix_vector_outline_stroke_refuses_unexpanded_appearance() {
+fn outline_stroke_refuses_unexpanded_appearance() {
     use photocraft_doc::vector_design::appearance::{Appearance, AppearanceItem, FillItem};
     let mut s = session(100, 100, 8);
     let id = s.execute("shape.create", json!({"kind":"rect","rect":[10,10,40,40],"stroke":{"width":4},"fill":"#ff0000"})).unwrap()["layer"].as_u64().unwrap();
@@ -567,7 +567,7 @@ fn bugfix_vector_outline_stroke_refuses_unexpanded_appearance() {
     assert_eq!(*doc(&s), before);
 }
 #[test]
-fn bugfix_vector_flatten_and_merge_use_canvas_projection() {
+fn flatten_and_merge_use_canvas_projection() {
     use photocraft_doc::vector_design::appearance::{Appearance, AppearanceItem, FillItem};
     for command in ["layer.flattenImage", "layer.mergeVisible"] {
         let mut s = session(100, 100, 8);
@@ -587,7 +587,7 @@ fn bugfix_vector_flatten_and_merge_use_canvas_projection() {
     }
 }
 #[test]
-fn bugfix_vector_rasterize_path_effect_bakes_pixels_and_clears_effect() {
+fn rasterize_path_effect_bakes_pixels_and_clears_effect() {
     use photocraft_doc::vector_design::effects::{EffectKind, PathEffect};
     let mut s = session(100, 100, 8);
     let id = s.execute("shape.create", json!({"kind":"rect","rect":[10,10,40,40],"fill":"#ff0000"})).unwrap()["layer"].as_u64().unwrap();
@@ -613,7 +613,7 @@ fn bugfix_vector_rasterize_path_effect_bakes_pixels_and_clears_effect() {
     assert_eq!(*doc(&s), before);
 }
 #[test]
-fn bugfix_vector_lock_keeps_global_swatch_links() {
+fn lock_keeps_global_swatch_links() {
     use photocraft_doc::vector_design::swatches::*;
     let mut s = session(100, 100, 8);
     let id = LayerId(s.execute("shape.create", json!({"kind":"rect","rect":[10,10,40,40],"fill":"#ff0000"})).unwrap()["layer"].as_u64().unwrap());
@@ -649,7 +649,7 @@ fn bugfix_vector_lock_keeps_global_swatch_links() {
     assert_eq!(doc(&s).swatches.links, links);
 }
 #[test]
-fn bugfix_vector_flat_export_matches_projected_paints() {
+fn flat_export_matches_projected_paints() {
     use photocraft_doc::vector_design::appearance::{Appearance, AppearanceItem, FillItem};
     let mut s = session(100, 100, 8);
     let id = LayerId(s.execute("shape.create", json!({"kind":"rect","rect":[10,10,40,40],"fill":"#ff0000"})).unwrap()["layer"].as_u64().unwrap());

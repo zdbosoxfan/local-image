@@ -3,11 +3,7 @@
 use crate::ctx::{Buf, groups1, groups2};
 use crate::render::{Cx, gaussian};
 use lightcraft_develop::{ClarityMode, DevelopSettings};
-use lightcraft_pipeline::{
-    Plan, SourceInfo, colorequal,
-    primary::{HsMethod, Stages},
-    ucs,
-};
+use lightcraft_pipeline::{Plan, SourceInfo, colorequal, primary::Stages, ucs};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -493,20 +489,9 @@ fn skin(cx: &mut Cx<'_>, img: &Buf, s: &DevelopSettings, w: usize, h: usize, ppl
 }
 
 #[allow(clippy::too_many_arguments)]
-fn tone_ab(
-    cx: &mut Cx<'_>,
-    pl: &Arc<Buf>,
-    w: usize,
-    h: usize,
-    sl: [f32; 2],
-    method: HsMethod,
-    cache: &mut Cache,
-    pk: u64,
-    scope: &str,
-    name: &str,
-) -> Arc<Buf> {
+fn tone_ab(cx: &mut Cx<'_>, pl: &Arc<Buf>, w: usize, h: usize, sl: [f32; 2], cache: &mut Cache, pk: u64, scope: &str, name: &str) -> Arc<Buf> {
     let slot = format!("{scope}/tone-ab/{name}");
-    let fk = key((pk, method, sl.map(f)));
+    let fk = key((pk, sl.map(f)));
     if let Some(b) = cache.find(&slot, fk) {
         return b;
     }
@@ -514,20 +499,7 @@ fn tone_ab(
         let zero = cx.zeroed(w * h * 2);
         return cache.put(slot, fk, zero);
     }
-    let field = match method {
-        HsMethod::LiTone => li_tone(cx, pl, w, h, sl, cache, pk, scope),
-        HsMethod::Eigf => {
-            let lum = cache.get(format!("{scope}/eigf-lum"), pk, || one(cx, "p_lum", w * h, &[], pl, w * h));
-            let filtered: Vec<_> = [0.005, 0.015, 0.045]
-                .into_iter()
-                .enumerate()
-                .map(|(i, frac)| {
-                    cache.get(format!("{scope}/eigf-base/{i}"), pk, || eigf(cx, &lum, w, h, (w.max(h) as f32 * frac).max(1.), 0.08, 3, 0.5))
-                })
-                .collect();
-            run(cx, "p_eigf_gain", w * h, &sl.map(f), [Some(&filtered[0]), Some(&filtered[1]), Some(&filtered[2]), None, None], w * h)
-        }
-    };
+    let field = li_tone(cx, pl, w, h, sl, cache, pk, scope);
     let ab = gain_ab(cx, pl, &field, w, h);
     cache.put(slot, fk, ab)
 }
@@ -541,7 +513,6 @@ fn tone_detail(
     info: &SourceInfo,
     proxy: Option<(&Arc<Buf>, usize, usize)>,
     clip: Option<&Buf>,
-    method: HsMethod,
     cache: &mut Cache,
     mut ik: u64,
     pk: u64,
@@ -562,13 +533,13 @@ fn tone_detail(
     if flags.tone
         && let Some((pl, pw, ph)) = &pl
     {
-        let tone_key = key((pk, method, sliders.map(f)));
-        let ab = tone_ab(cx, pl, *pw, *ph, sliders, method, cache, pk, scope, "main");
+        let tone_key = key((pk, sliders.map(f)));
+        let ab = tone_ab(cx, pl, *pw, *ph, sliders, cache, pk, scope, "main");
         let gain = up_gain(cx, &l, &ab, (w, h), (*pw, *ph));
         let nohl = (sliders[0] < 0. && clip.is_some()).then(|| {
             let mut sl = sliders;
             sl[0] = 0.;
-            let ab = tone_ab(cx, pl, *pw, *ph, sl, method, cache, pk, scope, "nohl");
+            let ab = tone_ab(cx, pl, *pw, *ph, sl, cache, pk, scope, "nohl");
             up_gain(cx, &l, &ab, (w, h), (*pw, *ph))
         });
         let outkey = key((ik, tone_key, info.clip_confidence.as_ref().map(|c| Arc::as_ptr(c) as usize)));
@@ -682,7 +653,6 @@ pub(crate) fn process(
     alpha: Option<&Buf>,
     info: &SourceInfo,
     plan: &Plan<'_>,
-    method: HsMethod,
     cache: &mut Cache,
 ) -> Arc<Buf> {
     let s = &*plan.settings;
@@ -715,7 +685,7 @@ pub(crate) fn process(
         proxy = proxy.map(|(b, w, h)| (cache.get("proxy-calibrated", scene_key, || one(cx, "p_calibrate", w * h, &words, &b, w * h * 3)), w, h));
     }
     let pp = proxy.as_ref().map(|(p, w, h)| (p, *w, *h));
-    let (next, ik) = tone_detail(cx, img, s, plan, info, pp, clip, method, cache, scene_key, scene_key, "global");
+    let (next, ik) = tone_detail(cx, img, s, plan, info, pp, clip, cache, scene_key, scene_key, "global");
     img = next;
     let (next, mut ik) = colour(cx, img, s, plan, cache, ik, "global");
     img = next;
@@ -751,7 +721,7 @@ pub(crate) fn process(
             qkey = key((ik, mat.map(|r| r.map(f))));
         }
         if wb.is_some() || flags.tone || flags.clarity || flags.texture || flags.structure {
-            let (q, k) = tone_detail(cx, q, &d, plan, info, pp, clip, method, cache, qkey, scene_key, &scope);
+            let (q, k) = tone_detail(cx, q, &d, plan, info, pp, clip, cache, qkey, scene_key, &scope);
             if let Some(alpha) = alpha {
                 (img, ik) = mix(cx, &img, ik, &q, k, alpha);
             }
@@ -985,20 +955,18 @@ pub(crate) mod tests {
         s.skin_tone.uniformity = 80.;
         s.skin_tone.lightness = 25.;
         cases.push(("skin", s));
-        for method in [HsMethod::LiTone, HsMethod::Eigf] {
-            for (name, s) in &cases {
-                let cpu = lightcraft_pipeline::render_hs_candidate(&src, &info, s, &req, method);
-                let Some(out) = crate::render::render(g, &src, &info, s, &req, Some(&stages), None, method) else { panic!("native render {name}") };
-                let differences: Vec<_> =
-                    out.image.data.iter().zip(&cpu.image.data).flat_map(|(a, b)| (0..3).map(move |c| a[c].abs_diff(b[c]) as f32)).collect();
-                let max = differences.iter().copied().fold(0., f32::max);
-                let mean = differences.iter().sum::<f32>() / differences.len() as f32;
-                eprintln!("{name} {method:?}: max {max}, mean {mean}");
-                if *name == "default" {
-                    assert_eq!(stages.primary_dispatches(), 0);
-                }
-                assert!(max <= 3. && mean < 0.5, "{name} {method:?}: max {max}, mean {mean}");
+        for (name, s) in &cases {
+            let cpu = lightcraft_pipeline::render(&src, &info, s, &req);
+            let Some(out) = crate::render::render(g, &src, &info, s, &req, Some(&stages), None) else { panic!("native render {name}") };
+            let differences: Vec<_> =
+                out.image.data.iter().zip(&cpu.image.data).flat_map(|(a, b)| (0..3).map(move |c| a[c].abs_diff(b[c]) as f32)).collect();
+            let max = differences.iter().copied().fold(0., f32::max);
+            let mean = differences.iter().sum::<f32>() / differences.len() as f32;
+            eprintln!("{name}: max {max}, mean {mean}");
+            if *name == "default" {
+                assert_eq!(stages.primary_dispatches(), 0);
             }
+            assert!(max <= 3. && mean < 0.5, "{name}: max {max}, mean {mean}");
         }
     }
     #[test]
@@ -1053,9 +1021,8 @@ pub(crate) mod tests {
                 }),
                 _ => {}
             }
-            let method = if step == 6 { HsMethod::Eigf } else { HsMethod::LiTone };
-            let cached = check_render(g, &src, &info, &s, &req, method, &cache);
-            let fresh = check_render(g, &src, &info, &s, &req, method, &crate::render::GpuStages::default());
+            let cached = check_render(g, &src, &info, &s, &req, &cache);
+            let fresh = check_render(g, &src, &info, &s, &req, &crate::render::GpuStages::default());
             assert_eq!(cached, fresh, "capture/lens/primary cache edit {step}");
         }
         assert!(errors.pop().is_none());
@@ -1068,11 +1035,10 @@ pub(crate) mod tests {
         info: &SourceInfo,
         s: &DevelopSettings,
         req: &RenderRequest,
-        method: HsMethod,
         cache: &crate::render::GpuStages,
     ) -> li_raster::Rgba8 {
-        let cpu = lightcraft_pipeline::render_hs_candidate(src, info, s, req, method);
-        let out = crate::render::render(g, src, info, s, req, Some(cache), None, method).expect("native render");
+        let cpu = lightcraft_pipeline::render(src, info, s, req);
+        let out = crate::render::render(g, src, info, s, req, Some(cache), None).expect("native render");
         let mut max = 0u8;
         let mut sum = 0usize;
         for (a, b) in out.image.data.iter().zip(&cpu.image.data) {
@@ -1083,7 +1049,7 @@ pub(crate) mod tests {
             }
         }
         let mean = sum as f32 / (cpu.image.len() * 3) as f32;
-        assert!(max <= 3 && mean < 0.5, "{method:?} {}x{}: max {max}, mean {mean}", req.max_w, req.max_h);
+        assert!(max <= 3 && mean < 0.5, "{}x{}: max {max}, mean {mean}", req.max_w, req.max_h);
         out.image
     }
     #[test]
@@ -1116,9 +1082,7 @@ pub(crate) mod tests {
         s.light.whites = 40.;
         s.light.blacks = -20.;
         s.effects.clarity = 35.;
-        for method in [HsMethod::LiTone, HsMethod::Eigf, HsMethod::LiTone] {
-            check_render(g, &src, &info, &s, &req, method, &stages);
-        }
+        check_render(g, &src, &info, &s, &req, &stages);
         let map = lightcraft_pipeline::tone2::tone_map(&s, &info, s.light.contrast, 0., 0.);
         let c = src.get(150, 100).map(|v| v * (s.light.exposure as f32).exp2());
         let lab = li_color::perceptual::oklab_from_2020(lightcraft_pipeline::tone2::tone_px(&map, &map.method(), c));
@@ -1156,8 +1120,8 @@ pub(crate) mod tests {
             s.masks[0].invert = edit % 2 == 0;
             s.masks[0].refine = edit as f64 * 20.;
             s.light.highlights = -20. - edit as f64 * 20.;
-            let warm = check_render(g, &src, &info, &s, &req, HsMethod::LiTone, &stages);
-            let fresh = check_render(g, &src, &info, &s, &req, HsMethod::LiTone, &crate::render::GpuStages::default());
+            let warm = check_render(g, &src, &info, &s, &req, &stages);
+            let fresh = check_render(g, &src, &info, &s, &req, &crate::render::GpuStages::default());
             assert_eq!(warm, fresh);
         }
     }
@@ -1182,19 +1146,19 @@ pub(crate) mod tests {
         s.skin_tone.reference = Some([0.5, 0.045, 0.55f64.to_degrees()]);
         s.skin_tone.uniformity = 80.;
         s.skin_tone.lightness = 40.;
-        let edited = check_render(g, &src, &info, &s, &req, HsMethod::LiTone, &stages);
+        let edited = check_render(g, &src, &info, &s, &req, &stages);
         assert!(stages.primary_dispatches() > 0);
         s.skin_tone.uniformity = 0.;
         s.skin_tone.lightness = 0.;
         s.effects.clarity_mode = ClarityMode::Punch;
         s.grading.shadows.hue = 200.;
-        let identity = check_render(g, &src, &info, &s, &req, HsMethod::LiTone, &stages);
+        let identity = check_render(g, &src, &info, &s, &req, &stages);
         assert_ne!(edited, identity);
         assert_eq!(stages.primary_dispatches(), 0);
         let finish_only: [fn(&mut DevelopSettings, f64); 2] = [|s, v| s.light.whites = v, |s, v| s.light.blacks = v];
         for set in finish_only {
             set(&mut s, 60.);
-            assert_ne!(check_render(g, &src, &info, &s, &req, HsMethod::LiTone, &stages), identity);
+            assert_ne!(check_render(g, &src, &info, &s, &req, &stages), identity);
             assert_eq!(stages.primary_dispatches(), 0, "Whites and Blacks reshape the finish tone map");
             set(&mut s, 0.);
         }
@@ -1213,10 +1177,10 @@ pub(crate) mod tests {
         ];
         for set in setters {
             set(&mut s, 20.);
-            check_render(g, &src, &info, &s, &req, HsMethod::LiTone, &stages);
+            check_render(g, &src, &info, &s, &req, &stages);
             assert!(stages.primary_dispatches() > 0);
             set(&mut s, 0.);
-            assert_eq!(check_render(g, &src, &info, &s, &req, HsMethod::LiTone, &stages), identity);
+            assert_eq!(check_render(g, &src, &info, &s, &req, &stages), identity);
             assert_eq!(stages.primary_dispatches(), 0);
         }
     }
@@ -1232,7 +1196,7 @@ pub(crate) mod tests {
         s.mixer.orange.lum = 20.;
         s.skin_tone.reference = Some([0.5, 0.045, 32.]);
         s.skin_tone.uniformity = 70.;
-        check_render(g, &src, &SourceInfo::default(), &s, &RenderRequest::fit(91, 65), HsMethod::LiTone, &crate::render::GpuStages::default());
+        check_render(g, &src, &SourceInfo::default(), &s, &RenderRequest::fit(91, 65), &crate::render::GpuStages::default());
         assert!(crate::ctx::take_failure().is_none(), "primary intermediates must fit the four-channel binding limit");
     }
 }

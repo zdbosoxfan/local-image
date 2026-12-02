@@ -112,9 +112,9 @@ fn card(app: &mut LightcraftApp, ui: &mut egui::Ui, person: &Person, r: Rect, pp
     let name =
         if person.name.chars().count() > 19 { format!("{}…", person.name.chars().take(18).collect::<String>()) } else { person.name.clone() };
     p.text(pos2(r.left() + 2.0, face.bottom() + 14.0), Align2::LEFT_CENTER, name, t.semibold(13.0), t.text);
-    let photos = if person.count == 1 { "1 photo".to_string() } else { format!("{} photos", person.count) };
+    let photos = if person.count == 1 { li_i18n::library::t("1 photo").to_string() } else { li_i18n::tr_format!("{n} photos", n = person.count) };
     p.text(pos2(r.left() + 2.0, face.bottom() + 32.0), Align2::LEFT_CENTER, photos, t.font(12.0), t.text_dim);
-    if resp.on_hover_text(format!("{} — show their photos", person.name)).clicked() {
+    if resp.on_hover_text(li_i18n::tr_format!("{name} — show their photos", name = person.name)).clicked() {
         let _ = app.run("library.filter", json!({"person": person.name}));
         let _ = app.run("view.photoGrid", json!({}));
     }

@@ -11,11 +11,8 @@ Fixtures and tests here are original Local Image code, GPL-3.0-or-later.
 20px at 72 DPI, closed cubic ellipse radius 100, startOffset=25%, method=align,
 baseline alignment, no tracking/warp. Font hash/license are in
 `crates/pc-text/tests/on_path/SOURCES.md`. The input is original GPL-3.0-or-later.
-The coordinator must use that bundled OFL font when generating
-`abc-circle-outlines.svg`, record Inkscape version/command and output SHA-256,
-and put it in `LOCAL_IMAGE_PATH_TEXT_GOLDENS`. No external golden was available
-in this branch at task start. The package's corpus gate remains ignored/missing
-until that file is supplied, and fails if explicitly run without it.
+`goldens/abc-circle-outlines.svg` is generated from it with that bundled OFL
+font (see below); `goldens.rs` embeds it and runs by default.
 
 The existing egui_extras SVG loader exposes the locked resvg 0.45.1 oracle
 without a manifest/feature/lock change. It renders the independent converted
@@ -40,7 +37,6 @@ isolated default profile. `FONTCONFIG_FILE` selected only the repository's
 `assets/fonts` directory; `fc-match Inter` returned `Inter-Regular.ttf` / Inter Regular.
 The original bundled OFL font and input above were used. The output contains
 paths and no text. Output SHA-256: `d5cb6261d7f32672b9a08dcdf671bf66211d94e17603218ca999bfd5bb04af9f`.
-Set `LOCAL_IMAGE_PATH_TEXT_GOLDENS` to this `goldens` directory for acceptance.
 
 The integration IoU comparison renders both the independent Inkscape paths and
 the native placement at 8x resolution, retaining the package's IoU > 0.97 gate.
