@@ -277,6 +277,11 @@ pub fn build_palette(px: &[[f32; 4]], kind: PaletteKind, colors: usize, forced: 
             if hist.len() > 256 {
                 return Err(format!("the image has {} colours; Exact needs 256 or fewer", hist.len()));
             }
+            // Forced entries absent from the image still consume palette slots.
+            let required = hist.len() + pal.iter().filter(|color| !hist.iter().any(|(existing, _)| existing == *color)).count();
+            if required > 256 {
+                return Err(format!("the image and forced colours need {required} entries; Exact needs 256 or fewer"));
+            }
             hist.iter().map(|h| h.0).collect()
         }
         PaletteKind::SystemMac => mac_palette(),
@@ -585,6 +590,21 @@ mod tests {
         let px = vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], [1.0, 0.0, 0.0, 1.0]];
         assert_eq!(build_palette(&px, PaletteKind::Exact, 256, Forced::None).unwrap().len(), 2);
         assert!(build_palette(&gradient(64, 64), PaletteKind::Exact, 256, Forced::None).is_err());
+    }
+
+    /// Forced colours the image lacks take palette slots too: 256 image colours and black and
+    /// white forced need 258, which Exact refuses instead of dropping two image colours.
+    #[test]
+    fn exact_counts_forced_colours_the_image_lacks() {
+        let grays: Vec<[f32; 4]> = (1..=254).map(|v| [v as f32 / 255.0, 0.5, 0.5, 1.0]).collect();
+        let full: Vec<[f32; 4]> = grays.iter().copied().chain([[0.0, 0.0, 1.0, 1.0], [0.0, 1.0, 0.0, 1.0]]).collect();
+        assert!(build_palette(&full, PaletteKind::Exact, 256, Forced::None).is_ok_and(|p| p.len() == 256));
+        let e = build_palette(&full, PaletteKind::Exact, 256, Forced::BlackWhite).unwrap_err();
+        assert!(e.contains("258 entries"), "{e}");
+        // Forced colours the image already has take no extra slot.
+        let with_black_white: Vec<[f32; 4]> = grays.iter().copied().chain([[0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0, 1.0]]).collect();
+        let pal = build_palette(&with_black_white, PaletteKind::Exact, 256, Forced::BlackWhite).unwrap();
+        assert_eq!(pal.len(), 256);
     }
 
     #[test]

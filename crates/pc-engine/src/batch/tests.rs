@@ -145,6 +145,19 @@ fn batch_into_subfolders_with_a_naming_template() {
 }
 
 #[test]
+fn batch_rejects_a_non_path_input_before_writing() {
+    let dir = tmp("non-path");
+    let input = png(&dir, "source.png", "#ffffff");
+    for (cmd, format) in [("file.automate.batch", "png"), ("file.scripts.imageProcessor", "jpg")] {
+        let out = join(&dir, format);
+        let mut s = Session::new();
+        let err = s.execute(cmd, json!({"steps": [], "input": [&input, 17], "output": &out, "format": format})).unwrap_err();
+        assert!(matches!(&err, EngineError::BadParams { cmd: name, msg } if name == cmd && msg == "input file 2 must be a path string"), "{err}");
+        assert!(!std::path::Path::new(&out).exists());
+    }
+}
+
+#[test]
 fn stop_on_error_skips_the_rest_and_logs() {
     let dir = tmp("stop");
     let input = join(&dir, "in");

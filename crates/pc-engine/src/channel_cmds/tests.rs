@@ -565,3 +565,23 @@ fn targeting_the_composite_hides_alpha_overlays() {
         assert!(st.channel_view.is_plain(&st.doc));
     }
 }
+
+#[test]
+fn bitmap_disables_new_channel_without_adding_a_channel_or_history() {
+    let mut s = session();
+    s.execute("image.mode.grayscale", json!({})).unwrap();
+    s.execute("image.mode.bitmap", json!({"method": "threshold"})).unwrap();
+    let history = s.active().unwrap().history.past_len();
+    assert!(!s.is_enabled("channel.new"));
+    let r = s.execute("channel.new", json!({"name": "A"}));
+    assert!(matches!(&r, Err(EngineError::Disabled(id, _)) if id == "channel.new"), "{r:?}");
+    assert!(doc(&s).channels.is_empty());
+    assert_eq!(s.active().unwrap().history.past_len(), history);
+    // Other modes keep New Channel.
+    for mode in ["image.mode.grayscale", "image.mode.rgb", "image.mode.cmyk", "image.mode.lab"] {
+        s.execute(mode, json!({})).unwrap();
+        assert!(s.is_enabled("channel.new"), "{mode}");
+    }
+    s.execute("channel.new", json!({"name": "A"})).unwrap();
+    assert_eq!(doc(&s).channels.last().map(|c| c.name.as_str()), Some("A"));
+}

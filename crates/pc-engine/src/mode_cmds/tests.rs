@@ -176,6 +176,24 @@ fn color_table_presets_and_entries() {
     assert!(s.execute("image.mode.colorTable", json!({"entries": {"999": "#000000"}})).is_err());
 }
 
+/// 256 opaque colours fill every palette slot, so Exact has none left for the clear pixels:
+/// it is refused, and the document is left as it was.
+#[test]
+fn indexed_exact_refuses_transparency_without_a_free_slot() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 16, "height": 17, "background": "transparent"})).unwrap();
+    paint(&mut s, |x, y| if y < 16 { [(y * 16 + x) as f32 / 255.0, 0.5, 0.5, 1.0] } else { [0.0; 4] });
+    let history = s.active().unwrap().history.past_len();
+    let r = s.execute("image.mode.indexedColor", json!({"palette": "exact", "forced": "none"}));
+    assert!(matches!(&r, Err(EngineError::BadParams { msg, .. }) if msg.contains("255 or fewer")), "{r:?}");
+    assert_eq!((doc(&s).mode, doc(&s).color_table.is_none()), (ColorMode::Rgb, true));
+    assert_eq!(s.active().unwrap().history.past_len(), history);
+    // With one opaque colour fewer, the clear pixels get the last slot.
+    paint(&mut s, |x, y| if y < 16 && (x, y) != (15, 15) { [(y * 16 + x) as f32 / 255.0, 0.5, 0.5, 1.0] } else { [0.0; 4] });
+    s.execute("image.mode.indexedColor", json!({"palette": "exact", "forced": "none"})).unwrap();
+    assert_eq!(doc(&s).color_table.as_ref().unwrap().transparent, Some(255));
+}
+
 #[test]
 fn color_table_rejects_a_bad_transparent_index() {
     let mut s = session(16, 16, 8, "rgb");
