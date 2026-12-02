@@ -1,7 +1,8 @@
 //! The Masking panel's UI state (`UiState::mask`): the tool in hand and what it adds to, the brush
 //! mode, the overlay state to restore when the tool goes down, retries of model-made shapes, and
 //! the hooks the panel, the photo and the model status share ([`take_tool`], [`put_down`],
-//! [`overlay_on_landed`], [`overlay_off_for_look`]).
+//! [`overlay_on_landed`], [`overlay_off_for_look`]); and the app's side of model-made shapes:
+//! landed and failed runs, retries, and the models they need.
 
 use std::collections::{HashMap, HashSet};
 
@@ -9,6 +10,7 @@ use lightcraft_catalog::PhotoId;
 use lightcraft_develop::MaskOp;
 use lightcraft_geom::Point;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::LightcraftApp;
 
@@ -162,6 +164,134 @@ pub fn overlay_off_for_look(app: &mut LightcraftApp) {
         app.ui.mask.overlay_kept = Some(false);
     } else {
         app.ui.mask_overlay = false;
+    }
+}
+
+impl LightcraftApp {
+    /// Model-made mask shapes whose run ended: the overlay shows a selection the user asked for,
+    /// the status line says how it went, and a failed run waits for a retry (at most
+    /// [`MASK_TRIES`], then its row offers one).
+    pub fn ai_masks_ran(
+        &mut self,
+        ctx: &egui::Context,
+        landed: Vec<lightcraft_engine::quickseg::Landed>,
+        failed: Vec<lightcraft_engine::quickseg::Failed>,
+    ) {
+        let active = self.session.active();
+        for l in landed {
+            self.ui.mask.tries.remove(&(l.photo, l.mask, l.comp));
+            self.ui.mask.failed.remove(&(l.photo, l.mask, l.comp));
+            if !l.asked || Some(l.photo) != active {
+                continue;
+            }
+            let text = if l.empty {
+                li_i18n::library::t("No {name} found in this photo.").replace("{name}", &l.name.to_lowercase())
+            } else {
+                overlay_on_landed(self);
+                // (the CPU is the fallback: said as slower)
+                let found = match l.provider.as_deref() {
+                    Some("CPU") => "{name} found on {provider} in {secs} s (on CPU, slower)",
+                    _ => "{name} found on {provider} in {secs} s",
+                };
+                match (&l.provider, l.secs) {
+                    (Some(provider), Some(secs)) => {
+                        li_i18n::library::t(found).replace("{name}", &l.name).replace("{provider}", provider).replace("{secs}", &format!("{secs:.1}"))
+                    }
+                    _ => li_i18n::library::t("{name} found.").replace("{name}", &l.name),
+                }
+            };
+            crate::panels::ai_status::say(self, ctx, text, if l.empty { 6.0 } else { 2.0 });
+        }
+        for f in failed {
+            let key = (f.photo, f.mask, f.comp);
+            // retried on the next change to the photo's settings, not on one made before it failed
+            if Some(f.photo) == active {
+                self.ai_status.seen = self.session.develop_of(f.photo);
+            }
+            match self.ui.mask.tries.get(&key) {
+                Some(n) if *n >= MASK_TRIES => {
+                    self.ui.mask.failed.insert(key);
+                }
+                Some(_) => {}
+                // the first failure is said once; the retries are quiet
+                None => {
+                    self.ui.mask.tries.insert(key, 0);
+                    let text = li_i18n::library::t("Mask: {message}").replace("{message}", &f.message);
+                    if self.ui.right != crate::state::RightPanel::Masking {
+                        self.toast_error(ctx, text.clone());
+                    }
+                    crate::panels::ai_status::say_failed(self, ctx, text, 6.0);
+                }
+            }
+        }
+    }
+
+    /// Ask again for the active photo's shapes whose model run failed, once its settings changed
+    /// (one retry each time, at most [`MASK_TRIES`]). Another photo's are forgotten.
+    pub(crate) fn retry_failed_masks(&mut self) {
+        let Some(id) = self.session.active() else { return };
+        self.ui.mask.tries.retain(|key, _| key.0 == id);
+        self.ui.mask.failed.retain(|key| key.0 == id);
+        let settings = self.session.develop_of(id);
+        let changed = !matches!((&self.ai_status.seen, &settings), (Some(a), Some(b)) if std::sync::Arc::ptr_eq(a, b));
+        self.ai_status.seen = settings;
+        let running = self.session.enhance.running_for(id).any(|j| j.kind == lightcraft_engine::enhance::JobKind::Masks);
+        if !changed || running {
+            return;
+        }
+        let due: Vec<_> =
+            self.ui.mask.tries.iter().filter(|(key, n)| **n < MASK_TRIES && !self.ui.mask.failed.contains(key)).map(|(key, _)| *key).collect();
+        for key in due {
+            if self.run("mask.retry", serde_json::json!({"id": key.1, "component": key.2})).is_ok() {
+                self.ui.mask.tries.entry(key).and_modify(|n| *n += 1);
+            } else {
+                // the shape is gone, or has its selection now
+                self.ui.mask.tries.remove(&key);
+            }
+        }
+    }
+
+    /// What `ai.model.status` says of on-device model `model` (`Null` when it is unknown).
+    pub fn model_status(&mut self, model: &str) -> serde_json::Value {
+        self.session.execute("ai.model.status", &serde_json::json!({"model": model})).map(|r| r["models"][0].clone()).unwrap_or_default()
+    }
+
+    /// The model shapes of `kind` need that isn't on this computer (a custom model counts as
+    /// there), if any.
+    pub fn missing_model(&self, kind: &str) -> Option<&'static li_seg::ModelSpec> {
+        let required = lightcraft_develop::mask_kind::kind(kind)?.models.required;
+        let group = li_seg::Group::ALL.into_iter().filter(|g| required.contains(&g.key())).find(|g| self.session.cpu_estimate(*g).is_none())?;
+        Some(match (group, self.session.quick_seg_dir.as_deref()) {
+            (li_seg::Group::Subject, Some(dir)) => li_seg::subject::spec_for(dir),
+            _ => group.official(),
+        })
+    }
+
+    /// Before a shape of `kind` is made (`op`: new|add|subtract|intersect): true when its model
+    /// is missing, and the dialog offering it is open instead, to make the shape afterwards.
+    pub fn model_gate(&mut self, kind: &str, op: &str) -> bool {
+        let Some(spec) = self.missing_model(kind) else { return false };
+        self.offer_model_download(spec.id, Some((kind, op)));
+        true
+    }
+
+    /// Make the shape the model dialog held back (`op`: new|add|subtract|intersect): a shape
+    /// made at once is added, an Object selection starts; a kind chosen from a menu waits for
+    /// the menu. Refused, with the reason, when the model would take too long on the CPU.
+    pub fn make_held_shape(&mut self, kind: &str, op: &str) -> Result<Value, String> {
+        let Some(k) = lightcraft_develop::mask_kind::kind(kind) else { return Ok(Value::Null) };
+        let groups = li_seg::Group::ALL.into_iter().filter(|g| k.models.required.contains(&g.key()));
+        if let Some(e) = groups.filter_map(|g| self.session.cpu_estimate(g)).find(|e| !e.allowed()) {
+            return Err(e.label());
+        }
+        if kind == "object" {
+            return crate::panels::masking::begin_object(self, op);
+        }
+        match k.making {
+            lightcraft_develop::mask_kind::Making::AtOnce if op == "new" => self.run("mask.add", serde_json::json!({"kind": kind})),
+            lightcraft_develop::mask_kind::Making::AtOnce => self.run("mask.addComponent", serde_json::json!({"kind": kind, "op": op})),
+            _ => Ok(Value::Null),
+        }
     }
 }
 
