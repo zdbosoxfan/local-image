@@ -28,6 +28,8 @@ pub struct Polled {
     pub failed: Vec<crate::quickseg::Failed>,
     /// The people a `mask.people.find` in the background found, by photo.
     pub people: Vec<(PhotoId, Vec<crate::quickseg::Face>)>,
+    /// What a Landscape find offered.
+    pub offers: Option<crate::quickseg::Offers>,
     pub(crate) job_errors: Vec<(u64, String)>,
 }
 
@@ -75,11 +77,17 @@ impl Session {
                 polled.people.extend(self.people_found(seen));
                 continue;
             }
+            if let Outcome::Landscape { found, provider, secs } = outcome {
+                if !job.ctl.is_cancelled() {
+                    polled.offers = self.land_landscape(photo, found, provider, secs);
+                }
+                continue;
+            }
             // A reloaded/replaced photo must never receive the old worker's result.
             let source_matches = match &outcome {
                 Outcome::Remove(r) => self.catalog.photo(photo).is_some_and(|p| super::source_hash(p) == r.source),
                 Outcome::Denoise(r) => self.catalog.photo(photo).is_some_and(|p| super::source_hash(p) == r.source),
-                Outcome::DenoiseExport(_) | Outcome::Masks(_) | Outcome::People(_) => true,
+                Outcome::DenoiseExport(_) | Outcome::Masks(_) | Outcome::People(_) | Outcome::Landscape { .. } => true,
             };
             if !source_matches || job.ctl.is_cancelled() {
                 continue;
@@ -115,7 +123,7 @@ impl Session {
                 }
                 self.set_develop(photo, d, label)?;
             }
-            Outcome::DenoiseExport(_) | Outcome::Masks(_) | Outcome::People(_) => return Ok(false),
+            Outcome::DenoiseExport(_) | Outcome::Masks(_) | Outcome::People(_) | Outcome::Landscape { .. } => return Ok(false),
             Outcome::Remove(r) => {
                 if r.geometry != remove::geometry_tag(&d) {
                     return Err(crate::EngineError::Other("The photo geometry changed while AI Remove was running; try again.".into()));

@@ -147,7 +147,7 @@ impl Session {
             return Ok(Some(faces(&seen.people, seen.aspect)));
         }
         let model =
-            self.quick_model(super::Kind::Parts).ok_or("The SAM 3 people model is not installed: download it in Settings › AI › On-device Tools")?;
+            self.quick_model(super::Kind::Parts.group()).ok_or("The SAM 3 people model is not installed: download it in Settings › AI › On-device Tools")?;
         settings.spots.clear();
         let render = self.preview_job(id, super::INPUT_EDGE, super::INPUT_EDGE, false, &settings).ok_or("no such photo")?;
         if !self.segmenter.background {

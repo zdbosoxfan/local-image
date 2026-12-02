@@ -1270,3 +1270,51 @@ fn a_pasted_people_part_asks_and_offers_the_person_for_all() {
     let other = h.app.session.develop_of(ids[1]).unwrap();
     assert!(matches!(&other.masks[0].components[0].shape, MaskShape::People { seg: Some(_), pick: Some(p), .. } if (p.at.x - 0.5).abs() < 1e-6));
 }
+
+/// The Add Shape menu's ids of what Landscape found, in the menu's order.
+fn landscape_offers(h: &Headless) -> Vec<&str> {
+    h.app.widgets.iter().map(|(id, _)| id.as_str()).filter(|id| id.starts_with("maskLandscape:")).collect()
+}
+
+/// Landscape finds what the photo holds while the menu stays open, then opens a submenu of only
+/// what was found with its share, the largest first; a class chosen from it is made from the
+/// find's labels, with no second run. Esc closes the offers and adds nothing.
+#[test]
+fn landscape_offers_only_what_its_find_found() {
+    let mut h = masker();
+    let runs = h.app.session.test_masker.as_ref().unwrap().scene_runs.clone();
+    add_shape(&mut h, "landscape");
+    assert!(has(&h, "maskNew:subject"), "the menu stays open for the find");
+    assert!(h.step_until(SETTLE, |h| !landscape_offers(h).is_empty()), "the offers open by themselves");
+    assert_eq!(landscape_offers(&h), ["maskLandscape:foliage", "maskLandscape:sky", "maskLandscape:building"]);
+    // (the submenu's first frame only sizes it)
+    h.step();
+    assert!(crate::tests_develop_c::texts(&h).contains("40 %"));
+    let r = h.request("ui.key", json!({"key": "Escape"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    assert!(landscape_offers(&h).is_empty() && develop(&h).masks[0].components.is_empty(), "Esc adds nothing");
+    pick_shape(&mut h, "landscape");
+    assert!(h.step_until(SETTLE, |h| !landscape_offers(h).is_empty()), "found again at once");
+    click(&mut h, "maskLandscape:foliage");
+    assert!(h.settle(SETTLE));
+    let shape = develop(&h).masks[0].components[0].shape.clone();
+    assert!(matches!(&shape, MaskShape::Landscape { class, seg: Some(_) } if class == "foliage"), "{shape:?}");
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1, "one run found and made it");
+    assert!(landscape_offers(&h).is_empty(), "the menu closed");
+}
+
+/// A photo with none of the landscape: the status line says so, no menu opens and nothing is
+/// added.
+#[test]
+fn landscape_with_nothing_found_says_so() {
+    let mut h = masker();
+    let masker = h.app.session.test_masker.as_mut().unwrap();
+    (masker.no_sky, masker.no_landscape) = (true, true);
+    add_shape(&mut h, "landscape");
+    let said = "No water, foliage, mountain, building or sky found in this photo.";
+    assert!(h.step_until(SETTLE, |h| h.app.ai_status.note.as_ref().is_some_and(|(text, _)| text == said)), "{:?}", h.app.ai_status.note);
+    h.step();
+    assert!(!has(&h, "maskNew:subject") && landscape_offers(&h).is_empty(), "no menu");
+    assert!(develop(&h).masks[0].components.is_empty());
+}

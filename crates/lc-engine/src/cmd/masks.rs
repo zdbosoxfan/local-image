@@ -1116,6 +1116,24 @@ pub fn specs() -> Vec<CommandSpec> {
             }
         ),
         cmd!(
+            query "mask.landscape.find",
+            "Find Landscape",
+            [],
+            None,
+            "{} — what the Landscape menu offers on the active photo: the sky and the water, foliage, mountains and buildings the scene model (EoMT-S) finds, the largest share of the frame first → {offers: [{class, share}]}, or {pending: true} in the app, where the offer follows. The labelling is kept for the photo's look: a Sky, or a Landscape of an offered class, added next is made from it without running the model again",
+            has_active,
+            |s, _| {
+                let id = s.active().ok_or_else(|| bad("mask.landscape.find", "no active photo"))?;
+                Ok(match s.landscape_find(id).map_err(ai_err)? {
+                    Some(offers) => {
+                        let offers: Vec<Value> = offers.iter().map(|o| json!({"class": o.class.key(), "share": o.share})).collect();
+                        json!({"offers": offers})
+                    }
+                    None => json!({"pending": true}),
+                })
+            }
+        ),
+        cmd!(
             query "mask.cancel",
             "Stop AI Mask",
             [],

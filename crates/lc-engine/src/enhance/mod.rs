@@ -121,6 +121,12 @@ pub enum Outcome {
     Masks(Vec<MaskFill>),
     /// The people found on a photo (`mask.people.find`).
     People(crate::quickseg::people::Seen),
+    /// A Landscape find, and where and how fast its model ran.
+    Landscape {
+        found: crate::quickseg::Found,
+        provider: Option<String>,
+        secs: Option<f32>,
+    },
 }
 
 /// A quick model's segmentation for component `comp` of mask `mask` (`Ok(None)`: no model serves

@@ -217,6 +217,7 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
     p.errors.retain(|e| !p.failed.iter().any(|f| e.contains(&f.message)));
     app.ai_masks_ran(ctx, std::mem::take(&mut p.landed), std::mem::take(&mut p.failed));
     crate::panels::masking::people::polled(app, ctx, std::mem::take(&mut p.people));
+    app.landscape_poll(ctx, p.offers.take());
     if let Some(e) = p.errors.into_iter().last() {
         app.toast_error(ctx, e);
     } else if let Some(done) = p.done.iter().rfind(|l| {

@@ -15,7 +15,11 @@
 //! 4. **The edge** ([`find`]): the colour-line matte for Water and Foliage, the part standing as
 //!    the sky; Foliage then cut by the found sky, which takes the sky between its branches; the
 //!    labels feathered for Mountain and Building.
+//! 5. **The offer** ([`Labels::offers`]): the sky when the sky's own gate passes and each part
+//!    whose gate passes, the largest first, all from one labelling kept for the photo
+//!    ([`Labels`]), so a shape chosen from it needs no second run.
 
+use li_matte::RgbImage;
 use li_matte::color_line::{FLOWER_CLASS, Hold, Prior, SKY_CLASS, TREE_CLASS, erode, resampled};
 
 use crate::sky::{self, Frame, Labeled, nearest};
@@ -83,6 +87,31 @@ impl Part {
     fn index(self) -> usize {
         self as usize
     }
+}
+
+/// What the Landscape menu offers: the sky, or a part of the landscape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    Sky,
+    Part(Part),
+}
+
+impl Class {
+    /// Its stored name: `sky` (a Sky mask), else the Landscape mask's `class`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Class::Sky => "sky",
+            Class::Part(p) => p.key(),
+        }
+    }
+}
+
+/// One thing the Landscape menu offers, and the share of the frame labelled it, which orders the
+/// menu.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Offer {
+    pub class: Class,
+    pub share: f32,
 }
 
 /// What the labels say of a part: the share of the frame labelled it, the mean winning class
@@ -159,6 +188,18 @@ impl Scene {
         gate(part, self.measure(part))
     }
 
+    /// The sky when the sky's own gate passes, and each part whose gate passes, the largest
+    /// first.
+    pub(crate) fn offers(&self) -> Vec<Offer> {
+        let mut offers: Vec<Offer> =
+            Part::ALL.into_iter().filter(|&p| self.gate(p).is_ok()).map(|p| Offer { class: Class::Part(p), share: self.measure(p).area }).collect();
+        if sky::gate(&self.prior).is_ok() {
+            offers.push(Offer { class: Class::Sky, share: self.prior.sky_area() });
+        }
+        offers.sort_by(|a, b| b.share.total_cmp(&a.share));
+        offers
+    }
+
     /// The part's labels, one or nothing, at the picture's size: its outline.
     pub(crate) fn labeled(&self, part: Part) -> Vec<f32> {
         let classes = part.classes();
@@ -183,6 +224,33 @@ impl Scene {
             })
             .collect();
         Prior { width: self.prior.width, height: self.prior.height, sky: soft.clone(), sky_kept: soft, labels, sure: self.measure(part).mean }
+    }
+}
+
+/// One labelling of a photo by the scene model, kept so its sky and each of its parts are made
+/// from it without running the model again ([`crate::Segmenter::landscape_labels`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Labels {
+    pub(crate) scene: Scene,
+    /// The preview the model saw (sRGB, 0–255).
+    pub(crate) preview: Vec<[f32; 3]>,
+    /// The photo's own linear picture, at the size the shapes are made at.
+    pub(crate) linear: RgbImage<'static>,
+}
+
+impl Labels {
+    /// What the Landscape menu offers on the photo.
+    pub fn offers(&self) -> Vec<Offer> {
+        self.scene.offers()
+    }
+
+    /// The size (width, height) the shapes made from these labels have: the labelled photo's.
+    pub fn size(&self) -> (usize, usize) {
+        (self.linear.w, self.linear.h)
+    }
+
+    pub(crate) fn frame(&self) -> Frame<'_> {
+        Frame { preview: &self.preview, linear: &self.linear }
     }
 }
 

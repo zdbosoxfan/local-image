@@ -35,5 +35,7 @@ pub const PENDING_MODEL_UI_TRANSLATIONS: &[&str] = &[
     "Remove old model files",
     "old model files",
     "mask",
+    "landscape",
+    "No water, foliage, mountain, building or sky found in this photo.",
     "Nothing placed",
 ];

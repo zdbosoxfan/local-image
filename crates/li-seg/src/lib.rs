@@ -1049,10 +1049,7 @@ impl Segmenter {
 
     fn predict_sky_checked(&self, rgba: &[u8], w: usize, h: usize, picks: &[([f32; 2], bool)], stop: &dyn Fn() -> bool) -> Result<Vec<f32>> {
         if self.cfg.task == Task::Scene {
-            let (scene, preview) = self.scene(rgba, w, h, stop)?;
-            let linear = linear_rgb(rgba, w, h);
-            let frame = sky::Frame { preview: &preview, linear: &linear };
-            return Ok(self.found_sky(&scene, &frame, picks, (w, h), stop)?.unwrap_or_else(|| vec![0.0; w * h]));
+            return self.sky_in(&self.labels(rgba, w, h, stop)?, picks, stop);
         }
         let Task::Sky { classes, class, margin } = self.cfg.task else { bail!("not a sky model") };
         anyhow::ensure!(classes > 0 && class < classes, "sky class is outside the model output");
@@ -1089,17 +1086,45 @@ impl Segmenter {
     /// model): nothing where the photo has none of it. Stops once `cancel` is set (see
     /// [`Segmenter::predict_with_cancel`]).
     pub fn predict_landscape_with_cancel(&self, rgba: &[u8], w: usize, h: usize, part: landscape::Part, cancel: &AtomicBool) -> Result<Vec<f32>> {
+        self.landscape_part(&self.landscape_labels(rgba, w, h, cancel)?, part, cancel)
+    }
+
+    /// The scene model's labels of an RGBA8 image, kept to make its sky and each of its
+    /// landscape's parts without running the model again: what the Landscape menu offers
+    /// ([`landscape::Labels::offers`]). Stops once `cancel` is set.
+    pub fn landscape_labels(&self, rgba: &[u8], w: usize, h: usize, cancel: &AtomicBool) -> Result<landscape::Labels> {
+        self.labels(rgba, w, h, &|| cancel.load(Ordering::Relaxed))
+    }
+
+    /// A landscape part's coverage (0–1) at the labelled photo's size, made from its `labels`:
+    /// nothing where the photo has none of it. Stops once `cancel` is set.
+    pub fn landscape_part(&self, labels: &landscape::Labels, part: landscape::Part, cancel: &AtomicBool) -> Result<Vec<f32>> {
         let stop = || cancel.load(Ordering::Relaxed);
-        ensure!(self.cfg.task == Task::Scene, "Landscape masks need the official EoMT-S model; a custom sky model finds only the sky");
-        let (scene, preview) = self.scene(rgba, w, h, &stop)?;
-        let linear = linear_rgb(rgba, w, h);
-        let frame = sky::Frame { preview: &preview, linear: &linear };
-        let sky = if part == landscape::Part::Foliage { self.found_sky(&scene, &frame, &[], (w, h), &stop)? } else { None };
+        let (frame, size) = (labels.frame(), labels.size());
+        let sky = if part == landscape::Part::Foliage { self.found_sky(&labels.scene, &frame, &[], size, &stop)? } else { None };
         check(&stop)?;
-        Ok(landscape::find(&scene, part, &frame, (w, h), sky.as_deref()).unwrap_or_else(|why| {
+        Ok(landscape::find(&labels.scene, part, &frame, size, sky.as_deref()).unwrap_or_else(|why| {
             log::info!("{}: no {} ({why:?})", self.cfg.id, part.key());
-            vec![0.0; w * h]
+            vec![0.0; size.0 * size.1]
         }))
+    }
+
+    /// The sky's coverage (0–1) at the labelled photo's size, made from its `labels` and corrected
+    /// by `picks` (see [`Segmenter::predict_sky_picked`]): nothing where the gate finds no sky.
+    /// Stops once `cancel` is set.
+    pub fn sky_of(&self, labels: &landscape::Labels, picks: &[([f32; 2], bool)], cancel: &AtomicBool) -> Result<Vec<f32>> {
+        self.sky_in(labels, picks, &|| cancel.load(Ordering::Relaxed))
+    }
+
+    fn sky_in(&self, labels: &landscape::Labels, picks: &[([f32; 2], bool)], stop: &dyn Fn() -> bool) -> Result<Vec<f32>> {
+        let (w, h) = labels.size();
+        Ok(self.found_sky(&labels.scene, &labels.frame(), picks, (w, h), stop)?.unwrap_or_else(|| vec![0.0; w * h]))
+    }
+
+    fn labels(&self, rgba: &[u8], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<landscape::Labels> {
+        ensure!(self.cfg.task == Task::Scene, "Landscape masks need the official EoMT-S model; a custom sky model finds only the sky");
+        let (scene, preview) = self.scene(rgba, w, h, stop)?;
+        Ok(landscape::Labels { scene, preview, linear: linear_rgb(rgba, w, h) })
     }
 
     /// The scene model's labels of an RGBA8 image, made on a preview at most [`SCENE_PREVIEW`]
