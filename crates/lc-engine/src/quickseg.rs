@@ -887,7 +887,7 @@ impl TestMasker {
                 let band = |rgb| Band { mean: lab(rgb), std: [2.0; 3], fill: 0.8 };
                 let signature =
                     Signature::colors([band([220, 180, 150]), band(p.clothes), band(p.clothes)], fw.hypot(fh) / 2f32.sqrt()).expect("finite");
-                Person { face: p.face, score: 0.9, body: Some(body), signature, at: [(x0 + x1) / 2.0, (y0 + y1) / 2.0] }
+                Person { face: p.face, body: Some(body), signature, at: [(x0 + x1) / 2.0, (y0 + y1) / 2.0] }
             })
             .collect()
     }

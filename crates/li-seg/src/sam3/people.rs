@@ -25,7 +25,6 @@ pub(super) const PERSON: &str = "person";
 pub struct Person {
     /// The face's box, in fractions of the photo (x0, y0, x1, y1).
     pub face: [f32; 4],
-    pub score: f32,
     /// Their mask, `MASK` square over the photo, a sigmoid; `None` for a face no body went with.
     pub body: Option<Vec<f32>>,
     pub signature: Signature,
@@ -80,7 +79,7 @@ pub(super) fn people(faces: &[Instance], bodies: &[&Instance], rgb: &[u8], (w, h
             let c = center(face.bbox);
             let body = body.map(|b| bodies[b].mask.clone());
             let signature = signature(rgb, (w, h), body.as_deref().unwrap_or(&box_mask(face.bbox)), face.bbox);
-            Person { face: face.bbox, score: face.score, body, signature, at: [c[0], c[1] * aspect] }
+            Person { face: face.bbox, body, signature, at: [c[0], c[1] * aspect] }
         })
         .collect()
 }
@@ -322,7 +321,7 @@ pub struct Band {
 }
 
 impl Band {
-    pub fn is_there(&self) -> bool {
+    fn is_there(&self) -> bool {
         self.fill > 0.0
     }
 }
@@ -358,7 +357,7 @@ impl Signature {
     }
 
     /// A colours signature's bands: head, upper and lower.
-    pub fn bands(&self) -> Option<[Band; 3]> {
+    fn bands(&self) -> Option<[Band; 3]> {
         (self.kind == SignatureKind::Colors1).then(|| {
             std::array::from_fn(|k| {
                 let b = &self.values[k * 7..(k + 1) * 7];
@@ -368,7 +367,7 @@ impl Signature {
     }
 
     /// A colours signature's face size, over the photo's diagonal.
-    pub fn size(&self) -> Option<f32> {
+    fn size(&self) -> Option<f32> {
         (self.kind == SignatureKind::Colors1).then(|| self.values[21])
     }
 }
@@ -398,7 +397,7 @@ const LEAST: f32 = 0.5;
 /// `rgb` (`w × h`), with their face at `face` (fractions). The bands are measured from the face, in
 /// face heights, so a head-and-shoulders frame and a full-length one of the same person agree on
 /// the bands both show.
-pub fn signature(rgb: &[u8], (w, h): (usize, usize), body: &[f32], face: [f32; 4]) -> Signature {
+fn signature(rgb: &[u8], (w, h): (usize, usize), body: &[f32], face: [f32; 4]) -> Signature {
     let on: Vec<bool> = li_matte::color_line::resampled(body, MASK, MASK, w, h).iter().map(|&v| v > CUT).collect();
     let (fw, fh) = ((face[2] - face[0]) * w as f32, (face[3] - face[1]) * h as f32);
     let diag = ((w * w + h * h) as f32).sqrt();
@@ -445,7 +444,7 @@ const SIZE_SCALE: f32 = 50.0;
 /// sizes (as a ratio), weighted and averaged. `None` where they cannot be compared: of different
 /// kinds, or sharing neither the upper band nor two bands of the three (a head alone put strangers
 /// as near as the same person).
-pub fn distance(a: &Signature, b: &Signature) -> Option<f32> {
+fn distance(a: &Signature, b: &Signature) -> Option<f32> {
     if a.kind != b.kind || a.kind.count().is_none() {
         return None;
     }
@@ -472,17 +471,17 @@ pub fn distance(a: &Signature, b: &Signature) -> Option<f32> {
 /// person, and still be offered as the guess on a photo of more. Set on Greycard's trial of
 /// thirteen portraits: the same woman in two frames came to 4.80 and 7.44, the nearest two
 /// different people 7.93; strangers inside one group came as near as 3.65.
-pub const BOUND: f32 = 7.5;
+const BOUND: f32 = 7.5;
 /// How much nearer the guess must be than everyone else: the second's distance at least this
 /// times the guess's.
-pub const MARGIN: f32 = 1.5;
+const MARGIN: f32 = 1.5;
 /// Two signatures of one kind whose values are each within this of the other's are the same
 /// render of the same person (the photo the shape was made on).
-pub const SAME: f32 = 0.25;
+const SAME: f32 = 0.25;
 
 /// Whether `a` and `b` are the same render of the same person ([`SAME`]). A kind this build does
 /// not know says nothing of what its values mean, and a signature with no band could be anyone's.
-pub fn same_render(a: &Signature, b: &Signature) -> bool {
+fn same_render(a: &Signature, b: &Signature) -> bool {
     let shown = |s: &Signature| s.bands().is_some_and(|b| b.iter().any(Band::is_there));
     a.kind == b.kind && shown(a) && shown(b) && a.values.len() == b.values.len() && a.values.iter().zip(&b.values).all(|(x, y)| (x - y).abs() <= SAME)
 }
@@ -503,7 +502,7 @@ pub enum Choice {
 /// within about a face's width of `at`) or on a photo of one person, who is them within `BOUND`
 /// or else nobody. On any other photo of two or more it asks, with the nearest as the guess when
 /// they are within `BOUND` and clearly nearer than everyone else (`MARGIN`).
-pub fn choose(wanted: &Signature, at: [f32; 2], people: &[(Signature, [f32; 2])]) -> Choice {
+fn choose(wanted: &Signature, at: [f32; 2], people: &[(Signature, [f32; 2])]) -> Choice {
     if people.is_empty() {
         return Choice::Nobody;
     }
@@ -533,7 +532,7 @@ pub fn choose(wanted: &Signature, at: [f32; 2], people: &[(Signature, [f32; 2])]
 
 /// Which of `people` is the face at `at` (width units) on the photo a person was picked on: the
 /// nearest within about its own face's width.
-pub fn at_face(people: &[Person], at: [f32; 2]) -> Option<usize> {
+fn at_face(people: &[Person], at: [f32; 2]) -> Option<usize> {
     let gap = |p: &Person| (p.at[0] - at[0]).hypot(p.at[1] - at[1]);
     people.iter().enumerate().filter(|(_, p)| gap(p) <= (p.face[2] - p.face[0]).max(0.01)).min_by(|a, b| gap(a.1).total_cmp(&gap(b.1))).map(|(i, _)| i)
 }
