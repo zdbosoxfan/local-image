@@ -49,12 +49,6 @@ fn offered(kind: &MaskKind) -> bool {
     kind.id != "prompt"
 }
 
-/// A landscape class's name ("water" → "Water").
-pub(crate) fn title(class: &str) -> String {
-    let mut c = class.chars();
-    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
-}
-
 /// The mode row (once the mask has a shape) and the Add Shape menu, under the chosen mask's
 /// components. While a tool held on the chosen component would take what the block offers (the
 /// brush, Pick Sky, Pick Object), the block is drawn dimmed, and stays clickable.
@@ -189,8 +183,7 @@ fn landscape(app: &mut LightcraftApp, ui: &mut egui::Ui, kind: &MaskKind, id: &s
         for (class, share) in offers {
             let made = if class == "sky" { lightcraft_develop::mask_kind::kind("sky") } else { Some(kind) };
             let Some(made) = made else { continue };
-            let name = title(&class);
-            let label = li_i18n::library::t(&name);
+            let label = li_i18n::library::t(li_seg::landscape::label_of(&class).unwrap_or(&class));
             let button = li_commands::widgets::menu_row_button(ui, label).shortcut_text(format!("{} %", ((share * 100.0).round() as u32).max(1)));
             let r = li_commands::widgets::command_menu_item(ui, button, label, true, None, |_, _, _, _| {});
             register(ui.ctx(), format!("maskLandscape:{class}"), r.rect);

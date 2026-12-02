@@ -394,14 +394,8 @@ fn no_sky_found(f: &crate::enhance::MaskFill) -> bool {
 /// the kind.
 pub fn shape_name(shape: &MaskShape) -> String {
     match shape {
-        MaskShape::People { parts, .. } => {
-            let label = |phrase: &String| li_seg::sam3::PARTS.iter().find(|(_, p)| p == phrase).map_or(phrase.clone(), |(l, _)| (*l).to_string());
-            parts.iter().map(label).collect::<Vec<_>>().join(", ")
-        }
-        MaskShape::Landscape { class, .. } => {
-            let mut c = class.chars();
-            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
-        }
+        MaskShape::People { parts, .. } => parts.iter().map(|p| li_seg::sam3::label_of(p).unwrap_or(p)).collect::<Vec<_>>().join(", "),
+        MaskShape::Landscape { class, .. } => li_seg::landscape::label_of(class).unwrap_or(class).to_string(),
         _ => lightcraft_develop::kind_of(shape).label.to_string(),
     }
 }

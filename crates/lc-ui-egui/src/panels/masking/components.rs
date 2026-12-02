@@ -36,10 +36,10 @@ pub(super) fn label(c: &MaskComponent) -> String {
     let kind = li_i18n::library::t(lightcraft_develop::kind_of(&c.shape).label);
     match &c.shape {
         MaskShape::People { parts, .. } => {
-            let part = parts.first().and_then(|p| li_seg::sam3::PARTS.iter().find(|(_, phrase)| phrase == p)).map_or("", |(label, _)| *label);
+            let part = parts.first().and_then(|p| li_seg::sam3::label_of(p)).unwrap_or_default();
             format!("{kind} · {}", li_i18n::library::t(part))
         }
-        MaskShape::Landscape { class, .. } => format!("{kind} · {}", li_i18n::library::t(&super::add::title(class))),
+        MaskShape::Landscape { class, .. } => format!("{kind} · {}", li_i18n::library::t(li_seg::landscape::label_of(class).unwrap_or(class))),
         MaskShape::Prompt { text, .. } => format!("“{text}”"),
         _ => kind.to_string(),
     }

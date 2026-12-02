@@ -131,6 +131,11 @@ pub const PARTS: [(&str, &str); 15] = [
     ("All clothing", "clothing"),
 ];
 
+/// The label of the part `phrase` names ("hair" → "Hair").
+pub fn label_of(phrase: &str) -> Option<&'static str> {
+    PARTS.iter().find(|(_, p)| *p == phrase).map(|(label, _)| *label)
+}
+
 /// The part `text` names, by its phrase or its label, whatever its case, spacing or leading
 /// article ("The Hair", "top"), so a description written before the table keeps working.
 pub fn phrase_of(text: &str) -> Option<&'static str> {

@@ -84,6 +84,16 @@ impl Part {
         Self::ALL.into_iter().find(|g| g.key() == key)
     }
 
+    /// Its name in the menus ("Water").
+    pub fn label(self) -> &'static str {
+        match self {
+            Part::Water => "Water",
+            Part::Foliage => "Foliage",
+            Part::Mountain => "Mountain",
+            Part::Building => "Building",
+        }
+    }
+
     fn index(self) -> usize {
         self as usize
     }
@@ -103,6 +113,14 @@ impl Class {
             Class::Sky => "sky",
             Class::Part(p) => p.key(),
         }
+    }
+}
+
+/// The name of the class stored as `key` ("sky" → "Sky", "water" → "Water").
+pub fn label_of(key: &str) -> Option<&'static str> {
+    match key {
+        "sky" => Some("Sky"),
+        _ => Part::of_key(key).map(Part::label),
     }
 }
 
