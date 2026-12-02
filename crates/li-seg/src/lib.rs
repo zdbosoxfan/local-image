@@ -1,12 +1,12 @@
-//! Local segmentation: BiRefNet lite for the subject ([`subject`]) and Depth Anything V2 Small for
-//! depth, run with `tract` (pure Rust), or a custom `.onnx` file the user picks for a function.
-//! Where an ONNX Runtime library is installed, the tract models and Restore run on it instead (on
-//! the GPU when it can), with tract as the fallback (`src/ort.rs`). The subject, LaMa ([`lama`]),
-//! the sky and the landscape's parts (EoMT-S, [`sky`], [`landscape`]) and click-and-box objects
-//! (SAM 2.1, [`sam`]) run on ONNX Runtime only. Powers Select › Subject and Sky, Remove
-//! Background, the Object Selection tool's click mode, and the Library's Subject / Sky /
-//! Landscape / Background / Depth masks — models that need no AI server. Smart Sort uses a paired
-//! CLIP image/text bundle through [`Clip`].
+//! Local segmentation: BiRefNet lite for the subject ([`subject`]), EoMT-S for the sky and the
+//! landscape's parts ([`landscape`]), SAM 2.1 for clicked and boxed objects ([`sam`]), LaMa
+//! ([`lama`]), Depth Anything V2 Small for depth, or a custom `.onnx` file the user picks for a
+//! function. ONNX Runtime, which the packages ship, runs them (on the GPU when it can,
+//! `src/ort.rs`). The masking models and LaMa run on it alone and are unavailable, with the
+//! reason, when it does not load; depth, Restore and custom models then run on `tract` (pure
+//! Rust). Powers Select › Subject and Sky, Remove Background, the Object Selection tool, and the
+//! Library's Subject / Sky / Landscape / Background / Depth masks — models that need no AI
+//! server. Smart Sort uses a paired CLIP image/text bundle through [`Clip`].
 //!
 //! Pre-processing uses premultiplied square resize and the model's RGB mean/std. BiRefNet
 //! uses x/255 and its logits through a sigmoid; custom IS-Net and U²-Net style
@@ -14,7 +14,7 @@
 //! when the model is added). Maps are bilinearly resized to the photo.
 #![expect(clippy::let_underscore_must_use, clippy::map_err_ignore, reason = "baseline 2026-10-25: unreviewed")]
 
-pub mod bpe;
+mod bpe;
 pub mod clip;
 pub use clip::{Clip, Crops, shared_clip};
 mod custom;
@@ -42,7 +42,7 @@ pub mod restoration;
 pub mod restoration_graph;
 pub mod sam;
 pub mod sam3;
-pub mod sky;
+mod sky;
 pub mod subject;
 
 /// Another file required by a multi-file model (weights or tokenizer data).
@@ -154,7 +154,7 @@ impl Group {
                 "Finds the sky. Also finds water, foliage, mountains and buildings, and nothing where a photo has none. Used by Select › Sky and the Library's Sky and Landscape masks. Needs ONNX Runtime."
             }
             Group::Objects => {
-                "Selects the object you click or drag a box around, and traces the sky's outline. Used by the Object Selection tool and the Library's Object masks. Needs ONNX Runtime."
+                "Selects the object you click or drag a box around with the Object Selection tool, and traces the sky's outline for Select › Sky and the Library's Sky masks. Needs ONNX Runtime."
             }
             Group::Tagging => {
                 "Recognises what a photo shows (speakers, audience, details…) so Smart Sort can put it in the right folder. Runs on the CPU; photos never leave this computer."

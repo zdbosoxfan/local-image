@@ -1,6 +1,7 @@
-//! Objects: Segment Anything 2.1 (Hiera small, the onnx-community export) from clicks and boxes.
-//! The image is embedded once, then every prompt is one decoder call of a few milliseconds, so
-//! clicking an object feels instant. Runs on ONNX Runtime only.
+//! Objects: Segment Anything 2.1 (Hiera small, the onnx-community export) from clicks and boxes,
+//! for the Object Selection tool ([`select`]) and the sky's outline. The image is embedded once,
+//! then every prompt is one decoder call of a few milliseconds, so clicking an object feels
+//! instant. Runs on ONNX Runtime only.
 //!
 //! Ported from Greycard's `crates/greycard-ai/src/sam.rs` (GPL-3.0-or-later, Jess Olmstead; see
 //! `docs/PORTS.md`): the decoder's inputs, one object a call (a box with the clicks inside it,
@@ -31,7 +32,7 @@ const EMBEDDINGS: [&CStr; 3] = [c"image_embeddings.0", c"image_embeddings.1", c"
 
 /// The three feature maps the encoder gives the decoder.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Embedding {
+pub(crate) struct Embedding {
     high: Vec<f32>,
     mid: Vec<f32>,
     low: Vec<f32>,
@@ -61,12 +62,12 @@ impl Prompt {
 }
 
 /// An image fraction as a coordinate of the model's input square.
-pub fn to_model(fraction: f32) -> f32 {
+fn to_model(fraction: f32) -> f32 {
     fraction * SIZE as f32
 }
 
 /// The decoder's mask (`MASK` × `MASK` over the stretched square) at the image's `w` × `h`.
-pub fn to_image(mask: &[f32], w: usize, h: usize) -> Vec<f32> {
+pub(crate) fn to_image(mask: &[f32], w: usize, h: usize) -> Vec<f32> {
     resampled(mask, MASK, MASK, w, h)
 }
 
@@ -84,7 +85,7 @@ fn planes(rgb: &[[f32; 3]], w: usize, h: usize) -> Vec<f32> {
 
 /// The prompts as objects for the decoder: each box with the clicks inside it, then the clicks in
 /// no box, if a positive one is among them; negatives alone say nothing.
-pub fn objects(prompts: &[Prompt]) -> Vec<Vec<Prompt>> {
+fn objects(prompts: &[Prompt]) -> Vec<Vec<Prompt>> {
     let boxes: Vec<Prompt> = prompts.iter().filter(|p| matches!(p, Prompt::Box { .. })).copied().collect();
     let mut objects: Vec<Vec<Prompt>> = boxes.iter().map(|b| vec![*b]).collect();
     let mut loose = Vec::new();
@@ -127,7 +128,7 @@ fn prompt_tensors(prompts: &[Prompt]) -> (Vec<f32>, Vec<i64>, Vec<f32>) {
 }
 
 /// The encoder and the decoder.
-pub struct Sam {
+pub(crate) struct Sam {
     encoder: Session,
     decoder: Session,
 }
@@ -135,7 +136,7 @@ pub struct Sam {
 impl Sam {
     /// Opens the installed model on ONNX Runtime (never Core ML, which would only add sessions
     /// and warm runs at every load); `Err` says why it cannot run.
-    pub fn load(models_dir: &Path, spec: &ModelSpec) -> Result<Self> {
+    pub(crate) fn load(models_dir: &Path, spec: &ModelSpec) -> Result<Self> {
         let rt = ort::runtime()?;
         let providers = ort::without_core_ml(rt.providers());
         let open = |file: &str| Session::open_with(rt, companion_path(models_dir, file), spec.label, &providers, Optimise::Basic);
@@ -143,7 +144,7 @@ impl Sam {
     }
 
     /// Embeds `rgb` (`w` × `h`, 0–255): the slow half, once an image.
-    pub fn embed(&self, rgb: &[[f32; 3]], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<Embedding> {
+    pub(crate) fn embed(&self, rgb: &[[f32; 3]], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<Embedding> {
         ensure!(rgb.len() == w * h && w > 0 && h > 0, "image buffer size mismatch");
         let input = planes(rgb, w, h);
         let shape = [1, 3, SIZE as i64, SIZE as i64];
@@ -158,7 +159,7 @@ impl Sam {
 
     /// The mask (0–1, `MASK` × `MASK` over the stretched square) for `prompts` on an embedded
     /// image: each object decoded on its own and the masks joined.
-    pub fn decode(&self, embedding: &Embedding, prompts: &[Prompt], stop: &dyn Fn() -> bool) -> Result<Vec<f32>> {
+    pub(crate) fn decode(&self, embedding: &Embedding, prompts: &[Prompt], stop: &dyn Fn() -> bool) -> Result<Vec<f32>> {
         let objects = objects(prompts);
         if objects.is_empty() {
             bail!("no click inside an object");
@@ -200,16 +201,16 @@ impl Sam {
 const DECODER: &str = "prompt_encoder_mask_decoder.onnx";
 
 /// The last image's embedding, kept so every further click on it runs only the decoder.
-pub struct EmbedCache(Mutex<Option<(u64, Arc<Embedding>)>>);
+struct EmbedCache(Mutex<Option<(u64, Arc<Embedding>)>>);
 
 impl EmbedCache {
-    pub const fn new() -> Self {
+    const fn new() -> Self {
         Self(Mutex::new(None))
     }
 
     /// The embedding for `key` (the image and every edit that changes its pixels): the kept one
     /// when the key matches, else `make()`'s, kept in its place.
-    pub fn get(&self, key: u64, make: impl FnOnce() -> Result<Embedding>) -> Result<Arc<Embedding>> {
+    fn get(&self, key: u64, make: impl FnOnce() -> Result<Embedding>) -> Result<Arc<Embedding>> {
         if let Some((k, e)) = self.0.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
             && *k == key
         {
@@ -222,14 +223,8 @@ impl EmbedCache {
     }
 
     /// Forgets the kept embedding.
-    pub fn clear(&self) {
+    fn clear(&self) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
-}
-
-impl Default for EmbedCache {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

@@ -88,7 +88,7 @@ impl Part {
 /// What the labels say of a part: the share of the frame labelled it, the mean winning class
 /// probability over those pixels, and the share of the frame its eroded core covers.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Measure {
+pub(crate) struct Measure {
     pub area: f32,
     pub mean: f32,
     pub core: f32,
@@ -96,7 +96,7 @@ pub struct Measure {
 
 /// Why the gate refused a part.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Why {
+pub(crate) enum Why {
     Absent,
     /// The mean class probability over the part, under its bar.
     Unsure(f32),
@@ -105,7 +105,7 @@ pub enum Why {
 }
 
 /// The gate on a part's measure.
-pub fn gate(part: Part, m: Measure) -> Result<(), Why> {
+pub(crate) fn gate(part: Part, m: Measure) -> Result<(), Why> {
     if m.area <= 0.0 {
         return Err(Why::Absent);
     }
@@ -121,7 +121,7 @@ pub fn gate(part: Part, m: Measure) -> Result<(), Why> {
 /// Everything one labelling pass says of a picture: the sky's prior, every part's measure, and
 /// the parts' soft maps at the size the labels were made at.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Scene {
+pub(crate) struct Scene {
     pub prior: Prior,
     work: (usize, usize),
     soft: Vec<Vec<f32>>,
@@ -129,7 +129,7 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub fn of(l: Labeled) -> Self {
+    pub(crate) fn of(l: Labeled) -> Self {
         let prior = l.prior;
         let (w, h) = (prior.width, prior.height);
         let n = (w * h).max(1) as f32;
@@ -151,23 +151,23 @@ impl Scene {
         Self { prior, work: l.work, soft: l.parts, measures }
     }
 
-    pub fn measure(&self, part: Part) -> Measure {
+    pub(crate) fn measure(&self, part: Part) -> Measure {
         self.measures[part.index()]
     }
 
-    pub fn gate(&self, part: Part) -> Result<(), Why> {
+    pub(crate) fn gate(&self, part: Part) -> Result<(), Why> {
         gate(part, self.measure(part))
     }
 
     /// The part's labels, one or nothing, at the picture's size: its outline.
-    pub fn labeled(&self, part: Part) -> Vec<f32> {
+    pub(crate) fn labeled(&self, part: Part) -> Vec<f32> {
         let classes = part.classes();
         self.prior.labels.iter().map(|l| if classes.contains(l) { 1.0 } else { 0.0 }).collect()
     }
 
     /// The prior as the matte reads one for `part`: the part's soft map as the sky's, its classes
     /// labelled sky, the real sky, tree and flower moved to stuff ids nothing treats specially.
-    pub fn as_sky(&self, part: Part) -> Prior {
+    pub(crate) fn as_sky(&self, part: Part) -> Prior {
         let classes = part.classes();
         let soft = bring(&self.soft[part.index()], self.work, (self.prior.width, self.prior.height));
         let labels = self
@@ -196,7 +196,7 @@ const SKY_CUT: (f32, f32) = (0.2, 0.55);
 
 /// `matte` cut by `sky` (the same size): at most one minus the sky's share brought up by the ramp
 /// `SKY_CUT`.
-pub fn cap(matte: &mut [f32], sky: &[f32]) {
+pub(crate) fn cap(matte: &mut [f32], sky: &[f32]) {
     assert_eq!(matte.len(), sky.len());
     let (a, b) = SKY_CUT;
     for (m, &s) in matte.iter_mut().zip(sky) {
@@ -206,7 +206,7 @@ pub fn cap(matte: &mut [f32], sky: &[f32]) {
 
 /// The gate, then the edge from the labels, as a matte of `size`; Foliage cut by `sky` (the found
 /// sky at the same size) when there is one. `Err(why)` when the part is not there.
-pub fn find(scene: &Scene, part: Part, frame: &Frame, size: (usize, usize), sky: Option<&[f32]>) -> Result<Vec<f32>, Why> {
+pub(crate) fn find(scene: &Scene, part: Part, frame: &Frame, size: (usize, usize), sky: Option<&[f32]>) -> Result<Vec<f32>, Why> {
     scene.gate(part)?;
     let outline = scene.labeled(part);
     let mut matte = if part.matted() {
