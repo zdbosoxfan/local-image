@@ -8,9 +8,9 @@
 //! Ported from Greycard's `crates/greycard-ai/src/sam3.rs` (GPL-3.0-or-later, see
 //! `docs/PORTS.md`): the phrase table's format, the encoder and decoder contract, the union over
 //! the cut, and the picture squashed to the model's square with Pillow's bilinear filter
-//! ([`resample`]), so the encoder sees the bytes the export was checked with. Greycard's crop
-//! cascade (iris, lips and teeth) and its telling one person from another are not ported: a part
-//! is asked of the whole picture, of everyone on it.
+//! ([`resample`]), so the encoder sees the bytes the export was checked with. The iris, the lips
+//! and the teeth are asked by Greycard's crop cascade ([`crops`]). Greycard's telling one person
+//! from another is not ported: a part is asked of everyone on the picture.
 //!
 //! [`resample`] is Greycard's port of Pillow's `src/libImaging/Resample.c` (`precompute_coeffs`,
 //! `normalize_coeffs_8bpc`, `ImagingResampleHorizontal_8bpc` and `ImagingResampleVertical_8bpc`,
@@ -111,13 +111,16 @@ pub const MODEL: ModelSpec = ModelSpec {
 };
 
 /// The parts offered by name, as the Masking panel lists them: (label, the phrase asked for).
-/// Each is a phrase of the downloaded table.
-pub const PARTS: [(&str, &str); 12] = [
+/// Each is a phrase of the downloaded table; [`crops::route`] says how it is asked.
+pub const PARTS: [(&str, &str); 15] = [
     ("Whole person", "person"),
     ("Face", "face"),
     ("Facial skin", "facial skin"),
     ("Eyebrows", "eyebrows"),
     ("Eyes", "eyes"),
+    ("Iris", "iris of the eye"),
+    ("Lips", "lips"),
+    ("Teeth", "teeth"),
     ("Skin", "skin"),
     ("Hair", "hair"),
     ("Hands", "hands"),
@@ -314,17 +317,24 @@ fn squash(rgb: &[u8], w: usize, h: usize) -> Vec<u8> {
 #[derive(Debug, Clone, PartialEq)]
 struct Instance {
     score: f32,
+    /// Its box in fractions of the picture encoded (x0, y0, x1, y1).
+    bbox: [f32; 4],
     mask: Vec<f32>,
 }
 
-/// The decoder's `scores` and `masks` as instances, best first as the decoder ranks them; `Err`
-/// when they do not fit together or are not finite (a card out of memory answers with nothing
-/// rather than an error).
-fn instances(scores: &[f32], masks: &[f32]) -> Result<Vec<Instance>> {
+/// The decoder's `scores`, `boxes` and `masks` as instances, best first as the decoder ranks
+/// them; `Err` when they do not fit together or are not finite (a card out of memory answers with
+/// nothing rather than an error).
+fn instances(scores: &[f32], boxes: &[f32], masks: &[f32]) -> Result<Vec<Instance>> {
     let n = scores.len();
-    ensure!(masks.len() == n * MASK * MASK, "SAM 3 gave {} mask values for {n} scores", masks.len());
-    ensure!(scores.iter().all(|s| s.is_finite()), "SAM 3's scores are not finite");
-    Ok(scores.iter().zip(masks.as_chunks::<{ MASK * MASK }>().0).map(|(&score, m)| Instance { score, mask: m.to_vec() }).collect())
+    ensure!(masks.len() == n * MASK * MASK && boxes.len() == 4 * n, "SAM 3 gave {} mask and {} box values for {n} scores", masks.len(), boxes.len());
+    ensure!(scores.iter().chain(boxes).all(|s| s.is_finite()), "SAM 3's scores are not finite");
+    Ok(scores
+        .iter()
+        .zip(boxes.as_chunks::<4>().0)
+        .zip(masks.as_chunks::<{ MASK * MASK }>().0)
+        .map(|((&score, &bbox), m)| Instance { score, bbox, mask: m.to_vec() })
+        .collect())
 }
 
 /// The instances over `cut` as one `MASK`² map: the most of their sigmoids at each cell, nothing
@@ -389,8 +399,8 @@ impl Sam3 {
             Tensor { name: "box_labels", data: Data::I64(&[1]), shape: &[1, 1] },
             Tensor { name: "box_masks", data: Data::Bool(&[true]), shape: &[1, 1] },
         ]);
-        let out = self.decoder.run_named(&inputs, &[c"scores", c"masks"], stop)?;
-        instances(&out[0].data, &out[1].data)
+        let out = self.decoder.run_named(&inputs, &[c"scores", c"boxes", c"masks"], stop)?;
+        instances(&out[0].data, &out[1].data, &out[2].data)
     }
 
     /// Everything `phrases` name on the picture (8-bit RGBA, `w × h`), united: a `MASK`² map of
@@ -408,6 +418,33 @@ impl Sam3 {
             found.extend(self.decode(&encoding, phrase, &stop)?);
         }
         Ok(found.iter().any(|i| i.score > CUT).then(|| union(&found, CUT)))
+    }
+
+    /// `phrase`, a small part ([`crops::route`] not `Whole`), on everyone in the picture (8-bit
+    /// RGBA, `w × h`, as large as the caller can render it): each crop's mask with its place.
+    /// Empty when nothing is found. `cancel` stops the model at once.
+    pub fn find_small(&self, rgba: &[u8], w: usize, h: usize, phrase: &str, cancel: &AtomicBool) -> Result<Vec<crops::Piece>> {
+        ensure!(w > 0 && h > 0 && rgba.len() == w * h * 4, "a {w} × {h} picture of {} bytes", rgba.len());
+        let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let asking = Asking { sam: self, stop: &|| cancel.load(Ordering::Relaxed) };
+        crops::find(&asking, &crops::Picture { rgb: &rgb, size: (w, h) }, crops::route(phrase), phrase)
+    }
+}
+
+/// SAM 3 asked through the crop routes, stopping when `stop()` says so.
+struct Asking<'a> {
+    sam: &'a Sam3,
+    stop: &'a dyn Fn() -> bool,
+}
+
+impl crops::Segment for Asking<'_> {
+    type Encoding = Encoding;
+    fn encode(&self, rgb: &[u8], w: usize, h: usize) -> Result<Encoding> {
+        self.sam.encode(rgb, w, h, self.stop)
+    }
+    fn decode(&self, encoding: &Encoding, phrase: &str) -> Result<Vec<Instance>> {
+        let phrase = self.sam.presets.phrase(phrase).with_context(|| format!("“{phrase}” is not in SAM 3's phrase table"))?;
+        self.sam.decode(encoding, phrase, self.stop)
     }
 }
 
@@ -452,5 +489,6 @@ pub fn ready(models_dir: &Path, text: &str) -> Result<Vec<&'static str>, String>
     Ok(asked)
 }
 
+pub mod crops;
 #[cfg(test)]
 mod tests;
