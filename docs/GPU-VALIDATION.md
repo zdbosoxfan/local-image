@@ -224,6 +224,15 @@ cargo test --locked -p pc-trace --test it \
   regenerate::regenerate_competitor_references -- --ignored --exact
 ```
 
+The ONNX Runtime comparison needs an ONNX Runtime library and the official mask models, neither
+in the repository. Run it by hand on each platform's providers (Core ML on a Mac, CUDA on Linux)
+when `crates/li-seg/src/ort.rs` or a mask model changes (`docs/DEVELOPMENT.md`, ONNX Runtime):
+
+```sh
+LOCAL_IMAGE_ORT_DYLIB=<libonnxruntime> LI_SEG_TEST_MODELS=<models folder> cargo test --locked -p li-seg --lib \
+  tests::onnx_runtime_masks_match_tract -- --ignored --exact --nocapture
+```
+
 ## Historical hardware results
 
 The develop GPU renderer (`lightcraft-gpu`) and the compositing GPU renderer (`photocraft-gpu`)
