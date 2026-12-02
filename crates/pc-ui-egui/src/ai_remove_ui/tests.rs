@@ -130,17 +130,7 @@ fn remove_confirmation_selection_clear_cancel_keep_painting_and_document_switch(
 #[test]
 fn remove_confirmation_http_command_repairs_mask_in_one_undo_step() {
     let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let server = match li_ai::mock::MockComfy::start() {
-        Ok(s) => s,
-        Err(e)
-            if e.kind() == std::io::ErrorKind::PermissionDenied
-                || e.get_ref().and_then(|e| e.downcast_ref::<std::io::Error>()).is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) =>
-        {
-            eprintln!("skipped: sandbox denies mock sockets");
-            return;
-        }
-        Err(e) => panic!("{e}"),
-    };
+    let server = li_ai::mock::MockComfy::start().expect("mock ComfyUI server");
     struct ResetService;
     impl Drop for ResetService {
         fn drop(&mut self) {
@@ -271,17 +261,7 @@ fn ds_finding_remove_bounds_and_partial_texture_follow_actual_strokes() {
 
 #[test]
 fn restoration_detected_mask_fill_once_then_optional_colourise_preview() {
-    let server = match li_ai::mock::MockComfy::start() {
-        Ok(s) => s,
-        Err(e)
-            if e.kind() == std::io::ErrorKind::PermissionDenied
-                || e.get_ref().and_then(|e| e.downcast_ref::<std::io::Error>()).is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) =>
-        {
-            eprintln!("skipped: sandbox denies mock sockets");
-            return;
-        }
-        Err(e) => panic!("{e}"),
-    };
+    let server = li_ai::mock::MockComfy::start().expect("mock ComfyUI server");
     let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     li_ai::set_service_override(Some(server.host().into()));
     struct Reset;
@@ -453,6 +433,22 @@ fn fresh_remove_submits_only_on_release_and_keeps_unavailable_or_failed_work_for
     let st = h.state().session.active().unwrap();
     assert!(std::sync::Arc::ptr_eq(&doc, &st.doc));
     assert_eq!((st.revision, st.history.past_len()), (revision, history));
+}
+
+#[test]
+fn failed_remove_keeps_the_plain_command_error_and_the_mask() {
+    // The service fails the way the real command does: `run` has already reported the error.
+    TEST_REMOVE.with(|mock| *mock.borrow_mut() = Some(Box::new(|app, _| app.run("edit.undo", json!({})))));
+    let _reset = RemoveMockReset;
+    let mut h = harness_mode(true);
+    let raw = h.state_mut().run("edit.undo", json!({})).unwrap_err();
+    h.state_mut().ui.notice_history.clear();
+    stroke(&mut h, 60.0, 70.0, Modifiers::NONE);
+    assert!(h.state().ai_remove.as_ref().is_some_and(|p| p.require_confirmation));
+    assert!(h.state().ui.status_error);
+    assert_eq!(h.state().ui.status, "There are no edits to undo.");
+    let records: Vec<_> = h.state().ui.notice_history.iter().map(|n| (n.title.as_str(), n.lines.clone())).collect();
+    assert_eq!(records, [("There are no edits to undo.", vec![raw])], "one failure, one history record");
 }
 
 #[test]
@@ -807,9 +803,7 @@ fn lama_real_brush_gpu_confirm_stays_responsive_and_undoes() {
     let mut setup = crate::gpu_canvas::wgpu_setup();
     crate::gpu_canvas::use_adapter_limits_with(&mut setup, |adapter| {
         let info = adapter.get_info();
-        assert_eq!(info.backend, eframe::wgpu::Backend::Vulkan);
-        assert_eq!(info.device_type, eframe::wgpu::DeviceType::DiscreteGpu);
-        assert!(info.name.contains("RTX 5090"), "{info:?}");
+        li_testkit::gpu::assert_adapter(&info);
         eprintln!("LaMa real app adapter: {info:?}");
     });
     let mut h = Harness::builder().with_size(vec2(1280.0, 800.0)).with_max_steps(64).wgpu_setup(setup).build_eframe(move |cc| {

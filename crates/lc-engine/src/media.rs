@@ -129,8 +129,8 @@ pub struct DecodedSource {
     /// A smart preview's stored camera tone curve: the one decoder fact its pixels need that the
     /// catalog's header facts lack (used when `info` is `None`).
     pub camera_tone: Option<lightcraft_pipeline::tone::CameraTone>,
-    /// [`crate::files::RawOptions::key`] of the decoding (0 = the default decoding).
-    pub raw_key: u64,
+    /// The raw decoding it was made with (the defaults for anything not decoded from raw data).
+    pub raw: crate::files::RawOptions,
     /// A smart preview standing in for an original that could not be read: at most
     /// [`SourceLevel::Preview`] pixels, never the original's own.
     pub proxy: bool,
@@ -138,7 +138,7 @@ pub struct DecodedSource {
 
 impl DecodedSource {
     pub fn new(image: Arc<RgbFrame>, info: Option<SourceInfo>) -> Self {
-        DecodedSource { image, info, camera_tone: None, raw_key: 0, proxy: false }
+        DecodedSource { image, info, camera_tone: None, raw: Default::default(), proxy: false }
     }
 
     /// What to render these pixels against: the decoder's facts, else `header` (the catalog's)
@@ -183,6 +183,9 @@ pub enum SourceRef {
         opts: crate::files::RawOptions,
         loader: FileLoaderWith,
         fallback: Option<std::path::PathBuf>,
+        /// The photo's cached source decoded with these options at another white balance: what a
+        /// draft render shows while the white balance is dragged ([`RenderJob::draft`]).
+        stand_in: Option<Box<DecodedSource>>,
     },
 }
 
@@ -216,9 +219,9 @@ impl SourceRef {
                     (r, _) => r,
                 };
             }
-            SourceRef::RawFile { path, max_edge, opts, loader, fallback } => {
+            SourceRef::RawFile { path, max_edge, opts, loader, fallback, .. } => {
                 let r = loader(path, *max_edge, opts)
-                    .map(|(image, info)| DecodedSource { raw_key: opts.key(), ..DecodedSource::new(Arc::new(image), Some(info)) });
+                    .map(|(image, info)| DecodedSource { raw: *opts, ..DecodedSource::new(Arc::new(image), Some(info)) });
                 return match (r, fallback) {
                     #[cfg(not(target_arch = "wasm32"))]
                     (Err(e), Some(sp)) if crate::smart::is_valid(sp) => crate::smart::load(sp).map_err(|e2| format!("{e}; smart preview: {e2}")),
@@ -374,13 +377,12 @@ impl MediaCache {
     }
 
     fn get_source(&mut self, id: PhotoId, level: SourceLevel) -> Option<DecodedSource> {
-        self.get_source_keyed(id, level, 0)
+        self.cached_source(id, level).filter(|s| s.proxy || s.raw.is_default())
     }
 
-    /// A cached source decoded with raw options `key` ([`crate::files::RawOptions::key`]), or a
-    /// smart preview (decoded once, the same under any options).
-    fn get_source_keyed(&mut self, id: PhotoId, level: SourceLevel, key: u64) -> Option<DecodedSource> {
-        let s = match level {
+    /// The photo's cached source at `level`, whatever it was decoded with.
+    fn cached_source(&mut self, id: PhotoId, level: SourceLevel) -> Option<DecodedSource> {
+        match level {
             SourceLevel::Thumb => self.thumbs.get(&id).cloned(),
             SourceLevel::Preview => self.previews.iter_mut().find(|e| e.0 == id).map(|e| {
                 e.2 = lightcraft_preview::next_tick();
@@ -390,8 +392,7 @@ impl MediaCache {
                 e.2 = lightcraft_preview::next_tick();
                 e.1.clone()
             }),
-        };
-        s.filter(|s| s.proxy || s.raw_key == key)
+        }
     }
 
     /// The facts of photo `id`'s cached sources: the decoder's when one has them, else `header`
@@ -461,15 +462,17 @@ impl MediaCache {
     }
 
     pub fn source_ref(&mut self, p: &Photo, level: SourceLevel) -> SourceRef {
-        // a raw decoded with the photo's Raw Processing options (the default decoding: key 0)
+        // a raw decoded with the photo's Raw Processing options; a smart preview serves any
         let opts = crate::files::RawOptions::of_source(p.develops_raw(), &p.develop);
-        if let Some(a) = self.get_source_keyed(p.id, level, opts.key()) {
-            return SourceRef::Loaded(Box::new(a));
+        let cached = self.cached_source(p.id, level);
+        if let Some(a) = cached.as_ref().filter(|a| a.proxy || a.raw == opts) {
+            return SourceRef::Loaded(Box::new(a.clone()));
         }
+        let stand_in = cached.filter(|a| crate::files::RawOptions { white: opts.white, ..a.raw } == opts).map(Box::new);
         let r = self.source_ref_default(p, level);
         match (r, &self.file_loader_with) {
             (SourceRef::File { path, max_edge, fallback, .. }, Some(l)) if !opts.is_default() => {
-                SourceRef::RawFile { path, max_edge, opts, loader: l.clone(), fallback }
+                SourceRef::RawFile { path, max_edge, opts, loader: l.clone(), fallback, stand_in }
             }
             (r, _) => r,
         }
@@ -570,11 +573,18 @@ pub struct RenderResult {
 }
 
 impl RenderJob {
-    /// Render at draft quality (interactive drags). Gets its own result key.
+    /// Render at draft quality (interactive drags). Gets its own result key. A raw whose white
+    /// balance moved renders from its source at the earlier white, which differs little but in its
+    /// clipped highlights, instead of decoding the file again on every step of the drag.
     pub fn draft(mut self) -> Self {
         if self.request.quality != Quality::Draft {
             self.request.quality = Quality::Draft;
             self.key ^= 0x9e37_79b9_7f4a_7c15;
+        }
+        if let SourceRef::RawFile { stand_in, .. } = &mut self.source
+            && let Some(source) = stand_in.take()
+        {
+            self.source = SourceRef::Loaded(source);
         }
         self
     }

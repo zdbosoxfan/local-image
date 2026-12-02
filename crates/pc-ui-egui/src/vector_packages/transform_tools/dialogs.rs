@@ -160,7 +160,7 @@ impl State {
                     }
                 }
             } else if changed {
-                self.generation = self.generation.wrapping_add(1) | (1 << 59);
+                self.generation = self.generation.wrapping_add(1);
                 if dialog.preview {
                     match dialog.request(self.preferences.options.clone(), false).and_then(|c| engine::prepare(s, &c).map_err(|e| e.to_string())) {
                         Ok(p) => {

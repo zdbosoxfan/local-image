@@ -258,7 +258,7 @@ pub(super) fn clean(trace: &mut Trace, options: &Options, pixels: &[u8], scale: 
         if path == original {
             continue;
         }
-        if super::topology::crosses(&path, cancel)? {
+        if crate::topology::crosses(&path, cancel)? {
             stats.rejected_paths += 1;
             continue;
         }

@@ -1040,7 +1040,7 @@ fn skin_tone_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSett
                     app.ui.tool = if picking { String::new() } else { "skinTone".into() };
                     app.ui.point_color_mask = target.mask_id();
                 }
-                ui.label("Pick Skin Reference");
+                ui.label(li_i18n::library::t("Pick Skin Reference"));
             });
             if let Some(reference) = d.skin_tone.reference {
                 ui.horizontal(|ui| {
@@ -1058,7 +1058,7 @@ fn skin_tone_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSett
                     });
                 });
             } else {
-                ui.label(RichText::new("Pick a skin tone on the photo to enable").font(t.font(11.0)).color(t.text_label));
+                ui.label(RichText::new(li_i18n::library::t("Pick a skin tone on the photo to enable")).font(t.font(11.0)).color(t.text_label));
             }
         });
         for id in ["skinTone.uniformity", "skinTone.lightness", "skinTone.hueRange", "skinTone.chromaRange", "skinTone.lightnessRange"] {

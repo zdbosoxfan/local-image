@@ -5,8 +5,11 @@
 //! cargo run -p li-ai --example mock_comfy -- 8199 /tmp/li-models
 //! LOCAL_IMAGE_COMFY=127.0.0.1:8199 LOCAL_IMAGE_TEST_DOWNLOAD_HOST=127.0.0.1:8199 \
 //!   LOCAL_IMAGE_HF_BASE=http://127.0.0.1:8199/hf LOCAL_IMAGE_CIVITAI_BASE=http://127.0.0.1:8199/civitai \
-//!   LOCAL_IMAGE_MANAGER_LIST=http://127.0.0.1:8199/manager/model-list.json local-image
+//!   LOCAL_IMAGE_MANAGER_LIST=http://127.0.0.1:8199/manager/model-list.json cargo run -p local-image
 //! ```
+//!
+//! Model installs from the mock need a debug build of the app: release builds ignore
+//! `LOCAL_IMAGE_TEST_DOWNLOAD_HOST`.
 //!
 //! The optional folder is listed as ComfyUI's model folder, so installs from the Model Browser
 //! show up (set Local AI › Model folder to the same path).

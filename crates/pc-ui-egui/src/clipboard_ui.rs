@@ -303,6 +303,21 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
     #[test]
+    fn pasting_a_copied_file_that_fails_to_decode_reports_why() {
+        let path = std::env::temp_dir().join(format!("li-clipboard-broken-{}.png", std::process::id()));
+        let bytes = b"\x89PNG\r\n\x1a\nnot a png";
+        std::fs::write(&path, bytes).unwrap();
+        let name = path.to_string_lossy().into_owned();
+        let decode_error = photocraft_io::import(&name, bytes).err().unwrap().to_string();
+        let source = name.clone();
+        let mut app = PhotocraftApp::new(Session::new(), Services { clipboard_get_files: Some(Box::new(move || vec![source.clone()])), ..Default::default() });
+        let pending = app.run("edit.paste", json!({})).unwrap();
+        let error = app.session.wait_job(photocraft_engine::jobs::JobId(pending["job"].as_u64().unwrap())).unwrap_err().to_string();
+        std::fs::remove_file(path).unwrap();
+        let file_name = std::path::Path::new(&name).file_name().unwrap().to_string_lossy();
+        assert!(error.contains(&*file_name) && error.contains(&decode_error), "{error}");
+    }
+    #[test]
     fn clipboard_colour_dialog_visual_and_keyboard_flow() {
         use egui::accesskit::Role;
         use egui_kittest::{Harness, kittest::Queryable};

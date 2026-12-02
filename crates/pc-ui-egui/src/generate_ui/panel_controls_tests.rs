@@ -288,7 +288,7 @@ fn sf07_completion_does_not_change_canvas_and_insert_requires_document() {
     let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let _reset = Reset;
     let (mut app, entry) = fixture();
-    app.session.close(0);
+    app.session.close(0).unwrap();
     for group in [Group::Color, Group::Properties, Group::Layers] {
         app.ui.dock.set_collapsed(group, true);
     }

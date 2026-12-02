@@ -9,7 +9,7 @@ use photocraft_engine::{
     EngineError, Result, Session,
     vector_packages::mesh::{self as engine, Commit, Gesture, Hooks, Options},
 };
-use photocraft_vector::mesh_paint::CompiledMesh;
+use photocraft_vector::mesh_paint::{CompiledMesh, Mesh};
 use serde_json::json;
 
 #[derive(Clone, Debug)]
@@ -126,7 +126,7 @@ impl State {
                 if photocraft_vector::fill_rasterizer(&shape.path, photocraft_vector::DEFAULT_TOLERANCE).render(rect).first().is_none_or(|a| *a <= 0.) {
                     continue;
                 }
-                let mesh = CompiledMesh::new(&e.mesh.geometry(), &shape.path, st.doc.bounds()).map_err(error)?;
+                let mesh = CompiledMesh::new(&Mesh::from(&e.mesh), &shape.path, st.doc.bounds()).map_err(error)?;
                 if let Some((r, c, u, v)) = mesh.locate(at) {
                     found = Some((e.layer, r, c, u, v));
                     break;
@@ -389,7 +389,7 @@ impl State {
             let Some(mesh) = mesh else {
                 continue;
             };
-            let mesh = mesh.geometry();
+            let mesh = Mesh::from(&mesh);
             mesh.validate().map_err(error)?;
             let line = egui::Stroke::new(1., egui::Color32::from_rgb(230, 80, 190));
             for r in 0..mesh.rows {

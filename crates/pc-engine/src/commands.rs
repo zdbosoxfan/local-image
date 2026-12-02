@@ -371,7 +371,7 @@ fn build() -> Vec<CommandSpec> {
         ),
         cmd!("file.close", "Close", ["File"], Some("Cmd+W"), r##"{"document":index?}"##, has_doc, |s, p| {
             let i = p.get("document").and_then(Value::as_u64).map(|v| v as usize).or(s.active_index()).ok_or(EngineError::NoDocument)?;
-            crate::file_cmds::close_document(s, i, p).ok_or(EngineError::NoDocument)?;
+            crate::file_cmds::close_document(s, i, p)?.ok_or(EngineError::NoDocument)?;
             Ok(Value::Null)
         }),
         // Edit
@@ -1435,5 +1435,20 @@ mod layer_delete_last_tests {
         assert_eq!(st.doc.layers.len(), 1);
         assert!(st.doc.layer(top).is_none());
         assert_eq!(st.active_layer, Some(st.doc.layers[0].id));
+    }
+}
+
+#[cfg(test)]
+mod parse_hex_tests {
+    use super::parse_hex;
+
+    #[test]
+    fn signs_and_other_non_hex_characters_are_rejected() {
+        for bad in ["#+f+f+f", "+f+f+f+f", "#-f0000", "#gg0000", "#0f0f+f"] {
+            assert_eq!(parse_hex(bad), None, "{bad:?} is not hex digits");
+        }
+        let g = 15.0 / 255.0;
+        assert_eq!(parse_hex("#0f0f0f"), Some([g, g, g, 1.0]));
+        assert_eq!(parse_hex("#0f0f0fff"), Some([g, g, g, 1.0]));
     }
 }

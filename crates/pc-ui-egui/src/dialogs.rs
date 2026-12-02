@@ -220,8 +220,8 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
                         }
                         ui.add_space(8.0);
                         match chosen {
-                            "contributors" => crate::credits::contributors_ui(ui),
-                            "models" => crate::credits::models_ui(ui),
+                            "contributors" => crate::attributions::contributors(app, ui),
+                            "models" => crate::attributions::models(ui),
                             "attributions" => crate::attributions::about(app, ui),
                             _ => {
                                 ui.label(tl!("Local Image — an open-source, native image editor written in Rust."));
@@ -398,7 +398,7 @@ pub fn title(d: &Dialog) -> String {
 pub fn cancel(app: &mut PhotocraftApp, id: u64) -> Option<crate::state::Dialog> {
     let dialog = app.ui.close_dialog(id)?;
     if dialog.fields.contains_key("__export") {
-        crate::export_dialog::cancel(app);
+        crate::export_dialog::complete(app);
     }
     crate::prefs_ui::cancel(app, &dialog.fields);
     Some(dialog)

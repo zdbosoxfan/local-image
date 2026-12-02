@@ -10,19 +10,46 @@ use anyhow::{Context, Result, bail};
 
 use super::Upstream;
 
+/// Whether `id` is git's all-zero object id, which stands for no blob (an added or deleted side).
+pub(super) fn is_null_oid(id: &str) -> bool {
+    id.bytes().all(|b| b == b'0')
+}
+
 pub(super) fn git(dir: &Path) -> Command {
     let mut c = Command::new("git");
     c.arg("-C").arg(dir);
     c
 }
 
-/// Runs git in `dir` and returns its trimmed stdout; failure is an error carrying git's message.
-pub(super) fn git_out(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = git(dir).args(args).output().context("could not run git")?;
+/// Runs `cmd`, git in `dir`, with `args` and returns its stdout; failure is an error carrying
+/// git's message.
+fn stdout(mut cmd: Command, dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let out = cmd.args(args).output().context("could not run git")?;
     if !out.status.success() {
         bail!("git -C {} {}: {}", dir.display(), args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(out.stdout)
+}
+
+/// Runs git in `dir` and returns its trimmed stdout; failure is an error carrying git's message.
+pub(super) fn git_out(dir: &Path, args: &[&str]) -> Result<String> {
+    Ok(String::from_utf8_lossy(&stdout(git(dir), dir, args)?).trim().to_string())
+}
+
+/// Runs git in the clone `dir` without downloading an object the blob-less clone lacks (see
+/// `resolve_commit`): a missing object is an error, and offline runs stay offline.
+pub(super) fn git_cached(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let mut cmd = git(dir);
+    cmd.env("GIT_NO_LAZY_FETCH", "1");
+    stdout(cmd, dir, args)
+}
+
+/// `git ls-remote <args>` that fails instead of asking for credentials when a repository is
+/// private, renamed or gone.
+pub(super) fn ls_remote(dir: &Path, args: &[&str]) -> Result<String> {
+    let mut cmd = git(dir);
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    Ok(String::from_utf8_lossy(&stdout(cmd, dir, &[&["ls-remote"], args].concat())?).into_owned())
 }
 
 /// Runs `cmd` with `input` on its stdin and collects its output.
@@ -71,15 +98,15 @@ pub(super) fn off_main(clone: &Path, upstream: &Upstream, sha: &str) -> Result<O
 }
 
 /// Whether `rev` of `repo` has a file or directory at `path` (`""` is the root). It reads trees
-/// only: `cat-file -e` would download a file's blob in a blob-less clone.
+/// only: `cat-file -e` would download a file's blob in a blob-less clone. A `rev` git cannot
+/// read is an error, not an absent path.
 pub(super) fn has_path(repo: &Path, rev: &str, path: &str) -> Result<bool> {
     let mut ls = vec!["ls-tree", "-z", rev];
     let path = path.trim_end_matches('/');
     if !path.is_empty() {
         ls.extend(["--", path]);
     }
-    let out = git(repo).args(&ls).stderr(Stdio::null()).output().context("could not run git")?;
-    Ok(out.status.success() && !out.stdout.is_empty())
+    Ok(!git_out(repo, &ls)?.is_empty())
 }
 
 /// Whether any parent of `commit` holds `path`.
@@ -160,7 +187,7 @@ pub(super) fn prefetch<'a>(clone: &Path, ids: impl IntoIterator<Item = &'a str>)
     let promisors = git(clone).args(["config", "--get-regexp", r"^remote\..*\.promisor$"]).output().context("could not run git")?;
     let promisors = String::from_utf8_lossy(&promisors.stdout);
     let Some(remote) = promisors.lines().find_map(|line| line.strip_prefix("remote.")?.strip_suffix(".promisor true")) else { return Ok(()) };
-    let ids: BTreeSet<&str> = ids.into_iter().filter(|id| !id.bytes().all(|b| b == b'0')).collect();
+    let ids: BTreeSet<&str> = ids.into_iter().filter(|id| !is_null_oid(id)).collect();
     let wanted: String = ids.iter().map(|id| format!("{id}\n")).collect();
     let present =
         output_with_stdin(git(clone).env("GIT_NO_LAZY_FETCH", "1").args(["cat-file", "--batch-check=%(objectname) %(objecttype)"]), wanted.into_bytes())?;
@@ -201,9 +228,13 @@ pub(super) fn files_under(repo: &Path, rev: &str, dir: &str) -> Result<Vec<Strin
     Ok(git_out(repo, &ls)?.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect())
 }
 
-/// Path under `prefix` → blob id, for the committed tree `rev` of `repo`.
+/// Path under `prefix` (`""` is the root) → blob id, for the committed tree `rev` of `repo`.
 pub(super) fn tree_blobs(repo: &Path, rev: &str, prefix: &str) -> Result<BTreeMap<String, String>> {
-    let out = git(repo).args(["ls-tree", "-r", "-z", rev, "--", prefix]).output()?;
+    let mut ls = vec!["ls-tree", "-r", "-z", rev];
+    if !prefix.is_empty() {
+        ls.extend(["--", prefix]);
+    }
+    let out = git(repo).args(&ls).output()?;
     if !out.status.success() {
         bail!("git ls-tree {rev} {prefix} in {}: {}", repo.display(), String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -218,6 +249,15 @@ pub(super) fn tree_blobs(repo: &Path, rev: &str, prefix: &str) -> Result<BTreeMa
         }
     }
     Ok(blobs)
+}
+
+/// Writes `contents` into `repo`'s object store as a blob, unreachable until used, and returns its id.
+pub(super) fn write_blob(repo: &Path, contents: Vec<u8>) -> Result<String> {
+    let out = output_with_stdin(git(repo).args(["hash-object", "-w", "--stdin"]), contents)?;
+    if !out.status.success() {
+        bail!("git hash-object in {}: {}", repo.display(), String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// The contents of blobs `ids` of `repo`, read through one `git cat-file --batch`.

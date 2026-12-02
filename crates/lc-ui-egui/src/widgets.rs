@@ -70,9 +70,8 @@ pub fn preview_only_variant(reason: &str) -> &str {
 
 /// What a preview-only raw means for the user (see `Photo::preview_only`).
 pub fn preview_only_explanation(reason: &str) -> String {
-    format!(
-        "Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, \
-         which already includes the camera's picture style (e.g. Monochrome) and white balance.",
+    li_i18n::tr_format!(
+        "Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.",
         preview_only_variant(reason)
     )
 }
@@ -390,7 +389,12 @@ pub fn flyout_row(ui: &mut Ui, id: &str, title: &str, icon: Icon, open: bool) ->
 /// A small bordered text button, retaining translation and automation IDs.
 pub fn text_button(ui: &mut Ui, id: &str, label: &str, active: bool) -> Response {
     let label = if id.starts_with("labelSet-") { label } else { li_i18n::library::t(label) };
-    let response = li_ui_kit::widgets::selection(ui, label, active, li_ui_kit::widgets::SelectionStyle::Text, None);
+    name_button(ui, id, label, active)
+}
+
+/// [`text_button`] for user text such as a person's name: shown as written, never translated.
+pub fn name_button(ui: &mut Ui, id: &str, name: &str, active: bool) -> Response {
+    let response = li_ui_kit::widgets::selection(ui, name, active, li_ui_kit::widgets::SelectionStyle::Text, None);
     register(ui.ctx(), format!("button:{id}"), response.rect);
     response
 }

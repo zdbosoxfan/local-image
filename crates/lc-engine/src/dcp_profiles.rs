@@ -318,9 +318,6 @@ fn read_profile(path: &Path) -> Parsed {
     let id = format!("dcp:{:016x}", hash_bytes(&bytes));
     Parsed::Camera(ProfileInfo { id, name, group: group.into(), model: p.model.clone(), path: path.to_path_buf() }, Arc::new(p))
 }
-pub fn apply(raw: &mut RawImage) {
-    apply_selected(raw, 0);
-}
 pub fn apply_selected(raw: &mut RawImage, key: u64) {
     if key == 1 {
         raw.color.profile = Default::default();
@@ -416,7 +413,7 @@ mod tests {
         read_paths(&files, left_out)
     }
     #[test]
-    fn colorprofiles_explicit_folder_survives_a_full_system_profile_scan() {
+    fn explicit_folder_survives_a_full_system_profile_scan() {
         let dir = std::env::temp_dir().join(format!("lc-profile-priority-{}", std::process::id()));
         let standard = dir.join("a-system");
         let chosen = dir.join("z-chosen");
@@ -435,7 +432,7 @@ mod tests {
     /// Adobe's macOS install holds ~450 MB of lens profiles and ~870 MB of camera profiles, with
     /// LensProfiles sorting after CameraProfiles and Camera/<model> alternates after Adobe Standard.
     #[test]
-    fn colorprofiles_adobe_standard_survives_lens_profiles_and_camera_alternates() {
+    fn adobe_standard_survives_lens_profiles_and_camera_alternates() {
         let dir = std::env::temp_dir().join(format!("lc-profile-budgets-{}", std::process::id()));
         let standard = dir.join("CameraProfiles/Adobe Standard");
         let alternates = dir.join("CameraProfiles/Camera/Nikon D7500");
@@ -456,7 +453,7 @@ mod tests {
     }
 
     #[test]
-    fn colorprofiles_recursive_read_only_registry_preserves_alternates() {
+    fn recursive_read_only_registry_preserves_alternates() {
         let dir = std::env::temp_dir().join(format!("lc-colorprofiles-{}", std::process::id()));
         let nested = dir.join("CameraProfiles/Camera/Nikon");
         std::fs::create_dir_all(&nested).unwrap();
@@ -492,7 +489,7 @@ mod tests {
     /// The key changes only with the files the budgets let through, and not with where the folder
     /// is mounted, so a library on a shared drive keeps its cache across machines.
     #[test]
-    fn colorprofiles_cache_key_follows_the_read_files_not_the_mount_point() {
+    fn cache_key_follows_the_read_files_not_the_mount_point() {
         let dir = std::env::temp_dir().join(format!("lc-profile-key-{}", std::process::id()));
         let (mac, linux, unread) = (dir.join("Volumes/share/CameraRaw"), dir.join("mnt/share/CameraRaw"), dir.join("unread"));
         let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
@@ -516,7 +513,7 @@ mod tests {
     /// same-model alternates, a file duplicated between the chosen folder and a system root, and
     /// lens profiles for one lens.
     #[test]
-    fn colorprofiles_background_read_matches_a_synchronous_read() {
+    fn background_read_matches_a_synchronous_read() {
         let dir = std::env::temp_dir().join(format!("lc-profile-background-{}", std::process::id()));
         let (system, chosen) = (dir.join("system"), dir.join("chosen"));
         let alternates = system.join("CameraProfiles/Camera/Nikon D7500");
@@ -569,7 +566,7 @@ mod tests {
     /// Serializes the tests that replace the process-wide scan.
     static SCAN_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
     #[test]
-    fn colorprofiles_configure_reads_unchanged_folders_once() {
+    fn configure_reads_unchanged_folders_once() {
         let _turn = SCAN_TURN.lock().unwrap_or_else(PoisonError::into_inner);
         configure("");
         let first = scan();
@@ -580,7 +577,7 @@ mod tests {
     }
 
     #[test]
-    fn colorprofiles_a_replaced_scan_is_not_read_in_the_background() {
+    fn a_replaced_scan_is_not_read_in_the_background() {
         let _turn = SCAN_TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let old = Arc::new(Scan::new(Vec::new()));
         *SCAN.write().unwrap_or_else(PoisonError::into_inner) = Some(old.clone());
@@ -591,7 +588,7 @@ mod tests {
 
     /// cache_key() or a lookup before configure() must not leave the parse to the first lookup.
     #[test]
-    fn colorprofiles_a_scan_made_before_configure_is_read_in_the_background() {
+    fn a_scan_made_before_configure_is_read_in_the_background() {
         let _turn = SCAN_TURN.lock().unwrap_or_else(PoisonError::into_inner);
         *SCAN.write().unwrap_or_else(PoisonError::into_inner) = None;
         cache_key();
@@ -605,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn colorprofiles_selection_reaches_color_model_and_cache_keys() {
+    fn selection_reaches_color_model_and_cache_keys() {
         let d = Dcp::parse(include_bytes!("../../lc-raw/data/dcp/NIKON_D7500.dcp")).unwrap();
         let mut reg = Registry::default();
         for (id, name, scale) in [("dcp:a", "Adobe Standard", 1.0), ("dcp:b", "Camera Portrait", 1.2)] {
@@ -668,7 +665,7 @@ mod tests {
     /// DNG: total exposure = BaselineExposure + the selected profile's BaselineExposureOffset. A
     /// DNG's embedded-profile offset must not survive a switch to another profile.
     #[test]
-    fn colorprofiles_selection_replaces_the_embedded_exposure_offset() {
+    fn selection_replaces_the_embedded_exposure_offset() {
         let d = Dcp::parse(include_bytes!("../../lc-raw/data/dcp/NIKON_D7500.dcp")).unwrap();
         let mut reg = Registry::default();
         for (id, offset) in [("dcp:minus", -0.2), ("dcp:none", 0.0)] {
@@ -720,7 +717,7 @@ mod tests {
     /// that look up the profiles while the background reader parses them must not leave that parse
     /// without a worker.
     #[test]
-    fn colorprofiles_lookups_on_every_rayon_worker_do_not_stall_the_background_parse() {
+    fn lookups_on_every_rayon_worker_do_not_stall_the_background_parse() {
         let dir = std::env::temp_dir().join(format!("lc-profile-starve-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // Two files: rayon runs a one-item par_iter inline, without handing any of it to the pool.

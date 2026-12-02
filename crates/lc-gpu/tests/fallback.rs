@@ -1,4 +1,4 @@
-//! Issue #78: a GPU render that cannot be trusted — over the device's buffer limits, a device
+//! A GPU render that cannot be trusted — over the device's buffer limits, a device
 //! error, work that silently did not run — must come back as `None` (the caller renders on the
 //! CPU) with the reason recorded, never as an image of zeros. One test, sequential: the fatal
 //! faults pause GPU use until automatic recovery.
@@ -99,8 +99,8 @@ fn failed_gpu_renders_fall_back_with_a_reason() {
     std::thread::sleep(std::time::Duration::from_millis(4100));
     ok("after automatic device-error recovery");
 
-    // the per-pixel work never runs (a driver dropping a submission without an error): before
-    // the fix this came back as a fully black image
+    // the per-pixel work never runs (a driver dropping a submission without an error): this
+    // must not come back as a fully black image
     lightcraft_gpu::inject_fault(Fault::DropWork);
     assert!(lightcraft_gpu::render(&src, &info, &s, &req, None).is_none(), "an unwritten image must not be returned");
     let why = lightcraft_gpu::last_fallback().unwrap_or_default();

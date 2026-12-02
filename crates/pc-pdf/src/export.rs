@@ -13,7 +13,8 @@ use photocraft_doc::{BlendMode, Document, Fill, FillRule, Layer, LayerContent, L
 use photocraft_export_common::validate::Preflight;
 use photocraft_export_common::{
     Clipping, clipping_base_independent, clipping_end, clipping_source_eligible, closed_isolated_group, effect_margin, in_clipping_chain,
-    mask_allocation_bytes, normalized_fill, painted_shapes, partial_backdrop_dependency, path_error, soft_mask_sampling_canvas,
+    mask_allocation_bytes, normalized_fill, painted_shapes, partial_backdrop_dependency, pass_through_needs_backdrop, path_error, rect_path,
+    soft_mask_sampling_canvas,
 };
 use photocraft_geom::Rect;
 use serde::{Deserialize, Serialize};
@@ -462,18 +463,7 @@ impl Writer<'_, '_, '_> {
                             "Unsupported compositing was embedded only within its closed isolated group; outside artwork remains native.",
                         );
                     }
-                    inside && !local
-                        || g.isolation == photocraft_doc::GroupIsolation::NonIsolated
-                        || unsupported
-                        || g.isolation == photocraft_doc::GroupIsolation::Auto
-                            && l.blend == BlendMode::PassThrough
-                            && !closed_isolated_group(l)
-                            && (l.opacity != 1.0
-                                || l.mask.as_ref().is_some_and(|m| m.enabled)
-                                || l.vector_mask.as_ref().is_some_and(|m| m.enabled)
-                                || l.vector.clip.is_some()
-                                || photocraft_compose::effects::has_effects(l))
-                            && !pass_through_matches_isolated(&g.children)
+                    inside && !local || g.isolation == photocraft_doc::GroupIsolation::NonIsolated || unsupported || pass_through_needs_backdrop(l)
                 }
                 _ => unsupported,
             }
@@ -817,14 +807,6 @@ fn rule(r: FillRule) -> krilla::paint::FillRule {
         FillRule::EvenOdd => krilla::paint::FillRule::EvenOdd,
     }
 }
-fn rect_path(r: Rect) -> Path {
-    Path::new(vec![photocraft_doc::Subpath::polygon(&[
-        (r.x0 as f64, r.y0 as f64),
-        (r.x1 as f64, r.y0 as f64),
-        (r.x1 as f64, r.y1 as f64),
-        (r.x0 as f64, r.y1 as f64),
-    ])])
-}
 fn pdf_path(p: &Path) -> Option<krilla::geom::Path> {
     let mut b = PathBuilder::new();
     for sub in &p.subpaths {
@@ -866,27 +848,6 @@ fn draw_image(s: &mut Surface<'_>, pixels: Vec<u8>, rect: Rect) -> Result<()> {
     s.draw_image(krilla::image::Image::from_rgba8(pixels, rect.width(), rect.height()), size);
     s.pop();
     Ok(())
-}
-
-fn pass_through_matches_isolated(children: &[Layer]) -> bool {
-    children.iter().filter(|l| l.visible).all(|l| {
-        l.excluded_channels == 0
-            && l.blend_if.is_default()
-            && !photocraft_compose::effects::has_effects(l)
-            && photocraft_compose::text_gamma(l) == 1.0
-            && match &l.content {
-                LayerContent::Adjustment(_) => false,
-                LayerContent::Group(g) => {
-                    g.isolation != photocraft_doc::GroupIsolation::NonIsolated
-                        && match l.blend {
-                            BlendMode::Normal => true,
-                            BlendMode::PassThrough => pass_through_matches_isolated(&g.children),
-                            _ => false,
-                        }
-                }
-                _ => l.blend == BlendMode::Normal,
-            }
-    })
 }
 
 #[cfg(test)]

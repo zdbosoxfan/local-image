@@ -1,5 +1,5 @@
-//! Type layers in the real-file corpus (`corpus/psd`, gitignored; feature `corpus`, fetched by
-//! `cargo xtask corpus --all`; a missing corpus fails).
+//! Type layers in the real-file corpus (`corpus/psd`, not committed; feature `corpus`, copied in by
+//! hand; a missing corpus fails).
 //!
 //! For every text layer: the TySh/EngineData model must parse (text, fonts, sizes, colours,
 //! runs), the `TySh` must survive a PSD round trip byte-for-byte, and our engine's re-render is
@@ -37,7 +37,7 @@ fn alpha(s: &Surface, r: Rect) -> Vec<f32> {
 #[test]
 fn corpus_text_layers() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/psd");
-    assert!(root.is_dir(), "{} is missing: run `cargo xtask corpus --all`", root.display());
+    assert!(root.is_dir(), "{} is missing: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", root.display());
     let mut files = Vec::new();
     crate::common::collect_psd_files(&root, &mut files);
     files.sort();
@@ -118,7 +118,7 @@ fn corpus_text_layers() {
 #[test]
 fn corpus_tysh_lossless() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/psd/ag-psd/read-write/text/src.psd");
-    let bytes = std::fs::read(&root).unwrap_or_else(|e| panic!("{}: {e}: run `cargo xtask corpus --all`", root.display()));
+    let bytes = std::fs::read(&root).unwrap_or_else(|e| panic!("{}: {e}: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", root.display()));
     let doc = photocraft_io::import("src.psd", &bytes).unwrap().document;
     let out = photocraft_io::export(&doc, "out.psd", &Default::default()).unwrap().bytes;
     let find = |b: &[u8]| {

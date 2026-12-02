@@ -54,6 +54,12 @@ All notable changes to Local Image are recorded here. The format follows
   written to a photo's edit, so photos on it move to Profile Curve and change only where a DCP with
   a curve is picked; photos set to Sigmoid or Camera keep them. Soft Film chosen from now on is
   kept. The Settings > Import default look keeps the value it is set to.
+- Raw photos rebuild clipped highlights at the white balance you set instead of the camera's
+  as-shot one, so a blown highlight stays white after a large correction (a tungsten shot set to
+  daylight, say) instead of taking on a cast. Setting the white balance decodes the raw again;
+  while you drag Temperature or Tint the preview keeps the earlier highlights until you let go.
+  AI Denoise results are kept across white balance changes, with the highlights of the white they
+  were made at.
 
 ### Fixed
 

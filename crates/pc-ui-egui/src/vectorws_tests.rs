@@ -126,28 +126,15 @@ fn vectorws_release_commands_visible_and_execute_existing_eligible_operations() 
 #[test]
 #[ignore = "physical RTX 5090 Vulkan screenshots; run explicitly"]
 fn vectorws_rtx5090_workspace_screens_and_interactive_frames() {
-    use eframe::{
-        egui_wgpu::{WgpuSetup, WgpuSetupCreateNew},
-        wgpu,
-    };
+    use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
     use egui_kittest::kittest::Queryable;
     let _gate = crate::gpu_test_support::lock();
     let mut create = WgpuSetupCreateNew::without_display_handle();
-    create.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
+    create.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
     create.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
-        let adapter = adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == wgpu::Backend::Metal && i.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    i.name.contains("RTX 5090") && i.backend == wgpu::Backend::Vulkan && i.device_type == wgpu::DeviceType::DiscreteGpu
-                }
-            })
-            .ok_or("RTX 5090 Vulkan required")?;
+        let adapter = li_testkit::gpu::select_adapter(adapters)?;
         eprintln!("vectorws physical GPU: {:?}", adapter.get_info());
-        Ok(adapter.clone())
+        Ok(adapter)
     }));
     let mut setup = WgpuSetup::CreateNew(create);
     crate::gpu_canvas::use_adapter_limits(&mut setup);

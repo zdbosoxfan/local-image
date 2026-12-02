@@ -32,7 +32,7 @@ fn fixture(keymap: Keymap) -> Host {
 }
 fn ui(ui: &mut egui::Ui, host: &mut Host) {
     host.tools.frame(&host.session, ui.ctx(), true);
-    host.tools.shortcuts(&mut host.session, ui.ctx(), host.keymap, true);
+    host.tools.shortcuts(ui.ctx(), host.keymap, true);
     egui::CentralPanel::default().show(ui, |ui| {
         ui.horizontal(|ui| host.tools.context_bar(ui, &mut host.session));
         let (response, painter) = ui.allocate_painter(egui::vec2(180., 180.), egui::Sense::click_and_drag());

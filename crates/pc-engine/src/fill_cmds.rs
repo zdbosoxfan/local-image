@@ -169,11 +169,9 @@ fn read_rgba(src: &Surface, area: Rect, purpose: &str) -> Result<Vec<[f32; 4]>> 
     Ok(px)
 }
 
-/// The selection filled from its surroundings (`photocraft_algo::content_aware`), as straight
 /// The automatic Content-Aware sampling margin around `hole`: three quarters of its larger side,
 /// at least 32 pixels. Worked out in u64 because a loaded document can declare a selection whose
-/// extent times three overflows u32 (upstream 3ac39e1e, #963); a margin beyond i32 saturates, as
-/// `Rect::inflate` does.
+/// extent times three overflows u32 (#963); a margin beyond i32 saturates, as `Rect::inflate` does.
 pub(crate) fn sampling_margin(hole: Rect) -> i32 {
     let ext = u64::from(hole.width().max(hole.height()));
     i32::try_from(ext * 3 / 4).unwrap_or(i32::MAX).max(32)
@@ -190,6 +188,7 @@ pub(crate) fn window_size(window: Rect) -> Result<(usize, usize)> {
     Ok((w as usize, h as usize))
 }
 
+/// The selection filled from its surroundings (`photocraft_algo::content_aware`), as straight
 /// RGBA over the sampling window. Only the selected pixels are used.
 fn content_aware(surf: &Surface, sel: &Surface, canvas: Rect, opts: &FillOptions) -> Result<Source> {
     let hole_bounds = sel.content_bounds().intersect(&canvas);
@@ -262,7 +261,7 @@ fn blend_into(surf: &mut Surface, area: Rect, source: &Source, sel: Option<&Surf
     let push = |entry| done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(entry);
     let blended = tiles.into_par_iter().try_for_each(|(tc, tile)| -> Result<()> {
         let tr = tc.rect().intersect(&area);
-        let mask = sel.map(|m| Mask { bytes: m.tile(tc).map_or(m.default_bytes(), |t| t.bytes()), fmt: m.format(), origin: tc.rect() });
+        let mask = sel.map(|m| Mask::of(m, tc));
         if let Some(s) = &solid
             && tr == tc.rect()
             && mask.as_ref().is_none_or(|m| m.full(tr))
@@ -489,43 +488,7 @@ mod tests {
         assert!(close(px(&s, 17, 12), [0x33 as f32 / 255.0, 0x66 as f32 / 255.0, 0x99 as f32 / 255.0, 1.0]), "{:?}", px(&s, 17, 12));
     }
 
-    /// `cargo test -p photocraft-engine --release --lib fill_cmds::tests::timing_24mp -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn timing_24mp() {
-        let mut s = Session::new();
-        s.execute("file.new", json!({"width": 6000, "height": 4000, "background": "white"})).unwrap();
-        s.execute("layer.new.layer", json!({})).unwrap();
-        s.execute(CMD, json!({"contents": "white"})).unwrap();
-        let time = |s: &mut Session, label: &str, p: Value| {
-            let mut v = Vec::new();
-            for i in 0..5 {
-                let mut p = p.clone();
-                if p.get("contents").is_none() {
-                    p["color"] = json!(if i % 2 == 0 { "#336699" } else { "#996633" });
-                }
-                let t = std::time::Instant::now();
-                s.execute(CMD, p).unwrap();
-                v.push(t.elapsed().as_secs_f64() * 1000.0);
-            }
-            v.sort_by(f64::total_cmp);
-            println!("{label:<48} median {:>8.1} ms  min {:>8.1} ms", v[2], v[0]);
-        };
-        time(&mut s, "colour, no selection", json!({}));
-        time(&mut s, "colour, preserve transparency", json!({"preserveTransparency": true}));
-        time(&mut s, "colour 50% multiply", json!({"opacity": 50, "mode": "multiply"}));
-        s.execute("select.rect", json!({"x": 100, "y": 100, "width": 5000, "height": 3000})).unwrap();
-        time(&mut s, "colour, 15 MP rectangle selection", json!({}));
-        s.execute("select.deselect", json!({})).unwrap();
-        // The old per-pixel f32 path, for comparison.
-        let st = s.active().unwrap();
-        let mut surf = st.doc.layer(st.active_layer.unwrap()).unwrap().surface().unwrap().clone();
-        let t = std::time::Instant::now();
-        crate::pixels::fill_surface(&mut surf, Rect::new(0, 0, 6000, 4000), [0.2, 0.4, 0.6, 1.0], None, false).unwrap();
-        println!("{:<48} {:>8.1} ms", "old fill_surface, no selection", t.elapsed().as_secs_f64() * 1000.0);
-    }
-
-    /// Scale, mirror and rotation adaptation reach the sampler (upstream 4875f94e, d3392e61):
+    /// Scale, mirror and rotation adaptation reach the sampler:
     /// each result matches `content_aware::fill` with that option, not the default fill.
     #[test]
     fn content_aware_geometric_options_reach_the_sampler() {
@@ -622,7 +585,7 @@ mod tests {
     }
 
     /// Content-Aware fill on a selection whose extent overflows the sampling-window arithmetic
-    /// (upstream 3ac39e1e, #963) returns the size error and leaves the document and history untouched.
+    /// (#963) returns the size error and leaves the document and history untouched.
     #[test]
     fn content_aware_huge_extent_is_an_error() {
         // Largest extent whose `ext * 3` still fits in u32.

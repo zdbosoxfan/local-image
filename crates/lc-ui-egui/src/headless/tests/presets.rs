@@ -73,3 +73,34 @@ fn preset_amount_disappears_after_an_unrelated_edit() {
     h.step();
     assert!(!h.app.widgets.iter().any(|(id, _)| id == "slider:presetAmount"), "a later edit owns undo");
 }
+
+/// Tab, Space, Cmd+A, a typed value and Enter replace the preset Amount as one commit.
+#[test]
+fn typed_preset_amount_commits_once() {
+    let mut h = demo([1400.0, 900.0]);
+    let t = Duration::from_secs(10);
+    h.request("ui.set", json!({"view": "detail"}), t);
+    h.request("engine.execute", json!({"command": "panel.presets"}), t);
+    h.settle(SETTLE);
+    assert_eq!(h.request("ui.clickWidget", json!({"id": "preset:lc.warm-glow"}), t)["ok"], true);
+    h.step();
+    let key = |h: &mut Headless, params: serde_json::Value| assert_eq!(h.request("ui.key", params, t)["ok"], true);
+    let amount_focused = |h: &Headless| {
+        let amount = h.app.widgets.iter().rev().find(|(id, _)| id == "value:presetAmount").expect("Amount value box").1;
+        let focused = h.view.ctx.memory(|memory| memory.focused());
+        focused.and_then(|id| h.view.ctx.read_response(id)).is_some_and(|response| response.rect == amount)
+    };
+    for _ in 0..256 {
+        if amount_focused(&h) {
+            break;
+        }
+        key(&mut h, json!({"key": "tab"}));
+    }
+    assert!(amount_focused(&h), "Tab reaches the Amount value box");
+    key(&mut h, json!({"key": "space"}));
+    key(&mut h, json!({"key": "a", "cmd": true}));
+    assert_eq!(h.request("ui.text", json!({"text": "75"}), t)["ok"], true);
+    let commits = h.app.session.commits();
+    key(&mut h, json!({"key": "enter"}));
+    assert_eq!(h.app.session.commits(), commits + 1, "Amount keyboard replacement");
+}

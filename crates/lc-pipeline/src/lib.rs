@@ -99,6 +99,12 @@ pub struct ClipConfidence {
     #[serde(serialize_with = "serialize_clip_runs", deserialize_with = "deserialize_clip_runs")]
     pub data: Vec<f32>,
 }
+impl ClipConfidence {
+    /// Non-empty and `data` holds exactly `width * height` values, without overflow.
+    pub fn is_valid(&self) -> bool {
+        self.width > 0 && self.height > 0 && self.width.checked_mul(self.height) == Some(self.data.len())
+    }
+}
 // Lossless runs keep the mostly-unclipped sensor plane small in smart-preview headers.
 fn serialize_clip_runs<S: serde::Serializer>(data: &[f32], serializer: S) -> Result<S::Ok, S::Error> {
     use serde::Serialize;
@@ -763,7 +769,7 @@ pub fn render_checked(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings, re
     if let Some(proof) = &req.proof {
         proof.try_params(req.space)?;
     }
-    Ok(render_impl(Src::Borrowed(src), info, s, req, None, primary::DEFAULT_HS_METHOD))
+    Ok(render_impl(Src::Borrowed(src), info, s, req, None))
 }
 
 /// [`render`], reusing the intermediate results in `cache`.
@@ -782,7 +788,7 @@ pub fn render_cached_checked(
     if let Some(proof) = &req.proof {
         proof.try_params(req.space)?;
     }
-    Ok(render_impl(Src::Shared(src), info, s, req, Some(cache), primary::DEFAULT_HS_METHOD))
+    Ok(render_impl(Src::Shared(src), info, s, req, Some(cache)))
 }
 
 fn empty_render() -> Rendered {
@@ -791,24 +797,12 @@ fn empty_render() -> Rendered {
     Rendered { image, histogram, deep: None }
 }
 
-/// Internal evaluation harness entry point; never persisted in photo settings.
-pub fn render_hs_candidate(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings, req: &RenderRequest, method: primary::HsMethod) -> Rendered {
-    render_impl(Src::Borrowed(src), info, s, req, None, method)
-}
-
 enum Src<'a> {
     Borrowed(&'a RgbFrame),
     Shared(&'a Arc<RgbFrame>),
 }
 
-fn render_impl(
-    src: Src<'_>,
-    info: &SourceInfo,
-    s: &DevelopSettings,
-    req: &RenderRequest,
-    cache: Option<&StageCache>,
-    hs_method: primary::HsMethod,
-) -> Rendered {
+fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &RenderRequest, cache: Option<&StageCache>) -> Rendered {
     // `Instant::now()` panics on wasm32-unknown-unknown: only read the clock when profiling.
     let lap = |what: &str, t: &mut Option<std::time::Instant>| {
         if let Some(t) = t {
@@ -839,7 +833,7 @@ fn render_impl(
     if stack_settings.is_some() {
         plan.settings = Cow::Owned(layers::background(&plan.settings));
     }
-    let stack_base_key = layers::background_key(&plan, info, req.quality, hs_method);
+    let stack_base_key = layers::background_key(&plan, info, req.quality);
     let Plan { w, h, px_per_long, src_long, geo, lin_key, .. } = plan;
     let frame = plan.frame.clone();
     let s = &*plan.settings;
@@ -866,13 +860,13 @@ fn render_impl(
         }
     };
     lap("wb/spots/nr", &mut t);
-    let primary_key = primary::key_for(&plan, info, hs_method);
+    let primary_key = primary::key(&plan, info);
     let primary = if primary::active(&plan.settings) {
         match cached.as_ref().and_then(|e| e.primary.clone()).filter(|(key, _)| *key == primary_key) {
             Some(p) => Some(p),
             None => {
                 let proxy = if primary::needs_proxy(&plan.settings) { primary::proxy_for(src_img, info, &plan) } else { RgbFrame::new(0, 0) };
-                Some((primary_key, Arc::new(primary::process(&lin, &proxy, info, &plan, hs_method))))
+                Some((primary_key, Arc::new(primary::process(&lin, &proxy, info, &plan))))
             }
         }
     } else {
@@ -895,7 +889,7 @@ fn render_impl(
     lap("prepare", &mut t);
     let result = if let Some(original) = &stack_settings {
         let layers::Stacked { image, background_renders: background, layer_renders: layers, masks, diagnostic } =
-            layers::stack(&prep, &plan, original, info, req, hs_method, stack_base_key, &mut stack_cache);
+            layers::stack(&prep, &plan, original, info, req, stack_base_key, &mut stack_cache);
         if let Some(c) = cache {
             *c.stack_renders.lock().unwrap_or_else(|e| e.into_inner()) = (background, layers);
         }
@@ -1018,7 +1012,7 @@ pub fn skin_reference_sample(
     lin_cpu(&mut img, info, &plan);
     if primary::active(&plan.settings) {
         let proxy = if primary::needs_proxy(&plan.settings) { primary::proxy_for(src, info, &plan) } else { RgbFrame::new(0, 0) };
-        img = primary::process(&img, &proxy, info, &plan, primary::DEFAULT_HS_METHOD);
+        img = primary::process(&img, &proxy, info, &plan);
     }
     let q = plan.frame.norm_to_out(plan.w, plan.h).apply(p);
     if q.x < 0. || q.y < 0. || q.x >= plan.w as f64 || q.y >= plan.h as f64 {

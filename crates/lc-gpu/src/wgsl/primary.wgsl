@@ -7,7 +7,6 @@ fn primary_log(v: vec3<f32>) -> f32 {
     let n=max(rms(v),1e-7); let mx=max(max(v.x,v.y),v.z); let t=sstep(0.0,3.0,log2(n/0.18));
     return log2(max(n+(mx-n)*t,1e-7)/0.18);
 }
-fn tg(v: f32) -> f32 {return 1.6*pf(1u)*sstep(0.0,4.0,v)+1.8*pf(2u)*(1.0-sstep(-6.0,0.0,v));}
 @compute @workgroup_size(256)
 fn p_scale(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgroups) ng: vec3<u32>) {
     let i=lin_index(g,ng); if(i>=pu(0u)) {return;} put_rgb(i,rgb_a(i)*pf(1u));
@@ -29,10 +28,6 @@ fn p_log(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgroups) ng
 @compute @workgroup_size(256)
 fn p_biased(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgroups) ng: vec3<u32>) {
     let i=lin_index(g,ng); if(i>=pu(0u)) {return;} out[i]=max(rms(rgb_a(i)),0.0)+0.004;
-}
-@compute @workgroup_size(256)
-fn p_lum(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgroups) ng: vec3<u32>) {
-    let i=lin_index(g,ng); if(i>=pu(0u)) {return;} out[i]=exp(a[i]*0.6931471805599453)*0.18;
 }
 // Exact upstream corner-aligned interpolation, including repeated last-pixel weights.
 fn interp_a(i: u32,ch: u32) -> f32 {
@@ -159,10 +154,6 @@ fn p_gain_apply(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgro
 @compute @workgroup_size(256)
 fn p_band(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgroups) ng: vec3<u32>) {
     let i=lin_index(g,ng); if(i>=pu(0u)) {return;} out[i]=clamp(log2(max(a[i],1e-7)/max(b[i],1e-7)),-0.5,0.5);
-}
-@compute @workgroup_size(256)
-fn p_eigf_gain(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgroups) ng: vec3<u32>) {
-    let i=lin_index(g,ng); if(i>=pu(0u)) {return;} out[i]=0.25*tg(log2(max(a[i]/0.18,1e-7)))+0.5*tg(log2(max(b[i]/0.18,1e-7)))+0.25*tg(log2(max(c[i]/0.18,1e-7)));
 }
 // vkdt local-Laplacian stencil path: ceil-sized levels, replicated edges, down to 1 pixel.
 fn coarse_b(x: i32,y: i32,w: u32,h: u32,ch: u32,nc: u32) -> f32 {return b[(u32(clamp(y,0,i32(h)-1))*w+u32(clamp(x,0,i32(w)-1)))*nc+ch];}

@@ -199,11 +199,17 @@ fn io(e: std::io::Error) -> CatalogError {
     CatalogError::Io(e.to_string())
 }
 
-/// One log line (without the newline) for op number `seq`.
-pub fn encode_record(seq: u64, op: &Op) -> String {
-    let body = serde_json::to_string(op).unwrap_or_default();
+fn unwritable(e: serde_json::Error) -> CatalogError {
+    CatalogError::Invalid(format!("can't be written: {e}"))
+}
+
+/// One log line (without the newline) for op number `seq`. An op that can't be serialized is an
+/// error, never an empty body: logged, that would read as a newer version's change and the next
+/// open would refuse the library.
+pub fn encode_record(seq: u64, op: &Op) -> Result<String> {
+    let body = serde_json::to_string(op).map_err(unwritable)?;
     let crc = crc32fast::hash(body.as_bytes());
-    format!("{{\"seq\":{seq},\"crc\":{crc},\"op\":{body}}}")
+    Ok(format!("{{\"seq\":{seq},\"crc\":{crc},\"op\":{body}}}"))
 }
 
 /// Parse one log line (without the newline). `None` if it's malformed, the CRC doesn't match, or
@@ -512,7 +518,8 @@ impl Journal {
         // one (a log without a snapshot is refused as the earliest builds' format).
         if fresh && j.write_refusal.is_none() {
             // tiny: written directly, not counted as a compaction
-            let empty = format!("{{\"format\":\"{FORMAT}\",\"version\":{VERSION},\"seq\":0,\"catalog\":{}}}\n", catalog.to_snapshot());
+            let body = serde_json::to_string(&catalog).map_err(unwritable)?;
+            let empty = format!("{{\"format\":\"{FORMAT}\",\"version\":{VERSION},\"seq\":0,\"catalog\":{body}}}\n");
             j.store.write_atomic(SNAPSHOT, empty.as_bytes()).map_err(io)?;
         }
         if let Some(reason) = &j.write_refusal {
@@ -541,7 +548,7 @@ impl Journal {
         let mut seq = self.seq;
         for op in ops {
             seq = seq.checked_add(1).ok_or_else(|| CatalogError::Corrupt(format!("{LOG}: op counter overflow")))?;
-            buf.push_str(&encode_record(seq, op));
+            buf.push_str(&encode_record(seq, op)?);
             buf.push('\n');
         }
         if self.tail_dirty {

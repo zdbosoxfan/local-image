@@ -1,6 +1,6 @@
 [package]
 name = "li-attributions"
-description = "The Attributions page (Settings, Preferences, About): what Local Image uses from other projects, with their licences"
+description = "The Attributions page (Settings, Preferences, About) and the About credits: what Local Image uses from other projects, with their licences, and who built it"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,8 +11,10 @@ workspace = true
 
 [dependencies]
 egui = { workspace = true }
+li-i18n = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
 [build-dependencies]
 serde_json = { workspace = true }
+toml = "1"

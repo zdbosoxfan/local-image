@@ -105,7 +105,7 @@ fn develop_open_job_matches_the_synchronous_document_and_link() {
     assert!(matches!(s.start(OPEN_JOB, photo.params()).unwrap(), Started::Done(_)));
     assert_eq!(work_count_on_thread(), count);
     assert_eq!(s.documents().len(), 1);
-    // The worker result also agrees with the old direct IO import's pixels.
+    // The worker result agrees with a direct develop_with_settings call.
     let imported = photocraft_io::raw::develop_with_settings("camera.dng", &photo.bytes, &json!({})).unwrap();
     assert!(max_pixel_diff(&actual, &imported.document) <= RENDER_PARITY);
 }

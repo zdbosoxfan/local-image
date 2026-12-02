@@ -110,15 +110,6 @@ pub enum RawFormat {
     OtherTiff,
 }
 
-impl RawFormat {
-    /// Whether [`decode`] supports this container (possibly not every compression inside it).
-    pub fn is_supported(self) -> bool {
-        // Every recognized container is attempted by the native decoder or rawler. Unknown bodies
-        // and codec variants still return Unsupported from decode/probe_info.
-        true
-    }
-}
-
 /// Recognise a raw file from its first bytes / TIFF structure.
 pub fn probe(bytes: &[u8]) -> Option<RawFormat> {
     if bytes.len() >= 12 && &bytes[4..12] == b"ftypcrx " {

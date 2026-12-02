@@ -247,18 +247,6 @@ pub fn tint(mut c: Color, percent: f32) -> Result<Color, String> {
 pub fn warning(feature: &str, message: impl Into<String>) -> VectorWarning {
     VectorWarning { feature: feature.into(), object: None, message: message.into() }
 }
-/// PSD always stores resolved plain colours; a PDF adapter opts in only when it actually
-/// emits Separation colour spaces, never merely because spot flags are available.
-pub fn export_warnings(book: &SwatchBook, separations: bool) -> Vec<VectorWarning> {
-    let mut out = Vec::new();
-    if !book.links.is_empty() {
-        out.push(warning("global-colours", "Global colour links are resolved to local colours in this export"));
-    }
-    if !separations && book.swatches.iter().any(|w| w.spot) {
-        out.push(warning("spot-colours", "Spot colours are exported as process colours; no Separation plates"));
-    }
-    out
-}
 pub fn import_ase(bytes: &[u8], limits: ImportLimits) -> Result<(SwatchBook, Vec<VectorWarning>), String> {
     if bytes.len() > limits.bytes {
         return Err("palette import byte budget exceeded".into());
@@ -374,7 +362,7 @@ mod tests {
         assert_eq!(book, serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap());
     }
     #[test]
-    fn ase_adapter_groups_and_losses_are_explicit() {
+    fn ase_roundtrip_keeps_groups_and_global_spot_flags() {
         let mut book = SwatchBook::default();
         book.groups.push(SwatchGroup { id: 1, name: "Brand".into() });
         book.swatches.push(Swatch {
@@ -388,8 +376,6 @@ mod tests {
         });
         let exported = export_ase(&book).unwrap();
         assert_eq!(import_ase(&exported.bytes, ImportLimits::default()).unwrap().0, book);
-        assert_eq!(export_warnings(&book, false)[0].feature, "spot-colours");
-        assert!(export_warnings(&book, true).is_empty());
     }
     #[test]
     fn duplicate_maximum_utf16_name_stays_valid() {

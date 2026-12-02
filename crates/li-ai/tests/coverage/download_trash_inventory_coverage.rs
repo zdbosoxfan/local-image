@@ -11,7 +11,7 @@ use li_ai::download::{
     allow_test_host, hash_file, host_allowed, human_bytes, listed_file, missing_files, removal_plan, remove_listed_file, target_path, verify_existing,
 };
 use li_ai::inventory::{family_of, identify_file, label_for, listed_as_model_but_lora, pattern_matches, scan};
-use li_ai::trash::{available, deletion_date, encode_path, home_trash, move_to_trash};
+use li_fs::trash::{available, deletion_date, encode_path, home_trash, move_to_trash};
 
 use crate::support::TempDir;
 

@@ -5,19 +5,17 @@ use photocraft_doc::Path;
 use photocraft_pathops::{self as ops, geom::ParamCurve};
 use std::collections::{BTreeMap, BTreeSet};
 
-impl Signature {
-    pub fn validate(&self) -> Result<()> {
-        if self.boundary.is_empty()
-            || self.boundary.len() > MAX_SEGMENTS
-            || self.members.len() > super::MAX_SOURCES
-            || self.boundary.iter().any(|b| b.source == 0 || b.segment >= MAX_SEGMENTS || b.subpath >= MAX_SEGMENTS)
-            || self.members.windows(2).any(|w| w[0] >= w[1])
-            || self.boundary.windows(2).any(|w| w[0] >= w[1])
-        {
-            return Err(error("invalid region signature"));
-        }
-        Ok(())
+pub fn validate(signature: &Signature) -> Result<()> {
+    if signature.boundary.is_empty()
+        || signature.boundary.len() > MAX_SEGMENTS
+        || signature.members.len() > super::MAX_SOURCES
+        || signature.boundary.iter().any(|b| b.source == 0 || b.segment >= MAX_SEGMENTS || b.subpath >= MAX_SEGMENTS)
+        || signature.members.windows(2).any(|w| w[0] >= w[1])
+        || signature.boundary.windows(2).any(|w| w[0] >= w[1])
+    {
+        return Err(error("invalid region signature"));
     }
+    Ok(())
 }
 fn boundary(path: &Path, inputs: &[ops::Shape], oriented: bool) -> Result<Vec<Boundary>> {
     let geometry = inputs.iter().map(|s| (s.key, ops::to_geometry(&s.path))).collect::<Vec<_>>();
@@ -49,13 +47,13 @@ pub fn face(region: &ops::Region, inputs: &[ops::Shape]) -> Result<Signature> {
     members.sort_unstable();
     members.dedup();
     let out = Signature { members, boundary: boundary(&region.path, inputs, true)?, branch: 0 };
-    out.validate()?;
+    validate(&out)?;
     Ok(out)
 }
 pub fn edge(path: &Path, source: u64, inputs: &[ops::Shape]) -> Result<Signature> {
     let input = inputs.iter().find(|s| s.key == source).ok_or_else(|| error("edge source missing"))?;
     let out = Signature { members: vec![source], boundary: boundary(path, std::slice::from_ref(input), false)?, branch: 0 };
-    out.validate()?;
+    validate(&out)?;
     Ok(out)
 }
 /// Different pieces of the same source segment use their order along that source.
