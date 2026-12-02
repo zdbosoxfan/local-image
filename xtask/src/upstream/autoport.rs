@@ -126,12 +126,21 @@ fn rust_diff(root: &Path) -> Result<PathBuf> {
 
 /// Holds the run lock until dropped; the OS releases it when a run dies.
 fn lock(root: &Path) -> Result<File> {
+    hold_lock(root, File::try_lock)
+}
+
+/// Holds the run lock shared, as a preview does: previews run together, runs wait for none.
+fn lock_shared(root: &Path) -> Result<File> {
+    hold_lock(root, File::try_lock_shared)
+}
+
+fn hold_lock(root: &Path, take: fn(&File) -> std::result::Result<(), TryLockError>) -> Result<File> {
     let path = root.join(LOCK);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let file = File::options().create(true).truncate(false).write(true).open(&path).with_context(|| path.display().to_string())?;
-    match file.try_lock() {
+    match take(&file) {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => bail!("another auto-port run holds {}", path.display()),
         Err(TryLockError::Error(e)) => Err(e).with_context(|| path.display().to_string()),
@@ -231,14 +240,9 @@ fn enter_branch(root: &Path, upstream: &Upstream) -> Result<(String, String)> {
     let key = upstream.key;
     let branch = format!("auto-port/{key}");
     let base = git_out(root, &["rev-parse", "--verify", &format!("{BASE}^{{commit}}")])?;
-    let tip = git_out(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).ok();
-    let tested = match tip {
-        Some(tip) if is_ancestor(root, &base, &tip)? => {
+    let tested = match resume_point(root, key, &base)? {
+        Some(tested) => {
             git_out(root, &["checkout", "--quiet", &branch])?;
-            let tested = match git_out(root, &["rev-parse", "--verify", "--quiet", &tested_ref(key)]) {
-                Ok(tested) if is_ancestor(root, &base, &tested)? && is_ancestor(root, &tested, "HEAD")? => tested,
-                _ => base.clone(),
-            };
             let made = git_out(root, &["log", "--format=%s", &format!("{tested}..HEAD")])?;
             let ours = |subject: &str| subject.starts_with(&format!("Port {key} ")) || subject == record_subject(upstream);
             if let Some(other) = made.lines().find(|s| !ours(s)) {
@@ -247,13 +251,27 @@ fn enter_branch(root: &Path, upstream: &Upstream) -> Result<(String, String)> {
             reset_hard(root, &tested)?;
             tested
         }
-        _ => {
+        None => {
             git_out(root, &["checkout", "--quiet", "-B", &branch, &base])?;
             base.clone()
         }
     };
     git_out(root, &["update-ref", &tested_ref(key), &tested])?;
     Ok((base, tested))
+}
+
+/// The commit a run continues `auto-port/<key>` from: the branch's last tested commit when the
+/// branch descends from `base` (`base` itself when it has none), or None when the run cuts the
+/// branch again from `base`.
+fn resume_point(root: &Path, key: &str, base: &str) -> Result<Option<String>> {
+    let Ok(tip) = git_out(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/auto-port/{key}")]) else { return Ok(None) };
+    if !is_ancestor(root, base, &tip)? {
+        return Ok(None);
+    }
+    Ok(Some(match git_out(root, &["rev-parse", "--verify", "--quiet", &tested_ref(key)]) {
+        Ok(tested) if is_ancestor(root, base, &tested)? && is_ancestor(root, &tested, &tip)? => tested,
+        _ => base.to_string(),
+    }))
 }
 
 /// Moves the branch and the tree to `commit`; anything left over is an error.
@@ -396,8 +414,8 @@ fn held(root: &Path, verdict: &Verdict, retried: Option<&str>, gpu: bool) -> Res
 }
 
 /// Where commit `sha` that changed `files` lands in our tree by the map alone: the paths of ours
-/// they route to.
-fn landing(map: &PathMap, clone: &Path, sha: &str, files: &[(char, String)]) -> Result<Vec<String>> {
+/// they route to, and the packages those are in.
+fn lands(root: &Path, map: &PathMap, clone: &Path, sha: &str, files: &[(char, String)]) -> Result<(Vec<String>, Vec<String>)> {
     let moved_since = |at: &str| is_ancestor(clone, at, sha);
     let mut ours = BTreeSet::new();
     for (_, path) in files {
@@ -405,7 +423,9 @@ fn landing(map: &PathMap, clone: &Path, sha: &str, files: &[(char, String)]) -> 
             ours.insert(to);
         }
     }
-    Ok(ours.into_iter().collect())
+    let ours: Vec<String> = ours.into_iter().collect();
+    let packages = guards::touched(root, &ours.iter().map(String::as_str).collect::<Vec<_>>(), None)?.packages.into_iter().collect();
+    Ok((ours, packages))
 }
 
 /// How a batch of kept ports fared.
@@ -822,9 +842,7 @@ fn run_json<'a>(
                 } else {
                     let files: Vec<(char, String)> =
                         raw_changes(clone, &w.sha, None)?.into_iter().map(|(status, path, ..)| (status.chars().next().unwrap_or('?'), path)).collect();
-                    let ours = landing(map, clone, &w.sha, &files)?;
-                    let packages = guards::touched(root, &ours.iter().map(String::as_str).collect::<Vec<_>>(), None)?.packages.into_iter().collect();
-                    (ours, packages)
+                    lands(root, map, clone, &w.sha, &files)?
                 };
                 let (sha, subject, date) = (&w.sha, &w.subject, &w.date);
                 RunCommit { sha, subject, date, result, reason, detail, ours, packages, commit: None, tested: Vec::new(), untested_upstream_tests: &[] }

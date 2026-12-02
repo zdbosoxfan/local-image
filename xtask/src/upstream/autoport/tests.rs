@@ -496,9 +496,11 @@ fn a_preview_predicts_what_the_run_leaves_and_writes_nothing() -> Result<()> {
     }
 
     // A change of ours to a file a commit lands on is judged again, not read from the cache.
+    // Main moves on without the run's branch, so the next run cuts it again from main.
     git(&f.ours, &["checkout", "--quiet", "main"]);
     write_file(&f.ours, "crates/pc-algo/src/sharpen.rs", &lines("s", &[(2, "s 2 ours")]));
     commit_all(&f.ours, "Our sharpen start");
+    git(&f.ours, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let again = f.preview()?;
     assert_eq!(listed(&again, "expect")[0], expected(&clean, "review", "conflict"));
     Ok(())
@@ -536,5 +538,58 @@ fn the_run_json_has_every_field_the_updater_window_reads() -> Result<()> {
     assert_eq!(run["commits"][3]["detail"], "photocraft-algo::sharpen_keeps_edges");
     assert!(run["commits"][3]["commit"].is_null());
     assert!(run["generated"].as_str().is_some_and(|g| g.len() == 20 && g.ends_with('Z')), "{}", run["generated"]);
+    Ok(())
+}
+
+#[test]
+fn a_preview_continues_after_the_ports_waiting_on_the_auto_port_branch() -> Result<()> {
+    let f = Fixture::new("auto-port-preview-pending");
+    let [clean, merged, conflicting, breaking, dependent] = five_commits(&f);
+    f.auto_port(&mut FakeChecks::default())?;
+    let preview = f.preview()?;
+    let shas: Vec<String> = listed(&preview, "expect").into_iter().map(|(sha, ..)| sha).collect();
+    assert_eq!(shas, [conflicting, breaking, dependent], "the ports of {clean} and {merged} wait on the branch");
+    assert_eq!(preview["behind"].as_u64(), Some(3));
+    Ok(())
+}
+
+/// Upstream renamed sharpen.rs into filters/ before the cutoff, so a fix to it is placed only by
+/// following that rename back to our sharpen.rs, which a run leaves for review.
+fn moved_sharpen(f: &Fixture) -> String {
+    std::fs::create_dir_all(f.clone.join("crates/algo/src/filters")).unwrap();
+    std::fs::rename(f.clone.join("crates/algo/src/sharpen.rs"), f.clone.join("crates/algo/src/filters/sharpen.rs")).unwrap();
+    let moved = commit_all(&f.clone, "Move sharpen under filters");
+    f.set_cutoff(&moved);
+    f.upstream("crates/algo/src/filters/sharpen.rs", &lines("s", &[(3, "s 3 fixed")]), "Fix filtered sharpen")
+}
+
+#[test]
+fn a_cached_verdict_that_followed_a_rename_is_judged_again_when_our_tree_changes() -> Result<()> {
+    let f = Fixture::new("auto-port-preview-traced");
+    let fix = moved_sharpen(&f);
+    assert_eq!(listed(&f.preview()?, "expect"), [(fix.clone(), "review".to_string(), "followed".to_string())]);
+
+    // With our own copy at the upstream's new path, nothing is followed.
+    write_file(&f.ours, "crates/pc-algo/src/filters/sharpen.rs", &lines("s", &[]));
+    commit_all(&f.ours, "Take the filtered sharpen");
+    assert_eq!(listed(&f.preview()?, "expect"), [(fix, "update".to_string(), String::new())]);
+    Ok(())
+}
+
+#[test]
+fn a_preview_places_a_new_lineage_file_in_a_directory_an_earlier_predicted_port_adds() -> Result<()> {
+    let f = Fixture::new("auto-port-preview-lineage");
+    let base = git(&f.clone, &["rev-parse", "HEAD"]);
+    let map = std::fs::read_to_string(f.ours.join("docs/upstream-paths.toml"))?;
+    let lineage = format!("[photocraft.lineage]\n\"crates/core/\" = {{ from = \"crates/algo/\", since = \"{base}\" }}\n");
+    write_file(&f.ours, "docs/upstream-paths.toml", &(map + &lineage));
+    f.set_cutoff(&base);
+    let added = f.upstream("crates/algo/src/sub/x.rs", "x\n", "Add sub x");
+    let followed = f.upstream("crates/core/src/sub/y.rs", "y\n", "Add sub y in core");
+
+    let update = |sha: &String| (sha.clone(), "update".to_string(), String::new());
+    assert_eq!(listed(&f.preview()?, "expect"), [update(&added), update(&followed)]);
+    let (report, needs_help) = f.auto_port(&mut FakeChecks::default())?;
+    assert!(!needs_help, "the run ports both, as predicted:\n{report}");
     Ok(())
 }

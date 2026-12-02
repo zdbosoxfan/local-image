@@ -4,7 +4,10 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// How long Cancel waits after asking a command to stop before killing it.
+const KILL_AFTER: Duration = Duration::from_secs(10);
 
 /// One command line, run in `dir`. With `capture` its standard output is returned instead of
 /// logged (the preview JSON); standard error always goes to the log.
@@ -75,17 +78,26 @@ impl System for Host {
                 }
                 Ok(text)
             });
-            let mut cancelled = false;
+            let mut stopped: Option<Instant> = None;
+            let mut killed = false;
             let status = loop {
                 if let Some(status) = child.try_wait()? {
                     break status;
                 }
-                if !cancelled && cancel.load(Ordering::Relaxed) {
-                    cancelled = true;
-                    stop(&mut child)?;
+                match stopped {
+                    None if cancel.load(Ordering::Relaxed) => {
+                        stopped = Some(Instant::now());
+                        signal(&mut child, "TERM")?;
+                    }
+                    Some(at) if !killed && at.elapsed() > KILL_AFTER => {
+                        killed = true;
+                        signal(&mut child, "KILL")?;
+                    }
+                    _ => {}
                 }
                 std::thread::sleep(Duration::from_millis(100));
             };
+            let cancelled = stopped.is_some();
             let stdout = out.join().expect("the output reader does not panic")?;
             Ok(Finished { code: status.code(), stdout, cancelled })
         })
@@ -104,13 +116,20 @@ impl System for Host {
     }
 }
 
+/// Sends `name` (TERM, KILL) to the child's process group. A group that has already ended is
+/// no error.
 #[cfg(unix)]
-fn stop(child: &mut std::process::Child) -> io::Result<()> {
-    Command::new("kill").args(["-TERM", "--", &format!("-{}", child.id())]).status().map(drop)
+fn signal(child: &mut std::process::Child, name: &str) -> io::Result<()> {
+    let status = Command::new("kill").args([&format!("-{name}"), "--", &format!("-{}", child.id())]).status()?;
+    if status.success() || child.try_wait()?.is_some() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("kill -{name} of process group {} ended with {status}", child.id())))
+    }
 }
 
 #[cfg(not(unix))]
-fn stop(child: &mut std::process::Child) -> io::Result<()> {
+fn signal(child: &mut std::process::Child, _name: &str) -> io::Result<()> {
     child.kill()
 }
 

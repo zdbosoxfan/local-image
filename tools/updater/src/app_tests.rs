@@ -1,5 +1,6 @@
 use super::*;
 use crate::system::fake::Fake;
+use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::time::Duration;
@@ -8,10 +9,14 @@ use std::time::Duration;
 /// it exists; `free_gb` is what the disk probe reports, and with `hold` every command runs until
 /// it is cancelled.
 fn window(free_gb: u64, hold: bool) -> (Harness<'static, Updater>, Arc<Fake>) {
+    window_on(include_str!("../tests/fixtures/preview.json"), free_gb, hold)
+}
+
+fn window_on(preview: &str, free_gb: u64, hold: bool) -> (Harness<'static, Updater>, Arc<Fake>) {
     let mut fake = Fake::new("", Some(free_gb << 30));
     fake.hold = hold;
     let fake = Arc::new(fake);
-    let preview = report::parse_preview(include_str!("../tests/fixtures/preview.json")).unwrap();
+    let preview = report::parse_preview(preview).unwrap();
     let settings = Settings { checkout: env!("CARGO_MANIFEST_DIR").into(), ..Settings::default() };
     let app = Updater::new(settings, PathBuf::from("/repo"), fake.clone(), Some(preview));
     // Fonts take effect on the frame after they are set, so the first frame only styles.
@@ -93,6 +98,7 @@ fn confirm_dialog_says_what_happens_then_auto_update_is_disabled_while_running()
     harness.run_steps(2);
     assert!(disabled(&harness, "Auto update"));
     assert!(disabled(&harness, "Check for updates"));
+    assert!(harness.get_by_role_and_label(Role::TextInput, "Updater checkout").accesskit_node().is_disabled(), "the running job keeps its checkout");
     harness.get_by_label("Auto update running");
 
     harness.get_by_label("Cancel").click();
@@ -107,4 +113,27 @@ fn confirm_dialog_says_what_happens_then_auto_update_is_disabled_while_running()
     let checkout = env!("CARGO_MANIFEST_DIR");
     assert_eq!(*fake.ran.lock().unwrap(), [format!("bash /repo/scripts/auto-port-run.sh {checkout} --limit 50 --no-push")]);
     assert!(harness.state().toast.as_deref().is_some_and(|toast| toast.starts_with("Cancelled during bash")));
+}
+
+#[test]
+fn the_last_run_uses_the_same_labels_as_the_preview() {
+    let (mut harness, _) = window(500, false);
+    let runs = report::load_runs(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/reports")).unwrap();
+    harness.state_mut().set_runs(runs);
+    harness.run();
+    harness.get_by_label("Last run").click();
+    harness.run();
+    // The summary pill and the run card.
+    assert_eq!(harness.query_all_by_label("Updates cleanly: 1").count(), 2);
+    harness.get_by_label("Needs manual review: 2 (1 failed tests)");
+}
+
+#[test]
+fn an_upstream_that_could_not_be_walked_shows_its_error() {
+    let preview = r#"{"kind": "preview", "generated": "2026-12-02T07:00:00Z", "upstreams": [
+        {"repo": "lightcraft", "name": "LightCraft", "auto": true, "cutoff_date": null, "behind": null, "walked": 0, "error": "bad object 0000",
+         "counts": {"update": 0, "patch": 0, "review": 0, "skip": 0, "blocked": 0}, "commits": []}]}"#;
+    let (harness, _) = window_on(preview, 500, false);
+    harness.get_by_label("New changes: unknown");
+    harness.get_by_label("bad object 0000");
 }

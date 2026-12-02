@@ -26,8 +26,8 @@ const CONFIRM_WIDTH: f32 = 440.0;
 const SUBJECT_WIDTH: f32 = 320.0;
 const FILES_WIDTH: f32 = 240.0;
 
-pub const CONFIRM_PORT: &str = "Auto update ports the new upstream changes onto auto-port/<upstream> branches in the \
-     updater checkout and tests the packages each change touches.";
+pub const CONFIRM_PORT: &str = "Auto update drops anything a stopped run left in the updater checkout, then ports the \
+     new upstream changes onto auto-port/<upstream> branches there and tests the packages each change touches.";
 pub const CONFIRM_PUSH: &str = "Then it pushes those branches and opens or updates one draft pull request per upstream. \
      Nothing is merged: you review and merge the pull requests yourself.";
 pub const CONFIRM_NO_PUSH: &str = "Nothing is pushed and no pull request is opened: the branches stay in the updater checkout.";
@@ -96,6 +96,8 @@ pub struct Updater {
     repo: PathBuf,
     system: Arc<dyn System>,
     path_text: String,
+    /// Whether the checkout folder exists, and the free space on its disk, as last probed.
+    exists: bool,
     free_gb: Option<u64>,
     preview: Option<(Preview, Listing)>,
     runs: Option<(Vec<Run>, Listing)>,
@@ -116,6 +118,7 @@ impl Updater {
             settings,
             repo,
             system,
+            exists: false,
             free_gb: None,
             preview: None,
             runs: None,
@@ -131,7 +134,7 @@ impl Updater {
             Some(preview) => app.set_preview(preview),
             None => app.load_saved(),
         }
-        app.probe_disk();
+        app.probe();
         app
     }
 
@@ -177,15 +180,17 @@ impl Updater {
         });
     }
 
-    fn probe_disk(&mut self) {
-        self.free_gb = self.system.free_bytes(&self.checkout()).map(|bytes| bytes >> 30);
+    fn probe(&mut self) {
+        let checkout = self.checkout();
+        self.exists = checkout.is_dir();
+        self.free_gb = self.system.free_bytes(&checkout).map(|bytes| bytes >> 30);
     }
 
     /// Why Check for updates cannot start now.
     fn check_blocker(&self) -> Option<String> {
         if self.job.is_some() {
             Some("Wait for the running job to finish.".into())
-        } else if !self.checkout().is_dir() {
+        } else if !self.exists {
             Some("Create the updater checkout first.".into())
         } else {
             None
@@ -266,12 +271,14 @@ impl Updater {
                     self.tab = Tab::Results;
                     self.filter = Filter::default();
                 }
-                let text = if ran.code == 4 { "Auto update finished; some changes need manual review." } else { "Auto update finished." };
+                // The runner exits 4 for "needs review" only with --no-push; the reports say it either way.
+                let review = ran.code == 4 || self.runs.as_ref().is_some_and(|(_, listing)| listing.counts[Category::Review as usize] > 0);
+                let text = if review { "Auto update finished; some changes need manual review." } else { "Auto update finished." };
                 self.notify(text.into(), false);
             }
             Done::Created(Err(e)) | Done::Checked(Err(e)) | Done::Ran(Err(e)) => self.notify(e, true),
         }
-        self.probe_disk();
+        self.probe();
     }
 
     /// Stops a running job and waits until its commands have ended.
@@ -296,18 +303,18 @@ impl Updater {
         let Self { preview, runs, filter, .. } = self;
         let listing = if ran { runs.as_ref().map(|(_, l)| l) } else { preview.as_ref().map(|(_, l)| l) };
         if let Some(listing) = listing.filter(|l| !l.parts.is_empty()) {
-            egui::Panel::left("updater-parts").resizable(true).default_size(PARTS_WIDTH).show(ui, |ui| parts_view(ui, listing, filter, ran, &t));
+            egui::Panel::left("updater-parts").resizable(true).default_size(PARTS_WIDTH).show(ui, |ui| parts_view(ui, listing, filter, &t));
         }
         let mut open = None;
         let canvas = egui::CentralPanel::default()
             .show(ui, |ui| match (ran, &*preview, &*runs) {
                 (false, Some((preview, listing)), _) => {
                     preview_cards(ui, &preview.upstreams, &t);
-                    open = changes_view(ui, listing, filter, false, &t);
+                    open = changes_view(ui, listing, filter, &t);
                 }
                 (true, _, Some((runs, listing))) => {
                     let pull_request = run_cards(ui, runs, &t);
-                    open = changes_view(ui, listing, filter, true, &t).or(pull_request);
+                    open = changes_view(ui, listing, filter, &t).or(pull_request);
                 }
                 _ => {
                     ui.label(RichText::new("No check yet. Check for updates to see what changed upstream.").color(t.text_dim));
@@ -327,14 +334,15 @@ impl Updater {
     fn bar(&mut self, ui: &mut Ui, t: &Tokens) {
         ui.horizontal(|ui| {
             let label = ui.label("Updater checkout");
-            let edit = ui.add(TextEdit::singleline(&mut self.path_text).desired_width(PATH_WIDTH)).labelled_by(label.id);
+            // A running job keeps the checkout it started with, so the path stays until it ends.
+            let idle = self.job.is_none();
+            let edit = ui.add_enabled(idle, TextEdit::singleline(&mut self.path_text).desired_width(PATH_WIDTH)).labelled_by(label.id);
             if edit.lost_focus() && self.path_text.trim() != self.settings.checkout {
                 self.settings.checkout = self.path_text.trim().to_owned();
                 self.load_saved();
-                self.probe_disk();
+                self.probe();
             }
-            if !self.checkout().is_dir() {
-                let idle = self.job.is_none();
+            if !self.exists {
                 let create = ui.add_enabled_ui(idle, |ui| widgets::secondary_button(ui, "Create it", 0.0)).inner;
                 if widgets::disabled_reason_tooltip(create, "Wait for the running job to finish.").clicked() {
                     self.start_create(ui.ctx());
@@ -355,7 +363,7 @@ impl Updater {
             let blocker = self.update_blocker();
             let update = ui.add_enabled_ui(blocker.is_none(), |ui| widgets::primary_button(ui, "Auto update", 0.0)).inner;
             if widgets::disabled_reason_tooltip(update, blocker.as_deref().unwrap_or_default()).clicked() {
-                self.probe_disk();
+                self.probe();
                 self.confirm = true;
             }
             if let Some((preview, _)) = &self.preview {
@@ -419,7 +427,7 @@ impl Updater {
         if start {
             self.confirm = false;
             // The space may have gone while the dialog was open.
-            self.probe_disk();
+            self.probe();
             match self.update_blocker() {
                 Some(reason) => self.notify(reason, true),
                 None => self.start_update(ctx),
@@ -497,12 +505,12 @@ fn preview_cards(ui: &mut Ui, upstreams: &[Upstream], t: &Tokens) {
                         ui.label(RichText::new("manual only").color(t.text_dim));
                     }
                 });
-                let changes = plural(upstream.behind, "new change", "new changes");
+                let changes = upstream.behind.map_or_else(|| "New changes: unknown".to_owned(), |n| plural(n, "new change", "new changes"));
                 ui.label(match &upstream.cutoff_date {
                     Some(date) => format!("{changes} since {date}"),
                     None => changes,
                 });
-                if upstream.auto && upstream.walked < upstream.behind {
+                if upstream.auto && upstream.behind.is_some_and(|behind| upstream.walked < behind) {
                     ui.label(RichText::new(format!("Previewed the oldest {} of them", upstream.walked)).color(t.text_dim));
                 }
                 if let Some(error) = &upstream.error {
@@ -525,7 +533,7 @@ fn run_cards(ui: &mut Ui, runs: &[Run], t: &Tokens) -> Option<String> {
                 });
                 let counts = run.counts.by_category();
                 for category in Category::ALL {
-                    let mut text = format!("{}: {}", category.label(true), counts[category as usize]);
+                    let mut text = format!("{}: {}", category.label(), counts[category as usize]);
                     if category == Category::Review && run.counts.failed_tests > 0 {
                         text += &format!(" ({} failed tests)", run.counts.failed_tests);
                     }
@@ -544,7 +552,7 @@ fn run_cards(ui: &mut Ui, runs: &[Run], t: &Tokens) -> Option<String> {
     open
 }
 
-fn parts_view(ui: &mut Ui, listing: &Listing, filter: &mut Filter, ran: bool, t: &Tokens) {
+fn parts_view(ui: &mut Ui, listing: &Listing, filter: &mut Filter, t: &Tokens) {
     widgets::heading(ui, "Affected parts of the code", Profile::Editor, true);
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         for part in &listing.parts {
@@ -555,7 +563,7 @@ fn parts_view(ui: &mut Ui, listing: &Listing, filter: &mut Filter, ran: bool, t:
             }
             ui.horizontal_wrapped(|ui| {
                 for category in Category::ALL.into_iter().filter(|c| part.counts[*c as usize] > 0) {
-                    badge(ui, &format!("{} {}", part.counts[category as usize], category.label(ran)), category, t);
+                    badge(ui, &format!("{} {}", part.counts[category as usize], category.label()), category, t);
                 }
             });
         }
@@ -563,12 +571,12 @@ fn parts_view(ui: &mut Ui, listing: &Listing, filter: &mut Filter, ran: bool, t:
 }
 
 /// The summary and the commit table. Returns a clicked commit link.
-fn changes_view(ui: &mut Ui, listing: &Listing, filter: &mut Filter, ran: bool, t: &Tokens) -> Option<String> {
+fn changes_view(ui: &mut Ui, listing: &Listing, filter: &mut Filter, t: &Tokens) -> Option<String> {
     widgets::heading(ui, "Summary", Profile::Editor, true);
     ui.horizontal_wrapped(|ui| {
         for category in Category::ALL {
             let selected = filter.category == Some(category);
-            let label = format!("{}: {}", category.label(ran), listing.counts[category as usize]);
+            let label = format!("{}: {}", category.label(), listing.counts[category as usize]);
             if widgets::selection(ui, &label, selected, SelectionStyle::Pill, None).clicked() {
                 filter.category = (!selected).then_some(category);
             }
@@ -621,7 +629,7 @@ fn changes_view(ui: &mut Ui, listing: &Listing, filter: &mut Filter, ran: bool, 
                 row.col(|ui| {
                     ui.add(Label::new(&change.commit.subject).truncate());
                 });
-                row.col(|ui| badge(ui, change.category.label(ran), change.category, t));
+                row.col(|ui| badge(ui, change.category.label(), change.category, t));
                 row.col(|ui| {
                     ui.add(Label::new(change.commit.ours.join(", ")).truncate());
                 });

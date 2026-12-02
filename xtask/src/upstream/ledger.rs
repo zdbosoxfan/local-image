@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Serialize, Serializer};
 
-use super::git::git_out;
+use super::git::{git_out, has_path};
 use super::{UPSTREAMS, Upstream, is_full_sha, review_markers};
 use crate::attributions;
 
@@ -73,6 +73,14 @@ impl Ledger {
         };
         let rows = parse(&text).with_context(|| path.display().to_string())?;
         Ok(Ledger { path, rows })
+    }
+
+    /// The ledger as committed in `at`.
+    pub(super) fn load_at(root: &Path, upstream: &Upstream, at: &str) -> Result<Ledger> {
+        let rel = format!("docs/upstream/ledger/{}.tsv", upstream.key);
+        let text = if has_path(root, at, &rel)? { git_out(root, &["show", &format!("{at}:{rel}")])? } else { String::new() };
+        let rows = parse(&text).with_context(|| format!("{at}:{rel}"))?;
+        Ok(Ledger { path: root.join(rel), rows })
     }
 
     /// Commit → index of its newest row: the latest date, and on the same date the later line.

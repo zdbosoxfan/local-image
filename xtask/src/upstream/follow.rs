@@ -13,7 +13,7 @@ use super::git::{
     raw_changes,
 };
 use super::pathmap::{PATH_MAP, PathMap, Route};
-use super::port::{Change, Local, local_state};
+use super::port::{Change, Local, local_state_at};
 
 /// A file of the commit placed by following an upstream rename: `from`, its path in the commit,
 /// had the earlier name `before`; for a new file, `before` is the directory the upstream moved to
@@ -48,9 +48,12 @@ fn parent(path: &str) -> &str {
 /// A modified or deleted lineage file is always traced, and refused when no earlier name leads to
 /// a file of ours; a new one that follows no move needs the directory its mapped path is in, and
 /// no file of ours at that path.
-/// Adds each file it places to `followed` as it finds it.
+/// Our files are read from `our_tree`, a commit or tree of ours. Adds each file it places to `followed`
+/// as it finds it. Returns whether it looked at more of our tree than the mapped paths of the
+/// changes: earlier names or directories.
 pub(super) fn follow_renames(
     root: &Path,
+    our_tree: &str,
     clone: &Path,
     sha: &str,
     map: &PathMap,
@@ -58,15 +61,17 @@ pub(super) fn follow_renames(
     changes: &mut [Change],
     refused: &mut Vec<String>,
     followed: &mut Vec<Followed>,
-) -> Result<()> {
-    let mut moves: Vec<DirMove> = Vec::new();
+) -> Result<bool> {
+    let missing = |ours: &str| -> Result<bool> { Ok(local_state_at(root, our_tree, ours, "")? == Local::Missing) };
+    let (mut moves, mut traced): (Vec<DirMove>, bool) = (Vec::new(), false);
     for c in changes.iter_mut().filter(|c| c.status != 'A') {
         // A lineage file's mapped path may hold another file of the same name: only its renames
         // say which file of ours it is.
-        if !c.lineage && local_state(root, &c.ours, "")? != Local::Missing {
+        if !c.lineage && !missing(&c.ours)? {
             continue;
         }
-        let names = match earlier_names(root, clone, sha, map, moved_since, &c.from)? {
+        traced = true;
+        let names = match earlier_names(root, our_tree, clone, sha, map, moved_since, &c.from)? {
             Ok(names) => names,
             Err(why) => {
                 refused.push(format!("{}: {why}", c.from));
@@ -93,9 +98,10 @@ pub(super) fn follow_renames(
     for c in changes.iter_mut().filter(|c| c.status == 'A') {
         let Some(now) = moves.iter().map(|m| &m.now).filter(|now| c.from.starts_with(now.as_str())).max_by_key(|now| now.len()) else {
             if c.lineage {
-                if !has_path(root, "HEAD", parent(&c.ours))? {
+                traced = true;
+                if !has_path(root, our_tree, parent(&c.ours))? {
                     refused.push(format!("{}: a new file we would place in {}, which we do not have", c.from, parent(&c.ours)));
-                } else if local_state(root, &c.ours, "")? != Local::Missing {
+                } else if !missing(&c.ours)? {
                     refused.push(format!("{}: a new file, and our {} is another file: {PATH_MAP} places it only by its upstream renames", c.from, c.ours));
                 }
             }
@@ -114,7 +120,7 @@ pub(super) fn follow_renames(
         // directory and the upstream had it before each move into it; otherwise ours may be a
         // directory of our own, or a stale copy of one the upstream dropped, and not `now`.
         let Some(ours_now) = c.ours.strip_suffix(rest) else { continue };
-        if has_path(root, "HEAD", ours_now)? && had_before_moves(clone, &into_now, now)? {
+        if has_path(root, our_tree, ours_now)? && had_before_moves(clone, &into_now, now)? {
             continue;
         }
         if let Some(why) = partial_dir_move(clone, sha, &into_now, before, now)? {
@@ -123,7 +129,7 @@ pub(super) fn follow_renames(
         }
         let renamed = format!("{before}{rest}");
         match map.route(&renamed, moved_since)? {
-            Route::To(ours) if local_state(root, &ours, "")? != Local::Missing => {
+            Route::To(ours) if !missing(&ours)? => {
                 refused.push(format!("{}: following upstream rename {before} -> {now} lands on our {ours}, which we already have", c.from));
             }
             Route::To(ours) => {
@@ -139,7 +145,7 @@ pub(super) fn follow_renames(
             refused.push(format!("{} and {} both land on our {}", other.from, c.from, c.ours));
         }
     }
-    Ok(())
+    Ok(traced)
 }
 
 /// Whether the upstream had `now` just before each of `moves` into it.
@@ -648,6 +654,7 @@ fn follow_log(clone: &Path, renames: &str, pre: &str, path: &str) -> Result<Stri
 /// one of its names (see `merge_doubt`).
 fn earlier_names(
     root: &Path,
+    our_tree: &str,
     clone: &Path,
     sha: &str,
     map: &PathMap,
@@ -721,7 +728,7 @@ fn earlier_names(
         let mut merges_checked = vec![false; lives.len()];
         for (i, (name, renamed_at, took)) in names.into_iter().enumerate() {
             let Route::To(ours) = map.route(name, moved_since)? else { continue };
-            if local_state(root, &ours, "")? == Local::Missing || found.iter().any(|e| e.ours == ours) || has_path(clone, &pre, name)? {
+            if local_state_at(root, our_tree, &ours, "")? == Local::Missing || found.iter().any(|e| e.ours == ours) || has_path(clone, &pre, name)? {
                 continue;
             }
             // A doubtful step before the walk reached this name casts doubt on it.

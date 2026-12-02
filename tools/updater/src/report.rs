@@ -25,10 +25,9 @@ pub enum Category {
 impl Category {
     pub const ALL: [Category; 5] = [Category::Update, Category::Patch, Category::Review, Category::Skip, Category::Blocked];
 
-    /// The owner's words for it; `ran` switches "Updates cleanly" to the past tense of a run.
-    pub fn label(self, ran: bool) -> &'static str {
+    /// The owner's words for it (contract.md), for a preview and a run alike.
+    pub fn label(self) -> &'static str {
         match self {
-            Category::Update if ran => "Updated cleanly",
             Category::Update => "Updates cleanly",
             Category::Patch => "Patched with our add-ons",
             Category::Review => "Needs manual review",
@@ -53,7 +52,8 @@ pub struct Upstream {
     pub name: String,
     pub auto: bool,
     pub cutoff_date: Option<String>,
-    pub behind: usize,
+    /// None when the upstream could not be walked (see `error`) or has no cutoff.
+    pub behind: Option<usize>,
     pub walked: usize,
     pub error: Option<String>,
     pub counts: PreviewCounts,
@@ -208,14 +208,7 @@ impl Listing {
             for (total, n) in counts.iter_mut().zip(run.counts.by_category()) {
                 *total += n;
             }
-            changes.extend(run.commits.iter().map(|c| {
-                let mut change = Change::new(&run.repo, &c.commit, c.result.category());
-                // A test failure is shown under review; say which kind it was.
-                if c.result == Outcome::FailedTests && change.commit.reason.is_empty() {
-                    change.commit.reason = "failed-tests".into();
-                }
-                change
-            }));
+            changes.extend(run.commits.iter().map(|c| Change::new(&run.repo, &c.commit, c.result.category())));
         }
         Self::new(changes, counts)
     }
@@ -296,12 +289,25 @@ mod tests {
         let preview = preview();
         assert_eq!(preview.generated, "2026-12-02T07:00:00Z");
         let [first, manual] = preview.upstreams.as_slice() else { panic!("two upstreams") };
-        assert_eq!((first.repo.as_str(), first.behind, first.walked), ("photocraft", 12, 6));
+        assert_eq!((first.repo.as_str(), first.behind, first.walked), ("photocraft", Some(12), 6));
         assert_eq!(
             first.commits.iter().map(|c| c.expect).collect::<Vec<_>>(),
             [Category::Update, Category::Patch, Category::Review, Category::Skip, Category::Blocked, Category::Patch]
         );
         assert!(!manual.auto && manual.commits.is_empty() && manual.cutoff_date.is_none());
+    }
+
+    #[test]
+    fn an_upstream_that_could_not_be_walked_leaves_the_others_listed() {
+        let json = r#"{"kind": "preview", "generated": "2026-12-02T07:00:00Z", "upstreams": [
+            {"repo": "photocraft", "name": "PhotoCraft", "auto": true, "cutoff_date": "2026-11-20", "behind": 1, "walked": 1, "error": null,
+             "counts": {"update": 1, "patch": 0, "review": 0, "skip": 0, "blocked": 0},
+             "commits": [{"sha": "a1", "subject": "Fix", "date": "2026-11-21", "expect": "update", "reason": "", "detail": "", "ours": [], "packages": ["photocraft-engine"]}]},
+            {"repo": "lightcraft", "name": "LightCraft", "auto": true, "cutoff_date": null, "behind": null, "walked": 0, "error": "bad object 0000",
+             "counts": {"update": 0, "patch": 0, "review": 0, "skip": 0, "blocked": 0}, "commits": []}]}"#;
+        let preview = parse_preview(json).unwrap();
+        assert_eq!((preview.upstreams[1].behind, preview.upstreams[1].error.as_deref()), (None, Some("bad object 0000")));
+        assert_eq!(Listing::from_preview(&preview).counts, [1, 0, 0, 0, 0]);
     }
 
     /// A trimmed copy of a real `auto-port --preview --json --limit 40` run (subjects and shas

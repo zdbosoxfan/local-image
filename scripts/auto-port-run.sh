@@ -18,8 +18,10 @@
 # run first moves that checkout to the newest origin/main and restarts from the script found there,
 # so the tools, the ledger and this script always come from main, not from the commit the checkout
 # was made on. It needs git with push access to origin, gh logged in (`gh repo set-default` once if
-# the checkout has several remotes), and cargo, or the command named by $CARGO, with network
-# access: the xtask alias builds offline, so each run first downloads what main's Cargo.lock names.
+# the checkout has several remotes), and cargo, or the command named by $LOCAL_IMAGE_CARGO (else
+# $CARGO), with network access: the xtask alias builds offline, so each run first downloads what
+# main's Cargo.lock names. A run that was stopped part way may leave a port half applied: when the
+# checkout is detached or on an auto-port/* branch, as runs leave it, the next run drops that first.
 #
 # A branch on origin is replaced only when that loses nothing: it is missing, the new branch or
 # origin/main contains it, or it is what this checkout last pushed (refs/auto-port-pushed/<repo>;
@@ -53,6 +55,8 @@ while [ $# -gt 0 ]; do
 done
 cd "$checkout"
 if [ -z "${AUTO_PORT_RUN_ON_MAIN:-}" ]; then
+  # Also in tools/updater/src/jobs.rs (TIDY).
+  case $(git symbolic-ref --quiet --short HEAD) in ''|auto-port/*) git reset --quiet --hard && git clean --quiet -fd ;; esac
   git fetch --quiet origin main
   git checkout --quiet --detach origin/main
   # The flags go to the script found on main; ${args[@]+...} keeps bash 3.2's set -u quiet when
@@ -62,7 +66,7 @@ if [ -z "${AUTO_PORT_RUN_ON_MAIN:-}" ]; then
   [ -n "$push" ] || args+=(--no-push)
   AUTO_PORT_RUN_ON_MAIN=1 exec bash scripts/auto-port-run.sh "$PWD" ${args[@]+"${args[@]}"}
 fi
-cargo=${CARGO:-cargo}
+cargo=${LOCAL_IMAGE_CARGO:-${CARGO:-cargo}}
 # The ports build and test packages in this checkout's target/.
 min_free_gb=${AUTO_PORT_MIN_FREE_GB:-150}
 free_gb=$(($(df -Pk . | awk 'NR == 2 { print $4 }') / 1024 / 1024))
@@ -121,10 +125,11 @@ for report in "$reports"/*.txt; do
     --jq 'map(select(.isCrossRepository | not))[0].number // empty')
   if [ -n "$number" ]; then
     gh pr edit "$number" --body-file "$body"
-    url=$(gh pr view "$number" --json url --jq .url)
+    # The link only feeds the updater window; failing to read it stops no delivery.
+    url=$(gh pr view "$number" --json url --jq .url) || url=
   else
     url=$(gh pr create --draft --base main --head "$branch" --title "Upstream auto-port: $repo" --body-file "$body")
   fi
-  echo "$url" > "$reports/$repo.pr"
+  [ -z "$url" ] || echo "$url" > "$reports/$repo.pr"
 done
 exit "$failed"

@@ -4,10 +4,16 @@
 //! run of `port` against the tree its earlier predicted ports would leave, and builds nothing: a
 //! commit a run would test is predicted updated or patched.
 //!
+//! When `auto-port/<repo>` descends from origin/main, a run continues it after the ports on it, so
+//! the preview judges from the commit the run would continue from (its PORTS.md, ledger and tree)
+//! rather than from HEAD. It holds the run lock shared, so no run moves HEAD under it.
+//!
 //! It writes nothing to the working tree, the index, refs, the ledger or docs/PORTS.md. The dry
-//! runs add unreachable blobs to our object store, a blob-less clone may download blobs, and the
-//! judgements are cached in `target/upstream/preview/<repo>.json`: a commit is judged again when a
-//! file of ours it read has changed, or the path map, ident shim, guard register or a Cargo.toml.
+//! runs add unreachable blobs and trees to our object store, a blob-less clone may download blobs,
+//! and the judgements are cached in `target/upstream/preview/<repo>.json`: a commit is judged
+//! again when a file of ours it read has changed, or the path map, ident shim, guard register or a
+//! Cargo.toml; one that followed upstream renames or was refused before placement, whenever the
+//! tree it was judged against has changed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -17,17 +23,16 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::super::git::{RAW, diff_tree_stdin, git, git_out, output_with_stdin, prefetch, raw_by_commit, tree_blobs};
-use super::super::guards;
 use super::super::ledger::{Ledger, Ported, State};
 use super::super::pathmap::{PathMap, load_path_maps};
 use super::super::port::{Outcome, Placed, dry_run_at};
 use super::super::shim::Merge;
 use super::super::{UPSTREAMS, Upstream, by_key, review_markers};
-use super::{Fate, Touches, USAGE, conflicted, gpu_runner, held, landing, needs_unported, rust_diff, screened, unplaced};
+use super::{BASE, Fate, Touches, USAGE, conflicted, gpu_runner, held, lands, lock_shared, needs_unported, resume_point, rust_diff, screened, unplaced};
 
 const DIR: &str = "target/upstream/preview";
 /// Changes when what the cache holds changes meaning.
-const CACHE_FORMAT: &str = "preview-cache 1";
+const CACHE_FORMAT: &str = "preview-cache 2";
 /// Dry runs between saves of the cache, so that a long first preview that is stopped keeps
 /// most of its work; and commits between progress lines on stderr, printed only while dry runs
 /// are being made.
@@ -136,9 +141,10 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
         Some(key) => vec![by_key(key).with_context(|| format!("unknown upstream `{key}`"))?],
         None => UPSTREAMS.iter().collect(),
     };
+    let _lock = lock_shared(root)?;
     // Every dry run would refuse on a dirty tree.
     if !git_out(root, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty() {
-        bail!("the working tree has changes; the preview judges HEAD, so commit or stash them first");
+        bail!("the working tree has changes; every dry run would refuse them, so commit or stash them first");
     }
     let preview = Preview {
         kind: "preview",
@@ -155,7 +161,12 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
 }
 
 pub(super) fn preview_upstream(root: &Path, upstream: &'static Upstream, args: &Args) -> Result<UpstreamPreview> {
-    let md = std::fs::read_to_string(root.join("docs/PORTS.md")).context("docs/PORTS.md")?;
+    let resumed = match git_out(root, &["rev-parse", "--verify", "--quiet", &format!("{BASE}^{{commit}}")]) {
+        Ok(base) => resume_point(root, upstream.key, &base)?,
+        Err(_) => None,
+    };
+    let at = resumed.unwrap_or_else(|| "HEAD".to_string());
+    let md = git_out(root, &["show", &format!("{at}:docs/PORTS.md")]).context("docs/PORTS.md")?;
     let cutoff = review_markers(&md)?.remove(upstream.key);
     let map = load_path_maps(root)?.remove(upstream.key);
     let mut preview = UpstreamPreview {
@@ -191,7 +202,7 @@ pub(super) fn preview_upstream(root: &Path, upstream: &'static Upstream, args: &
         let ported = Ported::read(&md, upstream)?;
         preview.behind = Some(range.iter().filter(|(sha, ..)| !ported.contains(sha)).count());
         if preview.auto {
-            let mut walk = Predict::new(root, upstream, map, clone.clone(), &args.upstream_dir)?;
+            let mut walk = Predict::new(root, &at, upstream, map, clone.clone(), &args.upstream_dir)?;
             let result = walk.walk(&range, &ported, args.limit, &mut preview.commits);
             walk.finish()?;
             result?;
@@ -237,6 +248,9 @@ struct DryRun {
     retried: Option<String>,
     /// Each file of ours the port placed, with its blob in the base then (none: missing).
     read: Vec<(String, Option<String>)>,
+    /// The base tree, when the judgement read more of it than `read`: it followed upstream
+    /// renames, or was refused before placing anything.
+    tree: Option<String>,
     judged: Judged,
     /// When predicted ported: each file of ours with the blob it would hold (none: deleted).
     after: Vec<(String, Option<String>)>,
@@ -245,6 +259,9 @@ struct DryRun {
 /// A predicted walk of one upstream.
 struct Predict<'a> {
     root: &'a Path,
+    /// The commit the run would continue from, and its tree.
+    at: &'a str,
+    at_tree: String,
     upstream: &'static Upstream,
     map: PathMap,
     clone: PathBuf,
@@ -253,7 +270,7 @@ struct Predict<'a> {
     gpu: bool,
     cache: Cache,
     cache_path: PathBuf,
-    /// Our files at HEAD.
+    /// Our files at `at`.
     head: BTreeMap<String, String>,
     /// Our files the predicted ports so far change, with their blob (none: deleted).
     overlay: BTreeMap<String, Option<String>>,
@@ -267,10 +284,10 @@ struct Predict<'a> {
 }
 
 impl<'a> Predict<'a> {
-    fn new(root: &'a Path, upstream: &'static Upstream, map: PathMap, clone: PathBuf, upstream_dir: &'a Path) -> Result<Predict<'a>> {
+    fn new(root: &'a Path, at: &'a str, upstream: &'static Upstream, map: PathMap, clone: PathBuf, upstream_dir: &'a Path) -> Result<Predict<'a>> {
         let dir = root.join(DIR);
         std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
-        let head = tree_blobs(root, "HEAD", "")?;
+        let head = tree_blobs(root, at, "")?;
         let gpu = gpu_runner();
         let key = cache_key(root, &head, gpu)?;
         let cache_path = dir.join(format!("{}.json", upstream.key));
@@ -280,6 +297,8 @@ impl<'a> Predict<'a> {
         }
         Ok(Predict {
             root,
+            at,
+            at_tree: git_out(root, &["rev-parse", &format!("{at}^{{tree}}")])?,
             upstream,
             map,
             clone,
@@ -310,7 +329,7 @@ impl<'a> Predict<'a> {
     /// Judges the commits of `range` (sha, date, subject) a run with `limit` would walk, in its
     /// order, and every commit before the last of them that the ledger already holds as final.
     fn walk(&mut self, range: &[(String, String, String)], ported: &Ported, limit: usize, out: &mut Vec<Commit>) -> Result<()> {
-        let ledger = Ledger::load(self.root, self.upstream)?;
+        let ledger = Ledger::load_at(self.root, self.upstream, self.at)?;
         let shas: Vec<String> = range.iter().map(|(sha, ..)| sha.clone()).collect();
         let all = ledger.to_walk(ported, &shas, false);
         let to_walk: BTreeSet<&str> = all.iter().copied().take(limit).collect();
@@ -379,7 +398,12 @@ impl<'a> Predict<'a> {
         if let Some(fate) = needs_unported(touches, open) {
             return self.left_by(sha, touches, fate);
         }
-        let cached = self.cache.dry_runs.get(sha).filter(|d| d.retried.as_deref() == retried && d.read.iter().all(|(path, blob)| self.current(path) == *blob));
+        let tree = if self.cache.dry_runs.get(sha).is_some_and(|d| d.tree.is_some()) { Some(self.base()?) } else { None };
+        let cached = self
+            .cache
+            .dry_runs
+            .get(sha)
+            .filter(|d| d.retried.as_deref() == retried && d.tree == tree && d.read.iter().all(|(path, blob)| self.current(path) == *blob));
         let dry = match cached {
             Some(dry) => dry.clone(),
             None => {
@@ -406,6 +430,7 @@ impl<'a> Predict<'a> {
         let verdict = dry_run_at(self.root, self.upstream.key, sha, self.upstream_dir, &base)?;
         let placed: &[Placed] = verdict.plan.as_ref().map_or(&[], |plan| &plan.changes);
         let read = placed.iter().map(|c| (c.ours.clone(), self.current(&c.ours))).collect();
+        let tree = verdict.plan.as_ref().is_none_or(|plan| plan.traced).then(|| base.clone());
         let mut after = Vec::new();
         let judged = match &verdict.outcome {
             Outcome::Checked { .. } => {
@@ -433,7 +458,7 @@ impl<'a> Predict<'a> {
                 None => bail!("a dry run of {sha} ended {outcome:?}"),
             },
         };
-        Ok(DryRun { retried: retried.map(str::to_string), read, judged, after })
+        Ok(DryRun { retried: retried.map(str::to_string), read, tree, judged, after })
     }
 
     fn left_by(&mut self, sha: &str, touches: &Touches, fate: Fate) -> Result<Judged> {
@@ -454,11 +479,9 @@ impl<'a> Predict<'a> {
             (Expect::Skip, _) => (Vec::new(), Vec::new()),
             (_, Some(lands)) => lands.clone(),
             (_, None) => {
-                let ours = landing(&self.map, &self.clone, sha, &touches.files)?;
-                let packages: Vec<String> =
-                    guards::touched(self.root, &ours.iter().map(String::as_str).collect::<Vec<_>>(), None)?.packages.into_iter().collect();
-                self.cache.lands.insert(sha.to_string(), (ours.clone(), packages.clone()));
-                (ours, packages)
+                let lands = lands(self.root, &self.map, &self.clone, sha, &touches.files)?;
+                self.cache.lands.insert(sha.to_string(), lands.clone());
+                lands
             }
         };
         Ok(Judged { expect, reason, detail, ours, packages })
@@ -469,12 +492,12 @@ impl<'a> Predict<'a> {
         self.overlay.get(path).cloned().unwrap_or_else(|| self.head.get(path).cloned())
     }
 
-    /// The tree the predicted ports so far leave: HEAD's, with the overlay written over it in the
+    /// The tree the predicted ports so far leave: `at`'s, with the overlay written over it in the
     /// private index. The tree only feeds later dry runs, which read contents: the files the
     /// overlay writes get mode 100644.
     fn base(&mut self) -> Result<String> {
         if self.overlay.is_empty() {
-            return Ok("HEAD".to_string());
+            return Ok(self.at_tree.clone());
         }
         if let (Some(tree), true) = (&self.tree, self.pending.is_empty()) {
             return Ok(tree.clone());
@@ -489,7 +512,7 @@ impl<'a> Predict<'a> {
             Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
         };
         if self.tree.is_none() {
-            index(&["read-tree", "HEAD"], None)?;
+            index(&["read-tree", &self.at_tree], None)?;
         }
         let mut entries = String::new();
         for (path, blob) in self.pending.drain(..) {

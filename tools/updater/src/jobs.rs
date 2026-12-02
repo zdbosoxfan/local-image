@@ -32,9 +32,16 @@ pub fn reports_dir(checkout: &Path) -> PathBuf {
     checkout.join("target/upstream/auto-port-reports")
 }
 
+/// The cargo command, `LOCAL_IMAGE_CARGO` when set (`cargo run` sets `CARGO` to its own binary
+/// for this window, so `CARGO` cannot name a wrapper; the runner script reads it too).
 fn cargo() -> String {
-    std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
+    std::env::var("LOCAL_IMAGE_CARGO").unwrap_or_else(|_| "cargo".into())
 }
+
+/// Drops what a cancelled run left in the checkout, when it is detached or on an auto-port
+/// branch as the updater leaves it; any other branch is left for its owner. Also in
+/// scripts/auto-port-run.sh.
+pub const TIDY: &str = "case $(git symbolic-ref --quiet --short HEAD) in ''|auto-port/*) git reset --quiet --hard && git clean --quiet -fd ;; esac";
 
 pub fn create_steps(repo: &Path, checkout: &Path) -> Vec<Cmd> {
     let checkout = checkout.to_string_lossy();
@@ -46,6 +53,7 @@ pub fn check_steps(checkout: &Path) -> Vec<Cmd> {
     let mut preview = Cmd::new(&cargo, &["xtask", "auto-port", "--preview", "--json"], checkout);
     preview.capture = true;
     vec![
+        Cmd::new("sh", &["-c", TIDY], checkout),
         Cmd::new("git", &["fetch", "origin", "main"], checkout),
         Cmd::new("git", &["checkout", "--detach", "origin/main"], checkout),
         Cmd::new(&cargo, &["fetch", "--locked"], checkout),
@@ -54,7 +62,8 @@ pub fn check_steps(checkout: &Path) -> Vec<Cmd> {
     ]
 }
 
-/// The runner script comes from the repository this window was built from, which knows the flags.
+/// The runner script comes from the repository this window was built from; it moves the checkout
+/// to origin/main and runs main's copy of itself with these flags.
 pub fn run_step(repo: &Path, checkout: &Path, limit: u32, push: bool) -> Cmd {
     let script = repo.join("scripts/auto-port-run.sh");
     let (script, checkout, limit) = (script.to_string_lossy(), checkout.to_string_lossy(), limit.to_string());
@@ -129,7 +138,8 @@ mod tests {
         assert_eq!(
             *fake.ran.lock().unwrap(),
             [
-                "git fetch origin main".to_owned(),
+                format!("sh -c {TIDY}"),
+                "git fetch origin main".into(),
                 "git checkout --detach origin/main".into(),
                 format!("{cargo} fetch --locked"),
                 format!("{cargo} xtask upstream-fetch"),

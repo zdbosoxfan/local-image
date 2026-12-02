@@ -176,6 +176,20 @@ class AutoPortRunTests(unittest.TestCase):
             self.assertIn("usage:", result.stderr)
             self.assertEqual(calls, [])
 
+    def test_what_a_stopped_run_left_on_its_branch_is_dropped_first(self):
+        notes = self.checkout / "notes.txt"
+        notes.write_text("ours\n")
+        self.git("add", "notes.txt")
+        self.git("commit", "--quiet", "-m", "Notes")
+        self.git("push", "--quiet", "origin", "HEAD:main")
+        self.git("checkout", "--quiet", "-B", "auto-port/photocraft")
+        notes.write_text("half applied\n")
+        (self.checkout / "stray.txt").write_text("left\n")
+        result, _ = self.run_script(0, flags=["--no-push"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(notes.read_text(), "ours\n")
+        self.assertFalse((self.checkout / "stray.txt").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

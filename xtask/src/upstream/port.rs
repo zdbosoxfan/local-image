@@ -69,6 +69,8 @@ pub struct Plan {
     pub untested: Vec<String>,
     /// The files placed at ours; none for a hand port recorded with `--files`.
     pub changes: Vec<Placed>,
+    /// Following upstream renames looked at more of our tree than the files placed.
+    pub traced: bool,
 }
 
 /// A file of the commit at a path of ours, with what `port` found there (`None` when recording).
@@ -233,7 +235,7 @@ pub(super) fn local_state(root: &Path, ours: &str, pre: &str) -> Result<Local> {
 }
 
 /// [`local_state`] in the commit or tree `at`.
-fn local_state_at(root: &Path, at: &str, ours: &str, pre: &str) -> Result<Local> {
+pub(super) fn local_state_at(root: &Path, at: &str, ours: &str, pre: &str) -> Result<Local> {
     let out = git(root).args(["rev-parse", "--verify", "--quiet", &format!("{at}:{ours}")]).output().context("could not run git")?;
     Ok(if !out.status.success() {
         Local::Missing
@@ -403,9 +405,7 @@ fn port_into(
             refused.push(format!("{path}: partly in a feature we never took ({why})"));
         }
     }
-    if !named {
-        follow_renames(root, &clone, &sha, &map, &moved_since, &mut changes, &mut refused, followed)?;
-    }
+    let traced = !named && follow_renames(root, at, &clone, &sha, &map, &moved_since, &mut changes, &mut refused, followed)?;
     if !refused.is_empty() && !named {
         let hint = if mode == PortMode::Record { "\nto record a port finished by hand, name our files: --record --files <a,b>" } else { "" };
         return refuse(format!("{sha} touches paths that cannot be ported automatically:\n  {}{hint}", refused.join("\n  ")));
@@ -418,7 +418,7 @@ fn port_into(
             return refuse(format!("--files: {file} is not a committed file of ours"));
         }
     }
-    let plan = plan.insert(Plan { dropped, untested, changes: Vec::new() });
+    let plan = plan.insert(Plan { dropped, untested, changes: Vec::new(), traced });
     let subject = git_out(&clone, &["show", "-s", "--no-show-signature", "--format=%s", &sha])?;
     let ours: Vec<&str> = if named { options.files.iter().map(String::as_str).collect() } else { changes.iter().map(|c| c.ours.as_str()).collect() };
     let row = commit_row(upstream, &sha, &subject, &ours);
@@ -569,11 +569,16 @@ fn predict(root: &Path, at: &str, clone: &Path, c: &Change, local: &Local) -> Re
     }
     import_blobs(root, clone, [c.pre.as_str(), c.post.as_str()])?;
     let ours = git_out(root, &["rev-parse", &format!("{at}:{}", c.ours)])?;
-    let out = git(root).args(["merge-file", "--object-id", "-p", &ours, &c.pre, &c.post]).output().context("could not run git")?;
-    if !out.status.success() {
+    if cat_blobs(root, [ours.as_str(), &c.pre, &c.post].into_iter())?.values().any(|text| shim::is_binary(text)) {
         return Ok((Merge::Conflict, None));
     }
-    Ok((Merge::Merged, Some(write_blob(root, out.stdout)?)))
+    let out = git(root).args(["merge-file", "--object-id", "-p", &ours, &c.pre, &c.post]).output().context("could not run git")?;
+    // As in `shim::merge`: the exit status is the number of conflicts, at most 127.
+    match out.status.code() {
+        Some(0) => Ok((Merge::Merged, Some(write_blob(root, out.stdout)?))),
+        Some(1..=127) => Ok((Merge::Conflict, None)),
+        _ => bail!("git merge-file {}: {}", c.ours, String::from_utf8_lossy(&out.stderr).trim()),
+    }
 }
 
 /// Whether `path` holds only tests: a `tests/` directory, `*_tests.rs`, or LightCraft's `tests.rs` and
