@@ -13,7 +13,10 @@ use anyhow::{Context, Result, bail};
 use crate::attributions;
 use crate::upstream::{self, PathMap, Route};
 
-/// One upstream commit past the cutoff.
+/// One upstream commit past the cutoff, by the path map's routes alone: a lineage path counts as
+/// mapped though following its renames can still refuse it, and the root manifest decides nothing
+/// though the manifest gate can still refuse it.
+#[derive(Debug, PartialEq)]
 enum Class {
     /// Recorded in the commit table of docs/PORTS.md.
     Ported,
@@ -21,7 +24,7 @@ enum Class {
     Mapped,
     /// A hand port: the first refused path, why, and how many paths were refused.
     Unmapped(String, String, usize),
-    /// Only skipped paths (docs, CI, lock file).
+    /// Only skipped paths (docs, CI, lock file), the root manifest and features we never took.
     Skipped,
 }
 
@@ -37,7 +40,7 @@ pub(crate) fn git_text(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&git(dir, args)?).trim().to_owned())
 }
 
-fn classify(clone: &Path, routes: &PathMap, sha: &str, ported: &[String]) -> Result<Class> {
+fn classify(clone: &Path, map: &PathMap, sha: &str, ported: &[String]) -> Result<Class> {
     if ported.iter().any(|c| sha.starts_with(c.as_str())) {
         return Ok(Class::Ported);
     }
@@ -50,7 +53,7 @@ fn classify(clone: &Path, routes: &PathMap, sha: &str, ported: &[String]) -> Res
             _ => bail!("git merge-base --is-ancestor {at} {sha} failed in {}", clone.display()),
         }
     };
-    let (mut mapped, mut refused) = (false, Vec::new());
+    let (mut mapped, mut refused, mut not_taken) = (false, Vec::new(), Vec::new());
     for raw in paths.split(|&b| b == 0).filter(|p| !p.is_empty()) {
         let path = String::from_utf8_lossy(raw);
         // `port` refuses paths its patch headers would have to quote.
@@ -58,11 +61,20 @@ fn classify(clone: &Path, routes: &PathMap, sha: &str, ported: &[String]) -> Res
             refused.push((path.into_owned(), "a path the patch headers cannot carry".to_owned()));
             continue;
         }
-        match routes.route(&path, &moved_since)? {
-            Route::To(_) => mapped = true,
+        if path == upstream::ROOT_MANIFEST {
+            continue;
+        }
+        match map.route(&path, &moved_since)? {
+            Route::To(_) | Route::Lineage(_) => mapped = true,
             Route::Skip => {}
+            Route::NotTaken(why) => not_taken.push((path.into_owned(), why)),
             Route::Refuse(why) => refused.push((path.into_owned(), why)),
         }
+    }
+    // As in `port`: beside anything else, a feature we never took refuses its production code.
+    if mapped || !refused.is_empty() {
+        let code = not_taken.into_iter().filter(|(path, _)| !upstream::is_test(path));
+        refused.extend(code.map(|(path, why)| (path, format!("partly in a feature we never took ({why})"))));
     }
     let n = refused.len();
     Ok(match refused.into_iter().next() {
@@ -82,7 +94,7 @@ fn code_span(s: &str) -> String {
 }
 
 /// One upstream's section of the report.
-fn section(out: &mut String, up: &upstream::Upstream, cutoff: &str, clone: &Path, routes: &PathMap, ported: &[String], max_rows: usize) -> Result<()> {
+fn section(out: &mut String, up: &upstream::Upstream, cutoff: &str, clone: &Path, map: &PathMap, ported: &[String], max_rows: usize) -> Result<()> {
     let range = format!("{cutoff}..origin/HEAD");
     let head = git_text(clone, &["rev-parse", "origin/HEAD"])?;
     let merges = git_text(clone, &["rev-list", "--count", "--merges", &range])?;
@@ -95,7 +107,7 @@ fn section(out: &mut String, up: &upstream::Upstream, cutoff: &str, clone: &Path
         let (Some(sha), Some(date), Some(subject)) = (fields.next(), fields.next(), fields.next()) else { bail!("unexpected git log line {line}") };
         // Code spans keep upstream `#123` and `@name` from linking or notifying in our issue.
         let cell = |s: &str| s.replace('`', "'").replace('|', "\\|");
-        let port = match classify(clone, routes, sha, ported)? {
+        let port = match classify(clone, map, sha, ported)? {
             Class::Ported => {
                 done += 1;
                 continue;
@@ -122,7 +134,10 @@ fn section(out: &mut String, up: &upstream::Upstream, cutoff: &str, clone: &Path
     writeln!(out, "### {}\n", up.name)?;
     write!(out, "{total} commit(s) since reviewed-up-to {}, `origin/HEAD` {}: ", link(cutoff), link(&head))?;
     write!(out, "**{mapped} mapped** (`cargo xtask port` can apply), **{unmapped} unmapped** (port by hand), ")?;
-    writeln!(out, "{skipped} touching only skipped paths, {done} already ported; {merges} merge commit(s) not counted.\n")?;
+    writeln!(
+        out,
+        "{skipped} touching only skipped or never-taken paths and the root manifest, {done} already ported; {merges} merge commit(s) not counted.\n"
+    )?;
     if !rows.is_empty() {
         writeln!(out, "| Commit | Date | Subject | Port |\n|---|---|---|---|\n{rows}")?;
     }
@@ -141,8 +156,8 @@ fn report(root: &Path, upstream_dir: &Path, max_rows: usize) -> Result<String> {
     for (key, cutoff) in upstream::review_markers(&md)? {
         let up = upstream::by_key(key).context("review cutoffs name known upstreams")?;
         // Without a table every path is refused, as `port` refuses the upstream.
-        let routes = maps.get(key).unwrap_or(&no_table);
-        if let Err(e) = section(&mut out, up, &cutoff, &upstream_dir.join(key), routes, &ported, max_rows) {
+        let map = maps.get(key).unwrap_or(&no_table);
+        if let Err(e) = section(&mut out, up, &cutoff, &upstream_dir.join(key), map, &ported, max_rows) {
             writeln!(out, "### {}\n\n! {e:#}\n", up.name)?;
         }
     }
@@ -158,6 +173,49 @@ pub fn run(root: &Path, upstream_dir: &Path, rows: Option<&str>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classify_follows_the_path_map_like_port() -> Result<()> {
+        use upstream::test_support::{git, temp_dir};
+        let clone = temp_dir("report-classify");
+        git(&clone, &["init", "-q"]);
+        let commit = |paths: &[&str]| {
+            for path in paths {
+                let file = clone.join(path);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, format!("{path} {}", paths.len())).unwrap();
+            }
+            git(&clone, &["add", "-A"]);
+            git(&clone, &["commit", "-q", "-m", paths[0]]);
+            git(&clone, &["rev-parse", "HEAD"])
+        };
+        let split = commit(&["crates/engine-core/src/lib.rs"]);
+        let map: PathMap = toml::from_str(&format!(
+            r#"
+            skip = ["docs/"]
+            [map]
+            "crates/engine/" = "crates/pc-engine/"
+            [lineage]
+            "crates/engine-core/" = {{ from = "crates/engine/", since = "{split}" }}
+            [shared]
+            "crates/common/src/units.rs" = "crates/li-units/src/lib.rs"
+            [never]
+            "crates/ipp/" = "IPP not taken"
+            "#
+        ))?;
+        let class = |sha: &str| classify(&clone, &map, sha, &[]);
+        assert_eq!(class(&split)?, Class::Mapped);
+        assert_eq!(class(&commit(&["crates/common/src/units.rs"]))?, Class::Mapped);
+        assert_eq!(class(&commit(&["crates/ipp/src/lib.rs"]))?, Class::Skipped);
+        assert_eq!(class(&commit(&["Cargo.toml", "docs/notes.md"]))?, Class::Skipped);
+        assert_eq!(class(&commit(&["Cargo.toml", "crates/engine/src/a.rs"]))?, Class::Mapped);
+        assert_eq!(class(&commit(&["crates/engine/src/b.rs", "crates/ipp/tests/it.rs"]))?, Class::Mapped);
+        let never = "partly in a feature we never took (IPP not taken)".to_owned();
+        assert_eq!(class(&commit(&["crates/engine/src/c.rs", "crates/ipp/src/lib.rs"]))?, Class::Unmapped("crates/ipp/src/lib.rs".into(), never, 1));
+        let not_in_map = "not in docs/upstream-paths.toml; add it there".to_owned();
+        assert_eq!(class(&commit(&["crates/raw/src/lib.rs"]))?, Class::Unmapped("crates/raw/src/lib.rs".into(), not_in_map, 1));
+        Ok(())
+    }
 
     #[test]
     fn report_refuses_a_path_map_that_port_refuses() {

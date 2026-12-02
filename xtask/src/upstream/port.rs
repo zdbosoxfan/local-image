@@ -2,13 +2,15 @@
 //! docs/PORTS.md.
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
+use super::cargo_gate::{self, ROOT_MANIFEST};
 use super::follow::{Followed, follow_renames};
-use super::git::{git, git_out, is_ancestor, off_main, output_with_stdin, resolve_commit};
-use super::pathmap::{PATH_MAP, Route, load_path_maps};
+use super::git::{cat_blobs, git, git_out, is_ancestor, is_null_oid, off_main, output_with_stdin, prefetch, resolve_commit, write_blob};
+use super::pathmap::{PATH_MAP, PathMap, Route, load_path_maps};
+use super::shim::{self, Merge, load_shim};
 use super::{Upstream, by_key};
 use crate::attributions;
 
@@ -29,12 +31,14 @@ pub enum PortStatus {
     /// Nothing was written; the reason why.
     Refused(String),
     Conflicts,
+    /// Nothing was written, and nothing is left to do.
+    NotTaken,
 }
 
 impl PortStatus {
     pub fn code(&self) -> i32 {
         match self {
-            PortStatus::Applied => 0,
+            PortStatus::Applied | PortStatus::NotTaken => 0,
             PortStatus::Refused(_) => 2,
             PortStatus::Conflicts => 3,
         }
@@ -60,6 +64,8 @@ pub struct Verdict {
 pub struct Plan {
     /// Upstream paths the map skips.
     pub dropped: Vec<String>,
+    /// Upstream tests of a feature we never took, left out of the port.
+    pub untested: Vec<String>,
     /// The files placed at ours; none for a hand port recorded with `--files`.
     pub changes: Vec<Placed>,
 }
@@ -71,6 +77,8 @@ pub struct Placed {
     pub from: String,
     pub ours: String,
     pub note: Option<&'static str>,
+    /// How the change was merged into a text file of ours that it modifies, once merged.
+    pub merge: Option<Merge>,
 }
 
 /// How `port` ended; `row` is the commit's PORTS.md row.
@@ -78,6 +86,9 @@ pub struct Placed {
 pub enum Outcome {
     /// Nothing was written; the reason why.
     Refused(String),
+    /// Nothing was written: the commit only touches features we never took and skipped paths.
+    /// Each of the former with why.
+    NotTaken(Vec<String>),
     /// `Record`: the row is appended to PORTS.md.
     Recorded { row: String },
     /// `DryRun`: what `git apply --check` said when the patch does not apply cleanly.
@@ -97,6 +108,7 @@ impl Verdict {
     pub fn status(&self) -> PortStatus {
         match &self.outcome {
             Outcome::Refused(why) => PortStatus::Refused(why.clone()),
+            Outcome::NotTaken(_) => PortStatus::NotTaken,
             Outcome::Conflicts { .. } => PortStatus::Conflicts,
             Outcome::Recorded { .. } | Outcome::Checked { .. } | Outcome::Applied { .. } => PortStatus::Applied,
         }
@@ -107,6 +119,7 @@ fn found_lines(followed: &[Followed], plan: Option<&Plan>) -> Vec<String> {
     let mut lines: Vec<String> = followed.iter().map(ToString::to_string).collect();
     if let Some(plan) = plan {
         lines.extend(plan.dropped.iter().map(|path| format!("dropped: {path}")));
+        lines.extend(plan.untested.iter().map(|path| format!("ported without upstream test {path}")));
         lines.extend(plan.changes.iter().map(ToString::to_string));
     }
     lines
@@ -179,8 +192,14 @@ pub(super) struct Change {
     pub(super) status: char,
     pub(super) from: String,
     pub(super) ours: String,
-    /// The upstream's blob before the commit; all zeros for an added file.
-    pre: String,
+    /// The upstream's blobs before and after the commit; all zeros on a side without the file.
+    pub(super) pre: String,
+    pub(super) post: String,
+    /// The upstream changed the contents of a regular file and kept its mode.
+    pub(super) contents_only: bool,
+    /// Placed only by following the file's upstream renames (`Route::Lineage`); until then
+    /// `ours` is where a new file would go.
+    pub(super) lineage: bool,
 }
 
 /// How our committed file compares with the upstream's before the commit.
@@ -204,12 +223,57 @@ pub(super) fn local_state(root: &Path, ours: &str, pre: &str) -> Result<Local> {
 
 const COMMIT_SECTION: &str = "## Upstream commit ports";
 
+/// An upstream commit that passed the checks every tool writing one into our tree makes first.
+pub(super) struct Commit {
+    pub(super) upstream: &'static Upstream,
+    pub(super) clone: PathBuf,
+    pub(super) sha: String,
+    /// docs/PORTS.md as it is now.
+    pub(super) ports: String,
+    pub(super) map: PathMap,
+}
+
+/// Finds `rev` in the clone of `key` and checks that it may be written into our tree: the tree is
+/// clean, and the commit is on the upstream's main branch, is not a merge and is not yet recorded
+/// in docs/PORTS.md. The inner `Err` is why the commit is refused.
+pub(super) fn checked_commit(root: &Path, key: &str, rev: &str, upstream_dir: &Path) -> Result<Result<Commit, String>> {
+    let upstream = by_key(key).with_context(|| format!("unknown upstream `{key}`"))?;
+    let clone = upstream_dir.join(key);
+    git_out(&clone, &["rev-parse", "--git-dir"]).with_context(|| format!("no clone of {} in {}", upstream.name, clone.display()))?;
+    let status = git_out(root, &["status", "--porcelain", "--untracked-files=normal"])?;
+    if !status.is_empty() {
+        return Ok(Err(format!("the working tree has changes; commit or stash them first:\n{status}")));
+    }
+    let sha = match resolve_commit(&clone, rev) {
+        Ok(sha) => sha,
+        Err(e) => return Ok(Err(e.to_string())),
+    };
+    if let Some(why) = off_main(&clone, upstream, &sha)? {
+        return Ok(Err(why));
+    }
+    if git_out(&clone, &["rev-list", "--parents", "-n1", &sha])?.split_whitespace().count() > 2 {
+        return Ok(Err(format!("{sha} is a merge commit; port its parents' commits instead")));
+    }
+    let md = std::fs::read_to_string(root.join("docs/PORTS.md")).context("docs/PORTS.md")?;
+    let in_files = attributions::parse_ports(&md).into_iter().map(|r| (r.commit, "a file table"));
+    let in_commits = attributions::parse_commit_ports(&md)?.into_iter().map(|c| (c.commit, "the commit table"));
+    if let Some((c, table)) = in_files.chain(in_commits).find(|(c, _)| sha.starts_with(c.as_str())) {
+        return Ok(Err(format!("{sha} is already recorded in {table} of docs/PORTS.md (as {c})")));
+    }
+    let map = load_path_maps(root)?.remove(key).with_context(|| format!("{PATH_MAP} has no [{key}] table"))?;
+    Ok(Ok(Commit { upstream, clone, sha, ports: md, map }))
+}
+
 /// `cargo xtask port <repo> <sha>`: applies one upstream commit at our paths with a three-way
-/// merge, staged but not committed, and records it in PORTS.md. Says for each file whether ours
-/// has local changes. Refuses, writing nothing to the tree or index, on a dirty tree, an unknown,
-/// merge or unmerged commit, a commit already recorded, any path the map cannot place, and a
-/// deletion of a file of ours that has local changes or that `--allow-delete` did not permit.
-/// The upstream blobs a merge needs are copied into our object store (unreachable until used).
+/// merge, staged but not committed, and records it in PORTS.md. A modified text file is merged
+/// with `git merge-file` after the ident shim (docs/upstream-idents.toml) has rewritten the
+/// upstream's crate paths to ours; other files go through `git apply --3way`. Says for each file
+/// whether ours has local changes. Refuses, writing nothing to the tree or index, on a dirty tree,
+/// an unknown, merge or unmerged commit, a commit already recorded, any path the map cannot place,
+/// and a deletion of a file of ours that has local changes or that `--allow-delete` did not permit.
+/// The root Cargo.toml is not routed by the map: the manifest gate drops it or refuses it.
+/// The upstream blobs a merge needs, shimmed or not, are copied into our object store (unreachable
+/// until used), in a dry run too.
 pub fn port(root: &Path, key: &str, rev: &str, upstream_dir: &Path, mode: PortMode, options: &PortOptions) -> Result<Verdict> {
     let (mut followed, mut plan) = (Vec::new(), None);
     match port_into(root, key, rev, upstream_dir, mode, options, &mut followed, &mut plan) {
@@ -233,53 +297,48 @@ fn port_into(
     followed: &mut Vec<Followed>,
     plan: &mut Option<Plan>,
 ) -> Result<Outcome> {
-    let upstream = by_key(key).with_context(|| format!("unknown upstream `{key}`"))?;
-    let clone = upstream_dir.join(key);
-    git_out(&clone, &["rev-parse", "--git-dir"]).with_context(|| format!("no clone of {} in {}", upstream.name, clone.display()))?;
     let refuse = |why: String| Ok(Outcome::Refused(why));
-    let status = git_out(root, &["status", "--porcelain", "--untracked-files=normal"])?;
-    if !status.is_empty() {
-        return refuse(format!("the working tree has changes; commit or stash them first:\n{status}"));
-    }
-    let sha = match resolve_commit(&clone, rev) {
-        Ok(sha) => sha,
-        Err(e) => return refuse(e.to_string()),
+    let Commit { upstream, clone, sha, ports: md, map } = match checked_commit(root, key, rev, upstream_dir)? {
+        Ok(commit) => commit,
+        Err(why) => return refuse(why),
     };
-    if let Some(why) = off_main(&clone, upstream, &sha)? {
-        return refuse(why);
-    }
-    if git_out(&clone, &["rev-list", "--parents", "-n1", &sha])?.split_whitespace().count() > 2 {
-        return refuse(format!("{sha} is a merge commit; port its parents' commits instead"));
-    }
     let ports_path = root.join("docs/PORTS.md");
-    let md = std::fs::read_to_string(&ports_path).context("docs/PORTS.md")?;
-    let in_files = attributions::parse_ports(&md).into_iter().map(|r| (r.commit, "a file table"));
-    let in_commits = attributions::parse_commit_ports(&md)?.into_iter().map(|c| (c.commit, "the commit table"));
-    if let Some((c, table)) = in_files.chain(in_commits).find(|(c, _)| sha.starts_with(c.as_str())) {
-        return refuse(format!("{sha} is already recorded in {table} of docs/PORTS.md (as {c})"));
-    }
-
-    let maps = load_path_maps(root)?;
-    let map = maps.get(key).with_context(|| format!("{PATH_MAP} has no [{key}] table"))?;
+    let shim = load_shim(root, key)?;
     let touched = git(&clone).args(["diff-tree", "-r", "--root", "--no-commit-id", "--raw", "--no-abbrev", "--no-renames", "-z", &sha]).output()?;
     if !touched.status.success() {
         bail!("git diff-tree {sha}: {}", String::from_utf8_lossy(&touched.stderr).trim());
     }
     let moved_since = |at: &str| is_ancestor(&clone, at, &sha);
-    let (mut changes, mut dropped, mut refused) = (Vec::new(), Vec::new(), Vec::new());
+    // A hand port of paths the map cannot place is recorded with the files the caller names.
+    let named = mode == PortMode::Record && !options.files.is_empty();
+    let (mut changes, mut dropped, mut refused, mut not_taken) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     // Each entry is `:<old mode> <new mode> <blob before> <blob after> <status>`, then the path.
     let mut fields = touched.stdout.split(|&b| b == 0).filter(|p| !p.is_empty());
     while let Some(meta) = fields.next() {
         let meta = String::from_utf8_lossy(meta);
-        let (Some(raw), [old_mode, new_mode, pre, _, status]) = (fields.next(), &meta.split(' ').collect::<Vec<_>>()[..]) else {
+        let (Some(raw), [old_mode, new_mode, pre, post, status]) = (fields.next(), &meta.split(' ').collect::<Vec<_>>()[..]) else {
             bail!("unexpected git diff-tree entry {meta}")
         };
         let status = status.chars().next().unwrap_or('?');
+        let contents_only = status == 'M' && old_mode.trim_start_matches(':') == *new_mode && shim::is_regular(new_mode);
         let path = String::from_utf8_lossy(raw).into_owned();
         // Patch headers quote such paths, or end them with a tab when they hold a space, and the
         // header rewrite matches them literally.
         if raw.iter().any(|&b| !(0x21..0x7f).contains(&b) || b == b'"' || b == b'\\') {
             refused.push(format!("{path}: a path the patch headers cannot carry as it is; port by hand"));
+            continue;
+        }
+        // A port recorded by hand names its own files, so it needs no verdict on the manifest.
+        if path == ROOT_MANIFEST && named {
+            continue;
+        }
+        if path == ROOT_MANIFEST {
+            let help = cargo_gate::needs_help(root, &clone, &sha, (pre, post), &map, &moved_since)?;
+            if help.is_empty() {
+                dropped.push(path);
+            } else {
+                refused.extend(help.iter().map(|why| format!("{path}: {why}")));
+            }
             continue;
         }
         // A submodule entry names a commit, not file content we could carry.
@@ -288,15 +347,30 @@ fn port_into(
             continue;
         }
         match map.route(&path, &moved_since)? {
-            Route::To(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string() }),
+            Route::To(ours) => changes.push(Change { status, from: path, ours, pre: pre.to_string(), post: post.to_string(), contents_only, lineage: false }),
+            Route::Lineage(ours) => {
+                changes.push(Change { status, from: path, ours, pre: pre.to_string(), post: post.to_string(), contents_only, lineage: true })
+            }
             Route::Skip => dropped.push(path),
+            Route::NotTaken(why) => not_taken.push((path, why)),
             Route::Refuse(why) => refused.push(format!("{path}: {why}")),
         }
     }
-    // A hand port of paths the map cannot place is recorded with the files the caller names.
-    let named = mode == PortMode::Record && !options.files.is_empty();
+    if changes.is_empty() && refused.is_empty() && !not_taken.is_empty() && !named {
+        return Ok(Outcome::NotTaken(not_taken.into_iter().map(|(path, why)| format!("{path}: {why}")).collect()));
+    }
+    // Beside files we have, the upstream's tests of a feature we never took are left out; its
+    // production code is not, since porting the rest without it would be a guess.
+    let mut untested = Vec::new();
+    for (path, why) in not_taken {
+        if is_test(&path) {
+            untested.push(path);
+        } else {
+            refused.push(format!("{path}: partly in a feature we never took ({why})"));
+        }
+    }
     if !named {
-        follow_renames(root, &clone, &sha, map, &moved_since, &mut changes, &mut refused, followed)?;
+        follow_renames(root, &clone, &sha, &map, &moved_since, &mut changes, &mut refused, followed)?;
     }
     if !refused.is_empty() && !named {
         let hint = if mode == PortMode::Record { "\nto record a port finished by hand, name our files: --record --files <a,b>" } else { "" };
@@ -310,13 +384,13 @@ fn port_into(
             return refuse(format!("--files: {file} is not a committed file of ours"));
         }
     }
-    let plan = plan.insert(Plan { dropped, changes: Vec::new() });
+    let plan = plan.insert(Plan { dropped, untested, changes: Vec::new() });
     let subject = git_out(&clone, &["show", "-s", "--no-show-signature", "--format=%s", &sha])?;
     let ours: Vec<&str> = if named { options.files.iter().map(String::as_str).collect() } else { changes.iter().map(|c| c.ours.as_str()).collect() };
     let row = commit_row(upstream, &sha, &subject, &ours);
     let recorded = with_commit_row(&md, &row, &sha)?;
 
-    let placed = |c: &Change, note| Placed { status: c.status, from: c.from.clone(), ours: c.ours.clone(), note };
+    let placed = |c: &Change, note| Placed { status: c.status, from: c.from.clone(), ours: c.ours.clone(), note, merge: None };
     if mode == PortMode::Record {
         plan.changes.extend(changes.iter().filter(|_| !named).map(|c| placed(c, None)));
         std::fs::write(&ports_path, recorded).context("docs/PORTS.md")?;
@@ -354,59 +428,114 @@ fn port_into(
         );
         return refuse(why);
     }
-    let patch = mapped_patch(&clone, &sha, &changes, &plan.dropped)?;
+    // Changed contents of regular text files are merged one by one through the ident shim; the
+    // patch carries the rest, mode changes, links and submodules among them.
+    let modified: Vec<&str> = changes.iter().filter(|c| c.contents_only).flat_map(|c| [c.pre.as_str(), c.post.as_str()]).collect();
+    prefetch(&clone, modified.iter().copied())?;
+    let blobs = cat_blobs(&clone, modified.into_iter())?;
+    let mut merges = Vec::new();
+    for (i, c) in changes.iter().enumerate().filter(|(_, c)| c.contents_only) {
+        let (Some(pre), Some(post)) = (blobs.get(&c.pre), blobs.get(&c.post)) else { bail!("git cat-file did not return the blobs of {}", c.from) };
+        if shim::is_binary(pre) || shim::is_binary(post) {
+            continue;
+        }
+        let Some(ours) = shim::our_file(root, &c.ours)? else { continue };
+        let labels = [c.ours.as_str(), &format!("{key} {}^", &sha[..12]), &format!("{key} {}", &sha[..12])];
+        let merged = shim::merge(root, &shim, &ours, pre, post, labels)?;
+        plan.changes[i].merge = Some(merged.merge);
+        merges.push((c, ours, merged));
+    }
+    // How each file merged through the shim went; a dry run names only the conflicts.
+    let merge_lines = |plan: &Plan, conflicts_only: bool| -> Vec<String> {
+        let merged = plan.changes.iter().filter_map(|p| Some((p, p.merge?)));
+        merged.filter(|&(_, m)| !conflicts_only || m == Merge::Conflict).map(|(p, m)| format!("{}: {m}", p.ours)).collect()
+    };
+    // The patch carries only the files the shim did not merge; dropped and untested paths are not
+    // among the changes.
+    let patched: Vec<&Change> = changes.iter().filter(|c| !merges.iter().any(|(m, ..)| m.from == c.from)).collect();
+    let patch = if patched.is_empty() { None } else { Some(mapped_patch(&clone, &sha, &patched)?) };
     if mode == PortMode::DryRun {
-        let check = output_with_stdin(git(root).args(["apply", "--check", "--whitespace=nowarn"]), patch)?;
-        let failed = (!check.status.success()).then(|| String::from_utf8_lossy(&check.stderr).trim().to_string());
-        return Ok(Outcome::Checked { row, failed });
-    }
-    // Without the upstream preimage blobs, `apply --3way` cannot merge and rejects whole files.
-    for pre in changes.iter().map(|c| &c.pre).filter(|pre| !pre.bytes().all(|b| b == b'0')) {
-        let blob = git(&clone).args(["cat-file", "blob", pre]).output()?;
-        if !blob.status.success() {
-            bail!("git cat-file blob {pre}: {}", String::from_utf8_lossy(&blob.stderr).trim());
+        let mut failed = Vec::new();
+        if let Some(patch) = patch {
+            let check = output_with_stdin(git(root).args(["apply", "--check", "--whitespace=nowarn"]), patch)?;
+            if !check.status.success() {
+                failed.push(String::from_utf8_lossy(&check.stderr).trim().to_string());
+            }
         }
-        let id = output_with_stdin(git(root).args(["hash-object", "-w", "--stdin"]), blob.stdout)?;
-        if !id.status.success() || String::from_utf8_lossy(&id.stdout).trim() != pre {
-            bail!("could not import upstream blob {pre}: {}", String::from_utf8_lossy(&id.stderr).trim());
-        }
+        failed.extend(merge_lines(plan, true));
+        return Ok(Outcome::Checked { row, failed: (!failed.is_empty()).then(|| failed.join("\n")) });
     }
-    let applied = output_with_stdin(git(root).args(["apply", "--3way", "--whitespace=nowarn"]), patch)?;
-    let said = String::from_utf8_lossy(&applied.stderr).trim().to_string();
+    let mut said = Vec::new();
+    if let Some(patch) = patch {
+        let stderr = apply_three_way(root, &clone, &patched, patch)?;
+        said.extend((!stderr.is_empty()).then_some(stderr));
+    }
+    for (c, ours, merged) in &merges {
+        shim::write(root, &c.ours, ours, merged)?;
+    }
+    said.extend(merge_lines(plan, false));
+    let said = said.join("\n");
     let unmerged = git_out(root, &["diff", "--name-only", "--diff-filter=U"])?;
     if !unmerged.is_empty() {
         return Ok(Outcome::Conflicts { sha, said, unmerged });
     }
-    if !applied.status.success() {
-        bail!("git apply --3way: {said}");
-    }
     std::fs::write(&ports_path, recorded).context("docs/PORTS.md")?;
-    // git names in `said` the files it had to merge three-way.
+    // `said` holds what git said of files it merged three-way, then the shim's merges.
     Ok(Outcome::Applied { row, said })
 }
 
-/// The commit's diff with `dropped` paths' file blocks removed and the headers of the others
-/// rewritten to our paths. The commit message is left out: an unindented diff in it would otherwise
-/// be applied as part of the patch.
-fn mapped_patch(clone: &Path, sha: &str, changes: &[Change], dropped: &[String]) -> Result<Vec<u8>> {
+/// Applies `patch`, made from `changes`, to our tree and index with a three-way merge, and returns
+/// what git said. A failure that leaves no file with conflicts is an error.
+pub(super) fn apply_three_way(root: &Path, clone: &Path, changes: &[&Change], patch: Vec<u8>) -> Result<String> {
+    // Without the upstream preimage blobs, `apply --3way` cannot merge and rejects whole files.
+    for pre in changes.iter().map(|c| &c.pre).filter(|pre| !is_null_oid(pre)) {
+        let blob = git(clone).args(["cat-file", "blob", pre]).output()?;
+        if !blob.status.success() {
+            bail!("git cat-file blob {pre}: {}", String::from_utf8_lossy(&blob.stderr).trim());
+        }
+        let id = write_blob(root, blob.stdout)?;
+        if id != *pre {
+            bail!("could not import upstream blob {pre}: stored as {id}");
+        }
+    }
+    let applied = output_with_stdin(git(root).args(["apply", "--3way", "--whitespace=nowarn"]), patch)?;
+    let said = String::from_utf8_lossy(&applied.stderr).trim().to_string();
+    if !applied.status.success() && git_out(root, &["diff", "--name-only", "--diff-filter=U"])?.is_empty() {
+        bail!("git apply --3way: {said}");
+    }
+    Ok(said)
+}
+
+/// Whether `path` holds only tests: a `tests/` directory, `*_tests.rs`, or LightCraft's `tests.rs` and
+/// `tests_*.rs`.
+pub(crate) fn is_test(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    path.split('/').rev().skip(1).any(|dir| dir == "tests") || name.ends_with("_tests.rs") || name == "tests.rs" || name.starts_with("tests_")
+}
+
+/// The commit's diff of the files in `changes`, with their headers rewritten to our paths. Only
+/// those files are diffed, so a blob-less clone downloads no other file's content. The commit
+/// message is left out: an unindented diff in it would otherwise be applied as part of the patch.
+pub(super) fn mapped_patch(clone: &Path, sha: &str, changes: &[&Change]) -> Result<Vec<u8>> {
+    if changes.is_empty() {
+        return Ok(Vec::new());
+    }
     let out = git(clone)
-        .args(["diff-tree", "-p", "--root", "--no-commit-id", "--full-index", "--binary", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", sha])
+        .arg("--literal-pathspecs")
+        .args(["diff-tree", "-p", "--root", "--no-commit-id", "--full-index", "--binary", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", sha, "--"])
+        .args(changes.iter().map(|c| &c.from))
         .output()?;
     if !out.status.success() {
         bail!("git diff-tree {sha}: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
     let mut patch = Vec::new();
-    // (upstream path, our path) of the current file block; None while skipping a dropped one.
+    // (upstream path, our path) of the current file block.
     let mut block: Option<(&str, &str)> = None;
     let mut in_header = false;
     for line in out.stdout.split_inclusive(|&b| b == b'\n') {
         if line.starts_with(b"diff --git ") {
             let is = |p: &str| line == format!("diff --git a/{p} b/{p}\n").as_bytes();
             in_header = true;
-            if dropped.iter().any(|p| is(p)) {
-                block = None;
-                continue;
-            }
             let change = changes.iter().find(|c| is(&c.from)).with_context(|| format!("unexpected patch header {}", String::from_utf8_lossy(line).trim()))?;
             let to = &change.ours;
             block = Some((&change.from, to));
@@ -431,14 +560,14 @@ fn mapped_patch(clone: &Path, sha: &str, changes: &[Change], dropped: &[String])
 }
 
 /// A row of the commit table, in the form most existing rows use.
-fn commit_row(upstream: &Upstream, sha: &str, subject: &str, ours: &[&str]) -> String {
+pub(super) fn commit_row(upstream: &Upstream, sha: &str, subject: &str, ours: &[&str]) -> String {
     let files: Vec<String> = ours.iter().map(|p| format!("`{p}`")).collect();
     format!("| [`{}`]({}/commit/{sha}) | {} | {} | {} |", &sha[..12], upstream.url, subject.replace('|', "\\|"), files.join("<br>"), upstream.licence)
 }
 
 /// `md` with `row` (the port of `sha`) appended to the table under PORTS.md's first
 /// `## Upstream commit ports` heading; the section is created at the end if it is missing.
-fn with_commit_row(md: &str, row: &str, sha: &str) -> Result<String> {
+pub(super) fn with_commit_row(md: &str, row: &str, sha: &str) -> Result<String> {
     let parts: Vec<&str> = md.split_inclusive('\n').collect();
     let mut out = String::new();
     match parts.iter().position(|l| l.trim() == COMMIT_SECTION) {
@@ -471,4 +600,4 @@ fn with_commit_row(md: &str, row: &str, sha: &str) -> Result<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
