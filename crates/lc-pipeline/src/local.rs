@@ -88,21 +88,41 @@ fn keep_neutral_luminance(m: li_color::Mat3) -> [[f32; 3]; 3] {
     m.mul(&li_color::Mat3::diag(1.0 / y, 1.0 / y, 1.0 / y)).to_f32()
 }
 
+/// A camera profile's hue/saturation map and look table at the white balance in effect, as the
+/// white-balance stage applies them after its matrix.
+#[derive(Clone, Debug)]
+pub struct ProfileStage {
+    tables: li_color::profile::ProfileTables,
+    baseline: f32,
+    ev: f32,
+}
+
+impl ProfileStage {
+    /// `None` without a camera profile, or when it has neither table.
+    pub fn of(info: &SourceInfo, s: &DevelopSettings) -> Option<ProfileStage> {
+        let profile = info.camera_profile.as_ref()?;
+        let (t, tint) = effective_wb(info, s);
+        let weights =
+            info.camera_color.map_or([1.0, 0.0, 0.0], |camera| li_color::camera::illuminant_weights(&camera.color, temp_tint_to_xy(t, tint)));
+        let tables = li_color::profile::ProfileTables::new_weighted(profile, weights)?;
+        // The look table comes after the user's exposure (DNG spec): it sees the exposed values,
+        // which are scaled back so exposure itself still applies later. A negative's exposure
+        // follows its conversion instead.
+        let ev = if crate::negative::params(s).is_none() { (s.light.exposure as f32).exp2() } else { 1.0 };
+        Some(ProfileStage { tables, baseline: info.baseline_gain.max(1e-9), ev })
+    }
+
+    #[inline]
+    pub fn apply(&self, c: [f32; 3]) -> [f32; 3] {
+        self.tables.apply(c.map(|v| v / self.baseline), self.baseline * self.ev).map(|v| v / self.ev)
+    }
+}
+
 fn wb_gain(img: &mut RgbFrame, info: &SourceInfo, s: &DevelopSettings, gain: f32) {
     let m = wb_matrix_for(info, s);
     // a non-linear colour calibration: its per-pixel part after the matrix
     let cc = crate::colorcal::of(info, s).filter(|c| !c.is_linear());
-    let tables = info.camera_profile.as_ref().and_then(|profile| {
-        let (t, tint) = effective_wb(info, s);
-        let weights =
-            info.camera_color.map_or([1.0, 0.0, 0.0], |camera| li_color::camera::illuminant_weights(&camera.color, temp_tint_to_xy(t, tint)));
-        li_color::profile::ProfileTables::new_weighted(profile, weights)
-    });
-    let baseline = info.baseline_gain.max(1e-9);
-    // The look table comes after the user's exposure (DNG spec): it sees the exposed values,
-    // which are scaled back so exposure itself still applies later. A negative's exposure
-    // follows its conversion instead.
-    let ev = if crate::negative::params(s).is_none() { (s.light.exposure as f32).exp2() } else { 1.0 };
+    let tables = ProfileStage::of(info, s);
     let w = img.width;
     for_rows(&mut img.data, w, |_, row| {
         for p in row.iter_mut() {
@@ -115,7 +135,7 @@ fn wb_gain(img: &mut RgbFrame, info: &SourceInfo, s: &DevelopSettings, gain: f32
                 ];
             }
             if let Some(tables) = &tables {
-                c = tables.apply(c.map(|v| v / baseline), baseline * ev).map(|v| v / ev);
+                c = tables.apply(c);
             }
             if let Some(cc) = &cc {
                 c = cc.apply(c);
