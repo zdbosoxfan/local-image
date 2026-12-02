@@ -147,13 +147,34 @@ fn tools(ui: &mut egui::Ui, t: &Tokens, settings: &AiSettings, st: &EngineStatus
     ui.add_space(8.0);
     for group in li_seg::Group::ALL {
         let (title, about) = function(group);
-        let spec = if group == li_seg::Group::Subject { li_seg::subject::spec_for(&dir) } else { catalog::on_device_default(group) };
+        let spec = match group {
+            li_seg::Group::Subject => li_seg::subject::spec_for(&dir),
+            li_seg::Group::Remove => li_seg::remove::spec_for(),
+            _ => catalog::on_device_default(group),
+        };
         let custom = li_seg::custom(&dir, group).is_some();
+        let rorem = spec.id == li_seg::remove::MODEL.id;
         let backend = match group {
             li_seg::Group::RawDenoise | li_seg::Group::RgbDenoise => tl!("This computer · GPU required"),
+            _ if rorem => tl!("This computer · GPU required"),
             _ => tl!("This computer · CPU"),
         };
         tool_row(ui, t, &dls, &dir, title, about, backend, spec, custom);
+        if rorem {
+            // Greycard Remove's four steps, and LaMa for the areas too large for it.
+            tool_row(
+                ui,
+                t,
+                &dls,
+                &dir,
+                li_seg::remove::FAST.label,
+                li_seg::remove::FAST.about,
+                tl!("This computer · GPU required"),
+                &li_seg::remove::FAST,
+                false,
+            );
+            tool_row(ui, t, &dls, &dir, li_seg::lama::MODEL.label, li_seg::lama::MODEL.about, tl!("This computer · CPU"), &li_seg::lama::MODEL, false);
+        }
         let response = egui::CollapsingHeader::new(tl!("Manage…")).id_salt(("ai-tool-manage", group.key())).show(ui, |ui| {
             model_function_row(ui, t, &dls, &dir, group, spec);
         });
@@ -285,6 +306,10 @@ fn tool_row(
             ui.label(RichText::new(backend).color(t.text_faint));
             if spec.licence.to_lowercase().contains("non-commercial") {
                 ui.label(RichText::new(tl!("Non-commercial licence")).color(t.warning));
+            } else if spec.licence.contains("use restrictions") {
+                // A licence whose use restrictions bind whoever downloads the model, named before
+                // the download.
+                ui.label(RichText::new(spec.licence).color(t.warning));
             }
         });
         ui.with_layout(egui::Layout::top_down(egui::Align::RIGHT), |ui| {

@@ -45,7 +45,8 @@ use crate::widgets;
 pub struct AiOptions {
     /// Expanded model families in AI Preferences.
     pub settings_families: std::collections::BTreeSet<String>,
-    /// AI Remove engine: `auto`, `lama` or `klein`.
+    /// AI Remove engine: `greycard`, `greycard-fast` or `klein`; the retired `auto` and `lama` run
+    /// as `greycard` ([`effective_remove_key`]).
     pub remove_engine: String,
     /// Apply a painted removal stroke on release. Off by default (owner decision): the user brushes,
     /// adjusts the mask, then confirms with Remove.
@@ -74,7 +75,7 @@ impl Default for AiOptions {
     fn default() -> Self {
         Self {
             settings_families: Default::default(),
-            remove_engine: "auto".into(),
+            remove_engine: li_ai::RemoveEngine::GREYCARD.into(),
             remove_immediately: false,
             cutout_refine: true,
             cutout_decontaminate: false,
@@ -746,7 +747,7 @@ fn model_function_row(
         ui.label(RichText::new(tl!(spec.about)).color(t.text_dim).size(11.5));
         ui.label(
             RichText::new(li_i18n::fmt(
-                if matches!(group, li_seg::Group::RawDenoise | li_seg::Group::RgbDenoise) {
+                if matches!(group, li_seg::Group::RawDenoise | li_seg::Group::RgbDenoise) || spec.id == li_seg::remove::MODEL.id {
                     tl!("{name} · {size} download · GPU required · {licence}")
                 } else {
                     tl!("{name} · {size} download · runs on the CPU · {licence}")
@@ -1123,52 +1124,60 @@ fn opt(ui: &mut egui::Ui, s: &str) {
     ui.label(RichText::new(s).color(t.text_dim));
 }
 
-/// The AI Remove engines besides Automatic and on-device LaMa: key, label, model and variant.
-/// Develop offers the same list.
-pub const REMOVE_ENGINES: [(&str, &str, ModelId, &str); 1] = [("klein", "FLUX.2 Klein", ModelId::KleinRemove, "bf16")];
+/// The AI Remove engines run through ComfyUI: key, label, model and variant. Develop offers the
+/// same list after the on-device ones ([`on_device_remove_engines`]).
+pub const REMOVE_ENGINES: [(&str, &str, ModelId, &str); 1] = [(li_ai::RemoveEngine::KLEIN, "FLUX.2 Klein", ModelId::KleinRemove, "bf16")];
 #[cfg(any(test, feature = "snapshot-fixtures"))]
 thread_local! { pub(crate) static TEST_LAMA_READY: std::cell::RefCell<Option<bool>> = const { std::cell::RefCell::new(None) }; }
 
-/// Resolve Automatic, and a saved key this build no longer offers, from the background connection
-/// status. Explicit choices persist.
-pub fn effective_remove_key(key: &str) -> &str {
-    let offered = key == "lama" || REMOVE_ENGINES.iter().any(|e| e.0 == key);
-    if offered {
-        key
-    } else if status().connected {
-        "klein"
-    } else {
-        "lama"
+/// The on-device AI Remove engines offered here, key and label: Greycard Remove, and its four-step
+/// version where WebGPU runs it, as Greycard offers Fast.
+pub fn on_device_remove_engines() -> Vec<(&'static str, &'static str)> {
+    let mut engines = vec![(li_ai::RemoveEngine::GREYCARD, li_seg::remove::MODEL.label)];
+    if li_seg::remove::webgpu() {
+        engines.push((li_ai::RemoveEngine::FAST, li_seg::remove::FAST.label));
     }
+    engines
 }
 
-/// Shared readiness for Remove, selection actions and the Develop host.
+/// The engine a saved key runs as: `auto`, `lama` and keys this build no longer offer run as
+/// Greycard Remove. Explicit choices persist.
+pub fn effective_remove_key(key: &str) -> &'static str {
+    li_ai::RemoveEngine::key_of(key)
+}
+
+/// Shared readiness for Remove, selection actions and the Develop host. Greycard Remove is ready
+/// when the model it runs here is downloaded: RORem where WebGPU runs it, else LaMa.
 pub fn remove_ready(key: &str) -> Result<(), String> {
-    let key = effective_remove_key(key);
-    if key == "lama" {
-        #[cfg(test)]
-        if let Some(ready) = TEST_LAMA_READY.with(|r| *r.borrow()) {
-            return if ready { Ok(()) } else { Err("Download AI Remove in Preferences › AI › On-device Tools first.".into()) };
+    match li_ai::RemoveEngine::from_key(key, photocraft_engine::seg::models_dir()) {
+        li_ai::RemoveEngine::Greycard { models_dir, steps } => {
+            #[cfg(test)]
+            if let Some(ready) = TEST_LAMA_READY.with(|r| *r.borrow()) {
+                return if ready { Ok(()) } else { Err("Download AI Remove in Preferences › AI › On-device Tools first.".into()) };
+            }
+            if let Some(why) = li_seg::onnx_runtime_missing() {
+                Err(why)
+            } else if li_seg::remove::choice(&models_dir, steps).is_some()
+                || li_seg::installed_bytes(&models_dir, catalog::on_device_default(li_seg::Group::Remove)).is_some()
+            {
+                Ok(())
+            } else {
+                Err(tl!("Download AI Remove in Preferences › AI › On-device Tools first.").into())
+            }
         }
-        if let Some(why) = li_seg::onnx_runtime_missing() {
-            Err(why)
-        } else if li_seg::installed_bytes(&photocraft_engine::seg::models_dir(), catalog::on_device_default(li_seg::Group::Remove)).is_some() {
-            Ok(())
-        } else {
-            Err(tl!("Download AI Remove in Preferences › AI › On-device Tools first.").into())
+        li_ai::RemoveEngine::Klein => {
+            let (model, variant) = remove_engine(li_ai::RemoveEngine::KLEIN);
+            status().ready(model, variant)
         }
-    } else {
-        let (model, variant) = remove_engine(key);
-        status().ready(model, variant)
     }
 }
 
 pub(crate) fn remove_readiness(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     if let Err(why) = remove_ready(&app.ui.ai.remove_engine) {
-        if effective_remove_key(&app.ui.ai.remove_engine) == "lama" {
-            readiness_warning_to(app, ui, &why, tl!("On-device Tools…"), "ai.tools");
-        } else {
+        if effective_remove_key(&app.ui.ai.remove_engine) == li_ai::RemoveEngine::KLEIN {
             readiness_warning(app, ui, &why, status().connected);
+        } else {
+            readiness_warning_to(app, ui, &why, tl!("On-device Tools…"), "ai.tools");
         }
     }
 }

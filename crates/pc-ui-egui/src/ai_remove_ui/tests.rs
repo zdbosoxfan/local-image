@@ -725,7 +725,7 @@ fn lama_offline_brush_adjust_confirm_and_explicit_klein_choice() {
     let observed = calls.clone();
     TEST_REMOVE.with(|m| {
         *m.borrow_mut() = Some(Box::new(move |_, params| {
-            assert_eq!(params["engine"], "lama");
+            assert_eq!(params["engine"], "greycard");
             observed.set(observed.get() + 1);
             Ok(json!({"layer": 999}))
         }))
@@ -741,7 +741,7 @@ fn lama_offline_brush_adjust_confirm_and_explicit_klein_choice() {
     assert_eq!(calls.get(), 1);
     assert!(h.state().ai_remove.is_none());
     // Choosing a generative engine remains explicit and is not silently substituted.
-    h.get_by_value("Automatic").click();
+    h.get_by_value("Greycard Remove").click();
     h.run_steps(2);
     h.get_by_label("FLUX.2 Klein").click();
     h.run_steps(3);
@@ -771,12 +771,16 @@ fn lama_missing_download_preserves_painted_mask_and_opens_tools() {
 #[test]
 fn lama_old_ai_options_load_and_explicit_engine_persists() {
     let empty: crate::ai_ui::AiOptions = serde_json::from_value(json!({})).unwrap();
-    assert_eq!(empty.remove_engine, "auto");
+    assert_eq!(empty.remove_engine, "greycard");
     assert!(!empty.remove_immediately);
-    for key in ["klein", "lama"] {
+    for key in ["klein", "greycard"] {
         let options: crate::ai_ui::AiOptions = serde_json::from_value(json!({"remove_engine":key})).unwrap();
         assert_eq!(options.remove_engine, key);
         assert_eq!(crate::ai_ui::effective_remove_key(&options.remove_engine), key);
+    }
+    for retired in ["lama", "auto"] {
+        let options: crate::ai_ui::AiOptions = serde_json::from_value(json!({"remove_engine":retired})).unwrap();
+        assert_eq!(crate::ai_ui::effective_remove_key(&options.remove_engine), "greycard", "{retired} runs as Greycard Remove");
     }
     for retired in ["qwen-int8", "qwen-bf16"] {
         let options: crate::ai_ui::AiOptions = serde_json::from_value(json!({"remove_engine":retired})).unwrap();
