@@ -244,9 +244,7 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
             }
         } else {
             if f == "tool.erase" {
-                if app.run("tool.brush", json!({})).is_ok() {
-                    app.ui.mask.brush_mode = crate::mask_ui::BrushMode::Erase;
-                }
+                crate::panels::detail::mask_tools::take_eraser(app, ctx);
                 continue;
             }
             if f == "tool.brush" {

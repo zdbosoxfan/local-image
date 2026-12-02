@@ -210,6 +210,26 @@ fn brush_modes_paint_add_subtract_and_erase() {
     assert_eq!(h.app.ui.toast.as_ref().map(|t| t.0.as_str()), Some("Choose a brush component to erase from"));
 }
 
+/// Capture One's E erases on the chosen mask: no new mask, and the stroke lands in its brush.
+#[test]
+fn the_erase_key_erases_on_the_chosen_mask() {
+    let mut h = canvas(RightPanel::Masking);
+    h.app.shortcut_overrides.insert("library::__profile".into(), "Capture One".into());
+    exec(&mut h, "mask.add", json!({"kind": "brush"}));
+    exec(&mut h, "mask.brushStroke", json!({"points": [[0.3, 0.3], [0.5, 0.3]]}));
+    h.step();
+    key(&mut h, "e", false);
+    assert_eq!((h.app.ui.tool.as_str(), h.app.ui.mask.brush_mode), ("brush", BrushMode::Erase));
+    pointer(
+        &mut h,
+        json!([{"kind": "down", "x": 0.3, "y": 0.3}, {"kind": "move", "x": 0.4, "y": 0.3}, {"kind": "up", "x": 0.5, "y": 0.3}]),
+        json!({}),
+    );
+    assert_eq!(develop(&h).masks.len(), 1, "no new mask");
+    let MaskShape::Brush { strokes } = last_shape(&h) else { panic!("a brush") };
+    assert_eq!(strokes.iter().map(|s| s.erase).collect::<Vec<_>>(), [false, true]);
+}
+
 /// Strokes follow the chosen brush component and pass over one switched off or renamed: a
 /// switched-off brush gets a new one, and Erase never adds a component.
 #[test]

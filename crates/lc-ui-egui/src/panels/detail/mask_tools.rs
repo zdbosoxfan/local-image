@@ -87,6 +87,26 @@ pub(crate) fn new_mask_with(app: &mut LightcraftApp, tool: Tool) -> Result<Value
     Ok(made)
 }
 
+/// Capture One's E: the brush in Erase, on the mask it is in hand on, else taken up on the chosen
+/// mask (no new mask) in the Masking panel; with no mask chosen there is nothing to erase from,
+/// and a toast says so.
+pub(crate) fn take_eraser(app: &mut LightcraftApp, ctx: &egui::Context) {
+    let brush_in_hand = app.ui.mask.placing.as_ref().is_some_and(|p| p.tool == Tool::Brush);
+    if !brush_in_hand {
+        if app.ui.mask.placing.is_some() {
+            tool_down(app, ctx);
+        }
+        let Some(mask) = app.session.active_mask else {
+            app.toast(ctx, li_i18n::library::t("Choose a brush component to erase from"));
+            return;
+        };
+        app.ui.right = RightPanel::Masking;
+        app.ui.view = crate::state::ViewMode::Detail;
+        mask_ui::take_tool(app, Tool::Brush, mask, None);
+    }
+    app.ui.mask.brush_mode = BrushMode::Erase;
+}
+
 /// Put the mask tool in hand down (Esc, Enter, another tool or panel). A gradient taken up and
 /// never drawn is taken back, and so is the mask New Mask (or K, M, Shift+M) made for the tool
 /// when nothing changed it since: History is left as it was and the status says so.
