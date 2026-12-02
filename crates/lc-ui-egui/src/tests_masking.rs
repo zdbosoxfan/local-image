@@ -936,8 +936,8 @@ fn people_lists_the_parts_and_says_why_without_the_model() {
     let r = h.request("ui.clickWidget", json!({"id": "maskPeople:hair"}), T);
     assert_eq!(r["ok"], true, "{r}");
     h.step();
-    let toast = h.app.ui.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
-    assert!(toast.contains("not installed"), "{toast}");
+    let Some(crate::state::Dialog::ModelDownload { model, then, .. }) = h.app.ui.dialog.clone() else { panic!("{:?}", h.app.ui.dialog) };
+    assert_eq!((model.as_str(), then), (li_seg::Group::People.official().id, Some(("people".into(), "add".into()))));
     assert!(develop(&h).masks[0].components.is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
