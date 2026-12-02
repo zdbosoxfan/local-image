@@ -526,12 +526,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     match right {
         _ if panning => {}
         RightPanel::Crop => crop_overlay(app, ui, &resp, &map, &frame, &d, id),
-        RightPanel::Edit | RightPanel::Masking
-            if matches!(app.ui.tool.as_str(), "brush" | "linear" | "radial" | "object")
-                || (app.session.active_mask.is_some() && app.ui.tool.is_empty()) =>
-        {
-            mask_tools::mask_overlay(app, ui, &resp, &map, &d)
-        }
+        RightPanel::Edit | RightPanel::Masking if mask_tools::on_photo(app) => mask_tools::mask_overlay(app, ui, &resp, &map, &d),
         RightPanel::Remove => remove_overlay(app, ui, &resp, &map, &d),
         RightPanel::RedEye => eye_overlay(app, ui, &resp, &map, &d),
         _ => general_interaction(app, ui, &resp, &map, img_rect, canvas, native, aspect),
@@ -550,6 +545,10 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     }
     if let Some(why) = photo.preview_only.as_deref().filter(|_| !fullscreen) {
         preview_only_pill(ui, canvas, why);
+    }
+    // with Object or Pick Sky in hand a right-click picks
+    if mask_tools::picking(app) {
+        return;
     }
     resp.context_menu(|ui| {
         ui.menu_button(li_i18n::library::t("Zoom"), |ui| {
@@ -804,8 +803,11 @@ pub(crate) fn view_overlay(app: &LightcraftApp, d: &DevelopSettings) -> lightcra
     if app.ui.fullscreen {
         return Overlay::None;
     }
-    // Lightroom's temporary previews: clipping, greyscale, sharpening detail / mask
-    if app.ui.right == RightPanel::Edit
+    let sections = matches!(app.ui.right, RightPanel::Edit | RightPanel::Masking);
+    // Lightroom's temporary previews: clipping, greyscale, sharpening detail / mask (⌥ leaves a
+    // pick out while Object or Pick Sky is in hand)
+    if sections
+        && !mask_tools::picking(app)
         && app.ui.alt_preview
         && let Some(o) = app.ui.dragging_control.as_deref().and_then(Overlay::for_control)
     {
@@ -813,7 +815,7 @@ pub(crate) fn view_overlay(app: &LightcraftApp, d: &DevelopSettings) -> lightcra
     }
     let skin_key = if app.ui.skin_tone_mask.is_some() { "layer-skinTone" } else { "skinTone" };
     let skin_overlay = Overlay::SkinToneRange(app.ui.skin_tone_mask);
-    if (app.ui.right == RightPanel::Edit || app.ui.right == RightPanel::Masking)
+    if sections
         && app.ui.skin_tone_visualize
         && app.ui.skin_tone_mask.is_none_or(|id| app.session.active_mask == Some(id))
         && app.ui.flyout_open(skin_key)
@@ -821,12 +823,19 @@ pub(crate) fn view_overlay(app: &LightcraftApp, d: &DevelopSettings) -> lightcra
     {
         return skin_overlay;
     }
-    if matches!(app.ui.right, RightPanel::Edit | RightPanel::Masking)
-        && app.ui.mask_overlay
+    // the mask whose list row is under the pointer shows whatever the overlay toggle says (not
+    // while the pointer is on the row's dot, so turning it on or off shows alone); else the
+    // chosen one while the overlay is on
+    let hovered = app.ui.mask.hover_mask.filter(|_| !app.ui.mask.hover_dot);
+    let chosen = (app.ui.mask_overlay
         && (!app.ui.mask_overlay_drawing_only
+            || app.ui.mask.placing.is_some()
             || matches!(app.gesture, Some(Gesture::Brush { .. } | Gesture::MaskHandle { .. }))
-            || app.ui.pending_mask_origin.is_some())
-        && let Some(m) = app.session.active_mask.and_then(|id| d.masks.iter().find(|m| m.id == id))
+            || app.ui.pending_mask_origin.is_some()))
+    .then_some(app.session.active_mask)
+    .flatten();
+    if sections
+        && let Some(m) = hovered.or(chosen).and_then(|id| d.masks.iter().find(|m| m.id == id))
         && !m.components.is_empty()
     {
         return Overlay::Mask {
@@ -841,7 +850,7 @@ pub(crate) fn view_overlay(app: &LightcraftApp, d: &DevelopSettings) -> lightcra
     }
     let edit = app.ui.right == RightPanel::Edit;
     // the tone equalizer's mask preview
-    if edit && app.ui.flyout_open("toneEqMask") && d.tone_eq.enabled && d.section_enabled("toneEq") {
+    if sections && app.ui.flyout_open("toneEqMask") && d.tone_eq.enabled && d.section_enabled("toneEq") {
         return Overlay::ToneEqMask;
     }
     if edit && app.ui.point_color_visualize && app.ui.flyout_open("pointColor") && app.ui.point_color < d.point_colors.len() {
@@ -1188,9 +1197,11 @@ fn frame_crop_quad(d: &DevelopSettings, frame: &Frame) -> [Point; 4] {
     f.crop_quad_norm()
 }
 
+/// A shape's or spot's pin: `accent` when chosen, the overlay foreground otherwise.
 pub(super) fn pin(p: &egui::Painter, c: Pos2, sel: bool) {
-    p.circle_filled(c, 6.0, if sel { Color32::from_rgb(1, 101, 221) } else { Color32::from_gray(200) });
-    p.circle_stroke(c, 6.0, Stroke::new(1.5, Color32::WHITE));
+    let t = Tokens::get(p.ctx());
+    p.circle_filled(c, 6.0, if sel { t.accent } else { t.overlay_fg });
+    p.circle_stroke(c, 6.0, Stroke::new(1.5, t.overlay_bg));
 }
 
 // remove

@@ -794,7 +794,7 @@ fn edit_switch_and_enter_finish_mask_tools() {
     assert!(h.app.ui.tool.is_empty());
     for tool in ["brush", "linear", "radial"] {
         exec(&mut h, &format!("tool.{tool}"), json!({}));
-        assert_eq!(h.app.ui.right, RightPanel::Edit);
+        assert_eq!(h.app.ui.right, RightPanel::Masking);
         h.request("ui.key", json!({"key":"enter"}), T);
         assert!(h.app.ui.tool.is_empty(), "{tool}: Done must finish the Edit-hosted tool");
         assert!(h.app.ui.pending_mask_shape.is_none());

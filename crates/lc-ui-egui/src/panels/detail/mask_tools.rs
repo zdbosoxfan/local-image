@@ -1,14 +1,27 @@
-//! The mask tools on the photo: outlines, handles and pins of the masks, brush painting, and the
-//! Object picks.
+//! The mask tools on the photo: outlines, handles and pins of the masks, and the tool in hand
+//! (brush, gradients, Object and Pick Sky picks and boxes), which K / M / Shift+M take up and Esc,
+//! Enter or another panel put down.
 
-use egui::{Color32, Pos2, Rect, Stroke, vec2};
-use lightcraft_develop::{DevelopSettings, MaskShape};
+use egui::{Color32, PointerButton, Pos2, Rect, Stroke, StrokeKind, vec2};
+use lightcraft_develop::{DevelopSettings, MaskOp, MaskShape};
 use lightcraft_geom::Point;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{CanvasMap, Gesture, pin};
 use crate::LightcraftApp;
+use crate::mask_ui::{self, BrushMode, Tool};
+use crate::state::RightPanel;
+use crate::theme::Tokens;
 use crate::widgets::register;
+
+/// How far an Object press travels (a fraction of the photo's width on screen) before it is a box.
+const MIN_BOX: f32 = 0.005;
+/// A live box is asked for again once it has moved this far (screen points).
+const BOX_RESEND: f32 = 1.0;
+/// Brush size factor per wheel step.
+const WHEEL_STEP: f32 = 1.1;
+/// Shift steps a linear gradient's direction by this many degrees.
+const ANGLE_STEP: f32 = 15.0;
 
 /// Where a mask component's pin sits (normalized), for shapes that have a place on the photo: an
 /// Object at its first click, a Describe mask on what its segmentation found.
@@ -17,7 +30,11 @@ pub(crate) fn component_pin(shape: &MaskShape) -> Option<Point> {
         MaskShape::Radial { center, .. } => Some(*center),
         MaskShape::Linear { start, end } => Some(Point::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0)),
         MaskShape::Brush { strokes } => strokes.iter().find(|s| !s.erase).and_then(|s| s.points.first()).copied(),
-        MaskShape::Object { hint, seg, .. } => hint.first().copied().or_else(|| seg.as_ref().and_then(seg_center)),
+        MaskShape::Object { hint, boxes, seg, .. } => hint
+            .first()
+            .copied()
+            .or_else(|| boxes.first().map(|[a, b]| Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)))
+            .or_else(|| seg.as_ref().and_then(seg_center)),
         MaskShape::Prompt { seg, .. } => seg.as_ref().and_then(seg_center),
         _ => None,
     }
@@ -40,8 +57,58 @@ fn seg_center(seg: &lightcraft_develop::SegMask) -> Option<Point> {
     Some(Point::new(x0 + u * (x1 - x0), y0 + v * (y1 - y0)))
 }
 
+/// Whether the photo hands the pointer to the mask tools: a mask tool in hand (Colour Range's
+/// picker excepted), or a mask chosen and no other tool.
+pub(super) fn on_photo(app: &LightcraftApp) -> bool {
+    !matches!(Tool::of(&app.ui.tool), Tool::None | Tool::ColorPick) || (app.session.active_mask.is_some() && app.ui.tool.is_empty())
+}
+
+/// Whether Object or Pick Sky is in hand: a right-click picks, so the photo's menu stays shut and
+/// ⌥ means "leave out", not the Alt preview.
+pub(crate) fn picking(app: &LightcraftApp) -> bool {
+    matches!(app.ui.right, RightPanel::Edit | RightPanel::Masking) && matches!(Tool::of(&app.ui.tool), Tool::Object | Tool::SkyPick)
+}
+
+/// K, M and Shift+M: a new mask with `tool` (Brush, Linear, Radial) in hand, as Greycard's keys do.
+/// Put down with nothing placed, the mask goes again ([`tool_down`]).
+pub(crate) fn new_mask_with(app: &mut LightcraftApp, tool: Tool) -> Result<Value, String> {
+    let made = app.session.execute("mask.add", &json!({"kind": "empty"})).map_err(|e| e.to_string())?;
+    let id = app.session.active_mask.ok_or("the new mask is not selected")?;
+    app.ui.mask.fresh_mask = Some(id);
+    let mut component = None;
+    if matches!(tool, Tool::Linear | Tool::Radial) {
+        let label = app.session.layer_label("Draw Mask", Some(id));
+        app.session.begin_interaction(&label).map_err(|e| e.to_string())?;
+        app.session.execute("mask.addComponent", &json!({"kind": tool.as_str()})).map_err(|e| e.to_string())?;
+        app.ui.pending_mask_shape = Some((id, 0));
+        component = Some(0);
+    }
+    mask_ui::take_tool(app, tool, id, component);
+    Ok(made)
+}
+
+/// Put the mask tool in hand down (Esc, Enter, another tool or panel). A gradient taken up and
+/// never drawn is taken back, and so is the mask New Mask (or K, M, Shift+M) made for the tool
+/// when nothing changed it since: History is left as it was and the status says so.
+pub(crate) fn tool_down(app: &mut LightcraftApp, ctx: &egui::Context) {
+    let mask = app.ui.mask.placing.as_ref().map(|p| p.mask);
+    let undrawn = app.ui.pending_mask_shape.take().is_some();
+    app.ui.pending_mask_origin = None;
+    let _ = if undrawn { app.session.cancel_interaction() } else { app.session.end_interaction() };
+    mask_ui::put_down(app);
+    app.ui.tool.clear();
+    let fresh = app.ui.mask.fresh_mask.take();
+    if let Some(id) = mask.filter(|m| fresh == Some(*m))
+        && app.run("mask.discardFresh", json!({"id": id})).is_ok_and(|r| r["discarded"] == true)
+    {
+        app.toast(ctx, li_i18n::library::t("Nothing placed"));
+    }
+}
+
 /// `shape` moved by `dn` (normalized); `handle` 1/2 = a linear gradient's start/end set to `at`.
-fn moved_shape(shape: &MaskShape, handle: u8, dn: Point, at: Point, map: &CanvasMap, alt: bool) -> MaskShape {
+/// `alt` scales a radial's other axis along; `shift` makes a radial a circle and steps a linear
+/// gradient's direction by [`ANGLE_STEP`].
+fn moved_shape(shape: &MaskShape, handle: u8, dn: Point, at: Point, map: &CanvasMap, alt: bool, shift: bool) -> MaskShape {
     let mv = |p: Point| Point::new(p.x + dn.x, p.y + dn.y);
     match shape.clone() {
         MaskShape::Radial { center, rx, ry, angle, feather, invert } => match handle {
@@ -55,7 +122,7 @@ fn moved_shape(shape: &MaskShape, handle: u8, dn: Point, at: Point, map: &Canvas
                 if alt {
                     new_ry = ry * (new_rx / rx.max(0.01));
                 }
-                if (new_rx - new_ry).abs() / new_rx.max(new_ry) < 0.05 {
+                if shift || (new_rx - new_ry).abs() / new_rx.max(new_ry) < 0.05 {
                     new_ry = new_rx;
                 }
                 MaskShape::Radial { center, rx: new_rx, ry: new_ry, angle, feather, invert }
@@ -70,7 +137,7 @@ fn moved_shape(shape: &MaskShape, handle: u8, dn: Point, at: Point, map: &Canvas
                 if alt {
                     new_rx = rx * (new_ry / ry.max(0.01));
                 }
-                if (new_rx - new_ry).abs() / new_rx.max(new_ry) < 0.05 {
+                if shift || (new_rx - new_ry).abs() / new_rx.max(new_ry) < 0.05 {
                     new_rx = new_ry;
                 }
                 MaskShape::Radial { center, rx: new_rx, ry: new_ry, angle, feather, invert }
@@ -85,8 +152,8 @@ fn moved_shape(shape: &MaskShape, handle: u8, dn: Point, at: Point, map: &Canvas
             _ => MaskShape::Radial { center: mv(center), rx, ry, angle, feather, invert },
         },
         MaskShape::Linear { start, end } => match handle {
-            1 => MaskShape::Linear { start: at, end },
-            2 => MaskShape::Linear { start, end: at },
+            1 => MaskShape::Linear { start: stepped(map, end, at, shift), end },
+            2 => MaskShape::Linear { start, end: stepped(map, start, at, shift) },
             _ => MaskShape::Linear { start: mv(start), end: mv(end) },
         },
         MaskShape::Brush { mut strokes } => {
@@ -99,6 +166,18 @@ fn moved_shape(shape: &MaskShape, handle: u8, dn: Point, at: Point, map: &Canvas
     }
 }
 
+/// `to`, turned about `from` on the screen to the nearest [`ANGLE_STEP`] when `shift` is held.
+fn stepped(map: &CanvasMap, from: Point, to: Point, shift: bool) -> Point {
+    if !shift {
+        return to;
+    }
+    let (a, b) = (map.screen(from), map.screen(to));
+    let v = b - a;
+    let step = ANGLE_STEP.to_radians();
+    let angle = (v.y.atan2(v.x) / step).round() * step;
+    map.norm(a + vec2(angle.cos(), angle.sin()) * v.length())
+}
+
 /// The mask whose pin is under `q` (within the 10 px a grip is grabbed at), not counting the
 /// `active` mask's own pins.
 fn other_pin_at(grips: &[(u32, usize, u8, Pos2)], active: Option<u32>, q: Pos2) -> Option<u32> {
@@ -109,18 +188,15 @@ fn other_pin_at(grips: &[(u32, usize, u8, Pos2)], active: Option<u32>, q: Pos2) 
         .map(|g| g.0)
 }
 
-/// The Masking tool on the photo: outlines and handles of the selected mask, a pin per mask
-/// component (click selects its mask, drag moves the component), and brush painting. The mask
-/// itself shows as a rendered overlay ([`view_overlay`]).
+/// The mask tools on the photo: outlines and handles of the selected mask, a pin per mask
+/// component (click selects its mask, drag moves the component), the picks of its Object and Sky
+/// shapes, and the tool in hand. The mask itself shows as a rendered overlay ([`super::view_overlay`]).
 pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings) {
-    let tint = {
-        let [r, g, b] = app.ui.mask_overlay_color;
-        Color32::from_rgba_unmultiplied(r, g, b, 110)
-    };
-    let long = (map.rect.width().max(map.rect.height())) as f64;
+    let t = Tokens::get(ui.ctx());
     let active = app.session.active_mask;
     let clip = app.canvas_rect.unwrap_or(map.rect);
     let p = &ui.painter_at(clip);
+    let outline = Stroke::new(1.5, t.overlay_fg);
     // (mask, component, handle, screen position) of everything that can be grabbed
     let mut grips: Vec<(u32, usize, u8, Pos2)> = Vec::new();
     for m in &d.masks {
@@ -137,7 +213,7 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
                             map.screen(Point::new(center.x + (x * co - y * s) * l.0, center.y + (x * s + y * co) * l.1))
                         })
                         .collect();
-                    p.add(egui::Shape::closed_line(pts, Stroke::new(1.5, Color32::from_white_alpha(230))));
+                    p.add(egui::Shape::closed_line(pts, Stroke::new(1.5, t.overlay_fg.gamma_multiply(0.9))));
 
                     let l = frame_long_norm(map);
                     for (i, a_deg) in [0.0_f64, 90.0_f64, 180.0_f64, 270.0_f64].into_iter().enumerate() {
@@ -145,7 +221,7 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
                         let (s, co) = angle.to_radians().sin_cos();
                         let (x, y) = (rx * a_local.cos(), ry * a_local.sin());
                         let q = map.screen(Point::new(center.x + (x * co - y * s) * l.0, center.y + (x * s + y * co) * l.1));
-                        p.circle_stroke(q, 5.0, Stroke::new(1.5, Color32::WHITE));
+                        p.circle_stroke(q, 5.0, outline);
                         register(ui.ctx(), format!("maskHandle:{}:{ci}:{}", m.id, i + 1), Rect::from_center_size(q, vec2(14.0, 14.0)));
                         grips.push((m.id, ci, i as u8 + 1, q));
                     }
@@ -154,8 +230,8 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
                     let rot_r = rx + 0.08;
                     let rot_q = map.screen(Point::new(center.x + (rot_r * co) * l.0, center.y + (rot_r * s) * l.1));
                     let h1_q = map.screen(Point::new(center.x + (rx * co) * l.0, center.y + (rx * s) * l.1));
-                    p.line_segment([h1_q, rot_q], Stroke::new(1.0, Color32::from_white_alpha(200)));
-                    p.circle_stroke(rot_q, 4.0, Stroke::new(1.5, Color32::WHITE));
+                    p.line_segment([h1_q, rot_q], Stroke::new(1.0, t.overlay_fg.gamma_multiply(0.8)));
+                    p.circle_stroke(rot_q, 4.0, outline);
                     register(ui.ctx(), format!("maskHandle:{}:{ci}:5", m.id), Rect::from_center_size(rot_q, vec2(14.0, 14.0)));
                     grips.push((m.id, ci, 5, rot_q));
                 }
@@ -163,11 +239,11 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
                     let (a, b) = (map.screen(*start), map.screen(*end));
                     let dir = (b - a).normalized();
                     let perp = vec2(-dir.y, dir.x) * 3000.0;
-                    for (q, alpha) in [(a, 230), (b, 110)] {
-                        p.line_segment([q - perp, q + perp], Stroke::new(1.0, Color32::from_white_alpha(alpha)));
+                    for (q, fade) in [(a, 0.9), (b, 0.45)] {
+                        p.line_segment([q - perp, q + perp], Stroke::new(1.0, t.overlay_fg.gamma_multiply(fade)));
                     }
                     for (i, q) in [a, b].iter().enumerate() {
-                        p.circle_stroke(*q, 5.0, Stroke::new(1.5, Color32::WHITE));
+                        p.circle_stroke(*q, 5.0, outline);
                         register(ui.ctx(), format!("maskHandle:{}:{ci}:{i}", m.id), Rect::from_center_size(*q, vec2(14.0, 14.0)));
                         grips.push((m.id, ci, i as u8 + 1, *q));
                     }
@@ -184,55 +260,14 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
             }
         }
     }
-    // Object selections (SAM 3) of the selected mask: each click, green to include, red to exclude
-    // (clicks still on their way to the model included)
-    let pending = app.session.segmenter.pending_clicks().cloned();
-    for m in d.masks.iter().filter(|m| Some(m.id) == active) {
-        for (k, c) in m.components.iter().enumerate() {
-            if let MaskShape::Object { hint, exclude, .. } = &c.shape {
-                let (hint, exclude) = match pending.as_ref().filter(|q| (q.mask, q.comp) == (m.id, k)) {
-                    Some(q) => (&q.hint, &q.exclude),
-                    None => (hint, exclude),
-                };
-                for (pts, col) in [(hint, Color32::from_rgb(40, 200, 90)), (exclude, Color32::from_rgb(230, 60, 60))] {
-                    for q in pts {
-                        let q = map.screen(*q);
-                        p.circle_filled(q, 5.0, col);
-                        p.circle_stroke(q, 5.0, Stroke::new(1.5, Color32::WHITE));
-                    }
-                }
-            }
-        }
-    }
-    // Object tool: a click includes what's under it, ⌥-click leaves it out. A click on another
-    // mask's pin selects that mask instead; the tool then stays on only if that mask has an Object
-    // selection to refine.
-    if app.ui.tool == "object" {
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-        }
-        if resp.clicked()
-            && let Some(q) = resp.interact_pointer_pos()
-        {
-            if let Some(mid) = other_pin_at(&grips, active, q) {
-                let _ = app.run("mask.select", json!({"id": mid}));
-                let has_object =
-                    d.masks.iter().find(|m| m.id == mid).is_some_and(|m| m.components.iter().any(|c| matches!(c.shape, MaskShape::Object { .. })));
-                if !has_object {
-                    app.ui.tool.clear();
-                }
-                return;
-            }
-            let n = map.norm(q);
-            let exclude = ui.input(|i| i.modifiers.alt);
-            if let Err(e) = app.run("mask.objectPoint", json!({"x": n.x, "y": n.y, "exclude": exclude})) {
-                app.ai_error(ui.ctx(), e, Some(("object", "new")));
-            }
-        }
-        return;
+    draw_picks(app, p, &t, map, d);
+    match Tool::of(&app.ui.tool) {
+        Tool::Object | Tool::SkyPick => return pick(app, ui, resp, map, d, &grips),
+        Tool::Brush => return brush(app, ui, resp, map, d),
+        _ => {}
     }
     // Newly chosen gradients are drawn from the press origin before their handles take over.
-    if app.ui.pending_mask_shape.is_some() && !matches!(app.ui.tool.as_str(), "linear" | "radial") {
+    if app.ui.pending_mask_shape.is_some() && !matches!(Tool::of(&app.ui.tool), Tool::Linear | Tool::Radial) {
         app.ui.pending_mask_shape = None;
         app.ui.pending_mask_origin = None;
         let _ = app.session.end_interaction();
@@ -244,19 +279,16 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
         if (resp.dragged() || resp.drag_stopped())
             && let Some(q) = resp.interact_pointer_pos()
         {
-            let (a, b) = (app.ui.pending_mask_origin.unwrap_or_else(|| map.norm(q)), map.norm(q));
-            let shape = if app.ui.tool == "linear" {
-                MaskShape::Linear { start: a, end: b }
+            let shift = ui.input(|i| i.modifiers.shift);
+            let a = app.ui.pending_mask_origin.unwrap_or_else(|| map.norm(q));
+            let shape = if Tool::of(&app.ui.tool) == Tool::Linear {
+                MaskShape::Linear { start: a, end: stepped(map, a, map.norm(q), shift) }
             } else {
+                let b = map.norm(q);
                 let l = frame_long_norm(map);
-                MaskShape::Radial {
-                    center: a,
-                    rx: ((b.x - a.x) / l.0).abs().max(0.001),
-                    ry: ((b.y - a.y) / l.1).abs().max(0.001),
-                    angle: 0.0,
-                    feather: 50.0,
-                    invert: false,
-                }
+                let (rx, ry) = (((b.x - a.x) / l.0).abs().max(0.001), ((b.y - a.y) / l.1).abs().max(0.001));
+                let (rx, ry) = if shift { (rx.max(ry), rx.max(ry)) } else { (rx, ry) };
+                MaskShape::Radial { center: a, rx, ry, angle: 0.0, feather: 50.0, invert: false }
             };
             let _ = app.run("mask.update", json!({"id":mid,"component":ci,"shape":shape}));
         }
@@ -264,42 +296,9 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
             app.ui.pending_mask_origin = None;
             app.ui.pending_mask_shape = None;
             let _ = app.run("develop.endInteraction", json!({}));
-        }
-        return;
-    }
-    if app.ui.tool == "brush" {
-        let r = (app.ui.brush_size as f64 * long) as f32;
-        if let Some(h) = resp.hover_pos() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
-            p.circle_stroke(h, r, Stroke::new(1.0, Color32::WHITE));
-            p.circle_stroke(h, r * (1.0 - app.ui.brush_feather / 100.0).max(0.05), Stroke::new(1.0, Color32::from_white_alpha(120)));
-        }
-        if let Some(q) = resp.interact_pointer_pos()
-            && (resp.drag_started() || resp.dragged() || resp.clicked())
-        {
-            let n = map.norm(q);
-            match &mut app.gesture {
-                Some(Gesture::Brush { points }) => points.push(n),
-                _ => app.gesture = Some(Gesture::Brush { points: vec![n] }),
-            }
-        }
-        // the stroke being painted (the render shows it once it's committed)
-        if let Some(Gesture::Brush { points }) = &app.gesture {
-            for q in points {
-                p.circle_filled(map.screen(*q), r, tint);
-            }
-        }
-        if (resp.drag_stopped() || resp.clicked())
-            && let Some(Gesture::Brush { points }) = app.gesture.take()
-        {
-            let pts: Vec<[f64; 2]> = points.iter().map(|q| [q.x, q.y]).collect();
-            // holding ⌥ (Alt) paints with the other mode: Erase while adding, Add while erasing
-            let erase = (app.ui.mask.brush_mode == crate::mask_ui::BrushMode::Erase) != resp.ctx.input(|i| i.modifiers.alt);
-            let _ = app.run(
-                "mask.brushStroke",
-                json!({"points": pts, "size": app.ui.brush_size, "feather": app.ui.brush_feather, "flow": app.ui.brush_flow,
-                       "erase": erase, "autoMask": app.ui.brush_auto_mask}),
-            );
+            // placed: the tool goes down and the handles take over
+            mask_ui::put_down(app);
+            app.ui.tool.clear();
         }
         return;
     }
@@ -345,13 +344,309 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
         let press_origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(q);
         let n0 = map.norm(press_origin);
         let dn = Point::new(n.x - n0.x, n.y - n0.y);
-        let alt = ui.input(|i| i.modifiers.alt);
-        let new_shape = moved_shape(&original_shape, handle, dn, n, map, alt);
+        let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
+        let new_shape = moved_shape(&original_shape, handle, dn, n, map, alt, shift);
         let _ = app.run("mask.update", json!({"id": mask, "component": comp, "shape": new_shape}));
     }
     if resp.drag_stopped() && matches!(app.gesture, Some(Gesture::MaskHandle { .. })) {
         app.gesture = None;
         let _ = app.run("develop.endInteraction", json!({}));
+    }
+}
+
+/// The picks of the selected mask's Object and Sky shapes, those still on their way to the model
+/// included: a dot per click and the Object's boxes.
+fn draw_picks(app: &LightcraftApp, p: &egui::Painter, t: &Tokens, map: &CanvasMap, d: &DevelopSettings) {
+    let Some(m) = d.masks.iter().find(|m| Some(m.id) == app.session.active_mask) else { return };
+    let photo = app.session.active();
+    let pending = app.session.segmenter.pending_clicks().filter(|q| Some(q.photo) == photo && q.mask == m.id);
+    for (k, c) in m.components.iter().enumerate() {
+        let (hint, exclude, boxes) = match &c.shape {
+            MaskShape::Object { hint, exclude, boxes, .. } => match pending.filter(|q| q.comp == k) {
+                Some(q) => (&q.hint, &q.exclude, &q.boxes),
+                None => (hint, exclude, boxes),
+            },
+            MaskShape::Sky { hint, exclude, .. } => (hint, exclude, &Vec::new()),
+            _ => continue,
+        };
+        for [a, b] in boxes {
+            pick_box(p, t, Rect::from_two_pos(map.screen(*a), map.screen(*b)));
+        }
+        for (pts, include) in [(hint, true), (exclude, false)] {
+            for q in pts {
+                pick_dot(p, t, map.screen(*q), include);
+            }
+        }
+    }
+}
+
+/// A pick on the photo: a dot with a + (include, accent) or − (leave out, overlay_reject), so the
+/// glyph tells them apart without the colour.
+fn pick_dot(p: &egui::Painter, t: &Tokens, at: Pos2, include: bool) {
+    p.circle_filled(at, 6.0, if include { t.accent } else { t.overlay_reject });
+    p.circle_stroke(at, 6.0, Stroke::new(1.5, t.overlay_bg));
+    let glyph = Stroke::new(1.5, t.overlay_fg);
+    p.line_segment([at - vec2(3.0, 0.0), at + vec2(3.0, 0.0)], glyph);
+    if include {
+        p.line_segment([at - vec2(0.0, 3.0), at + vec2(0.0, 3.0)], glyph);
+    }
+}
+
+/// An Object box: a line in the overlay's foreground with one in its background just inside it.
+fn pick_box(p: &egui::Painter, t: &Tokens, r: Rect) {
+    p.rect_stroke(r, 0.0, Stroke::new(1.0, t.overlay_fg), StrokeKind::Outside);
+    p.rect_stroke(r, 0.0, Stroke::new(1.0, t.overlay_bg), StrokeKind::Inside);
+}
+
+/// Object or Pick Sky in hand: a click picks what is under it, a right-click or ⌥-click leaves it
+/// out (each one undo step). An Object press dragged past [`MIN_BOX`] draws a box, asked for live
+/// while it moves and committed on release (the whole drag one undo step). A click on another
+/// mask's pin selects that mask instead; the tool stays only if that mask has a shape to refine.
+fn pick(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings, grips: &[(u32, usize, u8, Pos2)]) {
+    let tool = Tool::of(&app.ui.tool);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
+    let alt = ui.input(|i| i.modifiers.alt);
+    if resp.drag_started_by(PointerButton::Primary)
+        && let Some(q) = ui.input(|i| i.pointer.press_origin())
+        && let Some(placing) = app.ui.mask.placing.as_mut()
+    {
+        placing.press = Some(map.norm(q));
+        placing.boxed = false;
+    }
+    let press = app.ui.mask.placing.as_ref().and_then(|p| p.press);
+    if tool == Tool::Object
+        && let Some(from) = press
+        && let Some(q) = resp.interact_pointer_pos()
+        && (resp.dragged_by(PointerButton::Primary) || resp.drag_stopped_by(PointerButton::Primary))
+    {
+        let a = map.screen(from);
+        let boxed = app.ui.mask.placing.as_ref().is_some_and(|p| p.boxed) || a.distance(q) > MIN_BOX * map.rect.width();
+        if let Some(placing) = app.ui.mask.placing.as_mut() {
+            placing.boxed = boxed;
+        }
+        if boxed {
+            let t = Tokens::get(ui.ctx());
+            pick_box(&ui.painter_at(app.canvas_rect.unwrap_or(map.rect)), &t, Rect::from_two_pos(a, q));
+            let live = !resp.drag_stopped_by(PointerButton::Primary);
+            if !live || box_due(app, d, map, [from, map.norm(q)]) {
+                let corner = |p: Point| [p.x.clamp(0.0, 1.0), p.y.clamp(0.0, 1.0)];
+                let to = map.norm(q);
+                if let Err(e) = app.run("mask.objectBox", json!({"from": corner(from), "to": corner(to), "live": live})) {
+                    app.ai_error(ui.ctx(), e, None);
+                }
+            }
+        }
+    }
+    let at = if resp.drag_stopped_by(PointerButton::Primary) {
+        // a press that never became a box is a click where it went down
+        let boxed = app.ui.mask.placing.as_mut().map(|p| (p.press.take(), std::mem::take(&mut p.boxed)));
+        match boxed {
+            Some((Some(from), false)) => Some((map.screen(from), alt)),
+            _ => None,
+        }
+    } else if resp.clicked() {
+        resp.interact_pointer_pos().map(|q| (q, alt))
+    } else if resp.secondary_clicked() {
+        resp.interact_pointer_pos().map(|q| (q, true))
+    } else {
+        None
+    };
+    let Some((q, exclude)) = at else { return };
+    if let Some(mid) = other_pin_at(grips, app.session.active_mask, q) {
+        let _ = app.run("mask.select", json!({"id": mid}));
+        let refine = d.masks.iter().find(|m| m.id == mid).and_then(|m| {
+            m.components.iter().rposition(|c| match tool {
+                Tool::Object => matches!(c.shape, MaskShape::Object { .. }),
+                _ => matches!(c.shape, MaskShape::Sky { .. }),
+            })
+        });
+        match refine {
+            Some(k) => {
+                if let Some(placing) = app.ui.mask.placing.as_mut() {
+                    placing.mask = mid;
+                    placing.component = Some(k);
+                }
+            }
+            None => {
+                mask_ui::put_down(app);
+                app.ui.tool.clear();
+            }
+        }
+        return;
+    }
+    let n = map.norm(q);
+    let (command, then) = if tool == Tool::Object { ("mask.objectPoint", Some(("object", "new"))) } else { ("mask.skyPoint", None) };
+    if let Err(e) = app.run(command, json!({"x": n.x, "y": n.y, "exclude": exclude})) {
+        app.ai_error(ui.ctx(), e, then);
+    }
+}
+
+/// Whether the dragged box `b` is to be asked for now: no request for the Object is on its way,
+/// and the box moved more than [`BOX_RESEND`] from the last one asked for.
+fn box_due(app: &LightcraftApp, d: &DevelopSettings, map: &CanvasMap, b: [Point; 2]) -> bool {
+    let Some(m) = d.masks.iter().find(|m| Some(m.id) == app.session.active_mask) else { return false };
+    let Some(k) = m.components.iter().rposition(|c| matches!(c.shape, MaskShape::Object { .. })) else { return false };
+    let pending = app.session.segmenter.pending_clicks().filter(|q| Some(q.photo) == app.session.active() && (q.mask, q.comp) == (m.id, k));
+    if pending.is_some() {
+        return false;
+    }
+    let MaskShape::Object { boxes, .. } = &m.components[k].shape else { return false };
+    boxes.last().is_none_or(|last| last.iter().zip(b).any(|(a, b)| map.screen(*a).distance(map.screen(b)) > BOX_RESEND))
+}
+
+/// The brush in hand: its ring (the mode's colour and glyph), the wheel sizing it, and strokes
+/// (Shift+click paints a straight line on from the last stroke).
+fn brush(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings) {
+    let t = Tokens::get(ui.ctx());
+    let p = ui.painter_at(app.canvas_rect.unwrap_or(map.rect));
+    let long = (map.rect.width().max(map.rect.height())) as f64;
+    // holding ⌥ (Alt) paints with the other mode: Erase while adding or subtracting, Add while erasing
+    let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
+    let mode = match (app.ui.mask.brush_mode, alt) {
+        (BrushMode::Erase, true) => BrushMode::Add,
+        (_, true) => BrushMode::Erase,
+        (m, false) => m,
+    };
+    if resp.hovered() {
+        let steps = wheel_steps(ui);
+        if steps != 0 {
+            app.ui.brush_size = (app.ui.brush_size * WHEEL_STEP.powi(steps)).clamp(0.002, 0.5);
+        }
+    }
+    let r = (app.ui.brush_size as f64 * long) as f32;
+    if let Some(h) = resp.hover_pos() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+        let colour = match mode {
+            BrushMode::Add => t.overlay_fg,
+            BrushMode::Subtract => t.overlay_caution,
+            BrushMode::Erase => t.overlay_reject,
+        };
+        p.circle_stroke(h, r, Stroke::new(1.0, colour));
+        p.circle_stroke(h, r * (1.0 - app.ui.brush_feather / 100.0).max(0.05), Stroke::new(1.0, colour.gamma_multiply(0.5)));
+        let glyph = Stroke::new(1.0, colour);
+        let arm = 3.0;
+        match mode {
+            BrushMode::Add => {
+                p.line_segment([h - vec2(arm, 0.0), h + vec2(arm, 0.0)], glyph);
+                p.line_segment([h - vec2(0.0, arm), h + vec2(0.0, arm)], glyph);
+            }
+            BrushMode::Subtract => {
+                p.line_segment([h - vec2(arm, 0.0), h + vec2(arm, 0.0)], glyph);
+            }
+            BrushMode::Erase => {
+                p.line_segment([h - vec2(arm, arm), h + vec2(arm, arm)], glyph);
+                p.line_segment([h - vec2(arm, -arm), h + vec2(arm, -arm)], glyph);
+            }
+        }
+    }
+    let target = brush_target(app, d);
+    if shift
+        && resp.clicked()
+        && let Some(q) = resp.interact_pointer_pos()
+        && let Some(last) = target.and_then(|(_, _, last)| last)
+    {
+        app.gesture = Some(Gesture::Brush { points: vec![last, map.norm(q)] });
+    } else if let Some(q) = resp.interact_pointer_pos()
+        && (resp.drag_started() || resp.dragged() || resp.clicked())
+    {
+        let n = map.norm(q);
+        match &mut app.gesture {
+            Some(Gesture::Brush { points }) => points.push(n),
+            _ => app.gesture = Some(Gesture::Brush { points: vec![n] }),
+        }
+    }
+    // the stroke being painted (the render shows it once it's committed), in the overlay's colour
+    if let Some(Gesture::Brush { points }) = &app.gesture {
+        let [cr, cg, cb] = app.ui.mask_overlay_color;
+        let tint: Color32 = egui::Rgba::from_srgba_unmultiplied(cr, cg, cb, 110).into();
+        for q in points {
+            p.circle_filled(map.screen(*q), r, tint);
+        }
+    }
+    if (resp.drag_stopped() || resp.clicked())
+        && let Some(Gesture::Brush { points }) = app.gesture.take()
+    {
+        stroke(app, ui.ctx(), mode, target.map(|(k, op, _)| (k, op)), &points);
+    }
+}
+
+/// Wheel steps this frame (up = positive), a line of the platform's wheel each; a touchpad's
+/// points add up across frames.
+fn wheel_steps(ui: &egui::Ui) -> i32 {
+    let line = ui.ctx().options(|o| o.input_options.line_scroll_speed);
+    let id = egui::Id::new("maskBrushWheel");
+    let delta: f32 = ui.input(|i| {
+        i.events
+            .iter()
+            .map(|e| match e {
+                egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta, .. } => delta.y * line,
+                egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } => delta.y,
+                egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Page, delta, .. } => delta.y * line * 10.0,
+                _ => 0.0,
+            })
+            .sum()
+    });
+    if delta == 0.0 {
+        return 0;
+    }
+    let acc = ui.data_mut(|m| {
+        let acc = m.get_temp_mut_or_default::<f32>(id);
+        if *acc * delta < 0.0 {
+            *acc = 0.0;
+        }
+        *acc += delta;
+        let steps = (*acc / line).trunc();
+        *acc -= steps * line;
+        steps
+    });
+    acc as i32
+}
+
+/// The brush component a stroke lands in: the selected mask's last unnamed brush shape (where
+/// `mask.brushStroke` paints), with its op and the last point it painted.
+fn brush_target(app: &LightcraftApp, d: &DevelopSettings) -> Option<(usize, MaskOp, Option<Point>)> {
+    let m = d.masks.iter().find(|m| Some(m.id) == app.session.active_mask)?;
+    let k = m.components.iter().rposition(|c| c.name.is_none() && matches!(c.shape, MaskShape::Brush { .. }))?;
+    let c = &m.components[k];
+    let MaskShape::Brush { strokes } = &c.shape else { return None };
+    Some((k, c.op, strokes.last().and_then(|s| s.points.last()).copied()))
+}
+
+/// Paint `points` with `mode`: Add and Subtract paint into the last brush shape when its
+/// op is the mode's, else into a new brush shape with that op (one undo step with the stroke);
+/// Erase erases inside the last brush shape, and says so when there is none.
+fn stroke(app: &mut LightcraftApp, ctx: &egui::Context, mode: BrushMode, target: Option<(usize, MaskOp)>, points: &[Point]) {
+    let op = match mode {
+        BrushMode::Erase if target.is_none() => {
+            app.toast(ctx, li_i18n::library::t("Choose a brush component to erase from"));
+            return;
+        }
+        BrushMode::Erase => None,
+        BrushMode::Add => Some(MaskOp::Add),
+        BrushMode::Subtract => Some(MaskOp::Subtract),
+    };
+    let pts: Vec<[f64; 2]> = points.iter().map(|q| [q.x, q.y]).collect();
+    let paint = json!({"points": pts, "size": app.ui.brush_size, "feather": app.ui.brush_feather, "flow": app.ui.brush_flow,
+                       "erase": mode == BrushMode::Erase, "autoMask": app.ui.brush_auto_mask});
+    // a new shape is needed when the last one paints the other way (an empty mask takes the
+    // stroke's own first shape, always an Add)
+    let new_shape = op.filter(|op| app.session.active_mask.is_some() && target.map_or(*op != MaskOp::Add, |(_, o)| o != *op));
+    let r = match new_shape {
+        Some(op) => {
+            let label = app.session.layer_label("Brush", app.session.active_mask);
+            let r = app.session.begin_interaction(&label).map_err(|e| e.to_string()).and_then(|()| {
+                app.run("mask.addComponent", json!({"kind": "brush", "op": op}))?;
+                app.run("mask.brushStroke", paint)
+            });
+            let _ = if r.is_ok() { app.session.end_interaction() } else { app.session.cancel_interaction() };
+            r
+        }
+        None => app.run("mask.brushStroke", paint),
+    };
+    if let Err(e) = r {
+        app.toast_error(ctx, e);
     }
 }
 

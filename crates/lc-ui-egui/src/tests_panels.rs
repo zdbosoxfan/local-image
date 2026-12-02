@@ -266,9 +266,9 @@ fn alt_while_dragging_an_edit_slider_shows_its_preview() {
     h.app.ui.dragging_control = Some("light.whites".into());
     h.app.ui.alt_preview = false;
     assert_eq!(view(&h), Overlay::None);
-    // the Masking panel's local Blacks slider is not a global clipping preview
+    // the Masking panel shows a mask's sections as Edit does, and previews them the same way
     h.app.ui.alt_preview = true;
     h.app.ui.right = RightPanel::Masking;
     h.app.ui.dragging_control = Some("light.blacks".into());
-    assert_eq!(view(&h), Overlay::None);
+    assert_eq!(view(&h), Overlay::ClipShadows);
 }
