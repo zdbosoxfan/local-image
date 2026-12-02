@@ -38,6 +38,7 @@ pub mod faces;
 pub mod lama;
 pub mod landscape;
 mod ort;
+pub mod remove;
 pub mod restoration;
 pub mod restoration_graph;
 pub mod sam;
@@ -162,7 +163,9 @@ impl Group {
             Group::RawDenoise => {
                 "Removes noise from raw photos locally, using RawNIND UtNet2. Includes Bayer demosaic and linear Rec.2020 models. Requires a GPU."
             }
-            Group::Remove => "Repairs brushed areas with LaMa on this computer. No AI server needed; photos stay on this device.",
+            Group::Remove => {
+                "Repairs brushed areas on this computer with Greycard Remove: RORem on a GPU through WebGPU, LaMa elsewhere. No AI server needed; photos stay on this device."
+            }
             Group::RgbDenoise => "Removes noise from JPEG, TIFF and edited RGB images locally with NIND UNet.",
             Group::Faces => {
                 "Finds faces and recognises the same person across photos. Off until you turn it on in Smart Sort. Face data stays in your library."
@@ -327,7 +330,7 @@ pub enum Task {
     FaceEmbed,
     /// RGB restoration and enlargement models; `li_ai::enhance` runs them through ComfyUI.
     Upscale,
-    /// Masked RGB reconstruction, through the dedicated LaMa API.
+    /// Masked RGB reconstruction, through the dedicated LaMa and Greycard Remove APIs.
     Inpaint,
     /// Greycard's learned raw denoise and demosaic, one tier: the Bayer network, and its X-Trans
     /// twin as the companion ([`denoise::greycard`]).
@@ -353,6 +356,8 @@ const SAM_ID: &str = "sam2.1-hiera-small";
 
 pub const MODELS: &[ModelSpec] = &[
     lama::MODEL,
+    remove::MODEL,
+    remove::FAST,
     sam3::MODEL,
     // Subject: BiRefNet lite in fp16, Greycard's `SUBJECT` and `SUBJECT_WEBGPU` (`subject`).
     ModelSpec {

@@ -55,7 +55,7 @@ const STEP: usize = 8;
 /// The smallest side the export takes.
 const SMALLEST: usize = 32;
 
-type Rgb = Frame<[f32; 3]>;
+pub(crate) type Rgb = Frame<[f32; 3]>;
 
 type Cache = Option<(std::path::PathBuf, u64, Option<std::time::SystemTime>, Lama)>;
 static CACHE: Mutex<Cache> = Mutex::new(None);
@@ -136,56 +136,13 @@ impl Lama {
     }
 
     fn run_impl(&self, image: &Rgb, mask: &GrayImage, check: &dyn Fn() -> Result<()>, progress: &dyn Fn(usize, usize), blend: bool) -> Result<Rgb> {
-        check()?;
-        let (w, h) = image.dimensions();
-        ensure!(
-            w <= u32::MAX as usize && h <= u32::MAX as usize && (w as u32, h as u32) == mask.dimensions() && w > 0 && h > 0,
-            "Image and mask sizes differ or are empty"
-        );
-        let regions = regions(mask, check)?;
-        ensure!(!regions.is_empty(), "Paint over what you want to remove first.");
-        let mut out = image.clone();
-        for (index, region) in regions.iter().enumerate() {
-            check()?;
-            progress(index, regions.len());
-            // Only this region's holes, so neighbouring windows cannot repair another region
-            // twice. Earlier repairs provide context for later regions.
-            let hole_in = |win: Window| -> Vec<f32> {
-                (0..win.width * win.height)
-                    .map(|i| {
-                        let (x, y) = ((win.x + i % win.width) as u32, (win.y + i / win.width) as u32);
-                        let inside = (region[0]..region[2]).contains(&x) && (region[1]..region[3]).contains(&y) && mask.get_pixel(x, y)[0] > 0;
-                        f32::from(u8::from(inside))
-                    })
-                    .collect()
-            };
-            let (x0, y0) = (region[0] as usize, region[1] as usize);
-            let (x1, y1) = (region[2] as usize, region[3] as usize);
-            // The hole's box with a pixel round it, so its known edge counts; the frame's edge does not.
-            let (rx, ry) = (x0.saturating_sub(1), y0.saturating_sub(1));
-            let ring = Window { x: rx, y: ry, width: (x1 + 1).min(w) - rx, height: (y1 + 1).min(h) - ry };
-            let deep = depth(&hole_in(ring), ring.width, ring.height);
-            let win = window(Window { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, deep, w, h);
-            let crop = out.crop(win.x, win.y, win.width, win.height);
-            let fill = filled(&crop, &hole_in(win), deep, MAX, |tile, part| self.fill(tile, part, check))?;
-            check()?;
-            for y in region[1]..region[3] {
-                check()?;
-                for x in region[0]..region[2] {
-                    let coverage = mask.get_pixel(x, y)[0];
-                    let alpha = if !blend && coverage > 0 { 1.0 } else { coverage as f32 / 255.0 };
-                    if alpha > 0.0 {
-                        let (x, y) = (x as usize, y as usize);
-                        let src = image.get(x, y);
-                        let made = fill.get(x - win.x, y - win.y);
-                        out.set(x, y, [0, 1, 2].map(|c| src[c] * (1.0 - alpha) + made[c] * alpha));
-                    }
-                }
-            }
-            progress(index + 1, regions.len());
-        }
-        check()?;
-        Ok(out)
+        repair(image, mask, check, progress, blend, |crop, hole, deep| self.fill_window(crop, hole, deep, check))
+    }
+
+    /// A hole's window filled, its hole `deep` deep ([`depth`]): taken down past [`DEPTH`] and in
+    /// tiles past [`MAX`] ([`filled`]).
+    pub(crate) fn fill_window(&self, crop: &Rgb, hole: &[f32], deep: f32, check: &dyn Fn() -> Result<()>) -> Result<Rgb> {
+        filled(crop, hole, deep, MAX, |tile, part| self.fill(tile, part, check))
     }
 
     /// `image` with the pixels where `hole` is nonzero made up in one run of the model, no side
@@ -224,6 +181,70 @@ impl Lama {
         }
         Ok(made)
     }
+}
+
+/// `image` repaired where `mask` covers it: each separate hole ([`regions`]) filled by `fill` in a
+/// window cut round it ([`window`]), given the window, its hole and how deep that is ([`depth`]),
+/// and put back under the hole, by its coverage when `blend` and whole where it is nonzero when
+/// not. Earlier holes' repairs are the context of later ones. Progress counts holes.
+pub(crate) fn repair(
+    image: &Rgb,
+    mask: &GrayImage,
+    check: &dyn Fn() -> Result<()>,
+    progress: &dyn Fn(usize, usize),
+    blend: bool,
+    mut fill: impl FnMut(&Rgb, &[f32], f32) -> Result<Rgb>,
+) -> Result<Rgb> {
+    check()?;
+    let (w, h) = image.dimensions();
+    ensure!(
+        w <= u32::MAX as usize && h <= u32::MAX as usize && (w as u32, h as u32) == mask.dimensions() && w > 0 && h > 0,
+        "Image and mask sizes differ or are empty"
+    );
+    let regions = regions(mask, check)?;
+    ensure!(!regions.is_empty(), "Paint over what you want to remove first.");
+    let mut out = image.clone();
+    for (index, region) in regions.iter().enumerate() {
+        check()?;
+        progress(index, regions.len());
+        // Only this region's holes, so neighbouring windows cannot repair another region
+        // twice. Earlier repairs provide context for later regions.
+        let hole_in = |win: Window| -> Vec<f32> {
+            (0..win.width * win.height)
+                .map(|i| {
+                    let (x, y) = ((win.x + i % win.width) as u32, (win.y + i / win.width) as u32);
+                    let inside = (region[0]..region[2]).contains(&x) && (region[1]..region[3]).contains(&y) && mask.get_pixel(x, y)[0] > 0;
+                    f32::from(u8::from(inside))
+                })
+                .collect()
+        };
+        let (x0, y0) = (region[0] as usize, region[1] as usize);
+        let (x1, y1) = (region[2] as usize, region[3] as usize);
+        // The hole's box with a pixel round it, so its known edge counts; the frame's edge does not.
+        let (rx, ry) = (x0.saturating_sub(1), y0.saturating_sub(1));
+        let ring = Window { x: rx, y: ry, width: (x1 + 1).min(w) - rx, height: (y1 + 1).min(h) - ry };
+        let deep = depth(&hole_in(ring), ring.width, ring.height);
+        let win = window(Window { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, deep, w, h);
+        let crop = out.crop(win.x, win.y, win.width, win.height);
+        let patch = fill(&crop, &hole_in(win), deep)?;
+        check()?;
+        for y in region[1]..region[3] {
+            check()?;
+            for x in region[0]..region[2] {
+                let coverage = mask.get_pixel(x, y)[0];
+                let alpha = if !blend && coverage > 0 { 1.0 } else { coverage as f32 / 255.0 };
+                if alpha > 0.0 {
+                    let (x, y) = (x as usize, y as usize);
+                    let src = image.get(x, y);
+                    let made = patch.get(x - win.x, y - win.y);
+                    out.set(x, y, [0, 1, 2].map(|c| src[c] * (1.0 - alpha) + made[c] * alpha));
+                }
+            }
+        }
+        progress(index + 1, regions.len());
+    }
+    check()?;
+    Ok(out)
 }
 
 /// The window a hole whose bounding box is `hole` and whose [`depth`] is `depth` is filled in, in
@@ -297,7 +318,7 @@ fn scale_for(depth: f32) -> f32 {
 
 /// The hole taken down as a box filter takes the picture: a new pixel is in the hole when any
 /// pixel it covers is, so thin strokes survive.
-fn shrink_hole(hole: &[f32], w: usize, h: usize, width: usize, height: usize) -> Vec<f32> {
+pub(crate) fn shrink_hole(hole: &[f32], w: usize, h: usize, width: usize, height: usize) -> Vec<f32> {
     let (sx, sy) = (w as f32 / width as f32, h as f32 / height as f32);
     let mut out = Vec::with_capacity(width * height);
     for y in 0..height {
@@ -433,7 +454,7 @@ fn tiled(image: &Rgb, hole: &[f32], max: usize, mut run: impl FnMut(&Rgb, &[f32]
 /// Why an answer `out` to `input` with `hole` cannot be right, if it cannot: a pixel outside the
 /// hole that did not come back as it went in (both in 0 to 1). What the hole holds is not judged:
 /// a fill may rightly be far lighter or darker than its surround (dust on a lamp).
-fn implausible(input: &Rgb, hole: &[f32], out: &Rgb) -> Option<String> {
+pub(crate) fn implausible(input: &Rgb, hole: &[f32], out: &Rgb) -> Option<String> {
     for (i, _) in hole.iter().enumerate().filter(|(_, m)| **m <= 0.0) {
         for c in 0..3 {
             let (a, b) = (input.data[i][c].clamp(0.0, 1.0), out.data[i][c]);
@@ -446,7 +467,7 @@ fn implausible(input: &Rgb, hole: &[f32], out: &Rgb) -> Option<String> {
 }
 
 /// The index `i` of `0..len + pad` folded back into `0..len`, as a mirror at the far edge.
-fn mirror(i: usize, len: usize) -> usize {
+pub(crate) fn mirror(i: usize, len: usize) -> usize {
     if i < len {
         i
     } else if len < 2 {

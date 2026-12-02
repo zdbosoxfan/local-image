@@ -211,6 +211,18 @@
           "ours": "crates/li-seg/src/lama.rs; crates/li-ai/src/ops.rs"
         },
         {
+          "name": "Greycard Remove (RORem)",
+          "author": "RORem, Li et al. (CVPR 2025), a fine-tune of Stability AI's SDXL inpainting; ONNX export and four-step LCM LoRA by Greycard",
+          "used_for": "AI Remove's default in Compositing and Develop: RORem makes up what was behind a brushed object, in 25 steps or Greycard's four, on a GPU through ONNX Runtime's WebGPU provider; LaMa fills where WebGPU is missing. Downloaded separately with its licence; no weights bundled.",
+          "licence": "CreativeML Open RAIL++-M (use restrictions)",
+          "licence_files": [
+            "licenses/rorem-LICENSE.txt",
+            "licenses/rorem-NOTICE.md"
+          ],
+          "url": "https://huggingface.co/jessolmstead/greycard-rorem",
+          "ours": "crates/li-seg/src/remove.rs; crates/li-ai/src/ops.rs"
+        },
+        {
           "name": "SAM 3 \u00b7 People",
           "author": "Meta AI (facebook/sam3); ONNX export and phrase table by Greycard",
           "used_for": "Describe masks in Develop: people and parts of them (face, skin, hair, clothing) by name, on ONNX Runtime. Downloaded separately; no weights bundled.",

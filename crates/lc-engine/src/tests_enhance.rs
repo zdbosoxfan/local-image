@@ -394,3 +394,13 @@ fn final_review_changing_selection_keeps_the_original_remove_target() {
     assert!(s.develop_of(b).unwrap().spots.is_empty());
     assert_eq!(s.active(), Some(b));
 }
+
+/// An edit made with an engine the host no longer offers (Local Image's retired `lama` and `auto`)
+/// runs again on the host's default; an engine it offers but cannot run says why.
+#[test]
+fn a_retired_engine_runs_as_the_hosts_default() {
+    let s = session();
+    assert_eq!(s.ai_remove_engine(Some("lama")).unwrap(), "mock");
+    assert_eq!(s.ai_remove_engine(None).unwrap(), "mock");
+    assert!(s.ai_remove_engine(Some("off")).unwrap_err().contains("not running"));
+}
