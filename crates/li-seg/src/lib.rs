@@ -190,8 +190,8 @@ impl Group {
     pub fn official(self) -> &'static ModelSpec {
         let id = match self {
             Group::Subject => subject::CPU_ID,
-            Group::Sky => sky::MODEL.id,
-            Group::Objects => sam::MODEL.id,
+            Group::Sky => SCENE_ID,
+            Group::Objects => SAM_ID,
             Group::Depth => "depth-anything-v2-small",
             Group::Tagging => "clip-b32-laion",
             Group::Faces => "sface",
@@ -357,15 +357,101 @@ pub enum Task {
     },
 }
 
+/// The sky and landscape model, and the object model.
+const SCENE_ID: &str = "eomt-s-coco-panoptic-640";
+const SAM_ID: &str = "sam2.1-hiera-small";
+
 pub const MODELS: &[ModelSpec] = &[
     lama::MODEL,
     remove::MODEL,
     remove::FAST,
     sam3::MODEL,
-    subject::CPU,
-    subject::GPU,
-    sky::MODEL,
-    sam::MODEL,
+    // Subject: BiRefNet lite in fp16, Greycard's `SUBJECT` and `SUBJECT_WEBGPU` (`subject`).
+    ModelSpec {
+        id: subject::CPU_ID,
+        label: "BiRefNet lite",
+        file: "birefnet-lite-fp16.onnx",
+        companions: &[],
+        bytes: 114538221,
+        sha256: "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402",
+        url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx",
+        size: 1024,
+        isnet: false,
+        licence: "MIT (BiRefNet, ZhengPeng7; ONNX export by onnx-community)",
+        task: Task::Subject,
+        group: Some(Group::Subject),
+        about: "Clean edges around the subject, with hair, fur and fine detail. A few seconds per photo on ONNX Runtime; no AI server needed.",
+    },
+    ModelSpec {
+        id: subject::GPU_ID,
+        label: "BiRefNet lite · GPU",
+        file: "birefnet-lite-fp16-webgpu.onnx",
+        companions: &[],
+        bytes: 113778088,
+        sha256: "0a019d6ba73c9cedc9a251f8c9390b196ff6399acd281a2872692861abbd78c2",
+        url: "https://huggingface.co/jessolmstead/BiRefNet_lite-ONNX-webgpu/resolve/0333e93b8f3f76f89ae7c6942b0d53ac1ed21318/model_fp16_webgpu.onnx",
+        size: 1024,
+        isnet: false,
+        licence: "MIT (BiRefNet, ZhengPeng7; ONNX export by onnx-community, rewritten for the GPU by Greycard)",
+        task: Task::Subject,
+        group: Some(Group::Subject),
+        about: "The same model rewritten so a GPU runs all of it, with the same masks. Offered where ONNX Runtime has a GPU; no AI server needed.",
+    },
+    // Sky and landscape: EoMT-S (Kerssies et al.), COCO panoptic at a fixed 640, Greycard's ONNX
+    // export of the published weights (DINOv2 backbone, Apache-2.0). Values from Greycard's
+    // `crates/greycard-ai/src/registry.rs` (`SKY`).
+    ModelSpec {
+        id: SCENE_ID,
+        label: "EoMT-S",
+        file: "eomt-s-coco-640.onnx",
+        companions: &[],
+        bytes: 96_025_182,
+        sha256: "805ed0fb363784811a7f3979335c2c64a7d40f91ae943326f79a56ff477f372d",
+        url: "https://huggingface.co/jessolmstead/greycard-sky/resolve/c30732066a8e738b971a458906af01ca02174728/eomt-s-coco-640.onnx",
+        size: sky::SIZE,
+        isnet: false,
+        licence: "MIT (EoMT, Mobile Perception Systems Lab at TU/e; DINOv2 backbone Apache-2.0, Meta; ONNX export by Greycard)",
+        task: Task::Scene,
+        group: Some(Group::Sky),
+        about: "Labels everything in a photo to find the sky, water, foliage, mountains and buildings, and makes no mask where the photo has none. With SAM 2.1 installed it traces the sky's outline too. Under a second with a GPU, about two seconds on the CPU.",
+    },
+    // Objects: SAM 2.1 Hiera small (Meta), the onnx-community export. Values from Greycard's
+    // `crates/greycard-ai/src/registry.rs` (`SAM`); the `.onnx_data` files keep the names the
+    // graphs refer to.
+    ModelSpec {
+        id: SAM_ID,
+        label: "SAM 2.1 Hiera small",
+        file: "vision_encoder.onnx",
+        companions: &[
+            Companion {
+                file: "vision_encoder.onnx_data",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/vision_encoder.onnx_data",
+                bytes: 162_476_288,
+                sha256: "260fd1f0a34e72a3dc79a739e563b4facc0ba75504818b433a1f808e66637456",
+            },
+            Companion {
+                file: "prompt_encoder_mask_decoder.onnx",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/prompt_encoder_mask_decoder.onnx",
+                bytes: 213_114,
+                sha256: "079c59b261f723ff5c6a125e69b0170a957b21c58738c28d2b0394ecd0587d7f",
+            },
+            Companion {
+                file: "prompt_encoder_mask_decoder.onnx_data",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/prompt_encoder_mask_decoder.onnx_data",
+                bytes: 20_958_208,
+                sha256: "f9e59a584ab8ced21fa812c211bc01084204db1c9e92a5ef4fb3a49972b4e864",
+            },
+        ],
+        bytes: 467_440,
+        sha256: "aacf1f7137bb6fffcf6bf166abcfabe28f57a76059254f3fb611c4a64a208119",
+        url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/vision_encoder.onnx",
+        size: sam::SIZE,
+        isnet: false,
+        licence: "Apache-2.0 (SAM 2.1, Meta; ONNX export by onnx-community)",
+        task: Task::Objects,
+        group: Some(Group::Objects),
+        about: "Selects the object you click, or the one in a box you drag, in a fraction of a second once the photo is analysed. Includes the image encoder and the prompt decoder.",
+    },
     // Depth: Depth Anything V2 Small (Yang et al. 2024; the Small weights are Apache-2.0, the
     // larger ones are not), the TorchScript ONNX export of fabio-sim/Depth-Anything-ONNX
     // (Apache-2.0) release v2.0.0 — plain opset-17 operators that tract runs (that release's
@@ -559,9 +645,68 @@ pub const MODELS: &[ModelSpec] = &[
         group: Some(Group::RgbDenoise),
         about: "Local denoising for JPEG, TIFF and edited RGB images. Requires a GPU.",
     },
-    denoise::greycard::FAST,
-    denoise::greycard::BALANCED,
-    denoise::greycard::BEST,
+    // Greycard's learned raw denoise, one spec per tier: the Bayer network and its X-Trans twin
+    // (Greycard's registry.rs, DENOISE_*).
+    ModelSpec {
+        id: "greycard-denoise-fast-v19",
+        label: "Greycard Fast",
+        file: "denoise-v19.onnx",
+        companions: &[Companion {
+            file: "xtrans-fast.onnx",
+            url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/39bced6dec9a9d61ff07b888d55c814fa3cc9064/xtrans-fast.onnx",
+            bytes: 4959937,
+            sha256: "ee4100d7899ee523b73b4c1dcc874455d088969ef04484f3c6f7b3fd34a0138f",
+        }],
+        bytes: 4932834,
+        sha256: "319d024a39d3e31c95e99c91bb5c089691707cbf13f4f077c1c6e49d10235c49",
+        url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/0b468a819b7eb3e40280b52d1475713bff3d373b/denoise-v19.onnx",
+        size: 1024,
+        isnet: false,
+        licence: "GPL-3.0-or-later (Greycard denoise, Jess Olmstead)",
+        task: Task::MosaicDenoise,
+        group: None,
+        about: "Greycard's learned raw denoise and demosaic, the speed tier (v19). Bayer and X-Trans raws; runs on ONNX Runtime.",
+    },
+    ModelSpec {
+        id: "greycard-denoise-balanced-v15",
+        label: "Greycard Balanced",
+        file: "denoise-v15.onnx",
+        companions: &[Companion {
+            file: "xtrans-balanced.onnx",
+            url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/39bced6dec9a9d61ff07b888d55c814fa3cc9064/xtrans-balanced.onnx",
+            bytes: 9071315,
+            sha256: "4e171a34abda0cfd2db683138e8b459b9ce3227b2ab494a361a4cf10cb271ed5",
+        }],
+        bytes: 9037296,
+        sha256: "f5845119e0b0ee63c57aad38129aed1c8925e60ec9b7838c6b7a0fa23a84a546",
+        url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/0b468a819b7eb3e40280b52d1475713bff3d373b/denoise-v15.onnx",
+        size: 1024,
+        isnet: false,
+        licence: "GPL-3.0-or-later (Greycard denoise, Jess Olmstead)",
+        task: Task::MosaicDenoise,
+        group: None,
+        about: "Greycard's learned raw denoise and demosaic, the middle tier (v15). Bayer and X-Trans raws; runs on ONNX Runtime.",
+    },
+    ModelSpec {
+        id: "greycard-denoise-best-v20",
+        label: "Greycard Best",
+        file: "denoise-v20.onnx",
+        companions: &[Companion {
+            file: "xtrans-best.onnx",
+            url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/39bced6dec9a9d61ff07b888d55c814fa3cc9064/xtrans-best.onnx",
+            bytes: 20345043,
+            sha256: "3b483e25841561db314c9f864df3c6179271a9c278f18bdf83e25d9ac02654f0",
+        }],
+        bytes: 20297204,
+        sha256: "c20aed71a45b2a984570e09d8456c54ce8eff43a334b54c7ebb480c21518f9be",
+        url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/0b468a819b7eb3e40280b52d1475713bff3d373b/denoise-v20.onnx",
+        size: 1024,
+        isnet: false,
+        licence: "GPL-3.0-or-later (Greycard denoise, Jess Olmstead)",
+        task: Task::MosaicDenoise,
+        group: None,
+        about: "Greycard's learned raw denoise and demosaic, the quality tier (v20). Bayer and X-Trans raws; runs on ONNX Runtime.",
+    },
 ];
 
 pub fn spec(id: &str) -> Option<&'static ModelSpec> {

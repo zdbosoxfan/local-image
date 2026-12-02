@@ -41,25 +41,6 @@ pub const DOUBT: u8 = 254;
 pub const INPUT: &str = "pixel_values";
 pub const OUTPUTS: [&std::ffi::CStr; 2] = [c"class_queries_logits", c"masks_queries_logits"];
 
-// Sky and landscape: EoMT-S (Kerssies et al.), COCO panoptic at a fixed 640, Greycard's ONNX
-// export of the published weights (DINOv2 backbone, Apache-2.0). Values from Greycard's
-// `crates/greycard-ai/src/registry.rs` (`SKY`).
-pub(crate) const MODEL: crate::ModelSpec = crate::ModelSpec {
-    id: "eomt-s-coco-panoptic-640",
-    label: "EoMT-S",
-    file: "eomt-s-coco-640.onnx",
-    companions: &[],
-    bytes: 96_025_182,
-    sha256: "805ed0fb363784811a7f3979335c2c64a7d40f91ae943326f79a56ff477f372d",
-    url: "https://huggingface.co/jessolmstead/greycard-sky/resolve/c30732066a8e738b971a458906af01ca02174728/eomt-s-coco-640.onnx",
-    size: SIZE,
-    isnet: false,
-    licence: "MIT (EoMT, Mobile Perception Systems Lab at TU/e; DINOv2 backbone Apache-2.0, Meta; ONNX export by Greycard)",
-    task: crate::Task::Scene,
-    group: Some(crate::Group::Sky),
-    about: "Labels everything in a photo to find the sky, water, foliage, mountains and buildings, and makes no mask where the photo has none. With SAM 2.1 installed it traces the sky's outline too. Under a second with a GPU, about two seconds on the CPU.",
-};
-
 /// The long side the labels are made at: the mask logits are 160 across the square, so finer
 /// buys nothing but time.
 const WORK: usize = 1024;

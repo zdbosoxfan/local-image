@@ -25,44 +25,6 @@ pub(crate) const SIZE: usize = 1024;
 /// The decoder's mask side, over the same stretched square.
 const MASK: usize = 256;
 
-// Objects: SAM 2.1 Hiera small (Meta), the onnx-community export. Values from Greycard's
-// `crates/greycard-ai/src/registry.rs` (`SAM`); the `.onnx_data` files keep the names the
-// graphs refer to.
-pub(crate) const MODEL: ModelSpec = ModelSpec {
-    id: "sam2.1-hiera-small",
-    label: "SAM 2.1 Hiera small",
-    file: "vision_encoder.onnx",
-    companions: &[
-        crate::Companion {
-            file: "vision_encoder.onnx_data",
-            url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/vision_encoder.onnx_data",
-            bytes: 162_476_288,
-            sha256: "260fd1f0a34e72a3dc79a739e563b4facc0ba75504818b433a1f808e66637456",
-        },
-        crate::Companion {
-            file: "prompt_encoder_mask_decoder.onnx",
-            url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/prompt_encoder_mask_decoder.onnx",
-            bytes: 213_114,
-            sha256: "079c59b261f723ff5c6a125e69b0170a957b21c58738c28d2b0394ecd0587d7f",
-        },
-        crate::Companion {
-            file: "prompt_encoder_mask_decoder.onnx_data",
-            url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/prompt_encoder_mask_decoder.onnx_data",
-            bytes: 20_958_208,
-            sha256: "f9e59a584ab8ced21fa812c211bc01084204db1c9e92a5ef4fb3a49972b4e864",
-        },
-    ],
-    bytes: 467_440,
-    sha256: "aacf1f7137bb6fffcf6bf166abcfabe28f57a76059254f3fb611c4a64a208119",
-    url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/vision_encoder.onnx",
-    size: SIZE,
-    isnet: false,
-    licence: "Apache-2.0 (SAM 2.1, Meta; ONNX export by onnx-community)",
-    task: crate::Task::Objects,
-    group: Some(crate::Group::Objects),
-    about: "Selects the object you click, or the one in a box you drag, in a fraction of a second once the photo is analysed. Includes the image encoder and the prompt decoder.",
-};
-
 const HIGH: [usize; 4] = [1, 32, 256, 256];
 const MID: [usize; 4] = [1, 64, 128, 128];
 const LOW: [usize; 4] = [1, 256, 64, 64];
