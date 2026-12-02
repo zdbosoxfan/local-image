@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 const DENIED: &[(&str, &str)] = &[
-    ("segment.model.download", "downloads the SAM model from the network"),
     ("ai.model.download", "downloads on-device models from the network"),
     ("library.devices", "scans the owner's mounted camera/card volumes"),
 ];
@@ -20,7 +19,6 @@ fn fresh(root: &Path) -> Session {
     let mut s = Session::new().with_fs();
     s.open_library(root.join("library"), false).unwrap();
     s.quick_seg_dir = Some(root.join("models"));
-    s.segmenter.dir = Some(root.join("models"));
     let bytes = encode_png(&EncodeImage::new(24, 16, 3, Samples::U8(&[128; 24 * 16 * 3])), &EncodeMeta::default()).unwrap();
     let src = root.join("input.png");
     std::fs::write(&src, bytes).unwrap();

@@ -111,9 +111,9 @@ fn mask_geometry(s: &lightcraft_develop::DevelopSettings) -> String {
         .to_string()
 }
 
-/// What answers a quick-model run: the models in a folder, or in tests the [`TestMasker`].
+/// What answers a model run: the models in a folder, or in tests the [`TestMasker`].
 #[derive(Clone)]
-enum Model {
+pub(crate) enum Model {
     Dir(std::path::PathBuf),
     #[cfg(any(test, feature = "test-masker"))]
     Test(TestMasker),
@@ -168,7 +168,7 @@ impl QuickRun {
         let prob = match self.kind {
             // stored as distance (0 = nearest), the scale the depth range reads
             Kind::Depth => model.predict_depth_with_cancel(&rgba, w, h, cancel).map(|near| near.iter().map(|n| 1.0 - n).collect()),
-            Kind::Sky => model.predict_sky_with_cancel(&rgba, w, h, cancel),
+            Kind::Sky => model.predict_sky_picked(&rgba, w, h, &sky_picks(&self.shape), cancel),
             Kind::Landscape(part) => model.predict_landscape_with_cancel(&rgba, w, h, part, cancel),
             // No clear subject: an empty subject (a full background).
             _ => model.predict_with_cancel(&rgba, w, h, cancel).map(|p| p.unwrap_or_else(|| vec![0.0; w * h])),
@@ -199,6 +199,13 @@ impl QuickRun {
             },
         }
     }
+}
+
+/// A Sky shape's Pick Sky clicks, for the sky model: (point, adds sky).
+fn sky_picks(shape: &MaskShape) -> Vec<([f32; 2], bool)> {
+    let MaskShape::Sky { hint, exclude, .. } = shape else { return vec![] };
+    let at = |p: &lightcraft_geom::Point| [p.x as f32, p.y as f32];
+    hint.iter().map(|p| (at(p), true)).chain(exclude.iter().map(|p| (at(p), false))).collect()
 }
 
 /// Fills `shape`'s segmentation with `seg`, when it is still the quick-model shape it was.
@@ -318,18 +325,14 @@ impl Session {
                     log::warn!("{QUICK_LABEL}: {why}");
                 }
                 // A failed recompute leaves the selection empty: the source photo's does not fit this one.
-                let MaskShape::Object { hint, exclude, seg, detail, .. } = shape else { continue };
+                let MaskShape::Object { hint, exclude, boxes, seg, detail, .. } = shape else { continue };
                 *seg = None;
                 detail.clear();
-                if hint.is_empty() {
+                if hint.is_empty() && boxes.is_empty() {
                     continue;
                 }
-                let clicks = hint
-                    .iter()
-                    .map(|p| crate::segment::Click { at: *p, include: true })
-                    .chain(exclude.iter().map(|p| crate::segment::Click { at: *p, include: false }))
-                    .collect::<Vec<_>>();
-                if let Err(why) = self.segment_clicks(id, &clicks).map(|s| *seg = Some(s)) {
+                let clicks = crate::segment::clicks_of(hint, exclude);
+                if let Err(why) = self.segment_clicks(id, &clicks, boxes).map(|s| *seg = Some(s)) {
                     log::warn!("{QUICK_LABEL}: {why}");
                 }
             }
@@ -568,8 +571,10 @@ impl Session {
     }
 }
 
-/// Answers quick-model runs at once and the same way every time, for tests without the models:
-/// Subject a centred ellipse (Background its complement), Sky the top third, a landscape part the
+/// Answers model runs at once and the same way every time, for tests without the models:
+/// Subject a centred ellipse (Background its complement), Sky the top third (with a disc added
+/// round each Pick Sky click that adds and taken out round each that removes), an Object
+/// ([`TestMasker::object`]) discs round its clicks and its boxes, a landscape part the
 /// bottom third, Depth a ramp from far at the top to near at the bottom, and a part of people a
 /// disc in the centre, except "shoes", which is found nowhere. `fail` makes the next run fail;
 /// `slow_cpu` makes every CPU estimate too slow to admit ([`Session::cpu_estimate`]).
@@ -594,12 +599,37 @@ impl TestMasker {
         let shoes = matches!(shape, MaskShape::People { parts, .. } if parts.iter().any(|p| p == "shoes"));
         let prob = match kind {
             Kind::Subject => map(&|x, y| inside(((x - 0.5) / 0.3).powi(2) + ((y - 0.5) / 0.35).powi(2) < 1.0)),
-            Kind::Sky => map(&|_, y| inside(y < 1.0 / 3.0)),
+            Kind::Sky => {
+                let picks = sky_picks(shape);
+                let near = |x: f32, y: f32, want: bool| picks.iter().any(|(p, adds)| *adds == want && (x - p[0]).hypot(y - p[1]) < 0.05);
+                map(&|x, y| inside((y < 1.0 / 3.0 || near(x, y, true)) && !near(x, y, false)))
+            }
             Kind::Landscape(_) => map(&|_, y| inside(y > 2.0 / 3.0)),
             Kind::Depth => map(&|_, y| 1.0 - y),
             Kind::Parts => map(&|x, y| inside(!shoes && (x - 0.5).hypot(y - 0.5) < 0.15)),
         };
         Ok(Some(to_segmask(&prob, SIDE, SIDE, invert, SIDE)))
+    }
+
+    /// An Object selection: a disc of radius 0.05 around each click that includes and inside
+    /// each box, less a disc around each click that excludes.
+    pub(crate) fn object(&self, prompts: &[li_seg::sam::Prompt]) -> SegMask {
+        use li_seg::sam::Prompt;
+        const SIDE: usize = 64;
+        let near = |x: f32, y: f32, px: f32, py: f32| (x - px).hypot(y - py) < 0.05;
+        let prob: Vec<f32> = (0..SIDE * SIDE)
+            .map(|i| {
+                let (x, y) = (((i % SIDE) as f32 + 0.5) / SIDE as f32, ((i / SIDE) as f32 + 0.5) / SIDE as f32);
+                let has = |want: bool| {
+                    prompts.iter().any(|p| match *p {
+                        Prompt::Point { x: px, y: py, positive } => positive == want && near(x, y, px, py),
+                        Prompt::Box { x0, y0, x1, y1 } => want && (x0..=x1).contains(&x) && (y0..=y1).contains(&y),
+                    })
+                };
+                if has(true) && !has(false) { 0.95 } else { 0.05 }
+            })
+            .collect();
+        to_segmask(&prob, SIDE, SIDE, false, SIDE)
     }
 }
 
@@ -811,7 +841,6 @@ mod tests {
         use lightcraft_develop::{Mask, MaskComponent, MaskOp};
         let mut s = Session::with_demo();
         let id = s.active().unwrap();
-        s.segmenter.dir = Some(std::env::temp_dir().join(format!("li-quickseg-no-sam-{}", std::process::id())));
         let component = |shape| MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape };
         let object = MaskShape::Object {
             hint: vec![lightcraft_geom::Point { x: 0.5, y: 0.5 }],

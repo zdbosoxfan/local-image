@@ -378,7 +378,7 @@ fn untrusted_library_commands_are_deny_by_default() {
         "folder.move",
         "merge.hdr",
         "smartSort.export",
-        "segment.model.download",
+        "ai.model.download",
         "photo.saveOverOriginal",
     ] {
         assert!(!library_command_allowed(id), "{id}");

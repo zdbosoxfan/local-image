@@ -378,10 +378,6 @@ pub struct UiState {
     /// The model download started from the app (its id, to report its end once).
     #[serde(skip)]
     pub model_downloading: Option<&'static str>,
-    /// When to start the zoomed-in detail pass of an AI mask (app time) and which mask: set by
-    /// each click or description, so the pass runs once the clicking stops.
-    #[serde(skip)]
-    pub detail_due: Option<(f64, u32)>,
     /// A mask component being renamed inline: (mask id, component index, name).
     pub renaming_component: Option<(u32, usize, String)>,
     /// Close the window on the next frame (File → Quit).
@@ -754,7 +750,6 @@ impl Default for UiState {
             focus_search: false,
             renaming_mask: None,
             describe: None,
-            detail_due: None,
             model_downloading: None,
             renaming_component: None,
             quit: false,

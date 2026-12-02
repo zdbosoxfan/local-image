@@ -43,8 +43,6 @@ pub(super) fn decode_library_ui(value: serde_json::Value) -> Result<(UiState, Ve
 pub(super) fn sync_library_model_root(lib: &mut LightcraftApp, root: &std::path::Path) {
     if lib.session.quick_seg_dir.as_deref() != Some(root) {
         lib.session.quick_seg_dir = Some(root.to_path_buf());
-        lib.session.segmenter.dir = Some(root.join("sam3"));
-        lib.session.segmenter.mirrors_file = Some(root.join("sam3-mirrors.txt"));
     }
 }
 
@@ -110,12 +108,9 @@ pub(super) fn open_library_app(opens: Opens, prefs_writer: &mut PrefsWriter, sav
             }
         }
     };
-    // AI masks (SAM 3): optional, offered for download when first needed.
-    session.segmenter.dir = Some(li_ai::AiSettings::cached_model_dir().join("sam3"));
-    session.segmenter.mirrors_file = Some(li_ai::AiSettings::cached_model_dir().join("sam3-mirrors.txt"));
     // Camera Raw Filter sessions left behind by a crash.
     lightcraft_engine::ephemeral::clear_dir(&camera_raw_dir());
-    // Quick Subject / Background / Sky masks share the models Compositing's selections use.
+    // Subject / Background / Sky / Object masks share the models Compositing's selections use.
     session.quick_seg_dir = Some(photocraft_engine::seg::models_dir());
     // AI Remove: Compositing's AI engines.
     session.enhance.host = Some(crate::develop_ai::DevelopAi::shared());

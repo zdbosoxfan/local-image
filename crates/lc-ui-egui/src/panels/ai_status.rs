@@ -12,8 +12,6 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         Some("Analyzing the photo for AI masks…")
     } else if seg.busy() {
         Some("Selecting…")
-    } else if seg.detail_busy() || app.ui.detail_due.is_some() {
-        Some("Refining the mask's detail…")
     } else {
         None
     };
@@ -23,18 +21,23 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
     }
     // the model download, while its dialog is closed
-    let download = seg.download_status();
-    if download.running && app.ui.dialog.is_none() {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let pct = if download.total > 0 { download.done as f64 / download.total as f64 } else { 0.0 };
-            let r = ui.add(
-                egui::ProgressBar::new(pct as f32).desired_width(ui.available_width() - 70.0).text(format!("SAM 3: {} %", (pct * 100.0).floor())),
-            );
-            register(ui.ctx(), "maskSamProgress", r.rect);
-            if text_button(ui, "maskSamDetails", li_i18n::library::t("Details"), false).clicked() {
-                app.offer_sam_download(None);
-            }
-        });
+    let Some(model) = app.ui.model_downloading.filter(|_| app.ui.dialog.is_none()) else { return };
+    let status = app.model_status(model);
+    let download = &status["download"];
+    if download["running"] != true {
+        return;
     }
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let (done, total) = (download["done"].as_f64().unwrap_or(0.0), download["total"].as_f64().unwrap_or(0.0));
+        let pct = if total > 0.0 { done / total } else { 0.0 };
+        let label = status["label"].as_str().unwrap_or(model);
+        let r = ui.add(
+            egui::ProgressBar::new(pct as f32).desired_width(ui.available_width() - 70.0).text(format!("{label}: {} %", (pct * 100.0).floor())),
+        );
+        register(ui.ctx(), "maskModelProgress", r.rect);
+        if text_button(ui, "maskModelDetails", li_i18n::library::t("Details"), false).clicked() {
+            app.offer_model_download(model, None);
+        }
+    });
 }

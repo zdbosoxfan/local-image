@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::optional_index;
 use super::{CommandSpec, bad, bool_or, cmd, f64_or, has_active, ok, point, str_param};
-use crate::segment::{Click, MAX_CLICKS};
+use crate::segment::{MAX_CLICKS, clicks_of};
 use crate::{Result, Session};
 use lightcraft_pipeline::masks::MAX_COLOR_RANGE_SAMPLES;
 
@@ -72,7 +72,7 @@ fn shape_from(kind: &str, p: &Value, c: &str) -> Result<MaskShape> {
         "object" => MaskShape::Object {
             hint: points(p, "points"),
             exclude: points(p, "exclude"),
-            boxes: vec![],
+            boxes: boxes(p),
             seg: seg_param(p),
             detail: vec![],
             edge: 0.0,
@@ -125,6 +125,22 @@ fn points(p: &Value, key: &str) -> Vec<Point> {
         .unwrap_or_default()
 }
 
+/// `[[[x, y], [x, y]], …]` boxes (two opposite corners each) under `boxes`.
+fn boxes(p: &Value) -> Vec<[Point; 2]> {
+    p.get("boxes")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|b| {
+                    let corner = |i: usize| Some(Point::new(b.get(i)?.get(0)?.as_f64()?, b.get(i)?.get(1)?.as_f64()?));
+                    Some([corner(0)?, corner(1)?])
+                })
+                .take(MAX_CLICKS)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// A segmentation passed in (`seg`: a stored or replayed AI mask; the model isn't needed).
 fn seg_param(p: &Value) -> Option<lightcraft_develop::SegMask> {
     p.get("seg").and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -133,12 +149,12 @@ fn seg_param(p: &Value) -> Option<lightcraft_develop::SegMask> {
 /// What a new AI shape still needs once it is added.
 enum Later {
     Nothing,
-    /// Background mode: these Object clicks are segmented on the worker.
-    Clicks(Vec<Point>, Vec<Point>),
+    /// Background mode: these Object clicks and boxes are segmented on the worker.
+    Clicks(Vec<Point>, Vec<Point>, Vec<[Point; 2]>),
 }
 
-/// Compute the segmentation of a new Object shape with clicks — or, in background mode, say what
-/// to queue. An Object without clicks stays empty until the photo is clicked (the photo is
+/// Compute the segmentation of a new Object shape with clicks or boxes — or, in background mode,
+/// say what to queue. An Object without them stays empty until the photo is clicked (the photo is
 /// analyzed meanwhile). A Prompt is refused here when it names no part or SAM 3 cannot run; the
 /// quick models compute it. Shapes given with their `seg` need no model.
 fn resolve_ai(s: &mut Session, shape: &mut MaskShape, c: &str) -> Result<Later> {
@@ -146,17 +162,17 @@ fn resolve_ai(s: &mut Session, shape: &mut MaskShape, c: &str) -> Result<Later> 
     let background = s.segmenter.background;
     match shape {
         MaskShape::Object { seg: Some(_), .. } | MaskShape::Prompt { seg: Some(_), .. } | MaskShape::People { seg: Some(_), .. } => {}
-        MaskShape::Object { hint, exclude, .. } if !hint.is_empty() && background => {
-            s.segmenter.model_dir().map_err(ai_err)?;
-            return Ok(Later::Clicks(std::mem::take(hint), std::mem::take(exclude)));
+        MaskShape::Object { hint, exclude, boxes, .. } if (!hint.is_empty() || !boxes.is_empty()) && background => {
+            s.object_model().map_err(ai_err)?;
+            return Ok(Later::Clicks(std::mem::take(hint), std::mem::take(exclude), std::mem::take(boxes)));
         }
-        MaskShape::Object { hint, exclude, seg, .. } if !hint.is_empty() => {
-            *seg = Some(s.segment_clicks(id, &clicks_of(hint, exclude)).map_err(ai_err)?);
+        MaskShape::Object { hint, exclude, boxes, seg, .. } if !hint.is_empty() || !boxes.is_empty() => {
+            *seg = Some(s.segment_clicks(id, &clicks_of(hint, exclude), boxes).map_err(ai_err)?);
         }
         MaskShape::Object { .. } => {
             // the clicks come later: refuse an Object mask that could never be computed (no
             // model) rather than leave an empty one; in the app, analyze the photo meanwhile
-            s.segmenter.model_dir().map_err(ai_err)?;
+            s.object_model().map_err(ai_err)?;
             if background {
                 s.segment_prepare(id).map_err(ai_err)?;
             }
@@ -170,9 +186,9 @@ fn resolve_ai(s: &mut Session, shape: &mut MaskShape, c: &str) -> Result<Later> 
 
 /// Queue what a new AI component (component `comp` of mask `mask`) still needs.
 fn queue_later(s: &mut Session, later: Later, mask: u32, comp: usize, mut out: Value) -> Result<Value> {
-    if let Later::Clicks(hint, exclude) = later {
+    if let Later::Clicks(hint, exclude, boxes) = later {
         let id = s.active().ok_or_else(|| ai_err("no active photo"))?;
-        s.segment_clicks_later(id, mask, comp, hint, exclude).map_err(ai_err)?;
+        s.segment_clicks_later(id, (mask, comp), hint, exclude, boxes, false).map_err(ai_err)?;
         out["pending"] = json!(true);
     }
     Ok(out)
@@ -181,10 +197,6 @@ fn queue_later(s: &mut Session, later: Later, mask: u32, comp: usize, mut out: V
 /// AI mask failures are shown as they are (not as "invalid parameters").
 fn ai_err(msg: impl Into<String>) -> crate::EngineError {
     crate::EngineError::Other(msg.into())
-}
-
-pub(crate) fn clicks_of(include: &[Point], exclude: &[Point]) -> Vec<Click> {
-    include.iter().map(|p| Click { at: *p, include: true }).chain(exclude.iter().map(|p| Click { at: *p, include: false })).collect()
 }
 
 fn masks_edit(s: &mut Session, c: &str, label: &str, f: impl FnOnce(&mut Vec<Mask>, &mut Option<u32>) -> Result<()>) -> Result<Value> {
@@ -230,6 +242,64 @@ fn find(masks: &mut [Mask], id: u32, c: &str) -> Result<usize> {
     masks.iter().position(|m| m.id == id).ok_or_else(|| bad(c, format!("no mask {id}")))
 }
 
+/// The normalized image point `{x, y}` of a click, inside the photo.
+fn point_param(p: &Value, c: &str) -> Result<Point> {
+    let at = Point::new(super::f64_req(p, "x", c)?, super::f64_req(p, "y", c)?);
+    if !(0.0..=1.0).contains(&at.x) || !(0.0..=1.0).contains(&at.y) {
+        return Err(bad(c, "the point is outside the photo"));
+    }
+    Ok(at)
+}
+
+/// The clicks and boxes of the selected mask's Object selection (its last Object component), with
+/// those still on their way to the model; refused when one more would pass [`MAX_CLICKS`].
+fn object_picks(s: &Session, p: &Value, c: &str) -> Result<crate::segment::PendingClicks> {
+    let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
+    let mid = mask_id(p, s.active_mask, c)?;
+    let d = s.develop_of(id).unwrap_or_default();
+    let m = d.masks.iter().find(|m| m.id == mid).ok_or_else(|| bad(c, format!("no mask {mid}")))?;
+    let k = m
+        .components
+        .iter()
+        .rposition(|x| matches!(x.shape, MaskShape::Object { .. }))
+        .ok_or_else(|| bad(c, "the mask has no Object selection (add one first)"))?;
+    let Some(MaskShape::Object { hint, exclude, boxes, .. }) = m.components.get(k).map(|x| &x.shape) else {
+        return Err(bad(c, "not an Object component"));
+    };
+    let mut o = crate::segment::PendingClicks { photo: id, mask: mid, comp: k, hint: hint.clone(), exclude: exclude.clone(), boxes: boxes.clone() };
+    if let Some(pending) = s.segmenter.pending_clicks().filter(|q| (q.photo, q.mask, q.comp) == (id, mid, k)) {
+        o = pending.clone();
+    }
+    if o.hint.len() + o.exclude.len() + o.boxes.len() >= MAX_CLICKS {
+        return Err(ai_err(format!("an Object selection takes at most {MAX_CLICKS} clicks; start a new one")));
+    }
+    Ok(o)
+}
+
+/// Selects the object `o`'s clicks and boxes pick: queued in background mode, else here and now
+/// (one undo step, or part of a dragged box's). `live`: a box still being dragged.
+fn pick_object(s: &mut Session, o: crate::segment::PendingClicks, live: bool, mut out: Value, c: &str) -> Result<Value> {
+    let (id, at) = (o.photo, (o.mask, o.comp));
+    let picked = !o.hint.is_empty() || !o.boxes.is_empty();
+    if s.segmenter.background && picked {
+        s.segment_clicks_later(id, at, o.hint, o.exclude, o.boxes, live).map_err(ai_err)?;
+        out["pending"] = json!(true);
+        return Ok(out);
+    }
+    let seg = if picked { Some(s.segment_clicks(id, &clicks_of(&o.hint, &o.exclude), &o.boxes).map_err(ai_err)?) } else { None };
+    masks_edit(s, c, crate::segment::OBJECT_LABEL, |masks, _| {
+        let i = find(masks, at.0, c)?;
+        if let Some(MaskShape::Object { edge, .. }) = masks[i].components.get(at.1).map(|x| x.shape.clone()) {
+            masks[i].components[at.1].shape = MaskShape::Object { hint: o.hint, exclude: o.exclude, boxes: o.boxes, seg, detail: vec![], edge };
+        }
+        Ok(())
+    })?;
+    if !live && s.interaction.as_ref().is_some_and(|i| i.label == crate::segment::OBJECT_LABEL) {
+        s.end_interaction()?;
+    }
+    Ok(out)
+}
+
 /// The on-device model `model` names.
 fn on_device_spec(p: &Value, c: &str) -> Result<&'static li_seg::ModelSpec> {
     let id = str_param(p, "model").ok_or_else(|| bad(c, "missing model"))?;
@@ -243,7 +313,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Create New Mask",
             [],
             None,
-            "{kind: full|empty|brush|linear|radial|sky|landscape|water|foliage|mountain|building|subject|background|depth|luminanceRange|colorRange|object|people|prompt, ...shape params (start/end, center/rx/ry/angle/feather, lo/hi…; object: points/exclude [[x,y],…]; prompt: text, parts of people (person, face, skin, hair, top, all clothing…, comma-separated); sky/water/foliage/mountain/building/subject/background/depth/object/prompt: seg? a stored segmentation, no model needed), name?} — object needs the SAM 3 model, people (phrase: a part of people, face, hair, upper body clothing…) and prompt the SAM 3 people model on ONNX Runtime; in the app they return {aiPending} and are filled when found. A sky with none in the photo is not added ({empty: true}). A new model-made mask gets Refine Edges 30",
+            "{kind: full|empty|brush|linear|radial|sky|landscape|water|foliage|mountain|building|subject|background|depth|luminanceRange|colorRange|object|people|prompt, ...shape params (start/end, center/rx/ry/angle/feather, lo/hi…; object: points/exclude [[x,y],…], boxes [[[x,y],[x,y]],…]; prompt: text, parts of people (person, face, skin, hair, top, all clothing…, comma-separated); sky/water/foliage/mountain/building/subject/background/depth/object/prompt: seg? a stored segmentation, no model needed), name?} — object needs SAM 2.1 (Object Selection), people (phrase: a part of people, face, hair, upper body clothing…) and prompt the SAM 3 people model on ONNX Runtime; in the app they return {aiPending} and are filled when found. A sky with none in the photo is not added ({empty: true}). A new model-made mask gets Refine Edges 30",
             has_active,
             |s, p| {
                 let kind = str_param(p, "kind").unwrap_or("radial").to_string();
@@ -457,15 +527,50 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add Object Click",
             [],
             None,
-            "{x, y: normalized image point, exclude?: bool (⌥-click: leave this part out), id?: maskId} — a click on the selected mask's Object selection (its last Object component); SAM 3 re-segments the object → {include, exclude}",
+            "{x, y: normalized image point, exclude?: bool (right-click or ⌥-click: leave this part out), id?: maskId} — a click on the selected mask's Object selection (its last Object component); SAM 2.1 selects the object again → {include, exclude, pending?}",
             has_active,
             |s, p| {
                 let c = "mask.objectPoint";
-                let at = Point::new(super::f64_req(p, "x", c)?, super::f64_req(p, "y", c)?);
-                if !(0.0..=1.0).contains(&at.x) || !(0.0..=1.0).contains(&at.y) {
-                    return Err(bad(c, "the point is outside the photo"));
-                }
+                let at = point_param(p, c)?;
                 let exclude = bool_or(p, "exclude", false);
+                let mut o = object_picks(s, p, c)?;
+                if exclude { o.exclude.push(at) } else { o.hint.push(at) }
+                let out = json!({"include": o.hint.len(), "exclude": o.exclude.len()});
+                pick_object(s, o, false, out, c)
+            }
+        ),
+        cmd!(
+            "mask.objectBox",
+            "Add Object Box",
+            [],
+            None,
+            "{from: [x, y], to: [x, y]: opposite corners (normalized), live: bool (true while the box is dragged: it replaces the last live box; false commits it), id?: maskId} — a box round the object of the selected mask's Object selection; SAM 2.1 selects it. A dragged box is one undo step → {boxes, pending?}",
+            has_active,
+            |s, p| {
+                let c = "mask.objectBox";
+                let corner = |key| point(p, key).filter(|q| (0.0..=1.0).contains(&q.x) && (0.0..=1.0).contains(&q.y));
+                let (from, to) = corner("from").zip(corner("to")).ok_or_else(|| bad(c, "give `from` and `to` inside the photo"))?;
+                let live = bool_or(p, "live", false);
+                let mut o = object_picks(s, p, c)?;
+                let at = (o.photo, o.mask, o.comp);
+                s.segmenter.place_box(at, &mut o.boxes, [from, to], live);
+                if live && s.interaction.as_ref().is_none_or(|i| i.label != crate::segment::OBJECT_LABEL) {
+                    s.begin_interaction(crate::segment::OBJECT_LABEL)?;
+                }
+                let out = json!({"boxes": o.boxes.len()});
+                pick_object(s, o, live, out, c)
+            }
+        ),
+        cmd!(
+            "mask.skyPoint",
+            "Pick Sky",
+            [],
+            None,
+            "{x, y: normalized image point, exclude?: bool (right-click or ⌥-click: this is not sky), id?: maskId} — a click that corrects the selected mask's Sky (its last Sky component): sky the model missed, or what is not sky; the sky is found again → {hint, exclude, pending?}",
+            has_active,
+            |s, p| {
+                let c = "mask.skyPoint";
+                let at = point_param(p, c)?;
                 let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
                 let mid = mask_id(p, s.active_mask, c)?;
                 let d = s.develop_of(id).unwrap_or_default();
@@ -473,64 +578,31 @@ pub fn specs() -> Vec<CommandSpec> {
                 let k = m
                     .components
                     .iter()
-                    .rposition(|x| matches!(x.shape, MaskShape::Object { .. }))
-                    .ok_or_else(|| bad(c, "the mask has no Object selection (add one first)"))?;
-                let Some(MaskShape::Object { hint, exclude: ex, boxes, edge, .. }) = m.components.get(k).map(|x| &x.shape) else {
-                    return Err(bad(c, "not an Object component"));
-                };
-                let (mut hint, mut ex, boxes, edge) = (hint.clone(), ex.clone(), boxes.clone(), *edge);
-                // clicks still on their way to the model count too
-                if let Some(pending) = s.segmenter.pending_clicks().filter(|q| (q.photo, q.mask, q.comp) == (id, mid, k)) {
-                    (hint, ex) = (pending.hint.clone(), pending.exclude.clone());
+                    .rposition(|x| matches!(x.shape, MaskShape::Sky { .. }))
+                    .ok_or_else(|| bad(c, "the mask has no Sky (add one first)"))?;
+                let Some(MaskShape::Sky { hint, exclude, .. }) = m.components.get(k).map(|x| &x.shape) else { return Err(bad(c, "not a Sky component")) };
+                let (mut hint, mut exclude) = (hint.clone(), exclude.clone());
+                if hint.len() + exclude.len() >= MAX_CLICKS {
+                    return Err(ai_err(format!("a Sky takes at most {MAX_CLICKS} picks")));
                 }
-                if hint.len() + ex.len() >= MAX_CLICKS {
-                    return Err(ai_err(format!("an Object selection takes at most {MAX_CLICKS} clicks; start a new one")));
+                if bool_or(p, "exclude", false) { exclude.push(at) } else { hint.push(at) }
+                let mut out = json!({"hint": hint.len(), "exclude": exclude.len()});
+                let mut shape = MaskShape::Sky { seg: None, hint, exclude };
+                let quick = s.quick_start(id, &mut shape);
+                if let crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Nothing) = quick {
+                    return Err(ai_err("the sky model is not installed: download Sky in Settings › AI tools"));
                 }
-                if exclude {
-                    ex.push(at)
-                } else {
-                    hint.push(at)
-                }
-                if s.segmenter.background && !hint.is_empty() {
-                    let out = json!({"include": hint.len(), "exclude": ex.len(), "pending": true});
-                    s.segment_clicks_later(id, mid, k, hint, ex).map_err(ai_err)?;
-                    return Ok(out);
-                }
-                let seg = if hint.is_empty() { None } else { Some(s.segment_clicks(id, &clicks_of(&hint, &ex)).map_err(ai_err)?) };
-                let out = json!({"include": hint.len(), "exclude": ex.len()});
-                masks_edit(s, c, "Object Mask", |masks, _| {
+                masks_edit(s, c, "Pick Sky", |masks, _| {
                     let i = find(masks, mid, c)?;
-                    if let Some(comp) = masks[i].components.get_mut(k) {
-                        comp.shape = MaskShape::Object { hint, exclude: ex, boxes, seg, detail: vec![], edge };
-                    }
+                    masks[i].components[k].shape = shape;
                     Ok(())
                 })?;
+                quick.report(&mut out);
+                if let crate::quickseg::QuickStart::Later(run) = quick {
+                    s.quick_segment_later(id, vec![(mid, k, *run)], true);
+                    out["pending"] = json!(true);
+                }
                 Ok(out)
-            }
-        ),
-        cmd!(
-            "mask.refineDetail",
-            "Refine AI Mask Detail",
-            [],
-            None,
-            "{id?: maskId, component?} — a zoomed-in SAM 3 pass over an Object/Describe selection (default: the mask's last one): the photo around it is analyzed again at a higher resolution, in the background; the mask updates when it's done → {started}",
-            has_active,
-            |s, p| {
-                let c = "mask.refineDetail";
-                let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
-                let mid = mask_id(p, s.active_mask, c)?;
-                let d = s.develop_of(id).unwrap_or_default();
-                let m = d.masks.iter().find(|m| m.id == mid).ok_or_else(|| bad(c, format!("no mask {mid}")))?;
-                let k = match optional_index(p, "component", c)? {
-                    Some(k) => k,
-                    None => m
-                        .components
-                        .iter()
-                        .rposition(|x| matches!(x.shape, MaskShape::Object { .. } | MaskShape::Prompt { .. }))
-                        .ok_or_else(|| bad(c, "the mask has no Object or Describe selection"))?,
-                };
-                let started = s.segment_detail(id, mid, k).map_err(ai_err)?;
-                Ok(json!({"started": started}))
             }
         ),
         cmd!(
@@ -538,7 +610,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Prepare AI Masks",
             [],
             None,
-            "{} — load SAM 3 and analyze the active photo in the background, so Object clicks are instant → {busy}",
+            "{} — load SAM 2.1 and embed the active photo in the background, so Object clicks are instant → {busy}",
             has_active,
             |s, _| {
                 let c = "segment.prepare";
@@ -546,63 +618,6 @@ pub fn specs() -> Vec<CommandSpec> {
                 s.segment_prepare(id).map_err(ai_err)?;
                 Ok(json!({"busy": s.segmenter.busy()}))
             }
-        ),
-        cmd!(
-            query "segment.model.status",
-            "AI Mask Model Status",
-            [],
-            None,
-            "{} — whether this build has AI masks, whether the SAM 3 model is installed (and where), loaded, busy, and the download's progress → {available, installed, dir, loaded, busy, analyzing, sizeBytes, license, licenseUrl, mirrors, download: {running, done, total, file, error, finished}}",
-            super::always,
-            |s, _| {
-                let g = &s.segmenter;
-                Ok(json!({
-                    "available": crate::segment::Segmenter::AVAILABLE,
-                    "installed": g.installed(),
-                    "dir": g.dir.as_ref().map(|d| d.display().to_string()),
-                    "loaded": g.loaded(),
-                    "busy": g.busy(),
-                    "analyzing": g.analyzing(),
-                    "sizeBytes": crate::segment::MODEL_BYTES,
-                    "license": crate::segment::LICENSE_NAME,
-                    "licenseUrl": crate::segment::LICENSE_URL,
-                    "mirrors": g.mirrors().len(),
-                    "download": g.download_status(),
-                }))
-            }
-        ),
-        cmd!(
-            query "segment.model.download",
-            "Download AI Mask Model",
-            [],
-            None,
-            "{acknowledged: true} — download the SAM 3 model (about 3.4 GB, Meta's SAM License, not Local Image's) in the background, from the configured mirrors; only after the user agreed to it. Watch segment.model.status; segment.model.cancel stops it (it resumes later) → {started, installed, downloading}",
-            super::always,
-            |s, p| {
-                let c = "segment.model.download";
-                if p.get("acknowledged").and_then(Value::as_bool) != Some(true) {
-                    return Err(bad(
-                        c,
-                        format!(
-                            "the SAM 3 model is a {:.1} GB download under Meta's {} ({}): pass `acknowledged: true` once the user has agreed to download it",
-                            crate::segment::MODEL_BYTES as f64 / 1e9,
-                            crate::segment::LICENSE_NAME,
-                            crate::segment::LICENSE_URL
-                        ),
-                    ));
-                }
-                let started = s.segmenter.start_download().map_err(ai_err)?;
-                Ok(json!({"started": started, "installed": s.segmenter.installed(), "downloading": s.segmenter.download_status().running}))
-            }
-        ),
-        cmd!(
-            query "segment.model.cancel",
-            "Cancel AI Mask Model Download",
-            [],
-            None,
-            "{} — stop the SAM 3 download (what has arrived is kept, and a new download resumes from it) → {cancelled}",
-            super::always,
-            |s, _| Ok(json!({"cancelled": s.segmenter.cancel_download()}))
         ),
         cmd!(
             "mask.refine",

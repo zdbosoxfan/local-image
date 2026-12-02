@@ -143,10 +143,9 @@ fn object_and_describe_masks_show_pins_that_select_but_do_not_move() {
 fn the_object_tool_selects_the_mask_whose_pin_is_clicked() {
     use lightcraft_geom::Point;
     let mut h = detail("panel.masking");
-    // no SAM 3 model here: a stray Object click would offer the download or show an error
+    // no Object model here: a stray Object click would offer the download or show an error
     let dir = std::env::temp_dir().join(format!("lc-ui-pin-object-{}", std::process::id()));
-    h.app.session.segmenter.dir = Some(dir.clone());
-    h.app.session.segmenter.mirrors_file = Some(dir.join("none.txt"));
+    h.app.session.quick_seg_dir = Some(dir.clone());
     let object = |at: Point| MaskShape::Object { hint: vec![at], exclude: vec![], boxes: vec![], seg: None, detail: vec![], edge: 0.0 };
     let radial = json!({"kind": "radial", "center": [0.5, 0.5], "rx": 0.1, "ry": 0.1});
     exec(&mut h, "mask.add", radial.clone());

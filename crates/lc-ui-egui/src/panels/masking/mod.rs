@@ -105,7 +105,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
         // four 52 pt tiles a row when they fit, else as many as fit (at least three, shrunk)
         let (cols, tile) = tile_layout(ui.available_width());
         egui::Grid::new("mask-tiles").spacing(vec2(TILE_GAP, TILE_GAP)).show(ui, |ui| {
-            for (i, (kind, label, icon)) in tiles.iter().filter(|(kind, ..)| offered(kind)).enumerate() {
+            for (i, (kind, label, icon)) in tiles.iter().enumerate() {
                 let (r, resp) = ui.allocate_exact_size(vec2(tile, 52.0), Sense::click());
                 register(ui.ctx(), format!("maskNew:{kind}"), r);
                 if let Some(tool) = super::tool_tips::StripTool::mask_kind(kind) {
@@ -770,24 +770,17 @@ fn component_row_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, mask: u32, k: 
     }
 }
 
-/// Whether a mask `kind` is offered: Object needs the candle SAM 3, which only some builds can
-/// run. Describe (SAM 3 on ONNX Runtime) is offered in every build and says why when it can't run.
-pub(crate) fn offered(kind: &str) -> bool {
-    lightcraft_engine::segment::Segmenter::AVAILABLE || kind != "object"
-}
-
-/// Whether the SAM 3 model for Object is missing in a build that could use it: then the download
-/// is offered (to start the Object selection combined by `op` afterwards) instead.
+/// Whether SAM 2.1 for Object cannot run (no model folder, or not installed in it): then the
+/// download is offered (to start the Object selection combined by `op` afterwards) instead.
 fn needs_model(app: &mut LightcraftApp, op: &str) -> bool {
-    let seg = &app.session.segmenter;
-    let missing = lightcraft_engine::segment::Segmenter::AVAILABLE && seg.dir.is_some() && !seg.installed();
+    let missing = app.session.object_ready().is_err();
     if missing {
-        app.offer_sam_download(Some(("object", op)));
+        app.offer_model_download(li_seg::Group::Objects.official().id, Some(("object", op)));
     }
     missing
 }
 
-/// Start an Object selection (SAM 3 clicks): a new mask, or a component of the selected one
+/// Start an Object selection (SAM 2.1 clicks and boxes): a new mask, or a component of the selected one
 /// combined by `op`; the photo is analyzed meanwhile (in the background).
 pub(crate) fn start_object(app: &mut LightcraftApp, ctx: &egui::Context, op: &str) {
     if needs_model(app, op) {
@@ -880,19 +873,15 @@ pub(crate) fn describe_field(app: &mut LightcraftApp, ui: &mut egui::Ui, new_mas
 }
 
 pub(crate) fn component_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, op: &str) {
-    if offered("object") {
-        let b = ui.button(li_i18n::library::t("Object"));
-        register(ui.ctx(), format!("maskComp:{op}:object"), b.rect);
-        if b.clicked() {
-            start_object(app, ui.ctx(), op);
-        }
+    let b = ui.button(li_i18n::library::t("Object"));
+    register(ui.ctx(), format!("maskComp:{op}:object"), b.rect);
+    if b.clicked() {
+        start_object(app, ui.ctx(), op);
     }
-    if offered("prompt") {
-        let b = ui.button(li_i18n::library::t("Describe…"));
-        register(ui.ctx(), format!("maskComp:{op}:prompt"), b.rect);
-        if b.clicked() {
-            start_describe(app, op);
-        }
+    let b = ui.button(li_i18n::library::t("Describe…"));
+    register(ui.ctx(), format!("maskComp:{op}:prompt"), b.rect);
+    if b.clicked() {
+        start_describe(app, op);
     }
     for (kind, label) in [
         ("brush", "Brush"),
