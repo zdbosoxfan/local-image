@@ -16002,7 +16002,7 @@
           "name": "LightCraft",
           "used_for": "Import: preserve embedded rating, flag and label from file metadata",
           "commit": "2eef428d407a6954bd692466508dca9de622f498",
-          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import.rs",
+          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import_embedded.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -16015,7 +16015,7 @@
           "name": "LightCraft",
           "used_for": "Import: preserve embedded ratings, flags and labels via existing XMP sidecar pipeline",
           "commit": "ffede6c9f78ae4697f6135b4634df9f74a04ec0e",
-          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import.rs, crates/lc-meta/src/exif.rs",
+          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import_embedded.rs, crates/lc-meta/src/exif.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -16028,7 +16028,7 @@
           "name": "LightCraft",
           "used_for": "Import: support embedded XMP in PNG/WebP and refine XMP rating detection",
           "commit": "7aeb1561ed574db776c9aae10166282307082ba7",
-          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import.rs",
+          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import_embedded.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -16041,7 +16041,7 @@
           "name": "LightCraft",
           "used_for": "Import: ignore embedded develop adjustments for rendered images",
           "commit": "a5e943364187b69a37a908ed7182a4e17a684ab1",
-          "ours": "crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import.rs",
+          "ours": "crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import_embedded.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -16054,7 +16054,7 @@
           "name": "LightCraft",
           "used_for": "Import: use parsed XMP rating in xmp_has_rating",
           "commit": "d6575581ed03215164fc6cee0257986705a8a474",
-          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/tests_import.rs",
+          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/tests_import_embedded.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -16067,7 +16067,7 @@
           "name": "LightCraft",
           "used_for": "Import: preserve embedded metadata with partial external sidecar override",
           "commit": "cd493e6a91b38500d38cdd639be1a9081c041eaf",
-          "ours": "crates/lc-engine/src/import.rs, crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/tests_import.rs",
+          "ours": "crates/lc-engine/src/import.rs, crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/tests_import_embedded.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -16080,7 +16080,7 @@
           "name": "LightCraft",
           "used_for": "LR-IMP-DUPES: a photo browsed in Local is offered by Import and no longer blocks the library's own file",
           "commit": "f42001560582c828e71caacd2f7c57d99af1daee",
-          "ours": "crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import.rs, crates/lc-ui-egui/src/import.rs, crates/lc-ui-egui/src/headless/tests.rs, crates/li-i18n/src/pending_library.rs",
+          "ours": "crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import_browsed.rs, crates/lc-ui-egui/src/import.rs, crates/lc-ui-egui/src/headless/tests/import.rs, crates/li-i18n/src/pending_library.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -16093,7 +16093,7 @@
           "name": "LightCraft",
           "used_for": "LR-IMP-DUPES: a browsed file replaced since it was browsed is read again before it joins the library",
           "commit": "6d4c305f5c68e90da15eeb191c4345ca4668d8a9",
-          "ours": "crates/lc-engine/src/import.rs, crates/lc-engine/src/cmd/convert.rs, crates/lc-engine/src/tests_import.rs",
+          "ours": "crates/lc-engine/src/import.rs, crates/lc-engine/src/cmd/convert.rs, crates/lc-engine/src/tests_import.rs, crates/lc-engine/src/tests_import_browsed.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
