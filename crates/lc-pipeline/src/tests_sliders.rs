@@ -747,7 +747,7 @@ fn tone_ramps_never_turn_the_curve_back_wherever_the_frame_puts_them() {
                 let x = primary::TONE_LO + i as f32 * dx;
                 let slope = (curve(x + dx) - curve(x)) / dx;
                 assert!(
-                    (slope - 1.).abs() <= primary::TONE_MAX_SLOPE + 1e-3,
+                    slope > 0. && (slope - 1.).abs() <= primary::TONE_MAX_SLOPE + 1e-3,
                     "pivot {pivot}, highlights {hl}, shadows {sh}: slope {slope} at {x} stops"
                 );
             }
@@ -765,6 +765,12 @@ fn highlights_and_shadows_keep_a_14_stop_ramp_monotonic_with_bounded_slope() {
     let src = stops_ramp(w, h);
     let step = (RAMP.1 - RAMP.0) / (w - 1) as f32;
     let info = SourceInfo { raw: true, ..Default::default() };
+    // The local Laplacian keeps differences within one γ step of each sample as detail at slope
+    // one, so Highlights' turn is gathered from its reach into the reach less that step, which
+    // steepens it by their ratio (Shadows' is gentler).
+    let gamma_step = (primary::TONE_HI - primary::TONE_LO) / (primary::TONE_GAMMA - 1) as f32;
+    let bound = primary::TONE_MAX_SLOPE * primary::HIGHLIGHTS_REACH / (primary::HIGHLIGHTS_REACH - gamma_step);
+    assert!(bound < 1., "the bound allows the ramp to turn back");
     for (highlights, shadows) in [(-100., 0.), (0., 0.), (100., 0.), (0., -100.), (0., 100.)] {
         let mut s = DevelopSettings::default();
         s.light.highlights = highlights;
@@ -774,11 +780,8 @@ fn highlights_and_shadows_keep_a_14_stop_ramp_monotonic_with_bounded_slope() {
         let row: Vec<f32> = (0..w).map(|x| (out.get(x, h / 2)[1] / 0.18).log2()).collect();
         for x in 1..w {
             let slope = (row[x] - row[x - 1]) / step;
-            // The local Laplacian keeps a stop around each tone as detail, so it gathers a ramp's
-            // turn into a narrower span than the large-scale curve's: 0.73 off one at Highlights'
-            // limit on this ramp, against the curve's 0.6. Bounded, and never at zero.
             assert!(
-                slope > 0. && (slope - 1.).abs() <= primary::TONE_MAX_SLOPE + 0.15,
+                slope > 0. && (slope - 1.).abs() <= bound,
                 "Highlights {highlights}, Shadows {shadows}: slope {slope} at {} stops",
                 RAMP.0 + x as f32 * step
             );
@@ -789,6 +792,9 @@ fn highlights_and_shadows_keep_a_14_stop_ramp_monotonic_with_bounded_slope() {
 #[test]
 fn whites_and_blacks_keep_the_scene_slope_bounded_over_14_stops() {
     // `scene_ev`: Whites moves the slope over grey by up to 0.45, Blacks under it by up to 0.3.
+    // Raw sources only: a rendered source's `display_tone` crushes Blacks − into black and rolls
+    // Whites + into a shoulder at white, so its log slope has no bound to hold; the every-corner
+    // test holds it monotonic.
     for (whites, blacks, least, most) in [(-100., 0., 0.55, 1.), (0., 0., 1., 1.), (100., 0., 1., 1.45), (0., -100., 1., 1.3), (0., 100., 0.7, 1.)] {
         let dx = 0.01;
         for i in 0..1400 {

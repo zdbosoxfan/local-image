@@ -24,7 +24,7 @@ pub const TONE_PIVOT: (f32, f32) = (-2., 2.);
 /// at most `1.5 * STOPS / REACH` ([`TONE_MAX_SLOPE`]); the ramps meet at the pivot and never
 /// overlap, so the curve never turns back.
 const HIGHLIGHTS_STOPS: f32 = 1.6;
-const HIGHLIGHTS_REACH: f32 = 4.;
+pub(crate) const HIGHLIGHTS_REACH: f32 = 4.;
 const SHADOWS_STOPS: f32 = 1.8;
 const SHADOWS_REACH: f32 = 6.;
 /// The most either ramp changes the slope of `x + tone_gain(x)` at a slider's limit (Highlights';

@@ -131,6 +131,18 @@
           "url": "https://github.com/jessolmstead/greycard/blob/c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73/crates/greycard-viewport/src/viewport.wgsl"
         },
         {
+          "name": "Greycard",
+          "used_for": "Idea only, no code: Highlights and Shadows placed by the frame's own range rather than fixed stops, each ramp's stated maximum slope, and the every-corner monotonicity test (every_corner_of_the_tone_controls_is_monotonic). Our placement is the frame's mean log light on LI Tone's γ grid.",
+          "upstream": "crates/greycard-render/src/finish.rs",
+          "commit": "d8ea4d03b107e0dbfcfb515d4e2829fa0309c695",
+          "ours": "crates/lc-pipeline/src/primary.rs, crates/lc-gpu/src/wgsl/primary.wgsl, crates/lc-pipeline/src/tests_sliders.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/d8ea4d03b107e0dbfcfb515d4e2829fa0309c695/crates/greycard-render/src/finish.rs"
+        },
+        {
           "name": "darktable-ai",
           "used_for": "AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai.",
           "upstream": "models/rawdenoise-nind/demo.py (local deviation: no CPU whole-image tiler; the tiling and gain matching are in run_tiled_channels, axis_weight, match_gain and match_variant_gain)",
