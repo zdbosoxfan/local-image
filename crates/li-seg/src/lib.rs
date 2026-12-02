@@ -38,6 +38,7 @@ pub mod faces;
 pub mod lama;
 pub mod landscape;
 mod ort;
+pub mod remove;
 pub mod restoration;
 pub mod restoration_graph;
 pub mod sam;
@@ -327,7 +328,7 @@ pub enum Task {
     FaceEmbed,
     /// RGB restoration and enlargement models; `li_ai::enhance` runs them through ComfyUI.
     Upscale,
-    /// Masked RGB reconstruction, through the dedicated LaMa API.
+    /// Masked RGB reconstruction, through the dedicated LaMa and Greycard Remove APIs.
     Inpaint,
     /// Greycard's learned raw denoise and demosaic, one tier: the Bayer network, and its X-Trans
     /// twin as the companion ([`denoise::greycard`]).
@@ -353,6 +354,8 @@ const SAM_ID: &str = "sam2.1-hiera-small";
 
 pub const MODELS: &[ModelSpec] = &[
     lama::MODEL,
+    remove::MODEL,
+    remove::FAST,
     sam3::MODEL,
     // Subject: BiRefNet lite in fp16, Greycard's `SUBJECT` and `SUBJECT_WEBGPU` (`subject`).
     ModelSpec {

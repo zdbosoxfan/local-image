@@ -55,7 +55,7 @@ const STEP: usize = 8;
 /// The smallest side the export takes.
 const SMALLEST: usize = 32;
 
-type Rgb = Frame<[f32; 3]>;
+pub(crate) type Rgb = Frame<[f32; 3]>;
 
 type Cache = Option<(std::path::PathBuf, u64, Option<std::time::SystemTime>, Lama)>;
 static CACHE: Mutex<Cache> = Mutex::new(None);
@@ -318,7 +318,7 @@ fn scale_for(depth: f32) -> f32 {
 
 /// The hole taken down as a box filter takes the picture: a new pixel is in the hole when any
 /// pixel it covers is, so thin strokes survive.
-fn shrink_hole(hole: &[f32], w: usize, h: usize, width: usize, height: usize) -> Vec<f32> {
+pub(crate) fn shrink_hole(hole: &[f32], w: usize, h: usize, width: usize, height: usize) -> Vec<f32> {
     let (sx, sy) = (w as f32 / width as f32, h as f32 / height as f32);
     let mut out = Vec::with_capacity(width * height);
     for y in 0..height {
@@ -454,7 +454,7 @@ fn tiled(image: &Rgb, hole: &[f32], max: usize, mut run: impl FnMut(&Rgb, &[f32]
 /// Why an answer `out` to `input` with `hole` cannot be right, if it cannot: a pixel outside the
 /// hole that did not come back as it went in (both in 0 to 1). What the hole holds is not judged:
 /// a fill may rightly be far lighter or darker than its surround (dust on a lamp).
-fn implausible(input: &Rgb, hole: &[f32], out: &Rgb) -> Option<String> {
+pub(crate) fn implausible(input: &Rgb, hole: &[f32], out: &Rgb) -> Option<String> {
     for (i, _) in hole.iter().enumerate().filter(|(_, m)| **m <= 0.0) {
         for c in 0..3 {
             let (a, b) = (input.data[i][c].clamp(0.0, 1.0), out.data[i][c]);
@@ -467,7 +467,7 @@ fn implausible(input: &Rgb, hole: &[f32], out: &Rgb) -> Option<String> {
 }
 
 /// The index `i` of `0..len + pad` folded back into `0..len`, as a mirror at the far edge.
-fn mirror(i: usize, len: usize) -> usize {
+pub(crate) fn mirror(i: usize, len: usize) -> usize {
     if i < len {
         i
     } else if len < 2 {

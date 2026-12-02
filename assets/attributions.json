@@ -216,6 +216,81 @@
         },
         {
           "name": "Greycard",
+          "used_for": "Greycard Remove on RORem: the size each window runs at, the mirrored square and its hole on the latents' grid, the Euler and LCM samplers over RORem's schedule, the seeded noise, the UNet's inputs and the empty prompt's constants, the decoder's overlapped tiles, the drift and correlation check outside the hole, the level matched in the ring round it, and the composite under the hole. Local deviation: one graph open at a time on our ONNX Runtime session, the decoder always in tiles at 1024, no memory policy, held UNet or opening ahead, no seam gains, middle evening or chroma smoothing, no regrain, and LaMa fills a window past four times 1024.",
+          "upstream": "crates/greycard-ai/src/remove.rs",
+          "commit": "0e1993861cd25291982418b6cc86e9db4c427050",
+          "ours": "crates/li-seg/src/remove.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/0e1993861cd25291982418b6cc86e9db4c427050/crates/greycard-ai/src/remove.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The sampler's start under the hole: the window filled by push-pull interpolation from round the hole.",
+          "upstream": "crates/greycard-ai/src/remove/start.rs",
+          "commit": "0e1993861cd25291982418b6cc86e9db4c427050",
+          "ours": "crates/li-seg/src/remove/start.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/0e1993861cd25291982418b6cc86e9db4c427050/crates/greycard-ai/src/remove/start.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "A window past 1024 a side taken down to it for the remove, at most by four, and its fill brought back up under the hole alone, both in linear light. Local deviation: our box and Lanczos 3 resamplers over the whole window.",
+          "upstream": "crates/greycard-ai/src/remove/scale.rs",
+          "commit": "7a46045b7af2a443ac8c79336ceaf279557b54d7",
+          "ours": "crates/li-seg/src/remove.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/7a46045b7af2a443ac8c79336ceaf279557b54d7/crates/greycard-ai/src/remove/scale.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The size, schedule, LCM step, sampler, noise, thin-stroke, mirror, composite, drift, correlation, tile and start tests of the remove, with diffusers' expected values.",
+          "upstream": "crates/greycard-ai/src/remove.rs",
+          "commit": "0e1993861cd25291982418b6cc86e9db4c427050",
+          "ours": "crates/li-seg/src/remove/tests.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/0e1993861cd25291982418b6cc86e9db4c427050/crates/greycard-ai/src/remove.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "Greycard Remove's pinned files (REMOVE, REMOVE_FAST): the URL at a fixed revision, size and SHA-256 of each.",
+          "upstream": "crates/greycard-ai/src/registry.rs",
+          "commit": "55434ff1b22ab872396debf201755597ae3eeb53",
+          "ours": "crates/li-seg/src/remove.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/55434ff1b22ab872396debf201755597ae3eeb53/crates/greycard-ai/src/registry.rs"
+        },
+        {
+          "name": "Greycard",
           "used_for": "Grey-edge auto white balance (auto_neutral: usable-pixel limits, edge samples with a grey-world fallback, the as-shot prior and grey re-weighting) and its grey-ramp, sky and clipped-edge tests. Local deviation: f64 samples; each channel's limit is the clip times its share of the as-shot white's largest channel (upstream's clip / gains[c]), applied whatever the highlight mode; and the camera-space mapping and solve to Kelvin stay in auto.rs.",
           "upstream": "crates/greycard-core/src/color.rs",
           "commit": "34a8c5e2f6ab123245cc0ba3e5ff72cccf08542b",
@@ -21430,6 +21505,18 @@
             "licenses/lama-NOTICE.md"
           ],
           "url": "https://huggingface.co/jessolmstead/greycard-lama"
+        },
+        {
+          "name": "Greycard Remove (RORem)",
+          "author": "RORem, Li et al. (CVPR 2025), a fine-tune of Stability AI's SDXL inpainting; ONNX export and four-step LCM LoRA by Greycard",
+          "used_for": "AI Remove's default in Compositing and Develop: RORem makes up what was behind a brushed object, in 25 steps or Greycard's four, on a GPU through ONNX Runtime's WebGPU provider; LaMa fills where WebGPU is missing. Downloaded separately with its licence; no weights bundled.",
+          "ours": "crates/li-seg/src/remove.rs; crates/li-ai/src/ops.rs",
+          "licence": "CreativeML Open RAIL++-M (use restrictions)",
+          "licence_files": [
+            "licenses/rorem-LICENSE.txt",
+            "licenses/rorem-NOTICE.md"
+          ],
+          "url": "https://huggingface.co/jessolmstead/greycard-rorem"
         },
         {
           "name": "SAM 3 · People",
