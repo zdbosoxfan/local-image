@@ -262,6 +262,11 @@ fn find_people(model: &Model, render: crate::media::RenderJob, cancel: &std::syn
             Ok((sam.people(&seen, cancel).map_err(|e| format!("{e:#}"))?.people, img.height as f32 / img.width.max(1) as f32))
         }
         #[cfg(any(test, feature = "test-masker"))]
-        Model::Test(masker) => Ok((masker.people(), 1.0)),
+        Model::Test(masker) => {
+            if masker.fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return Err("the test masker failed".into());
+            }
+            Ok((masker.people(), 1.0))
+        }
     }
 }

@@ -74,7 +74,9 @@ impl Session {
                 continue;
             }
             if let Outcome::People(seen) = outcome {
-                polled.people.extend(self.people_found(seen));
+                if !job.ctl.is_cancelled() {
+                    polled.people.extend(self.people_found(seen));
+                }
                 continue;
             }
             if let Outcome::Landscape { found, provider, secs } = outcome {

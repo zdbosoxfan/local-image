@@ -1210,6 +1210,22 @@ fn a_people_part_on_a_group_is_of_the_person_clicked() {
     assert_eq!(picked(&h, 0), Some([0.75, 0.25]));
 }
 
+/// A People find that fails lets its part go: nothing is added, and the status line no longer
+/// says the people are being found.
+#[test]
+fn a_people_find_that_fails_lets_its_part_go() {
+    let mut h = masker();
+    people_are(&h, &[LEFT, RIGHT]);
+    add_shape(&mut h, "people");
+    h.app.session.test_masker.as_ref().unwrap().fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    click(&mut h, "maskPeople:hair");
+    assert!(h.settle(SETTLE));
+    h.step();
+    assert!(h.app.ui.mask.choosing.is_none(), "the part waits for nothing");
+    assert!(develop(&h).masks[0].components.is_empty());
+    assert_ne!(status(&h), "Finding the people…");
+}
+
 /// The chosen People part's Person › Change… outlines the people again, the person it is of as
 /// the guess; a click on another changes it in one step, and the part is found on them.
 #[test]
