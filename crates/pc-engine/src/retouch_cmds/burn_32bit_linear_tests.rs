@@ -1,27 +1,33 @@
-//! Burn in a 32-bit document keeps light above white (#12674); other colours, and 8- and 16-bit
-//! documents, keep their results. Adapted from upstream's tests of the same name: the reference's
-//! linear Midtones curve (photocraft c64cab2e1) is not ported here, because it was fitted to
-//! upstream's once-per-stroke tone, which our Burn does not have yet.
+//! Burn in a 32-bit document tones the linear values it holds with the reference's curve at the
+//! measured setting and keeps light above white (#12674); 8- and 16-bit documents keep their
+//! results.
 
 use crate::Session;
+use li_color::transfer::{linear_to_srgb, srgb_to_linear};
+use photocraft_algo::retouch::{ToneRange, dodge_burn};
+use photocraft_cms::Builtin;
 use serde_json::{Value, json};
 
 /// The reference's test colours (8-bit RGB): grey 32, 128 and 224, red, skin and pastel.
 const PATCHES: [[u8; 3]; 6] = [[32, 32, 32], [128, 128, 128], [224, 224, 224], [200, 40, 40], [220, 170, 140], [180, 200, 230]];
 const SIDE: i32 = 60;
 
-/// An RGB document of `PATCHES` side by side at `depth` bits.
+/// An RGB document of `PATCHES` side by side at `depth` bits; a 32-bit one holds their linear
+/// values in a Linear sRGB document, as the reference's does.
 fn patches(depth: u32) -> Session {
     let mut s = Session::new();
     s.execute("file.new", json!({"width": SIDE * PATCHES.len() as i32, "height": SIDE, "depth": depth, "mode": "rgb"})).unwrap();
     s.edit("patches", |doc, active| {
+        if depth == 32 {
+            doc.icc_profile = Some(Builtin::LinearSrgb.profile().to_bytes());
+        }
         let b = doc.bounds();
         let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
         let fmt = surf.format();
         let mut data = Vec::new();
         for _ in b.y0..b.y1 {
             for x in b.x0..b.x1 {
-                let c = PATCHES[(x / SIDE) as usize].map(|v| f32::from(v) / 255.0);
+                let c = PATCHES[(x / SIDE) as usize].map(|v| f32::from(v) / 255.0).map(|v| if depth == 32 { srgb_to_linear(v) } else { v });
                 data.extend(photocraft_raster::from_rgba(&fmt, [c[0], c[1], c[2], 1.0]));
             }
         }
@@ -66,15 +72,70 @@ fn fill_first(s: &mut Session, c: [f32; 3]) {
     .unwrap();
 }
 
+/// A 32-bit document's linear values as 8-bit RGB, as the reference reads them.
+fn as_8bit(c: [f32; 3]) -> [i32; 3] {
+    c.map(|v| (linear_to_srgb(v).clamp(0.0, 1.0) * 255.0).round() as i32)
+}
+
+#[test]
+fn burn_tones_linear_values_in_32_bit() {
+    // Measured in the reference: one default click in a 32-bit RGB document, read as 8-bit.
+    let expected = [[32, 32, 32], [122, 122, 122], [217, 217, 217], [189, 40, 40], [212, 162, 132], [168, 192, 225]];
+    let mut s = patches(32);
+    let got: Vec<_> = burn_each(&mut s, json!({})).into_iter().map(as_8bit).collect();
+    for ((g, e), p) in got.iter().zip(expected).zip(PATCHES) {
+        assert!(g.iter().zip(e).all(|(g, e)| (g - e).abs() <= 2), "32-bit Burn of {p:?}: got {g:?}, expected {e:?} (+-2); all: {got:?}");
+    }
+}
+
+#[test]
+fn burn_in_a_32_bit_srgb_document_does_not_take_the_linear_curve() {
+    // image.mode.bits32 here keeps the sRGB-encoded values and the sRGB profile (it does not
+    // linearise as upstream's does), so the linear Midtones curve must not run on them.
+    let mut s8 = patches(8);
+    let want: Vec<_> = burn_each(&mut s8, json!({})).into_iter().map(|c| c.map(|v| (v * 255.0).round() as i32)).collect();
+    let mut s = patches(8);
+    s.execute("image.mode.bits32", json!({})).unwrap();
+    let got: Vec<_> = burn_each(&mut s, json!({})).into_iter().map(|c| c.map(|v| (v * 255.0).round() as i32)).collect();
+    // Before the gate fix: grey 128 -> 113 (linear curve on gamma values); 8-bit gives 91.
+    for (g, w) in got.iter().zip(&want) {
+        assert!(g.iter().zip(w).all(|(g, w)| (g - w).abs() <= 1), "32-bit sRGB Burn got {got:?}, the sRGB document's curve gives {want:?}");
+    }
+}
+
 #[test]
 fn burn_keeps_8_and_16_bit_results() {
-    // Pinned from main f58703de: the 32-bit change leaves these depths alone.
+    // One click tones each pixel once, to the full Exposure under a hard tip (upstream pins the same).
     let mut s = patches(8);
     let got: Vec<_> = burn_each(&mut s, json!({})).into_iter().map(|c| c.map(|v| (v * 255.0).round() as u16)).collect();
-    assert_eq!(got, [[28, 28, 28], [115, 115, 115], [222, 222, 222], [172, 34, 34], [210, 163, 134], [175, 194, 224]]);
+    assert_eq!(got, [[23, 23, 23], [91, 91, 91], [218, 218, 218], [125, 25, 25], [192, 148, 122], [165, 183, 211]]);
     let mut s = patches(16);
     let got: Vec<_> = burn_each(&mut s, json!({})).into_iter().map(|c| c.map(|v| (v * 65535.0).round() as u16)).collect();
-    assert_eq!(got, [[7209, 7209, 7209], [29479, 29479, 29479], [57066, 57066, 57066], [44159, 8832, 8832], [54098, 41803, 34426], [44970, 49967, 57462]]);
+    assert_eq!(got, [[5893, 5893, 5893], [23307, 23307, 23307], [56025, 56025, 56025], [32222, 6444, 6444], [49291, 38089, 31367], [42377, 47085, 54148]]);
+}
+
+#[test]
+fn burn_keeps_todays_curve_at_unmeasured_exposures_in_32_bit() {
+    // Only 50 % was measured in 32-bit; other exposures keep the gamma curve with Protect Tones'
+    // luma scaling, run on the stored values.
+    for exposure in [25, 100] {
+        let mut s = patches(32);
+        let before: Vec<_> = (0..PATCHES.len() as i32).map(|i| rgb(&s, i * SIDE + SIDE / 2, SIDE / 2)).collect();
+        let got = burn_each(&mut s, json!({"exposure": exposure}));
+        for (g, o) in got.iter().zip(before) {
+            let e = dodge_burn(o, exposure as f32 / 100.0, ToneRange::Midtones, true, true);
+            assert!(g.iter().zip(e).all(|(g, e)| (g - e).abs() < 1e-5), "{exposure} % Burn of {o:?}: got {g:?}, today's curve gives {e:?}");
+        }
+    }
+}
+
+#[test]
+fn burn_leaves_light_above_white_as_it_was_at_the_measured_setting_in_32_bit() {
+    let mut s = patches(32);
+    fill_first(&mut s, [4.0, 1.5, 0.2]);
+    let c = burn_each(&mut s, json!({}))[0];
+    assert_eq!([c[0], c[1]], [4.0, 1.5], "light above white must stay as it was: {c:?}");
+    assert!(c[2] < 0.2, "the in-range channel is still burned: {c:?}");
 }
 
 #[test]
@@ -107,7 +168,8 @@ fn burn_keeps_light_above_white_in_32_bit() {
 fn burn_keeps_light_above_white_when_luma_is_not_positive_in_32_bit() {
     // A channel above white next to a negative one: luma <= 0, so Protect Tones can't scale the
     // colour by luma. It takes the per-channel curve instead and keeps the light above white.
-    for exposure in [25, 50, 100] {
+    // 50 % takes the linear Midtones curve, which leaves light above white untouched.
+    for exposure in [25, 100] {
         for o in [[1.2f32, -0.7, 0.2], [1.01, -0.52, 0.02]] {
             let click = |protect: bool| {
                 let mut s = patches(32);
@@ -121,4 +183,23 @@ fn burn_keeps_light_above_white_when_luma_is_not_positive_in_32_bit() {
             assert!(c.iter().zip(e).all(|(c, e)| (c - e).abs() < 1e-5), "{exposure} % Burn of {o:?}: got {c:?}, the per-channel curve gives {e:?}");
         }
     }
+}
+
+#[test]
+fn burn_keeps_tones_in_order_in_32_bit() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 256, "height": 8, "depth": 32, "mode": "rgb"})).unwrap();
+    s.edit("ramp", |doc, active| {
+        doc.icc_profile = Some(Builtin::LinearSrgb.profile().to_bytes());
+        let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
+        let fmt = surf.format();
+        let data: Vec<f32> = (0..8).flat_map(|_| (0..256).flat_map(|x| photocraft_raster::from_rgba(&fmt, [x as f32 / 255.0; 4]))).collect();
+        surf.write_region(photocraft_geom::Rect::new(0, 0, 256, 8), &data);
+        Ok(())
+    })
+    .unwrap();
+    s.execute("paint.burn", json!({"points": [[-20, 4], [276, 4]], "size": 40, "hardness": 100})).unwrap();
+    let row: Vec<f32> = (0..256).map(|x| rgb(&s, x, 4)[0]).collect();
+    assert!(row.windows(2).all(|w| w[1] >= w[0]), "{row:?}");
+    assert!(row.iter().all(|v| (0.0..=1.0).contains(v)) && row[0] == 0.0 && row[255] == 1.0, "{row:?}");
 }

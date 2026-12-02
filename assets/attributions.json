@@ -15128,6 +15128,48 @@
         },
         {
           "name": "PhotoCraft",
+          "used_for": "Dodge and Burn tone each pixel once per stroke (#1041)",
+          "commit": "fe6e90e676f17393b90b2747348da96d985b910c",
+          "ours": "crates/pc-engine/src/retouch_cmds.rs, crates/pc-engine/src/retouch_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/fe6e90e676f17393b90b2747348da96d985b910c"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Dodge: tone a 32-bit document's linear values with the reference's curve",
+          "commit": "d35d05daccc26b742e8d27b39ff905d8f9435555",
+          "ours": "crates/pc-engine/src/retouch_cmds.rs, crates/pc-engine/src/retouch_cmds/dodge_32bit_linear_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/d35d05daccc26b742e8d27b39ff905d8f9435555"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Burn: tone a 32-bit document's linear values with the reference's curve",
+          "commit": "c64cab2e17166697885840f26af4e06a34c9ae05",
+          "ours": "crates/pc-engine/src/retouch_cmds.rs, crates/pc-engine/src/retouch_cmds/burn_32bit_linear_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/c64cab2e17166697885840f26af4e06a34c9ae05"
+        },
+        {
+          "name": "PhotoCraft",
           "used_for": "Background Eraser: document that Find Edges grades in this tool",
           "commit": "1d5d94cf1719a88833ff27de0abbdd167f414d65",
           "ours": "crates/pc-paint/src/bg_erase.rs",
