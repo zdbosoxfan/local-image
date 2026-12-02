@@ -10,7 +10,9 @@ fn colour_cal(@builtin(global_invocation_id) g:vec3<u32>,@builtin(num_workgroups
     var xyz=lmatrix(4u,rgb);
     if(pu(3u)==0u){xyz=lmatrix(13u,xyz);}else{
         let yy=xyz.y;
-        if(abs(yy)>=1e-9){let lms=lmatrix(31u,xyz/yy);var t=lms/vec3<f32>(pf(49u),pf(50u),pf(51u));
+        if(abs(yy)>=1e-9){var lms=lmatrix(31u,xyz/yy);
+            if(pu(56u)!=0u){var u=lms/vec3<f32>(pf(53u),pf(54u),pf(55u));if(u.z>0.0){u.z=pow(u.z,pf(60u));}lms=vec3<f32>(pf(57u),pf(58u),pf(59u))*u;}
+            var t=lms/vec3<f32>(pf(49u),pf(50u),pf(51u));
             if(t.z>0.0){t.z=pow(t.z,pf(52u));}xyz=lmatrix(40u,t*vec3<f32>(pf(53u),pf(54u),pf(55u)))*yy;}
     }
     if(pf(2u)>0.0){

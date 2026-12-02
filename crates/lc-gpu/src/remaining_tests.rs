@@ -479,17 +479,18 @@ fn native_calibration_negative_hdr_and_zero_luminance_match() {
     let samples = [[0.0; 3], [-0.2, 0.1, 0.3], [3.0, -1.0, 0.2], [0.2, 0.8, 0.1], [1e-12; 3], [8.0, 2.0, -0.5]];
     let mut cx = Cx::new(g);
     let img = g.upload(samples.as_flattened());
-    for cat in [Cat::Cat16, Cat::LinearBradford, Cat::FullBradford, Cat::Xyz] {
+    for (cat, from) in [Cat::Cat16, Cat::LinearBradford, Cat::FullBradford, Cat::Xyz].into_iter().flat_map(|c| [(c, Standard::D65), (c, Standard::A)])
+    {
         for gamut in [0.0, 0.1, 12.0] {
             for clip in [false, true] {
-                let cal = ColorCal::try_new(cat, Standard::F11.xy(), gamut, clip).expect("a valid standard illuminant");
+                let cal = ColorCal::try_new(cat, Standard::F11.xy(), from.xy(), gamut, clip).expect("a valid standard illuminant");
                 let out = g.buffer(samples.len() * 3);
                 map(&mut cx, "colour_cal", samples.len(), &cal.gpu_words(), [Some(&img), None, None], &out);
                 let gpu = cx.read_rgb(&out, samples.len(), 1);
                 for (rgb, actual) in samples.iter().zip(gpu.data) {
                     let expected = cal.apply(*rgb);
                     for (a, b) in expected.into_iter().zip(actual) {
-                        assert!((a - b).abs() < 3e-4, "{cat:?} gamut{gamut} clip{clip} {rgb:?}: {a} vs {b}");
+                        assert!((a - b).abs() < 3e-4, "{cat:?} from {from:?} gamut{gamut} clip{clip} {rgb:?}: {a} vs {b}");
                     }
                 }
             }

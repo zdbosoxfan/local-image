@@ -33,6 +33,12 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Changed
 
+- Color Calibration now starts from the White Balance section's balance, made in the camera's own
+  colour space, and adapts only from that white to its Illuminant, un-adapting with the same
+  CAT it adapts with. With the Illuminant at White Balance its adaptation leaves the picture as
+  White Balance renders it, whatever the Adaptation (Gamut Compression and Clip Negative RGB still
+  act), where it used to shift colours on turning it on. Edits that use Color Calibration may
+  render differently.
 - Filter > Other > Frequency Separation now puts its Low and High Frequency layers in a
   "Frequency Separation" group above the source, in one undo step, and rebuilds the source
   exactly at 16 and 32 bits (within one level at 8 bits). It asks for a radius of 0.1 to 1000 px

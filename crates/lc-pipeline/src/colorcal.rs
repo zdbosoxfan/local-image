@@ -1,7 +1,10 @@
-//! Colour calibration: chromatic adaptation of the scene from its illuminant to the working
-//! space's white (D65), with a choice of adaptation space (CAT16, Bradford — linear or the
-//! original non-linear one — or plain XYZ scaling), and a gamut compression that pulls colours
-//! the adaptation pushed outside the spectral locus back towards white.
+//! Colour calibration: chromatic adaptation of a picture already white balanced (in camera space,
+//! see [`crate::local::wb_matrix_for`]) for one white, as if its scene were lit by another
+//! illuminant, with a choice of adaptation space (CAT16, Bradford — linear or the original
+//! non-linear one — or plain XYZ scaling), and a gamut compression that pulls colours the
+//! adaptation pushed outside the spectral locus back towards white. The adaptation un-adapts from
+//! the balanced white with the same transform it adapts from the illuminant with, so at the
+//! balanced white it is the identity whatever the space.
 //!
 //! Ported from darktable's `src/iop/channelmixerrgb.c` (`_gamut_mapping`, the adaptation part of
 //! `_loop_switch`) and `src/common/chromatic_adaptation.h` (CAT16 / Bradford LMS matrices,
@@ -80,6 +83,9 @@ pub struct ColorCal {
     pub matrix: [[f32; 3]; 3],
     /// Full Bradford: the source white in Bradford LMS, its blue exponent, the D65 white in LMS.
     full: Option<([f32; 3], f32, [f32; 3])>,
+    /// Full Bradford: the balanced white in Bradford LMS and the inverse of its blue exponent,
+    /// undone before `full` adapts.
+    undo: Option<([f32; 3], f32)>,
     to_xyz: [[f32; 3]; 3],
     from_xyz: [[f32; 3]; 3],
     lms: [[f32; 3]; 3],
@@ -108,13 +114,19 @@ impl ColorCal {
         p.extend(src.map(f32::to_bits));
         p.push(exponent.to_bits());
         p.extend(dst.map(f32::to_bits));
+        let (base, inverse) = self.undo.unwrap_or(([1.0; 3], 1.0));
+        p.push(self.undo.is_some() as u32);
+        p.extend(base.map(f32::to_bits));
+        p.push(inverse.to_bits());
         p
     }
-    /// Adapt from `illuminant` to D65 with `cat`; `gamut` 0..12 (darktable's slider: 0 = off,
-    /// 1 = default), `clip` negative RGB. `None` when the illuminant or `gamut` would make the
-    /// adaptation non-finite.
-    pub fn try_new(cat: Cat, illuminant: Xy, gamut: f64, clip: bool) -> Option<ColorCal> {
-        if !valid_adaptation_white([illuminant.x, illuminant.y], &cat.lms().0) || !gamut.is_finite() {
+    /// Adapt a picture white balanced for `from` (which it shows as D65) as if its scene were lit
+    /// by `illuminant`, with `cat`; `gamut` 0..12 (darktable's slider: 0 = off, 1 = default),
+    /// `clip` negative RGB. `None` when either white or `gamut` would make the adaptation
+    /// non-finite.
+    pub fn try_new(cat: Cat, illuminant: Xy, from: Xy, gamut: f64, clip: bool) -> Option<ColorCal> {
+        let valid = |xy: Xy| valid_adaptation_white([xy.x, xy.y], &cat.lms().0);
+        if !valid(illuminant) || !valid(from) || !gamut.is_finite() {
             return None;
         }
         let to_xyz = REC2020.to_xyz();
@@ -126,18 +138,20 @@ impl ColorCal {
             [v[0] / v[1], 1.0, v[2] / v[1]]
         };
         let src = lms.apply(norm(illuminant));
+        let base = lms.apply(norm(from));
         let dst = lms.apply(norm(REC2020.white));
+        // un-adapt from `from` to D65 (base / dst), then adapt from the illuminant (dst / src)
         let matrix = match cat {
             Cat::FullBradford => to_xyz,
-            _ => from_xyz.mul(&lms_inv).mul(&Mat3::diag(dst[0] / src[0], dst[1] / src[1], dst[2] / src[2])).mul(&lms).mul(&to_xyz),
+            _ => from_xyz.mul(&lms_inv).mul(&Mat3::diag(base[0] / src[0], base[1] / src[1], base[2] / src[2])).mul(&lms).mul(&to_xyz),
         };
-        let full = (cat == Cat::FullBradford).then(|| {
-            let p = (src[2] / dst[2]).powf(0.0834) as f32;
-            (src.map(|v| v as f32), p, dst.map(|v| v as f32))
-        });
+        let exponent = |white: [f64; 3]| (white[2] / dst[2]).powf(0.0834);
+        let full = (cat == Cat::FullBradford).then(|| (src.map(|v| v as f32), exponent(src) as f32, dst.map(|v| v as f32)));
+        let undo = (cat == Cat::FullBradford).then(|| (base.map(|v| v as f32), (1.0 / exponent(base)) as f32));
         Some(ColorCal {
             matrix: matrix.to_f32(),
             full,
+            undo,
             to_xyz: to_xyz.to_f32(),
             from_xyz: from_xyz.to_f32(),
             lms: lms.to_f32(),
@@ -152,6 +166,12 @@ impl ColorCal {
         self.full.is_none() && self.compression == 0.0 && !self.clip
     }
 
+    /// The gain that brings white back to its luminance after the adaptation.
+    pub fn white_gain(&self) -> f32 {
+        let plain = ColorCal { compression: 0.0, clip: false, ..*self };
+        1.0 / li_color::luminance_2020(plain.apply([1.0; 3])).max(1e-6)
+    }
+
     /// Calibrate one scene-linear Rec.2020 pixel.
     pub fn apply(&self, c: [f32; 3]) -> [f32; 3] {
         let c = if self.clip { c.map(|v| v.max(0.0)) } else { c };
@@ -163,7 +183,14 @@ impl ColorCal {
                 if y.abs() < 1e-9 {
                     xyz
                 } else {
-                    let lms = mul(&self.lms, xyz.map(|v| v / y));
+                    let mut lms = mul(&self.lms, xyz.map(|v| v / y));
+                    if let Some((base, inverse)) = self.undo {
+                        let mut u = [lms[0] / dst[0], lms[1] / dst[1], lms[2] / dst[2]];
+                        if u[2] > 0.0 {
+                            u[2] = u[2].powf(inverse);
+                        }
+                        lms = [base[0] * u[0], base[1] * u[1], base[2] * u[2]];
+                    }
                     let mut t = [lms[0] / src[0], lms[1] / src[1], lms[2] / src[2]];
                     if t[2] > 0.0 {
                         t[2] = t[2].powf(p);
@@ -214,18 +241,20 @@ fn gamut_map(xyz: [f32; 3], compression: f32, clip: bool) -> [f32; 3] {
     [x * y / yy, y, (1.0 - x - yy) * y / yy]
 }
 
-/// The colour calibration `s` asks for on a source with `info`, or `None` when it is off.
+/// The colour calibration `s` asks for on a source with `info`, or `None` when it is off. It adapts
+/// from the White Balance section's white, which the picture is balanced for before it.
 pub fn of(info: &crate::SourceInfo, s: &lightcraft_develop::DevelopSettings) -> Option<ColorCal> {
     use lightcraft_develop::{Adaptation, Illuminant};
     let c = &s.color_cal;
     if !c.enabled || !s.section_enabled("colorCal") {
         return None;
     }
+    let balanced = {
+        let (t, tint) = crate::local::effective_wb(info, s);
+        li_color::cct::temp_tint_to_xy(t, tint)
+    };
     let xy = match c.illuminant {
-        Illuminant::WhiteBalance => {
-            let (t, tint) = crate::local::effective_wb(info, s);
-            li_color::cct::temp_tint_to_xy(t, tint)
-        }
+        Illuminant::WhiteBalance => balanced,
         Illuminant::A => Standard::A.xy(),
         Illuminant::D50 => Standard::D50.xy(),
         Illuminant::D55 => Standard::D55.xy(),
@@ -242,7 +271,7 @@ pub fn of(info: &crate::SourceInfo, s: &lightcraft_develop::DevelopSettings) -> 
         Adaptation::FullBradford => Cat::FullBradford,
         Adaptation::Xyz => Cat::Xyz,
     };
-    ColorCal::try_new(cat, xy, c.gamut.clamp(0.0, 12.0), c.clip)
+    ColorCal::try_new(cat, xy, balanced, c.gamut.clamp(0.0, 12.0), c.clip)
 }
 
 #[cfg(test)]
@@ -250,7 +279,7 @@ mod tests {
     use super::*;
 
     fn calibration(cat: Cat, illuminant: Xy, gamut: f64, clip: bool) -> ColorCal {
-        ColorCal::try_new(cat, illuminant, gamut, clip).expect("a valid standard illuminant")
+        ColorCal::try_new(cat, illuminant, REC2020.white, gamut, clip).expect("a valid standard illuminant")
     }
 
     fn rgb_of(xy: Xy) -> [f32; 3] {
@@ -335,6 +364,7 @@ mod refvec_tests {
                     Mat3::diag(f64::from(dst[0] / src[0]), f64::from(dst[1] / src[1]), f64::from(dst[2] / src[2])).to_f32()
                 },
                 full: nonlinear.then(|| (src, (src[2] / dst[2]).powf(0.0834), dst)),
+                undo: None,
                 to_xyz: identity,
                 from_xyz: identity,
                 lms: identity,
@@ -358,7 +388,7 @@ mod custom_white_tests {
         for cat in [Cat::Cat16, Cat::LinearBradford, Cat::FullBradford, Cat::Xyz] {
             for x in [0.2, 0.3127, 0.55, f64::NAN] {
                 for y in [0.2, 0.329, 0.5, f64::INFINITY] {
-                    if let Some(cal) = ColorCal::try_new(cat, Xy::new(x, y), 0., false) {
+                    if let Some(cal) = ColorCal::try_new(cat, Xy::new(x, y), REC2020.white, 0., false) {
                         for rgb in [[0.18; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.], [-0.1, 2., 0.3]] {
                             assert!(cal.apply(rgb).iter().all(|v| v.is_finite()), "{cat:?} {x} {y} {rgb:?}");
                         }
@@ -373,5 +403,110 @@ mod custom_white_tests {
         s.color_cal.x = 0.55;
         s.color_cal.y = 0.5;
         assert!(of(&crate::SourceInfo::default(), &s).is_none(), "direct deserializers cannot inject an invalid transform");
+    }
+}
+
+#[cfg(test)]
+mod balance_tests {
+    use crate::SourceInfo;
+    use li_color::Mat3;
+    use li_color::camera::{CameraColor, CameraWhite, camera_neutral, to_working};
+    use li_color::cct::temp_tint_to_xy;
+    use li_raster::RgbFrame;
+    use lightcraft_develop::{Adaptation, DevelopSettings, Illuminant, WbMode, WhiteBalance};
+
+    const ADAPTATIONS: [Adaptation; 4] = [Adaptation::Cat16, Adaptation::Bradford, Adaptation::FullBradford, Adaptation::Xyz];
+
+    /// A synthetic camera with two calibrations (StdA, D65), with or without forward matrices.
+    fn camera(forward: bool) -> CameraColor {
+        let color = CameraColor {
+            illuminant: [17, 21],
+            color_matrix: [
+                Some(Mat3([[0.92, -0.38, 0.03], [-0.45, 1.22, 0.26], [-0.04, 0.09, 0.74]])),
+                Some(Mat3([[0.80, -0.28, -0.07], [-0.47, 1.25, 0.24], [-0.05, 0.12, 0.66]])),
+            ],
+            ..Default::default()
+        };
+        let forward_matrix = [
+            Some(Mat3([[0.62, 0.24, 0.10], [0.22, 0.84, -0.06], [0.02, -0.15, 0.96]])),
+            Some(Mat3([[0.66, 0.20, 0.10], [0.25, 0.88, -0.13], [0.03, -0.10, 0.90]])),
+        ];
+        if forward { CameraColor { forward_matrix, ..color } } else { color }
+    }
+
+    /// A raw from `color` decoded at as-shot `shot` (K, tint) through its matrix and multipliers.
+    fn raw(color: CameraColor, shot: (f64, f64)) -> (SourceInfo, Mat3) {
+        let total = to_working(&color, temp_tint_to_xy(shot.0, shot.1));
+        let undo = total.inverse().expect("invertible");
+        let info = SourceInfo {
+            raw: true,
+            as_shot_temp: shot.0,
+            as_shot_tint: shot.1,
+            camera_color: Some(CameraWhite { color, undo }),
+            ..SourceInfo::default()
+        };
+        (info, total)
+    }
+
+    fn calibrated(adaptation: Adaptation, illuminant: Illuminant, wb: WhiteBalance) -> DevelopSettings {
+        let mut s = DevelopSettings { wb, ..DevelopSettings::default() };
+        s.color_cal.enabled = true;
+        s.color_cal.adaptation = adaptation;
+        s.color_cal.illuminant = illuminant;
+        s.color_cal.gamut = 0.0;
+        s.color_cal.clip = false;
+        s
+    }
+
+    fn balanced(info: &SourceInfo, s: &DevelopSettings, colours: &[[f32; 3]]) -> Vec<[f32; 3]> {
+        let mut img = RgbFrame::from_fn(colours.len(), 1, |x, _| colours[x]);
+        crate::local::white_balance(&mut img, info, s);
+        img.data
+    }
+
+    const COLOURS: [[f32; 3]; 7] =
+        [[0.18, 0.18, 0.18], [0.9, 0.9, 0.9], [0.6, 0.08, 0.05], [0.05, 0.5, 0.1], [0.04, 0.08, 0.7], [0.4, 0.3, 0.05], [0.002, 0.003, 0.002]];
+
+    fn assert_close(a: &[[f32; 3]], b: &[[f32; 3]], tol: f32, what: &str) {
+        for (p, q) in a.iter().zip(b) {
+            assert!(p.iter().zip(q).all(|(x, y)| (x - y).abs() <= tol), "{what}: {p:?} vs {q:?}");
+        }
+    }
+
+    #[test]
+    fn calibration_at_the_as_shot_white_is_the_identity() {
+        let as_shot = WhiteBalance { mode: WbMode::AsShot, ..WhiteBalance::default() };
+        for (info, what) in [(raw(camera(true), (3200.0, 6.0)).0, "raw"), (SourceInfo::default(), "rendered")] {
+            for adaptation in ADAPTATIONS {
+                let out = balanced(&info, &calibrated(adaptation, Illuminant::WhiteBalance, as_shot), &COLOURS);
+                assert_close(&out, &COLOURS, 1e-4, &format!("{what} {adaptation:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn calibration_from_the_white_balance_matches_the_white_balance() {
+        let (info, _) = raw(camera(true), (3200.0, 6.0));
+        let wb = WhiteBalance { mode: WbMode::Custom, temp: 5200.0, tint: -8.0 };
+        let plain = balanced(&info, &DevelopSettings { wb, ..DevelopSettings::default() }, &COLOURS);
+        for adaptation in ADAPTATIONS {
+            let out = balanced(&info, &calibrated(adaptation, Illuminant::WhiteBalance, wb), &COLOURS);
+            assert_close(&out, &plain, 1e-4, &format!("{adaptation:?}"));
+        }
+    }
+
+    #[test]
+    fn calibration_turns_a_grey_lit_by_its_illuminant_neutral() {
+        // one calibration for both lights, so the camera sees each light's colour alike
+        let m = camera(false).color_matrix[1];
+        let color = CameraColor { color_matrix: [m, m], ..camera(false) };
+        let (info, total) = raw(color, (5500.0, 0.0));
+        let card = total.apply(camera_neutral(&color, super::Standard::A.xy())).map(|v| v as f32);
+        let as_shot = WhiteBalance { mode: WbMode::AsShot, ..WhiteBalance::default() };
+        for adaptation in ADAPTATIONS {
+            let c = balanced(&info, &calibrated(adaptation, Illuminant::A, as_shot), &[card])[0];
+            let (r, b) = (c[0] / c[1], c[2] / c[1]);
+            assert!((r - 1.0).abs() < 0.03 && (b - 1.0).abs() < 0.03, "{adaptation:?}: {c:?} from {card:?}");
+        }
     }
 }

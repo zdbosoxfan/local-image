@@ -40,30 +40,33 @@ pub fn white_balance(img: &mut RgbFrame, info: &SourceInfo, s: &DevelopSettings)
 }
 
 /// The white-balance matrix (linear Rec.2020, luminance-preserving) for the settings, or `None`
-/// when the as-shot white is kept.
+/// when the as-shot white is kept. Colour calibration starts from the same camera-space balance and
+/// adapts from its white: folded in here when it is linear, its per-pixel part following in
+/// [`white_balance`] otherwise.
 pub fn wb_matrix_for(info: &SourceInfo, s: &DevelopSettings) -> Option<[[f32; 3]; 3]> {
-    if let Some(cc) = crate::colorcal::of(info, s) {
-        return Some(colorcal_matrix(info, &cc));
-    }
+    let wb = white_change_for(info, s);
+    let Some(cc) = crate::colorcal::of(info, s) else {
+        return wb.map(keep_neutral_luminance);
+    };
+    let base = wb.unwrap_or(li_color::Mat3::IDENTITY);
+    Some(if cc.is_linear() {
+        keep_neutral_luminance(li_color::Mat3(cc.matrix.map(|r| r.map(f64::from))).mul(&base))
+    } else {
+        keep_neutral_luminance(base).map(|r| r.map(|v| v * cc.white_gain()))
+    })
+}
+
+/// The White Balance section's change from the as-shot white: in camera space (the decoder's
+/// matrix and multipliers undone, then those of the new white) when the source has a camera model.
+fn white_change_for(info: &SourceInfo, s: &DevelopSettings) -> Option<li_color::Mat3> {
     let (t, tint) = effective_wb(info, s);
     if (t - info.as_shot_temp).abs() < 1e-6 && (tint - info.as_shot_tint).abs() < 1e-6 {
         return None;
     }
-    let m = match info.camera_color {
+    Some(match info.camera_color {
         Some(camera) => camera.change(temp_tint_to_xy(t, tint)),
         None => white_change((info.as_shot_temp, info.as_shot_tint), (t, tint)),
-    };
-    Some(keep_neutral_luminance(m))
-}
-
-/// With colour calibration: undo the as-shot white balance, then (when it is linear) the
-/// calibration's adaptation; the per-pixel part of a non-linear calibration follows in
-/// [`white_balance`]. Neutral luminance is kept.
-fn colorcal_matrix(info: &SourceInfo, cc: &crate::colorcal::ColorCal) -> [[f32; 3]; 3] {
-    let shot = wb_matrix(&REC2020, temp_tint_to_xy(info.as_shot_temp, info.as_shot_tint));
-    let undo = shot.inverse().unwrap_or(li_color::Mat3::IDENTITY);
-    let m = if cc.is_linear() { li_color::Mat3(cc.matrix.map(|r| r.map(f64::from))).mul(&undo) } else { undo };
-    keep_neutral_luminance(m)
+    })
 }
 
 /// The white-balance change from white `from` to white `to` (temperature K, tint), as
