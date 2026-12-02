@@ -609,19 +609,23 @@ fn wheel_steps(ui: &egui::Ui) -> i32 {
     acc as i32
 }
 
-/// The brush component a stroke lands in: the selected mask's last unnamed brush shape (where
-/// `mask.brushStroke` paints), with its op and the last point it painted.
-fn brush_target(app: &LightcraftApp, d: &DevelopSettings) -> Option<(usize, MaskOp, Option<Point>)> {
+/// The brush component a stroke lands in: the chosen component when it is a brush that is on
+/// (another chosen shape has none), else the mask's last brush that is on and unnamed; with its op
+/// and the last point it painted.
+pub(crate) fn brush_target(app: &LightcraftApp, d: &DevelopSettings) -> Option<(usize, MaskOp, Option<Point>)> {
     let m = d.masks.iter().find(|m| Some(m.id) == app.session.active_mask)?;
-    let k = m.components.iter().rposition(|c| c.name.is_none() && matches!(c.shape, MaskShape::Brush { .. }))?;
+    let k = match app.ui.mask.chosen_component.filter(|k| *k < m.components.len()) {
+        Some(k) => Some(k).filter(|k| m.components[*k].enabled && matches!(m.components[*k].shape, MaskShape::Brush { .. }))?,
+        None => m.brush_target()?,
+    };
     let c = &m.components[k];
     let MaskShape::Brush { strokes } = &c.shape else { return None };
     Some((k, c.op, strokes.last().and_then(|s| s.points.last()).copied()))
 }
 
-/// Paint `points` with `mode`: Add and Subtract paint into the last brush shape when its
-/// op is the mode's, else into a new brush shape with that op (one undo step with the stroke);
-/// Erase erases inside the last brush shape, and says so when there is none.
+/// Paint `points` with `mode`: Add and Subtract paint into the target brush component when its
+/// op is the mode's, else into a new brush component with that op, which becomes the chosen one
+/// (one undo step with the stroke); Erase erases inside the target, and says so when there is none.
 fn stroke(app: &mut LightcraftApp, ctx: &egui::Context, mode: BrushMode, target: Option<(usize, MaskOp)>, points: &[Point]) {
     let op = match mode {
         BrushMode::Erase if target.is_none() => {
@@ -633,22 +637,31 @@ fn stroke(app: &mut LightcraftApp, ctx: &egui::Context, mode: BrushMode, target:
         BrushMode::Subtract => Some(MaskOp::Subtract),
     };
     let pts: Vec<[f64; 2]> = points.iter().map(|q| [q.x, q.y]).collect();
-    let paint = json!({"points": pts, "size": app.ui.brush_size, "feather": app.ui.brush_feather, "flow": app.ui.brush_flow,
+    let mut paint = json!({"points": pts, "size": app.ui.brush_size, "feather": app.ui.brush_feather, "flow": app.ui.brush_flow,
                        "erase": mode == BrushMode::Erase, "autoMask": app.ui.brush_auto_mask});
-    // a new shape is needed when the last one paints the other way (an empty mask takes the
-    // stroke's own first shape, always an Add)
-    let new_shape = op.filter(|op| app.session.active_mask.is_some() && target.map_or(*op != MaskOp::Add, |(_, o)| o != *op));
+    // a new shape is needed when the target paints the other way, or there is none on a mask
+    // that has shapes (an empty mask takes the stroke's own first shape, always an Add)
+    let empty = crate::panels::masking::last_component(app).is_none();
+    let new_shape = op.filter(|op| app.session.active_mask.is_some() && target.map_or(!empty || *op != MaskOp::Add, |(_, o)| o != *op));
     let r = match new_shape {
         Some(op) => {
             let label = app.session.layer_label("Brush", app.session.active_mask);
             let r = app.session.begin_interaction(&label).map_err(|e| e.to_string()).and_then(|()| {
                 app.run("mask.addComponent", json!({"kind": "brush", "op": op}))?;
+                let (_, k) = crate::panels::masking::last_component(app).ok_or("the brush component was not added")?;
+                app.ui.mask.chosen_component = Some(k);
+                paint["component"] = json!(k);
                 app.run("mask.brushStroke", paint)
             });
             let _ = if r.is_ok() { app.session.end_interaction() } else { app.session.cancel_interaction() };
             r
         }
-        None => app.run("mask.brushStroke", paint),
+        None => {
+            if let Some((k, _)) = target {
+                paint["component"] = json!(k);
+            }
+            app.run("mask.brushStroke", paint)
+        }
     };
     if let Err(e) = r {
         app.toast_error(ctx, e);

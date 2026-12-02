@@ -210,6 +210,34 @@ fn brush_modes_paint_add_subtract_and_erase() {
     assert_eq!(h.app.ui.toast.as_ref().map(|t| t.0.as_str()), Some("Choose a brush component to erase from"));
 }
 
+/// Strokes follow the chosen brush component and pass over one switched off or renamed: a
+/// switched-off brush gets a new one, and Erase never adds a component.
+#[test]
+fn brush_strokes_land_in_the_chosen_brush_that_is_on() {
+    let mut h = canvas(RightPanel::Masking);
+    exec(&mut h, "mask.add", json!({"kind": "brush"}));
+    exec(&mut h, "mask.brushStroke", json!({"points": [[0.3, 0.3], [0.5, 0.3]]}));
+    exec(&mut h, "mask.component", json!({"component": 0, "action": "enabled", "enabled": false}));
+    h.step();
+    let id = h.app.session.active_mask.expect("the mask");
+    mask_ui::take_tool(&mut h.app, Tool::Brush, id, None);
+    let stroke = |h: &mut Headless| {
+        pointer(h, json!([{"kind": "down", "x": 0.3, "y": 0.6}, {"kind": "move", "x": 0.4, "y": 0.6}, {"kind": "up", "x": 0.5, "y": 0.6}]), json!({}))
+    };
+    stroke(&mut h);
+    let comps = develop(&h).masks[0].components.clone();
+    assert_eq!(comps.len(), 2, "the stroke went into a new brush, not the switched-off one");
+    assert!(comps[1].enabled && matches!(&comps[1].shape, MaskShape::Brush { strokes } if strokes.len() == 1));
+    assert_eq!(h.app.ui.mask.chosen_component, Some(1));
+    // a renamed brush chosen: Erase erases in it and adds nothing
+    exec(&mut h, "mask.component", json!({"component": 1, "action": "rename", "name": "Sky edge"}));
+    h.app.ui.mask.brush_mode = BrushMode::Erase;
+    stroke(&mut h);
+    let comps = develop(&h).masks[0].components.clone();
+    assert_eq!(comps.len(), 2);
+    assert!(matches!(&comps[1].shape, MaskShape::Brush { strokes } if strokes.last().is_some_and(|s| s.erase)));
+}
+
 #[test]
 fn a_tool_put_down_with_nothing_placed_takes_its_new_mask_back() {
     let mut h = canvas(RightPanel::Masking);

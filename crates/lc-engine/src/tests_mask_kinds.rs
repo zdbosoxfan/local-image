@@ -118,6 +118,24 @@ fn switching_a_component_off_is_one_step_and_an_empty_sky_is_not_added() {
     assert_eq!(masks(&s).len(), 1);
 }
 
+/// A stroke passes over a brush that is switched off: a new brush that is on takes it. A stroke
+/// may name its brush component.
+#[test]
+fn a_stroke_lands_in_a_brush_that_is_on() {
+    let mut s = Session::with_test_masker();
+    s.execute("mask.add", &json!({"kind": "brush"})).unwrap();
+    s.execute("mask.brushStroke", &json!({"points": [[0.5, 0.5]]})).unwrap();
+    s.execute("mask.component", &json!({"component": 0, "action": "enabled", "enabled": false})).unwrap();
+    s.execute("mask.brushStroke", &json!({"points": [[0.6, 0.5]]})).unwrap();
+    let strokes = |s: &Session| -> Vec<usize> {
+        masks(s)[0].components.iter().map(|c| if let MaskShape::Brush { strokes } = &c.shape { strokes.len() } else { 0 }).collect()
+    };
+    assert_eq!(strokes(&s), [1, 1]);
+    assert!(masks(&s)[0].components[1].enabled);
+    s.execute("mask.brushStroke", &json!({"component": 0, "points": [[0.7, 0.5]], "erase": true})).unwrap();
+    assert_eq!(strokes(&s), [2, 1]);
+}
+
 /// A run that fails is reported with its component, and a retry fills it.
 #[test]
 fn a_failed_run_is_reported_and_retried() {

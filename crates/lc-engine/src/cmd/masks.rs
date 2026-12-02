@@ -413,7 +413,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Brush Stroke",
             [],
             None,
-            "{id?: maskId, points: [[x,y],…] normalized, size?: fraction of long edge (0.03), feather?, flow?, density?, erase?: bool, autoMask?: bool}",
+            "{id?: maskId, component?: index of the brush component to paint into (default: the last one that is on and unnamed, else a new one), points: [[x,y],…] normalized, size?: fraction of long edge (0.03), feather?, flow?, density?, erase?: bool, autoMask?: bool}",
             has_active,
             |s, p| {
                 let pts: Vec<Point> = p
@@ -435,6 +435,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 };
                 let next = s.active().and_then(|id| s.develop_of(id)).map(|d| d.next_mask_id()).unwrap_or(1);
                 let want = opt_mask_id(p, "mask.brushStroke")?.or(s.active_mask);
+                let named = optional_index(p, "component", "mask.brushStroke")?;
                 masks_edit(s, "mask.brushStroke", "Brush", |masks, active| {
                     let i = match want.and_then(|m| masks.iter().position(|x| x.id == m)) {
                         Some(i) => i,
@@ -445,9 +446,12 @@ pub fn specs() -> Vec<CommandSpec> {
                         }
                     };
                     let m = &mut masks[i];
-                    if let Some(MaskComponent { name: None, shape: MaskShape::Brush { strokes }, .. }) =
-                        m.components.iter_mut().rev().find(|c| matches!(c.shape, MaskShape::Brush { .. }))
-                    {
+                    let k = match named {
+                        Some(k) if matches!(m.components.get(k), Some(c) if matches!(c.shape, MaskShape::Brush { .. })) => Some(k),
+                        Some(_) => return Err(bad("mask.brushStroke", "the component is not a brush")),
+                        None => m.brush_target(),
+                    };
+                    if let Some(MaskShape::Brush { strokes }) = k.map(|k| &mut m.components[k].shape) {
                         strokes.push(stroke);
                     } else {
                         let first = m.components.is_empty();

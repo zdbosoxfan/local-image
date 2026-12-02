@@ -1342,6 +1342,12 @@ impl Mask {
     pub fn is_empty_live(&self) -> bool {
         self.live().next().is_none()
     }
+
+    /// The brush component a stroke paints into when none is named: the last brush shape that is
+    /// on and unnamed (a named brush, as an imported one, keeps its strokes).
+    pub fn brush_target(&self) -> Option<usize> {
+        self.live().filter(|(_, c)| c.name.is_none() && matches!(c.shape, MaskShape::Brush { .. })).map(|(k, _)| k).last()
+    }
 }
 
 impl Default for Mask {
