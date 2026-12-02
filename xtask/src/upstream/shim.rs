@@ -125,9 +125,10 @@ pub(super) struct OurFile {
     pub(super) text: Vec<u8>,
 }
 
-/// Our file at `path`; None for a symlink or a submodule, which the patch carries.
-pub(super) fn our_file(root: &Path, path: &str) -> Result<Option<OurFile>> {
-    let entry = git_out(root, &["ls-tree", "HEAD", "--", path])?;
+/// Our file at `path` in the commit or tree `at`; None for a symlink or a submodule, which the
+/// patch carries.
+pub(super) fn our_file(root: &Path, at: &str, path: &str) -> Result<Option<OurFile>> {
+    let entry = git_out(root, &["ls-tree", at, "--", path])?;
     let Some((meta, _)) = entry.split_once('\t') else { bail!("{path} is not a committed file") };
     let [mode, _, id] = meta.split(' ').collect::<Vec<_>>()[..] else { bail!("{path}: unexpected git ls-tree entry {entry}") };
     if !is_regular(mode) {
@@ -147,7 +148,7 @@ pub(super) fn is_regular(mode: &str) -> bool {
 /// the change for the index.
 pub(super) struct Merged {
     pub(super) merge: Merge,
-    text: Vec<u8>,
+    pub(super) text: Vec<u8>,
     conflict: Option<(String, String)>,
 }
 

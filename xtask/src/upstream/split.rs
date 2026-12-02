@@ -10,9 +10,9 @@ use anyhow::{Context, Result, bail};
 
 use super::adopt::without_visibility;
 use super::follow::follow_log;
-use super::git::{cat_blobs, git, output_with_stdin, prefetch, raw_changes};
+use super::git::{cat_blobs, git, git_out, output_with_stdin, prefetch, raw_changes};
 use super::pathmap::{PATH_MAP, PathMap, Route};
-use super::port::{Change, Local, local_state};
+use super::port::{Change, Local, Split, local_state_at};
 use super::shim::our_file;
 
 /// The share of a split file's distinct non-blank lines its donor must have lost in the split.
@@ -51,12 +51,12 @@ struct Landed {
     hunk: Hunk,
 }
 
-/// The modified files of the commit whose mapped path we lack and that `follow_renames` did not
-/// refuse (`gave_up` holds those it did), by index.
-fn unplaced(root: &Path, gave_up: &[usize], changes: &[Change]) -> Result<Vec<usize>> {
+/// The modified files of the commit whose mapped path we lack in `at`, a commit or tree of ours,
+/// and that `follow_renames` did not refuse (`gave_up` holds those it did), by index.
+fn unplaced(root: &Path, at: &str, gave_up: &[usize], changes: &[Change]) -> Result<Vec<usize>> {
     let mut wanted = Vec::new();
     for (i, c) in changes.iter().enumerate() {
-        if c.status == 'M' && !gave_up.contains(&i) && local_state(root, &c.ours, "")? == Local::Missing {
+        if c.status == 'M' && !gave_up.contains(&i) && local_state_at(root, at, &c.ours, "")? == Local::Missing {
             wanted.push(i);
         }
     }
@@ -67,6 +67,7 @@ fn unplaced(root: &Path, gave_up: &[usize], changes: &[Change]) -> Result<Vec<us
 /// we have takes our copy's path. Any other is left as it is.
 pub(super) fn record_splits(
     root: &Path,
+    at: &str,
     clone: &Path,
     sha: &str,
     map: &PathMap,
@@ -74,20 +75,22 @@ pub(super) fn record_splits(
     gave_up: &[usize],
     changes: &mut [Change],
 ) -> Result<()> {
-    for i in unplaced(root, gave_up, changes)? {
-        if let Ok(ours) = our_copy(root, clone, sha, map, moved_since, &changes[i].from)? {
+    for i in unplaced(root, at, gave_up, changes)? {
+        if let Ok(ours) = our_copy(root, at, clone, sha, map, moved_since, &changes[i].from)? {
             changes[i].ours = ours;
         }
     }
     Ok(())
 }
 
-/// Places each file `unplaced` names. When the upstream split it out of a file we have, its hunks
-/// go into our copy, and `split` holds the patch block `mapped_patch` uses in place of the
-/// upstream's: the first change on a file of ours carries the block for all of them, the others an
-/// empty one. Anything else is refused, naming the file and why.
+/// Places each file `unplaced` names, reading our files from `at`. When the upstream split it out
+/// of a file we have, its hunks go into our copy, and `split` holds the patch block `mapped_patch`
+/// uses in place of the upstream's: the first change on a file of ours carries the block for all
+/// of them, the others an empty one. Anything else is refused, naming the file and why. Returns
+/// whether there was any such file.
 pub(super) fn follow_splits(
     root: &Path,
+    at: &str,
     clone: &Path,
     sha: &str,
     map: &PathMap,
@@ -95,10 +98,10 @@ pub(super) fn follow_splits(
     gave_up: &[usize],
     changes: &mut [Change],
     refused: &mut Vec<String>,
-) -> Result<()> {
-    let wanted = unplaced(root, gave_up, changes)?;
+) -> Result<bool> {
+    let wanted = unplaced(root, at, gave_up, changes)?;
     if wanted.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let blobs = raw_changes(clone, sha, None)?;
     prefetch(
@@ -109,10 +112,10 @@ pub(super) fn follow_splits(
     let mut placed: Vec<(String, Vec<usize>, Vec<Landed>)> = Vec::new();
     for i in wanted {
         let c = &changes[i];
-        match place(root, clone, sha, map, moved_since, &c.from)? {
+        match place(root, at, clone, sha, map, moved_since, &c.from)? {
             Ok((ours, landed)) => match placed.iter_mut().find(|(o, ..)| *o == ours) {
-                Some((_, at, all)) => {
-                    at.push(i);
+                Some((_, those, all)) => {
+                    those.push(i);
                     all.extend(landed);
                 }
                 None => placed.push((ours, vec![i], landed)),
@@ -120,9 +123,9 @@ pub(super) fn follow_splits(
             Err(why) => refused.push(format!("{}: we have no {}; {why}", c.from, c.ours)),
         }
     }
-    for (ours, at, mut landed) in placed {
-        let first = &changes[at[0]].from;
-        if let Some(other) = changes.iter().enumerate().find(|(j, o)| !at.contains(j) && o.ours == ours) {
+    for (ours, those, mut landed) in placed {
+        let first = &changes[those[0]].from;
+        if let Some(other) = changes.iter().enumerate().find(|(j, o)| !those.contains(j) && o.ours == ours) {
             refused.push(format!("{} and {first} both land on our {ours}", other.1.from));
             continue;
         }
@@ -132,21 +135,66 @@ pub(super) fn follow_splits(
             continue;
         }
         let block = patch_block(&ours, &landed);
-        let check = output_with_stdin(git(root).args(["apply", "--check", "--whitespace=nowarn"]), block.clone())?;
-        if !check.status.success() {
-            refused.push(format!("{first}: split: the hunks placed in our {ours} do not apply: {}", String::from_utf8_lossy(&check.stderr).trim()));
-            continue;
-        }
-        for (n, &i) in at.iter().enumerate() {
+        let after = match applied(root, at, &ours, &block)? {
+            Ok(after) => after,
+            Err(why) => {
+                refused.push(format!("{first}: split: the hunks placed in our {ours} do not apply: {why}"));
+                continue;
+            }
+        };
+        for (n, &i) in those.iter().enumerate() {
             changes[i].ours = ours.clone();
-            changes[i].split = Some(if n == 0 { block.clone() } else { Vec::new() });
+            changes[i].split = Some(Split { block: if n == 0 { block.clone() } else { Vec::new() }, after: after.clone() });
         }
     }
-    Ok(())
+    Ok(true)
 }
 
-/// Our committed copy of the file the upstream split `from` out of, as of `sha`, or why not.
-fn our_copy(root: &Path, clone: &Path, sha: &str, map: &PathMap, moved_since: &dyn Fn(&str) -> Result<bool>, from: &str) -> Result<Result<String, String>> {
+/// The blob our `ours` in `at` holds once `block` is applied, or what git said when it does not
+/// apply. The block goes into an index of its own read from `at`, so our index and working tree
+/// are left alone.
+fn applied(root: &Path, at: &str, ours: &str, block: &[u8]) -> Result<Result<String, String>> {
+    let index = root.join(git_out(root, &["rev-parse", "--git-path", &format!("split-{}.index", std::process::id())])?);
+    let result = applied_in(root, &index, at, ours, block);
+    let _ = std::fs::remove_file(&index);
+    result
+}
+
+fn applied_in(root: &Path, index: &Path, at: &str, ours: &str, block: &[u8]) -> Result<Result<String, String>> {
+    let run = |args: &[&str], input: Option<&[u8]>| {
+        let mut cmd = git(root);
+        cmd.env("GIT_INDEX_FILE", index).args(args);
+        match input {
+            Some(input) => output_with_stdin(&mut cmd, input.to_vec()),
+            None => cmd.output().context("could not run git"),
+        }
+    };
+    let said = |out: &std::process::Output| String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let read = run(&["read-tree", at], None)?;
+    if !read.status.success() {
+        bail!("git read-tree {at}: {}", said(&read));
+    }
+    let apply = run(&["apply", "--cached", "--whitespace=nowarn"], Some(block))?;
+    if !apply.status.success() {
+        return Ok(Err(said(&apply)));
+    }
+    let blob = run(&["rev-parse", &format!(":{ours}")], None)?;
+    if !blob.status.success() {
+        bail!("git rev-parse :{ours} after applying the split block: {}", said(&blob));
+    }
+    Ok(Ok(String::from_utf8_lossy(&blob.stdout).trim().to_string()))
+}
+
+/// Our copy in `at` of the file the upstream split `from` out of, as of `sha`, or why not.
+fn our_copy(
+    root: &Path,
+    at: &str,
+    clone: &Path,
+    sha: &str,
+    map: &PathMap,
+    moved_since: &dyn Fn(&str) -> Result<bool>,
+    from: &str,
+) -> Result<Result<String, String>> {
     let (split, name) = match origin(clone, sha, from)? {
         Ok(origin) => origin,
         Err(why) => return Ok(Err(why)),
@@ -157,7 +205,7 @@ fn our_copy(root: &Path, clone: &Path, sha: &str, map: &PathMap, moved_since: &d
     };
     let from = format!("upstream split it from {donor} in {split}");
     Ok(match map.route(&donor, moved_since)? {
-        Route::To(ours) if local_state(root, &ours, "")? != Local::Missing => Ok(ours),
+        Route::To(ours) if local_state_at(root, at, &ours, "")? != Local::Missing => Ok(ours),
         Route::To(ours) => Err(format!("{from}, and we have no {ours} either")),
         Route::Lineage(_) => Err(format!("{from}, which {PATH_MAP} places only by following upstream renames, and a split donor is not followed")),
         Route::NotTaken(why) => Err(format!("{from}, part of a feature we never took: {why}")),
@@ -169,17 +217,18 @@ fn our_copy(root: &Path, clone: &Path, sha: &str, map: &PathMap, moved_since: &d
 /// Our file that `from`'s change goes into and the change's hunks placed there, or why not.
 fn place(
     root: &Path,
+    at: &str,
     clone: &Path,
     sha: &str,
     map: &PathMap,
     moved_since: &dyn Fn(&str) -> Result<bool>,
     from: &str,
 ) -> Result<Result<(String, Vec<Landed>), String>> {
-    let ours = match our_copy(root, clone, sha, map, moved_since, from)? {
+    let ours = match our_copy(root, at, clone, sha, map, moved_since, from)? {
         Ok(ours) => ours,
         Err(why) => return Ok(Err(why)),
     };
-    let Some(file) = our_file(root, &ours)? else { return Ok(Err(format!("split: our {ours} is not a regular file"))) };
+    let Some(file) = our_file(root, at, &ours)? else { return Ok(Err(format!("split: our {ours} is not a regular file"))) };
     let lines: Vec<&[u8]> = file.text.split_inclusive(|&b| b == b'\n').collect();
     let diff = git(clone).args(["diff-tree", "-p", "--no-renames", "--no-commit-id", "--no-color", sha, "--", from]).output()?;
     if !diff.status.success() {

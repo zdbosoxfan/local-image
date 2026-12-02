@@ -11,7 +11,9 @@ file, so no row lists pc-psd files any more.
 ## Upstream review cutoffs
 
 Every commit up to and including this one has been triaged; newer ones have not.
-Move a cutoff with `cargo xtask upstream-reviewed <repo> <sha>`.
+Move a cutoff with `cargo xtask upstream-reviewed <repo> <sha>`. The updater (`cargo xtask
+auto-port`, run by hand from the updater window or `scripts/auto-port-run.sh`, never on a schedule)
+moves it on its `auto-port/<repo>` branch past every commit it ported or skipped.
 
 | Upstream | Reviewed up to |
 |---|---|

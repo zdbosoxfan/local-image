@@ -107,6 +107,22 @@ fn port_places_an_edit_to_a_split_file_in_the_function_of_our_whole_file() {
 }
 
 #[test]
+fn a_dry_run_predicts_the_file_a_split_port_leaves_and_counts_it_as_patched() {
+    let f = SplitFixture::new("split-dry-run", &ours_a());
+    let sha = f.edit_two_split_files();
+
+    let dry = port(&f.ours, "photocraft", &sha, &f.dir.join("upstream"), PortMode::DryRun, &PortOptions::default()).unwrap();
+    let plan = dry.plan.as_ref().expect("a dry run that places files has a plan");
+    assert!(plan.traced, "a split port reads a file of ours other than the mapped path");
+    assert!(plan.changes.iter().all(|c| c.ours == OURS && c.keeps_ours()));
+    let after: Vec<&str> = plan.changes.iter().filter_map(|c| c.after.as_deref()).collect();
+    assert_eq!(after.len(), 2, "every change on our file names the blob it would hold");
+    assert!(matches!(f.port(&sha, PortMode::Apply), Outcome::Applied { .. }));
+    let staged = git(&f.ours, &["rev-parse", &format!(":{OURS}")]);
+    assert!(after.iter().all(|blob| *blob == staged), "{after:?} != {staged}");
+}
+
+#[test]
 fn port_places_two_split_files_of_one_commit_in_one_file_of_ours() {
     let f = SplitFixture::new("split-two-files", &ours_a());
     let sha = f.edit_two_split_files();

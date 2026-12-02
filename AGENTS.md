@@ -201,8 +201,11 @@ reintroduce them.
 
 ## 5. Upstream
 
-PhotoCraft (`storytold/photocraft`) and LightCraft are upstreams under MIT OR Apache-2.0. Port fixes
-by hand: rate each commit MUST (crash, data loss, security), SHOULD (correctness or parity in a
+PhotoCraft (`storytold/photocraft`) and LightCraft are upstreams under MIT OR Apache-2.0. The
+updater (`cargo xtask auto-port`) ports what it can onto `auto-port/<repo>` branches with draft pull
+requests, only when the owner starts it from the updater window (`cargo updater`) or
+`scripts/auto-port-run.sh`; nothing runs it on a schedule, and `cargo xtask auto-port --preview`
+shows what a run would do. Port the rest by hand: rate each commit MUST (crash, data loss, security), SHOULD (correctness or parity in a
 shipped feature), NICE or SKIP (Windows-only, web/wasm, printing, shared-UI migration, branding).
 Record every ported upstream SHA in [docs/PORTS.md](docs/PORTS.md) with its licence. New upstream
 dependencies must pass the native-dependency (`xtask deps-native`) and `deny.toml` gates. Skip `craft-print`, which pulls C

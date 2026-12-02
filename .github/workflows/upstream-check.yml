@@ -1,11 +1,10 @@
-name: Weekly upstream check
-# Runs the upstream review on GitHub's runners, so it needs no workstation or app to be up, and
-# keeps one open issue titled "Upstream check" with the latest report (docs/DEVELOPMENT.md). Git
-# only: it builds xtask alone and ports nothing; scripts/auto-port-run.sh does the porting. No
-# pull_request trigger.
+name: Upstream check
+# Runs the upstream review on GitHub's runners when started by hand (Actions > Upstream check >
+# Run workflow), so it needs no workstation or app to be up, and keeps one open issue titled
+# "Upstream check" with the latest report (docs/DEVELOPMENT.md). Nothing runs it on a schedule.
+# Git only: it builds xtask alone and ports nothing; the updater window (`cargo updater`) or
+# scripts/auto-port-run.sh does the porting. No pull_request trigger.
 on:
-  schedule:
-    - cron: '17 12 * * 1'
   workflow_dispatch:
 permissions:
   contents: read
@@ -64,7 +63,7 @@ jobs:
           fit() { if [ "$(wc -c < "$1")" -gt "$2" ]; then head -c "$2" "$1"; printf '\n[cut: the full text is in the run artifact]\n'; else cat "$1"; fi; }
           status() { [ "$1" = 0 ] && echo ok || echo "failed (exit $1)"; }
           {
-            echo "Weekly report of $(date -u +%F), [run]($RUN_URL); full text in its \`upstream-report\` artifact."
+            echo "Report of $(date -u +%F), [run]($RUN_URL); full text in its \`upstream-report\` artifact."
             echo "Commands: \`upstream-check\` $(status "$CHECK"), \`upstream-report\` $(status "$NEW"), \`upstream-report --rows 30\` $(status "$ROWS"), \`upstream-drift\` $(status "$DRIFT"), \`upstream-status\` $(status "$STATUS")."
             echo
             echo "## Storytold upstreams: commits past the review cutoffs"
@@ -120,7 +119,7 @@ jobs:
           fi
           number="${found% *}"
           gh issue edit "$number" --body-file report/body.md
-          # A closed report issue reopens: each week's report is new work to triage.
+          # A closed report issue reopens: each report is new work to triage.
           if [ "${found#* }" = CLOSED ]; then gh issue reopen "$number"; fi
       - name: Fail when upstream-check failed
         if: steps.run.outputs.check != '0'

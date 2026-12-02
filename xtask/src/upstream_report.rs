@@ -1,7 +1,7 @@
 //! `cargo xtask upstream-report [--upstream-dir DIR] [--rows N]`: for each storytold upstream, the
 //! commits of `origin/HEAD` past its review cutoff in docs/PORTS.md, sorted by what `cargo xtask
 //! port` would do with them, as markdown; `--rows` lists only the oldest N to port or hand-port.
-//! The weekly workflow (.github/workflows/upstream-check.yml) posts it to the "Upstream check"
+//! The workflow .github/workflows/upstream-check.yml, started by hand, posts it to the "Upstream check"
 //! issue. Reads the clones like the other upstream tasks; never fetches.
 
 use std::fmt::Write as _;
