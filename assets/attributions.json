@@ -16323,6 +16323,146 @@
           "url": "https://github.com/storytold/photocraft/commit/46d48523a7f2e1f90e4c0cc3f479e40df52a41c6"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Mixer Brush: a load lasts for a length of stroke, not a number of dabs (#11943) (adapted: the distance travelled is kept in locals of apply_mixer_stroke, which runs the whole stroke in one closure, not in MixerState; upstream's mixer_live_tests.rs and mixer/reference_tests.rs have no counterpart here)",
+          "commit": "8d1a37a6f81d28a52eaf302f61ece229abe35dc1",
+          "ours": "crates/pc-paint/src/mixer.rs, crates/pc-paint/src/mixer_load_supply_tests.rs, crates/pc-paint/src/lib.rs, crates/pc-engine/src/brush_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/8d1a37a6f81d28a52eaf302f61ece229abe35dc1"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "#12284: keep the Mixer Brush amount finite when the remaining supply underflows to zero (0/0 was NaN)",
+          "commit": "ead29a0f58f70b0a73a0b9cda18660724d1fd682",
+          "ours": "crates/pc-paint/src/mixer.rs, crates/pc-paint/src/mixer_load_supply_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/ead29a0f58f70b0a73a0b9cda18660724d1fd682"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "#12284: a Mixer dab deposits the supply left at its own distance (CodeRabbit, mixer.rs:350)",
+          "commit": "944d0b67d610021094ed9adf1e29ec8cad4bf744",
+          "ours": "crates/pc-paint/src/mixer.rs, crates/pc-paint/src/mixer_load_supply_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/944d0b67d610021094ed9adf1e29ec8cad4bf744"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "fix(tablet): reset cached samples when device mappings change",
+          "commit": "92bfcce4e35b63aca882f8be57fa2134a0b38628",
+          "ours": "crates/pc-tablet/src/xi.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/92bfcce4e35b63aca882f8be57fa2134a0b38628"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Use the brush short axis for dab spacing (adapted: the continuous-coverage path's step follows the short axis too)",
+          "commit": "e45cbb106bf601a4c496a60eadefd2ac7accd88a",
+          "ours": "crates/pc-paint/src/brush_spacing_elliptic_tip_tests.rs, crates/pc-paint/src/dynamics.rs, crates/pc-paint/src/continuous.rs, crates/pc-paint/src/brush_tests.rs, crates/pc-paint/src/lib.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/e45cbb106bf601a4c496a60eadefd2ac7accd88a"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Track Size Fade when spacing brush dabs (adapted: without the Airbrush step-zero adjustment, as our walker gives every Airbrush dab its own step and has no build_step)",
+          "commit": "7c850fb9b9e5a8c7fadc38cdbcb34ab60032293f",
+          "ours": "crates/pc-paint/src/brush_spacing_fade_size_tests.rs, crates/pc-paint/src/dynamics.rs, crates/pc-paint/src/lib.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/7c850fb9b9e5a8c7fadc38cdbcb34ab60032293f"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Keep roundness jitter within the measured tip range (adapted: the test reads Fade through control_value)",
+          "commit": "0e2e4a29835a3e2ad72a9faaa05ed7ecca69f3d2",
+          "ours": "crates/pc-paint/src/brush_roundness_jitter_tests.rs, crates/pc-paint/src/dynamics.rs, crates/pc-paint/src/lib.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/0e2e4a29835a3e2ad72a9faaa05ed7ecca69f3d2"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Stop brush dabs when Size Fade reaches zero",
+          "commit": "0a44e0fc94da1024ed272672422edb0adec74072",
+          "ours": "crates/pc-paint/src/brush_size_fade_end_tests.rs, crates/pc-paint/src/dynamics.rs, crates/pc-paint/src/lib.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/0a44e0fc94da1024ed272672422edb0adec74072"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Mirror oriented brush tips when flip jitter fires",
+          "commit": "311ae8f46a43a4bb3a6461927bdf4107c31f1e5e",
+          "ours": "crates/pc-paint/src/brush_flip_jitter_tests.rs, crates/pc-paint/src/dynamics.rs, crates/pc-paint/src/lib.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/311ae8f46a43a4bb3a6461927bdf4107c31f1e5e"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Make brush Noise a light seeded grain (adapted: our BrushContext::rasterize is upstream's render/reference.rs; upstream's GeneralTip has no counterpart)",
+          "commit": "6b728336b20703968b477fbe25622588040a0308",
+          "ours": "crates/pc-paint/src/render.rs, crates/pc-paint/src/brush_tests.rs, crates/pc-paint/src/brush_noise_strength_tests.rs, crates/pc-paint/src/lib.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/6b728336b20703968b477fbe25622588040a0308"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
