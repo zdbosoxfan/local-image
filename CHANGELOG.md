@@ -47,6 +47,11 @@ All notable changes to Local Image are recorded here. The format follows
   Reconstruct. A raw's existing AI Denoise and AI mask results go stale once, because the source
   they were made from now decodes differently; run them again. AI Denoise and AI mask results of
   JPEGs and other rendered photos no longer depend on their unused Raw section.
+- Develop's Auto white balance reads the light from the edges between surfaces (grey-edge, adapted
+  from Greycard) instead of averaging the picture, and measures raws in camera space. A large
+  smooth area of one colour, such as a blue sky or a painted wall, no longer pulls the white
+  toward its own colour. Photos already set to Auto keep their stored numbers until Auto is
+  applied again; a picture with fewer than 300 usable pixels keeps its as-shot white.
 
 ### Security
 

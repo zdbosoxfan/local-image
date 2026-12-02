@@ -131,6 +131,18 @@
           "url": "https://github.com/jessolmstead/greycard/blob/c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73/crates/greycard-viewport/src/viewport.wgsl"
         },
         {
+          "name": "Greycard",
+          "used_for": "Grey-edge auto white balance (auto_neutral: usable-pixel limits, edge samples with a grey-world fallback, the as-shot prior and grey re-weighting) and its grey-ramp, sky and clipped-edge tests. Local deviation: f64 samples, and the camera-space mapping and solve to Kelvin stay in auto.rs.",
+          "upstream": "crates/greycard-core/src/color.rs",
+          "commit": "34a8c5e2f6ab123245cc0ba3e5ff72cccf08542b",
+          "ours": "crates/lc-pipeline/src/auto/grey_edge.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/34a8c5e2f6ab123245cc0ba3e5ff72cccf08542b/crates/greycard-core/src/color.rs"
+        },
+        {
           "name": "darktable-ai",
           "used_for": "AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai.",
           "upstream": "models/rawdenoise-nind/demo.py (local deviation: no CPU whole-image tiler; the tiling and gain matching are in run_tiled_channels, axis_weight, match_gain and match_variant_gain)",
@@ -1805,7 +1817,7 @@
         },
         {
           "name": "LightCraft",
-          "used_for": "Auto tone and auto white balance (histogram / grey-world statistics on a proxy), and the white balance selector.",
+          "used_for": "Auto tone (histogram statistics on a proxy), grey-edge auto white balance, and the white balance selector.",
           "upstream": "crates/pipeline/src/auto.rs (local deviation: the Local Image highlights/shadows method argument to primary::process and layers::stack was removed; no upstream line changed)",
           "commit": "d7191e78df943a64d1741f09fa5df92cb9f3ffc4",
           "ours": "crates/lc-pipeline/src/auto.rs",
