@@ -13,6 +13,9 @@ pub const MAX_SIDE: usize = 1024;
 /// normalized `((x + 0.5) / side, (y + 0.5) / side)`), quantized to `i8`, deflated and base64
 /// encoded. Coverage at a point is the sigmoid of the bilinearly sampled logit, so edges stay
 /// smooth at any output size.
+///
+/// The model reads the photo as developed without masks and before Remove (its spots), so a
+/// selection does not change when a spot is added or removed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SegMask {
     pub side: u32,

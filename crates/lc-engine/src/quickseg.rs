@@ -1,12 +1,13 @@
 //! local-image: quick **Subject**, **Background**, **Sky**, **Landscape** and **Depth** masks from
 //! small models that need no AI server (`li-seg`: BiRefNet lite for the subject, EoMT-S for the sky
 //! and the landscape's parts, Depth Anything V2 Small for depth, or a custom model for any but the
-//! landscape), and **Describe** (people and parts of them) from Greycard's SAM 3 export on ONNX
-//! Runtime (`li_seg::sam3`). The model looks at the photo as developed, uncropped and without masks
-//! (as SAM 3 does for Object masks), once, when the mask is added; the result is stored in the
-//! mask as a [`SegMask`] (resolution-independent logits), so renders and exports never run the
-//! model and the mask stays put when the photo is cropped later. Without a model the mask keeps
-//! the classical estimate.
+//! landscape), and **People** (parts of people) from Greycard's SAM 3 export on ONNX Runtime
+//! (`li_seg::sam3`). The model looks at the photo as developed, uncropped, without masks and
+//! before Remove (as SAM 2.1 does for Object masks), once, when the mask is added; the result is
+//! stored in the mask as a [`SegMask`] (resolution-independent logits), so renders and exports
+//! never run the model and the mask stays put when the photo is cropped later. A shape made
+//! without its model selects nothing (People, Landscape, Depth) or keeps the classical estimate
+//! (Subject, Background and Sky in older documents).
 
 use li_raster::resample::Filter;
 use lightcraft_catalog::PhotoId;
@@ -477,6 +478,7 @@ impl Session {
         let model = self.quick_model(kind)?;
         let mut settings = settings?.clone();
         settings.masks.clear();
+        settings.spots.clear();
         let render = self.preview_job(id, INPUT_EDGE, INPUT_EDGE, false, &settings)?;
         let phrases: Vec<&str> = match shape {
             MaskShape::People { parts, .. } => parts.iter().filter_map(|p| li_seg::sam3::phrase_of(p)).collect(),
