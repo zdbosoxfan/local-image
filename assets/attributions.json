@@ -17296,6 +17296,20 @@
           "url": "https://github.com/storytold/photocraft/commit/f27203643265a3ae5610f0090899b92c0fc62320"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "refactor(compose): split adjust.rs into adjust/",
+          "commit": "273de6ace0af5f099511c66d6350f6da1da96e39",
+          "ours": "crates/pc-compose/src/adjust/channels.rs, crates/pc-compose/src/adjust/color.rs, crates/pc-compose/src/adjust/tone.rs, crates/pc-compose/src/adjust.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/273de6ace0af5f099511c66d6350f6da1da96e39"
+        },
+        {
           "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
