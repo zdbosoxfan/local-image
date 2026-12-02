@@ -117,7 +117,8 @@ fn function(group: li_seg::Group) -> (&'static str, &'static str) {
     use li_seg::Group::*;
     match group {
         Subject => ("Subject Selection", "Select subjects and remove backgrounds."),
-        Sky => ("Sky Selection", "Select the sky for targeted edits."),
+        Sky => ("Sky Selection", "Select the sky, water, foliage, mountains or buildings for targeted edits. Needs ONNX Runtime."),
+        Objects => ("Object Selection", "Select an object by clicking it or dragging a box around it. Needs ONNX Runtime."),
         Depth => ("Depth Masks", "Separate foreground and background by distance."),
         Tagging => ("Scene Recognition", "Organise photos by scene in Smart Sort."),
         Faces => ("Face Recognition", "Group people in your library. Enable it separately in Smart Sort."),

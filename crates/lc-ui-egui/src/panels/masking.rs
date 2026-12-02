@@ -87,7 +87,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                 let _ = app.run("mask.add", json!({"kind":kind}));
             }
         }
-        let tiles: [(&str, &str, Icon); 11] = [
+        let tiles: [(&str, &str, Icon); 15] = [
             ("object", "Object", Icon::Subject),
             ("prompt", "Describe", Icon::Subject),
             ("subject", "Subject", Icon::Subject),
@@ -99,6 +99,10 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             ("radial", "Radial", Icon::Radial),
             ("luminanceRange", "Luminance", Icon::Sliders),
             ("colorRange", "Color", Icon::Picker),
+            ("water", "Water", Icon::Sky),
+            ("foliage", "Foliage", Icon::Sky),
+            ("mountain", "Mountain", Icon::Sky),
+            ("building", "Building", Icon::Sky),
         ];
         // four 52 pt tiles a row when they fit, else as many as fit (at least three, shrunk)
         let (cols, tile) = tile_layout(ui.available_width());
@@ -121,7 +125,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                 ui.painter().text(pos2(r.center().x, r.bottom() - 9.0), Align2::CENTER_CENTER, *label, t.font(10.5), t.text_dim);
                 let group = match *kind {
                     "subject" | "background" => Some(li_seg::Group::Subject),
-                    "sky" => Some(li_seg::Group::Sky),
+                    "sky" | "water" | "foliage" | "mountain" | "building" => Some(li_seg::Group::Sky),
                     "depth" => Some(li_seg::Group::Depth),
                     _ => None,
                 };

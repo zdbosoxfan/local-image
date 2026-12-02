@@ -193,7 +193,7 @@ pub fn uses_subject_matting(m: &Mask) -> bool {
     }
     let [c] = m.components.as_slice() else { return false };
     match &c.shape {
-        MaskShape::Subject { seg } | MaskShape::Sky { seg } | MaskShape::Background { seg } => seg.is_some(),
+        MaskShape::Subject { seg } | MaskShape::Sky { seg } | MaskShape::Landscape { seg, .. } | MaskShape::Background { seg } => seg.is_some(),
         MaskShape::Object { seg, detail, .. } | MaskShape::Prompt { seg, detail, .. } => seg.is_some() || !detail.is_empty(),
         _ => false,
     }
@@ -284,7 +284,10 @@ pub fn shape_alpha_tone(
             }
         }
         // local-image: the quick segmentation model's result, when the mask was added with one.
-        MaskShape::Subject { seg: Some(seg) } | MaskShape::Sky { seg: Some(seg) } | MaskShape::Background { seg: Some(seg) } => {
+        MaskShape::Subject { seg: Some(seg) }
+        | MaskShape::Sky { seg: Some(seg) }
+        | MaskShape::Landscape { seg: Some(seg), .. }
+        | MaskShape::Background { seg: Some(seg) } => {
             sample_seg(Some(seg), &[], 1.0, frame, w, h, None, &mut out);
         }
         MaskShape::Sky { .. } => {
@@ -344,6 +347,7 @@ pub fn shape_alpha_tone(
                 }
             }
         }
+        // not found (or no scene model): nothing selected
         MaskShape::Landscape { .. } => {}
     }
     out

@@ -1808,7 +1808,7 @@ mod tests {
         for model in [
             "Fast · InSPyReNet SwinB Plus-Ultra",
             "Better Quality · BiRefNet lite",
-            "PP-MobileSeg",
+            "EoMT-S",
             "Depth Anything V2 Small",
             "CLIP ViT-B-32 LAION",
             "YuNet + SFace",
@@ -1820,7 +1820,7 @@ mod tests {
             assert!(h.query_by_label(gone).is_none(), "{gone} is still listed");
         }
         assert_eq!(h.get_all_by_label("Custom model…").count(), 3);
-        assert_eq!(h.get_all_by_label("Download").count(), 9);
+        assert_eq!(h.get_all_by_label("Download").count(), 10);
         for title in ["Upscale Faithful", "Upscale Rescue", "Generative"] {
             h.get_by_label(title);
         }

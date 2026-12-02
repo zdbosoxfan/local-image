@@ -97,7 +97,7 @@ impl Group {
     pub fn label(self) -> &'static str {
         match self {
             Group::Subject => "Subject & Background",
-            Group::Sky => "Sky & Landscape",
+            Group::Sky => "Sky",
             Group::Objects => "Objects",
             Group::Depth => "Depth",
             Group::Tagging => "Smart Sort (scenes)",
@@ -135,7 +135,7 @@ impl Group {
                 "Finds the main subject of a photo. Used by Select › Subject, Remove Background (Fast / Better Quality), the Object Selection tool's click mode, and the Library's Subject and Background masks."
             }
             Group::Sky => {
-                "Finds the sky, water, foliage, mountains and buildings, and nothing where a photo has none. Used by Select › Sky and the Library's Sky and Landscape masks. Needs ONNX Runtime."
+                "Finds the sky. Also finds water, foliage, mountains and buildings, and nothing where a photo has none. Used by Select › Sky and the Library's Sky and Landscape masks. Needs ONNX Runtime."
             }
             Group::Objects => {
                 "Selects the object you click or drag a box around, and traces the sky's outline. Used by the Object Selection tool and the Library's Object masks. Needs ONNX Runtime."
@@ -980,7 +980,7 @@ impl Segmenter {
     /// [`Segmenter::predict_with_cancel`]).
     pub fn predict_landscape_with_cancel(&self, rgba: &[u8], w: usize, h: usize, part: landscape::Part, cancel: &AtomicBool) -> Result<Vec<f32>> {
         let stop = || cancel.load(Ordering::Relaxed);
-        ensure!(self.cfg.task == Task::Scene, "not a scene model");
+        ensure!(self.cfg.task == Task::Scene, "Landscape masks need the official EoMT-S model; a custom sky model finds only the sky");
         let (scene, preview) = self.scene(rgba, w, h, &stop)?;
         let linear = linear_rgb(rgba, w, h);
         let frame = sky::Frame { preview: &preview, linear: &linear };

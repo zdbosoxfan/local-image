@@ -299,11 +299,13 @@ pub fn mock_sky_model_on_thread(model: Option<Arc<MockModel>>) {
 }
 
 /// Sky probability over the canvas from `model` (resolved earlier, on the thread that started the
-/// job), its edges snapped to the image with a colour-guided filter (the model sees a 256–512 px
-/// copy). Stops the model at its next stage once `cancel` (a job's flag) is set (then `None`).
+/// job). The scene model gives its matte at the canvas's size; a custom model's map has its edges
+/// snapped to the image with a colour-guided filter (the model sees a 256–512 px copy). Stops the
+/// model at its next stage once `cancel` (a job's flag) is set (then `None`).
 pub fn sky_probability_with(model: &SkyModel, doc: &Document, layer: Option<LayerId>, all_layers: bool, cancel: &AtomicBool) -> Option<(Rect, Vec<f32>)> {
     let (area, rgba) = rgba8(doc, layer, all_layers);
     let (w, h) = (area.width() as usize, area.height() as usize);
+    let matted = matches!(&model.0, ModelKind::Installed(snapshot) if matches!(snapshot.in_use(), li_seg::InUse::Official(spec) if spec.task == li_seg::Task::Scene));
     let prob = match &model.0 {
         ModelKind::Mock(mock) => mock.predict(&rgba, w, h, cancel).ok()??,
         ModelKind::Installed(snapshot) => {
@@ -319,6 +321,9 @@ pub fn sky_probability_with(model: &SkyModel, doc: &Document, layer: Option<Laye
     };
     if !model.0.is_current() {
         return None;
+    }
+    if matted {
+        return Some((area, prob));
     }
     let guide = photocraft_algo::segment::RgbImage {
         w,
