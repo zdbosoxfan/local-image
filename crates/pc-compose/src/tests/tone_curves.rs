@@ -39,13 +39,6 @@ fn modern_brightness_is_monotone_and_lowering_inverts_raising() {
     }
 }
 
-// Every Levels step lands on a whole level in 8 bits, and the gamma's shadow toe starts at
-// slope 2^gamma (`adjust::levels_gamma`). Level → Photoshop's level, exact, from:
-// - psd-tools levels_rgb.psd, Levels 2 (each channel, then the master): master 0..213, gamma
-//   1.22, output 48..255; R gamma 0.47 to 0..194; B 61..255, gamma 0.47, to 0..213. Narrow
-//   output ranges merge neighbouring levels (R 43..48 → 58, G 8, 9 → 63, B 89, 90 → 54).
-// - the photoshop corpus's rgb8 levels.psd: master 15..230, gamma 1.3, output 10..245.
-// - psd-tools levels_grayscale.psd, Levels 3: 44..214, gamma 1.78.
 /// Brightness -150, Contrast 0, Use Legacy off: Photoshop's output for gray inputs 0..=255
 /// (upstream #14348).
 const LOWERED_150: [u8; 256] = [
@@ -86,6 +79,13 @@ fn brightness_150_either_way_matches_the_reference_ramp() {
     }
 }
 
+// Every Levels step lands on a whole level in 8 bits, and the gamma's shadow toe starts at
+// slope 2^gamma (`adjust::levels_gamma`). Level → Photoshop's level, exact, from:
+// - psd-tools levels_rgb.psd, Levels 2 (each channel, then the master): master 0..213, gamma
+//   1.22, output 48..255; R gamma 0.47 to 0..194; B 61..255, gamma 0.47, to 0..213. Narrow
+//   output ranges merge neighbouring levels (R 43..48 → 58, G 8, 9 → 63, B 89, 90 → 54).
+// - the photoshop corpus's rgb8 levels.psd: master 15..230, gamma 1.3, output 10..245.
+// - psd-tools levels_grayscale.psd, Levels 3: 44..214, gamma 1.78.
 #[test]
 fn levels_steps_match_photoshop() {
     let ch = |ib: f32, iw: f32, gamma: f32, ob: f32, ow: f32| LevelsChannel {

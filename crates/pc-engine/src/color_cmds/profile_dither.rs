@@ -87,13 +87,13 @@ fn quantize(value: f32, threshold: f64) -> u8 {
     (lower + f64::from(u8::from(scaled - lower > threshold))) as u8
 }
 
-/// Stream the finite canvas and stored deviations, retaining the undithered infinite default.
 /// The dither threshold at `(x, y)`: the shared hash's 65536 bins, recentred strictly inside
 /// (0, 1).
 fn threshold(x: i32, y: i32) -> f64 {
     (f64::from(photocraft_color::dither_noise(x, y)) * 65536.0 + 0.5) / 65536.0
 }
 
+/// Stream the finite canvas and stored deviations, retaining the undithered infinite default.
 fn surface(s: &Surface, to: PixelFormat, t: &Transform, bounds: Rect) -> Result<Surface> {
     let (ss, ds) = (s.channels(), to.channels());
     let (ni, no) = (t.inputs(), t.outputs());
