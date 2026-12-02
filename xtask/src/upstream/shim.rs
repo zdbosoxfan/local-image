@@ -54,8 +54,7 @@ impl Shim {
     /// The keys that, each applied alone to the upstream's side of `pairs` (our text, the
     /// upstream's), bring no more files closer to ours than they move away, distance counted as
     /// `upstream-drift` counts lines.
-    #[cfg_attr(not(test), expect(dead_code, reason = "upstream-drift --shim checks the committed table with it"))]
-    pub(super) fn unhelpful(&self, pairs: &[(Vec<u8>, Vec<u8>)]) -> Vec<&str> {
+    pub(super) fn unhelpful(&self, pairs: &[(&[u8], &[u8])]) -> Vec<&str> {
         let distance = |ours: &[u8], theirs: &[u8]| {
             let (plus, minus) = line_drift(ours, theirs);
             plus + minus

@@ -92,6 +92,7 @@ pub fn upstream_drift(root: &Path, upstream_dir: &Path, repo: Option<&str>, rev:
     };
     upstreams.sort_by_key(|u| u.name);
     let mut out = String::from(listing.header());
+    let mut unhelpful = Vec::new();
     for upstream in upstreams {
         let Some(map) = maps.get(upstream.key).filter(|m| !m.map.is_empty() || !m.moved.is_empty()) else { continue };
         let clone = upstream_dir.join(upstream.key);
@@ -110,7 +111,11 @@ pub fn upstream_drift(root: &Path, upstream_dir: &Path, repo: Option<&str>, rev:
             DriftListing::Summary => sides.summary(map, &dirs)?,
             DriftListing::ByFile => sides.by_file(&dirs)?,
             DriftListing::Cosmetic => sides.cosmetic(&dirs, &shim)?,
-            DriftListing::Shim => sides.shim(&dirs, &shim)?,
+            DriftListing::Shim => {
+                let (rows, keys) = sides.shim(&dirs, &shim)?;
+                unhelpful.extend(keys.into_iter().map(|key| format!("- [{}] `{key}`\n", upstream.key)));
+                rows
+            }
             DriftListing::UpstreamOnly => upstream_only(upstream.name, &dirs),
         };
         for row in rows {
@@ -120,6 +125,10 @@ pub fn upstream_drift(root: &Path, upstream_dir: &Path, repo: Option<&str>, rev:
     }
     if listing == DriftListing::Summary {
         out.push_str("\nLines +ours/-upstream counts the lines each side has that the other lacks (not a diff).\n");
+    }
+    if !unhelpful.is_empty() {
+        out.push_str("\nEntries of docs/upstream-idents.toml that bring no more files closer to ours than they move away; remove them:\n");
+        out.extend(unhelpful);
     }
     Ok(out)
 }
@@ -199,10 +208,13 @@ impl Sides<'_> {
     }
 
     /// Per mapped directory, over the files both sides have: how many are identical and how many
-    /// lines they share, against the upstream text as it is and after the ident shim.
-    fn shim(&self, dirs: &[Mapped], shim: &Shim) -> Result<Vec<String>> {
+    /// lines they share, against the upstream text as it is and after the ident shim. Also gives
+    /// the shim's keys that do not help over all those files (`Shim::unhelpful`).
+    fn shim(&self, dirs: &[Mapped], shim: &Shim) -> Result<(Vec<String>, Vec<String>)> {
         let (ours, theirs) = self.texts(dirs.iter().flat_map(|d| d.both().map(|(_, o, t)| (o, t))))?;
-        Ok(dirs
+        let pairs: Vec<(&[u8], &[u8])> = dirs.iter().flat_map(|d| d.both().map(|(_, o, t)| (ours[o].as_slice(), theirs[t].as_slice()))).collect();
+        let unhelpful = shim.unhelpful(&pairs).into_iter().map(str::to_string).collect();
+        let rows = dirs
             .iter()
             .map(|d| {
                 let (mut identical, mut identical_shim, mut shared, mut shared_shim) = (0, 0, 0, 0);
@@ -217,7 +229,8 @@ impl Sides<'_> {
                 let counts = format!("{} | {identical} | {identical_shim} | {shared} | {shared_shim}", d.both().count());
                 format!("| {} | {} | {} | {counts} |", self.name, d.dir, d.ours)
             })
-            .collect())
+            .collect();
+        Ok((rows, unhelpful))
     }
 }
 

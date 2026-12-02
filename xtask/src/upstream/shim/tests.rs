@@ -138,6 +138,7 @@ fn an_ident_that_brings_no_file_closer_fails_the_table_check() {
         parse("[lightcraft]\n\"lightcraft_color::\" = \"li_color::\"\n\"lightcraft_testkit::\" = \"li_testkit::\"\n").unwrap().remove("lightcraft").unwrap();
     let pairs = [(li(&wb(&[])), wb(&[])), (li(&wb(&[(1, "fn skip() {}")])), wb(&[(1, "use lightcraft_testkit::skip;")]))]
         .map(|(ours, theirs)| (ours.into_bytes(), theirs.into_bytes()));
+    let pairs: Vec<(&[u8], &[u8])> = pairs.iter().map(|(ours, theirs)| (ours.as_slice(), theirs.as_slice())).collect();
     assert_eq!(shim.unhelpful(&pairs), ["lightcraft_testkit::"]);
 }
 

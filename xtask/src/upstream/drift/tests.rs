@@ -106,6 +106,15 @@ fn shim_reports_identical_files_and_shared_lines_with_and_without_idents() {
     );
 }
 
+/// `same` only moves same.rs away from ours; `photocraft_color::` brings ident.rs closer.
+#[test]
+fn shim_names_the_ident_entries_that_bring_no_file_closer() {
+    let f = Fixture::new("drift-shim-unhelpful");
+    commit(&f.ours, &[("docs/upstream-idents.toml", "[photocraft]\n\"photocraft_color::\" = \"li_color::\"\n\"same\" = \"other\"\n")]);
+    let listing = f.list(DriftListing::Shim);
+    assert!(listing.ends_with("closer to ours than they move away; remove them:\n- [photocraft] `same`\n"), "{listing}");
+}
+
 #[test]
 fn list_upstream_only_names_the_upstream_files_we_lack() {
     assert_eq!(
