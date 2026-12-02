@@ -781,7 +781,14 @@ struct RunCommit<'a> {
 
 const RESULTS: [&str; 6] = ["updated", "patched", "review", "failed-tests", "skipped", "blocked"];
 
-fn run_json<'a>(root: &Path, upstream: &Upstream, map: &PathMap, clone: &Path, [cutoff, new_cutoff]: [&'a str; 2], walked: &'a [Walked]) -> Result<RunJson<'a>> {
+fn run_json<'a>(
+    root: &Path,
+    upstream: &Upstream,
+    map: &PathMap,
+    clone: &Path,
+    [cutoff, new_cutoff]: [&'a str; 2],
+    walked: &'a [Walked],
+) -> Result<RunJson<'a>> {
     let mut commits = Vec::new();
     for w in walked {
         let commit = match &w.fate {
@@ -789,7 +796,19 @@ fn run_json<'a>(root: &Path, upstream: &Upstream, map: &PathMap, clone: &Path, [
                 let packages: Vec<String> = packages.iter().cloned().collect();
                 let result = if *patched { "patched" } else { "updated" };
                 let (sha, subject, date) = (&w.sha, &w.subject, &w.date);
-                RunCommit { sha, subject, date, result, reason: "", detail: "", ours: ours.clone(), packages: packages.clone(), commit: Some(commit), tested: packages, untested_upstream_tests: untested }
+                RunCommit {
+                    sha,
+                    subject,
+                    date,
+                    result,
+                    reason: "",
+                    detail: "",
+                    ours: ours.clone(),
+                    packages: packages.clone(),
+                    commit: Some(commit),
+                    tested: packages,
+                    untested_upstream_tests: untested,
+                }
             }
             Fate::Left(state, reason, detail) => {
                 let result = match state {

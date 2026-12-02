@@ -28,6 +28,10 @@ use super::{Fate, Touches, USAGE, conflicted, gpu_runner, held, landing, needs_u
 const DIR: &str = "target/upstream/preview";
 /// Changes when what the cache holds changes meaning.
 const CACHE_FORMAT: &str = "preview-cache 1";
+/// Dry runs between saves of the cache, so that a long first preview that is stopped keeps
+/// most of its work; and commits between progress lines on stderr.
+const SAVE_EVERY: usize = 25;
+const PROGRESS_EVERY: usize = 100;
 /// What the judgements rest on besides the commit and the files of ours it reads.
 const INPUTS: [&str; 3] = ["docs/upstream-paths.toml", "docs/upstream-idents.toml", "docs/upstream/local-changes.toml"];
 
@@ -171,7 +175,10 @@ pub(super) fn preview_upstream(root: &Path, upstream: &'static Upstream, args: &
     let walked = (|| -> Result<()> {
         preview.head = Some(git_out(&clone, &["rev-parse", "origin/HEAD"])?);
         preview.cutoff_date = Some(git_out(&clone, &["show", "-s", "--no-show-signature", "--format=%cs", &cutoff])?);
-        let log = git_out(&clone, &["log", "--reverse", "--topo-order", "--no-merges", "--no-show-signature", "--format=%H %cs %s", &format!("{cutoff}..origin/HEAD")])?;
+        let log = git_out(
+            &clone,
+            &["log", "--reverse", "--topo-order", "--no-merges", "--no-show-signature", "--format=%H %cs %s", &format!("{cutoff}..origin/HEAD")],
+        )?;
         let range: Vec<(String, String, String)> = log
             .lines()
             .map(|line| {
@@ -289,6 +296,10 @@ impl<'a> Predict<'a> {
     /// Saves the cache and removes the private index.
     fn finish(self) -> Result<()> {
         let _ = std::fs::remove_file(&self.index);
+        self.save()
+    }
+
+    fn save(&self) -> Result<()> {
         std::fs::write(&self.cache_path, serde_json::to_vec(&self.cache)?).with_context(|| self.cache_path.display().to_string())
     }
 
@@ -306,6 +317,9 @@ impl<'a> Predict<'a> {
 
         let mut open: Vec<(usize, Touches)> = Vec::new();
         for (i, (sha, date, subject)) in range[..end].iter().enumerate() {
+            if i > 0 && i.is_multiple_of(PROGRESS_EVERY) {
+                eprintln!("{}: judged {i} of {end} commit(s)", self.upstream.name);
+            }
             if ported.contains(sha) {
                 continue;
             }
@@ -365,6 +379,9 @@ impl<'a> Predict<'a> {
             None => {
                 let dry = self.dry_run(sha, touches, retried)?;
                 self.cache.dry_runs.insert(sha.to_string(), dry.clone());
+                if self.cache.dry_runs.len().is_multiple_of(SAVE_EVERY) {
+                    self.save()?;
+                }
                 dry
             }
         };
@@ -431,7 +448,8 @@ impl<'a> Predict<'a> {
             (_, Some(lands)) => lands.clone(),
             (_, None) => {
                 let ours = landing(&self.map, &self.clone, sha, &touches.files)?;
-                let packages: Vec<String> = guards::touched(self.root, &ours.iter().map(String::as_str).collect::<Vec<_>>(), None)?.packages.into_iter().collect();
+                let packages: Vec<String> =
+                    guards::touched(self.root, &ours.iter().map(String::as_str).collect::<Vec<_>>(), None)?.packages.into_iter().collect();
                 self.cache.lands.insert(sha.to_string(), (ours.clone(), packages.clone()));
                 (ours, packages)
             }

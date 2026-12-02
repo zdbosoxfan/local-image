@@ -482,7 +482,8 @@ fn a_preview_predicts_what_the_run_leaves_and_writes_nothing() -> Result<()> {
     assert_eq!(f.preview()?["commits"], preview["commits"], "the cached preview says the same");
 
     let report = f.dir.join("report");
-    let options = Options { repo: None, limit: usize::MAX, retry_needs_help: false, upstream_dir: f.dir.join("upstream"), report: Some(report.clone()), gpu: false };
+    let options =
+        Options { repo: None, limit: usize::MAX, retry_needs_help: false, upstream_dir: f.dir.join("upstream"), report: Some(report.clone()), gpu: false };
     auto_port(&f.ours, by_key("photocraft").unwrap(), &options, &mut FakeChecks::default())?;
     let run: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(report.join("photocraft.json"))?)?;
     for ((sha, predicted, reason), (_, result, run_reason)) in listed(&preview, "expect").into_iter().zip(listed(&run, "result")) {
@@ -508,7 +509,8 @@ fn the_run_json_has_every_field_the_updater_window_reads() -> Result<()> {
     let f = Fixture::new("auto-port-run-json");
     let [clean, merged, ..] = five_commits(&f);
     let report = f.dir.join("report");
-    let options = Options { repo: None, limit: usize::MAX, retry_needs_help: false, upstream_dir: f.dir.join("upstream"), report: Some(report.clone()), gpu: false };
+    let options =
+        Options { repo: None, limit: usize::MAX, retry_needs_help: false, upstream_dir: f.dir.join("upstream"), report: Some(report.clone()), gpu: false };
     auto_port(&f.ours, by_key("photocraft").unwrap(), &options, &mut FakeChecks::default())?;
     let run: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(report.join("photocraft.json"))?)?;
 
@@ -524,7 +526,10 @@ fn the_run_json_has_every_field_the_updater_window_reads() -> Result<()> {
     assert_eq!(run["new_cutoff"], merged.as_str());
     assert_eq!(run["counts"], serde_json::json!({"updated": 1, "patched": 1, "review": 1, "failed-tests": 1, "skipped": 0, "blocked": 1}));
     let first = &run["commits"][0];
-    assert_eq!((first["sha"].as_str(), first["subject"].as_str(), first["result"].as_str()), (Some(clean.as_str()), Some("Fix sharpen start"), Some("updated")));
+    assert_eq!(
+        (first["sha"].as_str(), first["subject"].as_str(), first["result"].as_str()),
+        (Some(clean.as_str()), Some("Fix sharpen start"), Some("updated"))
+    );
     assert_eq!(first["commit"], git(&f.ours, &["rev-parse", &format!("{BRANCH}~2")]), "the clean fix's port commit");
     assert_eq!(first["tested"], serde_json::json!(["photocraft-algo", "photocraft-guard"]));
     assert_eq!(first["date"].as_str().map(str::len), Some(10));
