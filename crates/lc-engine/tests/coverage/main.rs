@@ -5,6 +5,7 @@
 #[path = "../../../lc-gpu/tests/support/mod.rs"]
 mod gpu_support;
 
+mod colour_chart;
 mod devices_coverage;
 mod enhance_coverage;
 mod files_coverage;

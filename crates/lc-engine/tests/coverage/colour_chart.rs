@@ -2,11 +2,11 @@
 //! (DNG bytes, raw decode and demosaic, develop at the import defaults, sRGB output).
 //!
 //! The synthetic chart is the baseline every colour change is measured against. Print its table:
-//! `cargo test -p lightcraft-engine --test colour_chart -- --nocapture`
+//! `cargo test -p lightcraft-engine --test coverage colour_chart -- --nocapture`
 //!
 //! A real chart raw (ignored test; the raw never enters the repo):
 //! `LOCAL_IMAGE_CHART_RAW=/path/chart.ARW LOCAL_IMAGE_CHART_GRID=x0,y0,x1,y1 \
-//!  cargo test -p lightcraft-engine --test colour_chart -- --ignored --nocapture`
+//!  cargo test -p lightcraft-engine --test coverage colour_chart -- --ignored --nocapture`
 //! The grid is the outer corners of the 24 patches (top left of dark skin, bottom right of black)
 //! in pixels of the full-size developed image as the app shows it, chart upright.
 use li_color::{D50, D65, Mat3, SRGB, bradford, cms_math};
