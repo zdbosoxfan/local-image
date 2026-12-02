@@ -446,6 +446,22 @@ fn the_brush_from_add_shape_paints_the_shape_its_op_makes() {
     assert_eq!(h.app.session.undo.len(), undo, "History is as it was");
 }
 
+/// Add Shape › Brush on Intersect on a mask with no shape: every stroke paints the one Add brush,
+/// so the mask selects each stroke, not only where they overlap.
+#[test]
+fn the_brush_on_intersect_on_an_empty_mask_adds_every_stroke() {
+    let mut h = canvas(RightPanel::Masking);
+    h.app.ui.mask.next_op = MaskOp::Intersect;
+    click_new_mask(&mut h);
+    pick_shape(&mut h, "brush");
+    for y in [0.3, 0.6] {
+        pointer(&mut h, json!([{"kind": "down", "x": 0.3, "y": y}, {"kind": "move", "x": 0.4, "y": y}, {"kind": "up", "x": 0.5, "y": y}]), json!({}));
+    }
+    let comps = develop(&h).masks[0].components.clone();
+    assert_eq!(comps.len(), 1, "{comps:?}");
+    assert!(comps[0].op == MaskOp::Add && matches!(&comps[0].shape, MaskShape::Brush { strokes } if strokes.len() == 2), "{comps:?}");
+}
+
 fn click_widget(h: &mut Headless, id: &str) {
     let r = h.request("ui.clickWidget", json!({"id": id}), T);
     assert_eq!(r["ok"], true, "{id}: {r}");
