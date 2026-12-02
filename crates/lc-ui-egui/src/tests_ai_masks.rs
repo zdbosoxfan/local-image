@@ -308,3 +308,31 @@ fn a_failed_shape_is_retried_three_times_then_marked() {
     assert!(h.app.ui.mask.failed.contains(&key));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A shape added without its model waits for the model, not for a run: while another run is under
+/// way the status line does not name it as being found.
+#[test]
+fn a_declined_shape_is_not_named_as_being_found() {
+    use lightcraft_engine::enhance::{JobKind, Outcome};
+    let (mut h, dir) = masked("declined-status");
+    let masker = h.app.session.test_masker.take();
+    h.app.run("mask.add", json!({"kind": "subject", "seg": lightcraft_develop::SegMask::nothing()})).unwrap();
+    h.app.session.test_masker = masker;
+    let photo = h.app.session.active().unwrap();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    h.app.session.enhance.spawn(
+        photo,
+        JobKind::Masks,
+        "a run",
+        false,
+        Box::new(move |_| {
+            let _released = wait.recv();
+            Ok(Outcome::Masks(Vec::new()))
+        }),
+    );
+    let line = crate::panels::ai_status::line(&h.app, 0.0).map(|(text, _)| text);
+    assert_eq!(line.as_deref(), Some("Finding the mask…"));
+    drop(go);
+    assert!(h.step_until(SETTLE, |h| !h.app.session.enhance.busy()));
+    std::fs::remove_dir_all(dir).unwrap();
+}

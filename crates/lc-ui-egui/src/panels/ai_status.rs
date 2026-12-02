@@ -69,7 +69,8 @@ pub fn line(app: &LightcraftApp, now: f64) -> Option<(String, bool)> {
 }
 
 /// The shape a model is finding on the active photo, in lower case ("subject", "hair", or
-/// "landscape" for the Landscape find), while one is.
+/// "landscape" for the Landscape find), while one is. A shape added without its model (Not Now)
+/// waits for the model, not for a run.
 fn finding(app: &LightcraftApp) -> Option<String> {
     let id = app.session.active()?;
     app.session.enhance.running_for(id).any(|j| j.kind == lightcraft_engine::enhance::JobKind::Masks).then_some(())?;
@@ -82,7 +83,10 @@ fn finding(app: &LightcraftApp) -> Option<String> {
     let d = app.session.develop_of(id)?;
     let waiting = d.masks.iter().flat_map(|m| &m.components).map(|c| &c.shape).find(|shape| {
         let kind = lightcraft_develop::kind_of(shape);
-        kind.making != Making::Picked && !kind.models.required.is_empty() && !lightcraft_engine::quickseg::is_model_mask(shape)
+        kind.making != Making::Picked
+            && !kind.models.required.is_empty()
+            && !lightcraft_engine::quickseg::is_model_mask(shape)
+            && !lightcraft_engine::quickseg::declined(shape)
     });
     Some(waiting.map_or_else(|| t("mask").to_string(), |shape| lightcraft_engine::quickseg::shape_name(shape).to_lowercase()))
 }
