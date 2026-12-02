@@ -96,7 +96,7 @@ pub(crate) fn page(app: &mut PhotocraftApp, ui: &mut egui::Ui, section: &str) ->
                 }
                 connection::draw(ui, &mut settings, &st, &t);
             }
-            "ai.tools" => tools(app, ui, &t, &settings, &st),
+            "ai.tools" => tools(ui, &t, &settings, &st),
             "ai.models" => models(app, ui, &mut settings, &st, &t),
             "ai.providers" => providers::draw(ui, &mut settings, &t),
             _ => {}
@@ -138,18 +138,14 @@ fn tools_model_dir() -> std::path::PathBuf {
     photocraft_engine::seg::models_dir()
 }
 
-fn tools(app: &mut PhotocraftApp, ui: &mut egui::Ui, t: &Tokens, settings: &AiSettings, st: &EngineStatus) {
+fn tools(ui: &mut egui::Ui, t: &Tokens, settings: &AiSettings, st: &EngineStatus) {
     let dir = tools_model_dir();
     let dls = downloads();
     ui.label(RichText::new(tl!("On-device tools work without a ComfyUI server.")).color(t.text_dim));
     ui.add_space(8.0);
     for group in li_seg::Group::ALL {
         let (title, about) = function(group);
-        let spec = if group == li_seg::Group::Subject && app.ui.ai.cutout_engine == "better" {
-            catalog::on_device_spec(li_seg::tier_spec(true).id).unwrap_or(catalog::on_device_default(group))
-        } else {
-            catalog::on_device_default(group)
-        };
+        let spec = if group == li_seg::Group::Subject { li_seg::subject::spec_for(&dir) } else { catalog::on_device_default(group) };
         let custom = li_seg::custom(&dir, group).is_some();
         let backend = match group {
             li_seg::Group::RawDenoise | li_seg::Group::RgbDenoise => tl!("This computer · GPU required"),
@@ -157,14 +153,7 @@ fn tools(app: &mut PhotocraftApp, ui: &mut egui::Ui, t: &Tokens, settings: &AiSe
         };
         tool_row(ui, t, &dls, &dir, title, about, backend, spec, custom);
         let response = egui::CollapsingHeader::new(tl!("Manage…")).id_salt(("ai-tool-manage", group.key())).show(ui, |ui| {
-            if group == li_seg::Group::Subject {
-                let mut quality = if app.ui.ai.cutout_engine == "better" { "better" } else { "fast" };
-                if widgets::dropdown(ui, "ai-subject-quality", &mut quality, &[("fast", "Fast"), ("better", "Better Quality")], 180.0) {
-                    app.ui.ai.cutout_engine = quality.into();
-                    li_seg::set_subject_quality(&dir, quality == "better");
-                }
-            }
-            model_function_row(ui, t, &dls, &dir, group, spec, true);
+            model_function_row(ui, t, &dls, &dir, group, spec);
         });
         response
             .header_response

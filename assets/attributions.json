@@ -148,6 +148,19 @@
         },
         {
           "name": "Greycard",
+          "used_for": "Which BiRefNet lite file Subject uses (what is installed first; the GPU rewrite where a GPU provider runs it), that it is never offered Core ML, and the tests of that choice.",
+          "upstream": "crates/greycard-ai/src/subject.rs",
+          "commit": "f6d2ca2089c1a67ec7ffa932d1722b8a11e91638",
+          "ours": "crates/li-seg/src/subject.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/f6d2ca2089c1a67ec7ffa932d1722b8a11e91638/crates/greycard-ai/src/subject.rs"
+        },
+        {
+          "name": "Greycard",
           "used_for": "Grey-edge auto white balance (auto_neutral: usable-pixel limits, edge samples with a grey-world fallback, the as-shot prior and grey re-weighting) and its grey-ramp, sky and clipped-edge tests. Local deviation: f64 samples; each channel's limit is the clip times its share of the as-shot white's largest channel (upstream's clip / gains[c]), applied whatever the highlight mode; and the camera-space mapping and solve to Kelvin stay in auto.rs.",
           "upstream": "crates/greycard-core/src/color.rs",
           "commit": "34a8c5e2f6ab123245cc0ba3e5ff72cccf08542b",
@@ -20859,18 +20872,18 @@
       "intro": "Downloaded only when you ask for them, never shipped with Local Image. Each model keeps its own licence.",
       "entries": [
         {
-          "name": "Fast · InSPyReNet SwinB Plus-Ultra",
-          "author": "InSPyReNet, plemeri; community ONNX conversion by OS-Software",
-          "used_for": "Subject masks: Select Subject and Remove Background.",
-          "licence": "MIT",
-          "url": "https://huggingface.co/OS-Software/InSPyReNet-SwinB-Plus-Ultra-ONNX"
-        },
-        {
-          "name": "Better Quality · BiRefNet lite",
-          "author": "BiRefNet, ZhengPeng7; ONNX conversion by onnx-community",
+          "name": "BiRefNet lite",
+          "author": "BiRefNet, ZhengPeng7; ONNX export by onnx-community",
           "used_for": "Subject masks: Select Subject and Remove Background.",
           "licence": "MIT",
           "url": "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX"
+        },
+        {
+          "name": "BiRefNet lite · GPU",
+          "author": "BiRefNet, ZhengPeng7; ONNX export by onnx-community, rewritten for the GPU by Greycard",
+          "used_for": "Subject masks: Select Subject and Remove Background.",
+          "licence": "MIT",
+          "url": "https://huggingface.co/jessolmstead/BiRefNet_lite-ONNX-webgpu"
         },
         {
           "name": "PP-MobileSeg",

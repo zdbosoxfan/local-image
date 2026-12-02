@@ -187,7 +187,7 @@ fn one_official_model_per_function() {
         assert!(g.in_use(Path::new("/nonexistent")).is_none());
         assert!(!available(g, Path::new("/nonexistent")));
     }
-    assert_eq!(Group::Subject.official().id, "inspyrenet");
+    assert_eq!(Group::Subject.official().id, subject::CPU_ID);
     assert_eq!(Group::Sky.official().id, "sky-mobileseg");
     assert_eq!(Group::Depth.official().id, "depth-anything-v2-small");
     assert_eq!(Group::Subject.official().task, Task::Subject);
@@ -205,7 +205,7 @@ fn one_official_model_per_function() {
 #[test]
 fn remove_deletes_only_that_model_and_reports_the_size() {
     let dir = temp_models();
-    let (subject, sky) = (spec("inspyrenet").unwrap(), spec("sky-mobileseg").unwrap());
+    let (subject, sky) = (spec(subject::CPU_ID).unwrap(), spec("sky-mobileseg").unwrap());
     std::fs::write(model_path(&dir, sky), vec![1u8; 1234]).unwrap();
     std::fs::write(model_path(&dir, subject), vec![2u8; 99]).unwrap();
     assert_eq!(Group::Subject.in_use(&dir), Some(InUse::Official(subject)));
@@ -313,15 +313,16 @@ fn install_unloadable(dir: &Path, spec: &ModelSpec) {
 }
 
 #[test]
-fn an_installed_tier_or_clip_model_that_fails_to_load_is_reported_not_taken_for_missing() {
+fn an_installed_subject_or_clip_model_that_fails_to_load_is_reported_not_taken_for_missing() {
     let dir = temp_models();
-    assert!(shared_tier(&dir, true).unwrap().is_none(), "nothing installed: no model, no error");
+    let birefnet = spec(subject::CPU_ID).unwrap();
+    assert!(shared_subject(&dir).unwrap().is_none(), "nothing installed: no model, no error");
     assert!(shared_clip(&dir).unwrap().is_none(), "nothing installed: no model, no error");
-    install_unloadable(&dir, tier_spec(true));
+    install_unloadable(&dir, birefnet);
     install_unloadable(&dir, spec("clip-b32-laion").unwrap());
-    assert!(file_installed(&dir, tier_spec(true).files().next().unwrap()));
+    assert!(file_installed(&dir, birefnet.files().next().unwrap()));
     assert!(installed_bytes(&dir, spec("clip-b32-laion").unwrap()).is_some());
-    let err = shared_tier(&dir, true).unwrap_err();
+    let err = shared_subject(&dir).unwrap_err();
     assert!(format!("{err:#}").contains("failed to load"), "{err:#}");
     let Err(err) = shared_clip(&dir) else { panic!("an installed CLIP bundle that fails to load must be an error") };
     assert!(format!("{err:#}").contains("failed to load"), "{err:#}");
@@ -867,17 +868,14 @@ fn the_custom_list_survives_odd_names_and_bad_lines() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Runs the official subject model on a synthetic subject when it's available (downloaded by the
-/// developer to `LI_SEG_TEST_MODELS`).
+/// BiRefNet lite on ONNX Runtime finds a synthetic subject (`LI_SEG_TEST_MODELS` holding the
+/// file [`subject::spec_for`] picks).
 #[test]
-fn the_fast_tier_finds_a_centred_subject() {
-    let Some(dir) = std::env::var_os("LI_SEG_TEST_MODELS") else { return };
-    let spec = tier_spec(false);
-    let path = Path::new(&dir).join(spec.file);
-    if !path.is_file() {
-        return;
-    }
-    let seg = Segmenter::load(spec, &path).unwrap();
+#[ignore = "needs ONNX Runtime (LOCAL_IMAGE_ORT_DYLIB) and BiRefNet lite in LI_SEG_TEST_MODELS"]
+fn birefnet_finds_a_centred_subject_on_onnx_runtime() {
+    let dir = PathBuf::from(std::env::var_os("LI_SEG_TEST_MODELS").expect("LI_SEG_TEST_MODELS"));
+    let spec = subject::spec_for(&dir);
+    let seg = Segmenter::load(spec, &dir.join(spec.file)).unwrap();
     let (w, h) = (256, 192);
     let mut img = vec![0u8; w * h * 4];
     for y in 0..h {
@@ -975,7 +973,7 @@ fn depth_model_finds_the_near_ground() {
 }
 
 /// ONNX Runtime gives the masks tract gives, within one 8-bit level, on every provider the
-/// library offers: BiRefNet lite (Better Quality), and each other official mask model in
+/// library offers: BiRefNet lite, and each other official mask model in
 /// `LI_SEG_TEST_MODELS`. Prints each provider's time.
 #[test]
 #[ignore = "needs ONNX Runtime (LOCAL_IMAGE_ORT_DYLIB) and BiRefNet lite in LI_SEG_TEST_MODELS"]
@@ -994,7 +992,7 @@ fn onnx_runtime_masks_match_tract() {
         (mask, started.elapsed())
     };
     let mut checked = Vec::new();
-    for id in ["inspyrenet", "sky-mobileseg", "depth-anything-v2-small", BETTER_TIER] {
+    for id in [subject::CPU_ID, "sky-mobileseg", "depth-anything-v2-small"] {
         let spec = spec(id).unwrap();
         let path = dir.join(spec.file);
         if !path.is_file() {
@@ -1024,7 +1022,7 @@ fn onnx_runtime_masks_match_tract() {
         }
         checked.push(id);
     }
-    assert!(checked.contains(&BETTER_TIER), "{} is not in LI_SEG_TEST_MODELS", tier_spec(true).file);
+    assert!(checked.contains(&subject::CPU_ID), "{} is not in LI_SEG_TEST_MODELS", spec(subject::CPU_ID).unwrap().file);
 }
 
 #[test]
@@ -1217,44 +1215,35 @@ fn custom_denoisers_are_checked_against_the_gpu_graph_that_runs_them() {
 }
 
 #[test]
-fn bg_tier_tiny_smoke_preserves_probabilities_and_no_subject() {
-    let dir = temp_models();
-    let path = picked(&dir, "sigmoid.onnx", Some((8, 8)), Out::Map);
-    let model = ModelSpec { size: 8, ..*tier_spec(false) };
-    let seg = Segmenter::load(&model, &path).unwrap();
-    let bright = vec![255u8; 4 * 4 * 4];
-    let p = seg.predict(&bright, 4, 4).unwrap().expect("bright subject");
-    assert!(p.iter().all(|v| *v > 0.5 && *v < 1.0), "constant probabilities must not become zero via min–max");
-    let dark: Vec<_> = (0..16).flat_map(|_| [0, 0, 0, 255]).collect();
-    assert!(seg.predict(&dark, 4, 4).unwrap().is_none());
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[test]
-fn bg_tier_input_uses_255_not_image_peak() {
-    let dir = temp_models();
-    let path = picked(&dir, "sigmoid.onnx", Some((8, 8)), Out::Map);
-    let model = ModelSpec { size: 8, ..*tier_spec(false) };
-    let seg = Segmenter::load(&model, &path).unwrap();
-    let rgba: Vec<_> = (0..16).flat_map(|_| [64, 64, 64, 255]).collect();
-    assert!(seg.predict(&rgba, 4, 4).unwrap().is_none(), "dark image must not be peak-scaled to white");
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[test]
-fn the_better_tier_reads_birefnet_logits_through_a_sigmoid() {
+fn birefnet_reads_its_logits_through_a_sigmoid() {
     let dir = temp_models();
     let s = 32usize;
     // mild logits, so a missing sigmoid (clamped to 0 and 1) is told apart
     let subject = |i: usize| (8..24).contains(&(i % s)) && (8..24).contains(&(i / s));
     let logits: Vec<f32> = (0..s * s).map(|i| if subject(i) { 2.0 } else { -2.0 }).collect();
-    let path = picked_bytes(&dir, "birefnet-lite.onnx", &constant_onnx(s as u64, 1, &logits, None));
-    let model = ModelSpec { size: s, ..*tier_spec(true) };
-    let p = Segmenter::load(&model, &path).unwrap().predict(&synthetic(s, s), s, s).unwrap().expect("a clear subject");
-    for (i, v) in p.iter().enumerate() {
-        let want = if subject(i) { sigmoid(2.0) } else { sigmoid(-2.0) };
-        assert!((v - want).abs() < 0.02, "{v} at {i}, want {want}");
+    let path = picked_bytes(&dir, "birefnet.onnx", &constant_onnx(s as u64, 1, &logits, None));
+    for id in [subject::CPU_ID, subject::GPU_ID] {
+        let model = ModelSpec { size: s, ..*spec(id).unwrap() };
+        let p = on_tract(&model, &path).predict(&synthetic(s, s), s, s).unwrap().expect("a clear subject");
+        for (i, v) in p.iter().enumerate() {
+            let want = if subject(i) { sigmoid(2.0) } else { sigmoid(-2.0) };
+            assert!((v - want).abs() < 0.02, "{id}: {v} at {i}, want {want}");
+        }
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn birefnet_needs_onnx_runtime_and_says_why_without_it() {
+    let dir = temp_models();
+    let path = picked(&dir, "sigmoid.onnx", Some((8, 8)), Out::Map);
+    let model = ModelSpec { size: 8, ..*spec(subject::CPU_ID).unwrap() };
+    match (ort::runtime(), Segmenter::load(&model, &path)) {
+        (None, Err(e)) => assert!(format!("{e:#}").contains("ONNX Runtime"), "{e:#}"),
+        (None, Ok(_)) => panic!("BiRefNet ran without ONNX Runtime"),
+        (Some(_), loaded) => assert!(loaded.is_ok(), "ONNX Runtime opens a plain model"),
+    }
+    assert_eq!(masking_unavailable().is_some(), ort::runtime().is_none());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1266,55 +1255,59 @@ fn bg_real_model_compatibility() {
         ("isnet-general-use.onnx", 1024, true, Task::Subject),
         ("u2netp.onnx", 320, false, Task::Subject),
         ("modnet.onnx", 512, false, Task::Subject),
-        ("inspyrenet-swinb-plus-ultra.onnx", 1024, false, Task::Subject),
-        ("birefnet-lite.onnx", 1024, false, Task::Subject),
         ("pp_mobileseg_base_ade20k_512.onnx", 512, false, spec("sky-mobileseg").unwrap().task),
         ("depth_anything_v2_vits_dynamic.onnx", 518, false, Task::Depth),
     ] {
-        let model = ModelSpec { id: file, file, size, isnet, task, ..*tier_spec(false) };
+        let model = ModelSpec { id: file, file, size, isnet, task, ..*Group::Depth.official() };
         Segmenter::load(&model, &dir.join(file)).unwrap_or_else(|e| panic!("{file}: {e:#}"));
     }
 }
 
+/// A models folder from the Fast / Better Quality tiers: the saved tier and the old files are
+/// left alone and the Subject function is served by BiRefNet fp16 once it is installed.
 #[test]
-fn bg_subject_group_uses_chosen_tier_for_all_callers() {
+fn an_old_tier_choice_and_old_files_map_to_the_new_subject_model() {
     let dir = temp_models();
-    for better in [false, true] {
-        std::fs::write(model_path(&dir, tier_spec(better)), b"installed").unwrap();
+    std::fs::write(dir.join("segmentation/subject-tier.txt"), b"better").unwrap();
+    for old in ["inspyrenet-swinb-plus-ultra.onnx", "birefnet-lite.onnx"] {
+        std::fs::write(companion_path(&dir, old), b"installed").unwrap();
     }
-    assert_eq!(Group::Subject.in_use(&dir), Some(InUse::Official(tier_spec(false))));
-    set_subject_quality(&dir, true);
-    assert_eq!(Group::Subject.in_use(&dir), Some(InUse::Official(tier_spec(true))));
-    set_subject_quality(&dir, false);
-    assert_eq!(Group::Subject.in_use(&dir), Some(InUse::Official(tier_spec(false))));
+    assert!(Group::Subject.in_use(&dir).is_none(), "the old tiers' files serve nothing");
+    assert!(shared(&dir).unwrap().is_none() && shared_subject(&dir).unwrap().is_none());
+    let birefnet = spec(subject::CPU_ID).unwrap();
+    std::fs::write(model_path(&dir, birefnet), b"installed").unwrap();
+    assert_eq!(Group::Subject.in_use(&dir), Some(InUse::Official(birefnet)));
+    assert_eq!(subject::spec_for(&dir), birefnet);
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The Subject files are Greycard's `SUBJECT` and `SUBJECT_WEBGPU`, byte for byte
+/// (`crates/greycard-ai/src/registry.rs` at 808317f7).
 #[test]
-fn the_subject_function_uses_whichever_tier_is_installed() {
-    let (fast, better) = (tier_spec(false), tier_spec(true));
-    for (installed, chosen) in [(better, false), (fast, true)] {
-        let dir = temp_models();
-        std::fs::write(model_path(&dir, installed), b"installed").unwrap();
-        set_subject_quality(&dir, chosen);
-        assert_eq!(Group::Subject.in_use(&dir), Some(InUse::Official(installed)), "chosen better: {chosen}");
-        let _ = std::fs::remove_dir_all(dir);
+fn the_subject_files_are_greycards() {
+    let pinned = |id: &str| {
+        let s = spec(id).unwrap();
+        (s.url, s.bytes, s.sha256)
+    };
+    assert_eq!(
+        pinned(subject::CPU_ID),
+        (
+            "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx",
+            114_538_221,
+            "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402",
+        )
+    );
+    assert_eq!(
+        pinned(subject::GPU_ID),
+        (
+            "https://huggingface.co/jessolmstead/BiRefNet_lite-ONNX-webgpu/resolve/0333e93b8f3f76f89ae7c6942b0d53ac1ed21318/model_fp16_webgpu.onnx",
+            113_778_088,
+            "0a019d6ba73c9cedc9a251f8c9390b196ff6399acd281a2872692861abbd78c2",
+        )
+    );
+    for removed in ["inspyrenet", "birefnet-lite"] {
+        assert!(spec(removed).is_none(), "{removed} is still listed");
     }
-}
-
-#[test]
-fn the_subject_tier_choice_is_kept_in_the_models_folder() {
-    let dir = temp_models();
-    for better in [false, true] {
-        std::fs::write(model_path(&dir, tier_spec(better)), b"installed").unwrap();
-    }
-    set_subject_quality(&dir, true);
-    assert_eq!(std::fs::read_to_string(dir.join("segmentation/subject-tier.txt")).unwrap(), "better");
-    // a later run (nothing remembered in memory) reads it back
-    SUBJECT_QUALITY.lock().unwrap().retain(|(d, _)| *d != dir);
-    assert!(subject_quality(&dir));
-    assert_eq!(Group::Subject.in_use(&dir), Some(InUse::Official(tier_spec(true))));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // threading: shared pool and cancel
@@ -1373,13 +1366,23 @@ fn on_tract(spec: &ModelSpec, path: &Path) -> Segmenter {
     Segmenter::load_cfg_with(Config::of_spec(spec), |onnx| onnx.model_for_path(path)).unwrap()
 }
 
-/// A Fast-tier style segmenter (probability output) over the conv net, on tract.
+/// A subject segmenter with probability output over the conv net, on tract.
 fn conv_segmenter(dir: &Path, s: u64, channels: u64, layers: usize) -> Segmenter {
     let p = dir.join("picked").join(format!("conv-{s}-{channels}-{layers}.onnx"));
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(&p, conv_onnx(s, channels, layers)).unwrap();
-    let model = ModelSpec { size: s as usize, ..*tier_spec(false) };
-    on_tract(&model, &p)
+    let cfg = Config {
+        id: "conv".into(),
+        size: s as usize,
+        norm: Norm::ImageNet,
+        task: Task::Subject,
+        post: Post::Probability,
+        activation: Activation::Probability,
+        metric: false,
+        keeps_aspect: false,
+        onnx_only: false,
+    };
+    Segmenter::load_cfg_with(cfg, |onnx| onnx.model_for_path(&p)).unwrap()
 }
 
 fn test_photo(w: usize, h: usize) -> Vec<u8> {

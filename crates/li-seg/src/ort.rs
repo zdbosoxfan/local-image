@@ -142,6 +142,12 @@ impl Provider {
     }
 }
 
+/// `given` without Core ML, for a model its provider cannot take: its static shapes send a free
+/// size to the CPU, and its ML Program builder refuses BiRefNet's dilated convolutions.
+pub(crate) fn without_core_ml(given: &[Provider]) -> Vec<Provider> {
+    given.iter().copied().filter(|p| *p != Provider::CoreMl).collect()
+}
+
 /// The loaded library.
 pub(crate) struct Runtime {
     api: Api,
@@ -159,27 +165,26 @@ unsafe impl Sync for Runtime {}
 /// The process's ONNX Runtime, found and loaded on first use; `None` when there is none to use
 /// (said once in the log).
 pub(crate) fn runtime() -> Option<&'static Runtime> {
-    static RUNTIME: OnceLock<Option<Runtime>> = OnceLock::new();
-    RUNTIME
-        .get_or_init(|| {
-            let loaded = probe().and_then(|path| Runtime::load(&path).map_err(|e| Unavailable::WouldNotLoad { path, why: format!("{e:#}") }));
-            match loaded {
-                Ok(rt) => Some(rt),
-                Err(Unavailable::Off) => {
-                    log::debug!("{}; the AI models run on tract", Unavailable::Off);
-                    None
-                }
-                Err(why @ Unavailable::NotFound(_)) => {
-                    log::info!("{why}; the AI models run on tract");
-                    None
-                }
-                Err(why) => {
-                    log::warn!("{why}; the AI models run on tract");
-                    None
-                }
-            }
-        })
-        .as_ref()
+    loaded().as_ref().ok()
+}
+
+/// The process's ONNX Runtime for a model that runs on nothing else, or why there is none.
+pub(crate) fn required() -> Result<&'static Runtime> {
+    loaded().as_ref().map_err(|why| anyhow!("{why}"))
+}
+
+fn loaded() -> &'static Result<Runtime, Unavailable> {
+    static RUNTIME: OnceLock<Result<Runtime, Unavailable>> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        let loaded = probe().and_then(|path| Runtime::load(&path).map_err(|e| Unavailable::WouldNotLoad { path, why: format!("{e:#}") }));
+        match &loaded {
+            Ok(_) => {}
+            Err(Unavailable::Off) => log::debug!("{}; the AI models run on tract", Unavailable::Off),
+            Err(why @ Unavailable::NotFound(_)) => log::info!("{why}; the AI models run on tract"),
+            Err(why) => log::warn!("{why}; the AI models run on tract"),
+        }
+        loaded
+    })
 }
 
 /// `Err` with ONNX Runtime's message when `status` is one.
