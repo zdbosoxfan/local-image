@@ -87,9 +87,7 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, m: &Mask, k: 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let id = |what: &str| format!("{what}:{}:{k}", m.id);
                 if icon_button(ui, &id("maskShapeDelete"), Icon::Close, vec2(22.0, 22.0), false, true, "Delete component").clicked() {
-                    super::put_down(app, ui.ctx());
-                    app.ui.mask.chosen_component = None;
-                    let _ = app.run("mask.component", json!({"id": m.id, "component": k, "action": "delete"}));
+                    delete(app, ui.ctx(), m.id, k);
                     return;
                 }
                 if icon_button(ui, &id("maskShapeInvert"), Icon::Invert, vec2(22.0, 22.0), c.invert, true, "Invert component").clicked() {
@@ -129,6 +127,15 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, m: &Mask, k: 
             });
         });
     });
+}
+
+/// Delete component `k` of mask `mask`: the tool in hand goes down first, as Esc puts it down.
+pub(super) fn delete(app: &mut LightcraftApp, ctx: &egui::Context, mask: u32, k: usize) {
+    super::put_down(app, ctx);
+    app.ui.mask.chosen_component = None;
+    if let Err(e) = app.run("mask.component", json!({"id": mask, "component": k, "action": "delete"})) {
+        app.toast_error(ctx, e);
+    }
 }
 
 /// A row's state that a click acts on, drawn as `icon` in `colour`: the failed-for-good triangle

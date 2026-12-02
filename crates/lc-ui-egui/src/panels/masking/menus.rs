@@ -8,7 +8,7 @@ use super::OVERLAY_COLORS;
 use super::add::{AddTo, menu};
 use crate::LightcraftApp;
 use crate::theme::Tokens;
-use crate::widgets::{checkbox, color_swatch};
+use crate::widgets::{checkbox, color_swatch, register};
 
 /// One row of a menu, in the app's menu style.
 fn item(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
@@ -132,8 +132,10 @@ pub(super) fn component_row_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, mas
     } else {
         li_i18n::tr_format!("Delete \"{label}\"", label = label)
     };
-    if item(ui, &del, true).clicked() {
-        let _ = app.run("mask.component", json!({"id": mask, "component": k, "action": "delete"}));
+    let r = item(ui, &del, true);
+    register(ui.ctx(), "maskComp:delete", r.rect);
+    if r.clicked() {
+        super::components::delete(app, ui.ctx(), mask, k);
         ui.close();
     }
 }

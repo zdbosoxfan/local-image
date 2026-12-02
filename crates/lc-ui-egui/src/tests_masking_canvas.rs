@@ -436,3 +436,31 @@ fn the_brush_from_add_shape_paints_the_shape_its_op_makes() {
     assert_eq!(comps.len(), 2, "{comps:?}");
     assert!(comps[1].op == MaskOp::Intersect && matches!(&comps[1].shape, MaskShape::Brush { strokes } if strokes.len() == 1), "{comps:?}");
 }
+
+fn click_widget(h: &mut Headless, id: &str) {
+    let r = h.request("ui.clickWidget", json!({"id": id}), T);
+    assert_eq!(r["ok"], true, "{id}: {r}");
+    h.step();
+}
+
+/// A component deleted from its row's menu puts the tool in hand down first, as its × does: Esc
+/// afterwards brings nothing back.
+#[test]
+fn deleting_a_component_from_its_menu_puts_the_tool_down() {
+    let mut h = canvas(RightPanel::Masking);
+    exec(&mut h, "mask.add", json!({"kind": "radial", "center": [0.3, 0.4], "rx": 0.1, "ry": 0.1}));
+    exec(&mut h, "mask.addComponent", json!({"kind": "radial", "op": "add", "center": [0.7, 0.4], "rx": 0.1, "ry": 0.1}));
+    h.step();
+    let id = h.app.session.active_mask.expect("the mask");
+    pick_shape(&mut h, "linear");
+    assert_eq!(h.app.ui.tool, "linear");
+    let row = h.app.widgets.iter().rev().find(|(w, _)| *w == format!("maskShape:{id}:0")).expect("the first row").1;
+    let r = h.request("ui.click", json!({"x": row.center().x, "y": row.center().y, "button": "right"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    click_widget(&mut h, "maskComp:delete");
+    key(&mut h, "Escape", false);
+    let comps = develop(&h).masks[0].components.clone();
+    assert_eq!(comps.len(), 1, "{comps:?}");
+    assert!(matches!(&comps[0].shape, MaskShape::Radial { center, .. } if center.x > 0.5), "the deleted one stays deleted: {comps:?}");
+}
