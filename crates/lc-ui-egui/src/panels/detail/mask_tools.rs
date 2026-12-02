@@ -556,7 +556,7 @@ fn pick(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: 
     }
 }
 
-/// Whether the dragged box `b` is to be asked for now: no request for the Object is on its way,
+/// Whether to ask for the dragged box `b` now: no request for the Object is on its way,
 /// and the box moved more than [`BOX_RESEND`] from the last one asked for.
 fn box_due(app: &LightcraftApp, d: &DevelopSettings, map: &CanvasMap, b: [Point; 2]) -> bool {
     let Some(m) = d.masks.iter().find(|m| Some(m.id) == app.session.active_mask) else { return false };
