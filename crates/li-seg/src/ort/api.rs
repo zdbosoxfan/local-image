@@ -51,6 +51,8 @@ pub(crate) const UINT8: c_int = 2;
 pub(crate) const INT64: c_int = 7;
 /// `ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL`.
 pub(crate) const BOOL: c_int = 9;
+/// `ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16`.
+pub(crate) const FLOAT16: c_int = 10;
 /// `OrtArenaAllocator`.
 pub(crate) const ARENA: c_int = 1;
 /// `OrtMemTypeDefault`.

@@ -30,6 +30,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, ensure};
 use api::{Api, OrtEnv, OrtSession, OrtSessionOptions, OrtTensorTypeAndShapeInfo, OrtTypeInfo, OrtValue, Status};
 use lightcraft_sysmem::jobs::Cancelled;
+use tract_onnx::prelude::f16;
 
 /// Names the library to load (`off`: run everything on tract).
 pub(crate) const ENV: &str = "LOCAL_IMAGE_ORT_DYLIB";
@@ -386,6 +387,7 @@ pub(crate) struct Input<'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum Data<'a> {
     F32(&'a [f32]),
+    F16(&'a [f16]),
     U8(&'a [u8]),
     Bool(&'a [bool]),
     I64(&'a [i64]),
@@ -395,6 +397,7 @@ impl Data<'_> {
     fn element(self) -> c_int {
         match self {
             Self::F32(_) => api::FLOAT,
+            Self::F16(_) => api::FLOAT16,
             Self::U8(_) => api::UINT8,
             Self::Bool(_) => api::BOOL,
             Self::I64(_) => api::INT64,
@@ -404,6 +407,7 @@ impl Data<'_> {
     fn len(self) -> usize {
         match self {
             Self::F32(d) => d.len(),
+            Self::F16(d) => d.len(),
             Self::U8(d) => d.len(),
             Self::Bool(d) => d.len(),
             Self::I64(d) => d.len(),
@@ -414,6 +418,7 @@ impl Data<'_> {
     fn raw(self) -> (*const c_void, usize) {
         match self {
             Self::F32(d) => (d.as_ptr().cast(), size_of_val(d)),
+            Self::F16(d) => (d.as_ptr().cast(), size_of_val(d)),
             Self::U8(d) => (d.as_ptr().cast(), size_of_val(d)),
             Self::Bool(d) => (d.as_ptr().cast(), size_of_val(d)),
             Self::I64(d) => (d.as_ptr().cast(), size_of_val(d)),
@@ -428,7 +433,7 @@ pub(crate) struct Tensor<'a> {
     pub shape: &'a [i64],
 }
 
-/// One of a model's `f32` outputs.
+/// One of a model's outputs, in `f32` (an `f16` one widened).
 pub(crate) struct Output {
     pub shape: Vec<usize>,
     pub data: Vec<f32>,
@@ -457,13 +462,15 @@ struct Raw {
 }
 
 /// A model open in ONNX Runtime. It moves to the CPU, for good, when another provider fails a
-/// run or returns a value that is not finite, and is opened again when the power source changes
-/// its [`threads`].
+/// run or returns a value that is not finite, if the CPU was among the providers it was offered,
+/// and is opened again when the power source changes its [`threads`].
 pub(crate) struct Session {
     rt: &'static Runtime,
     label: String,
     path: PathBuf,
     optimise: Optimise,
+    /// The CPU was offered: a failure on another provider moves the model there.
+    cpu: bool,
     open: RwLock<Raw>,
     timed: AtomicBool,
 }
@@ -504,7 +511,10 @@ impl Session {
         let threads = threads(lightcraft_sysmem::power::conserving());
         for &provider in providers {
             match Raw::open(rt, &path, provider, threads, optimise) {
-                Ok(raw) => return Ok(Self { rt, label: label.to_owned(), path, optimise, open: RwLock::new(raw), timed: AtomicBool::new(false) }),
+                Ok(raw) => {
+                    let cpu = providers.contains(&Provider::Cpu);
+                    return Ok(Self { rt, label: label.to_owned(), path, optimise, cpu, open: RwLock::new(raw), timed: AtomicBool::new(false) });
+                }
                 Err(e) => {
                     log::info!("{label}: {} could not open it: {e:#}", provider.name());
                     failed = e;
@@ -536,20 +546,28 @@ impl Session {
         self.open.read().unwrap_or_else(PoisonError::into_inner).input_dims.get(index).cloned().unwrap_or_default()
     }
 
-    /// Runs the model on `inputs` (in the model's order) for its first output. `stop()` is asked
-    /// while it runs, and `true` ends the run with [`Cancelled`].
+    /// Runs the model on `inputs` (in the model's order) for its first output, each taken to
+    /// `f16` where the graph takes that. `stop()` is asked while it runs, and `true` ends the run
+    /// with [`Cancelled`].
     pub(crate) fn run(&self, inputs: &[Input<'_>], stop: &dyn Fn() -> bool) -> Result<Output> {
-        let (names, first) = {
+        let (names, types, first) = {
             let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
-            (open.inputs.iter().map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>(), open.output.clone())
+            (open.inputs.iter().map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>(), open.input_types.clone(), open.output.clone())
         };
         ensure!(inputs.len() == names.len(), "the model takes {} inputs, not {}", names.len(), inputs.len());
-        let tensors: Vec<Tensor<'_>> = inputs.iter().zip(&names).map(|(i, name)| Tensor { name, data: Data::F32(i.data), shape: i.shape }).collect();
+        let halves: Vec<Option<Vec<f16>>> =
+            inputs.iter().zip(&types).map(|(i, &t)| (t == api::FLOAT16).then(|| i.data.iter().map(|&v| f16::from_f32(v)).collect())).collect();
+        let tensors: Vec<Tensor<'_>> = inputs
+            .iter()
+            .zip(&names)
+            .zip(&halves)
+            .map(|((i, name), half)| Tensor { name, data: half.as_deref().map_or(Data::F32(i.data), Data::F16), shape: i.shape })
+            .collect();
         self.run_named(&tensors, &[&first], stop)?.pop().context("the model returned nothing")
     }
 
-    /// Runs the model on `inputs`, one for each of its inputs by name, for the `f32` outputs named
-    /// `outputs`, in that order. `stop()` is asked while it runs, and `true` ends the run with [`Cancelled`].
+    /// Runs the model on `inputs`, one for each of its inputs by name, for the `f32` or `f16`
+    /// outputs named `outputs`, in that order. `stop()` is asked while it runs, and `true` ends the run with [`Cancelled`].
     pub(crate) fn run_named(&self, inputs: &[Tensor<'_>], outputs: &[&CStr], stop: &dyn Fn() -> bool) -> Result<Vec<Output>> {
         let started = Instant::now();
         let threads = threads(lightcraft_sysmem::power::conserving());
@@ -566,7 +584,7 @@ impl Session {
         };
         let (out, provider) = match ran {
             Ok(out) => (out, provider),
-            Err(e) if provider == Provider::Cpu || crate::is_cancelled(&e) => return Err(e),
+            Err(e) if provider == Provider::Cpu || !self.cpu || crate::is_cancelled(&e) => return Err(e),
             Err(e) => {
                 log::warn!("{}: {} failed it ({e:#}); it runs on the CPU from now on", self.label, provider.name());
                 self.reopen(true, threads)?;
@@ -663,7 +681,7 @@ impl Session {
     }
 }
 
-/// An output tensor's shape and `f32` values.
+/// An output tensor's shape and values, an `f16` one widened to `f32`.
 fn read_f32(api: Api, out: &Owned<OrtValue>, name: &CStr) -> Result<Output> {
     let name = name.to_string_lossy();
     ensure!(!out.ptr.is_null(), "the model returned nothing for {name}");
@@ -672,14 +690,21 @@ fn read_f32(api: Api, out: &Owned<OrtValue>, name: &CStr) -> Result<Output> {
     check(api, unsafe { api.tensor_type_and_shape(out.ptr, &mut info) })?;
     let info = Owned::new(api, info, Api::release_tensor_type_and_shape_info);
     let (element, dims) = tensor_shape(api, info.ptr)?;
-    ensure!(element == api::FLOAT, "the model's output {name} is not float32");
+    ensure!(element == api::FLOAT || element == api::FLOAT16, "the model's output {name} is not float32 or float16");
     let shape: Vec<usize> = dims.iter().map(|&d| usize::try_from(d)).collect::<Result<_, _>>().context("a negative output dimension")?;
     let len = shape.iter().product();
     let mut data = null_mut::<c_void>();
     check(api, unsafe { api.tensor_mutable_data(out.ptr, &mut data) })?;
     ensure!(len == 0 || !data.is_null(), "the model's output {name} has no data");
-    // SAFETY: a float32 tensor of `len` values, alive until `out` drops.
-    let data = if len == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(data.cast::<f32>(), len) }.to_vec() };
+    let data = if len == 0 {
+        Vec::new()
+    } else if element == api::FLOAT16 {
+        // SAFETY: a float16 tensor of `len` values, alive until `out` drops.
+        unsafe { std::slice::from_raw_parts(data.cast::<f16>(), len) }.iter().map(|v| v.to_f32()).collect()
+    } else {
+        // SAFETY: a float32 tensor of `len` values, alive until `out` drops.
+        unsafe { std::slice::from_raw_parts(data.cast::<f32>(), len) }.to_vec()
+    };
     Ok(Output { shape, data })
 }
 
