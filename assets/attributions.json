@@ -152,6 +152,20 @@
         },
         {
           "name": "Greycard",
+          "used_for": "The ONNX Runtime library the packages ship: pyke's pinned archives, the raw LZMA2 tar unpacking, and the per-platform link that exports OrtGetApiBase alone, with its tests. Local deviation: Python on pinned_fetch.py, files copied rather than linked, and the Visual C++ runtime copied beside it on Windows.",
+          "upstream": "crates/ort-dylib/src/main.rs",
+          "commit": "cb140e96970dd7dfbc49be5824ccb0f8d38df6df",
+          "ours": "scripts/ort_runtime.py, scripts/tests/test_ort_runtime.py",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/cb140e96970dd7dfbc49be5824ccb0f8d38df6df/crates/ort-dylib/src/main.rs"
+        },
+        {
+          "name": "Greycard",
           "used_for": "Which BiRefNet lite file Subject uses (what is installed first; the GPU rewrite where a GPU provider runs it), that it is never offered Core ML, and the tests of that choice.",
           "upstream": "crates/greycard-ai/src/subject.rs",
           "commit": "f6d2ca2089c1a67ec7ffa932d1722b8a11e91638",
@@ -191,20 +205,6 @@
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/9bc87e271289944dd2cceae77ac08200dbe5e585/crates/greycard-ai/src/fill.rs"
-        },
-        {
-          "name": "Greycard",
-          "used_for": "The ONNX Runtime library the packages ship: pyke's pinned archives, the raw LZMA2 tar unpacking, and the per-platform link that exports OrtGetApiBase alone, with its tests. Local deviation: Python on pinned_fetch.py, files copied rather than linked, and the Visual C++ runtime copied beside it on Windows.",
-          "upstream": "crates/ort-dylib/src/main.rs",
-          "commit": "cb140e96970dd7dfbc49be5824ccb0f8d38df6df",
-          "ours": "scripts/ort_runtime.py, scripts/tests/test_ort_runtime.py",
-          "licence": "GPL-3.0-or-later",
-          "licence_files": [
-            "licenses/greycard-LICENSE",
-            "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
-          ],
-          "url": "https://github.com/jessolmstead/greycard/blob/cb140e96970dd7dfbc49be5824ccb0f8d38df6df/crates/ort-dylib/src/main.rs"
         },
         {
           "name": "Greycard",
@@ -376,34 +376,6 @@
         },
         {
           "name": "Greycard",
-          "used_for": "SAM 3 by a phrase from a fixed table on ONNX Runtime: the phrase table format, the encoder and decoder contract, the union over the cut, and Pillow's bilinear squash to the model's square. Local deviation: no crop cascade (iris, lips, teeth) and no telling people apart; a part is asked of the whole picture.",
-          "upstream": "crates/greycard-ai/src/sam3.rs",
-          "commit": "dd99695d0fc9d3a91f73db1bffd293205f0a858b",
-          "ours": "crates/li-seg/src/sam3.rs",
-          "licence": "GPL-3.0-or-later (its resample, from Pillow: MIT-CMU, notice kept)",
-          "licence_files": [
-            "licenses/greycard-LICENSE",
-            "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
-          ],
-          "url": "https://github.com/jessolmstead/greycard/blob/dd99695d0fc9d3a91f73db1bffd293205f0a858b/crates/greycard-ai/src/sam3.rs"
-        },
-        {
-          "name": "Greycard",
-          "used_for": "The resample test's expected bytes (Pillow 12.3's bilinear resize).",
-          "upstream": "crates/greycard-ai/src/sam3.rs",
-          "commit": "dd99695d0fc9d3a91f73db1bffd293205f0a858b",
-          "ours": "crates/li-seg/src/sam3/tests.rs",
-          "licence": "GPL-3.0-or-later",
-          "licence_files": [
-            "licenses/greycard-LICENSE",
-            "licenses/greycard-NOTICE.md",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
-          ],
-          "url": "https://github.com/jessolmstead/greycard/blob/dd99695d0fc9d3a91f73db1bffd293205f0a858b/crates/greycard-ai/src/sam3.rs"
-        },
-        {
-          "name": "Greycard",
           "used_for": "The learned raw denoise's wrapper: phase-keeping tiles and mirrors, the Bayer packing, the X-Trans canonical phase and the plausibility check. Local deviation: ONNX Runtime through src/ort.rs with one tiling on every provider; the samples come before white balance with the gains beside them and the answer goes back before it; no fp16 Core ML files and no result cache.",
           "upstream": "crates/greycard-ai/src/denoise.rs",
           "commit": "9099a154516e3a81d3bf9f1c107277eee4a43702",
@@ -473,8 +445,36 @@
           "url": "https://github.com/jessolmstead/greycard/blob/55434ff1b22ab872396debf201755597ae3eeb53/crates/greycard-ai/src/registry.rs"
         },
         {
+          "name": "Greycard",
+          "used_for": "SAM 3 by a phrase from a fixed table on ONNX Runtime: the phrase table format, the encoder and decoder contract, the union over the cut, and Pillow's bilinear squash to the model's square. Local deviation: no crop cascade (iris, lips, teeth) and no telling people apart; a part is asked of the whole picture.",
+          "upstream": "crates/greycard-ai/src/sam3.rs",
+          "commit": "dd99695d0fc9d3a91f73db1bffd293205f0a858b",
+          "ours": "crates/li-seg/src/sam3.rs",
+          "licence": "GPL-3.0-or-later (its resample, from Pillow: MIT-CMU, notice kept)",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/dd99695d0fc9d3a91f73db1bffd293205f0a858b/crates/greycard-ai/src/sam3.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The resample test's expected bytes (Pillow 12.3's bilinear resize).",
+          "upstream": "crates/greycard-ai/src/sam3.rs",
+          "commit": "dd99695d0fc9d3a91f73db1bffd293205f0a858b",
+          "ours": "crates/li-seg/src/sam3/tests.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/dd99695d0fc9d3a91f73db1bffd293205f0a858b/crates/greycard-ai/src/sam3.rs"
+        },
+        {
           "name": "darktable-ai",
-          "used_for": "AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai.",
+          "used_for": "AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai, and Greycard's learned raw denoise ([greycard]).",
           "upstream": "models/rawdenoise-nind/demo.py (local deviation: no CPU whole-image tiler; the tiling and gain matching are in run_tiled_channels, axis_weight, match_gain and match_variant_gain)",
           "commit": "f1a46e2d3feebc917a94f14705d128316fcf8114",
           "ours": "crates/li-seg/src/denoise.rs",
@@ -21067,20 +21067,6 @@
       "intro": "Downloaded only when you ask for them, never shipped with Local Image. Each model keeps its own licence.",
       "entries": [
         {
-          "name": "EoMT-S",
-          "author": "EoMT, Mobile Perception Systems Lab at TU/e; DINOv2 backbone Apache-2.0, Meta; ONNX export by Greycard",
-          "used_for": "Sky and Landscape masks: Select Sky and the Library's Sky and Landscape masks.",
-          "licence": "MIT",
-          "url": "https://huggingface.co/jessolmstead/greycard-sky"
-        },
-        {
-          "name": "SAM 2.1 Hiera small",
-          "author": "SAM 2.1, Meta; ONNX export by onnx-community",
-          "used_for": "Object selection: click an object or drag a box around it; it also traces the sky's outline.",
-          "licence": "Apache-2.0",
-          "url": "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX"
-        },
-        {
           "name": "BiRefNet lite",
           "author": "BiRefNet, ZhengPeng7; ONNX export by onnx-community",
           "used_for": "Subject masks: Select Subject and Remove Background.",
@@ -21093,6 +21079,20 @@
           "used_for": "Subject masks: Select Subject and Remove Background.",
           "licence": "MIT",
           "url": "https://huggingface.co/jessolmstead/BiRefNet_lite-ONNX-webgpu"
+        },
+        {
+          "name": "EoMT-S",
+          "author": "EoMT, Mobile Perception Systems Lab at TU/e; DINOv2 backbone Apache-2.0, Meta; ONNX export by Greycard",
+          "used_for": "Sky and Landscape masks: Select Sky and the Library's Sky and Landscape masks.",
+          "licence": "MIT",
+          "url": "https://huggingface.co/jessolmstead/greycard-sky"
+        },
+        {
+          "name": "SAM 2.1 Hiera small",
+          "author": "SAM 2.1, Meta; ONNX export by onnx-community",
+          "used_for": "Object selection: click an object or drag a box around it; it also traces the sky's outline.",
+          "licence": "Apache-2.0",
+          "url": "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX"
         },
         {
           "name": "Depth Anything V2 Small",
