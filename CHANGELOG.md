@@ -61,11 +61,27 @@ All notable changes to Local Image are recorded here. The format follows
   photo, refined at the photo's own pixels, with the outline traced by SAM 2.1 when it is
   installed. The PP-MobileSeg download is no longer used: download Sky Selection again in Local AI.
   Without ONNX Runtime the sky tools say so instead of running.
-- Describe in the Masking panel is in every build and selects people and their parts: the whole
-  person, face, facial skin, eyebrows, eyes, skin, hair, hands, top, bottoms, shoes or all
-  clothing, from a Parts menu or by name, with Greycard's export of SAM 3 (about 1 GB, the People
-  Selection download) on ONNX Runtime. Other descriptions, such as "the red car" or "sky", are
-  refused with the parts listed; older Describe masks keep their stored selection.
+- The Masking panel follows Greycard's: the mask list stays at the top, then the chosen mask, its
+  shapes (each with an on/off dot, and a retry when its model run failed) and one Add Shape menu
+  with drawn shapes, AI shapes (People and Landscape as submenus) and ranges, under Add, Subtract
+  and Intersect for the next shape. The layer bar's + and Mask menus list the same shapes.
+- People in the Masking panel is in every build and selects people and their parts on everyone in
+  the photo: the whole person, face, facial skin, eyebrows, eyes, iris, lips, teeth, skin, hair,
+  hands, top, bottoms, shoes or all clothing, with Greycard's export of SAM 3 (about 1 GB, the
+  People download) on ONNX Runtime. Iris, lips and teeth land as zoomed-in patches. Free-text
+  Describe is gone; older Describe masks keep their stored selection.
+- Object masks run SAM 2.1 in every build: clicks and dragged boxes, a dragged box one undo step.
+  Pick Sky corrects a Sky with clicks. The SAM 3 download for Object masks and its
+  `segment.model.*` commands are gone; Preferences › AI › On-device Tools offers to remove the
+  model files the new models replaced, and downloads every masking model at once.
+- A masking model that is missing is offered in one download sheet that gives its size, licence
+  (with a link to its terms), folder and speed on the CPU. Not Now adds the shape selecting
+  nothing. The status line under Add Shape says what is being found, where it ran and how long it
+  took, and a run that fails is retried quietly up to three times. AI masks read the photo before
+  Remove.
+- K, M and Shift+M start a new mask in the Masking panel with the brush or a gradient in hand;
+  Esc or Enter puts it down, and a mask nothing was placed in goes again. Capture One's E erases on
+  the chosen mask.
 - Local Image ships ONNX Runtime 1.28 beside the app and runs its masking models and AI Remove on
   it, on the GPU where it can (Core ML or WebGPU on a Mac, CUDA or WebGPU on Linux, WebGPU on
   Windows). The Windows x86 and ARM64 packages, Intel Macs and x86-64 processors without AVX2,
