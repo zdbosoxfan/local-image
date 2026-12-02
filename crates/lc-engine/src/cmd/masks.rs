@@ -91,14 +91,12 @@ enum Later {
     Nothing,
     /// Background mode: these Object clicks are segmented on the worker.
     Clicks(Vec<Point>, Vec<Point>),
-    /// Background mode: the Describe selection is computed first; the mask is added when found.
-    Text(String),
 }
 
-/// Compute the segmentation of a new AI shape (Object with clicks, Prompt) — or, in background
-/// mode, say what to queue. An Object without clicks stays empty until the photo is clicked
-/// (the photo is analyzed meanwhile); a Prompt that matches nothing is an error. Shapes given
-/// with their `seg` need no model.
+/// Compute the segmentation of a new Object shape with clicks — or, in background mode, say what
+/// to queue. An Object without clicks stays empty until the photo is clicked (the photo is
+/// analyzed meanwhile). A Prompt is refused here when it names no part or SAM 3 cannot run; the
+/// quick models compute it. Shapes given with their `seg` need no model.
 fn resolve_ai(s: &mut Session, shape: &mut MaskShape, c: &str) -> Result<Later> {
     let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
     let background = s.segmenter.background;
@@ -119,16 +117,9 @@ fn resolve_ai(s: &mut Session, shape: &mut MaskShape, c: &str) -> Result<Later> 
                 s.segment_prepare(id).map_err(ai_err)?;
             }
         }
-        MaskShape::Prompt { text, .. } if background => {
-            s.segmenter.model_dir().map_err(ai_err)?;
-            if text.trim().is_empty() {
-                return Err(ai_err("describe what to select"));
-            }
-            return Ok(Later::Text(text.clone()));
-        }
-        MaskShape::Prompt { text, seg, .. } => {
-            let found = s.segment_text(id, text).map_err(ai_err)?;
-            *seg = Some(found.ok_or_else(|| ai_err(format!("nothing matching “{text}” was found in this photo")))?);
+        MaskShape::Prompt { text, .. } => {
+            let dir = s.quick_seg_dir.as_deref().ok_or_else(|| ai_err("no model folder is set for SAM 3"))?;
+            li_seg::sam3::ready(dir, text).map_err(ai_err)?;
         }
         _ => {}
     }
@@ -204,14 +195,14 @@ pub fn specs() -> Vec<CommandSpec> {
             "Create New Mask",
             [],
             None,
-            "{kind: full|empty|brush|linear|radial|sky|water|foliage|mountain|building|subject|background|depth|luminanceRange|colorRange|object|prompt, ...shape params (start/end, center/rx/ry/angle/feather, lo/hi…; object: points/exclude [[x,y],…]; prompt: text; sky/water/foliage/mountain/building/subject/background/depth/object/prompt: seg? a stored segmentation, no model needed), name?} — object and prompt need the SAM 3 model; in the app a prompt returns {pending} and the mask appears when found. A new model-made mask gets Refine Edges 30",
+            "{kind: full|empty|brush|linear|radial|sky|water|foliage|mountain|building|subject|background|depth|luminanceRange|colorRange|object|prompt, ...shape params (start/end, center/rx/ry/angle/feather, lo/hi…; object: points/exclude [[x,y],…]; prompt: text, parts of people (person, face, skin, hair, top, all clothing…, comma-separated); sky/water/foliage/mountain/building/subject/background/depth/object/prompt: seg? a stored segmentation, no model needed), name?} — object needs the SAM 3 model, prompt the SAM 3 people model on ONNX Runtime; in the app a prompt returns {aiPending} and is filled when found. A new model-made mask gets Refine Edges 30",
             has_active,
             |s, p| {
                 let kind = str_param(p, "kind").unwrap_or("radial").to_string();
                 let mut shape = shape_from(&kind, p, "mask.add")?;
-                // local-image: Subject / Background / Sky / Depth from the quick models when installed.
-                let quick = s.active().map(|id| s.quick_start(id, &mut shape));
                 let later = resolve_ai(s, &mut shape, "mask.add")?;
+                // local-image: Subject / Background / Sky / Depth / Describe from the quick models when installed.
+                let quick = s.active().map(|id| s.quick_start(id, &mut shape));
                 let (prefix, label) = match kind.as_str() {
                     "full" => ("Filled Layer", "New Filled Layer"),
                     "empty" => ("Empty Layer", "New Empty Layer"),
@@ -237,11 +228,6 @@ pub fn specs() -> Vec<CommandSpec> {
                     let number = (1..).find(|n| d.as_ref().is_none_or(|d| !d.masks.iter().any(|m| m.name == format!("{prefix} {n}")))).unwrap();
                     format!("{prefix} {number}")
                 });
-                if let Later::Text(text) = &later {
-                    let id = s.active().ok_or_else(|| bad("mask.add", "no active photo"))?;
-                    s.segment_text_later(id, None, "add", Some(name), text).map_err(ai_err)?;
-                    return Ok(json!({"pending": true}));
-                }
                 let next = s.active().and_then(|id| s.develop_of(id)).map(|d| d.next_mask_id()).unwrap_or(1);
                 let refine = if crate::quickseg::is_model_mask(&shape) { crate::quickseg::MODEL_EDGE_REFINE } else { 0.0 };
                 let mut out = masks_edit(s, "mask.add", label, |masks, active| {
@@ -282,13 +268,8 @@ pub fn specs() -> Vec<CommandSpec> {
                     return Err(bad("mask.addComponent", format!("no mask {mid}")));
                 }
                 let mut shape = shape_from(&kind, p, "mask.addComponent")?;
-                let quick = s.quick_start(id, &mut shape);
                 let later = resolve_ai(s, &mut shape, "mask.addComponent")?;
-                if let Later::Text(text) = &later {
-                    let op = p.get("op").and_then(Value::as_str).unwrap_or("add");
-                    s.segment_text_later(id, Some(mid), op, None, text).map_err(ai_err)?;
-                    return Ok(json!({"pending": true}));
-                }
+                let quick = s.quick_start(id, &mut shape);
                 let mut comp = 0;
                 let model_made = crate::quickseg::is_model_mask(&shape);
                 let mut out = masks_edit(s, "mask.addComponent", "Edit Mask", |masks, _| {

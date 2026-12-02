@@ -801,19 +801,19 @@ fn component_row_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, mask: u32, k: 
     }
 }
 
-/// Whether a mask `kind` is offered: Object and Describe need SAM 3, which only some builds
-/// can run.
+/// Whether a mask `kind` is offered: Object needs the candle SAM 3, which only some builds can
+/// run. Describe (SAM 3 on ONNX Runtime) is offered in every build and says why when it can't run.
 pub(crate) fn offered(kind: &str) -> bool {
-    lightcraft_engine::segment::Segmenter::AVAILABLE || !matches!(kind, "object" | "prompt")
+    lightcraft_engine::segment::Segmenter::AVAILABLE || kind != "object"
 }
 
-/// Whether the SAM 3 model is missing in a build that could use it: then the download is
-/// offered (with `then` to start afterwards) instead of starting an AI mask.
-fn needs_model(app: &mut LightcraftApp, kind: &str, op: &str) -> bool {
+/// Whether the SAM 3 model for Object is missing in a build that could use it: then the download
+/// is offered (to start the Object selection combined by `op` afterwards) instead.
+fn needs_model(app: &mut LightcraftApp, op: &str) -> bool {
     let seg = &app.session.segmenter;
     let missing = lightcraft_engine::segment::Segmenter::AVAILABLE && seg.dir.is_some() && !seg.installed();
     if missing {
-        app.offer_sam_download(Some((kind, op)));
+        app.offer_sam_download(Some(("object", op)));
     }
     missing
 }
@@ -821,7 +821,7 @@ fn needs_model(app: &mut LightcraftApp, kind: &str, op: &str) -> bool {
 /// Start an Object selection (SAM 3 clicks): a new mask, or a component of the selected one
 /// combined by `op`; the photo is analyzed meanwhile (in the background).
 pub(crate) fn start_object(app: &mut LightcraftApp, ctx: &egui::Context, op: &str) {
-    if needs_model(app, "object", op) {
+    if needs_model(app, op) {
         return;
     }
     let r =
@@ -835,35 +835,22 @@ pub(crate) fn start_object(app: &mut LightcraftApp, ctx: &egui::Context, op: &st
     }
 }
 
-/// Start an AI mask of `kind` (object|prompt) combined by `op` (new|add|subtract|intersect),
-/// after the model was installed.
-pub(crate) fn begin_ai(app: &mut LightcraftApp, kind: &str, op: &str) -> Result<serde_json::Value, String> {
-    match kind {
-        "object" => {
-            let r = if op == "new" {
-                app.run("mask.add", json!({"kind": "object"}))
-            } else {
-                app.run("mask.addComponent", json!({"op": op, "kind": "object"}))
-            }?;
-            app.ui.tool = "object".into();
-            Ok(r)
-        }
-        _ => {
-            app.ui.describe = Some((op.to_string(), String::new()));
-            Ok(serde_json::Value::Null)
-        }
-    }
+/// Start an Object selection combined by `op` (new|add|subtract|intersect), after the model was
+/// installed.
+pub(crate) fn begin_object(app: &mut LightcraftApp, op: &str) -> Result<serde_json::Value, String> {
+    let r =
+        if op == "new" { app.run("mask.add", json!({"kind": "object"})) } else { app.run("mask.addComponent", json!({"op": op, "kind": "object"})) }?;
+    app.ui.tool = "object".into();
+    Ok(r)
 }
 
 /// Open the Describe field (a new mask, or a component combined by `op`).
 pub(crate) fn start_describe(app: &mut LightcraftApp, op: &str) {
-    if needs_model(app, "prompt", op) {
-        return;
-    }
     app.ui.describe = Some((op.to_string(), String::new()));
 }
 
-/// The Describe field: type what to select ("sky", "the red car") and press Return.
+/// The Describe field: type the parts of people to select ("hair", "top, skin") and press Return,
+/// or pick one from Parts.
 pub(crate) fn describe_field(app: &mut LightcraftApp, ui: &mut egui::Ui, new_mask: bool) {
     let Some((op, mut text)) = app.ui.describe.clone() else { return };
     // a new mask's field sits under the tiles; one that combines, under the selected mask
@@ -879,8 +866,8 @@ pub(crate) fn describe_field(app: &mut LightcraftApp, ui: &mut egui::Ui, new_mas
     ui.label(li_i18n::library::t(prompt));
     let mut submit = false;
     ui.horizontal(|ui| {
-        let r =
-            ui.add(egui::TextEdit::singleline(&mut text).hint_text("e.g. sky · the red car · car, road").desired_width(ui.available_width() - 64.0));
+        let r = ui
+            .add(egui::TextEdit::singleline(&mut text).hint_text("e.g. hair · skin · top, all clothing").desired_width(ui.available_width() - 120.0));
         register(ui.ctx(), "maskDescribe", r.rect);
         if !app.host_modal && !r.has_focus() && !r.lost_focus() && text.is_empty() {
             r.request_focus();
@@ -888,6 +875,18 @@ pub(crate) fn describe_field(app: &mut LightcraftApp, ui: &mut egui::Ui, new_mas
         if !app.host_modal && r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             submit = true;
         }
+        let parts = ui.menu_button(li_i18n::library::t("Parts"), |ui| {
+            for (label, phrase) in li_seg::sam3::PARTS {
+                let b = ui.button(li_i18n::library::t(label));
+                register(ui.ctx(), format!("maskPart:{phrase}"), b.rect);
+                if b.clicked() {
+                    text = phrase.to_string();
+                    submit = true;
+                    ui.close();
+                }
+            }
+        });
+        register(ui.ctx(), "maskDescribeParts", parts.response.rect);
         if text_button(ui, "maskDescribeGo", li_i18n::library::t("Select"), false).clicked() {
             submit = true;
         }
@@ -906,7 +905,7 @@ pub(crate) fn describe_field(app: &mut LightcraftApp, ui: &mut egui::Ui, new_mas
         match r {
             // the mask appears when the model has found it (a detail pass follows)
             Ok(_) => app.ui.describe = None,
-            Err(e) => app.ai_error(ui.ctx(), e, Some(("prompt", op.as_str()))),
+            Err(e) => app.toast_error(ui.ctx(), e),
         }
     }
 }

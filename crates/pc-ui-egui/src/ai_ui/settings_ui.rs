@@ -125,6 +125,7 @@ fn function(group: li_seg::Group) -> (&'static str, &'static str) {
         RawDenoise => ("RAW Denoise", "Reduce noise in raw photos."),
         Remove => ("AI Remove", "Repair brushed areas on this computer, without an AI server."),
         RgbDenoise => ("Photo Denoise", "Reduce noise in JPEG, TIFF and edited photos."),
+        People => ("People Selection", "Select people and parts of them, such as skin, hair or clothing."),
     }
 }
 

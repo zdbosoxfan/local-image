@@ -193,8 +193,9 @@ impl Provider {
     }
 }
 
-/// `given` without Core ML, for a model its provider cannot take: its static shapes send a free
-/// size to the CPU, and its ML Program builder refuses BiRefNet's dilated convolutions.
+/// `given` without Core ML, for the masking models it cannot take: its static shapes send a free
+/// size to the CPU, its ML Program builder refuses BiRefNet's dilated convolutions, and the SAM
+/// models would only gain extra sessions and warm runs at every load.
 pub(crate) fn without_core_ml(given: &[Provider]) -> Vec<Provider> {
     given.iter().copied().filter(|p| *p != Provider::CoreMl).collect()
 }
@@ -385,10 +386,18 @@ fn order(offered: &[Provider], first: Option<Provider>) -> Vec<Provider> {
     out
 }
 
-/// An input tensor's values.
+/// One `f32` input tensor.
+pub(crate) struct Input<'a> {
+    pub data: &'a [f32],
+    pub shape: &'a [i64],
+}
+
+/// An input tensor's values, of any element type a model here takes.
 #[derive(Clone, Copy)]
 pub(crate) enum Data<'a> {
     F32(&'a [f32]),
+    U8(&'a [u8]),
+    Bool(&'a [bool]),
     I64(&'a [i64]),
 }
 
@@ -396,6 +405,8 @@ impl Data<'_> {
     fn element(self) -> c_int {
         match self {
             Self::F32(_) => api::FLOAT,
+            Self::U8(_) => api::UINT8,
+            Self::Bool(_) => api::BOOL,
             Self::I64(_) => api::INT64,
         }
     }
@@ -403,25 +414,31 @@ impl Data<'_> {
     fn len(self) -> usize {
         match self {
             Self::F32(d) => d.len(),
+            Self::U8(d) => d.len(),
+            Self::Bool(d) => d.len(),
             Self::I64(d) => d.len(),
         }
     }
 
-    fn bytes(self) -> (*mut c_void, usize) {
+    /// The values' address and size in bytes.
+    fn raw(self) -> (*const c_void, usize) {
         match self {
-            Self::F32(d) => (d.as_ptr().cast_mut().cast(), size_of_val(d)),
-            Self::I64(d) => (d.as_ptr().cast_mut().cast(), size_of_val(d)),
+            Self::F32(d) => (d.as_ptr().cast(), size_of_val(d)),
+            Self::U8(d) => (d.as_ptr().cast(), size_of_val(d)),
+            Self::Bool(d) => (d.as_ptr().cast(), size_of_val(d)),
+            Self::I64(d) => (d.as_ptr().cast(), size_of_val(d)),
         }
     }
 }
 
-/// One input tensor.
-pub(crate) struct Input<'a> {
+/// One named input tensor of any [`Data`].
+pub(crate) struct Tensor<'a> {
+    pub name: &'a str,
     pub data: Data<'a>,
     pub shape: &'a [i64],
 }
 
-/// One `f32` output tensor.
+/// One of a model's `f32` outputs.
 pub(crate) struct Output {
     pub shape: Vec<usize>,
     pub data: Vec<f32>,
@@ -441,11 +458,12 @@ struct Raw {
     provider: Provider,
     threads: c_int,
     inputs: Vec<CString>,
-    /// Each input's element type (float32 or int64).
+    /// Each input's element type.
     input_types: Vec<c_int>,
     /// Each input's dimensions; -1 for a free one.
     input_dims: Vec<Vec<i64>>,
-    outputs: Vec<CString>,
+    output: CString,
+    output_type: c_int,
 }
 
 /// A model open in ONNX Runtime. It moves to the CPU, for good, when another provider fails a
@@ -470,7 +488,7 @@ fn threads(conserving: bool) -> c_int {
 /// log) when there is no runtime or none takes it: the caller then runs the model on tract.
 pub(crate) fn session(path: PathBuf, label: &str) -> Option<Session> {
     runtime().ok()?;
-    required(path, label, None).inspect_err(|e| log::warn!("{e:#}; running it on tract")).ok()
+    required(path, label, None).and_then(|s| s.float_only().map(|()| s)).inspect_err(|e| log::warn!("{e:#}; running it on tract")).ok()
 }
 
 /// The model at `path` open on ONNX Runtime, trying `first` (a GPU provider, say) before the
@@ -532,17 +550,18 @@ impl Session {
     /// Runs the model on `inputs` (in the model's order) for its first output. `stop()` is asked
     /// while it runs, and `true` ends the run with [`Cancelled`].
     pub(crate) fn run(&self, inputs: &[Input<'_>], stop: &dyn Fn() -> bool) -> Result<Output> {
-        let first = self.open.read().unwrap_or_else(PoisonError::into_inner).outputs[0].clone();
-        Ok(self.run_outputs(inputs, &[first], stop)?.swap_remove(0))
+        let (names, first) = {
+            let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
+            (open.inputs.iter().map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>(), open.output.clone())
+        };
+        ensure!(inputs.len() == names.len(), "the model takes {} inputs, not {}", names.len(), inputs.len());
+        let tensors: Vec<Tensor<'_>> = inputs.iter().zip(&names).map(|(i, name)| Tensor { name, data: Data::F32(i.data), shape: i.shape }).collect();
+        self.run_named(&tensors, &[&first], stop)?.pop().context("the model returned nothing")
     }
 
-    /// [`Session::run`] for the outputs `names`, in that order.
-    pub(crate) fn run_named(&self, inputs: &[Input<'_>], names: &[&str], stop: &dyn Fn() -> bool) -> Result<Vec<Output>> {
-        let names = names.iter().map(|n| CString::new(*n)).collect::<Result<Vec<_>, _>>()?;
-        self.run_outputs(inputs, &names, stop)
-    }
-
-    fn run_outputs(&self, inputs: &[Input<'_>], names: &[CString], stop: &dyn Fn() -> bool) -> Result<Vec<Output>> {
+    /// Runs the model on `inputs`, one for each of its inputs by name, for the `f32` outputs named
+    /// `outputs`, in that order. `stop()` is asked while it runs, and `true` ends the run with [`Cancelled`].
+    pub(crate) fn run_named(&self, inputs: &[Tensor<'_>], outputs: &[&CStr], stop: &dyn Fn() -> bool) -> Result<Vec<Output>> {
         let started = Instant::now();
         let threads = threads(lightcraft_sysmem::power::conserving());
         if self.open.read().unwrap_or_else(PoisonError::into_inner).threads != threads {
@@ -550,7 +569,7 @@ impl Session {
         }
         let (ran, provider) = {
             let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
-            (self.run_on(&open, inputs, names, stop), open.provider)
+            (self.run_on(&open, inputs, outputs, stop), open.provider)
         };
         let ran = match ran {
             Ok(out) if provider != Provider::Cpu && !out.iter().all(|o| o.data.iter().all(|v| v.is_finite())) => Err(anyhow!("its output is not finite")),
@@ -563,7 +582,7 @@ impl Session {
                 log::warn!("{}: {} failed it ({e:#}); it runs on the CPU from now on", self.label, provider.name());
                 self.reopen(true, threads)?;
                 let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
-                (self.run_on(&open, inputs, names, stop)?, Provider::Cpu)
+                (self.run_on(&open, inputs, outputs, stop)?, Provider::Cpu)
             }
         };
         let ms = started.elapsed().as_millis();
@@ -575,7 +594,17 @@ impl Session {
         Ok(out)
     }
 
-    fn run_on(&self, raw: &Raw, inputs: &[Input<'_>], names: &[CString], stop: &dyn Fn() -> bool) -> Result<Vec<Output>> {
+    /// Refuses a model whose inputs or first output are not all `f32`, which tract runs instead.
+    fn float_only(&self) -> Result<()> {
+        let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
+        for (name, &element) in open.inputs.iter().zip(&open.input_types) {
+            ensure!(element == api::FLOAT, "input {} is not float32", name.to_string_lossy());
+        }
+        ensure!(open.output_type == api::FLOAT, "output {} is not float32", open.output.to_string_lossy());
+        Ok(())
+    }
+
+    fn run_on(&self, raw: &Raw, inputs: &[Tensor<'_>], outputs: &[&CStr], stop: &dyn Fn() -> bool) -> Result<Vec<Output>> {
         let api = self.rt.api;
         ensure!(inputs.len() == raw.inputs.len(), "the model takes {} inputs, not {}", raw.inputs.len(), inputs.len());
         // SAFETY (unmarked blocks below): API calls on live objects this function owns, with
@@ -584,32 +613,35 @@ impl Session {
         check(api, unsafe { api.create_cpu_memory_info(api::ARENA, api::MEM_DEFAULT, &mut memory) })?;
         let memory = Owned::new(api, memory, Api::release_memory_info);
         let mut values = Vec::with_capacity(inputs.len());
-        for (input, (name, element)) in inputs.iter().zip(raw.inputs.iter().zip(&raw.input_types)) {
+        for (name, &element) in raw.inputs.iter().zip(&raw.input_types) {
+            let input = inputs.iter().find(|i| i.name.as_bytes() == name.to_bytes()).with_context(|| format!("no input {} given", name.to_string_lossy()))?;
             let len: i64 = input.shape.iter().product();
             ensure!(usize::try_from(len).ok() == Some(input.data.len()), "an input of {} values given the shape {:?}", input.data.len(), input.shape);
-            ensure!(input.data.element() == *element, "input {} takes another element type", name.to_string_lossy());
-            let (bytes, size) = input.data.bytes();
+            ensure!(input.data.element() == element, "input {} takes element type {element}, not {}", name.to_string_lossy(), input.data.element());
+            let (data, bytes) = input.data.raw();
             let mut value = null_mut();
             // SAFETY: the tensor borrows `input.data`, which outlives the run; ONNX Runtime does
             // not write to inputs.
-            check(api, unsafe { api.create_tensor_with_data(memory.ptr, bytes, size, input.shape.as_ptr(), input.shape.len(), *element, &mut value) })?;
+            check(api, unsafe {
+                api.create_tensor_with_data(memory.ptr, data.cast_mut(), bytes, input.shape.as_ptr(), input.shape.len(), element, &mut value)
+            })?;
             values.push(Owned::new(api, value, Api::release_value));
         }
         let mut options = null_mut();
         check(api, unsafe { api.create_run_options(&mut options) })?;
         let options = Owned::new(api, options, Api::release_run_options);
-        let input_names: Vec<*const c_char> = raw.inputs.iter().map(|n| n.as_ptr()).collect();
+        let names: Vec<*const c_char> = raw.inputs.iter().map(|n| n.as_ptr()).collect();
         let tensors: Vec<*const OrtValue> = values.iter().map(|v| v.ptr.cast_const()).collect();
-        let wanted: Vec<*const c_char> = names.iter().map(|n| n.as_ptr()).collect();
+        let wanted: Vec<*const c_char> = outputs.iter().map(|n| n.as_ptr()).collect();
         let call = Call {
             api,
             session: raw.session.ptr,
             options: options.ptr,
-            names: input_names.as_ptr(),
+            names: names.as_ptr(),
             tensors: tensors.as_ptr(),
             count: tensors.len(),
             outputs: wanted.as_ptr(),
-            wanted: wanted.len(),
+            output_count: wanted.len(),
         };
         // The run goes on another thread, so a stop can end it from this one.
         let mut stopped = false;
@@ -638,25 +670,28 @@ impl Session {
             return Err(anyhow::Error::new(Cancelled));
         }
         status?;
-        out.iter().map(|value| Self::output(api, value)).collect()
+        out.iter().zip(outputs).map(|(value, name)| read_f32(api, value, name)).collect()
     }
+}
 
-    fn output(api: Api, out: &Owned<OrtValue>) -> Result<Output> {
-        ensure!(!out.ptr.is_null(), "the model returned nothing");
-        let mut info = null_mut();
-        check(api, unsafe { api.tensor_type_and_shape(out.ptr, &mut info) })?;
-        let info = Owned::new(api, info, Api::release_tensor_type_and_shape_info);
-        let (element, dims) = tensor_shape(api, info.ptr)?;
-        ensure!(element == api::FLOAT, "the model's output is not float32");
-        let shape: Vec<usize> = dims.iter().map(|&d| usize::try_from(d)).collect::<Result<_, _>>().context("a negative output dimension")?;
-        let len = shape.iter().product();
-        let mut data = null_mut::<c_void>();
-        check(api, unsafe { api.tensor_mutable_data(out.ptr, &mut data) })?;
-        ensure!(len == 0 || !data.is_null(), "the model's output has no data");
-        // SAFETY: a float32 tensor of `len` values, alive until `out` drops.
-        let data = if len == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(data.cast::<f32>(), len) }.to_vec() };
-        Ok(Output { shape, data })
-    }
+/// An output tensor's shape and `f32` values.
+fn read_f32(api: Api, out: &Owned<OrtValue>, name: &CStr) -> Result<Output> {
+    let name = name.to_string_lossy();
+    ensure!(!out.ptr.is_null(), "the model returned nothing for {name}");
+    let mut info = null_mut();
+    // SAFETY (unmarked blocks below): API calls on the live value, with out-pointers to locals.
+    check(api, unsafe { api.tensor_type_and_shape(out.ptr, &mut info) })?;
+    let info = Owned::new(api, info, Api::release_tensor_type_and_shape_info);
+    let (element, dims) = tensor_shape(api, info.ptr)?;
+    ensure!(element == api::FLOAT, "the model's output {name} is not float32");
+    let shape: Vec<usize> = dims.iter().map(|&d| usize::try_from(d)).collect::<Result<_, _>>().context("a negative output dimension")?;
+    let len = shape.iter().product();
+    let mut data = null_mut::<c_void>();
+    check(api, unsafe { api.tensor_mutable_data(out.ptr, &mut data) })?;
+    ensure!(len == 0 || !data.is_null(), "the model's output {name} has no data");
+    // SAFETY: a float32 tensor of `len` values, alive until `out` drops.
+    let data = if len == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(data.cast::<f32>(), len) }.to_vec() };
+    Ok(Output { shape, data })
 }
 
 /// The arguments of one `Run`, sent to the thread that makes it.
@@ -668,7 +703,7 @@ struct Call {
     tensors: *const *const OrtValue,
     count: usize,
     outputs: *const *const c_char,
-    wanted: usize,
+    output_count: usize,
 }
 
 /// `Run`'s status and outputs.
@@ -681,9 +716,10 @@ unsafe impl Send for Ran {}
 
 impl Call {
     fn run(self) -> Ran {
-        let mut out = vec![null_mut(); self.wanted];
-        // SAFETY: names and tensors are `count` long, output names and `out` `wanted` long.
-        let status = unsafe { self.api.run(self.session, self.options, self.names, self.tensors, self.count, self.outputs, self.wanted, out.as_mut_ptr()) };
+        let mut out = vec![null_mut(); self.output_count];
+        // SAFETY: names and tensors are `count` long, the output names and `out` `output_count`.
+        let status =
+            unsafe { self.api.run(self.session, self.options, self.names, self.tensors, self.count, self.outputs, self.output_count, out.as_mut_ptr()) };
         Ran(status, out)
     }
 }
@@ -731,18 +767,14 @@ impl Raw {
         check(api, unsafe { api.session_input_count(session.ptr, &mut count) })?;
         let (mut inputs, mut input_types, mut input_dims) = (Vec::with_capacity(count), Vec::with_capacity(count), Vec::with_capacity(count));
         for i in 0..count {
-            let input = name(Api::session_input_name, i)?;
+            inputs.push(name(Api::session_input_name, i)?);
             let (element, dims) = typed(Api::session_input_type_info, i)?;
-            ensure!(element == api::FLOAT || element == api::INT64, "input {} is not float32 or int64", input.to_string_lossy());
-            inputs.push(input);
             input_types.push(element);
             input_dims.push(dims);
         }
-        check(api, unsafe { api.session_output_count(session.ptr, &mut count) })?;
-        let outputs = (0..count).map(|i| name(Api::session_output_name, i)).collect::<Result<Vec<_>>>()?;
-        ensure!(!outputs.is_empty(), "the model has no output");
-        ensure!(typed(Api::session_output_type_info, 0)?.0 == api::FLOAT, "output {} is not float32", outputs[0].to_string_lossy());
-        Ok(Self { session, provider, threads, inputs, input_types, input_dims, outputs })
+        let output = name(Api::session_output_name, 0)?;
+        let output_type = typed(Api::session_output_type_info, 0)?.0;
+        Ok(Self { session, provider, threads, inputs, input_types, input_dims, output, output_type })
     }
 }
 

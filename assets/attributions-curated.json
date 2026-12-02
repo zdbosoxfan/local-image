@@ -209,6 +209,14 @@
           ],
           "url": "https://huggingface.co/jessolmstead/greycard-lama",
           "ours": "crates/li-seg/src/lama.rs; crates/li-ai/src/ops.rs"
+        },
+        {
+          "name": "SAM 3 \u00b7 People",
+          "author": "Meta AI (facebook/sam3); ONNX export and phrase table by Greycard",
+          "used_for": "Describe masks in Develop: people and parts of them (face, skin, hair, clothing) by name, on ONNX Runtime. Downloaded separately; no weights bundled.",
+          "licence": "SAM License (Meta)",
+          "url": "https://huggingface.co/jessolmstead/greycard-sam3/tree/1e8b05a723c0dfa07b932c6748c75dd77b7cbaa3",
+          "ours": "crates/li-seg/src/sam3.rs; crates/lc-engine/src/quickseg.rs"
         }
       ]
     },

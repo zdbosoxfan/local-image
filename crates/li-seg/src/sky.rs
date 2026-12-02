@@ -39,7 +39,7 @@ pub const MASK_SIDE: usize = 160;
 pub const DOUBT: u8 = 254;
 /// The model's input and its two outputs.
 pub const INPUT: &str = "pixel_values";
-pub const OUTPUTS: [&str; 2] = ["class_queries_logits", "masks_queries_logits"];
+pub const OUTPUTS: [&std::ffi::CStr; 2] = [c"class_queries_logits", c"masks_queries_logits"];
 
 /// The long side the labels are made at: the mask logits are 160 across the square, so finer
 /// buys nothing but time.

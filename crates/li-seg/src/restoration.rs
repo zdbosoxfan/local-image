@@ -134,7 +134,7 @@ fn model(pin: Pin, dir: &Path, w: usize, h: usize) -> Result<Arc<Model>> {
     let infer: Box<Run> = match crate::ort::session(path.clone(), id) {
         Some(session) => Box::new(move |input| {
             let shape = [1, channels, h, w].map(|d| d as i64);
-            let out = session.run(&[crate::ort::Input { data: crate::ort::Data::F32(&input), shape: &shape }], &|| false)?;
+            let out = session.run(&[crate::ort::Input { data: &input, shape: &shape }], &|| false)?;
             ensure!(out.shape == [1, out_channels, h, w], "invalid Restore output");
             Ok(out.data)
         }),

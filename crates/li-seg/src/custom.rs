@@ -38,7 +38,7 @@ impl Custom {
             Group::Depth => Task::Depth,
             Group::Tagging => Task::ImageText,
             Group::Faces => Task::FaceEmbed,
-            Group::Objects | Group::RawDenoise | Group::RgbDenoise | Group::Remove => self.group.official().task,
+            Group::Objects | Group::RawDenoise | Group::RgbDenoise | Group::Remove | Group::People => self.group.official().task,
         };
         Config {
             id: format!("custom:{}", self.file),
@@ -291,7 +291,7 @@ fn validate(custom: &mut Custom, proto: &tract_onnx::pb::ModelProto, opts: &Cust
         }
         return Ok(());
     }
-    if matches!(custom.group, Group::Tagging | Group::Faces | Group::Remove) {
+    if matches!(custom.group, Group::Tagging | Group::Faces | Group::Remove | Group::People) {
         return Err(CustomModelError::UnsupportedFunction);
     }
     let cfg =

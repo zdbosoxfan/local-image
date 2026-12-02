@@ -105,7 +105,7 @@ fn a_failing_download_ends_with_an_error_and_never_blocks() {
             assert!(t.elapsed() < Duration::from_secs(30), "the download never ended");
             // AI mask requests meanwhile: an error at once, never a wait
             let q = Instant::now();
-            let e = s.execute("mask.add", &json!({"kind": "prompt", "text": "sky"})).unwrap_err().to_string();
+            let e = s.execute("mask.add", &json!({"kind": "object"})).unwrap_err().to_string();
             assert!(e.contains(NOT_INSTALLED), "{e}");
             assert!(q.elapsed() < Duration::from_millis(500));
             std::thread::sleep(Duration::from_millis(20));
@@ -143,8 +143,7 @@ fn background_requests_without_the_model_fail_at_once() {
     s.segmenter.background = true;
     let id = s.active().unwrap();
     s.segmenter.dir = Some(tmp("missing"));
-    for (cmd, p) in [("mask.add", json!({"kind": "object"})), ("mask.add", json!({"kind": "prompt", "text": "sky"})), ("segment.prepare", json!({}))]
-    {
+    for (cmd, p) in [("mask.add", json!({"kind": "object"})), ("segment.prepare", json!({}))] {
         let t = Instant::now();
         let e = s.execute(cmd, &p).unwrap_err().to_string();
         assert!(t.elapsed() < Duration::from_millis(500), "{cmd}");
@@ -176,14 +175,12 @@ fn background_requests_never_wait_and_failures_come_back_as_messages() {
     // a second click while the first is on its way builds on it
     let r = s.execute("mask.objectPoint", &json!({"x": 0.6, "y": 0.5, "exclude": true})).unwrap();
     assert_eq!((r["include"].as_u64(), r["exclude"].as_u64()), (Some(1), Some(1)));
-    let r = s.execute("mask.add", &json!({"kind": "prompt", "text": "the sky"})).unwrap();
-    assert_eq!(r["pending"], true);
     assert!(t.elapsed() < Duration::from_secs(1), "nothing waited for the model: {:?}", t.elapsed());
     let messages = settle(&mut s, Duration::from_secs(60));
     assert!(!messages.is_empty() && messages.iter().all(|m| !m.is_empty()), "{messages:?}");
     assert!(messages.iter().any(|m| m.contains("model.safetensors") || m.contains("SAM 3")), "{messages:?}");
     assert!(s.segmenter.pending_clicks().is_none());
-    // the Object mask is there, without a selection; no Describe mask was made from nothing
+    // the Object mask is there, without a selection
     let d = s.develop_of(id).unwrap();
     assert_eq!(d.masks.len(), 1);
     assert!(matches!(&d.masks[0].components[0].shape, lightcraft_develop::MaskShape::Object { seg: None, .. }));
@@ -239,5 +236,34 @@ fn object_clicks_are_capped() {
     let e = s.execute("mask.objectPoint", &json!({"x": 0.5, "y": 0.5})).unwrap_err().to_string();
     assert!(e.contains("at most"), "{e}");
     assert!(!s.segmenter.busy());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Describe runs Greycard's SAM 3 people model in every build: a description names parts, and
+/// without the model (or ONNX Runtime) the command says why at once and adds no mask. A stored
+/// selection needs no model.
+#[test]
+fn describe_names_parts_and_says_why_it_cannot_run() {
+    let mut s = Session::with_demo();
+    let id = s.active().unwrap();
+    let e = s.execute("mask.add", &json!({"kind": "prompt", "text": "hair"})).unwrap_err().to_string();
+    assert!(e.contains("no model folder"), "{e}");
+    let dir = tmp("describe");
+    std::fs::create_dir_all(&dir).unwrap();
+    s.quick_seg_dir = Some(dir.clone());
+    for background in [false, true] {
+        s.segmenter.background = background;
+        let t = Instant::now();
+        let e = s.execute("mask.add", &json!({"kind": "prompt", "text": "The Hair"})).unwrap_err().to_string();
+        assert!(e.contains("not installed") && e.contains("Settings"), "{e}");
+        let e = s.execute("mask.add", &json!({"kind": "prompt", "text": "the red car"})).unwrap_err().to_string();
+        assert!(e.contains("not a part") && e.contains("All clothing"), "{e}");
+        assert!(t.elapsed() < Duration::from_millis(500), "nothing waited for a model");
+    }
+    assert!(s.develop_of(id).unwrap().masks.is_empty());
+    let seg = serde_json::to_value(lightcraft_develop::SegMask::from_logits(4, &[5.0; 16])).unwrap();
+    s.execute("mask.add", &json!({"kind": "prompt", "text": "hair", "seg": seg})).unwrap();
+    let d = s.develop_of(id).unwrap();
+    assert!(d.masks.len() == 1 && crate::quickseg::is_model_mask(&d.masks[0].components[0].shape));
     let _ = std::fs::remove_dir_all(&dir);
 }

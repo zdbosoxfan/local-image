@@ -1,5 +1,5 @@
 //! The SAM 3 worker thread: it owns the model and the last encoded photo, and runs every
-//! request (load, render the model input, encode, clicks, descriptions, detail passes) in
+//! request (load, render the model input, encode, clicks, detail passes) in
 //! turn. The session only sends jobs and receives outcomes over channels, so no thread ever
 //! waits on a lock the model holds, and the UI thread never runs the model.
 //!
@@ -19,7 +19,7 @@ use std::time::Duration;
 use lightcraft_develop::SegMask;
 use lightcraft_segment::{Encoded, Sam3};
 
-use super::{Input, Prompt, Tag};
+use super::{Click, Input, Tag};
 use crate::media::RenderJob;
 
 /// Unload the model after this long without a request.
@@ -30,10 +30,9 @@ pub enum Kind {
     /// Load the model and encode the photo (so the first click is fast).
     Prepare,
     Clicks(Vec<lightcraft_segment::Click>),
-    Text(String),
     /// A zoomed-in pass over `region` (normalized) of the photo, rendered by the job's `render`.
     Detail {
-        prompt: Prompt,
+        clicks: Vec<Click>,
         region: [f64; 4],
     },
     /// Panics (tests of the worker's recovery).
@@ -287,21 +286,6 @@ fn encoded<'a>(state: &'a mut State, shared: &Shared, job: &mut Job) -> Result<(
     }
 }
 
-/// Every phrase of `text` ("car, road"), merged (the per-pixel maximum); `None` when nothing
-/// matches.
-fn text_logits(model: &mut Sam3, enc: &mut Encoded, text: &str) -> Result<Option<Vec<f32>>, String> {
-    let mut merged: Option<Vec<f32>> = None;
-    for phrase in text.split([',', ';']).map(str::trim).filter(|p| !p.is_empty()) {
-        if let Some(p) = model.segment_text(enc, phrase, 0.5).map_err(|e| e.to_string())? {
-            merged = Some(match merged {
-                None => p.logits,
-                Some(m) => m.iter().zip(&p.logits).map(|(a, b)| a.max(*b)).collect(),
-            });
-        }
-    }
-    Ok(merged)
-}
-
 fn run_job(state: &mut State, shared: &Shared, job: &mut Job) -> Result<Option<SegMask>, String> {
     let side = lightcraft_segment::MASK_SIDE;
     match std::mem::replace(&mut job.kind, Kind::Prepare) {
@@ -314,14 +298,10 @@ fn run_job(state: &mut State, shared: &Shared, job: &mut Job) -> Result<Option<S
             let p = m.segment_clicks(enc, &clicks).map_err(|e| e.to_string())?;
             Ok(Some(SegMask::from_logits(side, &p.logits)))
         }
-        Kind::Text(text) => {
-            let (m, enc) = encoded(state, shared, job)?;
-            Ok(text_logits(m, enc, &text)?.map(|l| SegMask::from_logits(side, &l)))
-        }
         #[cfg(test)]
         #[allow(clippy::panic)]
         Kind::Panic => panic!("a test panic"),
-        Kind::Detail { prompt, region } => {
+        Kind::Detail { clicks, region } => {
             let input = render(job)?;
             let m = model(state, shared, &job.dir)?;
             let t = web_time::Instant::now();
@@ -330,23 +310,18 @@ fn run_job(state: &mut State, shared: &Shared, job: &mut Job) -> Result<Option<S
             if !(rw > 0.0 && rh > 0.0) {
                 return Ok(None);
             }
-            let logits = match prompt {
-                Prompt::Clicks(clicks) => {
-                    let inside: Vec<lightcraft_segment::Click> = clicks
-                        .iter()
-                        .map(|c| ((c.at.x - region[0]) / rw, (c.at.y - region[1]) / rh, c.include))
-                        .filter(|(x, y, _)| (0.0..=1.0).contains(x) && (0.0..=1.0).contains(y))
-                        .map(|(x, y, positive)| lightcraft_segment::Click { x: x as f32, y: y as f32, positive })
-                        .collect();
-                    if !inside.iter().any(|c| c.positive) {
-                        return Ok(None);
-                    }
-                    Some(m.segment_clicks(&mut enc, &inside).map_err(|e| e.to_string())?.logits)
-                }
-                Prompt::Text(text) => text_logits(m, &mut enc, &text)?,
-            };
+            let inside: Vec<lightcraft_segment::Click> = clicks
+                .iter()
+                .map(|c| ((c.at.x - region[0]) / rw, (c.at.y - region[1]) / rh, c.include))
+                .filter(|(x, y, _)| (0.0..=1.0).contains(x) && (0.0..=1.0).contains(y))
+                .map(|(x, y, positive)| lightcraft_segment::Click { x: x as f32, y: y as f32, positive })
+                .collect();
+            if !inside.iter().any(|c| c.positive) {
+                return Ok(None);
+            }
+            let logits = m.segment_clicks(&mut enc, &inside).map_err(|e| e.to_string())?.logits;
             log::info!("SAM 3 detail pass ({}×{}) in {:?}", input.w, input.h, t.elapsed());
-            Ok(logits.map(|l| SegMask::from_logits_in(side, &l, region)))
+            Ok(Some(SegMask::from_logits_in(side, &logits, region)))
         }
     }
 }

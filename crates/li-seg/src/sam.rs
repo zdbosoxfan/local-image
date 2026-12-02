@@ -7,6 +7,7 @@
 //! or the clicks in no box), the best of three candidates, no Core ML, and the basic graph
 //! optimisation the export needs.
 
+use std::ffi::CStr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context, Result, bail, ensure};
 use li_matte::color_line::resampled;
 
-use crate::ort::{self, Data, Input, Optimise, Session};
+use crate::ort::{self, Data, Optimise, Session, Tensor};
 use crate::sky::{MEAN, STD};
 use crate::{ArtifactIdentity, ModelSpec, companion_path, installed_bytes};
 
@@ -26,7 +27,7 @@ pub const MASK: usize = 256;
 const HIGH: [usize; 4] = [1, 32, 256, 256];
 const MID: [usize; 4] = [1, 64, 128, 128];
 const LOW: [usize; 4] = [1, 256, 64, 64];
-const EMBEDDINGS: [&str; 3] = ["image_embeddings.0", "image_embeddings.1", "image_embeddings.2"];
+const EMBEDDINGS: [&CStr; 3] = [c"image_embeddings.0", c"image_embeddings.1", c"image_embeddings.2"];
 
 /// The three feature maps the encoder gives the decoder.
 #[derive(Debug, Clone, PartialEq)]
@@ -146,7 +147,7 @@ impl Sam {
         ensure!(rgb.len() == w * h && w > 0 && h > 0, "image buffer size mismatch");
         let input = planes(rgb, w, h);
         let shape = [1, 3, SIZE as i64, SIZE as i64];
-        let mut out = self.encoder.run_named(&[Input { data: Data::F32(&input), shape: &shape }], &EMBEDDINGS, stop)?.into_iter();
+        let mut out = self.encoder.run_named(&[Tensor { name: "pixel_values", data: Data::F32(&input), shape: &shape }], &EMBEDDINGS, stop)?.into_iter();
         let mut take = |dims: [usize; 4]| -> Result<Vec<f32>> {
             let o = out.next().context("SAM 2.1 gave too few embeddings")?;
             ensure!(o.data.len() == dims.iter().product::<usize>(), "SAM 2.1 embedding of shape {:?}", o.shape);
@@ -179,14 +180,14 @@ impl Sam {
         let dims = |d: [usize; 4]| d.map(|v| v as i64);
         let (high, mid, low) = (dims(HIGH), dims(MID), dims(LOW));
         let inputs = [
-            Input { data: Data::F32(&points), shape: &[1, 1, np, 2] },
-            Input { data: Data::I64(&labels), shape: &[1, 1, np] },
-            Input { data: Data::F32(&boxes), shape: &[1, nb, 4] },
-            Input { data: Data::F32(&e.high), shape: &high },
-            Input { data: Data::F32(&e.mid), shape: &mid },
-            Input { data: Data::F32(&e.low), shape: &low },
+            Tensor { name: "input_points", data: Data::F32(&points), shape: &[1, 1, np, 2] },
+            Tensor { name: "input_labels", data: Data::I64(&labels), shape: &[1, 1, np] },
+            Tensor { name: "input_boxes", data: Data::F32(&boxes), shape: &[1, nb, 4] },
+            Tensor { name: "image_embeddings.0", data: Data::F32(&e.high), shape: &high },
+            Tensor { name: "image_embeddings.1", data: Data::F32(&e.mid), shape: &mid },
+            Tensor { name: "image_embeddings.2", data: Data::F32(&e.low), shape: &low },
         ];
-        let out = self.decoder.run_named(&inputs, &["iou_scores", "pred_masks"], stop)?;
+        let out = self.decoder.run_named(&inputs, &[c"iou_scores", c"pred_masks"], stop)?;
         let (scores, masks) = (&out[0].data, &out[1].data);
         let n = MASK * MASK;
         ensure!(masks.len() == 3 * n && scores.len() == 3, "SAM 2.1 masks of shape {:?}", out[1].shape);

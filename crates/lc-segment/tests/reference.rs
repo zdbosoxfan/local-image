@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use candle_core::{Device, IndexOp, Tensor};
-use lightcraft_segment::{Click, Sam3, tokenizer::Tokenizer};
+use lightcraft_segment::{Click, Sam3};
 
 fn setup() -> Option<(PathBuf, HashMap<String, Tensor>)> {
     let dir = PathBuf::from(std::env::var_os("LIGHTCRAFT_SAM3_DIR")?);
@@ -65,33 +65,4 @@ fn matches_reference() {
     let want = vec(&r["trk_multi_masks"].i((0, 0, best)).unwrap());
     assert!(rel_err("1-click logits", &p.logits, &want) < 1e-2);
     assert!(mask_disagreement(&p.logits, &want) < 1e-3);
-
-    // tokenizer
-    let tok = Tokenizer::load(&dir).unwrap();
-    let cases = ["person", "Red  Car", "a dog's toy", "sky, clouds!", "café 2 people", "tree-line"];
-    for (i, c) in cases.iter().enumerate() {
-        let (ids, _) = tok.encode(c);
-        let want: Vec<i64> = r[&format!("tok{i}")].flatten_all().unwrap().to_vec1().unwrap();
-        assert_eq!(ids.iter().map(|v| *v as i64).collect::<Vec<_>>(), want, "tokens of {c:?}");
-    }
-
-    // text prompts
-    for (i, text) in ["moon", "sky", "bird"].iter().enumerate() {
-        let t = std::time::Instant::now();
-        let out = model.detect(&mut enc, text).unwrap();
-        eprintln!("detect {text:?}: {:?}", t.elapsed());
-        assert!(rel_err("text features", &vec(&out.text), &vec(&r[&format!("det{i}_text")])) < 1e-3);
-        assert!(rel_err("query logits", &out.logits, &vec(&r[&format!("det{i}_logits")])) < 1e-2);
-        let presence = vec(&r[&format!("det{i}_presence")])[0];
-        assert!((out.presence - presence).abs() < 1e-2, "presence {} vs {presence}", out.presence);
-        let boxes: Vec<f32> = out.boxes.iter().flatten().copied().collect();
-        assert!(rel_err("boxes", &boxes, &vec(&r[&format!("det{i}_boxes")])) < 1e-2);
-        // the best instance's mask
-        let logits = vec(&r[&format!("det{i}_logits")]);
-        let q = (0..logits.len()).max_by(|a, b| logits[*a].partial_cmp(&logits[*b]).unwrap()).unwrap();
-        let ours = vec(&out.masks.i(q).unwrap());
-        let want = vec(&r[&format!("det{i}_masks")].i((0, q)).unwrap());
-        assert!(rel_err("best mask", &ours, &want) < 2e-2);
-        assert!(mask_disagreement(&ours, &want) < 2e-3);
-    }
 }

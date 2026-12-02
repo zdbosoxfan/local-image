@@ -41,6 +41,7 @@ mod ort;
 pub mod restoration;
 pub mod restoration_graph;
 pub mod sam;
+pub mod sam3;
 pub mod sky;
 pub mod subject;
 
@@ -89,11 +90,13 @@ pub enum Group {
     RawDenoise,
     RgbDenoise,
     Remove,
+    /// People and parts of them, by name (the Masking panel's Describe).
+    People,
 }
 
 impl Group {
-    pub const ALL: [Group; 9] =
-        [Group::Subject, Group::Sky, Group::Objects, Group::Depth, Group::Tagging, Group::Faces, Group::RawDenoise, Group::RgbDenoise, Group::Remove];
+    pub const ALL: [Group; 10] =
+        [Group::Subject, Group::Sky, Group::Objects, Group::Depth, Group::Tagging, Group::Faces, Group::RawDenoise, Group::RgbDenoise, Group::Remove, Group::People];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -106,6 +109,7 @@ impl Group {
             Group::RawDenoise => "Raw Denoise",
             Group::RgbDenoise => "RGB Denoise",
             Group::Remove => "AI Remove",
+            Group::People => "People",
         }
     }
 
@@ -121,6 +125,7 @@ impl Group {
             Group::RawDenoise => "raw-denoise",
             Group::RgbDenoise => "rgb-denoise",
             Group::Remove => "remove",
+            Group::People => "people",
         }
     }
 
@@ -155,6 +160,9 @@ impl Group {
             Group::Depth => {
                 "Estimates how far away each part of a photo is. Used by the Library's depth masks (e.g. to darken or blur the background, or pick the foreground by distance)."
             }
+            Group::People => {
+                "Finds people and parts of them, such as skin, hair or clothing, by name. Used by Describe in the Masking panel. Runs on ONNX Runtime."
+            }
         }
     }
 
@@ -170,6 +178,7 @@ impl Group {
             Group::RawDenoise => denoise::DENOISE_ID,
             Group::RgbDenoise => "denoise-nind",
             Group::Remove => lama::MODEL_ID,
+            Group::People => sam3::MODEL.id,
         };
         MODELS.iter().find(|m| m.id == id).expect("the official model is in MODELS")
     }
@@ -317,6 +326,8 @@ pub enum Task {
     Scene,
     /// SAM 2.1's encoder and decoder, through [`sam`].
     Objects,
+    /// What a phrase from a fixed table names, through the dedicated SAM 3 API.
+    Phrase,
     /// A verified ONNX inside an official darktable-ai ZIP package.
     Denoise {
         companion_inners: &'static [&'static str],
@@ -332,6 +343,7 @@ const SAM_ID: &str = "sam2.1-hiera-small";
 
 pub const MODELS: &[ModelSpec] = &[
     lama::MODEL,
+    sam3::MODEL,
     // Subject: BiRefNet lite in fp16, Greycard's `SUBJECT` and `SUBJECT_WEBGPU` (`subject`).
     ModelSpec {
         id: subject::CPU_ID,
@@ -865,7 +877,7 @@ impl Segmenter {
             let run = move |t: Tensor, stop: &dyn Fn() -> bool| -> TractResult<TVec<TValue>> {
                 let shape: Vec<i64> = t.shape().iter().map(|d| *d as i64).collect();
                 let out =
-                    session.run_named(&[ort::Input { data: ort::Data::F32(t.try_as_plain_ram()?.as_slice::<f32>()?), shape: &shape }], &sky::OUTPUTS, stop)?;
+                    session.run_named(&[ort::Tensor { name: sky::INPUT, data: ort::Data::F32(t.try_as_plain_ram()?.as_slice::<f32>()?), shape: &shape }], &sky::OUTPUTS, stop)?;
                 out.into_iter().map(|o| Ok(Tensor::from_shape(&o.shape, &o.data)?.into())).collect()
             };
             // `<models>/segmentation/<file>`
@@ -887,7 +899,7 @@ impl Segmenter {
         let flexible = cfg.keeps_aspect && session.input_dims(0).get(2..4).is_some_and(|hw| hw.iter().all(|d| *d < 0));
         let run = move |t: Tensor, stop: &dyn Fn() -> bool| -> TractResult<TVec<TValue>> {
             let shape: Vec<i64> = t.shape().iter().map(|d| *d as i64).collect();
-            let out = session.run(&[ort::Input { data: ort::Data::F32(t.try_as_plain_ram()?.as_slice::<f32>()?), shape: &shape }], stop)?;
+            let out = session.run(&[ort::Input { data: t.try_as_plain_ram()?.as_slice::<f32>()?, shape: &shape }], stop)?;
             Ok(tvec!(Tensor::from_shape(&out.shape, &out.data)?.into()))
         };
         Self { cfg, run: Arc::new(run), flexible, plans: None, models_dir: None }
@@ -1166,7 +1178,7 @@ fn linear_rgb(rgba: &[u8], w: usize, h: usize) -> li_matte::RgbImage<'static> {
 
 /// Refuses what [`Segmenter`] does not run, and what would take too long on this CPU.
 fn admit(cfg: &Config) -> Result<()> {
-    if matches!(cfg.task, Task::ImageText | Task::FaceDetect | Task::FaceEmbed | Task::Upscale | Task::Inpaint | Task::Denoise { .. } | Task::MosaicDenoise | Task::Objects) {
+    if matches!(cfg.task, Task::ImageText | Task::FaceDetect | Task::FaceEmbed | Task::Upscale | Task::Inpaint | Task::Phrase | Task::Denoise { .. } | Task::MosaicDenoise | Task::Objects) {
         bail!("use the dedicated embedding or face inference API");
     }
     estimate::estimate(&cfg.id, (cfg.size as u64).saturating_mul(cfg.size as u64)).check()
@@ -1505,6 +1517,9 @@ fn forget(spec: &ModelSpec) {
     if spec.task == Task::Objects {
         sam::forget();
     }
+    if spec.task == Task::Phrase {
+        sam3::forget();
+    }
     for slot in [&SUBJECT, &SKY, &DEPTH] {
         let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if g.as_ref().is_some_and(|(key, _)| key.model == spec.id) {
@@ -1589,7 +1604,7 @@ fn slot(group: Group) -> Option<&'static Slot> {
         Group::Subject => Some(&SUBJECT),
         Group::Sky => Some(&SKY),
         Group::Depth => Some(&DEPTH),
-        Group::Objects | Group::Tagging | Group::Faces | Group::RawDenoise | Group::RgbDenoise | Group::Remove => None,
+        Group::Objects | Group::Tagging | Group::Faces | Group::RawDenoise | Group::RgbDenoise | Group::Remove | Group::People => None,
     }
 }
 

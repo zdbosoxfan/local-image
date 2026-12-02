@@ -844,7 +844,7 @@ fn custom_controls(ui: &mut egui::Ui, t: &Tokens, dir: &std::path::Path, group: 
             li_seg::Group::RawDenoise => {
                 ui.label(tl!("Custom Raw Denoise models use three-channel linear Rec.2020 input and output."));
             }
-            li_seg::Group::Objects | li_seg::Group::Tagging | li_seg::Group::Faces | li_seg::Group::Remove => {}
+            li_seg::Group::Objects | li_seg::Group::Tagging | li_seg::Group::Faces | li_seg::Group::Remove | li_seg::Group::People => {}
         }
         if job == Some(CustomJob::Testing) {
             ui.horizontal(|ui| {

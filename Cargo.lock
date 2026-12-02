@@ -4264,7 +4264,6 @@ dependencies = [
  "candle-core",
  "candle-nn",
  "li-ai",
- "li-seg",
  "lightcraft-sysmem",
  "log",
  "serde",
