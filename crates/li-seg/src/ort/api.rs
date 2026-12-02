@@ -39,10 +39,14 @@ pub(crate) type PathChar = c_char;
 
 /// `ORT_LOGGING_LEVEL_ERROR`.
 pub(crate) const LOG_ERROR: c_int = 3;
+/// `ORT_ENABLE_BASIC`.
+pub(crate) const OPTIMIZE_BASIC: c_int = 1;
 /// `ORT_ENABLE_ALL`.
 pub(crate) const OPTIMIZE_ALL: c_int = 99;
 /// `ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT`.
 pub(crate) const FLOAT: c_int = 1;
+/// `ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64`.
+pub(crate) const INT64: c_int = 7;
 /// `OrtArenaAllocator`.
 pub(crate) const ARENA: c_int = 1;
 /// `OrtMemTypeDefault`.
@@ -101,6 +105,7 @@ calls! {
     23 => fn set_graph_optimization_level(options: *mut OrtSessionOptions, level: c_int) -> Status;
     24 => fn set_intra_op_threads(options: *mut OrtSessionOptions, threads: c_int) -> Status;
     30 => fn session_input_count(session: *const OrtSession, out: *mut usize) -> Status;
+    31 => fn session_output_count(session: *const OrtSession, out: *mut usize) -> Status;
     33 => fn session_input_type_info(session: *const OrtSession, index: usize, out: *mut *mut OrtTypeInfo) -> Status;
     34 => fn session_output_type_info(session: *const OrtSession, index: usize, out: *mut *mut OrtTypeInfo) -> Status;
     36 => fn session_input_name(session: *const OrtSession, index: usize, allocator: *mut OrtAllocator, out: *mut *mut c_char) -> Status;

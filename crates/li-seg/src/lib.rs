@@ -744,7 +744,7 @@ impl Segmenter {
         let flexible = cfg.keeps_aspect && session.input_dims(0).get(2..4).is_some_and(|hw| hw.iter().all(|d| *d < 0));
         let run = move |t: Tensor, stop: &dyn Fn() -> bool| -> TractResult<TVec<TValue>> {
             let shape: Vec<i64> = t.shape().iter().map(|d| *d as i64).collect();
-            let out = session.run(&[ort::Input { data: t.try_as_plain_ram()?.as_slice::<f32>()?, shape: &shape }], stop)?;
+            let out = session.run(&[ort::Input { data: ort::Data::F32(t.try_as_plain_ram()?.as_slice::<f32>()?), shape: &shape }], stop)?;
             Ok(tvec!(Tensor::from_shape(&out.shape, &out.data)?.into()))
         };
         Self { cfg, run: Arc::new(run), flexible, plans: None }
