@@ -365,7 +365,7 @@ pub(super) fn confirm_window(ctx: &egui::Context, t: &Tokens) {
                         }
                     }
                 }
-                let dir = AiSettings::load().model_dir();
+                let dir = crate::ai_ui::frame_settings().model_dir();
                 if let Some(free) = li_ai::download::free_space(&dir)
                     && free < p.total() + (256 << 20)
                 {

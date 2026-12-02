@@ -527,7 +527,7 @@ fn view_command(session: &mut Session, value: &Value) -> Result<Value> {
     (hooks.write)(session, state);
     Ok(response)
 }
-/// Re-exported as `specs()` by `vector_packages::view_modes`.
+/// The `vector.view` command.
 pub fn view_specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "vector.view",

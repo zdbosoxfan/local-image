@@ -701,7 +701,6 @@
 	Tool Presets	工具預設集
 	Tools	工具
 	About Local Image	關於 Local Image
-	Local Image Website	Local Image 網站
 	Local Image on GitHub	GitHub 上的 Local Image
 	ArtCraft Website	ArtCraft 網站
 	Join the ArtCraft Discord…	加入 ArtCraft Discord…
@@ -1609,7 +1608,6 @@
 	Pen Tilt	筆傾斜
 	Pen Tool	筆型工具
 	Photo	相片
-	Local Image website	Local Image 網站
 	Picas	派卡
 	Pillow Emboss	枕狀浮雕
 	Pixel Replacement	像素取代
@@ -2354,6 +2352,7 @@ cameraRaw	Blending	混合
 	References · {n}/{max}	參考圖 · {n}/{max}
 	Refine	精修
 	Refine model: {why}	精修模型：{why}
+	Refine not supported ({reason})	不支援精修（{reason}）
 	Refine strength	精修強度
 	Refine with	精修模型
 	Refine:	精修：
@@ -2447,6 +2446,12 @@ cameraRaw	Blending	混合
 	{n} h ago	{n} 小時前
 	{n} images	{n} 張影像
 	{n} images in {folder}	{folder} 中有 {n} 張影像
+	{folder} has no images Local Image can open.	{folder} 中沒有 Local Image 能開啟的影像。
+	Example: {name}	範例：{name}
+	Overwrite	覆寫
+	Skip	略過
+	Use a file name with {name} and/or {counter}, without folders, unknown tokens, reserved names or invalid filename characters.	請使用包含 {name} 和/或 {counter} 的檔案名稱，不能包含資料夾、未知標記、保留名稱或無效的檔名字元。
+	Choose PNG, TIFF or PSD	請選擇 PNG、TIFF 或 PSD
 	{n} min ago	{n} 分鐘前
 	{n} models	{n} 個模型
 	{n} refs	{n} 張參考圖

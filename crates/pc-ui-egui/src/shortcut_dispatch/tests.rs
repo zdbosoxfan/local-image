@@ -35,9 +35,13 @@ fn services() -> crate::Services {
 }
 
 fn harness() -> Harness<'static, PhotocraftApp> {
-    let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).with_max_steps(64).build_eframe(|cc| {
+    harness_with(realistic())
+}
+
+fn harness_with(session: photocraft_engine::Session) -> Harness<'static, PhotocraftApp> {
+    let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).with_max_steps(64).build_eframe(move |cc| {
         PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
-        PhotocraftApp::new(realistic(), services())
+        PhotocraftApp::new(session, services())
     });
     h.run_steps(8);
     h
@@ -350,6 +354,19 @@ fn brush_keys_can_be_rebound() {
     assert!(matches!(take_log(&h.ctx).as_slice(), [(id, Outcome::Disabled(_))] if id == "tools.increaseBrushHardness"));
 }
 
+/// A greyed shortcut explains itself with the reason its menu item's tooltip shows.
+#[test]
+fn a_disabled_shortcut_gives_the_menu_reason() {
+    let mut h = harness();
+    put_focus(&mut h, Place::Canvas);
+    h.state_mut().ui.tool = Tool::Move;
+    take_log(&h.ctx);
+    press(&mut h, "Shift+]");
+    let menu = crate::command_feedback::disabled_reason(h.state(), "tools.increaseBrushHardness");
+    assert!(matches!(take_log(&h.ctx).as_slice(), [(id, Outcome::Disabled(why))] if id == "tools.increaseBrushHardness" && *why == menu), "{menu:?}");
+    assert!(h.state().ui.status.ends_with(&menu) && h.state().ui.status_error, "{:?}", h.state().ui.status);
+}
+
 /// Bytes the app saved, newest last.
 type Saved = std::rc::Rc<std::cell::RefCell<Vec<Vec<u8>>>>;
 
@@ -552,4 +569,33 @@ fn vector_brush_escape_respects_prepass_text_focus_then_cancels_on_canvas() {
     assert!(std::sync::Arc::ptr_eq(&h.state().vector_brush.preview().unwrap().document, &preview));
     press(&mut h, "Escape");
     assert!(!h.state().vector_brush.active(), "the next canvas-owned Escape cancels the draft");
+}
+
+#[test]
+fn illustrator_cmd_alt_x_makes_live_paint_from_the_selected_paths() {
+    use photocraft_doc::vector_design::live::LiveGroup;
+    use photocraft_doc::{Color, ColorMode, Document, Fill, Layer, SampleType, ShapeLayer, Size};
+    let mut doc = Document::new("Live Paint", Size::new(160, 128), ColorMode::Rgb, SampleType::F32);
+    let mut ids = Vec::new();
+    for x in [16., 56.] {
+        let mut shape = ShapeLayer { path: photocraft_vector::shapes::ellipse(x, 24., 80., 80.), fill: Some(Fill::Solid(Color::BLACK)), ..Default::default() };
+        photocraft_engine::vector_cmds::refresh_shape(&doc, &mut shape);
+        let layer = Layer::new("Source", LayerContent::Shape(shape));
+        ids.push(layer.id);
+        doc.layers.push(layer);
+    }
+    let mut s = photocraft_engine::Session::new();
+    s.add_document(doc, None);
+    s.select_layer(ids[0]).unwrap();
+    s.active_mut().unwrap().selected_layers = ids;
+    s.edit_prefs(|p| p.toolbar.persona = photocraft_engine::toolsets::Persona::Vector);
+    let mut h = harness_with(s);
+    put_focus(&mut h, Place::Canvas);
+    press(&mut h, "Cmd+Alt+X");
+    let live_paint = |h: &Harness<'_, PhotocraftApp>| {
+        h.state().session.active().unwrap().doc.walk().into_iter().any(|(_, _, l)| matches!(l.vector.live, Some(LiveGroup::LivePaint(_))))
+    };
+    assert!(live_paint(&h), "status: {}", h.state().ui.status);
+    assert!(h.state_mut().session.undo());
+    assert!(!live_paint(&h));
 }

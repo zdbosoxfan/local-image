@@ -106,7 +106,6 @@ pub fn preview(session: &Session, request: &Place, scene: &ImportedScene) -> Res
 }
 pub fn publish(session: &mut Session, request: &Place, scene: &ImportedScene) -> Result<Value> {
     let (prepared, id) = preview(session, request, scene)?;
-    check(session, request)?;
     session.edit("Place PDF", move |doc, active| {
         *doc = prepared;
         *active = Some(id);

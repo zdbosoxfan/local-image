@@ -210,6 +210,19 @@ pub(super) fn inherit_refine_defaults(id: &'static str, s: &mut GenerateState) {
     }
 }
 
+/// Selects a saved model key: a catalogue model, a `custom:` workflow or a `cloud:` model.
+/// Returns false and leaves the state alone for any other key.
+pub(super) fn select_model_key(s: &mut GenerateState, key: &str) -> bool {
+    if let Some(m) = ModelId::from_key(key) {
+        set_model(s, m);
+    } else if key.starts_with("custom:") || key.starts_with("cloud:") {
+        s.model = key.to_owned();
+    } else {
+        return false;
+    }
+    true
+}
+
 pub(super) fn set_model(s: &mut GenerateState, m: ModelId) {
     let info = m.info();
     s.model = m.key().into();
@@ -299,9 +312,7 @@ pub(super) fn thumb_texture(ctx: &egui::Context, key: &str, path: &std::path::Pa
 }
 
 pub(super) fn image_texture(ctx: &egui::Context, key: &str, img: &RgbaImage) -> TextureHandle {
-    let t = image::imageops::thumbnail(img, 160.min(img.width()).max(1), (160 * img.height() / img.width().max(1)).clamp(1, 160));
-    let ci = egui::ColorImage::from_rgba_unmultiplied([t.width() as usize, t.height() as usize], t.as_raw());
-    ctx.load_texture(format!("ref-{key}"), ci, egui::TextureOptions::LINEAR)
+    ctx.load_texture(format!("ref-{key}"), super::thumbs::thumbnail(img), egui::TextureOptions::LINEAR)
 }
 
 pub(super) fn label(ui: &mut egui::Ui, s: &str) {
@@ -363,8 +374,8 @@ pub(super) fn readiness(st: &crate::ai_ui::EngineStatus, m: ModelId, variant: &s
 pub(super) fn refine_readiness(st: &crate::ai_ui::EngineStatus, m: ModelId, variant: &str) -> Result<(), String> {
     readiness(st, m, variant)?;
     match li_ai::refine::checker().status_for_variant(&st.host, m, variant) {
-        li_ai::refine::Status::Failed(reason) => Err(format!("Refine not supported ({reason})")),
-        li_ai::refine::Status::Testing => Err("testing…".into()),
+        li_ai::refine::Status::Failed(reason) => Err(li_i18n::fmt(tl!("Refine not supported ({reason})"), &[("reason", &reason)])),
+        li_ai::refine::Status::Testing => Err(tl!("testing…").into()),
         _ => Ok(()),
     }
 }
@@ -559,8 +570,8 @@ pub(super) fn model_picker(
                         ui.label(tl!("testing…"));
                     }
                     li_ai::refine::Status::Failed(reason) => {
-                        ui.add(egui::Label::new(RichText::new(format!("Refine not supported ({reason})")).size(10.5).color(t.warning)).truncate())
-                            .on_hover_text(reason);
+                        let text = li_i18n::fmt(tl!("Refine not supported ({reason})"), &[("reason", reason)]);
+                        ui.add(egui::Label::new(RichText::new(text).size(10.5).color(t.warning)).truncate()).on_hover_text(reason);
                     }
                     _ => {}
                 }

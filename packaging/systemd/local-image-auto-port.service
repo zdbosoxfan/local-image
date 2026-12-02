@@ -1,0 +1,18 @@
+# Runs scripts/auto-port-run.sh in ~/local-image-auto-port, a checkout kept for it (see the
+# script's header). Started by local-image-auto-port.timer. Install as a user unit:
+#   cp local-image-auto-port.{service,timer} ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now local-image-auto-port.timer
+# Logs: journalctl --user -u local-image-auto-port
+# To run cargo through a wrapper that caps it, add Environment=CARGO=<wrapper> under [Service].
+[Unit]
+Description=Port upstream fixes into Local Image and open draft pull requests
+Documentation=https://github.com/zdbosoxfan/local-image/blob/main/scripts/auto-port-run.sh
+
+[Service]
+Type=oneshot
+# A login shell, so PATH holds cargo and gh as in a terminal.
+ExecStart=/bin/bash -lc 'exec %h/local-image-auto-port/scripts/auto-port-run.sh %h/local-image-auto-port'
+Environment=CARGO_BUILD_JOBS=4
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=6h

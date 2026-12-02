@@ -20,6 +20,13 @@ pub(crate) struct Pending {
     undo: Vec<(Rect, Vec<u8>)>,
 }
 
+impl Pending {
+    /// Position of document pixel (`x`, `y`) in the row-major mask.
+    fn index(&self, x: i32, y: i32) -> usize {
+        y as usize * self.size[0] as usize + x as usize
+    }
+}
+
 fn target_active(app: &PhotocraftApp, p: &Pending) -> bool {
     app.session.active().is_some_and(|d| d.doc.id.0 == p.doc && d.active_layer == p.layer && [d.doc.size.width, d.doc.size.height] == p.size)
 }
@@ -59,12 +66,22 @@ fn scan_bounds(p: &Pending, area: Rect) -> Rect {
     let mut bounds = Rect::EMPTY;
     for y in area.y0..area.y1 {
         for x in area.x0..area.x1 {
-            if p.mask[y as usize * p.size[0] as usize + x as usize] > 0 {
+            if p.mask[p.index(x, y)] > 0 {
                 bounds = bounds.union(&Rect::from_xywh(x, y, 1, 1));
             }
         }
     }
     bounds
+}
+
+const UNDO_STEPS: usize = 32;
+const UNDO_BYTES: usize = 32 << 20;
+
+/// Drops the oldest local Undo snapshots until one more of `incoming` bytes fits the budget.
+fn trim_undo(p: &mut Pending, incoming: usize) {
+    while !p.undo.is_empty() && (p.undo.len() >= UNDO_STEPS || p.undo.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() + incoming > UNDO_BYTES) {
+        p.undo.remove(0);
+    }
 }
 
 fn changed(p: &mut Pending) {
@@ -90,14 +107,15 @@ pub(crate) fn paint(app: &mut PhotocraftApp, points: &[[f64; 3]], subtract: bool
     let previous = p.bounds;
     let mut before = Vec::new();
     for y in clipped.y0..clipped.y1 {
-        before.extend_from_slice(&p.mask[y as usize * p.size[0] as usize + clipped.x0 as usize..y as usize * p.size[0] as usize + clipped.x1 as usize]);
+        before.extend_from_slice(&p.mask[p.index(clipped.x0, y)..p.index(clipped.x1, y)]);
     }
     let mut dirty = Rect::EMPTY;
     let mut removed_edge = false;
     for y in clipped.y0..clipped.y1 {
         for x in clipped.x0..clipped.x1 {
             let v = (coverage[(y - r.y0) as usize * r.width() as usize + (x - r.x0) as usize].clamp(0.0, 1.0) * 255.0).round() as u8;
-            let pixel = &mut p.mask[y as usize * p.size[0] as usize + x as usize];
+            let i = p.index(x, y);
+            let pixel = &mut p.mask[i];
             let next = if subtract { pixel.saturating_sub(v) } else { (*pixel).max(v) };
             if next == *pixel {
                 continue;
@@ -125,14 +143,9 @@ pub(crate) fn paint(app: &mut PhotocraftApp, points: &[[f64; 3]], subtract: bool
     }
     p.dirty = p.dirty.union(&dirty);
     p.show_bar = true;
-    if !dirty.is_empty() {
-        const UNDO_BYTES: usize = 32 << 20;
-        while !p.undo.is_empty() && (p.undo.len() >= 32 || p.undo.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() + before.len() > UNDO_BYTES) {
-            p.undo.remove(0);
-        }
-        if before.len() <= UNDO_BYTES {
-            p.undo.push((clipped, before));
-        }
+    trim_undo(p, before.len());
+    if before.len() <= UNDO_BYTES {
+        p.undo.push((clipped, before));
     }
     if !p.bounds.is_empty() && app.ui.ai.remove_immediately && !subtract && !p.require_confirmation {
         remove(app);
@@ -208,11 +221,10 @@ fn remove(app: &mut PhotocraftApp) {
         None => app.run("ai.remove", params),
     });
     match result {
-        Err(error) => {
+        // `run` has already reported the failure in plain words.
+        Err(_) => {
             p.require_confirmation = true;
             app.ai_remove = Some(p);
-            app.ui.status = error;
-            app.ui.status_error = true;
         }
         Ok(value) => {
             if p.colourise_after {
@@ -251,14 +263,13 @@ fn clear(app: &mut PhotocraftApp) {
     let rect = p.bounds;
     let mut before = Vec::new();
     for y in rect.y0..rect.y1 {
-        let row = &mut p.mask[y as usize * p.size[0] as usize + rect.x0 as usize..y as usize * p.size[0] as usize + rect.x1 as usize];
+        let span = p.index(rect.x0, y)..p.index(rect.x1, y);
+        let row = &mut p.mask[span];
         before.extend_from_slice(row);
         row.fill(0);
     }
     // Keep Clear undoable, even when that single snapshot exceeds the stroke budget.
-    while !p.undo.is_empty() && (p.undo.len() >= 32 || p.undo.iter().map(|(_, b)| b.len()).sum::<usize>() + before.len() > (32 << 20)) {
-        p.undo.remove(0);
-    }
+    trim_undo(p, before.len());
     p.undo.push((rect, before));
     changed(p);
     // Nothing is left to confirm: the options bar keeps Cancel, and the next stroke brings the bar back.
@@ -296,7 +307,7 @@ pub(crate) fn keys(app: &mut PhotocraftApp, ctx: &egui::Context) {
             && let Some((rect, before)) = p.undo.pop()
         {
             for (row, y) in (rect.y0..rect.y1).enumerate() {
-                let start = y as usize * p.size[0] as usize + rect.x0 as usize;
+                let start = p.index(rect.x0, y);
                 p.mask[start..start + rect.width() as usize].copy_from_slice(&before[row * rect.width() as usize..(row + 1) * rect.width() as usize]);
             }
             changed(p);
@@ -366,9 +377,7 @@ pub(crate) fn overlay(app: &mut PhotocraftApp, painter: &egui::Painter, xf: &Vie
         let area = if p.texture.is_some() { p.dirty } else { Rect::from_xywh(0, 0, p.size[0], p.size[1]) };
         let pixels = (area.y0..area.y1)
             .flat_map(|y| {
-                p.mask[y as usize * p.size[0] as usize + area.x0 as usize..y as usize * p.size[0] as usize + area.x1 as usize]
-                    .iter()
-                    .map(|v| Color32::from_rgba_unmultiplied(255, 40, 60, (u16::from(*v) * 110 / 255) as u8))
+                p.mask[p.index(area.x0, y)..p.index(area.x1, y)].iter().map(|v| Color32::from_rgba_unmultiplied(255, 40, 60, (u16::from(*v) * 110 / 255) as u8))
             })
             .collect();
         let image = egui::ColorImage::new([area.width() as usize, area.height() as usize], pixels);
@@ -409,7 +418,7 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
     egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
         egui::Frame::new().fill(t.card).stroke(Stroke::new(1.0, t.card_border)).corner_radius(t.radius).inner_margin(6).show(ui, |ui| {
             ui.set_max_width((xf.rect.width() - 28.0).max(120.0));
-            // One row like before; it wraps only when the canvas is too narrow for it.
+            // One row; it wraps only when the canvas is too narrow for it.
             ui.horizontal_wrapped(|ui| {
                 actions(app, ui);
                 engine(app, ui);

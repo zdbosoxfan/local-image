@@ -49,7 +49,6 @@ fn original_corpus_has_sixty_licensed_inputs_and_distinct_cases() -> TestResult 
 }
 
 #[test]
-#[ignore = "requires all 345 real Inkscape 1.4.4 SVGs and sidecars"]
 fn inkscape_goldens_and_shrinking_ratchet() -> TestResult {
     let mut outcomes = Vec::new();
     for case in cases()? {
@@ -111,7 +110,7 @@ fn inkscape_goldens_and_shrinking_ratchet() -> TestResult {
                             let dir = root().join("../../../../target/refvec/pathops-inkscape");
                             std::fs::create_dir_all(&dir)?;
                             std::fs::write(dir.join(format!("{id}-{operation}.json")), serde_json::to_vec_pretty(&normalized)?)?;
-                            eprintln!("{key} crossings: {:?}", normalized.iter().flat_map(photocraft_testkit::vector::self_intersections).collect::<Vec<_>>());
+                            eprintln!("{key} crossings: {:?}", normalized.iter().map(photocraft_testkit::vector::self_intersections).collect::<Vec<_>>());
                             Outcome::Failed(format!("{scores:?}"))
                         }
                     }
@@ -165,7 +164,7 @@ fn inkscape_goldens_and_shrinking_ratchet() -> TestResult {
                     let error = photocraft_testkit::vector::hausdorff(&path, &actual, 64)?;
                     let nodes = photocraft_testkit::vector::node_count(&actual);
                     let budget = photocraft_testkit::vector::node_count(&reference[0]) as f64 * 1.5;
-                    if error <= number("tolerance")? && nodes as f64 <= budget && photocraft_testkit::vector::self_intersections(&actual).is_empty() {
+                    if error <= number("tolerance")? && nodes as f64 <= budget && photocraft_testkit::vector::self_intersections(&actual)?.is_empty() {
                         Outcome::Passed
                     } else {
                         Outcome::Failed(format!("simplify source deviation {error}, nodes {nodes}, reference budget {budget}"))
@@ -234,14 +233,9 @@ fn reference_regions(golden: &Value) -> Result<Vec<Path>, Box<dyn std::error::Er
     // Corrupt or unresolved references are invalid external evidence, not ratchetable failures.
     for path in &paths {
         let area = photocraft_testkit::vector::area(path, path.fill_rule)?;
-        if !area.is_finite() || area < 0. || !photocraft_testkit::vector::self_intersections(path).is_empty() {
-            return Err(format!(
-                "invalid external reference geometry: {}/{} area={area}, crossings={:?}",
-                golden["case"],
-                golden["operation"],
-                photocraft_testkit::vector::self_intersections(path)
-            )
-            .into());
+        let crossings = photocraft_testkit::vector::self_intersections(path)?;
+        if !area.is_finite() || area < 0. || !crossings.is_empty() {
+            return Err(format!("invalid external reference geometry: {}/{} area={area}, crossings={crossings:?}", golden["case"], golden["operation"]).into());
         }
     }
     Ok(paths)

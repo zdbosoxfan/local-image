@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use crate::PhotocraftApp;
 
 pub const ARTCRAFT_WEBSITE: &str = "https://getartcraft.com";
-pub const APP_PAGE: &str = "https://github.com/zdbosoxfan/local-image";
 pub const GITHUB: &str = "https://github.com/zdbosoxfan/local-image";
 /// PhotoCraft, the editor Local Image is built from.
 pub const PHOTOCRAFT: &str = "https://github.com/storytold/photocraft";
@@ -30,15 +29,20 @@ pub fn open(app: &mut PhotocraftApp, ctx: &egui::Context, url: &str) -> Value {
     json!({"url": url})
 }
 
-/// "Local Image website · GitHub · ArtCraft" as links, centred. Clicks route through [`open`] (the
+/// The start-screen and About link row: (label, url).
+fn row_links() -> [(&'static str, &'static str); 2] {
+    [(tl!("GitHub"), GITHUB), (tl!("ArtCraft"), ARTCRAFT_WEBSITE)]
+}
+
+/// "GitHub · ArtCraft" as links, centred. Clicks route through [`open`] (the
 /// platform browser service) rather than `ui.hyperlink_to`, which uses the unreliable `ctx.open_url`.
 pub fn link_row(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let t = crate::theme::Tokens::get(ui.ctx());
-    let links = [(tl!("Local Image website"), APP_PAGE), (tl!("GitHub"), GITHUB), (tl!("ArtCraft"), ARTCRAFT_WEBSITE)];
+    let links = row_links();
     let font = egui::FontId::proportional(12.5);
     let sep = "  ·  ";
     let width: f32 = links.iter().map(|(l, _)| ui.painter().layout_no_wrap((*l).into(), font.clone(), t.text).size().x).sum::<f32>()
-        + 2.0 * ui.painter().layout_no_wrap(sep.into(), font.clone(), t.text).size().x;
+        + (links.len() - 1) as f32 * ui.painter().layout_no_wrap(sep.into(), font.clone(), t.text).size().x;
     let mut clicked: Option<&str> = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
@@ -85,6 +89,13 @@ mod tests {
         // The direct open() helper (start-page and About links) also uses it.
         open(&mut app, &ctx, ISSUES);
         assert_eq!(opened.lock().unwrap().last().map(String::as_str), Some(ISSUES));
+    }
+
+    #[test]
+    fn link_row_links_open_different_urls() {
+        let urls: Vec<&str> = row_links().iter().map(|(_, url)| *url).collect();
+        let distinct: std::collections::BTreeSet<&str> = urls.iter().copied().collect();
+        assert_eq!(distinct.len(), urls.len(), "two link-row labels open the same URL: {urls:?}");
     }
 
     #[test]

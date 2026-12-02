@@ -76,3 +76,10 @@ fn hostile_dimensions_are_rejected_quickly() {
     assert!(lightcraft_raw::decode(&bytes).is_err());
     assert!(t0.elapsed().as_secs_f64() < 2.0);
 }
+
+#[test]
+fn saved_seeds_are_replayed() {
+    use proptest::test_runner::{FailurePersistence, FileFailurePersistence};
+    let seeds = FileFailurePersistence::default().load_persisted_failures2(Some(file!()));
+    assert!(!seeds.is_empty(), "no proptest seed file where proptest looks for {}", file!());
+}

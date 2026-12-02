@@ -397,7 +397,7 @@ fn finish_open(
     let mut warnings: Vec<String> =
         v.get("warnings").and_then(Value::as_array).map(|a| a.iter().filter_map(|w| w.as_str().map(str::to_string)).collect()).unwrap_or_default();
     if let Some(error) = v.get("color").and_then(|color| color.get("error")).and_then(Value::as_str) {
-        warnings.push(format!("Colour conversion was not applied: {error}"));
+        warnings.push(li_i18n::fmt(tl!("Colour conversion was not applied: {error}"), &[("error", error)]));
     }
     if !app.session.set_active(index) {
         return Err("The opened document is no longer available".into());
@@ -412,9 +412,10 @@ fn finish_open(
             app.opened_from(p);
         }
     }
-    app.ui.status = format!("Opened {name}");
+    let opened = li_i18n::fmt(tl!("Opened {name}"), &[("name", name)]);
+    app.ui.status = opened.clone();
     app.ui.status_error = false;
-    notices::io_warnings(app, &format!("Opened {name}"), &warnings);
+    notices::io_warnings(app, &opened, &warnings);
     // Script events bound to "Open Document".
     photocraft_engine::automate_cmds::document_opened(&mut app.session);
     restore_open_focus(app, restore);

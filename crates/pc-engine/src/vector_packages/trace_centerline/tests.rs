@@ -109,7 +109,7 @@ fn centerline_invalid_output_and_cancel_fail_atomically_before_caches() {
     assert_eq!(s.active().unwrap().history.past_len(), 0);
 }
 #[test]
-fn centerline_varying_width_requires_real_package11_projection() {
+fn centerline_varying_width_without_projection_is_rejected() {
     let (s, id, mut out) = setup();
     let c = capture(&s, id, [0.; 2], 1.).unwrap();
     out.strokes[0].profile = Some(photocraft_doc::vector_design::appearance::WidthProfile {
@@ -119,7 +119,7 @@ fn centerline_varying_width_requires_real_package11_projection() {
         ],
     });
     let err = prepare(&s, &c, &out, &NoProjection, || false).unwrap_err().to_string();
-    assert!(err.contains("package 11"), "{err}");
+    assert!(err.contains("needs an outline projection"), "{err}");
     assert_eq!(s.active().unwrap().history.past_len(), 0);
 }
 

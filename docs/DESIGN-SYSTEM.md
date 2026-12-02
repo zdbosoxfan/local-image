@@ -438,9 +438,8 @@ See [Material transitions](https://m3.material.io/styles/motion/transitions/appl
   LightCraft "look at the result") applies: use the offscreen `snapshot` example
   (`crates/pc-ui-egui/examples/snapshot.rs`) or the control channel's `ui.screenshot` (`headless: true` for the
   library). UI changes are checked as pictures in **both themes at both widths** (dark and light, 250
-  and 400 pt). Reference harnesses, run with `--ignored`: `pc design_system_shots.rs` (kittest, GPU, Pro vs
-  Studio Light) and `lc tests_design_system.rs` (headless, default dark vs `tests_develop_c::light()`);
-  output goes to `target/design-system/`. Look at them; passing assertions do not prove it looks right.
+  and 400 pt). Reference harness, run with `--ignored`: `pc design_system_shots.rs` (kittest, GPU, Pro vs
+  Studio Light); output goes to `target/design-system/`. Look at them; passing assertions do not prove it looks right.
 - Do not run the full workspace build for a UI tweak; run the owning crate's lib tests.
 
 ### Text, direction and interaction review matrix

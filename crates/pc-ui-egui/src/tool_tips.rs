@@ -3,8 +3,8 @@
 //! icon. The text is one table, [`entry`], so nothing is scattered through the toolbar code.
 //!
 //! Interface › Tool tips picks Rich (this), Simple (the name and shortcut in a plain tooltip) or
-//! Off. Timing is Photoshop's: a short delay before the first tip, then moving to another tool
-//! shows its tip straight away; the tip hides while a button is held (a drag, a long press) and
+//! Off. Timing, size and the shortcut chip are shared with Library/Develop
+//! ([`li_ui_kit::tool_tip`]); the tip hides while a button is held (a drag, a long press) and
 //! while a flyout is open.
 //!
 //! Every gesture line was read off the tool's implementation (the modifier tables in `canvas`,
@@ -13,22 +13,13 @@
 //! Modifier names are the platform's (`⌥`/`Alt`, `⇧`/`Shift`, `⌘`/`Ctrl`).
 
 use egui::{Area, Frame, Id, Order, Response, Sense, Stroke, vec2};
+use li_ui_kit::tool_tip::{ICON, MAX_WIDTH, chip};
 use photocraft_algo::liquify::LiquifyTool;
 use photocraft_engine::prefs::ToolTips;
 
 use crate::icons;
 use crate::state::Tool;
 use crate::theme::Tokens;
-
-/// Seconds before the first tip opens.
-pub const DELAY: f64 = 0.5;
-/// A tip counts as still open this long after it was last drawn: moving on to the next tool in
-/// that time shows its tip at once.
-pub const LINGER: f64 = 0.3;
-/// Widest a tip gets.
-pub const MAX_WIDTH: f32 = 320.0;
-/// Size of the icon slot at the left of a tip.
-pub const ICON: f32 = 32.0;
 
 /// The words of one tip.
 pub struct Entry {
@@ -395,15 +386,6 @@ pub fn shortcut(session: &photocraft_engine::Session, tool: Tool) -> Option<Stri
     crate::shortcuts::tool_shortcut(session, tool).map(|s| crate::shortcuts::pretty(&s))
 }
 
-/// Per-frame hover memory, in the context's temp data.
-#[derive(Clone, Copy, Default)]
-struct Hover {
-    /// The button the pointer is on and since when.
-    over: Option<(Id, f64)>,
-    /// When a tip was last drawn.
-    shown: Option<f64>,
-}
-
 /// What a tip shows, independent of which tool strip it belongs to.
 pub struct Spec {
     pub title: String,
@@ -570,10 +552,8 @@ fn attach_spec(
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, resp.enabled(), title));
     let blocked = blocked || ui.ctx().input(|i| i.pointer.any_down()) || egui::Popup::is_any_open(ui.ctx());
     if !on || style == ToolTips::Off || blocked {
-        ui.ctx().data_mut(|d| {
-            d.remove::<Hover>(Id::new("tool-tip-hover"));
-            d.remove::<Shown>(Id::new("tool-tip-shown"));
-        });
+        li_ui_kit::tool_tip::forget(ui.ctx(), Id::new("tool-tip-hover"));
+        ui.ctx().data_mut(|d| d.remove::<Shown>(Id::new("tool-tip-shown")));
         return;
     }
     if style == ToolTips::Simple {
@@ -584,31 +564,9 @@ fn attach_spec(
         resp.clone().on_hover_text(tip);
         return;
     }
-    let ctx = ui.ctx();
-    let now = ctx.input(|i| i.time);
-    let mem_id = Id::new("tool-tip-hover");
-    let mut mem: Hover = ctx.data(|d| d.get_temp(mem_id)).unwrap_or_default();
-    if !resp.hovered() {
-        if mem.over.is_some_and(|(id, _)| id == resp.id) {
-            mem.over = None;
-            ctx.data_mut(|d| d.insert_temp(mem_id, mem));
-        }
-        return;
-    }
-    let since = match mem.over {
-        Some((id, t0)) if id == resp.id => t0,
-        _ => {
-            mem.over = Some((resp.id, now));
-            now
-        }
-    };
-    if mem.shown.is_some_and(|last| now - last < LINGER) || now - since >= DELAY {
-        mem.shown = Some(now);
+    if li_ui_kit::tool_tip::due(ui.ctx(), Id::new("tool-tip-hover"), resp.id, resp.hovered()) {
         draw(ui, resp, &make());
-    } else {
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64((DELAY - (now - since)).max(0.01)));
     }
-    ctx.data_mut(|d| d.insert_temp(mem_id, mem));
 }
 
 /// What the open tip says (title, shortcut, sentence, how-to lines, group), for tests and
@@ -659,7 +617,7 @@ fn draw(ui: &egui::Ui, resp: &Response, sp: &Spec) {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(egui::RichText::new(&sp.title).font(crate::theme::semibold(13.5)).color(t.text));
                             if let Some(k) = &sp.key {
-                                chip(ui, &t, k);
+                                chip(ui, k, crate::theme::semibold(11.5), t.text, t.field, t.field_border);
                             }
                         });
                         ui.add_space(2.0);
@@ -690,16 +648,6 @@ fn draw(ui: &egui::Ui, resp: &Response, sp: &Spec) {
             d.insert_temp(Id::new("tool-tip-shown"), tip);
         }
     });
-}
-
-/// The shortcut chip: a small rounded key cap.
-fn chip(ui: &mut egui::Ui, t: &Tokens, key: &str) {
-    let galley = ui.painter().layout_no_wrap(key.to_string(), crate::theme::semibold(11.5), t.text);
-    let size = galley.size() + vec2(10.0, 4.0);
-    let (r, _) = ui.allocate_exact_size(size.max(vec2(20.0, 18.0)), Sense::hover());
-    ui.painter().rect_filled(r, 4.0, t.field);
-    ui.painter().rect_stroke(r, 4.0, Stroke::new(1.0, t.field_border), egui::StrokeKind::Inside);
-    ui.painter().galley(r.center() - galley.size() / 2.0, galley, t.text);
 }
 
 #[cfg(test)]

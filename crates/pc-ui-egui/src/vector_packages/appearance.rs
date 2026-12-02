@@ -69,13 +69,13 @@ impl State {
         }
         Ok(())
     }
-    fn edit(&mut self, s: &Session, ids: &[LayerId], f: impl FnMut(&mut Appearance) -> Result<()>) -> Result<()> {
+    fn edit(&mut self, s: &Session, ids: &[LayerId], changes: &[PanelChange]) -> Result<()> {
         self.synchronize(s, true);
         if self.gesture.is_none() {
             self.gesture = Some(Gesture::begin(s, ids)?);
         }
         if let Some(g) = &mut self.gesture
-            && let Err(e) = g.update(f)
+            && let Err(e) = changes.iter().try_for_each(|c| g.restack(|a| c.apply(a), |k| c.new_index(k)))
         {
             self.cancel();
             return Err(e);
@@ -536,6 +536,18 @@ impl PanelChange {
         }
         Ok(())
     }
+    /// Where item `k` lands after this change (None: deleted). A duplicate is a new item, so
+    /// effects stay on the original.
+    fn new_index(&self, k: usize) -> Option<usize> {
+        match *self {
+            Self::Delete(i) if k == i => None,
+            Self::Delete(i) if k > i => Some(k - 1),
+            Self::Duplicate(i) if k > i => Some(k + 1),
+            Self::Move(i, j) if k == i => Some(j),
+            Self::Move(i, j) if k == j => Some(i),
+            _ => Some(k),
+        }
+    }
 }
 
 /// Selected shape IDs come from the existing selection registry. Every click commits one
@@ -645,12 +657,7 @@ pub fn panel(ui: &mut Ui, state: &mut State, s: &mut Session, ids: &[LayerId]) -
         changes.push(PanelChange::Item(state.options.item, item.clone()));
     }
     if (changed || immediate) && a != original {
-        state.edit(s, ids, |next| {
-            for change in &changes {
-                change.apply(next)?;
-            }
-            Ok(())
-        })?;
+        state.edit(s, ids, &changes)?;
     }
     // Numeric keyboard entry stays detached while the editor has focus. Commit after Enter or
     // after losing focus; pointer drags commit on release, including outside the panel.

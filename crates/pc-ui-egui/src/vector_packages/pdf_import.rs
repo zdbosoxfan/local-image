@@ -12,6 +12,13 @@ use photocraft_engine::{
 use photocraft_pdf::{PageBox, PdfInfo};
 use std::sync::{Arc, atomic::AtomicBool};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Open,
+    Preview,
+    Place,
+}
+
 #[derive(Clone)]
 struct Placement {
     target: Place,
@@ -26,7 +33,7 @@ pub struct State {
     pending_source: Option<(String, Vec<u8>, Option<Placement>)>,
     placement: Option<Placement>,
     defer_publication: bool,
-    deferred_action: Option<u8>,
+    deferred_action: Option<Action>,
     route_finished: Option<(u64, u64, photocraft_doc::LayerId)>,
     raster_service: Option<crate::pdf_raster::Service>,
     fallback_reason: Option<photocraft_pdf::import::RasterFallbackReason>,
@@ -49,7 +56,7 @@ pub struct State {
     request: Option<Place>,
     worker: Option<crate::import_worker::Task<(Option<Place>, std::result::Result<ImportedScene, photocraft_pdf::ImportError>)>>,
     ready_result: Option<Result<(Option<Place>, std::result::Result<ImportedScene, photocraft_pdf::ImportError>)>>,
-    worker_action: u8,
+    worker_action: Action,
     scene: Option<ImportedScene>,
     drag: Option<(Pos2, [i32; 2])>,
     context: Option<(crate::state::Tool, crate::Module)>,
@@ -87,7 +94,7 @@ impl Default for State {
             request: None,
             worker: None,
             ready_result: None,
-            worker_action: 0,
+            worker_action: Action::Preview,
             scene: None,
             drag: None,
             context: None,
@@ -281,15 +288,15 @@ impl State {
         )
         .map_err(|e| EngineError::Other(e.to_string()))
     }
-    fn begin_worker(&mut self, session: &Session, action: u8) -> Result<()> {
-        if !self.embedding_allowed() || action == 3 && self.placement.is_some() {
+    fn begin_worker(&mut self, session: &Session, action: Action) -> Result<()> {
+        if !self.embedding_allowed() || action == Action::Open && self.placement.is_some() {
             return Err(EngineError::Other("Confirm embedded placement before importing this PDF".into()));
         }
         if let Some(placement) = &self.placement {
             pdf_import::check(session, &placement.target)?;
         }
         self.cancel();
-        let mut request = if action == 3 {
+        let mut request = if action == Action::Open {
             None
         } else if let Some(placement) = &self.placement {
             Some(placement.target.clone())
@@ -302,7 +309,7 @@ impl State {
             r.ignore_rotation = !self.apply_rotation;
         }
         let extra = photocraft_pdf::PdfOptions { page_box: self.page_box, ignore_rotation: !self.apply_rotation };
-        let dpi = if action == 3 { self.dpi } else { session.active().ok_or(EngineError::NoDocument)?.doc.resolution_dpi };
+        let dpi = if action == Action::Open { self.dpi } else { session.active().ok_or(EngineError::NoDocument)?.doc.resolution_dpi };
         let options = ImportOptions { dpi, pages: self.options().pages, ..Default::default() };
         let bytes = self.source.clone();
         let image = self.image_mode;
@@ -364,7 +371,7 @@ impl State {
         })?;
         self.warnings = scene.warnings.clone();
         self.warning_targets = warning_targets(&scene);
-        if self.worker_action == 3 {
+        if self.worker_action == Action::Open {
             let (doc, warnings) = pdf_import::document(scene, &self.name);
             self.warning_document = Some(doc.id.0);
             session.add_document(doc, None);
@@ -374,7 +381,7 @@ impl State {
         let request = request.ok_or_else(|| EngineError::Other("Missing import destination".into()))?;
         pdf_import::check(session, &request)?;
         self.warning_document = Some(request.document);
-        if self.worker_action != 0 {
+        if self.worker_action == Action::Place {
             pdf_import::publish(session, &request, &scene)?;
             if self.placement.take().is_some() {
                 self.dialog_open = false;
@@ -460,21 +467,14 @@ impl State {
         if let Some(action) = self.deferred_action.take() {
             let result = if !self.background && !self.image_mode {
                 match action {
-                    0 => self.open(session),
-                    1 => self.stage(session),
-                    _ => self.place(session),
+                    Action::Open => self.open(session),
+                    Action::Preview => self.stage(session),
+                    Action::Place => self.place(session),
                 }
-            } else if action == 2 && self.request.is_some() {
+            } else if action == Action::Place && self.request.is_some() {
                 self.place(session)
             } else {
-                self.begin_worker(
-                    session,
-                    match action {
-                        0 => 3,
-                        1 => 0,
-                        _ => 1,
-                    },
-                )
+                self.begin_worker(session, action)
             };
             if let Err(error) = result {
                 self.error = Some(error.to_string());
@@ -622,7 +622,7 @@ pub fn controls(ui: &mut Ui, state: &mut State, session: &mut Session) {
             DialogButton::new(ButtonRole::Cancel, tl!("Cancel"), 0.0),
         ],
     ) {
-        Some(ButtonRole::Default) => action = Some(0),
+        Some(ButtonRole::Default) => action = Some(Action::Open),
         Some(ButtonRole::Cancel) => {
             state.cancel_interaction();
             state.dialog_open = false;
@@ -632,12 +632,12 @@ pub fn controls(ui: &mut Ui, state: &mut State, session: &mut Session) {
     if crate::widgets::dialog_buttons(ui, &[DialogButton::new(ButtonRole::Alternate, preview, 0.0).enabled(ready && session.active().is_some())])
         == Some(ButtonRole::Alternate)
     {
-        action = Some(1);
+        action = Some(Action::Preview);
     }
     if crate::widgets::dialog_buttons(ui, &[DialogButton::new(ButtonRole::Apply, place, 0.0).enabled(ready && session.active().is_some())])
         == Some(ButtonRole::Apply)
     {
-        action = Some(2);
+        action = Some(Action::Place);
     }
     if action.is_some() {
         state.deferred_action = action;
@@ -798,7 +798,7 @@ pub fn display_doc(app: &crate::PhotocraftApp, idx: usize) -> Option<(Arc<Docume
     if app.session.active_index() != Some(idx) {
         return None;
     }
-    app.pdf_import.preview.as_ref().map(|d| (d.clone(), (1_u64 << 49) | app.pdf_import.generation))
+    app.pdf_import.preview.as_ref().map(|d| (d.clone(), crate::preview_key::Kind::PdfImport.key(app.pdf_import.generation)))
 }
 pub fn canvas_input(app: &mut crate::PhotocraftApp, response: &egui::Response, xf: &crate::canvas::ViewXform) -> bool {
     let captured = app.pdf_import.pending();
@@ -835,38 +835,50 @@ pub fn canvas_input(app: &mut crate::PhotocraftApp, response: &egui::Response, x
 /// Common byte-file entry point. Returns true when the page chooser owns the request.
 /// This must run before raster decoding/background-job routing in Open and Place.
 pub fn offer(app: &mut crate::PhotocraftApp, name: &str, bytes: &[u8]) -> std::result::Result<bool, String> {
-    offer_with_placement(app, name, bytes, None)
+    if !admit(bytes)? {
+        return Ok(false);
+    }
+    offer_bytes(app, name, bytes, None)
 }
 /// Shared File/Place and byte-drop route. Capture the destination before metadata work.
 pub(crate) fn offer_place(app: &mut crate::PhotocraftApp, name: &str, bytes: &[u8], linked: Option<String>) -> std::result::Result<bool, String> {
+    if !admit(bytes)? {
+        return Ok(false);
+    }
+    let target = capture_placement(app, bytes.to_vec())?;
+    offer_bytes(app, name, bytes, Some(Placement { target, linked_source: linked, embedded_confirmed: false }))
+}
+/// False when `bytes` are not a PDF; an error when they exceed the input byte limit.
+fn admit(bytes: &[u8]) -> std::result::Result<bool, String> {
     if photocraft_pdf::import::header_offset(bytes).is_none() {
         return Ok(false);
     }
+    if bytes.len() > ImportOptions::default().limits.bytes {
+        return Err("PDF exceeds the input byte limit".into());
+    }
+    Ok(true)
+}
+fn capture_placement(app: &crate::PhotocraftApp, bytes: Vec<u8>) -> std::result::Result<Place, String> {
     if app.pdf_import.placement_pending() {
         return Err("Finish or cancel the current PDF placement first".into());
     }
-    if bytes.len() > ImportOptions::default().limits.bytes {
-        return Err("PDF exceeds the input byte limit".into());
-    }
-    let target = pdf_import::capture(&app.session, bytes.to_vec()).map_err(|e| e.to_string())?;
-    offer_with_placement(app, name, bytes, Some(Placement { target, linked_source: linked, embedded_confirmed: false }))
+    pdf_import::capture(&app.session, bytes).map_err(|e| e.to_string())
 }
-fn offer_with_placement(app: &mut crate::PhotocraftApp, name: &str, bytes: &[u8], placement: Option<Placement>) -> std::result::Result<bool, String> {
-    if photocraft_pdf::import::header_offset(bytes).is_none() {
-        return Ok(false);
-    }
-    if bytes.len() > ImportOptions::default().limits.bytes {
-        return Err("PDF exceeds the input byte limit".into());
-    }
+fn offer_bytes(app: &mut crate::PhotocraftApp, name: &str, bytes: &[u8], placement: Option<Placement>) -> std::result::Result<bool, String> {
+    open_dialog(app, |state| {
+        if state.background {
+            state.set_named_source_async(name, bytes.to_vec(), placement)
+        } else {
+            let result = photocraft_pdf::info(bytes, &ImportOptions::default(), &AtomicBool::new(false));
+            state.accept_source(name, bytes.to_vec(), result, placement)
+        }
+    })
+}
+/// Starts reading the source with the app's job settings and shows the page chooser.
+fn open_dialog(app: &mut crate::PhotocraftApp, start: impl FnOnce(&mut State) -> Result<()>) -> std::result::Result<bool, String> {
     app.pdf_import.background = app.background_jobs;
     app.pdf_import.raster_service = app.services.pdf_raster.clone();
-    if app.background_jobs {
-        app.pdf_import.set_named_source_async(name, bytes.to_vec(), placement)
-    } else {
-        let result = photocraft_pdf::info(bytes, &ImportOptions::default(), &AtomicBool::new(false));
-        app.pdf_import.accept_source(name, bytes.to_vec(), result, placement)
-    }
-    .map_err(|e| e.to_string())?;
+    start(&mut app.pdf_import).map_err(|e| e.to_string())?;
     app.pdf_import.dialog_open = true;
     app.current_module = crate::Module::Compositing;
     Ok(true)
@@ -875,16 +887,10 @@ fn offer_with_placement(app: &mut crate::PhotocraftApp, name: &str, bytes: &[u8]
 #[cfg(not(target_arch = "wasm32"))]
 pub fn offer_path(app: &mut crate::PhotocraftApp, path: &str) -> std::result::Result<bool, String> {
     if app.background_jobs {
-        let extension = std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-        if !extension && !pdf_path_candidate(path)? {
+        if !path_is_pdf(path)? {
             return Ok(false);
         }
-        app.pdf_import.background = true;
-        app.pdf_import.raster_service = app.services.pdf_raster.clone();
-        app.pdf_import.set_path_source_async(path, None).map_err(|e| e.to_string())?;
-        app.pdf_import.dialog_open = true;
-        app.current_module = crate::Module::Compositing;
-        return Ok(true);
+        return open_dialog(app, |state| state.set_path_source_async(path, None));
     }
     let Some(bytes) = read_pdf_path(path)? else {
         return Ok(false);
@@ -901,28 +907,26 @@ pub(crate) fn offer_place_path(app: &mut crate::PhotocraftApp, path: &str) -> st
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn offer_place_path_with_link(app: &mut crate::PhotocraftApp, path: &str, linked: Option<String>) -> std::result::Result<bool, String> {
     if app.background_jobs {
-        let extension = std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-        if !extension && !pdf_path_candidate(path)? {
+        if !path_is_pdf(path)? {
             return Ok(false);
         }
-        if app.pdf_import.placement_pending() {
-            return Err("Finish or cancel the current PDF placement first".into());
-        }
-        let target = pdf_import::capture(&app.session, vec![]).map_err(|e| e.to_string())?;
-        app.pdf_import.background = true;
-        app.pdf_import.raster_service = app.services.pdf_raster.clone();
-        app.pdf_import.set_path_source_async(path, Some(Placement { target, linked_source: linked, embedded_confirmed: false })).map_err(|e| e.to_string())?;
-        app.pdf_import.dialog_open = true;
-        app.current_module = crate::Module::Compositing;
-        return Ok(true);
+        let target = capture_placement(app, vec![])?;
+        let placement = Placement { target, linked_source: linked, embedded_confirmed: false };
+        return open_dialog(app, |state| state.set_path_source_async(path, Some(placement)));
     }
     let Some(bytes) = read_pdf_path(path)? else {
         return Ok(false);
     };
-    if !offer_place(app, path, &bytes, linked)? {
+    if !offer_place(app, &crate::file_open::display_name(path), &bytes, linked)? {
         return Err("invalid PDF: missing PDF header".into());
     }
     Ok(true)
+}
+/// A `.pdf` name is taken on trust here (the worker checks its header); other names are probed.
+#[cfg(not(target_arch = "wasm32"))]
+fn path_is_pdf(path: &str) -> std::result::Result<bool, String> {
+    let extension = std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    Ok(extension || pdf_path_candidate(path)?)
 }
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn offer_place_path(_app: &mut crate::PhotocraftApp, _path: &str) -> std::result::Result<bool, String> {
@@ -969,7 +973,7 @@ mod tests {
     use super::*;
     use egui_kittest::{Harness, kittest::Queryable};
     #[allow(dead_code)]
-    mod fixture {
+    pub(super) mod fixture {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../pc-pdf/fixtures/import/source.rs"));
     }
     fn fonts_ready(ctx: &Context) -> bool {
@@ -1015,12 +1019,12 @@ mod tests {
         session.execute("file.new", serde_json::json!({"width":128,"height":128})).unwrap();
         let before = session.active().unwrap().doc.layer_count();
         let mut state = State { source: fixture::pages(), background: true, ..Default::default() };
-        state.begin_worker(&session, 1).unwrap();
+        state.begin_worker(&session, Action::Place).unwrap();
         assert_eq!(session.active().unwrap().doc.layer_count(), before);
         state.cancel();
         state.poll_worker(&mut session).unwrap();
         assert_eq!(session.active().unwrap().doc.layer_count(), before);
-        state.begin_worker(&session, 1).unwrap();
+        state.begin_worker(&session, Action::Place).unwrap();
         session.execute("layer.new.layer", serde_json::json!({"name":"New"})).unwrap();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
@@ -1179,11 +1183,11 @@ mod tests {
         state.set_source(unsupported_pdf()).unwrap();
         state.choose_image().unwrap();
         finish_info(&mut state);
-        state.begin_worker(&session, 3).unwrap();
+        state.begin_worker(&session, Action::Open).unwrap();
         finish_render(&mut state, &mut session).unwrap();
         assert_eq!(session.documents().len(), 1);
         assert!(session.active().unwrap().doc.walk().iter().any(|(_, _, l)| matches!(l.content, photocraft_doc::LayerContent::Raster(_))));
-        state.begin_worker(&session, 1).unwrap();
+        state.begin_worker(&session, Action::Place).unwrap();
         session.execute("layer.new.layer", serde_json::json!({"name":"changed"})).unwrap();
         let before = session.active().unwrap().doc.clone();
         assert!(finish_render(&mut state, &mut session).is_err());
@@ -1198,7 +1202,7 @@ mod tests {
             stopped_tx.send(()).unwrap();
             Err(crate::pdf_raster::Error::Cancelled)
         }));
-        state.begin_worker(&session, 1).unwrap();
+        state.begin_worker(&session, Action::Place).unwrap();
         started_rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
         state.cancel();
         stopped_rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
@@ -1227,7 +1231,7 @@ mod tests {
             std::fs::remove_file(path).unwrap();
         }
     }
-    fn route_app(pick: Option<(String, Vec<u8>)>) -> crate::PhotocraftApp {
+    pub(super) fn route_app(pick: Option<(String, Vec<u8>)>) -> crate::PhotocraftApp {
         let mut session = Session::new();
         session.execute("file.new", serde_json::json!({"width":128,"height":128,"background":"transparent"})).unwrap();
         let mut pick = pick;
@@ -1263,7 +1267,7 @@ mod tests {
             assert_eq!(app.session.active().unwrap().doc, before);
             assert_eq!(app.session.active().unwrap().selected_layers, selected);
             if linked {
-                assert!(app.pdf_import.begin_worker(&app.session, 1).is_err());
+                assert!(app.pdf_import.begin_worker(&app.session, Action::Place).is_err());
             }
             let mut h = Harness::builder().with_size(egui::vec2(900.0, 650.0)).build_ui_state(
                 |ui, app: &mut crate::PhotocraftApp| {
@@ -1486,7 +1490,7 @@ mod tests {
             crate::menus::invoke(&mut app, &Context::default(), "file.placeEmbedded", serde_json::json!({})).unwrap();
             app.pdf_import.choose_image().unwrap();
             finish_info(&mut app.pdf_import);
-            app.pdf_import.begin_worker(&app.session, 1).unwrap();
+            app.pdf_import.begin_worker(&app.session, Action::Place).unwrap();
             queue_ready(&mut app.pdf_import);
             match change {
                 "source" => {
@@ -1564,7 +1568,7 @@ mod tests {
         h.run_steps(2);
         {
             let app = &mut h.state_mut().0;
-            app.pdf_import.begin_worker(&app.session, 1).unwrap();
+            app.pdf_import.begin_worker(&app.session, Action::Place).unwrap();
             queue_ready(&mut app.pdf_import);
         }
         h.run_steps(1);
@@ -1597,7 +1601,7 @@ mod tests {
         h.run_steps(2);
         {
             let app = h.state_mut();
-            app.pdf_import.begin_worker(&app.session, 1).unwrap();
+            app.pdf_import.begin_worker(&app.session, Action::Place).unwrap();
             queue_ready(&mut app.pdf_import);
         }
         assert!(h.ctx.memory(|m| m.top_modal_layer().is_none()));
@@ -1674,7 +1678,7 @@ mod tests {
         assert!(!app_modal_open(h.state(), &h.ctx));
         {
             let app = h.state_mut();
-            app.pdf_import.begin_worker(&app.session, 1).unwrap();
+            app.pdf_import.begin_worker(&app.session, Action::Place).unwrap();
             queue_ready(&mut app.pdf_import);
         }
         assert!(h.ctx.memory(|m| m.top_modal_layer().is_none()));
@@ -1694,6 +1698,10 @@ mod tests {
         assert_eq!(h.state().session.active().unwrap().doc.layer_count(), before.layer_count() + 2);
     }
 }
+
+#[cfg(test)]
+#[path = "pdf_import_place_tests.rs"]
+mod place_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../../../apps/local-image/src/services/pdf_raster.rs"]

@@ -1,27 +1,29 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use super::super::test_support::{git, temp_dir};
-use super::super::{UPSTREAMS, upstream_drift};
+use super::super::test_support::{blob_less_clone, commit_all, git, temp_dir, write_file};
+use super::super::{DriftListing, UPSTREAMS, upstream_drift};
 use super::*;
+
+mod routes;
 
 /// An upstream clone (`upstream/photocraft`: a base commit, then `moved`, the commit that moved
 /// crates/cms away) and our repository (`ours`) holding the base's blur.rs at its mapped path.
-struct PortFixture {
-    dir: PathBuf,
-    clone: PathBuf,
-    ours: PathBuf,
+pub(in crate::upstream) struct PortFixture {
+    pub(in crate::upstream) dir: PathBuf,
+    pub(in crate::upstream) clone: PathBuf,
+    pub(in crate::upstream) ours: PathBuf,
     moved: String,
 }
 
-const PORTS_INTRO: &str = "# Ports\n\nIntro.\n";
+pub(in crate::upstream) const PORTS_INTRO: &str = "# Ports\n\nIntro.\n";
 
 fn blur(changes: &[(usize, &str)]) -> String {
     (1..=20).map(|i| changes.iter().find(|(n, _)| *n == i).map_or(format!("line {i}\n"), |(_, l)| format!("{l}\n"))).collect()
 }
 
 impl PortFixture {
-    fn new(name: &str) -> Self {
+    pub(in crate::upstream) fn new(name: &str) -> Self {
         let dir = temp_dir(name);
         let (clone, ours) = (dir.join("upstream/photocraft"), dir.join("ours"));
         let mut fixture = PortFixture { dir, clone, ours, moved: String::new() };
@@ -46,31 +48,27 @@ impl PortFixture {
             fixture.moved
         );
         fixture.write(&fixture.ours, "docs/upstream-paths.toml", &map);
+        fixture.write(&fixture.ours, "docs/upstream-idents.toml", "");
         fixture.commit_ours("base");
         fixture
     }
 
-    fn write(&self, repo: &Path, path: &str, text: &str) {
-        let path = repo.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+    pub(in crate::upstream) fn write(&self, repo: &Path, path: &str, text: &str) {
+        write_file(repo, path, text);
     }
 
-    fn rename_upstream(&self, from: &str, to: &str) {
+    pub(in crate::upstream) fn rename_upstream(&self, from: &str, to: &str) {
         let to = self.clone.join(to);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         std::fs::rename(self.clone.join(from), to).unwrap();
     }
 
-    fn commit_upstream(&self, message: &str) -> String {
-        git(&self.clone, &["add", "-A"]);
-        git(&self.clone, &["commit", "--quiet", "-m", message]);
-        git(&self.clone, &["rev-parse", "HEAD"])
+    pub(in crate::upstream) fn commit_upstream(&self, message: &str) -> String {
+        commit_all(&self.clone, message)
     }
 
-    fn commit_ours(&self, message: &str) {
-        git(&self.ours, &["add", "-A"]);
-        git(&self.ours, &["commit", "--quiet", "-m", message]);
+    pub(in crate::upstream) fn commit_ours(&self, message: &str) {
+        commit_all(&self.ours, message);
     }
 
     fn port(&self, sha: &str, mode: PortMode) -> PortStatus {
@@ -92,21 +90,16 @@ impl PortFixture {
         }
     }
 
-    fn read(&self, path: &str) -> String {
+    pub(in crate::upstream) fn read(&self, path: &str) -> String {
         std::fs::read_to_string(self.ours.join(path)).unwrap()
     }
 
-    /// Replaces the upstream clone with a blob-less clone of it, as `li-upstream` holds.
-    fn blob_less(&self) {
-        let full = self.dir.join("full");
-        std::fs::rename(&self.clone, &full).unwrap();
-        git(&full, &["config", "uploadpack.allowFilter", "true"]);
-        let (url, clone) = (format!("file://{}", full.display()), self.clone.display().to_string());
-        git(&self.dir, &["clone", "--quiet", "--no-checkout", "--filter=blob:none", &url, &clone]);
+    pub(in crate::upstream) fn blob_less(&self) {
+        blob_less_clone(&self.dir, &self.clone);
     }
 
     /// Whether the upstream clone holds `blob`, without fetching it.
-    fn has_blob(&self, blob: &str) -> bool {
+    pub(in crate::upstream) fn has_blob(&self, blob: &str) -> bool {
         Command::new("git").env("GIT_NO_LAZY_FETCH", "1").arg("-C").arg(&self.clone).args(["cat-file", "-e", blob]).status().unwrap().success()
     }
 
@@ -179,6 +172,21 @@ fn port_ignores_diffs_quoted_in_the_commit_message() {
 
     assert_eq!(f.port(&sha, PortMode::Apply), PortStatus::Applied);
     assert_eq!(git(&f.ours, &["show", ":crates/pc-algo/src/blur.rs"]), blur(&[(2, "upstream 2")]).trim_end());
+}
+
+#[test]
+fn port_drops_a_submodule_under_a_mapped_directory() {
+    let f = PortFixture::new("port-submodule");
+    f.write(&f.clone, "crates/algo/src/blur.rs", &blur(&[(2, "upstream 2")]));
+    git(&f.clone, &["add", "-A"]);
+    git(&f.clone, &["update-index", "--add", "--cacheinfo", &format!("160000,{},crates/algo/vendor", f.moved)]);
+    git(&f.clone, &["commit", "--quiet", "-m", "fix(blur): line 2, add vendor"]);
+    let sha = git(&f.clone, &["rev-parse", "HEAD"]);
+
+    assert_eq!(f.port(&sha, PortMode::Apply), PortStatus::Applied);
+    assert_eq!(git(&f.ours, &["diff", "--cached", "--name-only"]), "crates/pc-algo/src/blur.rs");
+    assert_eq!(git(&f.ours, &["show", ":crates/pc-algo/src/blur.rs"]), blur(&[(2, "upstream 2")]).trim_end());
+    assert!(f.read("docs/PORTS.md").ends_with(&PortFixture::row(&sha, "fix(blur): line 2, add vendor")));
 }
 
 #[test]
@@ -328,6 +336,18 @@ fn port_places_a_new_file_in_a_renamed_directory_beside_ours() {
     assert_eq!(f.port(&sha, PortMode::Apply), PortStatus::Applied);
     assert_eq!(git(&f.ours, &["diff", "--cached", "--name-only"]), "crates/pc-algo/src/blur.rs\ncrates/pc-algo/src/blur/edge_tests.rs");
     assert_eq!(f.read("crates/pc-algo/src/blur/edge_tests.rs"), "edges\n");
+}
+
+#[test]
+fn has_path_fails_on_a_revision_git_cannot_read() {
+    use super::super::git::has_path;
+    let f = PortFixture::new("has-path-bad-rev");
+    assert!(has_path(&f.clone, "HEAD", "crates/algo/").unwrap());
+    assert!(!has_path(&f.clone, "HEAD", "crates/gone").unwrap());
+    // A rename check that cannot read the tree must not answer "absent" and skip its refusal.
+    let root = git(&f.clone, &["rev-list", "--max-parents=0", "HEAD"]);
+    let err = has_path(&f.clone, &format!("{root}^"), "crates/algo").unwrap_err();
+    assert!(format!("{err:#}").contains("ls-tree"), "{err:#}");
 }
 
 #[test]
@@ -1454,7 +1474,7 @@ fn upstream_drift_counts_files_and_lines() -> Result<()> {
     f.write(&f.ours, "docs/PORTS.md", &format!("| Upstream | Reviewed up to |\n|---|---|\n| PhotoCraft | `{rev}` |\n"));
     f.commit_ours("our side");
 
-    let table = upstream_drift(&f.ours, &f.dir.join("upstream"), Some("photocraft"), None)?;
+    let table = upstream_drift(&f.ours, &f.dir.join("upstream"), Some("photocraft"), None, DriftListing::Summary)?;
     assert_eq!(
         table,
         format!(
@@ -1466,6 +1486,9 @@ fn upstream_drift_counts_files_and_lines() -> Result<()> {
         )
     );
     assert_eq!(git(&f.ours, &["status", "--porcelain"]), "");
-    assert!(format!("{:#}", upstream_drift(&f.ours, &f.dir.join("upstream"), Some("photocraft"), Some("0000000")).unwrap_err()).contains("fetch origin"));
+    assert!(
+        format!("{:#}", upstream_drift(&f.ours, &f.dir.join("upstream"), Some("photocraft"), Some("0000000"), DriftListing::Summary).unwrap_err())
+            .contains("fetch origin")
+    );
     Ok(())
 }

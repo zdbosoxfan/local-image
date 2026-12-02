@@ -1357,36 +1357,6 @@ mod tests {
         let s = session("cmyk", 8);
         assert_eq!(composite_profile(doc(&s)).description, "sRGB IEC61966-2.1");
     }
-
-    /// `cargo test -p photocraft-engine --release -- --ignored bench_cmyk --nocapture`
-    #[test]
-    #[ignore]
-    fn bench_cmyk_conversion_6016() {
-        let mut s = Session::new();
-        s.execute("file.new", json!({"width": 6016, "height": 6016, "mode": "rgb", "depth": 8})).unwrap();
-        s.edit("noise", |doc, _| {
-            let r = doc.bounds();
-            let surf = doc.layers[0].surface_mut().unwrap();
-            let mut bytes = vec![0u8; r.width() as usize * r.height() as usize * 4];
-            let mut x = 1u32;
-            for px in bytes.as_chunks_mut::<4>().0 {
-                x ^= x << 13;
-                x ^= x >> 17;
-                x ^= x << 5;
-                px.copy_from_slice(&[x as u8, (x >> 8) as u8, (x >> 16) as u8, 255]);
-            }
-            surf.write_interleaved(r, &bytes);
-            Ok(())
-        })
-        .unwrap();
-        let mut d = (*s.active().unwrap().doc).clone();
-        let t = std::time::Instant::now();
-        convert_document(&mut d, Builtin::CoatedCmyk.profile(), Intent::RelativeColorimetric, true).unwrap();
-        eprintln!("convert_document alone: {} ms", t.elapsed().as_millis());
-        let t = std::time::Instant::now();
-        s.execute("image.mode.cmyk", json!({})).unwrap();
-        eprintln!("6016×6016 RGB8 → CMYK: {} ms", t.elapsed().as_millis());
-    }
 }
 
 #[cfg(test)]

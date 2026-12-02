@@ -94,7 +94,7 @@ pub fn compare_regions(actual: &[Path], reference: &[Path], view: Affine, rect: 
         iou: coverage_iou(&coverage(actual)?, &coverage(reference)?)?,
         actual_nodes: vector::node_count(&ap),
         reference_nodes: vector::node_count(&bp),
-        crossings: actual.iter().map(|p| vector::self_intersections(p).len()).sum(),
+        crossings: actual.iter().map(|p| vector::self_intersections(p).map(|c| c.len())).sum::<Result<_, _>>()?,
     })
 }
 

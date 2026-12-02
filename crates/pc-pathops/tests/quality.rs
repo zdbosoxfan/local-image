@@ -43,7 +43,7 @@ fn coverage_two_hundred_pairs_five_operations_at_four_times_aa() {
         ] {
             let result = ops::boolean(&a, &b, op).unwrap();
             assert!(metrics::is_finite(&result));
-            assert!(metrics::self_intersections(&result).is_empty(), "pair {i}, {op:?}");
+            assert_eq!(metrics::self_intersections(&result), Ok(vec![]), "pair {i}, {op:?}");
             let expected = vector::fill_rasterizer(&oracle(&a, &b, component).transform(&Affine::scale(4.0)), 0.001).render(rect);
             let actual = vector::fill_rasterizer(&result.transform(&Affine::scale(4.0)), 0.001).render(rect);
             let diff = metrics::max_abs_diff(&expected, &actual).unwrap();

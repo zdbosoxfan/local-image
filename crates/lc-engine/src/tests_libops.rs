@@ -635,6 +635,44 @@ fn capture_time_shift_is_bounded() {
     assert_eq!(s.catalog.photo(id).unwrap().captured.as_deref(), Some("9999-12-31T12:00:00"), "unchanged");
 }
 
+/// Upstream LightCraft 3aa26d8 (#2505): Set moves the other photos by the active photo's change, so
+/// an active photo whose time only partly reads (a Lightroom catalog's capture time is copied
+/// verbatim) can't anchor it and nothing changes. Alone, or with `each`, it gets the time, which
+/// repairs it. A shift leaves such a photo as it was and counts it.
+#[test]
+fn capture_time_partly_readable_anchor_is_refused() {
+    use lightcraft_catalog::Op;
+    let mut s = Session::with_demo();
+    let ids: Vec<_> = s.catalog.photos().take(2).map(|p| p.id).collect();
+    let (bad, other) = (ids[0], ids[1]);
+    let broken = "2026-01-01T10:00:00 and more";
+    for (id, t) in [(bad, broken), (other, "2026-01-01T12:00:00")] {
+        s.catalog.apply(Op::SetCaptured { id, captured: Some(t.into()) }).unwrap();
+    }
+    s.execute("library.select", &json!({"ids": [bad.0, other.0], "active": bad.0})).unwrap();
+    assert_eq!(s.active(), Some(bad));
+    let captured = |s: &Session, id| s.catalog.photo(id).unwrap().captured.clone();
+    let r = s.execute("photo.setCaptureTime", &json!({"ids": [bad.0, other.0], "time": "2026-01-01T11:00:00"}));
+    assert!(r.as_ref().is_err_and(|e| e.to_string().contains("can't be read")), "{r:?}");
+    assert_eq!(captured(&s, bad).as_deref(), Some(broken), "refused: unchanged");
+    assert_eq!(captured(&s, other).as_deref(), Some("2026-01-01T12:00:00"), "refused: the others don't move");
+    let r = s.execute("photo.setCaptureTime", &json!({"ids": [bad.0, other.0], "hours": 1})).unwrap();
+    assert_eq!((r["changed"].as_u64(), r["unreadable"].as_u64()), (Some(1), Some(1)), "{r}");
+    assert_eq!(captured(&s, bad).as_deref(), Some(broken), "a shift leaves it as it was");
+    assert_eq!(captured(&s, other).as_deref(), Some("2026-01-01T13:00:00"));
+    // past year 9999 the readable photo is the out-of-range refusal; the unreadable one isn't counted there
+    let r = s.execute("photo.setCaptureTime", &json!({"ids": [bad.0, other.0], "hours": 24 * 365 * 9000}));
+    assert!(r.as_ref().is_err_and(|e| e.to_string().contains("1 photo(s) outside")), "{r:?}");
+    assert_eq!(captured(&s, other).as_deref(), Some("2026-01-01T13:00:00"), "refused: unchanged");
+    let r = s.execute("photo.setCaptureTime", &json!({"ids": [bad.0], "time": "2026-01-01T11:00:00"})).unwrap();
+    assert_eq!((r["changed"].as_u64(), r["unreadable"].as_u64()), (Some(1), Some(0)), "{r}");
+    assert_eq!(captured(&s, bad).as_deref(), Some("2026-01-01T11:00:00"), "alone, it gets the time");
+    s.catalog.apply(Op::SetCaptured { id: bad, captured: Some(broken.into()) }).unwrap();
+    let r = s.execute("photo.setCaptureTime", &json!({"ids": [bad.0, other.0], "time": "2026-01-01T11:00:00", "each": true})).unwrap();
+    assert_eq!((r["changed"].as_u64(), r["unreadable"].as_u64()), (Some(2), Some(0)), "{r}");
+    assert_eq!(captured(&s, bad).as_deref(), Some("2026-01-01T11:00:00"), "each repairs it");
+}
+
 /// Upstream LightCraft 4266b0a: an impossible calendar date on the anchor photo (2026-02-30) can't
 /// anchor a Set capture time for the others; nothing changes, undo/redo history is untouched.
 #[test]

@@ -10,22 +10,12 @@ use serde_json::json;
 type H = Harness<'static, PhotocraftApp>;
 fn gpu() -> egui_wgpu::WgpuSetup {
     let mut create = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    create.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
+    create.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
     create.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
-        let a = adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == wgpu::Backend::Metal && i.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    i.name.contains("RTX 5090") && i.backend == wgpu::Backend::Vulkan && i.device_type == wgpu::DeviceType::DiscreteGpu
-                }
-            })
-            .ok_or_else(|| "RTX 5090 Vulkan discrete required".to_string())?;
-        assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(a), wgpu::TextureFormat::Rgba32Float);
+        let a = li_testkit::gpu::select_adapter(adapters)?;
+        assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(&a), wgpu::TextureFormat::Rgba32Float);
         eprintln!("layout16 full app GPU: {:?}", a.get_info());
-        Ok(a.clone())
+        Ok(a)
     }));
     let mut setup = egui_wgpu::WgpuSetup::CreateNew(create);
     photocraft_ui_egui::gpu_canvas::use_adapter_limits(&mut setup);

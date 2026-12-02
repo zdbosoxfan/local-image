@@ -1,25 +1,10 @@
-//! Proof sheet dialog and cancellable background PDF export.
-use crate::{LightcraftApp, theme::Tokens, widgets};
+//! Proof sheet dialog and its PDF export, a background task in the Library's task panel.
+use crate::{LightcraftApp, widgets};
 use lightcraft_engine::proof_sheet::{Caption, PageSize, ProofOptions};
 use serde_json::{Value, json};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
-    mpsc::{Receiver, channel},
-};
 
-pub struct ProofTask {
-    rx: Receiver<Result<usize, String>>,
-    cancel: Arc<AtomicBool>,
-    done: Arc<AtomicUsize>,
-    total: usize,
-    generation: u64,
-}
-impl Drop for ProofTask {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
-    }
-}
+/// The label of the proof sheet task.
+pub const TASK: &str = "Export Proof Sheet";
 
 pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, opts: &mut ProofOptions, folder: &mut String, name: &mut String) {
     ui.label(li_i18n::library::t("Export selected photos as a PDF contact sheet"));
@@ -69,7 +54,7 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, opts: &mut ProofOptions,
 }
 
 pub fn start(app: &mut LightcraftApp, opts: &ProofOptions, folder: &str, name: &str) -> Result<Value, String> {
-    if app.proof.is_some() {
+    if app.tasks.is_running(TASK) {
         return Err("a proof sheet is already exporting".into());
     }
     if name.trim().is_empty() || name.contains(['/', '\\']) || !name.to_ascii_lowercase().ends_with(".pdf") {
@@ -86,60 +71,25 @@ pub fn start(app: &mut LightcraftApp, opts: &ProofOptions, folder: &str, name: &
     let ids = crate::control::export_targets(app);
     let total = ids.len();
     let job = app.session.prepare_proof_sheet(&ids, opts.clone())?;
-    let (tx, rx) = channel();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let done = Arc::new(AtomicUsize::new(0));
-    let (c, d) = (cancel.clone(), done.clone());
-    let worker = move || {
-        lightcraft_sysmem::set_current_thread_class(lightcraft_sysmem::ThreadClass::Utility);
-        let result = job.run(&path, &|| c.load(Ordering::Relaxed), &mut |n| {
-            d.store(n, Ordering::Relaxed);
-        });
-        let _ = tx.send(result);
-    };
-    #[cfg(not(target_arch = "wasm32"))]
-    std::thread::Builder::new().name("proof-sheet".into()).spawn(worker).map_err(|e| e.to_string())?;
-    #[cfg(target_arch = "wasm32")]
-    worker();
-    app.proof = Some(ProofTask { rx, cancel, done, total, generation: app.session.library_generation });
-    Ok(json!({"total":total,"background":true}))
-}
-pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
-    let Some(task) = &app.proof else { return };
-    if task.generation != app.session.library_generation {
-        task.cancel.store(true, Ordering::Relaxed);
-    }
-    match task.rx.try_recv() {
-        Ok(result) => {
-            app.proof = None;
-            match result {
-                Ok(pages) => app.toast(
-                    ctx,
-                    format!(
-                        "{}: {pages} {}",
-                        li_i18n::library::t("Proof sheet exported"),
-                        li_i18n::library::t(if pages == 1 { "Page" } else { "Pages" })
-                    ),
+    crate::tasks::spawn_job(
+        app,
+        TASK,
+        move |ctl| {
+            let steps = u32::try_from(total).unwrap_or(u32::MAX);
+            ctl.set_step(0, steps);
+            job.run(&path, &|| ctl.is_cancelled(), &mut |n| ctl.set_step(u32::try_from(n).unwrap_or(u32::MAX), steps))
+        },
+        |app, ctx, result| match result {
+            Ok(pages) => app.toast(
+                ctx,
+                format!(
+                    "{}: {pages} {}",
+                    li_i18n::library::t("Proof sheet exported"),
+                    li_i18n::library::t(if pages == 1 { "Page" } else { "Pages" })
                 ),
-                Err(e) => app.toast_error(ctx, li_i18n::library::t(&e)),
-            }
-        }
-        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-            app.proof = None;
-            app.toast_error(ctx, li_i18n::library::t("Proof sheet worker stopped"));
-        }
-        Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(50)),
-    }
-}
-
-/// The running proof sheet's progress window, drawn with the Library.
-pub fn progress(app: &LightcraftApp, ctx: &egui::Context) {
-    let Some(task) = &app.proof else { return };
-    egui::Window::new(li_i18n::library::t("Export Proof Sheet")).collapsible(false).show(ctx, |ui| {
-        let t = Tokens::get(ui.ctx());
-        ui.label(egui::RichText::new(format!("{} / {}", task.done.load(Ordering::Relaxed), task.total)).color(t.text));
-        if widgets::text_button(ui, "proofCancel", "Cancel", false).clicked() {
-            task.cancel.store(true, Ordering::Relaxed);
-        }
-    });
+            ),
+            Err(e) => app.toast_error(ctx, li_i18n::library::t(&e)),
+        },
+    )?;
+    Ok(json!({"total":total,"background":true}))
 }

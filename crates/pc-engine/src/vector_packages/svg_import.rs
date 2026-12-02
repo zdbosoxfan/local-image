@@ -88,15 +88,24 @@ pub fn commit_prepared(session: &mut Session, request: &Place, scene: &ImportedS
     })?;
     Ok(json!({"layer":id.0,"warnings":scene.warnings}))
 }
+/// The authorization gate and precondition `Session::execute` would run for `command`,
+/// for work the dialog prepared outside the dispatcher.
+fn admit(session: &Session, command: &str, params: &Value) -> Result<()> {
+    if let Some(gate) = session.authorize {
+        gate(command, params)?;
+    }
+    match session.disabled_reason_with(command, params) {
+        Some(why) => Err(EngineError::Disabled(command.to_string(), why)),
+        None => Ok(()),
+    }
+}
 /// Publish an already decoded dialog scene with the normal command bookkeeping.
 /// The command dispatcher uses `commit_prepared` and records its own bookkeeping.
 pub fn publish_prepared(session: &mut Session, request: &Place, scene: &ImportedScene, paste: bool) -> Result<Value> {
     crate::vector_integration::initialize();
     let command = if paste { "file.svg.paste" } else { "file.svg.place" };
     let params = serde_json::to_value(request).map_err(error)?;
-    if let Some(why) = session.disabled_reason_with(command, &params) {
-        return Err(EngineError::Disabled(command.to_string(), why));
-    }
+    admit(session, command, &params)?;
     let result = commit_prepared(session, request, scene)?;
     session.after_command(command, params, true);
     Ok(result)
@@ -111,8 +120,10 @@ struct Open {
     #[serde(default = "default_name")]
     name: String,
 }
+/// Open SVG's default resolution, at which one SVG user unit is one pixel.
+pub const OPEN_DPI: f32 = 72.0;
 fn default_dpi() -> f32 {
-    72.0
+    OPEN_DPI
 }
 fn default_name() -> String {
     "SVG".into()
@@ -121,10 +132,24 @@ pub use super::import_scene::document;
 fn open(session: &mut Session, params: &Value) -> Result<Value> {
     let request: Open = serde_json::from_value(params.clone()).map_err(error)?;
     let scene = photocraft_svg::import(request.svg.as_bytes(), &ImportOptions { dpi: request.dpi, ..Default::default() }).map_err(error)?;
-    let (doc, warnings) = document(scene, &request.name);
+    Ok(add_opened(session, scene, &request.name))
+}
+fn add_opened(session: &mut Session, scene: ImportedScene, name: &str) -> Value {
+    let (doc, warnings) = document(scene, name);
     let id = doc.id.0;
     session.add_document(doc, None);
-    Ok(json!({"document":id,"warnings":warnings}))
+    json!({"document":id,"warnings":warnings})
+}
+/// Open `svg`, already decoded at [`OPEN_DPI`] off the UI thread, as `file.svg.import`
+/// with its default name, authorization and bookkeeping.
+pub fn publish_open(session: &mut Session, svg: String, scene: ImportedScene) -> Result<Value> {
+    crate::vector_integration::initialize();
+    let command = "file.svg.import";
+    let params = json!({"svg":svg});
+    admit(session, command, &params)?;
+    let result = add_opened(session, scene, &default_name());
+    session.after_command(command, params, true);
+    Ok(result)
 }
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![

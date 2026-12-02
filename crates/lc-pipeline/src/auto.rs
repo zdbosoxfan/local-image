@@ -206,11 +206,10 @@ fn layer_input(src: &RgbFrame, info: &SourceInfo, plan: &mut crate::Plan<'_>, re
     let mut img = plan.frame.sample(src, plan.w, plan.h);
     crate::lin_cpu(&mut img, info, plan);
     crate::denoise_sampled(&mut img, &plan.frame, &plan.settings, plan.src_long, plan.px_per_long, info);
-    let method = crate::primary::DEFAULT_HS_METHOD;
     let lin = std::sync::Arc::new(img);
     let (prepared, selection) = if crate::primary::active(&plan.settings) {
         let proxy = if crate::primary::needs_proxy(&plan.settings) { crate::primary::proxy_for(src, info, plan) } else { RgbFrame::new(0, 0) };
-        let out = crate::primary::process(&lin, &proxy, info, plan, method);
+        let out = crate::primary::process(&lin, &proxy, info, plan);
         plan.settings = Cow::Owned(crate::visualize::remaining_for_overlay(req.overlay, &plan.settings));
         // Masks select on the primary stage's input, as in `crate::render`.
         let masks = !stack.as_ref().unwrap_or(&plan.settings).masks.is_empty();
@@ -230,9 +229,7 @@ fn layer_input(src: &RgbFrame, info: &SourceInfo, plan: &mut crate::Plan<'_>, re
         &mut Default::default(),
     );
     match &stack {
-        Some(original) => {
-            std::sync::Arc::unwrap_or_clone(crate::layers::stack(&prep, plan, original, info, req, method, 0, &mut Default::default()).image)
-        }
+        Some(original) => std::sync::Arc::unwrap_or_clone(crate::layers::stack(&prep, plan, original, info, req, 0, &mut Default::default()).image),
         None => crate::finish::working(&prep, &plan.settings, plan, info, false, None),
     }
 }

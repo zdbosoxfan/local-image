@@ -82,7 +82,7 @@ pub(crate) fn ordinary(t: &TextLayer, shaped: TextLayout) -> Result<Vec<on_path:
 pub(super) fn convert(doc: &Document, mut layer: Layer, choice: ConversionChoice) -> Result<Layer> {
     match choice {
         ConversionChoice::Ask => return Err(error("text and symbols need conversion; choose Convert to Curves or Non-destructive Envelope")),
-        ConversionChoice::Envelope => return Err(error("route Non-destructive Envelope to package 20")),
+        ConversionChoice::Envelope => return Err(error("Non-destructive Envelope is applied by the Envelope command, not by conversion")),
         ConversionChoice::Curves => {}
     }
     match &layer.content {

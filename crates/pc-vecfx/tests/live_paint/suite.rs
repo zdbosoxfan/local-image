@@ -54,9 +54,9 @@ fn source_move_preserves_face_and_edge_paint_signatures() {
     let old = Graph::new(&sources, Gap::None).unwrap();
     let i = old.face_at(Point::new(76., 40.)).unwrap().unwrap();
     let mut spec = LivePaintSpec::default();
-    spec.set_face(old.faces[i].signature.clone(), Some(Fill::Solid(Color::rgb(1., 0., 0.)))).unwrap();
+    set_face(&mut spec, old.faces[i].signature.clone(), Some(Fill::Solid(Color::rgb(1., 0., 0.)))).unwrap();
     let edge = old.edge_at(Point::new(70., 64.), 1.).unwrap().unwrap();
-    spec.set_edge(old.edges[edge].signature.clone(), Some(ShapeStroke { paint: Fill::Solid(Color::rgb(0., 0., 1.)), width: 2., ..Default::default() }))
+    set_edge(&mut spec, old.edges[edge].signature.clone(), Some(ShapeStroke { paint: Fill::Solid(Color::rgb(0., 0., 1.)), width: 2., ..Default::default() }))
         .unwrap();
     if let LayerContent::Shape(shape) = &mut sources[1].content {
         shape.path = shape.path.transform(&Affine::translate(5., 0.));
@@ -140,7 +140,7 @@ fn expand_and_spec_serde_preserve_geometry_paint_and_defaults() {
     let mut spec: LivePaintSpec = serde_json::from_str("{}").unwrap();
     assert_eq!(spec, LivePaintSpec::default());
     let i = g.face_at(Point::new(32., 40.)).unwrap().unwrap();
-    spec.set_face(g.faces[i].signature.clone(), Some(Fill::Solid(Color::rgb(0.2, 0.7, 0.4)))).unwrap();
+    set_face(&mut spec, g.faces[i].signature.clone(), Some(Fill::Solid(Color::rgb(0.2, 0.7, 0.4)))).unwrap();
     let bytes = serde_json::to_vec(&spec).unwrap();
     let loaded: LivePaintSpec = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(spec, loaded);
@@ -194,7 +194,7 @@ fn closed_ring_includes_unfilled_counter_face() {
     assert!(graph.face_paint(i, &[l.clone()], &Default::default()).unwrap().is_none());
     assert!((graph.faces[i].area - ops::area(&inner).unwrap()).abs() < 1e-6);
     let mut spec = LivePaintSpec::default();
-    spec.set_face(graph.faces[i].signature.clone(), Some(Fill::Solid(Color::WHITE))).unwrap();
+    set_face(&mut spec, graph.faces[i].signature.clone(), Some(Fill::Solid(Color::WHITE))).unwrap();
     assert_eq!(graph.expand(&[l], &spec).unwrap().len(), 2);
 }
 
@@ -205,12 +205,38 @@ fn paint_records_are_atomic_and_every_source_keeps_an_edge() {
     assert!(input.iter().all(|l| graph.edges.iter().any(|e| e.source == l.id.0)));
     let mut spec = LivePaintSpec::default();
     let signature = graph.faces[0].signature.clone();
-    spec.set_face(signature.clone(), Some(Fill::Solid(Color::BLACK))).unwrap();
+    set_face(&mut spec, signature.clone(), Some(Fill::Solid(Color::BLACK))).unwrap();
     let before = spec.clone();
     let mut invalid = signature;
     invalid.boundary[0].source = 0;
-    assert!(spec.set_face(invalid.clone(), None).is_err());
+    assert!(set_face(&mut spec, invalid.clone(), None).is_err());
     assert_eq!(spec, before);
-    assert!(spec.set_edge(invalid, None).is_err());
+    assert!(set_edge(&mut spec, invalid, None).is_err());
     assert_eq!(spec, before);
+}
+
+#[test]
+fn a_closed_map_too_complex_to_sweep_reports_the_refusal() {
+    // Two simple zigzag outlines of 700 long teeth, one upright and one laid across: under the
+    // curve budget, but their half million crossings are past the planar map's limit.
+    let comb = |across: bool| {
+        let teeth: Vec<(f64, f64)> = (0..700)
+            .map(|i| (f64::from(i), if i % 2 == 0 { 0. } else { 1000. }))
+            .chain([(699., -10.), (0., -10.)])
+            .map(|(x, y)| if across { (y, x) } else { (x, y) })
+            .collect();
+        Path::new(vec![Subpath::polygon(&teeth)])
+    };
+    let layers: Vec<Layer> = [false, true]
+        .into_iter()
+        .enumerate()
+        .map(|(i, across)| {
+            let mut layer =
+                Layer::new("Comb", LayerContent::Shape(ShapeLayer { path: comb(across), fill: Some(Fill::Solid(Color::BLACK)), ..Default::default() }));
+            layer.id = LayerId(i as u64 + 1);
+            layer
+        })
+        .collect();
+    let err = Graph::new(&layers, Gap::None).unwrap_err();
+    assert_eq!(err, error(ops::PathOpsError::TooComplex));
 }

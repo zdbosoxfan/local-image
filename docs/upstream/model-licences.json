@@ -1,0 +1,102 @@
+[
+  {
+    "source": "https://github.com/cszn/BSRGAN",
+    "url": "https://raw.githubusercontent.com/cszn/BSRGAN/HEAD/LICENSE",
+    "sha256": "db7c4e3148d7ff287423d0d62716c6519c71cbcabeb0369cf24c4e14a33865cb"
+  },
+  {
+    "source": "https://github.com/cszn/SCUNet/blob/main/LICENSE",
+    "url": "https://raw.githubusercontent.com/cszn/SCUNet/main/LICENSE",
+    "sha256": "db7c4e3148d7ff287423d0d62716c6519c71cbcabeb0369cf24c4e14a33865cb"
+  },
+  {
+    "source": "https://github.com/dslisleedh/PLKSR",
+    "url": "https://raw.githubusercontent.com/dslisleedh/PLKSR/HEAD/LICENSE",
+    "sha256": "ec0255583f75bbc1c135c1f741ce39a39f7a28226b261be72c0a34f86db85732"
+  },
+  {
+    "source": "https://github.com/jiaxi-jiang/FBCNN/blob/main/LICENSE",
+    "url": "https://raw.githubusercontent.com/jiaxi-jiang/FBCNN/main/LICENSE",
+    "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+  },
+  {
+    "source": "https://github.com/megvii-research/NAFNet/blob/main/LICENSE",
+    "url": "https://raw.githubusercontent.com/megvii-research/NAFNet/main/LICENSE",
+    "sha256": "a29ecef3456149898f08e4c71b11b33e7d333664e087bc212e84e18ddd6599ad"
+  },
+  {
+    "source": "https://huggingface.co/ByteDance-Seed/SeedVR2-7B",
+    "url": "https://huggingface.co/ByteDance-Seed/SeedVR2-7B/resolve/main/README.md",
+    "sha256": "e252a7257166e3b7fe61e3f5c5ed5d11f09f3225afaeb3de344b898e8efe1d38"
+  },
+  {
+    "source": "https://huggingface.co/Comfy-Org/Krea-2",
+    "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/README.md",
+    "sha256": "6f00f21d63c42a73c140fa689de04176feb7651c8e69654ab2ec31bbfbf5368b"
+  },
+  {
+    "source": "https://huggingface.co/Comfy-Org/MOSS-Image",
+    "url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/README.md",
+    "sha256": "c8e01a41149e8e07eee29cd0c4403361688e1fe48e7bf4958c10c7f1d3caff06"
+  },
+  {
+    "source": "https://huggingface.co/HiDream-ai/HiDream-I1-Full",
+    "url": "https://huggingface.co/HiDream-ai/HiDream-I1-Full/resolve/main/README.md",
+    "sha256": "02e2e1b845f6fa3b61fe0a2e9b8f8d89559877e943e1a74a5c49217958116665"
+  },
+  {
+    "source": "https://huggingface.co/Qwen/Qwen-Image",
+    "url": "https://huggingface.co/Qwen/Qwen-Image/resolve/main/README.md",
+    "sha256": "c70f9851b364e5d6209305d6f07e065086126132ecc24805c652de45d3d92ca8"
+  },
+  {
+    "source": "https://huggingface.co/baidu/ERNIE-Image",
+    "url": "https://huggingface.co/baidu/ERNIE-Image/resolve/main/README.md",
+    "sha256": "822c8b398b8cecb83a5816d2de3c803a48eb2d836e0748cefe50fe95d3007ea2"
+  },
+  {
+    "source": "https://huggingface.co/black-forest-labs/FLUX.2-dev/blob/main/LICENSE.md",
+    "url": "https://huggingface.co/black-forest-labs/FLUX.2-dev/resolve/main/LICENSE.md",
+    "sha256": "468d9f4332c0c895e9132c035982a40a12750092603a2e910913cb49aa887d3b"
+  },
+  {
+    "source": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+    "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/main/README.md",
+    "sha256": "bd447051cf2db4bf67b992e563d89c35ebf1123f009c063361a222ab14e1c4f7"
+  },
+  {
+    "source": "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B/blob/main/LICENSE.md",
+    "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B/resolve/main/LICENSE.md",
+    "sha256": "468d9f4332c0c895e9132c035982a40a12750092603a2e910913cb49aa887d3b"
+  },
+  {
+    "source": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy",
+    "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/main/README.md",
+    "sha256": "ee12ef05c8b7b6fc5370094cff8ae5af2f33747e30745218ec76d5246189d66f"
+  },
+  {
+    "source": "https://huggingface.co/fal/flux-2-klein-4B-object-remove-lora",
+    "url": "https://huggingface.co/fal/flux-2-klein-4B-object-remove-lora/resolve/main/README.md",
+    "sha256": "6ca5702f7def1b68ed7cf9f6371d878067633cca964af286f0f406059dc9b585"
+  },
+  {
+    "source": "https://huggingface.co/piddnad/DDColor-models",
+    "url": "https://huggingface.co/piddnad/DDColor-models/resolve/main/README.md",
+    "sha256": "1fe59acd0c260ae0946b54e6ea4a78f5534489f81037ebc38578dfd1b8fc1626"
+  },
+  {
+    "source": "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/blob/main/LICENSE.md",
+    "url": "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/main/LICENSE.md",
+    "sha256": "9b60b9d0411f54d4087484ad4acf28ca6fd9f6a84c30ddacb04de2c623254749"
+  },
+  {
+    "source": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md",
+    "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/LICENSE.md",
+    "sha256": "19b6998b569b53ac1fc2158a8a3202c8699a9a4605b47075715d9c96be7fb6d0"
+  },
+  {
+    "source": "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5",
+    "url": "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/main/README.md",
+    "sha256": "2079161f9df7524bd9eca5e53ff5911271b8551e0f868b7b5a92b84776df28a3"
+  }
+]

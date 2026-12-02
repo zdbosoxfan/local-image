@@ -2001,7 +2001,7 @@ fn strip_tool_tips_rich_simple_and_off() {
     assert!(h.step_until(SETTLE, |h| shown(&h.view.ctx).is_some()), "the tip opens");
     let tip = shown(&h.view.ctx).unwrap();
     assert_eq!(tip.tool, "crop");
-    assert!(tip.bounds.width() <= crate::panels::tool_tips::MAX_WIDTH + 2.0, "{:?}", tip.bounds);
+    assert!(tip.bounds.width() <= li_ui_kit::tool_tip::MAX_WIDTH + 2.0, "{:?}", tip.bounds);
     let key = StripTool::Crop.shortcut().expect("Crop has a shortcut");
     assert!(tip.text.starts_with(&format!("Crop & Rotate ({key})")), "{}", tip.text);
     assert!(tip.text.contains("drag along the horizon"), "{}", tip.text);
@@ -2064,7 +2064,8 @@ fn develop_tool_tips_cover_mask_tiles_brush_modifiers_and_wb_picker() {
 
 #[test]
 fn strip_tool_tips_icon_pixels_follow_colour_preference_and_keep_text() {
-    use crate::panels::tool_tips::{ICON, ToolTipMode, shown};
+    use crate::panels::tool_tips::{ToolTipMode, shown};
+    use li_ui_kit::tool_tip::ICON;
     let mut h = demo([1400.0, 900.0]);
     // Monochrome is the intentional default; explicitly enable the colour phase.
     assert!(!h.app.ui.settings.color_tool_icons, "tool icons default to monochrome");
@@ -2247,3 +2248,4 @@ fn bugfix_develop_export_fits_viewport_and_cancel_is_clickable() {
 
 mod info_overlay;
 mod presets;
+mod resize;

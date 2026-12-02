@@ -10,13 +10,10 @@
 #![cfg_attr(test, expect(clippy::unused_result_ok, reason = "baseline 2026-10-25: unreviewed"))]
 
 pub mod actions_cmds;
-// local-image: Local Image AI commands (ComfyUI via li-ai).
-pub mod ai_cmds;
-// local-image: learned subject segmentation.
-pub mod seg;
-// local-image: the Red Eye tool.
 pub mod adjust_cmds;
 pub mod adjust_params;
+// local-image: Local Image AI commands (ComfyUI via li-ai).
+pub mod ai_cmds;
 pub mod align_cmds;
 mod allocation;
 pub mod analysis_cmds;
@@ -73,6 +70,7 @@ pub mod multichannel_cmds;
 pub mod notes_cmds;
 pub mod paint_cmds;
 mod path_edit_cmds;
+pub mod pathops_cmds;
 pub mod pattern_cmds;
 pub mod perspective_crop_cmds;
 pub mod photo_cmds;
@@ -85,13 +83,14 @@ pub mod preset_store;
 pub mod presets;
 pub mod print_cmds;
 pub mod proof_sim;
+// local-image: the Red Eye tool.
 pub mod redeye_cmds;
 pub mod render_cmds;
 pub mod retouch_cmds;
-pub mod toolsets;
 // local-image: Edit › Paste Special › Paste Seamless.
-pub mod pathops_cmds;
 pub mod seamless_cmds;
+// local-image: learned subject segmentation.
+pub mod seg;
 pub mod select_extra_cmds;
 pub mod selection_cmds;
 pub mod slice_cmds;
@@ -101,6 +100,7 @@ pub mod snap;
 pub mod stamp_cmds;
 pub mod symmetry_cmds;
 mod timeline_cmds;
+pub mod toolsets;
 pub mod transform_cmds;
 mod trap_cmds;
 pub mod type_caret_cmds;
@@ -485,22 +485,25 @@ impl Session {
         i
     }
 
-    pub fn close(&mut self, index: usize) -> Option<DocState> {
+    /// Closes the document at `index`; None if there is none. Edited Edit Contents that can't
+    /// update their smart object refuse the close with that error and stay open.
+    pub fn close(&mut self, index: usize) -> Result<Option<DocState>> {
         self.close_with_discard(index, false)
     }
 
-    /// An explicit Don't Save decision must not publish a Smart Object child's edits.
-    pub(crate) fn close_with_discard(&mut self, index: usize, discard: bool) -> Option<DocState> {
+    /// An explicit Don't Save decision must not publish a Smart Object child's edits. Without it,
+    /// edited Edit Contents that can't update their smart object refuse the close and stay open.
+    pub fn close_with_discard(&mut self, index: usize, discard: bool) -> Result<Option<DocState>> {
         if index >= self.docs.len() {
-            return None;
+            return Ok(None);
         }
-        smart_cmds::on_close(self, index, discard);
+        smart_cmds::on_close(self, index, discard)?;
         if let Some(id) = self.docs.get(index).map(|d| d.doc.id) {
             self.cancel_jobs_on(id);
         }
         let d = self.docs.remove(index);
         self.active = if self.docs.is_empty() { None } else { Some(index.min(self.docs.len() - 1)) };
-        Some(d)
+        Ok(Some(d))
     }
 
     /// Run a command by id with JSON params. Returns a JSON result.
@@ -704,7 +707,7 @@ mod gpu_test_support;
 mod dense_budget_tests;
 
 #[cfg(test)]
-mod hotfix_critical_tests;
+mod vector_live_editability_tests;
 
 #[cfg(test)]
 mod layer_command_tests;
