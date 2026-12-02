@@ -841,8 +841,10 @@ fn model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, model: &str, then: Opt
         let fraction = li_ui_kit::progress::fraction(download["done"].as_u64().unwrap_or(0), download["total"].as_u64().unwrap_or(0));
         let r = li_ui_kit::progress::bar_with_percent(ui, 240.0, fraction, &kit);
         crate::widgets::register(ui.ctx(), "progress:modelDownload", r);
-        if crate::widgets::text_button(ui, "modelCancel", "Cancel Download", false).clicked() {
-            let _ = app.run("ai.model.cancel", json!({"model": model}));
+        if crate::widgets::text_button(ui, "modelCancel", "Cancel Download", false).clicked()
+            && let Err(e) = app.run("ai.model.cancel", json!({"model": model}))
+        {
+            app.toast_error(ui.ctx(), e);
         }
         ui.label(egui::RichText::new(li_i18n::library::t("You can close this: the download continues.")).color(t.text_dim));
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));

@@ -114,7 +114,10 @@ pub(crate) fn tool_down(app: &mut LightcraftApp, ctx: &egui::Context) {
     let mask = app.ui.mask.placing.as_ref().map(|p| p.mask);
     let undrawn = app.ui.pending_mask_shape.take().is_some();
     app.ui.pending_mask_origin = None;
-    let _ = if undrawn { app.session.cancel_interaction() } else { app.session.end_interaction() };
+    let ended = if undrawn { app.session.cancel_interaction() } else { app.session.end_interaction() };
+    if let Err(e) = ended {
+        app.toast_error(ctx, e.to_string());
+    }
     mask_ui::put_down(app);
     app.ui.tool.clear();
     let fresh = app.ui.mask.fresh_mask.take();
@@ -726,8 +729,9 @@ fn stroke(app: &mut LightcraftApp, ctx: &egui::Context, mode: BrushMode, target:
                 paint["component"] = json!(k);
                 app.run("mask.brushStroke", paint)
             });
-            let _ = if r.is_ok() { app.session.end_interaction() } else { app.session.cancel_interaction() };
-            r
+            // (the stroke's own error is the one said)
+            let ended = if r.is_ok() { app.session.end_interaction() } else { app.session.cancel_interaction() };
+            r.and_then(|v| ended.map(|()| v).map_err(|e| e.to_string()))
         }
         None => {
             if let Some((k, _)) = target {

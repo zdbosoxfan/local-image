@@ -424,8 +424,10 @@ fn make(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo
         return;
     }
     let drawn = matches!(kind.id, "linear" | "radial");
-    if drawn {
-        let _ = app.run("develop.beginInteraction", json!({"label": "Draw Mask", "mask": app.session.active_mask}));
+    // (without the interaction Esc could not take an undrawn gradient back)
+    if drawn && let Err(e) = app.run("develop.beginInteraction", json!({"label": "Draw Mask", "mask": app.session.active_mask})) {
+        app.toast_error(ctx, e);
+        return;
     }
     let mut p = extra;
     p["kind"] = json!(kind.id);
