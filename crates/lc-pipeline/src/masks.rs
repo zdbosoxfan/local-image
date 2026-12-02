@@ -52,8 +52,9 @@ impl Alpha {
 /// Constant coverage after component/layer inversion, amount and opacity. Refining a constant
 /// cannot change its edges, so it also needs no plane.
 pub fn scalar_alpha(m: &Mask) -> Option<f32> {
-    let (_, c) = single_live(m)?;
-    if !matches!(c.shape, MaskShape::Full) {
+    let (i, c) = single_live(m)?;
+    // (a first live shape that subtracts or intersects starts from nothing: the join says so)
+    if !matches!(c.shape, MaskShape::Full) || (i > 0 && c.op != MaskOp::Add) {
         return None;
     }
     let a = if c.invert { 0.0 } else { 1.0 };
@@ -805,6 +806,18 @@ mod tests {
         let off = Mask { components: vec![c(MaskOp::Add, false, MaskShape::Full)], invert: true, ..Default::default() };
         assert!(off.is_empty_live());
         assert!(evaluate(&[off], &f, 100, 100, &img, &l, 0.0).is_empty());
+    }
+
+    /// A lone live Full after a switched-off shape that subtracts starts from nothing, as the
+    /// join says, not from full coverage.
+    #[test]
+    fn a_lone_live_full_that_subtracts_selects_nothing() {
+        let f = frame(20, 20);
+        let (img, l) = (RgbFrame::new(20, 20), GrayFrame::new(20, 20));
+        let c = |op, enabled| MaskComponent { enabled, name: None, op, invert: false, shape: MaskShape::Full };
+        let m = Mask { components: vec![c(MaskOp::Add, false), c(MaskOp::Subtract, true)], ..Default::default() };
+        assert_eq!(scalar_alpha(&m), None);
+        assert!(evaluate_one(&m, &f, 20, 20, &img, &l, 0.0).data.iter().all(|v| *v == 0.0));
     }
 
     /// A people selection renders its stored segmentation; without one, the estimate as before.
