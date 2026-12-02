@@ -57,9 +57,11 @@ pub fn source_options(d: &lightcraft_develop::DevelopSettings, develops_raw: boo
 }
 /// [`source_options`] of `o`. The profile registry's generation (every DCP installed on this
 /// computer) is left out: installing or updating a profile for another camera must not discard
-/// every result in the library. The selected profile itself is part of the key.
+/// every result in the library. The selected profile itself is part of the key. The white balance
+/// the highlights are rebuilt for is left out too: a result keeps the clipped areas of the white
+/// it was made at instead of being discarded by every white balance change.
 fn decoding_key(o: crate::files::RawOptions) -> u64 {
-    crate::files::RawOptions { capture_radius: false, profile_generation: 0, ..o }.key()
+    crate::files::RawOptions { capture_radius: false, profile_generation: 0, white: None, ..o }.key()
 }
 /// Whether `a` was made under `d`'s raw decoding (a result made under other settings isn't
 /// applied: AI Denoise has to run again).
@@ -946,6 +948,10 @@ mod tests {
         let mut capture = d.clone();
         capture.raw.capture.enabled = !capture.raw.capture.enabled;
         assert_eq!(mixed(&capture), 0.5, "capture sharpening doesn't change the decoded source");
+        let mut white = d.clone();
+        white.wb = lightcraft_develop::WhiteBalance { mode: lightcraft_develop::WbMode::Custom, temp: 3200.0, tint: 5.0 };
+        assert_ne!(crate::files::RawOptions::of(&white), crate::files::RawOptions::of(&d));
+        assert_eq!(mixed(&white), 0.5, "a white balance change keeps the result");
         store::delete(Kind::Denoise, &key);
     }
 
