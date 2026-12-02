@@ -342,7 +342,7 @@ fn native_nr_statistics_match_robust_model_and_reconstruction() {
         let values: Vec<f32> = cx.read(&metadata, 24);
         let model = estimate_noise(&src);
         assert!((values[23] - model.a).abs() < model.a * 2e-5 + 1e-10, "{w}x{h}: {} vs {}", values[23], model.a);
-        let output = denoise_native(&mut cx, image, w, h, &p);
+        let output = denoise_native_with(&mut cx, image, w, h, &p, None);
         let gpu = cx.read_rgb(&output, w, h);
         let mut cpu = src.clone();
         denoise(&mut cpu, &p);
@@ -479,17 +479,18 @@ fn native_calibration_negative_hdr_and_zero_luminance_match() {
     let samples = [[0.0; 3], [-0.2, 0.1, 0.3], [3.0, -1.0, 0.2], [0.2, 0.8, 0.1], [1e-12; 3], [8.0, 2.0, -0.5]];
     let mut cx = Cx::new(g);
     let img = g.upload(samples.as_flattened());
-    for cat in [Cat::Cat16, Cat::LinearBradford, Cat::FullBradford, Cat::Xyz] {
+    for (cat, from) in [Cat::Cat16, Cat::LinearBradford, Cat::FullBradford, Cat::Xyz].into_iter().flat_map(|c| [(c, Standard::D65), (c, Standard::A)])
+    {
         for gamut in [0.0, 0.1, 12.0] {
             for clip in [false, true] {
-                let cal = ColorCal::try_new(cat, Standard::F11.xy(), gamut, clip).expect("a valid standard illuminant");
+                let cal = ColorCal::try_new(cat, Standard::F11.xy(), from.xy(), gamut, clip).expect("a valid standard illuminant");
                 let out = g.buffer(samples.len() * 3);
                 map(&mut cx, "colour_cal", samples.len(), &cal.gpu_words(), [Some(&img), None, None], &out);
                 let gpu = cx.read_rgb(&out, samples.len(), 1);
                 for (rgb, actual) in samples.iter().zip(gpu.data) {
                     let expected = cal.apply(*rgb);
                     for (a, b) in expected.into_iter().zip(actual) {
-                        assert!((a - b).abs() < 3e-4, "{cat:?} gamut{gamut} clip{clip} {rgb:?}: {a} vs {b}");
+                        assert!((a - b).abs() < 3e-4, "{cat:?} from {from:?} gamut{gamut} clip{clip} {rgb:?}: {a} vs {b}");
                     }
                 }
             }
@@ -897,23 +898,29 @@ fn camera_profiled_nr_matches_cpu() {
     let g = &*gpu_device;
     let _scope = crate::ctx::RenderScope::new(g);
     let src = input(96, 64);
-    let info = SourceInfo {
-        camera_noise: Some(lightcraft_pipeline::detail::nr::NoiseCalibration {
-            a: [0.001, 0.002, 0.003],
-            b: [1e-6, -1e-7, 1e-6],
-            camera_to_working: [[1.5, 0.1, -0.2], [-0.1, 0.9, 0.2], [0.0, -0.2, 1.3]],
-        }),
-        ..Default::default()
-    };
-    let mut settings = DevelopSettings::default();
-    settings.detail.nr_luminance = 60.0;
-    settings.detail.nr_color = 60.0;
-    let req = RenderRequest::fit(96, 64);
-    let errors = crate::ctx::ErrorScopes::push(g);
-    let gpu = render(g, &src, &info, &settings, &req, Some(&GpuStages::default()), None).unwrap().image;
-    assert!(errors.pop().is_none());
-    assert!(crate::last_cpu_stages().contains(&"profiled camera NR"));
-    let cpu = lightcraft_pipeline::render(&src, &info, &settings, &req).image;
-    let max = cpu.data.iter().zip(&gpu.data).flat_map(|(p, q)| (0..3).map(move |c| p[c].abs_diff(q[c]))).max().unwrap();
-    assert!(max <= 3, "profiled NR CPU/GPU max difference {max}");
+    // a camera profile's hue twist runs after NR, on the CPU
+    let twist = li_color::profile::HsvTable::from_tags(&[2, 2, 1], &[0.0, 1.0, 1.0, 15.0, 1.2, 1.0, 0.0, 1.0, 1.0, -15.0, 0.9, 1.0], 0);
+    let profile = li_color::profile::ProfileLook { hue_sat_map: [twist, None], ..Default::default() };
+    for camera_profile in [None, Some(Arc::new(profile))] {
+        let info = SourceInfo {
+            camera_noise: Some(lightcraft_pipeline::detail::nr::NoiseCalibration {
+                a: [0.001, 0.002, 0.003],
+                b: [1e-6, -1e-7, 1e-6],
+                camera_to_working: [[1.5, 0.1, -0.2], [-0.1, 0.9, 0.2], [0.0, -0.2, 1.3]],
+            }),
+            camera_profile,
+            ..Default::default()
+        };
+        let mut settings = DevelopSettings::default();
+        settings.detail.nr_luminance = 60.0;
+        settings.detail.nr_color = 60.0;
+        let req = RenderRequest::fit(96, 64);
+        let errors = crate::ctx::ErrorScopes::push(g);
+        let gpu = render(g, &src, &info, &settings, &req, Some(&GpuStages::default()), None).unwrap().image;
+        assert!(errors.pop().is_none());
+        assert!(crate::last_cpu_stages().contains(&"profiled camera NR"));
+        let cpu = lightcraft_pipeline::render(&src, &info, &settings, &req).image;
+        let max = cpu.data.iter().zip(&gpu.data).flat_map(|(p, q)| (0..3).map(move |c| p[c].abs_diff(q[c]))).max().unwrap();
+        assert!(max <= 3, "profiled NR CPU/GPU max difference {max} (camera profile: {})", info.camera_profile.is_some());
+    }
 }

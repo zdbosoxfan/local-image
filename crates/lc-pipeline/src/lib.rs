@@ -38,6 +38,7 @@ mod test_vectors;
 #[cfg(test)]
 mod tests_lenscorr_merge;
 
+pub mod agx;
 pub mod auto;
 pub mod balance;
 pub mod blur;
@@ -68,6 +69,7 @@ pub mod patches;
 pub mod primary;
 pub mod profiles;
 pub mod redeye;
+mod scope;
 pub mod source_color;
 pub mod spots;
 pub mod straighten;
@@ -87,7 +89,9 @@ use std::any::Any;
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
+use li_raster::vectorscope::Vectorscope;
 use li_raster::{GrayFrame, Histogram, RgbFrame, Rgba8, par_rows};
+use scope::ScopeSamples;
 
 pub use tone::ToneMap;
 
@@ -280,6 +284,10 @@ pub struct RenderRequest {
     pub depth: OutputDepth,
     /// Soft proofing (CPU only; see [`Proof`]).
     pub proof: Option<Proof>,
+    /// A view draft drawn straight from the GPU: an 8-bit GPU render without an overlay leaves
+    /// its pixels in the view's stage cache (`lightcraft_gpu::view_texture`) and returns an image
+    /// without pixel data ([`Rendered::on_gpu`]). The CPU pipeline ignores it.
+    pub to_texture: bool,
 }
 
 /// The longest output side a render may be asked for (TIFF/PNG/JPEG all fit within it).
@@ -331,6 +339,7 @@ impl RenderRequest {
             space: OutputSpace::Srgb,
             depth: OutputDepth::U8,
             proof: None,
+            to_texture: false,
         }
     }
 
@@ -348,9 +357,25 @@ impl RenderRequest {
 pub struct Rendered {
     /// The result, 8-bit (for deep renders: `deep` reduced to 8 bits, display-encoded).
     pub image: Rgba8,
+    /// Histogram and vectorscope of the display values before 8-bit quantization (see
+    /// [`li_raster::scope`]); of `image` itself only for a [`Rendered::stand_in`].
     pub histogram: Histogram,
+    pub vectorscope: Vectorscope,
     /// The high-bit-depth result when [`RenderRequest::depth`] asks for one.
     pub deep: Option<DeepImage>,
+}
+
+impl Rendered {
+    /// An 8-bit image that stands in for a render (a cached or quick result), with scopes of its
+    /// own pixels.
+    pub fn stand_in(image: Rgba8) -> Rendered {
+        Rendered { histogram: Histogram::of_srgb8(&image), vectorscope: li_raster::scope::vectorscope_of_rgba8(&image), image, deep: None }
+    }
+
+    /// The pixels stayed on the GPU ([`RenderRequest::to_texture`]): `image` carries the size only.
+    pub fn on_gpu(&self) -> bool {
+        self.image.data.is_empty() && self.image.width * self.image.height > 0
+    }
 }
 
 /// Everything the per-pixel stage needs, precomputed at output resolution.
@@ -664,18 +689,26 @@ pub fn layers_need_cpu(_s: &DevelopSettings) -> bool {
     false
 }
 
-/// The white-balanced, negative-converted, defringed, retouched image (before noise reduction):
-/// the CPU part of the scene-linear stage, in place.
+/// The source stage of the resampled image, in place, before [`lin_cpu`]: AI removal patches,
+/// then noise reduction ([`denoise_sampled`]).
+///
+/// Patches are cut from the resampled source without the camera's look or NR
+/// ([`patches::transformed`]), so they go in first and get denoised like the pixels around them.
+pub fn source_stage(img: &mut RgbFrame, info: &SourceInfo, p: &Plan<'_>) {
+    patches::apply_spots(img, &p.settings.spots, &p.frame);
+    denoise_sampled(img, &p.frame, &p.settings, p.src_long, p.px_per_long, info);
+}
+
+/// The white-balanced, negative-converted, defringed, retouched image: the CPU part of the
+/// scene-linear stage, in place, after [`source_stage`].
 ///
 /// The negative conversion comes right after white balance: like darktable's negadoctor it reads
 /// the scan's scene-linear transmittance (white-balanced, in the working space), and everything
-/// after it (defringe's purple/green hues, retouching, noise reduction, tone and colour) has to see
-/// the positive image.
+/// after it (defringe's purple/green hues, retouching, tone and colour) has to see the positive
+/// image.
 pub fn lin_cpu(img: &mut RgbFrame, info: &SourceInfo, p: &Plan<'_>) {
     let s = &*p.settings;
     local::source_look(img, info);
-    // AI removals first: their patches are in the source's own light (before white balance)
-    patches::apply_spots(img, &s.spots, &p.frame);
     local::white_balance(img, info, s);
     negative::apply(img, s);
     optics::defringe(img, s, p.px_per_long / optics::DEFRINGE_REF_LONG);
@@ -683,11 +716,14 @@ pub fn lin_cpu(img: &mut RgbFrame, info: &SourceInfo, p: &Plan<'_>) {
     redeye::apply(img, &p.eyes);
 }
 
-/// Noise reduction of the resampled image ([`local::denoise_source`]). The lens warp has already
-/// brightened vignetted corners by up to a few stops, but the noise models assume one noise level
-/// per signal level across the frame, which would leave the corners up to twice their share of
-/// grain. The gain is divided out around the denoiser (a per-pixel scale, it commutes with white
-/// balance and the colour matrices), so the corners are denoised as their raw noise is.
+/// Noise reduction of the resampled image ([`local::denoise_source`]), first in the scene-linear
+/// stage: before white balance and the camera's tables the pixels are a linear map of the
+/// sensor's, so the camera's calibrated noise model holds whichever profile is picked.
+///
+/// The lens warp has already brightened vignetted corners by up to a few stops, but the noise
+/// models assume one noise level per signal level across the frame, which would leave the corners
+/// up to twice their share of grain. The gain is divided out around the denoiser (a per-pixel
+/// scale, it commutes with the colour matrices), so the corners are denoised as their raw noise is.
 pub fn denoise_sampled(img: &mut RgbFrame, frame: &geometry::Frame, s: &DevelopSettings, src_long: usize, px_per_long: f64, info: &SourceInfo) {
     let scale = detail::out_per_orig(px_per_long, src_long, info.sensor_scale);
     let gain = detail::nr_params(s, scale).and_then(|_| frame.vignette_gain(img.width, img.height));
@@ -702,7 +738,7 @@ pub fn denoise_sampled(img: &mut RgbFrame, frame: &geometry::Frame, s: &DevelopS
     if let Some(k) = &gain {
         scale_by(img, k, true);
     }
-    local::denoise_source(img, s, src_long, px_per_long, info);
+    local::denoise_source(img, s, src_long, px_per_long, info, info.camera_noise);
     if let Some(k) = &gain {
         scale_by(img, k, false);
     }
@@ -791,9 +827,7 @@ pub fn render_cached_checked(
 }
 
 fn empty_render() -> Rendered {
-    let image = Rgba8::new(0, 0);
-    let histogram = Histogram::of_srgb8(&image);
-    Rendered { image, histogram, deep: None }
+    Rendered::stand_in(Rgba8::new(0, 0))
 }
 
 enum Src<'a> {
@@ -835,7 +869,6 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
     let stack_base_key = layers::background_key(&plan, info, req.quality);
     let Plan { w, h, px_per_long, src_long, geo, lin_key, .. } = plan;
     let frame = plan.frame.clone();
-    let s = &*plan.settings;
 
     let shared = match (&src, cache) {
         (Src::Shared(a), Some(c)) => Some((*a, c)),
@@ -853,8 +886,8 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
         None => {
             // Without a cache the resampled buffer is ours: work on it in place.
             let mut img = if shared.is_some() { (*sampled).clone() } else { Arc::unwrap_or_clone(sampled.clone()) };
+            source_stage(&mut img, info, &plan);
             lin_cpu(&mut img, info, &plan);
-            denoise_sampled(&mut img, &frame, s, src_long, px_per_long, info);
             Arc::new(img)
         }
     };
@@ -915,13 +948,25 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
 fn finish_stack(prep: &Prepared, plan: &Plan<'_>, info: &SourceInfo, req: &RenderRequest, diagnostic: Option<&GrayFrame>) -> Rendered {
     // the photo's LUT profile: the Output pass doesn't apply it again, but leaves out the output knee
     let neutral = DevelopSettings { profile: plan.settings.profile.clone(), ..DevelopSettings::default() };
-    let deep = (req.depth != OutputDepth::U8)
-        .then(|| finish::finish_deep_mode(prep, &neutral, &plan.frame, info, req.space, req.depth, req.proof.clone(), finish::FinishMode::Output));
+    let samples = ScopeSamples::new(plan.w, plan.h);
+    let deep = (req.depth != OutputDepth::U8).then(|| {
+        finish::finish_deep_mode(
+            prep,
+            &neutral,
+            &plan.frame,
+            info,
+            req.space,
+            req.depth,
+            req.proof.clone(),
+            finish::FinishMode::Output,
+            Some(&samples),
+        )
+    });
     let mut image = deep.as_ref().map_or_else(
-        || finish::finish_mode(prep, &neutral, &plan.frame, info, req.space, req.proof.clone(), finish::FinishMode::Output),
+        || finish::finish_mode(prep, &neutral, &plan.frame, info, req.space, req.proof.clone(), finish::FinishMode::Output, Some(&samples)),
         DeepImage::to_rgba8,
     );
-    let histogram = Histogram::of_srgb8(&image);
+    let (histogram, vectorscope) = samples.scopes(req.space);
     if req.depth == OutputDepth::U8 {
         let mask = if diagnostic.is_some() {
             None
@@ -938,24 +983,23 @@ fn finish_stack(prep: &Prepared, plan: &Plan<'_>, info: &SourceInfo, req: &Rende
         };
         visualize::apply(&mut image, req.overlay, plan, diagnostic.or(mask.as_ref()));
     }
-    Rendered { image, histogram, deep }
+    Rendered { image, histogram, vectorscope, deep }
 }
 
 fn finish_prepared(prep: &Prepared, plan: &Plan<'_>, info: &SourceInfo, req: &RenderRequest) -> Rendered {
     let s = &*plan.settings;
     let frame = &plan.frame;
+    let samples = ScopeSamples::new(plan.w, plan.h);
     if req.depth != OutputDepth::U8 {
-        let deep = finish::finish_deep(prep, s, frame, info, req.space, req.depth, req.proof.clone());
-        let image = deep.to_rgba8();
-        let histogram = Histogram::of_srgb8(&image);
-        return Rendered { image, histogram, deep: Some(deep) };
+        let deep = finish::finish_deep(prep, s, frame, info, req.space, req.depth, req.proof.clone(), Some(&samples));
+        let (histogram, vectorscope) = samples.scopes(req.space);
+        return Rendered { image: deep.to_rgba8(), histogram, vectorscope, deep: Some(deep) };
     }
-    let image = finish::finish(prep, s, frame, info, req.space, req.proof.clone());
-    let histogram = Histogram::of_srgb8(&image);
-    let mut image = image;
+    let mut image = finish::finish(prep, s, frame, info, req.space, req.proof.clone(), Some(&samples));
+    let (histogram, vectorscope) = samples.scopes(req.space);
     let mask = overlay_alpha(req.overlay, plan, prep, info);
     visualize::apply(&mut image, req.overlay, plan, mask.as_ref());
-    Rendered { image, histogram, deep: None }
+    Rendered { image, histogram, vectorscope, deep: None }
 }
 
 /// The colour a colour-range mask would sample at normalized image point `p` (OkLab of the
@@ -970,6 +1014,7 @@ pub fn color_range_sample(
 ) -> Option<[f64; 3]> {
     let plan = plan(src, info, s, req);
     let mut img = plan.frame.sample(src, plan.w, plan.h);
+    patches::apply_spots(&mut img, &plan.settings.spots, &plan.frame);
     lin_cpu(&mut img, info, &plan);
     let o = plan.frame.norm_to_out(plan.w, plan.h).apply(p);
     let (cx, cy) = (o.x.floor() as i64, o.y.floor() as i64);
@@ -1008,6 +1053,7 @@ pub fn skin_reference_sample(
     }
     let plan = plan(src, info, &settings, req);
     let mut img = plan.frame.sample(src, plan.w, plan.h);
+    patches::apply_spots(&mut img, &plan.settings.spots, &plan.frame);
     lin_cpu(&mut img, info, &plan);
     if primary::active(&plan.settings) {
         let proxy = if primary::needs_proxy(&plan.settings) { primary::proxy_for(src, info, &plan) } else { RgbFrame::new(0, 0) };

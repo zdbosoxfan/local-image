@@ -64,10 +64,28 @@ fn p_equal_hsb(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgrou
     let i=lin_index(g,ng); if(i>=pu(0u)) {return;} let j=luv_jch(b[i],y_ls(1.0),vec2<f32>(a[2u*i],a[2u*i+1u])); let v=jch_hsb(j);
     out[4u*i]=v.x; out[4u*i+1u]=v.y; out[4u*i+2u]=v.z; out[4u*i+3u]=j.y;
 }
+// `colorequal::reference`: OkLab a, b of each pixel, then the box mean one direction at a time.
+@compute @workgroup_size(256)
+fn p_equal_ab(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgroups) ng: vec3<u32>) {
+    let i=lin_index(g,ng); if(i>=pu(0u)) {return;} let lab=oklab(rgb_a(i)); out[2u*i]=lab.y; out[2u*i+1u]=lab.z;
+}
+// P: n, vertical, w, h, half-width (at least 0.5).
+@compute @workgroup_size(256)
+fn p_equal_box(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgroups) ng: vec3<u32>) {
+    let i=lin_index(g,ng); if(i>=pu(0u)) {return;} let w=pu(2u); let h=pu(3u); let half=pf(4u); let r=i32(ceil(half-0.5));
+    let x=i32(i%w); let y=i32(i/w); var acc=vec2<f32>(0.0);
+    for(var k=-r;k<=r;k++) {
+        var j=u32(y)*w+u32(clamp(x+k,0,i32(w)-1)); if(pu(1u)!=0u) {j=u32(clamp(y+k,0,i32(h)-1))*w+u32(x);}
+        acc+=clamp(half+0.5-f32(abs(k)),0.0,1.0)*vec2<f32>(a[2u*j],a[2u*j+1u]);
+    }
+    acc/=2.0*half; out[2u*i]=acc.x; out[2u*i+1u]=acc.y;
+}
+// The band hue of a reference a, b (atan2(0, 0) is undefined in WGSL; the CPU's is 0).
+fn band_hue(r: vec2<f32>) -> f32 {if(r.x==0.0 && r.y==0.0) {return 0.0;} return atan2(r.y,r.x);}
 fn sat_at(x: i32,y: i32,w: u32,h: u32) -> f32 {return b[u32(clamp(y,0,i32(h)-1))*w+u32(clamp(x,0,i32(w)-1))];}
 @compute @workgroup_size(256)
 fn p_equal_corr(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgroups) ng: vec3<u32>) {
-    let i=lin_index(g,ng); if(i>=pu(0u)) {return;} let hue=a[4u*i]; let sat=a[4u*i+1u]; let chroma=a[4u*i+3u]; let kind=pu(1u);
+    let i=lin_index(g,ng); if(i>=pu(0u)) {return;} let hue=band_hue(vec2<f32>(c[2u*i],c[2u*i+1u])); let sat=a[4u*i+1u]; let chroma=a[4u*i+3u]; let kind=pu(1u);
     if(kind==0u) {out[2u*i]=1.0; out[2u*i+1u]=0.0; if(chroma>0.000015258789) {out[2u*i]=lut_hue(1024u,hue); out[2u*i+1u]=sat*(lut_hue(1536u,hue)-1.0);}}
     else if(kind==1u) {out[i]=0.0; if(chroma>0.000015258789) {out[i]=lut_hue(512u,hue);}}
     else {
@@ -79,12 +97,13 @@ fn p_equal_corr(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgro
 }
 @compute @workgroup_size(256)
 fn p_equal_finish(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgroups) ng: vec3<u32>) {
-    let i=lin_index(g,ng); if(i>=pu(0u)) {return;} var h=vec3<f32>(a[4u*i],a[4u*i+1u],a[4u*i+2u]); let sat=c[i]; h.x+=d[i];
-    h.y=max(h.y*(1.0+2.0*(b[2u*i]-1.0)*satweight(sat-0.1)),0.0);
-    let ev=pf(3u)*b[2u*i+1u]*(1.0-clamp(d[pu(0u)+i],0.0,1.0))*satweight(sat-0.1-0.01*pf(1u));
+    let i=lin_index(g,ng); if(i>=pu(0u)) {return;} var h=vec3<f32>(a[4u*i],a[4u*i+1u],a[4u*i+2u]); let sat=c[i];
+    let r=vec2<f32>(d[2u*pu(0u)+2u*i],d[2u*pu(0u)+2u*i+1u]); let trust=sstep(0.0,pf(6u),length(r)); h.x+=d[i]*trust;
+    h.y=max(h.y*(1.0+2.0*(b[2u*i]-1.0)*satweight(sat-0.1)*trust),0.0);
+    let ev=pf(3u)*b[2u*i+1u]*(1.0-clamp(d[pu(0u)+i],0.0,1.0))*satweight(sat-0.1-0.01*pf(1u))*trust;
     var limit=pf(5u); if(ev<0.0) {limit=-pf(4u);} let e=exp(-2.0*abs(ev)/limit);
     h.z=max(h.z*exp2(sign(ev)*limit*(1.0-e)/(1.0+e)),0.0);
-    let lw=y_ls(1.0); if(pu(2u)!=0u) {let yy=ls_y(clamp(h.z*lw,0.0,LS_UPPER)); put_rgb(i,vec3<f32>(yy*exp2(lut_hue(2048u,h.x)*1.3)));}
+    let lw=y_ls(1.0); if(pu(2u)!=0u) {let yy=ls_y(clamp(h.z*lw,0.0,LS_UPPER)); put_rgb(i,vec3<f32>(yy*exp2(lut_hue(2048u,band_hue(r)+d[i]*trust)*trust*1.3)));}
     else {
         let shifted=hsb_rgb(gamut_hsb(vec3<f32>(h.x,a[4u*i+1u],a[4u*i+2u]),lw),lw);
         put_rgb(i,hold_hue(hsb_rgb(gamut_hsb(h,lw),lw),shifted));

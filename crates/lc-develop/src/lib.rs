@@ -154,14 +154,16 @@ impl DevelopSettings {
         }
         match section {
             Section::Curve => self.curve = base.curve.clone(),
-            Section::Color => self.wb.mode = base.wb.mode,
+            Section::WhiteBalance => self.wb.mode = base.wb.mode,
             // the film stock too; whether the conversion is on stays as it was
             Section::Negative => self.negative = Negative { enabled: self.negative.enabled, ..base.negative },
-            // the tools' other settings too; whether they are on stays as it was
+            // the tools' other settings too; whether they are on and the highlight mode (the
+            // Rendering block's) stay as they were
             Section::Raw => {
-                let on = self.raw.capture.enabled;
+                let (on, highlights) = (self.raw.capture.enabled, self.raw.highlights);
                 self.raw = base.raw;
                 self.raw.capture.enabled = on;
+                self.raw.highlights = highlights;
             }
             Section::LensDb => self.lens_db = LensDb { enabled: self.lens_db.enabled, ..base.lens_db.clone() },
             Section::ToneEq => self.tone_eq = ToneEq { enabled: self.tone_eq.enabled, ..base.tone_eq },
@@ -169,6 +171,16 @@ impl DevelopSettings {
             Section::ColorCal => self.color_cal = ColorCal { enabled: self.color_cal.enabled, ..base.color_cal },
             _ => {}
         }
+    }
+
+    /// Whether resetting `sections` to `base` would change nothing: a section header draws its
+    /// reset arrow only while this is false.
+    pub fn at_defaults(&self, sections: &[Section], base: &DevelopSettings) -> bool {
+        let mut reset = self.clone();
+        for &s in sections {
+            reset.reset_section_to(s, base);
+        }
+        reset == *self
     }
 
     /// Next free mask id: one past the highest, or, when that is `u32::MAX` (ids come from files,
@@ -265,10 +277,32 @@ mod tests {
         d.wb = WhiteBalance { mode: WbMode::Custom, temp: 3000.0, tint: 20.0 };
         d.reset_section_to(Section::Detail, &raw);
         assert_eq!((d.detail.sharpen_amount, d.detail.nr_color, d.detail.nr_luminance), (40.0, 25.0, 0.0));
+        d.color.vibrance = 30.0;
         d.reset_section_to(Section::Color, &raw);
+        assert_eq!(d.color.vibrance, 0.0);
+        assert_ne!(d.wb, raw.wb, "white balance is its own section");
+        d.reset_section_to(Section::WhiteBalance, &raw);
         assert_eq!(d.wb, raw.wb, "the as-shot white balance");
         d.reset_section_to(Section::Detail, &DevelopSettings::default());
         assert_eq!((d.detail.sharpen_amount, d.detail.nr_color), (0.0, 0.0), "the generic defaults");
+    }
+
+    #[test]
+    fn sections_are_at_their_defaults_until_one_of_them_changes() {
+        let raw = DevelopSettings::for_raw(5200.0, 4.0);
+        let basic = [Section::WhiteBalance, Section::Light, Section::Curve];
+        let mut d = raw.clone();
+        assert!(d.at_defaults(&basic, &raw));
+        d.curve.master = [(0.0, 0.0), (0.5, 0.6), (1.0, 1.0)].map(|(x, y)| lightcraft_geom::Point::new(x, y)).to_vec();
+        assert!(!d.at_defaults(&basic, &raw), "a curve point");
+        assert!(d.at_defaults(&[Section::Detail], &raw), "another section");
+        d.curve = raw.curve.clone();
+        d.wb.mode = WbMode::Daylight;
+        assert!(!d.at_defaults(&basic, &raw), "a white balance preset");
+        // the on/off switch is not a setting the arrow resets
+        let mut off = raw.clone();
+        off.set_section_enabled("detail", false);
+        assert!(off.at_defaults(&[Section::Detail], &raw));
     }
 
     #[test]
@@ -415,6 +449,7 @@ mod tests {
         assert_eq!(c.tone_eq, ToneEq { enabled: true, ..Default::default() });
         c.reset_section_to(Section::Raw, &DevelopSettings::default());
         assert!(c.raw.capture.enabled && c.raw.demosaic == Demosaic::Auto);
+        assert_eq!(c.raw.highlights, HighlightMode::Opposed, "the Rendering block's highlight mode stays");
         // pasting a photo without them turns them off
         let off = apply_partial(&c, &extract_groups(&DevelopSettings::default(), &SettingsGroup::default_copy()), 1.0);
         assert_eq!((off.raw, off.tone_eq.enabled, off.color_cal.enabled, off.lens_db.enabled), (RawProcessing::default(), false, false, false));

@@ -1588,6 +1588,9 @@ impl eframe::App for Host {
             return;
         }
         crate::monitor_profile::configure_surface(frame, &self.editor.session.color);
+        if let Some(lib) = &mut self.library {
+            lib.renderer.set_wgpu(frame.wgpu_render_state());
+        }
         self.shared_shell(ui.ctx());
         if self.mode == Module::Compositing || self.library.is_none() {
             let ctx = ui.ctx().clone();

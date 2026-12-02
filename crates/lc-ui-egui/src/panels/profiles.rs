@@ -1,6 +1,6 @@
-//! The profile browser (the profile menu's "Browse…", or the grid button next to it): every
-//! profile as a live thumbnail of the current photo, grouped (Favorites first), with a favourite
-//! star, the applied profile's amount, a temporary loupe preview while hovering and apply on click.
+//! The style browser (the style menu's "Browse…", or the grid button next to it): every style
+//! as a live thumbnail of the current photo, grouped (Favorites first), with a favourite star,
+//! the applied style's amount, a temporary loupe preview while hovering and apply on click.
 
 use egui::{Align2, Color32, Rect, Sense, Stroke, pos2, vec2};
 use lightcraft_catalog::PhotoId;
@@ -29,12 +29,12 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     if icon_button(&mut back, "profilesBack", Icon::ChevronLeft, vec2(28.0, 28.0), false, true, "Back to Edit").clicked() {
         app.ui.right = RightPanel::Edit;
     }
-    ui.painter().text(pos2(hr.left() + 46.0, hr.center().y + 2.0), Align2::LEFT_CENTER, li_i18n::library::t("Profiles"), t.semibold(15.0), t.text);
+    ui.painter().text(pos2(hr.left() + 46.0, hr.center().y + 2.0), Align2::LEFT_CENTER, li_i18n::library::t("Styles"), t.semibold(15.0), t.text);
     divider(ui);
-    // the applied profile and its amount
+    // the applied style and its amount
     let (cr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
     let name = profile(&d.profile.id).map(|p| p.name).unwrap_or("Color");
-    ui.painter().text(pos2(cr.left() + 24.0, cr.center().y), Align2::LEFT_CENTER, li_i18n::library::t("Profile"), t.font(13.0), t.text_dim);
+    ui.painter().text(pos2(cr.left() + 24.0, cr.center().y), Align2::LEFT_CENTER, li_i18n::library::t("Style"), t.font(13.0), t.text_dim);
     ui.painter().text(pos2(cr.left() + 84.0, cr.center().y), Align2::LEFT_CENTER, li_i18n::library::t(name), t.font(14.0), t.text_label);
     if d.profile.id != "lc.color" {
         super::edit::control(app, ui, &d, "profile.amount", true);
@@ -91,7 +91,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             && let Some(p) = profile(&saved_profile_id)
         {
             let s = with_profile(&d, p);
-            app.hover_preview = Some(HoverPreview { label: li_i18n::tr_format!("Profile: {}", li_i18n::library::t(p.name)), settings: s });
+            app.hover_preview = Some(HoverPreview { label: li_i18n::tr_format!("Style: {}", li_i18n::library::t(p.name)), settings: s });
         }
     } else {
         ui.data_mut(|m| m.remove::<(PhotoId, String)>(last_hover_id));
@@ -121,7 +121,7 @@ fn cell_ui(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings, id: 
     if let Some(job) = app.session.variant_job(id, &s, THUMB_EDGE)
         && let Some(tex) = app.renderer.variant(job)
     {
-        painter.image(tex.tex.id(), thumb, cover_uv(thumb, tex.size), Color32::WHITE);
+        painter.image(tex.id(), thumb, cover_uv(thumb, tex.size), Color32::WHITE);
     }
     let applied = d.profile.id == p.id;
     if applied {
@@ -141,7 +141,7 @@ fn cell_ui(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings, id: 
         paint(painter, star.shrink(4.0), if fav { Icon::StarFilled } else { Icon::Star }, t.overlay_fg);
     }
     if resp.hovered() && !applied && !over_star {
-        app.hover_preview = Some(HoverPreview { label: li_i18n::tr_format!("Profile: {}", li_i18n::library::t(p.name)), settings: s.clone() });
+        app.hover_preview = Some(HoverPreview { label: li_i18n::tr_format!("Style: {}", li_i18n::library::t(p.name)), settings: s.clone() });
         ui.data_mut(|m| m.insert_temp(egui::Id::new("last-profile-hover"), (id, p.id.to_string())));
     }
     let resp = resp.on_hover_text(format!("{} ({})", li_i18n::library::t(p.name), li_i18n::library::t(p.group)));
@@ -183,7 +183,7 @@ pub(super) fn lens_profile_row(app: &mut LightcraftApp, ui: &mut egui::Ui, id: P
             .into_iter()
             .map(|p| (p.id, p.name, p.group)),
     );
-    if let Some(selected) = crate::widgets::profile_choice(ui, "lensProfile", "Lens Profile", &d.lens_profile, &choices) {
-        let _ = app.run("develop.merge", json!({"settings":{"lens_profile":selected},"label":"Lens Profile"}));
+    if let Some(selected) = crate::widgets::profile_choice(ui, "lensProfile", "Lens Corrections", &d.lens_profile, &choices) {
+        let _ = app.run("develop.merge", json!({"settings":{"lens_profile":selected},"label":"Lens Corrections"}));
     }
 }

@@ -65,14 +65,16 @@ The calibrated path adapts the fit amplitude with the robust high-pass estimator
 camera coordinates, retaining measured channel ratios. This accounts for demosaic/resampling and
 per-frame departures from laboratory measurements. It passes the resulting three fits into the
 wavelet algorithm's VST in sensor
-camera coordinates. Its matrix carries as-shot WB, baseline gain and camera conversion and is updated
-by the same global WB matrix as the pixels. Coefficients never masquerade as Rec.2020 noise.
+camera coordinates. Its matrix carries as-shot WB, baseline gain and camera conversion.
+Coefficients never masquerade as Rec.2020 noise.
 The GPU app path uses the exact host variance transform and runs the precise GPU
 wavelet/reduction/synthesis stages; generic NR uses its own GPU implementation. Source facts and render cache keys include calibration.
-Baked nonlinear DCP/look-table sources retain the estimator: no safe inverse of those tables is
-available. Nonlinear colour calibration and film-negative settings also retain the estimator.
-This is a quality limitation, not an assertion of parity with darktable's earlier NR stage.
-LinearRaw DNGs (three samples per pixel) also retain the estimator, whatever wrote them: Photo
+NR runs first in the scene-linear stage, on the resampled source before white balance, a DCP's or
+fitted look's tables, colour calibration and the negative conversion, so the calibration holds
+whichever camera profile is picked. Develop layers' NR runs on the linear stage's output: there
+the model is carried through the WB matrix, and the estimator takes over once a nonlinear step
+(camera tables, a negative, nonlinear calibration) lies between.
+LinearRaw DNGs (three samples per pixel) keep the estimator, whatever wrote them: Photo
 Merge, Lightroom and other HDR or panorama merges, AI Denoise, Adobe DNG Converter's linear output.
 A table describes one capture's mosaic at one ISO; averaging brackets or shots, denoising and a
 third-party demosaic change that noise, and the file does not say which happened.

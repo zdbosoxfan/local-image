@@ -524,6 +524,20 @@ pub fn trim_stages(stages: &StageCache) -> bool {
     }
 }
 
+/// The texture holding a view's last draft rendered with
+/// [`lightcraft_pipeline::RenderRequest::to_texture`] (an `Rgba8UnormSrgb` texture on the shared
+/// device), for a result whose [`Rendered::on_gpu`] is set.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn view_texture(stages: &StageCache) -> Option<wgpu::Texture> {
+    stages.peek_extension::<GpuStages>()?.view_texture()
+}
+
+/// Whether renders run on `device` (the window's), so their view textures can be drawn as they are.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn uses_device(device: &wgpu::Device) -> bool {
+    existing_device().is_some_and(|g| g.device == *device)
+}
+
 /// Device bytes held by a view's GPU stages (kept with its [`StageCache`]); 0 when it has none.
 pub fn stage_bytes(stages: &StageCache) -> usize {
     #[cfg(not(target_arch = "wasm32"))]

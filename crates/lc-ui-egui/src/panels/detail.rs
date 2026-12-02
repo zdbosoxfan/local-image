@@ -293,7 +293,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // request renders: the loupe at display resolution (drafts during drags)
     let interacting = app.session.interaction.is_some();
     // render at the final size: a click-zoom animation only changes how the result is drawn
-    let want = crate::render::view_edge(target_rect.width().max(target_rect.height()) * ppp, max_edge, interacting);
+    let draft = interacting && !app.renderer.drafts_on_gpu(Slot::Main);
+    let want = crate::render::view_edge(target_rect.width().max(target_rect.height()) * ppp, max_edge, draft);
     let (rw, rh) = if aspect >= 1.0 { (want, (want as f32 / aspect) as usize) } else { ((want as f32 * aspect) as usize, want) };
     if let Some(job) = app.session.loupe_job(id, rw.max(8), rh.max(8), !crop_tool) {
         let job = if interacting { job.draft() } else { job };
@@ -345,6 +346,11 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         }),
         _ => None,
     };
+    // a hover that ends forgets its look, so the next hover never opens on an earlier one
+    if hover_key.is_none() && (app.renderer.textures.contains_key(&Slot::Hover) || app.renderer.is_pending(Slot::Hover)) {
+        app.renderer.cancel(Slot::Hover);
+        app.renderer.textures.remove(&Slot::Hover);
+    }
     // once this photo is on screen: prepare its neighbours in filmstrip order (source decoded and
     // kept, view render cached) so stepping to them is instant
     if !interacting && !app.renderer.is_pending(Slot::Main) && app.renderer.textures.get(&Slot::Main).is_some_and(|t| t.photo == id) {
@@ -400,7 +406,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             return ("none", r);
         };
         let at = pixel_rect(r, tex.size, ppp).unwrap_or(r);
-        p.image(tex.tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        p.image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         (what, at)
     };
     // soft proofing: a paper-white surround and the proof's name, as Lightroom shows it
@@ -428,19 +434,23 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     } else if let Some((_key, label)) = &hover_key
         && let Some(tex) = app.renderer.textures.get(&Slot::Hover).filter(|t| t.photo == id)
     {
-        p.image(tex.tex.id(), img_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        p.image(tex.id(), img_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         crate::widgets::image_badge(&p, img_rect.left_top() + vec2(8.0, 8.0), None, Some(label), img_rect.width() - 16.0);
         (shown, drawn) = ("hover", img_rect);
     } else {
         let main = draw(Slot::Main, img_rect);
-        (shown, drawn) = match app.renderer.textures.get(&Slot::Detail).filter(|t| !interacting && t.photo == id && Some(t.key) == detail_key) {
-            Some(tex) => {
-                let at = pixel_rect(img_rect, tex.size, ppp).unwrap_or(img_rect);
-                p.image(tex.tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                ("detail", at)
-            }
-            None => main,
-        };
+        // After an edit the 1:1 view holds until the loupe render with the edit lands: the old
+        // loupe render would be the same outgoing edit, only blurrier (Greycard note 057).
+        let hold = detail_key.is_some() && app.renderer.is_pending(Slot::Main) && app.loupe_shown == Some((id, "detail"));
+        (shown, drawn) =
+            match app.renderer.textures.get(&Slot::Detail).filter(|t| !interacting && t.photo == id && (hold || Some(t.key) == detail_key)) {
+                Some(tex) => {
+                    let at = pixel_rect(img_rect, tex.size, ppp).unwrap_or(img_rect);
+                    p.image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                    ("detail", at)
+                }
+                None => main,
+            };
         if shown == "none" {
             match app.renderer.failure(Slot::Main) {
                 Some(e) => {
@@ -464,7 +474,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         let mid = drawn.center().x;
         if let Some(tex) = app.renderer.textures.get(&Slot::Before).filter(|t| t.photo == id) {
             let left = Rect::from_min_max(drawn.min, pos2(mid, drawn.bottom()));
-            p.image(tex.tex.id(), left, Rect::from_min_max(pos2(0.0, 0.0), pos2(0.5, 1.0)), Color32::WHITE);
+            p.image(tex.id(), left, Rect::from_min_max(pos2(0.0, 0.0), pos2(0.5, 1.0)), Color32::WHITE);
         }
         p.line_segment([pos2(mid, drawn.top()), pos2(mid, drawn.bottom())], Stroke::new(1.5, Color32::WHITE));
     }
@@ -472,7 +482,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         let mid = drawn.center().y;
         if let Some(tex) = app.renderer.textures.get(&Slot::Before).filter(|t| t.photo == id) {
             let top = Rect::from_min_max(drawn.min, pos2(drawn.right(), mid));
-            p.image(tex.tex.id(), top, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 0.5)), Color32::WHITE);
+            p.image(tex.id(), top, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 0.5)), Color32::WHITE);
         }
         p.line_segment([pos2(drawn.left(), mid), pos2(drawn.right(), mid)], Stroke::new(1.5, Color32::WHITE));
     }
@@ -719,7 +729,7 @@ fn navigator(app: &mut LightcraftApp, ui: &mut egui::Ui, canvas: Rect, img: Rect
     let p = ui.painter_at(canvas);
     p.rect_filled(frame.expand(5.0), 4.0, Color32::from_black_alpha(190));
     match tex {
-        Some(t) => p.image(t.tex.id(), frame, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE),
+        Some(t) => p.image(t.id(), frame, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE),
         None => p.rect_filled(frame, 0.0, Color32::from_gray(40)),
     };
     // the visible part of the photo, in normalized image coordinates
@@ -2123,7 +2133,7 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
                 let [tw, th] = tex.size;
                 let s = (img_area.width() / tw as f32).min(img_area.height() / th as f32);
                 let fr = Rect::from_center_size(img_area.center(), vec2(tw as f32 * s, th as f32 * s));
-                p.image(tex.tex.id(), fr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                p.image(tex.id(), fr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                 if sel {
                     p.rect_stroke(fr, 0.0, Stroke::new(1.5, Color32::WHITE), StrokeKind::Outside);
                 }

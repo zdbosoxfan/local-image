@@ -1,4 +1,5 @@
-//! Real-input coverage of Lightroom Classic order and names; legacy command/widget IDs remain.
+//! Real-input coverage of Library and Develop order and names (Lightroom Classic terms in Library,
+//! Local Image's own in the Develop panel); legacy command/widget IDs remain.
 use crate::{
     LightcraftApp, Services,
     headless::Headless,
@@ -130,4 +131,67 @@ fn empty_compare_hint_names_the_bound_compare_key() {
     let text = texts(&h);
     assert!(text.contains("Nothing to compare"), "{text}");
     assert!(text.contains(&format!("View → Compare ({key})")), "{text}");
+}
+
+/// [`demo`] with the active photo made a DNG raw, so the raw-only rows and sections show, and
+/// the Edit panel tall enough to paint every open section.
+fn raw_demo(open: &[&str]) -> Headless {
+    let mut h = demo(400.0, true, 1.0);
+    let id = h.app.session.active().unwrap();
+    let mut p = (**h.app.session.catalog.photo(id).unwrap()).clone();
+    p.kind = lightcraft_catalog::MediaKind::Raw;
+    p.format = "DNG".into();
+    h.app.session.catalog.apply(lightcraft_catalog::Op::RemovePhoto { id }).unwrap();
+    h.app.session.catalog.apply(lightcraft_catalog::Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    h.app.ui.open_sections = open.iter().map(|s| s.to_string()).collect();
+    h.size = egui::vec2(1200.0, 6000.0);
+    h.step();
+    h.step();
+    h
+}
+
+#[test]
+fn edit_panel_opens_with_rendering_and_ends_with_one_calibration() {
+    let sections = ["light", "color", "effects", "detail", "toneEq", "raw", "optics", "calibration"];
+    let h = raw_demo(&sections);
+    let mut headers: Vec<(f32, &str)> = h.app.widgets.iter().filter_map(|(id, r)| id.strip_prefix("section:").map(|s| (r.top(), s))).collect();
+    headers.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let order: Vec<&str> = headers.iter().map(|(_, s)| *s).collect();
+    assert_eq!(order, [["rendering"].as_slice(), &sections].concat());
+    for row in ["combo:cameraProfile", "combo:developLook", "button:rawHighlights-opposed", "dropdown:profile"] {
+        let r = rect(&h, row);
+        assert!(r.top() < rect(&h, "section:light").top(), "{row} sits in the Rendering block");
+    }
+    let rows: Vec<String> =
+        texts(&h).lines().filter(|l| l.split(|c: char| !c.is_alphanumeric()).any(|w| w == "Profile")).map(str::to_string).collect();
+    assert_eq!(rows.len(), 1, "one row says Profile: {rows:?}");
+}
+
+/// One part switched off shows the header's switch as off (its eye always drawn); one click
+/// turns both parts on in one undo step.
+#[test]
+fn calibration_switch_covers_adaptation_and_primaries() {
+    let mut h = raw_demo(&["calibration"]);
+    let settings = |h: &Headless| h.app.session.develop_of(h.app.session.active().unwrap()).unwrap();
+    let off = json!({"command":"develop.sectionEnabled","params":{"section":"colorCal","enabled":false}});
+    assert_eq!(h.request("engine.execute", off, WAIT)["ok"], true);
+    h.step();
+    click(&mut h, "sectionEye:calibration");
+    assert!(settings(&h).section_enabled("colorCal") && settings(&h).section_enabled("calibration"));
+    assert_eq!(h.request("engine.execute", json!({"command":"edit.undo","params":{}}), WAIT)["ok"], true);
+    h.step();
+    assert!(!settings(&h).section_enabled("colorCal") && settings(&h).section_enabled("calibration"), "one undo step");
+}
+
+#[test]
+fn demosaic_menu_keeps_older_methods_behind_more() {
+    let mut h = raw_demo(&["raw"]);
+    let shown = |h: &Headless, key: &str| h.app.widgets.iter().any(|(id, _)| *id == format!("button:rawDemosaic-{key}"));
+    assert!(shown(&h, "rcd") && !shown(&h, "ppg") && !shown(&h, "bilinear"));
+    click(&mut h, "button:rawDemosaicMore");
+    assert!(shown(&h, "ppg") && shown(&h, "ahd"));
+    click(&mut h, "button:rawDemosaic-ppg");
+    click(&mut h, "button:rawDemosaicMore");
+    assert!(shown(&h, "ppg"), "the selected method stays listed");
+    assert!(!shown(&h, "ahd"));
 }

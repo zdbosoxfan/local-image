@@ -11,6 +11,7 @@ use crate::colorops::ColorOps;
 use crate::geometry::Frame;
 use crate::local::log_lum;
 use crate::output::{DeepImage, DeepSamples, OutputDepth, OutputSpace, OutputTrc};
+use crate::scope::ScopeSamples;
 use crate::tone::ToneMap;
 use crate::{Prepared, SourceInfo, for_rows};
 
@@ -362,8 +363,25 @@ pub(crate) fn working(
     li_raster::RgbFrame { width: plan.w, height: plan.h, data: finish_with_mask(p, &fp, true, coverage, |c, _, _| c) }
 }
 
-pub(crate) fn finish(p: &Prepared, s: &DevelopSettings, frame: &Frame, info: &SourceInfo, space: OutputSpace, proof: Option<crate::Proof>) -> Rgba8 {
-    finish_mode(p, s, frame, info, space, proof, FinishMode::Display)
+pub(crate) fn finish(
+    p: &Prepared,
+    s: &DevelopSettings,
+    frame: &Frame,
+    info: &SourceInfo,
+    space: OutputSpace,
+    proof: Option<crate::Proof>,
+    scope: Option<&ScopeSamples>,
+) -> Rgba8 {
+    finish_mode(p, s, frame, info, space, proof, FinishMode::Display, scope)
+}
+
+/// The output encoding of a per-pixel value from [`finish_with`]: what 8- and 16-bit results
+/// quantize and the scopes read.
+fn encode_out(trc: OutputTrc, e: [f32; 3]) -> [f32; 3] {
+    match trc {
+        OutputTrc::Srgb => e,
+        t => e.map(|v| t.encode(li_color::transfer::srgb_to_linear(v.clamp(0.0, 1.0)))),
+    }
 }
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn finish_mode(
@@ -374,6 +392,7 @@ pub(crate) fn finish_mode(
     space: OutputSpace,
     proof: Option<crate::Proof>,
     mode: FinishMode,
+    scope: Option<&ScopeSamples>,
 ) -> Rgba8 {
     let (w, h) = (p.img.width, p.img.height);
     let mut fp = FinishParams::new(s, frame, info, w, h, p.px_per_long, space)
@@ -385,10 +404,10 @@ pub(crate) fn finish_mode(
     fp.mode = mode;
     let trc = fp.out_trc;
     let data = finish_with(p, &fp, false, |e, x, y| {
-        let e = match trc {
-            OutputTrc::Srgb => e,
-            t => e.map(|v| t.encode(li_color::transfer::srgb_to_linear(v.clamp(0.0, 1.0)))),
-        };
+        let e = encode_out(trc, e);
+        if let Some(scope) = scope {
+            scope.put(x, y, e);
+        }
         [dither8(e[0], x, y, 0), dither8(e[1], x, y, 1), dither8(e[2], x, y, 2), 255]
     });
     Rgba8 { width: w, height: h, data }
@@ -404,8 +423,9 @@ pub(crate) fn finish_deep(
     space: OutputSpace,
     depth: OutputDepth,
     proof: Option<crate::Proof>,
+    scope: Option<&ScopeSamples>,
 ) -> DeepImage {
-    finish_deep_mode(p, s, frame, info, space, depth, proof, FinishMode::Display)
+    finish_deep_mode(p, s, frame, info, space, depth, proof, FinishMode::Display, scope)
 }
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn finish_deep_mode(
@@ -417,6 +437,7 @@ pub(crate) fn finish_deep_mode(
     depth: OutputDepth,
     proof: Option<crate::Proof>,
     mode: FinishMode,
+    scope: Option<&ScopeSamples>,
 ) -> DeepImage {
     use li_color::transfer::srgb_to_linear;
     let (w, h) = (p.img.width, p.img.height);
@@ -438,16 +459,26 @@ pub(crate) fn finish_deep_mode(
     };
     fp.mode = mode;
     let trc = fp.out_trc;
+    // `e` encoded for the output, as the scopes read it
+    let record = |e: [f32; 3], x: usize, y: usize| {
+        if let Some(scope) = scope {
+            scope.put(x, y, e);
+        }
+    };
     let samples = match depth {
         OutputDepth::F32Linear => {
-            let v = finish_with(p, &fp, true, |e, _, _| e.map(|v| srgb_to_linear(v.clamp(0.0, 1.0))));
+            let v = finish_with(p, &fp, true, |e, x, y| {
+                record(encode_out(trc, e), x, y);
+                e.map(|v| srgb_to_linear(v.clamp(0.0, 1.0)))
+            });
             DeepSamples::F32(v.into_flattened())
         }
         _ => {
             let q = |v: f32| (v.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16;
-            let v = finish_with(p, &fp, true, |e, _, _| match trc {
-                OutputTrc::Srgb => e.map(q),
-                t => e.map(|v| q(t.encode(srgb_to_linear(v.clamp(0.0, 1.0))))),
+            let v = finish_with(p, &fp, true, |e, x, y| {
+                let e = encode_out(trc, e);
+                record(e, x, y);
+                e.map(q)
             });
             DeepSamples::U16(v.into_flattened())
         }
@@ -1086,7 +1117,7 @@ mod colour_tone_tests {
             req.quality,
             &mut crate::local::Planes::default(),
         );
-        let reference = finish(&prep, &s, &plan.frame, &info, req.space, None);
+        let reference = finish(&prep, &s, &plan.frame, &info, req.space, None, None);
         let alpha = prep.masks[0].alpha.clone();
         for delta in [-1e-6, 1e-6] {
             let log_l = prep.log_l.map(|v| v + delta);
@@ -1102,7 +1133,7 @@ mod colour_tone_tests {
                     .any(|((a, b), c)| { (*a > 0.0) != (*b > 0.0) && a.abs().max(b.abs()) < 1e-8 && c.iter().any(|v| *v < 0.0) }),
                 "fixture must flip tiny alpha residues on negative scene colours"
             );
-            let actual = finish(&prep, &s, &plan.frame, &info, req.space, None);
+            let actual = finish(&prep, &s, &plan.frame, &info, req.space, None, None);
             let max = reference.data.iter().zip(&actual.data).flat_map(|(a, b)| (0..3).map(move |k| a[k].abs_diff(b[k]))).max().unwrap();
             assert!(max <= 1, "mask log-luminance perturbation {delta}: {max} LSB");
         }
@@ -1134,8 +1165,8 @@ mod colour_tone_tests {
             req.quality,
             &mut crate::local::Planes::default(),
         );
-        let reference = finish(&prep, &plain, &plan.frame, &info, req.space, None);
-        assert_eq!(finish(&prep, &calibrated, &plan.frame, &info, req.space, None).data, reference.data);
+        let reference = finish(&prep, &plain, &plan.frame, &info, req.space, None, None);
+        assert_eq!(finish(&prep, &calibrated, &plan.frame, &info, req.space, None, None).data, reference.data);
     }
 
     #[test]

@@ -74,6 +74,15 @@ fn p_bounds(@builtin(global_invocation_id) g: vec3<u32>,@builtin(local_invocatio
     for(var s=128u;s>0u;s=s/2u) {if(t<s) {reduce_lo[t]=min(reduce_lo[t],reduce_lo[t+s]); reduce_hi[t]=max(reduce_hi[t],reduce_hi[t+s]);} workgroupBarrier();}
     if(t==0u) {let off=(wg.x+wg.y*ng.x)*8u; for(var ch=0u;ch<4u;ch++) {out[off+ch]=reduce_lo[0][ch]; out[off+4u+ch]=reduce_hi[0][ch];}}
 }
+var<workgroup> reduce_sum: array<f32,256>;
+// One sum per workgroup of a[i] held to P[1]..P[2]; run again on its output down to one value.
+@compute @workgroup_size(256)
+fn p_sum(@builtin(global_invocation_id) g: vec3<u32>,@builtin(local_invocation_index) t: u32,@builtin(workgroup_id) wg: vec3<u32>,@builtin(num_workgroups) ng: vec3<u32>) {
+    let i=lin_index(g,ng); var v=0.0; if(i<pu(0u)) {v=clamp(a[i],pf(1u),pf(2u));}
+    reduce_sum[t]=v; workgroupBarrier();
+    for(var s=128u;s>0u;s=s/2u) {if(t<s) {reduce_sum[t]+=reduce_sum[t+s];} workgroupBarrier();}
+    if(t==0u) {out[wg.x+wg.y*ng.x]=reduce_sum[0];}
+}
 @compute @workgroup_size(256)
 fn p_bounds_join(@builtin(global_invocation_id) g: vec3<u32>,@builtin(local_invocation_index) t: u32,@builtin(workgroup_id) wg: vec3<u32>,@builtin(num_workgroups) ng: vec3<u32>) {
     let i=lin_index(g,ng); var lo=vec4<f32>(pf(2u)); var hi=vec4<f32>(pf(3u));
@@ -172,12 +181,14 @@ fn p_ll_reduce(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgrou
         out[k*nc+ch]=sum;
     }
 }
-fn tone_basis(v: f32) -> vec2<f32> {return vec2<f32>(1.6*sstep(0.0,4.0,v),1.8*(1.0-sstep(-6.0,0.0,v)));}
+// `primary::tone_gain` per slider, its ramps meeting at `pivot`.
+fn tone_basis(v: f32,pivot: f32) -> vec2<f32> {let u=v-pivot; return vec2<f32>(1.6*sstep(0.0,4.0,u),1.8*(1.0-sstep(-6.0,0.0,u)));}
+// b[0]: the sum of the plane held to the γ grid (`p_sum`); its mean held to P[4]..P[5] is `primary::tone_pivot`.
 @compute @workgroup_size(256)
 fn p_ll_remap(@builtin(global_invocation_id) g: vec3<u32>,@builtin(num_workgroups) ng: vec3<u32>) {
-    let i=lin_index(g,ng); if(i>=pu(0u)) {return;} let lo=pf(2u); let step=pf(3u);
+    let i=lin_index(g,ng); if(i>=pu(0u)) {return;} let lo=pf(2u); let step=pf(3u); let pivot=clamp(b[0]/f32(pu(0u)),pf(4u),pf(5u));
     let gam=lo+f32(pu(1u))*step; let sigma=max(step,1.0); let v=a[i]; let delta=v-gam; let keep=exp(-1.5*delta*delta/(sigma*sigma));
-    let remapped=vec2<f32>(v)+tone_basis(gam)*keep+tone_basis(v)*(1.0-keep);
+    let remapped=vec2<f32>(v)+tone_basis(gam,pivot)*keep+tone_basis(v,pivot)*(1.0-keep);
     out[2u*i]=remapped.x; out[2u*i+1u]=remapped.y;
 }
 @compute @workgroup_size(256)

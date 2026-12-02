@@ -113,7 +113,7 @@ impl FilmstripPreviews {
                     }
                     key
                 });
-                let texture = library.renderer.thumb(id).filter(|tex| tex.key == *expected).map(|tex| tex.tex.clone());
+                let texture = library.renderer.thumb(id).filter(|tex| tex.key == *expected).and_then(|tex| tex.handle().cloned());
                 accept_preview(ctx, request, texture);
                 continue;
             }
@@ -202,7 +202,7 @@ impl FilmstripPreviews {
             // Never hand out a pre-save texture while the new source is being decoded.
             let texture = [Slot::Thumb(id), Slot::ThumbQuick(id)]
                 .iter()
-                .find_map(|slot| folder.renderer.textures.get(slot).filter(|tex| tex.key == key).map(|tex| tex.tex.clone()));
+                .find_map(|slot| folder.renderer.textures.get(slot).filter(|tex| tex.key == key).and_then(|tex| tex.handle().cloned()));
             accept_preview(ctx, request, texture);
         }
         self.catalog_keys.retain(|(id, _), _| catalog_keep.contains(id));

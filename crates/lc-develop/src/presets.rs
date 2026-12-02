@@ -76,7 +76,7 @@ impl SettingsGroup {
 
     pub fn label(self) -> &'static str {
         match self {
-            SettingsGroup::Profile => "Profile",
+            SettingsGroup::Profile => "Rendering",
             SettingsGroup::Treatment => "Treatment",
             SettingsGroup::WhiteBalance => "White Balance",
             SettingsGroup::Light => "Light",

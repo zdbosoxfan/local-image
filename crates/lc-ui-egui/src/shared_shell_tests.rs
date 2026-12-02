@@ -153,7 +153,7 @@ fn shared_shell_specific_chords_never_also_navigate_or_show_original() {
     for (slot, color) in [(Slot::Main, egui::Color32::RED), (Slot::Before, egui::Color32::BLUE)] {
         let pixels = Arc::new(egui::ColorImage::filled([2, 2], color));
         let tex = view.ctx.load_texture(format!("specific-{slot:?}"), pixels.clone(), egui::TextureOptions::NEAREST);
-        app.renderer.textures.insert(slot, Tex { key: 0, photo, tex, size: [2, 2], histogram: None, ms: 0., quick: None, pixels: Some(pixels) });
+        app.renderer.textures.insert(slot, Tex::uploaded(0, photo, tex, [2, 2], Some(pixels)));
     }
     let pixel = |app: &LightcraftApp, view: &crate::headless::HeadlessView| {
         let p = app.image_rect.unwrap().center();

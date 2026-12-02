@@ -366,7 +366,7 @@ max_lines = 10
 
     /// Three commits the map refused when PhotoCraft split its engine and LightCraft's color crate
     /// was merged into li-color now place every path; what rename following and the merge make of
-    /// them needs the clones.
+    /// them needs the clones. PhotoCraft's vectorscope analysis lands in li-raster, where ours moved.
     #[test]
     fn committed_path_map_places_the_sample_commits() -> Result<()> {
         let maps = load_path_maps(&crate::root())?;
@@ -379,6 +379,7 @@ max_lines = 10
             ("photocraft", "1cbd6afd3b1a", "crates/engine/tests/it/ungroup_selection.rs", to("crates/pc-engine/tests/it/ungroup_selection.rs")),
             ("photocraft", "f5ee04545a00", "crates/engine-vector/src/cmd/align_cmds.rs", Route::Lineage("crates/pc-engine/src/cmd/align_cmds.rs".into())),
             ("photocraft", "f5ee04545a00", "crates/engine/tests/it/auto_blend_layer_kinds.rs", to("crates/pc-engine/tests/it/auto_blend_layer_kinds.rs")),
+            ("photocraft", "cc5de414dc5a", "crates/algo/src/vectorscope.rs", to("crates/li-raster/src/vectorscope.rs")),
             ("lightcraft", "08179b9bc3f7", "crates/color/src/cct.rs", to("crates/li-color/src/cct.rs")),
             ("lightcraft", "08179b9bc3f7", "crates/develop/src/settings.rs", to("crates/lc-develop/src/settings.rs")),
             ("lightcraft", "08179b9bc3f7", "crates/gpu/tests/it/equivalence.rs", to("crates/lc-gpu/tests/it/equivalence.rs")),

@@ -145,6 +145,7 @@ fn indexed_instances_reflects_current_sample_counts() {
 fn in_section_returns_only_specified_section_controls() {
     // Sections that have controls defined in CONTROLS (non-indexed)
     let regular_sections = [
+        Section::WhiteBalance,
         Section::Light,
         Section::Curve,
         Section::Color,
@@ -185,6 +186,7 @@ fn in_section_returns_only_specified_section_controls() {
 #[test]
 fn section_labels_are_non_empty_and_consistent() {
     let expected = [
+        (Section::WhiteBalance, "White Balance"),
         (Section::Light, "Light"),
         (Section::Curve, "Tone Curve"),
         (Section::Color, "Color"),
@@ -197,15 +199,15 @@ fn section_labels_are_non_empty_and_consistent() {
         (Section::Detail, "Detail"),
         (Section::Optics, "Optics"),
         (Section::Geometry, "Geometry"),
-        (Section::Profile, "Profile"),
+        (Section::Profile, "Style"),
         (Section::Calibration, "Calibration"),
         (Section::PointColor, "Point Color"),
         (Section::RedEye, "Red Eye"),
         (Section::Negative, "Negative"),
-        (Section::Raw, "Raw Processing"),
-        (Section::LensDb, "Lens Profile"),
+        (Section::Raw, "Raw (Advanced)"),
+        (Section::LensDb, "Lens Corrections"),
         (Section::ToneEq, "Tone Equalizer"),
-        (Section::ColorCal, "Color Calibration"),
+        (Section::ColorCal, "Chromatic Adaptation"),
         (Section::SkinTone, "Skin Tone"),
     ];
     for (section, label) in expected {

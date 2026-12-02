@@ -1,5 +1,5 @@
-//! The Edit panel: histogram, Auto/B&W, profile, and the Light / Color / Effects / Detail / Optics
-//! sections, built from the engine's control specs.
+//! The Edit panel: a pinned head (file name, histogram), then Auto/B&W, profile, and the Light /
+//! Color / Effects / Detail / Optics sections, built from the engine's control specs.
 
 use egui::epaint::{Mesh, Vertex};
 use egui::{Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, pos2, vec2};
@@ -439,6 +439,25 @@ fn rel_to_k(r: f64) -> f64 {
     1e6 / (1e6 / 6500.0 - r * 0.8)
 }
 
+/// The head pinned above the Edit panel's scrolling sections: the file name, then the histogram
+/// with its shot line and the vectorscope.
+pub fn head(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
+    let t = Tokens::get(ui.ctx());
+    if let Some(p) = app.session.catalog.photo(id) {
+        egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top: 10, bottom: 6 }).show(ui, |ui| {
+            let name = ui.add(egui::Label::new(RichText::new(&p.file_name).font(t.semibold(13.0)).color(t.text)).truncate());
+            register(ui.ctx(), "editHead:fileName", name.rect);
+        });
+    }
+    if app.ui.histogram {
+        super::histogram::show(app, ui, id);
+    }
+    if app.ui.vectorscope {
+        super::histogram::vectorscope(app, ui, id);
+    }
+    divider(ui);
+}
+
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     let t = Tokens::get(ui.ctx());
     super::layer_bar::show(app, ui, id);
@@ -454,9 +473,6 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     }
     let preview_only = app.session.catalog.photo(id).and_then(|p| p.preview_only.clone());
 
-    if app.ui.histogram {
-        super::histogram::show(app, ui, id);
-    }
     if app.ui.soft_proof {
         soft_proofing(app, ui, id);
     }
@@ -471,7 +487,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             app,
             ui,
             &[
-                ("profile", "Profile & RAW"),
+                ("rendering", "Rendering & Raw"),
                 ("negative", "Negative"),
                 ("toneEq", "Tone Equalizer"),
                 ("optics", "Optics"),
@@ -539,29 +555,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     divider(ui);
     // local-image: a layered document's layers (read-only)
     crate::panels::doc_layers::show(app, ui, id);
-    // profile row
-    egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top: 14, bottom: 14 }).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(li_i18n::library::t("Profile")).font(t.font(13.0)).color(t.text_dim));
-            let name = lightcraft_engine::presets::profile(&d.profile.id).map(|p| p.name).unwrap_or("Color");
-            let r = crate::widgets::dropdown(ui, "profile", li_i18n::library::t(name), t.font(15.0), t.text_label);
-            egui::Popup::menu(&r).show(|ui| profile_menu(app, ui, &d));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::widgets::icon_button(ui, "profileBrowser", Icon::ProfileGrid, vec2(28.0, 28.0), false, true, "Browse Profiles").clicked() {
-                    let _ = app.run("panel.profiles", json!({}));
-                }
-            });
-        });
-    });
-    crate::panels::profiles::camera_profile_row(app, ui, id, &d);
-    if d.profile.id != "lc.color" {
-        control(app, ui, &d, "profile.amount", true);
-        ui.add_space(6.0);
-    }
-    if app.session.catalog.photo(id).is_some_and(|p| p.develops_raw()) {
-        crate::panels::process::look_row(app, ui, &d);
-    }
-    divider(ui);
+    super::process::rendering_section(app, ui, id, &d, raw);
     tool_sections(app, ui, id, &d, raw, Target::Global, false);
     crate::panels::develop_tools::tone_eq_section(app, ui, &d);
     if raw {
@@ -651,18 +645,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             }
         });
     });
-    crate::panels::develop_tools::color_cal_section(app, ui, &d);
-    // Lightroom Classic's Calibration panel (the cloud app hides it): last, like there.
-    section(app, ui, &d, "calibration", "Calibration", |app, ui, d| {
-        sub_title(ui, li_i18n::library::t("Shadows"));
-        control(app, ui, d, "calibration.shadowsTint", true);
-        for (title, k) in [("Red Primary", "red"), ("Green Primary", "green"), ("Blue Primary", "blue")] {
-            sub_title(ui, title);
-            control(app, ui, d, &format!("calibration.{k}Hue"), true);
-            control(app, ui, d, &format!("calibration.{k}Sat"), true);
-        }
-        ui.add_space(8.0);
-    });
+    crate::panels::develop_tools::calibration_section(app, ui, &d);
     ui.add_space(40.0);
 }
 
@@ -684,9 +667,10 @@ fn negative_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSetti
     // (the eye shows once a conversion is set up: most photos are not negatives, and a crossed-out
     // eye on every one of them would read as a hidden section)
     let (resp, toggled) = section_header(ui, "negative", "Negative", open, n.enabled.then_some(on));
+    let reset = reset_arrow(app, ui, d, &resp, "negative", "Negative");
     if let Some(v) = toggled {
         set_on(app, v);
-    } else if resp.clicked() {
+    } else if !reset && resp.clicked() {
         app.ui.toggle_section("negative");
     }
     if !open {
@@ -813,84 +797,6 @@ fn negative_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSetti
     divider(ui);
 }
 
-/// The profile dropdown: Favorites, Recent, one submenu per group, then favourite toggle and
-/// Browse….
-fn profile_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
-    use lightcraft_engine::presets::{PROFILES, profile, profile_groups};
-    let t = Tokens::get(ui.ctx());
-    ui.set_min_width(200.0);
-    let cur = d.profile.id.as_str();
-    // (clicked, hovered)
-    let mut pick: (Option<&'static str>, Option<&'static str>) = (None, None);
-    let item = |ui: &mut egui::Ui,
-                key: &str,
-                p: &'static lightcraft_engine::presets::ProfileInfo,
-                pick: &mut (Option<&'static str>, Option<&'static str>)| {
-        let r = ui.selectable_label(p.id == cur, li_i18n::library::t(p.name));
-        register(ui.ctx(), format!("profileMenu:{key}:{}", p.id), r.rect);
-        if r.clicked() {
-            pick.0 = Some(p.id);
-        }
-        if r.hovered() {
-            pick.1 = Some(p.id);
-        }
-    };
-    let heading = |ui: &mut egui::Ui, s: &str| {
-        ui.label(egui::RichText::new(li_i18n::library::t(s)).font(t.semibold(11.5)).color(t.text_dim));
-    };
-    for (title, key, ids) in [("Favorites", "fav", app.session.profile_favorites.clone()), ("Recent", "recent", app.session.profile_recent.clone())] {
-        let list: Vec<_> = ids.iter().filter_map(|id| profile(id)).collect();
-        if list.is_empty() {
-            continue;
-        }
-        heading(ui, title);
-        for p in list {
-            item(ui, key, p, &mut pick);
-        }
-        ui.separator();
-    }
-    for g in profile_groups() {
-        let r = ui.menu_button(li_i18n::library::t(g), |ui| {
-            ui.set_min_width(170.0);
-            for p in PROFILES.iter().filter(|p| p.group == g) {
-                item(ui, "group", p, &mut pick);
-            }
-        });
-        register(ui.ctx(), format!("profileMenu:groupMenu:{g}"), r.response.rect);
-    }
-    ui.separator();
-    if let Some(p) = profile(cur) {
-        let fav = app.session.profile_favorites.iter().any(|f| f == p.id);
-        let label = if fav {
-            li_i18n::tr_format!("Remove “{}” from Favorites", li_i18n::library::t(p.name))
-        } else {
-            li_i18n::tr_format!("Add “{}” to Favorites", li_i18n::library::t(p.name))
-        };
-        let r = ui.button(label);
-        register(ui.ctx(), "profileMenu:toggleFavorite", r.rect);
-        if r.clicked() {
-            let _ = app.run("profile.favorite", json!({"id": p.id}));
-        }
-    }
-    let r = ui.button(li_i18n::library::t("Browse…"));
-    register(ui.ctx(), "profileMenu:browse", r.rect);
-    if r.clicked() {
-        let _ = app.run("panel.profiles", json!({}));
-    }
-    // resting on a profile previews it in the loupe
-    if let Some(p) = pick.1.and_then(profile)
-        && p.id != cur
-    {
-        let mut s = d.clone();
-        s.profile.id = p.id.to_string();
-        s.profile.amount = 100.0;
-        app.hover_preview = Some(crate::HoverPreview { label: li_i18n::tr_format!("Profile: {}", li_i18n::library::t(p.name)), settings: s });
-    }
-    if let Some(id) = pick.0 {
-        let _ = app.run("develop.profile", json!({"id": id}));
-    }
-}
-
 pub fn sub_title(ui: &mut egui::Ui, title: &str) {
     let t = Tokens::get(ui.ctx());
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
@@ -911,15 +817,45 @@ fn section(
     }
     let open = app.ui.section_open(id);
     let (resp, toggled) = section_header(ui, id, title, open, Some(d.section_enabled(id)));
+    let reset = reset_arrow(app, ui, d, &resp, id, title);
     if let Some(on) = toggled {
         let _ = app.run("develop.sectionEnabled", json!({"section": id, "enabled": on}));
-    } else if resp.clicked() {
+    } else if !reset && resp.clicked() {
         app.ui.toggle_section(id);
     }
     if open {
         body(app, ui, d);
     }
     divider(ui);
+}
+
+/// The develop sections under each Edit header: what its reset arrow returns to the photo's
+/// defaults. Basic holds the white balance, Color the mixers and grading.
+fn header_sections(id: &str) -> &'static [Section] {
+    match id {
+        "light" => &[Section::WhiteBalance, Section::Light, Section::Curve],
+        "color" => &[Section::Color, Section::Mixer, Section::BwMix, Section::Grading, Section::SkinTone],
+        "effects" => &[Section::Effects, Section::Vignette, Section::Grain],
+        "detail" => &[Section::Detail],
+        "optics" => &[Section::Optics, Section::LensDb],
+        "calibration" => &[Section::ColorCal, Section::Calibration],
+        "toneEq" => &[Section::ToneEq],
+        "raw" => &[Section::Raw],
+        "negative" => &[Section::Negative],
+        _ => &[],
+    }
+}
+
+/// The reset arrow on header `id`, drawn while its sections are off the photo's defaults; a click
+/// resets them in one undo step. Returns whether it was clicked.
+pub(super) fn reset_arrow(app: &mut LightcraftApp, ui: &egui::Ui, d: &DevelopSettings, header: &egui::Response, id: &str, title: &str) -> bool {
+    let sections = header_sections(id);
+    let Some(base) = app.session.active().and_then(|photo| app.session.reset_base(photo)) else { return false };
+    if sections.is_empty() || d.at_defaults(sections, &base) || !crate::widgets::section_reset(ui, header, id, title) {
+        return false;
+    }
+    let _ = app.run("develop.resetSection", json!({"sections": sections}));
+    true
 }
 
 // soft proofing

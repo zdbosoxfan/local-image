@@ -339,6 +339,7 @@ fn catalogs_agree_on_placeholders_and_report_gaps() {
         .flat_map(|language| library_entries(*language).into_iter().map(|(key, _)| key))
         .chain(crate::pending_library::PENDING_LIBRARY_UX_TRANSLATIONS.iter().copied())
         .chain(crate::pending_library::PENDING_LRC_UX_TRANSLATIONS.iter().copied())
+        .chain(crate::pending_library::PENDING_RENDERING_TRANSLATIONS.iter().copied())
         .collect();
     for language in &translated {
         let catalog = catalog(*language, Domain::Library);

@@ -3960,6 +3960,7 @@ dependencies = [
  "egui",
  "egui_extras",
  "li-color",
+ "li-raster",
  "log",
  "photocraft-text",
  "serde",
@@ -4293,6 +4294,7 @@ name = "lightcraft-ui-egui"
 version = "0.8.0-alpha"
 dependencies = [
  "egui",
+ "egui-wgpu",
  "egui_extras",
  "li-attributions",
  "li-color",

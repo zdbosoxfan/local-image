@@ -5,9 +5,16 @@ Library and Develop use Lightroom Classic's familiar terms: **Catalog** for the 
 move files. Commands and widget IDs keep the internal names, for example `album.create`,
 `view.detail`, `sidebarSection:albums` and `icon:detail`.
 
-Develop starts with **Basic**: White Balance (preset, picker, Temperature, Tint), followed by Tone
-(Exposure, Contrast, Highlights, Shadows, Whites, Blacks). Curve remains available below Tone.
-Color contains the color-specific tools. **Negative** appears below Detail and Optics when a photo
+Develop's own rows use Local Image's names, not Lightroom's, so that "Profile" means one thing.
+Develop starts with **Rendering**: Camera Profile (the DCP, raw only), Tone (Soft Film, Sigmoid or
+Camera, with its base curve and hue preservation, raw only), Highlight Reconstruction (raw only)
+and Style (a creative look and its amount, which Lightroom calls a profile; the Styles browser
+shows them all). Then **Basic**: White Balance (preset, picker, Temperature, Tint), followed by
+Tone (Exposure, Contrast, Highlights, Shadows, Whites, Blacks). Curve remains available below Tone.
+Color contains the color-specific tools. **Raw (Advanced)** holds demosaic and capture
+sharpening; its switch leaves highlight reconstruction alone, and the older demosaic methods
+(AHD, VNG4, PPG, Bilinear) are listed after **More Methods**. **Calibration** is last: chromatic
+adaptation, then the primaries and shadows tint, under one switch. **Negative** appears below Detail and Optics when a photo
 has conversion enabled, or when revealed using **Add tool → Negative**. Revealing a tool does not
 change a photo; Convert Negative enables conversion. Display order does not change engine order
 or saved settings, and section IDs, eye switches and slider commands do not depend on it.

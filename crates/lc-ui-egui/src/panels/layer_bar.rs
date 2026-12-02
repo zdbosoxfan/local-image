@@ -61,7 +61,7 @@ pub fn global_only(app: &mut LightcraftApp, ui: &mut egui::Ui, key: &str, label:
     });
 }
 
-/// The whole-image sections a layer can't hold (Profile & RAW, Negative, …), folded into ONE
+/// The whole-image sections a layer can't hold (Rendering & Raw, Negative, …), folded into ONE
 /// line under the layer's tools: "▸ 5 whole-image tools · Select Background". Expanding lists
 /// them; each name, like the link, selects Background.
 pub fn global_group(app: &mut LightcraftApp, ui: &mut egui::Ui, tools: &[(&str, &str)]) {

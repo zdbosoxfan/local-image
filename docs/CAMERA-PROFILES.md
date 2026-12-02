@@ -10,7 +10,7 @@ geometry and shading, and does not replace a camera colour profile.
 2. Open **Settings → Import → Camera profiles folder**. **Choose…** selects a
    folder containing DCPs and LCPs; subfolders are searched. **Reload Profiles**
    rescans it after adding or replacing files.
-3. Open a raw photograph in **Develop → Camera Profile**. The picker lists
+3. Open a raw photograph in **Develop → Rendering → Camera Profile**. The picker lists
    compatible profiles in **Adobe**, **Camera Matching**, and **Custom Camera
    Profiles** groups, alongside **Automatic**, **Matrix Only**, and a compatible
    bundled profile. The DCP's description supplies its display name.
