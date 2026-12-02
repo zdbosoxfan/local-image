@@ -15,6 +15,9 @@ use lightcraft_develop::{MaskShape, SegMask};
 
 use crate::Session;
 
+mod landscape;
+pub use landscape::{Found, Offers};
+
 /// Long edge of the photo the quick models see.
 const INPUT_EDGE: usize = 1024;
 /// Side of the stored logit grid for sky and depth maps (their models resolve no finer).
@@ -149,6 +152,8 @@ pub(crate) struct QuickRun {
     render: crate::media::RenderJob,
     /// The photo rendered large, for the small parts a People or Describe shape names.
     detail_render: Option<crate::media::RenderJob>,
+    /// A Sky's or a Landscape's: the Landscape find of this look, which it is made from.
+    found: Option<std::sync::Arc<Found>>,
 }
 
 /// Quick-model runs in the background take turns: each holds a model and a rendered photo.
@@ -161,7 +166,7 @@ impl QuickRun {
         let dir = match &self.model {
             Model::Dir(dir) => dir.clone(),
             #[cfg(any(test, feature = "test-masker"))]
-            Model::Test(masker) => return masker.run(&self.shape, self.kind, self.invert),
+            Model::Test(masker) => return masker.run(&self.shape, self.kind, self.invert, self.found.is_some()),
         };
         let model = match self.kind {
             Kind::Subject => li_seg::shared(&dir),
@@ -170,6 +175,15 @@ impl QuickRun {
             Kind::Parts => return self.run_parts(&dir, cancel),
         };
         let Some(model) = model.map_err(|e| format!("{e:#}"))? else { return Ok(None) };
+        if let Some(labels) = self.found.as_ref().and_then(|f| f.labels.as_deref()) {
+            let prob = match self.kind {
+                Kind::Landscape(part) => model.landscape_part(labels, part, cancel),
+                _ => model.sky_of(labels, &sky_picks(&self.shape), cancel),
+            }
+            .map_err(|e| format!("{e:#}"))?;
+            let (w, h) = labels.size();
+            return Ok(Some((to_segmask(&prob, w, h, self.invert, GRID), vec![])));
+        }
         let img = self.render.run().rendered?.image;
         let (w, h) = (img.width, img.height);
         let rgba: Vec<u8> = img.data.iter().flatten().copied().collect();
@@ -475,10 +489,12 @@ impl Session {
     /// for it, or the photo can't be rendered).
     pub(crate) fn quick_run(&mut self, id: PhotoId, shape: &MaskShape, settings: Option<&lightcraft_develop::DevelopSettings>) -> Option<QuickRun> {
         let kind = Kind::of(shape)?;
-        let model = self.quick_model(kind)?;
+        let model = self.quick_model(kind.group())?;
         let mut settings = settings?.clone();
         settings.masks.clear();
         settings.spots.clear();
+        let key = self.look_key(id, &settings);
+        let found = self.landscape.clone().filter(|f| matches!(kind, Kind::Sky | Kind::Landscape(_)) && Some(f.key) == key);
         let render = self.preview_job(id, INPUT_EDGE, INPUT_EDGE, false, &settings)?;
         let phrases: Vec<&str> = match shape {
             MaskShape::People { parts, .. } => parts.iter().filter_map(|p| li_seg::sam3::phrase_of(p)).collect(),
@@ -501,6 +517,7 @@ impl Session {
             model,
             render,
             detail_render,
+            found,
         })
     }
 
@@ -515,15 +532,15 @@ impl Session {
         li_seg::sam3::ready(dir, text).map(drop)
     }
 
-    /// What answers runs of `kind`: the test masker when one is set, else the model folder when
-    /// a model for it is installed.
-    fn quick_model(&self, kind: Kind) -> Option<Model> {
+    /// What answers runs of the models of `group`: the test masker when one is set, else the
+    /// model folder when a model for it is installed.
+    fn quick_model(&self, group: li_seg::Group) -> Option<Model> {
         #[cfg(any(test, feature = "test-masker"))]
         if let Some(masker) = &self.test_masker {
             return Some(Model::Test(masker.clone()));
         }
         let dir = self.quick_seg_dir.clone()?;
-        li_seg::available(kind.group(), &dir).then_some(Model::Dir(dir))
+        li_seg::available(group, &dir).then_some(Model::Dir(dir))
     }
 
     /// The CPU estimate of the model that serves `group` (`None`: none installed), as the
@@ -694,9 +711,11 @@ impl Session {
 /// round each Pick Sky click that adds and taken out round each that removes), an Object
 /// ([`TestMasker::object`]) discs round its clicks and its boxes, a landscape part the
 /// bottom third, Depth a ramp from far at the top to near at the bottom, and a part of people a
-/// disc in the centre, except "shoes", which is found nowhere. `fail` makes the next run fail;
-/// `slow_cpu` makes every CPU estimate too slow to admit ([`Session::cpu_estimate`]); `no_sky`
-/// finds no sky.
+/// disc in the centre, except "shoes", which is found nowhere. The Landscape find offers foliage
+/// (40 %), the sky (a third) and a building (9 %). `fail` makes the next run fail; `slow_cpu`
+/// makes every CPU estimate too slow to admit ([`Session::cpu_estimate`]); `no_sky` finds no sky
+/// and `no_landscape` no part of the landscape; `scene_runs` counts the scene model's runs: the
+/// finds, and the Sky and Landscape shapes not made from a find's labels.
 #[cfg(any(test, feature = "test-masker"))]
 #[derive(Clone, Debug, Default)]
 pub struct TestMasker {
@@ -704,14 +723,20 @@ pub struct TestMasker {
     pub slow_cpu: bool,
     /// The photo has no sky: Sky selects only what Pick Sky clicks add.
     pub no_sky: bool,
+    pub no_landscape: bool,
+    pub scene_runs: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 #[cfg(any(test, feature = "test-masker"))]
 impl TestMasker {
-    fn run(&self, shape: &MaskShape, kind: Kind, invert: bool) -> Result<Option<Selection>, String> {
+    /// `labelled`: a Sky or Landscape shape made from a find's labels.
+    fn run(&self, shape: &MaskShape, kind: Kind, invert: bool, labelled: bool) -> Result<Option<Selection>, String> {
         const SIDE: usize = 64;
         if self.fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
             return Err("the test masker failed".into());
+        }
+        if matches!(kind, Kind::Sky | Kind::Landscape(_)) && !labelled {
+            self.scene_runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
         let map = |f: &dyn Fn(f32, f32) -> f32| -> Vec<f32> {
             (0..SIDE * SIDE).map(|i| f(((i % SIDE) as f32 + 0.5) / SIDE as f32, ((i / SIDE) as f32 + 0.5) / SIDE as f32)).collect()
@@ -740,6 +765,24 @@ impl TestMasker {
             Kind::Parts => map(&|x, y| inside(!shoes && (x - 0.5).hypot(y - 0.5) < 0.15)),
         };
         Ok(Some((to_segmask(&prob, SIDE, SIDE, invert, SIDE), vec![])))
+    }
+
+    /// What the Landscape find offers, the largest first, as the model's labels do.
+    fn landscape(&self) -> Result<Vec<li_seg::landscape::Offer>, String> {
+        use li_seg::landscape::{Class, Offer, Part};
+        if self.fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return Err("the test masker failed".into());
+        }
+        self.scene_runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let offer = |class, share, found: bool| found.then_some(Offer { class, share });
+        Ok([
+            offer(Class::Part(Part::Foliage), 0.4, !self.no_landscape),
+            offer(Class::Sky, 1.0 / 3.0, !self.no_sky),
+            offer(Class::Part(Part::Building), 0.09, !self.no_landscape),
+        ]
+        .into_iter()
+        .flatten()
+        .collect())
     }
 
     /// An Object selection: a disc of radius 0.05 around each click that includes and inside

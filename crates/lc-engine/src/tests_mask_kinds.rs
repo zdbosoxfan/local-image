@@ -313,3 +313,35 @@ fn small_parts_land_as_zoomed_in_patches() {
     assert_eq!(detail[0].bounds(), Some([0.45, 0.45, 0.55, 0.55]));
     assert!(crate::quickseg::is_model_mask(&masks(&s)[0].components[0].shape));
 }
+
+/// The Landscape find offers only what the scene model found, the largest share first, and keeps
+/// its labelling for the photo's look: a Sky or a Landscape added from the offer needs no second
+/// run, a changed look does. In the app the offer follows from the background; nothing found is an
+/// empty offer.
+#[test]
+fn the_landscape_find_offers_what_it_found_and_its_shapes_need_no_second_run() {
+    use std::sync::atomic::Ordering;
+    let mut s = Session::with_test_masker();
+    let runs = s.test_masker.as_ref().unwrap().scene_runs.clone();
+    let out = s.execute("mask.landscape.find", &json!({})).unwrap();
+    assert_eq!(
+        out,
+        json!({"offers": [{"class": "foliage", "share": 0.4f32}, {"class": "sky", "share": 1.0f32 / 3.0}, {"class": "building", "share": 0.09f32}]})
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    s.execute("mask.landscape.find", &json!({})).unwrap();
+    s.execute("mask.add", &json!({"kind": "landscape", "class": "foliage"})).unwrap();
+    s.execute("mask.addComponent", &json!({"kind": "sky", "op": "add"})).unwrap();
+    assert!(masks(&s)[0].components.iter().all(|c| crate::quickseg::is_model_mask(&c.shape)));
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "the find's labels made both");
+    s.execute("develop.set", &json!({"control": "light.exposure", "value": 0.5})).unwrap();
+    s.execute("mask.add", &json!({"kind": "landscape", "class": "building"})).unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 2, "another look is labelled again");
+
+    s.segmenter.background = true;
+    s.test_masker.as_mut().unwrap().no_sky = true;
+    s.test_masker.as_mut().unwrap().no_landscape = true;
+    assert_eq!(s.execute("mask.landscape.find", &json!({})).unwrap(), json!({"pending": true}));
+    let offers = settle(&mut s).offers.expect("the offer");
+    assert_eq!((offers.photo, offers.offers, offers.provider.as_deref()), (s.active().unwrap(), vec![], Some("test")));
+}

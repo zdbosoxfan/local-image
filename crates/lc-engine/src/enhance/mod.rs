@@ -119,6 +119,12 @@ pub enum Outcome {
     Remove(RemoveDone),
     /// Quick-model masks made in the background ([`crate::quickseg`]).
     Masks(Vec<MaskFill>),
+    /// A Landscape find, and where and how fast its model ran.
+    Landscape {
+        found: crate::quickseg::Found,
+        provider: Option<String>,
+        secs: Option<f32>,
+    },
 }
 
 /// A quick model's segmentation for component `comp` of mask `mask` (`Ok(None)`: no model serves

@@ -168,13 +168,19 @@ impl Session {
         let mut d = (*p.develop).clone();
         d.masks.clear();
         d.spots.clear();
-        let content = crate::media::content_key(p);
+        Some((self.look_key(id, &d)?, d))
+    }
+
+    /// The key of photo `id` seen with settings `d` (its masks and Remove left out): what the
+    /// models' kept results of a photo are known by.
+    pub(crate) fn look_key(&self, id: PhotoId, d: &lightcraft_develop::DevelopSettings) -> Option<u64> {
+        let content = crate::media::content_key(self.catalog.photo(id)?);
         let mut h = mix(0xcbf2_9ce4_8422_2325, d.hash64());
         h = mix(h, id.0);
         for b in content.bytes() {
             h = mix(h, u64::from(b));
         }
-        Some((h, d))
+        Some(h)
     }
 
     /// What answers Object requests: the test masker when one is set, else the model folder

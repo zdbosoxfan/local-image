@@ -236,6 +236,8 @@ pub struct Session {
     /// local-image: where the quick segmentation models live (`li-seg`: Subject, Background, Sky);
     /// set by the host. `None`: those masks use the classical estimate.
     pub quick_seg_dir: Option<std::path::PathBuf>,
+    /// The last Landscape find: the look it labelled, what it offered and its labels.
+    pub(crate) landscape: Option<std::sync::Arc<quickseg::Found>>,
     /// Answers the quick models' runs in tests, in place of the models ([`Session::with_test_masker`]).
     #[cfg(any(test, feature = "test-masker"))]
     pub test_masker: Option<quickseg::TestMasker>,
@@ -361,6 +363,7 @@ impl Session {
             active_mask: None,
             segmenter: segment::Segmenter::default(),
             quick_seg_dir: None,
+            landscape: None,
             #[cfg(any(test, feature = "test-masker"))]
             test_masker: None,
             active_spot: None,
