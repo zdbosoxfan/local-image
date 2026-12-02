@@ -14,9 +14,9 @@ use std::path::Path;
 /// The `facebook/sam3` checkpoint file [`crate::Sam3::load`] needs, pinned to the official
 /// checkpoint (Hugging Face LFS SHA-256).
 pub const SAM3_FILES: &[FileSpec] = &[FileSpec {
-        name: crate::WEIGHTS_FILE,
-        size: Some(SAM3_WEIGHTS_SIZE),
-        sha256: Some("6d06f0a5f84e435071fe6603e61d0b4cc7b40e0d39d487cfd4d67d8cc11cc14a"),
+    name: crate::WEIGHTS_FILE,
+    size: Some(SAM3_WEIGHTS_SIZE),
+    sha256: Some("6d06f0a5f84e435071fe6603e61d0b4cc7b40e0d39d487cfd4d67d8cc11cc14a"),
     max: SAM3_WEIGHTS_SIZE,
 }];
 

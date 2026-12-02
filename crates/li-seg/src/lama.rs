@@ -95,7 +95,8 @@ impl Lama {
         Ok(Self::with(move |image, mask, (h, w), check| {
             use crate::ort::{Data, Tensor};
             let shapes = [[1, 3, h, w], [1, 1, h, w]].map(|s| s.map(|d| d as i64));
-            let inputs = [Tensor { name: "image", data: Data::F32(image), shape: &shapes[0] }, Tensor { name: "mask", data: Data::F32(mask), shape: &shapes[1] }];
+            let inputs =
+                [Tensor { name: "image", data: Data::F32(image), shape: &shapes[0] }, Tensor { name: "mask", data: Data::F32(mask), shape: &shapes[1] }];
             let out = session.run_named(&inputs, &[c"output"], &|| check().is_err());
             // a stopped run ends with the caller's own error
             check()?;
