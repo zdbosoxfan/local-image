@@ -152,6 +152,20 @@ fn a_stroke_lands_in_a_brush_that_is_on() {
     assert_eq!(strokes(&s), [2, 1]);
 }
 
+/// Retrying an Object runs its clicks again.
+#[test]
+fn a_retried_object_runs_its_clicks_again() {
+    let mut s = Session::with_test_masker();
+    s.execute("mask.add", &json!({"kind": "object", "points": [[0.5, 0.5]]})).unwrap();
+    let id = masks(&s)[0].id;
+    let mut d = (*s.develop_of(s.active().unwrap()).unwrap()).clone();
+    let MaskShape::Object { seg, .. } = &mut d.masks[0].components[0].shape else { panic!("an Object") };
+    *seg = None;
+    s.set_develop(s.active().unwrap(), d, "test").unwrap();
+    assert_eq!(s.execute("mask.retry", &json!({"id": id, "component": 0})).unwrap()["pending"], false);
+    assert!(matches!(&masks(&s)[0].components[0].shape, MaskShape::Object { seg: Some(_), .. }));
+}
+
 /// A run that fails is reported with its component, and a retry fills it.
 #[test]
 fn a_failed_run_is_reported_and_retried() {

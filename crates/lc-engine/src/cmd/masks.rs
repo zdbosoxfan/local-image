@@ -937,6 +937,21 @@ pub fn specs() -> Vec<CommandSpec> {
                 if crate::quickseg::is_model_mask(&shape) {
                     return Err(bad(c, "the component has its selection already"));
                 }
+                // an Object runs its stored clicks and boxes again, as a pick does
+                if let MaskShape::Object { hint, exclude, boxes, .. } = &shape {
+                    if hint.is_empty() && boxes.is_empty() {
+                        return Err(bad(c, "the Object selection has no clicks to run again"));
+                    }
+                    let o = crate::segment::PendingClicks {
+                        photo: id,
+                        mask: mid,
+                        comp: k,
+                        hint: hint.clone(),
+                        exclude: exclude.clone(),
+                        boxes: boxes.clone(),
+                    };
+                    return pick_object(s, o, false, json!({"pending": false}), c);
+                }
                 resolve_ai(s, &mut shape, c)?;
                 match s.quick_start(id, &mut shape) {
                     crate::quickseg::QuickStart::Later(run) => {
