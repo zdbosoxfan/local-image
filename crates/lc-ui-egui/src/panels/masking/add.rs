@@ -194,19 +194,10 @@ fn group_of(kind: &MaskKind) -> Option<li_seg::Group> {
     li_seg::Group::ALL.into_iter().find(|g| g.key() == *key)
 }
 
-/// A model-made kind's model state: its CPU estimate when installed, else what it needs.
+/// A model-made kind's model state: what it needs while its model is missing, else its CPU
+/// estimate.
 fn model_note(app: &LightcraftApp, kind: &MaskKind) -> Option<String> {
-    let group = group_of(kind)?;
-    Some(match app.session.cpu_estimate(group) {
-        Some(estimate) => estimate.label(),
-        None => {
-            let bytes = group.official().download_bytes() as f64;
-            let size = if bytes >= 1e9 { format!("{:.2} GB", bytes / 1e9) } else { format!("{:.0} MB", bytes / 1e6) };
-            li_i18n::library::t("Needs the {model} model ({size}, downloaded on first use)")
-                .replace("{model}", li_i18n::library::t(group.label()))
-                .replace("{size}", &size)
-        }
-    })
+    crate::panels::ai_status::model_tip(app, kind.id).or_else(|| Some(app.session.cpu_estimate(group_of(kind)?)?.label()))
 }
 
 /// The chosen component's shape, on the active mask.

@@ -145,5 +145,5 @@ pub fn size(bytes: u64) -> String {
 pub fn model_tip(app: &LightcraftApp, kind: &str) -> Option<String> {
     let spec = app.missing_model(kind)?;
     let name = lightcraft_develop::mask_kind::kind(kind).map_or(spec.label, |k| k.label);
-    Some(t("Needs the {model} model ({size}, downloaded on first use)").replace("{model}", name).replace("{size}", &size(spec.download_bytes())))
+    Some(t("Needs the {model} model ({size}, downloaded on first use)").replace("{model}", t(name)).replace("{size}", &size(spec.download_bytes())))
 }
