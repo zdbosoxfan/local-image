@@ -78,7 +78,10 @@ fn shape_from(kind: &str, p: &Value, c: &str) -> Result<MaskShape> {
             edge: 0.0,
         },
         "people" => MaskShape::People { person: 0, parts: vec![people_phrase(p, c)?.into()], seg: seg_param(p), pick: None, detail: vec![] },
-        _ => MaskShape::Prompt { text: str_param(p, "text").unwrap_or_default().trim().to_string(), seg: seg_param(p), detail: vec![], edge: 0.0 },
+        "prompt" => {
+            MaskShape::Prompt { text: str_param(p, "text").unwrap_or_default().trim().to_string(), seg: seg_param(p), detail: vec![], edge: 0.0 }
+        }
+        other => return Err(bad(c, format!("mask kind `{other}` cannot be made here"))),
     })
 }
 
@@ -371,6 +374,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     {
                         strokes.push(stroke);
                     } else {
+                        let first = m.components.is_empty();
                         m.components.push(MaskComponent {
                             enabled: true,
                             name: None,
@@ -378,6 +382,9 @@ pub fn specs() -> Vec<CommandSpec> {
                             invert: false,
                             shape: MaskShape::Brush { strokes: vec![stroke] },
                         });
+                        if first && is_placeholder(&masks[i].name) {
+                            masks[i].name = numbered(masks, "Brush");
+                        }
                     }
                     Ok(())
                 })

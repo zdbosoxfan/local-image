@@ -468,10 +468,10 @@ impl Session {
     /// [`Session::apply_mask_fills`] does, and says which shapes got their selection and which
     /// runs failed.
     pub(crate) fn land_mask_fills(&mut self, id: PhotoId, fills: Vec<crate::enhance::MaskFill>) -> (bool, Vec<String>, Vec<Landed>, Vec<Failed>) {
-        let failed = fills
+        let failures: Vec<(u32, usize, MaskShape, String)> = fills
             .iter()
             .filter_map(|f| match &f.seg {
-                Err(why) if why != crate::enhance::CANCELLED => Some(Failed { photo: id, mask: f.mask, comp: f.comp, message: why.clone() }),
+                Err(why) if why != crate::enhance::CANCELLED => Some((f.mask, f.comp, f.shape.clone(), why.clone())),
                 _ => None,
             })
             .collect();
@@ -479,10 +479,17 @@ impl Session {
             fills.iter().filter_map(|f| f.seg.as_ref().ok().cloned().flatten().map(|seg| (f.mask, f.comp, f.new_mask, seg))).collect();
         let (changed, errors) = self.apply_mask_fills(id, fills);
         let d = self.develop_of(id).unwrap_or_default();
+        let shape_at = |mask: u32, comp: usize| d.masks.iter().find(|m| m.id == mask).and_then(|m| m.components.get(comp)).map(|c| &c.shape);
+        // (a shape changed or removed meanwhile is not the one that failed)
+        let failed = failures
+            .into_iter()
+            .filter(|(mask, comp, shape, _)| shape_at(*mask, *comp) == Some(shape))
+            .map(|(mask, comp, _, message)| Failed { photo: id, mask, comp, message })
+            .collect();
         let landed = made
             .into_iter()
             .filter_map(|(mask, comp, asked, seg)| {
-                let shape = &d.masks.iter().find(|m| m.id == mask)?.components.get(comp)?.shape;
+                let shape = shape_at(mask, comp)?;
                 if held_seg(shape) != Some(&seg) {
                     return None;
                 }

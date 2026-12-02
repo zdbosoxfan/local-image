@@ -57,9 +57,12 @@ fn a_first_shape_adds_and_names_its_placeholder_mask() {
     assert_eq!(m.name, "Subject 1");
     assert_eq!((m.components[0].op, m.components[1].op), (MaskOp::Add, MaskOp::Subtract));
     s.execute("mask.add", &json!({"kind": "empty"})).unwrap();
+    s.execute("mask.brushStroke", &json!({"points": [[0.5, 0.5]]})).unwrap();
+    assert_eq!(masks(&s)[1].name, "Brush 1");
+    s.execute("mask.add", &json!({"kind": "empty"})).unwrap();
     s.execute("mask.rename", &json!({"name": "Faces"})).unwrap();
     s.execute("mask.addComponent", &json!({"kind": "sky"})).unwrap();
-    assert_eq!(masks(&s)[1].name, "Faces");
+    assert_eq!(masks(&s)[2].name, "Faces");
 }
 
 /// People parts are found by the people model on everyone (here the test masker): one stored
