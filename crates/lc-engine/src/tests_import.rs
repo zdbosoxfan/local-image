@@ -131,6 +131,35 @@ fn civil_dates() {
     assert_eq!(crate::import::civil(1_790_000_000), "2026-09-21T14:13:20");
 }
 
+/// Upstream lightcraft #2284: the session clock and the "in the last N days" rules read the host's
+/// zone, like capture dates, not UTC. Each zone runs in a child process with its own `TZ`.
+#[test]
+fn the_system_clock_is_local_time() {
+    const CHILD: &str = "LC_CLOCK_TZ_CHILD";
+    let secs = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    if let Ok(hours) = std::env::var(CHILD) {
+        let before = secs();
+        let stamps = [crate::import::system_clock(), lightcraft_catalog::rules::now()];
+        let after = secs();
+        for t in stamps {
+            let local = lightcraft_catalog::dates::iso_seconds(&t).unwrap();
+            let in_zone = hours.split(',').map(|h| h.parse::<i64>().unwrap() * 3600).any(|o| (before + o..=after + o).contains(&local));
+            assert!(in_zone, "{t} is not UTC{hours} h");
+        }
+        return;
+    }
+    for (zone, hours) in [("UTC0", "0"), ("EST5EDT,M3.2.0,M11.1.0", "-5,-4"), ("JST-9", "9")] {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests_import::the_system_clock_is_local_time"])
+            .env("TZ", zone)
+            .env(CHILD, hours)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && stdout.contains("1 passed"), "{zone}: {stdout}{}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
 #[test]
 fn browsing_a_folder_lists_its_photos_without_adding_them() {
     use crate::LibrarySource;

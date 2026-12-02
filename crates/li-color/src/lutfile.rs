@@ -90,7 +90,7 @@ impl LutFile {
 /// Parses a LUT, picking the format from `file_name`'s extension (falls back to sniffing).
 pub fn parse(file_name: &str, bytes: &[u8]) -> Result<LutFile, LutError> {
     let lower = file_name.to_ascii_lowercase();
-    let text = String::from_utf8_lossy(bytes);
+    let text = decode_text(bytes);
     if lower.ends_with(".3dl") {
         parse_3dl(&text)
     } else if lower.ends_with(".look") || text.trim_start().starts_with('<') {
@@ -103,7 +103,7 @@ pub fn parse(file_name: &str, bytes: &[u8]) -> Result<LutFile, LutError> {
 /// Parse any supported format while preserving Cube input-domain metadata.
 pub fn parse_with_domain(file_name: &str, bytes: &[u8]) -> Result<ParsedLut, LutError> {
     let lower = file_name.to_ascii_lowercase();
-    let text = String::from_utf8_lossy(bytes);
+    let text = decode_text(bytes);
     let lut = if lower.ends_with(".3dl") {
         parse_3dl_inner(&text)?
     } else if lower.ends_with(".look") || text.trim_start().starts_with('<') {
@@ -112,6 +112,11 @@ pub fn parse_with_domain(file_name: &str, bytes: &[u8]) -> Result<ParsedLut, Lut
         return parse_cube_with_domain(&text);
     };
     Ok(ParsedLut { title: (!lut.title.is_empty()).then(|| lut.title.clone()), lut, domain_min: [0.0; 3], domain_max: [1.0; 3] })
+}
+
+/// A LUT file's text, without a UTF-8 byte-order mark (it would stay on the first keyword).
+fn decode_text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    String::from_utf8_lossy(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes))
 }
 
 /// Adobe / Resolve `.cube`. 1D LUTs (`LUT_1D_SIZE`) are expanded to a 33³ table.
@@ -130,6 +135,18 @@ pub fn parse_cube_with_domain(text: &str) -> Result<ParsedLut, LutError> {
     let (mut dmin, mut dmax) = ([0.0f32; 3], [1.0f32; 3]);
     let mut rows: Vec<f32> = Vec::new();
     for line in text.lines() {
+        // Only a quote that opens a TITLE value protects '#'; an unquoted title ends at '#'.
+        if let Some(quoted) = line
+            .trim_start()
+            .strip_prefix("TITLE")
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .and_then(|rest| rest.trim_start().strip_prefix('"'))
+        {
+            let Some((value, _)) = quoted.split_once('"') else { return err("unterminated quoted TITLE") };
+            has_title = true;
+            title = value.to_string();
+            continue;
+        }
         let line = line.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
             continue;
@@ -137,7 +154,7 @@ pub fn parse_cube_with_domain(text: &str) -> Result<ParsedLut, LutError> {
         let mut it = line.split_whitespace();
         let key = it.next().unwrap_or("");
         let nums = |it: std::str::SplitWhitespace<'_>| -> Result<[f32; 3], LutError> {
-            let v: Vec<f32> = it.filter_map(|s| s.parse().ok()).collect();
+            let v: Vec<f32> = it.map(|s| s.parse().ok()).collect::<Option<_>>().ok_or_else(|| LutError(format!("bad line `{line}`")))?;
             if v.len() == 3 { Ok([v[0], v[1], v[2]]) } else { err(format!("bad line `{line}`")) }
         };
         match key {
@@ -161,7 +178,9 @@ pub fn parse_cube_with_domain(text: &str) -> Result<ParsedLut, LutError> {
             }
             k if k.starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '+' || c == '.') => {
                 let mut v = vec![k.parse::<f32>().map_err(|_| LutError(format!("bad number in `{line}`")))?];
-                v.extend(it.filter_map(|s| s.parse::<f32>().ok()));
+                for value in it {
+                    v.push(value.parse::<f32>().map_err(|_| LutError(format!("bad number in `{line}`")))?);
+                }
                 if v.len() != 3 {
                     return err(format!("bad data line `{line}`"));
                 }
@@ -410,7 +429,7 @@ fn parse_look_inner(text: &str) -> Result<LutFile, LutError> {
 pub fn write_cube(l: &LutFile) -> String {
     let mut s = String::new();
     if !l.title.is_empty() {
-        s.push_str(&format!("TITLE \"{}\"\n", l.title.replace('"', "'")));
+        s.push_str(&format!("TITLE \"{}\"\n", l.title.replace('"', "'").replace(['\n', '\r'], " ")));
     }
     s.push_str(&format!("LUT_3D_SIZE {}\n", l.size));
     for c in l.data.as_chunks::<3>().0 {
@@ -483,6 +502,77 @@ pub fn builtin(id: &str) -> Option<LutFile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cube_title_hashes_and_comment_quotes_are_distinct() {
+        let rows = "LUT_1D_SIZE 2\n0 0 0 # low\n1 1 1 # high\n";
+        for (line, title) in [
+            (r#"TITLE "Look #3" # comment "ignored""#, "Look #3"),
+            (r#"TITLE Look # "draft""#, "Look"),
+            ("  TITLE\t\"Été #2\"", "Été #2"),
+            (r#"TITLE "" # empty"#, ""),
+        ] {
+            assert_eq!(parse_cube(&format!("{line}\n{rows}")).unwrap().title, title);
+        }
+        let lut = LutFile::from_fn("Look #3", 2, |c| c);
+        assert_eq!(parse_cube(&write_cube(&lut)).unwrap().title, "Look #3");
+        assert!(parse_cube(&format!("TITLE \"unterminated # title\n{rows}")).is_err());
+    }
+
+    #[test]
+    fn write_cube_title_with_newline_round_trips() {
+        let lut = LutFile::from_fn("Look\nTwo\r\nThree", 2, |c| c);
+        let back = parse_cube(&write_cube(&lut)).expect("a written cube parses");
+        assert_eq!(back.title, "Look Two  Three");
+        assert_eq!(back.data, lut.data);
+    }
+
+    #[test]
+    fn cube_rejects_invalid_numeric_fields() {
+        let text = "LUT_3D_SIZE 2\n0.25 nope 0.5 0.75\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n";
+        assert!(parse_cube(text).is_err(), "invalid numeric field must not be ignored");
+    }
+
+    #[test]
+    fn cube_rejects_non_numeric_domain_tokens() {
+        let rows: String = (0..8).map(|i| format!("{} {} {}\n", i & 1, (i >> 1) & 1, i >> 2)).collect();
+        assert!(parse_cube_with_domain(&format!("LUT_3D_SIZE 2\nDOMAIN_MAX 1 1 1\n{rows}")).is_ok());
+        for domain in ["DOMAIN_MAX 1 x 2 3", "DOMAIN_MIN 0 x 0 0"] {
+            assert!(parse_cube_with_domain(&format!("LUT_3D_SIZE 2\n{domain}\n{rows}")).is_err(), "{domain}");
+        }
+    }
+
+    #[test]
+    fn utf8_bom_is_stripped() {
+        let l = LutFile::identity(3);
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(write_cube(&l).as_bytes());
+        let p = parse("a.cube", &bytes).unwrap();
+        assert_eq!(p.size, l.size);
+        assert_eq!(p.title, l.title);
+        let titled = LutFile::from_fn("Look", 3, |c| c);
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(write_cube(&titled).as_bytes());
+        assert_eq!(parse("a.cube", &bytes).unwrap().title, "Look");
+        assert_eq!(parse_with_domain("a.cube", &bytes).unwrap().title.as_deref(), Some("Look"));
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(b"LUT_3D_SIZE 2\n");
+        for i in 0..8 {
+            bytes.extend_from_slice(format!("{} {} {}\n", i & 1, (i >> 1) & 1, i >> 2).as_bytes());
+        }
+        assert_eq!(parse("a.cube", &bytes).unwrap().size, 2);
+    }
+
+    #[test]
+    fn look_data_is_little_endian_float32() {
+        // Bytes written out by hand rather than by the encoder the parser mirrors, so a wrong byte
+        // order fails: 0.25, 0.5, 1.0 (3E800000, 3F000000, 3F800000 stored low byte first), then zeros.
+        let hex = format!("0000803E 0000003F 0000803F {}", "00000000 ".repeat(21));
+        let xml = format!("<?xml version=\"1.0\"?><look><LUT><size>\"2\"</size><data>\"{hex}\"</data></LUT></look>");
+        let data = parse("a.look", xml.as_bytes()).unwrap().data;
+        assert_eq!(data[..3], [0.25, 0.5, 1.0]);
+        assert!(data[3..].iter().all(|&v| v == 0.0));
+    }
 
     #[test]
     fn cube_roundtrip_and_identity() {

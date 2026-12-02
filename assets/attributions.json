@@ -16188,6 +16188,110 @@
         },
         {
           "name": "LightCraft",
+          "used_for": "#2284: date files and the session clock in the host's time zone",
+          "commit": "da275f9c6c0ea197025d278e9a76f80d5e70a250",
+          "ours": "crates/li-i18n/src/zone.rs, crates/li-i18n/src/calendar.rs, crates/lc-engine/src/import.rs, crates/lc-catalog/src/rules.rs, crates/li-fs/src/trash.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/da275f9c6c0ea197025d278e9a76f80d5e70a250"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "develop,pipeline,color: add Process::V9 checked warm-green WB fallback (#587) (#4599)",
+          "commit": "08179b9bc3f75dc54134b1ce402cfd2d0a841b38",
+          "ours": "crates/li-color/src/cct.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/08179b9bc3f75dc54134b1ce402cfd2d0a841b38"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "Presets: Amount blends curves and fades in a changed choice's strength (#2669)",
+          "commit": "b2929857804be4db3ba55cb5370ab31ff36af04f",
+          "ours": "crates/lc-develop/src/presets.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/b2929857804be4db3ba55cb5370ab31ff36af04f"
+        },
+        {
+          "name": "craft-libs",
+          "used_for": "craft-cms: LUT file parsing fixes and GamutCheck::mask_rgba (ports of open PhotoCraft PRs) (#860)",
+          "commit": "eadfaf85ed44e892cd6da77546d36f5dbe0da49b",
+          "ours": "crates/li-color/src/lutfile.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/craft-libs-LICENSE-APACHE",
+            "licenses/craft-libs-LICENSE-MIT",
+            "licenses/craft-libs-NOTICE"
+          ],
+          "url": "https://github.com/storytold/craft-libs/commit/eadfaf85ed44e892cd6da77546d36f5dbe0da49b"
+        },
+        {
+          "name": "craft-libs",
+          "used_for": "cms: preserve every numeric token when reading Cube domains",
+          "commit": "17db8defc24dc0ae1811f8700a58bb474dd270a9",
+          "ours": "crates/li-color/src/lutfile.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/craft-libs-LICENSE-APACHE",
+            "licenses/craft-libs-LICENSE-MIT",
+            "licenses/craft-libs-NOTICE"
+          ],
+          "url": "https://github.com/storytold/craft-libs/commit/17db8defc24dc0ae1811f8700a58bb474dd270a9"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "Crop tool: clip the crop box to the loupe, not over the filmstrip (#3966)",
+          "commit": "88f6e67f58a1b70ea527ec92bc7a60d61487823f",
+          "ours": "crates/lc-ui-egui/src/panels/detail.rs, crates/lc-ui-egui/src/panels/detail/tests_crop_clip.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/88f6e67f58a1b70ea527ec92bc7a60d61487823f"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "Loupe: the info overlay starts below the filter pill (#3837)",
+          "commit": "d0929d9ddd8936b3a0247b1e2a52a83ec15f6bec",
+          "ours": "crates/lc-ui-egui/src/panels/detail/loupe_labels.rs, crates/lc-ui-egui/src/headless/tests/info_overlay.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/d0929d9ddd8936b3a0247b1e2a52a83ec15f6bec"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "KEY-TOGGLEZOOM: Space in the grid opens the active photo in Detail (#4417)",
+          "commit": "2bbf8eccef4ce397af8e04756e589ee017847dc6",
+          "ours": "crates/lc-ui-egui/src/shortcuts.rs, crates/lc-ui-egui/src/tests_space_hand.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/2bbf8eccef4ce397af8e04756e589ee017847dc6"
+        },
+        {
+          "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
           "ours": "crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/cmd/query.rs, crates/lc-engine/src/tests_xmp.rs",

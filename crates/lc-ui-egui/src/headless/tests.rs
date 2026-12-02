@@ -2247,5 +2247,6 @@ fn bugfix_develop_export_fits_viewport_and_cancel_is_clickable() {
 }
 
 mod import;
+mod info_overlay;
 mod presets;
 mod resize;

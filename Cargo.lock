@@ -3856,6 +3856,7 @@ name = "li-fs"
 version = "0.8.0-alpha"
 dependencies = [
  "dirs",
+ "li-i18n",
  "libc",
  "lightcraft-sysmem",
  "rustix 1.1.6",

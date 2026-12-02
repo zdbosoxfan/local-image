@@ -7,9 +7,6 @@
 //! Other platforms have no Trash here ([`available`] is false); callers delete permanently after
 //! saying so.
 
-#[path = "trash_timezone.rs"]
-mod timezone;
-
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -254,19 +251,17 @@ pub fn deletion_date(t: std::time::SystemTime) -> String {
         Ok(d) => d.as_secs().min(i64::MAX as u64) as i64,
         Err(_) => 0,
     };
-    format_date(seconds.saturating_add(i64::from(timezone::local_offset(seconds))))
+    li_i18n::calendar::local_civil(seconds)
 }
 /// `YYYY-MM-DDThh:mm:ss±hh:mm` in local time (for records people read).
 pub fn local_time(t: std::time::SystemTime) -> String {
     let seconds = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs().min(i64::MAX as u64) as i64).unwrap_or(0);
-    let offset = timezone::local_offset(seconds);
+    let offset = li_i18n::zone::local_offset(seconds);
     let sign = if offset < 0 { '-' } else { '+' };
     format!("{}{sign}{:02}:{:02}", format_date(seconds.saturating_add(i64::from(offset))), offset.abs() / 3600, offset.abs() % 3600 / 60)
 }
 fn format_date(seconds: i64) -> String {
-    let (days, rem) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
-    let (y, m, d) = timezone::civil(days);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
+    li_i18n::calendar::civil(seconds)
 }
 
 #[cfg(test)]
