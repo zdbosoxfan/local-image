@@ -36,7 +36,7 @@ pub(super) fn mask_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, id: u32, nam
         ui.close();
     }
     if item(ui, li_i18n::library::t("Delete Mask"), true).clicked() {
-        super::put_down(app, ui.ctx());
+        super::tool_down_if_held(app, ui.ctx());
         let _ = app.run("mask.delete", json!({"id": id}));
         ui.close();
     }

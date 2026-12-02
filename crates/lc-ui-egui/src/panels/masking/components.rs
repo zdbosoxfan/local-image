@@ -115,7 +115,7 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, m: &Mask, k: 
                     register(ui.ctx(), format!("maskShape:{}:{k}", m.id), resp.rect);
                     if resp.clicked() && !chosen {
                         if app.ui.mask.placing.as_ref().is_some_and(|p| p.component != Some(k)) {
-                            super::put_down(app, ui.ctx());
+                            super::tool_down_if_held(app, ui.ctx());
                         }
                         app.ui.mask.chosen_component = Some(k);
                     }
@@ -131,7 +131,7 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, m: &Mask, k: 
 
 /// Delete component `k` of mask `mask`: the tool in hand goes down first, as Esc puts it down.
 pub(super) fn delete(app: &mut LightcraftApp, ctx: &egui::Context, mask: u32, k: usize) {
-    super::put_down(app, ctx);
+    super::tool_down_if_held(app, ctx);
     app.ui.mask.chosen_component = None;
     if let Err(e) = app.run("mask.component", json!({"id": mask, "component": k, "action": "delete"})) {
         app.toast_error(ctx, e);

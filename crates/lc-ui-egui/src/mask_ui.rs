@@ -200,7 +200,7 @@ pub fn take_tool(app: &mut LightcraftApp, tool: Tool, mask: u32, component: Opti
 }
 
 /// Put the tool in hand down: the overlay goes back to how it was, and a person waited for is let
-/// go.
+/// go. Nothing it placed is taken back; Esc's `mask_tools::tool_down` does that.
 pub fn put_down(app: &mut LightcraftApp) {
     app.ui.mask.choosing = None;
     let Some(placing) = app.ui.mask.placing.take() else { return };

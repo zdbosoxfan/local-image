@@ -319,7 +319,7 @@ fn background_row(app: &mut LightcraftApp, ui: &mut egui::Ui, aspect: f64, trail
 /// drawn is taken back), and layer `id` is chosen.
 fn choose_layer(app: &mut LightcraftApp, ctx: &egui::Context, id: u32) {
     app.ui.layer_bar_focus = true;
-    super::masking::put_down(app, ctx);
+    super::masking::tool_down_if_held(app, ctx);
     app.ui.tool.clear();
     if let Err(e) = app.run("mask.select", json!({"id": id})) {
         app.toast_error(ctx, e);

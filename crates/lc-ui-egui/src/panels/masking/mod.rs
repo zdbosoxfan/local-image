@@ -138,7 +138,7 @@ pub(crate) fn last_component(app: &LightcraftApp) -> Option<(u32, usize)> {
 
 /// Leaving the mask or component in hand for another, or deleting it, puts the tool down as Esc
 /// does: a gradient never drawn and a mask New Mask made for it are taken back.
-pub(crate) fn put_down(app: &mut LightcraftApp, ctx: &egui::Context) {
+pub(crate) fn tool_down_if_held(app: &mut LightcraftApp, ctx: &egui::Context) {
     if mask_ui::held(app) {
         super::detail::mask_tools::tool_down(app, ctx);
     }
