@@ -498,7 +498,8 @@ fn pick(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: 
             if !live || box_due(app, d, map, [from, map.norm(q)]) {
                 let corner = |p: Point| [p.x.clamp(0.0, 1.0), p.y.clamp(0.0, 1.0)];
                 let to = map.norm(q);
-                if let Err(e) = app.run("mask.objectBox", json!({"from": corner(from), "to": corner(to), "live": live})) {
+                let component = app.ui.mask.placing.as_ref().and_then(|p| p.component);
+                if let Err(e) = app.run("mask.objectBox", json!({"from": corner(from), "to": corner(to), "live": live, "component": component})) {
                     app.ai_error(ui.ctx(), e, None);
                 }
             }
@@ -548,7 +549,9 @@ fn pick(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: 
     }
     let n = map.norm(q);
     let (command, then) = if tool == Tool::Object { ("mask.objectPoint", Some(("object", "new"))) } else { ("mask.skyPoint", None) };
-    if let Err(e) = app.run(command, json!({"x": n.x, "y": n.y, "exclude": exclude})) {
+    // the component the tool was taken up on, not the mask's last of its kind
+    let component = app.ui.mask.placing.as_ref().and_then(|p| p.component);
+    if let Err(e) = app.run(command, json!({"x": n.x, "y": n.y, "exclude": exclude, "component": component})) {
         app.ai_error(ui.ctx(), e, then);
     }
 }
@@ -557,12 +560,13 @@ fn pick(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: 
 /// and the box moved more than [`BOX_RESEND`] from the last one asked for.
 fn box_due(app: &LightcraftApp, d: &DevelopSettings, map: &CanvasMap, b: [Point; 2]) -> bool {
     let Some(m) = d.masks.iter().find(|m| Some(m.id) == app.session.active_mask) else { return false };
-    let Some(k) = m.components.iter().rposition(|c| matches!(c.shape, MaskShape::Object { .. })) else { return false };
+    let held = app.ui.mask.placing.as_ref().and_then(|p| p.component);
+    let Some(k) = held.or_else(|| m.components.iter().rposition(|c| matches!(c.shape, MaskShape::Object { .. }))) else { return false };
     let pending = app.session.segmenter.pending_clicks().filter(|q| Some(q.photo) == app.session.active() && (q.mask, q.comp) == (m.id, k));
     if pending.is_some() {
         return false;
     }
-    let MaskShape::Object { boxes, .. } = &m.components[k].shape else { return false };
+    let Some(MaskShape::Object { boxes, .. }) = m.components.get(k).map(|c| &c.shape) else { return false };
     boxes.last().is_none_or(|last| last.iter().zip(b).any(|(a, b)| map.screen(*a).distance(map.screen(b)) > BOX_RESEND))
 }
 

@@ -356,3 +356,25 @@ fn without_the_object_model_a_pick_sky_click_adds_nothing() {
     assert!(matches!(last_shape(&h), MaskShape::Sky { ref hint, .. } if hint.is_empty()));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Pick Sky taken up on a mask's first Sky corrects that Sky, not the mask's last.
+#[test]
+fn pick_sky_corrects_the_sky_it_was_taken_up_on() {
+    let mut h = canvas(RightPanel::Masking);
+    exec(&mut h, "mask.add", json!({"kind": "sky"}));
+    exec(&mut h, "mask.addComponent", json!({"kind": "sky"}));
+    let id = h.app.session.active_mask.expect("the sky mask");
+    let hints = |h: &Headless| -> Vec<usize> {
+        develop(h).masks[0]
+            .components
+            .iter()
+            .map(|c| match &c.shape {
+                MaskShape::Sky { hint, .. } => hint.len(),
+                s => panic!("{s:?}"),
+            })
+            .collect()
+    };
+    mask_ui::take_tool(&mut h.app, Tool::SkyPick, id, Some(0));
+    click(&mut h, 0.5, 0.5, json!({}));
+    assert!(h.step_until(T, |h| hints(h) == [1, 0]), "{:?}", hints(&h));
+}

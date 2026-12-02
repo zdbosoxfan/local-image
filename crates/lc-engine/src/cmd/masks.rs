@@ -271,18 +271,24 @@ fn point_param(p: &Value, c: &str) -> Result<Point> {
     Ok(at)
 }
 
-/// The clicks and boxes of the selected mask's Object selection (its last Object component), with
-/// those still on their way to the model.
+/// The component a pick corrects: `component` when given (it must be of the kind `is` matches),
+/// else the mask's last of that kind (`what` names it in the refusals).
+fn picked_component(m: &Mask, p: &Value, is: fn(&MaskShape) -> bool, what: &str, c: &str) -> Result<usize> {
+    match optional_index(p, "component", c)? {
+        Some(k) if m.components.get(k).is_some_and(|x| is(&x.shape)) => Ok(k),
+        Some(k) => Err(bad(c, format!("component {k} is not {what}"))),
+        None => m.components.iter().rposition(|x| is(&x.shape)).ok_or_else(|| bad(c, format!("the mask has no {what} (add one first)"))),
+    }
+}
+
+/// The clicks and boxes of the selected mask's Object selection (`component`, else its last
+/// Object component), with those still on their way to the model.
 fn object_picks(s: &Session, p: &Value, c: &str) -> Result<crate::segment::PendingClicks> {
     let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
     let mid = mask_id(p, s.active_mask, c)?;
     let d = s.develop_of(id).unwrap_or_default();
     let m = d.masks.iter().find(|m| m.id == mid).ok_or_else(|| bad(c, format!("no mask {mid}")))?;
-    let k = m
-        .components
-        .iter()
-        .rposition(|x| matches!(x.shape, MaskShape::Object { .. }))
-        .ok_or_else(|| bad(c, "the mask has no Object selection (add one first)"))?;
+    let k = picked_component(m, p, |x| matches!(x, MaskShape::Object { .. }), "an Object selection", c)?;
     let Some(MaskShape::Object { hint, exclude, boxes, .. }) = m.components.get(k).map(|x| &x.shape) else {
         return Err(bad(c, "not an Object component"));
     };
@@ -561,7 +567,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add Object Click",
             [],
             None,
-            "{x, y: normalized image point, exclude?: bool (right-click or ⌥-click: leave this part out), id?: maskId} — a click on the selected mask's Object selection (its last Object component); SAM 2.1 selects the object again → {include, exclude, pending?}",
+            "{x, y: normalized image point, exclude?: bool (right-click or ⌥-click: leave this part out), id?: maskId, component?: index} — a click on the selected mask's Object selection (`component`, else its last Object component); SAM 2.1 selects the object again → {include, exclude, pending?}",
             has_active,
             |s, p| {
                 let c = "mask.objectPoint";
@@ -583,7 +589,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add Object Box",
             [],
             None,
-            "{from: [x, y], to: [x, y]: opposite corners (normalized), live: bool (true while the box is dragged: it replaces the last live box; false commits it), id?: maskId} — a box round the object of the selected mask's Object selection; SAM 2.1 selects it. A dragged box is one undo step → {boxes, pending?}",
+            "{from: [x, y], to: [x, y]: opposite corners (normalized), live: bool (true while the box is dragged: it replaces the last live box; false commits it), id?: maskId, component?: index} — a box round the object of the selected mask's Object selection (`component`, else its last); SAM 2.1 selects it. A dragged box is one undo step → {boxes, pending?}",
             has_active,
             |s, p| {
                 let c = "mask.objectBox";
@@ -612,7 +618,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Pick Sky",
             [],
             None,
-            "{x, y: normalized image point, exclude?: bool (right-click or ⌥-click: this is not sky), id?: maskId} — a click that corrects the selected mask's Sky (its last Sky component): sky the model missed, or what is not sky; the sky is found again → {hint, exclude, pending?}",
+            "{x, y: normalized image point, exclude?: bool (right-click or ⌥-click: this is not sky), id?: maskId, component?: index} — a click that corrects the selected mask's Sky (`component`, else its last Sky component): sky the model missed, or what is not sky; the sky is found again → {hint, exclude, pending?}",
             has_active,
             |s, p| {
                 let c = "mask.skyPoint";
@@ -621,11 +627,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 let mid = mask_id(p, s.active_mask, c)?;
                 let d = s.develop_of(id).unwrap_or_default();
                 let m = d.masks.iter().find(|m| m.id == mid).ok_or_else(|| bad(c, format!("no mask {mid}")))?;
-                let k = m
-                    .components
-                    .iter()
-                    .rposition(|x| matches!(x.shape, MaskShape::Sky { .. }))
-                    .ok_or_else(|| bad(c, "the mask has no Sky (add one first)"))?;
+                let k = picked_component(m, p, |x| matches!(x, MaskShape::Sky { .. }), "a Sky", c)?;
                 let Some(MaskShape::Sky { hint, exclude, .. }) = m.components.get(k).map(|x| &x.shape) else {
                     return Err(bad(c, "not a Sky component"));
                 };
