@@ -17,17 +17,18 @@
 //!
 //! Local deviations: the samples come before white balance with the gains beside them, and the
 //! answer goes back before white balance (camera RGB, as RawNIND's Bayer head answers); one
-//! tiling, Greycard's default, on every provider; no fp16 Core ML files and no result cache.
+//! tiling, Greycard's default, on every provider; never on Core ML (Greycard fixes the tile's
+//! size and opens an fp16 file for it), and no result cache.
 
 mod noise;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result, bail, ensure};
 
 use super::Cancelled;
-use crate::ort;
+use crate::{ArtifactIdentity, ort};
 
 /// The tiers' model ids in [`crate::MODELS`], fastest first. Each spec's file is the Bayer
 /// network and its one companion the X-Trans twin.
@@ -137,30 +138,39 @@ pub fn denoise(
     ensure!(m.samples.len() == m.width * m.height && m.cfa_width > 0, "invalid mosaic");
     ensure!(gains.iter().all(|g| g.is_finite() && *g > 0.0), "invalid white balance");
     let layout = Layout::of(m).context(NOT_A_MOSAIC)?;
-    if crate::verified_denoise_bytes(models_dir, spec).is_none() {
+    if crate::verified_bytes(models_dir, spec).is_none() {
         bail!("{} is not installed or failed verification. Download it in AI Denoise.", spec.label);
     }
     let file = layout.file(spec).context("the tier has no network for this mosaic")?;
-    let session = session(crate::companion_path(models_dir, file), spec.label)?;
+    let session = session(&crate::companion_path(models_dir, file), spec.label)?;
     ensure!(session.input_dims(0).get(1) == Some(&layout.channels()), "{} does not take a {layout:?} mosaic", spec.label);
     let noise = noise::estimate(m, layout);
     let mut net = |input: &[f32], shape: [i64; 4]| -> Result<Vec<f32>> { Ok(session.run(&[ort::Input { data: input, shape: &shape }], &crate::never)?.data) };
     run_tiles(m, layout, gains, noise, Tiling::default(), &mut net, progress)
 }
 
-/// The tier's network open in ONNX Runtime, kept for the next run of the same file.
-fn session(path: PathBuf, label: &str) -> Result<Arc<ort::Session>> {
-    static OPEN: Mutex<Option<(PathBuf, Arc<ort::Session>)>> = Mutex::new(None);
+static OPEN: Mutex<Option<(ArtifactIdentity, Arc<ort::Session>)>> = Mutex::new(None);
+
+/// The tier's network open in ONNX Runtime, on its first provider other than Core ML (whose static
+/// shapes would send the free tile size to the CPU), kept for the next run of the same file.
+fn session(path: &Path, label: &str) -> Result<Arc<ort::Session>> {
+    let identity = ArtifactIdentity::read(path)?;
     let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((p, s)) = open.as_ref()
-        && *p == path
+    if let Some((id, s)) = open.as_ref()
+        && *id == identity
     {
         return Ok(s.clone());
     }
     *open = None;
-    let session = Arc::new(ort::required(path.clone(), label, None)?);
-    *open = Some((path, session.clone()));
+    let rt = ort::runtime().with_context(|| format!("{label} runs on ONNX Runtime"))?;
+    let session = Arc::new(ort::Session::open_on(rt, path.to_owned(), label, &ort::without_core_ml(rt.providers()))?);
+    *open = Some((identity, session.clone()));
     Ok(session)
+}
+
+/// Drops the open network (after its tier is removed). A run in flight keeps its own.
+pub(crate) fn forget() {
+    *OPEN.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// How to cut a frame for the network.

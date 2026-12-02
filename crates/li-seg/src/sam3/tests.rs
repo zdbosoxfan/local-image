@@ -1,6 +1,8 @@
 //! The resample test's expected bytes are Greycard's (`crates/greycard-ai/src/sam3.rs`,
 //! GPL-3.0-or-later, see `docs/PORTS.md`): Pillow 12.3's `Image.resize(..., BILINEAR)`.
 
+use std::path::PathBuf;
+
 use super::*;
 
 fn temp_dir(name: &str) -> PathBuf {

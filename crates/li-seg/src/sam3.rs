@@ -51,14 +51,14 @@
 //! > PERFORMANCE OF THIS SOFTWARE.
 
 use std::ffi::CStr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result, ensure};
 
 use crate::ort::{self, Data, Output, Session, Tensor};
-use crate::{Companion, Group, ModelSpec, Task, companion_path, installed_bytes};
+use crate::{ArtifactIdentity, Companion, Group, ModelSpec, Task, companion_path, installed_bytes, model_path, verified_bytes};
 
 /// The model's square.
 pub const SIDE: usize = 1008;
@@ -411,19 +411,22 @@ impl Sam3 {
     }
 }
 
-type Cache = Option<(PathBuf, Arc<Sam3>)>;
-static CACHE: Mutex<Cache> = Mutex::new(None);
+static CACHE: Mutex<Option<(ArtifactIdentity, Arc<Sam3>)>> = Mutex::new(None);
 
-/// The model in `models_dir`, loaded once and kept (loading opens two large graphs).
+/// The model in `models_dir`, loaded once and kept (loading opens two large graphs) until its
+/// file changes. Its files are hashed here, on the worker, before it is first loaded.
 pub fn shared(models_dir: &Path) -> Result<Arc<Sam3>> {
+    runtime_for(models_dir).map_err(anyhow::Error::msg)?;
+    let identity = ArtifactIdentity::read(&model_path(models_dir, &MODEL))?;
     let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((dir, model)) = cache.as_ref()
-        && dir == models_dir
+    if let Some((id, model)) = cache.as_ref()
+        && *id == identity
     {
         return Ok(model.clone());
     }
+    ensure!(verified_bytes(models_dir, &MODEL).is_some(), "The SAM 3 people model failed verification: download it again in Settings › AI › On-device Tools");
     let model = Arc::new(Sam3::load(models_dir)?);
-    *cache = Some((models_dir.to_path_buf(), model.clone()));
+    *cache = Some((identity, model.clone()));
     Ok(model)
 }
 

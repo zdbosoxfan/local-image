@@ -1448,12 +1448,15 @@ pub fn file_installed(models_dir: &Path, file: Companion) -> bool {
     m.is_file() && m.len() == file.bytes && verified_file((path, m.len(), m.modified().ok(), file.sha256))
 }
 
-/// Size of the installed copy of `spec`, when it is installed.
+/// Size of the installed copy of `spec`, when it is installed. Settings paints with it, so the
+/// large bundles (restoration, LaMa, SAM 2.1, SAM 3) are only measured here; their loaders hash
+/// them with [`verified_bytes`].
 pub fn installed_bytes(models_dir: &Path, spec: &ModelSpec) -> Option<u64> {
-    bundle_bytes(models_dir, spec, !matches!(spec.task, Task::Denoise { .. } | Task::MosaicDenoise | Task::Inpaint))
+    bundle_bytes(models_dir, spec, !matches!(spec.task, Task::Denoise { .. } | Task::MosaicDenoise | Task::Inpaint | Task::Objects | Task::Phrase))
 }
-/// Restoration hashes run on the inference/download worker, never the Settings paint thread.
-pub fn verified_denoise_bytes(models_dir: &Path, spec: &ModelSpec) -> Option<u64> {
+/// [`installed_bytes`] with every file's hash checked: on the inference or download worker, never
+/// the Settings paint thread.
+pub fn verified_bytes(models_dir: &Path, spec: &ModelSpec) -> Option<u64> {
     bundle_bytes(models_dir, spec, true)
 }
 fn bundle_bytes(models_dir: &Path, spec: &ModelSpec, verify: bool) -> Option<u64> {
@@ -1543,6 +1546,9 @@ fn forget(spec: &ModelSpec) {
     }
     if spec.task == Task::Phrase {
         sam3::forget();
+    }
+    if spec.task == Task::MosaicDenoise {
+        denoise::greycard::forget();
     }
     for slot in [&SUBJECT, &SKY, &DEPTH] {
         let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

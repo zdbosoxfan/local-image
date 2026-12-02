@@ -357,7 +357,7 @@ mod tests {
         assert!(!crate::model_path(&dir, &spec).exists());
         assert!(install_bundle(&package, &spec, &dir).is_err());
         assert!(!dest.with_extension("onnx.part").exists());
-        assert!(crate::verified_denoise_bytes(&dir, &spec).is_none());
+        assert!(crate::verified_bytes(&dir, &spec).is_none());
         std::fs::remove_dir(&dest).unwrap();
         install_bundle(&package, &spec, &dir).unwrap();
         install_bundle(&package, &spec, &dir).unwrap(); // repair/reinstall replaces existing files

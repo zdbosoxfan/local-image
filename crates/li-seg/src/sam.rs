@@ -17,12 +17,12 @@ use li_matte::color_line::resampled;
 
 use crate::ort::{self, Data, Optimise, Session, Tensor};
 use crate::sky::{MEAN, STD};
-use crate::{ArtifactIdentity, ModelSpec, companion_path, installed_bytes};
+use crate::{ArtifactIdentity, ModelSpec, companion_path, installed_bytes, verified_bytes};
 
 /// The model's square: the image is stretched to it.
-pub const SIZE: usize = 1024;
+pub(crate) const SIZE: usize = 1024;
 /// The decoder's mask side, over the same stretched square.
-pub const MASK: usize = 256;
+const MASK: usize = 256;
 
 const HIGH: [usize; 4] = [1, 32, 256, 256];
 const MID: [usize; 4] = [1, 64, 128, 128];
@@ -236,9 +236,9 @@ impl Default for EmbedCache {
 static LOADED: Mutex<Option<(ArtifactIdentity, Arc<Sam>)>> = Mutex::new(None);
 static EMBEDDED: EmbedCache = EmbedCache::new();
 
-/// The installed SAM 2.1, loaded once. `Ok(None)`: not installed; `Err`: it cannot run here
-/// (no ONNX Runtime) or failed to load.
-pub fn shared(models_dir: &Path) -> Result<Option<Arc<Sam>>> {
+/// The installed SAM 2.1, loaded once (its files hashed first, on the worker). `Ok(None)`: not
+/// installed; `Err`: it cannot run here (no ONNX Runtime), or failed verification or to load.
+pub(crate) fn shared(models_dir: &Path) -> Result<Option<Arc<Sam>>> {
     let spec = crate::Group::Objects.official();
     if installed_bytes(models_dir, spec).is_none() {
         return Ok(None);
@@ -250,6 +250,7 @@ pub fn shared(models_dir: &Path) -> Result<Option<Arc<Sam>>> {
     {
         return Ok(Some(sam.clone()));
     }
+    ensure!(verified_bytes(models_dir, spec).is_some(), "SAM 2.1 failed verification: download Object Selection again in Settings › AI tools");
     let sam = Arc::new(Sam::load(models_dir, spec)?);
     EMBEDDED.clear();
     *loaded = Some((identity, sam.clone()));

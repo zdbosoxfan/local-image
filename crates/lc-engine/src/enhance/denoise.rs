@@ -105,7 +105,7 @@ fn infer_selected(
     let (path, kind, tile) = if let Some(c) = custom {
         (c.path(dir), if c.class == 1 { Variant::Linear } else { Variant::Rgb }, c.size)
     } else {
-        if li_seg::verified_denoise_bytes(dir, kind.spec()).is_none() {
+        if li_seg::verified_bytes(dir, kind.spec()).is_none() {
             return Err("The AI Denoise model is not installed or failed verification. Download it in Settings › Local AI.".into());
         }
         (li_seg::companion_path(dir, kind.file()), kind, kind.tile())
