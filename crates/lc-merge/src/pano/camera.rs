@@ -61,6 +61,8 @@ pub struct PairMatch {
 /// Match every pair of images. `feats[k]` are in work coordinates scaled by `scales[k]`.
 pub fn match_pairs(feats: &[Features], scales: &[f64]) -> Vec<PairMatch> {
     let n = feats.len();
+    // the pairs are generated lazily: materialising all n(n−1)/2 up front is quadratic memory, including
+    // when every comparison comes up empty (no usable features)
     let mut out: Vec<PairMatch> = (0..n)
         .into_par_iter()
         .flat_map_iter(|i| ((i + 1)..n).map(move |j| (i, j)))
