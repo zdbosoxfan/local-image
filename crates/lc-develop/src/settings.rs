@@ -146,7 +146,7 @@ impl Look {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Look::Profile => "DCP Curve",
+            Look::Profile => "Profile Curve",
             Look::Adobe => "Soft Film",
             Look::Sigmoid => "Sigmoid",
             Look::Camera => "Camera",

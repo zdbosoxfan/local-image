@@ -87,11 +87,11 @@ and [RawTherapee's profiling workflow](https://rawpedia.pixls.us/how_to_create_d
    log next to the profile. `-t linear` gives an accuracy-oriented starting point;
    create a separately named rendering variant with `-t acr` if you want a tone
    curve. The tone curve of a profile picked under **Custom Camera Profiles** is
-   the base curve of the **DCP Curve** look (the default), read through the
+   the base curve of the **Profile Curve** look (the default), read through the
    profile's own samples; a profile with no curve, or an identity one, renders
    with Soft Film's. The **Camera** look also uses a picked
    profile's curve. Automatic, the bundled profile and a picked profile that is
-   no longer in the folder render DCP Curve as Soft Film and Camera with the
+   no longer in the folder render Profile Curve as Soft Film and Camera with the
    camera's own curve, and Soft Film and Sigmoid keep their own curves. Leave LUT smoothing at its defaults until validation shows a reason
    to change it; a perfect fit to one chart can produce poor gradients elsewhere.
 6. Put the resulting DCP in your chosen **Camera profiles folder**, click

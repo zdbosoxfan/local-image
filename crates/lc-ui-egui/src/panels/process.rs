@@ -49,7 +49,7 @@ fn style_row(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
     }
 }
 
-/// The Tone picker (DCP Curve · Soft Film · Sigmoid · Camera · AgX), base curve and hue preservation of a raw.
+/// The Tone picker (Profile Curve · Soft Film · Sigmoid · Camera · AgX), base curve and hue preservation of a raw.
 fn look_row(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
     let t = Tokens::get(ui.ctx());
     let font = egui::TextStyle::Body.resolve(ui.style());
