@@ -2,9 +2,9 @@
 //! loaded library offers them, then WebGPU, then its CPU kernels. The packages ship the library
 //! beside the executable (`scripts/ort_runtime.py` builds it); nothing of it is linked. It is
 //! opened the first time a model loads, from `LOCAL_IMAGE_ORT_DYLIB`, beside the executable, or
-//! where a system package installs it. Masking models run on it alone ([`required`]); with no
-//! library, or one that will not load, they are unavailable with the reason, and the other models
-//! run on tract.
+//! where a system package installs it. Masking models and LaMa run on it alone ([`runtime`],
+//! [`required`]); with no library, or one that will not load, they are unavailable with the
+//! reason, and the other models run on tract ([`session`]).
 //!
 //! Where the library is looked for, that a library named by hand is taken on its word (and one
 //! named but missing turns the runtime off rather than falling back to another copy), and that the
@@ -193,9 +193,9 @@ impl Provider {
     }
 }
 
-/// `given` without Core ML, for the masking models it cannot take: its static shapes send a free
-/// size to the CPU, its ML Program builder refuses BiRefNet's dilated convolutions, and the SAM
-/// models would only gain extra sessions and warm runs at every load.
+/// `given` without Core ML, for the models it cannot take: its static shapes send a free size (a
+/// denoise tile, a LaMa window) to the CPU, its ML Program builder refuses BiRefNet's dilated
+/// convolutions, and the SAM models would only gain extra sessions and warm runs at every load.
 pub(crate) fn without_core_ml(given: &[Provider]) -> Vec<Provider> {
     given.iter().copied().filter(|p| *p != Provider::CoreMl).collect()
 }
@@ -376,16 +376,6 @@ fn choose(have: &[String], core_ml: bool) -> Vec<Provider> {
     providers
 }
 
-/// `offered` with `first` moved to the front when it is among them.
-fn order(offered: &[Provider], first: Option<Provider>) -> Vec<Provider> {
-    let mut out = offered.to_vec();
-    if let Some(at) = first.and_then(|f| out.iter().position(|p| *p == f)) {
-        let p = out.remove(at);
-        out.insert(0, p);
-    }
-    out
-}
-
 /// One `f32` input tensor.
 pub(crate) struct Input<'a> {
     pub data: &'a [f32],
@@ -488,19 +478,18 @@ fn threads(conserving: bool) -> c_int {
 /// log) when there is no runtime or none takes it: the caller then runs the model on tract.
 pub(crate) fn session(path: PathBuf, label: &str) -> Option<Session> {
     runtime().ok()?;
-    required(path, label, None).and_then(|s| s.float_only().map(|()| s)).inspect_err(|e| log::warn!("{e:#}; running it on tract")).ok()
+    required(path, label).and_then(|s| s.float_only().map(|()| s)).inspect_err(|e| log::warn!("{e:#}; running it on tract")).ok()
 }
 
-/// The model at `path` open on ONNX Runtime, trying `first` (a GPU provider, say) before the
-/// others when the library offers it; else an error that says why in plain words. Masking models
-/// open through this alone: they never run on tract.
-pub(crate) fn required(path: PathBuf, label: &str, first: Option<Provider>) -> Result<Session> {
-    open_required(runtime(), path, label, first)
+/// The model at `path` open on the first of ONNX Runtime's providers that takes it; else an error
+/// that says why in plain words.
+pub(crate) fn required(path: PathBuf, label: &str) -> Result<Session> {
+    open_required(runtime(), path, label)
 }
 
-fn open_required(rt: Result<&'static Runtime, &Unavailable>, path: PathBuf, label: &str, first: Option<Provider>) -> Result<Session> {
+fn open_required(rt: Result<&'static Runtime, &Unavailable>, path: PathBuf, label: &str) -> Result<Session> {
     let rt = rt.map_err(|why| anyhow!("{label} needs ONNX Runtime: {why}"))?;
-    Session::open_on(rt, path, label, &order(rt.providers(), first)).with_context(|| format!("{label}: ONNX Runtime could not open it"))
+    Session::open_on(rt, path, label, rt.providers()).with_context(|| format!("{label}: ONNX Runtime could not open it"))
 }
 
 impl Session {
@@ -891,16 +880,12 @@ mod tests {
         assert_eq!(choose(&all, true), [gpu.as_slice(), &[Provider::WebGpu, Provider::Cpu]].concat());
         assert!(!choose(&all, false).contains(&Provider::CoreMl), "Core ML waits for 1.20");
         assert_eq!(choose(&have(&["CPUExecutionProvider"]), true), [Provider::Cpu]);
-        let offered = [Provider::CoreMl, Provider::WebGpu, Provider::Cpu];
-        assert_eq!(order(&offered, None), offered);
-        assert_eq!(order(&offered, Some(Provider::WebGpu)), [Provider::WebGpu, Provider::CoreMl, Provider::Cpu]);
-        assert_eq!(order(&offered, Some(Provider::Cuda)), offered, "a provider the library lacks changes nothing");
     }
 
     #[test]
     fn a_masking_model_without_onnx_runtime_is_refused_with_the_reason() {
         let missing = Unavailable::NotFound(vec![PathBuf::from("/opt/li").join(LIBRARY)]);
-        let err = open_required(Err(&missing), PathBuf::from("/models/subject.onnx"), "Subject", Some(Provider::WebGpu)).err().expect("no tract fallback");
+        let err = open_required(Err(&missing), PathBuf::from("/models/subject.onnx"), "Subject").err().expect("no tract fallback");
         assert_eq!(err.to_string(), format!("Subject needs ONNX Runtime: {missing}"));
     }
 

@@ -23,14 +23,9 @@ fn model(id: &str) -> &'static ModelSpec {
     crate::spec(id).expect("both Subject files are in MODELS")
 }
 
-/// The providers Subject is tried on, of those `given`.
-pub(crate) fn offered(given: &[Provider]) -> Vec<Provider> {
-    ort::without_core_ml(given)
-}
-
 /// Whether ONNX Runtime offers Subject a GPU here.
 fn gpu() -> bool {
-    ort::runtime().is_ok_and(|rt| offered(rt.providers()).iter().any(|p| *p != Provider::Cpu))
+    ort::runtime().is_ok_and(|rt| ort::without_core_ml(rt.providers()).iter().any(|p| *p != Provider::Cpu))
 }
 
 /// The Subject file to use, or to offer to download, for `models_dir`: see [`pick`].
@@ -83,7 +78,7 @@ mod tests {
     #[test]
     fn subject_is_never_tried_on_core_ml() {
         let all = [Provider::Cuda, Provider::CoreMl, Provider::Cpu];
-        assert_eq!(offered(&all), [Provider::Cuda, Provider::Cpu]);
-        assert_eq!(offered(&[Provider::CoreMl, Provider::Cpu]), [Provider::Cpu]);
+        assert_eq!(ort::without_core_ml(&all), [Provider::Cuda, Provider::Cpu]);
+        assert_eq!(ort::without_core_ml(&[Provider::CoreMl, Provider::Cpu]), [Provider::Cpu]);
     }
 }

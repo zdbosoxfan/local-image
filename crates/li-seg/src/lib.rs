@@ -758,7 +758,7 @@ struct Config {
     metric: bool,
     /// Depth Anything V2: a flexible-input export sees the photo with its own aspect ratio.
     keeps_aspect: bool,
-    /// Runs on ONNX Runtime only, on the providers [`subject::offered`] (BiRefNet).
+    /// Runs on ONNX Runtime only, on its providers other than Core ML (BiRefNet).
     onnx_only: bool,
 }
 
@@ -771,7 +771,7 @@ impl Config {
             norm: if spec.isnet { Norm::IsNet } else { Norm::ImageNet },
             task: spec.task,
             post: if birefnet { Post::Probability } else { Post::MinMax },
-            activation: if matches!(spec.task, Task::Sky { .. }) || birefnet { Activation::Logits } else { Activation::Probability },
+            activation: if birefnet { Activation::Logits } else { Activation::Probability },
             metric: false,
             keeps_aspect: spec.task == Task::Depth,
             onnx_only: birefnet,
@@ -879,11 +879,11 @@ impl Segmenter {
         admit(&cfg)?;
         if cfg.onnx_only {
             let rt = ort::runtime()?;
-            let session = ort::Session::open_on(rt, path.to_owned(), &cfg.id, &subject::offered(rt.providers()))?;
+            let session = ort::Session::open_on(rt, path.to_owned(), &cfg.id, &ort::without_core_ml(rt.providers()))?;
             return Ok(Self::on_ort(cfg, Arc::new(session)));
         }
         if cfg.task == Task::Scene {
-            let session = Arc::new(ort::required(path.to_owned(), &cfg.id, None)?);
+            let session = Arc::new(ort::required(path.to_owned(), &cfg.id)?);
             let run = move |t: Tensor, stop: &dyn Fn() -> bool| -> TractResult<TVec<TValue>> {
                 let shape: Vec<i64> = t.shape().iter().map(|d| *d as i64).collect();
                 let out = session.run_named(

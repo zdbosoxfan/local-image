@@ -93,12 +93,13 @@ impl Lama {
         let rt = crate::ort::runtime().context("AI Remove runs on ONNX Runtime")?;
         let session = crate::ort::Session::open_on(rt, path.to_owned(), MODEL_ID, &crate::ort::without_core_ml(rt.providers()))?;
         Ok(Self::with(move |image, mask, (h, w), check| {
+            use crate::ort::{Data, Tensor};
             let shapes = [[1, 3, h, w], [1, 1, h, w]].map(|s| s.map(|d| d as i64));
-            let inputs = [crate::ort::Input { data: image, shape: &shapes[0] }, crate::ort::Input { data: mask, shape: &shapes[1] }];
-            let out = session.run(&inputs, &|| check().is_err());
+            let inputs = [Tensor { name: "image", data: Data::F32(image), shape: &shapes[0] }, Tensor { name: "mask", data: Data::F32(mask), shape: &shapes[1] }];
+            let out = session.run_named(&inputs, &[c"output"], &|| check().is_err());
             // a stopped run ends with the caller's own error
             check()?;
-            let out = out?;
+            let out = out?.pop().context("LaMa returned nothing")?;
             ensure!(out.shape == [1, 3, h, w], "Unexpected LaMa output shape: {:?}", out.shape);
             Ok(out.data)
         }))
