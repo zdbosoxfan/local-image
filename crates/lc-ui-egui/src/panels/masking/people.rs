@@ -18,7 +18,7 @@ pub(crate) fn words(ask: &PeopleAsk) -> &'static str {
     li_i18n::library::t(if ask.someone_else {
         "This mask was made for someone else: click a person to use it for them, or All people"
     } else {
-        "Which person? Click one, or All people"
+        "Click the person, or All people"
     })
 }
 
@@ -166,7 +166,7 @@ pub(crate) fn pick(app: &mut LightcraftApp, ctx: &egui::Context, at: Option<[f64
             app.ui.mask.fresh_mask = None;
             mask_ui::put_down(app);
         }
-        Err(e) => crate::panels::ai_status::say_failed(app, ctx, e, 6.0),
+        Err(e) => crate::panels::ai_status::say_failed(app, ctx, li_i18n::library::t(&e).to_string(), 6.0),
     }
 }
 
@@ -210,7 +210,7 @@ pub(super) fn use_on_all_row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: 
                     1 => li_i18n::library::t("Looking for this person on 1 more picture").to_string(),
                     n => li_i18n::library::t("Looking for this person on {n} more pictures").replace("{n}", &n.to_string()),
                 },
-                Err(e) => e,
+                Err(e) => li_i18n::library::t(&e).to_string(),
             };
             crate::panels::ai_status::say(app, ui.ctx(), said, 6.0);
         }

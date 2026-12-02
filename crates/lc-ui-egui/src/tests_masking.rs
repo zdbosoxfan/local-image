@@ -1191,7 +1191,7 @@ fn a_people_part_on_a_group_is_of_the_person_clicked() {
     assert!(h.settle(SETTLE));
     assert_eq!(h.app.ui.tool, "person");
     assert!(has(&h, "maskPerson:0") && has(&h, "maskPerson:1") && has(&h, "button:maskAllPeople"));
-    assert_eq!(status(&h), "Which person? Click one, or All people");
+    assert_eq!(status(&h), "Click the person, or All people");
     assert!(develop(&h).masks[0].components.is_empty(), "nothing is added before the pick");
     click_photo(&mut h, 0.76, 0.27);
     assert!(h.settle(SETTLE));
