@@ -60,16 +60,21 @@ All notable changes to Local Image are recorded here. The format follows
 - Select > Sky and the Library's Sky and Landscape masks use EoMT-S (96 MB), which labels the whole
   photo, refined at the photo's own pixels, with the outline traced by SAM 2.1 when it is
   installed. The PP-MobileSeg download is no longer used: download Sky Selection again in Local AI.
-  Without ONNX Runtime the sky tools say so instead of running.
+  Without ONNX Runtime the sky tools say so instead of running. Landscape in the Masking panel
+  looks first, then offers only the water, foliage, mountain, building or sky it found, largest
+  share first, and makes the chosen one without a second run.
 - The Masking panel follows Greycard's: the mask list stays at the top, then the chosen mask, its
   shapes (each with an on/off dot, and a retry when its model run failed) and one Add Shape menu
   with drawn shapes, AI shapes (People and Landscape as submenus) and ranges, under Add, Subtract
   and Intersect for the next shape. The layer bar's + and Mask menus list the same shapes.
-- People in the Masking panel is in every build and selects people and their parts on everyone in
-  the photo: the whole person, face, facial skin, eyebrows, eyes, iris, lips, teeth, skin, hair,
-  hands, top, bottoms, shoes or all clothing, with Greycard's export of SAM 3 (about 1 GB, the
-  People download) on ONNX Runtime. Iris, lips and teeth land as zoomed-in patches. Free-text
-  Describe is gone; older Describe masks keep their stored selection.
+- People in the Masking panel is in every build and selects a person or their parts: the whole
+  person, face, facial skin, eyebrows, eyes, iris, lips, teeth, skin, hair, hands, top, bottoms,
+  shoes or all clothing, with Greycard's export of SAM 3 (about 1 GB, the People download) on ONNX
+  Runtime. On a photo with two or more people the faces are outlined: click the person, or All
+  people; the shape's Person › Change… picks again. A People shape pasted or synced onto a photo
+  where its person is unsure asks again, and the person picked there can be used on all of those
+  pictures. Iris, lips and teeth land as zoomed-in patches. Free-text Describe is gone; older
+  Describe masks keep their stored selection.
 - Object masks run SAM 2.1 in every build: clicks and dragged boxes, a dragged box one undo step.
   Pick Sky corrects a Sky with clicks. The SAM 3 download for Object masks and its
   `segment.model.*` commands are gone; Preferences › AI › On-device Tools offers to remove the
@@ -86,7 +91,7 @@ All notable changes to Local Image are recorded here. The format follows
   it, on the GPU where it can (Core ML or WebGPU on a Mac, CUDA or WebGPU on Linux, WebGPU on
   Windows). The Windows x86 and ARM64 packages, Intel Macs and x86-64 processors without AVX2,
   FMA and BMI have no shipped library: there Subject, Sky, Landscape, Object Selection's SAM 2.1,
-  Describe and AI Remove are unavailable and say why, unless `LOCAL_IMAGE_ORT_DYLIB` or a system
+  People and AI Remove are unavailable and say why, unless `LOCAL_IMAGE_ORT_DYLIB` or a system
   package supplies one. Depth, Restore and custom models still run without it. The Linux packages
   need glibc 2.38 or newer (Ubuntu 24.04).
 - Photos developed with a DNG camera profile (.dcp) that carries a hue/saturation map or look
