@@ -191,7 +191,8 @@ fn not_now_adds_the_people_part_and_the_model_makes_it_later() {
     assert!(people_part(&h, "hair", false), "{:?}", develop(&h).masks);
     // (the test masker answers for the model again, and the end of a download makes what waited)
     h.app.session.test_masker = masker;
-    h.app.make_declined_masks();
+    let ctx = h.view.ctx.clone();
+    h.app.make_declined_masks(&ctx);
     assert!(h.step_until(SETTLE, |h| people_part(h, "hair", true)), "made once the model is there");
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -420,5 +421,24 @@ fn a_declined_shape_is_not_named_as_being_found() {
     assert_eq!(line.as_deref(), Some("Finding the mask…"));
     drop(go);
     assert!(h.step_until(SETTLE, |h| !h.app.session.enhance.busy()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A shape added without its model whose run is refused once the model is there says so once, and
+/// its row offers a retry.
+#[test]
+fn a_declined_shape_refused_once_its_model_is_there_offers_a_retry() {
+    let (mut h, dir) = masked("declined-refused");
+    let masker = h.app.session.test_masker.take();
+    h.app.run("mask.add", json!({"kind": "subject", "seg": lightcraft_develop::SegMask::nothing()})).unwrap();
+    h.app.session.test_masker = masker;
+    // (made at once, so the failure refuses the retry)
+    h.app.session.segmenter.background = false;
+    h.app.session.test_masker.as_ref().unwrap().fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    let key = (h.app.session.active().unwrap(), develop(&h).masks[0].id, 0);
+    h.app.session.execute("develop.set", &json!({"control": "light.exposure", "value": 0.1})).unwrap();
+    assert!(h.step_until(T, |h| h.app.ui.mask.failed.contains(&key)), "its row offers a retry");
+    let note = h.app.ai_status.note.clone().map(|(text, _)| text).unwrap_or_default();
+    assert!(note.starts_with("Mask: "), "{note}");
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -310,7 +310,7 @@ impl LightcraftApp {
 
     /// Ask again for the active photo's shapes whose model run failed, once its settings changed
     /// (one retry each time, at most [`MASK_TRIES`]). Another photo's are forgotten.
-    pub(crate) fn retry_failed_masks(&mut self) {
+    pub(crate) fn retry_failed_masks(&mut self, ctx: &egui::Context) {
         let Some(id) = self.session.active() else { return };
         self.ui.mask.tries.retain(|key, _| key.0 == id);
         self.ui.mask.failed.retain(|key| key.0 == id);
@@ -331,12 +331,13 @@ impl LightcraftApp {
                 self.ui.mask.tries.remove(&key);
             }
         }
-        self.make_declined_masks();
+        self.make_declined_masks(ctx);
     }
 
     /// The active photo's shapes added without their model (Not Now) are made once it is there
-    /// (one whose run failed since is the retries' to ask for).
-    pub(crate) fn make_declined_masks(&mut self) {
+    /// (one whose run failed since is the retries' to ask for). One refused has failed for good:
+    /// the status line says why, and its row offers a retry.
+    pub(crate) fn make_declined_masks(&mut self, ctx: &egui::Context) {
         let Some(id) = self.session.active() else { return };
         let Some(d) = self.session.develop_of(id) else { return };
         let mut due = Vec::new();
@@ -352,7 +353,11 @@ impl LightcraftApp {
             }
         }
         for (mask, k) in due {
-            let _ = self.run("mask.retry", serde_json::json!({"id": mask, "component": k}));
+            if let Err(e) = self.run("mask.retry", serde_json::json!({"id": mask, "component": k})) {
+                self.ui.mask.tries.insert((id, mask, k), MASK_TRIES);
+                self.ui.mask.failed.insert((id, mask, k));
+                crate::panels::ai_status::say_failed(self, ctx, li_i18n::library::t("Mask: {message}").replace("{message}", &e), 6.0);
+            }
         }
     }
 

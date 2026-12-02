@@ -576,7 +576,7 @@ impl LightcraftApp {
         if seg.busy() || seg.pending_clicks().is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
-        self.retry_failed_masks();
+        self.retry_failed_masks(ctx);
         let Some(model) = self.ui.model_downloading else { return };
         let status = self.model_status(model);
         let download = &status["download"];
@@ -595,7 +595,7 @@ impl LightcraftApp {
             Some(e) => self.toast_error(ctx, say("The {label} download failed: {error}").replace("{error}", e)),
             None if status["installed"] == true => {
                 self.toast(ctx, say("{label} is ready"));
-                self.make_declined_masks();
+                self.make_declined_masks(ctx);
             }
             None => {}
         }
