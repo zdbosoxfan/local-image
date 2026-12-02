@@ -1,19 +1,10 @@
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::ops::Deref;
 
+use super::super::port::tests::PortFixture;
 use super::super::port::{Outcome, PortMode, PortOptions, port};
-use super::super::test_support::{git, temp_dir};
+use super::super::test_support::git;
 use super::*;
 
-/// An upstream clone whose `a.rs` holds `alpha`, `beta`, `gamma` and `epsilon`, and our
-/// repository holding our own version of `a.rs` at its mapped path.
-struct SplitFixture {
-    dir: PathBuf,
-    clone: PathBuf,
-    ours: PathBuf,
-}
-
-const PORTS_INTRO: &str = "# Ports\n\nIntro.\n";
 const A: &str = "crates/algo/src/a.rs";
 const X: &str = "crates/algo/src/a/x.rs";
 const OURS: &str = "crates/pc-algo/src/a.rs";
@@ -39,23 +30,25 @@ fn ours_a() -> String {
     functions(&["ours_only", "alpha", "beta", "gamma", "ours_tail"])
 }
 
+/// A [`PortFixture`] whose upstream `a.rs` holds `alpha`, `beta`, `gamma` and `epsilon`, and whose
+/// repository of ours holds our own version of `a.rs` at its mapped path.
+struct SplitFixture(PortFixture);
+
+impl Deref for SplitFixture {
+    type Target = PortFixture;
+
+    fn deref(&self) -> &PortFixture {
+        &self.0
+    }
+}
+
 impl SplitFixture {
     fn new(name: &str, ours_a: &str) -> Self {
-        let dir = temp_dir(name);
-        let (clone, ours) = (dir.join("upstream/photocraft"), dir.join("ours"));
-        let f = SplitFixture { dir, clone, ours };
-        for repo in [&f.clone, &f.ours] {
-            std::fs::create_dir_all(repo).unwrap();
-            git(repo, &["init", "--quiet"]);
-        }
-        git(&f.clone, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/main"]);
+        let f = SplitFixture(PortFixture::new(name));
         f.write(&f.clone, A, &upstream_a());
-        f.commit_upstream("base");
+        f.commit_upstream("add a.rs");
         f.write(&f.ours, OURS, ours_a);
-        f.write(&f.ours, "docs/PORTS.md", PORTS_INTRO);
-        f.write(&f.ours, "docs/upstream-paths.toml", "[photocraft.map]\n\"crates/algo/\" = \"crates/pc-algo/\"\n");
-        git(&f.ours, &["add", "-A"]);
-        git(&f.ours, &["commit", "--quiet", "-m", "base"]);
+        f.commit_ours("add a.rs");
         f
     }
 
@@ -79,34 +72,8 @@ impl SplitFixture {
         self.commit_upstream("fix: beta2 and gamma7")
     }
 
-    fn write(&self, repo: &Path, path: &str, text: &str) {
-        let path = repo.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-
-    /// Replaces the upstream clone with a blob-less clone of it.
-    fn blob_less(&self) {
-        let full = self.dir.join("full");
-        std::fs::rename(&self.clone, &full).unwrap();
-        git(&full, &["config", "uploadpack.allowFilter", "true"]);
-        let (url, clone) = (format!("file://{}", full.display()), self.clone.display().to_string());
-        git(&self.dir, &["clone", "--quiet", "--no-checkout", "--filter=blob:none", &url, &clone]);
-    }
-
-    /// Whether the upstream clone holds `blob`, without fetching it.
-    fn has_blob(&self, blob: &str) -> bool {
-        Command::new("git").env("GIT_NO_LAZY_FETCH", "1").arg("-C").arg(&self.clone).args(["cat-file", "-e", blob]).status().unwrap().success()
-    }
-
     fn upstream(&self, path: &str) -> String {
         std::fs::read_to_string(self.clone.join(path)).unwrap()
-    }
-
-    fn commit_upstream(&self, message: &str) -> String {
-        git(&self.clone, &["add", "-A"]);
-        git(&self.clone, &["commit", "--quiet", "-m", message]);
-        git(&self.clone, &["rev-parse", "HEAD"])
     }
 
     fn port(&self, sha: &str, mode: PortMode) -> Outcome {
@@ -125,12 +92,6 @@ impl SplitFixture {
     }
 }
 
-impl Drop for SplitFixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
 #[test]
 fn port_places_an_edit_to_a_split_file_in_the_function_of_our_whole_file() {
     let f = SplitFixture::new("split-edit", &ours_a());
@@ -142,7 +103,7 @@ fn port_places_an_edit_to_a_split_file_in_the_function_of_our_whole_file() {
     assert!(matches!(verdict.outcome, Outcome::Applied { .. }), "{:?}", verdict.outcome);
     assert_eq!(verdict.found(), [format!("M {X} -> {OURS} (split upstream: each hunk placed where its context occurs once in ours)")]);
     assert_eq!(f.staged(OURS), ours_a().replace("let beta4 = 4;", "let beta4 = 40;").trim_end());
-    assert!(std::fs::read_to_string(f.ours.join("docs/PORTS.md")).unwrap().contains(&format!("| `{OURS}` |")));
+    assert!(f.read("docs/PORTS.md").contains(&format!("| `{OURS}` |")));
 }
 
 #[test]
@@ -198,7 +159,7 @@ fn port_record_names_our_file_once_for_two_split_files_ported_by_hand() {
 
     let Outcome::Recorded { row } = f.port(&sha, PortMode::Record) else { panic!("expected a record") };
     assert!(row.contains(&format!("| `{OURS}` |")), "{row}");
-    assert!(std::fs::read_to_string(f.ours.join("docs/PORTS.md")).unwrap().contains(&row));
+    assert!(f.read("docs/PORTS.md").contains(&row));
     assert_eq!(git(&f.ours, &["diff", "--name-only", "HEAD"]), "docs/PORTS.md");
 }
 
