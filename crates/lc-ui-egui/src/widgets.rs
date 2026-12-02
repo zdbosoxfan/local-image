@@ -337,21 +337,39 @@ pub fn nudged(spec: &ControlSpec, value: f64, steps: f64) -> f64 {
     li_ui_kit::slider::Scale { min: spec.min, max: spec.max, step: Some(spec.step) }.nudged(value, steps, (spec.id == "wb.temp").then_some(50.0))
 }
 
+/// The header of a block that is always open: the section header's title, without its chevron or
+/// switch. Registered as `section:{id}` like a section.
+pub fn block_header(ui: &mut Ui, id: &str, title: &str) {
+    use li_ui_kit::widget_style as m;
+    let t = Tokens::get(ui.ctx());
+    let title = li_i18n::library::t(title);
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), m::HEADER_HEIGHT), Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, title));
+    register(ui.ctx(), format!("section:{id}"), r);
+    ui.painter().text(pos2(r.left() + m::HEADER_TEXT_INSET, r.center().y), Align2::LEFT_CENTER, title, t.semibold(m::HEADER_FONT), t.text);
+}
+
+fn paint_header_glyph(ui: &Ui, rect: Rect, glyph: li_ui_kit::widgets::HeaderGlyph, color: Color32) {
+    use li_ui_kit::widgets::HeaderGlyph;
+    let icon = match glyph {
+        HeaderGlyph::Open => Icon::ChevronDown,
+        HeaderGlyph::Closed => Icon::ChevronRight,
+        HeaderGlyph::Eye => Icon::Eye,
+        HeaderGlyph::Reset => Icon::Reset,
+    };
+    paint(ui.painter(), rect, icon, color);
+}
+
 /// Collapsible section header ("› Light"). Returns the response (click toggles).
 pub fn section_header(ui: &mut Ui, id: &str, title: &str, open: bool, enabled: Option<bool>) -> (Response, Option<bool>) {
-    li_ui_kit::widgets::library_header(ui, id, li_i18n::library::t(title), open, enabled, |ui, rect, glyph, color| {
-        use li_ui_kit::widgets::HeaderGlyph;
-        paint(
-            ui.painter(),
-            rect,
-            match glyph {
-                HeaderGlyph::Open => Icon::ChevronDown,
-                HeaderGlyph::Closed => Icon::ChevronRight,
-                HeaderGlyph::Eye => Icon::Eye,
-            },
-            color,
-        );
-    })
+    li_ui_kit::widgets::library_header(ui, id, li_i18n::library::t(title), open, enabled, paint_header_glyph)
+}
+
+/// The reset arrow on a [`section_header`] (`header`): true when clicked.
+pub fn section_reset(ui: &Ui, header: &Response, id: &str, title: &str) -> bool {
+    let tip = li_i18n::library::t("Reset Section");
+    let label = format!("{tip}: {}", li_i18n::library::t(title));
+    li_ui_kit::widgets::header_reset(ui, header, id, &label, paint_header_glyph).on_hover_text(tip).clicked()
 }
 
 /// Shared settings checkbox, translated and sized by the installed theme. Used in Preferences

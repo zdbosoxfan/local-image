@@ -486,9 +486,57 @@ fn hsl_saturation_and_luminance_keep_the_oklab_hue() {
     }
 }
 
+/// A deterministic hash in −1..1.
+fn hash(x: usize, y: usize, k: u32) -> f32 {
+    let mut v = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ k.wrapping_mul(0xcb1a_b31f);
+    v ^= v >> 13;
+    v = v.wrapping_mul(0x5bd1_e995);
+    v ^= v >> 15;
+    (v & 0xffff) as f32 / 32768.0 - 1.0
+}
+
+#[test]
+fn noisy_grey_does_not_shift_under_any_mixer_band() {
+    // full-size pixels (a 6000 px long edge), where noise is at its strongest
+    let (w, h, ppl) = (96, 64, 6000.);
+    let grey = RgbFrame::from_fn(w, h, |x, y| std::array::from_fn(|c| 0.18 * (1. + 0.12 * hash(x, y, c as u32))));
+    let lab = li_color::perceptual::oklab_from_2020;
+    let mean = |img: &RgbFrame| -> [f32; 3] { std::array::from_fn(|k| img.data.iter().map(|p| lab(*p)[k]).sum::<f32>() / img.data.len() as f32) };
+    // each pixel's own hue is noise the bands would otherwise act on
+    let own = grey.data.iter().map(|p| lab(*p)[1].hypot(lab(*p)[2])).sum::<f32>() / (w * h) as f32;
+    assert!(own > 0.012, "{own}");
+    let before = mean(&grey);
+    let mut red = RgbFrame::filled(w, h, [0.3, 0.05, 0.04]);
+    for band in 0..8 {
+        for (slider, value) in [(0, 100.), (1, 100.), (2, 100.), (0, -100.), (1, -100.), (2, -100.)] {
+            let mut s = DevelopSettings::default();
+            let m = &mut s.mixer;
+            let b = [&mut m.red, &mut m.orange, &mut m.yellow, &mut m.green, &mut m.aqua, &mut m.blue, &mut m.purple, &mut m.magenta]
+                .into_iter()
+                .nth(band)
+                .unwrap();
+            *[&mut b.hue, &mut b.sat, &mut b.lum][slider] = value;
+            let mut out = grey.clone();
+            colorequal::apply(&mut out, &s, ppl);
+            let after = mean(&out);
+            let shift = before.iter().zip(after).map(|(p, q)| (p - q).abs()).fold(0., f32::max);
+            assert!(shift < 2.5e-4, "band {band} slider {slider} {value}: the patch moved {shift} in OkLab");
+            // a pixel's lightness speckle (the equalizer's own chroma smoothing moves L by about 3e-3)
+            let speckle = grey.data.iter().zip(&out.data).map(|(p, q)| (lab(*p)[0] - lab(*q)[0]).abs()).fold(0., f32::max);
+            assert!(speckle < 5e-3, "band {band} slider {slider} {value}: a pixel's lightness moved {speckle}");
+            if band == 0 && slider == 0 && value > 0. {
+                let h0 = lab(red.data[0]);
+                colorequal::apply(&mut red, &s, ppl);
+                let h1 = lab(red.data[0]);
+                assert!((h1[2].atan2(h1[1]) - h0[2].atan2(h0[1])).abs() > 0.1, "Red hue +100 turns red: {h0:?} -> {h1:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn hue_band_curves_stay_between_their_nodes() {
-    let hues = colorequal::hues();
+    let hues = colorops::BAND_HUES;
     let at = |lut: &[f32], hue: f32| crate::ucs::lookup_gamut(lut, hue);
     for band in 0..8 {
         for value in [-100., 100.] {
@@ -725,4 +773,138 @@ fn whites_blacks_and_contrast_reach_the_primary_stage_only_through_mask_selectio
         m.adjust.shadows = 30.;
     }
     assert_ne!(key(&s), key(&dragged));
+}
+
+/// The 14-stop ramp the tone sliders are held to: grey from `RAMP.0` to `RAMP.1` stops over mid
+/// grey across the columns.
+const RAMP: (f32, f32) = (-8., 6.);
+fn stops_ramp(w: usize, h: usize) -> RgbFrame {
+    RgbFrame::from_fn(w, h, |x, _| [0.18 * (RAMP.0 + (RAMP.1 - RAMP.0) * x as f32 / (w - 1) as f32).exp2(); 3])
+}
+
+#[test]
+fn tone_ramps_never_turn_the_curve_back_wherever_the_frame_puts_them() {
+    // The large-scale curve `x + tone_gain(x)` at every corner of Highlights and Shadows, with the
+    // ramps placed anywhere the pivot can go: its slope stays within `TONE_MAX_SLOPE` of one.
+    let dx = 0.01;
+    let (lo, hi) = primary::TONE_PIVOT;
+    for pivot in (0..=8).map(|k| lo + (hi - lo) * k as f32 / 8.) {
+        for (hl, sh) in [(-1., -1.), (-1., 1.), (1., -1.), (1., 1.), (-1., 0.), (0., 1.)] {
+            let curve = |x: f32| x + primary::tone_gain(x, hl, sh, pivot);
+            for i in 0..2200 {
+                let x = primary::TONE_LO + i as f32 * dx;
+                let slope = (curve(x + dx) - curve(x)) / dx;
+                assert!(
+                    slope > 0. && (slope - 1.).abs() <= primary::TONE_MAX_SLOPE + 1e-3,
+                    "pivot {pivot}, highlights {hl}, shadows {sh}: slope {slope} at {x} stops"
+                );
+            }
+        }
+    }
+    let mut s = DevelopSettings::default();
+    s.light.highlights = -200.;
+    s.light.shadows = 160.;
+    assert_eq!(primary::tone_sliders(&s), [-1., 1.], "a mask's summed sliders reach Tone past ±1");
+}
+
+#[test]
+fn highlights_and_shadows_keep_a_14_stop_ramp_monotonic_with_bounded_slope() {
+    let (w, h) = (448, 16);
+    let src = stops_ramp(w, h);
+    let step = (RAMP.1 - RAMP.0) / (w - 1) as f32;
+    let info = SourceInfo { raw: true, ..Default::default() };
+    // The local Laplacian keeps differences within one γ step of each sample as detail at slope
+    // one, so Highlights' turn is gathered from its reach into the reach less that step, which
+    // steepens it by their ratio (Shadows' is gentler).
+    let gamma_step = (primary::TONE_HI - primary::TONE_LO) / (primary::TONE_GAMMA - 1) as f32;
+    let bound = primary::TONE_MAX_SLOPE * primary::HIGHLIGHTS_REACH / (primary::HIGHLIGHTS_REACH - gamma_step);
+    assert!(bound < 1., "the bound allows the ramp to turn back");
+    for (highlights, shadows) in [(-100., 0.), (0., 0.), (100., 0.), (0., -100.), (0., 100.)] {
+        let mut s = DevelopSettings::default();
+        s.light.highlights = highlights;
+        s.light.shadows = shadows;
+        let plan = crate::plan(&src, &info, &s, &RenderRequest::fit(w, h));
+        let out = primary::process(&src, &src, &info, &plan);
+        let row: Vec<f32> = (0..w).map(|x| (out.get(x, h / 2)[1] / 0.18).log2()).collect();
+        for x in 1..w {
+            let slope = (row[x] - row[x - 1]) / step;
+            assert!(
+                slope > 0. && (slope - 1.).abs() <= bound,
+                "Highlights {highlights}, Shadows {shadows}: slope {slope} at {} stops",
+                RAMP.0 + x as f32 * step
+            );
+        }
+    }
+}
+
+#[test]
+fn whites_and_blacks_keep_the_scene_slope_bounded_over_14_stops() {
+    // `scene_ev`: Whites moves the slope over grey by up to 0.45, Blacks under it by up to 0.3.
+    // Raw sources only: a rendered source's `display_tone` crushes Blacks − into black and rolls
+    // Whites + into a shoulder at white, so its log slope has no bound to hold; the every-corner
+    // test holds it monotonic.
+    for (whites, blacks, least, most) in [(-100., 0., 0.55, 1.), (0., 0., 1., 1.), (100., 0., 1., 1.45), (0., -100., 1., 1.3), (0., 100., 0.7, 1.)] {
+        let dx = 0.01;
+        for i in 0..1400 {
+            let ev = RAMP.0 + i as f32 * dx;
+            let slope = (tone2::scene_ev(ev + dx, 0., whites, blacks) - tone2::scene_ev(ev, 0., whites, blacks)) / dx;
+            assert!(slope >= least - 1e-3 && slope <= most + 1e-3, "Whites {whites}, Blacks {blacks}: slope {slope} at {ev} stops");
+        }
+    }
+}
+
+#[test]
+fn every_corner_of_the_tone_sliders_keeps_a_14_stop_ramp_monotonic() {
+    // Each of Highlights, Shadows, Whites and Blacks at -100, 0 and +100, and all four at their
+    // limits together, through the whole render of a raw and of a rendered source: a brighter
+    // scene value is never a darker pixel.
+    let (w, h) = (448, 8);
+    let src = stops_ramp(w, h);
+    let req = RenderRequest { depth: crate::OutputDepth::F32Linear, space: crate::OutputSpace::Rec2020, ..RenderRequest::fit(w, h) };
+    let mut cases = Vec::new();
+    for slider in 0..4 {
+        for value in [-100., 0., 100.] {
+            let mut v = [0.; 4];
+            v[slider] = value;
+            cases.push(v);
+        }
+    }
+    cases.extend((0..16u32).map(|corner| std::array::from_fn(|bit| if corner & (1 << bit) != 0 { 100. } else { -100. })));
+    for info in [SourceInfo { raw: true, ..Default::default() }, SourceInfo::default()] {
+        for [highlights, shadows, whites, blacks] in &cases {
+            let mut s = DevelopSettings::default();
+            (s.light.highlights, s.light.shadows, s.light.whites, s.light.blacks) = (*highlights, *shadows, *whites, *blacks);
+            let deep = render(&src, &info, &s, &req).deep.expect("float output");
+            let crate::DeepSamples::F32(v) = deep.samples else { panic!("float samples") };
+            let y = deep.height / 2;
+            let row: Vec<f32> = (0..deep.width).map(|x| v[(y * deep.width + x) * 3 + 1]).collect();
+            for x in 1..row.len() {
+                assert!(row[x] + 1e-6 >= row[x - 1], "raw {}, H {highlights} S {shadows} W {whites} B {blacks}: turns back at column {x}", info.raw);
+            }
+        }
+    }
+}
+
+#[test]
+fn highlights_and_shadows_are_placed_by_the_frames_key() {
+    // Two flat regions five stops apart. On a low-key frame the brighter one sits at mid grey,
+    // where Highlights' ramp would not start if it were fixed there; on a high-key frame the
+    // darker one sits at mid grey, where Shadows' would have ended.
+    let (w, h) = (256, 64);
+    let frame = |dark: f32, bright: f32| RgbFrame::from_fn(w, h, |x, _| [0.18 * if x < w / 2 { dark } else { bright }.exp2(); 3]);
+    let info = SourceInfo::default();
+    let change = |src: &RgbFrame, highlights: f64, shadows: f64, x: usize| {
+        let mut s = DevelopSettings::default();
+        s.light.highlights = highlights;
+        s.light.shadows = shadows;
+        let plan = crate::plan(src, &info, &s, &RenderRequest::fit(w, h));
+        let out = primary::process(src, src, &info, &plan);
+        (out.get(x, h / 2)[1] / src.get(x, h / 2)[1]).log2()
+    };
+    let low = frame(-5., 0.);
+    let darkened = change(&low, -100., 0., 3 * w / 4);
+    assert!(darkened < -0.5, "Highlights -100 on a low-key frame's brightest region: {darkened} EV");
+    let high = frame(0., 4.);
+    let lifted = change(&high, 0., 100., w / 4);
+    assert!(lifted > 0.3, "Shadows +100 on a high-key frame's darkest region: {lifted} EV");
 }

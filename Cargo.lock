@@ -3856,6 +3856,7 @@ name = "li-fs"
 version = "0.8.0-alpha"
 dependencies = [
  "dirs",
+ "li-i18n",
  "libc",
  "lightcraft-sysmem",
  "rustix 1.1.6",
@@ -3959,6 +3960,7 @@ dependencies = [
  "egui",
  "egui_extras",
  "li-color",
+ "li-raster",
  "log",
  "photocraft-text",
  "serde",
@@ -4292,6 +4294,7 @@ name = "lightcraft-ui-egui"
 version = "0.8.0-alpha"
 dependencies = [
  "egui",
+ "egui-wgpu",
  "egui_extras",
  "li-attributions",
  "li-color",

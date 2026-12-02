@@ -1,10 +1,10 @@
-//! Edit panel sections of the toolset upgrades: Tone Equalizer, Raw Processing (demosaic,
-//! highlight reconstruction, capture sharpening), the lens database rows of Optics, and Color
-//! Calibration. Each tool is off until switched on; the section headers' eye switches it off
-//! again without losing its settings.
+//! Edit panel sections of the toolset upgrades: Tone Equalizer, Raw (Advanced) (demosaic,
+//! capture sharpening), the Rendering block's highlight reconstruction, the lens database rows of
+//! Optics, and Calibration. Each tool is off until switched on; the section headers' eye switches
+//! it off again without losing its settings.
 
 use lightcraft_catalog::PhotoId;
-use lightcraft_develop::{Adaptation, Demosaic, DevelopSettings, HighlightMode, Illuminant};
+use lightcraft_develop::{Adaptation, Demosaic, DevelopSettings, HighlightMode, Illuminant, RawProcessing};
 use serde_json::{Value, json};
 
 use super::edit::{control, sub_title};
@@ -47,9 +47,10 @@ fn tool(
     };
     let open = app.ui.section_open(id);
     let (resp, toggled) = section_header(ui, id, title, open, enabled.then_some(on));
+    let reset = super::edit::reset_arrow(app, ui, d, &resp, id, title);
     if let Some(v) = toggled {
         set_on(app, v);
-    } else if resp.clicked() {
+    } else if !reset && resp.clicked() {
         app.ui.toggle_section(id);
     }
     if open {
@@ -118,18 +119,23 @@ pub fn tone_eq_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSe
     });
 }
 
-/// Raw Processing (raw files only): demosaic, highlight reconstruction, capture sharpening.
+/// Older demosaic methods the menu lists only after "More Methods" (or while one is selected).
+const OLDER_DEMOSAIC: [Demosaic; 4] = [Demosaic::Ahd, Demosaic::Vng4, Demosaic::Ppg, Demosaic::Bilinear];
+
+/// Raw (Advanced), raw files only: demosaic and capture sharpening. Highlight reconstruction is
+/// in the Rendering block ([`highlights_row`]); this section's switch leaves it alone.
 pub fn raw_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
     let id = "raw";
     if crate::panels::host_session::hides(app, id) {
         return;
     }
     let open = app.ui.section_open(id);
-    let changed = !d.raw.is_default();
-    let (resp, toggled) = section_header(ui, id, "Raw Processing", open, changed.then_some(d.section_enabled(id)));
+    let changed = !RawProcessing { highlights: RawProcessing::default().highlights, ..d.raw }.is_default();
+    let (resp, toggled) = section_header(ui, id, "Raw (Advanced)", open, changed.then_some(d.section_enabled(id)));
+    let reset = super::edit::reset_arrow(app, ui, d, &resp, id, "Raw (Advanced)");
     if let Some(on) = toggled {
         let _ = app.run("develop.sectionEnabled", json!({"section": id, "enabled": on}));
-    } else if resp.clicked() {
+    } else if !reset && resp.clicked() {
         app.ui.toggle_section(id);
     }
     if !open {
@@ -138,13 +144,19 @@ pub fn raw_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettin
     }
     let r = d.raw;
     let t = Tokens::get(ui.ctx());
-    let mut available = Demosaic::ALL.to_vec();
+    let more = app.ui.flyout_open("rawDemosaicMore");
+    let mut available: Vec<Demosaic> = Demosaic::ALL.into_iter().filter(|m| more || !OLDER_DEMOSAIC.contains(m) || *m == r.demosaic).collect();
     if r.demosaic == Demosaic::DualRcd {
         available.push(Demosaic::DualRcd);
     }
     let methods: Vec<(&str, String)> = available.iter().map(|m| (m.label(), key_of(*m))).collect();
     let items: Vec<(&str, &str)> = methods.iter().map(|(l, k)| (*l, k.as_str())).collect();
     choice(app, ui, "rawDemosaic", "Demosaic", &items, available.iter().position(|m| *m == r.demosaic), 2, |k| json!({"raw": {"demosaic": k}}));
+    pad(ui, |ui| {
+        if crate::widgets::text_button(ui, "rawDemosaicMore", if more { "Fewer Methods" } else { "More Methods" }, more).clicked() {
+            app.ui.toggle_flyout("rawDemosaicMore");
+        }
+    });
     if r.demosaic.is_dual() {
         control(app, ui, d, "raw.dualThreshold", true);
     }
@@ -155,18 +167,6 @@ pub fn raw_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettin
                 .color(t.text_dim),
         );
     });
-    let modes: Vec<(&str, String)> = HighlightMode::ALL.iter().map(|m| (m.label(), key_of(*m))).collect();
-    let items: Vec<(&str, &str)> = modes.iter().map(|(l, k)| (*l, k.as_str())).collect();
-    choice(
-        app,
-        ui,
-        "rawHighlights",
-        "Highlight Reconstruction",
-        &items,
-        HighlightMode::ALL.iter().position(|m| *m == r.highlights),
-        3,
-        |k| json!({"raw": {"highlights": k}}),
-    );
     sub_title(ui, "Capture Sharpening");
     pad(ui, |ui| {
         let mut on = r.capture.enabled;
@@ -190,6 +190,22 @@ pub fn raw_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettin
     }
     ui.add_space(8.0);
     divider(ui);
+}
+
+/// How clipped highlights of a raw are rebuilt (the Rendering block).
+pub fn highlights_row(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
+    let modes: Vec<(&str, String)> = HighlightMode::ALL.iter().map(|m| (m.label(), key_of(*m))).collect();
+    let items: Vec<(&str, &str)> = modes.iter().map(|(l, k)| (*l, k.as_str())).collect();
+    choice(
+        app,
+        ui,
+        "rawHighlights",
+        "Highlight Reconstruction",
+        &items,
+        HighlightMode::ALL.iter().position(|m| *m == d.raw.highlights),
+        3,
+        |k| json!({"raw": {"highlights": k}}),
+    );
 }
 
 /// The lens database rows of the Optics section: on/off, the detected or chosen lens, a picker,
@@ -288,48 +304,97 @@ fn lens_picker(app: &mut LightcraftApp, ui: &mut egui::Ui, camera: Option<lightc
     });
 }
 
-/// Color Calibration: chromatic adaptation from a chosen illuminant, gamut compression.
-pub fn color_cal_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
+/// Calibration: chromatic adaptation to a chosen illuminant with gamut compression, then the
+/// primaries and the shadows tint. The header's switch turns both off; each part keeps its own
+/// section id (`colorCal`, `calibration`) in the saved settings.
+pub fn calibration_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
+    const PARTS: [&str; 2] = ["colorCal", "calibration"];
+    let id = "calibration";
+    if crate::panels::host_session::hides(app, id) {
+        return;
+    }
+    let open = app.ui.section_open(id);
+    let on = PARTS.iter().all(|p| d.section_enabled(p));
+    let (resp, toggled) = section_header(ui, id, "Calibration", open, Some(on));
+    let reset = super::edit::reset_arrow(app, ui, d, &resp, id, "Calibration");
+    if let Some(v) = toggled {
+        let mut off: Vec<&str> = d.disabled_sections.iter().map(String::as_str).filter(|s| !PARTS.contains(s)).collect();
+        if !v {
+            off.extend(PARTS);
+        }
+        merge(app, json!({"disabled_sections": off}), "Calibration");
+    } else if !reset && resp.clicked() {
+        app.ui.toggle_section(id);
+    }
+    if open {
+        color_cal_rows(app, ui, d);
+        sub_title(ui, "Shadows");
+        control(app, ui, d, "calibration.shadowsTint", true);
+        for (title, k) in [("Red Primary", "red"), ("Green Primary", "green"), ("Blue Primary", "blue")] {
+            sub_title(ui, title);
+            control(app, ui, d, &format!("calibration.{k}Hue"), true);
+            control(app, ui, d, &format!("calibration.{k}Sat"), true);
+        }
+        ui.add_space(8.0);
+    }
+    divider(ui);
+}
+
+/// The chromatic adaptation part of Calibration: its on/off box, then while on the adaptation,
+/// illuminant, gamut compression and negative clipping.
+fn color_cal_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
+    let t = Tokens::get(ui.ctx());
     let cc = d.color_cal;
-    tool(app, ui, d, "colorCal", "color_cal", "Color Calibration", "Calibrate Colors", cc.enabled, |app, ui, d| {
-        let t = Tokens::get(ui.ctx());
-        let cats: Vec<(&str, String)> = Adaptation::ALL.iter().map(|a| (a.label(), key_of(*a))).collect();
-        let items: Vec<(&str, &str)> = cats.iter().map(|(l, k)| (*l, k.as_str())).collect();
-        choice(
-            app,
-            ui,
-            "colorCalCat",
-            "Adaptation",
-            &items,
-            Adaptation::ALL.iter().position(|a| *a == cc.adaptation),
-            2,
-            |k| json!({"color_cal": {"adaptation": k}}),
-        );
-        pad(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(li_i18n::library::t("Illuminant")).font(t.font(13.0)).color(t.text_dim));
-                let r = crate::widgets::dropdown(ui, "colorCalIlluminant", li_i18n::library::t(cc.illuminant.label()), t.font(13.0), t.text_label);
-                egui::Popup::menu(&r).show(|ui| {
-                    for il in Illuminant::ALL {
-                        if ui.selectable_label(il == cc.illuminant, li_i18n::library::t(il.label())).clicked() {
-                            merge(app, json!({"color_cal": {"illuminant": key_of(il)}}), "Illuminant");
-                            ui.close();
-                        }
+    pad(ui, |ui| {
+        let mut v = cc.enabled;
+        let r = ui.checkbox(&mut v, li_i18n::library::t("Calibrate Colors"));
+        register(ui.ctx(), "colorCal:enabled", r.rect);
+        if r.changed() {
+            merge(app, json!({"color_cal": {"enabled": v}}), "Chromatic Adaptation");
+            if v && !d.section_enabled("colorCal") {
+                let _ = app.run("develop.sectionEnabled", json!({"section": "colorCal", "enabled": true}));
+            }
+        }
+    });
+    if !cc.enabled {
+        return;
+    }
+    let cats: Vec<(&str, String)> = Adaptation::ALL.iter().map(|a| (a.label(), key_of(*a))).collect();
+    let items: Vec<(&str, &str)> = cats.iter().map(|(l, k)| (*l, k.as_str())).collect();
+    choice(
+        app,
+        ui,
+        "colorCalCat",
+        "Adaptation",
+        &items,
+        Adaptation::ALL.iter().position(|a| *a == cc.adaptation),
+        2,
+        |k| json!({"color_cal": {"adaptation": k}}),
+    );
+    pad(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(li_i18n::library::t("Illuminant")).font(t.font(13.0)).color(t.text_dim));
+            let r = crate::widgets::dropdown(ui, "colorCalIlluminant", li_i18n::library::t(cc.illuminant.label()), t.font(13.0), t.text_label);
+            egui::Popup::menu(&r).show(|ui| {
+                for il in Illuminant::ALL {
+                    if ui.selectable_label(il == cc.illuminant, li_i18n::library::t(il.label())).clicked() {
+                        merge(app, json!({"color_cal": {"illuminant": key_of(il)}}), "Illuminant");
+                        ui.close();
                     }
-                });
+                }
             });
         });
-        if cc.illuminant == Illuminant::Custom {
-            control(app, ui, d, "colorCal.x", true);
-            control(app, ui, d, "colorCal.y", true);
+    });
+    if cc.illuminant == Illuminant::Custom {
+        control(app, ui, d, "colorCal.x", true);
+        control(app, ui, d, "colorCal.y", true);
+    }
+    control(app, ui, d, "colorCal.gamut", true);
+    pad(ui, |ui| {
+        let mut clip = cc.clip;
+        if ui.checkbox(&mut clip, li_i18n::library::t("Clip Negative RGB")).changed() {
+            merge(app, json!({"color_cal": {"clip": clip}}), "Clip Negative RGB");
         }
-        control(app, ui, d, "colorCal.gamut", true);
-        pad(ui, |ui| {
-            let mut clip = cc.clip;
-            if ui.checkbox(&mut clip, li_i18n::library::t("Clip Negative RGB")).changed() {
-                merge(app, json!({"color_cal": {"clip": clip}}), "Clip Negative RGB");
-            }
-        });
     });
 }
 

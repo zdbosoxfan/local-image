@@ -233,6 +233,15 @@ LOCAL_IMAGE_ORT_DYLIB=<libonnxruntime> LI_SEG_TEST_MODELS=<models folder> cargo 
   tests::onnx_runtime_masks_match_tract -- --ignored --exact --nocapture
 ```
 
+The colour chart report scores a real ColorChecker 24 raw in CIEDE2000 after the whole raw
+path. The raw never enters the repository; the grid is the chart's outer corners in pixels of
+the full-size developed image. Run it by hand when camera colour or the default tone changes:
+
+```sh
+LOCAL_IMAGE_CHART_RAW=<chart raw> LOCAL_IMAGE_CHART_GRID=x0,y0,x1,y1 cargo test --locked -p lightcraft-engine \
+  --test coverage colour_chart::own_chart_raw_de2000 -- --ignored --exact --nocapture
+```
+
 ## Historical hardware results
 
 The develop GPU renderer (`lightcraft-gpu`) and the compositing GPU renderer (`photocraft-gpu`)

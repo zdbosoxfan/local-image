@@ -15,6 +15,7 @@ pub mod theme;
 pub mod tool_icon_data;
 pub mod tool_tip;
 pub mod vector_icon_data;
+pub mod vectorscope;
 
 pub mod histogram;
 pub mod notices;

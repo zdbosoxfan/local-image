@@ -110,8 +110,13 @@ pub fn xy_to_temp_tint(p: Xy) -> (f64, f64) {
 
 /// Matrix (linear RGB in `space` → same space) that white-balances a scene lit by `src` so that it
 /// renders as if lit by the space's white (von-Kries/Bradford adaptation).
+///
+/// A warm, strongly green `src` (2000 K at tint +30, reachable on the sliders) has a Bradford blue
+/// cone response at or below zero, which would flip or blow up the blue gain; such a white gets no
+/// adaptation (upstream lightcraft 08179b9, craft-libs #587).
 pub fn wb_matrix(space: &RgbSpace, src: Xy) -> Mat3 {
-    let adapt = bradford(src, space.white);
+    let blue_cone = Mat3(crate::cms_math::BRADFORD).apply(src.to_xyz())[2];
+    let adapt = if blue_cone > 0.0 { bradford(src, space.white) } else { Mat3::IDENTITY };
     space.from_xyz().mul(&adapt).mul(&space.to_xyz())
 }
 
@@ -158,6 +163,16 @@ mod tests {
         let (u, v) = xy_to_uv(p);
         let (u55, v55) = xy_to_uv(Xy::new(0.33242, 0.34743));
         assert!((u - u55).hypot(v - v55) < 5e-4, "{p:?}");
+    }
+
+    #[test]
+    fn wb_matrix_is_finite_and_keeps_blue_positive_for_warm_green_whites() {
+        for (t, tint) in [(2000.0, 30.0), (2000.0, 100.0), (2500.0, 100.0), (3000.0, 100.0), (3500.0, 150.0)] {
+            let m = wb_matrix(&crate::REC2020, temp_tint_to_xy(t, tint));
+            assert!(m.0.iter().flatten().all(|v| v.is_finite()), "{t} {tint}: {m:?}");
+            let out = m.apply([1.0, 1.0, 1.0]);
+            assert!(out.iter().all(|v| *v > 0.0), "{t} {tint}: {out:?}");
+        }
     }
 
     #[test]

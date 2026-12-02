@@ -16,7 +16,7 @@ use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
 use crate::commands::{CommandSpec, color_param, int, int_i32};
-use crate::file_cmds::{SaveOpts, encode, f64_param, join, native_doc, sanitize, save_doc, stem, str_param, write_file};
+use crate::file_cmds::{SaveOpts, encode, extension_param, f64_param, join, native_doc, sanitize, save_doc, stem, str_param, write_file};
 use crate::{EngineError, Result, Session};
 
 /// Artboard size presets (name, width, height) in pixels, Photoshop's common devices and pages.
@@ -209,13 +209,24 @@ fn artboard_from_group(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(EngineError::Other("artboards are made from a top-level layer group".into()));
         }
         let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
-        let rect = crate::layer_multi_cmds::layer_bounds(l).unwrap_or(canvas);
+        // A hidden group is still measured whole; how the reference sizes one is unknown.
+        let rect = if l.visible { shown_children_bounds(l) } else { crate::layer_multi_cmds::layer_bounds(l) }.unwrap_or(canvas);
         set_artboard(l, Artboard { rect, background, preset: String::new(), drawing_scale: None });
         fit_canvas(doc);
         *active = Some(id);
         Ok(rect)
     })?;
     Ok(json!({"layer": id.0, "rect": [rect.x0, rect.y0, rect.width(), rect.height()]}))
+}
+
+/// [`layer_multi_cmds::layer_bounds`](crate::layer_multi_cmds::layer_bounds) of what shows: a
+/// group unions only its visible children, so hidden layers (and a hidden group's children) don't
+/// size the board Artboard from Group makes (#14553).
+fn shown_children_bounds(l: &Layer) -> Option<Rect> {
+    match l.children() {
+        Some(children) => children.iter().filter(|c| c.visible).filter_map(shown_children_bounds).reduce(|a, b| a.union(&b)),
+        None => crate::layer_multi_cmds::layer_bounds(l),
+    }
 }
 
 fn artboard_from_layers(s: &mut Session, p: &Value) -> Result<Value> {
@@ -427,7 +438,7 @@ fn collision_key(stem: &str) -> String {
 fn artboards_to_files(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "file.export.artboardsToFiles";
     let dir = str_param(p, "dir", cmd).or_else(|_| str_param(p, "output", cmd))?.to_string();
-    let format = p.get("format").and_then(Value::as_str).unwrap_or("png").trim_start_matches('.').to_ascii_lowercase();
+    let format = extension_param(p, cmd)?;
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let prefix = p.get("prefix").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| stem(&d.doc.name));
     let doc = d.doc.clone();

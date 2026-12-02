@@ -108,6 +108,14 @@ fn colorprofiles_picker_clicks_persist_and_fit_both_themes() {
             h.app.ui.open_sections = vec!["optics".into()];
             h.step();
             h.step();
+            // the always-open Rendering block puts Optics below the fold: scroll its menu into view
+            let at = |h: &Headless, key: &str| h.app.widgets.iter().find(|(id, _)| id == key).unwrap().1;
+            let dy = at(&h, "panel:right_panel").center().y - at(&h, "combo:lensProfile").center().y;
+            h.request("ui.hoverWidget", json!({"id":"panel:right_panel"}), timeout);
+            h.request("ui.scroll", json!({"dy":dy}), timeout);
+            for _ in 0..8 {
+                h.step();
+            }
             let imported_lens = lightcraft_engine::dcp_profiles::available_lenses("NIKON D7500", "Test Lens", true).into_iter().next().unwrap().id;
             click(&mut h, "combo:lensProfile");
             click(&mut h, &format!("choice:lensProfile:{imported_lens}"));
@@ -254,7 +262,7 @@ fn profile_browser_previews_on_hover_and_applies_on_click() {
     h.settle(SETTLE);
     // the hover render can land after a quiet spell on a loaded machine (FreeBSD CI): wait for it
     h.step_until(SETTLE, |h| h.app.loupe_shown.map(|l| l.1) == Some("hover"));
-    assert_eq!(h.app.hover_preview.as_ref().map(|p| p.label.as_str()), Some("Profile: Vivid"));
+    assert_eq!(h.app.hover_preview.as_ref().map(|p| p.label.as_str()), Some("Style: Vivid"));
     assert_eq!(h.app.loupe_shown.map(|l| l.1), Some("hover"));
     let hover = h.app.renderer.textures.get(&crate::render::Slot::Hover).expect("hover render");
     assert_eq!(hover.photo, id);
@@ -2246,5 +2254,7 @@ fn bugfix_develop_export_fits_viewport_and_cancel_is_clickable() {
     }
 }
 
+mod import;
+mod info_overlay;
 mod presets;
 mod resize;

@@ -1,7 +1,9 @@
 //! Primary Develop tools. Scene-linear, unclipped Rec.2020, after WB/reconstruction.
 //! LI Tone uses vkdt's local-Laplacian construction (BSD-2-Clause) with a smooth
 //! EV remap, a fixed EV grid of intensity samples, and a pyramid reaching 1×1, applied as a
-//! ratio-preserving gain.
+//! ratio-preserving gain. Its Highlights and Shadows ramps are placed by the frame's own key
+//! ([`tone_pivot`]), the idea of Greycard's region-placed tone sliders (GPL-3.0-or-later, see
+//! `docs/PORTS.md`).
 use crate::{Plan, SourceInfo, eigf, llf, ucs};
 use li_raster::resample::Filter;
 use li_raster::{GrayFrame, RgbFrame};
@@ -14,6 +16,20 @@ pub const PROXY_PIXELS: usize = 2_000_000;
 pub const TONE_LO: f32 = -14.;
 pub const TONE_HI: f32 = 8.;
 pub const TONE_GAMMA: usize = 19;
+/// How far [`tone_pivot`] follows the frame's key from mid grey, in stops either way.
+pub const TONE_PIVOT: (f32, f32) = (-2., 2.);
+/// Highlights at ±1 moves the tones over the pivot by up to `HIGHLIGHTS_STOPS` stops, its ramp
+/// rising over `HIGHLIGHTS_REACH` stops; Shadows likewise under it. A smoothstep's steepest slope
+/// is 1.5 over its width, so at a slider's limit a ramp changes the large-scale curve's slope by
+/// at most `1.5 * STOPS / REACH` ([`TONE_MAX_SLOPE`]); the ramps meet at the pivot and never
+/// overlap, so the curve never turns back.
+const HIGHLIGHTS_STOPS: f32 = 1.6;
+pub(crate) const HIGHLIGHTS_REACH: f32 = 4.;
+const SHADOWS_STOPS: f32 = 1.8;
+const SHADOWS_REACH: f32 = 6.;
+/// The most either ramp changes the slope of `x + tone_gain(x)` at a slider's limit (Highlights';
+/// Shadows' is 0.45).
+pub const TONE_MAX_SLOPE: f32 = 1.5 * HIGHLIGHTS_STOPS / HIGHLIGHTS_REACH;
 /// Clarity's γ samples over its −12..+12 EV map: 0.5 EV apart, a third of its σ, so the
 /// interpolated detail gain (and Clarity's strength) is the same at every tone.
 pub const CLARITY_GAMMA: usize = 48;
@@ -97,10 +113,32 @@ pub fn log_light(c: [f32; 3]) -> f32 {
     let t = smooth(0., 3., (n / 0.18).log2());
     ((n + (mx - n) * t).max(1e-7) / 0.18).log2()
 }
-/// The slider remap has bounded slope, continuous first derivative and preserves ordering.
+/// The slider remap, in stops at log light `l` for a frame whose ramps meet at `pivot`
+/// ([`tone_pivot`]). Its slope is bounded ([`TONE_MAX_SLOPE`]), its first derivative continuous,
+/// and for sliders within ±1 ([`tone_sliders`]) it preserves ordering.
 /// Whites and Blacks are not local: they reshape the global tone map in the finish stage.
-pub fn tone_gain(l: f32, hl: f32, sh: f32) -> f32 {
-    1.6 * hl * smooth(0., 4., l) + 1.8 * sh * (1. - smooth(-6., 0., l))
+pub fn tone_gain(l: f32, hl: f32, sh: f32, pivot: f32) -> f32 {
+    let u = l - pivot;
+    HIGHLIGHTS_STOPS * hl * smooth(0., HIGHLIGHTS_REACH, u) + SHADOWS_STOPS * sh * (1. - smooth(-SHADOWS_REACH, 0., u))
+}
+
+/// Where Highlights' and Shadows' ramps meet in log light `l`: the frame's key, its mean log light
+/// with each value held to the γ grid (so a black or blown pixel moves it by no more than its share
+/// of the frame), held to [`TONE_PIVOT`]. A frame whose key is mid grey keeps the placement the
+/// ramps had at mid grey; on a low-key frame Highlights reaches its brightest regions, and on a
+/// high-key one it leaves the frame's middle to Shadows.
+pub fn tone_pivot(l: &GrayFrame) -> f32 {
+    if l.data.is_empty() {
+        return 0.;
+    }
+    let sum: f64 = l.data.iter().map(|&v| f64::from(v.clamp(TONE_LO, TONE_HI))).sum();
+    ((sum / l.len() as f64) as f32).clamp(TONE_PIVOT.0, TONE_PIVOT.1)
+}
+
+/// Highlights and Shadows as LI Tone takes them, −1..1. A mask's tool value plus its adjustment
+/// can reach ±2, which would take a ramp past the slope where the curve turns back.
+pub fn tone_sliders(s: &DevelopSettings) -> [f32; 2] {
+    [s.light.highlights, s.light.shadows].map(|v| (v as f32 / 100.).clamp(-1., 1.))
 }
 
 fn plane_from_fn(w: usize, h: usize, f: impl Fn(usize, usize) -> f32 + Sync + Send) -> GrayFrame {
@@ -174,12 +212,13 @@ pub fn li_tone(l: &GrayFrame, hl: f32, sh: f32) -> GrayFrame {
     // weight everywhere: skipping them leaves the sums unchanged.
     let (min, max) = l.data.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
     let used = if min <= max { lower(min)..=lower(max) + 1 } else { 0..=ng - 1 };
+    let pivot = tone_pivot(l);
     for k in used {
         let g = TONE_LO + k as f32 * step;
         let remap = |x: f32| {
             let d = x - g;
             let keep = (-1.5 * d * d / (sigma * sigma)).exp();
-            x + tone_gain(g, hl, sh) * keep + tone_gain(x, hl, sh) * (1. - keep)
+            x + tone_gain(g, hl, sh, pivot) * keep + tone_gain(x, hl, sh, pivot) * (1. - keep)
         };
         let remapped = pyramid(l.map(remap));
         for lev in 0..orig.len() {
@@ -232,8 +271,8 @@ pub fn upsample_gain(proxy_l: &GrayFrame, gain: &GrayFrame, full_l: &GrayFrame) 
 pub fn proxy_for(src: &RgbFrame, info: &SourceInfo, plan: &Plan<'_>) -> RgbFrame {
     let p = proxy_plan(src, plan);
     let mut img = p.frame.sample(src, p.w, p.h);
+    crate::source_stage(&mut img, info, &p);
     crate::lin_cpu(&mut img, info, &p);
-    crate::denoise_sampled(&mut img, &p.frame, &p.settings, p.src_long, p.px_per_long, info);
     img
 }
 
@@ -437,7 +476,7 @@ fn apply_tone_detail(img: &mut RgbFrame, proxy: &RgbFrame, s: &DevelopSettings, 
     }
     let l = img.map(log_light);
     let pl = proxy.map(log_light);
-    let (hl, sh) = (s.light.highlights as f32 / 100., s.light.shadows as f32 / 100.);
+    let [hl, sh] = tone_sliders(s);
     if hl != 0. || sh != 0. {
         let g = upsample_gain(&pl, &li_tone(&pl, hl, sh), &l);
         let nohl = (hl < 0. && clip.is_some_and(|p| p.data.iter().any(|v| *v > 0.66))).then(|| upsample_gain(&pl, &li_tone(&pl, 0., sh), &l));

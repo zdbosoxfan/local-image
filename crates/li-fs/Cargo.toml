@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 dirs.workspace = true
+# Calendar and the host time zone (Trash deletion dates).
+li-i18n.workspace = true
 lightcraft-sysmem.workspace = true
 sha2.workspace = true
 

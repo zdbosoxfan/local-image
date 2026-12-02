@@ -90,6 +90,42 @@ fn save_delete_library_reimport_restores_edits() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
+/// A section's on/off switch is part of the edit: switched off, saved, and read back by a fresh
+/// library; then switched on again the same way. The section's own settings ride along.
+#[test]
+fn a_section_switch_round_trips_through_the_sidecar() {
+    let src = temp_dir("section-switch-src");
+    let lib = temp_dir("section-switch-lib");
+    write_png(&src.join("pier.png"), 3);
+    // a fresh library over the folder, with its one photo active
+    let reopen = || {
+        let _ = std::fs::remove_dir_all(&lib);
+        let mut s = Session::new().with_fs();
+        s.open_library(&lib, false).unwrap();
+        let r = s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+        let id = only(&s);
+        s.execute("library.select", &json!({"ids": [id.0]})).unwrap();
+        (s, id, r["sidecars"].clone())
+    };
+    let (mut s, mut id, _) = reopen();
+    s.execute("develop.set", &json!({"control": "detail.sharpenAmount", "value": 60})).unwrap();
+    for on in [false, true] {
+        s.execute("develop.sectionEnabled", &json!({"section": "detail", "enabled": on})).unwrap();
+        s.execute("photo.saveMetadataToFile", &json!({})).unwrap();
+        let saved = s.catalog.photo(id).unwrap().develop.clone();
+        drop(s);
+        let sidecars;
+        (s, id, sidecars) = reopen();
+        assert_eq!(sidecars, 1);
+        let d = s.develop_of(id).unwrap();
+        assert_eq!(d.section_enabled("detail"), on);
+        assert_eq!(d.detail.sharpen_amount, 60.0);
+        assert_eq!(d, saved);
+    }
+    let _ = std::fs::remove_dir_all(&src);
+    let _ = std::fs::remove_dir_all(&lib);
+}
+
 #[test]
 fn auto_write_and_naming_preference() {
     let src = temp_dir("auto");

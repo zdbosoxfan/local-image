@@ -347,10 +347,10 @@ fn import_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
             let _ = app.run("library.preferences", json!({"import": {"rawPreset": v}}));
         }
     });
-    row(ui, t, li_i18n::library::t("Default look for new photos"), |ui| {
+    row(ui, t, li_i18n::library::t("Default tone for new photos"), |ui| {
         crate::panels::process::default_look_combo(app, ui);
     });
-    hint(ui, t, li_i18n::library::t("New raw photos use this look; each photo can change it in Develop (Profile › Look)."));
+    hint(ui, t, li_i18n::library::t("New raw photos use this tone; each photo can change it in Develop (Rendering › Tone)."));
     row(ui, t, li_i18n::library::t("Camera profiles folder"), |ui| {
         let edit_id = ui.id().with("cameraProfilesFolderEdit");
         let mut folder = ui.data(|data| data.get_temp::<String>(edit_id)).unwrap_or_else(|| d.camera_profiles_folder.clone());

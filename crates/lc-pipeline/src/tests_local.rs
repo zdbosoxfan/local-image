@@ -107,3 +107,67 @@ fn local_defringe_desaturates_purple_edges_only() {
     let flat = |img: &Rgba8| sat(at(img, 70));
     assert!((flat(&on) - flat(&plain)).abs() <= 2.0, "flat purple kept: {} vs {}", flat(&on), flat(&plain));
 }
+
+/// The source stage's order: AI patches, then NR through the camera's noise model, then the
+/// camera's look. A render matches one of a source put through those steps by hand.
+#[test]
+fn ai_patches_then_camera_nr_then_the_camera_look() {
+    use lightcraft_develop::{AiPatch, Spot, SpotMode};
+    use std::sync::Arc;
+    let tinted = |x: usize, y: usize, k: u32| {
+        let n = [0, 1, 2].map(|c| 0.02 * noise(x, y, k + c));
+        [0.08 + n[0], 0.16 + n[1], 0.24 + n[2]]
+    };
+    let src = RgbFrame::from_fn(W, H, |x, y| tinted(x, y, 0));
+    // a noisy 60 px square at x 60..120, y 30..90
+    let key = "tests-local-source-stage";
+    let data = (0..60 * 60).map(|i| tinted(i % 60, i / 60, 3)).map(|[r, g, b]| [r, g, b, 1.0]).collect();
+    crate::patches::insert(key, Arc::new(crate::patches::PatchPixels { width: 60, height: 60, data }));
+    let patch = AiPatch {
+        orientation: Default::default(),
+        key: key.into(),
+        source: String::new(),
+        rect: [0.25, 0.25, 0.5, 0.75],
+        engine: "test".into(),
+        seed: 1,
+        geometry: String::new(),
+    };
+    let mut s = DevelopSettings {
+        spots: vec![Spot { mode: SpotMode::Ai, points: vec![Point::new(0.375, 0.5)], patch: Some(patch), ..Default::default() }],
+        ..Default::default()
+    };
+    s.detail.nr_luminance = 60.0;
+    s.detail.nr_color = 60.0;
+    let look = li_color::profile::HsvTable {
+        hue_divisions: 1,
+        sat_divisions: 2,
+        val_divisions: 1,
+        data: vec![[0.0, 1.0, 1.0], [20.0, 1.5, 1.0]],
+        srgb_value: false,
+    };
+    let info = SourceInfo {
+        camera_noise: Some(crate::detail::nr::NoiseCalibration {
+            a: [2e-3; 3],
+            b: [1e-5; 3],
+            camera_to_working: [[1.5, 0.1, -0.2], [-0.1, 0.9, 0.2], [0.0, -0.2, 1.3]],
+        }),
+        source_hue_sat: Some(Arc::new(look)),
+        ..SourceInfo::default()
+    };
+    let req = RenderRequest::fit(W, H);
+    let got = render(&src, &info, &s, &req).image;
+    let plan = crate::plan(&src, &info, &s, &req);
+    let mut by_hand = src.clone();
+    crate::patches::apply_spots(&mut by_hand, &s.spots, &plan.frame);
+    crate::denoise_sampled(&mut by_hand, &plan.frame, &s, plan.src_long, plan.px_per_long, &info);
+    crate::local::source_look(&mut by_hand, &info);
+    let want = render(&by_hand, &SourceInfo::default(), &DevelopSettings::default(), &req).image;
+    crate::patches::forget(key);
+    let in_patch = |i: usize| (60..120).contains(&(i % W)) && (30..90).contains(&(i / W));
+    let worst = |inside: bool| {
+        let pairs = got.data.iter().zip(&want.data).enumerate().filter(|(i, _)| in_patch(*i) == inside);
+        pairs.flat_map(|(_, (p, q))| (0..3).map(move |c| p[c].abs_diff(q[c]))).max().unwrap()
+    };
+    assert!(worst(true) <= 1, "the AI patch is denoised and given the look like the rest: off by {}", worst(true));
+    assert!(worst(false) <= 1, "NR runs before the camera look: off by {}", worst(false));
+}

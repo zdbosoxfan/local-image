@@ -691,21 +691,35 @@ fn blend_if_underlying_layer_hides_by_the_backdrop_value() {
 
 #[test]
 fn blend_if_split_point_fades_like_opacity() {
-    // A split black point (Alt-drag) at 50/150 shows a value-100 layer at half strength, which
-    // is exactly the layer at 50% opacity, also over a semi-transparent backdrop.
+    // A split black point (Alt-drag) at 50/150 shows a value-100 layer at (100 − 50 + 1) /
+    // (150 − 50 + 1) in an 8-bit document (upstream #14855), which is exactly the layer at that
+    // opacity, also over a semi-transparent backdrop.
     let v = 100.0 / 255.0;
     let mut d = doc_white(4, 4);
     d.layers[0].surface_mut().unwrap().fill_rect(Rect::new(0, 0, 4, 4), &[0.0, 0.2, 1.0, 0.5]);
     let mut l = solid_layer("v", Rect::new(0, 0, 4, 4), [v, v, v, 1.0]);
     l.blend = BlendMode::Multiply;
     let mut half = l.clone();
-    half.opacity = 0.5;
+    half.opacity = 51.0 / 101.0;
     l.blend_if.set(0, [range([50, 150], [255, 255]), FULL]);
     let mut d2 = d.clone();
     d.layers.push(l);
     d2.layers.push(half);
     let (a, b) = (px(&d, 1, 1), px(&d2, 1, 1));
     assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4), "{a:?} vs {b:?}");
+}
+
+#[test]
+fn split_points_in_grayscale_documents_keep_their_ramp() {
+    // Only RGB was measured: a Grayscale value of 128 under a split black point at 128/129 stays
+    // hidden, where an RGB document would show it at 1/2.
+    let mut d = Document::with_background("g", Size::new(1, 1), ColorMode::Grayscale, SampleType::U8, Color::WHITE);
+    let mut l = Layer::raster("k", d.pixel_format());
+    l.surface_mut().unwrap().fill_rect(Rect::new(0, 0, 1, 1), &[128.0 / 255.0, 1.0]);
+    l.blend_if.set(1, [range([128, 129], [255, 255]), FULL]);
+    d.layers.push(l);
+    let p = render(&d, Rect::new(0, 0, 1, 1)).px[0];
+    assert!(p[..3].iter().all(|&c| c > 0.999), "{p:?}");
 }
 
 #[test]
@@ -1299,6 +1313,29 @@ fn effect_maps_with_nested_rayon_work_do_not_deadlock() {
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("effect-map rendering deadlocked (#276)"),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("render thread panicked"),
     }
+}
+
+#[test]
+fn effect_cache_follows_a_group_child_being_rasterized() {
+    let mut doc = doc_white(32, 32);
+    let rect = Rect::new(4, 4, 16, 20);
+    let bottom = solid_layer("pale", rect, [1.0, 1.0, 1.0, 0.5]);
+    let mut text = solid_layer("text", rect, [0.0, 0.0, 0.0, 0.5]);
+    let raster = text.content.clone();
+    text.content = LayerContent::Text(photocraft_doc::TextLayer { cache: text.surface().cloned(), ..Default::default() });
+    let mut top = solid_layer("blend if", rect, [0.2, 0.6, 0.0, 1.0]);
+    top.blend_if.set(0, [FULL, range([0, 0], [100, 100])]);
+    let mut group = Layer::group("group", vec![bottom, text, top]);
+    group.effects.items = vec![Effect::DropShadow(Shadow { size: 2.0, spread: 0.0, ..shadow(3.0, 90.0) })];
+    doc.layers.push(group);
+    let before = render(&doc, doc.bounds());
+    let LayerContent::Group(group) = &mut doc.layers[1].content else { panic!("layer 1 is the group") };
+    group.children[1].content = raster;
+    let warm = render(&doc, doc.bounds());
+    purge_effect_cache();
+    let cold = render(&doc, doc.bounds());
+    assert!((0..32).any(|y| (0..32).any(|x| !rect.contains(x, y) && before.get(x, y) != cold.get(x, y))), "the group's shadow changes");
+    assert!(warm.px == cold.px, "rasterization must invalidate the group's shadow map");
 }
 
 // Photo Filter multiplies D50 XYZ (relative to white) by the filter colour's, then restores the

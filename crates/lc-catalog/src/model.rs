@@ -371,7 +371,7 @@ impl Photo {
             analysis: None,
             preview_only: None,
             local_baseline: None,
-            look: lightcraft_develop::Look::Adobe,
+            look: lightcraft_develop::Look::default(),
         }
     }
     /// A raw file developed from its sensor data: not a rendered image, and not a raw shown from

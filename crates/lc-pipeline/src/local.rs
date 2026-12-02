@@ -40,30 +40,35 @@ pub fn white_balance(img: &mut RgbFrame, info: &SourceInfo, s: &DevelopSettings)
 }
 
 /// The white-balance matrix (linear Rec.2020, luminance-preserving) for the settings, or `None`
-/// when the as-shot white is kept.
+/// when the as-shot white is kept. Colour calibration starts from the same camera-space balance and
+/// adapts from its white: folded in here when it is linear, its per-pixel part following in
+/// [`white_balance`] otherwise.
 pub fn wb_matrix_for(info: &SourceInfo, s: &DevelopSettings) -> Option<[[f32; 3]; 3]> {
-    if let Some(cc) = crate::colorcal::of(info, s) {
-        return Some(colorcal_matrix(info, &cc));
-    }
+    let wb = white_change_for(info, s);
+    let Some(cc) = crate::colorcal::of(info, s) else {
+        return wb.map(keep_neutral_luminance);
+    };
+    let base = wb.unwrap_or(li_color::Mat3::IDENTITY);
+    Some(if cc.is_linear() {
+        keep_neutral_luminance(li_color::Mat3(cc.matrix.map(|r| r.map(f64::from))).mul(&base))
+    } else {
+        let m = keep_neutral_luminance(base);
+        let gain = cc.white_gain(m.map(|r| r.iter().sum()));
+        m.map(|r| r.map(|v| v * gain))
+    })
+}
+
+/// The White Balance section's change from the as-shot white: in camera space (the decoder's
+/// matrix and multipliers undone, then those of the new white) when the source has a camera model.
+fn white_change_for(info: &SourceInfo, s: &DevelopSettings) -> Option<li_color::Mat3> {
     let (t, tint) = effective_wb(info, s);
     if (t - info.as_shot_temp).abs() < 1e-6 && (tint - info.as_shot_tint).abs() < 1e-6 {
         return None;
     }
-    let m = match info.camera_color {
+    Some(match info.camera_color {
         Some(camera) => camera.change(temp_tint_to_xy(t, tint)),
         None => white_change((info.as_shot_temp, info.as_shot_tint), (t, tint)),
-    };
-    Some(keep_neutral_luminance(m))
-}
-
-/// With colour calibration: undo the as-shot white balance, then (when it is linear) the
-/// calibration's adaptation; the per-pixel part of a non-linear calibration follows in
-/// [`white_balance`]. Neutral luminance is kept.
-fn colorcal_matrix(info: &SourceInfo, cc: &crate::colorcal::ColorCal) -> [[f32; 3]; 3] {
-    let shot = wb_matrix(&REC2020, temp_tint_to_xy(info.as_shot_temp, info.as_shot_tint));
-    let undo = shot.inverse().unwrap_or(li_color::Mat3::IDENTITY);
-    let m = if cc.is_linear() { li_color::Mat3(cc.matrix.map(|r| r.map(f64::from))).mul(&undo) } else { undo };
-    keep_neutral_luminance(m)
+    })
 }
 
 /// The white-balance change from white `from` to white `to` (temperature K, tint), as
@@ -239,23 +244,35 @@ pub fn guided_fast_step(sigma: f32) -> usize {
     (sigma / 3.0).floor().clamp(1.0, 16.0) as usize
 }
 
-/// Wavelet noise reduction at the output's original-pixel scale, profiled by the camera's noise
-/// calibration (through the same WB matrix as the rendered pixels) when there is one.
-pub fn denoise_source(img: &mut RgbFrame, s: &DevelopSettings, src_long: usize, px_per_long: f64, info: &SourceInfo) {
+/// Wavelet NR of a source image through the sensor model `calibration` when its pixels still follow
+/// it: `info.camera_noise` for the resampled source, [`noise_calibration`] after the linear stage.
+pub fn denoise_source(
+    img: &mut RgbFrame,
+    s: &DevelopSettings,
+    src_long: usize,
+    px_per_long: f64,
+    info: &SourceInfo,
+    calibration: Option<crate::detail::nr::NoiseCalibration>,
+) {
     let scale = crate::detail::out_per_orig(px_per_long, src_long, info.sensor_scale);
     let Some(p) = crate::detail::nr_params(s, scale) else {
         return;
     };
-    if let Some(profile) = noise_calibration(info, s) {
-        crate::timed("profiled wavelet NR", || crate::detail::nr::denoise_profiled(img, &p, &profile));
+    if let Some(calibration) = calibration {
+        crate::timed("profiled wavelet NR", || crate::detail::nr::denoise_profiled(img, &p, &calibration));
     } else {
         crate::timed("wavelet NR", || crate::detail::denoise(img, &p));
     }
 }
 
-/// Noise calibration in the same current WB coordinates as the pixels.
+/// The sensor model of the linear stage's output, carried through the same WB matrix as its
+/// pixels; `None` once a nonlinear step (the camera's tables, a negative, a nonlinear
+/// calibration) lies between it and the decode.
 pub fn noise_calibration(info: &SourceInfo, s: &DevelopSettings) -> Option<crate::detail::nr::NoiseCalibration> {
-    let nonlinear = crate::negative::params(s).is_some() || crate::colorcal::of(info, s).is_some_and(|c| !c.is_linear());
+    let nonlinear = info.camera_profile.is_some()
+        || info.source_hue_sat.is_some()
+        || crate::negative::params(s).is_some()
+        || crate::colorcal::of(info, s).is_some_and(|c| !c.is_linear());
     let mut profile = info.camera_noise.filter(|_| !nonlinear)?;
     if let Some(wb) = wb_matrix_for(info, s) {
         let wb = li_color::Mat3(wb.map(|r| r.map(f64::from)));
@@ -631,7 +648,7 @@ mod nr_tests {
         let (v0, m0) = var(&img);
         let mut s = DevelopSettings::default();
         s.detail.nr_luminance = 80.0;
-        denoise_source(&mut img, &s, 64, 64.0, &SourceInfo::default());
+        denoise_source(&mut img, &s, 64, 64.0, &SourceInfo::default(), None);
 
         let (v1, m1) = var(&img);
         assert!(v1 < v0 * 0.5, "{v0} -> {v1}");

@@ -12,7 +12,7 @@
 //!    `Originals/YYYY/YYYY-MM-DD/` folder (names made unique) and point at the copy, or *move*
 //!    there: placed like a copy (with its XMP sidecars), and the original removed only once its
 //!    catalog record is committed and saved (see [`crate::import_move`] for the safety rules).
-//! 6. Apply each photo's XMP sidecar (or a raw/DNG file's embedded XMP): the sidecar wins for
+//! 6. Apply each photo's XMP sidecar (or a raw/DNG, JPEG, TIFF, PNG or WebP file's embedded XMP): the sidecar wins for
 //!    metadata and develop settings are restored (see [`crate::sidecar`]). Its capture time fills
 //!    in when the file has none (read before step 5, so it also files and names the copy).
 //! 7. Optionally apply a preset and add keywords (the import dialog's options).
@@ -31,6 +31,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::Session;
 use crate::media::ProbeInfo;
+
+#[cfg(test)]
+mod tests;
 
 /// File extensions LightCraft imports (lower case).
 pub const EXTENSIONS: &[&str] = lightcraft_codecs::PHOTO_EXTENSIONS;
@@ -183,8 +186,12 @@ pub struct ImportCandidate {
     /// `"path"` (already in the library), `"content"` (same bytes in the library or earlier in this
     /// list): skipped by the import.
     pub duplicate: Option<String>,
-    /// The photo that already has it.
+    /// The photo that already has it. On a browsed candidate (`local`): its record.
     pub existing: Option<u64>,
+    /// The file was only browsed in Local: the library has a record of it (`existing`) that is not in
+    /// the library, so it is not a duplicate and importing it promotes that record.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
     /// Not readable.
     pub error: Option<String>,
     /// A raw variant that can't be decoded yet (why): it imports as preview only.
@@ -473,9 +480,9 @@ fn copy_into(root: &Path, src: &str, folders: &[String], name: Option<&str>, pro
 pub struct ScanInput {
     probe: Option<crate::media::FileProbe>,
     skip: Option<PathBuf>,
-    /// path → (photo, its summary) for files already in the library.
-    by_path: HashMap<PathBuf, (PhotoId, ImportCandidate)>,
-    /// content hash → photo
+    /// path → (photo, its summary, its content hash) for files the catalog has (browsed ones too).
+    by_path: HashMap<PathBuf, (PhotoId, ImportCandidate, Option<String>)>,
+    /// content hash → photo of the library (a copy that was only browsed in Local isn't in it)
     by_hash: HashMap<String, PhotoId>,
     cache: HashMap<String, ProbeInfo>,
 }
@@ -510,19 +517,34 @@ impl ScanInput {
                     height: p.height,
                     file_size: p.file_size,
                     captured: p.captured.clone(),
-                    duplicate: Some("path".into()),
+                    // a file that was only browsed (Local) is not in the library: importing it promotes it
+                    // (a trashed browse record still counts as the path's)
+                    duplicate: (!p.local || p.deleted).then(|| "path".into()),
                     existing: Some(p.id.0),
+                    local: p.local && !p.deleted,
                     ..Default::default()
                 };
-                by_path.insert(PathBuf::from(path), (p.id, c));
+                // a virtual copy shares its original's file: the path is the original's
+                if p.copy_of.is_none() || !by_path.contains_key(Path::new(path)) {
+                    by_path.insert(PathBuf::from(path), (p.id, c, p.content_hash.clone()));
+                }
             }
-            if let Some(h) = &p.content_hash {
+            if !p.local
+                && let Some(h) = &p.content_hash
+            {
                 by_hash.insert(h.clone(), p.id);
             }
         }
         let input = ScanInput { probe: s.media.file_probe.clone(), skip, by_path, by_hash, cache: std::mem::take(&mut s.import_probes) };
         (input, paths.to_vec())
     }
+}
+
+/// Whether the file of a browsed (Local) record is no longer the one that was browsed: its size on disk is not the
+/// recorded one, the check the probes kept from a scan go by. A record without a size and a file that can't be read
+/// count as unchanged (a file that is gone is the record's own business).
+fn local_file_changed(path: &str, recorded: u64) -> bool {
+    !cfg!(target_arch = "wasm32") && recorded > 0 && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() != recorded)
 }
 
 /// Find and probe what importing `paths` would add, marking duplicates (by path, or by content
@@ -550,6 +572,20 @@ pub fn scan_scoped_with(input: ScanInput, files: &[String], progress: &ScanProgr
 
 fn scan_listed(mut input: ScanInput, files: Vec<String>, progress: &ScanProgress, scoped: bool) -> ScanOutput {
     use std::sync::atomic::Ordering::Relaxed;
+    // a browsed file that was replaced since is not the one its record describes: it is read again like a new file
+    // (the record's stored content, kept from the browse, would give the wrong answer against the library), and
+    // its candidate still names the record and says it was only browsed, unless the library has that content
+    // (only the files being scanned are checked: the catalog's other records are never looked up)
+    let replaced: HashMap<PathBuf, PhotoId> = files
+        .iter()
+        .filter_map(|f| {
+            let (id, c, _) = input.by_path.get(Path::new(f))?;
+            (c.local && local_file_changed(f, c.file_size)).then(|| (PathBuf::from(f), *id))
+        })
+        .collect();
+    for path in replaced.keys() {
+        input.by_path.remove(path);
+    }
     let todo: Vec<String> = files.iter().filter(|f| !input.by_path.contains_key(Path::new(f))).cloned().collect();
     progress.total.store(todo.len(), Relaxed);
     // Reuse only files with the same size and timestamp as the preceding probe.
@@ -595,9 +631,23 @@ fn scan_listed(mut input: ScanInput, files: Vec<String>, progress: &ScanProgress
     let mut out = Vec::with_capacity(files.len());
     let mut kept = HashMap::new();
     for f in files {
-        if let Some((_, c)) = input.by_path.get(Path::new(&f)) {
+        if let Some((id, c, hash)) = input.by_path.get(Path::new(&f)) {
             let mut c = c.clone();
             c.name = Path::new(&f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| f.clone());
+            // a browsed file the library has the content of (or an earlier file here promotes) is a duplicate
+            if c.local
+                && let Some(h) = hash
+            {
+                match seen_hash.get(h) {
+                    Some(existing) => {
+                        c.duplicate = Some("content".into());
+                        c.existing = *existing;
+                    }
+                    None => {
+                        seen_hash.insert(h.clone(), Some(id.0));
+                    }
+                }
+            }
             out.push(c);
             continue;
         }
@@ -617,6 +667,13 @@ fn scan_listed(mut input: ScanInput, files: Vec<String>, progress: &ScanProgress
                         None => {
                             seen_hash.insert(h.clone(), None);
                         }
+                    }
+                }
+                if let Some(id) = replaced.get(Path::new(&f)) {
+                    // still the browsed record's file, as for one that is as browsed: Copy and Move leave it out
+                    c.local = true;
+                    if c.duplicate.is_none() {
+                        c.existing = Some(id.0);
                     }
                 }
                 kept.insert(f, info);
@@ -657,8 +714,11 @@ pub struct ImportJob {
     mode: ImportMode,
     lib_dir: Option<PathBuf>,
     copy_root: Option<PathBuf>,
-    /// path → (photo, a Local browse record?)
-    by_path: HashMap<String, (PhotoId, bool)>,
+    /// path → (photo, a Local browse record?, its content hash)
+    by_path: HashMap<String, (PhotoId, bool, Option<String>)>,
+    /// path → the size the record of a browsed (Local) file has: a file of another size has been replaced since
+    /// it was browsed ([`local_file_changed`])
+    local_sizes: HashMap<String, u64>,
     /// content hash → the photo that has it (`None`: a file earlier in this import)
     by_hash: HashMap<String, Option<PhotoId>>,
     probe: Option<crate::media::FileProbe>,
@@ -688,8 +748,9 @@ pub struct Prepared {
 
 #[derive(Debug)]
 enum PreparedItem {
-    /// A Local (browsed) record imported for real.
-    Promote(PhotoId),
+    /// A Local (browsed) record imported for real; with what its file is now when the file was replaced since it was
+    /// browsed (the record is brought up to date).
+    Promote(PhotoId, Option<Box<ProbeInfo>>),
     Duplicate {
         path: String,
         existing: Option<PhotoId>,
@@ -798,12 +859,22 @@ impl ImportJob {
             }
         }
         let mut by_path = HashMap::new();
+        let mut local_sizes = HashMap::new();
         let mut by_hash = HashMap::new();
         for p in s.catalog.photos() {
             if let Source::File { path } = &p.source {
-                by_path.insert(path.clone(), (p.id, p.local));
+                // a virtual copy shares its original's file: the path is the original's
+                if p.copy_of.is_none() || !by_path.contains_key(path.as_str()) {
+                    by_path.insert(path.clone(), (p.id, p.local, p.content_hash.clone()));
+                }
+                if p.local {
+                    local_sizes.insert(path.clone(), p.file_size);
+                }
             }
-            if let Some(h) = &p.content_hash {
+            // (a copy that was only browsed in Local isn't in the library)
+            if !p.local
+                && let Some(h) = &p.content_hash
+            {
                 by_hash.insert(h.clone(), Some(p.id));
             }
         }
@@ -814,6 +885,7 @@ impl ImportJob {
             lib_dir,
             copy_root,
             by_path,
+            local_sizes,
             by_hash,
             probe: s.media.file_probe.clone(),
             file_bytes: s.media.file_bytes.clone(),
@@ -861,9 +933,25 @@ impl ImportJob {
         let mode = self.mode;
         let mut out = Prepared { scanned: files.len(), items: Vec::new() };
         let mut todo = Vec::new();
+        // browsed files replaced since: probed again with `todo`, their records brought up to date as they join the library
+        let mut changed: HashMap<String, PhotoId> = HashMap::new();
         for f in files {
-            match self.by_path.get(f.as_str()).copied() {
-                Some((id, true)) if !opts.local => {
+            match self.by_path.get(f.as_str()).cloned() {
+                Some((id, true, hash)) if !opts.local => {
+                    if local_file_changed(&f, self.local_sizes.get(f.as_str()).copied().unwrap_or(0)) {
+                        changed.insert(f.clone(), id);
+                        todo.push(f);
+                        continue;
+                    }
+                    // a library photo with the same content comes first, and a file promoted earlier
+                    // (here or in a previous batch) counts as the library's from then on
+                    if let Some(h) = &hash
+                        && let Some(existing) = self.by_hash.get(h)
+                    {
+                        out.items.push(PreparedItem::Duplicate { path: f, existing: *existing, reason: "content", hash });
+                        self.done.fetch_add(1, Relaxed);
+                        continue;
+                    }
                     // a file that was only browsed (Local) joins the library when it is imported for real
                     if let Some(folder) = &opts.second_copy
                         && let Err(error) = copy_second_original(&f, folder, None)
@@ -872,11 +960,14 @@ impl ImportJob {
                         self.done.fetch_add(1, Relaxed);
                         continue;
                     }
-                    self.by_path.insert(f, (id, false));
-                    out.items.push(PreparedItem::Promote(id));
+                    if let Some(h) = &hash {
+                        self.by_hash.insert(h.clone(), Some(id));
+                    }
+                    self.by_path.insert(f, (id, false, hash));
+                    out.items.push(PreparedItem::Promote(id, None));
                     self.done.fetch_add(1, Relaxed);
                 }
-                Some((id, _)) => {
+                Some((id, _, _)) => {
                     out.items.push(PreparedItem::Duplicate { path: f, existing: Some(id), reason: "path", hash: None });
                     self.done.fetch_add(1, Relaxed);
                 }
@@ -973,19 +1064,60 @@ impl ImportJob {
                     entries.push(Entry::Done(PreparedItem::Duplicate { path, existing, reason: "content", hash: Some(h) }));
                     continue;
                 }
-                // the XMP sidecar (or a raw's embedded XMP), read before copying: its capture time files
+                // a browsed file replaced since it was browsed, and not a copy of what the library has: its record takes what the
+                // file is now (size, dimensions, content) as it joins the library
+                if let Some(id) = changed.remove(&path) {
+                    self.done.fetch_add(1, Relaxed);
+                    if let Some(folder) = &opts.second_copy
+                        && let Err(e) =
+                            copy_second_original(&path, folder, info.content_hash.as_deref().and_then(lightcraft_preview::ContentId::parse))
+                    {
+                        entries.push(Entry::Done(PreparedItem::Failed(path, format!("second copy: {e}"))));
+                        continue;
+                    }
+                    if let Some(h) = &info.content_hash {
+                        self.by_hash.insert(h.clone(), Some(id));
+                    }
+                    self.by_path.insert(path, (id, false, info.content_hash.clone()));
+                    entries.push(Entry::Done(PreparedItem::Promote(id, Some(Box::new(info)))));
+                    continue;
+                }
+                // the XMP sidecar (or a file's embedded XMP), read before copying: its capture time files
                 // and names the copy when the file itself has none
                 let raw = info.kind == MediaKind::Raw;
-                let packet = crate::sidecar::find_sidecar_for_import(&stems, self.naming, &path)
+                let has_embedded_xmp = raw || matches!(info.format.to_ascii_uppercase().as_str(), "JPEG" | "JPG" | "TIFF" | "TIF" | "PNG" | "WEBP");
+                let mut embedded_sidecar =
+                    info.xmp.as_deref().filter(|_| has_embedded_xmp).and_then(|x| match crate::sidecar::parse_sidecar(x, raw) {
+                        Ok(sc) => Some(sc),
+                        Err(e) => {
+                            log::warn!("import {path}: embedded XMP: {e}");
+                            None
+                        }
+                    });
+                // Embedded XMP on a rendered file (JPEG, TIFF, PNG, WebP) has develop adjustments
+                // already baked into the pixels; only raws/DNGs keep foreign develop settings from embedded XMP.
+                if !raw && let Some(sc) = &mut embedded_sidecar {
+                    sc.develop = None;
+                }
+                let external_sidecar = crate::sidecar::find_sidecar_for_import(&stems, self.naming, &path)
                     .and_then(|f| crate::sidecar::read_sidecar_text(&f))
-                    .or_else(|| info.xmp.clone().filter(|_| raw));
-                let sidecar = packet.and_then(|x| match crate::sidecar::parse_sidecar(&x, raw) {
-                    Ok(sc) => Some(sc),
-                    Err(e) => {
-                        log::warn!("import {path}: XMP: {e}");
-                        None
+                    .and_then(|x| match crate::sidecar::parse_sidecar(&x, raw) {
+                        Ok(sc) => Some(sc),
+                        Err(e) => {
+                            log::warn!("import {path}: XMP: {e}");
+                            None
+                        }
+                    });
+                // the sidecar wins for what it states; the file's own XMP fills in the rest
+                let sidecar = match (embedded_sidecar, external_sidecar) {
+                    (Some(mut embedded), Some(external)) => {
+                        embedded.override_with(external);
+                        Some(embedded)
                     }
-                });
+                    (Some(embedded), None) => Some(embedded),
+                    (None, Some(external)) => Some(external),
+                    (None, None) => None,
+                };
                 if info.captured.is_none() {
                     info.captured = sidecar.as_ref().and_then(|sc| sc.captured.clone());
                 }
@@ -1008,6 +1140,9 @@ impl ImportJob {
                         let mut q = Photo::new(PhotoId(0), Source::File { path: path.clone() }, &own, &info.format, 0, 0, &self.now);
                         q.captured = info.captured.clone();
                         q.meta = info.meta.clone();
+                        if let Some(sc) = &sidecar {
+                            crate::sidecar::merge_into(&mut q, sc, &self.now);
+                        }
                         let name = opts.rename.as_deref().filter(|t| !t.trim().is_empty()).map(|t| {
                             let n = crate::rename::expand(t, &q, self.seq);
                             self.seq += 1;
@@ -1183,144 +1318,6 @@ fn name_key(dir: &Path, name: &str) -> String {
 /// decoded twice and the DNG written (about 6× the file).
 fn copy_cost(file_size: u64, dng: bool) -> u64 {
     (16 << 20) + if dng { file_size.saturating_mul(6) } else { 0 }
-}
-
-#[cfg(test)]
-#[test]
-fn cancelled_import_releases_permit_wait_without_starting_copy() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc,
-    };
-    use std::time::Duration;
-    for workers in [1, 2] {
-        let permits = lightcraft_sysmem::HeavyJobs::new(1, 1024, || lightcraft_sysmem::MemoryNow { available: 4 << 30, rss: None });
-        let held = permits.try_admit(1).unwrap();
-        let cancel = AtomicBool::new(false);
-        let copies = Copies::new(workers, None, Arc::new(AtomicUsize::new(0)), &cancel, &permits);
-        let (finished, result) = mpsc::channel();
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                copies.run(&cancel, |copies| {
-                    copies.submit(CopyTask {
-                        root: PathBuf::new(),
-                        src: "must-not-read".into(),
-                        folders: vec![],
-                        name: None,
-                        hash: None,
-                        dng: false,
-                        cost: 1,
-                    });
-                });
-                finished.send(()).unwrap();
-            });
-            assert!(result.recv_timeout(Duration::from_millis(30)).is_err(), "the unrelated permit remains held");
-            cancel.store(true, Ordering::Relaxed);
-            result.recv_timeout(Duration::from_secs(2)).expect("cancel must finish without the unrelated job releasing its permit");
-        });
-        assert_eq!(copies.into_outcomes(), vec![CopyOutcome::Skipped]);
-        drop(held);
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn cancellation_keeps_later_completed_copies_and_prepared_moves_after_a_skipped_waiter() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    };
-    use std::time::{Duration, Instant};
-
-    let root = std::env::temp_dir().join(format!("li-import-cancel-hole-{}", uuid::Uuid::new_v4()));
-    let source = root.join("source");
-    let library = root.join("library");
-    let destination = library.join("Originals");
-    std::fs::create_dir_all(&source).unwrap();
-    let image = li_raster::Rgba8::filled(2, 2, [120, 30, 80, 255]);
-    let bytes = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&image), &Default::default()).unwrap();
-    for name in ["waiting.png", "copied.png", "moved.png"] {
-        std::fs::write(source.join(name), &bytes).unwrap();
-    }
-    let mut session = Session::new().with_fs();
-    session.open_library(&library, false).unwrap();
-    let info = ProbeInfo { format: "PNG".into(), width: 2, height: 2, file_size: bytes.len() as u64, ..Default::default() };
-
-    // One unrelated reservation leaves one byte of room. The earlier expensive copy must
-    // wait, while the later cheap copy can finish; this order is independent of scheduling.
-    let permits = lightcraft_sysmem::HeavyJobs::new(2, 2, || lightcraft_sysmem::MemoryNow { available: (1 << 30) + 2, rss: None });
-    let held = permits.try_admit(1).unwrap();
-    let cancel = AtomicBool::new(false);
-    let copies = Copies::new(2, None, Arc::new(AtomicUsize::new(0)), &cancel, &permits);
-    let mut completed_move = None;
-    copies.run(&cancel, |copies| {
-        for (name, cost) in [("waiting.png", 2), ("copied.png", 1)] {
-            copies.submit(CopyTask {
-                root: destination.clone(),
-                src: source.join(name).to_string_lossy().into_owned(),
-                folders: vec![],
-                name: None,
-                hash: None,
-                dng: false,
-                cost,
-            });
-        }
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Copies::lock(&copies.outcomes).get(1).is_none_or(Option::is_none) && Instant::now() < deadline {
-            std::thread::yield_now();
-        }
-        // A Move prepared before cancellation also remains a completed file effect after the
-        // skipped copy, as can happen when Move falls back to copying a symlink first.
-        completed_move = Some(crate::import_move::place(&source.join("moved.png"), &destination, "moved.png"));
-        cancel.store(true, Ordering::Relaxed);
-    });
-    let outcomes = copies.into_outcomes();
-    assert_eq!(outcomes[0], CopyOutcome::Skipped);
-    assert!(matches!(outcomes[1], CopyOutcome::Copied { .. }), "later copy must complete before cancellation: {outcomes:?}");
-    let placed = completed_move.unwrap().unwrap();
-    let entries = vec![
-        Entry::Copy(Box::new(PendingCopy {
-            task: 0,
-            path: source.join("waiting.png").to_string_lossy().into_owned(),
-            info: info.clone(),
-            sidecar: None,
-        })),
-        Entry::Copy(Box::new(PendingCopy {
-            task: 1,
-            path: source.join("copied.png").to_string_lossy().into_owned(),
-            info: info.clone(),
-            sidecar: None,
-        })),
-        Entry::Done(PreparedItem::Ready(Box::new(ReadyFile {
-            path: placed.src.to_string_lossy().into_owned(),
-            stored: placed.dst.to_string_lossy().into_owned(),
-            info,
-            sidecar: None,
-            placed: Some(placed),
-        }))),
-    ];
-    let mut prepared = Prepared { scanned: 3, items: Vec::new() };
-    append_completed_entries(entries, &outcomes, &mut HashMap::new(), &mut prepared.items);
-    assert_eq!(prepared.len(), 2);
-    let report = commit_prepared(&mut session, &ImportOptions { mode: ImportMode::Move, ..Default::default() }, "2026-10-16", prepared).unwrap();
-    assert_eq!(report.imported.len(), 2);
-    assert!(source.join("waiting.png").exists());
-    assert!(!destination.join("waiting.png").exists());
-    assert!(source.join("copied.png").exists(), "Copy keeps its source");
-    assert!(!source.join("moved.png").exists(), "the committed Move finishes normally");
-    for name in ["copied.png", "moved.png"] {
-        let path = destination.join(name);
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        assert!(
-            session.catalog.photos().any(|photo| matches!(&photo.source, Source::File { path: stored } if Path::new(stored) == path)),
-            "completed destination must be catalogued"
-        );
-    }
-    drop(held);
-    session.close_library().unwrap();
-    drop(session);
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1518,9 +1515,15 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
     let mut placed: Vec<crate::import_move::Placed> = Vec::new();
     // photos added by this batch, by content (a duplicate of a file earlier in the import names it)
     let mut new_hash: HashMap<String, PhotoId> = HashMap::new();
+    // browsed records brought up to date with their replaced files: their cached previews are stale
+    let mut stale: Vec<PhotoId> = Vec::new();
     for it in prepared.items {
         match it {
-            PreparedItem::Promote(id) => {
+            PreparedItem::Promote(id, fresh) => {
+                // the file was replaced since it was browsed: the record takes what it is now before it joins the library
+                if let Some(info) = &fresh {
+                    crate::cmd::convert::reload_ops(&s.catalog, id, info, &mut ops, &mut stale);
+                }
                 if s.catalog.photo(id).is_some_and(|p| p.local) {
                     ops.push(Op::SetLocal { id, local: false });
                 }
@@ -1529,7 +1532,10 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
             PreparedItem::Duplicate { path, existing, reason, hash } => {
                 let existing = existing.or_else(|| {
                     let h = hash?;
-                    new_hash.get(&h).copied().or_else(|| s.catalog.photos().find(|p| p.content_hash.as_deref() == Some(h.as_str())).map(|p| p.id))
+                    new_hash
+                        .get(&h)
+                        .copied()
+                        .or_else(|| s.catalog.photos().find(|p| !p.local && p.content_hash.as_deref() == Some(h.as_str())).map(|p| p.id))
                 });
                 let trashed = existing.filter(|id| s.catalog.photo(*id).is_some_and(|p| p.deleted));
                 match trashed {
@@ -1538,8 +1544,12 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                         if !report.restored.contains(&id.0) {
                             ops.push(Op::SetDeleted { id, deleted: false, deleted_at: None });
                             // matched by content from another path, and the file the record points
-                            // at is gone (moved, renamed): the photo follows the file
-                            if reason == "content" && trashed_file_is_gone(&s.catalog, id) {
+                            // at is gone (moved, renamed): the photo follows the file (not onto a
+                            // path another record holds, a file only browsed in Local)
+                            if reason == "content"
+                                && trashed_file_is_gone(&s.catalog, id)
+                                && !s.catalog.photos().any(|p| matches!(&p.source, Source::File { path: held } if *held == path))
+                            {
                                 ops.push(crate::cmd::missing::relink_op(id, &path));
                             }
                             report.restored.push(id.0);
@@ -1644,6 +1654,9 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
         placed.iter().for_each(crate::import_move::rollback);
         return Err(e);
     }
+    for id in stale {
+        s.media.forget(id);
+    }
     if opts.inherited_organization.is_some() && s.xmp.auto_write {
         s.auto_write_sidecars_for(&report.imported.iter().copied().map(PhotoId).collect::<Vec<_>>());
     }
@@ -1685,13 +1698,14 @@ fn finish_moves(s: &mut Session, placed: Vec<crate::import_move::Placed>, log0: 
     }
 }
 
-/// The current local time as ISO 8601 (`YYYY-MM-DDTHH:MM:SS`, UTC on targets without a clock
-/// offset); for [`Session::clock`] on native hosts.
+/// The current time as ISO 8601 (`YYYY-MM-DDTHH:MM:SS`) in the host's time zone, the local civil
+/// time every catalog date is in (UTC when the zone cannot be read); for [`Session::clock`] on
+/// native hosts (upstream lightcraft #2284).
 pub fn system_clock() -> String {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-        civil(secs)
+        lightcraft_catalog::dates::local_civil(secs)
     }
     #[cfg(target_arch = "wasm32")]
     {

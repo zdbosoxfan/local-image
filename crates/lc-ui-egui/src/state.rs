@@ -297,6 +297,8 @@ pub struct UiState {
     pub single_panel: bool,
     pub show_clipping: bool,
     pub histogram: bool,
+    /// Develop's vectorscope, under the histogram.
+    pub vectorscope: bool,
     #[serde(skip)]
     pub lights_out: u8,
     /// Soft proofing (S in the loupe): render as `proof` would hold the photo.
@@ -712,6 +714,7 @@ impl Default for UiState {
             single_panel: false,
             show_clipping: false,
             histogram: true,
+            vectorscope: false,
             lights_out: 0,
             soft_proof: false,
             proof: lightcraft_engine::pipeline::Proof { dest_warning: false, ..Default::default() },

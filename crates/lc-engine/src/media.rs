@@ -19,7 +19,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Weak};
 
-use li_raster::{Histogram, RgbFrame, Rgba8};
+use li_raster::{RgbFrame, Rgba8};
 use lightcraft_catalog::{MediaKind, Photo, PhotoId, Source};
 use lightcraft_develop::{DevelopSettings, Upright};
 use lightcraft_geom::Homography;
@@ -65,7 +65,10 @@ impl SettingsHashes {
 /// Bump when the pipeline's output changes, to invalidate cached thumbnails.
 // 26: Raw Processing defaults to Inpaint Opposed. `hash64` leaves `raw` out at its default, so a
 // raw that never picked a mode keeps its old settings hash while it now renders differently.
-pub const RENDER_CACHE_VERSION: u64 = 26;
+// 27: the default Look is Profile Curve, not Soft Film. `hash64` leaves `look` out at its default,
+// so a raw with a picked DCP that carries a curve keeps its hash while it now renders differently.
+// The Camera look follows a DNG's own profile curve under Automatic.
+pub const RENDER_CACHE_VERSION: u64 = 27;
 
 /// Thumbnails render at one of these long edges (so window/cell size changes reuse the cache).
 pub const THUMB_SIZES: [usize; 4] = [128, 256, 384, 512];
@@ -696,14 +699,13 @@ impl RenderJob {
             && let Some(img) = cache.get_at(self.cache_generation, *key)
         {
             let image = Arc::unwrap_or_clone(img);
-            let histogram = Histogram::of_srgb8(&image);
             return RenderResult {
                 request_id: self.request_id,
                 source_key: self.source_key,
                 photo: self.photo,
                 level: self.level,
                 key: self.key,
-                rendered: Ok(Rendered { image, histogram, deep: None }),
+                rendered: Ok(Rendered::stand_in(image)),
                 loaded: None,
                 quick: None,
                 proof_monitor: None,
@@ -752,6 +754,7 @@ impl RenderJob {
                 }
                 if let Some((cache, key)) = &self.view_cache
                     && self.request.quality == Quality::Full
+                    && !rendered.on_gpu()
                 {
                     cache.put_deferred_at(self.cache_generation, *key, Arc::new(rendered.image.clone()));
                 }
@@ -950,10 +953,7 @@ impl QuickJob {
             quick,
             proof_monitor: None,
         };
-        let rendered = |image: Rgba8| {
-            let histogram = Histogram::of_srgb8(&image);
-            Ok(Rendered { image, histogram, deep: None })
-        };
+        let rendered = |image: Rgba8| Ok(Rendered::stand_in(image));
         for (cache, k) in &self.cached {
             if let Some(img) = cache.get(*k) {
                 return done(rendered(Arc::unwrap_or_clone(img)), Some(QuickSource::Cached));
@@ -1443,7 +1443,8 @@ pub struct ProbeInfo {
     pub content_hash: Option<String>,
     /// Lens corrections embedded in the file (DNG opcodes).
     pub embedded_lens: Option<lightcraft_develop::EmbeddedLens>,
-    /// The file's embedded XMP packet (raw/DNG files), for develop settings stored inside the file.
+    /// The file's embedded XMP packet, with its Exif rating added when the packet states none (a packet of just that
+    /// rating when the file has none); read on import, where a rendered file's develop settings in it are left out.
     pub xmp: Option<String>,
     /// The file's Exif orientation, when it states one: how its stored pixels turn upright (`width` and `height` are
     /// the upright size).

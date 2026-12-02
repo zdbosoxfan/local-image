@@ -149,8 +149,36 @@ fn the_1_to_1_render_is_drawn_once_it_is_current() {
     assert_eq!(h.app.loupe_shown, Some((PhotoId(1), "detail")));
     h.app.session.execute("develop.set", &json!({"control": "light.exposure", "value": 0.3})).unwrap();
     h.step();
-    assert_eq!(h.app.loupe_shown, Some((PhotoId(1), "render")), "an edit shows the loupe render until the new 1:1 render is in");
+    assert_eq!(h.app.loupe_shown, Some((PhotoId(1), "detail")), "the 1:1 view holds while the loupe render has only the old edit");
     assert!(!h.app.renderer.is_pending(Slot::Detail), "no 1:1 render of the old settings is waited for");
+    work.finish(&mut h, Slot::Main, false);
+    assert_eq!(h.app.loupe_shown, Some((PhotoId(1), "render")), "the loupe render with the edit shows until the new 1:1 render is in");
+    assert!(work.last(Slot::Detail).is_some_and(|j| j.settings.light.exposure == 0.3));
+}
+
+/// A value field left open in the panel has the keys only until the pointer comes onto the
+/// photo: then a rating key rates the photo instead of going to the field.
+#[test]
+fn the_pointer_on_the_photo_takes_the_keys_back_from_a_panel_field() {
+    let (mut h, _work) = loupe(DevelopSettings::default(), Zoom::Fit, 1.0);
+    let rating = |h: &Headless| h.app.session.catalog.photo(PhotoId(1)).unwrap().rating;
+    let r = h.request("ui.clickWidget", json!({"id": "value:light.exposure"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    let key = |h: &mut Headless| {
+        let r = h.request("ui.key", json!({"key": "3"}), T);
+        assert_eq!(r["ok"], true, "{r}");
+        h.step();
+    };
+    key(&mut h);
+    assert_eq!(rating(&h), 0, "the open field has the keys");
+    let c = h.app.canvas_rect.unwrap().center();
+    let r = h.request("ui.move", json!({"x": c.x, "y": c.y}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    assert!(h.view.ctx.memory(|m| m.focused()).is_none());
+    key(&mut h);
+    assert_eq!(rating(&h), 3);
 }
 
 /// On a wide-gamut monitor the 1:1 view is drawn over a loupe render made in the monitor's space,
@@ -252,7 +280,7 @@ fn the_1_to_1_render_is_drawn_pixel_for_pixel() {
         let case = format!("{ppp}x {zoom}% {:?}", h.app.image_rect);
         assert_eq!(h.app.loupe_shown, Some((PhotoId(1), "detail")), "{case}");
         let tex = h.app.renderer.textures.get(&Slot::Detail).unwrap();
-        let (id, size) = (tex.tex.id(), tex.size);
+        let (id, size) = (tex.id(), tex.size);
         let meta = h.view.ctx.tex_manager().read().meta(id).map(|m| m.options);
         assert_eq!(meta.map(|o| o.magnification), Some(egui::TextureFilter::Nearest), "{case}: texels are not blended");
         let drawn = drawn_rect(&h, id).expect("the 1:1 texture is drawn");
@@ -286,7 +314,7 @@ fn a_split_wipe_keeps_both_halves_and_the_overlays_in_register() {
         h.step();
         work.finish(&mut h, Slot::Main, true);
         work.finish(&mut h, Slot::Before, true);
-        let tex = |slot| h.app.renderer.textures.get(&slot).unwrap().tex.id();
+        let tex = |slot| h.app.renderer.textures.get(&slot).unwrap().id();
         let after = drawn_rect(&h, tex(Slot::Main)).expect("the after view is drawn");
         let before = drawn_rect(&h, tex(Slot::Before)).expect("the before half is drawn");
         let case = format!("{before_after:?}: after {after:?}, before {before:?}");

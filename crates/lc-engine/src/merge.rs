@@ -1168,8 +1168,7 @@ mod tests {
             metadata: metadata.clone(),
         };
         let sensor = lightcraft_raw::write_dng(&mosaic, &lightcraft_raw::DngWriteOptions::default()).unwrap();
-        // Matrix Only: an installed Adobe DCP for this camera (macOS, Windows) would otherwise be
-        // picked automatically, and a DCP look keeps the image estimator.
+        // Matrix Only: the decode does not depend on which Adobe DCPs are installed (macOS, Windows).
         let matrix = crate::files::RawOptions { camera_profile: crate::dcp_profiles::selection_key("matrix"), ..Default::default() };
         assert!(crate::files::load_bytes_with(&sensor, 48, &matrix).unwrap().1.camera_noise.is_some(), "the camera has a noise table");
         let image = RgbFrame::from_fn(w, h, |x, _| [0.05 + 0.01 * x as f32; 3]);

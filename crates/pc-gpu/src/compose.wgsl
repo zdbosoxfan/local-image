@@ -433,11 +433,14 @@ fn bi_values(rgb: vec3<f32>) -> vec4<u32> {
 
 // Ordered positive-float bit comparisons decide hard sliders and split-ramp endpoints.
 // Only a split ramp's continuous interior uses floating division; it cannot flip inclusion.
+// In an 8-bit RGB document (`p0.y`) a split ramp counts both ends, 0 only below `lo`
+// (BlendRange::weight_8bit); at `lo` = 0 that end is -1, below every value.
 fn blend_ramp(lo: f32, hi: f32, bits: u32) -> f32 {
     if (hi <= lo) { return select(0.0, 1.0, bits >= bitcast<u32>(lo)); }
-    if (bits <= bitcast<u32>(lo)) { return 0.0; }
+    let lo_end = select(lo, lo - 1.0, op.p0.y > 0.5);
+    if (lo_end >= 0.0 && bits <= bitcast<u32>(lo_end)) { return 0.0; }
     if (bits >= bitcast<u32>(hi)) { return 1.0; }
-    return clamp((bitcast<f32>(bits) - lo) / (hi - lo), 0.0, 1.0);
+    return clamp((bitcast<f32>(bits) - lo_end) / (hi - lo_end), 0.0, 1.0);
 }
 
 fn blend_range(i: i32, bits: u32) -> f32 {
@@ -918,7 +921,7 @@ fn dither_noise(d: vec2<i32>) -> f32 {
     h = h ^ (h >> 15u);
     h = h * 0x2C1B3C6Du;
     h = h ^ (h >> 12u);
-    return f32(h & 0xFFFFu) / 65535.0;
+    return f32(h & 0xFFFFu) / 65536.0;
 }
 
 fn layer_texel(d: vec2<i32>) -> vec4<f32> {
@@ -1344,15 +1347,16 @@ fn fs_mglow(in: VOut) -> @location(0) vec4<f32> {
     return mout(m);
 }
 
-// Last step of a coverage map: p0 = (|A - B| (satin), 1 - v, contour (LUT row 0), × shape
-// (`layer_tex`)).
+// Last step of a coverage map: p0 = (|A - B| (satin), 1 - v (1 before the contour, 2 after it),
+// contour (LUT row 0), × shape (`layer_tex`)).
 @fragment
 fn fs_mfinish(in: VOut) -> @location(0) vec4<f32> {
     let p = local(in.pos);
     var v = textureLoad(tex_a, p, 0).r;
     if (op.p0.x > 0.5) { v = abs(v - textureLoad(tex_b, p, 0).r); }
-    if (op.p0.y > 0.5) { v = 1.0 - v; }
+    if (op.p0.y > 0.5 && op.p0.y < 1.5) { v = 1.0 - v; }
     if (op.p0.z > 0.5) { v = lut(0, v); }
+    if (op.p0.y > 1.5) { v = 1.0 - v; }
     // effects::noise: the fixed seed and document-coordinate hash are identical to Dissolve.
     // Apply after the contour and before the inner effect's shape gate; leave zero alone.
     if (op.p1.x > 0.0 && textureLoad(mask_tex, p, 0).r > 0.0) {
@@ -1409,7 +1413,7 @@ fn fs_mbevelshade(in: VOut) -> @location(0) vec4<f32> {
 }
 
 // One bevel shading value (`bevel_maps`' shade_into): highlight (p1.z = 0) or shadow amount for
-// height-gradient scale `depth`, times `region`, through the gloss contour.
+// height-gradient scale `depth`, times `region`, with the shading through the gloss contour.
 fn bevel_part(p: vec2<i32>, depth: f32, region: f32) -> f32 {
     let gx = (ra(p + vec2(1, 0)) - ra(p - vec2(1, 0))) * 0.5 * depth;
     let gy = (ra(p + vec2(0, 1)) - ra(p - vec2(0, 1))) * 0.5 * depth;
@@ -1417,14 +1421,16 @@ fn bevel_part(p: vec2<i32>, depth: f32, region: f32) -> f32 {
     let len = sqrt(n.x * n.x + n.y * n.y + 1.0);
     let shade = (n.x * op.p0.x + n.y * op.p0.y + n.z * op.p0.z) / len;
     let se = op.p0.w;
-    let k = shade - se;
+    var k = shade - se;
+    // effects::bevel_maps: the gloss contour maps the shading; a flat face's unmapped shading
+    // stays the neutral (#7360).
+    if (op.p1.w > 0.5) { k = lut(0, shade) - se; }
     var v = 0.0;
     if (op.p1.z > 0.5) {
         if (k <= 0.0) { v = clamp(-k / max(se, 1e-3), 0.0, 1.0) * region; }
     } else if (k > 0.0) {
         v = clamp(k / max(1.0 - se, 1e-3), 0.0, 1.0) * region;
     }
-    if (op.p1.w > 0.5) { v = lut(0, v); }
     return v;
 }
 

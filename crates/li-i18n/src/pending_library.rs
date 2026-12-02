@@ -178,6 +178,7 @@ pub const PENDING_LRC_UX_TRANSLATIONS: &[&str] = &[
 ];
 
 pub const PENDING_LIBRARY_UX_TRANSLATIONS: &[&str] = &[
+    "Keywords and presets apply to new files only, not to photos already in Local",
     "Check for Updates…",
     "Paused on battery",
     "CPU estimate: about {min}–{max} s (first run may take longer)",
@@ -303,4 +304,22 @@ pub const PENDING_LIBRARY_UX_TRANSLATIONS: &[&str] = &[
     "Photo ▸ Edit In… (⌘E) opens the photo in Compositing, linked to Develop. Name another application here (an app name on macOS, a program path elsewhere) to render a 16-bit TIFF copy, stack it with the original and open it there.",
     "Set Up Local AI…",
     "Better with the on-device model: Preferences › AI › On-device Tools",
+];
+
+/// Develop's Rendering block and its renamed rows awaiting translation.
+pub const PENDING_RENDERING_TRANSLATIONS: &[&str] = &[
+    "Rendering",
+    "Style",
+    "Styles",
+    "Browse Styles",
+    "Raw (Advanced)",
+    "Chromatic Adaptation",
+    "Lens Corrections",
+    "Rendering & Raw",
+    "More Methods",
+    "Fewer Methods",
+    "Lens Distortion",
+    "Lens Vignetting",
+    "Default tone for new photos",
+    "New raw photos use this tone; each photo can change it in Develop (Rendering › Tone).",
 ];

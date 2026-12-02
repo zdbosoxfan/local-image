@@ -575,14 +575,19 @@ fn place_decoded_with(s: &mut Session, name: &str, bytes: Vec<u8>, linked: Optio
     }
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let (cw, ch) = (d.doc.size.width as f64, d.doc.size.height as f64);
+    let doc_ppi = f64::from(d.doc.resolution_dpi);
     let fmt = d.doc.pixel_format();
     let src = ctx.stage(0.05, 0.8, "Decoding", |ctl| photocraft_io::import_with(name, &bytes, ctl)).map_err(|e| EngineError::Other(e.to_string()))?.document;
     ctx.check()?;
     let (w, h) = (src.size.width as f64, src.size.height as f64);
+    // A file at a higher resolution than the document keeps its physical size (300 ppi into 72 ppi
+    // comes in at 0.24), before the fit to the canvas, which only a file still larger than the
+    // canvas at that size gets.
+    let base = physical_scale(f64::from(src.resolution_dpi), doc_ppi);
     let scale = match f64_param(p, "scale") {
         Some(k) => (k / 100.0).max(1e-4),
-        None if p.get("fit").and_then(Value::as_bool) != Some(false) && (w > cw || h > ch) => (cw / w).min(ch / h),
-        None => 1.0,
+        None if p.get("fit").and_then(Value::as_bool) != Some(false) && (w * base > cw || h * base > ch) => (cw / w).min(ch / h),
+        None => base,
     };
     let center = match p.get("center").and_then(Value::as_array) {
         Some(c) if c.len() == 2 => (c[0].as_f64().unwrap_or(cw / 2.0), c[1].as_f64().unwrap_or(ch / 2.0)),
@@ -620,6 +625,13 @@ fn place_decoded_with(s: &mut Session, name: &str, bytes: Vec<u8>, linked: Optio
         Ok(id)
     })?;
     Ok(json!({"layer": id.0, "scale": scale * 100.0, "bounds": [dx, dy, dx + w * scale, dy + h * scale]}))
+}
+
+/// The scale that gives a file at `src_ppi` its physical size in a document at `doc_ppi`: below 1
+/// for a file at the higher resolution, else 1 (a file at a lower resolution, or with none stored,
+/// places at its pixel size).
+fn physical_scale(src_ppi: f64, doc_ppi: f64) -> f64 {
+    if doc_ppi > 0.0 && src_ppi > doc_ppi && src_ppi.is_finite() { doc_ppi / src_ppi } else { 1.0 }
 }
 
 fn place(s: &mut Session, p: &Value, linked: bool) -> Result<Value> {
@@ -868,6 +880,7 @@ impl OutputClaims {
 
 mod batch_actions;
 mod image_processor_formats;
+mod layer_export_plan;
 mod open_as_smart_object;
 
 use batch_actions::batch;
@@ -1038,14 +1051,21 @@ fn flatten_all_masks(s: &mut Session) -> Result<Value> {
 
 // Export
 
-fn layers_to_files(s: &mut Session, p: &Value) -> Result<Value> {
-    let cmd = "file.export.layersToFiles";
-    let dir = str_param(p, "dir", cmd).or_else(|_| str_param(p, "output", cmd))?.to_string();
+/// The `format` param (default png) of an export that writes one file per layer or artboard. It
+/// becomes the extension in each file name, so it must be one plain extension: `unknown.png`
+/// would name `<layer>.unknown.png` and write a PNG, and a `/` would leave the folder.
+pub(crate) fn extension_param(p: &Value, cmd: &str) -> Result<String> {
     let format = p.get("format").and_then(Value::as_str).unwrap_or("png").trim_start_matches('.').to_ascii_lowercase();
-    // The format becomes the file extension inside one file name: never a path.
     if format.is_empty() || !format.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err(EngineError::BadParams { cmd: cmd.into(), msg: "`format` must be a file extension such as png".into() });
     }
+    Ok(format)
+}
+
+fn layers_to_files(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "file.export.layersToFiles";
+    let dir = str_param(p, "dir", cmd).or_else(|_| str_param(p, "output", cmd))?.to_string();
+    let format = extension_param(p, cmd)?;
     let visible_only = p.get("visibleOnly").and_then(Value::as_bool).unwrap_or(true);
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let prefix = p.get("prefix").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| stem(&d.doc.name));
@@ -1053,19 +1073,10 @@ fn layers_to_files(s: &mut Session, p: &Value) -> Result<Value> {
     let prefix = if prefix.is_empty() { String::new() } else { sanitize(&prefix) };
     let doc = d.doc.clone();
     let mut files = Vec::new();
-    // Top-level layers (groups export merged), top to bottom like Photoshop's numbering. Every
-    // layer takes its panel-order number, even one skipped as hidden or as an adjustment, so a
-    // file keeps the same number whether Visible Layers Only is on or off.
-    for (i, l) in doc.layers.iter().rev().enumerate() {
-        if (!l.visible && visible_only) || matches!(l.content, LayerContent::Adjustment(_)) {
-            continue;
-        }
+    for planned in layer_export_plan::plan(&doc.layers, visible_only)? {
         let mut one = (*doc).clone();
-        let mut only = l.clone();
-        only.visible = true;
-        only.clipped = false;
-        one.layers = vec![only];
-        let path = join(&dir, &format!("{prefix}_{i:04}_{}.{format}", sanitize(&l.name)));
+        one.layers = vec![planned.isolated()];
+        let path = join(&dir, &format!("{prefix}_{}_{}.{format}", planned.number, sanitize(planned.name())));
         save_doc(&one, &path, SaveOpts::from_params(p, cmd)?)?;
         files.push(path);
     }
@@ -1412,6 +1423,14 @@ mod tests;
 #[cfg(test)]
 #[path = "file_cmds/open_as_smart_object_tests.rs"]
 mod open_as_smart_object_tests;
+
+#[cfg(test)]
+#[path = "file_cmds/place_resolution_tests.rs"]
+mod place_resolution_tests;
+
+#[cfg(test)]
+#[path = "file_cmds/layers_to_files_groups_tests.rs"]
+mod layers_to_files_groups_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

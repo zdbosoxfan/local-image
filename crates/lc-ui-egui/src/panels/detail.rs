@@ -17,9 +17,12 @@ use crate::theme::Tokens;
 use crate::widgets::register;
 
 pub(crate) mod guided;
+mod loupe_labels;
 mod pan;
 #[cfg(test)]
 mod tests_canvas_pan;
+#[cfg(test)]
+mod tests_crop_clip;
 #[cfg(test)]
 mod tests_film_label;
 #[cfg(test)]
@@ -290,7 +293,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // request renders: the loupe at display resolution (drafts during drags)
     let interacting = app.session.interaction.is_some();
     // render at the final size: a click-zoom animation only changes how the result is drawn
-    let want = crate::render::view_edge(target_rect.width().max(target_rect.height()) * ppp, max_edge, interacting);
+    let draft = interacting && !app.renderer.drafts_on_gpu(Slot::Main);
+    let want = crate::render::view_edge(target_rect.width().max(target_rect.height()) * ppp, max_edge, draft);
     let (rw, rh) = if aspect >= 1.0 { (want, (want as f32 / aspect) as usize) } else { ((want as f32 * aspect) as usize, want) };
     if let Some(job) = app.session.loupe_job(id, rw.max(8), rh.max(8), !crop_tool) {
         let job = if interacting { job.draft() } else { job };
@@ -342,6 +346,11 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         }),
         _ => None,
     };
+    // a hover that ends forgets its look, so the next hover never opens on an earlier one
+    if hover_key.is_none() && (app.renderer.textures.contains_key(&Slot::Hover) || app.renderer.is_pending(Slot::Hover)) {
+        app.renderer.cancel(Slot::Hover);
+        app.renderer.textures.remove(&Slot::Hover);
+    }
     // once this photo is on screen: prepare its neighbours in filmstrip order (source decoded and
     // kept, view render cached) so stepping to them is instant
     if !interacting && !app.renderer.is_pending(Slot::Main) && app.renderer.textures.get(&Slot::Main).is_some_and(|t| t.photo == id) {
@@ -397,7 +406,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             return ("none", r);
         };
         let at = pixel_rect(r, tex.size, ppp).unwrap_or(r);
-        p.image(tex.tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        p.image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         (what, at)
     };
     // soft proofing: a paper-white surround and the proof's name, as Lightroom shows it
@@ -425,19 +434,23 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     } else if let Some((_key, label)) = &hover_key
         && let Some(tex) = app.renderer.textures.get(&Slot::Hover).filter(|t| t.photo == id)
     {
-        p.image(tex.tex.id(), img_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        p.image(tex.id(), img_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         crate::widgets::image_badge(&p, img_rect.left_top() + vec2(8.0, 8.0), None, Some(label), img_rect.width() - 16.0);
         (shown, drawn) = ("hover", img_rect);
     } else {
         let main = draw(Slot::Main, img_rect);
-        (shown, drawn) = match app.renderer.textures.get(&Slot::Detail).filter(|t| !interacting && t.photo == id && Some(t.key) == detail_key) {
-            Some(tex) => {
-                let at = pixel_rect(img_rect, tex.size, ppp).unwrap_or(img_rect);
-                p.image(tex.tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                ("detail", at)
-            }
-            None => main,
-        };
+        // After an edit the 1:1 view holds until the loupe render with the edit lands: the old
+        // loupe render would be the same outgoing edit, only blurrier (Greycard note 057).
+        let hold = detail_key.is_some() && app.renderer.is_pending(Slot::Main) && app.loupe_shown == Some((id, "detail"));
+        (shown, drawn) =
+            match app.renderer.textures.get(&Slot::Detail).filter(|t| !interacting && t.photo == id && (hold || Some(t.key) == detail_key)) {
+                Some(tex) => {
+                    let at = pixel_rect(img_rect, tex.size, ppp).unwrap_or(img_rect);
+                    p.image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                    ("detail", at)
+                }
+                None => main,
+            };
         if shown == "none" {
             match app.renderer.failure(Slot::Main) {
                 Some(e) => {
@@ -461,7 +474,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         let mid = drawn.center().x;
         if let Some(tex) = app.renderer.textures.get(&Slot::Before).filter(|t| t.photo == id) {
             let left = Rect::from_min_max(drawn.min, pos2(mid, drawn.bottom()));
-            p.image(tex.tex.id(), left, Rect::from_min_max(pos2(0.0, 0.0), pos2(0.5, 1.0)), Color32::WHITE);
+            p.image(tex.id(), left, Rect::from_min_max(pos2(0.0, 0.0), pos2(0.5, 1.0)), Color32::WHITE);
         }
         p.line_segment([pos2(mid, drawn.top()), pos2(mid, drawn.bottom())], Stroke::new(1.5, Color32::WHITE));
     }
@@ -469,7 +482,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         let mid = drawn.center().y;
         if let Some(tex) = app.renderer.textures.get(&Slot::Before).filter(|t| t.photo == id) {
             let top = Rect::from_min_max(drawn.min, pos2(drawn.right(), mid));
-            p.image(tex.tex.id(), top, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 0.5)), Color32::WHITE);
+            p.image(tex.id(), top, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 0.5)), Color32::WHITE);
         }
         p.line_segment([pos2(drawn.left(), mid), pos2(drawn.right(), mid)], Stroke::new(1.5, Color32::WHITE));
     }
@@ -480,9 +493,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let map = CanvasMap::new(&frame, drawn);
     let resp = ui.interact(canvas, egui::Id::new("loupe"), Sense::click_and_drag());
     let panning = pan::middle_pan(app, ui, &resp, canvas, img_rect);
-    info_overlay(app, &p, canvas, &photo);
+    loupe_labels::info_overlay(app, &p, canvas, &photo);
     if !fullscreen {
-        filter_pill(app, ui, canvas);
+        loupe_labels::filter_pill(app, ui, canvas);
     }
     if app.ui.face_boxes {
         match region_overlay(ui, &p, &map, &photo, d.orientation) {
@@ -548,54 +561,6 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         ui.separator();
         super::grid::context_menu(app, ui, id);
     });
-}
-
-/// The info overlay at the canvas' top left (`view.infoOverlay`): file name with the capture date
-/// and size, or with the camera and exposure.
-fn info_overlay(app: &LightcraftApp, p: &egui::Painter, canvas: Rect, photo: &lightcraft_catalog::Photo) {
-    use crate::state::InfoOverlay;
-    let lines: Vec<String> = match app.ui.info_overlay {
-        InfoOverlay::Off => return,
-        InfoOverlay::Basic => {
-            let date = photo.captured.as_deref().unwrap_or(&photo.imported);
-            vec![photo.file_name.clone(), format!("{} · {} × {}", pretty_date(date), photo.width, photo.height)]
-        }
-        InfoOverlay::Exposure => {
-            let m = &photo.meta;
-            let mut exp = Vec::new();
-            if !m.shutter.is_empty() {
-                exp.push(format!("{} s", m.shutter));
-            }
-            if let Some(a) = m.aperture {
-                exp.push(format!("f/{a:.1}"));
-            }
-            if let Some(i) = m.iso {
-                exp.push(format!("ISO {i}"));
-            }
-            if let Some(f) = m.focal_mm {
-                exp.push(format!("{f:.0} mm"));
-            }
-            let camera = [m.camera.as_str(), m.lens.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ");
-            let mut v = vec![photo.file_name.clone()];
-            v.push(if exp.is_empty() { li_i18n::library::t("No exposure information").into() } else { exp.join("  ") });
-            if !camera.is_empty() {
-                v.push(camera);
-            }
-            v
-        }
-    };
-    let t = Tokens::get(p.ctx());
-    let mut y = canvas.top() + 12.0;
-    for (i, l) in lines.iter().enumerate() {
-        let font = if i == 0 { t.semibold(15.0) } else { t.font(12.5) };
-        let g = p.layout_no_wrap(l.clone(), font, Color32::WHITE);
-        let at = pos2(canvas.left() + 14.0, y);
-        // a soft shadow keeps the text readable on bright photos
-        p.galley(at + vec2(1.0, 1.0), g.clone(), Color32::from_black_alpha(200));
-        p.galley(at, g.clone(), Color32::WHITE);
-        y += g.size().y + 3.0;
-    }
-    register(p.ctx(), "canvas:infoOverlay", Rect::from_min_max(canvas.min, pos2(canvas.left() + 320.0, y)));
 }
 
 /// What the user did to a face box this frame.
@@ -727,34 +692,6 @@ fn region_overlay(
     edit
 }
 
-/// A small pill at the loupe's top left naming the active filters: the filmstrip and Next / Previous
-/// follow them, so a filter must never be invisible here. A click clears them all. It sits in the
-/// canvas margin, so the photo does not move.
-fn filter_pill(app: &mut LightcraftApp, ui: &mut egui::Ui, canvas: Rect) {
-    let chips = super::people_workspace::filter_chips(app);
-    if chips.is_empty() {
-        return;
-    }
-    let t = Tokens::get(ui.ctx());
-    let p = ui.painter_at(canvas);
-    let label = chips.iter().map(|c| c.label.as_str()).collect::<Vec<_>>().join("  ·  ");
-    let g = p.layout_no_wrap(li_i18n::tr_format!("Filtered: {label}", label = label), t.font(12.0), Color32::from_gray(225));
-    let w = (g.size().x + 40.0).min((canvas.width() - 24.0).max(60.0));
-    let r = Rect::from_min_size(canvas.min + vec2(12.0, 3.0), vec2(w, 20.0));
-    let resp = ui.interact(r, egui::Id::new("loupe-filter-pill"), Sense::click());
-    register(ui.ctx(), "loupe:filters", r);
-    p.rect_filled(r, 10.0, Color32::from_black_alpha(if resp.hovered() { 225 } else { 185 }));
-    let text_clip = Rect::from_min_max(r.min, pos2(r.right() - 24.0, r.max.y));
-    p.with_clip_rect(text_clip).galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, Color32::from_gray(225));
-    let (c, m) = (pos2(r.right() - 13.0, r.center().y), 3.0);
-    let cross = Stroke::new(1.3, if resp.hovered() { Color32::WHITE } else { Color32::from_gray(190) });
-    p.line_segment([c - vec2(m, m), c + vec2(m, m)], cross);
-    p.line_segment([c - vec2(m, -m), c + vec2(m, -m)], cross);
-    if resp.on_hover_text(li_i18n::library::t("Click to clear these filters")).clicked() {
-        let _ = app.run("library.clearFilter", json!({}));
-    }
-}
-
 /// A raw shown from its embedded JPEG (issue #10): a pill at the canvas' top centre saying so;
 /// hovering it explains (registered as `notice:previewOnly:loupe`).
 fn preview_only_pill(ui: &mut egui::Ui, canvas: Rect, reason: &str) {
@@ -776,12 +713,6 @@ fn preview_only_pill(ui: &mut egui::Ui, canvas: Rect, reason: &str) {
     ui.interact(r, egui::Id::new("preview-only-pill"), Sense::hover()).on_hover_text(crate::widgets::preview_only_explanation(reason));
 }
 
-/// `2026-09-30T12:00:00` → `2026-09-30 12:00`.
-fn pretty_date(iso: &str) -> String {
-    let d = iso.replacen('T', " ", 1);
-    d.get(..16).map(str::to_string).unwrap_or(d)
-}
-
 /// Size of the Navigator mini map (points).
 const NAV_W: f32 = 180.0;
 
@@ -798,7 +729,7 @@ fn navigator(app: &mut LightcraftApp, ui: &mut egui::Ui, canvas: Rect, img: Rect
     let p = ui.painter_at(canvas);
     p.rect_filled(frame.expand(5.0), 4.0, Color32::from_black_alpha(190));
     match tex {
-        Some(t) => p.image(t.tex.id(), frame, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE),
+        Some(t) => p.image(t.id(), frame, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE),
         None => p.rect_filled(frame, 0.0, Color32::from_gray(40)),
     };
     // the visible part of the photo, in normalized image coordinates
@@ -1108,6 +1039,13 @@ pub(crate) fn click_zoom_and_pan(app: &mut LightcraftApp, resp: &egui::Response,
 
 // crop
 
+/// A painter clipped to the loupe: zoomed in, the crop box reaches past it, and the filmstrip below
+/// shares this `ui` (upstream #3966: the box and its handles were painted over the filmstrip).
+fn loupe_painter(app: &LightcraftApp, ui: &egui::Ui) -> egui::Painter {
+    let clip = app.canvas_rect.map_or(ui.clip_rect(), |c| c.intersect(ui.clip_rect()));
+    ui.painter().with_clip_rect(clip)
+}
+
 fn crop_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, frame: &Frame, d: &DevelopSettings, id: PhotoId) {
     if app.ui.tool == "guidedUpright" {
         guided::guided_overlay(app, ui, resp, map, frame, d, id);
@@ -1128,7 +1066,7 @@ fn crop_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respons
     }
     let quad = frame_crop_quad(d, frame);
     let pts: Vec<Pos2> = quad.iter().map(|q| map.screen(*q)).collect();
-    let p = ui.painter();
+    let p = loupe_painter(app, ui);
     // darken outside the crop
     let img = map.rect;
     let shade = Color32::from_black_alpha(150);
@@ -2195,7 +2133,7 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
                 let [tw, th] = tex.size;
                 let s = (img_area.width() / tw as f32).min(img_area.height() / th as f32);
                 let fr = Rect::from_center_size(img_area.center(), vec2(tw as f32 * s, th as f32 * s));
-                p.image(tex.tex.id(), fr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                p.image(tex.id(), fr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                 if sel {
                     p.rect_stroke(fr, 0.0, Stroke::new(1.5, Color32::WHITE), StrokeKind::Outside);
                 }
@@ -2311,7 +2249,7 @@ fn straighten_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::R
     }
     let Some(Gesture::StraightenLine { a }) = app.gesture.clone() else { return };
     let Some(b) = resp.interact_pointer_pos().or(resp.hover_pos()) else { return };
-    let p = ui.painter();
+    let p = loupe_painter(app, ui);
     p.line_segment([a, b], Stroke::new(3.0, Color32::from_black_alpha(140)));
     p.line_segment([a, b], Stroke::new(1.5, Color32::WHITE));
     if resp.drag_stopped() {

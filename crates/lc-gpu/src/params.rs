@@ -98,10 +98,14 @@ const FIELDS: &[(&str, usize)] = &[
     ("TONE_HUE", 1),
     ("TONE_LUM", 1),
     ("TONE_SCENE_COMPRESSION", 1),
+    ("TONE_AGX", 1),
     // first row of a band dispatch (the kernel runs over rows Y0.., see `render`)
     ("Y0", 1),
     // 0: 8-bit preview, 1: also write exact 16-bit RGB, 2: linear float RGB.
     ("DEPTH", 1),
+    // The scopes' sample grid (`li_raster::scope::ScopeGrid`): stride (0: none), columns, and the
+    // word in `out` where the grid's encoded RGB floats start.
+    ("SCOPE", 3),
 ];
 
 /// `(name, index)` of every field (for the WGSL constants).
@@ -259,7 +263,7 @@ pub fn finish_block(fp: &FinishParams, masks: &[[f32; MASK_TERMS]], present: &Pr
         p.f("BALANCE", *balance);
     }
     p.f("SKIN", ops.skin);
-    p.fs("BANDH", lightcraft_pipeline::colorops::band_hues());
+    p.fs("BANDH", &lightcraft_pipeline::colorops::BAND_HUES);
 
     if let Some(v) = &fp.vig {
         p.b("VIG", true);
@@ -281,6 +285,7 @@ pub fn finish_block(fp: &FinishParams, masks: &[[f32; MASK_TERMS]], present: &Pr
     p.f("TONE_HUE", fp.tone.method().hue);
     p.b("TONE_LUM", fp.tone.method().luminance);
     p.b("TONE_SCENE_COMPRESSION", fp.tone.method().scene_compression);
+    p.b("TONE_AGX", fp.tone.method().agx);
     p.fs("OUT_M", fp.to_out.as_flattened());
     p.fs("OUT_Y", &fp.out_luma);
     let (trc, gamma) = fp.out_trc.code();

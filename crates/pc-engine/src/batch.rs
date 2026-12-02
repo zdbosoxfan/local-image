@@ -38,7 +38,11 @@ fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
 pub(crate) fn inputs(p: &Value, cmd: &str) -> Result<Vec<Input>> {
     let recurse = p.get("includeSubfolders").and_then(Value::as_bool).unwrap_or(false);
     match p.get("input").or_else(|| p.get("files")) {
-        Some(Value::Array(a)) => Ok(a.iter().filter_map(Value::as_str).map(Input::file).collect()),
+        Some(Value::Array(a)) => a
+            .iter()
+            .enumerate()
+            .map(|(i, v)| v.as_str().map(Input::file).ok_or_else(|| bad(cmd, format!("input file {} must be a path string", i + 1))))
+            .collect(),
         Some(Value::String(dir)) if recurse => list_images_recursive(dir),
         Some(Value::String(dir)) => Ok(crate::file_cmds::list_images(dir)?.into_iter().map(|path| Input::file(&path)).collect()),
         _ => Err(bad(cmd, "missing \"input\" (folder or array of files)")),

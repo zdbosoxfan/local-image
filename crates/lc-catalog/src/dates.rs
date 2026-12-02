@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 pub use crate::stacks::iso_seconds;
 use crate::{Catalog, PhotoId, SortKey};
 
-pub use li_i18n::calendar::{MONTHS, WEEKDAYS, civil, civil_from_days, display_time, group_label, normalize_iso, shift_iso, weekday};
+pub use li_i18n::calendar::{MONTHS, WEEKDAYS, civil, civil_from_days, display_time, group_label, local_civil, normalize_iso, shift_iso, weekday};
 
 /// Granularity of the grid's date headers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

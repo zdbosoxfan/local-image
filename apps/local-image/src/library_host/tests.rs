@@ -157,12 +157,12 @@ fn host_folder_service_deduplicates_limits_textures_and_preserves_catalog() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let id = service.entries[&path].id;
-    let texture = service.folder.as_ref().unwrap().renderer.thumb(id).unwrap().tex.id();
+    let texture = service.folder.as_ref().unwrap().renderer.thumb(id).unwrap().id();
     for _ in 0..5 {
         service.service(&ctx, &mut library, std::slice::from_ref(&request), None);
     }
     let folder = service.folder.as_ref().unwrap();
-    assert_eq!(folder.renderer.thumb(id).unwrap().tex.id(), texture);
+    assert_eq!(folder.renderer.thumb(id).unwrap().id(), texture);
     assert!(!folder.renderer.is_pending(Slot::Thumb(id)));
     assert_eq!(folder.renderer.thumb_textures(), 1);
     assert!(Arc::ptr_eq(&folder.session.media.rendered, &library.session.media.rendered));

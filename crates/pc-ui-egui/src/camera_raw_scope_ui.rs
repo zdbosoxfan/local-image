@@ -1,12 +1,9 @@
 //! Camera Raw scope interaction. View state is in UiState; filter edits still commit through
 //! the existing filter.cameraRaw command. Image analysis is cached per completed proxy revision.
 use crate::{camera_raw_ui::CameraRawDialog, state::CameraRawScopeState, theme::Tokens, widgets};
-use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, TextureHandle, pos2, vec2};
-use li_raster::histogram::clipping;
-use photocraft_algo::{
-    camera_raw::CameraRaw,
-    vectorscope::{HUES, SATURATIONS, Vectorscope},
-};
+use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, TextureHandle, pos2, vec2};
+use li_raster::{histogram::clipping, vectorscope::Vectorscope};
+use photocraft_algo::camera_raw::CameraRaw;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -164,7 +161,7 @@ impl CameraRawDialog {
         let hue_saturation = if vectorscope {
             let mut scope_rgb = [0.0; 3];
             if self.scope_transform.eval(&rgb, &mut scope_rgb).is_ok() && scope_rgb.iter().all(|x| x.is_finite()) {
-                let (h, s) = photocraft_algo::vectorscope::hue_saturation(scope_rgb.map(|x| x.clamp(0.0, 1.0)));
+                let (h, s) = li_raster::vectorscope::hue_saturation(scope_rgb.map(|x| x.clamp(0.0, 1.0)));
                 Some([h, s])
             } else {
                 None
@@ -434,53 +431,17 @@ fn graph(ui: &mut egui::Ui, d: &mut CameraRawDialog, view: &mut CameraRawScopeSt
     ui.painter().rect_stroke(rect, t.radius_sm, Stroke::new(1.0, t.field_border), egui::StrokeKind::Inside);
 }
 
-/// The cloud and pixel target use exactly the same orientation and saturation radius.
-fn scope_point(rect: Rect, red_right: bool, hue: f32, saturation: f32) -> Pos2 {
-    let radius = (rect.width().min(rect.height()) * 0.5 - 14.0).max(1.0);
-    let offset = if red_right { 0.0 } else { -100.0f32.to_radians() };
-    let angle = offset - hue * std::f32::consts::TAU;
-    rect.center() + vec2(angle.cos(), angle.sin()) * saturation * radius
-}
-
 fn vectorscope(ui: &mut egui::Ui, d: &mut CameraRawDialog, view: &mut CameraRawScopeState, height: f32) {
     d.ensure_scope(view.selected_region);
     let t = Tokens::get(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     context_menu(&response, d.selection.is_some(), view);
-    ui.painter().rect_filled(rect, t.radius_sm, t.histogram_background());
     d.scope.vectorscope_rect = Some(rect);
-    let center = rect.center();
-    let radius = (rect.width().min(rect.height()) * 0.5 - 14.0).max(1.0);
-    let point = |h: f32, s: f32| scope_point(rect, view.red_right, h, s);
-    for ring in [0.25, 0.5, 0.75, 1.0] {
-        ui.painter().circle_stroke(center, radius * ring, Stroke::new(0.7, t.text_faint.gamma_multiply(0.45)));
-    }
-    let mut mesh = egui::Mesh::default();
-    if let Some((_, _, _, data)) = &d.scope.cache {
-        let peak = data.counts.iter().copied().max().unwrap_or(1).max(1) as f32;
-        for (i, count) in data.counts.iter().enumerate().filter(|(_, c)| **c > 0) {
-            let h = (i / SATURATIONS) as f32 / HUES as f32;
-            let s = (i % SATURATIONS) as f32 / (SATURATIONS - 1) as f32;
-            let p = point(h, s);
-            let color = t.scope_hue(h, s).gamma_multiply(0.2 + 0.8 * (*count as f32 / peak).sqrt());
-            let dot = (radius / (SATURATIONS - 1) as f32).clamp(0.7, 3.0);
-            mesh.add_colored_rect(Rect::from_center_size(p, vec2(dot * 2.0, dot * 2.0)), color);
-        }
-    }
-    ui.painter().add(mesh);
-    for (i, label) in ["R", "Y", "G", "C", "B", "M"].iter().enumerate() {
-        let h = i as f32 / 6.0;
-        ui.painter().line_segment([center, point(h, 1.0)], Stroke::new(0.6, t.text_faint.gamma_multiply(0.4)));
-        ui.painter().circle_filled(point(h, 1.0), 2.0, t.scope_hue(h, 1.0));
-        ui.painter().text(point(h, 1.11), Align2::CENTER_CENTER, label, FontId::proportional(10.0), t.scope_hue(h, 1.0));
-    }
-    if !view.hide_skin_line {
-        ui.painter().line_segment([center, point(23.0 / 360.0, 1.0)], Stroke::new(1.0, t.text_dim));
-    }
+    li_ui_kit::vectorscope::paint(ui.painter(), rect, d.scope.cache.as_ref().map(|c| &c.3), view.red_right, !view.hide_skin_line, &t);
     if let Some(sample) = d.hover_sample(true)
         && let Some([h, saturation]) = sample.hue_saturation
     {
-        let at = point(h, saturation);
+        let at = li_ui_kit::vectorscope::point(rect, view.red_right, h, saturation);
         let painter = ui.painter().with_clip_rect(rect);
         for stroke in [Stroke::new(3.0, t.histogram_background()), Stroke::new(1.2, t.histogram_color(7))] {
             painter.circle_stroke(at, 5.0, stroke);

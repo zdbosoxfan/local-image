@@ -225,15 +225,6 @@ fn gamut_map_hsb_preserves_hue_and_brightness() {
 }
 
 #[test]
-fn ucs_hue_of_srgb_hue_finite_range() {
-    for deg in [0.0f64, 30.0, 60.0, 120.0, 180.0, 240.0, 300.0, 360.0] {
-        let h = ucs::ucs_hue_of_srgb_hue(deg);
-        assert!(h.is_finite(), "UCS hue for {deg} deg is not finite");
-        assert!((-PI..=PI).contains(&h), "UCS hue for {deg} deg out of range: {h}");
-    }
-}
-
-#[test]
 fn nan_inf_no_panic() {
     let lut = ucs::gamut_lut();
     let custom: [f32; ucs::GAMUT_N] = [0.5; ucs::GAMUT_N];

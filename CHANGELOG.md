@@ -8,6 +8,10 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Added
 
+- Develop has a fourth Look for raw photos, AgX: Blender's AgX with its Punchy look, where bright
+  saturated colours travel toward white as film does. Mid grey lands where Sigmoid puts it, the
+  sensor's clip reaches white, and Contrast, Whites and Blacks work as on the other looks; Hue
+  Preservation is hidden, since AgX keeps its own hue path.
 - Edit > Convert to Profile can dither 8-bit documents, so a change of profile that lands between
   whole 8-bit steps no longer bands smooth gradients. It is off by default and the same image
   always dithers the same way.
@@ -36,6 +40,24 @@ All notable changes to Local Image are recorded here. The format follows
 - Photos developed with a DNG camera profile (.dcp) that carries a hue/saturation map or look
   table stay on the GPU while you edit: white balance and the profile tables no longer copy the
   image back to the CPU, so dragging Exposure on such a photo is faster.
+- Develop: Highlights and Shadows follow the photo. Where they meet now tracks the frame's
+  average brightness (up to two stops either side of mid grey), so on a dark photo Highlights
+  reaches its brightest areas and on a bright one Shadows reaches its middle. A photo whose
+  average is mid grey looks as before; others, including existing edits, can change. A mask whose
+  own Highlights or Shadows plus its adjustment goes past 100 is held at 100, where it could
+  previously turn the tones over.
+- Color Calibration now starts from the White Balance section's balance, made in the camera's own
+  colour space, and adapts only from that white to its Illuminant, un-adapting with the same
+  CAT it adapts with. With the Illuminant at White Balance its adaptation leaves the picture as
+  White Balance renders it, whatever the Adaptation (Gamut Compression and Clip Negative RGB still
+  act), where it used to shift colours on turning it on. With Gamut Compression, Clip Negative
+  RGB or Full Bradford on, white is scaled back to its luminance after the adaptation, so another
+  Illuminant tints the picture without brightening or darkening it. Edits that use Color
+  Calibration may render differently.
+- The Color Mixer's bands sit at OkLab hues, and a pixel's band comes from the mean colour around
+  it, faded out toward grey, so noise in near-neutral areas no longer picks a band and speckles
+  under a band's Hue, Saturation or Luminance. Edits that use the Color Mixer or B&W Mix may render
+  differently.
 - Filter > Other > Frequency Separation now puts its Low and High Frequency layers in a
   "Frequency Separation" group above the source, in one undo step, and rebuilds the source
   exactly at 16 and 32 bits (within one level at 8 bits). It asks for a radius of 0.1 to 1000 px
@@ -50,12 +72,47 @@ All notable changes to Local Image are recorded here. The format follows
   Reconstruct. A raw's existing AI Denoise and AI mask results go stale once, because the source
   they were made from now decodes differently; run them again. AI Denoise and AI mask results of
   JPEGs and other rendered photos no longer depend on their unused Raw section.
+- Develop: a new Look, Profile Curve, is the default for raw photos. When you pick a camera
+  profile that carries its own tone curve (Adobe Standard and most other DCPs), that curve is the
+  base curve, read through the profile's own samples. With no picked profile, or one whose curve
+  is missing or the identity, it renders as Soft Film. Soft Film, the old default, was never
+  written to a photo's edit, so photos on it move to Profile Curve and change only where a DCP with
+  a curve is picked; photos set to Sigmoid or Camera keep them. Soft Film chosen from now on is
+  kept. The Settings > Import default look keeps the value it is set to.
 - Raw photos rebuild clipped highlights at the white balance you set instead of the camera's
   as-shot one, so a blown highlight stays white after a large correction (a tungsten shot set to
   daylight, say) instead of taking on a cast. Setting the white balance decodes the raw again;
   while you drag Temperature or Tint the preview keeps the earlier highlights until you let go.
   AI Denoise results are kept across white balance changes, with the highlights of the white they
   were made at.
+- Develop's Auto white balance reads the light from the edges between surfaces (grey-edge, adapted
+  from Greycard) instead of averaging the picture, and measures raws in camera space. A large
+  smooth area of one colour, such as a blue sky or a painted wall, no longer pulls the white
+  toward its own colour. Photos already set to Auto keep their stored numbers until Auto is
+  applied again; a picture with fewer than 300 usable pixels keeps its as-shot white.
+- Raw noise reduction runs before white balance and the camera profile's tables, so picking an
+  Adobe or embedded DNG camera profile keeps the camera's measured noise model instead of falling
+  back to estimating noise from the picture. Noise reduction of every photo now renders a little
+  differently, as does a film negative's, which is now reduced before the conversion. AI Remove
+  and Heal patches go in before noise reduction, so they are denoised like the rest of the photo
+  and now also take a fitted camera look.
+
+### Fixed
+
+- Layer styles render closer to Photoshop. A Bevel & Emboss gloss contour no longer washes a
+  bevelled shape's flat face white. An Inner Shadow and a Softer Inner Glow at Size 1 draw their
+  one-pixel edge instead of nothing. Satin's Invert flips the result after the contour. Stroke
+  Emboss can be picked in the Bevel & Emboss Style menu.
+- Blend If split sliders in 8-bit RGB documents fade over both ends of the split, as in Photoshop.
+- A group's layer effects update when a text layer inside it is rasterized.
+- A 100 % Dissolve fill or vector appearance no longer leaves about one pixel in 65,536 unpainted.
+- Brightness/Contrast beyond +/-110 Brightness matches Photoshop up to +/-150.
+
+### Fixed
+
+- Develop, Camera look: a DNG with its own camera profile (DJI drone DNGs, Lightroom-converted
+  DNGs) follows that profile's tone curve under the Automatic profile when the camera's JPEG gives
+  no curve, instead of a generic or maker curve. An identity curve still falls back to the maker's.
 
 ### Security
 

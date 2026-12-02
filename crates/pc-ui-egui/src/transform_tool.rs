@@ -130,6 +130,14 @@ fn corners(r: [f64; 4]) -> [[f64; 2]; 4] {
     [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]]
 }
 
+/// `v` rounded to the whole pixel when it is within 1e-9 px of it. Turning the box by sine and
+/// cosine leaves ~1e-13 px of noise on corners that belong on the grid, and the warp's edge
+/// coverage then keeps an extra empty row or column; a real sub-pixel move keeps its fraction.
+fn whole_if_noise(v: f64) -> f64 {
+    let whole = v.round();
+    if (v - whole).abs() < 1e-9 { whole } else { v }
+}
+
 /// Start Free Transform on the selected layers (or their selected pixels), or on the targeted
 /// unlinked layer mask, alpha channel or Quick Mask.
 pub fn begin(app: &mut PhotocraftApp, ctx: &egui::Context) -> Result<(), String> {
@@ -570,13 +578,14 @@ pub fn commit(app: &mut PhotocraftApp) {
     }
     let Some(t) = app.ui.transform.take() else { return };
     let layers = app.transform_preview.take().map_or_else(Vec::new, |p| p.layers);
+    let quad = t.quad.map(|p| p.map(whole_if_noise));
     if t.selection {
         let mut p = json!({"rect": t.rect, "interpolation": t.interpolation});
         match &t.warp {
             Some(w) if !w.is_identity() => p["warp"] = json!(w),
             Some(_) => return,
-            None if t.quad == corners(t.rect) => return,
-            None => p["quad"] = json!(t.quad),
+            None if quad == corners(t.rect) => return,
+            None => p["quad"] = json!(quad),
         }
         if let Err(e) = app.run("select.transformSelection", p) {
             app.ui.status = e;
@@ -594,10 +603,10 @@ pub fn commit(app: &mut PhotocraftApp) {
             app.run("edit.transform.warp", json!({"layer": t.layer, "rect": t.rect, "warp": w, "interpolation": t.interpolation}))
         }
     } else {
-        if t.quad == corners(t.rect) {
+        if quad == corners(t.rect) {
             return; // untouched: nothing to do and no history step; a ⌥⌘T copy or a place stays
         }
-        let mut p = json!({"layer": t.layer, "rect": t.rect, "quad": t.quad, "interpolation": t.interpolation});
+        let mut p = json!({"layer": t.layer, "rect": t.rect, "quad": quad, "interpolation": t.interpolation});
         if let Some(target) = t.target {
             p["target"] = target;
         }
@@ -1660,6 +1669,10 @@ fn rotate_about_pivot(app: &mut PhotocraftApp, da: f64) {
         [c[0] + x * cs - y * sn, c[1] + x * sn + y * cs]
     });
 }
+
+#[cfg(test)]
+#[path = "transform_rotate90_bounds_tests.rs"]
+mod transform_rotate90_bounds_tests;
 
 #[cfg(test)]
 mod tests {

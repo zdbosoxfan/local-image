@@ -2,11 +2,10 @@
 //! mixer, B&W mix, and 3-way colour grading; plus the camera-calibration matrix (scene linear).
 
 use std::f32::consts::{PI, TAU};
-use std::sync::OnceLock;
 
 use li_color::perceptual::{hsv_to_rgb, lab_to_lch, lch_to_lab, oklab_from_2020, oklab_to_2020};
 use li_color::{Mat3, REC2020, SRGB};
-use lightcraft_develop::{Calibration, DevelopSettings, MIXER_HUES, PointColor};
+use lightcraft_develop::{Calibration, DevelopSettings, PointColor};
 
 /// OkLCh hue angle (radians) of a pure sRGB colour with HSV hue `deg`.
 pub fn oklch_hue_of_srgb_hue(deg: f64) -> f32 {
@@ -16,11 +15,20 @@ pub fn oklch_hue_of_srgb_hue(deg: f64) -> f32 {
     lab_to_lch(oklab_from_2020(m))[2]
 }
 
-/// OkLCh hue (radians) of each colour-mixer band centre.
-pub fn band_hues() -> &'static [f32; 8] {
-    static H: OnceLock<[f32; 8]> = OnceLock::new();
-    H.get_or_init(|| MIXER_HUES.map(oklch_hue_of_srgb_hue))
-}
+/// OkLCh hue (radians, −π..π) of each colour-mixer band centre, red to magenta: Greycard's
+/// (`crates/greycard-edit/src/mixer.rs` `CENTERS`, GPL-3.0-or-later, see `docs/PORTS.md`), near the
+/// OkLab hues of the sRGB primaries and secondaries (red 29°, yellow 110°, green 142°, aqua 195°,
+/// blue 264°, magenta 328°), spread so each band has room, with orange where skin sits.
+pub const BAND_HUES: [f32; 8] = [
+    25f32.to_radians(),
+    60f32.to_radians(),
+    100f32.to_radians(),
+    140f32.to_radians(),
+    195f32.to_radians() - TAU,
+    265f32.to_radians() - TAU,
+    300f32.to_radians() - TAU,
+    335f32.to_radians() - TAU,
+];
 
 #[inline]
 fn wrap(a: f32) -> f32 {
@@ -30,7 +38,7 @@ fn wrap(a: f32) -> f32 {
 /// Partition-of-unity weights of hue `h` over the 8 bands (raised cosine between neighbours).
 #[inline]
 pub fn band_weights(h: f32) -> [f32; 8] {
-    let hues = band_hues();
+    let hues = &BAND_HUES;
     let mut w = [0.0f32; 8];
     for i in 0..8 {
         let a = hues[i];
@@ -337,7 +345,7 @@ mod tests {
             assert!((s - 1.0).abs() < 1e-4, "{i}: {s}");
         }
         // at a band centre, that band dominates
-        let w = band_weights(band_hues()[5]);
+        let w = band_weights(BAND_HUES[5]);
         assert!(w[5] > 0.99);
     }
 

@@ -340,7 +340,21 @@ mod tests {
 }
 
 #[cfg(test)]
+mod brush_flip_jitter_tests;
+#[cfg(test)]
+mod brush_noise_strength_tests;
+#[cfg(test)]
+mod brush_roundness_jitter_tests;
+#[cfg(test)]
+mod brush_size_fade_end_tests;
+#[cfg(test)]
+mod brush_spacing_elliptic_tip_tests;
+#[cfg(test)]
+mod brush_spacing_fade_size_tests;
+#[cfg(test)]
 mod brush_tests;
+#[cfg(test)]
+mod mixer_load_supply_tests;
 
 #[cfg(debug_assertions)]
 pub mod profiling;

@@ -699,7 +699,7 @@ fn noise_reduction_sees_the_raw_noise_under_vignetting_correction() {
     let mut fixed = frame.sample(&src, w, h);
     crate::denoise_sampled(&mut fixed, &frame, &s, src_long, ppl, &info);
     let mut reference = src.clone();
-    crate::local::denoise_source(&mut reference, &s, src_long, ppl, &info);
+    crate::local::denoise_source(&mut reference, &s, src_long, ppl, &info, info.camera_noise);
     let reference = reference.zip_map(&gain, |p, k| p.map(|v| v * k));
     // residual noise in a corner box and in the centre (the signal there is flat after the gain)
     let std = |img: &RgbFrame, x0: usize, y0: usize| {

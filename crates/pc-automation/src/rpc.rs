@@ -51,8 +51,13 @@ fn bad(msg: impl Into<String>) -> AutomationError {
     AutomationError::BadRequest(msg.into())
 }
 
-fn index_of(p: &Value) -> Option<usize> {
-    p.get("index").and_then(Value::as_u64).map(|i| i as usize)
+/// The optional `index` param: missing or null means the active document; anything else must be a
+/// non-negative integer (never silently fall back to the active document, which `doc.close` would close).
+fn index_of(p: &Value) -> Result<Option<usize>, AutomationError> {
+    match p.get("index") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_u64().and_then(|i| usize::try_from(i).ok()).map(Some).ok_or_else(|| bad("`index` must be a non-negative integer")),
+    }
 }
 
 fn str_of<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
@@ -97,6 +102,15 @@ impl Headless {
             }
             "doc.new" => self.command_run("file.new", p),
             "doc.save" => {
+                // A malformed Save As request must not become an implicit save to the stored path.
+                if !p.is_object() {
+                    return Err(bad("doc.save params must be an object"));
+                }
+                for key in ["path", "format"] {
+                    if p.get(key).is_some_and(|value| !value.is_null() && !value.is_string()) {
+                        return Err(bad(format!("`{key}` must be a string")));
+                    }
+                }
                 let tiff_bool = |key| photocraft_engine::file_cmds::tiff_bool_param(&p, key, "doc.save").map_err(|e| bad(e.to_string()));
                 let mut opts = photocraft_io::ExportOptions {
                     tiff_layers: p.get("tiffLayers").and_then(Value::as_bool).unwrap_or(false),
@@ -122,9 +136,9 @@ impl Headless {
                     }
                 }
                 let path = str_of(&p, "path").map(PathBuf::from);
-                self.save(index_of(&p), path.as_deref(), str_of(&p, "format"), &opts)
+                self.save(index_of(&p)?, path.as_deref(), str_of(&p, "format"), &opts)
             }
-            "doc.inspect" => self.inspect(index_of(&p)),
+            "doc.inspect" => self.inspect(index_of(&p)?),
             "doc.render" => {
                 let max = match p.get("maxSide") {
                     None => 1024,
@@ -132,7 +146,7 @@ impl Headless {
                         value.as_u64().and_then(|value| u32::try_from(value).ok()).ok_or_else(|| bad("maxSide must be an unsigned 32-bit integer"))?
                     }
                 };
-                let png = self.render_png(index_of(&p), max)?;
+                let png = self.render_png(index_of(&p)?, max)?;
                 match str_of(&p, "path") {
                     Some(path) => {
                         self.write_render(&PathBuf::from(path), &png)?;
@@ -145,10 +159,16 @@ impl Headless {
                 }
             }
             "doc.select" => {
-                let i = index_of(&p).ok_or_else(|| bad("doc.select needs `index`"))?;
+                let i = index_of(&p)?.ok_or_else(|| bad("doc.select needs `index`"))?;
                 self.select(i)
             }
-            "doc.close" => self.close(index_of(&p)),
+            "doc.close" => {
+                // A non-object would look like a missing index and close the active document.
+                if !p.is_object() {
+                    return Err(bad("doc.close params must be an object"));
+                }
+                self.close(index_of(&p)?)
+            }
             "batch" => self.batch(&p),
             "methods" => Ok(json!(METHODS)),
             other => Err(bad(format!("unknown method `{other}` (try `methods`)"))),
@@ -745,5 +765,69 @@ mod tests {
         assert_eq!(v["ok"], false);
         assert_eq!(v["error"], "authentication required");
         assert!(v.get("result").is_none());
+    }
+
+    #[test]
+    fn malformed_save_params_never_write_over_the_stored_file() {
+        let dir = std::env::temp_dir().join(format!("photocraft-rpc-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let layered = dir.join("layered.pcraft");
+        let h = session();
+        assert_eq!(respond(&h, r#"{"method":"doc.new","params":{"width":8,"height":8}}"#)["ok"], true);
+        let reply = respond(&h, &json!({"method": "doc.save", "params": {"path": layered}}).to_string());
+        assert_eq!(reply["ok"], true, "{reply}");
+        let saved = std::fs::read(&layered).unwrap();
+        assert_eq!(respond(&h, r#"{"method":"engine.execute","params":{"command":"layer.new.layer"}}"#)["ok"], true);
+        for params in [json!("out.png"), json!(["out.png"]), json!(5), json!({"path": 5}), json!({"path": ["out.png"]}), json!({"format": 7})] {
+            let reply = respond(&h, &json!({"method": "doc.save", "params": params}).to_string());
+            assert_eq!(reply["ok"], false, "{params}: {reply}");
+        }
+        assert_eq!(std::fs::read(&layered).unwrap(), saved, "a malformed request saved over the stored file");
+        // A null path still means the stored file.
+        let reply = respond(&h, r#"{"method":"doc.save","params":{"path":null}}"#);
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_ne!(std::fs::read(&layered).unwrap(), saved);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_document_index_is_rejected_not_the_active_document() {
+        let h = session();
+        for _ in 0..2 {
+            assert_eq!(respond(&h, r#"{"method":"doc.new","params":{"width":8,"height":8}}"#)["ok"], true);
+        }
+        let count = |h: &Mutex<Headless>| h.lock().unwrap().session_list()["documents"].as_array().unwrap().len();
+        for index in [json!("0"), json!(-1), json!(0.5), json!(true)] {
+            for method in ["doc.close", "doc.inspect", "doc.select"] {
+                let reply = respond(&h, &json!({"method": method, "params": {"index": index}}).to_string());
+                assert_eq!(reply["ok"], false, "{method} {index}: {reply}");
+                assert!(reply["error"].as_str().unwrap().contains("`index` must be a non-negative integer"), "{reply}");
+            }
+            assert_eq!(count(&h), 2, "index {index} closed a document");
+        }
+        // Null means "the active document", like a missing `index`.
+        assert_eq!(respond(&h, r#"{"method":"doc.inspect","params":{"index":null}}"#)["ok"], true);
+        // A valid index still closes that document.
+        let reply = respond(&h, r#"{"method":"doc.close","params":{"index":0}}"#);
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(count(&h), 1);
+    }
+
+    #[test]
+    fn close_params_that_are_not_an_object_close_nothing() {
+        let h = session();
+        for _ in 0..2 {
+            assert_eq!(respond(&h, r#"{"method":"doc.new","params":{"width":8,"height":8}}"#)["ok"], true);
+        }
+        let count = |h: &Mutex<Headless>| h.lock().unwrap().session_list()["documents"].as_array().unwrap().len();
+        for params in [json!([0]), json!(5), json!("x"), json!(true)] {
+            let reply = respond(&h, &json!({"method": "doc.close", "params": params}).to_string());
+            assert_eq!(reply["ok"], false, "{params}: {reply}");
+            assert_eq!(count(&h), 2, "params {params} closed a document");
+        }
+        // Null params still close the active document.
+        assert_eq!(respond(&h, r#"{"method":"doc.close","params":null}"#)["ok"], true);
+        assert_eq!(count(&h), 1);
     }
 }

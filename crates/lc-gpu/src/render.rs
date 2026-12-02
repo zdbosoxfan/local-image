@@ -5,7 +5,8 @@
 use std::sync::{Arc, Mutex};
 
 use li_raster::resample::Filter;
-use li_raster::{GrayFrame, Histogram, RgbFrame, Rgba8};
+use li_raster::scope::ScopeGrid;
+use li_raster::{GrayFrame, RgbFrame, Rgba8};
 use lightcraft_develop::DevelopSettings;
 use lightcraft_geom::Orientation;
 use lightcraft_pipeline::capture::CaptureParams;
@@ -26,6 +27,8 @@ pub struct GpuStages {
     source: Mutex<Option<Source>>,
     primary_dispatches: std::sync::atomic::AtomicUsize,
     stack_renders: Mutex<(usize, usize)>,
+    /// The last view draft rendered for display on the GPU ([`RenderRequest::to_texture`]).
+    view: Mutex<Option<wgpu::Texture>>,
 }
 
 type CapturedSource = (CaptureParams, Option<Arc<lightcraft_pipeline::ClipConfidence>>, Arc<Buf>);
@@ -215,10 +218,12 @@ impl GpuStages {
         total
     }
 
-    /// Drop everything (e.g. when memory is needed).
+    /// Drop everything (e.g. when memory is needed). A view texture on screen stays alive with
+    /// the frontend's reference.
     pub fn clear(&self) {
         self.lock().clear();
         *self.source.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.view.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     pub(crate) fn try_clear(&self) -> bool {
@@ -230,6 +235,9 @@ impl GpuStages {
         };
         entries.clear();
         *source = None;
+        if let Ok(mut view) = self.view.try_lock() {
+            *view = None;
+        }
         true
     }
 
@@ -964,6 +972,13 @@ pub fn render(
 
     // 5. per-pixel stage
     let (out, masks) = finish_pass(&mut cx, &prepared_lin, &prep, &plan, info, req, stage_masks, FinishMode::Display, fault, None);
+    if let Some(stages) =
+        stages.filter(|_| req.to_texture && req.depth == lightcraft_pipeline::OutputDepth::U8 && req.overlay == lightcraft_pipeline::Overlay::None)
+    {
+        let r = present(&mut cx, &out, w, h, req, stages);
+        lap("finish + present", &mut t, &mut cx);
+        return r;
+    }
     // the alpha a mask overlay shows: copied out before the readback below submits
     let overlay_mask = if let Some(skin) = req.overlay.skin(s).filter(|skin| skin.reference.is_some()) {
         Some(Ok(skin_range(&mut cx, &prepared_lin, skin, n, (s.light.exposure as f32).exp2())))
@@ -981,10 +996,7 @@ pub fn render(
             }
         })
     };
-    let words: Vec<u32> = cx.read(&out, output_words(req.depth) * n);
-    let data = words.iter().take(n).map(|p| p.to_le_bytes()).collect();
-    let deep = deep_image(&words[n..], w, h, req);
-    let image = Rgba8 { width: w, height: h, data };
+    let Output { image, deep, scope } = read_output(&mut cx, &out, w, h, req);
     lap("finish + readback", &mut t, &mut cx);
     if crate::ctx::failed() {
         return None;
@@ -997,8 +1009,8 @@ pub fn render(
         fail(FailKind::Fatal, format!("the GPU returned an incomplete image ({unwritten} of {n} pixels unwritten)"));
         return None;
     }
-    let histogram = Histogram::of_srgb8(&image);
-    lap("histogram", &mut t, &mut cx);
+    let (histogram, vectorscope) = li_raster::scope::scopes(&scope, req.space);
+    lap("scopes", &mut t, &mut cx);
     // An entirely black result (upstream work that did not run would give that too): redo it on
     // the CPU, which costs time only for the rare photo that really is black.
     if n >= 4096 && [&histogram.r, &histogram.g, &histogram.b].iter().all(|c| c.first() == Some(&histogram.total)) {
@@ -1019,7 +1031,7 @@ pub fn render(
         }
     });
     lightcraft_pipeline::visualize::apply(&mut image, req.overlay, &plan, overlay_mask.as_ref());
-    Some(Rendered { image, histogram, deep })
+    Some(Rendered { image, histogram, vectorscope, deep })
 }
 
 fn source_buffer(cx: &mut Cx<'_>, src: &Arc<RgbFrame>, capture: Option<CaptureParams>, stages: Option<&GpuStages>, info: &SourceInfo) -> Arc<Buf> {
@@ -1050,6 +1062,29 @@ fn output_depth(depth: lightcraft_pipeline::OutputDepth) -> u32 {
         lightcraft_pipeline::OutputDepth::F32Linear => 2,
     }
 }
+/// A final finish pass's readback: the 8-bit picture, the deep one if asked for, and the scope
+/// grid's display values (see the `SCOPE` parameter).
+struct Output {
+    image: Rgba8,
+    deep: Option<lightcraft_pipeline::DeepImage>,
+    scope: Vec<[f32; 4]>,
+}
+
+fn read_output(cx: &mut Cx<'_>, out: &Buf, w: usize, h: usize, req: &RenderRequest) -> Output {
+    let n = w * h;
+    let picture = output_words(req.depth) * n;
+    let words: Vec<u32> = cx.read(out, picture + 3 * ScopeGrid::new(w, h).len());
+    let (picture, scope) = words.split_at(picture.min(words.len()));
+    let image = Rgba8 { width: w, height: h, data: picture.iter().take(n).map(|p| p.to_le_bytes()).collect() };
+    let deep = deep_image(picture.get(n..).unwrap_or_default(), w, h, req);
+    Output { image, deep, scope: scope_samples(scope) }
+}
+
+/// The scope grid's display values from their encoded RGB floats.
+fn scope_samples(words: &[u32]) -> Vec<[f32; 4]> {
+    words.as_chunks::<3>().0.iter().map(|c| c.map(f32::from_bits)).map(|[r, g, b]| [r, g, b, 1.0]).collect()
+}
+
 fn deep_image(words: &[u32], w: usize, h: usize, req: &RenderRequest) -> Option<lightcraft_pipeline::DeepImage> {
     use lightcraft_pipeline::{DeepImage, DeepSamples, OutputDepth};
     let samples = match req.depth {
@@ -1065,23 +1100,31 @@ fn unwritten(data: &[[u8; 4]]) -> usize {
     data.chunks(4096).filter(|c| c.iter().fold(255u8, |a, p| a & p[3]) != 255).map(|c| c.iter().filter(|p| p[3] != 255).count()).sum()
 }
 
-/// The white-balanced, retouched, denoised image.
+/// The patched, denoised, white-balanced, retouched image (see
+/// [`lightcraft_pipeline::source_stage`] and [`lightcraft_pipeline::lin_cpu`]).
 fn linear(cx: &mut Cx<'_>, sampled: &Buf, info: &SourceInfo, plan: &Plan<'_>, host: &mut Host) -> Buf {
     let (w, h) = (plan.w, plan.h);
     let n = w * h;
     let s = &*plan.settings;
-    let img = if lightcraft_pipeline::lin_needs_cpu(s) || info.source_hue_sat.is_some() {
+    let patched = patch_stage(cx, sampled, plan);
+    let sampled = patched.as_ref().unwrap_or(sampled);
+    let scale = lightcraft_pipeline::detail::out_per_orig(plan.px_per_long, plan.src_long, info.sensor_scale);
+    let denoised = lightcraft_pipeline::detail::nr::nr_params(s, scale).map(|_| {
+        let copy = cx.copy(sampled);
+        denoise_sampled(cx, copy, plan, info)
+    });
+    let sampled = denoised.as_ref().unwrap_or(sampled);
+    let host_sampled = host.sampled.take().filter(|_| patched.is_none() && denoised.is_none());
+    if lightcraft_pipeline::lin_needs_cpu(s) || info.source_hue_sat.is_some() {
         crate::record_cpu_stage("linear stage");
-        // film negative conversion / defringe / spot removal: CPU
-        let mut img = match host.sampled.take() {
+        // film negative conversion / defringe / spot removal / the camera's tables: CPU
+        let mut img = match host_sampled {
             Some(i) => i,
             None => cx.read_rgb(sampled, w, h),
         };
         lightcraft_pipeline::lin_cpu(&mut img, info, plan);
         cx.gpu.upload(rgb_words(&img))
     } else {
-        let patched = patch_stage(cx, sampled, plan);
-        let sampled = patched.as_ref().unwrap_or(sampled);
         let m = local::wb_matrix_for(info, s);
         let mut p = vec![m.is_some() as u32];
         p.extend(m.unwrap_or_default().iter().flatten().map(|v| v.to_bits()));
@@ -1113,8 +1156,7 @@ fn linear(cx: &mut Cx<'_>, sampled: &Buf, info: &SourceInfo, plan: &Plan<'_>, ho
             map(cx, "redeye_k", n, &p, [Some(&out), None, None], &eyed);
             eyed
         }
-    };
-    denoise_sampled(cx, img, plan, info)
+    }
 }
 
 /// `lightcraft_pipeline::denoise_sampled`: noise reduction with the warp's vignetting gain divided
@@ -1124,7 +1166,7 @@ fn denoise_sampled(cx: &mut Cx<'_>, img: Buf, plan: &Plan<'_>, info: &SourceInfo
     let scale = lightcraft_pipeline::detail::out_per_orig(plan.px_per_long, plan.src_long, info.sensor_scale);
     let Some(wp) = plan.frame.warp.as_ref().filter(|wp| wp.has_gain() && lightcraft_pipeline::detail::nr::nr_params(&plan.settings, scale).is_some())
     else {
-        return denoise(cx, img, plan, info);
+        return denoise(cx, img, plan, info, info.camera_noise);
     };
     let (w, h) = (plan.w, plan.h);
     let o2t = plan.frame.out_to_oriented(w, h);
@@ -1141,24 +1183,24 @@ fn denoise_sampled(cx: &mut Cx<'_>, img: Buf, plan: &Plan<'_>, info: &SourceInfo
         out
     };
     let flat = by_gain(cx, &img, true);
-    let denoised = denoise(cx, flat, plan, info);
+    let denoised = denoise(cx, flat, plan, info, info.camera_noise);
     by_gain(cx, &denoised, false)
 }
 
-/// Native wavelet NR, including robust noise estimation and recursive band statistics.
-fn denoise(cx: &mut Cx<'_>, img: Buf, plan: &Plan<'_>, info: &SourceInfo) -> Buf {
+/// Native wavelet NR, including robust noise estimation and recursive band statistics, through
+/// the sensor model `calibration` when the pixels still follow it.
+fn denoise(
+    cx: &mut Cx<'_>,
+    img: Buf,
+    plan: &Plan<'_>,
+    info: &SourceInfo,
+    calibration: Option<lightcraft_pipeline::detail::nr::NoiseCalibration>,
+) -> Buf {
     use lightcraft_pipeline::detail::nr::*;
     let (w, h) = (plan.w, plan.h);
     let scale = lightcraft_pipeline::detail::out_per_orig(plan.px_per_long, plan.src_long, info.sensor_scale);
     let Some(p) = nr_params(&plan.settings, scale) else { return img };
-    if let Some(calibration) = local::noise_calibration(info, &plan.settings) {
-        denoise_native_with(cx, img, w, h, &p, Some(calibration))
-    } else {
-        denoise_native(cx, img, w, h, &p)
-    }
-}
-fn denoise_native(cx: &mut Cx<'_>, img: Buf, w: usize, h: usize, p: &lightcraft_pipeline::detail::nr::NrParams) -> Buf {
-    denoise_native_with(cx, img, w, h, p, None)
+    denoise_native_with(cx, img, w, h, &p, calibration)
 }
 #[derive(Clone)]
 enum NrTransform {
@@ -1899,6 +1941,10 @@ mod gamut_tests;
 #[path = "render_tests.rs"]
 mod tests;
 
+#[path = "present.rs"]
+mod present;
+use present::present;
+
 fn cache_key(v: impl std::hash::Hash) -> u64 {
     use std::hash::Hasher;
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2223,7 +2269,14 @@ fn finish_pass(
     if let Some(i) = crate::params::index("DEPTH") {
         p[i] = if final_output { output_depth(req.depth) } else { 0 };
     }
-    let out = cx.zeroed(n * if final_output { output_words(req.depth) } else { 3 });
+    let scope = final_output.then(|| ScopeGrid::new(w, h));
+    if let (Some(i), Some(grid)) = (crate::params::index("SCOPE"), scope) {
+        p[i..i + 3].copy_from_slice(&[grid.stride, grid.cols, n * output_words(req.depth)].map(|v| v as u32));
+    }
+    let out = cx.zeroed(match scope {
+        Some(grid) => n * output_words(req.depth) + 3 * grid.len(),
+        None => n * 3,
+    });
     if fault == Some(crate::Fault::Validation) {
         // a dispatch the device rejects (too many workgroups)
         cx.run("box_h", &[0; 5], &[Some(&aux), Some(&out)], [gpu.device.limits().max_compute_workgroups_per_dimension + 1, 1, 1]);
@@ -2387,7 +2440,7 @@ fn render_stack(
                 let scale = lightcraft_pipeline::detail::out_per_orig(plan.px_per_long, plan.src_long, info.sensor_scale);
                 if lightcraft_pipeline::detail::nr::nr_params(&d, scale).is_some() {
                     let copy = cx.copy(&q);
-                    q = Arc::new(denoise(cx, copy, &lp, info));
+                    q = Arc::new(denoise(cx, copy, &lp, info, local::noise_calibration(info, &lp.settings)));
                     lp.lin_key = cache_key((lp.lin_key, format!("{:?}", d.detail)));
                 }
                 if d.light.whites != 0.0 || d.light.blacks != 0.0 {
@@ -2468,22 +2521,19 @@ fn render_stack(
     let op = layer_plan(plan, DevelopSettings::default(), 0);
     let masks = finish_masks(cx, input, prep, &op, &mut Host::default(), info);
     let (out, _) = finish_pass(cx, input, prep, &op, info, req, masks, FinishMode::Output, fault, None);
-    let output_words = output_words(req.depth);
-    let words: Vec<u32> = cx.read(&out, output_words * n);
+    let Output { mut image, deep, scope } = read_output(cx, &out, w, h, req);
     if crate::ctx::failed() {
         return (None, keep, counts);
     }
-    let mut image = Rgba8 { width: w, height: h, data: words.iter().take(n).map(|p| p.to_le_bytes()).collect() };
     if unwritten(&image.data) > 0 {
         fail(FailKind::Fatal, "incomplete GPU layer stack".into());
         return (None, keep, counts);
     }
-    let deep = deep_image(&words[n..], w, h, req);
-    let histogram = Histogram::of_srgb8(&image);
+    let (histogram, vectorscope) = li_raster::scope::scopes(&scope, req.space);
     let overlay = overlay.as_ref().map(|b| cx.read_plane(b, w, h));
     let vp = Plan { settings: std::borrow::Cow::Borrowed(original), ..op };
     lightcraft_pipeline::visualize::apply(&mut image, req.overlay, &vp, overlay.as_ref());
-    (Some(Rendered { image, histogram, deep }), keep, counts)
+    (Some(Rendered { image, histogram, vectorscope, deep }), keep, counts)
 }
 
 /// Bound retained device state per output size. Preview prefixes fit this budget; large exports
@@ -2574,35 +2624,4 @@ fn skin_range(cx: &mut Cx<'_>, input: &Buf, skin: &lightcraft_develop::SkinTone,
     let out = cx.gpu.buffer(n);
     cx.run("p_skin_range", &p, &[Some(input), None, None, None, None, Some(&out)], groups1(n));
     out
-}
-
-#[cfg(test)]
-#[test]
-fn final_gpu_gaussian_host_taps_match_cpu_policy() {
-    // Check the existing conv_h/conv_v shader's centre/pair host layout without a device run.
-    // Device acceptance is intentionally deferred to the owner's merged run.
-    for sigma in [0.3, 0.5, 1.0, 2.0, 4.0] {
-        let taps = sampled_gaussian_taps(sigma);
-        let kernel = li_raster::blur::gaussian_kernel(sigma);
-        assert_eq!(taps, &kernel[kernel.len() / 2..]);
-        let mass = taps[0] + 2.0 * taps.iter().skip(1).sum::<f32>();
-        assert!((mass - 1.0).abs() < 1e-6);
-    }
-    assert!(sampled_gaussian_taps(0.5)[0] < 0.8);
-    assert_eq!(li_raster::blur::FINE_SIGMA, 2.0);
-}
-
-#[cfg(test)]
-#[test]
-fn develop_gaussian_host_plan_matches_cpu_policy() {
-    use li_raster::blur::{GaussianPlan, GaussianPolicy};
-    use lightcraft_pipeline::blur::plan;
-    assert_eq!(plan(0.3), GaussianPlan::Identity);
-    assert_eq!(plan(0.5), GaussianPlan::Boxes([1, 0, 0]));
-    assert_eq!(plan(0.8), GaussianPlan::Boxes([0, 0, 1]));
-    assert_eq!(plan(2.0), GaussianPlan::Boxes([1, 1, 2]));
-    for sigma in [0.0, 0.3, 0.5, 0.8, 1.0, 2.0, 4.0, 12.0] {
-        assert_eq!(plan(sigma), GaussianPolicy::Boxes.plan(sigma));
-    }
-    assert_eq!(GaussianPolicy::Sampled.plan(0.5), GaussianPlan::Sampled, "Library/editor default remains sampled");
 }

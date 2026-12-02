@@ -21,9 +21,18 @@ pub(super) fn edit(s: &mut Session, c: &str, label: &str, f: impl FnOnce(&mut De
     ok()
 }
 
-fn section_param(p: &Value, c: &str) -> Result<Section> {
-    let v = p.get("section").cloned().ok_or_else(|| bad(c, "missing `section`"))?;
-    serde_json::from_value(v).map_err(|e| bad(c, e.to_string()))
+/// `section`, or a header's `sections` reset as one step.
+fn sections_param(p: &Value, c: &str) -> Result<Vec<Section>> {
+    let parsed = match (p.get("section"), p.get("sections")) {
+        (Some(v), None) => serde_json::from_value(v.clone()).map(|s| vec![s]),
+        (None, Some(v)) => serde_json::from_value(v.clone()),
+        _ => return Err(bad(c, "give `section` or `sections`")),
+    };
+    match parsed {
+        Ok(list) if list.is_empty() => Err(bad(c, "`sections` is empty")),
+        Ok(list) => Ok(list),
+        Err(e) => Err(bad(c, e.to_string())),
+    }
 }
 
 fn groups_param(p: &Value, c: &str) -> Result<Option<Vec<SettingsGroup>>> {
@@ -71,18 +80,6 @@ fn edit_version(s: &mut Session, p: &Value, c: &str, label: &str, f: impl FnOnce
     f(v, ph.develop.clone());
     s.commit(label, Op::SetVersions { id, versions })?;
     ok()
-}
-
-/// What Reset returns photo `id` to: what import gave it (a raw's camera defaults, or its default
-/// preset's look), with As Shot labelled by the as-shot white balance the source reports now (a
-/// catalog made by an older inference may hold another).
-fn reset_base(s: &Session, id: PhotoId) -> Option<DevelopSettings> {
-    let mut base = s.catalog.photo(id)?.import_defaults();
-    if base.wb.mode == WbMode::AsShot {
-        let info = s.source_info(id);
-        (base.wb.temp, base.wb.tint) = (info.as_shot_temp, info.as_shot_tint);
-    }
-    Some(base)
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -175,7 +172,7 @@ pub fn specs() -> Vec<CommandSpec> {
         }),
         cmd!("develop.reset", "Reset Edits", ["Photo"], Some("Cmd+Shift+R"), "{ids?}", has_selection, |s, p| {
             let ids = s.targets(p)?;
-            let ops = ids.iter().filter_map(|id| reset_base(s, *id).and_then(|fresh| s.develop_op(*id, fresh, "Reset"))).collect();
+            let ops = ids.iter().filter_map(|id| s.reset_base(*id).and_then(|fresh| s.develop_op(*id, fresh, "Reset"))).collect();
             s.commit("Reset", Op::Batch { ops })?;
             ok()
         }),
@@ -184,13 +181,13 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Look",
             [],
             None,
-            "{look: adobe|sigmoid|camera, ids?} — the base rendition of raw photos (Adobe-like, darktable sigmoid, match the camera JPEG)",
+            "{look: profile|adobe|sigmoid|camera|agx, ids?} — the base rendition of raw photos (the picked camera profile's tone curve, Adobe-like, darktable sigmoid, match the camera JPEG, Blender AgX)",
             has_active,
             |s, p| {
                 const C: &str = "develop.look";
                 let name = str_param(p, "look").ok_or_else(|| bad(C, "missing look"))?;
-                let look =
-                    lightcraft_develop::Look::from_id(name).ok_or_else(|| bad(C, format!("unknown look `{name}` (adobe, sigmoid, camera)")))?;
+                let look = lightcraft_develop::Look::from_id(name)
+                    .ok_or_else(|| bad(C, format!("unknown look `{name}` (profile, adobe, sigmoid, camera, agx)")))?;
                 if p.get("ids").is_some() {
                     let ids = s.targets(p)?;
                     let ops: Vec<Op> = ids
@@ -200,15 +197,15 @@ pub fn specs() -> Vec<CommandSpec> {
                         .filter_map(|(id, d)| {
                             let mut d = (*d).clone();
                             d.look = look;
-                            s.develop_op(id, d, "Look")
+                            s.develop_op(id, d, "Tone")
                         })
                         .collect();
                     if !ops.is_empty() {
-                        s.commit("Look", Op::Batch { ops })?;
+                        s.commit("Tone", Op::Batch { ops })?;
                     }
                     return ok();
                 }
-                edit(s, C, "Look", |d| {
+                edit(s, C, "Tone", |d| {
                     d.look = look;
                     Ok(())
                 })
@@ -219,13 +216,17 @@ pub fn specs() -> Vec<CommandSpec> {
             "Reset Section",
             [],
             None,
-            "{section: light|curve|color|mixer|grading|effects|vignette|grain|detail|optics|geometry}",
+            "{section} or {sections: [section]}, sections as in develop.controls (whiteBalance, light, curve, color, …) — one undo step",
             has_active,
             |s, p| {
-                let sec = section_param(p, "develop.resetSection")?;
-                let base = reset_base(s, active(s, "develop.resetSection")?).unwrap_or_default();
-                edit(s, "develop.resetSection", &format!("Reset {}", sec.label()), |d| {
-                    d.reset_section_to(sec, &base);
+                let c = "develop.resetSection";
+                let sections = sections_param(p, c)?;
+                let base = s.reset_base(active(s, c)?).unwrap_or_default();
+                let label = format!("Reset {}", sections.iter().map(|s| s.label()).collect::<Vec<_>>().join(", "));
+                edit(s, c, &label, |d| {
+                    for &sec in &sections {
+                        d.reset_section_to(sec, &base);
+                    }
                     Ok(())
                 })
             }
@@ -234,7 +235,7 @@ pub fn specs() -> Vec<CommandSpec> {
             let c = str_param(p, "control").ok_or_else(|| bad("develop.resetControl", "missing control"))?.to_string();
             let spec = controls::find(&c).ok_or_else(|| bad("develop.resetControl", "unknown control"))?;
             let id = active(s, "develop.resetControl")?;
-            let (base, info) = (reset_base(s, id).unwrap_or_default(), s.source_info(id));
+            let (base, info) = (s.reset_base(id).unwrap_or_default(), s.source_info(id));
             edit(s, "develop.resetControl", spec.label, |d| {
                 let value = controls::get(&base, &c).unwrap_or(spec.default);
                 let other = match c.as_str() {
@@ -439,7 +440,7 @@ pub fn specs() -> Vec<CommandSpec> {
             if !crate::presets::PROFILES.iter().any(|x| x.id == id) && !s.lut_profiles.iter().any(|x| x.id == id) {
                 return Err(bad("develop.profile", format!("unknown profile `{id}`")));
             }
-            edit(s, "develop.profile", "Profile", |d| {
+            edit(s, "develop.profile", "Style", |d| {
                 d.profile.id = id.clone();
                 d.profile.amount = f64_or(p, "amount", d.profile.amount).clamp(0.0, 200.0);
                 Ok(())

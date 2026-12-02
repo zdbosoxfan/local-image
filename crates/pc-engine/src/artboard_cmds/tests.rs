@@ -85,6 +85,48 @@ fn from_layers_and_group_then_compose_clips() {
     }
 }
 
+/// Artboard from Group sizes the board to the group's visible layers: a hidden layer, or the
+/// layers of a hidden group inside, don't widen it but stay in it. A group whose layers are all
+/// hidden gets the canvas, as an empty group does.
+#[test]
+fn artboard_from_group_is_sized_by_the_visible_layers() {
+    // Above the Background: a red square, a hidden one, and a hidden group holding a third.
+    let mut s = session(8);
+    add_square(&mut s, Rect::new(10, 10, 20, 20), [1.0, 0.0, 0.0, 1.0]);
+    let hidden = add_square(&mut s, Rect::new(60, 50, 70, 60), [0.0, 0.0, 1.0, 1.0]);
+    add_square(&mut s, Rect::new(80, 0, 90, 5), [0.0, 1.0, 0.0, 1.0]);
+    let group_above_background = |s: &mut Session, hide: &[usize]| {
+        s.edit("group", |doc, active| {
+            let mut layers: Vec<Layer> = doc.layers.drain(1..).collect();
+            for &i in hide {
+                layers[i].visible = false;
+            }
+            doc.layers.push(Layer::group("Group", layers));
+            *active = Some(doc.layers[1].id);
+            Ok(doc.layers[1].id)
+        })
+        .unwrap()
+    };
+    s.edit("inner group", |doc, _| {
+        let inner = doc.layers.pop().unwrap();
+        let mut group = Layer::group("Inner", vec![inner]);
+        group.visible = false;
+        doc.layers.push(group);
+        Ok(())
+    })
+    .unwrap();
+    let g = group_above_background(&mut s, &[1]);
+    let r = s.execute("layer.new.artboardFromGroup", json!({"layer": g.0})).unwrap();
+    assert_eq!(r["rect"], json!([10, 10, 10, 10]));
+    assert_eq!(doc(&s).artboard_of(hidden), Some(g), "the hidden layer stays on the board");
+
+    let mut s = session(8);
+    add_square(&mut s, Rect::new(10, 10, 20, 20), [1.0, 0.0, 0.0, 1.0]);
+    let g = group_above_background(&mut s, &[0]);
+    let r = s.execute("layer.new.artboardFromGroup", json!({"layer": g.0})).unwrap();
+    assert_eq!(r["rect"], json!([0, 0, 100, 80]));
+}
+
 #[test]
 fn clear_artboard_guides_only_inside() {
     let mut s = session(8);
@@ -140,6 +182,25 @@ fn export_to_files_and_pdf() {
     let text = String::from_utf8_lossy(&bytes);
     assert_eq!(text.matches("/Type /Page ").count(), 2);
     assert_eq!(text.matches("/DCTDecode").count(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The format is one plain extension: `unknown.png` named `<board>.unknown.png` and wrote a PNG,
+/// and a `/` could leave the folder.
+#[test]
+fn artboard_export_format_must_be_one_plain_extension() {
+    let mut s = session(8);
+    add_square(&mut s, Rect::new(0, 0, 10, 10), [1.0, 0.0, 0.0, 1.0]);
+    s.execute("layer.new.artboardFromLayers", json!({"name": "Board"})).unwrap();
+    let dir = std::env::temp_dir().join(format!("photocraft-artboard-format-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.to_string_lossy().into_owned();
+    for format in ["unknown.png", "x.jpg", "../png", "png/x", "png ", ""] {
+        let r = s.execute("file.export.artboardsToFiles", json!({"dir": d, "format": format}));
+        assert!(matches!(r, Err(EngineError::BadParams { .. })), "{format:?}: {r:?}");
+    }
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -296,4 +357,29 @@ fn moving_a_layer_to_another_artboard_keeps_its_place_on_the_board() {
     let locked_at = content(&s);
     s.execute("layer.moveTo", json!({"layer": red.0, "target": a.0, "position": "into"})).unwrap();
     assert_eq!((doc(&s).artboard_of(red), content(&s)), (Some(a), locked_at), "a locked layer stays put");
+}
+
+/// #10258: with the active layer on an artboard (the board, or a layer inside it), Select All
+/// selects that board, as Photoshop does; with no artboard involved, the whole canvas.
+#[test]
+fn select_all_selects_the_active_artboard() {
+    let mut s = session(8);
+    add_square(&mut s, Rect::new(10, 10, 30, 30), [1.0, 0.0, 0.0, 1.0]);
+    let first = LayerId(s.execute("layer.new.artboardFromLayers", json!({"name": "Board"})).unwrap()["layer"].as_u64().unwrap());
+    s.execute("layer.artboard.set", json!({"width": 40, "height": 40})).unwrap();
+    let r = s.execute("layer.new.artboard", json!({"rect": [150, 10, 40, 40]})).unwrap();
+    let second = LayerId(r["layer"].as_u64().unwrap());
+    let selected = |s: &Session, x: i32, y: i32| doc(s).selection.as_ref().map_or(0.0, |m| m.sample_channel(x, y, 0));
+    let inner = doc(&s).layer(first).unwrap().children().and_then(|c| c.first()).map(|l| l.id).unwrap();
+    for (layer, inside, outside) in [(second, (155, 15), (15, 15)), (first, (15, 15), (155, 15)), (inner, (15, 15), (155, 15))] {
+        s.execute("layer.select", json!({"layer": layer.0, "mode": "replace"})).unwrap();
+        s.execute("select.all", json!({})).unwrap();
+        assert_eq!((selected(&s, inside.0, inside.1), selected(&s, outside.0, outside.1)), (1.0, 0.0), "{layer:?}");
+        assert_eq!(selected(&s, 100, 15), 0.0, "{layer:?}: not the gap between the boards");
+    }
+    // A document without artboards selects its whole canvas.
+    let mut plain = session(8);
+    plain.execute("select.all", json!({})).unwrap();
+    let (w, h) = (doc(&plain).size.width as i32, doc(&plain).size.height as i32);
+    assert_eq!((selected(&plain, 0, 0), selected(&plain, w - 1, h - 1)), (1.0, 1.0));
 }

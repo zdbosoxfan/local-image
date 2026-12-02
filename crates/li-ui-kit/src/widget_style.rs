@@ -25,6 +25,9 @@ pub const HEADER_CHEVRON_INSET: f32 = 30.0;
 pub const HEADER_CHEVRON_SIZE: f32 = 14.0;
 pub const HEADER_EYE_INSET: f32 = 34.0;
 pub const HEADER_EYE_SIZE: f32 = 18.0;
+/// The reset arrow sits one eye-width to the eye's left.
+pub const HEADER_RESET_INSET: f32 = 62.0;
+pub const HEADER_RESET_SIZE: f32 = 16.0;
 pub const ICON_CHROME_MAX_SIZE: f32 = 32.0;
 pub const DROPDOWN_HEIGHT: f32 = 420.0;
 pub const DROPDOWN_ARROW_OFFSET: Vec2 = vec2(-7.0, 1.0);

@@ -139,3 +139,83 @@ fn orient_map_matches_image_oriented() {
         }
     }
 }
+
+/// A view draft kept on the GPU shows exactly the pixels and scopes the readback path returns,
+/// for a width off the copy alignment.
+#[test]
+fn view_draft_texture_matches_readback() {
+    let gpu_device = crate::test_device().unwrap_or_else(|| panic!("real GPU required: {:?}", crate::unavailable_reason()));
+    let gpu = &*gpu_device;
+    let (w, h) = (1030, 1001);
+    let src = Arc::new(lightcraft_scenes::demo_library()[3].render(w, h));
+    let info = SourceInfo::default();
+    let mut s = DevelopSettings::default();
+    s.light.exposure = 0.4;
+    let req = RenderRequest { quality: lightcraft_pipeline::Quality::Draft, ..RenderRequest::fit(w, h) };
+    let stages = GpuStages::default();
+    let _scope = crate::ctx::RenderScope::new(gpu);
+    let errors = crate::ctx::ErrorScopes::push(gpu);
+    let read = render(gpu, &src, &info, &s, &req, None, None).expect("readback render");
+    let kept = render(gpu, &src, &info, &s, &RenderRequest { to_texture: true, ..req.clone() }, Some(&stages), None).expect("texture render");
+    assert!(kept.on_gpu() && !read.on_gpu());
+    assert_eq!((kept.image.width, kept.image.height), (read.image.width, read.image.height));
+    let (a, b) = (&kept.histogram, &read.histogram);
+    assert_eq!((&a.r, &a.g, &a.b, &a.luma, a.total), (&b.r, &b.g, &b.b, &b.luma, b.total));
+    assert!(kept.vectorscope == read.vectorscope, "the draft's vectorscope is the readback's");
+
+    let tex = stages.view_texture().expect("view texture");
+    let (tw, th) = (tex.width() as usize, tex.height() as usize);
+    let stride = tw.next_multiple_of(64);
+    let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (stride * th * 4) as u64,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut enc = gpu.encoder();
+    enc.copy_texture_to_buffer(
+        tex.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &staging,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride as u32 * 4), rows_per_image: None },
+        },
+        tex.size(),
+    );
+    gpu.submit([enc.finish()]);
+    staging.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap_or_else(|e| panic!("map: {e}")));
+    gpu.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap_or_else(|e| panic!("poll: {e}"));
+    let bytes = staging.slice(..).get_mapped_range().unwrap_or_else(|e| panic!("mapped range: {e:?}")).to_vec();
+    let shown: Vec<[u8; 4]> = bytes.as_chunks::<4>().0.chunks(stride).flat_map(|row| row[..tw].iter().copied()).collect();
+    assert!(shown == read.image.data, "the view texture holds the readback pixels");
+    assert!(errors.pop().is_none());
+    assert!(!crate::ctx::failed());
+}
+
+#[test]
+fn final_gpu_gaussian_host_taps_match_cpu_policy() {
+    // Check the existing conv_h/conv_v shader's centre/pair host layout without a device run.
+    // Device acceptance is intentionally deferred to the owner's merged run.
+    for sigma in [0.3, 0.5, 1.0, 2.0, 4.0] {
+        let taps = sampled_gaussian_taps(sigma);
+        let kernel = li_raster::blur::gaussian_kernel(sigma);
+        assert_eq!(taps, &kernel[kernel.len() / 2..]);
+        let mass = taps[0] + 2.0 * taps.iter().skip(1).sum::<f32>();
+        assert!((mass - 1.0).abs() < 1e-6);
+    }
+    assert!(sampled_gaussian_taps(0.5)[0] < 0.8);
+    assert_eq!(li_raster::blur::FINE_SIGMA, 2.0);
+}
+
+#[test]
+fn develop_gaussian_host_plan_matches_cpu_policy() {
+    use li_raster::blur::{GaussianPlan, GaussianPolicy};
+    use lightcraft_pipeline::blur::plan;
+    assert_eq!(plan(0.3), GaussianPlan::Identity);
+    assert_eq!(plan(0.5), GaussianPlan::Boxes([1, 0, 0]));
+    assert_eq!(plan(0.8), GaussianPlan::Boxes([0, 0, 1]));
+    assert_eq!(plan(2.0), GaussianPlan::Boxes([1, 1, 2]));
+    for sigma in [0.0, 0.3, 0.5, 0.8, 1.0, 2.0, 4.0, 12.0] {
+        assert_eq!(plan(sigma), GaussianPolicy::Boxes.plan(sigma));
+    }
+    assert_eq!(GaussianPolicy::Sampled.plan(0.5), GaussianPlan::Sampled, "Library/editor default remains sampled");
+}

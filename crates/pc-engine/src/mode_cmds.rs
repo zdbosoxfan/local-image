@@ -16,6 +16,7 @@ use photocraft_geom::Affine;
 use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
+use crate::canvas_geom::Turn;
 use crate::commands::CommandSpec;
 use crate::{EngineError, Result, Session};
 
@@ -66,6 +67,25 @@ fn rotate_arbitrary(s: &mut Session, p: &Value) -> Result<Value> {
     };
     if deg.rem_euclid(360.0).abs() < 1e-9 {
         return Ok(json!({"width": s.active().map(|d| d.doc.size.width), "height": s.active().map(|d| d.doc.size.height)}));
+    }
+    // A quarter or half turn moves pixels exactly, as Image Rotation's own commands do, instead of
+    // resampling. Artboard documents keep the general path.
+    let turn = match deg.rem_euclid(360.0) {
+        90.0 => Some(Turn::Cw90),
+        180.0 => Some(Turn::Rotate180),
+        270.0 => Some(Turn::Ccw90),
+        _ => None,
+    };
+    if let Some(turn) = turn
+        && s.active().is_some_and(|st| !st.doc.has_artboards())
+    {
+        let size = s.edit("Rotate Canvas", |doc, _| {
+            doc.selection = None;
+            crate::canvas_geom::turn_canvas(doc, turn)?;
+            doc.guides = Default::default();
+            Ok(doc.size)
+        })?;
+        return Ok(json!({"width": size.width, "height": size.height}));
     }
     let bg = s.tools.background;
     let interp = Interp::parse(str_or(p, "interpolation", "bicubic")).map_err(|e| bad(CMD, e))?;
@@ -205,6 +225,10 @@ fn indexed_color(s: &mut Session, p: &Value) -> Result<Value> {
         let mut px = composite(doc, !transparency);
         let has_clear = transparency && px.iter().any(|q| q[3] < 0.5);
         let mut pal = quantize::build_palette(&px, kind, if has_clear { colors.saturating_sub(1).max(2) } else { colors }, forced).map_err(|e| bad(CMD, e))?;
+        // Exact must reserve one palette slot for clear pixels.
+        if kind == PaletteKind::Exact && has_clear && pal.len() >= 256 {
+            return Err(bad(CMD, "Exact with transparency needs 255 or fewer opaque palette colours plus one transparent entry"));
+        }
         let transparent = if has_clear && pal.len() < 256 {
             pal.push([255, 255, 255]);
             Some(pal.len() - 1)
@@ -504,3 +528,7 @@ pub fn display_document(doc: &Document) -> Option<Document> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "mode_cmds/rotate_canvas_right_angle_tests.rs"]
+mod rotate_canvas_right_angle_tests;

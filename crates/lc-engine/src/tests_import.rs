@@ -14,8 +14,12 @@ pub(crate) fn temp_dir(tag: &str) -> std::path::PathBuf {
 }
 
 /// A small procedural PNG (distinct per seed).
-fn write_png(path: &Path, seed: u8) {
-    let (w, h) = (48usize, 32usize);
+pub(crate) fn write_png(path: &Path, seed: u8) {
+    write_png_sized(path, seed, 48, 32);
+}
+
+/// [`write_png`] of another size: a replaced file is noticed by its size, as probes kept from a scan are.
+pub(crate) fn write_png_sized(path: &Path, seed: u8, w: usize, h: usize) {
     let data: Vec<[u8; 4]> = (0..w * h).map(|i| [(i % w * 5) as u8, (i / w * 7) as u8, seed, 255]).collect();
     let img = li_raster::Rgba8 { width: w, height: h, data };
     let bytes = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&img), &lightcraft_codecs::EncodeMeta::default()).unwrap();
@@ -23,7 +27,7 @@ fn write_png(path: &Path, seed: u8) {
     std::fs::write(path, bytes).unwrap();
 }
 
-fn ids(v: &Value, key: &str) -> usize {
+pub(crate) fn ids(v: &Value, key: &str) -> usize {
     v[key].as_array().map(Vec::len).unwrap_or(0)
 }
 
@@ -125,6 +129,35 @@ fn civil_dates() {
     assert_eq!(crate::import::civil(0), "1970-01-01T00:00:00");
     assert_eq!(crate::import::civil(951_782_400), "2000-02-29T00:00:00");
     assert_eq!(crate::import::civil(1_790_000_000), "2026-09-21T14:13:20");
+}
+
+/// Upstream lightcraft #2284: the session clock and the "in the last N days" rules read the host's
+/// zone, like capture dates, not UTC. Each zone runs in a child process with its own `TZ`.
+#[test]
+fn the_system_clock_is_local_time() {
+    const CHILD: &str = "LC_CLOCK_TZ_CHILD";
+    let secs = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    if let Ok(hours) = std::env::var(CHILD) {
+        let before = secs();
+        let stamps = [crate::import::system_clock(), lightcraft_catalog::rules::now()];
+        let after = secs();
+        for t in stamps {
+            let local = lightcraft_catalog::dates::iso_seconds(&t).unwrap();
+            let in_zone = hours.split(',').map(|h| h.parse::<i64>().unwrap() * 3600).any(|o| (before + o..=after + o).contains(&local));
+            assert!(in_zone, "{t} is not UTC{hours} h");
+        }
+        return;
+    }
+    for (zone, hours) in [("UTC0", "0"), ("EST5EDT,M3.2.0,M11.1.0", "-5,-4"), ("JST-9", "9")] {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests_import::the_system_clock_is_local_time"])
+            .env("TZ", zone)
+            .env(CHILD, hours)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && stdout.contains("1 passed"), "{zone}: {stdout}{}", String::from_utf8_lossy(&out.stderr));
+    }
 }
 
 #[test]
@@ -565,6 +598,11 @@ fn folders_rename_and_move_with_their_photos() {
     let id = s.active().unwrap();
     assert!(s.execute("folder.rename", &json!({"path": a.to_string_lossy(), "name": "Taken"})).is_err(), "name taken");
     assert!(s.execute("folder.rename", &json!({"path": a.to_string_lossy(), "name": "a/b"})).is_err());
+    // named through '..', the folder would be renamed on disk with no photo relinked
+    let alias = root.join("Trip").join("..").join("Trip").to_string_lossy().to_string();
+    assert!(s.execute("folder.rename", &json!({"path": alias, "name": "Alias"})).is_err(), "even named through '..'");
+    assert!(s.execute("folder.move", &json!({"path": alias, "into": root.join("Archive").to_string_lossy()})).is_err());
+    assert!(a.join("one.png").exists() && !root.join("Alias").exists() && !root.join("Archive").exists());
     let r = s.execute("folder.rename", &json!({"path": a.to_string_lossy(), "name": "Italy 2026"})).unwrap();
     assert_eq!(r["relinked"], 1);
     let b = root.join("Italy 2026");
@@ -1313,6 +1351,9 @@ fn the_library_folder_is_protected_from_folder_move_however_its_path_is_spelled(
     let err = s.execute("folder.move", &params).unwrap_err().to_string();
     assert!(err.contains("library's own folders"), "{err}");
     assert!(lib.is_dir() && !root.join("elsewhere/alias").exists());
+    let dotted = json!({"path": lib.join("..").join("library").to_string_lossy(), "into": root.join("elsewhere").to_string_lossy()});
+    assert!(s.execute("folder.move", &dotted).is_err(), "even named through '..'");
+    assert!(lib.is_dir());
     drop(s);
     let _ = std::fs::remove_dir_all(&root);
 }

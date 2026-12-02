@@ -317,9 +317,9 @@ fn crop(app: &mut LightcraftApp, ui: &mut Ui, photo: PhotoId, bounds: [f32; 4], 
         && let Some(tex) = app.renderer.variant(job)
     {
         if round {
-            paint_round(ui, r, tex.tex.id());
+            paint_round(ui, r, tex.id());
         } else {
-            ui.painter().image(tex.tex.id(), r, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), egui::Color32::WHITE);
+            ui.painter().image(tex.id(), r, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), egui::Color32::WHITE);
         }
     }
 }
@@ -715,7 +715,7 @@ fn photo(app: &mut LightcraftApp, ui: &mut Ui, id: PhotoId, size: egui::Vec2) ->
         if let Some(job) = app.session.variant_job(id, &settings, size.x.max(size.y) as usize)
             && let Some(tex) = app.renderer.variant(job)
         {
-            ui.painter().image(tex.tex.id(), fit, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), egui::Color32::WHITE);
+            ui.painter().image(tex.id(), fit, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), egui::Color32::WHITE);
         }
         return fit;
     }

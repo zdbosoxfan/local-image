@@ -42,6 +42,10 @@ serde_json = { workspace = true }
 log = { workspace = true }
 rayon = { workspace = true }
 
+# Draws Develop's view drafts from the GPU renderer's texture (it shares the window's device).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+egui-wgpu = { version = "0.36", default-features = false }
+
 [dev-dependencies]
 photocraft-cms = { workspace = true }
 li-gpu = { workspace = true }
