@@ -1239,7 +1239,7 @@ fn a_people_find_that_fails_lets_its_part_go() {
     h.step();
     assert!(h.app.ui.mask.choosing.is_none(), "the part waits for nothing");
     assert!(develop(&h).masks[0].components.is_empty());
-    assert_ne!(status(&h), "Finding the people…");
+    assert_eq!(status(&h), "", "the status line no longer says the people are being found");
 }
 
 /// A People find that ends while a slider is dragged keeps its part waiting (the results wait for
