@@ -1070,7 +1070,7 @@ fn linear(cx: &mut Cx<'_>, sampled: &Buf, info: &SourceInfo, plan: &Plan<'_>, ho
     let (w, h) = (plan.w, plan.h);
     let n = w * h;
     let s = &*plan.settings;
-    let img = if lightcraft_pipeline::lin_needs_cpu(s) || info.camera_profile.is_some() || info.source_hue_sat.is_some() {
+    let img = if lightcraft_pipeline::lin_needs_cpu(s) || info.source_hue_sat.is_some() {
         crate::record_cpu_stage("linear stage");
         // film negative conversion / defringe / spot removal: CPU
         let mut img = match host.sampled.take() {
@@ -1087,6 +1087,16 @@ fn linear(cx: &mut Cx<'_>, sampled: &Buf, info: &SourceInfo, plan: &Plan<'_>, ho
         p.extend(m.unwrap_or_default().iter().flatten().map(|v| v.to_bits()));
         let out = cx.gpu.buffer(n * 3);
         map(cx, "wb_k", n, &p, [Some(sampled), None, None], &out);
+        let out = match local::ProfileStage::of(info, s) {
+            Some(stage) => {
+                let (p, entries) = stage.gpu_words();
+                let tables = cx.gpu.upload(&entries);
+                let profiled = cx.gpu.buffer(n * 3);
+                map(cx, "profile_tables", n, &p, [Some(&out), Some(&tables), None], &profiled);
+                profiled
+            }
+            None => out,
+        };
         let out = if let Some(cal) = lightcraft_pipeline::colorcal::of(info, s).filter(|c| !c.is_linear()) {
             let calibrated = cx.gpu.buffer(n * 3);
             map(cx, "colour_cal", n, &cal.gpu_words(), [Some(&out), None, None], &calibrated);
