@@ -1036,14 +1036,21 @@ fn flatten_all_masks(s: &mut Session) -> Result<Value> {
 
 // Export
 
-fn layers_to_files(s: &mut Session, p: &Value) -> Result<Value> {
-    let cmd = "file.export.layersToFiles";
-    let dir = str_param(p, "dir", cmd).or_else(|_| str_param(p, "output", cmd))?.to_string();
+/// The `format` param (default png) of an export that writes one file per layer or artboard. It
+/// becomes the extension in each file name, so it must be one plain extension: `unknown.png`
+/// would name `<layer>.unknown.png` and write a PNG, and a `/` would leave the folder.
+pub(crate) fn extension_param(p: &Value, cmd: &str) -> Result<String> {
     let format = p.get("format").and_then(Value::as_str).unwrap_or("png").trim_start_matches('.').to_ascii_lowercase();
-    // The format becomes the file extension inside one file name: never a path.
     if format.is_empty() || !format.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err(EngineError::BadParams { cmd: cmd.into(), msg: "`format` must be a file extension such as png".into() });
     }
+    Ok(format)
+}
+
+fn layers_to_files(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "file.export.layersToFiles";
+    let dir = str_param(p, "dir", cmd).or_else(|_| str_param(p, "output", cmd))?.to_string();
+    let format = extension_param(p, cmd)?;
     let visible_only = p.get("visibleOnly").and_then(Value::as_bool).unwrap_or(true);
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let prefix = p.get("prefix").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| stem(&d.doc.name));

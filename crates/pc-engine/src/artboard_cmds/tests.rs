@@ -143,6 +143,25 @@ fn export_to_files_and_pdf() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The format is one plain extension: `unknown.png` named `<board>.unknown.png` and wrote a PNG,
+/// and a `/` could leave the folder.
+#[test]
+fn artboard_export_format_must_be_one_plain_extension() {
+    let mut s = session(8);
+    add_square(&mut s, Rect::new(0, 0, 10, 10), [1.0, 0.0, 0.0, 1.0]);
+    s.execute("layer.new.artboardFromLayers", json!({"name": "Board"})).unwrap();
+    let dir = std::env::temp_dir().join(format!("photocraft-artboard-format-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.to_string_lossy().into_owned();
+    for format in ["unknown.png", "x.jpg", "../png", "png/x", "png ", ""] {
+        let r = s.execute("file.export.artboardsToFiles", json!({"dir": d, "format": format}));
+        assert!(matches!(r, Err(EngineError::BadParams { .. })), "{format:?}: {r:?}");
+    }
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Upstream f360cb0b (#6613): each artboard gets its own output even when names are identical or
 /// collide after sanitizing or case folding, and each file holds that board's pixels.
 #[test]
