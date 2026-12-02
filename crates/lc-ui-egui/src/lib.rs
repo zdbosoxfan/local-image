@@ -50,6 +50,8 @@ pub mod widgets;
 #[cfg(test)]
 mod tests_ai;
 #[cfg(test)]
+mod tests_ai_masks;
+#[cfg(test)]
 mod tests_curve;
 #[cfg(test)]
 mod tests_develop_a;
