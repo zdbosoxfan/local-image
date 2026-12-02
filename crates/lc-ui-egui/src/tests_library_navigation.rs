@@ -427,10 +427,7 @@ fn library_navigation_held_original_draws_before_then_returns_to_edit() {
     for (slot, color) in [(Slot::Main, egui::Color32::RED), (Slot::Before, egui::Color32::BLUE)] {
         let pixels = Arc::new(egui::ColorImage::filled([60, 40], color));
         let tex = h.view.ctx.load_texture(format!("oracle-{slot:?}"), pixels.clone(), egui::TextureOptions::NEAREST);
-        h.app
-            .renderer
-            .textures
-            .insert(slot, Tex { key: 0, photo: PhotoId(1), tex, size: [60, 40], histogram: None, vectorscope: None, ms: 0., quick: None, pixels: Some(pixels) });
+        h.app.renderer.textures.insert(slot, Tex::uploaded(0, PhotoId(1), tex, [60, 40], Some(pixels)));
     }
     let pixel = |h: &Harness| {
         let c = h.app.canvas_rect.unwrap().center();

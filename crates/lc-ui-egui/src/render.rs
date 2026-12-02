@@ -81,7 +81,10 @@ pub enum Slot {
 pub struct Tex {
     pub key: u64,
     pub photo: PhotoId,
-    pub tex: egui::TextureHandle,
+    /// The uploaded image (none while the slot has shown only drafts drawn from the GPU).
+    handle: Option<egui::TextureHandle>,
+    /// What is drawn: the uploaded image, or the GPU texture of the last draft ([`Renderer::set_wgpu`]).
+    id: egui::TextureId,
     pub size: [usize; 2],
     pub histogram: Option<Histogram>,
     pub vectorscope: Option<Vectorscope>,
@@ -90,6 +93,28 @@ pub struct Tex {
     pub quick: Option<QuickSource>,
     /// CPU copy of the pixels (only with [`Renderer::keep_pixels`]; for headless screenshots).
     pub pixels: Option<std::sync::Arc<egui::ColorImage>>,
+}
+
+impl Tex {
+    /// A slot's uploaded image.
+    pub fn uploaded(key: u64, photo: PhotoId, handle: egui::TextureHandle, size: [usize; 2], pixels: Option<Arc<egui::ColorImage>>) -> Tex {
+        Tex { key, photo, id: handle.id(), handle: Some(handle), size, histogram: None, vectorscope: None, ms: 0.0, quick: None, pixels }
+    }
+
+    pub fn id(&self) -> egui::TextureId {
+        self.id
+    }
+
+    /// The uploaded image, unless only GPU drafts were shown.
+    pub fn handle(&self) -> Option<&egui::TextureHandle> {
+        self.handle.as_ref()
+    }
+}
+
+/// How a finished render reaches the screen.
+enum Shown {
+    Upload(Arc<egui::ColorImage>),
+    Gpu(egui::TextureId),
 }
 
 /// Runs render jobs outside this thread's job pool (the browser build: Web Workers, each with its
@@ -124,6 +149,7 @@ struct DisplayResult {
 /// (a stand-in from an old cache can be larger than the GPU takes).
 fn fit_texture(mut result: RenderResult, max_side: usize) -> RenderResult {
     if let Ok(r) = &mut result.rendered
+        && !r.on_gpu()
         && r.image.width.max(r.image.height) > max_side
     {
         let f = r.image.map(|p| p.map(|v| f32::from(v) / 255.0));
@@ -147,7 +173,7 @@ fn texture_options(slot: Slot, size: [usize; 2], max_side: usize) -> egui::Textu
 /// the monitor, unless it is a soft proof already encoded for it. `display_key` is the key of the
 /// monitor setting the conversion belongs to.
 fn display_result(result: RenderResult, display: Option<&CanvasDisplay>, display_key: u64) -> DisplayResult {
-    let color = result.rendered.as_ref().ok().map(|r| {
+    let color = result.rendered.as_ref().ok().filter(|r| !r.on_gpu()).map(|r| {
         let img = &r.image;
         let bytes = img.as_bytes();
         let bytes = if let Some(d) = display.filter(|d| !d.is_identity() && result.proof_monitor != Some(d.monitor.content_hash())) {
@@ -230,6 +256,13 @@ pub struct Renderer {
     /// Since when nothing has been pending, and whether the GPU pool was trimmed since.
     #[cfg(not(target_arch = "wasm32"))]
     idle: Option<(std::time::Instant, bool)>,
+    /// The window's renderer: with it, interactive drafts are drawn from the GPU render's texture
+    /// instead of read back and uploaded.
+    #[cfg(not(target_arch = "wasm32"))]
+    wgpu: Option<egui_wgpu::RenderState>,
+    /// Slot → the view texture its drafts are drawn from, and its id with the window's renderer.
+    #[cfg(not(target_arch = "wasm32"))]
+    gpu_views: HashMap<Slot, (egui_wgpu::wgpu::Texture, egui::TextureId)>,
 }
 
 /// After this long without renders the GPU renderer's pool of recycled buffers is freed.
@@ -282,11 +315,86 @@ impl Renderer {
             frame: 0,
             #[cfg(not(target_arch = "wasm32"))]
             idle: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            wgpu: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            gpu_views: HashMap::new(),
         }
     }
 }
 
 impl Renderer {
+    /// Draw interactive drafts from the GPU renderer's texture through the window's renderer `rs`
+    /// (the host's `wgpu_render_state`); kept once given.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_wgpu(&mut self, rs: Option<&egui_wgpu::RenderState>) {
+        if self.wgpu.is_none() {
+            self.wgpu = rs.cloned();
+        }
+    }
+
+    /// Whether `slot`'s drafts are drawn from the GPU render's texture, on a monitor that takes
+    /// its pixels as they are. They then need not be smaller than the view.
+    pub fn drafts_on_gpu(&self, slot: Slot) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            interactive_slot(slot)
+                && self.offload.is_none()
+                && !self.keep_pixels
+                && self.display_for(slot).is_none_or(|d| d.is_identity())
+                && self.wgpu.as_ref().is_some_and(|rs| lightcraft_engine::gpu::enabled() && lightcraft_engine::gpu::uses_device(&rs.device))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = slot;
+            false
+        }
+    }
+
+    /// Whether `slot`'s `job` stays on the GPU ([`lightcraft_pipeline::RenderRequest::to_texture`]).
+    fn draft_on_gpu(&self, slot: Slot, job: &RenderJob) -> bool {
+        job.request.quality == lightcraft_pipeline::Quality::Draft
+            && job.request.max_w.max(job.request.max_h) <= self.max_texture_side
+            && self.drafts_on_gpu(slot)
+    }
+
+    /// The id `slot`'s GPU view texture is drawn with: registered with the window's renderer on
+    /// first use, and pointed at a new texture when the view's size changed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn gpu_view(&mut self, slot: Slot) -> Option<egui::TextureId> {
+        let rs = self.wgpu.as_ref()?;
+        let texture = lightcraft_engine::gpu::view_texture(self.stages.get(&slot)?)?;
+        let filter = egui_wgpu::wgpu::FilterMode::Linear;
+        let mut renderer = rs.renderer.write();
+        if let Some((shown, id)) = self.gpu_views.get_mut(&slot) {
+            if *shown != texture {
+                renderer.update_egui_texture_from_wgpu_texture(&rs.device, &texture.create_view(&Default::default()), filter, *id);
+                *shown = texture;
+            }
+            return Some(*id);
+        }
+        let id = renderer.register_native_texture(&rs.device, &texture.create_view(&Default::default()), filter);
+        self.gpu_views.insert(slot, (texture, id));
+        Some(id)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn gpu_view(&mut self, _: Slot) -> Option<egui::TextureId> {
+        None
+    }
+
+    /// Unregister the GPU view textures (nothing shows them any more).
+    fn forget_gpu_views(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(rs) = &self.wgpu else { return };
+            let mut renderer = rs.renderer.write();
+            for (_, (_, id)) in self.gpu_views.drain() {
+                renderer.free_texture(&id);
+            }
+        }
+    }
+
     /// The active shared monitor profile, carried with a proof render to avoid
     /// clipping through sRGB and applying monitor conversion twice.
     pub fn proof_monitor(&self) -> Option<lightcraft_pipeline::ProofProfile> {
@@ -439,6 +547,7 @@ impl Renderer {
         if !self.request_needed(slot, job.key, priority) {
             return;
         }
+        job.request.to_texture = self.draft_on_gpu(slot, &job);
         if let Some(stop) = self.admitted.remove(&slot) {
             stop.store(true, Ordering::Relaxed);
         }
@@ -564,6 +673,7 @@ impl Renderer {
         self.pool.reprioritize(|_, _| None);
         self.thumb_inputs.clear();
         self.textures.clear();
+        self.forget_gpu_views();
         self.stages.clear();
         self.quick_tried.clear();
         self.failed.clear();
@@ -785,41 +895,47 @@ impl Renderer {
             if let Slot::Thumb(id) = slot {
                 self.textures.remove(&Slot::ThumbQuick(id));
             }
-            let img = &rendered.image;
-            let Some(color) = color else { continue };
-            let pixels = self.keep_pixels.then(|| color.clone());
-            let name = format!("{slot:?}");
-            let options = texture_options(slot, [img.width, img.height], self.max_texture_side);
-            match self.textures.get_mut(&slot) {
-                Some(t) => {
-                    t.tex.set(color, options);
-                    t.pixels = pixels;
-                    t.key = r.key;
-                    t.photo = r.photo;
-                    t.size = [img.width, img.height];
-                    t.histogram = Some(rendered.histogram);
-                    t.vectorscope = Some(rendered.vectorscope);
-                    t.ms = ms;
-                    t.quick = r.quick;
+            let size = [rendered.image.width, rendered.image.height];
+            let shown = if rendered.on_gpu() {
+                // (its texture is gone only if the view's stages were dropped: asked for again)
+                let Some(id) = self.gpu_view(slot) else { continue };
+                Shown::Gpu(id)
+            } else {
+                let Some(color) = color else { continue };
+                Shown::Upload(color)
+            };
+            let handle = self.textures.get_mut(&slot).and_then(|t| t.handle.take());
+            let (handle, id, pixels) = match shown {
+                Shown::Gpu(id) => (handle, id, None),
+                Shown::Upload(color) => {
+                    let pixels = self.keep_pixels.then(|| color.clone());
+                    let options = texture_options(slot, size, self.max_texture_side);
+                    let handle = match handle {
+                        Some(mut h) => {
+                            h.set(color, options);
+                            h
+                        }
+                        None => ctx.load_texture(format!("{slot:?}"), color, options),
+                    };
+                    let id = handle.id();
+                    (Some(handle), id, pixels)
                 }
-                None => {
-                    let tex = ctx.load_texture(name, color, options);
-                    self.textures.insert(
-                        slot,
-                        Tex {
-                            key: r.key,
-                            photo: r.photo,
-                            tex,
-                            size: [img.width, img.height],
-                            histogram: Some(rendered.histogram),
-                            vectorscope: Some(rendered.vectorscope),
-                            ms,
-                            quick: r.quick,
-                            pixels,
-                        },
-                    );
-                }
-            }
+            };
+            self.textures.insert(
+                slot,
+                Tex {
+                    key: r.key,
+                    photo: r.photo,
+                    handle,
+                    id,
+                    size,
+                    histogram: Some(rendered.histogram),
+                    vectorscope: Some(rendered.vectorscope),
+                    ms,
+                    quick: r.quick,
+                    pixels,
+                },
+            );
             if slot == Slot::Main {
                 self.last_main_ms = ms;
             }
@@ -871,7 +987,7 @@ impl Renderer {
 
     /// CPU copies of the current textures by id (see [`Self::keep_pixels`]).
     pub fn cpu_textures(&self) -> HashMap<egui::TextureId, li_testkit::softpaint::CpuTexture> {
-        self.textures.values().filter_map(|t| Some((t.tex.id(), li_testkit::softpaint::CpuTexture::linear(t.pixels.clone()?)))).collect()
+        self.textures.values().filter_map(|t| Some((t.id, li_testkit::softpaint::CpuTexture::linear(t.pixels.clone()?)))).collect()
     }
 
     /// Drop the import review thumbnails (a new review, or the dialog closed).

@@ -252,7 +252,7 @@ fn the_1_to_1_render_is_drawn_pixel_for_pixel() {
         let case = format!("{ppp}x {zoom}% {:?}", h.app.image_rect);
         assert_eq!(h.app.loupe_shown, Some((PhotoId(1), "detail")), "{case}");
         let tex = h.app.renderer.textures.get(&Slot::Detail).unwrap();
-        let (id, size) = (tex.tex.id(), tex.size);
+        let (id, size) = (tex.id(), tex.size);
         let meta = h.view.ctx.tex_manager().read().meta(id).map(|m| m.options);
         assert_eq!(meta.map(|o| o.magnification), Some(egui::TextureFilter::Nearest), "{case}: texels are not blended");
         let drawn = drawn_rect(&h, id).expect("the 1:1 texture is drawn");
@@ -286,7 +286,7 @@ fn a_split_wipe_keeps_both_halves_and_the_overlays_in_register() {
         h.step();
         work.finish(&mut h, Slot::Main, true);
         work.finish(&mut h, Slot::Before, true);
-        let tex = |slot| h.app.renderer.textures.get(&slot).unwrap().tex.id();
+        let tex = |slot| h.app.renderer.textures.get(&slot).unwrap().id();
         let after = drawn_rect(&h, tex(Slot::Main)).expect("the after view is drawn");
         let before = drawn_rect(&h, tex(Slot::Before)).expect("the before half is drawn");
         let case = format!("{before_after:?}: after {after:?}, before {before:?}");

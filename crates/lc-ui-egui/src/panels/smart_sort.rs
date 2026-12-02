@@ -984,7 +984,7 @@ fn review(app: &mut LightcraftApp, ui: &mut Ui, s: &mut SmartSortDialog) {
                                 let scale = (rect.width() / size.x).min(rect.height() / size.y);
                                 let fit = egui::Rect::from_center_size(rect.center(), size * scale);
                                 ui.painter().image(
-                                    t.tex.id(),
+                                    t.id(),
                                     fit,
                                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                                     egui::Color32::WHITE,

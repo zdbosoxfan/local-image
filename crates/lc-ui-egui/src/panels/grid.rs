@@ -544,7 +544,7 @@ fn cell(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect, square
     request_thumb(app, id, size, if onscreen { 10 } else { 5 });
     // local-image: a photo being edited in Compositing shows its unsaved composite
     let composite = super::host_composite::thumb(app, id);
-    if let Some((tex_id, [tw, th])) = composite.or_else(|| app.renderer.thumb(id).map(|t| (t.tex.id(), t.size))) {
+    if let Some((tex_id, [tw, th])) = composite.or_else(|| app.renderer.thumb(id).map(|t| (t.id(), t.size))) {
         let fit = if square {
             let s = (img_rect.width() / tw as f32).min(img_rect.height() / th as f32);
             Rect::from_center_size(img_rect.center(), vec2(tw as f32 * s, th as f32 * s))

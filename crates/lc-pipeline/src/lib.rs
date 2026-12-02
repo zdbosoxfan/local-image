@@ -284,6 +284,10 @@ pub struct RenderRequest {
     pub depth: OutputDepth,
     /// Soft proofing (CPU only; see [`Proof`]).
     pub proof: Option<Proof>,
+    /// A view draft drawn straight from the GPU: an 8-bit GPU render without an overlay leaves
+    /// its pixels in the view's stage cache (`lightcraft_gpu::view_texture`) and returns an image
+    /// without pixel data ([`Rendered::on_gpu`]). The CPU pipeline ignores it.
+    pub to_texture: bool,
 }
 
 /// The longest output side a render may be asked for (TIFF/PNG/JPEG all fit within it).
@@ -335,6 +339,7 @@ impl RenderRequest {
             space: OutputSpace::Srgb,
             depth: OutputDepth::U8,
             proof: None,
+            to_texture: false,
         }
     }
 
@@ -365,6 +370,11 @@ impl Rendered {
     /// own pixels.
     pub fn stand_in(image: Rgba8) -> Rendered {
         Rendered { histogram: Histogram::of_srgb8(&image), vectorscope: li_raster::scope::vectorscope_of_rgba8(&image), image, deep: None }
+    }
+
+    /// The pixels stayed on the GPU ([`RenderRequest::to_texture`]): `image` carries the size only.
+    pub fn on_gpu(&self) -> bool {
+        self.image.data.is_empty() && self.image.width * self.image.height > 0
     }
 }
 
