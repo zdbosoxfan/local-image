@@ -160,6 +160,19 @@
           "url": "https://github.com/jessolmstead/greycard/blob/7ea647ab71382d82f671b9b993e2d2b5b4bf4b1f/crates/greycard-render/tests/fixtures/agx-oracle.txt"
         },
         {
+          "name": "Greycard",
+          "used_for": "The AgX look in WGSL (tone_agx and the agx_ functions), the CPU's arithmetic for the GPU finish.",
+          "upstream": "crates/greycard-viewport/src/viewport.wgsl",
+          "commit": "c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73",
+          "ours": "crates/lc-gpu/src/wgsl/finish.wgsl",
+          "licence": "GPL-3.0-or-later (agx_shadows: BSD-3-Clause)",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73/crates/greycard-viewport/src/viewport.wgsl"
+        },
+        {
           "name": "darktable-ai",
           "used_for": "AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai.",
           "upstream": "models/rawdenoise-nind/demo.py (local deviation: no CPU whole-image tiler; the tiling and gain matching are in run_tiled_channels, axis_weight, match_gain and match_variant_gain)",

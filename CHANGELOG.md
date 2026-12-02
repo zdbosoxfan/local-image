@@ -8,6 +8,10 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Added
 
+- Develop has a fourth Look for raw photos, AgX: Blender's AgX with its Punchy look, where bright
+  saturated colours travel toward white as film does. Mid grey lands where Sigmoid puts it, the
+  sensor's clip reaches white, and Contrast, Whites and Blacks work as on the other looks; Hue
+  Preservation is hidden, since AgX keeps its own hue path.
 - Edit > Convert to Profile can dither 8-bit documents, so a change of profile that lands between
   whole 8-bit steps no longer bands smooth gradients. It is off by default and the same image
   always dithers the same way.

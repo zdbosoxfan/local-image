@@ -465,6 +465,7 @@ fn constants() -> String {
     use lightcraft_pipeline::tone::{CHROMA_N, LUT_MAX_EV, LUT_MIN_EV, LUT_N};
     let mut s = String::new();
     let [to_lms, from_lms, to_lab, from_lab] = li_color::perceptual::oklab_matrices();
+    let agx = lightcraft_pipeline::agx::punchy();
     for (name, m) in [
         ("OK_TO_LMS", to_lms),
         ("OK_FROM_LMS", from_lms),
@@ -472,6 +473,9 @@ fn constants() -> String {
         ("OK_FROM_LAB", from_lab),
         ("GAMUT_TO_SRGB", lightcraft_pipeline::OutputSpace::Srgb.from_working()),
         ("GAMUT_FROM_SRGB", li_color::SRGB.to_space(&li_color::REC2020).to_f32()),
+        ("AGX_INSET", agx.inset),
+        ("AGX_UNINSET", agx.inset_inverse),
+        ("AGX_OUTSET", agx.outset),
     ] {
         let rows: Vec<String> = m.iter().map(|r| format!("vec3<f32>({:?}, {:?}, {:?})", r[0], r[1], r[2])).collect();
         s += &format!("const {name} = array<vec3<f32>, 3>({});\n", rows.join(", "));
@@ -516,6 +520,36 @@ fn constants() -> String {
     );
     use lightcraft_pipeline::tone2::{SCENE_GAMUT_KNEE, SCENE_GAMUT_LIMIT};
     s += &format!("const SCENE_GAMUT_KNEE: f32 = {SCENE_GAMUT_KNEE:?};\nconst SCENE_GAMUT_LIMIT: f32 = {SCENE_GAMUT_LIMIT:?};\n");
+    let (curve, shadows, master) = (agx.curve, agx.look_shadows, agx.look_master);
+    for (name, v) in [
+        ("AGX_GAIN", agx.gain),
+        ("AGX_LOG_MIN", agx.log_min),
+        ("AGX_LOG_RANGE", agx.log_range),
+        ("AGX_LOOK_LOG_MIN", agx.look_log_min),
+        ("AGX_LOOK_LOG_RANGE", agx.look_log_range),
+        ("AGX_LOOK_POWER", agx.look_power),
+        ("AGX_PIVOT_X", curve.pivot_x),
+        ("AGX_PIVOT_Y", curve.pivot_y),
+        ("AGX_SLOPE", curve.slope),
+        ("AGX_TOE_SCALE", curve.toe_scale),
+        ("AGX_SHOULDER_SCALE", curve.shoulder_scale),
+        ("AGX_TOE_POWER", curve.toe_power),
+        ("AGX_SHOULDER_POWER", curve.shoulder_power),
+        ("AGX_GAMMA", agx.gamma),
+        ("AGX_HUE_KEPT", agx.hue_kept),
+        ("AGX_WHITE_PAST", lightcraft_pipeline::agx::WHITE_PAST),
+        ("AGX_SHADOWS_Y1", shadows.y1),
+        ("AGX_SHADOWS_M0", shadows.m0),
+        ("AGX_MASTER_Y1", master.y1),
+        ("AGX_MASTER_M0", master.m0),
+    ] {
+        s += &format!("const {name}: f32 = {v:?};\n");
+    }
+    // the look's two grades share their pivot and start
+    debug_assert_eq!([shadows.x0, shadows.x1, shadows.x2], [master.x0, master.x1, master.x2]);
+    for (name, v) in [("AGX_LUMA", lightcraft_pipeline::agx::LUMA_2020), ("AGX_SHADOWS_X", [shadows.x0, shadows.x1, shadows.x2])] {
+        s += &format!("const {name} = vec3<f32>({:?}, {:?}, {:?});\n", v[0], v[1], v[2]);
+    }
     for (i, h) in GRAIN_HASH.iter().enumerate() {
         s += &format!("const GRAIN_H{i}: u32 = {h}u;\n");
     }

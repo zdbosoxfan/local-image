@@ -7,7 +7,7 @@ use crate::LightcraftApp;
 use crate::theme::Tokens;
 use crate::widgets::register;
 
-/// The Look picker (Soft Film · Sigmoid · Camera) for a raw photo.
+/// The Look picker (Soft Film · Sigmoid · Camera · AgX) for a raw photo.
 pub fn look_row(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
     let t = Tokens::get(ui.ctx());
     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -47,6 +47,10 @@ pub fn look_row(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings)
             let _ = app.run("develop.merge", json!({"settings":{"look_options":{"base":base}},"label":"Base Curve"}));
         }
     });
+    // AgX keeps its own hue path
+    if d.look == Look::Agx {
+        return;
+    }
     let hue_spec = ControlSpec {
         id: "look.huePreservation",
         label: "Hue Preservation",
@@ -69,6 +73,7 @@ pub fn look_hint(l: Look) -> &'static str {
         Look::Adobe => "Bright midtones, a soft toe and a long highlight shoulder",
         Look::Sigmoid => "darktable's neutral scene-referred sigmoid curve, hue preserving",
         Look::Camera => "Matches the camera's own JPEG (or a maker-style curve when the file has no preview)",
+        Look::Agx => "Blender's AgX with its Punchy look: bright colours travel toward white like film",
     }
 }
 
