@@ -441,16 +441,6 @@ pub fn greycard_tier(choice: RawDenoiser) -> Option<&'static li_seg::ModelSpec> 
         RawDenoiser::GreycardBest => best,
     })
 }
-/// [`denoise_mosaic`] through RawNIND's Bayer model ([`rawnind_camera`]).
-#[cfg(test)]
-fn denoise_bayer(
-    raw: &lightcraft_raw::RawImage,
-    bytes: &[u8],
-    source: impl FnOnce() -> Result<crate::media::DecodedSource, String>,
-    infer: impl FnOnce(&[f32], usize, usize) -> Result<Vec<[f32; 3]>, String>,
-) -> Result<(RgbFrame, Arc<RgbFrame>), String> {
-    denoise_mosaic(raw, bytes, source, |n| rawnind_camera(n, infer))
-}
 /// AI Denoise of a raw's mosaic, prepared by [`crate::files::prepare_raw`]. `camera` turns the
 /// normalized mosaic into camera RGB at its size. The result matches `source` (the photo's normal
 /// decode, loaded once the model has run): the same working space, crop and orientation. Where
@@ -493,18 +483,6 @@ fn keep_clipped(img: &mut RgbFrame, source: &RgbFrame, clip: &lightcraft_pipelin
             }
         }
     }
-}
-/// [`denoise_mosaic_area`] through RawNIND's Bayer model ([`rawnind_camera`]).
-#[cfg(test)]
-fn denoise_bayer_area(
-    raw: &lightcraft_raw::RawImage,
-    bytes: &[u8],
-    source: &crate::media::DecodedSource,
-    area: [usize; 4],
-    halo: [usize; 4],
-    infer: impl FnOnce(&[f32], usize, usize) -> Result<Vec<[f32; 3]>, String>,
-) -> Result<RgbFrame, String> {
-    denoise_mosaic_area(raw, bytes, source, area, halo, |n| rawnind_camera(n, infer))
 }
 /// [`denoise_mosaic`] of the area `area` of `source` (`[x0, y0, x1, y1]` pixels of the photo's
 /// normal decode) only: the model sees the sensor window behind `halo` (the area and its context),
@@ -936,7 +914,7 @@ mod tests {
         let raw = crate::files::prepare_raw(&bytes, &opts).unwrap();
         let reference = Arc::new(reference);
         let decoded = crate::media::DecodedSource::new(reference.clone(), Some(info));
-        let (img, original) = denoise_bayer(&raw, &bytes, || Ok(decoded), bayer_stub(0.5)).unwrap();
+        let (img, original) = denoise_mosaic(&raw, &bytes, || Ok(decoded), |n| rawnind_camera(n, bayer_stub(0.5))).unwrap();
         assert!(Arc::ptr_eq(&original, &reference), "the normal decode is handed back for export");
         assert_eq!((img.width, img.height), (reference.width, reference.height));
         let near_clip =
@@ -968,12 +946,12 @@ mod tests {
             let (reference, info) = crate::files::load_bytes_with(&bytes, usize::MAX, &opts).unwrap();
             let raw = crate::files::prepare_raw(&bytes, &opts).unwrap();
             let source = crate::media::DecodedSource::new(Arc::new(reference), Some(info));
-            let (whole, _) = denoise_bayer(&raw, &bytes, || Ok(source.clone()), bayer_stub(0.5)).unwrap();
+            let (whole, _) = denoise_mosaic(&raw, &bytes, || Ok(source.clone()), |n| rawnind_camera(n, bayer_stub(0.5))).unwrap();
             // the decoded photo is 60 × 86 (an 86 × 60 crop turned); an area at odd pixels over the
             // blown block's edge, with some context around it
             let area = [11, 23, 37, 52];
             let halo = [area[0] - 10, area[1] - 10, area[2] + 10, area[3] + 10];
-            let part = denoise_bayer_area(&raw, &bytes, &source, area, halo, bayer_stub(0.5)).unwrap();
+            let part = denoise_mosaic_area(&raw, &bytes, &source, area, halo, |n| rawnind_camera(n, bayer_stub(0.5))).unwrap();
             assert_eq!((part.width, part.height), (area[2] - area[0], area[3] - area[1]));
             for (i, got) in part.data.iter().enumerate() {
                 let want = whole.get(area[0] + i % part.width, area[1] + i / part.width);
