@@ -1205,6 +1205,33 @@ fn birefnet_reads_its_logits_through_a_sigmoid() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// BiRefNet's logits for the tests below: the channel mean of its input, unchanged.
+fn birefnet_logits(dir: &Path) -> Segmenter {
+    let path = picked(dir, "logits.onnx", Some((8, 8)), Out::Classes(1));
+    on_tract(&ModelSpec { size: 8, ..*spec(subject::CPU_ID).unwrap() }, &path)
+}
+
+#[test]
+fn birefnet_keeps_constant_probabilities_and_finds_no_subject_in_the_dark() {
+    let dir = temp_models();
+    let seg = birefnet_logits(&dir);
+    let bright = vec![255u8; 4 * 4 * 4];
+    let p = seg.predict(&bright, 4, 4).unwrap().expect("bright subject");
+    assert!(p.iter().all(|v| *v > 0.5 && *v < 1.0), "constant probabilities must not become zero via min–max");
+    let dark: Vec<_> = (0..16).flat_map(|_| [0, 0, 0, 255]).collect();
+    assert!(seg.predict(&dark, 4, 4).unwrap().is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn birefnet_input_uses_255_not_image_peak() {
+    let dir = temp_models();
+    let seg = birefnet_logits(&dir);
+    let rgba: Vec<_> = (0..16).flat_map(|_| [64, 64, 64, 255]).collect();
+    assert!(seg.predict(&rgba, 4, 4).unwrap().is_none(), "dark image must not be peak-scaled to white");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn birefnet_needs_onnx_runtime_and_says_why_without_it() {
     let dir = temp_models();
