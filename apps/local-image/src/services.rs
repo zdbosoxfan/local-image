@@ -209,7 +209,7 @@ fn path_of(file: &rfd::FileHandle) -> String {
 }
 
 /// Runs `future` to completion on this thread, sleeping until it is woken.
-fn block_on<T>(future: impl Future<Output = T>) -> T {
+pub(crate) fn block_on<T>(future: impl Future<Output = T>) -> T {
     struct Unpark(std::thread::Thread);
     impl std::task::Wake for Unpark {
         fn wake(self: Arc<Self>) {
@@ -732,8 +732,8 @@ pub fn native(automation: Option<photocraft_automation::AuthorizedWorkspace>) ->
             })
         })),
         prepare_save: Some(Arc::new(prepare_document_save)),
-        overwrite_original: li_ai::trash::available().then(|| {
-            Box::new(|doc: &Document, path: &str, quality: u8| overwrite_original(doc, Path::new(path), quality, li_ai::trash::copy_to_trash))
+        overwrite_original: li_fs::trash::available().then(|| {
+            Box::new(|doc: &Document, path: &str, quality: u8| overwrite_original(doc, Path::new(path), quality, li_fs::trash::copy_to_trash))
                 as photocraft_ui_egui::OverwriteFn
         }),
         file_dialog: Some(Box::new(show_file_dialog)),

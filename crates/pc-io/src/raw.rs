@@ -12,8 +12,8 @@ pub fn is_raw(bytes: &[u8]) -> bool {
 /// Develop with Library's camera defaults; unsupported variants use its upright preview.
 pub fn import_raw(name: &str, bytes: &[u8]) -> Result<ImportResult, IoError> {
     let format = format!("{:?}", lightcraft_raw::probe(bytes).ok_or(lightcraft_raw::RawError::NotRaw)?).to_uppercase();
-    // Decoded as the camera defaults ask (their highlight mode is applied at decode). The decode
-    // options come from the Raw section and camera profile only, so white balance can wait.
+    // Decoded as the camera defaults ask (their highlight mode is applied at decode, for the
+    // as-shot white they keep), before those defaults are read from the decoded facts.
     let opts = lightcraft_engine::files::RawOptions::of(&lightcraft_develop::DevelopSettings::for_raw(0.0, 0.0));
     let (src, info) = match decoded_source(bytes, &opts) {
         Ok(decoded) => decoded,

@@ -113,7 +113,7 @@ fn closing_the_edited_document_drops_the_edit_without_touching_another() {
     app.sync_views();
     crate::type_tool::edit_active(&mut app).unwrap();
     super::insert(&mut app, "");
-    assert!(app.session.close(1).is_some());
+    assert!(app.session.close(1).unwrap().is_some());
     let before = app.session.active().unwrap().revision;
     super::end_if_left(&mut app);
     assert!(app.ui.text_edit.is_none());

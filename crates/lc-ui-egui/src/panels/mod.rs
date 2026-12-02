@@ -107,8 +107,9 @@ pub fn toast(app: &mut LightcraftApp, ctx: &egui::Context) {
             }
         }
     }
-    let omitted = (app.ui.toast_history.omitted > 0)
-        .then(|| format!("Showing recent results; {} older notices were removed from this session history.", app.ui.toast_history.omitted));
+    let omitted = (app.ui.toast_history.omitted > 0).then(|| {
+        li_i18n::tr_format!("Showing recent results; {n} older notices were removed from this session history.", n = app.ui.toast_history.omitted)
+    });
     li_ui_kit::notices::history_window(
         ctx,
         "library",

@@ -223,23 +223,16 @@ fn clicking_preferences_switches_the_real_toolbar_pixels_and_saves() {
 /// Explicitly requires Vulkan hardware: software rendering and adapter skips cannot pass it.
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
-#[ignore = "requires a real Vulkan GPU; run explicitly with LOCAL_IMAGE_TEST_ADAPTER"]
+#[ignore = "requires a real GPU; run explicitly"]
 fn gpu_tool_icons_upload_and_switch_styles_on_hardware() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    use eframe::{egui_wgpu, wgpu};
+    use eframe::egui_wgpu;
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    setup.instance_descriptor.backends = wgpu::Backends::VULKAN;
+    setup.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
     setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
-        let requested = std::env::var("LOCAL_IMAGE_TEST_ADAPTER").unwrap_or_default().to_lowercase();
-        let adapter = adapters
-            .iter()
-            .find(|a| {
-                let info = a.get_info();
-                info.backend == wgpu::Backend::Vulkan && info.device_type == wgpu::DeviceType::DiscreteGpu && info.name.to_lowercase().contains(&requested)
-            })
-            .ok_or_else(|| format!("required discrete Vulkan adapter is unavailable: {requested}"))?;
+        let adapter = li_testkit::gpu::select_adapter(adapters)?;
         eprintln!("tool icon GPU test: {:?}", adapter.get_info());
-        Ok(adapter.clone())
+        Ok(adapter)
     }));
     for scale in [1.0, 2.0] {
         let mut h = Harness::builder()

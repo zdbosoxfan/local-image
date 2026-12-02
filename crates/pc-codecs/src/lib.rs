@@ -15,7 +15,6 @@
 #![expect(clippy::allow_attributes_without_reason, clippy::map_err_ignore, reason = "baseline 2026-10-25: unreviewed")]
 
 pub mod avif;
-pub mod avif_input;
 mod codecs;
 mod error;
 mod fidelity;

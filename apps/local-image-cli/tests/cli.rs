@@ -44,7 +44,7 @@ fn usage_and_unknown_command() {
     assert!(out.starts_with("local-image-cli "));
 }
 
-/// #423: `<subcommand> --help` and `-h` print usage and return at once (no inputs read, no files
+/// `<subcommand> --help` and `-h` print usage and return at once (no inputs read, no files
 /// written, no server started), whatever else is on the line.
 #[test]
 fn every_subcommand_answers_help() {
@@ -60,7 +60,7 @@ fn every_subcommand_answers_help() {
     assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0, "help wrote nothing");
 }
 
-/// #423: a flag the subcommand doesn't take is a usage error naming it, before any work.
+/// A flag the subcommand doesn't take is a usage error naming it, before any work.
 #[test]
 fn unknown_flags_are_usage_errors() {
     let d = tmp("flags");
@@ -144,7 +144,7 @@ fn info_prints_layer_tree_json() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
-/// #518, #523: a truncated JPEG and an animated GIF open, but `info` lists why the image is
+/// A truncated JPEG and an animated GIF open, but `info` lists why the image is
 /// incomplete and `convert` prints it on stderr (and still succeeds); complete files stay quiet.
 #[test]
 fn info_and_convert_report_decode_warnings() {
@@ -253,7 +253,7 @@ fn parse_actions_formats() {
     assert!(photocraft_cli::parse_actions(r#"{"actions":[{"command":"c"}]}"#).unwrap().len() == 1);
     assert!(photocraft_cli::parse_actions(r#"[{"params":{}}]"#).is_err());
     assert!(photocraft_cli::parse_actions("7").is_err());
-    // #489: the step shapes a recorded action and a droplet store, bare or wrapped.
+    // The step shapes a recorded action and a droplet store, bare or wrapped.
     let want = vec![("a".to_string(), json!({"x":1})), ("b".to_string(), json!({}))];
     for text in [
         r#"[["a",{"x":1}],["b"]]"#,
@@ -327,7 +327,7 @@ fn batch_reports_empty_unsupported_and_invalid_raw_inputs() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
-/// #489: `batch --actions` takes `[id, params]` steps and a droplet's steps, with the same results
+/// `batch --actions` takes `[id, params]` steps and a droplet's steps, with the same results
 /// as the object form; a malformed step fails before anything is written.
 #[test]
 fn batch_accepts_recorded_action_steps() {
@@ -355,7 +355,7 @@ fn batch_accepts_recorded_action_steps() {
     assert!(!d.join("bad").exists(), "nothing written");
 }
 
-/// #490: a leading dot on `--format` doesn't double the dot in output names.
+/// A leading dot on `--format` doesn't double the dot in output names.
 #[test]
 fn batch_format_with_leading_dot() {
     let d = tmp("batch-dot");
@@ -374,7 +374,7 @@ fn batch_format_with_leading_dot() {
     }
 }
 
-/// #491: `--quality` outside 1-100 is an error for every subcommand, whatever the number's size,
+/// `--quality` outside 1-100 is an error for every subcommand, whatever the number's size,
 /// and nothing is written.
 #[test]
 fn quality_outside_1_to_100_is_refused() {
@@ -452,7 +452,7 @@ fn run_refuses_to_write_over_its_input() {
     assert_eq!((info["width"].as_u64(), info["height"].as_u64()), (Some(8), Some(4)), "{info}");
 }
 
-/// #492: an `--out` folder that is the `--in` folder, however it is spelt, is refused before
+/// An `--out` folder that is the `--in` folder, however it is spelt, is refused before
 /// anything is written, unless `--in-place` asks for it.
 #[test]
 fn batch_refuses_to_write_over_its_inputs() {
@@ -550,7 +550,7 @@ fn commands_listing() {
 }
 
 #[test]
-fn in_process_run_matches_binary() {
+fn in_process_run_lists_filtered_commands() {
     let mut out = Vec::new();
     let mut err = Vec::new();
     let code = photocraft_cli::run(&["commands".into(), "--filter".into(), "file.new".into()], &mut out, &mut err);
@@ -614,7 +614,7 @@ fn mcp_stdio_handshake_and_tool_call() {
     let _ = child.wait();
 }
 
-/// `--format` mapping two inputs to one name fails the second instead of overwriting the first (#420).
+/// `--format` mapping two inputs to one name fails the second instead of overwriting the first.
 #[test]
 fn batch_fails_inputs_that_share_an_output_name() {
     let d = tmp("batch-collide");
@@ -686,7 +686,7 @@ fn batch_recursive_naming_stop_and_log() {
 }
 
 /// An `--error-log` that names the actions file or an input is refused before anything is
-/// written, so a failed file cannot replace them with the failure list (upstream eb790f5).
+/// written, so a failed file cannot replace them with the failure list.
 #[test]
 fn batch_error_log_must_not_replace_actions_or_inputs() {
     let d = tmp("batch-log-guard");
@@ -756,7 +756,7 @@ fn tiff_output_is_flat_unless_tiff_layers_is_given() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
-/// Upstream e3a84b62: TIFF Options from the command line, `--tiff-compression`,
+/// TIFF Options from the command line, `--tiff-compression`,
 /// `--tiff-transparency on|off` and `--tiff-pyramid`; a bad value is an error that writes nothing.
 #[test]
 fn tiff_options_choose_compression_transparency_and_pyramid() {

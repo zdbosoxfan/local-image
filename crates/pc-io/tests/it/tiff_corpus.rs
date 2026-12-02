@@ -1,4 +1,5 @@
-//! Layered TIFF against the real-file corpora (feature `corpus`; `cargo xtask test-corpus`):
+//! Layered TIFF against the real-file corpora (feature `corpus`;
+//! `cargo test -p photocraft-io --features corpus`):
 //! every PSD that imports is written as a layered TIFF and read back, and the result must equal
 //! the PSD round trip of the same document: the same layer structure (count, names, kinds) and
 //! the same render (within one 8-bit step). The layers go through the same PSD mapping in both
@@ -52,7 +53,7 @@ const MAPPED: &[&[u8; 4]] = &[
 #[test]
 fn corpus_round_trips_through_layered_tiff() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
-    assert!(root.join("psd").is_dir(), "corpus missing: run `cargo xtask corpus --all`");
+    assert!(root.join("psd").is_dir(), "corpus missing: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)");
     let mut files = Vec::new();
     for sub in ["psd", "psd-tools", "photoshop"] {
         crate::common::collect_psd_files(&root.join(sub), &mut files);

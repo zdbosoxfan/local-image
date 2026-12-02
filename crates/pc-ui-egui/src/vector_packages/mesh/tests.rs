@@ -4,11 +4,11 @@ use egui_kittest::{
     Harness,
     kittest::{NodeT, Queryable},
 };
+use photocraft_doc::vector_design::appearance::GradientMesh;
 use photocraft_doc::{Color, ColorMode, Fill, Layer, SampleType, ShapeLayer, Size};
-use photocraft_engine::vector_packages::mesh::MeshData;
-use photocraft_vector::mesh_paint::{Appearance, Mesh};
-fn read(_: &Layer) -> Result<Option<MeshData>> {
-    Ok(Some(Mesh::regular([10., 10., 110., 110.], 2, 2, Appearance::Flat, 0., |_| [0.2, 0.4, 0.8, 1.]).unwrap().into()))
+use photocraft_vector::mesh_paint::Appearance;
+fn read(_: &Layer) -> Result<Option<GradientMesh>> {
+    Ok(Some(GradientMesh::from(&Mesh::regular([10., 10., 110., 110.], 2, 2, Appearance::Flat, 0., |_| [0.2, 0.4, 0.8, 1.]).unwrap())))
 }
 fn hooks() -> Hooks {
     Hooks { read, ..engine::NATIVE }

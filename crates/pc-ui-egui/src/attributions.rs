@@ -1,5 +1,6 @@
 //! About › Attributions and Preferences › Attributions: the shared page of [`li_attributions`]
-//! (every project, model, asset and crate Local Image uses, with licences). Links open through
+//! (every project, model, asset and crate Local Image uses, with licences), and About ›
+//! Contributors and Models from [`li_attributions::credits`]. Links open through
 //! [`crate::links::open`].
 
 use egui::{Sense, vec2};
@@ -13,6 +14,8 @@ pub const SECTION: &str = "attributions";
 /// State keys of the two places the page appears.
 pub const ABOUT: &str = "pc-about";
 pub const PREFS: &str = "pc-prefs";
+/// Height of the About window's scrolling credits lists.
+const CREDITS_HEIGHT: f32 = 340.0;
 /// Dialog field holding a link clicked in Preferences (the body has no app to open it with).
 const OPEN_URL: &str = "__attributionsOpenUrl";
 
@@ -26,6 +29,19 @@ pub fn about(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     if let Some(url) = out.open_url {
         crate::links::open(app, ui.ctx(), &url);
     }
+}
+
+/// About › Contributors.
+pub fn contributors(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    let out = li_attributions::credits::contributors(ui, CREDITS_HEIGHT);
+    if let Some(url) = out.open_url {
+        crate::links::open(app, ui.ctx(), &url);
+    }
+}
+
+/// About › Models.
+pub fn models(ui: &mut egui::Ui) {
+    li_attributions::credits::models(ui, CREDITS_HEIGHT);
 }
 
 /// The section list's "Attributions" row in Preferences, in the style of the rows above it.
@@ -128,6 +144,29 @@ mod tests {
         let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
         crate::prefs_ui::open_preferences(&mut app, super::SECTION);
         assert_eq!(app.ui.dialogs[0].fields.get("section"), Some(&json!(super::SECTION)));
+    }
+
+    #[test]
+    fn contributor_names_open_through_the_platform_service() {
+        use std::sync::{Arc, Mutex};
+        let opened: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let rec = opened.clone();
+        let services = crate::Services {
+            open_url: Some(Box::new(move |u: &str| {
+                rec.lock().unwrap().push(u.to_string());
+                Ok(())
+            })),
+            ..Default::default()
+        };
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), services);
+        let mut fields = serde_json::Map::new();
+        fields.insert("tab".into(), json!("contributors"));
+        app.ui.open_dialog(DialogKind::About, fields);
+        let mut h = harness(app);
+        let login = li_attributions::credits::CONTRIBUTORS[0].login;
+        h.get_by_label(&format!("@{login}")).click();
+        h.run_steps(3);
+        assert_eq!(*opened.lock().unwrap(), [format!("https://github.com/{login}")]);
     }
 
     /// Every segmentation model li-seg can download is attributed.

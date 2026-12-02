@@ -1,5 +1,5 @@
-//! Original V8 layout widgets and captured tools. Router registration lives outside this
-//! module; interaction tests compile the same source.
+//! Transform and Layout panel widgets and the captured layout tools (Artboard, Point
+//! Transform, Crop). App routing lives in layout/app_hooks.rs.
 use egui::{Context, Key, Modifiers, Pos2, Ui};
 use photocraft_doc::vector_design::structure::DesignUnits;
 use photocraft_doc::{Document, LayerContent, LayerId};
@@ -65,7 +65,6 @@ pub struct State {
     pub tool: Tool,
     pub open: bool,
     pub pointer_map: Option<PointerMap>,
-    pub display_cache: Option<(u64, u64, u64, Arc<Document>, Arc<Document>)>,
     pub anchor: usize,
     pub pivot: Option<Point>,
     pub key: Option<LayerId>,
@@ -89,7 +88,6 @@ impl Default for State {
             tool: Tool::None,
             open: false,
             pointer_map: None,
-            display_cache: None,
             anchor: 4,
             pivot: None,
             key: None,
@@ -346,7 +344,8 @@ impl State {
         self.cancel();
         result
     }
-    pub fn panel_preview(&mut self, s: &Session) -> Result<()> {
+    /// The transform the panel fields describe, applied to the panel capture (begun on first use).
+    fn panel_request(&mut self, s: &Session) -> Result<engine::Commit> {
         let st = s.active().ok_or(EngineError::NoDocument)?;
         if self.panel.is_none() {
             self.panel = Some(engine::Capture::begin(s, selected(s))?);
@@ -366,29 +365,19 @@ impl State {
         )?;
         let capture = self.panel.clone().ok_or_else(|| math::error("no transform capture"))?;
         let operation = panel_operation(&st.doc, &capture.layers, matrix)?;
-        let request = engine::Commit { capture, operation };
+        Ok(engine::Commit { capture, operation })
+    }
+    pub fn panel_preview(&mut self, s: &Session) -> Result<()> {
+        let request = self.panel_request(s)?;
         self.show(s, &request)
     }
     pub fn panel_commit(&mut self, s: &mut Session) -> Result<()> {
-        let Some(capture) = self.panel.clone() else { return Ok(()) };
-        self.panel_preview(s)?;
-        // Publication repeats the matrix from captured values through the journaled command.
-        let st = s.active().ok_or(EngineError::NoDocument)?;
-        let b = self.panel_bounds;
-        let dpi = f64::from(st.doc.resolution_dpi);
-        let q = anchor_point(b, self.anchor);
-        let pivot = self.pivot.unwrap_or(q);
-        let v = self.values;
-        let u = self.panel_units;
-        let matrix = engine::anchored(
-            pivot,
-            Point::new(engine::to_pixels(v[0], u, dpi)? - q.x, engine::to_pixels(v[1], u, dpi)? - q.y),
-            [engine::to_pixels(v[2], u, dpi)? / b[2], engine::to_pixels(v[3], u, dpi)? / b[3]],
-            v[4],
-            v[5],
-        )?;
-        let operation = panel_operation(&st.doc, &capture.layers, matrix)?;
-        let result = s.execute("vector.layout.apply", json!(engine::Commit { capture, operation })).map(|_| ());
+        if self.panel.is_none() {
+            return Ok(());
+        }
+        let request = self.panel_request(s)?;
+        self.show(s, &request)?;
+        let result = s.execute("vector.layout.apply", json!(request)).map(|_| ());
         self.cancel();
         result
     }
@@ -501,7 +490,7 @@ const ANCHORS: [&str; 9] = [
     "Anchor bottom center",
     "Anchor bottom right",
 ];
-/// English-source lookup matches existing catalog convention. Every string is in i18n/16.tsv.
+/// The whole Transform and Layout panel; `text` translates each English label.
 pub fn panel(ui: &mut Ui, state: &mut State, s: &mut Session, text: impl Fn(&str) -> String) -> Result<()> {
     panel_section(ui, state, s, None, text)
 }
@@ -676,6 +665,9 @@ fn run_layout(s: &mut Session, state: &mut State, command: &str, mut params: ser
     s.execute(command, params).map(|_| ())
 }
 pub fn overlay(state: &State, s: &Session, painter: &egui::Painter, to_screen: impl Fn(Point) -> Pos2) {
+    if state.tool == Tool::None {
+        return;
+    }
     let doc = state.preview.as_deref().or_else(|| s.active().map(|st| st.doc.as_ref()));
     let Some(doc) = doc else { return };
     let ids = selected(s);
@@ -687,9 +679,6 @@ pub fn overlay(state: &State, s: &Session, painter: &egui::Painter, to_screen: i
     } else {
         crop_box(doc, &ids)
     };
-    if state.tool == Tool::None {
-        return;
-    }
     if let Ok(b) = bounds {
         let color = egui::Color32::from_rgb(70, 160, 255);
         let points = [0, 2, 8, 6, 0].map(|i| to_screen(anchor_point(b, i)));
@@ -700,13 +689,11 @@ pub fn overlay(state: &State, s: &Session, painter: &egui::Painter, to_screen: i
             for node in path_nodes(doc, &ids) {
                 painter.circle_filled(to_screen(node), 3., color);
             }
+            painter.circle_stroke(to_screen(state.pivot.unwrap_or_else(|| anchor_point(b, state.anchor))), 5., egui::Stroke::new(1., color));
         } else {
             for i in [0, 1, 2, 3, 5, 6, 7, 8] {
                 painter.circle_filled(to_screen(anchor_point(b, i)), 3., color);
             }
-        }
-        if state.tool == Tool::PointTransform {
-            painter.circle_stroke(to_screen(state.pivot.unwrap_or_else(|| anchor_point(b, state.anchor))), 5., egui::Stroke::new(1., color));
         }
     }
 }

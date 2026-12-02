@@ -25,12 +25,23 @@ fn caption(task: Task) -> &'static str {
         Task::Denoise => "Denoise",
     }
 }
-fn settings() -> li_ai::AiSettings {
-    #[cfg(test)]
-    if let Some(settings) = TEST_SETTINGS.with(|s| s.borrow().clone()) {
-        return settings;
+/// Makes a preview on the worker thread in place of the models.
+type Previewer = Arc<dyn Fn() -> Result<Preview, String> + Send + Sync>;
+/// What the dialog reads and runs outside itself. `None` means the saved AI settings, the
+/// user's acknowledgement file and the real models; tests set their own.
+#[derive(Default)]
+struct Backend {
+    settings: Option<li_ai::AiSettings>,
+    ack_file: Option<std::path::PathBuf>,
+    preview: Option<Previewer>,
+}
+impl Backend {
+    fn ai_settings(&self) -> li_ai::AiSettings {
+        self.settings.clone().unwrap_or_else(li_ai::AiSettings::load)
     }
-    li_ai::AiSettings::load()
+    fn ack_path(&self) -> std::path::PathBuf {
+        self.ack_file.clone().unwrap_or_else(byo::Acknowledgements::path)
+    }
 }
 fn local_pin(task: Task) -> Option<li_seg::restoration::Pin> {
     match task {
@@ -76,15 +87,16 @@ pub(crate) struct Runtime {
     checkpoint: String,
     model_dir: std::path::PathBuf,
     local_ready: Option<(Task, bool, Instant)>,
+    backend: Backend,
 }
 
 pub(crate) fn open(app: &mut PhotocraftApp) {
     app.restoration.open = true;
     app.restoration.browser_child = false;
     app.restoration.split = 0.5;
-    app.restoration.model_dir = settings().model_dir();
+    app.restoration.model_dir = app.restoration.backend.ai_settings().model_dir();
     app.restoration.local_ready = None;
-    app.restoration.acks = byo::Acknowledgements::load(&ack_path());
+    app.restoration.acks = byo::Acknowledgements::load(&app.restoration.backend.ack_path());
     sync_source(app);
 }
 
@@ -166,24 +178,12 @@ fn start(app: &mut PhotocraftApp, ctx: &egui::Context) {
     r.mask = None;
     r.after = None;
     r.elapsed = None;
-    #[cfg(test)]
-    if let Some(result) = TEST_RESULT.with(|r| r.borrow_mut().take()) {
-        match result {
-            Ok(image) => r.result = Some(image),
-            Err(error) => r.message = error,
-        }
-        return;
-    }
-    #[cfg(test)]
-    if let Some(mask) = TEST_MASK.with(|r| r.borrow_mut().take()) {
-        receive(r, Preview::Mask(mask));
-        return;
-    }
     let task = r.task;
     let byo_model = r.selected_byo.clone();
     let acks = r.acks.clone();
     let checkpoint = r.checkpoint.clone();
-    let settings = settings();
+    let settings = r.backend.ai_settings();
+    let previewer = r.backend.preview.clone();
     let client = li_ai::service().client;
     let ctl = li_ai::JobControl::new();
     let pending: ImageResult = Arc::new(Mutex::new(None));
@@ -192,18 +192,21 @@ fn start(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let ctx = ctx.clone();
     let worker = std::thread::Builder::new().name("photo-restoration".into()).spawn(move || {
         lightcraft_sysmem::set_current_thread_class(lightcraft_sysmem::ThreadClass::Utility);
-        let result = if let Some(model) = byo_model {
-            byo::restore(&client, &settings, &model, &acks, &source, &checkpoint, &control).map(Preview::Image)
-        } else if task == Task::Colourise {
-            control.set_stage(li_ai::comfy::Stage::Running);
-            li_seg::restoration::colourise(&settings.model_dir(), &source, &|| !control.is_cancelled()).map(Preview::Image)
-        } else if task == Task::OldPhoto {
-            control.set_stage(li_ai::comfy::Stage::Running);
-            li_seg::restoration::scratches(&settings.model_dir(), &source, &|| !control.is_cancelled()).map(Preview::Mask)
-        } else {
-            li_ai::restoration::restore(&client, &settings, task, &source, &control).map(Preview::Image)
-        }
-        .map_err(|e| format!("{e:#}"));
+        let result = match previewer {
+            Some(previewer) => previewer(),
+            None => if let Some(model) = byo_model {
+                byo::restore(&client, &settings, &model, &acks, &source, &checkpoint, &control).map(Preview::Image)
+            } else if task == Task::Colourise {
+                control.set_stage(li_ai::comfy::Stage::Running);
+                li_seg::restoration::colourise(&settings.model_dir(), &source, &|| !control.is_cancelled()).map(Preview::Image)
+            } else if task == Task::OldPhoto {
+                control.set_stage(li_ai::comfy::Stage::Running);
+                li_seg::restoration::scratches(&settings.model_dir(), &source, &|| !control.is_cancelled()).map(Preview::Mask)
+            } else {
+                li_ai::restoration::restore(&client, &settings, task, &source, &control).map(Preview::Image)
+            }
+            .map_err(|e| format!("{e:#}")),
+        };
         if let Ok(mut slot) = out.lock() {
             *slot = Some(result);
         }
@@ -280,7 +283,7 @@ fn install_local(app: &mut PhotocraftApp, ctx: &egui::Context) {
 fn import_local(app: &mut PhotocraftApp, ctx: &egui::Context, pin: li_seg::restoration::Pin, path: std::path::PathBuf) {
     let pending: ImageResult = Arc::new(Mutex::new(None));
     let output = pending.clone();
-    let dir = settings().model_dir();
+    let dir = app.restoration.backend.ai_settings().model_dir();
     let ctl = li_ai::JobControl::new();
     let control = ctl.clone();
     let ctx = ctx.clone();
@@ -507,8 +510,6 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         };
         ui.horizontal_wrapped(|ui| {
             let ready = r.selected_byo.as_ref().map_or_else(|| local_ready, |m| m.adapter.is_some() && r.acks.contains(m, &r.byo_host));
-            #[cfg(test)]
-            let ready = ready || TEST_RESULT.with(|s| s.borrow().is_some()) || TEST_MASK.with(|s| s.borrow().is_some());
             run = ui
                 .add_enabled_ui(r.source.is_some() && ready && cpu_allowed && r.pending.is_none(), |ui| {
                     widgets::primary_button(ui, tl!("Preview restoration"), 0.0)
@@ -526,8 +527,6 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             cancel = widgets::secondary_button(ui, tl!("Cancel"), 0.0).clicked();
         });
     });
-    #[cfg(test)]
-    ctx.data_mut(|data| data.insert_temp(egui::Id::new("restoration-modal-rect"), modal.response.rect));
     let escape = modal.is_top_modal && !modal.any_popup_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     if run {
         start(app, ctx);
@@ -563,23 +562,12 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
     }
 }
 
-fn ack_path() -> std::path::PathBuf {
-    #[cfg(test)]
-    {
-        TEST_ACK_PATH.with(|p| p.clone())
-    }
-    #[cfg(not(test))]
-    {
-        byo::Acknowledgements::path()
-    }
-}
-
 fn discover(r: &mut Runtime, ctx: &egui::Context) {
     let slot: Discovery = Arc::new(Mutex::new(None));
     let output = slot.clone();
     let ctx = ctx.clone();
+    let settings = r.backend.ai_settings();
     let worker = std::thread::Builder::new().name("restoration-byo-discovery".into()).spawn(move || {
-        let settings = settings();
         let client = li_ai::service().client;
         let result = client
             .object_info()
@@ -660,7 +648,7 @@ fn byo_ui(r: &mut Runtime, ui: &mut egui::Ui) {
             let mut ack = r.acks.contains(model, &r.byo_host);
             if ui.add_enabled(!ack, egui::Checkbox::new(&mut ack, tl!("I have read the licence and understand the commercial-use restrictions"))).changed()
                 && ack
-                && let Err(e) = r.acks.acknowledge(model, &r.byo_host, &ack_path())
+                && let Err(e) = r.acks.acknowledge(model, &r.byo_host, &r.backend.ack_path())
             {
                 r.message = e.to_string();
             }
@@ -678,14 +666,6 @@ fn byo_ui(r: &mut Runtime, ui: &mut egui::Ui) {
             }
         }
     });
-}
-
-#[cfg(test)]
-thread_local! {
-    static TEST_MASK: std::cell::RefCell<Option<GrayImage>> = const { std::cell::RefCell::new(None) };
-    static TEST_RESULT: std::cell::RefCell<Option<Result<RgbaImage, String>>> = const { std::cell::RefCell::new(None) };
-    static TEST_SETTINGS: std::cell::RefCell<Option<li_ai::AiSettings>> = const { std::cell::RefCell::new(None) };
-    static TEST_ACK_PATH: std::path::PathBuf = std::env::temp_dir().join(format!("li-restoration-acks-{}-{}.json", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
 }
 
 #[cfg(test)]

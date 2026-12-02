@@ -1,6 +1,6 @@
 [package]
 name = "li-seg"
-description = "Local segmentation and image/text embeddings on the CPU with tract, pure Rust"
+description = "Local segmentation, restoration and image/text embeddings with tract, or ONNX Runtime when installed"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,6 +16,8 @@ tract-onnx = "0.23"
 prost = "0.14"
 tract-linalg = { version = "=0.23.8", features = ["multithread-mm"] }
 anyhow = { workspace = true }
+# Opens ONNX Runtime at run time when it is installed (src/ort.rs); docs/native-deps.toml.
+libloading = "0.8"
 image = { workspace = true }
 log = { workspace = true }
 miniz_oxide = { workspace = true }

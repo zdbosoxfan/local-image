@@ -181,7 +181,7 @@ fn bad_params_and_states_fail_without_changing_anything() {
     s.set_active(0);
     assert!(s.execute(cmd, json!({"document": 1})).is_err());
     // A single open document: nothing to copy to.
-    s.close(1);
+    s.close(1).unwrap();
     assert!(!s.is_enabled(cmd));
 }
 

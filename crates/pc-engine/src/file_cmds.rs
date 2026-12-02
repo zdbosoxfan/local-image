@@ -344,8 +344,8 @@ pub(crate) fn flattened_checked(doc: &Document, fmt: PixelFormat, cmd: &str) -> 
 // Close / revert / save a copy / open as
 
 /// Dispositions use stable document IDs, so closing earlier tabs cannot retarget them.
-pub(crate) fn close_document(s: &mut Session, index: usize, params: &Value) -> Option<crate::DocState> {
-    let id = s.documents().get(index)?.doc.id.0;
+pub(crate) fn close_document(s: &mut Session, index: usize, params: &Value) -> Result<Option<crate::DocState>> {
+    let Some(id) = s.documents().get(index).map(|d| d.doc.id.0) else { return Ok(None) };
     let discard = params.get("discardDocuments").and_then(Value::as_array).is_some_and(|ids| ids.iter().any(|v| v.as_u64() == Some(id)));
     s.close_with_discard(index, discard)
 }
@@ -353,7 +353,7 @@ pub(crate) fn close_document(s: &mut Session, index: usize, params: &Value) -> O
 fn close_all(s: &mut Session, p: &Value) -> Result<Value> {
     let n = s.documents().len();
     while !s.documents().is_empty() {
-        close_document(s, s.documents().len() - 1, p);
+        close_document(s, s.documents().len() - 1, p)?;
     }
     Ok(json!({"closed": n}))
 }
@@ -366,7 +366,7 @@ fn close_others(s: &mut Session, p: &Value) -> Result<Value> {
     let n = s.documents().len() - 1;
     for i in (0..s.documents().len()).rev() {
         if i != keep {
-            close_document(s, i, p);
+            close_document(s, i, p)?;
         }
     }
     s.set_active(0);
@@ -689,11 +689,14 @@ fn conditional_mode_change(s: &mut Session, p: &Value) -> Result<Value> {
         other => return Err(EngineError::BadParams { cmd: cmd.into(), msg: format!("unsupported target mode \"{other}\" (rgb, grayscale, cmyk, lab)") }),
     };
     let cur = mode_name(s.active().ok_or(EngineError::NoDocument)?.doc.mode);
+    // One spelling per source mode, for the array and the single-string forms alike (#7042).
+    let norm = |v: &str| {
+        let v = v.to_ascii_lowercase();
+        if v == "gray" { "grayscale".to_string() } else { v }
+    };
     let from: Vec<String> = match p.get("from") {
-        Some(Value::Array(a)) => {
-            a.iter().filter_map(Value::as_str).map(|v| v.to_ascii_lowercase().replace("gray", "grayscale").replace("grayscalescale", "grayscale")).collect()
-        }
-        Some(Value::String(v)) if v != "any" => vec![v.to_ascii_lowercase()],
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(norm).collect(),
+        Some(Value::String(v)) => vec![norm(v)],
         _ => vec!["any".into()],
     };
     if cur == to || !(from.iter().any(|f| f == "any" || f == cur)) {

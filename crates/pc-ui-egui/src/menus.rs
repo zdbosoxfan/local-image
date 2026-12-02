@@ -1320,8 +1320,8 @@ fn render_level_rows(ui: &mut egui::Ui, items: &[&MenuItem], depth: usize, click
             }
             shown_subs.push(name);
             let child: Vec<&MenuItem> = items.iter().copied().filter(|c| c.path.len() > depth && c.path[depth] == name).collect();
-            let any_enabled = child.iter().any(|c| c.enabled && c.label != "---");
-            let enabled = any_enabled || !child.is_empty();
+            // The overflow "Menu" lists the bar's titles, which stay openable as they do on the bar.
+            let enabled = (depth == 1 && it.path[0] == "Menu") || submenu_enabled(&child);
             ui.add_enabled_ui(enabled, |ui| {
                 nav.row(ui, depth - 1, enabled, None, |ui, nav| {
                     let r = ui.menu_button(li_commands::widgets::menu_row_label(ui, li_i18n::tr(lang, name)), |ui| {
@@ -1345,6 +1345,12 @@ fn render_level_rows(ui: &mut egui::Ui, items: &[&MenuItem], depth: usize, click
             last_was_sep = false;
         }
     }
+}
+
+/// A submenu header is enabled only while some item under it (at any depth) can run, so a
+/// submenu of greyed items is greyed too instead of opening onto them (#1976).
+fn submenu_enabled(children: &[&MenuItem]) -> bool {
+    children.iter().any(|c| c.enabled && c.label != "---")
 }
 
 /// The command a menu click runs: ⌥ + Merge Down / Merge Layers / Merge Visible keep the
@@ -1379,6 +1385,9 @@ pub fn apply_workspace(app: &mut PhotocraftApp) {
     p.properties = props;
     p.character = false;
 }
+
+#[cfg(test)]
+mod submenu_tests;
 
 #[cfg(test)]
 mod video_tests;
@@ -1756,7 +1765,7 @@ mod open_recent_tests {
         // Re-open via the recent entry.
         invoke(&mut app, &ctx, "file.openRecent.0", json!({})).unwrap();
         assert_eq!(app.session.documents().len(), 1);
-        app.session.close(0);
+        app.session.close(0).unwrap();
         invoke(&mut app, &ctx, "file.openRecent.0", json!({})).unwrap();
         assert_eq!(app.session.documents().len(), 1);
         let _ = std::fs::remove_file(&path);

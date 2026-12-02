@@ -93,31 +93,6 @@ pub fn accept_preview(ctx: &egui::Context, request: &PreviewRequest, texture: Op
     })
 }
 
-/// A small upright sRGB thumbnail: the raw file's embedded JPEG, else the JPEG's EXIF thumbnail
-/// or a DCT-scaled decode, else any other format decoded and reduced.
-pub fn thumbnail(path: &Path) -> Option<egui::ColorImage> {
-    let bytes = photocraft_format::read_file(path).ok()?;
-    let jpeg = lightcraft_raw::embedded_preview(&bytes);
-    let src: &[u8] = jpeg.as_deref().unwrap_or(&bytes);
-    let opts = lightcraft_codecs::ThumbnailOptions { min_embedded_edge: 160, ..lightcraft_codecs::ThumbnailOptions::new(THUMB_EDGE) };
-    let thumb = lightcraft_codecs::decode_thumbnail_with(src, &opts).ok()?;
-    // The shared codec implements all eight orientations; do not keep a second pixel walker.
-    let mut img = photocraft_codecs::Image::new(
-        thumb.image.width as u32,
-        thumb.image.height as u32,
-        photocraft_codecs::ChannelLayout::Rgba,
-        photocraft_codecs::SampleType::U8,
-    )
-    .ok()?;
-    img.data_mut().copy_from_slice(&thumb.image.as_bytes());
-    codec_thumbnail(img, thumb.orientation)
-}
-
-fn codec_thumbnail(img: photocraft_codecs::Image, orientation: u16) -> Option<egui::ColorImage> {
-    let img = img.oriented(orientation).ok()?;
-    Some(egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.data()))
-}
-
 /// The folder edited copies go to (Save & Next's default).
 pub const EDITED_DIR: &str = "Edited";
 
@@ -199,13 +174,8 @@ pub fn toggle() {
     strip(|s| s.hidden = !s.hidden);
 }
 
-/// The open folder.
-pub fn folder() -> Option<PathBuf> {
-    strip(|s| s.dir.clone())
-}
-
-/// The files of the open folder (for automation and tests).
-pub fn files() -> Vec<PathBuf> {
+/// The files of the open folder.
+fn files() -> Vec<PathBuf> {
     strip(|s| s.files.clone())
 }
 
@@ -361,8 +331,7 @@ fn step_after_save(app: &mut PhotocraftApp, saved: Result<serde_json::Value, Str
         prompt.next_file = Some(file);
         return false;
     }
-    refresh(&file);
-    step_from(app, Some(&file), 1);
+    saved_and_next(app, &file);
     true
 }
 
@@ -649,31 +618,6 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn shared_orientation_matches_all_legacy_golden_pixels() {
-        // Asymmetric labelled 3x2 pixels, including partial alpha. TIFF/EXIF's eight layouts.
-        let expected = [
-            vec![0, 1, 2, 3, 4, 5],
-            vec![2, 1, 0, 5, 4, 3],
-            vec![5, 4, 3, 2, 1, 0],
-            vec![3, 4, 5, 0, 1, 2],
-            vec![0, 3, 1, 4, 2, 5],
-            vec![3, 0, 4, 1, 5, 2],
-            vec![5, 2, 4, 1, 3, 0],
-            vec![2, 5, 1, 4, 0, 3],
-        ];
-        for (i, indices) in expected.iter().enumerate() {
-            let mut img = photocraft_codecs::Image::new(3, 2, photocraft_codecs::ChannelLayout::Rgba, photocraft_codecs::SampleType::U8).unwrap();
-            for (n, pixel) in img.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                pixel.copy_from_slice(&[n as u8 * 30, 40, 50, 128]);
-            }
-            let out = codec_thumbnail(img, i as u16 + 1).unwrap();
-            assert_eq!(out.size, if i >= 4 { [2, 3] } else { [3, 2] });
-            let golden: Vec<_> = indices.iter().map(|n| Color32::from_rgba_unmultiplied(n * 30, 40, 50, 128)).collect();
-            assert_eq!(out.pixels, golden, "EXIF orientation {}", i + 1);
-        }
-    }
-
-    #[test]
     fn ui_click_refresh_hide_and_scroll_bound_preview_requests() {
         use egui_kittest::kittest::Queryable;
         let (mut h, _, _, b) = modal_strip_harness();
@@ -718,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn bugfix_save_o007_filmstrip_waits_for_tiff_then_steps_from_original_file() {
+    fn save_and_next_waits_for_tiff_options_then_steps_from_the_original() {
         for discard_layers in [false, true] {
             let mut app = PhotocraftApp::new(
                 photocraft_engine::Session::new(),
@@ -757,19 +701,6 @@ mod tests {
             assert_eq!(app.session.documents()[0].is_dirty(), discard_layers, "a flattened copy keeps its working tab unsaved");
             strip(|s| *s = Strip::default());
         }
-    }
-
-    #[test]
-    fn thumbnails_decode_and_orient() {
-        let dir = std::env::temp_dir().join(format!("li-film-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("a.png");
-        image::RgbaImage::from_pixel(600, 300, image::Rgba([200, 10, 10, 255])).save(&p).unwrap();
-        let t = thumbnail(&p).unwrap();
-        assert_eq!(t.size[0].max(t.size[1]), THUMB_EDGE as usize);
-        assert!(t.size[0] > t.size[1]);
-
-        std::fs::remove_dir_all(dir).ok();
     }
 
     /// The folder workflow: opening a photo shows its folder, Save & Next saves an edited copy

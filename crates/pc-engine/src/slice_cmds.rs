@@ -142,6 +142,10 @@ pub(crate) fn rect_param(p: &Value) -> Option<Rect> {
     rect(f(p.get("x")?)?, f(p.get("y")?)?, f(p.get("width")?)?, f(p.get("height")?)?)
 }
 
+fn hex_color(s: &str) -> Option<[u8; 4]> {
+    li_color::Rgb8::from_hex(s).map(|c| [255, c.0, c.1, c.2])
+}
+
 /// Slice Options fields present in `p` applied to `sl`.
 fn apply_options(sl: &mut Slice, p: &Value, cmd: &str) -> Result<()> {
     let text = |k: &str| p.get(k).and_then(Value::as_str).map(str::to_string);
@@ -168,8 +172,7 @@ fn apply_options(sl: &mut Slice, p: &Value, cmd: &str) -> Result<()> {
         None | Some(Value::Null) => {}
         Some(v) if v == "none" || v == "" => sl.background = None,
         Some(v) => {
-            let li_color::Rgb8(r, g, b) = v.as_str().and_then(li_color::Rgb8::from_hex).ok_or_else(|| bad(cmd, "background is \"none\" or \"#rrggbb\""))?;
-            sl.background = Some([255, r, g, b]);
+            sl.background = Some(v.as_str().and_then(hex_color).ok_or_else(|| bad(cmd, "background is \"none\" or \"#rrggbb\""))?);
         }
     }
     if let Some(a) = p.get("outsets").and_then(Value::as_array).filter(|a| a.len() == 4) {

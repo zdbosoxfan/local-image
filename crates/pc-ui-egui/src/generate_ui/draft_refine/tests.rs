@@ -286,17 +286,7 @@ fn draft_refine_mock_comfy_uses_source_and_library_results_can_be_used_or_opened
         assert!(output.status.success(), "Mock refinement child failed: {}", String::from_utf8_lossy(&output.stdout));
         return;
     }
-    let server = match li_ai::mock::MockComfy::start() {
-        Ok(server) => server,
-        Err(e)
-            if e.kind() == std::io::ErrorKind::PermissionDenied
-                || e.get_ref().and_then(|e| e.downcast_ref::<std::io::Error>()).is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) =>
-        {
-            eprintln!("skipped: sandbox denies mock sockets");
-            return;
-        }
-        Err(e) => panic!("{e}"),
-    };
+    let server = li_ai::mock::MockComfy::start().expect("mock ComfyUI server");
     // Use the same Klein family with a mock-only filename. Built-in filenames can
     // resolve to the user's multi-GB weights during refine discovery and hashing.
     let name = format!("flux2-klein-9b-fp8-draft-refine-{}.safetensors", server.host().replace(':', "-"));
@@ -737,4 +727,19 @@ fn ai_colour_create_does_not_transform_an_unrelated_open_document() {
     assert!(request_document(h.state(), &s).unwrap().is_none());
     let s = GenerateState { mode: Mode::Refine, ..Default::default() };
     assert!(request_document(h.state(), &s).unwrap_err().contains("colour management"));
+}
+
+#[test]
+fn preview_texture_keeps_small_images_at_their_size_and_bounds_large_ones() {
+    let ctx = egui::Context::default();
+    let mut small = Preview::default();
+    small.set(RgbaImage::new(320, 240));
+    small.texture(&ctx);
+    assert_eq!(small.texture.as_ref().unwrap().size(), [320, 240]);
+
+    let mut large = Preview::default();
+    large.set(RgbaImage::new(4096, 1024));
+    large.texture(&ctx);
+    assert_eq!(large.texture.as_ref().unwrap().size(), [2048, 512]);
+    assert_eq!(large.image.as_ref().unwrap().dimensions(), (4096, 1024));
 }

@@ -128,7 +128,7 @@ fn vector_export_stage_ready_cancel_stale_closed_and_failure_preserve_destinatio
                         .unwrap();
                 }
                 "closed" => {
-                    app.session.close(0);
+                    app.session.close(0).unwrap();
                 }
                 "commit-failure" => stage.fail_commit.store(true, Ordering::SeqCst),
                 _ => {

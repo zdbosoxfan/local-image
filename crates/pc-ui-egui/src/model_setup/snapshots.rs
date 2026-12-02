@@ -16,7 +16,7 @@ pub fn snapshot_scene(scene: &str) -> Result<(), String> {
             connected: !matches!(scene, "offline" | "loading"),
             host: "127.0.0.1:8189".into(),
             comfyui_version: "0.43.0".into(),
-            gpu: Some(li_ai::setup::Gpu { name: "NVIDIA GeForce RTX 5090".into(), vram_total: 33_731_248_128, vram_used: None, utilization: None }),
+            gpu: Some(li_ai::setup::Gpu { name: "NVIDIA GeForce RTX 5090".into(), vram_total: 33_731_248_128, vram_used: None }),
             presets: if matches!(scene, "empty" | "offline" | "loading") {
                 Default::default()
             } else {

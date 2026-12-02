@@ -198,7 +198,6 @@ pub const PENDING_LIBRARY_UX_TRANSLATIONS: &[&str] = &[
     "Enter a PDF filename without folder separators",
     "Choose an existing output folder",
     "A file already exists with that name; choose another filename",
-    "Proof sheet worker stopped",
     "Proof sheet cancelled",
     "grid rows and columns must be 1..12",
     "grid is too dense for this page size",
@@ -304,5 +303,4 @@ pub const PENDING_LIBRARY_UX_TRANSLATIONS: &[&str] = &[
     "Photo ▸ Edit In… (⌘E) opens the photo in Compositing, linked to Develop. Name another application here (an app name on macOS, a program path elsewhere) to render a 16-bit TIFF copy, stack it with the original and open it there.",
     "Set Up Local AI…",
     "Better with the on-device model: Preferences › AI › On-device Tools",
-    "unsaved Compositing work, which this export leaves out. Save it in Compositing first.",
 ];

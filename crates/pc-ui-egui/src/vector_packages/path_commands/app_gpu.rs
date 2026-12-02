@@ -6,33 +6,19 @@ use crate::PhotocraftApp;
 use egui::{Event, PointerButton, Pos2};
 use egui_kittest::{Harness, kittest::Queryable};
 type H = Harness<'static, PhotocraftApp>;
-static GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn harness(four_paints: bool) -> H {
     use eframe::{
         egui_wgpu::{WgpuSetup, WgpuSetupCreateNew},
         wgpu,
     };
     let mut setup = WgpuSetupCreateNew::without_display_handle();
-    setup.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
+    setup.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
     setup.native_adapter_selector = Some(Arc::new(|adapters, _| {
-        let a = adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == wgpu::Backend::Metal && i.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    i.backend == wgpu::Backend::Vulkan && i.device_type == wgpu::DeviceType::DiscreteGpu && i.name.contains("RTX 5090")
-                }
-            })
-            .ok_or_else(|| {
-                (if cfg!(target_os = "macos") { "hardware Metal non-CPU adapter required" } else { "Object 36 requires RTX 5090 Vulkan discrete adapter" })
-                    .to_string()
-            })?;
-        assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(a), wgpu::TextureFormat::Rgba32Float);
-        assert!(crate::gpu_canvas::supports_f16_canvas(a));
+        let a = li_testkit::gpu::select_adapter(adapters)?;
+        assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(&a), wgpu::TextureFormat::Rgba32Float);
+        assert!(crate::gpu_canvas::supports_f16_canvas(&a));
         eprintln!("Object 36 app adapter {:?}", a.get_info());
-        Ok(a.clone())
+        Ok(a)
     }));
     let mut h = Harness::builder().with_size(egui::vec2(1280., 900.)).with_max_steps(64).wgpu_setup(WgpuSetup::CreateNew(setup)).build_eframe(|cc| {
         PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
@@ -124,7 +110,6 @@ fn open(h: &mut H, label: &str) {
 #[test]
 fn object36_full_app_gpu_simplify_slider_live_cancel_release_one_undo() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(false);
     let before = h.state().session.active().unwrap().doc.clone();
     parity(&mut h, &before);
@@ -134,7 +119,7 @@ fn object36_full_app_gpu_simplify_slider_live_cancel_release_one_undo() {
     let to = Pos2::new(rect.left() + 20., rect.center().y);
     pointer(&mut h, from, Some(true));
     pointer(&mut h, to, None);
-    let preview = app_hooks::bridge(&h.ctx).state.display_document(&h.state().session).expect("00 live preview display hook required").0;
+    let preview = app_hooks::bridge(&h.ctx).state.display_document(&h.state().session).expect("live preview display hook must be installed").0;
     assert_eq!(h.state().session.active().unwrap().doc, before);
     assert!(h.state().session.journal.is_empty());
     parity(&mut h, &preview);
@@ -157,7 +142,6 @@ fn object36_full_app_gpu_simplify_slider_live_cancel_release_one_undo() {
 #[test]
 fn object36_full_app_gpu_expand_appearance_pixel_parity_menu_undo() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let _lock = GPU_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut h = harness(true);
     let before = h.state().session.active().unwrap().doc.clone();
     let a = parity(&mut h, &before);

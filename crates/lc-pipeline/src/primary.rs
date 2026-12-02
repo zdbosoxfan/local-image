@@ -1,20 +1,13 @@
 //! Primary Develop tools. Scene-linear, unclipped Rec.2020, after WB/reconstruction.
 //! LI Tone uses vkdt's local-Laplacian construction (BSD-2-Clause) with a smooth
-//! EV remap, a fixed EV grid of intensity samples, and a pyramid reaching 1×1.
-//! B uses darktable's faithful EIGF at multiple scales. Both apply ratio-preserving gains.
+//! EV remap, a fixed EV grid of intensity samples, and a pyramid reaching 1×1, applied as a
+//! ratio-preserving gain.
 use crate::{Plan, SourceInfo, eigf, llf, ucs};
 use li_raster::resample::Filter;
 use li_raster::{GrayFrame, RgbFrame};
 use lightcraft_develop::{ClarityMode, DevelopSettings, SkinTone};
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum HsMethod {
-    LiTone,
-    Eigf,
-}
-/// Owner's A/B choice: changing the default is one line; never persisted or exposed in UI.
-pub const DEFAULT_HS_METHOD: HsMethod = HsMethod::LiTone;
 pub const PROXY_PIXELS: usize = 2_000_000;
 /// LI Tone's γ grid, fixed in EV so Highlights and Shadows never depend on unrelated content
 /// (a dark corner, a crop, a bright lamp); values beyond it use the end samples.
@@ -216,24 +209,6 @@ pub fn li_tone(l: &GrayFrame, hl: f32, sh: f32) -> GrayFrame {
     out.zip_map(l, |a, b| (a - b).clamp(-3., 3.))
 }
 
-pub fn eigf_tone(l: &GrayFrame, hl: f32, sh: f32) -> GrayFrame {
-    if hl == 0. && sh == 0. {
-        return GrayFrame::new(l.width, l.height);
-    }
-    let lum = l.map(|v| (v * std::f32::consts::LN_2).exp() * 0.18);
-    let mut out = GrayFrame::new(l.width, l.height);
-    for (fraction, weight) in [(0.005, 0.25), (0.015, 0.5), (0.045, 0.25)] {
-        let mut p = eigf::Params::new((l.width.max(l.height) as f32 * fraction).max(1.), 0.08);
-        p.iterations = 3;
-        p.quantization = 0.5;
-        let base = eigf::filter(&lum, p);
-        for (o, &v) in out.data.iter_mut().zip(&base.data) {
-            *o += weight * tone_gain((v / 0.18).max(1e-7).log2(), hl, sh);
-        }
-    }
-    out
-}
-
 /// Cross fast guided upsampling of a gain field, guide = full-resolution log EV.
 pub fn upsample_gain(proxy_l: &GrayFrame, gain: &GrayFrame, full_l: &GrayFrame) -> GrayFrame {
     let sigma = (proxy_l.width.max(proxy_l.height) as f32 * 0.002).max(1.);
@@ -365,17 +340,14 @@ fn clear(d: &mut DevelopSettings) {
 
 /// Fraction clipped, transformed with the same geometry. No scene-RGB clipping heuristic.
 fn clips(info: &SourceInfo, plan: &Plan<'_>) -> Option<GrayFrame> {
-    let c = info.clip_confidence.as_ref()?;
-    if c.width == 0 || c.height == 0 || c.data.len() != c.width.checked_mul(c.height)? {
-        return None;
-    }
+    let c = info.clip_confidence.as_ref().filter(|c| c.is_valid())?;
     let rgb = RgbFrame { width: c.width, height: c.height, data: c.data.iter().map(|v| [*v; 3]).collect() };
     let frame = plan.frame.for_metadata();
     Some(frame.sample(&rgb, plan.w, plan.h).map(|c| c[0].clamp(0., 1.)))
 }
 
 /// Apply global and layer tools at their stage, using the shared mask alpha/opacity.
-pub fn process(img: &RgbFrame, proxy: &RgbFrame, info: &SourceInfo, plan: &Plan<'_>, method: HsMethod) -> RgbFrame {
+pub fn process(img: &RgbFrame, proxy: &RgbFrame, info: &SourceInfo, plan: &Plan<'_>) -> RgbFrame {
     let s = &*plan.settings;
     let mut out = img.clone();
     let gain = (s.light.exposure as f32).exp2();
@@ -412,7 +384,6 @@ pub fn process(img: &RgbFrame, proxy: &RgbFrame, info: &SourceInfo, plan: &Plan<
         &proxy,
         s,
         clip.as_ref(),
-        method,
         plan.px_per_long,
         crate::detail::out_per_orig(plan.px_per_long, plan.src_long, info.sensor_scale),
     );
@@ -438,7 +409,6 @@ pub fn process(img: &RgbFrame, proxy: &RgbFrame, info: &SourceInfo, plan: &Plan<
                 &proxy,
                 &d,
                 clip.as_ref(),
-                method,
                 plan.px_per_long,
                 crate::detail::out_per_orig(plan.px_per_long, plan.src_long, info.sensor_scale),
             );
@@ -460,15 +430,7 @@ pub fn process(img: &RgbFrame, proxy: &RgbFrame, info: &SourceInfo, plan: &Plan<
     out
 }
 
-fn apply_tone_detail(
-    img: &mut RgbFrame,
-    proxy: &RgbFrame,
-    s: &DevelopSettings,
-    clip: Option<&GrayFrame>,
-    method: HsMethod,
-    ppl: f64,
-    band_scale: f32,
-) {
+fn apply_tone_detail(img: &mut RgbFrame, proxy: &RgbFrame, s: &DevelopSettings, clip: Option<&GrayFrame>, ppl: f64, band_scale: f32) {
     let stages = Stages::of(s);
     if !stages.tone && !stages.clarity && !stages.texture && !stages.structure {
         return;
@@ -477,12 +439,8 @@ fn apply_tone_detail(
     let pl = proxy.map(log_light);
     let (hl, sh) = (s.light.highlights as f32 / 100., s.light.shadows as f32 / 100.);
     if hl != 0. || sh != 0. {
-        let field = |h| match method {
-            HsMethod::LiTone => li_tone(&pl, h, sh),
-            HsMethod::Eigf => eigf_tone(&pl, h, sh),
-        };
-        let g = upsample_gain(&pl, &field(hl), &l);
-        let nohl = (hl < 0. && clip.is_some_and(|p| p.data.iter().any(|v| *v > 0.66))).then(|| upsample_gain(&pl, &field(0.), &l));
+        let g = upsample_gain(&pl, &li_tone(&pl, hl, sh), &l);
+        let nohl = (hl < 0. && clip.is_some_and(|p| p.data.iter().any(|v| *v > 0.66))).then(|| upsample_gain(&pl, &li_tone(&pl, 0., sh), &l));
         for (i, c) in img.data.iter_mut().enumerate() {
             let mut ev = g.data[i];
             if let (Some(cp), Some(base)) = (clip, nohl.as_ref()) {
@@ -650,9 +608,6 @@ pub fn cross_eigf(guide: &GrayFrame, p: &GrayFrame, sigma: f32, eps: f32) -> Gra
 }
 
 pub fn key(plan: &Plan<'_>, info: &SourceInfo) -> u64 {
-    key_for(plan, info, DEFAULT_HS_METHOD)
-}
-pub fn key_for(plan: &Plan<'_>, info: &SourceInfo, method: HsMethod) -> u64 {
     let s = &*plan.settings;
     let mut light = s.light;
     if !layers_active(s) {
@@ -660,7 +615,6 @@ pub fn key_for(plan: &Plan<'_>, info: &SourceInfo, method: HsMethod) -> u64 {
         (light.contrast, light.whites, light.blacks) = (0., 0., 0.);
     }
     crate::hash_of((
-        method,
         plan.lin_key,
         format!(
             "{:?}",

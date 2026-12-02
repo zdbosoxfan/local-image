@@ -30,15 +30,8 @@ pub(crate) fn custom(src: &Image, out: Rect, ctx: &Ctx, kernel: &[f32], scale: f
     res
 }
 
-/// RGB → HSB (hue, saturation, brightness), all 0–1.
-pub(crate) fn rgb_to_hsb(c: [f32; 3]) -> [f32; 3] {
-    li_color::perceptual::rgb_to_hsv_turns(c)
-}
-
-/// RGB → HSL, all 0–1.
-pub(crate) fn rgb_to_hsl(c: [f32; 3]) -> [f32; 3] {
-    li_color::perceptual::rgb_to_hsl_channels(c)
-}
+/// RGB → HSB (hue, saturation, brightness) and RGB → HSL, all 0–1.
+pub(crate) use li_color::perceptual::{rgb_to_hsl_channels as rgb_to_hsl, rgb_to_hsv_turns as rgb_to_hsb};
 
 pub(crate) fn hsb_to_rgb(c: [f32; 3]) -> [f32; 3] {
     li_color::perceptual::hsv_channels_to_rgb(c[0], c[1], c[2])

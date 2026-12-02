@@ -1,4 +1,4 @@
-//! V8 Symbols: ordinary layer templates, detached preparation and one undoable publication.
+//! Symbols: ordinary layer templates, detached preparation and one undoable publication.
 //! Original GPL-3.0-or-later implementation; Affinity Symbols and SVG 1.1 reference semantics.
 use crate::{EngineError, Result, Session, commands::CommandSpec};
 pub use photocraft_doc::vector_design::{symbol_expansion as expansion, symbol_validation as validation};
@@ -297,7 +297,7 @@ fn edit_master(s: &mut Session, p: &Value) -> Result<Value> {
             crate::type_cmds::replace_text(t, 0, len, text);
         }
     }
-    update_master(s, c, symbol(p)?, draft.layers)?;
+    update_master(s, c, id, draft.layers)?;
     Ok(json!({"symbol":id.0}))
 }
 fn rename(s: &mut Session, p: &Value) -> Result<Value> {

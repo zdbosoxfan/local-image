@@ -1,9 +1,10 @@
 //! local-image: an **ephemeral photo** for Compositing's Camera Raw Filter. The host hands the
 //! Develop module a layer's pixels: they are written to a temporary 16-bit TIFF (Rec.2020
-//! primaries, so nothing is clipped) and shown as a photo that exists only in memory. It is never
-//! journaled, snapshotted or given an XMP sidecar, and it is not listed in the grid (a `local`
-//! record outside any browsed folder). Closing it returns its develop settings, removes it, drops
-//! the undo steps that touched it, restores what was selected before and deletes the file.
+//! primaries, so colours outside sRGB survive; values are held to 0..1) and shown as a photo that
+//! exists only in memory. It is never journaled, snapshotted or given an XMP sidecar, and it is not
+//! listed in the grid (a `local` record outside any browsed folder). Closing it returns its develop
+//! settings, removes it, drops the undo steps that touched it, restores what was selected before
+//! and deletes the file.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,8 +39,8 @@ pub fn clear_dir(dir: &Path) {
     }
 }
 
-/// 16-bit RGB TIFF bytes of linear Rec.2020 pixels (sRGB-curve encoded, tagged with a matching ICC
-/// profile so the decoder returns the same linear values).
+/// 16-bit RGB TIFF bytes of linear Rec.2020 pixels, held to 0..1 (sRGB-curve encoded, tagged with
+/// a matching ICC profile so the decoder returns the same linear values).
 fn encode(width: usize, height: usize, rgb: &[[f32; 3]]) -> Result<Vec<u8>> {
     use lightcraft_codecs::{EncodeImage, EncodeMeta, NamedSpace, Samples, TiffCompression, Trc};
     let enc = |v: f32| (li_color::transfer::linear_to_srgb(v.clamp(0.0, 1.0)) * 65535.0 + 0.5) as u16;
@@ -146,11 +147,7 @@ impl Session {
                     let ops: Vec<Op> = ops.into_iter().filter_map(|o| keep(o, id)).collect();
                     (!ops.is_empty()).then_some(Op::Batch { ops })
                 }
-                op => {
-                    let mut ids = Vec::new();
-                    op.photo_ids(&mut |i| ids.push(i));
-                    (ids.is_empty() || ids.iter().any(|i| *i != id)).then_some(op)
-                }
+                op => op_scope(&op, id).1.then_some(op),
             }
         }
         let ops = std::mem::take(&mut self.pending_log);

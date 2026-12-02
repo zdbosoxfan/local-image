@@ -69,7 +69,7 @@ fn template_cards_say_when_comfyui_is_too_old_and_offer_set_up_after_install() {
 fn a_card_with_several_precisions_installs_only_the_one_chosen() {
     use egui_kittest::kittest::Queryable;
     let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let gpu = li_ai::setup::Gpu { name: "NVIDIA GeForce RTX 4090".into(), vram_total: 24_000_000_000, vram_used: None, utilization: None };
+    let gpu = li_ai::setup::Gpu { name: "NVIDIA GeForce RTX 4090".into(), vram_total: 24_000_000_000, vram_used: None };
     let st = crate::ai_ui::EngineStatus { connected: true, checked: true, gpu: Some(gpu), ..Default::default() };
     crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(st));
     let file = |name: &str, folder: &str| browser::CatalogFile { name: name.into(), folder: folder.into(), ..Default::default() };
@@ -151,4 +151,43 @@ fn ds2_restoration_cards_supersede_pending_catalogue_fetch() {
     *old_fetch.lock().unwrap() = Some(Fetched { items: vec![], notes: vec!["old family".into()] });
     h.run_steps(2);
     assert!(h.get_all_by_label("FBCNN · JPEG cleanup").count() > 0);
+}
+
+#[test]
+fn cards_read_the_settings_once_not_per_card_per_frame() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counted = reads.clone();
+    let backend = li_ai::settings::StoreBackend {
+        load: Arc::new(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+            Ok(None)
+        }),
+        save: Arc::new(|_| panic!("the cards must not save AI settings")),
+    };
+    li_ai::settings::with_store_backend(backend, || {
+        let items = vec![
+            Item { id: "hf:a".into(), title: "a".into(), ..Default::default() },
+            Item { id: "hf:b".into(), title: "b".into(), ..Default::default() },
+            Item { id: "installed-lora:c.safetensors".into(), title: "c".into(), source: Some(Source::Installed), ..Default::default() },
+        ];
+        let mut initialized = false;
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(320.0, 1300.0)).build_ui_state(
+            move |ui, s: &mut State| {
+                if !initialized {
+                    PhotocraftApp::setup_context(ui.ctx(), crate::theme::ThemeKind::Studio);
+                    initialized = true;
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                for item in &items {
+                    card(ui, s, &Tokens::get(ui.ctx()), item, 300.0, &HashSet::new());
+                }
+            },
+            State::default(),
+        );
+        h.run_steps(10);
+    });
+    assert_eq!(reads.load(Ordering::Relaxed), 1, "one settings read serves every card on every frame");
 }

@@ -34,16 +34,43 @@ pub fn weekday(iso: &str) -> Option<&'static str> {
 /// Shift an ISO time by `secs`, keeping anything after the seconds (fractions, zone) as it was.
 /// A date without a time gets one. `None` if it doesn't parse, or if the result leaves years
 /// 0000–9999 (an ISO date here has four year digits, so it couldn't be read back); `secs` may be
-/// anything, it never overflows.
+/// anything, it never overflows. Stricter than [`iso_seconds`], which ignores what follows the time
+/// for sorting: anything after the zone, or a zone or fraction that doesn't read, is `None` here,
+/// not written back as a clean-looking time.
 pub fn shift_iso(iso: &str, secs: i64) -> Option<String> {
     let iso = iso.trim();
-    let (t, end) = parse_iso(iso)?;
+    let (t, end) = parse_whole(iso)?;
     let t = t.checked_add(secs)?;
     let (first, last) = (iso_seconds("0000-01-01T00:00:00")?, iso_seconds("9999-12-31T23:59:59")?);
     if !(first..=last).contains(&t) {
         return None;
     }
     Some(format!("{}{}", civil(t), &iso[end..]))
+}
+
+/// [`parse_iso`] of a time that reads in full: a date alone (`2026-01-01`), or a date and `HH:MM`,
+/// optional `:SS` with an optional fraction (`.5`), and an optional zone (`Z`, `+02:00`, `-0500`,
+/// `+02`), and nothing after.
+fn parse_whole(s: &str) -> Option<(i64, usize)> {
+    let (t, end) = parse_iso(s)?;
+    let mut rest = s.as_bytes().get(end..)?;
+    // a fraction only after the seconds: `10:00.5` is half a minute, not half a second
+    if let (19, [b'.', frac @ ..]) = (end, rest) {
+        let n = frac.iter().take_while(|c| c.is_ascii_digit()).count();
+        if n == 0 {
+            return None;
+        }
+        rest = &frac[n..];
+    }
+    let digits = |x: &[u8]| x.iter().all(u8::is_ascii_digit);
+    let ok = match rest {
+        [] => true,
+        [b'Z'] => true,
+        [b'+' | b'-', h1, h2, b':', m1, m2] => digits(&[*h1, *h2, *m1, *m2]),
+        [b'+' | b'-', hm @ ..] => matches!(hm.len(), 2 | 4) && digits(hm),
+        _ => false,
+    };
+    ok.then_some((t, end))
 }
 
 /// Normalize user input to `YYYY-MM-DDTHH:MM:SS` (accepts a space instead of `T`, missing

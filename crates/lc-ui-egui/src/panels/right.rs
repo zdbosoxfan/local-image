@@ -314,7 +314,7 @@ fn remove(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                     app.toast(
                         ui.ctx(),
                         if n == 0 {
-                            "No dust spots found".to_string()
+                            li_i18n::library::t("No dust spots found").to_string()
                         } else {
                             li_i18n::tr_format!("Healed {n} dust spot{}", if n == 1 { "" } else { "s" }, n = n)
                         },
@@ -482,7 +482,12 @@ fn red_eye(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     let i = app.ui.eye;
     let eye = d.red_eye[i];
     divider(ui);
-    super::edit::sub_title(ui, &format!("{} {} of {n}", if eye.pet { "Pet Eye" } else { "Red Eye" }, i + 1));
+    let title = if eye.pet {
+        li_i18n::tr_format!("Pet Eye {i} of {n}", i = i + 1, n = n)
+    } else {
+        li_i18n::tr_format!("Red Eye {i} of {n}", i = i + 1, n = n)
+    };
+    super::edit::sub_title(ui, &title);
     for k in ["pupilSize", "darken"] {
         let cid = format!("redEye.{i}.{k}");
         let Some(spec) = lightcraft_develop::controls::find(&cid) else { continue };
@@ -531,8 +536,12 @@ fn info(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             ui.add_space(6.0);
         }
         if let Some(name) = &p.copy_name {
-            let of = p.copy_of.and_then(|m| app.session.catalog.photo(m)).map(|m| m.file_name.clone()).unwrap_or_else(|| "a removed photo".into());
-            ui.label(egui::RichText::new(format!("Virtual copy “{name}” of {of}")).color(t.text_label));
+            let of = p
+                .copy_of
+                .and_then(|m| app.session.catalog.photo(m))
+                .map(|m| m.file_name.clone())
+                .unwrap_or_else(|| li_i18n::library::t("a removed photo").into());
+            ui.label(egui::RichText::new(li_i18n::tr_format!("Virtual copy “{name}” of {of}", name = name, of = of)).color(t.text_label));
         }
         ui.add_space(8.0);
         if let Some(r) = ui.horizontal(|ui| crate::widgets::stars(ui, "info", p.rating, 20.0)).inner {
@@ -581,7 +590,7 @@ fn info(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             meta_field(app, ui, label, key, value, lines);
         }
         // file: name (rename), path (reveal), capture time (edit)
-        let small = |ui: &mut egui::Ui, text: &str| ui.label(egui::RichText::new(text).size(11.5).color(t.text_dim));
+        let small = |ui: &mut egui::Ui, text: &str| ui.label(egui::RichText::new(li_i18n::library::t(text)).size(11.5).color(t.text_dim));
         small(ui, "File Name");
         ui.allocate_ui_with_layout(vec2(ui.available_width(), 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if crate::widgets::icon_button(ui, "infoRename", Icon::Pencil, vec2(20.0, 20.0), false, true, "Rename…").clicked() {
@@ -596,7 +605,7 @@ fn info(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
         ui.horizontal(|ui| {
             let path = match &p.source {
                 lightcraft_catalog::Source::File { path } => path.clone(),
-                lightcraft_catalog::Source::Demo { .. } => "Generated demo photo".into(),
+                lightcraft_catalog::Source::Demo { .. } => li_i18n::library::t("Generated demo photo").into(),
             };
             ui.add(egui::Label::new(egui::RichText::new(path).size(12.0).color(t.text_label)).truncate());
             if crate::menus::ui_enabled(app, "app.showInFinder") {
@@ -658,13 +667,14 @@ fn info(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             });
         }
         if let Some(a) = p.analysis {
-            let mut line = format!("Focus {:.0}", a.sharpness);
+            let mut parts = vec![li_i18n::tr_format!("Focus {score:.0}", score = a.sharpness)];
             if a.clipped > 0.02 {
-                line.push_str(&format!(" · {:.0}% clipped", a.clipped * 100.0));
+                parts.push(li_i18n::tr_format!("{percent:.0}% clipped", percent = a.clipped * 100.0));
             }
             if a.group.is_some() {
-                line.push_str(if a.best { " · best of its burst" } else { " · in a burst" });
+                parts.push(li_i18n::library::t(if a.best { "best of its burst" } else { "in a burst" }).to_string());
             }
+            let line = parts.join(" · ");
             ui.add_space(4.0);
             ui.label(egui::RichText::new(line).color(t.text_dim));
         }
@@ -686,7 +696,7 @@ fn info(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                     _ => "Smart preview available",
                 };
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new(text).color(if online { t.text_dim } else { t.accent }));
+                ui.label(egui::RichText::new(li_i18n::library::t(text)).color(if online { t.text_dim } else { t.accent }));
             }
         }
         ui.add_space(10.0);
@@ -1105,26 +1115,25 @@ fn versions(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             } else if resp.clicked() && !current {
                 let _ = app.run("version.restore", json!({"index": i}));
             }
-            resp.on_hover_text(if current { "The photo has these settings" } else { "Click to restore · double-click to rename" }).context_menu(
-                |ui| {
-                    if ui.button(li_i18n::library::t("Restore")).clicked() {
-                        let _ = app.run("version.restore", json!({"index": i}));
-                    }
-                    if ui.button(li_i18n::library::t("Update with Current Settings")).clicked() {
-                        let _ = app.run("version.update", json!({"index": i}));
-                    }
-                    if ui.button(li_i18n::library::t("Rename…")).clicked() {
-                        crate::panels::dialogs::prompt(app, "Rename Version", "Version name", &v.name, "version.rename", json!({"index": i}), "name");
-                    }
-                    if ui.button(li_i18n::library::t("Set as Before")).clicked() {
-                        let _ = app.run("beforeAfter.setBefore", json!({"source": "version", "name": v.name}));
-                    }
-                    ui.separator();
-                    if ui.button(li_i18n::library::t("Delete")).clicked() {
-                        let _ = app.run("version.delete", json!({"index": i}));
-                    }
-                },
-            );
+            let tip = li_i18n::library::t(if current { "The photo has these settings" } else { "Click to restore · double-click to rename" });
+            resp.on_hover_text(tip).context_menu(|ui| {
+                if ui.button(li_i18n::library::t("Restore")).clicked() {
+                    let _ = app.run("version.restore", json!({"index": i}));
+                }
+                if ui.button(li_i18n::library::t("Update with Current Settings")).clicked() {
+                    let _ = app.run("version.update", json!({"index": i}));
+                }
+                if ui.button(li_i18n::library::t("Rename…")).clicked() {
+                    crate::panels::dialogs::prompt(app, "Rename Version", "Version name", &v.name, "version.rename", json!({"index": i}), "name");
+                }
+                if ui.button(li_i18n::library::t("Set as Before")).clicked() {
+                    let _ = app.run("beforeAfter.setBefore", json!({"source": "version", "name": v.name}));
+                }
+                ui.separator();
+                if ui.button(li_i18n::library::t("Delete")).clicked() {
+                    let _ = app.run("version.delete", json!({"index": i}));
+                }
+            });
         }
     });
 }

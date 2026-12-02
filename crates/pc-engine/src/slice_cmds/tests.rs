@@ -280,3 +280,12 @@ fn thousands_of_stacked_slices_list() {
     assert!(urls.contains("u1") && !urls.contains("u10000"));
     assert_eq!(l["warnings"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn background_colour_takes_only_plain_hex_digits() {
+    for bad in ["#+f+f+f", "##0f0f0f", "#0f0f+f", "#gg0000"] {
+        assert_eq!(hex_color(bad), None, "{bad:?}");
+    }
+    assert_eq!(hex_color("#0f80ff"), Some([255, 0x0f, 0x80, 0xff]));
+    assert_eq!(hex_color("0f80ff"), Some([255, 0x0f, 0x80, 0xff]));
+}

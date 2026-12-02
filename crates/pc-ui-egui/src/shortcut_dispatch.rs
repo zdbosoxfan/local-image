@@ -250,27 +250,15 @@ pub fn dispatch_pressed(app: &mut PhotocraftApp, ctx: &egui::Context, focus: Foc
     ran
 }
 
-/// Why `id` can't run now (the engine's reason when it has one).
-pub fn disabled_reason(app: &PhotocraftApp, id: &str) -> String {
-    photocraft_engine::commands::find(id).and_then(|_| app.session.disabled_reason_with(id, &app.with_mask_target(id, serde_json::Value::Null))).unwrap_or_else(
-        || match id {
-            "tools.decreaseBrushHardness" | "tools.increaseBrushHardness" => "the current tool has no brush tip".into(),
-            _ if app.session.active().is_none() => "no document open".into(),
-            _ => "not available in the current state".into(),
-        },
-    )
-}
-
 fn label(id: &str) -> String {
-    crate::menu_catalog::CATALOG
+    let english = crate::menu_catalog::CATALOG
         .iter()
         .find(|c| c.3 == id)
         .map(|c| c.1)
         .or_else(|| crate::menus::UI_COMMANDS.iter().find(|c| c.0 == id).map(|c| c.1))
         .or_else(|| photocraft_engine::commands::find(id).map(|c| c.label))
-        .unwrap_or(id)
-        .trim_end_matches('…')
-        .to_string()
+        .unwrap_or(id);
+    li_i18n::tr_id(li_i18n::current(), id, english).trim_end_matches('…').to_string()
 }
 
 /// Run a shortcut's command like its menu item (dialogs included), or say why it can't run.
@@ -280,8 +268,8 @@ pub fn dispatch(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str) {
         return;
     }
     let outcome = if !crate::menus::is_enabled(app, id) {
-        let why = disabled_reason(app, id);
-        app.ui.status = format!("{} is not available: {why}", label(id));
+        let why = crate::command_feedback::disabled_reason(app, id);
+        app.ui.status = format!("{}: {why}", label(id));
         app.ui.status_error = true;
         Outcome::Disabled(why)
     } else if ctx.data(|d| d.get_temp::<bool>(dry_run_id())).unwrap_or(false) {

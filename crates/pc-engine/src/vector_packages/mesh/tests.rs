@@ -16,13 +16,13 @@ pub(super) fn fixture() -> (Session, Vec<LayerId>) {
     s.add_document(doc, None);
     (s, ids)
 }
-fn mesh() -> MeshData {
-    Mesh::regular([5., 5., 95., 95.], 2, 2, mesh_paint::Appearance::Flat, 0., |_| [0.2, 0.4, 0.8, 1.]).unwrap().into()
+fn mesh() -> GradientMesh {
+    GradientMesh::from(&Mesh::regular([5., 5., 95., 95.], 2, 2, mesh_paint::Appearance::Flat, 0., |_| [0.2, 0.4, 0.8, 1.]).unwrap())
 }
-fn read(_: &Layer) -> Result<Option<MeshData>> {
+fn read(_: &Layer) -> Result<Option<GradientMesh>> {
     Ok(Some(mesh()))
 }
-fn must_not_write(_: &mut ShapeEdit, _: &MeshData) -> Result<()> {
+fn must_not_write(_: &mut ShapeEdit, _: &GradientMesh) -> Result<()> {
     panic!("validation must finish before write")
 }
 fn must_not_render(_: &Document, _: &ShapeEdit) -> Result<Surface> {
@@ -34,21 +34,21 @@ fn hooks() -> Hooks {
 #[test]
 fn mesh43_engine_wire_roundtrip_defaults_and_bounded_numbers() {
     let m = mesh();
-    assert_eq!(serde_json::from_value::<MeshData>(json!(m)).unwrap(), m);
+    assert_eq!(serde_json::from_value::<GradientMesh>(json!(m)).unwrap(), m);
     let mut wire = json!(m);
     wire.as_object_mut().unwrap().remove("dither");
     wire.as_object_mut().unwrap().remove("seed");
     for p in wire["points"].as_array_mut().unwrap() {
         p.as_object_mut().unwrap().remove("opacity");
     }
-    let loaded: MeshData = parse(&wire).unwrap();
+    let loaded: GradientMesh = parse(&wire).unwrap();
     assert!(loaded.dither);
     assert_eq!(loaded.seed, 0);
     assert!(loaded.points.iter().all(|p| p.opacity == 1.));
-    loaded.validate().unwrap();
+    validate(&loaded).unwrap();
     let mut bad = loaded;
     bad.points[0].opacity = f32::INFINITY;
-    assert!(bad.validate().is_err());
+    assert!(validate(&bad).is_err());
 }
 #[test]
 fn mesh43_engine_create_captures_targets_and_samples_legacy_fill_without_edits() {
@@ -125,6 +125,18 @@ fn review_regression_mesh43_engine_command_specs_journal_edits_only_and_native_s
     assert!(s.journal.is_empty()); // Calling the handler bypasses Session::execute journaling.
     assert!(s.undo());
     assert_eq!(s.active().unwrap().doc, before);
+}
+#[test]
+fn mesh_request_uses_the_stored_document_mesh_schema() {
+    let (mut s, ids) = fixture();
+    Gesture::begin(&s, &ids[..1], Some(&Options::default())).unwrap().commit(&mut s).unwrap();
+    let doc = s.active().unwrap().doc.clone();
+    let stored = doc.layer(ids[0]).unwrap().vector.appearance.as_ref().unwrap().items.iter().find_map(|i| match i {
+        AppearanceItem::Mesh(m) => Some(json!(m.paint)),
+        _ => None,
+    });
+    let request = info(&mut s, &json!({"layers": [ids[0]]})).unwrap();
+    assert_eq!(Some(&request["edits"][0]["mesh"]), stored.as_ref());
 }
 #[test]
 fn mesh43_engine_old_v1_native_document_loads() {

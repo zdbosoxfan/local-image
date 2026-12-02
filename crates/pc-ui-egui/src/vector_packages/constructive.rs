@@ -95,7 +95,7 @@ impl Default for State {
             drag: None,
             capture: None,
             preview: None,
-            preview_key: 1 << 55,
+            preview_key: 0,
             controls: None,
             control_epoch: 0,
             control_dirty: false,
@@ -154,12 +154,12 @@ impl State {
     }
     pub fn display_document(&self, session: &Session) -> Option<(Arc<Document>, u64)> {
         let g = self.drag.as_ref().map(|d| &d.gesture).or(self.controls.as_ref())?;
-        g.is_current(session).then(|| self.preview.clone().map(|p| (p, self.preview_key))).flatten()
+        g.is_current(session).then(|| self.preview.clone().map(|p| (p, crate::preview_key::Kind::Constructive.key(self.preview_key)))).flatten()
     }
     fn show(&mut self, gesture: &Gesture, action: &Action) -> Result<(), String> {
         let prepared = gesture.preview(action).map_err(|e| e.to_string())?;
         self.preview = prepared.changed().then(|| prepared.document().map(Arc::new)).transpose().map_err(|e| e.to_string())?;
-        self.preview_key = self.preview_key.wrapping_add(1) | (1 << 55);
+        self.preview_key = self.preview_key.wrapping_add(1);
         Ok(())
     }
     /// Input capture retains the press transform and receives release beyond the canvas.

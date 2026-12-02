@@ -75,25 +75,23 @@ fn extracted_c_colour_equalizer_uv_covariance_filters() {
     assert!(max < 5e-6, "colour filter max {max}");
 }
 #[test]
-fn candidate_step_order_detail_hue_and_clip_protection() {
+fn tone_keeps_step_order_detail_hue_and_clip_protection() {
     let src = RgbFrame::from_fn(100, 60, |x, y| {
         let v = if x < 50 { 0.025 } else { 3. };
         let t = 1. + 0.01 * (y as f32 * 0.8).sin();
         [v * t; 3]
     });
-    for method in [primary::HsMethod::LiTone, primary::HsMethod::Eigf] {
-        for value in [-100., -50., 50., 100.] {
-            let mut s = DevelopSettings::default();
-            s.light.highlights = value;
-            s.light.shadows = -value;
-            let info = SourceInfo::default();
-            let plan = crate::plan(&src, &info, &s, &RenderRequest::fit(100, 60));
-            let out = primary::process(&src, &src, &info, &plan, method);
-            assert!(out.get(49, 30)[0] < out.get(50, 30)[0], "gradient reversal {method:?} {value}");
-            let det0 = (src.get(75, 10)[0] / src.get(75, 11)[0]).log2();
-            let det1 = (out.get(75, 10)[0] / out.get(75, 11)[0]).log2();
-            assert!((det0 - det1).abs() < 0.005, "detail {method:?} {value}: {det0} {det1}");
-        }
+    for value in [-100., -50., 50., 100.] {
+        let mut s = DevelopSettings::default();
+        s.light.highlights = value;
+        s.light.shadows = -value;
+        let info = SourceInfo::default();
+        let plan = crate::plan(&src, &info, &s, &RenderRequest::fit(100, 60));
+        let out = primary::process(&src, &src, &info, &plan);
+        assert!(out.get(49, 30)[0] < out.get(50, 30)[0], "gradient reversal {value}");
+        let det0 = (src.get(75, 10)[0] / src.get(75, 11)[0]).log2();
+        let det1 = (out.get(75, 10)[0] / out.get(75, 11)[0]).log2();
+        assert!((det0 - det1).abs() < 0.005, "detail {value}: {det0} {det1}");
     }
     let src = RgbFrame::filled(24, 16, [8.; 3]);
     let mut s = DevelopSettings::default();
@@ -104,17 +102,15 @@ fn candidate_step_order_detail_hue_and_clip_protection() {
         ..Default::default()
     };
     let plan = crate::plan(&src, &info, &s, &RenderRequest::fit(24, 16));
-    for method in [primary::HsMethod::LiTone, primary::HsMethod::Eigf] {
-        let out = primary::process(&src, &src, &info, &plan, method);
-        assert!(out.data.iter().all(|c| (c[0] - 8.).abs() < 1e-5));
-    }
+    let out = primary::process(&src, &src, &info, &plan);
+    assert!(out.data.iter().all(|c| (c[0] - 8.).abs() < 1e-5));
     let mut s = DevelopSettings::default();
     s.light.highlights = -100.;
     s.light.shadows = 100.;
     let src = RgbFrame::filled(32, 24, [1.5, 0.8, 0.3]);
     let info = SourceInfo::default();
     let plan = crate::plan(&src, &info, &s, &RenderRequest::fit(32, 24));
-    let out = primary::process(&src, &src, &info, &plan, primary::DEFAULT_HS_METHOD);
+    let out = primary::process(&src, &src, &info, &plan);
     assert!((out.data[0][0] / out.data[0][1] - 1.5 / 0.8).abs() < 1e-5);
 }
 #[test]
@@ -414,7 +410,7 @@ fn clarity_strength_is_even_across_tones() {
         let e = k as f32 * 0.25;
         let src = RgbFrame::from_fn(w, h, |x, _| [0.18 * (e + 0.15 * (std::f32::consts::TAU * x as f32 / 48.).sin()).exp2(); 3]);
         let plan = crate::plan(&src, &info, &s, &RenderRequest::fit(w, h));
-        let out = primary::process(&src, &src, &info, &plan, primary::DEFAULT_HS_METHOD);
+        let out = primary::process(&src, &src, &info, &plan);
         let ratio = amplitude(&out) / amplitude(&src);
         assert!(ratio > 1.08, "Clarity +100 at {e:+} EV: local contrast ratio {ratio}");
         excess.push((ratio - 1.) / (-(e / 3.5).powi(2)).exp());
@@ -537,7 +533,7 @@ fn calibration_precedes_the_colour_tools() {
     s.calibration.blue_sat = 60.;
     s.mixer.blue.sat = -60.;
     let plan = crate::plan(&src, &info, &s, &RenderRequest::fit(24, 16));
-    let out = primary::process(&src, &src, &info, &plan, primary::DEFAULT_HS_METHOD);
+    let out = primary::process(&src, &src, &info, &plan);
     let m = colorops::calibration_matrix(&s.calibration);
     let mut expected = src.map(|c| colorops::calibrate(c, m.as_ref(), 0.));
     colorequal::apply(&mut expected, &s, plan.px_per_long);
@@ -597,7 +593,7 @@ fn highlights_and_shadows_ignore_unrelated_dark_corners() {
     let info = SourceInfo::default();
     let develop = |src: &RgbFrame| {
         let plan = crate::plan(src, &info, &s, &RenderRequest::fit(w, h));
-        primary::process(src, src, &info, &plan, primary::DEFAULT_HS_METHOD)
+        primary::process(src, src, &info, &plan)
     };
     let clean = develop(&scene(None));
     // One black or blown pixel must not move the tone grid. A dark area only shifts the

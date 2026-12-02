@@ -1,6 +1,6 @@
 [package]
 name = "li-fs"
-description = "Shared atomic and durable file publication for Local Image"
+description = "Shared atomic and durable file publication, and the desktop Trash, for Local Image"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,7 +10,12 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+dirs.workspace = true
 lightcraft-sysmem.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
