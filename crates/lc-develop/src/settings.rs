@@ -1636,6 +1636,9 @@ pub struct Enhance {
     pub denoise: f64,
     #[serde(skip_serializing_if = "DenoiseModel::is_auto")]
     pub denoise_model: DenoiseModel,
+    /// The network the Raw family runs.
+    #[serde(skip_serializing_if = "RawDenoiser::is_raw_nind")]
+    pub raw_denoiser: RawDenoiser,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ai: Option<DenoiseRef>,
     pub raw_details: bool,
@@ -1650,6 +1653,22 @@ pub enum DenoiseModel {
     Auto,
     Raw,
     Rgb,
+}
+/// The Raw family's network: RawNIND, or a tier of Greycard's learned raw denoise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RawDenoiser {
+    #[default]
+    RawNind,
+    GreycardFast,
+    GreycardBalanced,
+    GreycardBest,
+}
+
+impl RawDenoiser {
+    pub fn is_raw_nind(&self) -> bool {
+        *self == Self::RawNind
+    }
 }
 /// A 128-bit content key, written as 32 hex digits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

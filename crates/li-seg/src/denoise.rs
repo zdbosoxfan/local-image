@@ -1,4 +1,5 @@
-//! AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai.
+//! AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai, and
+//! Greycard's learned raw denoise ([`greycard`]).
 //! The GPU runs the models; this module holds their contracts, the tiler and gain matching it
 //! uses, model package installs, and a CPU `tract` runner for single tiles that checks custom
 //! models and serves as the reference for GPU output.
@@ -18,6 +19,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use tract_onnx::prelude::*;
+
+pub mod greycard;
 
 /// Pixels at a tile's inner edge that get no weight at all (the network's border is the least
 /// reliable part of a tile).

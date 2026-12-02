@@ -7,7 +7,7 @@ use li_raster::RgbFrame;
 use li_raster::resample::Filter;
 use li_seg::denoise::Variant;
 use lightcraft_catalog::{PhotoId, Source};
-use lightcraft_develop::DenoiseModel;
+use lightcraft_develop::{DenoiseModel, RawDenoiser};
 use std::sync::{Arc, Mutex, Weak};
 
 pub const PREVIEW_EDGE: usize = 2560;
@@ -182,16 +182,17 @@ impl Session {
         };
         let override_fn = self.enhance.denoiser.clone();
         let dir = self.quick_seg_dir.clone();
+        let greycard = if family == DenoiseModel::Raw && override_fn.is_none() { greycard_tier(p.develop.enhance.raw_denoiser) } else { None };
         let group = if family == DenoiseModel::Raw { li_seg::Group::RawDenoise } else { li_seg::Group::RgbDenoise };
-        let custom = dir.as_ref().and_then(|d| li_seg::custom(d, group));
+        let custom = dir.as_ref().filter(|_| greycard.is_none()).and_then(|d| li_seg::custom(d, group));
         // the whole bundle, as inference needs it (a size check: hashing waits for the worker)
-        if custom.is_none()
-            && override_fn.is_none()
-            && dir.as_ref().is_none_or(|d| {
-                li_seg::installed_bytes(d, if family == DenoiseModel::Raw { Variant::Linear.spec() } else { Variant::Rgb.spec() }).is_none()
-            })
-        {
-            return Err("The AI Denoise model is not installed. Download it in Settings › Local AI.".into());
+        let spec = greycard.unwrap_or(if family == DenoiseModel::Raw { Variant::Linear.spec() } else { Variant::Rgb.spec() });
+        if custom.is_none() && override_fn.is_none() && dir.as_ref().is_none_or(|d| li_seg::installed_bytes(d, spec).is_none()) {
+            return Err(if greycard.is_some() {
+                format!("{} is not installed. Download it in AI Denoise.", spec.label)
+            } else {
+                "The AI Denoise model is not installed. Download it in Settings › Local AI.".into()
+            });
         }
         if preview && destination.is_some() {
             return Err("exports require full-resolution denoising".into());
@@ -209,8 +210,9 @@ impl Session {
             let mut variant =
                 if family == DenoiseModel::Raw || custom.as_ref().is_some_and(|c| c.class == 1) { Variant::Linear } else { Variant::Rgb };
             let mut region = None;
-            // A Bayer raw goes to the model that sees its mosaic. A preview does too, on the sensor
-            // window behind its area, unless opcodes after demosaic must run over the whole frame.
+            // A Bayer raw goes to the model that sees its mosaic, and any raw mosaic to a Greycard
+            // tier. A preview does too, on the sensor window behind its area, unless opcodes after
+            // demosaic must run over the whole frame.
             let bayer = if override_fn.is_none()
                 && custom.is_none()
                 && family == DenoiseModel::Raw
@@ -220,9 +222,12 @@ impl Session {
                 match lightcraft_raw::probe(&bytes) {
                     Some(_) => {
                         let raw = crate::files::prepare_raw(&bytes, &raw_opts)?;
-                        let mosaic = raw.cfa.as_ref().is_some_and(|c| c.is_bayer());
+                        let mosaic = raw.cfa.as_ref().is_some_and(|c| greycard.is_some() || c.is_bayer());
                         let whole_frame = preview && !raw.opcodes.list3.is_empty();
                         if mosaic && whole_frame {
+                            if greycard.is_some() {
+                                return Err("Greycard denoise can't preview this raw: its corrections after demosaic need the whole frame. Apply it to the whole photo.".into());
+                            }
                             log::info!("AI Denoise Preview runs the linear model: this raw's corrections after demosaic need the whole frame");
                         }
                         (mosaic && !whole_frame).then_some((bytes, raw))
@@ -232,18 +237,26 @@ impl Session {
             } else {
                 None
             };
+            if let Some(spec) = greycard
+                && bayer.is_none()
+            {
+                return Err(format!("{} works on raw mosaics; this photo has none. Choose RawNIND for it.", spec.label));
+            }
             let (original, mut full) = if let Some((bytes, raw)) = bayer {
                 variant = Variant::Bayer;
                 let dir = dir.as_deref().ok_or("no models folder")?;
-                let infer = |packed: &[f32], w, h| infer_selected(dir, Variant::Bayer, None, packed, w, h, true, &progress);
+                let camera: Box<dyn FnOnce(&lightcraft_raw::Normalized) -> Result<RgbFrame, String> + '_> = match greycard {
+                    Some(spec) => Box::new(|n| greycard_camera(dir, spec, &raw, n, &progress)),
+                    None => Box::new(|n| rawnind_camera(n, |packed, w, h| infer_selected(dir, Variant::Bayer, None, packed, w, h, true, &progress))),
+                };
                 if preview {
                     let source = src.load_source()?;
                     let (w, h) = (source.image.width, source.image.height);
                     let (area, halo) = preview_area(w, h, center);
                     region = Some(normalized(area, w, h));
-                    (None, denoise_bayer_area(&raw, &bytes, &source, area, halo, infer)?)
+                    (None, denoise_mosaic_area(&raw, &bytes, &source, area, halo, camera)?)
                 } else {
-                    let (img, source) = denoise_bayer(&raw, &bytes, || src.load_source(), infer)?;
+                    let (img, source) = denoise_mosaic(&raw, &bytes, || src.load_source(), camera)?;
                     (Some(source), img)
                 }
             } else {
@@ -313,6 +326,8 @@ impl Session {
             } else if let Some(c) = &custom {
                 let bytes = std::fs::read(c.path(dir.as_deref().ok_or("no models folder")?)).map_err(|e| e.to_string())?;
                 format!("custom:{}:{variant:?}", li_seg::denoise::sha256_hex(&bytes))
+            } else if let Some(spec) = greycard {
+                format!("{}@{}", spec.id, &spec.sha256[..8])
             } else {
                 format!("{}:{variant:?}", if family == DenoiseModel::Raw { model_tag() } else { "denoise-nind-v1".into() })
             };
@@ -387,25 +402,68 @@ pub fn camera_rgb_to_working(raw: &lightcraft_raw::RawImage, bytes: &[u8], rgb: 
 /// How far around clipped photosites the source decode replaces the model, and the soft edge.
 const CLIP_GROW: usize = 4;
 const CLIP_FEATHER: usize = 2;
-/// AI Denoise of a Bayer raw's mosaic, prepared by [`crate::files::prepare_raw`]. `infer` turns
-/// the packed RGGB planes (`w × h`, four values per pixel) into camera RGB at twice their size.
-/// The result matches `source` (the photo's normal decode, loaded once the model has run): the
-/// same working space, crop and orientation. Where the sensor clipped it is `source` itself,
-/// whose highlight recovery the model can't do (and clipped photosites carry no noise).
+/// RawNIND's Bayer model on a normalized mosaic: `infer` turns the packed RGGB planes (`w × h`,
+/// four values per pixel) into camera RGB at twice their size.
+fn rawnind_camera(
+    n: &lightcraft_raw::Normalized,
+    infer: impl FnOnce(&[f32], usize, usize) -> Result<Vec<[f32; 3]>, String>,
+) -> Result<RgbFrame, String> {
+    let (packed, w, h, offset) = pack_bayer(n)?;
+    let out = infer(&packed, w, h)?;
+    drop(packed);
+    if out.len() != w * h * 4 {
+        return Err("the denoiser returned invalid pixels".into());
+    }
+    Ok(unpack_camera(out, w * 2, h * 2, n.width, n.height, offset))
+}
+/// Greycard tier `spec` on a normalized mosaic of `raw`, under its as-shot white balance: camera
+/// RGB at the mosaic's size.
+fn greycard_camera(
+    dir: &std::path::Path,
+    spec: &li_seg::ModelSpec,
+    raw: &lightcraft_raw::RawImage,
+    n: &lightcraft_raw::Normalized,
+    progress: &(dyn Fn(usize, usize) -> bool + Sync),
+) -> Result<RgbFrame, String> {
+    let cfa = n.cfa.as_ref().filter(|_| n.cpp == 1).ok_or("Greycard denoise needs a raw mosaic; this raw has none. Choose RawNIND for it.")?;
+    let wb = lightcraft_raw::color::camera_transform(raw, lightcraft_raw::color::as_shot_white_xy(raw)).wb;
+    let mosaic = li_seg::denoise::greycard::Mosaic { samples: &n.data, width: n.width, height: n.height, cfa: &cfa.pattern, cfa_width: cfa.width };
+    let data = li_seg::denoise::greycard::denoise(dir, spec, &mosaic, wb.map(|g| g / wb[1]), progress).map_err(|e| format!("{e:#}"))?;
+    Ok(RgbFrame { width: n.width, height: n.height, data })
+}
+/// The Greycard tier `choice` names; `None` for RawNIND.
+pub fn greycard_tier(choice: RawDenoiser) -> Option<&'static li_seg::ModelSpec> {
+    let [fast, balanced, best] = li_seg::denoise::greycard::TIERS;
+    li_seg::spec(match choice {
+        RawDenoiser::RawNind => return None,
+        RawDenoiser::GreycardFast => fast,
+        RawDenoiser::GreycardBalanced => balanced,
+        RawDenoiser::GreycardBest => best,
+    })
+}
+/// [`denoise_mosaic`] through RawNIND's Bayer model ([`rawnind_camera`]).
+#[cfg(test)]
 fn denoise_bayer(
     raw: &lightcraft_raw::RawImage,
     bytes: &[u8],
     source: impl FnOnce() -> Result<crate::media::DecodedSource, String>,
     infer: impl FnOnce(&[f32], usize, usize) -> Result<Vec<[f32; 3]>, String>,
 ) -> Result<(RgbFrame, Arc<RgbFrame>), String> {
+    denoise_mosaic(raw, bytes, source, |n| rawnind_camera(n, infer))
+}
+/// AI Denoise of a raw's mosaic, prepared by [`crate::files::prepare_raw`]. `camera` turns the
+/// normalized mosaic into camera RGB at its size. The result matches `source` (the photo's normal
+/// decode, loaded once the model has run): the same working space, crop and orientation. Where
+/// the sensor clipped it is `source` itself, whose highlight recovery the model can't do (and
+/// clipped photosites carry no noise).
+fn denoise_mosaic(
+    raw: &lightcraft_raw::RawImage,
+    bytes: &[u8],
+    source: impl FnOnce() -> Result<crate::media::DecodedSource, String>,
+    camera: impl FnOnce(&lightcraft_raw::Normalized) -> Result<RgbFrame, String>,
+) -> Result<(RgbFrame, Arc<RgbFrame>), String> {
     let n = raw.normalized().map_err(|e| e.to_string())?;
-    let (packed, w, h, offset) = pack_bayer(&n)?;
-    let out = infer(&packed, w, h)?;
-    drop(packed);
-    if out.len() != w * h * 4 {
-        return Err("the denoiser returned invalid pixels".into());
-    }
-    let camera = unpack_camera(out, w * 2, h * 2, n.width, n.height, offset);
+    let camera = camera(&n)?;
     drop(n);
     let mut img = camera_source(raw, bytes, camera);
     let source = source()?;
@@ -436,10 +494,8 @@ fn keep_clipped(img: &mut RgbFrame, source: &RgbFrame, clip: &lightcraft_pipelin
         }
     }
 }
-/// [`denoise_bayer`] of the area `area` of `source` (`[x0, y0, x1, y1]` pixels of the photo's normal
-/// decode) only: the model sees the sensor window behind `halo` (the area and its context), which
-/// starts on the colour filter's phase. Equal to the whole photo's result there, for a raw without
-/// opcodes after demosaic (they would run over the whole frame).
+/// [`denoise_mosaic_area`] through RawNIND's Bayer model ([`rawnind_camera`]).
+#[cfg(test)]
 fn denoise_bayer_area(
     raw: &lightcraft_raw::RawImage,
     bytes: &[u8],
@@ -447,6 +503,20 @@ fn denoise_bayer_area(
     area: [usize; 4],
     halo: [usize; 4],
     infer: impl FnOnce(&[f32], usize, usize) -> Result<Vec<[f32; 3]>, String>,
+) -> Result<RgbFrame, String> {
+    denoise_mosaic_area(raw, bytes, source, area, halo, |n| rawnind_camera(n, infer))
+}
+/// [`denoise_mosaic`] of the area `area` of `source` (`[x0, y0, x1, y1]` pixels of the photo's
+/// normal decode) only: the model sees the sensor window behind `halo` (the area and its context),
+/// its colour filter read from the window's corner. Equal to the whole photo's result there, for a
+/// raw without opcodes after demosaic (they would run over the whole frame).
+fn denoise_mosaic_area(
+    raw: &lightcraft_raw::RawImage,
+    bytes: &[u8],
+    source: &crate::media::DecodedSource,
+    area: [usize; 4],
+    halo: [usize; 4],
+    camera: impl FnOnce(&lightcraft_raw::Normalized) -> Result<RgbFrame, String>,
 ) -> Result<RgbFrame, String> {
     if !raw.opcodes.list3.is_empty() {
         return Err("this raw's corrections after demosaic need the whole frame".into());
@@ -476,16 +546,11 @@ fn denoise_bayer_area(
         height: y1 - y0,
         cpp: 1,
         data: n.data.chunks_exact(n.width).skip(y0).take(y1 - y0).flat_map(|row| row[x0..x1].iter().copied()).collect(),
-        cfa: n.cfa.clone(),
+        cfa: n.cfa.as_ref().map(|c| c.shifted(x0, y0)),
     };
     drop(n);
-    let (packed, pw, ph, offset) = pack_bayer(&window)?;
-    let out = infer(&packed, pw, ph)?;
-    drop(packed);
-    if out.len() != pw * ph * 4 {
-        return Err("the denoiser returned invalid pixels".into());
-    }
-    let mut rgb = unpack_camera(out, pw * 2, ph * 2, window.width, window.height, offset);
+    let mut rgb = camera(&window)?;
+    drop(window);
     camera_rgb_to_working(raw, bytes, &mut rgb);
     // the window's part inside the raw crop, turned like the photo: a rectangle of the decoded photo
     let (cx0, cy0, cx1, cy1) = (x0.max(c.x), y0.max(c.y), x1.min(c.x + c.width), y1.min(c.y + c.height));
@@ -919,6 +984,72 @@ mod tests {
         }
     }
 
+    /// A Greycard tier's preview reads the colour filter from its window's corner: an X-Trans
+    /// window that starts off the pattern's period gets the same answer as the whole frame.
+    #[test]
+    fn mosaic_preview_matches_apply_on_x_trans_windows_off_the_period() {
+        use lightcraft_raw::*;
+        let (w, h) = (96usize, 72usize);
+        let cfa = Cfa::xtrans().shifted(2, 5);
+        let data =
+            (0..w * h).map(|i| (256.0 + (0.2 + 0.3 * (i % w) as f32 / w as f32 + 0.1 * ((i / w) as f32 * 0.3).sin()) * 15000.0) as u16).collect();
+        let raw = RawImage {
+            format: RawFormat::Dng,
+            width: w,
+            height: h,
+            cpp: 1,
+            data: RawData::U16(data),
+            cfa: Some(cfa),
+            bits: 14,
+            black: BlackLevel::uniform(256.0),
+            white: vec![16000.0],
+            active_area: Rect::new(0, 0, w, h),
+            crop: Rect::new(3, 1, 89, 67),
+            orientation: lightcraft_geom::Orientation::Rotate90,
+            color: ColorData {
+                illuminant: [21, 0],
+                color_matrix: [Some(li_color::Mat3([[0.9, 0.2, -0.15], [-0.3, 1.25, 0.08], [0.02, -0.12, 0.85]])), None],
+                as_shot_neutral: Some([1.0 / 2.0, 1.0, 1.0 / 1.5]),
+                ..Default::default()
+            },
+            wb_multipliers: None,
+            linearized: false,
+            vendor_lens: None,
+            opcodes: Default::default(),
+            metadata: Default::default(),
+        };
+        let bytes = write_dng(&raw, &Default::default()).unwrap();
+        // a stand-in demosaic that puts each photosite in its own colour's channel only
+        let own_channel = |n: &Normalized| {
+            let c = n.cfa.as_ref().ok_or("no mosaic")?;
+            let data = (0..n.width * n.height)
+                .map(|i| {
+                    let mut p = [0.0; 3];
+                    p[c.color_at(i % n.width, i / n.width) as usize] = n.data[i];
+                    p
+                })
+                .collect();
+            Ok(RgbFrame { width: n.width, height: n.height, data })
+        };
+        let opts = crate::files::RawOptions::default();
+        let (reference, info) = crate::files::load_bytes_with(&bytes, usize::MAX, &opts).unwrap();
+        let raw = crate::files::prepare_raw(&bytes, &opts).unwrap();
+        let source = crate::media::DecodedSource::new(Arc::new(reference), Some(info));
+        let (whole, _) = denoise_mosaic(&raw, &bytes, || Ok(source.clone()), own_channel).unwrap();
+        for k in 0..3 {
+            let area = [11 + 2 * k, 23 + 2 * k, 37 + 2 * k, 52 + 2 * k];
+            let halo = [area[0] - 10, area[1] - 10, area[2] + 10, area[3] + 10];
+            let part = denoise_mosaic_area(&raw, &bytes, &source, area, halo, own_channel).unwrap();
+            assert_eq!((part.width, part.height), (area[2] - area[0], area[3] - area[1]));
+            for (i, got) in part.data.iter().enumerate() {
+                let want = whole.get(area[0] + i % part.width, area[1] + i / part.width);
+                for c in 0..3 {
+                    assert!((got[c] - want[c]).abs() <= 1e-5 * want[c].abs().max(1.0), "area {k} pixel {i}: {got:?} vs {want:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn ai_denoise_result_is_not_applied_after_the_raw_decoding_changes() {
         let mut d = lightcraft_develop::DevelopSettings::default();
@@ -1073,6 +1204,35 @@ mod tests {
         assert!(err.contains("not installed"), "{err}");
         assert_eq!(s.enhance.jobs().len(), before, "refused before a job is spawned");
         assert!(s.denoiser().is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn greycard_tier_needs_its_files_and_a_raw_mosaic() {
+        let mut s = Session::with_demo();
+        let id = demo_raw(&mut s);
+        let dir = std::env::temp_dir().join(format!("li-denoise-greycard-{}", std::process::id()));
+        s.quick_seg_dir = Some(dir.clone());
+        let mut d = (*s.develop_of(id).unwrap()).clone();
+        d.enhance.denoise_model = DenoiseModel::Raw;
+        d.enhance.raw_denoiser = RawDenoiser::GreycardBalanced;
+        s.set_develop(id, d, "model").unwrap();
+        let before = s.enhance.jobs().len();
+        let err = s.start_denoise(id, true).unwrap_err();
+        assert_eq!(err, "Greycard Balanced is not installed. Download it in AI Denoise.");
+        assert_eq!(s.enhance.jobs().len(), before, "refused before a job is spawned");
+        // with its files in place (sizes only: the worker checks their hashes), a photo without a
+        // raw mosaic is refused with the reason
+        for file in greycard_tier(RawDenoiser::GreycardBalanced).unwrap().files() {
+            let path = li_seg::companion_path(&dir, file.file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::File::create(path).unwrap().set_len(file.bytes).unwrap();
+        }
+        s.start_denoise(id, true).unwrap();
+        match s.enhance.take_finished().pop().map(|(_, r)| r) {
+            Some(Err(e)) => assert_eq!(e, "Greycard Balanced works on raw mosaics; this photo has none. Choose RawNIND for it."),
+            other => panic!("{other:?}"),
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

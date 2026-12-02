@@ -459,7 +459,7 @@ fn li_seg_entries(root: &Path) -> Result<Vec<Entry>> {
                 "Depth" => "Depth masks in Develop.",
                 "ImageText" => "Smart Sort: sorting photos into folders by what they show.",
                 "FaceDetect" | "FaceEmbed" => "Smart Sort: finding faces and recognising people (opt-in).",
-                "Denoise" => "AI Denoise in Develop.",
+                "Denoise" | "MosaicDenoise" => "AI Denoise in Develop.",
                 "Upscale" => "Faithful and Rescue enlargement in Compositing, Generate and Library/Develop export.",
                 _ => "Masks and image analysis.",
             };
