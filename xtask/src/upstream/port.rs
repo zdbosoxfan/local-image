@@ -84,7 +84,7 @@ pub struct Placed {
     /// How our file compared with the upstream's before the commit, once looked at.
     pub(super) local: Option<Local>,
     /// `DryRun`: the blob our file would hold after the port; None when deleted or conflicted.
-    pub after: Option<String>,
+    pub(super) after: Option<String>,
 }
 
 impl Placed {
@@ -496,7 +496,8 @@ fn port_into(
         // so that a base other than the tree can be judged.
         for (i, c) in changes.iter().enumerate().filter(|(_, c)| carried(c)) {
             let local = plan.changes[i].local.as_ref().context("a placed file was looked at")?;
-            (plan.changes[i].merge, plan.changes[i].after) = predict(root, at, &clone, c, local)?;
+            let (merge, after) = predict(root, at, &clone, c, local)?;
+            (plan.changes[i].merge, plan.changes[i].after) = (Some(merge), after);
         }
         let failed = merge_lines(plan, true);
         return Ok(Outcome::Checked { row, failed: (!failed.is_empty()).then(|| failed.join("\n")) });
@@ -555,23 +556,24 @@ fn import_blobs<'a>(root: &Path, clone: &Path, ids: impl IntoIterator<Item = &'a
 /// hold: the upstream's file after the change when ours is its file before it or missing (a new
 /// file); a three-way `git merge-file` of the blobs otherwise, where anything git cannot merge
 /// (a file both sides added, a binary file) is a conflict. Writes blobs only.
-fn predict(root: &Path, at: &str, clone: &Path, c: &Change, local: &Local) -> Result<(Option<Merge>, Option<String>)> {
+fn predict(root: &Path, at: &str, clone: &Path, c: &Change, local: &Local) -> Result<(Merge, Option<String>)> {
     if c.status == 'D' {
-        return Ok((Some(Merge::Pristine), None));
+        return Ok((Merge::Pristine, None));
     }
     if c.status == 'A' && *local != Local::Missing {
-        return Ok((Some(Merge::Conflict), None));
+        return Ok((Merge::Conflict, None));
+    }
+    if *local != Local::Changed {
+        import_blobs(root, clone, [c.post.as_str()])?;
+        return Ok((Merge::Pristine, Some(c.post.clone())));
     }
     import_blobs(root, clone, [c.pre.as_str(), c.post.as_str()])?;
-    if *local != Local::Changed {
-        return Ok((Some(Merge::Pristine), Some(c.post.clone())));
-    }
     let ours = git_out(root, &["rev-parse", &format!("{at}:{}", c.ours)])?;
     let out = git(root).args(["merge-file", "--object-id", "-p", &ours, &c.pre, &c.post]).output().context("could not run git")?;
     if !out.status.success() {
-        return Ok((Some(Merge::Conflict), None));
+        return Ok((Merge::Conflict, None));
     }
-    Ok((Some(Merge::Merged), Some(write_blob(root, out.stdout)?)))
+    Ok((Merge::Merged, Some(write_blob(root, out.stdout)?)))
 }
 
 /// Whether `path` holds only tests: a `tests/` directory, `*_tests.rs`, or LightCraft's `tests.rs` and
