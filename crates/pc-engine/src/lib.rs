@@ -30,7 +30,6 @@ pub mod cage_cmds;
 mod canvas_geom;
 pub mod channel_cmds;
 pub mod color_cmds;
-pub mod commands;
 pub mod comps_cmds;
 pub mod cutout_cmds;
 pub mod develop_filter_cmds;
@@ -129,6 +128,10 @@ pub use commands::{CommandSpec, command_specs};
 pub use photocraft_doc as doc;
 pub use photocraft_paint as paint;
 pub use photocraft_paint::BrushSettings;
+
+pub mod cmd;
+
+pub use cmd as commands;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {

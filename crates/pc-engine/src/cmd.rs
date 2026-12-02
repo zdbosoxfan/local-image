@@ -7,6 +7,22 @@ use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
 use crate::{EngineError, Result, Session, inspect, pixels};
+mod adjust_params;
+mod enabled;
+mod layer_params;
+mod ops;
+mod params;
+pub(crate) use adjust_params::inject_kind;
+pub use adjust_params::{adjustment_from_params, adjustment_kind};
+use adjust_params::{destructive_adjust, doc_mode, new_adjustment};
+pub(crate) use enabled::{always, has_paintable, is_mask_target, paint_surface};
+use enabled::{can_redo, can_undo, has_doc, has_layer, has_pixel_layer, has_pixel_or_channel, has_selection};
+pub use layer_params::blend_from_str;
+pub(crate) use layer_params::layer_param;
+pub(crate) use ops::translate_layer;
+use ops::{arrange, set_mask};
+use params::bad;
+pub(crate) use params::{check_f32_values, color_param, finite_f32, int, int_i32, parse_hex, u32_id, u32_id_param};
 
 // Command-model types specialised to this engine's Session.
 pub type Run = li_commands::Run<Session, EngineError>;
@@ -20,51 +36,6 @@ pub(crate) const MAX_NEW_DIMENSION: u32 = 300_000;
 const _: () = assert!(
     photocraft_format::MAX_CANVAS_SIDE >= MAX_NEW_DIMENSION && photocraft_format::MAX_CANVAS_PIXELS >= MAX_NEW_DIMENSION as u64 * MAX_NEW_DIMENSION as u64
 );
-
-pub(crate) fn always(_: &Session) -> std::result::Result<(), String> {
-    Ok(())
-}
-fn has_doc(s: &Session) -> std::result::Result<(), String> {
-    s.active().map(|_| ()).ok_or_else(|| "no document open".into())
-}
-fn has_layer(s: &Session) -> std::result::Result<(), String> {
-    let d = s.active().ok_or("no document open")?;
-    d.active_layer.filter(|id| d.doc.layer(*id).is_some()).map(|_| ()).ok_or_else(|| "no active layer".into())
-}
-fn has_pixel_layer(s: &Session) -> std::result::Result<(), String> {
-    let l = crate::active_layer_of(s)?;
-    if matches!(l.content, LayerContent::Raster(_)) { Ok(()) } else { Err(format!("active layer is a {} layer, not a pixel layer", l.content.kind_name())) }
-}
-/// A pixel layer, or a targeted alpha channel / Quick Mask (adjustments and fills apply to it).
-fn has_pixel_or_channel(s: &Session) -> std::result::Result<(), String> {
-    if crate::channel_cmds::edits_channel(s) {
-        return Ok(());
-    }
-    has_pixel_layer(s)
-}
-/// A layer that can be painted: pixels, or any layer with a mask (paint with `"target":"mask"`).
-pub(crate) fn has_paintable(s: &Session) -> std::result::Result<(), String> {
-    if crate::channel_cmds::edits_channel(s) {
-        return Ok(());
-    }
-    let l = crate::active_layer_of(s)?;
-    if matches!(l.content, LayerContent::Raster(_)) || l.mask.is_some() {
-        Ok(())
-    } else {
-        Err(format!("active layer is a {} layer without a mask", l.content.kind_name()))
-    }
-}
-
-/// Surface a paint command writes to: the layer's pixels, or its mask with `"target":"mask"`.
-pub(crate) fn paint_surface<'a>(doc: &'a mut Document, id: LayerId, p: &Value) -> Result<&'a mut photocraft_raster::Surface> {
-    check_layer_unlocked(doc, id, !is_mask_target(p))?;
-    let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
-    if is_mask_target(p) {
-        l.mask.as_mut().map(|m| &mut m.surface).ok_or_else(|| EngineError::Other("layer has no mask".into()))
-    } else {
-        l.surface_mut().ok_or_else(|| EngineError::Other("not a pixel layer".into()))
-    }
-}
 
 pub(crate) fn check_layer_unlocked(doc: &Document, id: LayerId, pixels: bool) -> Result<()> {
     let locks = doc.effective_locks(id);
@@ -92,20 +63,6 @@ pub(crate) fn set_lock(locks: &mut photocraft_doc::Locks, key: &str, on: bool) -
     true
 }
 
-pub(crate) fn is_mask_target(p: &Value) -> bool {
-    p.get("target").and_then(Value::as_str) == Some("mask")
-}
-
-fn can_undo(s: &Session) -> std::result::Result<(), String> {
-    s.active().filter(|d| d.history.can_undo()).map(|_| ()).ok_or_else(|| "nothing to undo".into())
-}
-fn can_redo(s: &Session) -> std::result::Result<(), String> {
-    s.active().filter(|d| d.history.can_redo()).map(|_| ()).ok_or_else(|| "nothing to redo".into())
-}
-fn has_selection(s: &Session) -> std::result::Result<(), String> {
-    s.active().filter(|d| d.doc.selection.is_some()).map(|_| ()).ok_or_else(|| "no selection".into())
-}
-
 /// Image › Image Rotation by a right angle or a flip (pixels, vectors, guides, … all move).
 fn turn(s: &mut Session, label: &str, t: crate::canvas_geom::Turn) -> Result<Value> {
     s.edit(label, |doc, _| {
@@ -128,80 +85,6 @@ pub fn command_specs() -> &'static [CommandSpec] {
 
 pub fn find(id: &str) -> Option<&'static CommandSpec> {
     command_specs().iter().find(|c| c.id == id)
-}
-
-// Param helpers
-
-fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
-    EngineError::BadParams { cmd: cmd.into(), msg: msg.into() }
-}
-/// Integer parameter that also accepts JSON floats (UIs send `12.0`); rounds.
-pub(crate) fn int(p: &Value, key: &str) -> Option<i64> {
-    p.get(key).and_then(|v| v.as_i64().or_else(|| v.as_f64().filter(|f| f.is_finite()).map(|f| f.round() as i64)))
-}
-
-/// [`int`] narrowed to `i32` for geometry: `None` when absent, and a bad-params error when the
-/// value would wrap through `as i32` — out-of-range integers truncate by multiples of 2^32,
-/// which silently relocates geometry (`dx = 2^32 + 50` moves 50 px, `3e9` goes negative)
-/// instead of erroring.
-pub(crate) fn int_i32(cmd: &str, p: &Value, key: &str) -> Result<Option<i32>> {
-    match int(p, key) {
-        None => Ok(None),
-        Some(v) => i32::try_from(v).map(Some).map_err(|_| bad(cmd, format!("`{key}` = {v} is outside the 32-bit coordinate range"))),
-    }
-}
-
-/// An id (layer comp, slice, style…) from a JSON value: a bad-params error unless it is a whole
-/// number in `u32` range. `as u32` would wrap `2^32 + 1` to `1` and target a real item.
-pub(crate) fn u32_id(cmd: &str, key: &str, v: &Value) -> Result<u32> {
-    v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad(cmd, format!("`{key}` = {v} is not a valid id (0..={})", u32::MAX)))
-}
-
-/// [`u32_id`] of `p[key]`: `None` when absent.
-pub(crate) fn u32_id_param(cmd: &str, p: &Value, key: &str) -> Result<Option<u32>> {
-    p.get(key).map(|v| u32_id(cmd, key, v)).transpose()
-}
-
-/// JSON numbers may be finite f64 values but overflow when stored in a document's f32 field.
-pub(crate) fn finite_f32(cmd: &str, key: &str, value: f64) -> Result<f32> {
-    let narrowed = value as f32;
-    if narrowed.is_finite() { Ok(narrowed) } else { Err(bad(cmd, format!("`{key}` must fit a finite 32-bit number"))) }
-}
-
-/// Effect and type parameters hold nested colour arrays and snapshots as well as scalars:
-/// validate every number before parsing or editing, so none is stored as infinity (which no
-/// save could write back).
-pub(crate) fn check_f32_values(cmd: &str, value: &Value) -> Result<()> {
-    // Bound the call stack without allocating a work list proportional to an input array.
-    fn check(cmd: &str, value: &Value, depth: usize) -> Result<()> {
-        if depth > 64 {
-            return Err(bad(cmd, "parameters nested deeper than 64 levels"));
-        }
-        match value {
-            Value::Number(n) => {
-                finite_f32(cmd, "number", n.as_f64().ok_or_else(|| bad(cmd, "invalid number"))?)?;
-            }
-            Value::Array(a) => {
-                for v in a {
-                    check(cmd, v, depth + 1)?;
-                }
-            }
-            Value::Object(o) => {
-                for v in o.values() {
-                    check(cmd, v, depth + 1)?;
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-    check(cmd, value, 0)
-}
-
-/// The colour parameter `key`, or `default` when it is absent or null. A malformed colour is
-/// refused (see [`parse_color`]), never read as black or as the default.
-pub(crate) fn color_param(cmd: &str, p: &Value, key: &str, default: [f32; 4]) -> Result<[f32; 4]> {
-    Ok(optional_color_param(cmd, p, key)?.unwrap_or(default))
 }
 
 /// The colour parameter `key`, or `None` when it is absent or null; a malformed colour is refused.
@@ -229,86 +112,6 @@ pub(crate) fn parse_color(v: &Value) -> Option<[f32; 4]> {
         Value::String(s) => parse_hex(s),
         _ => None,
     }
-}
-
-fn parse_hex(s: &str) -> Option<[f32; 4]> {
-    let h = s.strip_prefix('#').unwrap_or(s);
-    let alpha = match h.len() {
-        6 => 255,
-        8 => h.get(6..).filter(|a| a.bytes().all(|b| b.is_ascii_hexdigit())).and_then(|a| u8::from_str_radix(a, 16).ok())?,
-        _ => return None,
-    };
-    let li_color::Rgb8(r, g, b) = li_color::Rgb8::from_hex(h.get(..6)?)?;
-    Some([r, g, b, alpha].map(|v| f32::from(v) / 255.0))
-}
-pub(crate) fn layer_param(s: &Session, p: &Value) -> Result<LayerId> {
-    match p.get("layer").and_then(Value::as_u64) {
-        Some(id) => Ok(LayerId(id)),
-        None => s.active().and_then(|d| d.active_layer).ok_or(EngineError::Other("no active layer".into())),
-    }
-}
-pub fn blend_from_str(s: &str) -> Option<BlendMode> {
-    let norm = |x: &str| x.to_ascii_lowercase().replace([' ', '_', '-', '(', ')'], "");
-    let want = norm(s);
-    std::iter::once(BlendMode::PassThrough).chain(BlendMode::LAYER_MODES).find(|m| norm(m.label()) == want || norm(&format!("{m:?}")) == want)
-}
-
-fn new_adjustment(s: &mut Session, adj: Adjustment) -> Result<Value> {
-    let label = format!("New {} Layer", adj.label());
-    let name = adj.label().to_string();
-    let id = s.edit(&label, |doc, active| {
-        let l = Layer::new(doc.next_layer_name(&name), LayerContent::Adjustment(adj));
-        let id = doc.insert_above(*active, l);
-        *active = Some(id);
-        Ok(id)
-    })?;
-    Ok(json!({ "layer": id.0 }))
-}
-
-fn destructive_adjust(s: &mut Session, label: &str, adj: Adjustment, p: &Value) -> Result<Value> {
-    if is_mask_target(p) {
-        // The targeted layer mask (#780): ⌘I inverts it, as in Photoshop.
-        let id = layer_param(s, &Value::Null)?;
-        return s.edit(label, |doc, _| {
-            let sel = doc.selection.clone();
-            let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
-            let mask = l.mask.as_mut().ok_or_else(|| EngineError::Other("layer has no mask".into()))?;
-            pixels::adjust_mask(&mut mask.surface, &adj, sel.as_ref()).map_err(EngineError::Other)?;
-            Ok(Value::Null)
-        });
-    }
-    if crate::channel_cmds::is_channel_target(p) {
-        // Alpha channel / Quick Mask target: the adjustment runs on the grayscale channel.
-        return s.edit(label, |doc, _| {
-            let sel = doc.selection.clone();
-            if let Some(surf) = crate::channel_cmds::channel_surface_for_filter(doc, None, p)? {
-                pixels::adjust_mask(surf, &adj, sel.as_ref()).map_err(EngineError::Other)?;
-            }
-            Ok(Value::Null)
-        });
-    }
-    let id = layer_param(s, &Value::Null)?;
-    s.edit(label, |doc, _| {
-        let sel = doc.selection.clone();
-        let mode = doc.mode;
-        let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
-        let surf = l.surface_mut().ok_or_else(|| EngineError::Other("not a pixel layer".into()))?;
-        pixels::adjust_surface(surf, &adj, sel.as_ref(), mode).map_err(EngineError::Other)?;
-        Ok(())
-    })?;
-    Ok(Value::Null)
-}
-
-/// Lenient adjustment from params for previews: bad params fall back to the kind's defaults.
-/// Commands use the checked [`crate::adjust_params::from_params`].
-pub fn adjustment_from_params(kind: &str, p: &Value) -> Adjustment {
-    crate::adjust_params::from_params(kind, p, None, ColorMode::Rgb)
-        .or_else(|_| crate::adjust_params::default_for(kind, ColorMode::Rgb))
-        .unwrap_or(Adjustment::Invert)
-}
-
-fn doc_mode(s: &Session) -> ColorMode {
-    s.active().map_or(ColorMode::Rgb, |d| d.doc.mode)
 }
 
 // The table
@@ -1247,73 +1050,6 @@ fn build() -> Vec<CommandSpec> {
     v
 }
 
-/// Commands generated from a table share one `run` fn; the kind is recovered from the id.
-pub(crate) fn inject_kind(id: &str, params: Value) -> Value {
-    let kind = id.strip_prefix("layer.newAdjustmentLayer.").or_else(|| id.strip_prefix("image.adjustments."));
-    match (kind, params) {
-        (Some(k), Value::Object(mut m)) => {
-            m.insert("__kind".into(), Value::String(k.into()));
-            Value::Object(m)
-        }
-        (Some(k), _) => json!({ "__kind": k }),
-        (None, p) => p,
-    }
-}
-
-pub fn adjustment_kind(a: &Adjustment) -> &'static str {
-    match a {
-        Adjustment::BrightnessContrast { .. } => "brightnessContrast",
-        Adjustment::Levels { .. } => "levels",
-        Adjustment::Curves { .. } => "curves",
-        Adjustment::Exposure { .. } => "exposure",
-        Adjustment::Vibrance { .. } => "vibrance",
-        Adjustment::HueSaturation { .. } => "hueSaturation",
-        Adjustment::ColorBalance { .. } => "colorBalance",
-        Adjustment::BlackWhite { .. } => "blackWhite",
-        Adjustment::PhotoFilter { .. } => "photoFilter",
-        Adjustment::ChannelMixer { .. } => "channelMixer",
-        Adjustment::Posterize { .. } => "posterize",
-        Adjustment::Threshold { .. } => "threshold",
-        Adjustment::GradientMap { .. } => "gradientMap",
-        Adjustment::SelectiveColor { .. } => "selectiveColor",
-        Adjustment::ColorLookup { .. } => "colorLookup",
-        _ => "invert",
-    }
-}
-
-fn arrange(s: &mut Session, p: &Value, delta: i32) -> Result<Value> {
-    let id = layer_param(s, p)?;
-    s.edit("Arrange", |doc, _| {
-        let steps = match delta {
-            i32::MAX => 10_000,
-            i32::MIN => -10_000,
-            d => d,
-        };
-        let dir = steps.signum();
-        let mut moved = false;
-        for _ in 0..steps.abs() {
-            if !doc.shift(id, dir) {
-                break;
-            }
-            moved = true;
-        }
-        if moved { Ok(()) } else { Err(EngineError::Other("layer can't move further".into())) }
-    })?;
-    Ok(Value::Null)
-}
-
-fn set_mask(s: &mut Session, p: &Value, label: &str, mask: Option<LayerMask>) -> Result<Value> {
-    let id = layer_param(s, p)?;
-    s.edit(label, |doc, _| {
-        if mask.is_some() {
-            crate::extra_cmds::background_to_layer(doc, id);
-        }
-        doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?.mask = mask;
-        Ok(())
-    })?;
-    Ok(Value::Null)
-}
-
 /// The rect of the artboard `id` sits on, or `None` when it sits on none or is itself a board.
 fn board_rect_of(doc: &Document, id: LayerId) -> Option<Rect> {
     if doc.layer(id)?.artboard().is_some() {
@@ -1330,40 +1066,6 @@ fn combine(a: &Surface, b: &Surface, area: Rect, f: impl Fn(f32, f32) -> f32) ->
     out.write_region(area, &data);
     out.prune();
     out
-}
-
-/// Move a layer's pixels, linked mask and type by whole pixels (vectors move via
-/// `vector_cmds::translate_vectors`).
-pub(crate) fn translate_layer(doc: &Document, l: &mut Layer, dx: i32, dy: i32) -> Result<()> {
-    use crate::layer_multi_cmds::shift_surface as translate_surface;
-    // Linked patterns in the layer's effects move with it.
-    if let Some(r) = &mut l.effects.reference {
-        *r = (r.0 + f64::from(dx), r.1 + f64::from(dy));
-    }
-    if let Some(m) = &mut l.mask
-        && m.linked
-    {
-        m.surface = translate_surface(&m.surface, dx, dy);
-    }
-    match &mut l.content {
-        LayerContent::Raster(s) => *s = translate_surface(s, dx, dy),
-        LayerContent::Text(t) => {
-            t.transform = photocraft_geom::Affine::translate(dx as f64, dy as f64).mul(&t.transform);
-            crate::vector_integration::refresh_text(doc, t, &l.vector)?;
-        }
-        LayerContent::Group(g) => {
-            // Moving an artboard moves the board with its contents.
-            if let Some(a) = &mut g.artboard {
-                a.rect = a.rect.translate(dx, dy);
-            }
-            for c in &mut g.children {
-                translate_layer(doc, c, dx, dy)?;
-            }
-        }
-        LayerContent::Smart(sm) => crate::smart_cmds::shift_smart(sm, dx, dy),
-        _ => {}
-    }
-    Ok(())
 }
 
 /// Does `l` (or any descendant) have id `target`?

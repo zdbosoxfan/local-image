@@ -117,7 +117,7 @@ why = "Distort draws folded and concave quads as two triangles (QuadMap) instead
 
 [[change]]
 id = "seamless-clone-stamp"
-files = ["crates/pc-engine/src/retouch_cmds.rs"]
+files = ["crates/pc-engine/src/retouch_cmds.rs", "crates/pc-engine/src/retouch_cmds/clone.rs"]
 tests = ["photocraft-engine::seamless_clone_stamp_takes_the_colour_around_the_stroke"]
 why = "Clone Stamp has a Seamless mode that takes the colour around the stroke."
 
