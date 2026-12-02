@@ -47,27 +47,27 @@ fn smooth_handles_reversed_bounds() {
 #[test]
 fn tone_gain_neutral_sliders_are_zero_everywhere() {
     for l in [-10.0, -5.0, -1.0, 0.0, 1.0, 5.0, 10.0] {
-        let v = primary::tone_gain(l as f32, 0.0, 0.0);
+        let v = primary::tone_gain(l as f32, 0.0, 0.0, 0.0);
         assert_eq!(v, 0.0);
     }
 }
 
 #[test]
 fn tone_gain_is_zero_at_middle_grey() {
-    let v = primary::tone_gain(0.0, 0.4, 0.3);
+    let v = primary::tone_gain(0.0, 0.4, 0.3, 0.0);
     assert!((v - 0.0).abs() < 1e-6);
 }
 
 #[test]
 fn tone_gain_extreme_low_is_the_full_shadows_gain() {
-    let v = primary::tone_gain(-100.0, 0.0, 0.25);
+    let v = primary::tone_gain(-100.0, 0.0, 0.25, 0.0);
     // 1.8 * shadows
     assert!((v - 0.45).abs() < 1e-5);
 }
 
 #[test]
 fn tone_gain_extreme_high_is_the_full_highlights_gain() {
-    let v = primary::tone_gain(100.0, 0.25, 0.0);
+    let v = primary::tone_gain(100.0, 0.25, 0.0, 0.0);
     // 1.6 * highlights
     assert!((v - 0.4).abs() < 1e-5);
 }
@@ -75,7 +75,7 @@ fn tone_gain_extreme_high_is_the_full_highlights_gain() {
 #[test]
 fn tone_gain_is_bounded_for_typical_sliders() {
     for l in [-20.0, -5.0, 0.0, 3.0, 8.0, 20.0] {
-        let v = primary::tone_gain(l, 0.5, 0.5);
+        let v = primary::tone_gain(l, 0.5, 0.5, 0.0);
         assert!(v.is_finite());
         assert!(v.abs() < 5.0);
     }

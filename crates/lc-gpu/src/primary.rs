@@ -78,6 +78,19 @@ fn bounds(cx: &mut Cx<'_>, a: &Buf, n: usize, nc: usize, lo: f32, hi: f32) -> Bu
     }
     out
 }
+/// The sum of plane `a`'s `n` values, each held to `lo..=hi`, reduced on the device to one value.
+fn sum(cx: &mut Cx<'_>, a: &Buf, n: usize, lo: f32, hi: f32) -> Buf {
+    let groups = groups1(n);
+    let mut count = (groups[0] * groups[1]) as usize;
+    let mut out = one(cx, "p_sum", n, &[f(lo), f(hi)], a, count);
+    while count > 1 {
+        let next = groups1(count);
+        let len = (next[0] * next[1]) as usize;
+        out = one(cx, "p_sum", count, &[f(f32::MIN), f(f32::MAX)], &out, len);
+        count = len;
+    }
+    out
+}
 /// Faithful Deriche kernel, channel clamps stay on the GPU when reduced from moments.
 fn deriche(cx: &mut Cx<'_>, a: &Buf, w: usize, h: usize, nc: usize, sigma: f32, limit: Option<&Buf>, bound: f32) -> Buf {
     deriche_rounding(cx, a, w, h, nc, sigma, limit, bound, false)
@@ -255,9 +268,10 @@ fn li_tone(cx: &mut Cx<'_>, pl: &Arc<Buf>, w: usize, h: usize, sliders: [f32; 2]
     let basis = if let Some(b) = cache.find(&slot, pk) {
         b
     } else {
-        use lightcraft_pipeline::primary::{TONE_GAMMA, TONE_HI, TONE_LO};
+        use lightcraft_pipeline::primary::{TONE_GAMMA, TONE_HI, TONE_LO, TONE_PIVOT};
         let ng = TONE_GAMMA as u32;
         let step = (TONE_HI - TONE_LO) / (TONE_GAMMA - 1) as f32;
+        let frame_sum = sum(cx, pl, w * h, TONE_LO, TONE_HI);
         let mut orig = vec![(w, h, pl.clone())];
         let (mut pw, mut ph) = (w, h);
         let mut lev = 1;
@@ -274,7 +288,14 @@ fn li_tone(cx: &mut Cx<'_>, pl: &Arc<Buf>, w: usize, h: usize, sliders: [f32; 2]
         }
         let mut acc: Vec<_> = orig.iter().map(|(w, h, _)| cx.zeroed(w * h * 2)).collect();
         for gam in 0..ng {
-            let remap = run(cx, "p_ll_remap", w * h, &[gam, f(TONE_LO), f(step)], [Some(pl), None, None, None, None], w * h * 2);
+            let remap = run(
+                cx,
+                "p_ll_remap",
+                w * h,
+                &[gam, f(TONE_LO), f(step), f(TONE_PIVOT.0), f(TONE_PIVOT.1)],
+                [Some(pl), Some(&frame_sum), None, None, None],
+                w * h * 2,
+            );
             let pyr = pyramid(cx, Arc::new(remap), w, h, 2);
             for (lev, (pw, ph, original)) in orig.iter().enumerate() {
                 into(
@@ -529,7 +550,7 @@ fn tone_detail(
         let l = cache.get("proxy-log", pk, || one(cx, "p_log", pw * ph, &[], p, pw * ph));
         (l, pw, ph)
     });
-    let sliders = [s.light.highlights, s.light.shadows].map(|x| x as f32 / 100.);
+    let sliders = lightcraft_pipeline::primary::tone_sliders(s);
     if flags.tone
         && let Some((pl, pw, ph)) = &pl
     {
