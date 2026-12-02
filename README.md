@@ -143,7 +143,7 @@ Implementation: [Document model](crates/pc-doc/src/lib.rs) · [Editor commands](
 
 - **Non-destructive adjustment layers:** Brightness/Contrast…; Levels…; Curves…; Exposure…; Vibrance…; Hue/Saturation…; Color Balance…; Black & White…; Photo Filter…; Channel Mixer…; Color Lookup…; Invert…; Posterize…; Threshold…; Gradient Map…; Selective Color….
 
-Implementation: [Adjustment commands](crates/pc-engine/src/commands.rs) · [Adjustment parameters](crates/pc-engine/src/adjust_params.rs).
+Implementation: [Adjustment commands](crates/pc-engine/src/cmd.rs) · [Adjustment parameters](crates/pc-engine/src/adjust_params.rs).
 
 </details>
 
