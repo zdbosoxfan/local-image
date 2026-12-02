@@ -12,7 +12,6 @@ use serde_json::json;
 use super::menus::component_row_menu;
 use crate::LightcraftApp;
 use crate::icons::{Icon, paint};
-use crate::mask_ui;
 use crate::theme::Tokens;
 use crate::widgets::{dot_toggle, icon_button, register};
 
@@ -88,7 +87,7 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, m: &Mask, k: 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let id = |what: &str| format!("{what}:{}:{k}", m.id);
                 if icon_button(ui, &id("maskShapeDelete"), Icon::Close, vec2(22.0, 22.0), false, true, "Delete component").clicked() {
-                    mask_ui::put_down(app);
+                    super::put_down(app, ui.ctx());
                     app.ui.mask.chosen_component = None;
                     let _ = app.run("mask.component", json!({"id": m.id, "component": k, "action": "delete"}));
                     return;
@@ -118,7 +117,7 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, m: &Mask, k: 
                     register(ui.ctx(), format!("maskShape:{}:{k}", m.id), resp.rect);
                     if resp.clicked() && !chosen {
                         if app.ui.mask.placing.as_ref().is_some_and(|p| p.component != Some(k)) {
-                            mask_ui::put_down(app);
+                            super::put_down(app, ui.ctx());
                         }
                         app.ui.mask.chosen_component = Some(k);
                     }

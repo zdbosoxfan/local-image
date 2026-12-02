@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::headless::Headless;
 use crate::mask_ui::{self, BrushMode, Tool};
 use crate::state::{RightPanel, ViewMode};
-use crate::tests_masking::{T, develop, exec};
+use crate::tests_masking::{T, develop, exec, pick_shape};
 use crate::theme::Tokens;
 use crate::{LightcraftApp, Services};
 
@@ -377,4 +377,22 @@ fn pick_sky_corrects_the_sky_it_was_taken_up_on() {
     mask_ui::take_tool(&mut h.app, Tool::SkyPick, id, Some(0));
     click(&mut h, 0.5, 0.5, json!({}));
     assert!(h.step_until(T, |h| hints(h) == [1, 0]), "{:?}", hints(&h));
+}
+
+/// A gradient taken up from Add Shape and never drawn is taken back when another row is chosen,
+/// as Esc takes it back: the mask keeps what it had and History is as it was.
+#[test]
+fn an_undrawn_gradient_is_taken_back_when_another_row_is_chosen() {
+    let mut h = canvas(RightPanel::Masking);
+    exec(&mut h, "mask.add", json!({"kind": "radial", "center": [0.3, 0.4], "rx": 0.1, "ry": 0.1}));
+    h.step();
+    let undo = h.app.session.undo.len();
+    pick_shape(&mut h, "linear");
+    assert_eq!(h.app.ui.tool, "linear");
+    let r = h.request("ui.clickWidget", json!({"id": "maskBackground"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    h.step();
+    assert_eq!(develop(&h).masks[0].components.len(), 1, "no gradient left behind");
+    assert_eq!(h.app.session.undo.len(), undo, "History is as it was");
 }

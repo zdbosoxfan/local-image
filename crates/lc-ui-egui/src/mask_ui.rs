@@ -205,6 +205,12 @@ pub fn put_down(app: &mut LightcraftApp) {
     }
 }
 
+/// Whether a mask tool is in hand, or a person is waited for: Esc, Enter, another panel, mask or
+/// component put it down with `tool_down`.
+pub fn held(app: &LightcraftApp) -> bool {
+    Tool::of(&app.ui.tool) != Tool::None || app.ui.mask.choosing.is_some()
+}
+
 /// A model-made shape the user asked for has its selection: show it.
 pub fn overlay_on_landed(app: &mut LightcraftApp) {
     if app.ui.mask.placing.is_none() {

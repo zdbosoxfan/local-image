@@ -8,9 +8,9 @@ use lightcraft_develop::Mask;
 use serde_json::json;
 
 use super::menus::{mask_menu, overlay_options};
+use super::put_down;
 use crate::LightcraftApp;
 use crate::icons::Icon;
-use crate::mask_ui;
 use crate::panels::layer_bar::select_background;
 use crate::panels::right::header;
 use crate::theme::Tokens;
@@ -62,14 +62,14 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
         }
         ui.add_space(6.0);
         if text_button(ui, "maskNew:empty", "New Mask", false).clicked() {
-            new_mask(app);
+            new_mask(app, ui.ctx());
         }
     });
 }
 
 /// New Mask: an empty mask, chosen, with its name field focused.
-fn new_mask(app: &mut LightcraftApp) {
-    mask_ui::put_down(app);
+fn new_mask(app: &mut LightcraftApp, ctx: &egui::Context) {
+    put_down(app, ctx);
     if app.run("mask.add", json!({"kind": "empty"})).is_err() {
         return;
     }
@@ -104,7 +104,7 @@ fn background_row(app: &mut LightcraftApp, ui: &mut egui::Ui, chosen: bool) {
     register(ui.ctx(), "maskBackground", r);
     ui.painter().text(r.left_center() + vec2(24.0, 0.0), Align2::LEFT_CENTER, name, t.font(13.0), if chosen { t.text } else { t.text_label });
     if resp.on_hover_text(li_i18n::library::t("The whole photo, before the masks")).clicked() {
-        mask_ui::put_down(app);
+        put_down(app, ui.ctx());
         app.ui.mask.fresh_mask = None;
         select_background(app);
     }
@@ -143,12 +143,12 @@ fn mask_row(app: &mut LightcraftApp, ui: &mut egui::Ui, m: &Mask, index: usize, 
         app.ui.mask.hover_dot = dot.hovered();
     }
     if bin.is_some_and(|b| b.clicked()) {
-        mask_ui::put_down(app);
+        put_down(app, ui.ctx());
         let _ = app.run("mask.delete", json!({"id": m.id}));
         return;
     }
     if resp.clicked() && !chosen {
-        mask_ui::put_down(app);
+        put_down(app, ui.ctx());
         app.ui.mask.fresh_mask = None;
         app.ui.mask.chosen_component = None;
         let _ = app.run("mask.select", json!({"id": m.id}));

@@ -252,7 +252,7 @@ pub const UI_COMMANDS: &[UiCommand] = &[
 ];
 
 fn panel(app: &mut LightcraftApp, ctx: &egui::Context, p: RightPanel, name: &str) {
-    if mask_tool_in_hand(app) {
+    if crate::mask_ui::held(app) {
         tool_down(app, ctx);
     }
     let auxiliary = matches!(p, RightPanel::Versions | RightPanel::Activity);
@@ -280,11 +280,6 @@ fn panel(app: &mut LightcraftApp, ctx: &egui::Context, p: RightPanel, name: &str
     app.ui.pending_mask_shape = None;
     app.ui.pending_mask_origin = None;
     let _ = app.session.end_interaction();
-}
-
-/// Whether a mask tool is in hand: Esc, Enter and another panel put it down with [`tool_down`].
-fn mask_tool_in_hand(app: &LightcraftApp) -> bool {
-    Tool::of(&app.ui.tool) != Tool::None
 }
 
 /// `[` / `]` (size ×`k`) and ⇧`[` / ⇧`]` (feather +`df`) for the brush in use: the Remove tool's
@@ -441,7 +436,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             } else if app.ui.fullscreen {
                 app.ui.fullscreen = false;
                 app.ui.slideshow = None;
-            } else if mask_tool_in_hand(app) {
+            } else if crate::mask_ui::held(app) {
                 tool_down(app, &ctx);
             } else if !app.ui.tool.is_empty() {
                 app.ui.pending_mask_shape = None;
@@ -839,7 +834,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             // Return puts a mask tool down; with none in hand it finishes the tool panels.
             use RightPanel::*;
             if app.ui.dialog.is_none() {
-                if mask_tool_in_hand(app) {
+                if crate::mask_ui::held(app) {
                     tool_down(app, &ctx);
                 } else if matches!(app.ui.right, Crop | Remove | RedEye | Masking) {
                     let _ = app.session.end_interaction();
@@ -866,7 +861,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
         }
         s if s.starts_with("tool.") => {
             let tool = &s["tool.".len()..];
-            if mask_tool_in_hand(app) {
+            if crate::mask_ui::held(app) {
                 tool_down(app, &ctx);
             }
             app.ui.pending_mask_shape = None;

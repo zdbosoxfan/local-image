@@ -142,6 +142,14 @@ pub(crate) fn last_component(app: &LightcraftApp) -> Option<(u32, usize)> {
     Some((mid, n.checked_sub(1)?))
 }
 
+/// Leaving the mask or component in hand for another, or deleting it, puts the tool down as Esc
+/// does: a gradient never drawn and a mask New Mask made for it are taken back.
+fn put_down(app: &mut LightcraftApp, ctx: &egui::Context) {
+    if mask_ui::held(app) {
+        super::detail::mask_tools::tool_down(app, ctx);
+    }
+}
+
 /// Put `tool` in hand on component `k` of mask `mask`, which becomes the chosen component.
 pub(crate) fn hold(app: &mut LightcraftApp, tool: Tool, mask: u32, k: usize) {
     app.ui.mask.chosen_component = Some(k);
