@@ -386,7 +386,7 @@ Builds are published on [GitHub Releases](https://github.com/zdbosoxfan/local-im
 | --- | --- | --- |
 | Apple Silicon macOS 13+ | `local-image-0.8.0-alpha-macos-arm64.dmg` | Drag **Local Image** to Applications. Metal accelerates rendering and supported processing. |
 | | `local-image-0.8.0-alpha-macos-arm64.pkg` | Installer for `/Applications/Local Image.app`, with the `local-image-cli` link inside the bundle. |
-| Linux x86_64 | `local-image-0.8.0-alpha-linux-x86_64.AppImage` | `chmod +x` and run. Vulkan graphics with CPU fallbacks; Ubuntu 22.04 sets the glibc baseline. |
+| Linux x86_64 | `local-image-0.8.0-alpha-linux-x86_64.AppImage` | `chmod +x` and run. Vulkan graphics with CPU fallbacks; Ubuntu 24.04 (glibc 2.39) sets the glibc baseline. |
 | | `local-image-0.8.0-alpha-linux-x86_64.tar.gz` | From the unpacked folder, run `./local-image --install`: it copies the app to `~/.local/bin`, links `local-image-cli` to it and adds the menu entry. Use `sudo ./local-image --install --system` for `/usr/local`, `local-image --uninstall` to remove a user install, or `sudo /usr/local/bin/local-image --uninstall --system` to remove a system install. |
 | Windows | none | Experimental: build from source. Windows releases are not validated. |
 
