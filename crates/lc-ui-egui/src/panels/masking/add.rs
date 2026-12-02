@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 
 use crate::LightcraftApp;
 use crate::icons::Icon;
-use crate::mask_ui::{self, BrushMode, Tool};
+use crate::mask_ui::{BrushMode, Tool};
+use crate::panels::detail::mask_tools::tool_down;
 use crate::panels::tool_tips::{StripTool, attach};
 use crate::theme::Tokens;
 use crate::widgets::{dropdown, register, segmented};
@@ -58,12 +59,7 @@ pub(crate) fn title(class: &str) -> String {
 /// brush, Pick Sky, Pick Object), the block is drawn dimmed, and stays clickable.
 pub(super) fn block(app: &mut LightcraftApp, ui: &mut egui::Ui, m: &lightcraft_develop::Mask) {
     let t = Tokens::get(ui.ctx());
-    let held = app.ui.mask.placing.as_ref().is_some_and(|p| {
-        p.mask == m.id
-            && p.component.is_some()
-            && p.component == app.ui.mask.chosen_component
-            && matches!(p.tool, Tool::Brush | Tool::SkyPick | Tool::Object)
-    });
+    let held = [Tool::Brush, Tool::SkyPick, Tool::Object].into_iter().any(|tool| in_hand(app, Some(tool)));
     ui.scope(|ui| {
         if held {
             ui.multiply_opacity(0.4);
@@ -99,7 +95,7 @@ pub(crate) fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, to: AddTo, id_pre
         picked |= match kind.id {
             "people" => submenu(app, ui, kind, &id, |app, ui| {
                 let part = |app: &mut LightcraftApp, ui: &mut egui::Ui, (label, phrase): (&str, &str)| {
-                    let chose = row(app, ui, &format!("maskPeople:{phrase}"), li_i18n::library::t(label), None, kind).clicked();
+                    let chose = row(app, ui, &format!("maskPeople:{phrase}"), li_i18n::library::t(label), None, kind, false).clicked();
                     if chose {
                         add(app, ui.ctx(), kind, to, json!({"phrase": phrase}));
                     }
@@ -118,7 +114,7 @@ pub(crate) fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, to: AddTo, id_pre
             "landscape" => submenu(app, ui, kind, &id, |app, ui| {
                 let mut chose = false;
                 for class in li_seg::landscape::Part::ALL.map(|p| p.key()) {
-                    if row(app, ui, &format!("maskLandscape:{class}"), li_i18n::library::t(&title(class)), None, kind).clicked() {
+                    if row(app, ui, &format!("maskLandscape:{class}"), li_i18n::library::t(&title(class)), None, kind, false).clicked() {
                         add(app, ui.ctx(), kind, to, json!({"class": class}));
                         chose = true;
                     }
@@ -126,12 +122,14 @@ pub(crate) fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, to: AddTo, id_pre
                 chose
             }),
             _ => {
-                let label = match picks(kind, chosen_kind) {
+                let pick = picks(kind, chosen_kind);
+                let label = match pick {
                     Some(Tool::SkyPick) => "Pick Sky",
                     Some(_) => "Pick Object",
                     None => kind.label,
                 };
-                let chose = row(app, ui, &id, li_i18n::library::t(label), StripTool::mask_kind(kind.id), kind).clicked();
+                let held = to != AddTo::NewMask && in_hand(app, pick.or_else(|| tool_of(kind)));
+                let chose = row(app, ui, &id, li_i18n::library::t(label), StripTool::mask_kind(kind.id), kind, held).clicked();
                 if chose {
                     add(app, ui.ctx(), kind, to, json!({}));
                 }
@@ -168,9 +166,10 @@ fn submenu(
 }
 
 /// One menu row: the app's menu row with the kind's icon in its gutter, its tip (`tool`) and,
-/// for a model-made kind, the model's state.
-fn row(app: &LightcraftApp, ui: &mut egui::Ui, id: &str, label: &str, tool: Option<StripTool>, kind: &MaskKind) -> egui::Response {
-    let r = li_commands::widgets::command_menu_item(ui, li_commands::widgets::menu_row_button(ui, label), label, true, None, |_, _, _, _| {});
+/// for a model-made kind, the model's state; `held`: its tool is in hand, so it shows selected.
+fn row(app: &LightcraftApp, ui: &mut egui::Ui, id: &str, label: &str, tool: Option<StripTool>, kind: &MaskKind, held: bool) -> egui::Response {
+    let button = li_commands::widgets::menu_row_button(ui, label).selected(held);
+    let r = li_commands::widgets::command_menu_item(ui, button, label, true, None, |_, _, _, _| {});
     register(ui.ctx(), id, r.rect);
     gutter_icon(ui, &r, kind.icon);
     if let Some(tool) = tool {
@@ -227,6 +226,14 @@ fn picks(kind: &MaskKind, chosen: Option<&str>) -> Option<Tool> {
     }
 }
 
+/// Whether `tool` is in hand on the chosen component of the chosen mask: its row shows selected,
+/// and choosing it again puts the tool down.
+fn in_hand(app: &LightcraftApp, tool: Option<Tool>) -> bool {
+    app.ui.mask.placing.as_ref().is_some_and(|p| {
+        Some(p.tool) == tool && Some(p.mask) == app.session.active_mask && p.component.is_some() && p.component == app.ui.mask.chosen_component
+    })
+}
+
 /// The tool a kind puts in hand once added (`None`: it is made at once).
 fn tool_of(kind: &MaskKind) -> Option<Tool> {
     Some(match kind.id {
@@ -247,16 +254,25 @@ fn add(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo,
         return;
     }
     let chosen = chosen_shape(app).map(|s| lightcraft_develop::kind_of(&s).id).filter(|_| to != AddTo::NewMask);
-    if let (Some(tool), Some(mask), Some(k)) = (picks(kind, chosen), app.session.active_mask, app.ui.mask.chosen_component) {
-        // the held tool's row again puts it down
-        if app.ui.mask.placing.as_ref().is_some_and(|p| p.tool == tool && p.component == Some(k)) {
-            mask_ui::put_down(app);
-        } else {
-            super::hold(app, tool, mask, k);
-        }
+    let pick = picks(kind, chosen);
+    // the held tool's row again puts it down, and a gradient never drawn goes with it
+    if to != AddTo::NewMask && in_hand(app, pick.or_else(|| tool_of(kind))) {
+        tool_down(app, ctx);
         return;
     }
-    mask_ui::put_down(app);
+    if app.ui.mask.placing.is_some() {
+        // another row puts the tool in hand down; a mask New Mask made stays for this shape
+        let fresh = app.ui.mask.fresh_mask.take();
+        tool_down(app, ctx);
+        app.ui.mask.fresh_mask = fresh;
+    }
+    if let (Some(tool), Some(mask), Some(k)) = (pick, app.session.active_mask, app.ui.mask.chosen_component) {
+        if tool == Tool::Object && !object_ready(app, ctx) {
+            return;
+        }
+        super::hold(app, tool, mask, k);
+        return;
+    }
     if kind.id == "object" {
         super::start_object(app, ctx, to.op_name());
         return;
@@ -299,6 +315,20 @@ fn add(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo,
         _ => {}
     }
     super::hold(app, tool, mask, k);
+}
+
+/// Before Pick Object: the Object model is offered when it is missing, else the photo is
+/// analyzed meanwhile so the first pick is quick. False when Pick Object cannot start.
+fn object_ready(app: &mut LightcraftApp, ctx: &egui::Context) -> bool {
+    if let Some(spec) = app.missing_model("object") {
+        app.offer_model_download(spec.id, None);
+        return false;
+    }
+    if let Err(e) = app.run("segment.prepare", json!({})) {
+        app.ai_error(ctx, e, None);
+        return false;
+    }
+    true
 }
 
 #[cfg(test)]

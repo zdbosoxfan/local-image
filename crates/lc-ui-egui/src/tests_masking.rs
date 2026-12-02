@@ -1088,3 +1088,35 @@ fn a_model_too_slow_on_the_cpu_is_refused() {
     let estimate = h.app.session.cpu_estimate(li_seg::Group::Subject).unwrap().label();
     assert_eq!(h.app.ui.toast.as_ref().map(|t| t.0.as_str()), Some(estimate.as_str()));
 }
+
+/// With an Object or a Sky chosen, its row reads Pick Object or Pick Sky and takes the tool up on
+/// that shape; choosing the row of the tool in hand again puts it down.
+#[test]
+fn pick_object_and_pick_sky_continue_the_chosen_shape() {
+    use crate::mask_ui::Tool;
+    let mut h = masker();
+    add_shape(&mut h, "object");
+    let in_hand = |h: &Headless| h.app.ui.mask.placing.as_ref().map(|p| (p.tool, p.component));
+    assert_eq!(in_hand(&h), Some((Tool::Object, Some(0))));
+    click(&mut h, "dropdown:maskAddShape");
+    assert!(crate::tests_develop_c::texts(&h).contains("Pick Object"));
+    click(&mut h, "maskNew:object");
+    assert_eq!(in_hand(&h), None, "the row of the tool in hand puts it down");
+    pick_shape(&mut h, "object");
+    assert_eq!(in_hand(&h), Some((Tool::Object, Some(0))), "Pick Object takes the tool up on the same Object");
+    assert_eq!(develop(&h).masks[0].components.len(), 1);
+    pick_shape(&mut h, "sky");
+    assert!(h.settle(SETTLE));
+    assert_eq!((in_hand(&h), h.app.ui.mask.chosen_component), (None, Some(1)), "Sky is made at once and chosen");
+    click(&mut h, "dropdown:maskAddShape");
+    assert!(crate::tests_develop_c::texts(&h).contains("Pick Sky"));
+    click(&mut h, "maskNew:sky");
+    assert_eq!(in_hand(&h), Some((Tool::SkyPick, Some(1))));
+    assert_eq!(develop(&h).masks[0].components.len(), 2);
+    let hint = "Click to add sky, right-click to remove; Esc to finish";
+    assert!(h.step_until(T, |h| crate::panels::ai_status::line(&h.app, 0.0).is_some_and(|(text, _)| text == hint)));
+    pick_shape(&mut h, "brush");
+    assert_eq!(in_hand(&h), Some((Tool::Brush, Some(2))));
+    pick_shape(&mut h, "brush");
+    assert_eq!((in_hand(&h), develop(&h).masks[0].components.len()), (None, 3), "Brush again puts the brush down, adding nothing");
+}
