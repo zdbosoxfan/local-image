@@ -60,7 +60,8 @@ RapidRAW (AGPL-3.0) was a design reference only; none of its code was copied.
 | Tool | Status | How | Source | Licence | Our file |
 |---|---|---|---|---|---|
 | Brush, linear, radial, colour and luminance range masks | Existing | Existing | LightCraft | MIT OR Apache-2.0 | `crates/lc-pipeline/src/masks.rs` |
-| Object and Describe masks (SAM 3, optional) | Existing | Model | LightCraft's SAM 3 integration | per model | `crates/lc-engine/src/segment/` |
+| Object masks (SAM 3, optional) | Existing | Model | LightCraft's SAM 3 integration | per model | `crates/lc-engine/src/segment/` |
+| Describe masks (people and their parts) | Built | Model | SAM 3 (Meta), Greycard's ONNX export and phrase table, on ONNX Runtime | SAM License | `crates/li-seg/src/sam3.rs`, `crates/lc-engine/src/quickseg.rs` |
 | Quick Subject and Background | Built | Model | BiRefNet lite fp16 (Zheng et al.) on ONNX Runtime, the GPU rewrite by Greycard where ONNX Runtime has a GPU; or a custom ONNX model the user picks (Settings › Local AI) | MIT | `crates/li-seg`, `crates/lc-engine/src/quickseg.rs` |
 | Quick Sky and Landscape | Built | Model | EoMT-S (COCO panoptic; Greycard's ONNX export) with SAM 2.1 outline and Greycard's colour-line matte | MIT (SAM 2.1: Apache-2.0) | `crates/li-seg`, `crates/li-matte` |
 | Depth masks | Built | Model | Depth Anything V2 Small (Yang et al. 2024; ONNX export by fabio-sim) | Apache-2.0 | `crates/li-seg`, `crates/lc-engine/src/quickseg.rs` |
