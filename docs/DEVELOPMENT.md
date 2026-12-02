@@ -53,8 +53,9 @@ time; record those in the same file by hand.
 ### ONNX Runtime
 
 ONNX Runtime is the app's runtime for its on-device models (`crates/li-seg/src/ort.rs`). The
-packages ship it beside the executable; masking models run on it alone and are unavailable, with
-the reason, without it. Depth, LaMa and Restore run on it when it loads and on tract otherwise.
+packages ship it beside the executable; the masking models, LaMa and Greycard's raw denoise run on
+it alone and are unavailable, with the reason, without it. Depth, Restore and custom models run on
+it when it loads and on tract otherwise.
 Nothing is linked: the library is opened the first time a model loads, from
 `LOCAL_IMAGE_ORT_DYLIB` (a path; `off` turns it off), beside the executable
 (`Contents/Frameworks` in the macOS bundle), or a system library directory (`/opt/homebrew/lib`,
@@ -65,8 +66,8 @@ GPU and CPU), then WebGPU when the library carries it, the CPU otherwise. A prov
 model moves it to the CPU. On battery a model runs on one thread, as on tract; one opened on mains
 power is opened again with one thread at its next run on battery, and back.
 `LOCAL_IMAGE_SEG_THREADS` sets tract's threads only. The log says which library loaded and how long
-each model took on which provider. CLIP and the face models stay on tract, and Raw Denoise on the
-GPU path.
+each model took on which provider. CLIP and the face models stay on tract, and RawNIND and NIND
+denoise on the GPU path.
 
 `python3 scripts/ort_runtime.py` puts the library a package would ship into `target/debug` and
 `target/release` (or the directories named), where the app, its tests and examples find it; run it
@@ -77,7 +78,8 @@ Visual Studio x64 developer prompt); the Linux archive needs glibc 2.38 or newer
 package` runs it for the release build.
 
 Tests find the library as the app does, so on a machine with one installed the li-seg, li-ai and
-app tests run their models on it; `LOCAL_IMAGE_ORT_DYLIB=off` keeps them on tract. The li-seg
+app tests run their models on it; `LOCAL_IMAGE_ORT_DYLIB=off` keeps depth, Restore and custom
+models on tract and makes the masking models, LaMa and the Greycard denoise refuse. The li-seg
 tests of tract's own behaviour (plans per shape, a cancel check per stage, thread counts) build
 their models on tract either way. The ignored `onnx_runtime_masks_match_tract` test (listed in `docs/GPU-VALIDATION.md`) compares the
 two runtimes on every provider (BiRefNet lite and any other official mask model in
