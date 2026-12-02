@@ -252,7 +252,7 @@ fn point_param(p: &Value, c: &str) -> Result<Point> {
 }
 
 /// The clicks and boxes of the selected mask's Object selection (its last Object component), with
-/// those still on their way to the model; refused when one more would pass [`MAX_CLICKS`].
+/// those still on their way to the model.
 fn object_picks(s: &Session, p: &Value, c: &str) -> Result<crate::segment::PendingClicks> {
     let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
     let mid = mask_id(p, s.active_mask, c)?;
@@ -270,10 +270,16 @@ fn object_picks(s: &Session, p: &Value, c: &str) -> Result<crate::segment::Pendi
     if let Some(pending) = s.segmenter.pending_clicks().filter(|q| (q.photo, q.mask, q.comp) == (id, mid, k)) {
         o = pending.clone();
     }
-    if o.hint.len() + o.exclude.len() + o.boxes.len() >= MAX_CLICKS {
+    Ok(o)
+}
+
+/// Refuses one more pick when `o` holds [`MAX_CLICKS`] already (`replacing`: the pick takes the
+/// place of one of them, the box still being dragged).
+fn room_for_pick(o: &crate::segment::PendingClicks, replacing: bool) -> Result<()> {
+    if o.hint.len() + o.exclude.len() + o.boxes.len() - usize::from(replacing) >= MAX_CLICKS {
         return Err(ai_err(format!("an Object selection takes at most {MAX_CLICKS} clicks; start a new one")));
     }
-    Ok(o)
+    Ok(())
 }
 
 /// Selects the object `o`'s clicks and boxes pick: queued in background mode, else here and now
@@ -538,6 +544,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 let at = point_param(p, c)?;
                 let exclude = bool_or(p, "exclude", false);
                 let mut o = object_picks(s, p, c)?;
+                room_for_pick(&o, false)?;
                 if exclude {
                     o.exclude.push(at)
                 } else {
@@ -561,12 +568,19 @@ pub fn specs() -> Vec<CommandSpec> {
                 let live = bool_or(p, "live", false);
                 let mut o = object_picks(s, p, c)?;
                 let at = (o.photo, o.mask, o.comp);
+                room_for_pick(&o, s.segmenter.replaces_live_box(at, &o.boxes))?;
                 s.segmenter.place_box(at, &mut o.boxes, [from, to], live);
-                if live && s.interaction.as_ref().is_none_or(|i| i.label != crate::segment::OBJECT_LABEL) {
+                let began = live && s.interaction.as_ref().is_none_or(|i| i.label != crate::segment::OBJECT_LABEL);
+                if began {
                     s.begin_interaction(crate::segment::OBJECT_LABEL)?;
                 }
                 let out = json!({"boxes": o.boxes.len()});
-                pick_object(s, o, live, out, c)
+                let r = pick_object(s, o, live, out, c);
+                if r.is_err() && began {
+                    // the drag's step never got its first box
+                    s.cancel_interaction()?;
+                }
+                r
             }
         ),
         cmd!(

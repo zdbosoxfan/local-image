@@ -166,6 +166,18 @@ fn a_retried_object_runs_its_clicks_again() {
     assert!(matches!(&masks(&s)[0].components[0].shape, MaskShape::Object { seg: Some(_), .. }));
 }
 
+/// At the click limit a box still being dragged moves; a new pick is refused.
+#[test]
+fn a_live_box_at_the_click_limit_moves() {
+    let mut s = Session::with_test_masker();
+    let points: Vec<[f64; 2]> = (0..crate::segment::MAX_CLICKS - 1).map(|i| [0.1 + 0.01 * i as f64, 0.5]).collect();
+    s.execute("mask.add", &json!({"kind": "object", "points": points})).unwrap();
+    let drag = |s: &mut Session, to: f64| s.execute("mask.objectBox", &json!({"from": [0.2, 0.2], "to": [to, to], "live": true}));
+    drag(&mut s, 0.5).unwrap_or_else(|e| panic!("{e}"));
+    assert!(drag(&mut s, 0.6).is_ok(), "the live box is replaced, not added");
+    assert!(s.execute("mask.objectPoint", &json!({"x": 0.9, "y": 0.9})).is_err());
+}
+
 /// A run that fails is reported with its component, and a retry fills it.
 #[test]
 fn a_failed_run_is_reported_and_retried() {
