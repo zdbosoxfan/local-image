@@ -142,7 +142,7 @@ const MODULES: &[Module] = &[
     },
     Module {
         src: include_str!("wgsl/present.wgsl"),
-        bindings: &[("src", false, "u32"), ("bins", true, "atomic<u32>"), ("dst", true, "u32")],
+        bindings: &[("src", false, "u32"), ("unwritten", true, "atomic<u32>"), ("dst", true, "u32")],
         entries: &["present_view"],
     },
     Module {

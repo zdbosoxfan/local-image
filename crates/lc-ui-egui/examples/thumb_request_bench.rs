@@ -113,10 +113,7 @@ fn micro(points: usize, pending: bool) {
         let id = PhotoId(i);
         if !pending {
             let key = app.session.thumb_job(id, 384).unwrap().key;
-            app.renderer.textures.insert(
-                Slot::Thumb(id),
-                Tex::uploaded(key, id, texture.clone(), [1, 1], None),
-            );
+            app.renderer.textures.insert(Slot::Thumb(id), Tex::uploaded(key, id, texture.clone(), [1, 1], None));
         }
         request_thumb(&mut app, id, 384, 10);
     }

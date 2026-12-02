@@ -140,8 +140,8 @@ fn orient_map_matches_image_oriented() {
     }
 }
 
-/// A view draft kept on the GPU shows exactly the pixels and histogram the readback path returns,
-/// for a width off the copy alignment and a size the histogram samples with a stride.
+/// A view draft kept on the GPU shows exactly the pixels and scopes the readback path returns,
+/// for a width off the copy alignment.
 #[test]
 fn view_draft_texture_matches_readback() {
     let gpu_device = crate::test_device().unwrap_or_else(|| panic!("real GPU required: {:?}", crate::unavailable_reason()));
@@ -159,9 +159,9 @@ fn view_draft_texture_matches_readback() {
     let kept = render(gpu, &src, &info, &s, &RenderRequest { to_texture: true, ..req.clone() }, Some(&stages), None).expect("texture render");
     assert!(kept.on_gpu() && !read.on_gpu());
     assert_eq!((kept.image.width, kept.image.height), (read.image.width, read.image.height));
-    assert!(li_raster::histogram::preview_stride(w * h) > 1);
     let (a, b) = (&kept.histogram, &read.histogram);
     assert_eq!((&a.r, &a.g, &a.b, &a.luma, a.total), (&b.r, &b.g, &b.b, &b.luma, b.total));
+    assert!(kept.vectorscope == read.vectorscope, "the draft's vectorscope is the readback's");
 
     let tex = stages.view_texture().expect("view texture");
     let (tw, th) = (tex.width() as usize, tex.height() as usize);

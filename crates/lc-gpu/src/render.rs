@@ -1011,9 +1011,10 @@ pub fn render(
 
     // 5. per-pixel stage
     let (out, masks) = finish_pass(&mut cx, &prepared_lin, &prep, &plan, info, req, stage_masks, FinishMode::Display, fault, None);
-    if let Some(stages) = stages.filter(|_| req.to_texture && req.depth == lightcraft_pipeline::OutputDepth::U8 && req.overlay == lightcraft_pipeline::Overlay::None)
+    if let Some(stages) =
+        stages.filter(|_| req.to_texture && req.depth == lightcraft_pipeline::OutputDepth::U8 && req.overlay == lightcraft_pipeline::Overlay::None)
     {
-        let r = present(&mut cx, &out, w, h, stages);
+        let r = present(&mut cx, &out, w, h, req, stages);
         lap("finish + present", &mut t, &mut cx);
         return r;
     }
@@ -1072,29 +1073,29 @@ pub fn render(
     Some(Rendered { image, histogram, vectorscope, deep })
 }
 
-/// Words `present_view` counts into: R, G, B and luma bins, the sample count, unwritten pixels.
-const PRESENT_BINS: usize = 4 * Histogram::BINS + 2;
-
-/// Put the view draft `out` (`w × h` RGBA8) into the view texture of `stages`. Only its
-/// histogram is read back, with the checks the readback path makes on the pixels.
-fn present(cx: &mut Cx<'_>, out: &Buf, w: usize, h: usize, stages: &GpuStages) -> Option<Rendered> {
+/// Put the view draft `out` (`w × h` RGBA8, then the scope grid) into the view texture of
+/// `stages`. Only the unwritten-pixel count and the scope grid are read back, with the checks the
+/// readback path makes.
+fn present(cx: &mut Cx<'_>, out: &Buf, w: usize, h: usize, req: &RenderRequest, stages: &GpuStages) -> Option<Rendered> {
     let n = w * h;
     let stride = w.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize / 4);
     let rows = cx.gpu.buffer(stride * h);
-    let bins = cx.zeroed(PRESENT_BINS);
-    let step = li_raster::histogram::preview_stride(n) as u32;
-    cx.run("present_view", &[w as u32, h as u32, stride as u32, step], &[Some(out), Some(&bins), Some(&rows)], groups2(w, h, [16, 16]));
-    let bins: Vec<u32> = cx.read(&bins, PRESENT_BINS);
+    let grid = 3 * ScopeGrid::new(w, h).len();
+    // the unwritten count, then the scope grid's encoded RGB floats
+    let counts = cx.zeroed(1 + grid);
+    cx.run("present_view", &[w as u32, h as u32, stride as u32], &[Some(out), Some(&counts), Some(&rows)], groups2(w, h, [16, 16]));
+    let scope = cx.slice(out, n, grid);
+    cx.copy_into(&scope, &counts, 1);
+    let words: Vec<u32> = cx.read(&counts, 1 + grid);
     if crate::ctx::failed() {
         return None;
     }
-    let unwritten = bins[PRESENT_BINS - 1];
+    let unwritten = words[0];
     if unwritten > 0 {
         fail(FailKind::Fatal, format!("the GPU returned an incomplete image ({unwritten} of {n} pixels unwritten)"));
         return None;
     }
-    let channel = |c: usize| bins[c * Histogram::BINS..(c + 1) * Histogram::BINS].to_vec();
-    let histogram = Histogram { r: channel(0), g: channel(1), b: channel(2), luma: channel(3), total: bins[PRESENT_BINS - 2] };
+    let (histogram, vectorscope) = li_raster::scope::scopes(&scope_samples(&words[1..]), req.space);
     if n >= 4096 && [&histogram.r, &histogram.g, &histogram.b].iter().all(|c| c.first() == Some(&histogram.total)) {
         fail(FailKind::Blank, "the GPU result is entirely black; rendering it on the CPU to be sure".into());
         return None;
@@ -1103,7 +1104,7 @@ fn present(cx: &mut Cx<'_>, out: &Buf, w: usize, h: usize, stages: &GpuStages) -
     let target = stages.view_target(cx.gpu, w, h);
     cx.copy_to_texture(&rows, stride, &target);
     cx.flush();
-    Some(Rendered { image: Rgba8 { width: w, height: h, data: Vec::new() }, histogram, deep: None })
+    Some(Rendered { image: Rgba8 { width: w, height: h, data: Vec::new() }, histogram, vectorscope, deep: None })
 }
 
 fn source_buffer(cx: &mut Cx<'_>, src: &Arc<RgbFrame>, capture: Option<CaptureParams>, stages: Option<&GpuStages>, info: &SourceInfo) -> Arc<Buf> {
@@ -1149,8 +1150,12 @@ fn read_output(cx: &mut Cx<'_>, out: &Buf, w: usize, h: usize, req: &RenderReque
     let (picture, scope) = words.split_at(picture.min(words.len()));
     let image = Rgba8 { width: w, height: h, data: picture.iter().take(n).map(|p| p.to_le_bytes()).collect() };
     let deep = deep_image(picture.get(n..).unwrap_or_default(), w, h, req);
-    let scope = scope.as_chunks::<3>().0.iter().map(|c| c.map(f32::from_bits)).map(|[r, g, b]| [r, g, b, 1.0]).collect();
-    Output { image, deep, scope }
+    Output { image, deep, scope: scope_samples(scope) }
+}
+
+/// The scope grid's display values from their encoded RGB floats.
+fn scope_samples(words: &[u32]) -> Vec<[f32; 4]> {
+    words.as_chunks::<3>().0.iter().map(|c| c.map(f32::from_bits)).map(|[r, g, b]| [r, g, b, 1.0]).collect()
 }
 
 fn deep_image(words: &[u32], w: usize, h: usize, req: &RenderRequest) -> Option<lightcraft_pipeline::DeepImage> {

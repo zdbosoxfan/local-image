@@ -90,8 +90,8 @@ use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 use li_raster::vectorscope::Vectorscope;
-use scope::ScopeSamples;
 use li_raster::{GrayFrame, Histogram, RgbFrame, Rgba8, par_rows};
+use scope::ScopeSamples;
 
 pub use tone::ToneMap;
 
@@ -950,7 +950,17 @@ fn finish_stack(prep: &Prepared, plan: &Plan<'_>, info: &SourceInfo, req: &Rende
     let neutral = DevelopSettings { profile: plan.settings.profile.clone(), ..DevelopSettings::default() };
     let samples = ScopeSamples::new(plan.w, plan.h);
     let deep = (req.depth != OutputDepth::U8).then(|| {
-        finish::finish_deep_mode(prep, &neutral, &plan.frame, info, req.space, req.depth, req.proof.clone(), finish::FinishMode::Output, Some(&samples))
+        finish::finish_deep_mode(
+            prep,
+            &neutral,
+            &plan.frame,
+            info,
+            req.space,
+            req.depth,
+            req.proof.clone(),
+            finish::FinishMode::Output,
+            Some(&samples),
+        )
     });
     let mut image = deep.as_ref().map_or_else(
         || finish::finish_mode(prep, &neutral, &plan.frame, info, req.space, req.proof.clone(), finish::FinishMode::Output, Some(&samples)),

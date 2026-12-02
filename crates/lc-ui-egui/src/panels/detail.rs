@@ -439,14 +439,15 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         // After an edit the 1:1 view holds until the loupe render with the edit lands: the old
         // loupe render would be the same outgoing edit, only blurrier (Greycard note 057).
         let hold = detail_key.is_some() && app.renderer.is_pending(Slot::Main) && app.loupe_shown == Some((id, "detail"));
-        (shown, drawn) = match app.renderer.textures.get(&Slot::Detail).filter(|t| !interacting && t.photo == id && (hold || Some(t.key) == detail_key)) {
-            Some(tex) => {
-                let at = pixel_rect(img_rect, tex.size, ppp).unwrap_or(img_rect);
-                p.image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                ("detail", at)
-            }
-            None => main,
-        };
+        (shown, drawn) =
+            match app.renderer.textures.get(&Slot::Detail).filter(|t| !interacting && t.photo == id && (hold || Some(t.key) == detail_key)) {
+                Some(tex) => {
+                    let at = pixel_rect(img_rect, tex.size, ppp).unwrap_or(img_rect);
+                    p.image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                    ("detail", at)
+                }
+                None => main,
+            };
         if shown == "none" {
             match app.renderer.failure(Slot::Main) {
                 Some(e) => {

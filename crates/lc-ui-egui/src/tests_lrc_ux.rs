@@ -154,8 +154,7 @@ fn raw_demo(open: &[&str]) -> Headless {
 fn edit_panel_opens_with_rendering_and_ends_with_one_calibration() {
     let sections = ["light", "color", "effects", "detail", "toneEq", "raw", "optics", "calibration"];
     let h = raw_demo(&sections);
-    let mut headers: Vec<(f32, &str)> =
-        h.app.widgets.iter().filter_map(|(id, r)| id.strip_prefix("section:").map(|s| (r.top(), s))).collect();
+    let mut headers: Vec<(f32, &str)> = h.app.widgets.iter().filter_map(|(id, r)| id.strip_prefix("section:").map(|s| (r.top(), s))).collect();
     headers.sort_by(|a, b| a.0.total_cmp(&b.0));
     let order: Vec<&str> = headers.iter().map(|(_, s)| *s).collect();
     assert_eq!(order, [["rendering"].as_slice(), &sections].concat());

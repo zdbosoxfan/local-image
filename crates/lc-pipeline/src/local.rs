@@ -648,7 +648,7 @@ mod nr_tests {
         let (v0, m0) = var(&img);
         let mut s = DevelopSettings::default();
         s.detail.nr_luminance = 80.0;
-        denoise_source(&mut img, &s, 64, 64.0, &SourceInfo::default());
+        denoise_source(&mut img, &s, 64, 64.0, &SourceInfo::default(), None);
 
         let (v1, m1) = var(&img);
         assert!(v1 < v0 * 0.5, "{v0} -> {v1}");

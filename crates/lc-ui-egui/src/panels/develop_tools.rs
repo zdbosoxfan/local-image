@@ -361,9 +361,16 @@ fn color_cal_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSetting
     }
     let cats: Vec<(&str, String)> = Adaptation::ALL.iter().map(|a| (a.label(), key_of(*a))).collect();
     let items: Vec<(&str, &str)> = cats.iter().map(|(l, k)| (*l, k.as_str())).collect();
-    choice(app, ui, "colorCalCat", "Adaptation", &items, Adaptation::ALL.iter().position(|a| *a == cc.adaptation), 2, |k| {
-        json!({"color_cal": {"adaptation": k}})
-    });
+    choice(
+        app,
+        ui,
+        "colorCalCat",
+        "Adaptation",
+        &items,
+        Adaptation::ALL.iter().position(|a| *a == cc.adaptation),
+        2,
+        |k| json!({"color_cal": {"adaptation": k}}),
+    );
     pad(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(li_i18n::library::t("Illuminant")).font(t.font(13.0)).color(t.text_dim));

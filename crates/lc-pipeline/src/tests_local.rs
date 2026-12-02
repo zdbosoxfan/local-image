@@ -132,10 +132,19 @@ fn ai_patches_then_camera_nr_then_the_camera_look() {
         seed: 1,
         geometry: String::new(),
     };
-    let mut s = DevelopSettings { spots: vec![Spot { mode: SpotMode::Ai, points: vec![Point::new(0.375, 0.5)], patch: Some(patch), ..Default::default() }], ..Default::default() };
+    let mut s = DevelopSettings {
+        spots: vec![Spot { mode: SpotMode::Ai, points: vec![Point::new(0.375, 0.5)], patch: Some(patch), ..Default::default() }],
+        ..Default::default()
+    };
     s.detail.nr_luminance = 60.0;
     s.detail.nr_color = 60.0;
-    let look = li_color::profile::HsvTable { hue_divisions: 1, sat_divisions: 2, val_divisions: 1, data: vec![[0.0, 1.0, 1.0], [20.0, 1.5, 1.0]], srgb_value: false };
+    let look = li_color::profile::HsvTable {
+        hue_divisions: 1,
+        sat_divisions: 2,
+        val_divisions: 1,
+        data: vec![[0.0, 1.0, 1.0], [20.0, 1.5, 1.0]],
+        srgb_value: false,
+    };
     let info = SourceInfo {
         camera_noise: Some(crate::detail::nr::NoiseCalibration {
             a: [2e-3; 3],

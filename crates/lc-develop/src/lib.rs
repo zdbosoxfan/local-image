@@ -449,6 +449,7 @@ mod tests {
         assert_eq!(c.tone_eq, ToneEq { enabled: true, ..Default::default() });
         c.reset_section_to(Section::Raw, &DevelopSettings::default());
         assert!(c.raw.capture.enabled && c.raw.demosaic == Demosaic::Auto);
+        assert_eq!(c.raw.highlights, HighlightMode::Opposed, "the Rendering block's highlight mode stays");
         // pasting a photo without them turns them off
         let off = apply_partial(&c, &extract_groups(&DevelopSettings::default(), &SettingsGroup::default_copy()), 1.0);
         assert_eq!((off.raw, off.tone_eq.enabled, off.color_cal.enabled, off.lens_db.enabled), (RawProcessing::default(), false, false, false));
