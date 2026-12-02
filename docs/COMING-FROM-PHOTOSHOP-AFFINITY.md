@@ -62,7 +62,7 @@ review before applying. AI Cutout removes a background with an alpha matte; Gene
 the Generate panel use installed ComfyUI workflows/models. Models are separate downloads with
 separate licences. The app has no cloud account or per-image service fee. ComfyUI can be local
 or a remote server you choose; the latter receives the image/mask only for the requested job.
-Do not assume every AI tool is available before configuring its engine. SAM 3 stays off by default.
+Do not assume every AI tool is available before configuring its engine.
 
 ## Settle in
 

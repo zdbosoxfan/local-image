@@ -981,24 +981,6 @@ fallback = "f"
         assert!(args.windows(2).any(|a| a == ["--color", "never"]));
     }
 
-    /// SAM 3 stays out of every default build: neither the app nor the engine
-    /// pulls in lightcraft-segment or the candle runtime unless `--features sam` asks for it.
-    #[test]
-    fn the_default_build_has_no_sam_3() {
-        for package in ["local-image", "lightcraft-engine"] {
-            let out = cargo()
-                .args(["tree", "--offline", "--color", "never", "--target", "all", "-e", "normal"])
-                .args(["-p", package, "--prefix", "none", "--format", "{p}"])
-                .current_dir(root())
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            let tree = String::from_utf8_lossy(&out.stdout);
-            let sam: Vec<&str> = tree.lines().filter(|l| l.starts_with("lightcraft-segment ") || l.starts_with("candle")).collect();
-            assert!(sam.is_empty(), "{package} builds SAM 3 by default: {sam:?}");
-        }
-    }
-
     /// Every download goes through li-ai (host allow-list, mandatory size and SHA-256): no other
     /// crate of the app reaches an HTTP, TLS or WebSocket client directly. xtask's own release
     /// tooling is not part of the app.

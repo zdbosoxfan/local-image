@@ -47,16 +47,12 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 ab_glyph = { workspace = true }
-lightcraft-segment = { workspace = true, optional = true }
 # Content-aware healing in Develop: Compositing's Spot Healing (PatchMatch completion + Poisson
 # seamless blending). Pure Rust; the photocraft-* crates never depend on lightcraft-*.
 photocraft-algo = { workspace = true }
 photocraft-raster = { workspace = true }
 
 [features]
-# AI masks with SAM 3 (Object / Describe). Off by owner decision: no default build enables it
-# (`local-image --features sam` opts in; the crate stays buildable).
-sam = ["dep:lightcraft-segment"]
 # `Session::with_test_masker`: deterministic stand-ins for the quick models, for other crates' tests.
 test-masker = []
 

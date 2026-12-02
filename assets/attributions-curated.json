@@ -1,5 +1,5 @@
 {
-  "_comment": "Hand-written input of `cargo xtask attributions`, which merges it with docs/PORTS.md, li-seg's MODELS, SAM 3, the li-ai family profiles and Cargo.lock into assets/attributions.json (the file the app shows in Settings / Preferences / About \u203a Attributions). Edit this file for assets, data and projects that have no machine-readable source; never edit assets/attributions.json by hand. Sections appear in this order; generated entries come before the ones listed here. licence_files are paths from the repository root and are built into the app.",
+  "_comment": "Hand-written input of `cargo xtask attributions`, which merges it with docs/PORTS.md, li-seg's MODELS, the li-ai family profiles and Cargo.lock into assets/attributions.json (the file the app shows in Settings / Preferences / About \u203a Attributions). Edit this file for assets, data and projects that have no machine-readable source; never edit assets/attributions.json by hand. Sections appear in this order; generated entries come before the ones listed here. licence_files are paths from the repository root and are built into the app.",
   "app": {
     "name": "Local Image",
     "used_for": "A layered raster editor, photo library and raw developer with local AI, written in Rust.",
@@ -27,18 +27,6 @@
             "licenses/vkdt-NOTICE.md"
           ],
           "url": "https://github.com/hanatos/vkdt"
-        },
-        {
-          "name": "Hugging Face Transformers (SAM 3)",
-          "author": "The HuggingFace Team and Meta Platforms, Inc.",
-          "used_for": "The SAM 3 model code behind Develop's object masks, ported from Python/PyTorch to Rust on candle (crates/lc-segment).",
-          "upstream": "src/transformers/models/sam3, sam3_tracker",
-          "ours": "crates/lc-segment",
-          "licence": "Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/huggingface/transformers"
         },
         {
           "name": "Krita AI Diffusion",

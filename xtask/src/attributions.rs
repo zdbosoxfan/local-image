@@ -8,8 +8,7 @@
 //! - `docs/PORTS.md`: one entry per ported upstream file. *Used for* is the row's `Used for` column
 //!   when the table has one, otherwise the first sentence of our file's module documentation; the
 //!   licence files are `licenses/<project>-*` (e.g. `licenses/darktable-NOTICE.md`);
-//! - `crates/li-seg/src/lib.rs` (`MODELS`), `crates/lc-engine/src/segment/mod.rs` (SAM 3's licence)
-//!   and `crates/li-ai/families/*.json`: the AI models;
+//! - `crates/li-seg/src/lib.rs` (`MODELS`) and `crates/li-ai/families/*.json`: the AI models;
 //! - `Cargo.lock`: every crate reachable from `local-image` (with the `heif` feature of official
 //!   builds) and `local-image-cli` through normal and build dependencies. Workspace members are
 //!   followed with Cargo's feature rules (dev-dependencies and optional dependencies no enabled
@@ -510,28 +509,6 @@ fn li_seg_entries(root: &Path) -> Result<Vec<Entry>> {
     Ok(out)
 }
 
-/// SAM 3 (lc-engine's object masks): its licence constants.
-fn sam3_entry(root: &Path) -> Result<Entry> {
-    let src = std::fs::read_to_string(root.join("crates/lc-engine/src/segment/mod.rs")).context("crates/lc-engine/src/segment/mod.rs")?;
-    let konst = |name: &str| {
-        src.lines().find_map(|l| {
-            let rest = l.trim().strip_prefix(&format!("pub const {name}: &str = \""))?;
-            Some(rest[..rest.rfind('"')?].to_string())
-        })
-    };
-    let licence = konst("LICENSE_NAME").context("lc-engine segment: LICENSE_NAME")?;
-    let licence_url = konst("LICENSE_URL").context("lc-engine segment: LICENSE_URL")?;
-    let url = licence_url.split("/blob/").next().unwrap_or(&licence_url).to_string();
-    Ok(Entry {
-        name: "SAM 3 (Segment Anything 3)".into(),
-        author: Some("Meta AI (facebook/sam3)".into()),
-        used_for: Some("Object masks in Develop: click an object to select it.".into()),
-        licence,
-        url: Some(url),
-        ..Default::default()
-    })
-}
-
 /// The AI model families (crates/li-ai/families/*.json) that state a licence.
 fn family_entries(root: &Path) -> Result<Vec<Entry>> {
     let mut out = Vec::new();
@@ -895,11 +872,10 @@ fn crate_entries(root: &Path, previous: Option<&Attributions>) -> Result<(Vec<En
 pub fn assemble(root: &Path, crates: Vec<Entry>) -> Result<Attributions> {
     let mut a: Attributions = serde_json::from_str(&std::fs::read_to_string(root.join(CURATED)).context(CURATED)?).context(CURATED)?;
     a.schema = 1;
-    a.generated_by = Some(format!("cargo xtask attributions (from {CURATED}, docs/PORTS.md, li-seg, lc-engine, li-ai families and Cargo.lock)"));
+    a.generated_by = Some(format!("cargo xtask attributions (from {CURATED}, docs/PORTS.md, li-seg, li-ai families and Cargo.lock)"));
     let mut generated: BTreeMap<&str, Vec<Entry>> = BTreeMap::new();
     generated.insert("ports", port_entries(root)?);
     let mut models = li_seg_entries(root)?;
-    models.push(sam3_entry(root)?);
     models.extend(family_entries(root)?);
     generated.insert("models", models);
     generated.insert("crates", crates);
@@ -1198,7 +1174,7 @@ mod tests {
         for n in ["egui", "wgpu", "lensfun", "tract-onnx", "serde", "heic-rs"] {
             assert!(has(n), "{n} is compiled into the app");
         }
-        // candle comes only with lightcraft-engine's `sam` feature, which the app doesn't enable
+        // (candle left the workspace with the SAM 3 Object masks)
         for n in ["egui_kittest", "criterion", "proptest", "zip", "candle-core", "xtask", "local-image"] {
             assert!(!has(n), "{n} is not part of the app");
         }
