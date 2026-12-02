@@ -208,9 +208,14 @@ impl Session {
             for (index, component) in mask.components.iter_mut().enumerate() {
                 let shape = &mut component.shape;
                 // A transferred selection does not fit this photo: computed again, or left empty.
-                if let MaskShape::Prompt { seg, detail, .. } = shape {
+                if let MaskShape::Prompt { text, seg, detail, .. } = shape {
                     *seg = None;
                     detail.clear();
+                    let dir = self.quick_seg_dir.as_deref().ok_or_else(|| "no model folder is set for SAM 3".to_string());
+                    if let Err(why) = dir.and_then(|dir| li_seg::sam3::ready(dir, text)) {
+                        log::warn!("{QUICK_LABEL}: {why}");
+                        continue;
+                    }
                 }
                 if self.segmenter.background {
                     if let Some(run) = self.quick_run(id, shape, Some(&input_settings)) {
