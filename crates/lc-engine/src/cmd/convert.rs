@@ -195,6 +195,32 @@ pub(crate) fn content_op(id: lightcraft_catalog::PhotoId, ph: &lightcraft_catalo
     })
 }
 
+/// The ops that bring photo `id` (and its virtual copies, which share the file) up to date with
+/// what its file is now (`info`, a fresh probe): content, and camera fields the catalog lacks.
+/// Each photo whose record changes is pushed to `changed` (its cached sources are stale).
+pub(crate) fn reload_ops(
+    cat: &lightcraft_catalog::Catalog,
+    id: lightcraft_catalog::PhotoId,
+    info: &crate::media::ProbeInfo,
+    ops: &mut Vec<Op>,
+    changed: &mut Vec<lightcraft_catalog::PhotoId>,
+) {
+    let Some(ph) = cat.photo(id) else { return };
+    // camera fields the catalog lacks (e.g. a raw imported before its format was read) are filled in;
+    // nothing already set is overwritten
+    let mut mine: Vec<Op> = content_op(id, ph, info.clone()).into_iter().chain(fill_missing_meta(id, ph, info)).collect();
+    if !mine.is_empty() {
+        ops.append(&mut mine);
+        changed.push(id);
+    }
+    for c in cat.photos().filter(|c| c.copy_of == Some(id)) {
+        if let Some(op) = content_op(c.id, c, info.clone()) {
+            ops.push(op);
+            changed.push(c.id);
+        }
+    }
+}
+
 /// Ops that fill a photo's empty camera fields (camera, lens, exposure, GPS, capture time) from a fresh probe.
 fn fill_missing_meta(id: lightcraft_catalog::PhotoId, ph: &lightcraft_catalog::Photo, info: &crate::media::ProbeInfo) -> Vec<Op> {
     let (mut m, src) = (ph.meta.clone(), &info.meta);
@@ -243,10 +269,10 @@ pub(crate) fn reload(s: &mut Session, p: &Value) -> Result<Value> {
     let mut ops = Vec::new();
     let mut reloaded = Vec::new();
     for ((id, _), info) in paths.into_iter().zip(probed) {
-        let (Ok(info), Some(ph)) = (info, s.catalog.photo(id)) else { continue };
-        // camera fields the catalog lacks (e.g. a raw imported before its format was read) are filled in;
-        // nothing already set is overwritten
-        let meta_ops = fill_missing_meta(id, ph, &info);
+        let Ok(info) = info else { continue };
+        if s.catalog.photo(id).is_none() {
+            continue;
+        }
         if super::bool_or(p, "resetDevelop", false) {
             ops.push(Op::SetDevelop { id, settings: Default::default(), label: "Reset after Overwrite".into(), edited: None });
             for copy in s.catalog.photos().filter(|c| c.copy_of == Some(id)) {
@@ -254,21 +280,7 @@ pub(crate) fn reload(s: &mut Session, p: &Value) -> Result<Value> {
             }
             reloaded.push(id);
         }
-        let Some(op) = content_op(id, ph, info.clone()) else {
-            if !meta_ops.is_empty() {
-                ops.extend(meta_ops);
-                reloaded.push(id);
-            }
-            continue;
-        };
-        ops.push(op);
-        ops.extend(meta_ops);
-        // virtual copies share the file
-        for c in s.catalog.photos().filter(|c| c.copy_of == Some(id)) {
-            ops.extend(content_op(c.id, c, info.clone()));
-            reloaded.push(c.id);
-        }
-        reloaded.push(id);
+        reload_ops(&s.catalog, id, &info, &mut ops, &mut reloaded);
     }
     reloaded.sort_unstable();
     reloaded.dedup();

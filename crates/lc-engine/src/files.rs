@@ -179,6 +179,26 @@ pub(crate) fn is_lens_opcode(op: &lightcraft_raw::Opcode) -> bool {
     )
 }
 
+fn xmp_has_rating(x: &str) -> bool {
+    lightcraft_meta::parse_xmp(x).ok().and_then(|d| d.metadata.rating).is_some()
+}
+
+/// The XMP a still image or raw carries for the import: its embedded packet, with the EXIF
+/// Rating (Windows, some cameras) added when the packet has none; a packet of its own when
+/// there is no XMP but a rating.
+fn embedded_or_exif_xmp(xmp: Option<String>, m: &lightcraft_meta::Metadata) -> Option<String> {
+    match xmp {
+        Some(x) if !xmp_has_rating(&x) && m.rating.is_some() => {
+            let fresh = lightcraft_meta::write_xmp(m, None);
+            lightcraft_meta::merge_xmp(&x, &fresh, lightcraft_meta::MergeRules { owned_if_present: &["xmp:Rating"], ..Default::default() })
+                .ok()
+                .or(Some(x))
+        }
+        Some(x) => Some(x),
+        None => m.rating.map(|_| lightcraft_meta::write_xmp(m, None)),
+    }
+}
+
 pub(crate) fn ext_upper(name: &str) -> String {
     std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default()
 }
@@ -193,6 +213,8 @@ pub fn probe_bytes(name: &str, bytes: &[u8]) -> Result<ProbeInfo, String> {
 fn describe_bytes(name: &str, bytes: &[u8], content_hash: Option<String>) -> Result<ProbeInfo, String> {
     let (m, xmp) = lightcraft_meta::extract_with_xmp(bytes);
     let (meta, captured) = meta_of(&m);
+    // the regions block below reads the file's own packet; the import gets it with the EXIF rating
+    let packet = embedded_or_exif_xmp(xmp.clone(), &m);
     if lightcraft_raw::probe(bytes).is_some() {
         let mut raw = match lightcraft_raw::probe_info(bytes) {
             Ok(r) => r,
@@ -209,7 +231,7 @@ fn describe_bytes(name: &str, bytes: &[u8], content_hash: Option<String>) -> Res
                     meta,
                     as_shot_wb: None,
                     content_hash,
-                    xmp,
+                    xmp: packet,
                     orientation: m.orientation,
                     preview_only: Some(why),
                     ..Default::default()
@@ -246,7 +268,7 @@ fn describe_bytes(name: &str, bytes: &[u8], content_hash: Option<String>) -> Res
             meta,
             as_shot_wb,
             content_hash,
-            xmp,
+            xmp: packet,
             orientation: Some(raw.orientation),
             preview_only: None,
             modified: None,
@@ -291,7 +313,7 @@ fn describe_bytes(name: &str, bytes: &[u8], content_hash: Option<String>) -> Res
         measured_wb: false,
         content_hash,
         embedded_lens: None,
-        xmp: None,
+        xmp: packet,
         orientation: m.orientation,
         preview_only: None,
         modified: None,

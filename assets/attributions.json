@@ -16058,6 +16058,136 @@
         },
         {
           "name": "LightCraft",
+          "used_for": "LRC-LIB-LIBFOLDERS: a folder path with '..' is refused before the library check",
+          "commit": "90b3e0489b3684fdda3636ef2a91e4ba8fdda0fb",
+          "ours": "crates/lc-engine/src/cmd/browse.rs, crates/lc-engine/src/tests_import.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/90b3e0489b3684fdda3636ef2a91e4ba8fdda0fb"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "FIX-KEYWORDS: a keyword list written as one metadata entry is a keyword a line; names drawn on one line",
+          "commit": "55673bd1d639d3f091a053cdfa1de018bfa89e1e",
+          "ours": "crates/lc-catalog/src/keywords.rs, crates/lc-engine/src/library.rs, crates/lc-engine/src/tests_library.rs, crates/lc-ui-egui/src/panels/left.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/55673bd1d639d3f091a053cdfa1de018bfa89e1e"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "Import: preserve embedded rating, flag and label from file metadata",
+          "commit": "2eef428d407a6954bd692466508dca9de622f498",
+          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import_embedded.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/2eef428d407a6954bd692466508dca9de622f498"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "Import: preserve embedded ratings, flags and labels via existing XMP sidecar pipeline",
+          "commit": "ffede6c9f78ae4697f6135b4634df9f74a04ec0e",
+          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import_embedded.rs, crates/lc-meta/src/exif.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/ffede6c9f78ae4697f6135b4634df9f74a04ec0e"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "Import: support embedded XMP in PNG/WebP and refine XMP rating detection",
+          "commit": "7aeb1561ed574db776c9aae10166282307082ba7",
+          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import_embedded.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/7aeb1561ed574db776c9aae10166282307082ba7"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "Import: ignore embedded develop adjustments for rendered images",
+          "commit": "a5e943364187b69a37a908ed7182a4e17a684ab1",
+          "ours": "crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import_embedded.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/a5e943364187b69a37a908ed7182a4e17a684ab1"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "Import: use parsed XMP rating in xmp_has_rating",
+          "commit": "d6575581ed03215164fc6cee0257986705a8a474",
+          "ours": "crates/lc-engine/src/files.rs, crates/lc-engine/src/tests_import_embedded.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/d6575581ed03215164fc6cee0257986705a8a474"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "Import: preserve embedded metadata with partial external sidecar override",
+          "commit": "cd493e6a91b38500d38cdd639be1a9081c041eaf",
+          "ours": "crates/lc-engine/src/import.rs, crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/tests_import_embedded.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/cd493e6a91b38500d38cdd639be1a9081c041eaf"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "LR-IMP-DUPES: a photo browsed in Local is offered by Import and no longer blocks the library's own file",
+          "commit": "f42001560582c828e71caacd2f7c57d99af1daee",
+          "ours": "crates/lc-engine/src/import.rs, crates/lc-engine/src/tests_import_browsed.rs, crates/lc-ui-egui/src/import.rs, crates/lc-ui-egui/src/headless/tests/import.rs, crates/li-i18n/src/pending_library.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/f42001560582c828e71caacd2f7c57d99af1daee"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "LR-IMP-DUPES: a browsed file replaced since it was browsed is read again before it joins the library",
+          "commit": "6d4c305f5c68e90da15eeb191c4345ca4668d8a9",
+          "ours": "crates/lc-engine/src/import.rs, crates/lc-engine/src/cmd/convert.rs, crates/lc-engine/src/tests_import.rs, crates/lc-engine/src/tests_import_browsed.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/6d4c305f5c68e90da15eeb191c4345ca4668d8a9"
+        },
+        {
+          "name": "LightCraft",
           "used_for": "Do not read a sibling's shared stem sidecar for a non-owner photo (#1523)",
           "commit": "55e7c335fd9170302e89f86bdccbe84884aec9a7",
           "ours": "crates/lc-engine/src/sidecar.rs, crates/lc-engine/src/cmd/query.rs, crates/lc-engine/src/tests_xmp.rs",

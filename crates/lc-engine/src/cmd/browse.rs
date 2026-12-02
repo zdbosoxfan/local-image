@@ -278,6 +278,10 @@ pub(crate) fn move_folder(s: &mut Session, from: &str, to: &str) -> std::result:
     if !src.is_dir() {
         return Err(format!("{from} is not a folder"));
     }
+    // `a/../b` names a folder without spelling it, which the relink below can't match
+    if src.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err(format!("{from}: give the folder's path without '..'"));
+    }
     // compared as the folders are on disk (a differently spelled or linked path to the library
     // names the same folder), with the spelling as a fallback where that can't be told
     let same_folder = |l: &Path| {
