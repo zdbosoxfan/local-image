@@ -1,5 +1,7 @@
-//! Auto tone and auto white balance (histogram / grey-world statistics on a proxy), and the white
+//! Auto tone (histogram statistics on a proxy), grey-edge auto white balance, and the white
 //! balance selector.
+
+mod grey_edge;
 
 use li_color::cct::{temp_tint_to_xy, xy_to_temp_tint};
 use li_color::{REC2020, Xy, bradford, luminance_2020};
@@ -105,29 +107,27 @@ pub fn auto_bw_mix(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings) -> [f
     })
 }
 
-/// Grey-world white balance weighted towards mid-tone, low-chroma pixels. Returns (temp, tint).
+/// Grey-edge white balance (see `auto/grey_edge.rs`) on a 256 px proxy after the camera look.
+/// Returns (temp, tint), or the as-shot white when too little of the picture is usable.
+///
+/// A raw with a camera model is measured in camera space, where its white balance is a gain per
+/// channel and each channel's clip is limited to what a develop clipping at the as-shot white
+/// leaves it; other sources in linear Rec. 2020.
 pub fn auto_wb(src: &RgbFrame, info: &SourceInfo) -> (f64, f64) {
     let mut img = src.fit(256, 256, li_raster::resample::Filter::Box);
     crate::local::source_look(&mut img, info);
-    let (mut acc, mut wsum) = ([0.0f64; 3], 0.0f64);
-    for c in &img.data {
-        let y = luminance_2020(*c);
-        if !(0.01..=2.0).contains(&y) {
-            continue;
-        }
-        let mx = c[0].max(c[1]).max(c[2]);
-        let mn = c[0].min(c[1]).min(c[2]);
-        let chroma = (mx - mn) / (mx + 1e-6);
-        let w = (1.0 - chroma).powi(2) as f64 * (1.0 - ((y.log2() + 2.5) / 4.0).abs().min(1.0)) as f64;
-        for i in 0..3 {
-            acc[i] += c[i] as f64 * w;
-        }
-        wsum += w;
-    }
-    if wsum <= 0.0 {
+    let to_camera = info.camera_color.map(|c| c.undo);
+    let to_space = |p: [f64; 3]| to_camera.map_or(p, |m| m.apply(p));
+    let pixels: Vec<[f64; 3]> = img.data.iter().map(|p| to_space(p.map(f64::from))).collect();
+    let white = f64::from(info.baseline_gain);
+    let clip = white * info.raw_clip_level.map_or(1.0, f64::from);
+    let Some(light) = grey_edge::light(&pixels, img.width, white, clip, to_space([1.0; 3])) else {
         return (info.as_shot_temp, info.as_shot_tint);
+    };
+    match info.camera_color {
+        Some(camera) => clamped(xy_to_temp_tint(li_color::camera::neutral_to_xy(&camera.color, light))),
+        None => neutral_wb(light, info),
     }
-    neutral_wb(acc.map(|v| v / wsum), info)
 }
 
 /// What a white-balance pick neutralises.
@@ -367,9 +367,36 @@ mod pick_tests {
                 let mut img = RgbFrame::filled(2, 2, card);
                 crate::local::white_balance(&mut img, &info, &custom(wb));
                 assert_neutral(img.get(0, 0), &format!("{color:?}: shot {shot:?}, light {light:?} -> {wb:?}"));
-                // Auto WB solves its grey-world average the same way
+                // Auto WB, grey-world on a frame with no edges, solves the same way
                 assert_eq!(auto_wb(&src, &info), wb);
             }
+        }
+    }
+
+    #[test]
+    fn auto_wb_reads_the_light_past_a_big_saturated_surface() {
+        // 60% of the frame is one smooth saturated colour (a blue sky, a sunlit orange wall), the
+        // rest grey ground of every lightness, under a light the camera did not shoot at.
+        let (w, h, surface_rows) = (128, 96, 58);
+        for (light, colour) in [((3200.0, 0.0), [0.35, 0.7, 1.9]), ((6500.0, 0.0), [1.7, 0.75, 0.3])] {
+            let (info, card) = raw_scene(ilce1(), (5500.0, 0.0), light);
+            let undo = info.camera_color.expect("a camera model").undo;
+            let grey = undo.apply(card.map(f64::from));
+            let to_working = undo.inverse().expect("invertible");
+            let lit = |level: f64, colour: [f64; 3]| to_working.apply(std::array::from_fn(|c| grey[c] * colour[c] * level)).map(|v| v as f32);
+            let src = RgbFrame::from_fn(w, h, |x, y| {
+                if y < surface_rows {
+                    lit(1.0 + 0.3 * y as f64 / surface_rows as f64, colour)
+                } else {
+                    lit(0.2 + 1.6 * ((x * 7 + y * 13) % 11) as f64 / 10.0, [1.0; 3])
+                }
+            });
+            let (temp, tint) = auto_wb(&src, &info);
+            assert!((temp - light.0).abs() < 300.0 && tint.abs() < 5.0, "light {light:?}: auto ({temp}, {tint})");
+            let n = (w * h) as f64;
+            let mean = [0, 1, 2].map(|k| src.data.iter().map(|p| f64::from(p[k])).sum::<f64>() / n);
+            let (grey_world, _) = neutral_wb(mean, &info);
+            assert!((grey_world - light.0).abs() > 1000.0, "light {light:?}: grey-world {grey_world} K");
         }
     }
 

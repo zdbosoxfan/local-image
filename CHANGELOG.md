@@ -56,6 +56,11 @@ All notable changes to Local Image are recorded here. The format follows
   while you drag Temperature or Tint the preview keeps the earlier highlights until you let go.
   AI Denoise results are kept across white balance changes, with the highlights of the white they
   were made at.
+- Develop's Auto white balance reads the light from the edges between surfaces (grey-edge, adapted
+  from Greycard) instead of averaging the picture, and measures raws in camera space. A large
+  smooth area of one colour, such as a blue sky or a painted wall, no longer pulls the white
+  toward its own colour. Photos already set to Auto keep their stored numbers until Auto is
+  applied again; a picture with fewer than 300 usable pixels keeps its as-shot white.
 
 ### Security
 
