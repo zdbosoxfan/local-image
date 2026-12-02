@@ -664,9 +664,9 @@ pub enum Dialog {
     Settings {
         tab: String,
     },
-    /// Object and Describe masks need the SAM 3 model, which isn't installed: offer to download
-    /// it (size, licence, progress). `then`: the AI mask to start once it is there (`kind`
-    /// object|prompt, `op` new|add|subtract|intersect).
+    /// Object masks need the SAM 3 model, which isn't installed: offer to download it (size,
+    /// licence, progress). `then`: the Object mask to start once it is there (`kind` object, `op`
+    /// new|add|subtract|intersect).
     SamModel {
         then: Option<(String, String)>,
         /// Why the download couldn't start (shown in the dialog).

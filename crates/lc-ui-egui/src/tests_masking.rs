@@ -749,7 +749,7 @@ fn soft_proofing_flags_out_of_gamut_colours_and_makes_proof_copies() {
     assert_ne!(h.app.session.catalog.stack_of(copy.id).unwrap().collapsed, stack.collapsed, "S toggled the stack");
 }
 
-/// Object / Describe without the SAM 3 model: the download is offered (never started without a
+/// Object without the SAM 3 model: the download is offered (never started without a
 /// yes), the dialog says why it can't start when no mirror is configured, nothing freezes and no
 /// empty mask is left behind.
 #[test]
@@ -761,10 +761,10 @@ fn ai_masks_without_the_model_offer_the_download() {
     h.app.session.segmenter.dir = Some(dir.clone());
     h.app.session.segmenter.mirrors_file = Some(dir.join("none.txt"));
     if !Segmenter::AVAILABLE {
-        // a build without AI masks does not offer Object or Describe
+        // a build without AI masks does not offer Object
         let ids: Vec<&str> = h.app.widgets.iter().map(|(id, _)| id.as_str()).collect();
         assert!(ids.contains(&"maskNew:subject"), "{ids:?}");
-        assert!(!ids.iter().any(|id| *id == "maskNew:object" || *id == "maskNew:prompt"), "{ids:?}");
+        assert!(!ids.iter().any(|id| *id == "maskNew:object"), "{ids:?}");
         return;
     }
     let t = std::time::Instant::now();
@@ -794,20 +794,15 @@ fn ai_masks_without_the_model_offer_the_download() {
     let r = h.request("ui.clickWidget", json!({"id": "button:dialogCancel"}), T);
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(h.app.ui.dialog, None);
-    // Describe asks too
-    let r = h.request("ui.clickWidget", json!({"id": "maskNew:prompt"}), T);
-    assert_eq!(r["ok"], true, "{r}");
-    assert_eq!(h.app.ui.dialog, Some(Dialog::SamModel { then: Some(("prompt".into(), "new".into())), error: None }));
-    assert_eq!(h.app.ui.describe, None);
     // a click command from an agent gets the not-installed error at once, and the app offers the model
-    let e = h.app.run("mask.add", json!({"kind": "prompt", "text": "sky"})).unwrap_err();
+    let e = h.app.run("mask.add", json!({"kind": "object", "points": [[0.5, 0.5]]})).unwrap_err();
     assert!(e.starts_with(lightcraft_engine::segment::NOT_INSTALLED), "{e}");
     assert!(develop(&h).masks.is_empty());
     assert!(t.elapsed() < SETTLE, "{:?}", t.elapsed());
 }
 
-/// A build without SAM 3 offers no Object or Describe component under a mask's + and − menus
-/// either; the menus' other components stay.
+/// A build without SAM 3 offers no Object component under a mask's + and − menus either; the
+/// menus' other components stay.
 #[test]
 fn a_build_without_ai_masks_offers_no_object_or_describe_component() {
     if lightcraft_engine::segment::Segmenter::AVAILABLE {
@@ -822,7 +817,7 @@ fn a_build_without_ai_masks_offers_no_object_or_describe_component() {
         h.step();
         let ids: Vec<&str> = h.app.widgets.iter().map(|(id, _)| id.as_str()).filter(|id| id.starts_with("maskComp:")).collect();
         assert!(ids.contains(&format!("maskComp:{op}:brush").as_str()), "{ids:?}");
-        assert!(!ids.iter().any(|id| id.ends_with(":object") || id.ends_with(":prompt")), "{ids:?}");
+        assert!(!ids.iter().any(|id| id.ends_with(":object")), "{ids:?}");
         h.request("ui.key", json!({"key": "Escape"}), T);
         h.step();
     }
@@ -977,4 +972,30 @@ fn deleted_reference_photos_must_be_restored() {
     exec(&mut h, "library.source", json!({"kind":"recentlyDeleted"}));
     exec(&mut h, "library.select", json!({"ids":[first.0]}));
     assert!(h.app.run("view.reference", json!({})).unwrap_err().contains("restore"));
+}
+
+/// Describe runs SAM 3 on ONNX Runtime, so every build offers it: its field lists the parts, and
+/// without the model picking one says why and adds no mask.
+#[test]
+fn describe_lists_the_parts_and_says_why_without_the_model() {
+    let mut h = detail("panel.masking");
+    let dir = std::env::temp_dir().join(format!("lc-ui-no-sam3-people-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    h.app.session.quick_seg_dir = Some(dir.clone());
+    let r = h.request("ui.clickWidget", json!({"id": "maskNew:prompt"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(h.app.ui.describe, Some(("new".into(), String::new())));
+    h.step();
+    let r = h.request("ui.clickWidget", json!({"id": "maskDescribeParts"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    let ids: Vec<&str> = h.app.widgets.iter().map(|(id, _)| id.as_str()).filter(|id| id.starts_with("maskPart:")).collect();
+    assert_eq!(ids.len(), li_seg::sam3::PARTS.len(), "{ids:?}");
+    let r = h.request("ui.clickWidget", json!({"id": "maskPart:hair"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    let toast = h.app.ui.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    assert!(toast.contains("not installed"), "{toast}");
+    assert!(develop(&h).masks.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
 }

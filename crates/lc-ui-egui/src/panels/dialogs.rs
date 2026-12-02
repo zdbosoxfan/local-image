@@ -846,8 +846,8 @@ pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_jso
         Dialog::SamModel { then, .. } => {
             if app.session.segmenter.installed() {
                 // installed: start what the user was doing
-                if let Some((kind, op)) = then {
-                    crate::panels::masking::begin_ai(app, kind, op)?;
+                if let Some((_, op)) = then {
+                    crate::panels::masking::begin_object(app, op)?;
                 }
                 return Ok(serde_json::Value::Null);
             }
