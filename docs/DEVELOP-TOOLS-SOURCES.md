@@ -60,7 +60,7 @@ RapidRAW (AGPL-3.0) was a design reference only; none of its code was copied.
 | Tool | Status | How | Source | Licence | Our file |
 |---|---|---|---|---|---|
 | Brush, linear, radial, colour and luminance range masks | Existing | Existing | LightCraft | MIT OR Apache-2.0 | `crates/lc-pipeline/src/masks.rs` |
-| Object masks (SAM 3, optional) | Existing | Model | LightCraft's SAM 3 integration | per model | `crates/lc-engine/src/segment/` |
+| Object masks (SAM 3, optional) | Existing | Model | LightCraft's SAM 3 integration on candle, in `sam` builds only; the Object Selection tool in Compositing uses SAM 2.1 instead | per model | `crates/lc-engine/src/segment/` |
 | Describe masks (people and their parts) | Built | Model | SAM 3 (Meta), Greycard's ONNX export and phrase table, on ONNX Runtime | SAM License | `crates/li-seg/src/sam3.rs`, `crates/lc-engine/src/quickseg.rs` |
 | Quick Subject and Background | Built | Model | BiRefNet lite fp16 (Zheng et al.) on ONNX Runtime, the GPU rewrite by Greycard where ONNX Runtime has a GPU; or a custom ONNX model the user picks (Settings › Local AI) | MIT | `crates/li-seg`, `crates/lc-engine/src/quickseg.rs` |
 | Quick Sky and Landscape | Built | Model | EoMT-S (COCO panoptic; Greycard's ONNX export) with SAM 2.1 outline and Greycard's colour-line matte | MIT (SAM 2.1: Apache-2.0) | `crates/li-seg`, `crates/li-matte` |
@@ -74,6 +74,7 @@ RapidRAW (AGPL-3.0) was a design reference only; none of its code was copied.
 | Clone, Heal, Remove (classical), dust finder, red eye | Existing | Existing | LightCraft | MIT OR Apache-2.0 | `crates/lc-pipeline/src/spots.rs` |
 | AI Remove in Develop | Built | Our own + Concept | Reuses Compositing's AI Remove engines (FLUX.2 Klein via ComfyUI, or on-device LaMa). The patch store follows Lightroom's idea of keeping AI results beside the catalog instead of in TIFF copies | ours | `crates/lc-engine/src/enhance/`, `crates/lc-pipeline/src/patches.rs` |
 | On-device AI Remove engine | Built | Model | big-LaMa, FP32 ONNX export by Greycard at any multiple of 8, on ONNX Runtime ([details](LAMA-MODELS.md)) | Apache-2.0 | `crates/li-seg/src/lama.rs`, `crates/li-ai/src/ops.rs` |
+| AI Denoise, Greycard raw tiers | Built | Port + Model | Greycard's learned raw denoise and demosaic (Fast, Balanced and Best, each with a Bayer and an X-Trans network), its phase-keeping tiles and variance-stabilising transform, on ONNX Runtime; a Raw model choice beside RawNIND, which stays the default | GPL-3.0-or-later | `crates/li-seg/src/denoise/greycard.rs`, `crates/lc-engine/src/enhance/denoise.rs` |
 
 ### Develop ↔ Compositing
 
