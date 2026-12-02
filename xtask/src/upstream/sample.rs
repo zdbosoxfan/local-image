@@ -1,7 +1,7 @@
 //! `cargo xtask port-sample`: a real `port` of each commit of a sample list, each on a fresh
 //! throwaway worktree of HEAD, tabulated by how it ended. It measures how far `port` gets on a fixed
-//! sample and is rerun after each change to it; docs/upstream/sample-69.txt is both the list and
-//! the last table.
+//! sample and is rerun after each change to it; docs/upstream/sample-unported.txt is both the list
+//! and the last table. docs/upstream/sample-69.txt is historical: every commit in it is ported.
 //!
 //! Our branch and the upstream clones stay as they were. The ports run in `target/port-sample/tree`
 //! against stand-ins for the clones that borrow their objects through git alternates and have no
@@ -19,7 +19,7 @@ use super::shim::Merge;
 use super::{by_key, is_full_sha};
 
 /// The sample measured after each change to `port`.
-pub const SAMPLE: &str = "docs/upstream/sample-69.txt";
+pub const SAMPLE: &str = "docs/upstream/sample-unported.txt";
 
 /// How one commit of the sample ended.
 struct Row {

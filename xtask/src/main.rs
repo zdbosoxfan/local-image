@@ -58,8 +58,8 @@
 //!     the row, after a port finished by hand and committed; --files names our files when the map
 //!     cannot place the commit's paths. Unknown arguments are an error.
 //! cargo xtask port-sample [--upstream-dir DIR] [--list FILE]
-//!     a real `port` of each commit of FILE (default docs/upstream/sample-69.txt, `<repo> <sha>`
-//!     per line) on a throwaway worktree of HEAD, printed as a table: clean, merged (three-way),
+//!     a real `port` of each commit of FILE (default docs/upstream/sample-unported.txt,
+//!     `<repo> <sha>` per line) on a throwaway worktree of HEAD, printed as a table: clean, merged (three-way),
 //!     conflict, refused or error, and files placed by following renames. Run it after each change
 //!     to `port` and compare with the file. Writes nothing to our branch or the clones; never fetches.
 //! cargo xtask upstream-drift [--upstream-dir DIR] [--repo R] [--rev REV] [--by-file | --cosmetic | --shim | --list-upstream-only]

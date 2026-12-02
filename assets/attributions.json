@@ -8902,10 +8902,9 @@
         },
         {
           "name": "PhotoCraft",
-          "used_for": "Multi-layer selection and the commands that act on it: ⌘/⇧-click selection, Select › All / Deselect / Find Layers, Layer › Align and Distribute, Link Layers, Merge Layers, Group from Layers, Arrange › Reverse, Lock Layers and Rename Layer.",
           "upstream": "crates/engine/src/layer_multi_cmds.rs (local deviation: group_layers reports the requested missing layer id)",
           "commit": "0954b8c0658f66a2c121d8df0e37e2fa0ec7bef2",
-          "ours": "crates/pc-engine/src/layer_multi_cmds.rs",
+          "ours": "crates/pc-engine/src/layer_multi_cmds/structure.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/photocraft-ATTRIBUTION.md",

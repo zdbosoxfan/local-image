@@ -32,6 +32,9 @@ the end of this file. When upstream moved a file after we took it, `port` follow
 history (exact renames first) to our copy, and puts a new file from a moved directory where the
 commit's followed files show that directory went in our tree; it prints each rename it followed and
 refuses when the history matches two of our files.
+A file `cargo xtask adopt-split` split out of ours is listed in its split commit's row of the commit
+table; the rows here keep the file it was split from, except a row noting a local deviation, which
+names the file that holds the deviation now.
 
 | Our file | Upstream project | Upstream path | Upstream commit | Licence | Date | Used for |
 |---|---|---|---|---|---|---|
@@ -796,7 +799,7 @@ ports of that commit (our code had diverged), not claims that the files match. L
 | `crates/pc-engine/src/channel_cmds.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/engine/src/channel_cmds.rs` (local deviation: Split Channels and Merge Channels pass on a refused close (edited Edit Contents that can't update their smart object) instead of ignoring it; Merge first updates every edited source, so a refusal closes none) | `278e2941315957c6860f0638ab2196fdf00f5064` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-engine/src/channel_cmds/tests.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/engine/src/channel_cmds/tests.rs` (local deviation: regression test that Split and Merge Channels fail and close nothing when a source can't update its smart object) | `278e2941315957c6860f0638ab2196fdf00f5064` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-engine/src/cmd.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/engine/src/commands.rs` (local deviation: `file.close` passes on the `commit_child` error instead of dropping it, so a close that can't update the smart object leaves the document open) | `2425431c78c40b12593b5e6ec79dc309de8369ff` | MIT OR Apache-2.0 | 2026-10-13 |
-| `crates/pc-engine/src/layer_multi_cmds.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/engine/src/layer_multi_cmds.rs` (local deviation: `group_layers` reports the requested missing layer id) | `0954b8c0658f66a2c121d8df0e37e2fa0ec7bef2` | MIT OR Apache-2.0 | 2026-10-13 |
+| `crates/pc-engine/src/layer_multi_cmds/structure.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/engine/src/layer_multi_cmds.rs` (local deviation: `group_layers` reports the requested missing layer id) | `0954b8c0658f66a2c121d8df0e37e2fa0ec7bef2` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-engine/src/timeline_cmds.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/engine/src/timeline_cmds.rs` | `e1a874d9e9374c94e24adaa80a00b6071068b970` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-engine/src/image_cmds.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/engine/src/image_cmds.rs` | `0c2c268c49ee29c376315b024f066bd67c56b2f0` | MIT OR Apache-2.0 | 2026-10-13 |
 | `crates/pc-engine/src/image_cmds.rs` | [PhotoCraft](https://github.com/storytold/photocraft) | `crates/engine/src/image_cmds.rs` (local deviation: a straightened Crop refuses an unknown `interpolation` name, which upstream resamples as Bicubic) | `fd74419aeb1e9a6d280678e09b2ac0c5049687c3` | MIT OR Apache-2.0 | 2026-10-13 |
