@@ -1134,3 +1134,139 @@ fn a_small_people_part_lands_as_a_patch() {
     let note = h.app.ai_status.note.as_ref().map(|(text, _)| text.clone()).unwrap_or_default();
     assert!(note.starts_with("Lips found on test"), "{note}");
 }
+
+/// Two people for the test masker to find on every photo (face boxes on a square photo), told
+/// apart by their clothes.
+const LEFT: ([f32; 4], [u8; 3]) = ([0.2, 0.2, 0.3, 0.3], [200, 30, 40]);
+const RIGHT: ([f32; 4], [u8; 3]) = ([0.7, 0.2, 0.8, 0.3], [40, 160, 60]);
+
+fn people_are(h: &Headless, people: &[([f32; 4], [u8; 3])]) {
+    let masker = h.app.session.test_masker.as_ref().unwrap();
+    *masker.people.lock().unwrap() = people.iter().map(|&(face, clothes)| lightcraft_engine::quickseg::TestPerson { face, clothes }).collect();
+}
+
+fn click_photo(h: &mut Headless, x: f64, y: f64) {
+    pointer(h, json!([{"kind": "down", "x": x, "y": y}, {"kind": "up", "x": x, "y": y}]));
+    h.step();
+}
+
+fn status(h: &Headless) -> String {
+    crate::panels::ai_status::line(&h.app, h.view.ctx.input(|i| i.time)).map(|(text, _)| text).unwrap_or_default()
+}
+
+/// Where the person of People component `k` of the chosen mask is, rounded to a thousandth;
+/// `None` for everyone.
+fn picked(h: &Headless, k: usize) -> Option<[f64; 2]> {
+    match &develop(h).masks.iter().find(|m| Some(m.id) == h.app.session.active_mask).unwrap().components[k].shape {
+        MaskShape::People { pick, .. } => pick.as_ref().map(|p| [p.at.x, p.at.y].map(|v| (v * 1000.0).round() / 1000.0)),
+        s => panic!("{s:?}"),
+    }
+}
+
+/// A part chosen on a photo of two people waits with their faces outlined; a click on one makes
+/// the part theirs. Esc puts the pick down and adds nothing; All people makes it everyone's; on a
+/// photo of one person the part is made at once and is theirs.
+#[test]
+fn a_people_part_on_a_group_is_of_the_person_clicked() {
+    let mut h = masker();
+    people_are(&h, &[LEFT, RIGHT]);
+    add_shape(&mut h, "people");
+    click(&mut h, "maskPeople:hair");
+    assert!(h.settle(SETTLE));
+    assert_eq!(h.app.ui.tool, "person");
+    assert!(has(&h, "maskPerson:0") && has(&h, "maskPerson:1") && has(&h, "button:maskAllPeople"));
+    assert_eq!(status(&h), "Which person? Click one, or All people");
+    assert!(develop(&h).masks[0].components.is_empty(), "nothing is added before the pick");
+    click_photo(&mut h, 0.76, 0.27);
+    assert!(h.settle(SETTLE));
+    assert!(h.app.ui.tool.is_empty() && h.app.ui.mask.choosing.is_none());
+    assert_eq!(picked(&h, 0), Some([0.75, 0.25]), "the face clicked");
+    assert!(matches!(develop(&h).masks[0].components[0].shape, MaskShape::People { seg: Some(_), .. }));
+
+    pick_shape(&mut h, "people");
+    click(&mut h, "maskPeople:face");
+    assert!(h.settle(SETTLE));
+    h.request("ui.key", json!({"key": "Escape"}), T);
+    h.step();
+    assert!(h.app.ui.tool.is_empty() && h.app.ui.mask.choosing.is_none());
+    assert_eq!(develop(&h).masks[0].components.len(), 1, "Esc adds nothing");
+
+    pick_shape(&mut h, "people");
+    click(&mut h, "maskPeople:face");
+    assert!(h.settle(SETTLE));
+    click(&mut h, "button:maskAllPeople");
+    assert!(h.settle(SETTLE));
+    assert_eq!((develop(&h).masks[0].components.len(), picked(&h, 1)), (2, None), "All people");
+
+    people_are(&h, &[RIGHT]);
+    let a = h.app.session.active().unwrap();
+    let b = h.app.session.catalog.photos().map(|p| p.id).find(|&p| p != a).unwrap();
+    exec(&mut h, "library.select", json!({"ids": [b.0]}));
+    h.step();
+    add_shape(&mut h, "people");
+    click(&mut h, "maskPeople:hair");
+    assert!(h.settle(SETTLE));
+    assert!(h.app.ui.tool.is_empty(), "one person: no pick");
+    assert_eq!(picked(&h, 0), Some([0.75, 0.25]));
+}
+
+/// The chosen People part's Person › Change… outlines the people again, the person it is of as
+/// the guess; a click on another changes it in one step, and the part is found on them.
+#[test]
+fn change_person_picks_again_in_one_step() {
+    let mut h = masker();
+    people_are(&h, &[LEFT, RIGHT]);
+    exec(&mut h, "mask.people.find", json!({}));
+    assert!(h.settle(SETTLE));
+    exec(&mut h, "mask.add", json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25]}));
+    assert!(h.settle(SETTLE));
+    assert!(crate::tests_develop_c::texts(&h).contains("One person"));
+    click(&mut h, "button:maskPersonChange");
+    assert!(h.settle(SETTLE));
+    let ask = h.app.ui.mask.choosing.as_ref().and_then(|c| c.ask.clone()).expect("the people outlined");
+    assert_eq!((ask.faces.len(), ask.guess), (2, Some(1)), "the right person is the guess");
+    let steps = h.app.session.catalog.photo(h.app.session.active().unwrap()).unwrap().history.len();
+    click_photo(&mut h, 0.25, 0.25);
+    assert!(h.settle(SETTLE));
+    assert_eq!(picked(&h, 0), Some([0.25, 0.25]));
+    // (the model's selection lands as its own step, as every run's does)
+    let photo = h.app.session.catalog.photo(h.app.session.active().unwrap()).unwrap();
+    let labels: Vec<&str> = photo.history[steps..].iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["Change Person", lightcraft_engine::quickseg::QUICK_LABEL]);
+}
+
+/// Pasted onto photos of someone else, a People part's row asks for its person and its card says
+/// it was made for someone else; the person picked there is offered for the other photo, which
+/// takes them.
+#[test]
+fn a_pasted_people_part_asks_and_offers_the_person_for_all() {
+    let mut h = masker();
+    let a = h.app.session.active().unwrap();
+    let ids: Vec<_> = h.app.session.catalog.photos().map(|p| p.id).filter(|&p| p != a).take(2).collect();
+    people_are(&h, &[LEFT, RIGHT]);
+    exec(&mut h, "mask.add", json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25]}));
+    assert!(h.settle(SETTLE));
+    exec(&mut h, "develop.copy", json!({"groups": ["masks"]}));
+    people_are(&h, &[([0.45, 0.2, 0.55, 0.3], [30, 50, 160])]);
+    exec(&mut h, "develop.paste", json!({"ids": [ids[0].0, ids[1].0]}));
+    assert!(h.settle(SETTLE));
+    exec(&mut h, "library.select", json!({"ids": [ids[0].0]}));
+    assert!(h.settle(SETTLE));
+    let id = develop(&h).masks[0].id;
+    exec(&mut h, "mask.select", json!({"id": id}));
+    h.step();
+    assert!(has(&h, &format!("maskShapeAsk:{id}:0")));
+    assert!(crate::tests_develop_c::texts(&h).contains("Made for someone else"));
+    click(&mut h, &format!("maskShapeAsk:{id}:0"));
+    assert_eq!(status(&h), "This mask was made for someone else: click a person to use it for them, or All people");
+    click_photo(&mut h, 0.5, 0.25);
+    assert!(h.settle(SETTLE));
+    assert_eq!(picked(&h, 0), Some([0.5, 0.25]));
+    assert!(!has(&h, &format!("maskShapeAsk:{id}:0")));
+    assert!(crate::tests_develop_c::texts(&h).contains("Use this person on all 2 pictures"));
+    click(&mut h, "button:maskPeopleUseOnAll");
+    assert_eq!(status(&h), "Looking for this person on 1 more picture");
+    assert!(h.settle(SETTLE));
+    let other = h.app.session.develop_of(ids[1]).unwrap();
+    assert!(matches!(&other.masks[0].components[0].shape, MaskShape::People { seg: Some(_), pick: Some(p), .. } if (p.at.x - 0.5).abs() < 1e-6));
+}

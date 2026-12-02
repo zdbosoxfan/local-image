@@ -1,6 +1,6 @@
 //! The mask tools on the photo: outlines, handles and pins of the masks, and the tool in hand
-//! (brush, gradients, Object and Pick Sky picks and boxes), which K / M / Shift+M take up and Esc,
-//! Enter or another panel put down.
+//! (brush, gradients, Object and Pick Sky picks and boxes, the people a People part may be of),
+//! which K / M / Shift+M take up and Esc, Enter or another panel put down.
 
 use egui::{Color32, PointerButton, Pos2, Rect, Stroke, StrokeKind, vec2};
 use lightcraft_develop::{DevelopSettings, MaskOp, MaskShape};
@@ -284,6 +284,7 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
     match Tool::of(&app.ui.tool) {
         Tool::Object | Tool::SkyPick => return pick(app, ui, resp, map, d, &grips),
         Tool::Brush => return brush(app, ui, resp, map, d),
+        Tool::Person => return person(app, ui, resp, map),
         _ => {}
     }
     // Newly chosen gradients are drawn from the press origin before their handles take over.
@@ -416,6 +417,50 @@ fn pick_dot(p: &egui::Painter, t: &Tokens, at: Pos2, include: bool) {
 fn pick_box(p: &egui::Painter, t: &Tokens, r: Rect) {
     p.rect_stroke(r, 0.0, Stroke::new(1.0, t.overlay_fg), StrokeKind::Outside);
     p.rect_stroke(r, 0.0, Stroke::new(1.0, t.overlay_bg), StrokeKind::Inside);
+}
+
+/// A person to pick (Greycard's chooser, `viewport.slint` 1350-1383): each face outlined, the
+/// likely one in the accent and heavier, and All people over the photo. A click on a face picks
+/// them, one elsewhere the person whose body is there; All people takes everyone.
+fn person(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap) {
+    let Some(ask) = app.ui.mask.choosing.as_ref().and_then(|c| c.ask.clone()) else { return };
+    let t = Tokens::get(ui.ctx());
+    let clip = app.canvas_rect.unwrap_or(map.rect);
+    let p = ui.painter_at(clip);
+    let mut boxes = Vec::with_capacity(ask.faces.len());
+    for (i, f) in ask.faces.iter().enumerate() {
+        let [x0, y0, x1, y1] = f.bounds;
+        let r = Rect::from_two_pos(map.screen(Point::new(x0, y0)), map.screen(Point::new(x1, y1))).expand(4.0);
+        let (width, colour) = if ask.guess == Some(i) { (3.0, t.accent) } else { (1.5, t.overlay_fg) };
+        p.rect_stroke(r, 6.0, Stroke::new(width, colour), StrokeKind::Inside);
+        p.rect_stroke(r.shrink(width), 5.0, Stroke::new(1.0, t.overlay_bg), StrokeKind::Inside);
+        register(ui.ctx(), format!("maskPerson:{i}"), r);
+        boxes.push(r);
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
+    let mut everyone = false;
+    egui::Area::new(egui::Id::new("maskAllPeople"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_TOP)
+        .fixed_pos(egui::pos2(clip.center().x, clip.top() + 12.0))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
+                everyone = crate::widgets::text_button(ui, "maskAllPeople", "All people", true).clicked();
+            });
+        });
+    let at = if everyone {
+        None
+    } else if resp.clicked()
+        && let Some(q) = resp.interact_pointer_pos()
+    {
+        let n = map.norm(q);
+        Some(boxes.iter().position(|r| r.contains(q)).map_or([n.x, n.y], |i| ask.faces[i].at))
+    } else {
+        return;
+    };
+    crate::panels::masking::people::pick(app, ui.ctx(), at);
 }
 
 /// Object or Pick Sky in hand: a click picks what is under it, a right-click or ⌥-click leaves it

@@ -9,8 +9,8 @@
 //! `docs/PORTS.md`): the phrase table's format, the encoder and decoder contract, the union over
 //! the cut, and the picture squashed to the model's square with Pillow's bilinear filter
 //! ([`resample`]), so the encoder sees the bytes the export was checked with. The iris, the lips
-//! and the teeth are asked by Greycard's crop cascade ([`crops`]). Greycard's telling one person
-//! from another is not ported: a part is asked of everyone on the picture.
+//! and the teeth are asked by Greycard's crop cascade ([`crops`]), and a part is asked of one
+//! person or of everyone on the picture ([`people`]).
 //!
 //! [`resample`] is Greycard's port of Pillow's `src/libImaging/Resample.c` (`precompute_coeffs`,
 //! `normalize_coeffs_8bpc`, `ImagingResampleHorizontal_8bpc` and `ImagingResampleVertical_8bpc`,
@@ -59,6 +59,7 @@ use anyhow::{Context, Result, ensure};
 
 use crate::ort::{self, Data, Output, Session, Tensor};
 use crate::{ArtifactIdentity, Companion, Group, ModelSpec, Task, companion_path, installed_bytes, model_path, verified_bytes};
+use people::Person;
 
 /// The model's square.
 pub const SIDE: usize = 1008;
@@ -403,32 +404,74 @@ impl Sam3 {
         instances(&out[0].data, &out[1].data, &out[2].data)
     }
 
-    /// Everything `phrases` name on the picture (8-bit RGBA, `w × h`), united: a `MASK`² map of
-    /// probabilities over the picture stretched to the square, or `None` when nothing is found.
+    /// The picture (8-bit RGBA, `w × h`) encoded once, for [`Sam3::people`] and [`Sam3::find`].
     /// `cancel` stops the model at once.
-    pub fn find(&self, rgba: &[u8], w: usize, h: usize, phrases: &[&str], cancel: &AtomicBool) -> Result<Option<Vec<f32>>> {
-        let asked: Vec<&Phrase> =
-            phrases.iter().map(|p| self.presets.phrase(p).with_context(|| format!("“{p}” is not in SAM 3's phrase table"))).collect::<Result<_>>()?;
+    pub fn see(&self, rgba: &[u8], w: usize, h: usize, cancel: &AtomicBool) -> Result<Seen> {
         ensure!(w > 0 && h > 0 && rgba.len() == w * h * 4, "a {w} × {h} picture of {} bytes", rgba.len());
         let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
-        let stop = || cancel.load(Ordering::Relaxed);
-        let encoding = self.encode(&rgb, w, h, &stop)?;
-        let mut found = Vec::new();
-        for phrase in asked {
-            found.extend(self.decode(&encoding, phrase, &stop)?);
-        }
-        Ok(found.iter().any(|i| i.score > CUT).then(|| union(&found, CUT)))
+        let encoding = self.encode(&rgb, w, h, &|| cancel.load(Ordering::Relaxed))?;
+        Ok(Seen { encoding, rgb, size: (w, h) })
     }
 
-    /// `phrase`, a small part ([`crops::route`] not `Whole`), on everyone in the picture (8-bit
-    /// RGBA, `w × h`, as large as the caller can render it): each crop's mask with its place.
-    /// Empty when nothing is found. `cancel` stops the model at once.
-    pub fn find_small(&self, rgba: &[u8], w: usize, h: usize, phrase: &str, cancel: &AtomicBool) -> Result<Vec<crops::Piece>> {
+    /// The people on a picture seen, best face first ([`people::people`]).
+    pub fn people(&self, seen: &Seen, cancel: &AtomicBool) -> Result<Everyone> {
+        let stop = || cancel.load(Ordering::Relaxed);
+        let ask = |text: &str| self.presets.phrase(text).with_context(|| format!("“{text}” is not in SAM 3's phrase table"));
+        let faces = crops::distinct(self.decode(&seen.encoding, ask(people::FACE)?, &stop)?.into_iter().filter(|i| i.score > CUT).collect());
+        let bodies: Vec<Instance> = self.decode(&seen.encoding, ask(people::PERSON)?, &stop)?.into_iter().filter(|i| i.score > CUT).collect();
+        let people = people::people(&faces, &bodies.iter().collect::<Vec<_>>(), &seen.rgb, seen.size);
+        Ok(Everyone { people, faces, bodies })
+    }
+
+    /// Everything `phrases` name on a picture seen, united, of the person `who` (one of
+    /// [`Sam3::people`]'s, by index) alone ([`people::kept`]) or of everyone: a `MASK`² map of
+    /// probabilities over the picture stretched to the square, or `None` when nothing is found.
+    pub fn find(&self, seen: &Seen, phrases: &[&str], who: Option<(&Everyone, usize)>, cancel: &AtomicBool) -> Result<Option<Vec<f32>>> {
+        let asked: Vec<&Phrase> =
+            phrases.iter().map(|p| self.presets.phrase(p).with_context(|| format!("“{p}” is not in SAM 3's phrase table"))).collect::<Result<_>>()?;
+        let stop = || cancel.load(Ordering::Relaxed);
+        let mut found = Vec::new();
+        for phrase in asked {
+            found.push((phrase.text.as_str(), self.decode(&seen.encoding, phrase, &stop)?));
+        }
+        let Some((all, i)) = who else {
+            let found: Vec<Instance> = found.into_iter().flat_map(|(_, f)| f).collect();
+            return Ok(found.iter().any(|i| i.score > CUT).then(|| union(&found, CUT)));
+        };
+        let who = all.people.get(i).context("no such person on the picture")?;
+        let bodies: Vec<&Instance> = all.bodies.iter().collect();
+        let mut out = vec![0.0f32; MASK * MASK];
+        for (text, f) in &found {
+            let mask = people::kept(text, f, &all.faces, &bodies, &all.people, who);
+            out.iter_mut().zip(mask).for_each(|(o, v)| *o = o.max(v));
+        }
+        Ok(out.iter().any(|&v| v > CUT).then_some(out))
+    }
+
+    /// `phrase`, a small part ([`crops::route`] not `Whole`), on the person `who` or on everyone in
+    /// the picture (8-bit RGBA, `w × h`, as large as the caller can render it): each crop's mask
+    /// with its place. Empty when nothing is found. `cancel` stops the model at once.
+    pub fn find_small(&self, rgba: &[u8], w: usize, h: usize, phrase: &str, who: Option<&Person>, cancel: &AtomicBool) -> Result<Vec<crops::Piece>> {
         ensure!(w > 0 && h > 0 && rgba.len() == w * h * 4, "a {w} × {h} picture of {} bytes", rgba.len());
         let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
         let asking = Asking { sam: self, stop: &|| cancel.load(Ordering::Relaxed) };
-        crops::find(&asking, &crops::Picture { rgb: &rgb, size: (w, h) }, crops::route(phrase), phrase)
+        crops::find(&asking, &crops::Picture { rgb: &rgb, size: (w, h) }, crops::route(phrase), phrase, who.map(|p| p.face))
     }
+}
+
+/// A picture encoded, with its pixels for the people's signatures.
+pub struct Seen {
+    encoding: Encoding,
+    rgb: Vec<u8>,
+    size: (usize, usize),
+}
+
+/// The people on a picture, with the faces and the bodies they were made of, which a part asked
+/// of one of them is kept to.
+pub struct Everyone {
+    pub people: Vec<Person>,
+    faces: Vec<Instance>,
+    bodies: Vec<Instance>,
 }
 
 /// SAM 3 asked through the crop routes, stopping when `stop()` says so.
@@ -490,5 +533,6 @@ pub fn ready(models_dir: &Path, text: &str) -> Result<Vec<&'static str>, String>
 }
 
 pub mod crops;
+pub mod people;
 #[cfg(test)]
 mod tests;

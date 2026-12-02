@@ -239,6 +239,9 @@ pub struct Session {
     /// Answers the quick models' runs in tests, in place of the models ([`Session::with_test_masker`]).
     #[cfg(any(test, feature = "test-masker"))]
     pub test_masker: Option<quickseg::TestMasker>,
+    /// The people found for People masks, the shapes that ask which person, and the "use this
+    /// person on all" offer ([`quickseg::people`]).
+    pub(crate) mask_people: quickseg::people::PeopleState,
     /// Selected spot (Remove panel), by index into the active photo's spots.
     pub active_spot: Option<usize>,
     /// The persistent library this session writes to (`None` = in-memory only).
@@ -363,6 +366,7 @@ impl Session {
             quick_seg_dir: None,
             #[cfg(any(test, feature = "test-masker"))]
             test_masker: None,
+            mask_people: Default::default(),
             active_spot: None,
             library: None,
             library_generation: 0,

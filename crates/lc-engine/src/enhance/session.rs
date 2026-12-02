@@ -26,6 +26,8 @@ pub struct Polled {
     pub landed: Vec<crate::quickseg::Landed>,
     /// Model-made mask shapes whose run failed (also in `errors`).
     pub failed: Vec<crate::quickseg::Failed>,
+    /// The people a `mask.people.find` in the background found, by photo.
+    pub people: Vec<(PhotoId, Vec<crate::quickseg::Face>)>,
     pub(crate) job_errors: Vec<(u64, String)>,
 }
 
@@ -69,11 +71,15 @@ impl Session {
                 polled.failed.extend(failed);
                 continue;
             }
+            if let Outcome::People(seen) = outcome {
+                polled.people.extend(self.people_found(seen));
+                continue;
+            }
             // A reloaded/replaced photo must never receive the old worker's result.
             let source_matches = match &outcome {
                 Outcome::Remove(r) => self.catalog.photo(photo).is_some_and(|p| super::source_hash(p) == r.source),
                 Outcome::Denoise(r) => self.catalog.photo(photo).is_some_and(|p| super::source_hash(p) == r.source),
-                Outcome::DenoiseExport(_) | Outcome::Masks(_) => true,
+                Outcome::DenoiseExport(_) | Outcome::Masks(_) | Outcome::People(_) => true,
             };
             if !source_matches || job.ctl.is_cancelled() {
                 continue;
@@ -109,7 +115,7 @@ impl Session {
                 }
                 self.set_develop(photo, d, label)?;
             }
-            Outcome::DenoiseExport(_) | Outcome::Masks(_) => return Ok(false),
+            Outcome::DenoiseExport(_) | Outcome::Masks(_) | Outcome::People(_) => return Ok(false),
             Outcome::Remove(r) => {
                 if r.geometry != remove::geometry_tag(&d) {
                     return Err(crate::EngineError::Other("The photo geometry changed while AI Remove was running; try again.".into()));
