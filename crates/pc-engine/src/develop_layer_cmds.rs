@@ -22,7 +22,7 @@
 use photocraft_doc::{DevelopLink, DocId, Document, Layer, LayerContent, LayerId, Size, SmartObject, SmartSource};
 use serde_json::{Value, json};
 
-use crate::commands::CommandSpec;
+use crate::commands::{CommandSpec, always};
 use crate::jobs;
 use crate::{EngineError, Result, Session};
 use lightcraft_sysmem::JobCtl;
@@ -435,10 +435,6 @@ fn list(s: &mut Session, _: &Value) -> Result<Value> {
         .map(|(i, d)| json!({ "document": i, "layers": develop_layers(&d.doc).into_iter().map(|(id, photo)| json!({"layer": id.0, "photo": photo})).collect::<Vec<_>>() }))
         .collect();
     Ok(json!({ "documents": docs }))
-}
-
-fn always(_: &Session) -> std::result::Result<(), String> {
-    Ok(())
 }
 
 fn has_doc(s: &Session) -> std::result::Result<(), String> {

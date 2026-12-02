@@ -1,0 +1,141 @@
+# Pinned sources that are neither storytold code upstreams (PhotoCraft, LightCraft, VectorCraft,
+# craft-libs: see upstream-paths.toml and the review cutoffs in PORTS.md) nor only PORTS.md rows
+# with a commit (checked by `cargo xtask upstream-check`). Checked by `cargo xtask pins-check
+# [--offline]`, which writes nothing.
+#
+# Each [[pin]] has a `name`, a `note` and any of:
+# - `files`: path = sha256 of files with no upstream file to compare with; they must still match.
+# - `manifest` (a JSON list beside its files) or [[pin.upstream]] rows (`file` from the repository
+#   root): whole upstream files as file, repository, revision, path, sha256. Our bytes must match
+#   the hash and the file at the revision; a newer or removed file at the upstream tip is reported.
+#   Clones are shared with upstream-check (target/upstream/<repository name>).
+# - `watch`, how the upstream is followed. `pinned_in` is the file of ours that records the pin and
+#   must mention it.
+#   - kind = "tag": newer release tags of GitHub `repository` than `tag` are reported.
+#   - kind = "branch": a move of `branch` away from `revision` is reported.
+#   - kind = "crate": a newer crates.io release than `version` is reported with whether `patch`
+#     applies to it; when it does not, the pin needs help.
+#   - kind = "icons": each upstream icon in the icon source manifest `list`, at its set's pinned
+#     revision against the newest release; changed icons are reported, never replaced.
+#   - kind = "licences": the licence texts in `list`; any change needs help.
+# A pin with no upstream rows and no watch is not watched upstream; its `note` says why.
+#
+# Left out: crates.io dependencies (Dependabot and `cargo deny`) and GitHub Actions (pinned by SHA,
+# Dependabot).
+
+[[pin]]
+name = "Camera data"
+manifest = "crates/lc-raw/data/cameras/manifest.json"
+
+[[pin]]
+name = "DCP profiles"
+note = "CC0 and public-domain profiles chosen by embedded rights (scripts/engine_colour_data.py); the script does not write the upstream columns, so keep them when regenerating"
+manifest = "crates/lc-raw/data/dcp/manifest.json"
+
+[[pin]]
+name = "egui-wgpu"
+note = "vendored with local-image.patch; rebase per LOCAL-IMAGE.md"
+watch = { kind = "crate", crate = "egui-wgpu", version = "0.36.2", pinned_in = "vendor/egui-wgpu/LOCAL-IMAGE.md", patch = "vendor/egui-wgpu/local-image.patch" }
+
+[[pin]]
+name = "Tool icons"
+note = "assets/icons/tools; our copies' hashes and licences are checked by `cargo xtask icons`"
+watch = { kind = "icons", list = "assets/icons/source-manifest.json" }
+
+[[pin]]
+name = "LibRaw"
+watch = { kind = "tag", repository = "LibRaw/LibRaw", tag = "0.22.2", pinned_in = "docs/PORTS.md" }
+
+[[pin]]
+name = "ExifTool"
+watch = { kind = "tag", repository = "exiftool/exiftool", tag = "13.59", pinned_in = "docs/PORTS.md" }
+
+[[pin]]
+name = "Rust toolchain"
+note = "RUSTUP_TOOLCHAIN in the workflows; updated by hand"
+watch = { kind = "tag", repository = "rust-lang/rust", tag = "1.98.1", pinned_in = ".github/workflows/ci.yml" }
+
+[[pin]]
+name = "Fonts"
+note = "Inter 4.001 and JetBrains Mono 2.305 (licenses/photocraft-ATTRIBUTION.md), copied from PhotoCraft; neither version is a release tag of rsms/inter or JetBrains/JetBrainsMono, so PhotoCraft's files are followed"
+
+[[pin.upstream]]
+file = "assets/fonts/Inter-Regular.ttf"
+repository = "storytold/photocraft"
+revision = "72b499a28ff8f089fecc87963561e32ec272ec26"
+path = "assets/fonts/Inter-Regular.ttf"
+sha256 = "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82"
+
+[[pin.upstream]]
+file = "assets/fonts/Inter-Medium.ttf"
+repository = "storytold/photocraft"
+revision = "72b499a28ff8f089fecc87963561e32ec272ec26"
+path = "assets/fonts/Inter-Medium.ttf"
+sha256 = "97ad806f526e41546d46365bb3a393145f75b7b1568913db74549ad8b8dba872"
+
+[[pin.upstream]]
+file = "assets/fonts/Inter-SemiBold.ttf"
+repository = "storytold/photocraft"
+revision = "72b499a28ff8f089fecc87963561e32ec272ec26"
+path = "assets/fonts/Inter-SemiBold.ttf"
+sha256 = "78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3"
+
+[[pin.upstream]]
+file = "assets/fonts/JetBrainsMono-Regular.ttf"
+repository = "storytold/photocraft"
+revision = "72b499a28ff8f089fecc87963561e32ec272ec26"
+path = "assets/fonts/JetBrainsMono-Regular.ttf"
+sha256 = "e6fd0d7e91550b3ed2b735d4312474362c4716edc4fc0577a0f61ed782d5aed1"
+
+[[pin]]
+name = "craft-fonts"
+note = "the test fonts the workflows check out"
+watch = { kind = "branch", repository = "storytold/craft-fonts", revision = "3d9ab3a132ed0eff457e424226a435a901da30d3", branch = "main", pinned_in = ".github/workflows/ci.yml" }
+
+[[pin]]
+name = "Palette sources"
+note = "commits in assets/palettes/README.md"
+
+[[pin.upstream]]
+file = "assets/palettes/open-color-source.json"
+repository = "yeun/open-color"
+revision = "3a716ee1f5ff5456db33cb8a6e964afdca1e7bc3"
+path = "open-color.json"
+sha256 = "fdf2f910ba6dc9c907a46274ea74668813e65d6a5707f03167368bd3a671eb98"
+
+[[pin.upstream]]
+file = "assets/palettes/color-name-source.js"
+repository = "colorjs/color-name"
+revision = "9ec3195524951f58bc1d33797fccc0f8ecfe070c"
+path = "index.js"
+sha256 = "8567ef2590b5e8a2fa23262a5d3a963e538d91faf0f87365aa74e6eb86f02e97"
+
+[[pin.upstream]]
+file = "assets/palettes/tailwind-source.js"
+repository = "tailwindlabs/tailwindcss"
+revision = "4f9f603e12b51cc53b8a09c7739b8f88c8eb87eb"
+path = "src/public/colors.js"
+sha256 = "28907aa147f4ca19fb3c07bd21e88aac459df8a533e629530eb8b384bcae760d"
+
+[[pin]]
+name = "AI model licences"
+note = "the licence page of each model family in crates/li-ai/families, as the raw licence file or Hugging Face model card; pony's page (civitai.com/models/257749) is not a file and is not watched"
+watch = { kind = "licences", list = "docs/upstream/model-licences.json" }
+
+[[pin]]
+name = "CIE 1931 colour-matching data"
+note = "CIE 018:2019 Table 6, DOI 10.25039/CIE.DS.xvudnb9b; crates/lc-raw/data/color/README.md"
+files = { "crates/lc-raw/data/color/CIE_xyz_1931_2deg.csv" = "fa663e3535a7e0763a745993a1f0a192eb0275ac46ad2d1befd7626841e713c1", "crates/lc-raw/data/color/CIE_xyz_1931_2deg.csv_metadata.json" = "03abcaecf4e63d77045ef57c4514b52c8bb1a46dd18e1f93a50044a0f4f481c8" }
+
+[[pin]]
+name = "Spelling dictionary"
+note = "SCOWL 2020.12.07, size 50, en_US; assets/dict/LICENSE-SCOWL.txt"
+files = { "assets/dict/en_US-scowl-50.txt.gz" = "e96762435fc49ac1746b68a5073ccca3a9c77cb812f815d11c3439eadc9b51bc" }
+
+[[pin]]
+name = "potrace"
+note = "potrace-1.16.tar.gz from potrace.sourceforge.net, no git upstream; tarball sha256 in PORTS.md"
+
+[[pin]]
+name = "Oklab"
+note = "published conversion matrices (bottosson.github.io/posts/oklab, 2021-01-25), no git upstream"

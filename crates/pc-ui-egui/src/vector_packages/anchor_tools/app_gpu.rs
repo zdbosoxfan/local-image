@@ -10,13 +10,7 @@ fn harness(tool: Tool) -> H {
     let mut setup = crate::gpu_canvas::wgpu_setup();
     crate::gpu_canvas::use_adapter_limits_with(&mut setup, |a| {
         let info = a.get_info();
-        #[cfg(not(target_os = "macos"))]
-        assert!(info.name.contains("RTX 5090"), "RTX 5090 required: {info:?}");
-        assert_eq!(info.backend, if cfg!(target_os = "macos") { eframe::wgpu::Backend::Metal } else { eframe::wgpu::Backend::Vulkan });
-        #[cfg(not(target_os = "macos"))]
-        assert_eq!(info.device_type, eframe::wgpu::DeviceType::DiscreteGpu);
-        #[cfg(target_os = "macos")]
-        assert_ne!(info.device_type, eframe::wgpu::DeviceType::Cpu, "hardware Metal adapter required");
+        li_testkit::gpu::assert_adapter(&info);
         assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(a), eframe::wgpu::TextureFormat::Rgba32Float);
         assert!(crate::gpu_canvas::supports_f16_canvas(a));
         eprintln!("anchor33 app GPU: {info:?}");
@@ -58,7 +52,7 @@ fn harness(tool: Tool) -> H {
     });
     h.run_steps(4);
     assert!(h.state().gpu_active());
-    assert!(bridge(&h.ctx).routed, "00 must wire anchor_tools::route into the real canvas");
+    assert!(bridge(&h.ctx).routed, "anchor_tools::route must be wired into the real canvas");
     h
 }
 fn event(h: &mut H, at: [f32; 2], pressed: Option<bool>) {

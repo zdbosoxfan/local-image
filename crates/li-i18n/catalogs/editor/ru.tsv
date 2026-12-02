@@ -449,7 +449,6 @@
 
 # Help
 	About Local Image	О программе Local Image
-	Local Image Website	Сайт Local Image
 	Local Image on GitHub	Local Image на GitHub
 	Report an Issue…	Сообщить о проблеме…
 	ArtCraft Website	Сайт ArtCraft
@@ -1526,7 +1525,6 @@
 	Reverse	Обратить
 	Align with layer	По слою
 	Join us on Discord	Мы в Discord
-	Local Image website	Сайт Local Image
 	ArtCraft	ArtCraft
 	GitHub	GitHub
 	No character style	Нет стиля символов
@@ -2711,6 +2709,7 @@ cameraRaw	Roughness	Неровность
 	References · {n}/{max}	Референсы · {n}/{max}
 	Refine	Доработать
 	Refine model: {why}	Модель доработки: {why}
+	Refine not supported ({reason})	Доработка не поддерживается ({reason})
 	Refine strength	Интенсивность доработки
 	Refine with	Доработать с помощью
 	Refine:	Доработка:
@@ -2804,6 +2803,12 @@ cameraRaw	Roughness	Неровность
 	{n} h ago	{n} ч назад
 	{n} images	Изображений: {n}
 	{n} images in {folder}	Изображений в {folder}: {n}
+	{folder} has no images Local Image can open.	В {folder} нет изображений, которые может открыть Local Image.
+	Example: {name}	Пример: {name}
+	Overwrite	Перезаписать
+	Skip	Пропустить
+	Use a file name with {name} and/or {counter}, without folders, unknown tokens, reserved names or invalid filename characters.	Используйте имя файла с {name} и/или {counter}, без папок, неизвестных подстановок, зарезервированных имён и недопустимых символов.
+	Choose PNG, TIFF or PSD	Выберите PNG, TIFF или PSD
 	{n} min ago	{n} мин назад
 	{n} models	Моделей: {n}
 	{n} refs	Референсов: {n}

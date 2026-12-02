@@ -286,19 +286,15 @@ mod tests {
 #[ignore = "offscreen native GPU screenshots; run explicitly with --ignored"]
 fn release_update_window_screens() {
     use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
-    use eframe::wgpu;
     use egui_kittest::Harness;
     let _gpu_gate = crate::gpu_test_support::lock();
     let renderer = || {
         let mut setup = WgpuSetupCreateNew::without_display_handle();
-        setup.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
+        setup.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
         setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
-            let adapter = adapters
-                .iter()
-                .find(|a| matches!(a.get_info().device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu))
-                .ok_or("native hardware GPU required for release screenshots")?;
+            let adapter = li_testkit::gpu::select_adapter(adapters)?;
             eprintln!("release screenshot adapter: {}", adapter.get_info().name);
-            Ok(adapter.clone())
+            Ok(adapter)
         }));
         egui_kittest::wgpu::WgpuTestRenderer::from_setup(WgpuSetup::CreateNew(setup))
     };

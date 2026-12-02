@@ -670,7 +670,7 @@ fn scan_templates_with(opts: &Options, snapshot: Snapshot, reg: &Registry, templ
         reg,
         runtime: crate::companions::runtime(),
         stored,
-        now: crate::trash::local_time(std::time::SystemTime::now()),
+        now: li_fs::trash::local_time(std::time::SystemTime::now()),
     };
     let prepared = prepare(&ctx);
     let gpu = snapshot.gpu.as_ref().map(|g| state::GpuState {
@@ -861,7 +861,7 @@ pub fn verify_models(
         }
         let result = match result {
             Ok(mut v) => {
-                v.at = crate::trash::local_time(std::time::SystemTime::now());
+                v.at = li_fs::trash::local_time(std::time::SystemTime::now());
                 v.comfyui_version = snapshot.version_label();
                 v.templates_version = snapshot.templates_version.clone();
                 v.recipe_version = crate::template::RECIPE_VERSION;
@@ -1015,7 +1015,7 @@ pub fn report(opts: &Options, scan: &Scan) -> Report {
     issues.sort_by_key(|i| i.severity);
     let mut r = Report {
         report_version: report::REPORT_VERSION,
-        generated_at: crate::trash::local_time(std::time::SystemTime::now()).replacen('T', " ", 1),
+        generated_at: li_fs::trash::local_time(std::time::SystemTime::now()).replacen('T', " ", 1),
         server,
         models,
         loras: scan.loras.clone(),

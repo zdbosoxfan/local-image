@@ -1134,7 +1134,7 @@ fn clone_stamp_samples_the_layer_and_document_its_source_was_picked_on() {
     s.execute("paint.cloneStamp", stamp.clone()).unwrap();
     cloned(&s, "another document");
     // Closing the source's document leaves nothing to sample.
-    assert!(s.close(0).is_some());
+    assert!(s.close(0).unwrap().is_some());
     let err = s.execute("paint.cloneStamp", stamp).unwrap_err();
     assert!(matches!(err, EngineError::BadParams { .. }), "{err:?}");
 }

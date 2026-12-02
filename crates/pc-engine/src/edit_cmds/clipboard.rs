@@ -34,16 +34,15 @@ impl Clip {
     pub fn from_document_checked(doc: &Document, mut check: impl FnMut() -> Result<()>) -> Result<Self> {
         check()?;
         let tile = photocraft_geom::TILE_SIZE as u64;
-        let format = PixelFormat::new(doc.mode, doc.depth, true);
+        let target = PixelFormat::new(doc.mode, doc.depth, true);
         let tiles_x = u64::from(doc.size.width).div_ceil(tile);
         let tiles_y = u64::from(doc.size.height).div_ceil(tile);
-        let bytes = tiles_x.checked_mul(tiles_y).and_then(|n| n.checked_mul(tile * tile)).and_then(|n| n.checked_mul(format.bytes_per_pixel() as u64));
+        let bytes = tiles_x.checked_mul(tiles_y).and_then(|n| n.checked_mul(tile * tile)).and_then(|n| n.checked_mul(target.bytes_per_pixel() as u64));
         if bytes.is_none_or(|n| n > photocraft_format::read::MAX_FILE_BYTES) {
             return Err(EngineError::Other("Clipboard image exceeds the decoded memory limit; resize or export a smaller image first".into()));
         }
         let profile = color_cmds::document_profile(doc);
         let source = color_cmds::composite_profile(doc);
-        let target = PixelFormat::new(doc.mode, doc.depth, true);
         let transform = Transform::new(&source, &profile, Intent::RelativeColorimetric, true).map_err(cms_error)?;
         if transform.inputs() != 3 || transform.outputs() != target.mode.color_channels() {
             return Err(EngineError::Other("Clipboard colour mode is unsupported".into()));

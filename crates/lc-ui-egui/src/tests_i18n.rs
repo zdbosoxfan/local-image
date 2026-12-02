@@ -422,3 +422,110 @@ fn menu_command_toasts_are_translated() {
     );
     li_i18n::set_current(Lang::En);
 }
+
+/// About ▸ Contributors paints its toggles, sort and empty-state text in the UI language, from the
+/// same catalog entries as the Compositing About dialog.
+#[test]
+fn about_contributors_tab_is_translated() {
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+    app.ui.dialog = Some(crate::state::Dialog::About);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("about_tab"), 1u8));
+    let text = painted_text(&ctx, &mut app, Lang::Ja);
+    li_i18n::set_current(Lang::En);
+    let missing: Vec<(&str, &str)> = ["Show", "Sort", "Grab bag", "Table", "Username", "Display name", "Real name", "First commit"]
+        .into_iter()
+        .map(|english| (english, li_i18n::tr(Lang::Ja, english)))
+        .filter(|(english, japanese)| japanese == english || !text.contains(japanese))
+        .collect();
+    assert!(missing.is_empty(), "untranslated in the Contributors tab: {missing:?}\n{text}");
+}
+
+/// The layer list's delete question and the export dialog's existing-files question are painted
+/// in the UI language.
+#[test]
+fn layer_delete_and_existing_files_questions_are_translated() {
+    let ctx = fonts_ctx(lightcraft_engine::CRAFT_FONTS);
+    let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+    app.run("mask.add", serde_json::json!({"kind": "radial", "center": [0.5, 0.5], "rx": 0.1, "ry": 0.1})).unwrap();
+    let id = app.session.active().expect("active photo");
+    app.ui.deleting_layer = app.session.active_mask;
+    let mut dialog = crate::panels::export_dialog::new_dialog("/out".into());
+    if let crate::state::Dialog::Export { existing, .. } = &mut dialog {
+        *existing = Some(2);
+    }
+    li_i18n::set_current(Lang::De);
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        crate::panels::layer_bar::show(&mut app, ui, id);
+        crate::panels::export_dialog::body(&mut app, ui, &mut dialog);
+    });
+    li_i18n::set_current(Lang::En);
+    out.textures_delta.clear();
+    let mut text = String::new();
+    for shape in &out.shapes {
+        collect(&shape.shape, &mut text);
+    }
+    for german in ["Diese Ebene löschen?", "2 Dateien sind im Zielordner bereits vorhanden. Was soll der Export tun?"] {
+        assert!(text.contains(german), "{german:?} not painted in\n{text}");
+    }
+}
+
+/// The Info panel's file rows and the Performance tab's cache line are painted in the UI language,
+/// like the labels around them.
+#[test]
+fn info_panel_and_performance_tab_are_translated() {
+    let ctx = fonts_ctx(lightcraft_engine::CRAFT_FONTS);
+    let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+    app.ui.right = crate::state::RightPanel::Info;
+    let mut tab = "performance".to_string();
+    li_i18n::set_current(Lang::De);
+    let input = crate::headless::HeadlessView::raw_input(egui::vec2(1600.0, 1000.0), 1.0, 0.0, vec![]);
+    let mut out = ctx.run_ui(input, |ui| {
+        crate::panels::right::show(&mut app, ui);
+        crate::panels::settings::body(&mut app, ui, &mut tab);
+    });
+    li_i18n::set_current(Lang::En);
+    out.textures_delta.clear();
+    let mut text = String::new();
+    for shape in &out.shapes {
+        collect(&shape.shape, &mut text);
+    }
+    let painted: Vec<&str> = text.lines().collect();
+    let missing: Vec<(&str, &str)> = ["File Name", "File Path", "Captured", "Generated demo photo", "memory only"]
+        .into_iter()
+        .map(|english| (english, li_i18n::library::tr(Lang::De, english)))
+        .filter(|(english, german)| german == english || !painted.contains(german))
+        .collect();
+    assert!(missing.is_empty(), "untranslated: {missing:?}\n{text}");
+}
+
+/// The top bar's filter and unsaved-changes tooltips are whole sentences in the UI language: the
+/// filter tip without a count is translated, and a count picks the singular or plural message
+/// rather than splicing an English suffix into one.
+#[test]
+fn top_bar_tooltips_translate_with_their_count() {
+    use crate::panels::topbar::{filter_tip, unsaved_tip};
+    assert_eq!(filter_tip(1), "Filter bar — 1 active filter");
+    assert_eq!(filter_tip(3), "Filter bar — 3 active filters");
+    assert!(unsaved_tip(1, "disk full").starts_with("1 change saved in memory") && unsaved_tip(1, "disk full").ends_with("would lose it."));
+    assert!(unsaved_tip(2, "disk full").starts_with("2 changes saved in memory") && unsaved_tip(2, "disk full").ends_with("would lose them."));
+    assert_eq!(li_i18n::with_language(Lang::Ja, || filter_tip(0)), "フィルターバー");
+    let spanish = li_i18n::with_language(Lang::Es, || [filter_tip(1), filter_tip(3)]);
+    assert_eq!(spanish, ["Barra de filtros — 1 filtro activo", "Barra de filtros — 3 filtros activos"]);
+}
+
+/// The preview-only raw explanation (Edit and Info notice, grid and loupe hovers) is a sentence in
+/// the UI language with the decoder's variant filled in, not English in every language.
+#[test]
+fn preview_only_explanation_is_translated() {
+    use crate::widgets::preview_only_explanation;
+    let reason = "Nikon Huffman-compressed NEF (no clean-room decoder)";
+    assert!(preview_only_explanation(reason).starts_with("Local Image can't decode this raw variant yet (Nikon Huffman-compressed NEF)."));
+    let german = li_i18n::with_language(Lang::De, || preview_only_explanation(reason));
+    assert!(german.starts_with("Local Image kann diese RAW-Variante noch nicht dekodieren (Nikon Huffman-compressed NEF)."), "{german}");
+    for language in Lang::ALL.into_iter().filter(|language| *language != Lang::En) {
+        let text = li_i18n::with_language(language, || preview_only_explanation(reason));
+        assert!(!text.contains("can't decode") && text.contains("Nikon Huffman-compressed NEF"), "{}: {text}", language.code());
+    }
+}

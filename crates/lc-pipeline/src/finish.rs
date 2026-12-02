@@ -378,7 +378,7 @@ pub(crate) fn finish_mode(
     let (w, h) = (p.img.width, p.img.height);
     let mut fp = FinishParams::new(s, frame, info, w, h, p.px_per_long, space)
         .with_planes(p.sharp.as_ref().map(|x| x.2), p.haze.as_ref().map(|x| (x.air, x.distance)));
-    fp.proof = match proof.map(|pr| pr.params(space)).transpose() {
+    fp.proof = match proof.map(|pr| pr.try_params(space)).transpose() {
         Ok(params) => params,
         Err(_) => return Rgba8::new(0, 0),
     };
@@ -422,7 +422,7 @@ pub(crate) fn finish_deep_mode(
     let (w, h) = (p.img.width, p.img.height);
     let mut fp = FinishParams::new(s, frame, info, w, h, p.px_per_long, space)
         .with_planes(p.sharp.as_ref().map(|x| x.2), p.haze.as_ref().map(|x| (x.air, x.distance)));
-    fp.proof = match proof.map(|pr| pr.params(space)).transpose() {
+    fp.proof = match proof.map(|pr| pr.try_params(space)).transpose() {
         Ok(params) => params,
         Err(_) => {
             return DeepImage {

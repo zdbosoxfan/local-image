@@ -2,6 +2,7 @@
 //! when zoomed in) and slider resets to the photo's own defaults.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use egui::{Rect, pos2, vec2};
@@ -403,16 +404,13 @@ fn double_clicking_a_slider_returns_it_to_the_photos_own_default() {
     assert_eq!((wb.mode, wb.temp, wb.tint), (lightcraft_develop::WbMode::AsShot, 5200.0, 4.0), "As Shot, not 6500 K Custom");
 }
 
-/// While the background Upright analysis of a Sync runs, its progress (and Cancel) is atop the
-/// right panel whichever tool is open, and a toast announces it as it starts.
-#[test]
-fn a_running_upright_analysis_shows_atop_any_panel() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+/// Detail view of p1 with an Upright Sync to p2 and p3 running: their analysis waits until the
+/// returned flag is set.
+fn held_upright_sync() -> (Headless, Arc<AtomicBool>) {
     let release = Arc::new(AtomicBool::new(false));
     let held = release.clone();
     let mut session = lightcraft_engine::Session::new();
     session.media.file_loader = Some(Arc::new(move |path: &str, _| {
-        // the other photos' analysis waits until the test has looked
         let t0 = std::time::Instant::now();
         while path != "p1.tif" && !held.load(Ordering::Relaxed) && t0.elapsed() < Duration::from_secs(60) {
             std::thread::sleep(Duration::from_millis(5));
@@ -435,6 +433,14 @@ fn a_running_upright_analysis_shows_atop_any_panel() {
     h.app.session.execute("develop.sync", &json!({"groups": ["geometry"]})).unwrap();
     h.step();
     h.step();
+    (h, release)
+}
+
+/// While the background Upright analysis of a Sync runs, its progress (and Cancel) is atop the
+/// right panel whichever tool is open, and a toast announces it as it starts.
+#[test]
+fn a_running_upright_analysis_shows_atop_any_panel() {
+    let (mut h, release) = held_upright_sync();
     let toast = h.app.ui.toast.clone().map(|t| t.0).unwrap_or_default();
     assert!(toast.starts_with("Upright 0/2"), "announced: {toast:?}");
     assert!(h.app.widgets.iter().any(|(w, _)| w == "progress:upright"), "progress atop the Edit panel");
@@ -446,6 +452,31 @@ fn a_running_upright_analysis_shows_atop_any_panel() {
     h.step();
     assert_eq!(h.app.ui.toast.as_ref().map(|toast| toast.0.as_str()), Some(li_i18n::library::t("Upright complete")));
     assert!(!h.app.widgets.iter().any(|(w, _)| w == "progress:upright"), "gone once stored");
+}
+
+/// Tab reaches the running analysis's Cancel button and Space cancels the job.
+#[test]
+fn keyboard_cancel_stops_a_running_upright_analysis() {
+    let (mut h, release) = held_upright_sync();
+    let job = h.app.session.upright.jobs().last().expect("the Sync started an analysis").clone();
+    let cancel_focused = |h: &Headless| {
+        let cancel = h.app.widgets.iter().rev().find(|(w, _)| w == "button:uprightCancel").expect("Cancel is on screen").1;
+        let focused = h.view.ctx.memory(|memory| memory.focused());
+        focused.and_then(|id| h.view.ctx.read_response(id)).is_some_and(|response| response.rect == cancel)
+    };
+    for _ in 0..256 {
+        if cancel_focused(&h) {
+            break;
+        }
+        let r = h.request("ui.key", json!({"key": "tab"}), T);
+        assert_eq!(r["ok"], true, "{r}");
+    }
+    assert!(cancel_focused(&h), "Tab reaches Cancel");
+    let r = h.request("ui.key", json!({"key": "space"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(job.cancel.load(Ordering::Relaxed), "keyboard Cancel reaches the running analysis");
+    release.store(true, Ordering::Relaxed);
+    assert!(h.step_until(T, |h| !h.app.session.upright.busy()));
 }
 
 /// Sync gives the other photos the Upright mode at once; the frame loop stores each one's own

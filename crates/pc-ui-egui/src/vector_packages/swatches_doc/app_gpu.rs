@@ -12,29 +12,15 @@ use std::sync::Arc;
 
 fn harness(objects: usize) -> Harness<'static, PhotocraftApp> {
     let mut create = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    create.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
-    create.native_adapter_selector = Some(Arc::new(|adapters, _| {
-        adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == wgpu::Backend::Metal && i.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    i.name.contains("RTX 5090") && i.backend == wgpu::Backend::Vulkan && i.device_type == wgpu::DeviceType::DiscreteGpu
-                }
-            })
-            .cloned()
-            .ok_or_else(|| {
-                (if cfg!(target_os = "macos") { "hardware Metal non-CPU adapter required" } else { "colour gate requires RTX 5090/Vulkan/discrete" }).into()
-            })
-    }));
+    create.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
+    create.native_adapter_selector = Some(Arc::new(|adapters, _| li_testkit::gpu::select_adapter(adapters)));
     let mut setup = egui_wgpu::WgpuSetup::CreateNew(create);
     crate::gpu_canvas::use_adapter_limits_with(&mut setup, |a| {
         assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(a), wgpu::TextureFormat::Rgba32Float);
         assert!(crate::gpu_canvas::supports_f16_canvas(a));
     });
-    Harness::builder().with_size(egui::vec2(1280., 800.)).with_step_dt(1. / 60.).wgpu_setup(setup).build_eframe(move |cc| {
+    // Tall enough that the docked Document Palette list is on screen without scrolling.
+    Harness::builder().with_size(egui::vec2(1280., 1400.)).with_step_dt(1. / 60.).wgpu_setup(setup).build_eframe(move |cc| {
         PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
         let mut d =
             photocraft_doc::Document::new("Colour GPU", photocraft_doc::Size::new(256, 192), photocraft_doc::ColorMode::Rgb, photocraft_doc::SampleType::U8);
@@ -64,8 +50,9 @@ fn harness(objects: usize) -> Harness<'static, PhotocraftApp> {
             });
             d.layers.push(l);
         }
-        (colours::access().expect("00 native swatch storage must be installed").write)(&mut d, book).unwrap();
+        // Session::new installs the native swatch storage.
         let mut s = Session::new();
+        (colours::access().expect("native swatch storage must be installed").write)(&mut d, book).unwrap();
         s.add_document(d, None);
         let mut app = PhotocraftApp::new(s, Default::default());
         app.set_wgpu(cc.wgpu_render_state.as_ref().expect("real GPU renderer").clone());
@@ -107,7 +94,6 @@ fn set_view(h: &mut Harness<'_, PhotocraftApp>) {
     h.run_steps(40);
 }
 #[test]
-#[ignore = "fails: the full app does not open the document Swatches panel, so the swatch row is not found"]
 fn colour39_full_app_rtx5090_live_swatch_preview_cancel_release_one_journal() {
     let _gpu_gate = crate::gpu_test_support::lock();
     let mut h = harness(5);
@@ -115,11 +101,6 @@ fn colour39_full_app_rtx5090_live_swatch_preview_cancel_release_one_journal() {
     set_view(&mut h);
     let before_doc = h.state().session.active().unwrap().doc.clone();
     let before = canvas(&mut h);
-    eprintln!(
-        "palette status={} swatches={}",
-        h.state().ui.status,
-        (colours::access().unwrap().read)(&h.state().session.active().unwrap().doc).unwrap().swatches.len()
-    );
     let pos = h.get_by_label("Brand").rect().center();
     double_click(&mut h, pos);
     let red = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Swatch Red").rect().center();

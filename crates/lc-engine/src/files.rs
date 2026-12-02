@@ -401,7 +401,8 @@ pub(crate) fn develop_camera(raw: &lightcraft_raw::RawImage, opts: &RawOptions, 
 }
 
 /// How a raw file is decoded: the photo's Raw Processing settings that change decoding
-/// (demosaic, highlight reconstruction, measuring the capture-sharpening radius).
+/// (demosaic, highlight reconstruction, measuring the capture-sharpening radius), its camera
+/// profile and the white balance its highlights are rebuilt for.
 /// Automatic chooses from measured sensor noise; explicit saved methods retain their meaning.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RawOptions {
@@ -414,22 +415,31 @@ pub struct RawOptions {
     /// Stable identifier of the selected camera profile (0 = automatic, 1 = matrix).
     pub camera_profile: u64,
     pub profile_generation: u64,
+    /// The white balance clipped highlights are rebuilt for, as temperature (K) and tint; `None`
+    /// is the as-shot white. A fully clipped area then renders neutral at the photo's own white.
+    pub white: Option<(f64, f64)>,
 }
 
 impl RawOptions {
-    /// The options `s` asks for (the defaults while the Raw section is switched off).
+    /// The options `s` asks for (the default Raw Processing while the Raw section is switched off).
     pub fn of(s: &lightcraft_develop::DevelopSettings) -> RawOptions {
         let r = &s.raw;
+        let white = match s.wb.mode {
+            lightcraft_develop::WbMode::AsShot => None,
+            m => Some(m.preset().unwrap_or((s.wb.temp, s.wb.tint))),
+        };
         if !s.section_enabled("raw") {
             return RawOptions {
                 camera_profile: crate::dcp_profiles::selection_key(&s.camera_profile),
                 profile_generation: crate::dcp_profiles::cache_key(),
+                white,
                 ..Default::default()
             };
         }
         RawOptions {
             camera_profile: crate::dcp_profiles::selection_key(&s.camera_profile),
             profile_generation: crate::dcp_profiles::cache_key(),
+            white,
             demosaic: r.demosaic,
             dual_threshold: if r.demosaic.is_dual() { (r.dual_threshold / 100.0).clamp(0.0, 1.0) as f32 } else { 0.0 },
             highlights: r.highlights,
@@ -558,7 +568,16 @@ fn load_bytes_now(bytes: std::borrow::Cow<'_, [u8]>, max_edge: usize, opts: &Raw
             let c = raw.crop.clipped(raw.active_area.width, raw.active_area.height);
             if c.width > 1 && c.height > 1 { c.width.max(c.height) } else { raw.active_area.width.max(raw.active_area.height) }
         };
-        let mut img = develop_camera(&raw, opts, max_edge, t.wb)?;
+        // Highlights are rebuilt for the white the photo renders with. A camera without its own
+        // matrices renders a white balance change in the working space, not on camera RGB, so it
+        // keeps the as-shot multipliers.
+        let highlight_wb = match opts.white {
+            Some((temp, tint)) if !t.matrix_is_fallback => {
+                lightcraft_raw::color::camera_transform(&raw, li_color::cct::temp_tint_to_xy(temp, tint)).wb
+            }
+            _ => t.wb,
+        };
+        let mut img = develop_camera(&raw, opts, max_edge, highlight_wb)?;
         // the samples aren't needed any more (the colour model below reads only the tags)
         raw.data = lightcraft_raw::RawData::U16(Vec::new());
         let mut stages = vec![("develop", t0.elapsed())];

@@ -1,6 +1,6 @@
 //! Bounds-limited instance caches through pc-vector/pc-text and the ordinary compositor.
 use super::*;
-use photocraft_algo::transform::{Homography, Interp, warp_surface};
+use photocraft_algo::transform::{Interp, warp_surface};
 use photocraft_doc::{Locks, ShapeLayer};
 use photocraft_geom::Rect;
 use photocraft_raster::Surface;
@@ -129,8 +129,7 @@ fn prepare_expansion_with(doc: &Document, mut ex: expansion::Expansion, refresh_
                 }
                 let locks = layer.locks;
                 layer.locks = Locks::default();
-                let [a0, b, c, d, e, f] = a.m;
-                let h = Homography([a0, c, e, b, d, f, 0., 0., 1.]);
+                let h = crate::smart_cmds::affine_homography(&a);
                 // Keep linked masks out of transform_layer; all masks below are projected once.
                 let mask = layer.mask.take();
                 let vector_mask = layer.vector_mask.take();
@@ -157,8 +156,7 @@ fn prepare_expansion_with(doc: &Document, mut ex: expansion::Expansion, refresh_
             }
         }
         if a != Affine::IDENTITY {
-            let [a0, b, c, d, e, f] = a.m;
-            let h = Homography([a0, c, e, b, d, f, 0., 0., 1.]);
+            let h = crate::smart_cmds::affine_homography(&a);
             if let Some(m) = &mut layer.mask {
                 mapped_bounds(m.surface.content_bounds(), a)?;
                 m.surface = crate::transform_cmds::warp_gray(&m.surface, &h, Interp::Bicubic);
@@ -207,8 +205,7 @@ pub fn transform_cached_instance(instance: &mut SymbolInstance, a: Affine) -> Re
     validation::affine(transform).map_err(|e| bad(e.to_string()))?;
     let cache = if let Some(cache) = &instance.cache {
         mapped_bounds(cache.content_bounds(), a)?;
-        let [a0, b, c, d, e, f] = a.m;
-        let h = Homography([a0, c, e, b, d, f, 0., 0., 1.]);
+        let h = crate::smart_cmds::affine_homography(&a);
         Some(warp_surface(cache, cache.content_bounds(), &h, Interp::Bicubic))
     } else {
         None

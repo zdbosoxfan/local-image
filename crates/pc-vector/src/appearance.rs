@@ -26,7 +26,7 @@ pub trait StrokeProjection {
 pub struct NoProjection;
 impl StrokeProjection for NoProjection {
     fn outline(&self, _: &Path, _: &StrokeItem) -> Result<Path, String> {
-        Err("width profile / brush paint requires the package 11 / 17 outline projection".into())
+        Err("a width profile or brush stroke needs an outline projection".into())
     }
 }
 

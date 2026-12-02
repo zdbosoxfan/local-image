@@ -509,7 +509,7 @@ fn folder_tree(
     resp.context_menu(|ui| {
         if (transient || indent > 0.0)
             && ui
-                .button(if transient { "Keep in Local" } else { "Add to Local" })
+                .button(li_i18n::library::t(if transient { "Keep in Local" } else { "Add to Local" }))
                 .on_hover_text(li_i18n::library::t("List this folder in Local from now on"))
                 .clicked()
         {
@@ -540,7 +540,7 @@ fn folder_tree(
             let r = app.ask_file(crate::FileDialogRequest::folder("Choose Move Destination"), move |app, answer| {
                 let Some(into) = answer.into_path() else { return Ok(Value::Null) };
                 match app.run("folder.move", json!({"path": path, "into": into})) {
-                    Ok(r) => app.toast(&ctx, format!("Moved; {} photo(s) relinked", r["relinked"])),
+                    Ok(r) => app.toast(&ctx, li_i18n::tr_format!("Moved; {n} photo(s) relinked", n = r["relinked"])),
                     Err(e) => app.toast(&ctx, e),
                 }
                 Ok(Value::Null)

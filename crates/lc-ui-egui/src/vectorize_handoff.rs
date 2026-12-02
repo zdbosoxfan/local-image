@@ -32,7 +32,7 @@ impl Request {
 struct Pending(Option<Request>);
 
 fn key() -> Id {
-    Id::new("library-vectorize-handoff-29")
+    Id::new("library-vectorize-handoff")
 }
 
 /// One request, drained by the shell on the shared egui context. Never persisted.

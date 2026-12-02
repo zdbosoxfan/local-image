@@ -252,15 +252,21 @@ Ports are listed in `docs/PORTS.md`, with notices in `licenses/darktable-NOTICE.
     CFA phases separately, preserving clipped maxima, before reconstruction with scaled
     morphology. X-Trans reconstructs its full CFA before binning. RGB/monochrome raws use
     opposed as fallback.
-  * The mosaic is demosaiced white balanced with the as-shot multipliers (dual masks and
-    Auto still read unbalanced data), and isolated hot or dead photosites are replaced
-    first (`RawImage::suppress_hot_pixels`).
+  * Highlights are rebuilt, and the mosaic is demosaiced, white balanced with the
+    multipliers of the photo's own white balance (`RawOptions::white`; the as-shot ones
+    unless it sets another, and always for a camera without its own matrices), so a fully
+    clipped area renders neutral at that white. Dual masks and Auto still read unbalanced
+    data. Isolated hot or dead photosites are replaced first, at the as-shot white
+    (`RawImage::suppress_hot_pixels`).
     The raw API implements all seven upstream recovery modes and noise; the Develop
     menu uses upstream defaults (combine 2, candidating 0.4, recovery off).
   * **Capture sharpening**: Richardson–Lucy with an automatic radius measured from the raw,
     corner boost and an ISO-based threshold.
   * Demosaic and highlights are applied when the file is decoded (`lc-engine` `files::RawOptions`).
-    The decoded source is cached per option set (`raw_key`; 0 is the default, the old cache entry).
+    The decoded source is cached per option set (`DecodedSource::raw`). A white balance change
+    decodes again; while it is dragged, draft renders use the source at the earlier white,
+    which differs only in clipped highlights. AI Denoise and AI mask results are keyed without
+    the white, so they survive a white balance change.
   * Capture sharpening is a *presource* stage on the decoded source (`lightcraft_pipeline::presource`,
     cached in `StageCache.pre`). It runs before the CPU and the GPU renders alike.
   * Binned previews scale the radius by `SourceInfo.sensor_scale`.

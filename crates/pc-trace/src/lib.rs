@@ -270,7 +270,7 @@ pub fn trace_with_cancel(image: Image<'_>, params: &Params, cancel: impl Fn() ->
             }
             path.subpaths.extend(part.subpaths);
         }
-        if topology::crosses(&path) {
+        if topology::crosses(&path, &cancel)? {
             path = Path::default();
             for points in &loops {
                 let bez = boundary::polygon(&boundary::remove_collinear(points));

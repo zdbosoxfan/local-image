@@ -1,7 +1,7 @@
 //! Re-render oracle over the Photoshop corpus (`corpus/photoshop`): our own Photoshop-authored
-//! PSDs from https://github.com/storytold/photocraft-corpus, fetched at a pinned commit by
-//! `cargo xtask corpus --all`. Feature `corpus` (run with `cargo xtask test-corpus`); a missing
-//! corpus fails.
+//! PSDs from https://github.com/storytold/photocraft-corpus, copied in by hand
+//! (licenses/photocraft-ATTRIBUTION.md). Feature `corpus`
+//! (`cargo test -p photocraft-engine --features corpus`); a missing corpus fails.
 //!
 //! The io corpus test (`crates/io/tests/corpus.rs`) flattens imported documents, which composite
 //! Photoshop's own cached pixels for smart objects and type layers. This test throws those caches
@@ -98,7 +98,7 @@ fn oracle_row(path: &Path, name: &str) -> Result<Option<(usize, f32, f32)>, Stri
 #[test]
 fn photoshop_oracles_rerendered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/photoshop");
-    assert!(root.is_dir(), "{} is missing: run `cargo xtask corpus --all`", root.display());
+    assert!(root.is_dir(), "{} is missing: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", root.display());
     let mut files = Vec::new();
     collect(&root, &mut files);
     files.sort();

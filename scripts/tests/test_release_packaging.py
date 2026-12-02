@@ -16,9 +16,10 @@ with open(os.environ['CALL_LOG'], 'a') as f:
     f.write(json.dumps([name, args, os.environ.get('MACOS_SIGN_IDENTITY'), os.environ.get('MACOS_INSTALLER_SIGN_IDENTITY')]) + '\n')
 if name == 'uname': print('arm64')
 elif name == 'cargo':
-    pathlib.Path('target/macos-package/Local Image.app').mkdir(parents=True)
-    pathlib.Path('dist/release').mkdir(parents=True)
-    pathlib.Path('dist/release/local-image-2.0.0-alpha.1-macos-arm64.pkg').write_text('fixture')
+    pathlib.Path(os.environ['CARGO_TARGET_DIR'], 'macos-package/Local Image.app').mkdir(parents=True)
+    dist = pathlib.Path(os.environ['DIST'])
+    dist.mkdir(parents=True)
+    (dist / 'local-image-2.0.0-alpha.1-macos-arm64.pkg').write_text('fixture')
 elif name == 'security':
     if args[0] == 'create-keychain': pathlib.Path(args[-1]).touch()
     if args[0] == 'delete-keychain': pathlib.Path(args[-1]).unlink()
@@ -31,20 +32,22 @@ elif name == 'xcrun' and args[0] == 'notarytool' and os.environ.get('FAIL_NOTARY
 
 
 class MacReleaseTests(unittest.TestCase):
-    def run_release(self, secrets=None):
+    def run_release(self, secrets=None, dist="dist/release", cwd="."):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
+        (root / cwd).mkdir(exist_ok=True)
         tools = root / "bin"
         tools.mkdir()
         for name in ["uname", "cargo", "security", "ditto", "hdiutil", "codesign", "xcrun", "spctl"]:
             p = tools / name
             p.write_text(MOCK)
             p.chmod(0o755)
-        env = {k: v for k, v in os.environ.items() if not k.startswith("MACOS_") and k not in ["CARGO_TARGET_DIR", "DIST", "RELEASE_REQUIRE_SIGNING"]}
-        env.update(PATH=f"{tools}:{env['PATH']}", RUNNER_TEMP=str(root), CALL_LOG=str(root / "calls.jsonl"))
+        env = {k: v for k, v in os.environ.items() if not k.startswith("MACOS_") and k != "RELEASE_REQUIRE_SIGNING"}
+        env.update(PATH=f"{tools}:{env['PATH']}", RUNNER_TEMP=str(root), CALL_LOG=str(root / "calls.jsonl"),
+                   CARGO_TARGET_DIR=str(root / "target"), DIST=str(root / dist))
         env.update(secrets or {})
-        result = subprocess.run(["bash", str(SCRIPT)], cwd=root, env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", str(SCRIPT)], cwd=root / cwd, env=env, capture_output=True, text=True)
         calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
         return root, result, calls
 
@@ -59,6 +62,13 @@ class MacReleaseTests(unittest.TestCase):
             self.assertEqual(cargo[1], ["+1.98.1", "xtask", "package", "macos"])
             self.assertTrue(list((root / "dist/release").glob("*.dmg")))
             self.assertTrue(list((root / "dist/release").glob("*.app.zip.sha256")))
+
+    def test_outputs_land_in_dist_when_run_from_another_directory(self):
+        root, result, calls = self.run_release(dist="out", cwd="elsewhere")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in ["local-image-2.0.0-alpha.1-macos-arm64.pkg.sha256", "local-image-2.0.0-alpha.1-macos-arm64.dmg.sha256",
+                     "local-image-macos-arm64.app.zip.sha256"]:
+            self.assertTrue((root / "out" / name).is_file(), name)
 
     @staticmethod
     def secrets():

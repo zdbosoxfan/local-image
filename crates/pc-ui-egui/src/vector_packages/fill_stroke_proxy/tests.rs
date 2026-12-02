@@ -255,49 +255,12 @@ fn toolbar46_registered_icon_alpha_and_styles_at_16_20_40() {
     }
 }
 #[test]
-fn toolbar46_contact_sheet_original_artwork() {
-    let _gpu_gate = crate::gpu_test_support::lock();
-    // Actual resvg 16/20/40px output on dark/light: colour (family tint), then monochrome. No GPU or window.
-    let mut sheet = image::RgbaImage::from_pixel(1080, li_ui_kit::vector_icon_data::ICONS.len() as u32 * 68, image::Rgba([31, 32, 35, 255]));
-    for (row, (tool, name, mono)) in li_ui_kit::vector_icon_data::ICONS.iter().enumerate() {
-        label(&mut sheet, 4, row as u32 * 68 + 26, tool, 1);
-        for (i, (size, bg, colour)) in
-            [16, 20, 40].into_iter().flat_map(|size| [(size, 30, true), (size, 240, true), (size, 30, false), (size, 240, false)]).enumerate()
-        {
-            let icon = if bg < 128 { egui::Color32::from_gray(222) } else { egui::Color32::from_gray(52) };
-            let ink = if colour { li_ui_kit::color_icons::tint(name, icon, bg < 128) } else { icon };
-            let svg = String::from_utf8_lossy(mono).replace("currentColor", &format!("#{:02x}{:02x}{:02x}", ink.r(), ink.g(), ink.b()));
-            let im = egui_extras::image::load_svg_bytes_with_size(svg.as_bytes(), egui::load::SizeHint::Width(size), &Default::default()).unwrap();
-            let raw: Vec<_> = im.pixels.iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
-            let icon = image::RgbaImage::from_raw(size, size, raw).unwrap();
-            let mut tile = image::RgbaImage::from_pixel(60, 60, image::Rgba([bg, bg, bg, 255]));
-            image::imageops::overlay(&mut tile, &icon, i64::from((60 - size) / 2), i64::from((60 - size) / 2));
-            image::imageops::overlay(&mut sheet, &tile, (i * 64 + 240) as i64, (row * 68 + 4) as i64);
-        }
-    }
-    sheet.save(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/vector-tool-icons.png")).unwrap();
-}
-
-#[test]
 fn toolbar46_gpu_full_app_proxy_keys_icon_upload_and_pixel_parity() {
     let _gpu_gate = crate::gpu_test_support::lock();
     use eframe::{egui_wgpu, wgpu};
     let mut create = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    create.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
-    create.native_adapter_selector = Some(Arc::new(|adapters, _| {
-        adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == wgpu::Backend::Metal && i.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    i.name.contains("RTX 5090") && i.backend == wgpu::Backend::Vulkan && i.device_type == wgpu::DeviceType::DiscreteGpu
-                }
-            })
-            .cloned()
-            .ok_or_else(|| "Requires RTX 5090 / Vulkan / discrete".into())
-    }));
+    create.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
+    create.native_adapter_selector = Some(Arc::new(|adapters, _| li_testkit::gpu::select_adapter(adapters)));
     let mut setup = egui_wgpu::WgpuSetup::CreateNew(create);
     crate::gpu_canvas::use_adapter_limits_with(&mut setup, |adapter| {
         assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(adapter), wgpu::TextureFormat::Rgba32Float);
@@ -317,14 +280,12 @@ fn toolbar46_gpu_full_app_proxy_keys_icon_upload_and_pixel_parity() {
             );
         h.run_steps(6);
         assert!(h.state().gpu_active());
-        #[cfg(not(target_os = "macos"))]
-        assert!(h.state().perf.gpu_info.adapter.contains("RTX 5090"));
         // This gate intentionally fails on a widget-only branch: the real shell must be wired.
         h.get_by_label("Vector persona").click();
         h.run_steps(3);
         h.get_by_label("Active fill");
         for (_, name, _) in li_ui_kit::vector_icon_data::ICONS {
-            assert!(li_ui_kit::color_icons::exists(name) && li_ui_kit::mono_tool_icons::exists(name), "00 must register {name} in both runtime loaders");
+            assert!(li_ui_kit::color_icons::exists(name) && li_ui_kit::mono_tool_icons::exists(name), "{name} must be registered in both runtime icon loaders");
         }
         h.state_mut()
             .run("shape.create", serde_json::json!({"kind":"rect","rect":[12,12,40,32],"fill":"#ff0000","stroke":{"color":"#0000ff","width":3.}}))
@@ -362,7 +323,7 @@ fn toolbar46_gpu_full_app_proxy_keys_icon_upload_and_pixel_parity() {
         assert!(original_pigments[0] > 100 && preview_pigments[1] > 100);
         assert!(
             preview_pigments[0] < original_pigments[0] && preview_pigments[1] > original_pigments[1],
-            "red fill must become blue through 00's detached canvas provider"
+            "red fill must become blue through the detached canvas provider"
         );
         h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
         h.run_steps(3);
@@ -439,86 +400,13 @@ fn toolbar46_frozen_pixel_menu_keys_and_all_chords_parse() {
     }
 }
 
-fn glyph(ch: char) -> [u8; 7] {
-    match ch.to_ascii_lowercase() {
-        'a' => [14, 17, 17, 31, 17, 17, 17],
-        'b' => [30, 17, 17, 30, 17, 17, 30],
-        'c' => [14, 17, 16, 16, 16, 17, 14],
-        'd' => [30, 17, 17, 17, 17, 17, 30],
-        'e' => [31, 16, 16, 30, 16, 16, 31],
-        'f' => [31, 16, 16, 30, 16, 16, 16],
-        'g' => [14, 17, 16, 23, 17, 17, 14],
-        'h' => [17, 17, 17, 31, 17, 17, 17],
-        'i' => [14, 4, 4, 4, 4, 4, 14],
-        'j' => [7, 2, 2, 2, 2, 18, 12],
-        'k' => [17, 18, 20, 24, 20, 18, 17],
-        'l' => [16, 16, 16, 16, 16, 16, 31],
-        'm' => [17, 27, 21, 21, 17, 17, 17],
-        'n' => [17, 25, 21, 19, 17, 17, 17],
-        'o' => [14, 17, 17, 17, 17, 17, 14],
-        'p' => [30, 17, 17, 30, 16, 16, 16],
-        'q' => [14, 17, 17, 17, 21, 18, 13],
-        'r' => [30, 17, 17, 30, 20, 18, 17],
-        's' => [15, 16, 16, 14, 1, 1, 30],
-        't' => [31, 4, 4, 4, 4, 4, 4],
-        'u' => [17, 17, 17, 17, 17, 17, 14],
-        'v' => [17, 17, 17, 17, 17, 10, 4],
-        'w' => [17, 17, 17, 21, 21, 21, 10],
-        'x' => [17, 17, 10, 4, 10, 17, 17],
-        'y' => [17, 17, 10, 4, 4, 4, 4],
-        'z' => [31, 1, 2, 4, 8, 16, 31],
-        '0' => [14, 17, 19, 21, 25, 17, 14],
-        '1' => [4, 12, 4, 4, 4, 4, 14],
-        '2' => [14, 17, 1, 2, 4, 8, 31],
-        '3' => [30, 1, 1, 14, 1, 1, 30],
-        '4' => [2, 6, 10, 18, 31, 2, 2],
-        '5' => [31, 16, 16, 30, 1, 1, 30],
-        '6' => [14, 16, 16, 30, 17, 17, 14],
-        '7' => [31, 1, 2, 4, 8, 8, 8],
-        '8' => [14, 17, 17, 14, 17, 17, 14],
-        '9' => [14, 17, 17, 15, 1, 1, 14],
-        '-' => [0, 0, 0, 31, 0, 0, 0],
-        '/' => [1, 2, 2, 4, 8, 8, 16],
-        _ => [0; 7],
-    }
-}
-
-fn label(sheet: &mut image::RgbaImage, x: u32, y: u32, text: &str, scale: u32) {
-    for (i, ch) in text.chars().enumerate() {
-        for (row, bits) in glyph(ch).iter().enumerate() {
-            for col in 0..5 {
-                if bits & (1 << (4 - col)) != 0 {
-                    for dy in 0..scale {
-                        for dx in 0..scale {
-                            sheet.put_pixel(x + (i as u32 * 6 + col) * scale + dx, y + row as u32 * scale + dy, image::Rgba([218, 222, 231, 255]));
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 #[test]
 fn toolbar46_gpu_upload_every_vector_icon_and_switch_styles() {
     let _gpu_gate = crate::gpu_test_support::lock();
     use eframe::{egui_wgpu, wgpu};
     let mut create = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    create.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
-    create.native_adapter_selector = Some(Arc::new(|adapters, _| {
-        adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == wgpu::Backend::Metal && i.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    i.name.contains("RTX 5090") && i.backend == wgpu::Backend::Vulkan && i.device_type == wgpu::DeviceType::DiscreteGpu
-                }
-            })
-            .cloned()
-            .ok_or_else(|| "Requires RTX 5090 / Vulkan / discrete".into())
-    }));
+    create.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
+    create.native_adapter_selector = Some(Arc::new(|adapters, _| li_testkit::gpu::select_adapter(adapters)));
     let mut setup = egui_wgpu::WgpuSetup::CreateNew(create);
     crate::gpu_canvas::use_adapter_limits_with(&mut setup, |a| {
         assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(a), wgpu::TextureFormat::Rgba32Float);
@@ -628,4 +516,21 @@ fn review_additional_proxy_edits_only_selected_gradient_stop() {
     assert_eq!(appearance(&h), expected);
     assert!(h.session.undo());
     assert_eq!(appearance(&h), before);
+}
+#[test]
+fn paint_colour_hex_rejects_a_sign() {
+    let _gpu_gate = crate::gpu_test_support::lock();
+    let mut h = harness();
+    h.run_steps(3);
+    h.get_by_label("Colour").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Paint colour hex").focus();
+    h.run_steps(1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Paint colour hex").type_text("+fffff");
+    h.run_steps(2);
+    h.get_by_label("Apply paint colour").click();
+    h.run_steps(3);
+    assert_eq!(current(&appearance(h.state()), ActivePaint::Fill), Some(Fill::Solid(Color::rgb(1., 0., 0.))));
+    assert!(h.state().proxy.colour_open, "the colour editor closed as if the hex was applied");
 }

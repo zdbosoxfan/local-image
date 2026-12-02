@@ -16,6 +16,7 @@
 
 use lightcraft_sysmem::jobs::Interrupt;
 pub mod read;
+pub mod trash;
 use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};

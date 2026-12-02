@@ -21,7 +21,7 @@ the independent sorted-quantile oracle: the two short cases, three large sizes �
 distributions, and seven compacted brightness counts, with poisoned unused storage. They
 differ only in adapter admission.
 
-**All seven physical gates below are required final acceptance on the exact release candidate.**
+**All twenty-one physical gates below are required final acceptance on the exact release candidate.**
 Their `ignore` attributes schedule them explicitly; they do not waive coverage. Hosted CI
 success is insufficient for release acceptance. Run them serially on the approved RTX 5090
 machine, using the existing isolated validation profile and persistent target/toolchain,
@@ -29,9 +29,12 @@ with other builds, GPU tests and inference idle. Preserve source manifests, comm
 adapter logs. Each command must report exactly one test passed, no skipped test, and no
 unexpected fallback. Record RTX 5090, Vulkan and DiscreteGpu identity; do not infer hardware
 from environment flags. These are numerical/correctness gates, not performance measurements.
+The GPU gates share one adapter check (`li_testkit::gpu`): a hardware Vulkan adapter (Metal on
+macOS), discrete before integrated, never a software one. `LI_GPU_TEST_ADAPTER` makes them
+insist on one card by name.
 
 ```sh
-export LC_REQUIRE_GPU=1 LOCAL_IMAGE_REQUIRE_GPU=1 LIGHTCRAFT_GPU=1
+export LC_REQUIRE_GPU=1 LOCAL_IMAGE_REQUIRE_GPU=1 LIGHTCRAFT_GPU=1 LI_GPU_TEST_ADAPTER="RTX 5090"
 export LOCAL_IMAGE_GPU_BACKEND=vulkan WGPU_BACKEND=vulkan
 export CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=1
 
@@ -60,9 +63,59 @@ cargo +1.98.1 test --offline --frozen -p photocraft-gpu --test scaled_view \
 
 The haze gate asserts a non-CPU adapter and acquires only a production device.
 Invoking it without physical hardware must fail. The denoiser graph tests require no model
-downloads. The separately existing `ai_denoise_real_models_match_tract_on_5090` keeps its
+downloads. The separately existing `ai_denoise_real_models_match_tract_on_hardware` keeps its
 original pinned-model prerequisite and opt-in schedule; it is not included by a broad
 `--ignored` command here.
+
+The other fourteen gates drive the full offscreen Photocraft app (real pointer input, live
+view textures) against independent CPU oracles. Their harness asserts the shared adapter check
+with Rgba32Float accumulation and f16 canvas support; a Mac's Metal adapter passes it, which is
+useful for local checks but is not acceptance. Run
+them in the same environment, one test per command:
+
+```sh
+for t in \
+  scaled_full_app_rtx5090_parity_2_4_8x_hidpi_flip_and_warm_cache \
+  scaled_full_app_actual_pan_zoom_pointer_events \
+  scaled_full_app_node_drag_preview_release_and_cancel_rtx5090 \
+  scaled_full_app_display_p3_and_float_hdr_texture_rtx5090 \
+  scaled_compositor_reuses_pipelines_across_zoom_buckets \
+  closed_secondary_views_release_scaled_resources_and_restore_budget \
+  scaled_compositor_reuses_pipelines_across_viewport_aprons \
+  scaled_projection_refusal_is_memoized_only_for_exact_source_and_view \
+  scaled_pipeline_refusal_keeps_correct_cpu_rendering_without_repeated_construction \
+  rotated_presentation_rtx5090_raster_proxy_and_live_move_keep_pixels_and_coverage \
+  rotated_scaled_projection_covers_inverse_viewport_corners \
+  rotated_shadow_rtx5090_preserves_interior_and_screen_down_light \
+  rotate_view_full_app_rtx5090_pointer_angle_pixels_and_reset
+do
+  cargo +1.98.1 test --offline --frozen -p photocraft-ui-egui --lib "gpu_canvas::view_tests::$t" \
+    -- --ignored --exact --nocapture --test-threads=1 || break
+done
+cargo +1.98.1 test --offline --frozen -p photocraft-ui-egui --lib \
+  direct_select::tests::node_full_app_gpu_drag_preview_release_escape_pixels_rtx5090 \
+  -- --ignored --exact --nocapture --test-threads=1
+```
+
+The same module holds one release acceptance benchmark, outside the twenty-one gates: on a
+6000x4000 document with 500 shapes, the warm median frame while dragging a node must stay under
+16 ms. It refuses to run in a debug build. Run it on the same machine before a release
+candidate ships:
+
+```sh
+cargo +1.98.1 test --offline --frozen --release -p photocraft-ui-egui --lib \
+  gpu_canvas::view_tests::scaled_release_6000x4000_500_shapes_node_pointer_frames_rtx5090 \
+  -- --ignored --exact --nocapture --test-threads=1
+```
+
+The editor's tool-icon gate uploads the SVG tool icons through egui-wgpu at 1x and 2x, switches
+icon styles and clicks the real tool buttons. Run it in the same environment:
+
+```sh
+cargo +1.98.1 test --offline --frozen -p photocraft-ui-egui --lib \
+  tool_icon_tests::gpu_tool_icons_upload_and_switch_styles_on_hardware \
+  -- --ignored --exact --nocapture --test-threads=1
+```
 
 ## Linux PDF-raster containment gates
 
@@ -102,6 +155,38 @@ cargo test --locked -p lightcraft-engine --lib tests_xmp::dng_export_compression
   -- --ignored --exact
 ```
 
+## Library and Develop app gates
+
+These ignored `lightcraft-ui-egui` tests drive the whole headless app on a physical GPU and fail
+without one. Run them serially on the RTX 5090 machine with the environment of the physical gates
+above before a release candidate ships; each command must report exactly one test passed. The
+layer-drag gate also needs `LC_DEVELOP_A_RAW` (a raw of at least 45 MP) and asserts a 16.7 ms UI
+frame; the AI Denoise gate needs `LOCAL_IMAGE_DENOISE_RAW` (a raw) and `LOCAL_IMAGE_DENOISE_MODELS`
+(the model cache). On macOS they accept a hardware Metal adapter.
+
+```sh
+cargo test --locked -p lightcraft-ui-egui --lib \
+  tests_develop_a::develop_a_layer_drag_interactive_gpu_budget \
+  -- --ignored --exact --nocapture --test-threads=1
+cargo test --locked -p lightcraft-ui-egui --lib \
+  tests_develop_a::develop_gpu_pressure_recovery_slider_remains_responsive \
+  -- --ignored --exact --nocapture --test-threads=1
+cargo test --locked -p lightcraft-ui-egui --lib \
+  library_safety_tests::safety_proof_sheet_gpu_quality_and_interactive_timing \
+  -- --ignored --exact --nocapture --test-threads=1
+cargo test --locked -p lightcraft-ui-egui --lib \
+  tests_masking::dsfix_gpu_stack_preserves_background_range_overlay \
+  -- --ignored --exact --nocapture --test-threads=1
+cargo test --locked -p lightcraft-ui-egui --lib \
+  tests_ai::ai_denoise_real_app_preview_and_strength_latency \
+  -- --ignored --exact --nocapture --test-threads=1
+```
+
+Three tests in the ordinary `-p lightcraft-ui-egui` run also need an adapter and fail without one:
+`tool_icon_tests::library_shutdown_waits_for_kernel_warm_up_even_without_a_photo`,
+`render::thumbnail_tests::full_size_renders_take_their_turn_on_the_gpu` and
+`tests_slider_speed::develop_slider_gpu_step_timings`.
+
 ## Tone equalizer diagnostic dump (not a gate)
 
 `native_toneeq_extreme_fixture_dump` renders the extreme-tone fixture of
@@ -137,6 +222,15 @@ external-tracer references:
 ```sh
 cargo test --locked -p pc-trace --test it \
   regenerate::regenerate_competitor_references -- --ignored --exact
+```
+
+The ONNX Runtime comparison needs an ONNX Runtime library and the official mask models, neither
+in the repository. Run it by hand on each platform's providers (Core ML on a Mac, CUDA on Linux)
+when `crates/li-seg/src/ort.rs` or a mask model changes (`docs/DEVELOPMENT.md`, ONNX Runtime):
+
+```sh
+LOCAL_IMAGE_ORT_DYLIB=<libonnxruntime> LI_SEG_TEST_MODELS=<models folder> cargo test --locked -p li-seg --lib \
+  tests::onnx_runtime_masks_match_tract -- --ignored --exact --nocapture
 ```
 
 ## Historical hardware results
@@ -289,12 +383,12 @@ the storage-buffer limit, only haze preparation runs on the CPU inside the GPU r
 
 ## Primary sliders (2026-10-09; native revision)
 
-Highlights/Shadows A and B, Whites/Blacks, LLF Clarity modes, sensor-pixel
+LI Tone Highlights/Shadows, Whites/Blacks, LLF Clarity modes, sensor-pixel
 Texture/Structure, UCS22 colour balance/equalizer/B&W, Skin Tone and layer CAT
 now use native WGSL compute passes. The former full-image CPU primary readback,
 processing and upload are removed. Defaults and zero primary controls dispatch
 no primary kernels, including colour picks/modes with neutral strengths.
-Device caches retain amount-independent LI Tone response fields, EIGF bases,
+Device caches retain amount-independent LI Tone response fields,
 Clarity coefficients, detail bands, equalizer guidance and Skin Tone low fields.
 Cached slider timings are included in the 24 MP bench; cache memory is counted.
 
@@ -305,9 +399,9 @@ native filter numerics, HDR renders, odd preview resampling, clipping, layers,
 cache edits, skin movement and zero dispatches; production rejects software adapters.
 This does not measure RTX performance or replace hardware equivalence testing.
 
-`equivalence.rs` still covers both HS candidates, clipping metadata, preview/full
-sizes, all Clarity modes, Texture/Structure, grading + mixer, Skin Tone, layers,
-A→B→A and the tone-equalizer overlay (now native; see below). Mean <0.5 LSB and max <=3 LSB are unchanged.
+`equivalence.rs` still covers Highlights/Shadows cold and cached, clipping metadata, preview/full
+sizes, all Clarity modes, Texture/Structure, grading + mixer, Skin Tone, layers
+and the tone-equalizer overlay (now native; see below). Mean <0.5 LSB and max <=3 LSB are unchanged.
 `toolset.rs` retains the original 6000×4000 rows and adds primary identity and
 cached single-slider drags. `LC_PRIMARY_BENCH_ONLY=1` includes typical edit too.
 Targets for the RTX 5090 release run: typical <=~200 ms, primary increment <=~100 ms,

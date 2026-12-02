@@ -200,14 +200,6 @@ fn pick_best(cat: &Catalog, run: &[(i64, PhotoId)], sharp: &HashMap<PhotoId, f32
     best.1
 }
 
-/// The photos to export: the best of each burst, or every photo, in burst order.
-pub fn export_ids(bursts: &[Burst], mode: BurstExport) -> Vec<PhotoId> {
-    match mode {
-        BurstExport::BestOnly => bursts.iter().map(|b| b.best).collect(),
-        BurstExport::All => bursts.iter().flat_map(|b| b.photos.iter().copied()).collect(),
-    }
-}
-
 /// Groups from cached embeddings and sharpness only, so the model is never loaded.
 pub fn for_session(session: &mut crate::Session, ids: &[PhotoId], strictness: BurstStrictness) -> Result<Vec<Burst>, String> {
     let (model, dim) = session.smart.selected();
@@ -366,16 +358,6 @@ mod tests {
     }
 
     #[test]
-    fn export_modes() {
-        let (c, ids) = cat(&[(Some("2026-04-01T10:00:00"), 0), (Some("2026-04-01T10:00:01"), 0), (Some("2026-04-01T12:00:00"), 0)]);
-        let e = vec![Some(at(0.0)); 3];
-        let sh: HashMap<_, _> = [(ids[1], 5.0)].into();
-        let g = group(&c, &ids, &e, &sh, BurstStrictness::Normal);
-        assert_eq!(export_ids(&g, BurstExport::BestOnly), vec![ids[1], ids[2]]);
-        assert_eq!(export_ids(&g, BurstExport::All), vec![ids[0], ids[1], ids[2]]);
-    }
-
-    #[test]
     fn deterministic_under_permutation_and_covers_every_id() {
         let specs: Vec<(Option<&str>, u8)> = vec![
             (Some("2026-04-01T10:00:00"), 1),
@@ -436,20 +418,19 @@ mod tests {
         let big = checker(600, 8);
         assert!(sharpness(&big) > sharpness(&box_blur(&big, 3)));
     }
-}
 
-#[cfg(test)]
-#[test]
-fn final_burst_blur_keeps_sharpness_order() {
-    let sharp = li_raster::Rgba8::from_fn(48, 32, |x, y| {
-        let v = if (x / 4 + y / 4).is_multiple_of(2) { 235 } else { 20 };
-        [v, v, v, 255]
-    });
-    let mut samples: Vec<f32> = sharp.data.iter().map(|p| f32::from(p[0])).collect();
-    li_raster::blur::box_blur_n(&mut samples, sharp.width, sharp.height, 1, 2);
-    let soft = li_raster::Rgba8::from_fn(sharp.width, sharp.height, |x, y| {
-        let v = samples[y * sharp.width + x] as u8;
-        [v, v, v, 255]
-    });
-    assert!(sharpness(&sharp) > sharpness(&soft));
+    #[test]
+    fn sharpness_ranks_a_non_square_sharp_image_above_its_blur() {
+        let sharp = li_raster::Rgba8::from_fn(48, 32, |x, y| {
+            let v = if (x / 4 + y / 4).is_multiple_of(2) { 235 } else { 20 };
+            [v, v, v, 255]
+        });
+        let mut samples: Vec<f32> = sharp.data.iter().map(|p| f32::from(p[0])).collect();
+        li_raster::blur::box_blur_n(&mut samples, sharp.width, sharp.height, 1, 2);
+        let soft = li_raster::Rgba8::from_fn(sharp.width, sharp.height, |x, y| {
+            let v = samples[y * sharp.width + x] as u8;
+            [v, v, v, 255]
+        });
+        assert!(sharpness(&sharp) > sharpness(&soft));
+    }
 }

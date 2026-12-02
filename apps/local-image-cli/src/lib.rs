@@ -106,7 +106,7 @@ struct Args {
 }
 
 /// A subcommand: the flags it reads (taking a value, or given bare) and what it runs. A flag
-/// outside these is a usage error, so a typo such as `--fromat` can't be silently ignored (#423).
+/// outside these is a usage error, so a typo such as `--fromat` can't be silently ignored.
 struct Subcommand {
     name: &'static str,
     values: &'static [&'static str],
@@ -251,27 +251,24 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         }
         _ => {}
     }
-    // `library <action>` names a two-word subcommand.
+    // `library <action>` and `ai <action>` name two-word subcommands.
     let (name, rest) = match (cmd.as_str(), args.get(1)) {
         ("library" | "ai", Some(action)) if !action.starts_with('-') => (format!("{cmd} {action}"), &args[2..]),
         _ => (cmd.clone(), &args[1..]),
     };
-    if name == "ai" {
-        let help = matches!(args.get(1).map(String::as_str), Some("--help" | "-h"));
-        if help {
+    if name == "library" || name == "ai" {
+        if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) {
             let _ = write!(out, "{USAGE}");
             return 0;
         }
-        let _ = writeln!(err, "error: ai needs an action: doctor\n\n{USAGE}");
-        return 2;
-    }
-    if name == "library" {
-        let help = matches!(args.get(1).map(String::as_str), Some("--help" | "-h"));
-        if help {
-            let _ = write!(out, "{USAGE}");
-            return 0;
-        }
-        let _ = writeln!(err, "error: library needs an action: import, develop, export, snapshot, run or commands\n\n{USAGE}");
+        let prefix = format!("{name} ");
+        let actions: Vec<&str> = SUBCOMMANDS.iter().filter_map(|s| s.name.strip_prefix(prefix.as_str())).collect();
+        let actions = match actions.split_last() {
+            Some((last, [])) => (*last).to_owned(),
+            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+            None => String::new(),
+        };
+        let _ = writeln!(err, "error: {name} needs an action: {actions}\n\n{USAGE}");
         return 2;
     }
     let Some(sub) = SUBCOMMANDS.iter().find(|s| s.name == name) else {
@@ -334,6 +331,11 @@ fn warn_all(err: &mut dyn Write, ws: &[String]) {
     for w in ws {
         let _ = writeln!(err, "warning: {w}");
     }
+}
+
+/// The `warnings` of an engine open or save result; none when they are missing or not strings.
+fn warnings(result: &Value) -> Vec<String> {
+    serde_json::from_value(result["warnings"].clone()).unwrap_or_default()
 }
 
 fn automation_workspace(args: &Args) -> Result<AuthorizedWorkspace, String> {
@@ -414,8 +416,7 @@ fn run_cmds(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
                 refuse_overwriting_input(a, file, dest)?;
             }
             let o = h.open(Path::new(file)).map_err(|e| e.to_string())?;
-            let ws: Vec<String> = serde_json::from_value(o["warnings"].clone()).unwrap_or_default();
-            warn_all(err, &ws);
+            warn_all(err, &warnings(&o));
         }
         ([], Some(new)) => {
             let p: Value = serde_json::from_str(new).map_err(|e| format!("bad --new JSON: {e}"))?;
@@ -433,15 +434,14 @@ fn run_cmds(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
     }
     if let Some(o) = a.get("--out") {
         let r = h.save(None, Some(Path::new(o)), a.get("--format"), &opts).map_err(|e| e.to_string())?;
-        let ws: Vec<String> = serde_json::from_value(r["warnings"].clone()).unwrap_or_default();
-        warn_all(err, &ws);
+        warn_all(err, &warnings(&r));
     }
     Ok(())
 }
 
 /// Parse an actions file: the steps of a recorded action or a droplet (`[id, params]` pairs,
 /// `{"command": id, "params": {…}}` objects or bare ids; `"id"` is accepted for `"command"`), as a
-/// list or wrapped in `{"actions": […]}`, `{"steps": […]}` or a droplet (#489).
+/// list or wrapped in `{"actions": […]}`, `{"steps": […]}` or a droplet.
 pub fn parse_actions(text: &str) -> Result<Vec<(String, Value)>, String> {
     let v: Value = serde_json::from_str(text).map_err(|e| format!("actions JSON: {e}"))?;
     photocraft_engine::automate_cmds::parse_action(v.get("actions").unwrap_or(&v), "batch --actions").map_err(|e| e.to_string())
@@ -478,7 +478,7 @@ fn batch(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
     let date = photocraft_engine::batch::Date::today();
     let stop_on_error = a.has("--stop-on-error");
     // Results are saved as `<out>/<stem>.<ext>` by default, so an `--out` that is the `--in`
-    // folder would replace the originals (#492).
+    // folder would replace the originals.
     if !a.has("--in-place") && same_dir(&in_dir, &out_dir) {
         return Err(format!(
             "--out {} is the --in folder, so the results would replace the originals: choose another --out folder, or pass --in-place to overwrite them",
@@ -505,7 +505,7 @@ fn batch(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
     let mut failures = Vec::new();
     let mut skipped = 0;
     let mut written = photocraft_engine::file_cmds::OutputClaims::default();
-    // `--format .jpg` names outputs `<stem>.jpg`, as `--format jpg` does (#490).
+    // `--format .jpg` names outputs `<stem>.jpg`, as `--format jpg` does.
     let format = a.get("--format").map(|f| f.strip_prefix('.').unwrap_or(f));
     for (i, (input, sub)) in inputs.iter().enumerate() {
         let ext = format.map(str::to_owned).unwrap_or_else(|| {
@@ -526,7 +526,7 @@ fn batch(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
                 h.command_run(id, p.clone()).map_err(|e| format!("`{id}`: {e}"))?;
             }
             let r = h.save(None, Some(&target), Some(&ext), &opts).map_err(|e| e.to_string())?;
-            Ok(serde_json::from_value(r["warnings"].clone()).unwrap_or_default())
+            Ok(warnings(&r))
         })();
         match r {
             Ok(ws) => {
@@ -638,15 +638,14 @@ fn droplet(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
     if errors.is_empty() { Ok(()) } else { Err(format!("{} file(s) failed", errors.len())) }
 }
 
-fn commands(a: &Args, out: &mut dyn Write) -> R {
-    let h = Headless::new();
-    let list = h.command_list();
+/// `commands` and `library commands`: one line per command (id, label, menu path), or the
+/// entries as JSON; `--filter` keeps those whose id or label contains the text, ignoring case.
+fn print_command_list(list: &Value, a: &Args, out: &mut dyn Write) -> R {
     let needle = a.get("--filter").map(str::to_lowercase);
     let items: Vec<&Value> = list
         .as_array()
-        .map(|v| v.iter().collect::<Vec<_>>())
-        .unwrap_or_default()
         .into_iter()
+        .flatten()
         .filter(|c| {
             needle.as_ref().is_none_or(|n| format!("{} {}", c["id"].as_str().unwrap_or(""), c["label"].as_str().unwrap_or("")).to_lowercase().contains(n))
         })
@@ -659,6 +658,10 @@ fn commands(a: &Args, out: &mut dyn Write) -> R {
         writeln!(out, "{:<44} {:<32} {}", c["id"].as_str().unwrap_or(""), c["label"].as_str().unwrap_or(""), menu).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+fn commands(a: &Args, out: &mut dyn Write) -> R {
+    print_command_list(&Headless::new().command_list(), a, out)
 }
 
 fn serve(a: &Args, err: &mut dyn Write) -> R {
@@ -883,25 +886,7 @@ fn library_run(a: &Args, out: &mut dyn Write) -> R {
 }
 
 fn library_commands(a: &Args, out: &mut dyn Write) -> R {
-    let lib = LibraryHeadless::trusted_local();
-    let list = lib.command_list();
-    let needle = a.get("--filter").map(str::to_lowercase);
-    let items: Vec<&Value> = list
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|c| {
-            needle.as_ref().is_none_or(|n| format!("{} {}", c["id"].as_str().unwrap_or(""), c["label"].as_str().unwrap_or("")).to_lowercase().contains(n))
-        })
-        .collect();
-    if a.has("--json") {
-        return print_json(out, &Value::Array(items.into_iter().cloned().collect()), false);
-    }
-    for c in items {
-        let menu = c["menu"].as_array().map(|m| m.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" > ")).unwrap_or_default();
-        writeln!(out, "{:<44} {:<32} {}", c["id"].as_str().unwrap_or(""), c["label"].as_str().unwrap_or(""), menu).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    print_command_list(&LibraryHeadless::trusted_local().command_list(), a, out)
 }
 
 #[cfg(test)]
@@ -929,6 +914,23 @@ mod tests {
         assert!(!out.contains("photocraft --control"), "{out}");
         for exit in ["2 on a usage error", "3 when ComfyUI is not reachable", "130 when verification is cancelled"] {
             assert!(out.contains(exit), "missing {exit:?}: {out}");
+        }
+    }
+
+    /// `library` and `ai` without an action are usage errors naming the actions they take;
+    /// with `--help` they print the usage.
+    #[test]
+    fn a_command_group_without_an_action_lists_its_actions() {
+        let (code, _, err) = cli(&["library"]);
+        assert_eq!(code, 2);
+        assert!(err.starts_with("error: library needs an action: import, develop, export, snapshot, run or commands\n\n"), "{err}");
+        let (code, _, err) = cli(&["ai", "--json"]);
+        assert_eq!(code, 2);
+        assert!(err.starts_with("error: ai needs an action: doctor\n\n"), "{err}");
+        for group in ["library", "ai"] {
+            let (code, out, _) = cli(&[group, "-h"]);
+            assert_eq!(code, 0);
+            assert_eq!(out, USAGE);
         }
     }
 

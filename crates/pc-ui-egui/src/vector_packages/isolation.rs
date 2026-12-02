@@ -2,7 +2,7 @@
 //! the document. Original GPL-3.0-or-later code, based on the official isolation workflows.
 use crate::view_modes;
 use egui::{Context, Key, PointerButton, Response, Ui};
-use photocraft_doc::{DocId, Document, LayerId};
+use photocraft_doc::{DocId, LayerId};
 use photocraft_engine::{
     EngineError, Result, Session,
     vector_packages::isolation::{self as engine, Capture},
@@ -152,7 +152,7 @@ pub fn bar(ui: &mut Ui, session: &mut Session, state: &mut State, text: impl Fn(
     }
     Ok(false)
 }
-/// All selection routes (Layers click/range, canvas, Select All, automation) use this query.
+/// Selects `ids` when all of them lie inside the isolation scope, and refuses otherwise.
 /// It changes only session selection fields, so view actions never alter doc revision.
 pub fn select(session: &mut Session, state: &State, ids: &[LayerId]) -> Result<()> {
     let st = session.active_mut().ok_or(EngineError::NoDocument)?;
@@ -180,7 +180,7 @@ pub struct Bridge {
     scope_generation: Option<u64>,
 }
 fn key() -> egui::Id {
-    egui::Id::new("vector-view-isolation-37")
+    egui::Id::new("vector-view-isolation")
 }
 pub fn bridge(ctx: &Context) -> Bridge {
     ctx.data(|d| d.get_temp(key())).unwrap_or_default()
@@ -228,23 +228,6 @@ pub fn frame(app: &mut crate::PhotocraftApp, ctx: &Context) -> bool {
     b.document = document;
     store(ctx, b);
     owner_changed || document_changed || changed || escaped || toggled || generation_changed
-}
-/// Scope and view preparation are evaluated from the same source document, including
-/// detached gesture previews. Revision/source Arc/dependency generations join view_key in the scaled view.
-pub fn prepare(
-    ctx: &Context,
-    source: &Document,
-    transform: photocraft_geom::Affine,
-    clip: photocraft_geom::Rect,
-    projection: &dyn view_modes::Geometry,
-) -> Result<view_modes::Frame> {
-    let b = bridge(ctx);
-    view_modes::prepare(source, &b.views, b.isolation.scope.scope(source)?, transform, clip, projection)
-}
-/// New objects use the engine insertion-target API (document/group, symbol master local
-/// coordinates, or the compound-path provider); never silently insert at the document root.
-pub fn insertion_target(ctx: &Context, doc: &Document) -> Result<engine::InsertionTarget> {
-    bridge(ctx).isolation.scope.insertion_target(doc)
 }
 #[cfg(test)]
 #[path = "isolation/tests.rs"]

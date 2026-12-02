@@ -189,15 +189,15 @@ fn tiff_f32_output_matches_oracle() {
     assert_eq!(o, img.to_f32_samples().unwrap());
 }
 
-// PngSuite corpus (repo-root corpus/pngsuite/*.png; feature `corpus`, fetched by
-// `cargo xtask corpus --all`; missing = failure)
+// PngSuite corpus (repo-root corpus/pngsuite/*.png; feature `corpus`, copied in by
+// hand; missing = failure)
 
 #[cfg(feature = "corpus")]
 #[test]
 fn pngsuite_corpus_matches_oracle() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/pngsuite");
     let Ok(entries) = std::fs::read_dir(&dir) else {
-        panic!("{} is missing: run `cargo xtask corpus --all`", dir.display());
+        panic!("{} is missing: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", dir.display());
     };
     let mut checked = 0;
     for e in entries.flatten() {
@@ -218,7 +218,7 @@ fn pngsuite_corpus_matches_oracle() {
         }
     }
     eprintln!("pngsuite: {checked} files compared");
-    assert!(checked > 100, "{}: only {checked} PNGs compared: run `cargo xtask corpus --all`", dir.display());
+    assert!(checked > 100, "{}: only {checked} PNGs compared: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", dir.display());
 }
 
 #[test]

@@ -101,26 +101,14 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 ui.painter().circle_filled(c, 7.0, t.accent);
                 ui.painter().text(c, Align2::CENTER_CENTER, active.to_string(), t.semibold(9.5), crate::theme::text_on(t.accent));
             }
-            let fresp = fresp.on_hover_text(if active > 0 {
-                li_i18n::tr_format!("Filter bar — {active} active filter{}", if active == 1 { "" } else { "s" }, active = active)
-            } else {
-                "Filter bar".into()
-            });
+            let fresp = fresp.on_hover_text(filter_tip(active));
             if fresp.clicked() {
                 let _ = app.run("view.filterBar", json!({}));
             }
             // right icons
             let mut x = full.right() - 18.0;
             // saving is failing: the cloud icon turns into a warning until a save succeeds
-            let unsaved = app.session.unsaved().map(|(n, e)| {
-                li_i18n::tr_format!(
-                    "{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.",
-                    if n == 1 { "" } else { "s" },
-                    if n == 1 { "it" } else { "them" },
-                    e = e,
-                    n = n
-                )
-            });
+            let unsaved = app.session.unsaved().map(|(n, e)| unsaved_tip(n, e));
             let cloud_tip = li_i18n::library::t("Library status");
             for (id, icon, tip, cmd) in [
                 ("cloud", Icon::Folder, cloud_tip, ""),
@@ -187,4 +175,30 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             }
             let _ = Align2::CENTER_CENTER;
         });
+}
+
+/// The filter button's tooltip, with how many filters are on.
+pub(crate) fn filter_tip(active: usize) -> String {
+    match active {
+        0 => li_i18n::library::t("Filter bar").into(),
+        1 => li_i18n::tr_format!("Filter bar — {active} active filter", active = active),
+        _ => li_i18n::tr_format!("Filter bar — {active} active filters", active = active),
+    }
+}
+
+/// The library status tooltip while `n` changes are held in memory because saving fails with `e`.
+pub(crate) fn unsaved_tip(n: usize, e: &str) -> String {
+    if n == 1 {
+        li_i18n::tr_format!(
+            "{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.",
+            e = e,
+            n = n
+        )
+    } else {
+        li_i18n::tr_format!(
+            "{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.",
+            e = e,
+            n = n
+        )
+    }
 }

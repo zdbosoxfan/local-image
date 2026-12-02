@@ -1162,7 +1162,7 @@ fn settings_for_source<'a>(
 
 #[cfg(test)]
 #[test]
-fn ds_finding_dust_source_settings_filter_foreign_once() {
+fn source_settings_drop_foreign_ai_spots_and_borrow_when_none_are_foreign() {
     use lightcraft_develop::{AiPatch, DevelopSettings};
     let patch = |source: &str| AiPatch {
         orientation: Default::default(),

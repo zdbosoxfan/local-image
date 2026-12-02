@@ -374,6 +374,17 @@ fn save_layer_projection(
     layer: &photocraft_doc::Layer,
     project: impl FnOnce(&Document) -> Result<Document>,
 ) -> std::result::Result<Option<photocraft_doc::Layer>, String> {
+    bake_layer(document, layer, project).map(Some).map_err(|e| e.to_string())
+}
+
+/// `layer` rendered alone through `project` into raster content. The bake sees the layer
+/// without its compositing envelope (visibility, opacity, blend, clipping, masks, effects,
+/// Blend If); the returned layer keeps that envelope and drops its vector data.
+pub(crate) fn bake_layer(
+    document: &Document,
+    layer: &photocraft_doc::Layer,
+    project: impl FnOnce(&Document) -> Result<Document>,
+) -> Result<photocraft_doc::Layer> {
     let mut isolated = document.clone();
     let mut content = layer.clone();
     content.visible = true;
@@ -386,15 +397,14 @@ fn save_layer_projection(
     content.effects = Default::default();
     content.blend_if = Default::default();
     isolated.layers = vec![content];
-    let projected = project(&isolated).map_err(|e| e.to_string())?;
+    let projected = project(&isolated)?;
     let mut out = layer.clone();
     out.content = LayerContent::Raster(photocraft_compose::flatten_to_surface(&projected, document.pixel_format(), None));
     out.vector = Default::default();
     out.psd_blocks.retain(|(key, _)| !crate::vector_cmds::SHAPE_BLOCKS.contains(&key));
-    Ok(Some(out))
+    Ok(out)
 }
 
-#[path = "vector_integration/save_worker.rs"]
 mod save_worker;
 pub use save_worker::export_document_background;
 

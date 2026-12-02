@@ -79,6 +79,7 @@
 	An export is already running	Экспорт уже выполняется
 	Analyse photos before review	Анализировать фотографии перед просмотром
 	Analysis is already running	Анализ уже выполняется
+	Assisted Culling is already running	Ассистируемый отбор уже выполняется
 	Aperture	Диафрагма
 	Application	Приложение
 	Applies adjustments to just part of the photo.	Применяет корректировки только к части фотографии.
@@ -766,11 +767,9 @@
 	Local Image Help	Справка Local Image
 	Local Image Preset	Пресет Local Image
 	Local Image Presets	Пресеты Local Image
-	Local Image Website	Сайт Local Image
 	Local Image couldn't find where to keep your library.	Local Image не удалось найти место для хранения библиотеки.
 	Local Image couldn't open the library at	Local Image не удалось открыть библиотеку по адресу: 
 	Local Image on GitHub	Local Image на GitHub
-	Local Image website	Сайт Local Image
 	Local Image — Second Window	Local Image — второе окно
 	Local folders	Локальные папки
 	Local library — no cloud account needed	Локальная библиотека — облачная учётная запись не нужна
@@ -1549,7 +1548,6 @@
 	added to the library	добавлено в библиотеку
 	and	и
 	comma, separated	через запятую
-	in the destination. What should the export do?	в месте назначения. Что следует сделать при экспорте?
 	is a raw file (or a format Local Image can't write), so it is never replaced.	является RAW-файлом (или форматом, который Local Image не может записывать), поэтому никогда не заменяется.
 	memory only	только в памяти
 	none	нет
@@ -1598,3 +1596,53 @@
 	Edit settings copied	Настройки редактирования скопированы
 	Remove this face box (undo with Edit ▸ Undo)	Удалить эту рамку лица (отмена: Правка ▸ Отменить)
 	Click to clear these filters	Щёлкните, чтобы сбросить эти фильтры
+	Show the layer list	Показать список слоев
+	Hide the layer list	Скрыть список слоев
+	Delete this layer?	Удалить этот слой?
+	Pick Skin Reference	Выбрать образец кожи
+	Pick a skin tone on the photo to enable	Чтобы включить, выберите тон кожи на фото
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	У 1 фото есть несохраненная работа в Композитинге, которую этот экспорт не включает. Сначала сохраните ее в Композитинге.
+	1 file already exists in the destination. What should the export do?	1 файл уже есть в месте назначения. Что следует сделать при экспорте?
+	Add to Local	Добавить в Local
+	Move Up	Переместить вверх
+	Move Down	Переместить вниз
+	Only while drawing	Только при рисовании
+	Click the object to select it · ⌥-click leaves a part out	Щелкните объект, чтобы выделить его · ⌥-щелчок исключает часть
+	1 sample	1 образец
+	a removed photo	удалённая фотография
+	Generated demo photo	Сгенерированное демо-фото
+	best of its burst	лучший кадр серии
+	in a burst	в серии
+	Smart preview available	Есть смарт-превью
+	Click to restore · double-click to rename	Щелкните, чтобы восстановить · двойной щелчок — переименовать
+	all	все
+	any	любое
+	hours	часов
+	days	дней
+	weeks	недель
+	months	месяцев
+	years	лет
+	true	да
+	false	нет
+	Pick Flag	Флаг отбора
+	Color Label	Цветная метка
+	File Type	Тип файла
+	Has Edits	Есть правки
+	Person	Человек
+	Any Searchable Text	Любой текст для поиска
+	Filename	Имя файла
+	File Format	Формат файла
+	Edit Date	Дата правки
+	ISO Speed	Светочувствительность ISO
+	Focal Length	Фокусное расстояние
+	Has GPS	Есть GPS
+	Focus (assisted culling)	Фокус (ассистируемый отбор)
+	Best of Similar Shots	Лучший из похожих снимков
+	starting…	запуск…
+	Smart previews folder changed	Папка смарт-превью изменена
+	Your photos and edits in it are untouched. You can try again (e.g. after closing another program that has it open or reconnecting its drive), open a different library or create a new one, or continue without a library — then nothing you do is saved.	Ваши фотографии и правки в ней не затронуты. Можно повторить попытку (например, закрыв другую программу, в которой она открыта, или снова подключив её диск), открыть другую библиотеку или создать новую либо продолжить без библиотеки — тогда ничего из сделанного не сохранится.
+	Try Saving Again	Повторить сохранение
+	Quit Anyway	Всё равно выйти
+	Quit with unsaved changes?	Выйти с несохранёнными изменениями?
+	Settings file problem	Проблема с файлом настроек
+	1 photo	1 фото
