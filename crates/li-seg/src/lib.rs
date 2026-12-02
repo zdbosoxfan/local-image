@@ -42,6 +42,7 @@ pub use ort::take_provider;
 pub mod remove;
 pub mod restoration;
 pub mod restoration_graph;
+pub mod retired;
 pub mod sam;
 pub mod sam3;
 mod sky;
@@ -109,6 +110,10 @@ impl Group {
         Group::Remove,
         Group::People,
     ];
+
+    /// The functions behind the Masking panel's AI shapes, which Settings offers to download
+    /// together.
+    pub const MASKING: [Group; 5] = [Group::Subject, Group::Sky, Group::Objects, Group::Depth, Group::People];
 
     pub fn label(self) -> &'static str {
         match self {
