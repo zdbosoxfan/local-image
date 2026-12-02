@@ -847,7 +847,7 @@ impl Session {
                 Ok(Started::Job(jid))
             }
             (Ok(v), None) => {
-                let kept = before.zip(self.active()).is_some_and(|(w, st)| Weak::ptr_eq(&w, &Arc::downgrade(&st.doc)));
+                let kept = before.zip(self.active()).is_some_and(|(w, st)| still_is(&w, st));
                 self.after_command(id, params, spec.journal, kept);
                 Ok(Started::Done(v))
             }
@@ -897,7 +897,7 @@ impl Session {
             Some(d) => {
                 let i =
                     self.documents().iter().position(|st| st.doc.id == *d).ok_or_else(|| EngineError::Other(format!("`{label}`: the document was closed")))?;
-                let unchanged = snapshot.as_ref().is_some_and(|w| self.documents().get(i).is_some_and(|st| Weak::ptr_eq(w, &Arc::downgrade(&st.doc))));
+                let unchanged = snapshot.as_ref().is_some_and(|w| self.documents().get(i).is_some_and(|st| still_is(w, st)));
                 if !unchanged {
                     return Err(EngineError::Other(format!("`{label}`: the document changed while it ran; the result was discarded")));
                 }
@@ -915,7 +915,7 @@ impl Session {
                 .unwrap_or_else(|_| Err(EngineError::Other(format!("`{label}` failed with an internal error (logged); the document is unchanged")))),
             None => Err(EngineError::Other("internal error: job applied twice".into())),
         };
-        let kept = target.and_then(|i| self.docs.get(i)).zip(snapshot.as_ref()).is_some_and(|(st, w)| Weak::ptr_eq(w, &Arc::downgrade(&st.doc)));
+        let kept = target.and_then(|i| self.docs.get(i)).zip(snapshot.as_ref()).is_some_and(|(st, w)| still_is(w, st));
         self.coalesce_request = None;
         self.color_restrict = None;
         // Keep the user's active document unless the job opened a new one.
@@ -992,6 +992,11 @@ pub fn specs() -> Vec<crate::commands::CommandSpec> {
             journal: false,
         },
     ]
+}
+
+/// The document `st` holds is still the one `w` captured: no command has edited it since.
+fn still_is(w: &Weak<Document>, st: &crate::DocState) -> bool {
+    std::ptr::eq(w.as_ptr(), Arc::as_ptr(&st.doc))
 }
 
 #[cfg(test)]
