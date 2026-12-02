@@ -27,7 +27,7 @@
 //! Ported from Greycard's remove (`crates/greycard-ai/src/remove.rs`, `remove/start.rs` and
 //! `remove/scale.rs`, GPL-3.0-or-later, see `docs/PORTS.md`); the model files are its
 //! `registry.rs` `REMOVE` and `REMOVE_FAST`. The weights are under the CreativeML Open RAIL++-M
-//! License with its use restrictions (`licenses/rorem-NOTICE.txt`).
+//! License with its use restrictions (`licenses/rorem-NOTICE.md`, `licenses/rorem-LICENSE.txt`).
 
 use std::path::{Path, PathBuf};
 
