@@ -311,6 +311,14 @@ pub(crate) fn no_sky(shape: &MaskShape) -> bool {
     matches!(shape, MaskShape::Sky { seg: Some(seg), .. } if selects_nothing(seg))
 }
 
+/// Whether `f` is the run of a new Sky (no Pick Sky clicks) that found no sky: the shape is taken
+/// out again when it lands, as [`no_sky`] keeps it from being added when the run is made at once.
+fn no_sky_found(f: &crate::enhance::MaskFill) -> bool {
+    f.new_mask
+        && matches!(&f.shape, MaskShape::Sky { seg: None, hint, exclude } if hint.is_empty() && exclude.is_empty())
+        && matches!(&f.seg, Ok(Some(seg)) if selects_nothing(seg))
+}
+
 /// What `shape` selects, for messages: a People part by its label, a landscape class, else
 /// the kind.
 pub fn shape_name(shape: &MaskShape) -> String {
@@ -561,6 +569,13 @@ impl Session {
                 f.seg.as_ref().ok().cloned().flatten().map(|seg| (f.mask, f.comp, f.new_mask, seg, f.detail.is_empty(), f.provider.clone(), f.secs))
             })
             .collect();
+        let before = self.develop_of(id).unwrap_or_default();
+        let no_sky: Vec<(u32, usize)> = fills
+            .iter()
+            .filter(|f| no_sky_found(f))
+            .filter(|f| before.masks.iter().find(|m| m.id == f.mask).and_then(|m| m.components.get(f.comp)).is_some_and(|c| c.shape == f.shape))
+            .map(|f| (f.mask, f.comp))
+            .collect();
         let (changed, errors) = self.apply_mask_fills(id, fills);
         let d = self.develop_of(id).unwrap_or_default();
         let shape_at = |mask: u32, comp: usize| d.masks.iter().find(|m| m.id == mask).and_then(|m| m.components.get(comp)).map(|c| &c.shape);
@@ -580,6 +595,16 @@ impl Session {
                 let empty = selects_nothing(&seg) && no_detail;
                 Some(Landed { photo: id, mask, comp, name: shape_name(shape), provider, secs, asked, empty })
             })
+            .chain(no_sky.into_iter().map(|(mask, comp)| Landed {
+                photo: id,
+                mask,
+                comp,
+                name: shape_name(&MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] }),
+                provider: None,
+                secs: None,
+                asked: true,
+                empty: true,
+            }))
             .collect();
         (changed, errors, landed, failed)
     }
@@ -594,8 +619,15 @@ impl Session {
         let geometry = mask_geometry(&d);
         let mut d = (*d).clone();
         let (mut changed, mut errors) = (false, Vec::new());
+        let mut no_sky = Vec::new();
         for f in fills {
             if source.as_ref() != Some(&f.source) || raw != f.raw || geometry != f.geometry {
+                continue;
+            }
+            if no_sky_found(&f) {
+                if d.masks.iter().find(|m| m.id == f.mask).and_then(|m| m.components.get(f.comp)).is_some_and(|c| c.shape == f.shape) {
+                    no_sky.push((f.mask, f.comp));
+                }
                 continue;
             }
             let Some(m) = d.masks.iter_mut().find(|m| m.id == f.mask) else { continue };
@@ -621,6 +653,19 @@ impl Session {
                 Err(why) => errors.push(format!("{why}; the mask keeps its estimate")),
             }
         }
+        // a new sky with none in the photo goes (its mask too, when it was the only shape)
+        no_sky.sort_by_key(|&(_, comp)| std::cmp::Reverse(comp));
+        for (mask, comp) in no_sky {
+            let Some(i) = d.masks.iter().position(|m| m.id == mask) else { continue };
+            d.masks[i].components.remove(comp);
+            if d.masks[i].components.is_empty() {
+                d.masks.remove(i);
+                if self.active_mask == Some(mask) {
+                    self.active_mask = None;
+                }
+            }
+            changed = true;
+        }
         if changed && let Err(e) = self.set_develop(id, d, QUICK_LABEL) {
             errors.push(e.to_string());
             changed = false;
@@ -635,12 +680,15 @@ impl Session {
 /// ([`TestMasker::object`]) discs round its clicks and its boxes, a landscape part the
 /// bottom third, Depth a ramp from far at the top to near at the bottom, and a part of people a
 /// disc in the centre, except "shoes", which is found nowhere. `fail` makes the next run fail;
-/// `slow_cpu` makes every CPU estimate too slow to admit ([`Session::cpu_estimate`]).
+/// `slow_cpu` makes every CPU estimate too slow to admit ([`Session::cpu_estimate`]); `no_sky`
+/// finds no sky.
 #[cfg(any(test, feature = "test-masker"))]
 #[derive(Clone, Debug, Default)]
 pub struct TestMasker {
     pub fail: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub slow_cpu: bool,
+    /// The photo has no sky: Sky selects only what Pick Sky clicks add.
+    pub no_sky: bool,
 }
 
 #[cfg(any(test, feature = "test-masker"))]
@@ -670,7 +718,7 @@ impl TestMasker {
             Kind::Sky => {
                 let picks = sky_picks(shape);
                 let near = |x: f32, y: f32, want: bool| picks.iter().any(|(p, adds)| *adds == want && (x - p[0]).hypot(y - p[1]) < 0.05);
-                map(&|x, y| inside((y < 1.0 / 3.0 || near(x, y, true)) && !near(x, y, false)))
+                map(&|x, y| inside(((y < 1.0 / 3.0 && !self.no_sky) || near(x, y, true)) && !near(x, y, false)))
             }
             Kind::Landscape(_) => map(&|_, y| inside(y > 2.0 / 3.0)),
             Kind::Depth => map(&|_, y| 1.0 - y),

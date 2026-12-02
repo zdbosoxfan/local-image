@@ -118,6 +118,22 @@ fn switching_a_component_off_is_one_step_and_an_empty_sky_is_not_added() {
     assert_eq!(masks(&s).len(), 1);
 }
 
+/// In the app a Sky runs in the background: when it finds no sky it is taken out again (its new
+/// mask with it) and reported as found empty.
+#[test]
+fn a_sky_found_empty_in_the_background_is_not_kept() {
+    let mut s = Session::with_test_masker();
+    s.segmenter.background = true;
+    s.test_masker.as_mut().unwrap().no_sky = true;
+    s.execute("mask.add", &json!({"kind": "radial"})).unwrap();
+    let before = masks(&s);
+    s.execute("mask.addComponent", &json!({"kind": "sky", "op": "add"})).unwrap();
+    s.execute("mask.add", &json!({"kind": "sky"})).unwrap();
+    let polled = settle(&mut s);
+    assert_eq!(masks(&s), before);
+    assert_eq!(polled.landed.iter().map(|l| (l.name.as_str(), l.empty)).collect::<Vec<_>>(), [("Sky", true), ("Sky", true)]);
+}
+
 /// A stroke passes over a brush that is switched off: a new brush that is on takes it. A stroke
 /// may name its brush component.
 #[test]
