@@ -10,8 +10,11 @@ use lightcraft_engine::{Session, command_specs};
 use serde_json::{Value, json};
 use std::path::Path;
 
-const DENIED: &[(&str, &str)] =
-    &[("segment.model.download", "downloads the SAM model from the network"), ("library.devices", "scans the owner's mounted camera/card volumes")];
+const DENIED: &[(&str, &str)] = &[
+    ("segment.model.download", "downloads the SAM model from the network"),
+    ("ai.model.download", "downloads on-device models from the network"),
+    ("library.devices", "scans the owner's mounted camera/card volumes"),
+];
 
 fn fresh(root: &Path) -> Session {
     let mut s = Session::new().with_fs();

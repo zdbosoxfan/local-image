@@ -4091,6 +4091,7 @@ dependencies = [
  "ab_glyph",
  "krilla",
  "lensfun",
+ "li-ai",
  "li-color",
  "li-commands",
  "li-fs",

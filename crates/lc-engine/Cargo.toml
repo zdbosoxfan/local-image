@@ -33,6 +33,8 @@ lightcraft-preview = { workspace = true }
 lightcraft-codecs = { workspace = true }
 lightcraft-raw = { workspace = true }
 li-seg = { workspace = true }
+# `ai.model.download`: the app's one verified download of on-device models and its job list.
+li-ai = { workspace = true }
 # Thread priority classes and the shared background pool (smart sort, previews, AI jobs).
 lightcraft-sysmem = { workspace = true }
 lensfun = { workspace = true }

@@ -174,3 +174,33 @@ fn on_device_models_are_listed() {
     assert_eq!((&people["models"][0]["installed"], &people["models"][0]["custom"]), (&json!(false), &json!(false)));
     assert!(s.execute("ai.model.status", &json!({"model": "nope"})).is_err());
 }
+
+/// `ai.model.download` asks for the user's agreement first, and the status and cancel commands
+/// see a download of the model whichever surface started it.
+#[test]
+fn on_device_model_downloads_are_shared_and_cancelled() {
+    use li_ai::download::jobs;
+    let mut s = Session::new();
+    let id = li_seg::sam3::MODEL.id;
+    let e = s.execute("ai.model.download", &json!({"model": id})).unwrap_err().to_string();
+    assert!(e.contains("acknowledged") && e.contains(li_seg::sam3::MODEL.licence), "{e}");
+    assert!(s.execute("ai.model.download", &json!({"model": "nope", "acknowledged": true})).is_err());
+    assert!(s.execute("ai.model.download", &json!({"model": id, "acknowledged": true})).unwrap_err().to_string().contains("no model folder"));
+    assert_eq!(s.execute("ai.model.cancel", &json!({"model": id})).unwrap()["cancelled"], false);
+    // a download another surface started
+    let key = jobs::on_device_key(id);
+    let (ended_tx, ended) = std::sync::mpsc::channel();
+    let work = |ctl: &li_ai::JobControl| {
+        while !ctl.is_cancelled() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        ctl.check()
+    };
+    assert!(jobs::spawn(key.clone(), jobs::Download { done: 7, total: 9, ..Default::default() }, "test-download", work, move || ended_tx.send(()).unwrap()));
+    let download = |s: &mut Session| s.execute("ai.model.status", &json!({"model": id})).unwrap()["models"][0]["download"].clone();
+    assert_eq!(download(&mut s), json!({"running": true, "done": 7, "total": 9, "error": null, "finished": false}));
+    assert_eq!(s.execute("ai.model.cancel", &json!({"model": id})).unwrap()["cancelled"], true);
+    ended.recv().unwrap();
+    assert_eq!(download(&mut s), json!({"running": false, "done": 7, "total": 9, "error": "Cancelled", "finished": true}));
+    jobs::jobs().lock().unwrap().remove(&key);
+}

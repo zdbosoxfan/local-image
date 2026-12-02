@@ -230,6 +230,12 @@ fn find(masks: &mut [Mask], id: u32, c: &str) -> Result<usize> {
     masks.iter().position(|m| m.id == id).ok_or_else(|| bad(c, format!("no mask {id}")))
 }
 
+/// The on-device model `model` names.
+fn on_device_spec(p: &Value, c: &str) -> Result<&'static li_seg::ModelSpec> {
+    let id = str_param(p, "model").ok_or_else(|| bad(c, "missing model"))?;
+    li_seg::spec(id).ok_or_else(|| bad(c, format!("no on-device model `{id}`")))
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(
@@ -977,7 +983,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "On-device Model Status",
             [],
             None,
-            "{model?: id} — the on-device models (all, or one): {models: [{id, label, group, installed, custom, bytes, url, licence, dir}]}; `custom`: a model the user picked serves its group instead",
+            "{model?: id} — the on-device models (all, or one): {models: [{id, label, group, installed, custom, bytes, url, licence, dir, download: {running, done, total, error, finished}?}]}; `custom`: a model the user picked serves its group instead; `download`: the model's last download, from whichever surface started it",
             super::always,
             |s, p| {
                 let c = "ai.model.status";
@@ -1004,10 +1010,54 @@ pub fn specs() -> Vec<CommandSpec> {
                             "url": m.url,
                             "licence": m.licence,
                             "dir": dir.as_ref().map(|d| d.display().to_string()),
+                            "download": li_ai::download::jobs::job(&li_ai::download::jobs::on_device_key(m.id)).map(|d| json!({
+                                "running": !d.finished,
+                                "done": d.done,
+                                "total": d.total,
+                                "error": d.error,
+                                "finished": d.finished,
+                            })),
                         })
                     })
                     .collect();
                 Ok(json!({"models": models}))
+            }
+        ),
+        cmd!(
+            query "ai.model.download",
+            "Download On-device Model",
+            [],
+            None,
+            "{model: id, acknowledged: true} — download on-device model `id` into the model folder in the background, only after the user agreed to its licence and size (ai.model.status names both). Watch ai.model.status; ai.model.cancel stops it → {started} (false: it is downloading already)",
+            super::always,
+            |s, p| {
+                let c = "ai.model.download";
+                let spec = on_device_spec(p, c)?;
+                if p.get("acknowledged").and_then(Value::as_bool) != Some(true) {
+                    return Err(bad(
+                        c,
+                        format!(
+                            "{} is a {:.1} GB download under {}: pass `acknowledged: true` once the user has agreed to download it",
+                            spec.label,
+                            spec.download_bytes() as f64 / 1e9,
+                            spec.licence
+                        ),
+                    ));
+                }
+                let dir = s.quick_seg_dir.clone().ok_or_else(|| bad(c, "no model folder is set"))?;
+                Ok(json!({"started": li_ai::download::jobs::start_on_device(spec, dir, || {})}))
+            }
+        ),
+        cmd!(
+            query "ai.model.cancel",
+            "Cancel On-device Model Download",
+            [],
+            None,
+            "{model: id} — stop on-device model `id`'s download (files it completed are kept) → {cancelled} (false: it was not downloading)",
+            super::always,
+            |_, p| {
+                let spec = on_device_spec(p, "ai.model.cancel")?;
+                Ok(json!({"cancelled": li_ai::download::jobs::cancel(&li_ai::download::jobs::on_device_key(spec.id))}))
             }
         ),
         cmd!("mask.move", "Move Mask", [], None, "{id?, to?: index (0 = top), delta?: ±n} — reorder the masks list", has_active, |s, p| {
