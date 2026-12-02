@@ -430,7 +430,6 @@ impl TiffGuard<'_> {
                     if typ != 4 || count != 1 || scalar.is_none_or(|v| v >= self.bytes.len()) {
                         return Err(corrupt("Sony MRI raw pointer"));
                     }
-                    geometry(3880, 2608)?;
                 }
                 tags::SUB_IFDS | tags::EXIF_IFD | tags::GPS_IFD | tags::INTEROP_IFD | tags::ICC_PROFILE | 0xf000 => {
                     match typ {
@@ -772,7 +771,7 @@ mod tests {
         }
     }
     #[test]
-    fn decoder_compare_adapter_preserves_asymmetric_cfa_rows_and_columns() {
+    fn rawler_contract_preserves_asymmetric_cfa_rows_and_columns() {
         for pattern in ["GRBG", "GBRG", "RBGBRGGGRGGBGGBGGRBRGRBGGGBGGRGGRGGB"] {
             let mut raw = sensor();
             let cfa = rawler::CFA::new(pattern);

@@ -7,8 +7,6 @@
 use egui::vec2;
 use egui::{Color32, Painter, Rect, Vec2, pos2};
 
-#[cfg(test)]
-pub(crate) use li_ui_kit::library_icons::ALL;
 pub use li_ui_kit::library_icons::Icon;
 pub(crate) use li_ui_kit::library_icons::svg;
 
@@ -184,48 +182,6 @@ fn ds_finding_colored_tool_icon_is_square_in_a_wide_click_target() {
         });
     }
     assert!(clicked);
-}
-
-/// Review sheet of every Library/Develop icon at 16/20/40 px on dark and light (`target/icons-ux/`).
-/// `LI_ICON_SHEET_TAG` names the file (for example `before` and `after` around an artwork change).
-#[cfg(test)]
-#[test]
-#[ignore = "writes target/icons-ux/ui-icons-<tag>.ppm; run explicitly"]
-fn write_ui_icon_review_sheet() {
-    let tag = std::env::var("LI_ICON_SHEET_TAG").unwrap_or_else(|_| "after".into());
-    let (row_h, label_w) = (52.0, 120.0);
-    let size = vec2(label_w + 6.0 * 52.0, ALL.len() as f32 * row_h);
-    let mut view = crate::headless::HeadlessView::new();
-    for frame in 0..2 {
-        view.run(crate::headless::HeadlessView::raw_input(size, 1.0, f64::from(frame), vec![]), |ui| {
-            let p = ui.painter();
-            p.rect_filled(ui.max_rect(), 0.0, Color32::from_gray(31));
-            for (row, icon) in ALL.iter().enumerate() {
-                let y = row as f32 * row_h;
-                p.text(
-                    pos2(4.0, y + row_h / 2.0),
-                    egui::Align2::LEFT_CENTER,
-                    format!("{icon:?}"),
-                    egui::FontId::proportional(11.0),
-                    Color32::from_gray(220),
-                );
-                for (theme, (bg, fg)) in [(31, 222), (242, 52)].into_iter().enumerate() {
-                    for (k, px) in [16.0, 20.0, 40.0].into_iter().enumerate() {
-                        let cell = Rect::from_min_size(pos2(label_w + (theme * 3 + k) as f32 * 52.0, y), vec2(52.0, row_h));
-                        p.rect_filled(cell, 0.0, Color32::from_gray(bg));
-                        paint(p, Rect::from_center_size(cell.center(), vec2(px, px)), *icon, Color32::from_gray(fg));
-                    }
-                }
-            }
-        });
-    }
-    let image = view.paint(&Default::default());
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/icons-ux");
-    std::fs::create_dir_all(&dir).unwrap();
-    // Binary PPM: this crate links no image encoder; the sheet is opaque.
-    let mut ppm = format!("P6\n{} {}\n255\n", image.size[0], image.size[1]).into_bytes();
-    ppm.extend(image.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b()]));
-    std::fs::write(dir.join(format!("ui-icons-{tag}.ppm")), ppm).unwrap();
 }
 
 #[cfg(test)]

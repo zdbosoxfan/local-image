@@ -485,7 +485,7 @@ impl From<XmpError> for ExtractError {
     }
 }
 
-/// Lenient number parsing used by XMP/IPTC: `"28/10"`, `"2.8"`, `"+0.7"`.
+/// Lenient number parsing for XMP values: `"28/10"`, `"2.8"`, `"+0.7"`.
 pub(crate) fn parse_number(s: &str) -> Option<f64> {
     let s = s.trim();
     if let Some((n, d)) = s.split_once('/') {
@@ -724,11 +724,7 @@ mod tests {
         assert_eq!((m.orientation, m.width, m.height), (Some(Orientation::Rotate90), Some(4000), Some(6000)));
         assert!(near(m.regions[0].rect, DRAWN), "TIFF: {:?}", m.regions[0].rect);
     }
-}
 
-#[cfg(test)]
-mod region_auto_tests {
-    use super::*;
     #[test]
     fn old_regions_default_to_manual_and_auto_flag_roundtrips() {
         let old = serde_json::json!({"rect":{"x0":0.1,"y0":0.2,"x1":0.3,"y1":0.4},"kind":"Face","name":"Jane","description":null});

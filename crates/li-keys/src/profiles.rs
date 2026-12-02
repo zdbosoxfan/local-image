@@ -15,8 +15,16 @@ pub const GLOBAL_SHORTCUTS: &[(&str, &str, &str)] = &[
     ("host.editor", "Compositing module", "Cmd+Alt+3"),
 ];
 
-/// Built-in profile names of both workspaces; no custom profile may take one.
-const BUILT_IN_PROFILES: [&str; 4] = ["Lightroom", "Capture One", "Photoshop", "Affinity Photo"];
+/// Built-in profile names of the Library (`true`) or editor workspace. The first is the
+/// workspace's default.
+pub const fn builtin_profiles(library: bool) -> [&'static str; 2] {
+    if library { ["Lightroom", "Capture One"] } else { ["Photoshop", "Affinity Photo"] }
+}
+
+/// No custom profile may take a built-in name of either workspace.
+fn is_builtin(name: &str) -> bool {
+    [false, true].into_iter().any(|library| builtin_profiles(library).contains(&name))
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -26,7 +34,7 @@ pub struct ShortcutWorkspace {
 }
 impl Default for ShortcutWorkspace {
     fn default() -> Self {
-        Self { active: "Photoshop".into(), custom: BTreeMap::new() }
+        Self { active: builtin_profiles(false)[0].into(), custom: BTreeMap::new() }
     }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,17 +50,21 @@ pub struct ShortcutProfiles {
 }
 impl Default for ShortcutProfiles {
     fn default() -> Self {
-        Self { library: ShortcutWorkspace { active: "Lightroom".into(), ..Default::default() }, editor: ShortcutWorkspace::default() }
+        Self { library: ShortcutWorkspace { active: builtin_profiles(true)[0].into(), ..Default::default() }, editor: ShortcutWorkspace::default() }
     }
 }
 impl ShortcutWorkspace {
     pub fn parent(&self) -> &str {
         self.custom.get(&self.active).map_or(self.active.as_str(), |p| p.parent.as_str())
     }
-    pub fn duplicate(&mut self, name: &str) -> std::result::Result<(), String> {
-        if name.trim().is_empty() || self.custom.contains_key(name) || BUILT_IN_PROFILES.contains(&name) {
+    fn check_new_name(&self, name: &str) -> std::result::Result<(), String> {
+        if name.trim().is_empty() || self.custom.contains_key(name) || is_builtin(name) {
             return Err("Choose a unique profile name".into());
         }
+        Ok(())
+    }
+    pub fn duplicate(&mut self, name: &str) -> std::result::Result<(), String> {
+        self.check_new_name(name)?;
         let profile =
             ShortcutProfile { parent: self.parent().into(), overrides: self.custom.get(&self.active).map(|p| p.overrides.clone()).unwrap_or_default() };
         self.custom.insert(name.into(), profile);
@@ -63,9 +75,7 @@ impl ShortcutWorkspace {
         if name == self.active {
             return Ok(());
         }
-        if name.trim().is_empty() || self.custom.contains_key(name) || BUILT_IN_PROFILES.contains(&name) {
-            return Err("Choose a unique profile name".into());
-        }
+        self.check_new_name(name)?;
         let profile = self.custom.remove(&self.active).ok_or("Duplicate a built-in before editing it")?;
         self.custom.insert(name.into(), profile);
         self.active = name.into();
@@ -132,12 +142,12 @@ impl ShortcutProfiles {
     pub fn validate(&self, previous: &Self) -> std::result::Result<(), String> {
         for library in [false, true] {
             let workspace = self.workspace(library);
-            let builtins = if library { ["Lightroom", "Capture One"] } else { ["Photoshop", "Affinity Photo"] };
+            let builtins = builtin_profiles(library);
             if !builtins.contains(&workspace.active.as_str()) && !workspace.custom.contains_key(&workspace.active) {
                 return Err("Unknown active shortcut profile".into());
             }
             for (name, profile) in &workspace.custom {
-                if name.trim().is_empty() || BUILT_IN_PROFILES.contains(&name.as_str()) || !builtins.contains(&profile.parent.as_str()) {
+                if name.trim().is_empty() || is_builtin(name) || !builtins.contains(&profile.parent.as_str()) {
                     return Err("Invalid shortcut profile name or parent".into());
                 }
                 for (id, chord) in &profile.overrides {

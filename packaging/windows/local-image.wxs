@@ -2,7 +2,7 @@
 <!--
   Local Image MSI (WiX Toolset v5: `dotnet tool install -g wix`). Built by `cargo xtask package windows`, which runs:
 
-    wix build local-image.wxs -arch x64 -d Version=1.2.3 -d BinDir=... -d IconPath=... -o out.msi
+    wix build local-image.wxs -arch x64 -d Version=1.2.3 -d BinDir=... -d NoticeDir=... -d IconPath=... -o out.msi
 
   Per-machine install into Program Files, a Start Menu shortcut, `.pcraft` documents opened by
   Local Image, and Local Image offered under "Open with" for PSD/PSB and the image formats it reads
@@ -39,6 +39,7 @@
 
     <Feature Id="Main" Title="Local Image" Level="1">
       <ComponentGroupRef Id="LocalImageFiles" />
+      <ComponentGroupRef Id="LocalImageNotices" />
     </Feature>
   </Package>
 
@@ -105,6 +106,12 @@
       <Component Id="LocalImageCli">
         <File Id="LocalImageCliExe" Source="$(var.BinDir)\local-image-cli.exe" KeyPath="yes" />
       </Component>
+    </ComponentGroup>
+
+    <!-- README, licences, assets/attributions.json and every notice it references, at their
+         repository paths (staged by xtask, as in the Linux and macOS packages). -->
+    <ComponentGroup Id="LocalImageNotices" Directory="INSTALLFOLDER">
+      <Files Include="$(var.NoticeDir)\**" />
     </ComponentGroup>
   </Fragment>
 </Wix>

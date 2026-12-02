@@ -113,7 +113,7 @@ impl State {
     fn show(&mut self, s: &Session) -> Result<(), String> {
         if let Some(g) = &self.gesture {
             self.preview = Some(engine::preview_document(s, g.request()).map_err(|e| e.to_string())?);
-            self.generation = self.generation.wrapping_add(1) | (1 << 56);
+            self.generation = self.generation.wrapping_add(1);
         }
         Ok(())
     }

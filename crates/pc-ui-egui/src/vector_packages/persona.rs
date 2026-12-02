@@ -416,7 +416,9 @@ pub fn geometry_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let enabled = app.session.is_enabled("file.svg.place");
     if ui.add_enabled(enabled, egui::Button::new(tl!("Place SVG…")).small()).on_hover_text(tl!("Place an editable SVG above the selected layer")).clicked() {
         let ctx = ui.ctx().clone();
-        let _ = crate::menus::invoke(app, &ctx, "file.placeEmbedded", json!({}));
+        if let Err(e) = crate::menus::invoke(app, &ctx, "file.placeEmbedded", json!({})) {
+            crate::command_feedback::report(app, e);
+        }
     }
 }
 

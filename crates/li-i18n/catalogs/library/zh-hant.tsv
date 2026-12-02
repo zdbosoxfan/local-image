@@ -585,11 +585,9 @@
 	Local Image Help	Local Image 輔助說明
 	Local Image Preset	Local Image 預設集
 	Local Image Presets	Local Image 預設集
-	Local Image Website	Local Image 網站
 	Local Image couldn't find where to keep your library.	Local Image 找不到儲存照片庫的位置。
 	Local Image couldn't open the library at	Local Image 無法開啟此位置的照片庫：
 	Local Image on GitHub	GitHub 上的 Local Image
-	Local Image website	Local Image 網站
 	Local Image — Second Window	Local Image — 第二視窗
 	Lights	亮調
 	Limit file size (KB, 0 = off)	檔案大小上限（KB，0 = 不限制）
@@ -1477,7 +1475,6 @@
 	Watermark:	浮水印：
 	You can close this: the download continues, and resumes if interrupted.	您可以關閉此視窗：下載會繼續，若中斷會自動續傳。
 	added to the library	已加入資料庫
-	in the destination. What should the export do?	在目的地中。轉存應該如何處理？
 	is a raw file (or a format Local Image can't write), so it is never replaced.	是原始檔（或 Local Image 無法寫入的格式），因此絕不會被取代。
 	original backed up to	原始檔已備份至
 	pixels per inch	每英吋像素
@@ -1568,6 +1565,7 @@
 	An export is already running	匯出已在進行中
 	No export writer is available	沒有可用的匯出寫入器
 	Analysis is already running	分析已在進行中
+	Assisted Culling is already running	輔助挑片已在進行中
 	Could not prepare photo	無法準備照片
 	Also in this group:	同樣在此群組中：
 	sRGB (AVIF)	sRGB (AVIF)
@@ -1598,3 +1596,53 @@
 	Edit settings copied	已複製編輯設定
 	Remove this face box (undo with Edit ▸ Undo)	移除此臉部框（可用「編輯 ▸ 復原」還原）
 	Click to clear these filters	點擊以清除這些篩選條件
+	Show the layer list	顯示圖層清單
+	Hide the layer list	隱藏圖層清單
+	Delete this layer?	刪除此圖層？
+	Pick Skin Reference	選取膚色參考
+	Pick a skin tone on the photo to enable	在照片上選取膚色以啟用
+	1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.	1 張照片有未儲存的合成工作，此次匯出不包含這些內容。請先在合成中儲存。
+	1 file already exists in the destination. What should the export do?	目的地中已存在 1 個檔案。匯出應該如何處理？
+	Add to Local	加入本機
+	Move Up	上移
+	Move Down	下移
+	Only while drawing	僅在繪製時
+	Click the object to select it · ⌥-click leaves a part out	點擊物件以選取；⌥ 點擊可排除一部分
+	1 sample	1 個樣本
+	a removed photo	已移除的照片
+	Generated demo photo	產生的示範照片
+	best of its burst	連拍中的最佳照片
+	in a burst	屬於連拍
+	Smart preview available	有智慧型預覽
+	Click to restore · double-click to rename	點擊以還原；連按兩下以重新命名
+	all	全部
+	any	任一
+	hours	小時
+	days	天
+	weeks	週
+	months	個月
+	years	年
+	true	是
+	false	否
+	Pick Flag	選取旗標
+	Color Label	色彩標籤
+	File Type	檔案類型
+	Has Edits	有編輯
+	Person	人物
+	Any Searchable Text	任何可搜尋文字
+	Filename	檔案名稱
+	File Format	檔案格式
+	Edit Date	編輯日期
+	ISO Speed	ISO 感光度
+	Focal Length	焦距
+	Has GPS	有 GPS
+	Focus (assisted culling)	對焦（輔助挑片）
+	Best of Similar Shots	相似照片中的最佳照片
+	starting…	正在啟動…
+	Smart previews folder changed	智慧型預覽資料夾已變更
+	Your photos and edits in it are untouched. You can try again (e.g. after closing another program that has it open or reconnecting its drive), open a different library or create a new one, or continue without a library — then nothing you do is saved.	其中的照片與編輯皆未受影響。你可以再試一次（例如關閉正在開啟它的其他程式，或重新連接其磁碟機之後）、開啟其他照片庫或建立新的照片庫，或在沒有照片庫的情況下繼續——此時你所做的一切都不會儲存。
+	Try Saving Again	再試一次儲存
+	Quit Anyway	仍要結束
+	Quit with unsaved changes?	有未儲存的變更，仍要結束嗎？
+	Settings file problem	設定檔問題
+	1 photo	1 張照片

@@ -25,8 +25,8 @@ pub(super) fn library_dialog(request: FileDialogRequest) -> FileDialogSpec {
 
 pub(super) fn services(opens: Opens) -> Services {
     Services {
-        trash_file: li_ai::trash::available()
-            .then(|| Box::new(|path: &str| li_ai::trash::move_to_trash(std::path::Path::new(path)).map(|_| ()).map_err(|e| e.to_string())) as _),
+        trash_file: li_fs::trash::available()
+            .then(|| Box::new(|path: &str| li_fs::trash::move_to_trash(std::path::Path::new(path)).map(|_| ()).map_err(|e| e.to_string())) as _),
         file_dialog: Some(Box::new(|request, reply| {
             crate::services::show_file_dialog(photocraft_ui_egui::FileDialogRequest::Described(library_dialog(request)), reply)
         })),

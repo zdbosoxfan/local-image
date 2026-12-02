@@ -1,4 +1,4 @@
-//! Trace modal. All pixels/paths are detached; workers use the existing T1 job API.
+//! Trace modal. All pixels/paths are detached; workers run through the engine job API.
 use egui::{Color32, Context, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, Vec2};
 use photocraft_engine::{
     Session,
@@ -86,8 +86,7 @@ impl State {
         self.cancel(session);
         self.open = true;
         self.first_frame = true;
-        let preset = if available(prefs.last_preset) { prefs.last_preset } else { Preset::Logo };
-        self.set_preset(preset);
+        self.set_preset(prefs.last_preset);
         self.zoom = 1.;
         self.pan = Vec2::ZERO;
         self.error = None;
@@ -201,15 +200,20 @@ impl State {
                 self.preview_rx = None;
             }
         }
-        if let Some(rx) = &self.preview_rx
-            && let Ok(preview) = rx.try_recv()
-        {
-            if Some(&preview.capture) == self.capture.as_ref() {
-                self.preview = Some(preview);
-                self.source_texture = None;
-                self.result_texture = None;
+        // A worker that ended without sending drops its sender; the job record may be gone too.
+        if let Some(rx) = &self.preview_rx {
+            match rx.try_recv() {
+                Ok(preview) => {
+                    if Some(&preview.capture) == self.capture.as_ref() {
+                        self.preview = Some(preview);
+                        self.source_texture = None;
+                        self.result_texture = None;
+                    }
+                    self.preview_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.preview_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
-            self.preview_rx = None;
         }
     }
 
@@ -235,9 +239,6 @@ impl State {
         self.apply_job
     }
 }
-fn available(_: Preset) -> bool {
-    true
-}
 fn preset_label(preset: Preset) -> &'static str {
     match preset {
         Preset::Logo => tl!("Logo"),
@@ -258,10 +259,7 @@ pub fn controls(ui: &mut Ui, state: &mut State, session: &mut Session, prefs: &m
     let mut changed = false;
     egui::ComboBox::from_label(tl!("Preset")).selected_text(preset_label(state.params.preset)).show_ui(ui, |ui| {
         for preset in PRESETS {
-            let r = ui
-                .add_enabled(available(preset), egui::Button::selectable(state.params.preset == preset, preset_label(preset)))
-                .on_disabled_hover_text(tl!("Centreline tracing is not available yet"));
-            if r.clicked() {
+            if ui.add(egui::Button::selectable(state.params.preset == preset, preset_label(preset))).clicked() {
                 state.set_preset(preset);
                 prefs.last_preset = preset;
                 changed = true;
@@ -270,15 +268,13 @@ pub fn controls(ui: &mut Ui, state: &mut State, session: &mut Session, prefs: &m
     });
     ui.horizontal(|ui| {
         ui.label(tl!("Mode"));
-        changed |= ui.selectable_value(&mut state.params.mode, Some(photocraft_engine::vector_packages::trace_output::Mode::Fill), tl!("Fill")).changed();
-        changed |=
-            ui.selectable_value(&mut state.params.mode, Some(photocraft_engine::vector_packages::trace_output::Mode::Centerline), tl!("Centreline")).changed();
+        changed |= ui.selectable_value(&mut state.params.mode, Some(trace_output::Mode::Fill), tl!("Fill")).changed();
+        changed |= ui.selectable_value(&mut state.params.mode, Some(trace_output::Mode::Centerline), tl!("Centreline")).changed();
     });
     ui.horizontal(|ui| {
         ui.label(tl!("Layering"));
-        changed |=
-            ui.selectable_value(&mut state.params.layering, photocraft_engine::vector_packages::trace_output::Layering::Stacked, tl!("Stacked")).changed();
-        changed |= ui.selectable_value(&mut state.params.layering, photocraft_engine::vector_packages::trace_output::Layering::Cutout, tl!("Cutout")).changed();
+        changed |= ui.selectable_value(&mut state.params.layering, trace_output::Layering::Stacked, tl!("Stacked")).changed();
+        changed |= ui.selectable_value(&mut state.params.layering, trace_output::Layering::Cutout, tl!("Cutout")).changed();
     });
     let binary = matches!(state.params.preset, Preset::BlackWhite | Preset::Silhouette);
     changed |= ui.add_enabled(!binary, egui::Checkbox::new(&mut state.auto_colors, tl!("Auto colours"))).changed();

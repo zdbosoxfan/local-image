@@ -265,7 +265,7 @@ fn a_running_job_locks_its_document_but_not_others() {
 fn closing_the_document_cancels_its_job() {
     let mut s = session(1600, 1200);
     let id = job(s.start("filter.blur.gaussianBlur", json!({"radius": 80})).unwrap());
-    s.close(0);
+    s.close(0).unwrap();
     let e = wait_event(&mut s, id);
     assert_eq!(e.outcome, JobOutcome::Cancelled);
 }
@@ -341,7 +341,7 @@ fn open_runs_as_a_job_and_cancel_adds_nothing() {
     let mut src = session(40, 30);
     let doc = (*src.active().unwrap().doc).clone();
     let bytes = photocraft_io::export(&doc, "x.psd", &Default::default()).unwrap().bytes;
-    src.close(0);
+    src.close(0).unwrap();
     let mut s = Session::new();
     let id = job(s.start_open("x.psd", OpenSource::Bytes(Arc::new(bytes.clone()))).unwrap());
     let e = wait_event(&mut s, id);

@@ -172,7 +172,7 @@ fn safety_proof_sheet_real_clicks_export_background_pdf() {
     assert!(opts.landscape);
     assert_eq!(opts.watermark, "CLIENT PROOF");
     click(&mut h, "button:dialogOk");
-    assert!(h.step_until(WAIT, |h| h.app.proof.is_none()));
+    assert!(h.step_until(WAIT, |h| !h.app.tasks.is_running(crate::proof_sheet::TASK)));
     let bytes = std::fs::read(root.join("Proof Sheet.pdf")).unwrap();
     assert!(bytes.starts_with(b"%PDF-"));
     let destination = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/library-safety");
@@ -182,49 +182,7 @@ fn safety_proof_sheet_real_clicks_export_background_pdf() {
     std::fs::remove_dir_all(root).unwrap();
 }
 #[test]
-#[ignore = "visual QA: run explicitly for dark/light, narrow/normal and HiDPI"]
-fn safety_visual_screenshots() {
-    use crate::{headless::HeadlessView, theme::Tokens};
-    for dark in [true, false] {
-        for width in [250., 400.] {
-            for ppp in [1., 1.5] {
-                let mut app = LightcraftApp::new(Session::new(), Services::default());
-                let dir = temp(&format!("shots-{}-{width}-{ppp}", dark));
-                app.session.open_library(&dir, false).unwrap();
-                let tokens = if dark { Tokens::default() } else { super::tests_develop_c::light() };
-                app.set_host_theme(tokens);
-                for kind in ["proof", "backup", "import"] {
-                    let mut view = HeadlessView::new();
-                    let mut opts = Default::default();
-                    let mut folder = String::new();
-                    let mut name = "Proof Sheet.pdf".into();
-                    let mut import = crate::import::ImportDialog { second_copy_enabled: true, ..Default::default() };
-                    for frame in 0..3 {
-                        view.run(HeadlessView::raw_input(egui::vec2(width, 950.), ppp, frame as f64 / 60., vec![]), |ui| {
-                            crate::theme::apply_tokens(ui.ctx(), tokens);
-                            egui::Frame::NONE.fill(tokens.chrome).inner_margin(ui.spacing().window_margin).show(ui, |ui| match kind {
-                                "proof" => crate::proof_sheet::body(&mut app, ui, &mut opts, &mut folder, &mut name),
-                                "backup" => crate::library_safety_ui::settings(&mut app, ui),
-                                _ => crate::import::safety_options(&mut app, ui, &mut import),
-                            });
-                        });
-                    }
-                    let image = view.paint(&Default::default());
-                    let out = li_raster::Rgba8::from_fn(image.size[0], image.size[1], |x, y| image.pixels[y * image.size[0] + x].to_array());
-                    let bytes = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&out), &Default::default()).unwrap();
-                    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/library-safety");
-                    std::fs::create_dir_all(&target).unwrap();
-                    std::fs::write(target.join(format!("{kind}-{}-{width}-{ppp}.png", if dark { "dark" } else { "light" })), bytes).unwrap();
-                }
-                drop(app);
-                std::fs::remove_dir_all(dir).unwrap();
-            }
-        }
-    }
-}
-
-#[test]
-#[ignore = "requires a real hardware GPU; explicit interactive-path quality/timing evidence"]
+#[ignore = "physical GPU acceptance; see docs/GPU-VALIDATION.md"]
 fn safety_proof_sheet_gpu_quality_and_interactive_timing() {
     let root = temp("gpu");
     let photo = root.join("reference.png");
@@ -292,7 +250,7 @@ fn safety_proof_sheet_gpu_quality_and_interactive_timing() {
     let start = std::time::Instant::now();
     click(&mut h, "button:dialogOk");
     let click_ms = start.elapsed().as_secs_f64() * 1000.;
-    assert!(h.step_until(WAIT, |h| h.app.proof.is_none()));
+    assert!(h.step_until(WAIT, |h| !h.app.tasks.is_running(crate::proof_sheet::TASK)));
     let finish_ms = start.elapsed().as_secs_f64() * 1000.;
     let evidence = format!(
         "adapter={adapter}\nRGB mean abs difference={mean:.6} LSB\nRGB maximum abs difference={max} LSB\nUI confirm returned={click_ms:.3} ms\nPDF complete={finish_ms:.3} ms\n"
@@ -334,12 +292,16 @@ fn safety_proof_cancel_real_click_keeps_output_unpublished() {
     }
     click(&mut h, "button:dialogOk");
     ready.recv_timeout(WAIT).unwrap();
+    const CANCEL: &str = "button:taskCancel:Export Proof Sheet";
+    assert!(h.step_until(WAIT, |h| h.app.widgets.iter().any(|(id, _)| id == CANCEL)), "the proof sheet shows in the task panel");
+    // the panel settles its size on the frame after it appears
     h.step();
-    click(&mut h, "button:proofCancel");
+    click(&mut h, CANCEL);
+    assert!(h.app.tasks.job(crate::proof_sheet::TASK).is_some_and(lightcraft_sysmem::JobCtl::is_cancelled), "the panel's Cancel reached the worker");
     let (lock, wake) = &*gate;
     *lock.lock().unwrap() = true;
     wake.notify_all();
-    assert!(h.step_until(WAIT, |h| h.app.proof.is_none()));
+    assert!(h.step_until(WAIT, |h| !h.app.tasks.is_running(crate::proof_sheet::TASK)));
     assert!(!root.join("cancelled.pdf").exists());
     drop(h);
     std::fs::remove_dir_all(root).unwrap();
@@ -373,7 +335,7 @@ fn proof_sheet_toasts_count_pages_and_show_errors_in_the_ui_language() {
             h.step();
         }
         click(h, "button:dialogOk");
-        assert!(h.step_until(WAIT, |h| h.app.proof.is_none()));
+        assert!(h.step_until(WAIT, |h| !h.app.tasks.is_running(crate::proof_sheet::TASK)));
         h.app.ui.toast.clone().unwrap().0
     };
     let ja = |text| li_i18n::library::tr(li_i18n::Lang::Ja, text);

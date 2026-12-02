@@ -158,7 +158,7 @@ mod journal_link_tests {
     fn planted_damage_copy_blocks_repair_edits_and_close() {
         let root = library("damage-copy");
         let op = Op::Batch { ops: vec![] };
-        let bytes = format!("{}\nbad record\n{}\n", encode_record(1, &op), encode_record(2, &op));
+        let bytes = format!("{}\nbad record\n{}\n", encode_record(1, &op).unwrap(), encode_record(2, &op).unwrap());
         fs::write(root.join(LOG), &bytes).unwrap();
         let target = root.join("notes.txt");
         fs::write(&target, b"keep my notes").unwrap();
@@ -191,7 +191,7 @@ mod journal_link_tests {
         let (mut journal, mut catalog, _) = Journal::open(Box::new(FsStore::open(&root).unwrap())).unwrap();
         catalog.apply(op.clone()).unwrap();
         journal.append(std::slice::from_ref(&op)).unwrap();
-        assert_eq!(fs::read(&target).unwrap(), format!("{}\n", encode_record(1, &op)).as_bytes());
+        assert_eq!(fs::read(&target).unwrap(), format!("{}\n", encode_record(1, &op).unwrap()).as_bytes());
         journal.snapshot_in_background(&catalog).unwrap();
         journal.wait().unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"");
@@ -203,7 +203,7 @@ mod journal_link_tests {
         assert_eq!(fs::read(&target).unwrap(), b"");
         journal.append(std::slice::from_ref(&op)).unwrap();
         drop(journal);
-        let record = format!("{}\n", encode_record(2, &op));
+        let record = format!("{}\n", encode_record(2, &op).unwrap());
         fs::write(&target, format!("{record}crash residue")).unwrap();
         let (mut journal, _, report) = Journal::open(Box::new(FsStore::open(&root).unwrap())).unwrap();
         assert_eq!(report.replayed, 1);
@@ -219,8 +219,8 @@ mod journal_link_tests {
     #[test]
     fn linked_log_accepts_only_records_blank_lines_and_crash_residue() {
         let op = Op::Batch { ops: vec![] };
-        let record = encode_record(1, &op);
-        let gap = encode_record(3, &op);
+        let record = encode_record(1, &op).unwrap();
+        let gap = encode_record(3, &op).unwrap();
         let cases = [
             ("empty", String::new(), true),
             ("blank", "\n \r\n".into(), true),

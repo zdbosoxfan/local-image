@@ -1,5 +1,5 @@
 //! Atomic path-text edits and detached pc-text projection. Original Local Image code.
-//! V1 owns arc-length/nearest geometry.
+//! Arc-length and nearest-point geometry come from pc-pathops.
 use crate::{EngineError, Result, Session, commands::CommandSpec};
 use photocraft_doc::{
     Document, Fill, Layer, LayerContent, LayerId, Path, ShapeLayer, TextLayer,
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-// V1 curve helpers; the on-path layout itself is pc-text's `on_path`. No second implementation or shaper.
+// Glyph outlines to native curves; the on-path layout itself is pc-text's `on_path`.
 pub mod curves;
 pub use photocraft_text::on_path;
 
@@ -217,8 +217,6 @@ pub fn preview_document(s: &Session, c: &Commit) -> Result<Document> {
 fn commit(s: &mut Session, p: &Value) -> Result<Value> {
     let c: Commit = serde_json::from_value(p.clone()).map_err(|e| error(&e.to_string()))?;
     let (doc, ids) = prepare(s, &c)?;
-    check_fresh(s, c.document, c.revision)?;
-    preflight(&s.active().ok_or(EngineError::NoDocument)?.doc, &c.edits)?;
     let active = ids.last().copied();
     s.edit("Path text", move |d, a| {
         *d = doc;
@@ -280,7 +278,6 @@ pub(crate) fn convert(s: &mut Session, p: &Value) -> Result<Value> {
         layer.vector.on_path = None;
         layer.psd_blocks.retain(|(key, _)| key != b"TySh");
     }
-    check_fresh(s, request.document, request.revision)?;
     s.edit("Convert path text to curves", move |d, _| {
         *d = doc;
         Ok(())

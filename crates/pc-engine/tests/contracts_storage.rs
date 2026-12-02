@@ -34,8 +34,8 @@ fn gradient_mesh_native_save_reopen_keeps_control_points_handles_colors_and_opac
             .unwrap();
     geometry.points[1].opacity = 0.625;
     geometry.points[1].handles[0] = [0.25, -0.5];
-    let expected: mesh::MeshData = geometry.into();
-    expected.validate().unwrap();
+    let expected = photocraft_doc::vector_design::appearance::GradientMesh::from(&geometry);
+    mesh::validate(&expected).unwrap();
     mesh::write_native(&mut edit, &expected).unwrap();
     d.layers[0].vector = edit.vector;
     d.layers[0].content = LayerContent::Shape(edit.shape);

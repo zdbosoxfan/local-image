@@ -12,6 +12,7 @@ pub mod selection;
 pub mod snapping;
 pub mod svg_export;
 pub mod svg_import;
+pub(crate) mod tool_owner;
 mod vector_export;
 
 #[path = "vector_packages/layout/app_hooks.rs"]

@@ -134,7 +134,12 @@ pub fn recognizes(bytes: &[u8]) -> bool {
         return true;
     }
     let header = &bytes[..bytes.len().min(4096)];
-    let Ok(header) = std::str::from_utf8(header) else { return false };
+    let header = match std::str::from_utf8(header) {
+        Ok(header) => header,
+        // The window may end inside a multi-byte character; any other invalid byte is not text.
+        Err(e) if e.error_len().is_none() => std::str::from_utf8(&header[..e.valid_up_to()]).unwrap_or_default(),
+        Err(_) => return false,
+    };
     let header = header.trim_start_matches('\u{feff}').trim_start();
     if !header.starts_with('<') {
         return false;
@@ -150,5 +155,14 @@ mod sniff_regressions {
         assert!(!super::recognizes(b"8BPS\0\x01metadata <svg>"));
         assert!(!super::recognizes(b"GIF89a<svg"));
         assert!(super::recognizes(b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>"));
+    }
+
+    #[test]
+    fn header_cut_inside_a_multibyte_character_still_recognizes_svg() {
+        let mut svg = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\"><desc>");
+        svg.push_str(&"a".repeat(4095 - svg.len()));
+        svg.push_str("\u{e9}</desc></svg>");
+        assert!(!svg.is_char_boundary(4096));
+        assert!(super::recognizes(svg.as_bytes()));
     }
 }

@@ -23,7 +23,7 @@ fn bad(message: impl Into<String>) -> EngineError {
 }
 fn preflight(doc: &Document, ids: &[LayerId]) -> Result<()> {
     if ids.is_empty() || ids.len() > evaluator::MAX_KEYS {
-        return Err(bad("blend requires 1 to 32 targets"));
+        return Err(bad(format!("blend requires 1 to {} targets", evaluator::MAX_KEYS)));
     }
     let mut seen = HashSet::new();
     for id in ids {
@@ -242,8 +242,6 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     .collect()
 }
 #[cfg(test)]
-#[path = "blend/gpu.rs"]
 mod gpu;
 #[cfg(test)]
-#[path = "blend/tests.rs"]
 mod tests;

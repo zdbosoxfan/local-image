@@ -743,21 +743,49 @@ mod tests {
         assert_eq!((small.width, small.height), (10, 5));
     }
 
+    /// Each kernel against a direct f64 evaluation of the same resample: output sample `i` is the
+    /// normalised kernel-weighted mean of the source samples, centred on `(i + 0.5) · src / dst`,
+    /// with the kernel widened by the reduction factor. The tolerance absorbs f32 rounding and the
+    /// platform's `sin`, not a change of kernel, taps or normalisation.
     #[test]
-    fn resample_adapter_byte_goldens() {
-        for (f, expected) in [Filter::Box, Filter::Bilinear, Filter::Mitchell, Filter::Lanczos3].into_iter().zip([
-            16937065032499866148,
-            13728202162992833757,
-            1960567902461757162,
-            495902503799777730,
-        ]) {
-            let s = Frame::<[f32; 3]>::from_fn(9, 7, |x, y| {
-                [((x + y * 9) * 17 % 255) as f32 / 255.0, ((x + y * 9) * 31 % 255) as f32 / 255.0, ((x + y * 9) * 7 % 255) as f32 / 255.0]
-            });
+    fn resize_matches_a_direct_f64_reference() {
+        let mitchell = |x: f64| match x.abs() {
+            x if x < 1.0 => (7.0 * x * x * x - 12.0 * x * x + 16.0 / 3.0) / 6.0,
+            x if x < 2.0 => (-7.0 / 3.0 * x * x * x + 12.0 * x * x - 20.0 * x + 32.0 / 3.0) / 6.0,
+            _ => 0.0,
+        };
+        let sinc = |x: f64| if x == 0.0 { 1.0 } else { (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x) };
+        let kernels: [(Filter, &dyn Fn(f64) -> f64); 4] = [
+            (Filter::Box, &|x| f64::from(u8::from(x.abs() <= 0.5))),
+            (Filter::Bilinear, &|x| (1.0 - x.abs()).max(0.0)),
+            (Filter::Mitchell, &mitchell),
+            (Filter::Lanczos3, &|x| if x.abs() < 3.0 { sinc(x) * sinc(x / 3.0) } else { 0.0 }),
+        ];
+        let taps = |src: usize, dst: usize, kernel: &dyn Fn(f64) -> f64| -> Vec<Vec<f64>> {
+            let scale = src as f64 / dst as f64;
+            (0..dst)
+                .map(|i| {
+                    let centre = (i as f64 + 0.5) * scale;
+                    let w: Vec<f64> = (0..src).map(|j| kernel((j as f64 + 0.5 - centre) / scale.max(1.0))).collect();
+                    let sum: f64 = w.iter().sum();
+                    w.iter().map(|v| v / sum).collect()
+                })
+                .collect()
+        };
+        let s = Frame::<[f32; 3]>::from_fn(9, 7, |x, y| {
+            [((x + y * 9) * 17 % 255) as f32 / 255.0, ((x + y * 9) * 31 % 255) as f32 / 255.0, ((x + y * 9) * 7 % 255) as f32 / 255.0]
+        });
+        for (f, kernel) in kernels {
+            let (wx, wy) = (taps(9, 7, kernel), taps(7, 10, kernel));
             let o = s.resize(7, 10, f);
-            let data: Vec<_> = o.data.into_iter().flatten().collect();
-            let hash = data.iter().flat_map(|v| v.to_bits().to_le_bytes()).fold(14695981039346656037u64, |h, b| (h ^ u64::from(b)).wrapping_mul(1099511628211));
-            assert_eq!(hash, expected, "{f:?}");
+            assert_eq!((o.width, o.height), (7, 10));
+            for (i, got) in o.data.iter().enumerate() {
+                let (x, y) = (i % 7, i / 7);
+                for c in 0..3 {
+                    let want: f64 = (0..7).map(|sy| wy[y][sy] * (0..9).map(|sx| wx[x][sx] * f64::from(s.data[sy * 9 + sx][c])).sum::<f64>()).sum();
+                    assert!((f64::from(got[c]) - want).abs() < 1e-5, "{f:?} ({x}, {y}) channel {c}: {} vs {want}", got[c]);
+                }
+            }
         }
     }
 

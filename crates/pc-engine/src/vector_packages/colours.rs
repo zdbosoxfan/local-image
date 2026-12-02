@@ -129,7 +129,8 @@ fn locked(layers: &[Layer], id: LayerId, inherited: bool) -> Option<bool> {
 pub fn layer<'a>(doc: &'a Document, t: &PaintTarget) -> Result<&'a Layer> {
     find(tree(doc, t.symbol)?, t.layer).ok_or(EngineError::NoLayer(t.layer))
 }
-fn paint<'a>(l: &'a Layer, slot: &PaintSlot) -> Result<std::borrow::Cow<'a, Fill>> {
+/// The paint stored in `slot` of `l`; a text layer's Fill is its solid colour.
+pub fn paint<'a>(l: &'a Layer, slot: &PaintSlot) -> Result<std::borrow::Cow<'a, Fill>> {
     if let (LayerContent::Text(t), PaintSlot::Fill) = (&l.content, slot) {
         return Ok(std::borrow::Cow::Owned(Fill::Solid(t.color)));
     }

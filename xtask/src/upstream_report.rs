@@ -218,6 +218,18 @@ mod tests {
     }
 
     #[test]
+    fn report_refuses_a_path_map_that_port_refuses() {
+        let root = upstream::test_support::temp_dir("report-path-map");
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("docs/PORTS.md"), "").unwrap();
+        let overlap = "[photocraft.map]\n\"crates/a/\" = \"crates/pc-a/\"\n[lightcraft.map]\n\"crates/b/\" = \"crates/pc-a/\"\n";
+        std::fs::write(root.join("docs/upstream-paths.toml"), overlap).unwrap();
+        let err = report(&root, &root, usize::MAX).map(|_| ()).unwrap_err();
+        assert!(format!("{err:#}").contains("overlap"), "{err:#}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn code_span_fences_past_inner_backticks() {
         assert_eq!(code_span("src/@name#1.rs"), "`src/@name#1.rs`");
         assert_eq!(code_span("a`b``c"), "```a`b``c```");

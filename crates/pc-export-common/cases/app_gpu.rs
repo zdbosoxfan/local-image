@@ -70,13 +70,7 @@ pub(crate) fn dragged_shape_app(label: &str) -> (H, GpuCanvas, Arc<Document>, u6
                 PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
                 let rs = cc.wgpu_render_state.as_ref().expect("RTX render state");
                 let info = rs.adapter.get_info();
-                #[cfg(not(target_os = "macos"))]
-                assert!(info.name.contains("RTX 5090"), "{info:?}");
-                assert_eq!(info.backend, if cfg!(target_os = "macos") { eframe::wgpu::Backend::Metal } else { eframe::wgpu::Backend::Vulkan });
-                #[cfg(not(target_os = "macos"))]
-                assert_eq!(info.device_type, eframe::wgpu::DeviceType::DiscreteGpu);
-                #[cfg(target_os = "macos")]
-                assert_ne!(info.device_type, eframe::wgpu::DeviceType::Cpu, "hardware Metal adapter required");
+                li_testkit::gpu::assert_adapter(&info);
                 assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(&rs.adapter), eframe::wgpu::TextureFormat::Rgba32Float);
                 eprintln!("{label} app adapter {info:?}");
                 *capture.lock().unwrap() = Some(GpuCanvas::new(rs));

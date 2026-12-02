@@ -52,7 +52,7 @@ fn harness() -> Harness<'static, Host> {
         Host { s: session(), state: State::default(), error: None },
     )
 }
-fn double_click(h: &mut Harness<'_, Host>, pos: egui::Pos2) {
+fn double_click<S>(h: &mut Harness<'_, S>, pos: egui::Pos2) {
     // Finish earlier click sequences, including egui's 600 ms triple-click window.
     h.run_steps(40);
     h.event(egui::Event::PointerMoved(pos));
@@ -95,6 +95,51 @@ fn colour39_kittest_swatch_double_click_global_toggle_preview_cancel_and_apply()
     assert_eq!(h.state().s.active().unwrap().history.past_len(), 1);
     assert!(h.state_mut().s.undo());
     assert_eq!(h.state().s.active().unwrap().doc, before);
+}
+#[test]
+fn document_palette_tab_edits_the_document_swatches_as_one_undo_step() {
+    let mut d = Document::new("Palette", Size::new(64, 48), ColorMode::Rgb, SampleType::U8);
+    d.swatches.swatches.push(Swatch {
+        id: SwatchId(1),
+        name: "Brand".into(),
+        paint: Fill::Solid(Color::rgb(0.2, 0.4, 0.6)),
+        global: false,
+        spot: false,
+        group: None,
+        stops: vec![],
+    });
+    let mut s = Session::new();
+    s.add_document(d, None);
+    // Tall enough that the docked Document Palette list is on screen without scrolling.
+    let mut h = Harness::builder().with_size(egui::vec2(1280., 1400.)).with_step_dt(1. / 60.).build_eframe(move |cc| {
+        crate::PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
+        crate::PhotocraftApp::new(s, Default::default())
+    });
+    h.run_steps(4);
+    crate::vector_integration::set_panel_open(h.state_mut(), "Document Palette", true);
+    h.run_steps(4);
+    let before = h.state().session.active().unwrap().doc.clone();
+    let pos = h.get_by_label("Brand").rect().center();
+    double_click(&mut h, pos);
+    h.get_by_label("Global Colour").click();
+    h.run_steps(3);
+    assert_eq!(h.state().session.active().unwrap().doc, before, "the preview must not edit the document");
+    h.get_by_label("Apply").click();
+    h.run_steps(3);
+    let book = (colours::access().unwrap().read)(&h.state().session.active().unwrap().doc).unwrap();
+    assert!(book.swatches[0].global);
+    assert_eq!(h.state().session.journal.len(), 1);
+}
+#[test]
+fn document_palette_tab_without_a_document_reports_no_error() {
+    let mut h = Harness::builder().with_size(egui::vec2(1280., 1400.)).with_step_dt(1. / 60.).build_eframe(|cc| {
+        crate::PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
+        crate::PhotocraftApp::new(Session::new(), Default::default())
+    });
+    h.run_steps(4);
+    crate::vector_integration::set_panel_open(h.state_mut(), "Document Palette", true);
+    h.run_steps(4);
+    assert!(!h.state().ui.status_error, "{}", h.state().ui.status);
 }
 #[test]
 fn colour39_kittest_add_used_and_document_revision_cancels_editor() {

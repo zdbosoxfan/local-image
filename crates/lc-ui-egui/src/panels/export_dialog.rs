@@ -380,9 +380,15 @@ pub fn body(app: &mut LightcraftApp, ui: &mut Ui, dlg: &mut Dialog) -> bool {
 fn unsaved_composites_notice(ui: &mut Ui, count: usize) {
     let t = Tokens::get(ui.ctx());
     let r = egui::Frame::new().fill(t.inset).corner_radius(4.0).inner_margin(8.0).show(ui, |ui| {
-        let what = if count == 1 { "1 photo has".to_string() } else { format!("{count} photos have") };
-        let why = li_i18n::library::t("unsaved Compositing work, which this export leaves out. Save it in Compositing first.");
-        ui.label(RichText::new(format!("{what} {why}")).color(t.caution));
+        let text = if count == 1 {
+            li_i18n::library::t("1 photo has unsaved Compositing work, which this export leaves out. Save it in Compositing first.").to_string()
+        } else {
+            li_i18n::tr_format!(
+                "{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.",
+                count = count
+            )
+        };
+        ui.label(RichText::new(text).color(t.caution));
     });
     register(ui.ctx(), "exportUnsavedComposites", r.response.rect);
 }
@@ -394,8 +400,12 @@ fn existing_prompt(ui: &mut Ui, dlg: &mut Dialog) -> bool {
     let t = Tokens::get(ui.ctx());
     let mut go = false;
     egui::Frame::new().fill(t.inset).corner_radius(4.0).inner_margin(8.0).show(ui, |ui| {
-        let what = if count == 1 { "1 file already exists".to_string() } else { format!("{count} files already exist") };
-        ui.label(RichText::new(format!("{what} {}", li_i18n::library::t("in the destination. What should the export do?"))).color(t.caution));
+        let text = if count == 1 {
+            li_i18n::library::t("1 file already exists in the destination. What should the export do?").to_string()
+        } else {
+            li_i18n::tr_format!("{count} files already exist in the destination. What should the export do?", count = count)
+        };
+        ui.label(RichText::new(text).color(t.caution));
         ui.horizontal(|ui| {
             for (i, (label, c)) in
                 [("Choose New Names", Conflict::Unique), ("Overwrite", Conflict::Overwrite), ("Skip", Conflict::Skip)].into_iter().enumerate()

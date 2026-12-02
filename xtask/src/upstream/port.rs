@@ -312,7 +312,7 @@ fn port_into(
     // A hand port of paths the map cannot place is recorded with the files the caller names.
     let named = mode == PortMode::Record && !options.files.is_empty();
     let (mut changes, mut dropped, mut refused, mut not_taken) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    // Each entry is `:<modes> <blob before> <blob after> <status>`, then the path.
+    // Each entry is `:<old mode> <new mode> <blob before> <blob after> <status>`, then the path.
     let mut fields = touched.stdout.split(|&b| b == 0).filter(|p| !p.is_empty());
     while let Some(meta) = fields.next() {
         let meta = String::from_utf8_lossy(meta);
@@ -339,6 +339,11 @@ fn port_into(
             } else {
                 refused.extend(help.iter().map(|why| format!("{path}: {why}")));
             }
+            continue;
+        }
+        // A submodule entry names a commit, not file content we could carry.
+        if *old_mode == ":160000" || *new_mode == "160000" {
+            dropped.push(path);
             continue;
         }
         match map.route(&path, &moved_since)? {

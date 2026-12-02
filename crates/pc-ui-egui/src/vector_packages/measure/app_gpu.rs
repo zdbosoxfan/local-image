@@ -4,28 +4,17 @@ use egui::{Event, Modifiers, PointerButton};
 use egui_kittest::Harness;
 use photocraft_doc::{Color, ColorMode, Document, Layer, LayerContent, SampleType, ShapeLayer, Size};
 use photocraft_engine::{Session, toolsets::Persona};
-use photocraft_ui_egui::{
-    PhotocraftApp,
-    canvas::ViewXform,
-    gpu_canvas::GpuCanvas,
-    measure::{self, Mode},
-};
+use photocraft_ui_egui::{PhotocraftApp, Tool, canvas::ViewXform, gpu_canvas::GpuCanvas, measure};
 use std::sync::{Arc, Mutex};
 type H = Harness<'static, PhotocraftApp>;
 fn harness() -> (H, GpuCanvas) {
     let mut setup = photocraft_ui_egui::gpu_canvas::wgpu_setup();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(c) = &mut setup {
-        c.instance_descriptor.backends = if cfg!(target_os = "macos") { eframe::wgpu::Backends::METAL } else { eframe::wgpu::Backends::VULKAN };
+        c.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
     }
     photocraft_ui_egui::gpu_canvas::use_adapter_limits_with(&mut setup, |a| {
         let info = a.get_info();
-        assert_eq!(info.backend, if cfg!(target_os = "macos") { eframe::wgpu::Backend::Metal } else { eframe::wgpu::Backend::Vulkan });
-        #[cfg(not(target_os = "macos"))]
-        assert_eq!(info.device_type, eframe::wgpu::DeviceType::DiscreteGpu);
-        #[cfg(target_os = "macos")]
-        assert_ne!(info.device_type, eframe::wgpu::DeviceType::Cpu, "hardware Metal adapter required");
-        #[cfg(not(target_os = "macos"))]
-        assert!(info.name.contains("RTX 5090"), "{info:?}");
+        li_testkit::gpu::assert_adapter(&info);
         assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(a), eframe::wgpu::TextureFormat::Rgba32Float);
         eprintln!("measure44 hardware: {info:?}");
     });
@@ -85,13 +74,11 @@ fn pixels(h: &mut H, gpu: &GpuCanvas) -> Vec<[f32; 4]> {
     actual
 }
 #[test]
-#[ignore = "fails: the Measure overlay triggers a gpu-move-offset document refresh"]
 fn measure44_full_app_rtx_overlay_live_release_hover_and_no_layer_render() {
     let _gpu_gate = crate::gpu_lock();
 
     let (mut h, gpu) = harness();
-    let ctx = h.ctx.clone();
-    measure::activate(h.state(), &ctx, Mode::Measure);
+    h.state_mut().ui.tool = Tool::Measure;
     h.run_steps(3);
     let doc = h.state().session.active().unwrap().doc.clone();
     let rev = h.state().session.active().unwrap().revision;
@@ -103,7 +90,7 @@ fn measure44_full_app_rtx_overlay_live_release_hover_and_no_layer_render() {
     pointer(&mut h, [19., 19.], Some(true));
     pointer(&mut h, [121., 71.], None);
     let b = measure::bridge(&h.ctx);
-    assert!(b.state.captured(), "00 must wire real canvas route");
+    assert!(b.state.captured(), "measure route must capture the pointer on the real canvas");
     assert_eq!(b.state.line.as_ref().unwrap().b, [120., 70.]);
     let live = h.render().unwrap();
     assert_ne!(before.as_raw(), live.as_raw(), "measure overlay must reach GPU paint");
@@ -113,7 +100,7 @@ fn measure44_full_app_rtx_overlay_live_release_hover_and_no_layer_render() {
     assert!(!measure::bridge(&h.ctx).state.captured());
     assert_eq!(measure::bridge(&h.ctx).state.line, b.state.line);
     pixels(&mut h, &gpu);
-    measure::activate(h.state(), &ctx, Mode::Area);
+    h.state_mut().ui.tool = Tool::Area;
     pointer(&mut h, [60., 20.], None);
     assert_eq!(measure::bridge(&h.ctx).state.area.unwrap().area, 5000.);
     h.render().unwrap();
@@ -133,11 +120,10 @@ fn measure44_full_app_release_warm_pointer_frames_under_16ms() {
     }
 
     let (mut h, gpu) = harness();
-    let ctx = h.ctx.clone();
-    measure::activate(h.state(), &ctx, Mode::Measure);
+    h.state_mut().ui.tool = Tool::Measure;
     h.run_steps(3);
     pointer(&mut h, [20., 20.], Some(true));
-    assert!(measure::bridge(&ctx).state.captured(), "production route required");
+    assert!(measure::bridge(&h.ctx).state.captured(), "production route required");
     h.render().unwrap();
     h.state_mut().perf.last_refresh = "";
     let mut times = Vec::new();

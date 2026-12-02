@@ -28,3 +28,4 @@ bytemuck = { workspace = true }
 
 [dev-dependencies]
 lightcraft-scenes = { workspace = true }
+li-testkit = { workspace = true, features = ["gpu"] }
