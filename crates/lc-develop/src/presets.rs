@@ -159,21 +159,32 @@ pub fn strip_photo_bound(out: &mut Map<String, Value>) {
     {
         g.insert("upright_transform".into(), Value::Null);
     }
-    if let Some(Value::Array(masks)) = out.get_mut("masks") {
-        for mask in masks {
-            if let Some(components) = mask.get_mut("components").and_then(Value::as_array_mut) {
-                for component in components {
-                    if let Some(shape) = component.get_mut("shape").and_then(Value::as_object_mut) {
-                        shape.remove("seg");
-                        shape.remove("detail");
-                    }
-                }
-            }
-        }
+    for shape in mask_shapes(out) {
+        shape.remove("seg");
+        shape.remove("detail");
     }
     if let Some(Value::Array(spots)) = out.get_mut("spots") {
         spots.retain(|s| s.get("mode").and_then(Value::as_str) != Some("ai"));
     }
+}
+
+/// A preset's People parts select the part on everyone: the person picked on the photo it was saved
+/// from (their signature and that photo's hash) stays with that photo. Copy, paste and sync keep it.
+fn strip_people_picks(out: &mut Map<String, Value>) {
+    for shape in mask_shapes(out) {
+        shape.remove("pick");
+    }
+}
+
+/// Every mask shape of partial settings `out`, as JSON.
+fn mask_shapes(out: &mut Map<String, Value>) -> impl Iterator<Item = &mut Map<String, Value>> {
+    out.get_mut("masks")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|mask| mask.get_mut("components").and_then(Value::as_array_mut))
+        .flatten()
+        .filter_map(|component| component.get_mut("shape").and_then(Value::as_object_mut))
 }
 
 /// Recursively merge `patch` into `base` (objects merge; everything else replaces).
@@ -358,7 +369,8 @@ pub struct Preset {
     pub builtin: bool,
 }
 
-// Reapplying an adaptive preset compares its selection instructions, not a target's cached logits.
+// Reapplying an adaptive preset compares its selection instructions, not a target's cached logits
+// or the person picked on it.
 fn mask_components_without_cache(mask: &crate::Mask) -> Vec<crate::MaskComponent> {
     let mut components = mask.components.clone();
     for component in &mut components {
@@ -368,11 +380,14 @@ fn mask_components_without_cache(mask: &crate::Mask) -> Vec<crate::MaskComponent
             | crate::MaskShape::Landscape { seg, .. }
             | crate::MaskShape::Background { seg }
             | crate::MaskShape::DepthRange { seg, .. } => *seg = None,
-            crate::MaskShape::Object { seg, detail, .. }
-            | crate::MaskShape::Prompt { seg, detail, .. }
-            | crate::MaskShape::People { seg, detail, .. } => {
+            crate::MaskShape::Object { seg, detail, .. } | crate::MaskShape::Prompt { seg, detail, .. } => {
                 *seg = None;
                 detail.clear();
+            }
+            crate::MaskShape::People { seg, detail, pick, .. } => {
+                *seg = None;
+                detail.clear();
+                *pick = None;
             }
             _ => {}
         }
@@ -382,7 +397,11 @@ fn mask_components_without_cache(mask: &crate::Mask) -> Vec<crate::MaskComponent
 
 impl Preset {
     pub fn from_settings(id: &str, name: &str, group: &str, s: &DevelopSettings, groups: &[SettingsGroup]) -> Preset {
-        Preset { id: id.into(), name: name.into(), group: group.into(), settings: extract_groups(s, groups), favorite: false, builtin: false }
+        let mut settings = extract_groups(s, groups);
+        if let Some(o) = settings.as_object_mut() {
+            strip_people_picks(o);
+        }
+        Preset { id: id.into(), name: name.into(), group: group.into(), settings, favorite: false, builtin: false }
     }
     /// Apply at `amount` (1.0 = 100 %), with `s` as both the photo's current and its original
     /// settings (see [`Preset::apply_on`]). Masks in the preset are added to the photo's own (ones
@@ -406,6 +425,7 @@ impl Preset {
         let mut settings = self.settings.clone();
         if let Some(o) = settings.as_object_mut() {
             strip_photo_bound(o);
+            strip_people_picks(o);
         }
         let Some(masks) = settings.get("masks").and_then(Value::as_array).filter(|m| !m.is_empty()) else {
             return apply_partial_on(current, original, &settings, amount);
