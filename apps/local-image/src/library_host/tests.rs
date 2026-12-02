@@ -3192,7 +3192,7 @@ fn keys_profiles_g5_host_focus_routes_only_visible_workspace() {
     assert_eq!(h.host.library.as_ref().unwrap().ui.tool, "brush");
     assert_eq!(h.host.editor.ui.tool, tool);
     h.key(egui::Key::E, egui::Modifiers::NONE);
-    assert!(h.host.library.as_ref().unwrap().ui.brush_erase);
+    assert_eq!(h.host.library.as_ref().unwrap().ui.mask.brush_mode, lightcraft_ui_egui::mask_ui::BrushMode::Erase);
     h.host.editor.host_modes = true;
     h.key(egui::Key::Num3, egui::Modifiers::COMMAND | egui::Modifiers::ALT);
     assert_eq!(h.host.mode, Module::Compositing);
@@ -3202,7 +3202,7 @@ fn keys_profiles_g5_host_focus_routes_only_visible_workspace() {
     assert_eq!(h.host.library.as_ref().unwrap().ui.mask_overlay, overlay);
     h.key(egui::Key::B, egui::Modifiers::NONE);
     assert_eq!(h.host.editor.ui.tool, photocraft_ui_egui::state::Tool::Brush);
-    assert!(h.host.library.as_ref().unwrap().ui.brush_erase);
+    assert_eq!(h.host.library.as_ref().unwrap().ui.mask.brush_mode, lightcraft_ui_egui::mask_ui::BrushMode::Erase);
     h.key(egui::Key::Num1, egui::Modifiers::COMMAND | egui::Modifiers::ALT);
     h.key(egui::Key::Num2, egui::Modifiers::COMMAND | egui::Modifiers::ALT);
     assert_eq!(h.host.mode, Module::Develop);
