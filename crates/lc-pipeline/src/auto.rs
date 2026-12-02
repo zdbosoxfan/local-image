@@ -107,11 +107,12 @@ pub fn auto_bw_mix(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings) -> [f
     })
 }
 
-/// Grey-edge white balance ([`grey_edge::light`]) on a 256 px proxy after the camera look. Returns
-/// (temp, tint), or the as-shot white when too little of the picture is usable.
+/// Grey-edge white balance (see `auto/grey_edge.rs`) on a 256 px proxy after the camera look.
+/// Returns (temp, tint), or the as-shot white when too little of the picture is usable.
 ///
 /// A raw with a camera model is measured in camera space, where its white balance is a gain per
-/// channel and every channel clips at the same level; other sources in linear Rec. 2020.
+/// channel and each channel's clip is limited to what a develop clipping at the as-shot white
+/// leaves it; other sources in linear Rec. 2020.
 pub fn auto_wb(src: &RgbFrame, info: &SourceInfo) -> (f64, f64) {
     let mut img = src.fit(256, 256, li_raster::resample::Filter::Box);
     crate::local::source_look(&mut img, info);
@@ -366,7 +367,7 @@ mod pick_tests {
                 let mut img = RgbFrame::filled(2, 2, card);
                 crate::local::white_balance(&mut img, &info, &custom(wb));
                 assert_neutral(img.get(0, 0), &format!("{color:?}: shot {shot:?}, light {light:?} -> {wb:?}"));
-                // Auto WB solves its grey-world average the same way
+                // Auto WB, grey-world on a frame with no edges, solves the same way
                 assert_eq!(auto_wb(&src, &info), wb);
             }
         }

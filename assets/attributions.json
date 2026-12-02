@@ -132,7 +132,7 @@
         },
         {
           "name": "Greycard",
-          "used_for": "Grey-edge auto white balance (auto_neutral: usable-pixel limits, edge samples with a grey-world fallback, the as-shot prior and grey re-weighting) and its grey-ramp, sky and clipped-edge tests. Local deviation: f64 samples, and the camera-space mapping and solve to Kelvin stay in auto.rs.",
+          "used_for": "Grey-edge auto white balance (auto_neutral: usable-pixel limits, edge samples with a grey-world fallback, the as-shot prior and grey re-weighting) and its grey-ramp, sky and clipped-edge tests. Local deviation: f64 samples; each channel's limit is the clip times its share of the as-shot white's largest channel (upstream's clip / gains[c]), applied whatever the highlight mode; and the camera-space mapping and solve to Kelvin stay in auto.rs.",
           "upstream": "crates/greycard-core/src/color.rs",
           "commit": "34a8c5e2f6ab123245cc0ba3e5ff72cccf08542b",
           "ours": "crates/lc-pipeline/src/auto/grey_edge.rs",
@@ -1818,7 +1818,7 @@
         {
           "name": "LightCraft",
           "used_for": "Auto tone (histogram statistics on a proxy), grey-edge auto white balance, and the white balance selector.",
-          "upstream": "crates/pipeline/src/auto.rs (local deviation: the Local Image highlights/shadows method argument to primary::process and layers::stack was removed; no upstream line changed)",
+          "upstream": "crates/pipeline/src/auto.rs (local deviation: the Local Image highlights/shadows method argument to primary::process and layers::stack was removed; auto_wb is replaced by Greycard grey-edge, see the grey_edge.rs row)",
           "commit": "d7191e78df943a64d1741f09fa5df92cb9f3ffc4",
           "ours": "crates/lc-pipeline/src/auto.rs",
           "licence": "MIT OR Apache-2.0",

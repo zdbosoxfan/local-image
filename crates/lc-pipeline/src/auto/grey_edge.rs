@@ -25,9 +25,13 @@ const GREY_SPREAD: f64 = 0.1;
 /// would be.
 ///
 /// `white` is the sensor's white level in that space and `clip` the level its channels clipped
-/// at; `as_shot` is the camera's white as a pixel of the same space.
+/// at; `as_shot` is the camera's white as a pixel of the same space. A develop that clips its
+/// highlights at the as-shot white instead of rebuilding them cuts each channel lower, at `clip`
+/// times its share of `as_shot`'s largest channel. Which develop made the pixels is not known
+/// here, so that lower level is each channel's limit whatever the develop did.
 ///
-/// 1. Usable pixels have every channel above [`FLOOR`] of `white` and at most [`CLIP`] of `clip`.
+/// 1. Usable pixels have every channel above [`FLOOR`] of `white` and at most [`CLIP`] of its
+///    limit.
 /// 2. At each usable point whose right and lower neighbours are usable too, each channel's
 ///    gradient (the length of its two differences) is a sample. With fewer than [`MIN_SAMPLES`]
 ///    of them (a picture with no structure, or one column) the usable pixels are the samples.
@@ -40,8 +44,11 @@ const GREY_SPREAD: f64 = 0.1;
 /// The means are of the samples, not of their chromaticity, so a strong edge counts for more than
 /// a faint one. `None` with fewer than [`MIN_SAMPLES`] usable pixels.
 pub fn light(pixels: &[[f64; 3]], width: usize, white: f64, clip: f64, as_shot: [f64; 3]) -> Option<[f64; 3]> {
-    let (floor, top) = (FLOOR * white, CLIP * clip);
-    let grid: Vec<Option<[f64; 3]>> = pixels.iter().map(|&p| p.iter().all(|&v| v.is_finite() && v > floor && v <= top).then_some(p)).collect();
+    let floor = FLOOR * white;
+    let largest = as_shot.iter().copied().fold(f64::MIN, f64::max);
+    let top = as_shot.map(|s| CLIP * clip * s / largest);
+    let grid: Vec<Option<[f64; 3]>> =
+        pixels.iter().map(|&p| (0..3).all(|c| p[c].is_finite() && p[c] > floor && p[c] <= top[c]).then_some(p)).collect();
     let usable: Vec<[f64; 3]> = grid.iter().flatten().copied().collect();
     if usable.len() < MIN_SAMPLES {
         return None;
@@ -105,9 +112,9 @@ mod tests {
     use super::*;
 
     /// [`light`] on `pixels` read as one column (grey-world over the usable pixels), sensor white
-    /// and clip at one, as-shot at grey.
-    fn plain(pixels: &[[f64; 3]]) -> Option<[f64; 3]> {
-        light(pixels, 1, 1.0, 1.0, [1.0; 3])
+    /// at one, clipped at `clip`, as-shot at grey.
+    fn plain(pixels: &[[f64; 3]], clip: f64) -> Option<[f64; 3]> {
+        light(pixels, 1, 1.0, clip, [1.0; 3])
     }
 
     /// A grey ramp from dark to bright under a light of colour `cast`, `n` pixels.
@@ -127,7 +134,7 @@ mod tests {
     #[test]
     fn finds_the_cast_of_a_grey_ramp() {
         let cast = [1.3, 1.0, 0.75];
-        let got = plain(&cast_ramp(cast, 2000)).unwrap();
+        let got = plain(&cast_ramp(cast, 2000), 1.0).unwrap();
         assert!(within(got, cast, 0.01), "{got:?}");
     }
 
@@ -140,7 +147,7 @@ mod tests {
             let t = i as f64 / 2800.0;
             pixels.push([0.04 + 0.02 * t, 0.10 + 0.05 * t, 0.45 + 0.2 * t]);
         }
-        let got = plain(&pixels).unwrap();
+        let got = plain(&pixels, 1.0).unwrap();
         assert!(within(got, cast, 0.03), "{got:?}");
         // Plain grey-world is far off, so the sky is big enough to matter.
         let n = pixels.len() as f64;
@@ -169,8 +176,11 @@ mod tests {
             .collect()
     }
 
+    /// The as-shot white [`on_land`] reads with, a little off [`DAYLIGHT`].
+    const NEAR_DAYLIGHT: [f64; 3] = [0.48, 1.0, 0.74];
+
     fn on_land(frame: &[[f64; 3]], width: usize) -> [f64; 3] {
-        light(frame, width, 1.0, 1.0, [0.48, 1.0, 0.74]).unwrap()
+        light(frame, width, 1.0, 1.0, NEAR_DAYLIGHT).unwrap()
     }
 
     #[test]
@@ -200,13 +210,57 @@ mod tests {
     }
 
     #[test]
+    fn leaves_out_edges_at_channels_a_clipping_develop_cut() {
+        // Warm lamps dotted through the ground, developed by clipping at the as-shot white: red,
+        // the channel with the largest gain, is cut at its share of the clip while green and blue
+        // keep their values. Each makes a strong edge near grey that is no longer the lamp's colour.
+        let mut frame = land_under_sky();
+        let alone = on_land(&frame, 64);
+        let cut = NEAR_DAYLIGHT[0];
+        for y in 44..64 {
+            for x in (y % 3..64).step_by(6) {
+                let lamp = [DAYLIGHT[0] * 1.25, 1.0, DAYLIGHT[2]].map(|c| c * 0.85);
+                frame[y * 64 + x] = [lamp[0].min(cut), lamp[1], lamp[2]];
+            }
+        }
+        let got = on_land(&frame, 64);
+        assert!(within(got, alone, 0.01), "{got:?} {alone:?}");
+    }
+
+    #[test]
+    fn leaves_out_clipped_and_black_pixels() {
+        let cast = [0.8, 1.0, 1.3];
+        let ramp = cast_ramp(cast, 1000);
+        let alone = plain(&ramp, 1.0).unwrap();
+        let mut pixels = ramp.clone();
+        // Blown highlights of a coloured lamp and coloured noise in the shadows: plenty of both,
+        // none of it counted.
+        for i in 0..800 {
+            let t = i as f64 / 800.0;
+            pixels.push([1.0, 0.4 + 0.3 * t, 0.2]);
+            pixels.push([0.003, 0.0045 * t, 0.001 + 0.002 * t]);
+            pixels.push([f64::NAN, 0.5, 0.5]);
+        }
+        let got = plain(&pixels, 1.0).unwrap();
+        assert!(got.iter().zip(alone).all(|(a, b)| (a - b).abs() < 1e-12), "{got:?} {alone:?}");
+        // The clip is the develop's: a lamp at 0.6 is clipped in a develop that clipped there,
+        // and is enough to read alone in one that clipped at the sensor's white.
+        let lamp: Vec<[f64; 3]> = (0..800).map(|i| [0.6, 0.25 + 0.1 * i as f64 / 800.0, 0.12]).collect();
+        assert!(plain(&lamp, 0.6).is_none());
+        let lit = plain(&lamp, 1.0).unwrap();
+        assert!(lit[0] > lit[1] && lit[1] > lit[2], "{lit:?}");
+    }
+
+    #[test]
     fn wants_enough_of_the_picture() {
         let cast = [1.1, 1.0, 0.9];
-        assert!(plain(&cast_ramp(cast, MIN_SAMPLES - 1)).is_none());
-        assert!(plain(&cast_ramp(cast, MIN_SAMPLES)).is_some());
-        // All highlight or all shadow is too little.
+        assert!(plain(&cast_ramp(cast, MIN_SAMPLES - 1), 1.0).is_none());
+        assert!(plain(&cast_ramp(cast, MIN_SAMPLES), 1.0).is_some());
+        // All highlight or all shadow, with a few usable pixels, is too little.
         let mut flat = vec![[0.001, 0.002, 0.001]; 5000];
         flat.extend(vec![[0.99; 3]; 5000]);
-        assert!(plain(&flat).is_none());
+        flat.extend(cast_ramp(cast, 100));
+        assert!(plain(&flat, 1.0).is_none());
+        assert!(plain(&[], 1.0).is_none());
     }
 }
