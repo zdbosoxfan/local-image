@@ -1,5 +1,5 @@
 //! SAM 3 (Segment Anything with Concepts, Meta, 2025) inference in pure Rust on candle, for point
-//! prompts ([`Sam3::segment_clicks`]): positive and negative clicks select one object, via SAM 3's
+//! prompts. Positive and negative clicks ([`Sam3::segment_clicks`]) select one object, via SAM 3's
 //! interactive (SAM 2 style) prompt encoder and mask decoder.
 //!
 //! The expensive part, the 32-layer ViT over the 1008 × 1008 input, runs once per image
