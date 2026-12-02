@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context, Result, bail, ensure};
 use li_matte::color_line::resampled;
 
-use crate::ort::{self, Data, Input, Optimise, Provider, Session};
+use crate::ort::{self, Data, Input, Optimise, Session};
 use crate::sky::{MEAN, STD};
 use crate::{ArtifactIdentity, ModelSpec, companion_path, installed_bytes};
 
@@ -135,8 +135,8 @@ impl Sam {
     /// Opens the installed model on ONNX Runtime (never Core ML, which would only add sessions
     /// and warm runs at every load); `Err` says why it cannot run.
     pub fn load(models_dir: &Path, spec: &ModelSpec) -> Result<Self> {
-        let rt = ort::required()?;
-        let providers: Vec<Provider> = rt.providers().iter().copied().filter(|p| *p != Provider::CoreMl).collect();
+        let rt = ort::runtime()?;
+        let providers = ort::without_core_ml(rt.providers());
         let open = |file: &str| Session::open_with(rt, companion_path(models_dir, file), spec.label, &providers, Optimise::Basic);
         Ok(Self { encoder: open(spec.file).context("SAM 2.1's encoder")?, decoder: open(DECODER).context("SAM 2.1's decoder")? })
     }

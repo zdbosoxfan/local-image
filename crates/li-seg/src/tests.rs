@@ -1488,7 +1488,7 @@ fn scene_and_object_models_match_greycards_registry() {
 /// Without ONNX Runtime the sky model says why it cannot run, and nothing panics.
 #[test]
 fn the_scene_model_needs_onnx_runtime_and_says_so() {
-    if ort::runtime().is_some() {
+    if ort::runtime().is_ok() {
         return;
     }
     let dir = temp_models();
