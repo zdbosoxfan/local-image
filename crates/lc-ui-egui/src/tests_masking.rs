@@ -1073,8 +1073,8 @@ fn a_failed_component_retries_from_its_row() {
     assert!(matches!(develop(&h).masks[0].components[0].shape, MaskShape::Subject { seg: Some(_) }));
 }
 
-/// With the brush in hand on its component the Add Shape menu still works: Subject puts the brush
-/// down and adds. Describe is not offered, in the panel or the layer bar.
+/// With the brush in hand (on the mask, before it paints) the Add Shape menu still works: Subject
+/// puts the brush down and adds. Describe is not offered, in the panel or the layer bar.
 #[test]
 fn the_add_shape_menu_works_while_a_tool_is_held() {
     let mut h = masker();
