@@ -92,9 +92,7 @@ fn model_download(ui: &mut egui::Ui, spec: &'static li_seg::ModelSpec) {
     // Styled as Local AI's model rows (`ai_ui::model_function_row`).
     let t = crate::theme::Tokens::get(ui.ctx());
     let dir = photocraft_engine::seg::models_dir();
-    ui.label(
-        egui::RichText::new(format!("{} · {} · {}", spec.label, li_ai::download::human_bytes(spec.bytes), spec.licence)).color(t.text_faint).size(11.0),
-    );
+    ui.label(egui::RichText::new(format!("{} · {} · {}", spec.label, li_ai::download::human_bytes(spec.bytes), spec.licence)).color(t.text_faint).size(11.0));
     if let Some(why) = li_seg::masking_unavailable() {
         ui.label(egui::RichText::new(why).color(t.danger).size(11.5));
     }

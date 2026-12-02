@@ -1789,14 +1789,7 @@ mod tests {
         for title in ["Subject & Background", "Sky", "Depth", "Smart Sort (scenes)", "Faces", "Raw Denoise", "RGB Denoise", "AI Remove"] {
             h.get_by_label(title);
         }
-        for model in [
-            "BiRefNet lite",
-            "PP-MobileSeg",
-            "Depth Anything V2 Small",
-            "CLIP ViT-B-32 LAION",
-            "YuNet + SFace",
-            "LaMa · On-device",
-        ] {
+        for model in ["BiRefNet lite", "PP-MobileSeg", "Depth Anything V2 Small", "CLIP ViT-B-32 LAION", "YuNet + SFace", "LaMa · On-device"] {
             h.get_by_label(model);
         }
         for gone in ["IS-Net general", "U²-Net small", "U²-Net", "TinySkyNet", "MiDaS v2.1 small"] {
