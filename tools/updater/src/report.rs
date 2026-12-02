@@ -25,7 +25,7 @@ pub enum Category {
 impl Category {
     pub const ALL: [Category; 5] = [Category::Update, Category::Patch, Category::Review, Category::Skip, Category::Blocked];
 
-    /// The owner's words for it (contract.md), for a preview and a run alike.
+    /// The label the window shows, worded as in contract.md; previews and runs share it.
     pub fn label(self) -> &'static str {
         match self {
             Category::Update => "Updates cleanly",
