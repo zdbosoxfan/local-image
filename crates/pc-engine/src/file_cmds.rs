@@ -865,6 +865,7 @@ impl OutputClaims {
 
 mod batch_actions;
 mod image_processor_formats;
+mod layer_export_plan;
 mod open_as_smart_object;
 
 use batch_actions::batch;
@@ -1050,19 +1051,10 @@ fn layers_to_files(s: &mut Session, p: &Value) -> Result<Value> {
     let prefix = if prefix.is_empty() { String::new() } else { sanitize(&prefix) };
     let doc = d.doc.clone();
     let mut files = Vec::new();
-    // Top-level layers (groups export merged), top to bottom like Photoshop's numbering. Every
-    // layer takes its panel-order number, even one skipped as hidden or as an adjustment, so a
-    // file keeps the same number whether Visible Layers Only is on or off.
-    for (i, l) in doc.layers.iter().rev().enumerate() {
-        if (!l.visible && visible_only) || matches!(l.content, LayerContent::Adjustment(_)) {
-            continue;
-        }
+    for planned in layer_export_plan::plan(&doc.layers, visible_only)? {
         let mut one = (*doc).clone();
-        let mut only = l.clone();
-        only.visible = true;
-        only.clipped = false;
-        one.layers = vec![only];
-        let path = join(&dir, &format!("{prefix}_{i:04}_{}.{format}", sanitize(&l.name)));
+        one.layers = vec![planned.isolated()];
+        let path = join(&dir, &format!("{prefix}_{}_{}.{format}", planned.number, sanitize(planned.name())));
         save_doc(&one, &path, SaveOpts::from_params(p, cmd)?)?;
         files.push(path);
     }
@@ -1409,6 +1401,10 @@ mod tests;
 #[cfg(test)]
 #[path = "file_cmds/open_as_smart_object_tests.rs"]
 mod open_as_smart_object_tests;
+
+#[cfg(test)]
+#[path = "file_cmds/layers_to_files_groups_tests.rs"]
+mod layers_to_files_groups_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
