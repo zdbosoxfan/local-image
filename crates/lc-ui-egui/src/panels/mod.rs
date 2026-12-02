@@ -90,7 +90,9 @@ pub fn toast(app: &mut LightcraftApp, ctx: &egui::Context) {
         warnings: li_i18n::library::t("warnings"),
     };
     if !app.ui.toast_history.history.is_empty() {
-        let canvas = app.canvas_rect.unwrap_or_else(|| ctx.content_rect());
+        // the canvas's bottom can fall on an open dialog's buttons: the HUD then goes to the
+        // window's bottom, under the centred dialog
+        let canvas = app.canvas_rect.filter(|_| app.ui.dialog.is_none()).unwrap_or_else(|| ctx.content_rect());
         let dismissed = li_ui_kit::notices::toast_overlay(
             ctx,
             canvas,

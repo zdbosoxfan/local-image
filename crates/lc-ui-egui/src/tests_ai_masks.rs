@@ -27,10 +27,11 @@ fn ai_masks_without_the_model_offer_the_download() {
     assert_eq!(r["ok"], false, "{r}");
     assert!(r["error"].as_str().unwrap_or_default().contains("no model folder"), "{r}");
     assert!(matches!(h.app.ui.dialog, Some(Dialog::ModelDownload { .. })), "stays open");
-    // (the panel's "Mask On" notice sits over the dialog's buttons for a moment: Esc closes it)
-    let r = h.request("ui.key", json!({"key": "Escape"}), T);
-    assert_eq!(r["ok"], true, "{r}");
+    // (a frame with the message laid out, so the buttons are where they are drawn)
     h.step();
+    h.step();
+    let r = h.request("ui.clickWidget", json!({"id": "button:dialogCancel"}), T);
+    assert_eq!(r["ok"], true, "{r}");
     assert_eq!(h.app.ui.dialog, None);
     // a click command from an agent gets the not-installed error at once, and the app offers the model
     let dir = std::env::temp_dir().join(format!("lc-ui-no-sam2-{}", std::process::id()));
