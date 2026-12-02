@@ -1,0 +1,52 @@
+{
+  "kind": "preview",
+  "generated": "2026-12-02T07:00:00Z",
+  "our_head": "0000000000000000000000000000000000000001",
+  "upstreams": [
+    {
+      "repo": "photocraft",
+      "name": "PhotoCraft",
+      "auto": true,
+      "cutoff": "1111111111111111111111111111111111111111",
+      "cutoff_date": "2026-11-20",
+      "head": "2222222222222222222222222222222222222222",
+      "behind": 12,
+      "walked": 6,
+      "error": null,
+      "counts": { "update": 1, "patch": 2, "review": 1, "skip": 1, "blocked": 1 },
+      "commits": [
+        { "sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "subject": "Clamp the brush spacing", "date": "2026-11-21",
+          "expect": "update", "reason": "", "detail": "Lands on an unchanged file.",
+          "ours": ["crates/pc-engine/src/brush.rs"], "packages": ["photocraft-engine"] },
+        { "sha": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", "subject": "Speed up layer bounds", "date": "2026-11-22",
+          "expect": "patch", "reason": "", "detail": "Merged with our changes to the file.",
+          "ours": ["crates/pc-engine/src/layer.rs"], "packages": ["photocraft-engine"] },
+        { "sha": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", "subject": "Rewrite the blend cache", "date": "2026-11-23",
+          "expect": "review", "reason": "conflict", "detail": "Conflicts with our blend mode table.",
+          "ours": ["crates/pc-compose/src/blend.rs"], "packages": ["photocraft-compose"] },
+        { "sha": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "subject": "Release 9.9.9", "date": "2026-11-24",
+          "expect": "skip", "reason": "subject", "detail": "Release bumps are never ported.",
+          "ours": [], "packages": [] },
+        { "sha": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5", "subject": "Use the new bounds in brushes", "date": "2026-11-25",
+          "expect": "blocked", "reason": "needs-earlier", "detail": "Needs c3c3c3c3c first.",
+          "ours": ["crates/pc-engine/src/brush.rs"], "packages": ["photocraft-engine"] },
+        { "sha": "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6", "subject": "Tidy the swatches panel", "date": "2026-11-26",
+          "expect": "patch", "reason": "", "detail": "Merged with our changes to the file.",
+          "ours": ["crates/pc-ui-egui/src/panels/swatches.rs"], "packages": [] }
+      ]
+    },
+    {
+      "repo": "vectorcraft",
+      "name": "VectorCraft",
+      "auto": false,
+      "cutoff": null,
+      "cutoff_date": null,
+      "head": null,
+      "behind": 7,
+      "walked": 0,
+      "error": null,
+      "counts": { "update": 0, "patch": 0, "review": 0, "skip": 0, "blocked": 0 },
+      "commits": []
+    }
+  ]
+}

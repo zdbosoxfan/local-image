@@ -1,0 +1,21 @@
+[package]
+name = "local-image-updater"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Developer window for the upstream auto-port: preview new upstream changes, start a run, read its results"
+
+[lints]
+workspace = true
+
+[dependencies]
+li-ui-kit.workspace = true
+eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit", "wayland", "x11", "persistence"] }
+egui.workspace = true
+egui_extras.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
