@@ -38,6 +38,7 @@ pub mod lama;
 mod ort;
 pub mod restoration;
 pub mod restoration_graph;
+pub mod sam3;
 
 /// Another file required by a multi-file model (weights or tokenizer data).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,10 +82,13 @@ pub enum Group {
     RawDenoise,
     RgbDenoise,
     Remove,
+    /// People and parts of them, by name (the Masking panel's Describe).
+    People,
 }
 
 impl Group {
-    pub const ALL: [Group; 8] = [Group::Subject, Group::Sky, Group::Depth, Group::Tagging, Group::Faces, Group::RawDenoise, Group::RgbDenoise, Group::Remove];
+    pub const ALL: [Group; 9] =
+        [Group::Subject, Group::Sky, Group::Depth, Group::Tagging, Group::Faces, Group::RawDenoise, Group::RgbDenoise, Group::Remove, Group::People];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -96,6 +100,7 @@ impl Group {
             Group::RawDenoise => "Raw Denoise",
             Group::RgbDenoise => "RGB Denoise",
             Group::Remove => "AI Remove",
+            Group::People => "People",
         }
     }
 
@@ -110,6 +115,7 @@ impl Group {
             Group::RawDenoise => "raw-denoise",
             Group::RgbDenoise => "rgb-denoise",
             Group::Remove => "remove",
+            Group::People => "people",
         }
     }
 
@@ -139,6 +145,7 @@ impl Group {
             Group::Depth => {
                 "Estimates how far away each part of a photo is. Used by the Library's depth masks (e.g. to darken or blur the background, or pick the foreground by distance)."
             }
+            Group::People => "Finds people and parts of them, such as skin, hair or clothing, by name. Used by Describe in the Masking panel. Runs on ONNX Runtime.",
         }
     }
 
@@ -153,6 +160,7 @@ impl Group {
             Group::RawDenoise => denoise::DENOISE_ID,
             Group::RgbDenoise => "denoise-nind",
             Group::Remove => lama::MODEL_ID,
+            Group::People => sam3::MODEL.id,
         };
         MODELS.iter().find(|m| m.id == id).expect("the official model is in MODELS")
     }
@@ -293,6 +301,8 @@ pub enum Task {
     Upscale,
     /// Masked RGB reconstruction, through the dedicated LaMa API.
     Inpaint,
+    /// What a phrase from a fixed table names, through the dedicated SAM 3 API.
+    Phrase,
     /// A verified ONNX inside an official darktable-ai ZIP package.
     Denoise {
         companion_inners: &'static [&'static str],
@@ -314,6 +324,7 @@ pub fn tier_spec(better: bool) -> &'static ModelSpec {
 
 pub const MODELS: &[ModelSpec] = &[
     lama::MODEL,
+    sam3::MODEL,
     ModelSpec {
         id: "inspyrenet",
         label: "Fast · InSPyReNet SwinB Plus-Ultra",
@@ -946,7 +957,7 @@ impl Segmenter {
 
 /// Refuses what [`Segmenter`] does not run, and what would take too long on this CPU.
 fn admit(cfg: &Config) -> Result<()> {
-    if matches!(cfg.task, Task::ImageText | Task::FaceDetect | Task::FaceEmbed | Task::Upscale | Task::Inpaint | Task::Denoise { .. }) {
+    if matches!(cfg.task, Task::ImageText | Task::FaceDetect | Task::FaceEmbed | Task::Upscale | Task::Inpaint | Task::Phrase | Task::Denoise { .. }) {
         bail!("use the dedicated embedding or face inference API");
     }
     estimate::estimate(&cfg.id, (cfg.size as u64).saturating_mul(cfg.size as u64)).check()
@@ -1320,6 +1331,9 @@ fn forget(spec: &ModelSpec) {
     if matches!(spec.task, Task::ImageText) {
         clip::forget();
     }
+    if spec.task == Task::Phrase {
+        sam3::forget();
+    }
     for slot in [&SUBJECT, &BETTER, &SKY, &DEPTH] {
         let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if g.as_ref().is_some_and(|(key, _)| key.model == spec.id) {
@@ -1401,7 +1415,7 @@ fn slot(group: Group) -> Option<&'static Slot> {
         Group::Subject => Some(&SUBJECT),
         Group::Sky => Some(&SKY),
         Group::Depth => Some(&DEPTH),
-        Group::Tagging | Group::Faces | Group::RawDenoise | Group::RgbDenoise | Group::Remove => None,
+        Group::Tagging | Group::Faces | Group::RawDenoise | Group::RgbDenoise | Group::Remove | Group::People => None,
     }
 }
 
