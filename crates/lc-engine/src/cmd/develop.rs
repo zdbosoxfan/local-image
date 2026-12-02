@@ -200,15 +200,15 @@ pub fn specs() -> Vec<CommandSpec> {
                         .filter_map(|(id, d)| {
                             let mut d = (*d).clone();
                             d.look = look;
-                            s.develop_op(id, d, "Look")
+                            s.develop_op(id, d, "Tone")
                         })
                         .collect();
                     if !ops.is_empty() {
-                        s.commit("Look", Op::Batch { ops })?;
+                        s.commit("Tone", Op::Batch { ops })?;
                     }
                     return ok();
                 }
-                edit(s, C, "Look", |d| {
+                edit(s, C, "Tone", |d| {
                     d.look = look;
                     Ok(())
                 })
@@ -439,7 +439,7 @@ pub fn specs() -> Vec<CommandSpec> {
             if !crate::presets::PROFILES.iter().any(|x| x.id == id) && !s.lut_profiles.iter().any(|x| x.id == id) {
                 return Err(bad("develop.profile", format!("unknown profile `{id}`")));
             }
-            edit(s, "develop.profile", "Profile", |d| {
+            edit(s, "develop.profile", "Style", |d| {
                 d.profile.id = id.clone();
                 d.profile.amount = f64_or(p, "amount", d.profile.amount).clamp(0.0, 200.0);
                 Ok(())

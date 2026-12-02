@@ -76,10 +76,10 @@ impl Demosaic {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HighlightMode {
-    /// Our chromaticity fill: the raw decoder's base mode (the Raw section switched off).
+    /// Our chromaticity fill: the raw decoder's base mode.
     #[default]
     Reconstruct,
-    /// Inpaint opposed (darktable): the default of Raw Processing.
+    /// Inpaint opposed (darktable): the default.
     Opposed,
     /// CFA segmentation before demosaic (darktable).
     Segmentation,

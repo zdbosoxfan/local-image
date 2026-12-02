@@ -395,13 +395,15 @@ pub struct RawOptions {
 }
 
 impl RawOptions {
-    /// The options `s` asks for (the defaults while the Raw section is switched off).
+    /// The options `s` asks for. Switching the Raw section off restores the default demosaic and
+    /// capture sharpening; the highlight mode belongs to the Rendering block and stays.
     pub fn of(s: &lightcraft_develop::DevelopSettings) -> RawOptions {
         let r = &s.raw;
         if !s.section_enabled("raw") {
             return RawOptions {
                 camera_profile: crate::dcp_profiles::selection_key(&s.camera_profile),
                 profile_generation: crate::dcp_profiles::cache_key(),
+                highlights: r.highlights,
                 ..Default::default()
             };
         }
@@ -850,6 +852,17 @@ mod tests {
 
     use super::*;
     use lightcraft_codecs::{ChromaSubsampling, EncodeImage, EncodeMeta, Samples, encode_jpeg};
+
+    #[test]
+    fn raw_section_off_keeps_the_highlight_mode() {
+        use lightcraft_develop::{Demosaic, HighlightMode};
+        let mut s = lightcraft_develop::DevelopSettings::default();
+        s.raw.demosaic = Demosaic::Rcd;
+        s.raw.highlights = HighlightMode::Clip;
+        s.set_section_enabled("raw", false);
+        let o = RawOptions::of(&s);
+        assert_eq!((o.demosaic, o.highlights), (Demosaic::Auto, HighlightMode::Clip));
+    }
 
     /// A rendered photo loaded reduced (a preview source): the linear-light reduction left a dark
     /// outline (below zero) beside every bright edge.

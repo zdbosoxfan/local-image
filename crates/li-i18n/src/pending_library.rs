@@ -304,3 +304,21 @@ pub const PENDING_LIBRARY_UX_TRANSLATIONS: &[&str] = &[
     "Set Up Local AI…",
     "Better with the on-device model: Preferences › AI › On-device Tools",
 ];
+
+/// Develop's Rendering block and its renamed rows awaiting translation.
+pub const PENDING_RENDERING_TRANSLATIONS: &[&str] = &[
+    "Rendering",
+    "Style",
+    "Styles",
+    "Browse Styles",
+    "Raw (Advanced)",
+    "Chromatic Adaptation",
+    "Lens Corrections",
+    "Rendering & Raw",
+    "More Methods",
+    "Fewer Methods",
+    "Lens Distortion",
+    "Lens Vignetting",
+    "Default tone for new photos",
+    "New raw photos use this tone; each photo can change it in Develop (Rendering › Tone).",
+];

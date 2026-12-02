@@ -471,7 +471,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             app,
             ui,
             &[
-                ("profile", "Profile & RAW"),
+                ("rendering", "Rendering & Raw"),
                 ("negative", "Negative"),
                 ("toneEq", "Tone Equalizer"),
                 ("optics", "Optics"),
@@ -539,29 +539,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     divider(ui);
     // local-image: a layered document's layers (read-only)
     crate::panels::doc_layers::show(app, ui, id);
-    // profile row
-    egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top: 14, bottom: 14 }).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(li_i18n::library::t("Profile")).font(t.font(13.0)).color(t.text_dim));
-            let name = lightcraft_engine::presets::profile(&d.profile.id).map(|p| p.name).unwrap_or("Color");
-            let r = crate::widgets::dropdown(ui, "profile", li_i18n::library::t(name), t.font(15.0), t.text_label);
-            egui::Popup::menu(&r).show(|ui| profile_menu(app, ui, &d));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::widgets::icon_button(ui, "profileBrowser", Icon::ProfileGrid, vec2(28.0, 28.0), false, true, "Browse Profiles").clicked() {
-                    let _ = app.run("panel.profiles", json!({}));
-                }
-            });
-        });
-    });
-    crate::panels::profiles::camera_profile_row(app, ui, id, &d);
-    if d.profile.id != "lc.color" {
-        control(app, ui, &d, "profile.amount", true);
-        ui.add_space(6.0);
-    }
-    if app.session.catalog.photo(id).is_some_and(|p| p.develops_raw()) {
-        crate::panels::process::look_row(app, ui, &d);
-    }
-    divider(ui);
+    super::process::rendering_section(app, ui, id, &d, raw);
     tool_sections(app, ui, id, &d, raw, Target::Global, false);
     crate::panels::develop_tools::tone_eq_section(app, ui, &d);
     if raw {
@@ -651,18 +629,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             }
         });
     });
-    crate::panels::develop_tools::color_cal_section(app, ui, &d);
-    // Lightroom Classic's Calibration panel (the cloud app hides it): last, like there.
-    section(app, ui, &d, "calibration", "Calibration", |app, ui, d| {
-        sub_title(ui, li_i18n::library::t("Shadows"));
-        control(app, ui, d, "calibration.shadowsTint", true);
-        for (title, k) in [("Red Primary", "red"), ("Green Primary", "green"), ("Blue Primary", "blue")] {
-            sub_title(ui, title);
-            control(app, ui, d, &format!("calibration.{k}Hue"), true);
-            control(app, ui, d, &format!("calibration.{k}Sat"), true);
-        }
-        ui.add_space(8.0);
-    });
+    crate::panels::develop_tools::calibration_section(app, ui, &d);
     ui.add_space(40.0);
 }
 
@@ -811,84 +778,6 @@ fn negative_section(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSetti
     }
     ui.add_space(8.0);
     divider(ui);
-}
-
-/// The profile dropdown: Favorites, Recent, one submenu per group, then favourite toggle and
-/// Browse….
-fn profile_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
-    use lightcraft_engine::presets::{PROFILES, profile, profile_groups};
-    let t = Tokens::get(ui.ctx());
-    ui.set_min_width(200.0);
-    let cur = d.profile.id.as_str();
-    // (clicked, hovered)
-    let mut pick: (Option<&'static str>, Option<&'static str>) = (None, None);
-    let item = |ui: &mut egui::Ui,
-                key: &str,
-                p: &'static lightcraft_engine::presets::ProfileInfo,
-                pick: &mut (Option<&'static str>, Option<&'static str>)| {
-        let r = ui.selectable_label(p.id == cur, li_i18n::library::t(p.name));
-        register(ui.ctx(), format!("profileMenu:{key}:{}", p.id), r.rect);
-        if r.clicked() {
-            pick.0 = Some(p.id);
-        }
-        if r.hovered() {
-            pick.1 = Some(p.id);
-        }
-    };
-    let heading = |ui: &mut egui::Ui, s: &str| {
-        ui.label(egui::RichText::new(li_i18n::library::t(s)).font(t.semibold(11.5)).color(t.text_dim));
-    };
-    for (title, key, ids) in [("Favorites", "fav", app.session.profile_favorites.clone()), ("Recent", "recent", app.session.profile_recent.clone())] {
-        let list: Vec<_> = ids.iter().filter_map(|id| profile(id)).collect();
-        if list.is_empty() {
-            continue;
-        }
-        heading(ui, title);
-        for p in list {
-            item(ui, key, p, &mut pick);
-        }
-        ui.separator();
-    }
-    for g in profile_groups() {
-        let r = ui.menu_button(li_i18n::library::t(g), |ui| {
-            ui.set_min_width(170.0);
-            for p in PROFILES.iter().filter(|p| p.group == g) {
-                item(ui, "group", p, &mut pick);
-            }
-        });
-        register(ui.ctx(), format!("profileMenu:groupMenu:{g}"), r.response.rect);
-    }
-    ui.separator();
-    if let Some(p) = profile(cur) {
-        let fav = app.session.profile_favorites.iter().any(|f| f == p.id);
-        let label = if fav {
-            li_i18n::tr_format!("Remove “{}” from Favorites", li_i18n::library::t(p.name))
-        } else {
-            li_i18n::tr_format!("Add “{}” to Favorites", li_i18n::library::t(p.name))
-        };
-        let r = ui.button(label);
-        register(ui.ctx(), "profileMenu:toggleFavorite", r.rect);
-        if r.clicked() {
-            let _ = app.run("profile.favorite", json!({"id": p.id}));
-        }
-    }
-    let r = ui.button(li_i18n::library::t("Browse…"));
-    register(ui.ctx(), "profileMenu:browse", r.rect);
-    if r.clicked() {
-        let _ = app.run("panel.profiles", json!({}));
-    }
-    // resting on a profile previews it in the loupe
-    if let Some(p) = pick.1.and_then(profile)
-        && p.id != cur
-    {
-        let mut s = d.clone();
-        s.profile.id = p.id.to_string();
-        s.profile.amount = 100.0;
-        app.hover_preview = Some(crate::HoverPreview { label: li_i18n::tr_format!("Profile: {}", li_i18n::library::t(p.name)), settings: s });
-    }
-    if let Some(id) = pick.0 {
-        let _ = app.run("develop.profile", json!({"id": id}));
-    }
 }
 
 pub fn sub_title(ui: &mut egui::Ui, title: &str) {

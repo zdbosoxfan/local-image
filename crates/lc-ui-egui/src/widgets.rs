@@ -337,6 +337,18 @@ pub fn nudged(spec: &ControlSpec, value: f64, steps: f64) -> f64 {
     li_ui_kit::slider::Scale { min: spec.min, max: spec.max, step: Some(spec.step) }.nudged(value, steps, (spec.id == "wb.temp").then_some(50.0))
 }
 
+/// The header of a block that is always open: the section header's title, without its chevron or
+/// switch. Registered as `section:{id}` like a section.
+pub fn block_header(ui: &mut Ui, id: &str, title: &str) {
+    use li_ui_kit::widget_style as m;
+    let t = Tokens::get(ui.ctx());
+    let title = li_i18n::library::t(title);
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), m::HEADER_HEIGHT), Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, title));
+    register(ui.ctx(), format!("section:{id}"), r);
+    ui.painter().text(pos2(r.left() + m::HEADER_TEXT_INSET, r.center().y), Align2::LEFT_CENTER, title, t.semibold(m::HEADER_FONT), t.text);
+}
+
 /// Collapsible section header ("› Light"). Returns the response (click toggles).
 pub fn section_header(ui: &mut Ui, id: &str, title: &str, open: bool, enabled: Option<bool>) -> (Response, Option<bool>) {
     li_ui_kit::widgets::library_header(ui, id, li_i18n::library::t(title), open, enabled, |ui, rect, glyph, color| {
