@@ -135,7 +135,7 @@
         },
         {
           "name": "Greycard",
-          "used_for": "Where the ONNX Runtime library is looked for (named by LOCAL_IMAGE_ORT_DYLIB and taken on its word, beside the executable, above a test binary) and the tests of that order.",
+          "used_for": "Where the ONNX Runtime library is looked for (named by LOCAL_IMAGE_ORT_DYLIB and taken on its word, beside the executable, above a test binary), the x86-64-v3 processor check that leaves the shipped library alone (missing_instructions), and the tests of both.",
           "upstream": "crates/greycard-ai/src/runtime/dylib.rs",
           "commit": "cb140e96970dd7dfbc49be5824ccb0f8d38df6df",
           "ours": "crates/li-seg/src/ort.rs",
@@ -145,6 +145,19 @@
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/cb140e96970dd7dfbc49be5824ccb0f8d38df6df/crates/greycard-ai/src/runtime/dylib.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The ONNX Runtime library the packages ship: pyke's pinned archives, the raw LZMA2 tar unpacking, and the per-platform link that exports OrtGetApiBase alone, with its tests. Local deviation: Python on pinned_fetch.py, files copied rather than linked, and the Visual C++ runtime copied beside it on Windows.",
+          "upstream": "crates/ort-dylib/src/main.rs",
+          "commit": "cb140e96970dd7dfbc49be5824ccb0f8d38df6df",
+          "ours": "scripts/ort_runtime.py, scripts/tests/test_ort_runtime.py",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/cb140e96970dd7dfbc49be5824ccb0f8d38df6df/crates/ort-dylib/src/main.rs"
         },
         {
           "name": "Greycard",
