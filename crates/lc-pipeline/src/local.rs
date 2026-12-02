@@ -205,7 +205,7 @@ pub fn denoise(img: &mut RgbFrame, s: &DevelopSettings, src_long: usize, px_per_
     }
 }
 
-/// Wavelet NR of a source image through the sensor model `profile` when its pixels still follow
+/// Wavelet NR of a source image through the sensor model `calibration` when its pixels still follow
 /// it: `info.camera_noise` for the resampled source, [`noise_calibration`] after the linear stage.
 pub fn denoise_source(
     img: &mut RgbFrame,
@@ -213,14 +213,14 @@ pub fn denoise_source(
     src_long: usize,
     px_per_long: f64,
     info: &SourceInfo,
-    profile: Option<crate::detail::nr::NoiseCalibration>,
+    calibration: Option<crate::detail::nr::NoiseCalibration>,
 ) {
     let scale = crate::detail::out_per_orig(px_per_long, src_long, info.sensor_scale);
     let Some(p) = crate::detail::nr_params(s, scale) else {
         return;
     };
-    if let Some(profile) = profile {
-        crate::timed("profiled wavelet NR", || crate::detail::nr::denoise_profiled(img, &p, &profile));
+    if let Some(calibration) = calibration {
+        crate::timed("profiled wavelet NR", || crate::detail::nr::denoise_profiled(img, &p, &calibration));
     } else {
         crate::timed("wavelet NR", || crate::detail::denoise(img, &p));
     }

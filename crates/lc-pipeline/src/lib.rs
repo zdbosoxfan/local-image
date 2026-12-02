@@ -658,8 +658,18 @@ pub fn layers_need_cpu(_s: &DevelopSettings) -> bool {
     false
 }
 
+/// The source stage of the resampled image, in place, before [`lin_cpu`]: AI removal patches,
+/// then noise reduction ([`denoise_sampled`]).
+///
+/// Patches are cut from the resampled source without the camera's look or NR
+/// ([`patches::transformed`]), so they go in first and get denoised like the pixels around them.
+pub fn source_stage(img: &mut RgbFrame, info: &SourceInfo, p: &Plan<'_>) {
+    patches::apply_spots(img, &p.settings.spots, &p.frame);
+    denoise_sampled(img, &p.frame, &p.settings, p.src_long, p.px_per_long, info);
+}
+
 /// The white-balanced, negative-converted, defringed, retouched image: the CPU part of the
-/// scene-linear stage, in place, after [`denoise_sampled`].
+/// scene-linear stage, in place, after [`source_stage`].
 ///
 /// The negative conversion comes right after white balance: like darktable's negadoctor it reads
 /// the scan's scene-linear transmittance (white-balanced, in the working space), and everything
@@ -668,8 +678,6 @@ pub fn layers_need_cpu(_s: &DevelopSettings) -> bool {
 pub fn lin_cpu(img: &mut RgbFrame, info: &SourceInfo, p: &Plan<'_>) {
     let s = &*p.settings;
     local::source_look(img, info);
-    // AI removals first: their patches are in the source's own light (before white balance)
-    patches::apply_spots(img, &s.spots, &p.frame);
     local::white_balance(img, info, s);
     negative::apply(img, s);
     optics::defringe(img, s, p.px_per_long / optics::DEFRINGE_REF_LONG);
@@ -844,7 +852,6 @@ fn render_impl(
     let stack_base_key = layers::background_key(&plan, info, req.quality, hs_method);
     let Plan { w, h, px_per_long, src_long, geo, lin_key, .. } = plan;
     let frame = plan.frame.clone();
-    let s = &*plan.settings;
 
     let shared = match (&src, cache) {
         (Src::Shared(a), Some(c)) => Some((*a, c)),
@@ -862,7 +869,7 @@ fn render_impl(
         None => {
             // Without a cache the resampled buffer is ours: work on it in place.
             let mut img = if shared.is_some() { (*sampled).clone() } else { Arc::unwrap_or_clone(sampled.clone()) };
-            denoise_sampled(&mut img, &frame, s, src_long, px_per_long, info);
+            source_stage(&mut img, info, &plan);
             lin_cpu(&mut img, info, &plan);
             Arc::new(img)
         }
@@ -979,6 +986,7 @@ pub fn color_range_sample(
 ) -> Option<[f64; 3]> {
     let plan = plan(src, info, s, req);
     let mut img = plan.frame.sample(src, plan.w, plan.h);
+    patches::apply_spots(&mut img, &plan.settings.spots, &plan.frame);
     lin_cpu(&mut img, info, &plan);
     let o = plan.frame.norm_to_out(plan.w, plan.h).apply(p);
     let (cx, cy) = (o.x.floor() as i64, o.y.floor() as i64);
@@ -1017,6 +1025,7 @@ pub fn skin_reference_sample(
     }
     let plan = plan(src, info, &settings, req);
     let mut img = plan.frame.sample(src, plan.w, plan.h);
+    patches::apply_spots(&mut img, &plan.settings.spots, &plan.frame);
     lin_cpu(&mut img, info, &plan);
     if primary::active(&plan.settings) {
         let proxy = if primary::needs_proxy(&plan.settings) { primary::proxy_for(src, info, &plan) } else { RgbFrame::new(0, 0) };

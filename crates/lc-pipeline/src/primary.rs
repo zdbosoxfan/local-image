@@ -257,7 +257,7 @@ pub fn upsample_gain(proxy_l: &GrayFrame, gain: &GrayFrame, full_l: &GrayFrame) 
 pub fn proxy_for(src: &RgbFrame, info: &SourceInfo, plan: &Plan<'_>) -> RgbFrame {
     let p = proxy_plan(src, plan);
     let mut img = p.frame.sample(src, p.w, p.h);
-    crate::denoise_sampled(&mut img, &p.frame, &p.settings, p.src_long, p.px_per_long, info);
+    crate::source_stage(&mut img, info, &p);
     crate::lin_cpu(&mut img, info, &p);
     img
 }

@@ -50,7 +50,9 @@ All notable changes to Local Image are recorded here. The format follows
 - Raw noise reduction runs before white balance and the camera profile's tables, so picking an
   Adobe or embedded DNG camera profile keeps the camera's measured noise model instead of falling
   back to estimating noise from the picture. Noise reduction of every photo now renders a little
-  differently, as does a film negative's, which is now reduced before the conversion.
+  differently, as does a film negative's, which is now reduced before the conversion. AI Remove
+  and Heal patches go in before noise reduction, so they are denoised like the rest of the photo
+  and now also take a fitted camera look.
 
 ### Security
 

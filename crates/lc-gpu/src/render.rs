@@ -1075,18 +1075,21 @@ fn unwritten(data: &[[u8; 4]]) -> usize {
     data.chunks(4096).filter(|c| c.iter().fold(255u8, |a, p| a & p[3]) != 255).map(|c| c.iter().filter(|p| p[3] != 255).count()).sum()
 }
 
-/// The denoised, white-balanced, retouched image (see [`lightcraft_pipeline::denoise_sampled`]).
+/// The patched, denoised, white-balanced, retouched image (see
+/// [`lightcraft_pipeline::source_stage`] and [`lightcraft_pipeline::lin_cpu`]).
 fn linear(cx: &mut Cx<'_>, sampled: &Buf, info: &SourceInfo, plan: &Plan<'_>, host: &mut Host) -> Buf {
     let (w, h) = (plan.w, plan.h);
     let n = w * h;
     let s = &*plan.settings;
+    let patched = patch_stage(cx, sampled, plan);
+    let sampled = patched.as_ref().unwrap_or(sampled);
     let scale = lightcraft_pipeline::detail::out_per_orig(plan.px_per_long, plan.src_long, info.sensor_scale);
     let denoised = lightcraft_pipeline::detail::nr::nr_params(s, scale).map(|_| {
         let copy = cx.copy(sampled);
         denoise_sampled(cx, copy, plan, info)
     });
     let sampled = denoised.as_ref().unwrap_or(sampled);
-    let host_sampled = host.sampled.take().filter(|_| denoised.is_none());
+    let host_sampled = host.sampled.take().filter(|_| patched.is_none() && denoised.is_none());
     if lightcraft_pipeline::lin_needs_cpu(s) || info.camera_profile.is_some() || info.source_hue_sat.is_some() {
         crate::record_cpu_stage("linear stage");
         // film negative conversion / defringe / spot removal / the camera's tables: CPU
@@ -1097,8 +1100,6 @@ fn linear(cx: &mut Cx<'_>, sampled: &Buf, info: &SourceInfo, plan: &Plan<'_>, ho
         lightcraft_pipeline::lin_cpu(&mut img, info, plan);
         cx.gpu.upload(rgb_words(&img))
     } else {
-        let patched = patch_stage(cx, sampled, plan);
-        let sampled = patched.as_ref().unwrap_or(sampled);
         let m = local::wb_matrix_for(info, s);
         let mut p = vec![m.is_some() as u32];
         p.extend(m.unwrap_or_default().iter().flatten().map(|v| v.to_bits()));

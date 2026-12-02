@@ -204,7 +204,7 @@ fn layer_input(src: &RgbFrame, info: &SourceInfo, plan: &mut crate::Plan<'_>, re
     let stack = crate::layers::active(&plan.settings).then(|| plan.settings.clone().into_owned());
     plan.settings = Cow::Owned(crate::layers::background(&plan.settings));
     let mut img = plan.frame.sample(src, plan.w, plan.h);
-    crate::denoise_sampled(&mut img, &plan.frame, &plan.settings, plan.src_long, plan.px_per_long, info);
+    crate::source_stage(&mut img, info, plan);
     crate::lin_cpu(&mut img, info, plan);
     let method = crate::primary::DEFAULT_HS_METHOD;
     let lin = std::sync::Arc::new(img);
