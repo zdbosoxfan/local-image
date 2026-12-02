@@ -20,15 +20,17 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
 
 use super::cargo_gate::ROOT_MANIFEST;
 use super::git::{git_out, is_ancestor, raw_changes};
-use super::guards;
+use super::guards::{self, Touched};
 use super::ledger::{Ledger, Ported, Row, State};
 use super::pathmap::{Auto, PATH_MAP, PathMap, Route, Screened, load_path_maps};
-use super::port::{Outcome, PortMode, PortOptions, Verdict, port};
-use super::shim::Merge;
+use super::port::{Outcome, Placed, PortMode, PortOptions, Verdict, port};
 use super::{UPSTREAMS, Upstream, by_key, review_markers, upstream_reviewed};
+
+mod preview;
 
 /// The branch every `auto-port/<repo>` is cut from.
 const BASE: &str = "origin/main";
@@ -40,11 +42,16 @@ const LOCK: &str = "target/upstream/auto-port.lock";
 /// Gives Rust files git's Rust hunk headers, which name the `fn` around a change even inside an
 /// `impl` or `mod` block; the clones set no diff driver, and git's default names the block.
 const RUST_DIFF: &str = "target/upstream/auto-port.gitattributes";
-const USAGE: &str = "usage: cargo xtask auto-port [--repo R] [--limit N] [--retry-needs-help] [--upstream-dir DIR] [--report DIR]";
+const USAGE: &str = "usage: cargo xtask auto-port [--repo R] [--limit N] [--retry-needs-help] [--upstream-dir DIR] [--report DIR]
+       cargo xtask auto-port --preview [--json] [--repo R] [--limit N] [--upstream-dir DIR]";
 
 /// Returns the exit status: 0 when every commit walked was ported or skipped, 4 when some need
 /// help. Without `--repo` it takes every upstream with a review cutoff and an `[<repo>.auto]` table.
+/// `--preview` only says what a run would do (see `preview`).
 pub fn run(root: &Path, args: &[String]) -> Result<i32> {
+    if args.iter().any(|a| a == "--preview") {
+        return preview::run(root, args).map(|()| 0);
+    }
     let options = Options::parse(root, args)?;
     let upstreams: Vec<&'static Upstream> = match &options.repo {
         Some(key) => vec![by_key(key).with_context(|| format!("unknown upstream `{key}`"))?],
@@ -78,7 +85,7 @@ struct Options {
     limit: usize,
     retry_needs_help: bool,
     upstream_dir: PathBuf,
-    /// The folder each upstream's report is written to, as `<repo>.txt`.
+    /// The folder each upstream's report is written to, as `<repo>.txt` and `<repo>.json`.
     report: Option<PathBuf>,
     /// The runner has a GPU (`LOCAL_IMAGE_REQUIRE_GPU=1`), so the GPU packages' tests run.
     gpu: bool,
@@ -86,8 +93,8 @@ struct Options {
 
 impl Options {
     fn parse(root: &Path, args: &[String]) -> Result<Options> {
-        let gpu = std::env::var("LOCAL_IMAGE_REQUIRE_GPU").is_ok_and(|v| v == "1");
-        let mut options = Options { repo: None, limit: usize::MAX, retry_needs_help: false, upstream_dir: root.join("target/upstream"), report: None, gpu };
+        let mut options =
+            Options { repo: None, limit: usize::MAX, retry_needs_help: false, upstream_dir: root.join("target/upstream"), report: None, gpu: gpu_runner() };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             let mut value = || args.next().filter(|v| !v.starts_with('-')).with_context(|| format!("{arg} needs a value\n{USAGE}"));
@@ -102,6 +109,19 @@ impl Options {
         }
         Ok(options)
     }
+}
+
+/// The runner has a GPU (`LOCAL_IMAGE_REQUIRE_GPU=1`), so the GPU packages' tests run.
+fn gpu_runner() -> bool {
+    std::env::var("LOCAL_IMAGE_REQUIRE_GPU").is_ok_and(|v| v == "1")
+}
+
+/// Writes the git attributes file `RUST_DIFF` and returns its path.
+fn rust_diff(root: &Path) -> Result<PathBuf> {
+    let path = root.join(RUST_DIFF);
+    std::fs::create_dir_all(path.parent().context(RUST_DIFF)?)?;
+    std::fs::write(&path, "*.rs diff=rust\n").context(RUST_DIFF)?;
+    Ok(path)
 }
 
 /// Holds the run lock until dropped; the OS releases it when a run dies.
@@ -247,6 +267,7 @@ fn reset_hard(root: &Path, commit: &str) -> Result<()> {
 }
 
 /// What an upstream commit changed, as the screen and the dependency rules read it.
+#[derive(Clone, Deserialize, Serialize)]
 struct Touches {
     sha: String,
     /// Each file's status letter and path.
@@ -295,8 +316,9 @@ impl Touches {
 
 /// What became of a walked commit.
 enum Fate {
-    /// Ported and committed as `commit`.
-    Kept { commit: String, ours: Vec<String>, packages: BTreeSet<String>, merged: bool, untested: Vec<String> },
+    /// Ported and committed as `commit`; `patched` when it carries changes of ours along
+    /// (`Placed::keeps_ours`).
+    Kept { commit: String, ours: Vec<String>, packages: BTreeSet<String>, patched: bool, untested: Vec<String> },
     /// Not ported: the ledger row's state, reason code and detail.
     Left(State, &'static str, String),
 }
@@ -306,7 +328,84 @@ struct Walked {
     index: usize,
     sha: String,
     subject: String,
+    /// The commit date, YYYY-MM-DD.
+    date: String,
     fate: Fate,
+}
+
+/// Why a commit is left before it is placed, by the rules that read only the commit and the map:
+/// the screen of `[<repo>.auto]`, then only skipped paths.
+fn screened(sha: &str, subject: &str, map: &PathMap, auto: &Auto, clone: &Path, touches: &Touches) -> Result<Option<Fate>> {
+    let left = |state, reason, detail: String| Ok(Some(Fate::Left(state, reason, detail)));
+    let paths: Vec<&str> = touches.files.iter().map(|(_, path)| path.as_str()).collect();
+    match auto.screen(subject, &paths, touches.lines) {
+        Some(Screened::Subject(pattern)) => return left(State::Skipped, "subject", pattern),
+        Some(Screened::Held(path)) => return left(State::NeedsHelp, "held", path),
+        Some(Screened::TooLarge { files, lines }) => return left(State::NeedsHelp, "size", format!("{files} file(s), {lines} changed line(s)")),
+        None => {}
+    }
+    let moved_since = |at: &str| is_ancestor(clone, at, sha);
+    if only_skipped(map, &paths, &moved_since)? {
+        return left(State::Skipped, "only-skipped-paths", String::new());
+    }
+    Ok(None)
+}
+
+/// Why a commit waits on an earlier one in `open` that is not ported: it changes a file that one
+/// added (blocked), or a function that one changed too (a gap).
+fn needs_unported(touches: &Touches, open: &[(usize, Touches)]) -> Option<Fate> {
+    if let Some((_, earlier)) = open.iter().find(|(_, earlier)| touches.needs_file_of(earlier)) {
+        return Some(Fate::Left(State::Blocked, "blocked-by", earlier.sha[..12].to_string()));
+    }
+    let ((path, function), earlier) = open.iter().find_map(|(_, earlier)| Some((touches.shared_function(earlier)?, earlier)))?;
+    Some(Fate::Left(State::NeedsHelp, "gap", format!("{path} `{function}` also changed by unported {}", &earlier.sha[..12])))
+}
+
+/// The fate of a commit `port` placed nothing of: refused, or only features we never took.
+fn unplaced(sha: &str, outcome: &Outcome) -> Option<Fate> {
+    match outcome {
+        Outcome::Refused(why) => Some(Fate::Left(State::NeedsHelp, "refused", why.strip_prefix(sha).unwrap_or(why.as_str()).trim().to_string())),
+        Outcome::NotTaken(paths) => Some(Fate::Left(State::Skipped, "feature-not-taken", paths.join("; "))),
+        _ => None,
+    }
+}
+
+fn conflicted(files: &[&str]) -> Fate {
+    Fate::Left(State::NeedsHelp, "conflict", files.join(", "))
+}
+
+/// The rules for a port that placed and merged cleanly that need no build: a placement that
+/// followed upstream renames, a registered guard test it changes, a GPU package without a GPU.
+/// `retried` is the test an earlier port of the commit failed. The reason code and detail of the
+/// first that holds it, else what the port touches.
+fn held(root: &Path, verdict: &Verdict, retried: Option<&str>, gpu: bool) -> Result<Result<Touched, (&'static str, String)>> {
+    // A placement that rests on following renames is the most judgement a port makes.
+    if !verdict.followed.is_empty() {
+        return Ok(Err(("followed", verdict.followed.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))));
+    }
+    let plan = verdict.plan.as_ref().context("a placed port has a plan")?;
+    let ours: Vec<&str> = plan.changes.iter().map(|c| c.ours.as_str()).collect();
+    let touched = guards::touched(root, &ours, retried)?;
+    if !touched.guard_tests.is_empty() {
+        return Ok(Err(("guarded-test", touched.guard_tests.join(", "))));
+    }
+    if let Some(gpu_package) = touched.packages.iter().find(|p| GPU_PACKAGES.contains(&p.as_str())).filter(|_| !gpu) {
+        return Ok(Err(("needs-gpu", gpu_package.clone())));
+    }
+    Ok(Ok(touched))
+}
+
+/// Where commit `sha` that changed `files` lands in our tree by the map alone: the paths of ours
+/// they route to.
+fn landing(map: &PathMap, clone: &Path, sha: &str, files: &[(char, String)]) -> Result<Vec<String>> {
+    let moved_since = |at: &str| is_ancestor(clone, at, sha);
+    let mut ours = BTreeSet::new();
+    for (_, path) in files {
+        if let Route::To(to) | Route::Lineage(to) = map.route(path, &moved_since)? {
+            ours.insert(to);
+        }
+    }
+    Ok(ours.into_iter().collect())
 }
 
 /// How a batch of kept ports fared.
@@ -363,9 +462,7 @@ impl Walk<'_> {
         let listed = git_out(&clone, &["rev-list", "--reverse", "--topo-order", "--no-merges", &format!("{cutoff}..origin/HEAD")])?;
         let range: Vec<String> = listed.lines().map(str::to_string).collect();
         let ported = Ported::read(&md, self.upstream)?;
-        let rust_diff = root.join(RUST_DIFF);
-        std::fs::create_dir_all(rust_diff.parent().context(RUST_DIFF)?)?;
-        std::fs::write(&rust_diff, "*.rs diff=rust\n").context(RUST_DIFF)?;
+        let rust_diff = rust_diff(root)?;
         let mut ledger = Ledger::load(root, self.upstream)?;
         let skipped: BTreeSet<String> = ledger.latest().filter(|r| r.state == State::Skipped).map(|r| r.sha.clone()).collect();
         self.retried = ledger.latest().filter(|r| r.state == State::FailedTests).map(|r| (r.sha.clone(), r.detail.clone())).collect();
@@ -389,11 +486,11 @@ impl Walk<'_> {
                         open.retain(|(j, _)| *j < i);
                     }
                     Tested::Broke(n, why) => {
-                        let (index, sha, subject) = (kept[n].index, kept[n].sha.clone(), kept[n].subject.clone());
+                        let (index, sha, subject, date) = (kept[n].index, kept[n].sha.clone(), kept[n].subject.clone(), kept[n].date.clone());
                         walked.retain(|w| w.index < index);
                         open.retain(|(j, _)| *j < index);
                         open.push((index, Touches::read(&clone, &sha, &rust_diff)?));
-                        walked.push(Walked { index, sha, subject, fate: Fate::Left(State::FailedTests, "failed-tests", why) });
+                        walked.push(Walked { index, sha, subject, date, fate: Fate::Left(State::FailedTests, "failed-tests", why) });
                         (i, tested_at) = (index + 1, index + 1);
                     }
                     Tested::Restart => return Ok(None),
@@ -405,7 +502,9 @@ impl Walk<'_> {
             }
             let sha = &range[i];
             if to_walk.contains(sha.as_str()) {
-                let subject = git_out(&clone, &["show", "-s", "--no-show-signature", "--format=%s", sha])?;
+                let shown = git_out(&clone, &["show", "-s", "--no-show-signature", "--format=%cs %s", sha])?;
+                let (date, subject) = shown.split_once(' ').unwrap_or((shown.as_str(), ""));
+                let (date, subject) = (date.to_string(), subject.to_string());
                 let touches = Touches::read(&clone, sha, &rust_diff)?;
                 let fate = match self.failed.get(sha) {
                     Some(why) => Fate::Left(State::FailedTests, "failed-tests", why.clone()),
@@ -414,7 +513,7 @@ impl Walk<'_> {
                 if matches!(fate, Fate::Left(state, ..) if state != State::Skipped) {
                     open.push((i, touches));
                 }
-                walked.push(Walked { index: i, sha: sha.clone(), subject, fate });
+                walked.push(Walked { index: i, sha: sha.clone(), subject, date, fate });
             } else if !ported.contains(sha) && !skipped.contains(sha) {
                 open.push((i, Touches::read(&clone, sha, &rust_diff)?));
             }
@@ -441,39 +540,28 @@ impl Walk<'_> {
         }
         self.set_tested()?;
         let needs_help = walked.iter().any(|w| matches!(w.fate, Fate::Left(state, ..) if state != State::Skipped));
+        if let Some(dir) = &self.options.report {
+            let json = run_json(root, self.upstream, &map, &clone, [&cutoff, &new_cutoff], &walked)?;
+            let path = dir.join(format!("{key}.json"));
+            std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
+            std::fs::write(&path, serde_json::to_string_pretty(&json)?).with_context(|| path.display().to_string())?;
+        }
         Ok(Some((report(self.upstream, &cutoff, &new_cutoff, &walked)?, needs_help)))
     }
 
     /// Why `sha` is not ported, or its port, committed.
     fn fate(&mut self, sha: &str, subject: &str, map: &PathMap, auto: &Auto, clone: &Path, touches: &Touches, open: &[(usize, Touches)]) -> Result<Fate> {
-        let left = |state, reason, detail: String| Ok(Fate::Left(state, reason, detail));
-        let paths: Vec<&str> = touches.files.iter().map(|(_, path)| path.as_str()).collect();
-        match auto.screen(subject, &paths, touches.lines) {
-            Some(Screened::Subject(pattern)) => return left(State::Skipped, "subject", pattern),
-            Some(Screened::Held(path)) => return left(State::NeedsHelp, "held", path),
-            Some(Screened::TooLarge { files, lines }) => return left(State::NeedsHelp, "size", format!("{files} file(s), {lines} changed line(s)")),
-            None => {}
-        }
-        let moved_since = |at: &str| is_ancestor(clone, at, sha);
-        if only_skipped(map, &paths, &moved_since)? {
-            return left(State::Skipped, "only-skipped-paths", String::new());
-        }
-        if let Some((_, earlier)) = open.iter().find(|(_, earlier)| touches.needs_file_of(earlier)) {
-            return left(State::Blocked, "blocked-by", earlier.sha[..12].to_string());
-        }
-        if let Some(((path, function), earlier)) = open.iter().find_map(|(_, earlier)| Some((touches.shared_function(earlier)?, earlier))) {
-            return left(State::NeedsHelp, "gap", format!("{path} `{function}` also changed by unported {}", &earlier.sha[..12]));
+        if let Some(fate) = screened(sha, subject, map, auto, clone, touches)?.or_else(|| needs_unported(touches, open)) {
+            return Ok(fate);
         }
         let verdict = port(self.root, self.upstream.key, sha, &self.options.upstream_dir, PortMode::Apply, &PortOptions::default())?;
         match &verdict.outcome {
-            Outcome::Refused(why) => left(State::NeedsHelp, "refused", why.strip_prefix(sha).unwrap_or(why.as_str()).trim().to_string()),
-            Outcome::NotTaken(paths) => left(State::Skipped, "feature-not-taken", paths.join("; ")),
             Outcome::Conflicts { unmerged, .. } => {
                 reset_hard(self.root, "HEAD")?;
-                left(State::NeedsHelp, "conflict", unmerged.lines().collect::<Vec<_>>().join(", "))
+                Ok(conflicted(&unmerged.lines().collect::<Vec<_>>()))
             }
             Outcome::Applied { .. } => self.keep(sha, subject, &verdict),
-            Outcome::Recorded { .. } | Outcome::Checked { .. } => bail!("port {sha} did not apply: {:?}", verdict.outcome),
+            outcome => unplaced(sha, outcome).with_context(|| format!("port {sha} did not apply: {outcome:?}")),
         }
     }
 
@@ -484,19 +572,12 @@ impl Walk<'_> {
             reset_hard(root, "HEAD")?;
             Ok(Fate::Left(State::NeedsHelp, reason, detail))
         };
-        // A placement that rests on following renames is the most judgement a port makes.
-        if !verdict.followed.is_empty() {
-            return undo("followed", verdict.followed.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "));
-        }
+        let touched = match held(root, verdict, self.retried.get(sha).map(String::as_str), self.options.gpu)? {
+            Ok(touched) => touched,
+            Err((reason, detail)) => return undo(reason, detail),
+        };
         let plan = verdict.plan.as_ref().context("an applied port has a plan")?;
         let ours: Vec<&str> = plan.changes.iter().map(|c| c.ours.as_str()).collect();
-        let touched = guards::touched(root, &ours, self.retried.get(sha).map(String::as_str))?;
-        if !touched.guard_tests.is_empty() {
-            return undo("guarded-test", touched.guard_tests.join(", "));
-        }
-        if let Some(gpu) = touched.packages.iter().find(|p| GPU_PACKAGES.contains(&p.as_str())).filter(|_| !self.options.gpu) {
-            return undo("needs-gpu", gpu.clone());
-        }
         if let Some(red) = touched.packages.intersection(&self.red).next() {
             return undo("baseline-red", red.clone());
         }
@@ -512,7 +593,7 @@ impl Walk<'_> {
             commit: git_out(root, &["rev-parse", "HEAD"])?,
             ours: ours.iter().map(ToString::to_string).collect(),
             packages: touched.packages,
-            merged: plan.changes.iter().any(|c| c.merge == Some(Merge::Merged)),
+            patched: plan.changes.iter().any(Placed::keeps_ours),
             untested: plan.untested.clone(),
         })
     }
@@ -636,10 +717,10 @@ fn report(upstream: &Upstream, cutoff: &str, new_cutoff: &str, walked: &[Walked]
     let kept: Vec<&Walked> = walked.iter().filter(|w| matches!(w.fate, Fate::Kept { .. })).collect();
     writeln!(out, "Updated ({})", kept.len())?;
     for w in kept {
-        let Fate::Kept { ours, packages, merged, untested, .. } = &w.fate else { continue };
+        let Fate::Kept { ours, packages, patched, untested, .. } = &w.fate else { continue };
         let tests: Vec<String> = packages.iter().map(|p| format!("-p {p}")).collect();
         let tests = if tests.is_empty() { "none".to_string() } else { format!("{} passed", tests.join(" ")) };
-        let how = if *merged { "merged" } else { "clean" };
+        let how = if *patched { "merged" } else { "clean" };
         writeln!(out, "  {} {}  {}  {how}  tests: {tests}", &w.sha[..12], w.subject, ours.join(", "))?;
         for path in untested {
             writeln!(out, "    ported without upstream test {path}")?;
@@ -664,6 +745,89 @@ fn report(upstream: &Upstream, cutoff: &str, new_cutoff: &str, walked: &[Walked]
         writeln!(out, "  {} {}  blocked by {by}", &w.sha[..12], w.subject)?;
     }
     Ok(out)
+}
+
+/// One upstream's run as the updater window reads it, written beside the report as `<repo>.json`.
+#[derive(Serialize)]
+struct RunJson<'a> {
+    kind: &'static str,
+    generated: String,
+    repo: &'static str,
+    name: &'static str,
+    branch: String,
+    cutoff: &'a str,
+    new_cutoff: &'a str,
+    counts: BTreeMap<&'static str, usize>,
+    commits: Vec<RunCommit<'a>>,
+}
+
+#[derive(Serialize)]
+struct RunCommit<'a> {
+    sha: &'a str,
+    subject: &'a str,
+    date: &'a str,
+    result: &'static str,
+    reason: &'a str,
+    detail: &'a str,
+    /// Our files the port changed; for a commit not ported, where the map places its files.
+    ours: Vec<String>,
+    packages: Vec<String>,
+    /// Our port commit.
+    commit: Option<&'a str>,
+    /// The packages whose tests passed with the port.
+    tested: Vec<String>,
+    untested_upstream_tests: &'a [String],
+}
+
+const RESULTS: [&str; 6] = ["updated", "patched", "review", "failed-tests", "skipped", "blocked"];
+
+fn run_json<'a>(root: &Path, upstream: &Upstream, map: &PathMap, clone: &Path, [cutoff, new_cutoff]: [&'a str; 2], walked: &'a [Walked]) -> Result<RunJson<'a>> {
+    let mut commits = Vec::new();
+    for w in walked {
+        let commit = match &w.fate {
+            Fate::Kept { commit, ours, packages, patched, untested } => {
+                let packages: Vec<String> = packages.iter().cloned().collect();
+                let result = if *patched { "patched" } else { "updated" };
+                let (sha, subject, date) = (&w.sha, &w.subject, &w.date);
+                RunCommit { sha, subject, date, result, reason: "", detail: "", ours: ours.clone(), packages: packages.clone(), commit: Some(commit), tested: packages, untested_upstream_tests: untested }
+            }
+            Fate::Left(state, reason, detail) => {
+                let result = match state {
+                    State::Skipped => "skipped",
+                    State::NeedsHelp => "review",
+                    State::FailedTests => "failed-tests",
+                    State::Blocked => "blocked",
+                };
+                let (ours, packages) = if *state == State::Skipped {
+                    (Vec::new(), Vec::new())
+                } else {
+                    let files: Vec<(char, String)> =
+                        raw_changes(clone, &w.sha, None)?.into_iter().map(|(status, path, ..)| (status.chars().next().unwrap_or('?'), path)).collect();
+                    let ours = landing(map, clone, &w.sha, &files)?;
+                    let packages = guards::touched(root, &ours.iter().map(String::as_str).collect::<Vec<_>>(), None)?.packages.into_iter().collect();
+                    (ours, packages)
+                };
+                let (sha, subject, date) = (&w.sha, &w.subject, &w.date);
+                RunCommit { sha, subject, date, result, reason, detail, ours, packages, commit: None, tested: Vec::new(), untested_upstream_tests: &[] }
+            }
+        };
+        commits.push(commit);
+    }
+    let mut counts: BTreeMap<&'static str, usize> = RESULTS.iter().map(|r| (*r, 0)).collect();
+    for c in &commits {
+        *counts.entry(c.result).or_default() += 1;
+    }
+    Ok(RunJson {
+        kind: "run",
+        generated: crate::date::utc_timestamp(),
+        repo: upstream.key,
+        name: upstream.name,
+        branch: format!("auto-port/{}", upstream.key),
+        cutoff,
+        new_cutoff,
+        counts,
+        commits,
+    })
 }
 
 /// The walked commits left in one of `states`, with their reason and detail.

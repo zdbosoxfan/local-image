@@ -427,3 +427,109 @@ fn first_failure_names_the_failing_test_with_its_package_or_the_first_error() {
     assert_eq!(first_failure("", "error[E0425]: cannot find value `x`\n"), "error[E0425]: cannot find value `x`");
     assert_eq!(first_failure("", ""), "cargo test failed");
 }
+
+impl Fixture {
+    /// The preview of PhotoCraft as the updater window reads it.
+    fn preview(&self) -> Result<serde_json::Value> {
+        let args = preview::Args { json: true, repo: None, limit: usize::MAX, upstream_dir: self.dir.join("upstream") };
+        Ok(serde_json::to_value(preview::preview_upstream(&self.ours, by_key("photocraft").unwrap(), &args)?)?)
+    }
+
+    /// Everything a preview must leave as it was: the tree's status, every ref, the ledger and
+    /// docs/PORTS.md.
+    fn untouched_state(&self) -> [String; 4] {
+        let read = |path: &str| std::fs::read_to_string(self.ours.join(path)).unwrap_or_default();
+        [
+            git(&self.ours, &["status", "--porcelain", "--untracked-files=all"]),
+            git(&self.ours, &["for-each-ref", "--format=%(refname) %(objectname) %(symref)"]) + &git(&self.ours, &["symbolic-ref", "HEAD"]),
+            read("docs/upstream/ledger/photocraft.tsv"),
+            read("docs/PORTS.md"),
+        ]
+    }
+}
+
+/// (sha, category, reason) of each listed commit of `json` (a preview's or a run's).
+fn listed(json: &serde_json::Value, category: &str) -> Vec<(String, String, String)> {
+    let commits = json["commits"].as_array().unwrap();
+    commits.iter().map(|c| (c["sha"].as_str().unwrap().into(), c[category].as_str().unwrap().into(), c["reason"].as_str().unwrap().into())).collect()
+}
+
+#[test]
+fn a_preview_predicts_what_the_run_leaves_and_writes_nothing() -> Result<()> {
+    let f = Fixture::new("auto-port-preview");
+    let [clean, merged, conflicting, breaking, dependent] = five_commits(&f);
+    let before = f.untouched_state();
+    let preview = f.preview()?;
+    assert_eq!(f.untouched_state(), before, "a preview writes nothing to the tree, refs, ledger or PORTS.md");
+    let expected = |c: &str, e: &str, r: &str| (c.to_string(), e.to_string(), r.to_string());
+    // The test-breaking commit follows the clean fix to sharpen.rs, so it is judged against the
+    // tree that fix leaves: no build runs, and it is predicted to update cleanly.
+    assert_eq!(
+        listed(&preview, "expect"),
+        [
+            expected(&clean, "update", ""),
+            expected(&merged, "patch", ""),
+            expected(&conflicting, "review", "conflict"),
+            expected(&breaking, "update", ""),
+            expected(&dependent, "blocked", "blocked-by"),
+        ]
+    );
+    assert_eq!(preview["counts"], serde_json::json!({"update": 2, "patch": 1, "review": 1, "skip": 0, "blocked": 1}));
+    assert_eq!((preview["behind"].as_u64(), preview["walked"].as_u64()), (Some(5), Some(5)));
+    assert_eq!(preview["commits"][0]["ours"], serde_json::json!(["crates/pc-algo/src/sharpen.rs"]));
+    assert_eq!(preview["commits"][0]["packages"], serde_json::json!(["photocraft-algo", "photocraft-guard"]), "the guard test's package too");
+    assert_eq!(preview["commits"][4]["ours"], serde_json::json!(["crates/pc-algo/src/extra.rs"]), "where a blocked commit lands");
+    assert_eq!(f.preview()?["commits"], preview["commits"], "the cached preview says the same");
+
+    let report = f.dir.join("report");
+    let options = Options { repo: None, limit: usize::MAX, retry_needs_help: false, upstream_dir: f.dir.join("upstream"), report: Some(report.clone()), gpu: false };
+    auto_port(&f.ours, by_key("photocraft").unwrap(), &options, &mut FakeChecks::default())?;
+    let run: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(report.join("photocraft.json"))?)?;
+    for ((sha, predicted, reason), (_, result, run_reason)) in listed(&preview, "expect").into_iter().zip(listed(&run, "result")) {
+        let agrees = match (result.as_str(), predicted.as_str()) {
+            ("updated", "update") | ("patched", "patch") | ("failed-tests", "update" | "patch") | ("skipped", "skip") => true,
+            ("review", "review") | ("blocked", "blocked") => reason == run_reason,
+            _ => false,
+        };
+        assert!(agrees, "{sha}: predicted {predicted} {reason}, the run left {result} {run_reason}");
+    }
+
+    // A change of ours to a file a commit lands on is judged again, not read from the cache.
+    git(&f.ours, &["checkout", "--quiet", "main"]);
+    write_file(&f.ours, "crates/pc-algo/src/sharpen.rs", &lines("s", &[(2, "s 2 ours")]));
+    commit_all(&f.ours, "Our sharpen start");
+    let again = f.preview()?;
+    assert_eq!(listed(&again, "expect")[0], expected(&clean, "review", "conflict"));
+    Ok(())
+}
+
+#[test]
+fn the_run_json_has_every_field_the_updater_window_reads() -> Result<()> {
+    let f = Fixture::new("auto-port-run-json");
+    let [clean, merged, ..] = five_commits(&f);
+    let report = f.dir.join("report");
+    let options = Options { repo: None, limit: usize::MAX, retry_needs_help: false, upstream_dir: f.dir.join("upstream"), report: Some(report.clone()), gpu: false };
+    auto_port(&f.ours, by_key("photocraft").unwrap(), &options, &mut FakeChecks::default())?;
+    let run: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(report.join("photocraft.json"))?)?;
+
+    let keys = |v: &serde_json::Value| v.as_object().unwrap().keys().cloned().collect::<BTreeSet<_>>();
+    let set = |names: &[&str]| names.iter().map(ToString::to_string).collect::<BTreeSet<_>>();
+    assert_eq!(keys(&run), set(&["kind", "generated", "repo", "name", "branch", "cutoff", "new_cutoff", "counts", "commits"]));
+    assert_eq!(keys(&run["counts"]), set(&["updated", "patched", "review", "failed-tests", "skipped", "blocked"]));
+    let fields = set(&["sha", "subject", "date", "result", "reason", "detail", "ours", "packages", "commit", "tested", "untested_upstream_tests"]);
+    for commit in run["commits"].as_array().unwrap() {
+        assert_eq!(keys(commit), fields, "{commit}");
+    }
+    assert_eq!((run["kind"].as_str(), run["repo"].as_str(), run["branch"].as_str()), (Some("run"), Some("photocraft"), Some(BRANCH)));
+    assert_eq!(run["new_cutoff"], merged.as_str());
+    assert_eq!(run["counts"], serde_json::json!({"updated": 1, "patched": 1, "review": 1, "failed-tests": 1, "skipped": 0, "blocked": 1}));
+    let first = &run["commits"][0];
+    assert_eq!((first["sha"].as_str(), first["subject"].as_str(), first["result"].as_str()), (Some(clean.as_str()), Some("Fix sharpen start"), Some("updated")));
+    assert_eq!(first["commit"], git(&f.ours, &["rev-parse", &format!("{BRANCH}~2")]), "the clean fix's port commit");
+    assert_eq!(first["tested"], serde_json::json!(["photocraft-algo", "photocraft-guard"]));
+    assert_eq!(first["date"].as_str().map(str::len), Some(10));
+    assert_eq!(run["commits"][3]["detail"], "photocraft-algo::sharpen_keeps_edges");
+    assert!(run["commits"][3]["commit"].is_null());
+    assert!(run["generated"].as_str().is_some_and(|g| g.len() == 20 && g.ends_with('Z')), "{}", run["generated"]);
+    Ok(())
+}
