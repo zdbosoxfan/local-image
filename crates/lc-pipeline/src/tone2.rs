@@ -12,6 +12,11 @@
 //!   black 0.0152 %, white 100 %), with darktable's scene-referred default exposure of +0.7 EV.
 //! * **Camera** ([`BaseCurve::Camera`]): a curve fitted to the file's embedded JPEG, or a maker's
 //!   base curve (`the engine's base-curves module`) when the file has no usable preview.
+//! * **AgX** ([`BaseCurve::Agx`]): Blender's AgX with its Punchy look ([`crate::agx`]), a colour
+//!   transform rather than a curve. Its table holds the sliders' reshaped scene luminance in a
+//!   bounded form ([`encode_scene`]), [`tone_px`] scales the colour to it and AgX forms the result.
+//!   AgX keeps its own hue handling, so Hue Preservation does not apply, and it has its own
+//!   shoulder, so the Linear base renders as Standard under it.
 //!
 //! For scene-referred (raw) sources Contrast, Whites and Blacks reshape the scene's log exposure
 //! before the base curve ([`scene_ev`]): contrast scales the slope about grey (for the sigmoid this
@@ -46,6 +51,8 @@ pub struct ToneMethod {
     pub luminance: bool,
     /// Apply the RAW scene knee before negative-channel containment.
     pub scene_compression: bool,
+    /// Form the colour with AgX after the table's reshaping ([`BaseCurve::Agx`]).
+    pub agx: bool,
 }
 
 impl ToneMethod {
@@ -198,6 +205,8 @@ pub enum BaseCurve {
     /// A camera curve: fitted to the embedded JPEG, a maker base curve, or a DNG profile's tone
     /// curve (scene → display luminance, with its chroma curve).
     Camera(CameraTone),
+    /// AgX: the scene luminance itself, bounded by [`encode_scene`], for [`tone_px`] to hand on.
+    Agx,
 }
 
 impl BaseCurve {
@@ -206,8 +215,21 @@ impl BaseCurve {
             BaseCurve::Adobe => adobe(y),
             BaseCurve::Sigmoid(s) => s.eval(y * SIGMOID_EXPOSURE.exp2()),
             BaseCurve::Camera(c) => c.apply(y),
+            BaseCurve::Agx => encode_scene(y),
         }
     }
+}
+
+/// A scene value ≥ 0 in 0..1, so the tone table (clamped at 1) can carry it: `y / (1 + y)`.
+#[inline]
+pub fn encode_scene(y: f32) -> f32 {
+    y / (1.0 + y)
+}
+
+/// The inverse of [`encode_scene`].
+#[inline]
+pub fn decode_scene(v: f32) -> f32 {
+    v / (1.0 - v)
 }
 
 /// `x`² / (`x` + `k`) for x ≥ 0: 0 with zero slope at 0, slope → 1 far out (the slider shapers).
@@ -316,7 +338,7 @@ impl ToneMap {
             .map(|i| {
                 let ev = scene_ev(scene_ev(ev_at(i) * k, 0.0, w0, b0), contrast, whites, blacks);
                 let y = GREY * ev.exp2();
-                if shape == lightcraft_develop::ToneBase::Linear {
+                if shape == lightcraft_develop::ToneBase::Linear && *base != BaseCurve::Agx {
                     // Linear scene response up to 80%, with a C1 output shoulder.
                     if y <= 0.8 { y } else { 0.8 + 0.2 * (1.0 - (-(y - 0.8) / 0.2).exp()) }
                 } else {
@@ -331,14 +353,19 @@ impl ToneMap {
         ToneMap::from_tables(
             lut,
             chroma,
-            ToneMethod { hue: hue.clamp(0.0, 1.0), luminance: matches!(base, BaseCurve::Camera(_)), scene_compression: true },
+            ToneMethod {
+                hue: hue.clamp(0.0, 1.0),
+                luminance: matches!(base, BaseCurve::Camera(_)),
+                scene_compression: true,
+                agx: *base == BaseCurve::Agx,
+            },
         )
     }
 
     /// The tone map of a rendered source (or a converted negative): [`display_tone`].
     pub fn rendered(hue: f32, contrast: f64, whites: f64, blacks: f64) -> ToneMap {
         let lut: Vec<f32> = (0..LUT_N).map(|i| display_tone(GREY * ev_at(i).exp2(), contrast, whites, blacks)).collect();
-        ToneMap::from_tables(lut, [1.0; CHROMA_N], ToneMethod { hue: hue.clamp(0.0, 1.0), luminance: false, scene_compression: false })
+        ToneMap::from_tables(lut, [1.0; CHROMA_N], ToneMethod { hue: hue.clamp(0.0, 1.0), luminance: false, scene_compression: false, agx: false })
     }
 }
 
@@ -346,7 +373,7 @@ impl ToneMap {
 /// curve (`ProfileToneCurve`) of a camera profile the user picked from their profiles, else the
 /// camera's curve (fitted to its JPEG, else the maker's), else the DNG profile's. Automatic,
 /// Matrix Only and the bundled profile (the one Automatic applies without a profile of the user's)
-/// render alike. Soft Film and Sigmoid always use their own curves.
+/// render alike. Soft Film, Sigmoid and AgX always use their own curves.
 pub fn base_curve(s: &lightcraft_develop::DevelopSettings, info: &crate::SourceInfo) -> BaseCurve {
     use lightcraft_develop::Look;
     match s.look {
@@ -357,6 +384,7 @@ pub fn base_curve(s: &lightcraft_develop::DevelopSettings, info: &crate::SourceI
             picked.or(info.look_curve).or(info.camera_tone).or(info.profile_curve).map_or(BaseCurve::Adobe, BaseCurve::Camera)
         }
         Look::Adobe => BaseCurve::Adobe,
+        Look::Agx => BaseCurve::Agx,
     }
 }
 
@@ -383,6 +411,11 @@ pub fn tone_px(tone: &ToneMap, v: &ToneMethod, c: [f32; 3]) -> [f32; 3] {
 pub fn tone_px_working(tone: &ToneMap, v: &ToneMethod, c: [f32; 3]) -> [f32; 3] {
     if tone.is_working_identity() {
         return c;
+    }
+    if v.agx {
+        let y = li_color::luminance_2020(c);
+        let c = if y > 0.0 { c.map(|x| x * decode_scene(tone.apply(y)) / y) } else { c };
+        return crate::agx::punchy().apply(c);
     }
     // At the rendered edge, negative-channel containment is the continuous limiting clip.
     let c = desaturate_negative(v.compress_scene_gamut(c));
@@ -542,6 +575,39 @@ mod tests {
         // Soft Film keeps its own curve with a picked profile
         let soft = lightcraft_develop::DevelopSettings { camera_profile: "dcp:sony-ilce-7m4-standard".into(), ..Default::default() };
         assert_eq!(tone_map(&soft, &info, 0.0, 0.0, 0.0).apply(0.18), ToneMap::new(0.0, 0.0, 0.0).apply(0.18));
+    }
+
+    #[test]
+    fn agx_look_holds_sigmoids_grey_and_keeps_the_sliders() {
+        use lightcraft_develop::Look;
+        let info = crate::SourceInfo { raw: true, ..Default::default() };
+        let map = |look: Look, base: ToneBase, hue: f64, (c, w, b): (f64, f64, f64)| {
+            let mut s = lightcraft_develop::DevelopSettings { look, ..Default::default() };
+            s.look_options.base = base;
+            s.look_options.hue_preservation = hue;
+            tone_map(&s, &info, c, w, b)
+        };
+        let px = |t: &ToneMap, c: [f32; 3]| tone_px(t, &t.method(), c);
+        let agx = map(Look::Agx, ToneBase::Standard, 75.0, (0.0, 0.0, 0.0));
+        let (a, s) = (px(&agx, [GREY; 3]), px(&map(Look::Sigmoid, ToneBase::Standard, 75.0, (0.0, 0.0, 0.0)), [GREY; 3]));
+        assert!((0..3).all(|k| (a[k] / s[k]).log2().abs() < 1e-3), "mid grey: AgX {a:?}, Sigmoid {s:?}");
+        // at neutral sliders the table hands AgX the scene as it is
+        for c in [[0.8, 0.2, 0.05], [0.05, 0.1, 0.9], [2.0, 1.5, 0.1], [0.003, 0.002, 0.004]] {
+            let (got, want) = (px(&agx, c), crate::agx::punchy().apply(c));
+            assert!((0..3).all(|k| (got[k] - want[k]).abs() < 1e-4), "{c:?}: {got:?} against {want:?}");
+        }
+        let y = |sliders, v: f32| li_color::luminance_2020(px(&map(Look::Agx, ToneBase::Standard, 75.0, sliders), [v; 3]));
+        let flat = (0.0, 0.0, 0.0);
+        assert!(y((60.0, 0.0, 0.0), 0.03) < y(flat, 0.03) && y((60.0, 0.0, 0.0), 0.8) > y(flat, 0.8), "contrast");
+        assert!(y((0.0, 60.0, 0.0), 0.8) > y(flat, 0.8) && y((0.0, -60.0, 0.0), 0.8) < y(flat, 0.8), "whites");
+        assert!(y((0.0, 0.0, 60.0), 0.01) > y(flat, 0.01) && y((0.0, 0.0, -60.0), 0.01) < y(flat, 0.01), "blacks");
+        assert!((y((0.0, 80.0, -80.0), GREY) - y(flat, GREY)).abs() < 1e-4, "grey under whites and blacks");
+        // Linear renders as Standard and Hue Preservation does not apply
+        let colour = [0.9, 0.3, 0.1];
+        assert_eq!(px(&map(Look::Agx, ToneBase::Linear, 75.0, flat), colour), px(&agx, colour));
+        assert_eq!(px(&map(Look::Agx, ToneBase::Standard, 0.0, flat), colour), px(&agx, colour));
+        let high = map(Look::Agx, ToneBase::HighContrast, 75.0, flat);
+        assert!(li_color::luminance_2020(px(&high, [0.02; 3])) < y(flat, 0.02));
     }
 
     #[test]

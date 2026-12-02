@@ -57,10 +57,139 @@ fn gamut(r: vec3<f32>, weights: vec3<f32>) -> vec3<f32> {
     return r;
 }
 
+// AgX with its Punchy look (`lightcraft_pipeline::agx`, ported from Greycard's
+// `viewport.wgsl`; `agx_shadows` is OpenColorIO's, under the BSD-3-Clause notice `agx.rs`
+// carries). The AGX_ constants are `agx::punchy()`'s.
+fn agx_mat(m: array<vec3<f32>, 3>, c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(dot(m[0], c), dot(m[1], c), dot(m[2], c));
+}
+
+// `agx::compensate_low_side`
+fn agx_compensate(c: vec3<f32>) -> vec3<f32> {
+    let lo = min(min(c.x, c.y), c.z);
+    if (lo >= 0.0) { return c; }
+    let hi = max(max(c.x, c.y), c.z);
+    let opponent = vec3<f32>(hi) - c;
+    let y = max(max(opponent.x, opponent.y), opponent.z) - dot(AGX_LUMA, opponent) + dot(AGX_LUMA, c);
+    let offset = c - vec3<f32>(lo);
+    let hi2 = max(max(offset.x, offset.y), offset.z);
+    let opponent2 = vec3<f32>(hi2) - offset;
+    let y_new = max(max(opponent2.x, opponent2.y), opponent2.z) - dot(AGX_LUMA, opponent2) + dot(AGX_LUMA, offset);
+    return offset * select(1.0, y / y_new, y_new > y && y_new > 1e-6);
+}
+
+// HSV's hue in turns, saturation and value (`agx::hsv`).
+fn agx_hsv(c: vec3<f32>) -> vec3<f32> {
+    let hi = max(max(c.x, c.y), c.z);
+    let d = hi - min(min(c.x, c.y), c.z);
+    if (d <= 0.0) { return vec3<f32>(0.0, 0.0, hi); }
+    var h = 4.0 + (c.x - c.y) / d;
+    if (hi == c.x) {
+        h = (c.y - c.z) / d;
+    } else if (hi == c.y) {
+        h = 2.0 + (c.z - c.x) / d;
+    }
+    h = h / 6.0;
+    return vec3<f32>(h - floor(h), select(d / hi, 0.0, hi == 0.0), hi);
+}
+
+fn agx_hsv_to_rgb(h: f32, s: f32, v: f32) -> vec3<f32> {
+    let h6 = h * 6.0;
+    let f = h6 - floor(h6);
+    let p = v * (1.0 - s);
+    let q = v * (1.0 - s * f);
+    let t = v * (1.0 - s * (1.0 - f));
+    switch (((i32(floor(h6)) % 6) + 6) % 6) {
+        case 0: { return vec3<f32>(v, t, p); }
+        case 1: { return vec3<f32>(q, v, p); }
+        case 2: { return vec3<f32>(p, v, t); }
+        case 3: { return vec3<f32>(p, q, v); }
+        case 4: { return vec3<f32>(t, p, v); }
+        default: { return vec3<f32>(v, p, q); }
+    }
+}
+
+// `agx::lerp_hue`
+fn agx_lerp_hue(h1: f32, h2: f32, t: f32) -> f32 {
+    var d = h2 - h1;
+    if (d > 0.5) { d = d - 1.0; } else if (d < -0.5) { d = d + 1.0; }
+    let h = h1 + t * d;
+    return h - floor(h);
+}
+
+// `agx::Shadows::at`, its midpoint `y1` and slope `m0` given.
+fn agx_shadows(t: f32, y1: f32, m0: f32) -> f32 {
+    let x0 = AGX_SHADOWS_X.x;
+    let x1 = AGX_SHADOWS_X.y;
+    let x2 = AGX_SHADOWS_X.z;
+    if (t < x0) { return x0 + (t - x0) * m0; }
+    if (t > x2) { return t; }
+    if (t < x1) {
+        let tl = (t - x0) / (x1 - x0);
+        return x0 * (1.0 - tl * tl) + y1 * tl * tl + m0 * (1.0 - tl) * tl * (x1 - x0);
+    }
+    let tr = (t - x1) / (x2 - x1);
+    return y1 * (1.0 - tr) * (1.0 - tr) + x2 * (2.0 - tr) * tr + (tr - 1.0) * tr * (x2 - x1);
+}
+
+// `agx::Curve::at` per channel; both powers are 1.5, `t^1.5` as `t * sqrt(t)` as on the CPU.
+fn agx_curve(x: vec3<f32>) -> vec3<f32> {
+    let run = AGX_SLOPE * (x - vec3<f32>(AGX_PIVOT_X));
+    let tt = max(run / AGX_TOE_SCALE, vec3<f32>(0.0));
+    let ts = max(run / AGX_SHOULDER_SCALE, vec3<f32>(0.0));
+    let toe = AGX_TOE_SCALE * tt / pow(1.0 + tt * sqrt(tt), vec3<f32>(1.0 / AGX_TOE_POWER)) + AGX_PIVOT_Y;
+    let shoulder = AGX_SHOULDER_SCALE * ts / pow(1.0 + ts * sqrt(ts), vec3<f32>(1.0 / AGX_SHOULDER_POWER)) + AGX_PIVOT_Y;
+    return max(select(shoulder, toe, x < vec3<f32>(AGX_PIVOT_X)), vec3<f32>(0.0));
+}
+
+// `Agx::form_inset`
+fn agx_form_inset(inset: vec3<f32>, l: vec3<f32>) -> vec3<f32> {
+    let before = agx_hsv(inset);
+    let lin = pow(agx_curve(max((l - AGX_LOG_MIN) / AGX_LOG_RANGE, vec3<f32>(0.0))), vec3<f32>(AGX_GAMMA));
+    let after = agx_hsv(lin);
+    let mixed = agx_hsv_to_rgb(agx_lerp_hue(before.x, after.x, AGX_HUE_KEPT), after.y, after.z);
+    return clamp(agx_mat(AGX_OUTSET, mixed), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// `Agx::apply`: the gain, the look in the inset space's log, then the formation, the short way
+// when the graded colour has nothing under zero outside the inset space.
+fn agx_apply(scene: vec3<f32>) -> vec3<f32> {
+    let bits = bitcast<vec3<u32>>(scene) & vec3<u32>(0x7fffffffu);
+    if (any(bits >= vec3<u32>(0x7f800000u)) || any(scene >= vec3<f32>(AGX_WHITE_PAST))) {
+        return vec3<f32>(1.0);
+    }
+    let inset0 = agx_mat(AGX_INSET, agx_compensate(scene * AGX_GAIN));
+    var x = (log2(max(inset0, vec3<f32>(1e-30))) - AGX_LOOK_LOG_MIN) / AGX_LOOK_LOG_RANGE;
+    for (var k = 0u; k < 3u; k++) {
+        x[k] = agx_shadows(agx_shadows(x[k], AGX_SHADOWS_Y1, AGX_SHADOWS_M0), AGX_MASTER_Y1, AGX_MASTER_M0);
+    }
+    let l = pow(max(x, vec3<f32>(0.0)), vec3<f32>(AGX_LOOK_POWER)) * AGX_LOOK_LOG_RANGE + AGX_LOOK_LOG_MIN;
+    let inset = exp2(l);
+    let back = agx_mat(AGX_UNINSET, inset);
+    if (all(back >= vec3<f32>(0.0))) {
+        return agx_form_inset(inset, l);
+    }
+    let again = agx_mat(AGX_INSET, agx_compensate(back));
+    return agx_form_inset(again, log2(max(again, vec3<f32>(1e-30))));
+}
+
+// `tone2::tone_px_working` under AgX: the colour scaled to the table's reshaped luminance
+// (`tone2::decode_scene`), then AgX.
+fn tone_agx(c: vec3<f32>) -> vec3<f32> {
+    let y = lum2020(c);
+    if (y > 0.0) {
+        let v = tone_apply(y);
+        return agx_apply(c * (v / (1.0 - v) / y));
+    }
+    return agx_apply(c);
+}
+
 // Unified tone (`tone2::tone_px`): darktable sigmoid's per-channel curve with its hue and
-// energy preservation, then a camera curve's chroma scale.
+// energy preservation, then a camera curve's chroma scale; or AgX.
 fn tone_v2(c0: vec3<f32>) -> vec3<f32> {
     if (fu(F_MODE) == 2u) { return c0; }
+    // AgX's output is inside the cube, so the display's containment is the identity on it
+    if (fu(F_TONE_AGX) != 0u) { return tone_agx(c0); }
     // `scene_gamut_knee`, then `desaturate_negative`
     var ck = c0;
     if (fu(F_TONE_SCENE_COMPRESSION) != 0u) {

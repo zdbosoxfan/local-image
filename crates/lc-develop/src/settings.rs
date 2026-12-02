@@ -130,10 +130,13 @@ pub enum Look {
     /// a curve fitted to the file's embedded JPEG (or the maker's base curve when the file has no
     /// usable preview).
     Camera,
+    /// Blender's AgX with its Punchy look: a wide-gamut display transform whose bright colours
+    /// travel toward white along a film-like path.
+    Agx,
 }
 
 impl Look {
-    pub const ALL: [Look; 3] = [Look::Adobe, Look::Sigmoid, Look::Camera];
+    pub const ALL: [Look; 4] = [Look::Adobe, Look::Sigmoid, Look::Camera, Look::Agx];
     pub fn is_default(&self) -> bool {
         *self == Look::default()
     }
@@ -142,14 +145,16 @@ impl Look {
             Look::Adobe => "Soft Film",
             Look::Sigmoid => "Sigmoid",
             Look::Camera => "Camera",
+            Look::Agx => "AgX",
         }
     }
-    /// The JSON / command name (`adobe`, `sigmoid`, `camera`).
+    /// The JSON / command name (`adobe`, `sigmoid`, `camera`, `agx`).
     pub fn id(self) -> &'static str {
         match self {
             Look::Adobe => "adobe",
             Look::Sigmoid => "sigmoid",
             Look::Camera => "camera",
+            Look::Agx => "agx",
         }
     }
     pub fn from_id(id: &str) -> Option<Look> {
